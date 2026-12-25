@@ -10,11 +10,15 @@ use crate::read::Tree;
 /// The names that stand for something from outside (PURE-49, TIME-22).
 pub(super) const TIMES: [&str; 4] = ["now", "tick-dt", "tick-rate", "wall-clock"];
 
-/// The forms that read something from outside, or of the place where they stand (PURE-49, FILE-41).
-pub(super) const READERS: [&str; 10] = [
-    "control", "port", "fired?", "stored", "file", ENTERED, "new-id", "random", "random2",
-    "random3",
+/// The forms that read something from outside by its name (PURE-49, FILE-41, FILE-76, DEVICE-44,
+/// DEVICE-46).
+const BY_NAME: [&str; 11] = [
+    "control", "fired?", "stored", "file", "texture", "audio", "ended?", "duration", "ok?",
+    "ready?", "age",
 ];
+
+/// The other forms that read something from outside, or of the place where they stand (PURE-49).
+const READERS: [&str; 6] = ["port", ENTERED, "new-id", "random", "random2", "random3"];
 
 /// The form that reads whether its context begins (ENTER-01).
 const ENTERED: &str = "entered?";
@@ -58,6 +62,17 @@ const KEEPERS: [&str; 8] = [
     "sequence",
     "smooth",
 ];
+
+/// Whether a call with this head reads something from outside or of its place. A `texture` with a name that
+/// the program binds only makes a picture of its value.
+pub(super) fn reads_outside(tree: &Tree, meanings: &Meanings, call: usize, head: &str) -> bool {
+    let is_bound =
+        |&of: &usize| tree.name(of).is_none() || matches!(meanings.means(of), Meaning::Bound(_));
+    match head {
+        "texture" => !tree.children(call).get(1).is_none_or(is_bound),
+        head => BY_NAME.contains(&head) || READERS.contains(&head),
+    }
+}
 
 /// Whether an operator of the library takes any number of arguments, so that a keyword among them is a
 /// value.
@@ -422,7 +437,9 @@ fn reading(tree: &Tree, meanings: &Meanings, node: usize) -> Option<String> {
         does.then(|| TIMES[1].to_string())
     };
     match head {
-        "control" | "fired?" | "stored" | "file" => words.first().map(|name| name.to_string()),
+        head if BY_NAME.contains(&head) && reads_outside(tree, meanings, node, head) => {
+            words.first().map(|name| name.to_string())
+        }
         "port" => (words.len() > 1).then(|| words[..2].join(".")),
         "rel" => Some(head.to_string()),
         // FADE-32, FADE-44, STEP-09, STEP-13, STEP-15: what blends or waits counts its time.

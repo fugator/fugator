@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
-use super::known::{READERS, SIGNS, TIMES, Text, takes_any_number};
+use super::known::{SIGNS, TIMES, Text, reads_outside, takes_any_number};
 use super::{Carries, End, Entry, Graph, Input, Kind, Node, Wire};
 use crate::block::divides;
 use crate::meaning::{Meaning, Meanings, Slot, before_the_point};
@@ -1108,7 +1108,7 @@ impl<'t, 'a> Builder<'t, 'a> {
             _ if known.as_ref().is_some_and(|known| known.effect) => Kind::Effect,
             _ if !is_free => Kind::Call,
             title if self.known.is_an_effect(title) => Kind::Effect,
-            title if READERS.contains(&title) => Kind::Source,
+            title if reads_outside(tree, self.meanings, node, title) => Kind::Source,
             _ => Kind::Call,
         };
         let out = self.add(node, kind, title, Some(region));

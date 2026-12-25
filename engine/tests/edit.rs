@@ -717,6 +717,29 @@ fn the_name_of_a_step_stays() {
     holds(steps, table);
 }
 
+/// The name of a source or a device is none of a node (FILE-76, DEVICE-44, DEVICE-46), but behind `texture` it
+/// may be one.
+#[test]
+fn the_name_of_a_source_stays() {
+    let film = "\
+(let [film (tint 0.5)
+      bild (texture film)
+      zeit (mod (seconds now) (duration film))]
+  (when (ok? film) (output ton (audio film zeit)))
+  (if (and (ended? film) (ready? film)) bild (texture film))) ; (age film)
+";
+    let table = vec![case(
+        "a node gets another name",
+        &[
+            ("[film (tint", "[farbe (tint"),
+            ("bild (texture film)\n", "bild (texture farbe)\n"),
+            ("(texture film)))", "(texture farbe)))"),
+        ],
+        vec![named("[«film» (tint", "farbe")],
+    )];
+    holds(film, table);
+}
+
 /// A program with a chain and with effects.
 const WALL: &str = "\
 (let [bild (|> (noise 3) (blur 2.0) (sharpen 0.5))

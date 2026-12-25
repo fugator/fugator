@@ -67,6 +67,8 @@ const FORMS: &[&str] = &[
     "(R :x E :y E)",
     "(with E :x E)",
     "(control level)",
+    "(texture N)",
+    "(ended? level)",
     "(entered?)",
     "(port world out)",
     "(send E -> out)",
@@ -855,7 +857,8 @@ fn a_call_says_what_the_operator_does() {
                 match node.title.as_str() {
                     // Its title is a pattern.
                     _ if node.kind == Kind::Branch => {}
-                    "control" => drop(reads.insert(input(0))),
+                    "control" | "ended?" => drop(reads.insert(input(0))),
+                    "texture" if node.kind == Kind::Source => drop(reads.insert(input(0))),
                     "port" => drop(reads.insert(format!("{}.{}", input(0), input(1)))),
                     "xfade" | "wait" => drop(reads.insert("tick-dt".to_string())),
                     "prev" | "readback" if node.inputs[0].of == Entry::Value => {
@@ -1146,7 +1149,8 @@ fn state_is_what_the_rules_call_a_cell() {
     }
 }
 
-/// PURE-49, PURE-51, DEFOP-17, DEFOP-18, DEFOP-20, STEP-09, STEP-37, FADE-32, FADE-44: two operators that
+/// PURE-49, PURE-51, DEFOP-17, DEFOP-18, DEFOP-20, STEP-09, STEP-37, FADE-32, FADE-44, FILE-41, FILE-76,
+/// DEVICE-44, DEVICE-46: two operators that
 /// read the same in other words are said to read the same.
 #[test]
 fn an_operator_reads_what_stands_in_it() {
@@ -1158,6 +1162,14 @@ fn an_operator_reads_what_stands_in_it() {
         ("(prev level 0)", "(control level)"),
         ("(prev level.x 0)", "(control level)"),
         ("(file level)", "(control level)"),
+        ("(texture level)", "(control level)"),
+        ("(texture x)", "x"),
+        ("(audio level now)", "(+ (control level) now)"),
+        ("(ended? level)", "(control level)"),
+        ("(duration level)", "(control level)"),
+        ("(ok? level)", "(control level)"),
+        ("(ready? level)", "(control level)"),
+        ("(age level)", "(control level)"),
         ("wall-clock.time", "wall-clock"),
         ("(fired? level)", "(control level)"),
         ("(o x)", "(control level)"),
