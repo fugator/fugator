@@ -332,6 +332,14 @@ impl<'t, 'a> Walk<'t, 'a> {
                     }
                     _ => {}
                 }
+                // For the model a step that only a `use` or a `module` makes unknown does nothing but compute (FIND-12).
+                if has_one
+                    && what == What::Unknown
+                    && !out.is_unknown_by_a_hole(tree, node)
+                    && (holding[node] || self.state_in_one_moment(node, |_| false)[0])
+                {
+                    at_fault.get_or_insert(node);
+                }
                 let is_held = what == What::Asked && bound.contains_key(&node);
                 if !matches!(what, What::Acts | What::Asked) {
                     continue;
@@ -638,7 +646,7 @@ impl Scoped {
 
     /// Whether a hole makes this step one that nobody knows, and not a `use` or a `module` alone, which is like one
     /// (FIND-12).
-    fn is_unknown_by_a_hole(&self, tree: &Tree<'_>, node: usize) -> bool {
+    pub(crate) fn is_unknown_by_a_hole(&self, tree: &Tree<'_>, node: usize) -> bool {
         if self.is_a_miscounted_when(tree, node) {
             return true;
         }
@@ -741,20 +749,20 @@ impl Scoped {
     }
 
     /// For each step whether every way through it comes to a `(stay k)` or a `repeat` without `:times`, behind
-    /// which nothing comes (STEP-20). A step that is like a hole gives `hole`, and one that lasts counts only where
-    /// `is_unit` says that it gives `Unit`.
+    /// which nothing comes (STEP-20). `is_like_one` says it of a step that is like a hole, and one that lasts counts
+    /// only where `is_unit` says that it gives `Unit`.
     pub(crate) fn never_ending(
         &self,
         tree: &Tree<'_>,
-        hole: bool,
-        is_unit: impl Fn(usize) -> bool,
+        is_like_one: &dyn Fn(usize) -> bool,
+        is_unit: &dyn Fn(usize) -> bool,
     ) -> HashMap<usize, bool> {
         let waits = |node: usize| match self.roles[node] {
             Role::Waits(waiting) => waiting.never_ends(),
-            _ => hole,
+            _ => is_like_one(node),
         };
         self.on_every_way(tree, false, |node, what, of_sequence| match what {
-            What::Unknown => Some(hole),
+            What::Unknown => Some(is_like_one(node)),
             What::Waits => Some(waits(node)),
             What::Lasts(sequence) => Some(is_unit(node) && of_sequence(sequence)),
             What::Acts => Some(false),

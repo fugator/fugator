@@ -105,7 +105,7 @@ impl Walk<'_, '_> {
         for (node, unseen) in unseen {
             let code = match unseen.why {
                 Why::Twice => "E-NAME-06",
-                Why::Hidden | Why::Declared => "E-NAME-07",
+                Why::Hidden | Why::Declared | Why::Head => "E-NAME-07",
                 // The model looks for the pictures of a folder under a `count` (FILE-30), and says that nothing has the
                 // name, whatever the library holds.
                 Why::Library => {
@@ -206,6 +206,10 @@ impl Walk<'_, '_> {
                 self.unstated_at(node, part::FAULT);
                 continue;
             }
+            if unseen.why == Why::Head && self.is_written_as_another(node) {
+                self.unstated_at(node, part::FAULT);
+                continue;
+            }
             // LET-08: a binding is meant, not the name of a module. An island or a declaration is no value.
             if !unseen.unique && used.contains(&node) {
                 continue;
@@ -228,6 +232,10 @@ impl Walk<'_, '_> {
                 }
                 continue;
             }
+            if unseen.why == Why::Head {
+                self.unstated_at(node, part::FAULT);
+                continue;
+            }
             // A start value stands twice in what a `:reset` stands for, and the finding with it (PREV-15). The model
             // looks for these names before, so it has the finding once.
             if !places.insert(self.tree.nodes()[node].range().start) {
@@ -236,6 +244,20 @@ impl Walk<'_, '_> {
             found.push((code, self.line(node)));
         }
         found
+    }
+
+    /// Whether the model takes this word, the head of a rewrite that another module defines, for another one than where
+    /// the program names the same: that of an input keeps its name where the island has it, but not in the body, and a
+    /// declaration that does not stand on the top level loses it.
+    fn is_written_as_another(&self, node: usize) -> bool {
+        let is_seen = |name: usize| self.tree.nodes()[name].unseen().is_none();
+        let uses = self.out.uses.iter().filter(|of| of.node == node);
+        let mut bindings = uses.map(|of| self.out.bindings[of.binding].name);
+        let form = self.tree.parent(node);
+        let is_declared = form.is_some_and(|form| {
+            self.tree.children(form).get(1) == Some(&node) && self.tree.head(form) == Some("Stored")
+        });
+        is_declared || bindings.any(is_seen)
     }
 
     /// Whether the word at this node stands where a form that a `let` or a `defop` does not hide has the name of an

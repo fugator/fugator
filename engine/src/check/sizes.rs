@@ -7,11 +7,15 @@ use std::collections::{BTreeSet, HashMap};
 use super::types::{Name, Type, Types};
 use super::{Checker, NON_FINITE};
 use crate::leaf::{self, Kind};
+use crate::part::FAULT;
 use crate::reading::Filter;
 use crate::scope::{Kinds, Parts, Role};
 
 /// The box of the model for rasters in another island than `main`, and in the `:default` of a Control.
 const IN_ISLANDS: &str = "island-rasters";
+
+/// How many types the engine looks at on the ways through one.
+const MOST_STEPS: usize = 10_000;
 
 /// What the text shows as the value of an expression, in each of its branches.
 #[derive(Default)]
@@ -30,13 +34,13 @@ impl Checker<'_, '_> {
     /// What is wrong with the rasters of the program.
     pub(super) fn over_rasters(&mut self) {
         self.resizes();
+        self.rasters_of_islands();
         if !super::raster::computes_on_the_gpu(self.scoped) {
             return;
         }
         self.sizes_that_differ();
         self.sizes_on_the_gpu();
         self.readings_past_a_lerp();
-        self.rasters_of_islands();
     }
 
     /// RASTER-22, RASTER-26, RASTER-79: rasters that are lifted together and whose sizes the text shows to
@@ -176,8 +180,16 @@ impl Checker<'_, '_> {
                 continue;
             };
             let cell = self.typ(start);
-            if !is_another && !self.types.is_any(cell) && !self.holds_a_raster(cell) {
-                self.found_there("E-GROESSE-03", self.first_line(prev));
+            if is_another || self.types.is_any(cell) {
+                continue;
+            }
+            match self.holds_a_raster(cell) {
+                // The model does not look into a list in a list, an `Option` in an `Option` and so on (RASTER-73).
+                true if !self.shows_a_raster(cell, &mut Vec::new(), &mut 0) => {
+                    self.unstated.get_or_insert(FAULT);
+                }
+                true => {}
+                false => self.found_there("E-GROESSE-03", self.first_line(prev)),
             }
         }
     }
@@ -189,25 +201,58 @@ impl Checker<'_, '_> {
         })
     }
 
+    /// The same on a way on which no kind of type comes twice, as far as a few steps show it.
+    fn shows_a_raster(&mut self, of: Type, met: &mut Vec<Name>, steps: &mut usize) -> bool {
+        *steps += 1;
+        let Some(name) = self.types.name(of) else {
+            return false;
+        };
+        if met.contains(&name) || *steps > MOST_STEPS {
+            return false;
+        }
+        if matches!(name, Name::Raster(_)) {
+            return true;
+        }
+        let mut parts = self.types.args(of).to_vec();
+        if let Name::Defined(_) = name {
+            parts.extend(self.parts_of(of).unwrap_or_default());
+        }
+        met.push(name);
+        let mut parts = parts.into_iter();
+        let shows = parts.any(|part| self.shows_a_raster(part, met, steps));
+        met.pop();
+        shows
+    }
+
     /// Whether this holds for a type or for one that lies in it, as what it is made of or as a part of a value.
     pub(super) fn holds_anywhere(
         &mut self,
         of: Type,
         found: impl Fn(&Types, Type) -> bool,
     ) -> bool {
-        self.any_within(of, true, found)
+        self.any_within(of, |_| true, found)
     }
 
     /// Whether this holds for a type or for one of which a part of a value can be: not for what a function in it
     /// takes or gives.
     pub(super) fn carries(&mut self, of: Type, found: impl Fn(&Types, Type) -> bool) -> bool {
-        self.any_within(of, false, found)
+        self.any_within(of, |name| name != Name::Function, found)
+    }
+
+    /// The same, but not for what a raster in it is made of, nor for that of which it is a value on the GPU.
+    pub(super) fn carries_beside_rasters(
+        &mut self,
+        of: Type,
+        found: impl Fn(&Types, Type) -> bool,
+    ) -> bool {
+        let goes_on = |name| !matches!(name, Name::Function | Name::Raster(_));
+        self.any_within(of, goes_on, found)
     }
 
     fn any_within(
         &mut self,
         of: Type,
-        into_functions: bool,
+        goes_on: impl Fn(Name) -> bool,
         found: impl Fn(&Types, Type) -> bool,
     ) -> bool {
         let (mut todo, mut met) = (vec![of], BTreeSet::new());
@@ -218,7 +263,7 @@ impl Checker<'_, '_> {
             match self.types.name(of) {
                 Some(Name::Defined(number)) if !met.insert(number) => {}
                 Some(Name::Defined(_)) => todo.extend(self.parts_of(of).unwrap_or_default()),
-                Some(Name::Function) if !into_functions => {}
+                Some(name) if !goes_on(name) => {}
                 _ => todo.extend(self.types.args(of)),
             }
         }
@@ -320,9 +365,23 @@ impl Checker<'_, '_> {
                 || self.tree.head(id).is_some()
                     && (self.lies_on_the_gpu(id) || self.types.layers(self.typ(id)).is_some())
         };
-        let mut nodes = 0..scoped.roles.len();
-        if nodes.any(|id| elsewhere[id] && !of_a_size[id] && is_there(id)) {
-            self.leave_open(IN_ISLANDS);
+        // The model takes a port, a parameter or a branch of such a name for one, too.
+        let is_named_so = |id: usize| {
+            matches!(scoped.roles[id], Role::Other | Role::Branch { .. })
+                && matches!(self.tree.head(id), Some("rel" | "readback"))
+        };
+        let mut why = None;
+        for id in (0..scoped.roles.len()).filter(|&id| elsewhere[id] && !of_a_size[id]) {
+            if is_there(id) {
+                why = Some(IN_ISLANDS);
+                break;
+            }
+            if is_named_so(id) {
+                why = Some(FAULT);
+            }
+        }
+        if let Some(why) = why {
+            self.leave_open(why);
         }
     }
 }

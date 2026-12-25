@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use super::effect::top_of;
-use super::{Context, RASTER_SIGNATURES, Role, Step, Target, Walk, name_before};
+use super::{Context, RASTER_SIGNATURES, Role, Step, Target, Walk, name_before, rates};
 use crate::leaf::{self, Kind};
 use crate::library::{Head, constant};
 use crate::module;
@@ -118,15 +118,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             (self.tree.parent(node)).is_some_and(|of| self.tree.head(of) == Some("defenum"))
         };
         let is_a_call = |node: usize| !matches!(self.out.roles[node], Role::Other | Role::Apply(_));
-        // As a stage of a chain it is a call however it is written.
-        let is_a_stage = |node: usize| self.tree.nodes()[node].chain().is_some();
-        let mut others_too = 0..self.tree.size();
         self.out.is_a_rewrite_called = (others.iter())
             .any(|&node| is_a_hold(node) && is_a_case(node))
-            && (beside
-                .iter()
-                .any(|&node| is_a_hold(node) && is_a_call(node))
-                || others_too.any(|node| is_a_hold(node) && is_a_stage(node)));
+            && (beside.iter()).any(|&node| is_a_hold(node) && is_a_call(node));
         self.out
             .rewrites
             .extend(in_patterns.into_iter().chain(others));
@@ -208,29 +202,26 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// W-HINWEIS-21 at each `and` over an edge that is written by hand (STATE-17), and at each `(not (= a b))` over
     /// a change (STATE-18).
     pub(super) fn edges_by_hand(&mut self) {
+        // Where a type or a pattern stands, or in a form that is like a hole, no edge is computed, but the model
+        // reports it there, too.
+        let mut others = rates::misread(self.tree, &self.out, |head| matches!(head, "and" | "not"));
+        others.retain(|&node| {
+            rates::is_looked_at_by_the_model(self.tree, &self.out, node)
+                && match self.tree.head(node) {
+                    Some("not") => self.is_a_change_by_hand(node),
+                    _ => self.is_an_edge_by_hand(node, |arg| self.tree.head(arg) == Some("not")),
+                }
+        });
+        if let Some(&node) = others.first() {
+            self.unstated_at(node, part::FAULT);
+        }
         for node in 0..self.out.roles.len() {
-            let args = match self.out.roles[node] {
-                Role::Operator(Op::Library(Head::And) | Op::Not) => &self.tree.children(node)[1..],
-                _ => continue,
-            };
             let is_one = match self.out.roles[node] {
-                Role::Operator(Op::Not) => {
-                    let &[compared] = args else { continue };
-                    let parts = self.tree.children(compared);
-                    // A program that defines `=` has an error (E-NAME-04).
-                    self.tree.head(compared) == Some("=")
-                        && matches!(*parts, [_, one, other] if self.is_an_edge(one, other))
-                }
-                _ => {
-                    let negations = args
-                        .iter()
-                        .filter(|&&arg| matches!(self.out.roles[arg], Role::Operator(Op::Not)));
-                    let mut negated = negations.filter_map(|&arg| match *self.tree.children(arg) {
-                        [_, of] => Some(of),
-                        _ => None,
-                    });
-                    negated.any(|of| args.iter().any(|&arg| self.is_an_edge(arg, of)))
-                }
+                Role::Operator(Op::Not) => self.is_a_change_by_hand(node),
+                Role::Operator(Op::Library(Head::And)) => self.is_an_edge_by_hand(node, |arg| {
+                    matches!(self.out.roles[arg], Role::Operator(Op::Not))
+                }),
+                _ => false,
             };
             if !is_one {
                 continue;
@@ -242,6 +233,28 @@ impl<'t, 'a> Walk<'t, 'a> {
                 false => self.found("W-HINWEIS-21", self.line(node)),
             }
         }
+    }
+
+    /// Whether this is a `(not (= a b))` over a change (STATE-18).
+    fn is_a_change_by_hand(&self, node: usize) -> bool {
+        let &[_, compared] = self.tree.children(node) else {
+            return false;
+        };
+        let parts = self.tree.children(compared);
+        // A program that defines `=` has an error (E-NAME-04).
+        self.tree.head(compared) == Some("=")
+            && matches!(*parts, [_, one, other] if self.is_an_edge(one, other))
+    }
+
+    /// Whether this is an `and` over an edge, of which one part is a `not` (STATE-17).
+    fn is_an_edge_by_hand(&self, node: usize, is_a_not: impl Fn(usize) -> bool) -> bool {
+        let args = &self.tree.children(node)[1..];
+        let negations = args.iter().filter(|&&arg| is_a_not(arg));
+        let mut negated = negations.filter_map(|&arg| match *self.tree.children(arg) {
+            [_, of] => Some(of),
+            _ => None,
+        });
+        negated.any(|of| args.iter().any(|&arg| self.is_an_edge(arg, of)))
     }
 
     /// Whether one of the two becomes the other where names `x` become `(prev x s)`.

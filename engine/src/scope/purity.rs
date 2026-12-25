@@ -460,7 +460,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         reads.count()
     }
 
-    /// Whether the checker reads a node as a form with one of these heads, however it is written.
+    /// Whether the checker reads a node as a form with one of these heads, however it is written. What the program
+    /// defines can have such a name, too: a method of an interface, or a `defop` that is like a hole.
     pub(super) fn is_a_form_of(&self, node: usize, heads: &[&str]) -> bool {
         let is_met = !matches!(
             self.out.roles[node],
@@ -469,15 +470,14 @@ impl<'t, 'a> Walk<'t, 'a> {
                 | Role::Call { .. }
                 | Role::Record { .. }
                 | Role::Case { .. }
+                | Role::Definition
                 | Role::Defop(_)
                 | Role::Branch { .. }
                 | Role::Pattern { .. }
         );
-        is_met
-            && self
-                .tree
-                .head(node)
-                .is_some_and(|head| heads.contains(&head))
+        let is_one =
+            |head: &str| heads.contains(&head) && !self.definitions.meanings.contains_key(head);
+        is_met && self.tree.head(node).is_some_and(is_one)
     }
 
     /// Whether a form reads something, has state or acts: what is free of its surroundings holds none such

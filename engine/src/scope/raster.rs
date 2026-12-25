@@ -196,7 +196,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             let mut around = std::iter::successors(Some(node), |&node| self.tree.parent(node));
             around.any(|node| self.tree.nodes()[node].chain().is_some())
         };
-        each.retain(|&node| rates::is_looked_at(self.tree, &self.out, node) || is_in_a_chain(node));
+        each.retain(|&node| {
+            rates::is_looked_at_by_the_model(self.tree, &self.out, node) || is_in_a_chain(node)
+        });
         let has_options = |&id: &usize| {
             let parts = self.tree.children(id).iter();
             parts.skip(1).any(|&part| self.keyword(part).is_some())
