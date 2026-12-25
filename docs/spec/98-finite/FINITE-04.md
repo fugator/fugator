@@ -82,6 +82,23 @@ Auch dann geben `is-nan` und `finite?` ein `Bool` ([[TYPE-30]]), und das passt h
   1)
 ```
 
+Und neben einem Loch: Mit jedem Ausdruck an seiner Stelle wäre es ein `Bool` oder ein Raster davon ([[TYPE-35]]), also nie eine `1`, nie ein Schritt in einem Ablauf und nie etwas, wonach `finite?` fragen könnte:
+
+```fuga finding=E-TYP-09@1,E-TYP-09@2 unfinished=1,2
+(let [a (try (finite? _) :else 1)
+      b (try (is-nan _) :else 1)]
+  1)
+```
+
+```fuga finding=E-TYP-08@1,E-TYP-09@1 unfinished=1
+(sequence (finite? (finite? _)))
+```
+
+```fuga finding=E-TYP-08@2,E-TYP-09@2 unfinished=2
+(let [z 1]
+  (sequence (is-nan (is-nan _))))
+```
+
 Ein Argument mit einem Befund bekommt keinen zweiten:
 
 ```fuga finding=E-TYP-09@1
@@ -113,11 +130,8 @@ def type_of_floats(head, a, node, t):
 @typer('is-nan', 'finite?')
 def type_asked(node, t):
     head = node.items[0].text
-
-    def typed(args):
-        type_of_floats(head, args[0], node, t)
-        return BOOL
-    return library_typed(head, node, t, 1, 1, lambda args: waiting_type(node, t, args, lambda: typed(args), results=(BOOL,)))
+    library_typed(head, node, t, 1, 1, lambda args: waiting_type(node, t, args, lambda: type_of_floats(head, args[0], node, t)))
+    return BOOL
 
 
 @typer('finite')
