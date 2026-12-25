@@ -410,16 +410,8 @@ def timed_states(trees):
 TYPED.append(timed_states)
 
 
-def held_by_a_sequence(b, facts):
-    """Is this the name of a let a sequence goes through? Then it holds one value over ticks (STEP-22)."""
-    return any(what == 'let' and step.path == b.place for s, steps in sequences(facts) for what, step in steps)
-
-
 @typer('state-time')
 def type_state_time(node, t):
-    b = named_states(node, t.facts) if len(node.items) == 2 else None
-    if b and held_by_a_sequence(b, t.facts):
-        leave_open(t.facts, 'NR-244', f'die Zeit von {b.name} in Zeile {node.line}, den ein Ablauf hält')
     t.give_up(*[type_of(e, t) for e in node.items[1:]])
     return DURATION
 
@@ -444,6 +436,8 @@ READING.append('state-time')                              # what stands does not
 ![[STATES-22]]
 
 ![[NR-244]]
+
+![[STATES-34]]
 
 ![[STATES-29]]
 
