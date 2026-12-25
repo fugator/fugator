@@ -96,6 +96,27 @@ fn a_wrong_call_costs_what_a_loop_costs() {
     }
 }
 
+/// INCR-17, INCR-28: `points` and `length-of` go over the vertices of a curve as others over the elements of a list.
+#[test]
+fn a_curve_costs_what_a_list_costs() {
+    let last = |value: &str, call: &str| {
+        let text = format!("(let [xs [(vec2 {value} 0.0)] c (curve xs)]\n{call})");
+        let hints = hints(&program(&text));
+        hints.into_iter().filter(|&line| line == 3).count()
+    };
+    for (of_a_curve, of_a_list) in [
+        ("(length-of c)", "(count xs)"),
+        ("(count (points c))", "(count (take xs 3))"),
+        ("(length-of c 1)", "(count xs 1)"),
+        ("(count (points c 1))", "(count (take xs))"),
+    ] {
+        for value in ["(seconds now)", "0.5"] {
+            let (one, other) = (last(value, of_a_curve), last(value, of_a_list));
+            assert_eq!(one, other, "{of_a_curve} with {value}");
+        }
+    }
+}
+
 /// INCR-30: nothing in the body of an `every-when` gets the hint.
 #[test]
 fn what_runs_now_and_then_costs_nothing_in_every_tick() {

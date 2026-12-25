@@ -1,9 +1,9 @@
 //! What the names of the library give that take values of any type: the cases of `Option` and `or-else`
-//! (`73-library`); the rest stands in `lists.rs` and `maps.rs`.
+//! (`73-library`), and `points` and `length-of` (`85-data`); the rest stands in `lists.rs` and `maps.rs`.
 
 use super::Walk;
 use super::cells::Key;
-use crate::column::Column;
+use crate::column::{Column, Data};
 use crate::library::{Generic, SOME};
 
 impl Walk<'_, '_, '_> {
@@ -26,6 +26,12 @@ impl Walk<'_, '_, '_> {
                 Ok(column)
             }
             _ if of.is_of_pairs() => self.compute_of_pairs(at, of, args, active),
+            // DATA-39.
+            (Generic::Points, &[curve]) => {
+                let vertices = self.computed((instance, curve)).data.vertices().clone();
+                Ok(Column::new(Data::List(vertices), active))
+            }
+            (Generic::LengthOf, &[curve]) => self.compute_length((instance, curve), active),
             _ => self.compute_over_lists(at, of, args, active),
         }
     }
