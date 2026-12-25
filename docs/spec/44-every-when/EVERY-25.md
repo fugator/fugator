@@ -211,26 +211,6 @@ Oder ein Aufruf gibt sie, und sie hat davor ihren Namen bekommen:
   (every-when (= t 1) (fold 0 [1 2] f)))
 ```
 
-Ebenso, wenn ein `fn` sie gibt. Es zählt nur der Aufruf, der sie gibt; der Swap ändert `laut`, und nur der zweite Körper läuft noch einmal:
-
-```fuga clean value=[4|4],[4|4],[4|4],[4|1],[4|1]
-(let [t     (+ (prev t 0) 1)
-      misch (fn [k] (fn [a x] (+ a (* k x))))
-      laut  (fn [k] (fn [a x] (+ a (* k x))))
-      f     (misch 1)
-      g     (laut 1)]
-  [(every-when (= t 1) (fold t [1 2] f))
-   (every-when (= t 1) (fold t [1 2] g))])
-;; === swap 3
-(let [t     (+ (prev t 0) 1)
-      misch (fn [k] (fn [a x] (+ a (* k x))))
-      laut  (fn [k] (fn [a x] (- a (* k x))))
-      f     (misch 1)
-      g     (laut 1)]
-  [(every-when (= t 1) (fold t [1 2] f))
-   (every-when (= t 1) (fold t [1 2] g))])
-```
-
 Was nur ein `:default` nennt, zählt dort, wo es gilt. Der erste Aufruf gibt eine eigene Funktion, der zweite nicht:
 
 ```fuga clean value=[2|4],[2|4],[2|4],[2|25],[2|25]
@@ -259,6 +239,26 @@ Ein Operator darf sie auch an sich selbst weitergeben:
 (defop spaeter [(f (Fn [Int Int] Int)) (n Int)] -> Int (if (< n 1) (f 1 2) (spaeter f (- n 1))))
 (let [t (+ (prev t 0) 1)]
   (every-when (= t 1) (spaeter summe 2)))
+```
+
+Auch ein `fn` kann sie geben. Es zählt nur der Aufruf, der sie gibt: Der Swap ändert `laut`, und nur der zweite Körper läuft noch einmal:
+
+```fuga clean value=[4|4],[4|4],[4|4],[4|1],[4|1]
+(let [t     (+ (prev t 0) 1)
+      misch (fn [k] (fn [a x] (+ a (* k x))))
+      laut  (fn [k] (fn [a x] (+ a (* k x))))
+      f     (misch 1)
+      g     (laut 1)]
+  [(every-when (= t 1) (fold t [1 2] f))
+   (every-when (= t 1) (fold t [1 2] g))])
+;; === swap 3
+(let [t     (+ (prev t 0) 1)
+      misch (fn [k] (fn [a x] (+ a (* k x))))
+      laut  (fn [k] (fn [a x] (- a (* k x))))
+      f     (misch 1)
+      g     (laut 1)]
+  [(every-when (= t 1) (fold t [1 2] f))
+   (every-when (= t 1) (fold t [1 2] g))])
 ```
 
 Nennt der Körper sie nur in einer Bindung, ruft er sie nicht auf ([[EVERY-20]]), auch wenn ein anderer Ausdruck es tut:
