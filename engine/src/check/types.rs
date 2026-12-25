@@ -180,13 +180,37 @@ struct Skip {
     of: u32,
 }
 
+/// What a finding is about. The two differ at a chain: what it gives begins with its `(|>`, and the call that it
+/// stands for in the line of its last stage (DEFOP-31, FIND-07).
+#[derive(Clone, Copy, Debug)]
+pub(super) enum About {
+    /// What an expression gives, which stands where something else is expected.
+    Value(usize),
+    /// The call itself.
+    Call(usize),
+}
+
+impl About {
+    pub(super) fn node(self) -> usize {
+        match self {
+            About::Value(node) | About::Call(node) => node,
+        }
+    }
+}
+
+impl From<usize> for About {
+    fn from(node: usize) -> About {
+        About::Value(node)
+    }
+}
+
 /// A place that fixed a type.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Place {
     /// The code of a type that does not fit there (TYPE-24).
     pub(super) code: &'static str,
     /// The expression there.
-    pub(super) node: usize,
+    pub(super) about: About,
     /// Whether the type is that of the expression, else the one that is expected of it.
     pub(super) given: bool,
 }
@@ -1042,7 +1066,7 @@ impl Types {
         &mut self,
         mark: usize,
         code: &'static str,
-        node: usize,
+        about: About,
         given: &[u32],
     ) {
         self.end_skips(mark);
@@ -1052,7 +1076,7 @@ impl Types {
             };
             self.places.push(Place {
                 code,
-                node,
+                about,
                 given: given.contains(&v),
             });
             self.vars[v as usize].by = Some(self.places.len() as u32 - 1);

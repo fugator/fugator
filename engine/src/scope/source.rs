@@ -324,7 +324,7 @@ impl<'a> Walk<'_, 'a> {
             by_name.entry(name).or_default().push((node, what));
         }
         // An `Output` stands in its `Venue`.
-        let module = |node: usize| self.modules.of(self.tree, top_of(self.tree, node));
+        let module = |node: usize| self.module(node);
         let mut found = Vec::new();
         for named in by_name.values().filter(|named| named.len() > 1) {
             for what in [Named::Island, Named::Stored] {
@@ -355,7 +355,9 @@ impl<'a> Walk<'_, 'a> {
     }
 }
 
-/// The name that the declaration or the `defisland` on the top level has, if it is written with one.
+/// The name that the declaration or the `defisland` on the top level has, if it is written with one. A chain is
+/// neither (DEFOP-31).
 pub(crate) fn declared_name<'a>(tree: &Tree<'a>, top: usize) -> Option<(&'a str, &'a str)> {
-    Some((tree.head(top)?, tree.name(*tree.children(top).get(1)?)?))
+    let head = tree.head(top).filter(|_| !tree.is_a_chain(top));
+    Some((head?, tree.name(*tree.children(top).get(1)?)?))
 }

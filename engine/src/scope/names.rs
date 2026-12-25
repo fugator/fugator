@@ -125,15 +125,23 @@ impl<'t, 'a> Walk<'t, 'a> {
         Some(self.out.uses.len() - 1)
     }
 
-    /// Whether this is a method that is called `defenum` or `defrecord`, in an instance of an interface that is not
-    /// written as it must be. The model takes a parameter of it for the name of a case or a record (REC-16).
+    /// Whether this is a method that is called `defenum` or `defrecord`, in an instance of an interface that has it or
+    /// is not written as it must be. The model takes a parameter of it for the name of a case or a record (REC-16,
+    /// ENUM-05).
     fn is_like_a_type(&self, form: usize) -> bool {
         let tree = self.tree;
-        let is_one = matches!(tree.head(form), Some("defenum" | "defrecord"));
-        let interface = tree.parent(form).filter(|_| is_one);
-        let name = interface.and_then(|instance| tree.children(instance).get(1));
-        let name = name.and_then(|&name| tree.leaf(name));
-        name.is_some_and(|name| self.definitions.holes.contains(name))
+        let head = tree.head(form);
+        let head = head.filter(|head| matches!(*head, "defenum" | "defrecord"));
+        let Some((method, instance)) = head.zip(tree.parent(form)) else {
+            return false;
+        };
+        let name = tree.children(instance).get(1);
+        name.and_then(|&name| tree.leaf(name)).is_some_and(|name| {
+            let interface = self.definitions.interfaces.get(name);
+            let interface = interface.map(|&of| &self.out.interfaces[of]);
+            interface.is_some_and(|of| of.has(tree, method))
+                || self.definitions.holes.contains(name)
+        })
     }
 
     /// Which binding a name means: from the inside out the first that has its value, in one form the first

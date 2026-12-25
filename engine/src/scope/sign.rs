@@ -101,7 +101,7 @@ impl Walk<'_, '_> {
     }
 
     /// The module of what stands at a node.
-    fn module(&self, node: usize) -> usize {
+    pub(super) fn module(&self, node: usize) -> usize {
         let tops = self.tree.tops();
         let after = tops.partition_point(|&top| top <= node);
         self.modules.of(self.tree, tops[after - 1])

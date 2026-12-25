@@ -243,7 +243,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             return true;
         }
         let made = self.scoped.behind_names(node);
-        if self.makes_one(made) && !self.lines_on_the_gpu(&[made]).is_empty() {
+        let is_made_there = self.makes_one(made) && !self.lines_on_the_gpu(&[made]).is_empty();
+        if is_made_there && !self.tree.is_a_chain(made) {
             return true;
         }
         let loose = self.loose();
@@ -252,6 +253,11 @@ impl<'t, 'a> Checker<'t, 'a> {
             false => None,
         };
         match self.loose_lines(&loose, of, node) {
+            // The model does not see that a chain is the call that makes the list (DEFOP-31).
+            Some(lines) if lines.is_empty() && is_made_there => {
+                self.unstated.get_or_insert(FAULT);
+                true
+            }
             Some(lines) => !lines.is_empty(),
             None => {
                 // There the model stops as a whole and does not say what else it found (FIND-02).
@@ -261,15 +267,19 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
     }
 
-    /// The finding in each line in which one of these nodes is reported: where a chain ends, its value stands in the
-    /// line in which it begins, too.
+    /// The finding in each line in which one of these values is reported.
     fn found_at(&mut self, code: &'static str, nodes: &[usize]) {
+        self.found_in(code, self.lines_of_values(nodes));
+    }
+
+    /// The lines in which the GPU bodies have these values: that of a chain also stands where the chain begins.
+    fn lines_of_values(&self, nodes: &[usize]) -> BTreeSet<u32> {
         let mut lines = self.lines_on_the_gpu(nodes);
         let ends = nodes.iter().filter(|&&id| self.tree.is_a_chain(id));
         for &id in ends.filter(|&&id| self.places.is_there(id)) {
             lines.extend(self.tree.nodes()[id].chain());
         }
-        self.found_in(code, lines);
+        lines
     }
 
     fn found_in(&mut self, code: &'static str, lines: BTreeSet<u32>) {
@@ -357,7 +367,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             return;
         }
         let lines = |id: usize| self.loose_lines(&loose, of, id);
-        let (mut found, mut is_open) = (BTreeSet::new(), false);
+        let (mut found, mut is_open, mut is_misread) = (BTreeSet::new(), false, false);
         for (&id, before) in first.iter().zip(&gives_on) {
             let Some(here) = lines(id) else {
                 is_open = true;
@@ -367,12 +377,19 @@ impl<'t, 'a> Checker<'t, 'a> {
                 continue;
             }
             // Whether one of those comes from before it, as far as somebody can say so.
-            let comes =
-                |&&k: &&usize| self.makes_one(k) || lines(k).is_none_or(|of| !of.is_empty());
+            let comes = |&&k: &&usize| {
+                self.makes_one(k) && !self.tree.is_a_chain(k)
+                    || lines(k).is_none_or(|of| !of.is_empty())
+            };
             match before.iter().find(comes) {
                 Some(&k) => is_open |= !self.makes_one(k) && lines(k).is_none(),
+                // The model does not see that a chain is the call that makes the list (DEFOP-31).
+                None if before.iter().any(|&k| self.makes_one(k)) => is_misread = true,
                 None => found.extend(here),
             }
+        }
+        if is_misread {
+            self.unstated.get_or_insert(FAULT);
         }
         if is_open {
             self.leave_open(FLOW);
@@ -530,7 +547,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         let mut found: Vec<usize> = typed.to_vec();
         found.retain(|&id| is_one(self, id));
         found.extend(others);
-        let mut unsure = Vec::new();
+        let (mut compared, mut unsure) = (Vec::new(), Vec::new());
         for met in self.interfaces_met.clone() {
             let Met { node, of, .. } = met;
             let stands_beside = || {
@@ -543,17 +560,20 @@ impl<'t, 'a> Checker<'t, 'a> {
             {
                 match met.is_unsure {
                     true => unsure.push(node),
-                    false => found.push(node),
+                    false => compared.push(node),
                 }
             }
         }
         // The lines are looked for in the order of the text.
-        unsure.sort_unstable();
+        for nodes in [&mut found, &mut compared, &mut unsure] {
+            nodes.sort_unstable();
+        }
         if !self.lines_on_the_gpu(&unsure).is_empty() {
             self.unstated.get_or_insert(FAULT);
         }
-        found.sort_unstable();
-        self.found_at(code, &found);
+        let mut lines = self.lines_of_values(&found);
+        lines.extend(self.lines_on_the_gpu(&compared));
+        self.found_in(code, lines);
     }
 
     /// E-GPU-08 at a pool on the GPU whose elements have an `Id` in a field (GPU-33). No `fold` goes over such a

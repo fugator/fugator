@@ -993,7 +993,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                     ..
                 } => {
                     let args = args.first();
-                    places.extend(args.map(|&k| (k, self.line(k), "E-SAMMLUNG-08")));
+                    places.extend(args.map(|&k| (k, self.first_line(k), "E-SAMMLUNG-08")));
                 }
                 Role::Miscalled {
                     gives: Given::Of(Operation::Append),
@@ -1001,7 +1001,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 } => {
                     let args = tree.options_apart(&tree.children(id)[1..]);
                     let first = args.and_then(|(args, _)| args.first().copied());
-                    places.extend(first.map(|k| (k, self.line(k), "E-SAMMLUNG-08")));
+                    places.extend(first.map(|k| (k, self.first_line(k), "E-SAMMLUNG-08")));
                 }
                 _ => {}
             }

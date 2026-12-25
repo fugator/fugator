@@ -92,7 +92,7 @@ impl Checker<'_, '_> {
         }
         for &(of, node) in args {
             if is_beside_another && matches!(self.types.shape(of), Shape::Raster(_)) {
-                self.report(MISFIT, self.line(node));
+                self.report(MISFIT, self.first_line(node));
                 if args
                     .iter()
                     .any(|&(_, arg)| self.tree.keyword(arg).is_some())

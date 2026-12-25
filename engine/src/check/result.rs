@@ -87,7 +87,27 @@ pub(super) fn alone(tree: &Tree<'_>, modules: &Modules, scoped: Scoped) -> (Scop
 
 /// Checks a program of which the engine lacks no part.
 pub(crate) fn check(tree: &Tree<'_>, modules: &Modules, scoped: Scoped) -> (Scoped, Checked) {
-    with_the_zone(tree, modules, scoped, |scoped| look(tree, modules, scoped))
+    let (scoped, mut checked) =
+        with_the_zone(tree, modules, scoped, |scoped| look(tree, modules, scoped));
+    if is_in_a_lost_line(tree, &checked.findings) {
+        checked.unstated.get_or_insert(FAULT);
+    }
+    (scoped, checked)
+}
+
+/// Whether something is found in the line where a chain begins that the model no longer knows: in a program that calls
+/// an own sign it reads each chain as the call that it stands for, in the line of the last stage, against FIND-07.
+fn is_in_a_lost_line(tree: &Tree<'_>, findings: &[Finding]) -> bool {
+    let calls_a_sign = || tree.nodes().iter().any(|node| node.sign().is_some());
+    if findings.is_empty() || !calls_a_sign() {
+        return false;
+    }
+    let lines: HashSet<u32> = findings.iter().map(|of| of.line).collect();
+    let mut chains = (0..tree.size()).filter(|&node| tree.is_a_chain(node));
+    chains.any(|node| {
+        let first = tree.first_line(node);
+        first != tree.nodes()[node].line && lines.contains(&first)
+    })
 }
 
 /// Which nodes read the time zone of the computer, only their types say (TIME-23, TIME-43, TIME-44), and what may not

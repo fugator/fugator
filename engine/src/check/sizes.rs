@@ -167,7 +167,7 @@ impl Checker<'_, '_> {
             let is_another =
                 literals.any(|&k| !matches!(self.tree.leaf(k), Some(":nearest" | ":reset")));
             if is_another || shown.is_unseen {
-                self.found_there("E-GROESSE-03", self.line(how));
+                self.found_there("E-GROESSE-03", self.first_line(how));
             }
             let Role::Prev {
                 start: Some(start), ..
@@ -177,7 +177,7 @@ impl Checker<'_, '_> {
             };
             let cell = self.typ(start);
             if !is_another && !self.types.is_any(cell) && !self.holds_a_raster(cell) {
-                self.found_there("E-GROESSE-03", self.line(prev));
+                self.found_there("E-GROESSE-03", self.first_line(prev));
             }
         }
     }

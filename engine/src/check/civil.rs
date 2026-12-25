@@ -51,7 +51,7 @@ impl Checker<'_, '_> {
             Some(Name::Civil(of)) => of,
             _ => return self.mismatched((of, args[0])),
         };
-        let line = self.line(args[1]);
+        let line = self.first_line(args[1]);
         let Some(pattern) = pattern else {
             return self.report("E-FORM-03", line);
         };
