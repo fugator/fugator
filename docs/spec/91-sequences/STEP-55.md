@@ -124,6 +124,17 @@ Auch hinter einem Schritt, der dauert ([[STEP-27]]), oder vor einem, dem noch ei
     (send 2 -> p)))
 ```
 
+Ein Teil vor einem Schritt, der dauert, hatte geendet, als der Schritt begann. Hier begann mit ihm das Warten darin, und nach dem Swap sind beide Zeiten gleich lang ([[STEP-10]]):
+
+```pycon
+>>> s = begin(read('(sequence (send 1 -> p) (sequence (wait 1.0)))'), {})
+>>> vor_dem_swap = next_instant(s.islands, s.cells, s.done)
+>>> s = SWAPS[0](s, read('(sequence (together (send 1 -> p) (sequence (wait 1.0))))'), False)
+>>> nach_dem_swap = next_instant(s.islands, s.cells, s.done)
+>>> s.cells['main'][((0, 1, 1), ENDED)] == s.cells['main'][((0, 1, 2, 1), STANDS)]
+True
+```
+
 ## Modell
 
 ```python
