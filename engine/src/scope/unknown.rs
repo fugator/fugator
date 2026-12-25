@@ -8,10 +8,11 @@
 //! At a part that Fuga has and the engine lacks, the engine stops (`part.rs`): what the checker says around
 //! it depends on what the part means.
 
-use super::{Context, Hole, Role, Step, Walk, rates};
+use super::{CORE_FORMS, Context, Hole, Role, Step, Walk, rates};
 use crate::civil::{self, Dated};
 use crate::device::Kind;
 use crate::effect::SIGNATURES;
+use crate::leaf::{self, Kind as Leaf};
 use crate::library::{Generic, Head};
 use crate::module;
 use crate::part;
@@ -67,6 +68,40 @@ impl Walk<'_, '_> {
     pub(super) fn is_lacking(&mut self, node: usize, part: &'static str) {
         self.unstated_at(node, part);
         self.apart(node, &[], Context::default());
+    }
+
+    /// Whether a `_` stands anywhere in this part of the program.
+    pub(super) fn holds_a_hole(&self, node: usize) -> bool {
+        (node..self.tree.end(node)).any(|k| self.is_a_hole(k))
+    }
+
+    pub(super) fn is_a_hole(&self, node: usize) -> bool {
+        let text = self.leaf(node);
+        text.is_some_and(|text| leaf::kind(text) == Leaf::Blank)
+    }
+
+    /// The holes in the fields, the entries and the lists of a declaration, where no expression stands that the walk
+    /// read. A `_` that binds nothing stands only in a core form.
+    pub(super) fn holes_in_declarations(&mut self) {
+        let tree = self.tree;
+        for &top in tree.tops() {
+            if !declares(tree, top) || matches!(self.out.roles[top], Role::Apart(_)) {
+                continue;
+            }
+            let mut todo = tree.children(top)[1..].to_vec();
+            while let Some(node) = todo.pop() {
+                if !matches!(self.out.roles[node], Role::Other) {
+                    continue;
+                }
+                if self.is_a_hole(node) {
+                    self.open_at(node, part::HOLES);
+                }
+                let head = tree.children(node).first().and_then(|&head| self.leaf(head));
+                if !head.is_some_and(|head| CORE_FORMS.contains(&head)) {
+                    todo.extend(tree.children(node));
+                }
+            }
+        }
     }
 
     /// A leaf, or a declaration, of which nobody knows what it gives.

@@ -308,7 +308,9 @@ impl<'a> Walk<'_, 'a> {
             self.open_at(node, ENTRIES);
         } else if is_wrong {
             let vector = vector.expect("it is not missing");
-            self.found("E-FORM-03", self.line(vector));
+            if !self.holds_a_hole(vector) {
+                self.found("E-FORM-03", self.line(vector));
+            }
         }
         self.steps.push(Step::Leave(node));
         for &start in starts.iter().rev() {
@@ -440,7 +442,8 @@ impl<'a> Walk<'_, 'a> {
                 if entry.at.is_none() {
                     found.push(("E-GERAET-02", entry.node));
                 }
-                if !is_a_lamp(tree.leaf(entry.of).filter(|_| !entry.events)) {
+                let is_a_lamp = is_a_lamp(tree.leaf(entry.of).filter(|_| !entry.events));
+                if !is_a_lamp && !self.holds_a_hole(entry.of) {
                     found.push(("E-GERAET-02", entry.node));
                 }
                 if entry.at.is_none() || !has_channels {
@@ -460,10 +463,10 @@ impl<'a> Walk<'_, 'a> {
         let reading = self.reading_or_acting();
         for entry in entries {
             // DEVICE-08, DEVICE-10.
-            if !self.fits_an_entry(entry) {
+            if !self.fits_an_entry(entry) && !self.holds_a_hole(entry.of) {
                 found.push(("E-GERAET-02", entry.node));
             }
-            if self.has_a_list_before_a_field(self.carried(entry), &mut Vec::new()) {
+            if self.has_a_list_before_a_field(entry.of, &mut Vec::new()) {
                 found.push(("E-GERAET-02", entry.node));
             }
             // DEVICE-17.
@@ -478,7 +481,7 @@ impl<'a> Walk<'_, 'a> {
 
     /// Whether a message may have the type of an entry of an `OscIn` (DEVICE-08); so also where nobody knows it.
     pub(super) fn fits_an_entry(&self, entry: &Entry) -> bool {
-        let of = self.carried(entry);
+        let of = entry.of;
         if !entry.events {
             return self.fits_a_message(of, true, &mut Vec::new());
         }
@@ -495,15 +498,6 @@ impl<'a> Walk<'_, 'a> {
             }
             _ => self.fits_a_message(of, true, &mut Vec::new()),
         }
-    }
-
-    /// The type of one value of an entry, as it is written: of more than one in `(Events …)` the first.
-    fn carried(&self, entry: &Entry) -> usize {
-        let written = self.tree.children(entry.of).get(1);
-        written
-            .copied()
-            .filter(|_| entry.is_unread)
-            .unwrap_or(entry.of)
     }
 
     /// What stands in a type that is made of others, such as `(List Float)`. A bracket that begins with no word is
@@ -647,11 +641,11 @@ impl<'a> Walk<'_, 'a> {
                 let mut outputs = outputs.iter().filter(|_| is_first);
                 let output = outputs.find(|output| output.0 == entry.word);
                 let is_read = output.is_some_and(|output| read.contains(&output.1));
-                let has_a_start = entry.init.is_some() && self.fits_an_entry(entry);
-                if has_a_start {
+                let fits = of.kind.ports != Ports::Lamps && self.fits_an_entry(entry);
+                if fits && entry.init.is_some() {
                     of.starts.push(k);
                 }
-                let is_looked_at = is_read || has_a_start || given.contains(&(index, k));
+                let is_looked_at = is_read || fits || given.contains(&(index, k));
                 let declared = match is_looked_at {
                     true => Some(self.type_of_a_port(entry)),
                     // What the device delivers there has the type, too.

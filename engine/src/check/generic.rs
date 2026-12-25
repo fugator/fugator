@@ -44,8 +44,7 @@ impl Checker<'_, '_> {
     fn case_of_an_option(&mut self, id: usize, of: Generic, args: &[usize]) -> Type {
         let line = self.line(id);
         let given: Vec<Type> = args.iter().map(|&arg| self.typ(arg)).collect();
-        let has_a_word = args.iter().any(|&arg| self.tree.keyword(arg).is_some());
-        let fits = args.len() == of.takes() && !has_a_word;
+        let fits = args.len() == of.takes();
         if !fits {
             self.report("E-AUFRUF-02", line);
             self.give_up(&given);

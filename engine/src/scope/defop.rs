@@ -726,6 +726,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             Some((head, args)) if self.may_be_a_type(node, head, args.len(), reading) => {
                 Declared::Untyped
             }
+            // The type of an entry of a declaration may still be open.
+            None if self.is_a_hole(node) && self.in_a_declaration(node) => Declared::Untyped,
             _ => {
                 reading.wrong.push(node);
                 Declared::Untyped

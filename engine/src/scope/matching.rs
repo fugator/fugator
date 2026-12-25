@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use super::definitions::Sort;
-use super::{Context, Frame, Hole, Role, Step, Walk};
+use super::{Context, Frame, Hole, NON_FINITE, Role, Step, Walk};
 use crate::civil;
 use crate::leaf::{self, Kind};
 use crate::library::Generic;
@@ -204,6 +204,11 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Reads the pattern of a branch and binds its names (MATCH-02), each once (MATCH-10).
     fn pattern(&mut self, branch: usize, pattern: usize, value: usize, frame: usize) -> Vec<usize> {
+        let leaves = (pattern..self.tree.end(pattern)).filter_map(|k| Some((k, self.leaf(k)?)));
+        let leaves: Vec<_> = leaves.collect();
+        for (node, text) in leaves {
+            self.leaf_of_a_pattern(node, text);
+        }
         let mut names = Vec::new();
         let mut before = HashSet::new();
         let mut todo = vec![pattern];
@@ -253,6 +258,16 @@ impl<'t, 'a> Walk<'t, 'a> {
             todo.extend(parts.iter().rev());
         }
         names
+    }
+
+    /// What stands in a pattern and is none may be no number either (READ-20), or one that no `Float` holds.
+    fn leaf_of_a_pattern(&mut self, node: usize, text: &str) {
+        match leaf::kind(text) {
+            Kind::NoNumber if self.in_a_declaration(node) => self.open_at(node, part::LIBRARY),
+            Kind::NoNumber => self.found("E-BLATT-01", self.line(node)),
+            Kind::Number if leaf::is_beyond_a_float(text) => self.open_at(node, NON_FINITE),
+            _ => {}
+        }
     }
 }
 

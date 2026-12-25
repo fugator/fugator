@@ -1283,9 +1283,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 return self.apart(node, &[], context);
             }
             kind => {
-                // One without a point is a `Float` only by its type (NUM-10).
-                let is_a_float = kind == Kind::Number && text.contains('.');
-                if is_a_float && !text.parse::<f32>().is_ok_and(f32::is_finite) {
+                if kind == Kind::Number && leaf::is_beyond_a_float(text) {
                     self.open_at(node, NON_FINITE);
                 }
                 self.out.roles[node] = Role::Literal;
@@ -1497,6 +1495,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.sources();
         self.devices();
         self.types_at_devices();
+        self.holes_in_declarations();
         self.stored();
         self.of_modules();
         self.effects();
