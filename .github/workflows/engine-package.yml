@@ -42,13 +42,9 @@ defaults:
 jobs:
   folder:
     if: ${{ !github.event.pull_request.draft }}
-    name: probe ${{ matrix.of }}
+    name: probe
     runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        of: [HEAD, bc962a278e0d6ba3f89fe77de71295dd6156c5c8]
-    timeout-minutes: 40
+    timeout-minutes: 70
     env:
       PYTHONUTF8: '1'
     steps:
@@ -72,8 +68,12 @@ jobs:
           rustc -vV
       - name: Build
         run: |
-          if [ "${{ matrix.of }}" != "HEAD" ]; then git checkout "${{ matrix.of }}" -- engine; fi
-          python probe/patch.py
-          cd engine/window && cargo build --release --locked 2>&1 | tail -3
+          for of in 682f265f 5d62adf9 8aef99a9 c93eb695 04ecd07f; do
+            git checkout -q $of -- engine
+            python probe/patch.py
+            touch engine/src/lib.rs engine/gpu/src/lib.rs engine/window/src/lib.rs
+            (cd engine/window && cargo build --release --locked 2>&1 | tail -2)
+            cp engine/target/window/release/fugator-window.exe $of.exe
+          done
       - name: Probe
-        run: python probe/run.py engine/target/window/release/fugator-window.exe
+        run: python probe/run.py 682f265f.exe 5d62adf9.exe 8aef99a9.exe c93eb695.exe 04ecd07f.exe

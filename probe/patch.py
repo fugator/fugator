@@ -4,7 +4,10 @@ def put(old, new):
     global s
     assert s.count(old) == 1, (s.count(old), old)
     s = s.replace(old, new)
-put("        let input = drawing.input.take_egui_input(&window);\n", """        let input = drawing.input.take_egui_input(&window);
+put("        let input = drawing.input.take_egui_input(&window);\n", """        let tp = Instant::now();
+        let polls = std::env::var_os("FUGATOR_PROBE_POLL").is_some();
+        if polls { let _ = drawing.device.poll(wgpu::PollType::wait_indefinitely()); }
+        let input = drawing.input.take_egui_input(&window);
         let t0 = Instant::now();
         let events = input.events.len();
 """)
@@ -18,8 +21,10 @@ put("        if let Some(frame) = drawing.frame() {\n", """        let t2 = Inst
             size = [frame.texture.width(), frame.texture.height()];
 """)
 put("        drawing.painter.let_go(&mut output.textures_delta);\n", """        let t4 = Instant::now();
+        if polls { let _ = drawing.device.poll(wgpu::PollType::wait_indefinitely()); }
+        let t5 = Instant::now();
         let ms = |a: Instant, b: Instant| (b - a).as_millis();
-        log(format!("frame {size:?} events {events} ui {} tess {} wait {} paint {} triangles {triangles} meshes {}", ms(t0, t1), ms(t1, t2), ms(t2, t3), ms(t3, t4), primitives.len()));
+        log(format!("frame {size:?} events {events} ui {} tess {} wait {} paint {} triangles {triangles} meshes {} light {} drawn {}", ms(t0, t1), ms(t1, t2), ms(t2, t3), ms(t3, t4), primitives.len(), ms(tp, t0), ms(t4, t5)));
         drawing.painter.let_go(&mut output.textures_delta);
 """)
 put("        let drawing = self.drawing.as_mut();\n        let answer", """        if !matches!(event, WindowEvent::RedrawRequested) { log(format!("event {event:?}").chars().take(150).collect()); }
