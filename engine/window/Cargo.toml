@@ -1,0 +1,28 @@
+# The part of the engine that opens a window, and the only one that depends on egui, egui-winit, winit (ADR-0154
+# sentence 4) and egui_tiles (ADR-0163 sentence 2). A workspace of its own with its own Cargo.lock, so what stands beside
+# it builds without them.
+[package]
+name = "fugator-window"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace]
+
+# No other crate from outside without a decision (ADR-0059 sentence 2, ADR-0117 sentence 2, ADR-0154 sentences 1 to 5,
+# ADR-0163 sentence 2).
+# Two features stay off, because what they bring has a licence that is not on the list (ADR-0083): `default_fonts` of egui
+# and `clipboard` of egui-winit.
+[dependencies]
+egui = { version = "0.38.1", default-features = false }
+egui_tiles = { version = "0.19.0", default-features = false }
+egui-winit = { version = "0.38.1", default-features = false }
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "vulkan", "dx12", "metal"] }
+# The engine, and the part of it that computes on the GPU.
+fugator = { path = ".." }
+fugator-gpu = { path = "../gpu" }
+
+[lints.rust]
+unsafe_code = "forbid"          # ADR-0059 sentence 3: the build fails at every block unsafe

@@ -50,6 +50,7 @@ pub mod mcp;
 mod meaning;
 mod message;
 mod module;
+pub mod movable;
 mod network;
 mod nodes;
 mod noise;

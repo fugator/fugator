@@ -8,6 +8,9 @@ list names with the number of an issue; where the model is not determined, the e
 value, no effect and no finding the model does not give. Beside it, [gpu/](gpu/README.md) computes
 on the GPU what this part already computes on the CPU
 ([ADR-0119](../docs/decisions/ADR-0119.md)): so far the texels of a raster and the elements of a pool.
+[window/](window/README.md) shows a program that performs in a window, with its Controls and triggers
+([ADR-0153](../docs/decisions/ADR-0153.md)). [package/](package/README.md) makes a folder of
+it that starts on Windows with a double click.
 
 Nothing in this folder says anything about Fuga or Fugator; that stands in the vault `docs/`
 ([ADR-0055](../docs/decisions/ADR-0055.md)). The rules for the code here are `AGENTS.md` rules 26
@@ -540,6 +543,7 @@ src/effect.rs, src/time.rs, src/identity.rs
 src/shown.rs          a value and an effect as text, as the model shows them
 src/project.rs        a program out of several files, and in which of them a line of it stands
 src/picture.rs        a value as a picture, and that as a PNG
+src/movable.rs        the Controls and triggers of a program, for whoever shows them
 src/play.rs           a program that runs on while values and new versions come in, and its recording
 src/command.rs        what one can ask the engine for: data in, data out
 src/json.rs           data as JSON
@@ -554,8 +558,9 @@ tests/                relations every answer keeps, whatever the program (AGENTS
                       tests/shared/ programs that the tests of gpu/ use too
 conformance/          the comparison with the model, on whole and on broken programs, and the lists of
                       reasons to stop
-gpu/                  the part that computes on the GPU, a workspace of its own and the only one with
-                      crates from outside (ADR-0117)
+gpu/                  the part that computes on the GPU, a workspace of its own (ADR-0117)
+window/               the part that opens a window, a workspace of its own too (ADR-0154); only these
+                      two have crates from outside
 deny.toml             the licences those crates may carry (ADR-0083)
 ```
 

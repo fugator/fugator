@@ -1,0 +1,19 @@
+; Ringe laufen nach außen. Zum Anfangen: alle Regler einmal bewegen.
+(Trigger blitz)
+(Control tempo      :default 1.0   :range [0 4])
+(Control ringe      :default 6     :range [1 20])
+(Control licht      :default 0.8   :range [0 1] :slew 0.3)
+(Control umgekehrt  :default false)
+
+(let [lauf  (+ (prev lauf 0.0) (* 0.6 (control tempo) (seconds tick-dt)))
+      zahl  (float (control ringe))
+      hell  (if (fired? blitz) 1.0 (* 0.92 (prev hell 0.0)))
+      dreht (control umgekehrt)
+      staerke (control licht)]
+  (generate (rel 1.0)
+    (fn [p]
+      (let [x (- p.uv.x 0.5)
+            y (* 0.5625 (- p.uv.y 0.5))
+            r (sqrt (+ (* x x) (* y y)))
+            w (* staerke (abs (- (* 2.0 (fract (- (* r zahl) lauf))) 1.0)))]
+        (+ hell (if dreht (- 1.0 w) w))))))
