@@ -667,11 +667,12 @@ impl<'a> Walk<'_, 'a> {
         })
     }
 
-    /// The types in the payloads of all the cases of an enum of the program, as they are written.
+    /// The types in the payloads of the cases of an enum of the program, as they are written, in any order.
     fn payloads(&self, name: &str) -> Option<Vec<usize>> {
         self.first_of(name, Sort::Enum, |node| {
             let written = self.tree.enum_parts(self.tree.children(node))?;
-            let parts = written.parts.iter().flat_map(|(_, parts)| parts);
+            let last = self.last_of_each_name(&written);
+            let parts = last.values().flat_map(|&case| &written.parts[case].1);
             Some(parts.map(|&part| self.payload_part(part)).collect())
         })
     }

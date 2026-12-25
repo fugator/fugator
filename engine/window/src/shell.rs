@@ -26,8 +26,11 @@ use crate::{fonts, report};
 /// How large the window is at first, in points.
 const SIZE: LogicalSize<f64> = LogicalSize::new(1280.0, 720.0);
 
-/// How long it waits before it looks for a GPU again after one went.
+/// How long it waits before it looks for a GPU again after one went, or for the screen after that took no frame.
 const PAUSE: Duration = Duration::from_millis(500);
+
+/// How long it waits for a GPU that still draws the last frame, before it looks what else there is to do.
+const MOMENT: Duration = Duration::from_millis(50);
 
 /// How long the window waits for the GPU that it lost, before it takes any other. A driver that starts anew needs a
 /// moment, and the next one may be made of software, with which the window would stay.
@@ -354,7 +357,15 @@ impl Shell {
         let Some(drawing) = &mut self.drawing else {
             return;
         };
-        if let Some(Stage { desk, performer }) = &mut self.stage
+        // A GPU that is slow, as one made of software, gets no more to do than it can show. What one does with the mouse
+        // and the keys does not wait for it, so the desk goes on also where it takes no frame yet.
+        let is_busy = drawing.painter.is_busy(MOMENT);
+        let frame = match is_busy {
+            true => None,
+            false => drawing.frame(),
+        };
+        if frame.is_some()
+            && let Some(Stage { desk, performer }) = &mut self.stage
             && let Some(latest) = performer.latest()
         {
             desk.takes(&latest);
@@ -373,7 +384,7 @@ impl Shell {
         // Not only when the window is closed, as it could end otherwise.
         self.kept.keep(&self.areas, &drawing.context);
         let mut leaves = false;
-        if let Some(Stage { desk, performer }) = &mut self.stage {
+        if let Some(Stage { performer, .. }) = &mut self.stage {
             for of in asked {
                 match of {
                     Asked::Line(line) => performer.send(line),
@@ -381,10 +392,6 @@ impl Shell {
                     Asked::Again => performer.again(),
                     Asked::Programs => leaves = true,
                 }
-            }
-            if self.is_alone != desk.is_alone() {
-                self.is_alone = desk.is_alone();
-                window.set_fullscreen(self.is_alone.then_some(Fullscreen::Borderless(None)));
             }
         }
         drawing
@@ -395,7 +402,7 @@ impl Shell {
         let pixels_per_point = output.pixels_per_point;
         let primitives = drawing.context.tessellate(output.shapes, pixels_per_point);
         drawing.painter.take(&mut output.textures_delta);
-        if let Some(frame) = drawing.frame() {
+        if let Some(frame) = frame {
             let view = frame.texture.create_view(&Default::default());
             let target = Target {
                 view: &view,
@@ -405,8 +412,18 @@ impl Shell {
             drawing.painter.paint(target, &primitives);
             window.pre_present_notify();
             drawing.painter.present(frame);
+        } else {
+            let pause = if is_busy { Duration::ZERO } else { PAUSE };
+            self.next = Instant::now().checked_add(pause);
         }
         drawing.painter.let_go(&mut output.textures_delta);
+        // The frame has the size that the window had until now.
+        if let Some(Stage { desk, .. }) = &self.stage
+            && self.is_alone != desk.is_alone()
+        {
+            self.is_alone = desk.is_alone();
+            window.set_fullscreen(self.is_alone.then_some(Fullscreen::Borderless(None)));
+        }
         if leaves {
             self.stage = None;
             self.is_named();
