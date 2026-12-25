@@ -8,11 +8,10 @@
 //! The width of a word follows from its number of characters, as in a font whose characters are all
 //! as wide. No font is read for it, so the same text gives the same graph everywhere.
 
+use super::look::{SMALL, WIDE};
 use super::{Entry, Kind, Node};
 
-/// How wide a character of the head and of the small words is, and how high their lines are.
-const WIDE: f64 = 7.8;
-const SMALL: f64 = 6.2;
+/// How high a line of the head and one of the small words is.
 const LINE: f64 = 18.0;
 const SMALL_LINE: f64 = 14.0;
 

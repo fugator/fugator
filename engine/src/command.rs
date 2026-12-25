@@ -346,8 +346,7 @@ pub enum Told {
         /// The number of the first tick that it gives.
         from: usize,
         findings: Vec<Placed>,
-        /// Its text, the modules in it.
-        text: String,
+        project: Project,
         /// Whether a loss was confirmed.
         confirm: bool,
     },
@@ -718,7 +717,7 @@ impl Host for Stage<'_, '_, '_> {
                 let _ = self.tell(Told::Swapped {
                     from: usize::try_from(after + 1).unwrap_or(usize::MAX),
                     findings,
-                    text: project.text().to_string(),
+                    project,
                     confirm,
                 });
                 return;

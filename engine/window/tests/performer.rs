@@ -139,6 +139,11 @@ fn rehearsed(record: &str, ticks: usize) -> Vec<Option<Picture>> {
     pictures.collect()
 }
 
+/// Whether it tells that a performance of this text begins.
+fn begins(news: &News, text: &str) -> bool {
+    matches!(news, News::Begins(of) if of.text() == text)
+}
+
 /// What the window shows is what a rehearsal of the recording gives in the same tick, also behind a line that came in.
 #[test]
 fn a_recording_computes_what_was_shown() {
@@ -150,7 +155,7 @@ fn a_recording_computes_what_was_shown() {
     let least = first.number + 4;
     let behind = performance.until(|_, latest| latest.is_some_and(|of| of.number > least));
     let behind = behind.unwrap();
-    assert_eq!(performance.news[0], News::Begins(PROGRAM.to_string()));
+    assert!(begins(&performance.news[0], PROGRAM));
     let record = performance.closed();
     let pictures = rehearsed(&record, behind.number);
     for of in [first, behind] {
@@ -182,7 +187,7 @@ fn a_program_with_an_error_waits_for_the_next() {
         performance.told(|of| matches!(of, Told::Findings(all) if all.iter().any(|of| of.error)))
     );
     performance.saves(PROGRAM);
-    performance.until(|news, _| news.contains(&News::Begins(PROGRAM.to_string())));
+    performance.until(|news, _| news.iter().any(|of| begins(of, PROGRAM)));
     let latest = performance.until(|_, latest| latest.is_some()).unwrap();
     let record = performance.closed();
     assert!(record.starts_with(PROGRAM));
@@ -200,7 +205,7 @@ fn after_a_stop_another_one_begins() {
     let mut performance = Performance::of("stops", &stops);
     performance.until(|news, _| matches!(news.last(), Some(News::Ended(_))));
     performance.saves(PROGRAM);
-    performance.until(|news, _| news.contains(&News::Begins(PROGRAM.to_string())));
+    performance.until(|news, _| news.iter().any(|of| begins(of, PROGRAM)));
     let latest = performance.until(|_, latest| latest.is_some()).unwrap();
     let second = performance.folder.join("record-2.fuga");
     let second = std::fs::read_to_string(second).unwrap();
@@ -221,7 +226,7 @@ fn a_program_begins_anew_when_asked() {
     performance.news.clear();
     performance.performer.again();
     performance.until(|news, _| matches!(news.last(), Some(News::Ended(_))));
-    assert_eq!(performance.news[0], News::Begins(stops));
+    assert!(begins(&performance.news[0], &stops));
     // It is read anew, so where its file is gone that is told, and it can still come back.
     std::fs::remove_file(&performance.call.program).unwrap();
     performance.news.clear();

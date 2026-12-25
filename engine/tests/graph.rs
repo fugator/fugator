@@ -55,6 +55,9 @@ const FORMS: &[&str] = &[
     "(+ E E E)",
     "(if E E E)",
     "(if N 1 N)",
+    "(cond (E E) (E E) :else E)",
+    "(cond (E N) (N 1) :else N)",
+    "(cond (E E) E :then E :else E (E E))",
     "(every-when E E)",
     "(reset-when E E E)",
     "(own E :b E)",
@@ -624,6 +627,87 @@ fn shape(text: &str) -> Vec<String> {
     nodes.chain(wires).collect()
 }
 
+/// The wires of a node are those by which its value goes to where it is used and what it takes comes from where that is
+/// made, also through the edges of regions; and each stands there once.
+#[test]
+fn the_wires_of_a_node_go_through_edges() {
+    let mut through = 0;
+    with_each(|text, graph| {
+        let of_node: Vec<Vec<usize>> = (0..graph.nodes.len()).map(|k| graph.wires_of(k)).collect();
+        for of in &of_node {
+            assert!(of.is_sorted_by(|a, b| a < b), "{of:?} in\n{text}");
+        }
+        let into = |end: End| graph.wires.iter().position(|wire| wire.to == end);
+        for (k, wire) in graph.wires.iter().enumerate() {
+            let made = origin(graph, wire.from);
+            if let End::Output(node) = made {
+                assert!(of_node[node].contains(&k), "{wire:?} in\n{text}");
+            }
+            // All the way back from where it is used.
+            let End::Input(node, _) = wire.to else {
+                continue;
+            };
+            let mut end = wire.from;
+            assert!(of_node[node].contains(&k), "{wire:?} in\n{text}");
+            while end != made {
+                let before = into(end).expect("a wire goes through it");
+                assert!(of_node[node].contains(&before), "{wire:?} in\n{text}");
+                end = graph.wires[before].from;
+                through += 1;
+            }
+        }
+    });
+    assert!(through > 500, "{through}");
+}
+
+/// COND-04: a `cond` with one case is drawn as the `if` that it stands for: a single node where its values are names or
+/// stand in the text, else a region with the same branches. And each further case is one more of them.
+#[test]
+fn a_cond_is_drawn_as_an_if() {
+    let drawn = |text: &str, title: &str| {
+        let graph = of_text(text).expect("a text that can be read");
+        let form = graph.nodes.iter().position(|node| node.title == title);
+        let form = &graph.nodes[form.expect("the form")];
+        let inputs = form.inputs.iter().map(|of| of.name.clone());
+        let branches = form.inner.iter().map(|&k| &graph.nodes[k]);
+        let branches = branches.filter(|node| node.kind == Kind::Branch);
+        let branches = branches.map(|node| (node.title.clone(), node.region, node.gives));
+        let branches: Vec<(String, bool, bool)> = branches.collect();
+        (form.region, inputs.collect::<Vec<_>>(), branches)
+    };
+    for (then, last) in [
+        ("a", "0.5"),
+        ("a", "b"),
+        ("(g a)", "b"),
+        ("1", "(g b)"),
+        ("(g a)", "(h b)"),
+    ] {
+        let with = |text: &str| format!("(let [a (f now) b (g a)] {text})");
+        let one = drawn(&with(&format!("(if (< a b) {then} {last})")), "if");
+        let other = drawn(
+            &with(&format!("(cond ((< a b) {then}) :else {last})")),
+            "cond",
+        );
+        assert_eq!((one.0, &one.2), (other.0, &other.2), "{then} {last}");
+        let more = with(&format!(
+            "(cond ((< a b) {then}) ((< b a) {then}) :else {last})"
+        ));
+        let more = drawn(&more, "cond");
+        match one.0 {
+            // The condition of a case leads to its branch.
+            true => {
+                let twice = [&one.2[..1], &one.2[..]].concat();
+                assert_eq!((more.0, more.2), (true, twice));
+            }
+            false => {
+                assert_eq!(one.1, other.1);
+                let twice = [&one.1[..2], &one.1[..]].concat();
+                assert_eq!((more.0, more.1), (false, twice));
+            }
+        }
+    }
+}
+
 /// LET-02, LET-03, EACH-13, FN-01, MATCH-01: a name means the innermost that is bound around it, so
 /// another name for it changes no wire.
 #[test]
@@ -1016,6 +1100,10 @@ fn an_operator_keeps_state_where_the_checker_says_so() {
         "(if (= x 1) (e x) 0)",
         "(if (= (e x) 1) 1 0)",
         "(if (= x 1) (k x) (i x))",
+        "(cond ((= x 1) (e x)) :else 0)",
+        "(cond ((= (e x) 1) 1) :else 0)",
+        "(cond ((= x 1) 1) ((= (e x) 2) 1) :else 0)",
+        "(cond ((= x 1) 1) :else (e x))",
         "(reset-when (= x 1) (i x))",
         "(let [g (fn [y] (+ y 1))] (g x))",
         "(let [l (for-each [y [1 2]] (i y))] x)",
@@ -1096,6 +1184,8 @@ fn state_is_what_the_rules_call_a_cell() {
         "(let [f (fn [y] (if c (e y) 0))] (f 1))",
         "(for-each [y xs] (prev y 0))",
         "(if c 0 (e x))",
+        "(cond (c 0) (c (e x)) :else 1)",
+        "(cond (c 0) :else (e x))",
         "(k x)",
     ] {
         assert_eq!(state(body), state("(prev x 0)"), "{body}");
@@ -1107,6 +1197,7 @@ fn state_is_what_the_rules_call_a_cell() {
         "(entered?)",
         "(e x)",
         "(if (entered?) x 0)",
+        "(cond (c x) ((entered?) x) :else 0)",
         "(match (e x) (_ 1))",
         "(for-each [y (g (e x))] y)",
         "(port w q)",
