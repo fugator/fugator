@@ -30,7 +30,7 @@ impl Movable {
         let text = program.text;
         let read = read_as_far(text).ok()?.ok()?;
         let pairs = apart::Names::of(&read);
-        let read = read.with_pairs_apart(&pairs).ok()?;
+        let read = read.with_pairs_apart(&pairs);
         let written = module::read(text, &read, None).ok()?;
         let version = version(text, &read, &written, program.size, None).ok()?;
         passed(

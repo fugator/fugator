@@ -58,7 +58,11 @@ pub(super) fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
             | Role::Send { .. }
             | Role::Save { .. } => usize::MAX,
             ref role if role.cells() > 0 => usize::MAX,
-            Role::Fade { ref branches, .. } if branches.iter().any(|&k| watched[k]) => usize::MAX,
+            Role::Fade { ref branches, .. } | Role::Match { ref branches, .. }
+                if branches.iter().any(|&k| watched[k]) =>
+            {
+                usize::MAX
+            }
             Role::Prev {
                 target: Target::Name(used),
                 ..
@@ -133,8 +137,8 @@ fn through_calls(scoped: &Scoped, eager: &mut [bool]) {
         return;
     }
     // Each place that names an operator, with the one it names, and each `(entered?)`, in the order
-    // of their nodes, and whether each lies where a bit of its own holds: in the branch of an `if` or
-    // the body of a `for-each`, an `every-when` or a `reset-when`.
+    // of their nodes, and whether each lies where a bit of its own holds: in the branch of an `if`, a `match` or
+    // an `xfade` or the body of a `for-each`, an `every-when` or a `reset-when`.
     let (mut names, mut bits) = (Vec::new(), Vec::new());
     let mut ends = vec![0; scoped.roles.len()];
     let mut end = 0;
@@ -143,7 +147,7 @@ fn through_calls(scoped: &Scoped, eager: &mut [bool]) {
             Role::If {
                 then, otherwise, ..
             } => ends[*then] = scoped.ends[*otherwise],
-            Role::Fade { branches, .. } => {
+            Role::Fade { branches, .. } | Role::Match { branches, .. } => {
                 for &branch in branches {
                     ends[branch] = scoped.ends[branch];
                 }

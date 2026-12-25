@@ -110,10 +110,10 @@ impl Declared {
 }
 
 /// Whether a port of an island carries this value where the model looks at it: it does not know the types of
-/// vectors, keywords and ids there.
+/// keywords and ids there.
 pub(crate) fn is_carried(value: &Value) -> bool {
     match value {
-        Value::Vector(_) | Value::Keyword(_) | Value::Id(_) => false,
+        Value::Keyword(_) | Value::Id(_) => false,
         Value::List(values)
         | Value::Case {
             payload: values, ..

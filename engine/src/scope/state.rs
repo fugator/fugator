@@ -3,8 +3,7 @@
 
 use std::collections::HashMap;
 
-use super::effect::top_of;
-use super::{Context, RASTER_SIGNATURES, Role, Step, Target, Walk, name_before, rates};
+use super::{Context, RASTER_SIGNATURES, Role, Step, Target, Walk, name_before};
 use crate::leaf::{self, Kind};
 use crate::library::{Head, constant};
 use crate::module;
@@ -90,42 +89,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.children(node, &children[1..], context);
     }
 
-    /// Notes those that stand where no expression does: each stands for its tree wherever the checker looks and no
-    /// binding has the name of its head.
-    pub(super) fn rewrites_beside_expressions(&mut self) {
-        let nodes = 0..self.tree.size();
-        let beside: Vec<usize> = nodes
-            .filter(|&node| self.tree.is_a_rewrite(node) && !self.out.rewrites.contains(&node))
-            .collect();
-        if beside.is_empty() {
-            return;
-        }
-        let hidden = self.hidden(false);
-        let is_read = |node: usize| {
-            !hidden[node] && !self.has_an_option_nobody_knows(top_of(self.tree, node))
-        };
-        let (in_patterns, others): (Vec<usize>, Vec<usize>) = beside
-            .iter()
-            .copied()
-            .filter(|&node| is_read(node))
-            .partition(|&node| self.is_in_a_pattern(node));
-        // An expression has a role: such a one means what a binding or a definition has.
-        let others = others.into_iter();
-        let others = others.filter(|&node| matches!(self.out.roles[node], Role::Other));
-        let others: Vec<usize> = others.collect();
-        let is_a_hold = |node: usize| self.tree.head(node) == Some("hold-when");
-        let is_a_case = |node: usize| {
-            (self.tree.parent(node)).is_some_and(|of| self.tree.head(of) == Some("defenum"))
-        };
-        let is_a_call = |node: usize| !matches!(self.out.roles[node], Role::Other | Role::Apply(_));
-        self.out.is_a_rewrite_called = (others.iter())
-            .any(|&node| is_a_hold(node) && is_a_case(node))
-            && (beside.iter()).any(|&node| is_a_hold(node) && is_a_call(node));
-        self.out
-            .rewrites
-            .extend(in_patterns.into_iter().chain(others));
-    }
-
     pub(super) fn is_in_a_pattern(&self, node: usize) -> bool {
         let mut around = std::iter::successors(Some(node), |&node| self.tree.parent(node));
         around.any(|node| {
@@ -202,59 +165,35 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// W-HINWEIS-21 at each `and` over an edge that is written by hand (STATE-17), and at each `(not (= a b))` over
     /// a change (STATE-18).
     pub(super) fn edges_by_hand(&mut self) {
-        // Where a type or a pattern stands, or in a form that is like a hole, no edge is computed, but the model
-        // reports it there, too.
-        let mut others = rates::misread(self.tree, &self.out, |head| matches!(head, "and" | "not"));
-        others.retain(|&node| {
-            rates::is_looked_at_by_the_model(self.tree, &self.out, node)
-                && match self.tree.head(node) {
-                    Some("not") => self.is_a_change_by_hand(node),
-                    _ => self.is_an_edge_by_hand(node, |arg| self.tree.head(arg) == Some("not")),
-                }
-        });
-        if let Some(&node) = others.first() {
-            self.unstated_at(node, part::FAULT);
-        }
         for node in 0..self.out.roles.len() {
+            let args = match self.out.roles[node] {
+                Role::Operator(Op::Library(Head::And) | Op::Not) => &self.tree.children(node)[1..],
+                _ => continue,
+            };
             let is_one = match self.out.roles[node] {
-                Role::Operator(Op::Not) => self.is_a_change_by_hand(node),
-                Role::Operator(Op::Library(Head::And)) => self.is_an_edge_by_hand(node, |arg| {
-                    matches!(self.out.roles[arg], Role::Operator(Op::Not))
-                }),
-                _ => false,
+                Role::Operator(Op::Not) => {
+                    let &[compared] = args else { continue };
+                    let parts = self.tree.children(compared);
+                    // A program that defines `=` has an error (E-NAME-04).
+                    self.tree.head(compared) == Some("=")
+                        && matches!(*parts, [_, one, other] if self.is_an_edge(one, other))
+                }
+                _ => {
+                    let negations = args
+                        .iter()
+                        .filter(|&&arg| matches!(self.out.roles[arg], Role::Operator(Op::Not)));
+                    let mut negated = negations.filter_map(|&arg| match *self.tree.children(arg) {
+                        [_, of] => Some(of),
+                        _ => None,
+                    });
+                    negated.any(|of| args.iter().any(|&arg| self.is_an_edge(arg, of)))
+                }
             };
             if !is_one {
                 continue;
             }
-            // DEFOP-31: a chain is the call that it writes, which the model does not see here.
-            let mut inside = node + 1..self.out.ends[node];
-            match inside.any(|k| self.tree.is_a_chain(k)) {
-                true => self.unstated_at(node, part::FAULT),
-                false => self.found("W-HINWEIS-21", self.line(node)),
-            }
+            self.found("W-HINWEIS-21", self.line(node));
         }
-    }
-
-    /// Whether this is a `(not (= a b))` over a change (STATE-18).
-    fn is_a_change_by_hand(&self, node: usize) -> bool {
-        let &[_, compared] = self.tree.children(node) else {
-            return false;
-        };
-        let parts = self.tree.children(compared);
-        // A program that defines `=` has an error (E-NAME-04).
-        self.tree.head(compared) == Some("=")
-            && matches!(*parts, [_, one, other] if self.is_an_edge(one, other))
-    }
-
-    /// Whether this is an `and` over an edge, of which one part is a `not` (STATE-17).
-    fn is_an_edge_by_hand(&self, node: usize, is_a_not: impl Fn(usize) -> bool) -> bool {
-        let args = &self.tree.children(node)[1..];
-        let negations = args.iter().filter(|&&arg| is_a_not(arg));
-        let mut negated = negations.filter_map(|&arg| match *self.tree.children(arg) {
-            [_, of] => Some(of),
-            _ => None,
-        });
-        negated.any(|of| args.iter().any(|&arg| self.is_an_edge(arg, of)))
     }
 
     /// Whether one of the two becomes the other where names `x` become `(prev x s)`.
@@ -306,21 +245,16 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// Whether two expressions are the same but for blanks, line breaks and comments. A chain is written in another way
-    /// than the calls that it stands for.
+    /// Whether two expressions are the same but for blanks, line breaks and comments.
     fn is_written_alike(&self, one: usize, other: usize) -> bool {
         let nodes = |of: usize| of..self.out.ends[of];
         let (one, other) = (nodes(one), nodes(other));
         one.len() == other.len() && one.zip(other).all(|(a, b)| self.is_alike_there(a, b))
     }
 
-    /// Whether two nodes are the same leaf, or the same bracket around as many parts, in a chain or not.
+    /// Whether two nodes are the same leaf, or the same bracket around as many parts.
     fn is_alike_there(&self, one: usize, other: usize) -> bool {
         let nodes = self.tree.nodes();
-        let in_a_chain = |node: usize| (nodes[node].chain().is_some(), self.tree.is_a_chain(node));
-        if in_a_chain(one) != in_a_chain(other) {
-            return false;
-        }
         match (&nodes[one].item, &nodes[other].item) {
             (Item::Leaf(a), Item::Leaf(b)) => a == b,
             (
@@ -401,7 +335,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         if let Some(scale) = scale {
             self.out.scales.insert(node, scale);
         }
-        delay.map_or(1, |value| self.counted(value).unwrap_or(0))
+        delay.map_or(1, |value| self.counted_or_to_come(value).unwrap_or(0))
     }
 
     /// An `Int` of at least 1 in the text: what a `pulse-every` and the `:delay` of a `readback` count to
@@ -410,7 +344,23 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.whole(node).filter(|&n| n > 0)
     }
 
-    /// The same, where 0 is one too.
+    /// The same where such a number may still come: a hole there leaves the call unfinished and is no error (HOLE-05).
+    pub(super) fn counted_or_to_come(&mut self, node: usize) -> Option<usize> {
+        self.is_to_come(node)
+            .then_some(1)
+            .or_else(|| self.counted(node))
+    }
+
+    /// Whether a hole stands where a call wants something written in the text (HOLE-05).
+    pub(super) fn is_to_come(&mut self, node: usize) -> bool {
+        let is_a_hole = self.is_a_hole(node);
+        if is_a_hole {
+            self.open_at(node, part::HOLES);
+        }
+        is_a_hole
+    }
+
+    /// What [`Walk::counted`] gives, where 0 is one too.
     pub(super) fn whole(&self, node: usize) -> Option<usize> {
         let text = self.leaf(node)?;
         let is_whole = leaf::kind(text) == Kind::Number && !text.contains(['.', '-']);

@@ -59,7 +59,7 @@ impl Scoped {
 
     /// The expression that a use of a name stands for, also through further names: the name itself where no `let`
     /// binds it.
-    pub(super) fn behind_a_use(&self, used: usize) -> usize {
+    pub(crate) fn behind_a_use(&self, used: usize) -> usize {
         let used = &self.uses[used];
         let binding = &self.bindings[used.binding];
         match self.roles[binding.form].is_let() {
@@ -205,7 +205,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         if let Some(meant) = self.binding_of(name, false) {
             self.out.under_unknown.push(Unseen {
-                leaf,
                 binding: meant.binding,
                 is_in_a_definition: false,
             });

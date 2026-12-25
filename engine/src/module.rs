@@ -14,8 +14,7 @@
 //!
 //! - [`UNREACHED`]: a module behind the first line `;; ---` without a `(module …)`: ADR-0075 does not
 //!   allow such a block.
-//! - [`part::FAULT`]: where the model does what a rule of the modules contradicts, also at two brackets of the
-//!   same tree where names of modules stand: it takes them for one name, although a bracket is none.
+//! - [`part::FAULT`]: where the model does what a rule of the modules contradicts.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -24,8 +23,8 @@ use std::rc::Rc;
 use crate::leaf::{self, Initial, Kind};
 use crate::op::Op;
 use crate::part;
-use crate::read::{self, Item, Tree};
-use crate::scope::{CORE_FORMS, LETTERS, TOP_LEVEL_FORMS};
+use crate::read::{self, Item, Tree, apart};
+use crate::scope::{self, CORE_FORMS, LETTERS, TOP_LEVEL_FORMS};
 use crate::{Finding, Texels, Value};
 
 /// The reason to stop at a block with a module that no `use` can reach.
@@ -64,7 +63,8 @@ const OF_THE_LIBRARY: [(&str, &str); 16] = [
          group-by sort-by sort reverse drop set-at contains? distinct points length-of is-none at at! \
          str format upper lower trim join split chars graphemes drop-last-grapheme parse-int \
          parse-float starts-with? pulse-every pulse-rate changed? first? rising falling time-true \
-         since-enter added removed history smooth debounce gather ease-in ease-out ease-in-out",
+         since-enter added removed history smooth debounce gather ease-in ease-out ease-in-out \
+         and-then delay first! get! last! oks raise",
     ),
     (
         "input",
@@ -95,11 +95,11 @@ const OF_THE_LIBRARY: [(&str, &str); 16] = [
 ];
 
 /// The built-in names that lie in no module of the library (LIB-02).
-const IN_NO_MODULE: &str = "now tick-dt merge Some None Option is became? hold-when";
+const IN_NO_MODULE: &str =
+    "now tick-dt merge Some None Option Ok Err Result Error is became? hold-when try catch";
 
 /// The built-in types and cases, which no definition hides (MOD-31).
-const BUILT_IN: &str =
-    "Int Float Bool String Keyword Unit Id List Fn Events Op Seq Option Ok Err Some None";
+const BUILT_IN: &str = "Int Float Bool String Keyword Unit Id List Fn Events Op Seq Option Result Error Ok Err Some None";
 
 /// The other names every module sees without a `use` (MOD-05): the core forms and the heads of the
 /// rewrites (kern 1.1, 1.2), what is built in (kern 1.3), and what decided text gives the library
@@ -111,18 +111,21 @@ const GIVEN: &str = "module use defop defrecord defenum definterface instance de
      iterate iterate-until iterate-all any all sum mean min-of max-of bounded pool event-id \
      id-of new-id hash hash-float random random2 random3 lerp retain Stored stored Save Keep \
      Moved readback generate fill pixels size-of rel vox select texel sample camera curve over mesh \
-     draw draw-strokes fit-curve rgba Result OscIn Serial AudioIn MidiIn Gpio Keyboard Touch \
-     Camera AudioOut DmxOut OscOut MidiOut Venue osc ok? ready? age";
+     draw draw-strokes fit-curve rgba cond OscIn Serial AudioIn MidiIn Gpio Keyboard Touch \
+     AudioOut DmxOut OscOut MidiOut Venue osc ok? ready? age";
 
 /// The interfaces that decided text gives the library.
 const INTERFACES: &str = "Eq Ord Hash Lerp";
+
+/// The types that decided text gives the library without saying in which module they lie (REC-14).
+const TYPES: &str = "GpuValue Texture Volume Pool Retained Curve Mesh Camera OscMessage";
 
 /// Whether a name is one of the library, so that a type, a case or an interface of the program may
 /// hide it (MOD-30).
 fn is_of_the_library(name: &str) -> bool {
     OF_THE_LIBRARY.iter().any(|(_, names)| holds(names, name))
         || holds(INTERFACES, name)
-        || matches!(name, "Result" | "OscMessage")
+        || holds(TYPES, name)
 }
 
 /// Whether every module sees the name without a `use` (MOD-05).
@@ -151,6 +154,15 @@ pub(crate) fn is_prefixed(word: &str) -> bool {
 /// The name as the program writes it, without the number of its module.
 pub(crate) fn written(name: &str) -> &str {
     name.split('{').next().unwrap_or(name)
+}
+
+/// A form as the program writes it, without the number of a module at any name in it.
+pub(crate) fn unnumbered(form: &str) -> String {
+    let mut parts = form.split('{');
+    let first = parts.next().unwrap_or_default().to_string();
+    parts.fold(first, |written, part| {
+        written + part.split_once('}').map_or("", |(_, behind)| behind)
+    })
 }
 
 /// A word as the program writes it, without the number of a module in it: the name before a path of
@@ -510,22 +522,65 @@ pub(crate) fn is_a_library(name: &str) -> bool {
     OF_THE_LIBRARY.iter().any(|of| of.0 == name)
 }
 
-/// What the tree of a bracket holds, in the order of the text, whatever stands between its leaves.
-fn parts_of(bracket: &str) -> Vec<String> {
-    let tree = read::read(bracket).expect("it stands in a text that is read");
-    let of = |node: &read::Node<'_>| match &node.item {
-        Item::Leaf(leaf) => leaf.to_string(),
-        Item::Seq { bracket, children } => format!("{bracket:?} {}", children.len()),
-    };
-    tree.nodes().iter().map(of).collect()
-}
-
 /// Reads the modules of a text (MOD-33). With `value` the last form is the value of a script and no part of the
 /// program: the module of this number in the block reads it.
 pub(crate) fn read(
     text: &str,
     tree: &Tree<'_>,
     value: Option<usize>,
+) -> Result<Written, &'static str> {
+    read_with(text, tree, value, false)
+}
+
+/// The tree of a text with every chain of `|>` written out as the calls it stands for (DEFOP-31). What a word names
+/// hangs on its place in its call, and what is a chain on the names: so they are looked for, also in the expressions
+/// that belong to no program (MOD-25), until there is none. Which names a pair gives that is taken apart (DATA-04), only
+/// a tree says in which it is written out: there they are looked for.
+pub(crate) fn without_chains<'a>(
+    text: &str,
+    mut tree: Tree<'a>,
+    value: Option<usize>,
+) -> Result<Tree<'a>, &'static str> {
+    let is_an_arrow = |tree: &Tree<'_>, node: usize| tree.leaf(node) == Some("|>");
+    while (0..tree.size()).any(|node| is_an_arrow(&tree, node)) {
+        let pairs = apart::Names::of(&tree);
+        let written = tree.clone().with_pairs_apart(&pairs);
+        let read = read_with(text, &written, value, true)?;
+        let program = read.tree(&written);
+        let forms = read.tops.len() - usize::from(value.is_some());
+        let program = program.with_values_behind(forms);
+        let tops: Vec<usize> = (program.tops().iter().chain(program.values()).copied()).collect();
+        let in_the_text = |node: usize| {
+            let place = tops.partition_point(|&top| top <= node) - 1;
+            read.tops[place] + node - tops[place]
+        };
+        let chains = scope::chains(&program, &read.modules);
+        // Each arrow stands once in both, at its place in the text.
+        let place = |tree: &Tree<'_>, node: usize| tree.nodes()[node].range().start;
+        let heads = chains.into_iter().map(in_the_text);
+        let heads = heads.filter_map(|chain| written.children(chain).first());
+        let heads: HashSet<usize> = heads.map(|&head| place(&written, head)).collect();
+        let arrows = (0..tree.size()).filter(|&node| is_an_arrow(&tree, node));
+        let chains = arrows.filter(|&node| heads.contains(&place(&tree, node)));
+        let chains: HashSet<usize> = chains.filter_map(|node| tree.parent(node)).collect();
+        if chains.is_empty() {
+            break;
+        }
+        let mut stages = chains.iter().flat_map(|&chain| &tree.children(chain)[2..]);
+        if stages.any(|&stage| tree.is_misread(stage)) {
+            return Err(part::FAULT);
+        }
+        tree = tree.chains_written_out(&chains);
+    }
+    Ok(tree)
+}
+
+/// The modules of a text, with `every` also the expressions of those behind the root.
+fn read_with(
+    text: &str,
+    tree: &Tree<'_>,
+    value: Option<usize>,
+    every: bool,
 ) -> Result<Written, &'static str> {
     let view = View { tree };
     let values = usize::from(value.is_some());
@@ -534,14 +589,6 @@ pub(crate) fn read(
     let signs = view.signs(&reached(&block));
     for m in &mut block {
         m.carried.retain(|of| !signs.contains(&of.node));
-    }
-    let used = block.iter().flat_map(|m| &m.uses);
-    let used = used.flat_map(|used| used.modules.iter().copied());
-    let names = block.iter().filter_map(|m| m.name).chain(used);
-    let brackets = names.filter(|name| name.starts_with(['(', '[', '{']));
-    let mut trees = HashSet::new();
-    if !brackets.map(parts_of).all(|parts| trees.insert(parts)) {
-        return Err(part::FAULT);
     }
     let program = reached(&block);
     let many = program.len() > 1;
@@ -572,9 +619,10 @@ pub(crate) fn read(
             program: &program,
             many,
         };
+        let names_derive = sight.brought.contains_key("derive") || names_derive(tree, &m.forms);
         for &form in &m.forms {
             // MOD-25: only the root has expressions.
-            if m.index > 0 && !view.is_definition(form) {
+            if m.index > 0 && !every && !view.is_definition(form, names_derive) {
                 dropped.push(form);
                 continue;
             }
@@ -619,15 +667,6 @@ pub(crate) fn read(
         }
     }
     out.tops.extend(behind);
-    let has_a_word = |of: &dyn Fn(&str) -> bool| {
-        let mut leaves = (0..tree.size()).filter_map(|node| tree.leaf(node));
-        leaves.any(of)
-    };
-    // Else each word is itself.
-    let are_told = many || !out.words.written.is_empty() || has_a_word(&is_prefixed);
-    if are_told && has_a_word(&|word| word == "|>") {
-        out.words = in_calls(tree, &out, (&program, &sights), reader.as_ref(), &unique);
-    }
     if out.words.has_a_fault {
         out.modules.unstated = Some(part::FAULT);
     }
@@ -790,88 +829,6 @@ impl<'v, 't, 'a> Reader<'v, 't, 'a> {
     }
 }
 
-/// What the words mean in the calls that the chains write out. By DEFOP-31 a chain says the same, but the model
-/// reads the words before it writes the chains out: so it takes the `h` of `(|> h (control))` for a value and that
-/// of `(|> 1 (Save h))` for the name of a declaration. Where a word means something else there than in the calls,
-/// it stands against the rule.
-fn in_calls(
-    tree: &Tree<'_>,
-    read: &Written,
-    (program, sights): (&[&Module<'_>], &[Sight<'_>]),
-    reader: Option<&(&Module<'_>, Sight<'_>)>,
-    unique: &HashSet<&str>,
-) -> Words {
-    let calls = read.tree(tree);
-    let calls = calls.chains_written_out();
-    let calls = calls.in_the_text();
-    let mut said = Words::default();
-    for (place, &top) in calls.tops().iter().enumerate() {
-        let number = read.modules.of.get(place).copied();
-        // What belongs to none is the value of a script.
-        let (module, sight) = match (number, reader) {
-            (Some(number), _) => (program[number], &sights[number]),
-            (None, Some((module, sight))) => (*module, sight),
-            (None, None) => continue,
-        };
-        let within = Within {
-            view: &View { tree: &calls },
-            module,
-            sight,
-            program,
-            many: program.len() > 1,
-        };
-        within.write(top, number.map(|_| unique), &mut said);
-    }
-    let mut out = Words {
-        has_a_fault: read.words.has_a_fault || said.has_a_fault,
-        ..Words::default()
-    };
-    // Where a word stands in the text, with what it is: one that takes a pair apart stands where its name does. What
-    // stands several times at one place, such as the names of a pair around an expression of `:key` and around the
-    // body, does so in the same order in both.
-    let place = |of: &read::Node<'_>| (of.range().start, of.written().to_string());
-    let nodes = tree.nodes().iter().enumerate();
-    let mut words: HashMap<_, Vec<usize>> = HashMap::new();
-    for (node, of) in nodes.rev() {
-        if matches!(of.item, Item::Leaf(_)) {
-            words.entry(place(of)).or_default().push(node);
-        }
-    }
-    for (node, of) in calls.nodes().iter().enumerate() {
-        let Item::Leaf(text) = of.item else {
-            continue;
-        };
-        let here = words.get_mut(&place(of)).and_then(Vec::pop);
-        let there = here.expect("a chain writes no word anew");
-        let (word, mark) = (said.written.remove(&node), said.unseen.get(&node).copied());
-        let in_the_text = (
-            read.words.written.get(&there),
-            read.words.unseen.get(&there),
-        );
-        // What no declaration has is none in either way, only of a `Save` nobody knows it; and only a word that begins
-        // with a capital letter does the model miss there as a value.
-        let is_none = || {
-            let is_missed = in_the_text.1.is_some_and(|mark| {
-                mark.unique || mark.prefixed || !text.starts_with(char::is_lowercase)
-            });
-            let form = calls.parent(node).and_then(|form| calls.call_of(form));
-            let is_asked = |call: &[usize]| {
-                let head = calls.leaf(call[0]).filter(|&head| head != "Save");
-                head.is_some_and(is_asking) && call.get(1) == Some(&node)
-            };
-            (&word, mark) == (&None, None)
-                && !is_missed
-                && !is_prefixed(text)
-                && !unique.contains(without_fields(text))
-                && form.is_some_and(is_asked)
-        };
-        out.has_a_fault |= in_the_text != (word.as_ref(), mark.as_ref()) && !is_none();
-        out.written.extend(word.map(|word| (there, word)));
-        out.unseen.extend(mark.map(|mark| (there, mark)));
-    }
-    out
-}
-
 /// The root and every module that `use` reaches from it, each once, in the order of the block
 /// (MOD-33, MOD-47).
 fn reached<'b, 'a>(block: &'b [Module<'a>]) -> Vec<&'b Module<'a>> {
@@ -896,12 +853,12 @@ fn reached<'b, 'a>(block: &'b [Module<'a>]) -> Vec<&'b Module<'a>> {
 }
 
 /// The name of a definition in the program: with the number of its module in braces, as well as a
-/// type, a case or an interface with the name of one of the library, which it hides (MOD-30). An
-/// island and a declaration keep their names (MOD-15), and so does what has the name of a core form (LET-10).
+/// type, a case or an interface with the name of one of the library, which it hides (MOD-30), or of a
+/// built-in one, from which the number tells it (MOD-31). An island and a declaration keep their names
+/// (MOD-15), and so does what has the name of a core form (LET-10).
 fn in_program(module: &Module<'_>, name: &str, sort: Sort, many: bool) -> String {
     let hides = matches!(sort, Sort::Type | Sort::Case | Sort::Interface)
-        && is_of_the_library(name)
-        && !is_built_in(name);
+        && (is_of_the_library(name) || is_built_in(name));
     if sort.is_unique() || CORE_FORMS.contains(&name) || !(many || hides) {
         name.to_string()
     } else {
@@ -1098,9 +1055,10 @@ impl<'t, 'a> View<'t, 'a> {
 
     /// Whether the form may stand on the top level of a module that is not the root (MOD-25):
     /// `module`, `use`, a definition or a declaration.
-    fn is_definition(&self, form: usize) -> bool {
-        let head = self.tree.head(form);
-        head.is_some_and(|head| TOP_LEVEL_FORMS.contains(&head))
+    fn is_definition(&self, form: usize, names_derive: bool) -> bool {
+        // A native operator is one, too, and no part of the engine yet.
+        is_a_definition(self.tree, form, names_derive)
+            || self.tree.head(form) == Some("defnative")
             || is_a_declaration(self.tree, form)
     }
 
@@ -1770,7 +1728,7 @@ impl<'a> Within<'_, '_, 'a> {
         }
         let others = self.program.iter().filter(|u| u.index != self.module.index);
         match self.elsewhere(word, others, &sight.unique) {
-            Some(_) if is_a_head => (word.into(), hidden.map(|_| Why::Head)),
+            Some(_) if is_a_head && hidden.is_some() => (word.into(), Some(Why::Head)),
             Some((name, _)) => (name.into(), hidden),
             None => (word.into(), None),
         }
@@ -1866,10 +1824,31 @@ pub(crate) fn without_a_prefix(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
+/// Whether a form on the top level of a program is a definition of it, a `module` or a `use` (TICK-03). A `defop` named
+/// `derive` hides that word (LET-11): [`names_derive`].
+pub(crate) fn is_a_definition(tree: &Tree<'_>, form: usize, names_derive: bool) -> bool {
+    match tree.head(form) {
+        Some("derive") => !names_derive,
+        head => head.is_some_and(|head| TOP_LEVEL_FORMS.contains(&head)),
+    }
+}
+
+/// Whether a `defop` in one of these forms has the name `derive`.
+pub(crate) fn names_derive(tree: &Tree<'_>, forms: &[usize]) -> bool {
+    let is_its_name = |node: usize| match tree.call_of(node) {
+        Some(&[head, name, ..]) => {
+            tree.leaf(head) == Some("defop") && tree.name(name) == Some("derive")
+        }
+        _ => false,
+    };
+    let mut inside = forms.iter().flat_map(|&form| form..tree.end(form));
+    inside.any(is_its_name)
+}
+
 /// Whether it is a declaration (TICK-05): its head is a name with a capital letter first, also behind the
 /// prefix of a module.
 pub(crate) fn is_a_declaration(tree: &Tree<'_>, form: usize) -> bool {
-    let head = tree.head(form).filter(|_| !tree.is_a_chain(form));
+    let head = tree.head(form);
     let head = head.filter(|head| leaf::kind(head) == Kind::Name);
     head.is_some_and(|head| without_a_prefix(head).starts_with(char::is_uppercase))
 }

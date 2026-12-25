@@ -1,12 +1,12 @@
 //! Lists, pools and the operations over collections (`64-collections`): the elements of a list have one
 //! type (COLL-05), a function is no element (FN-27), and what each operation takes and gives.
 
-use super::types::{ANY, About, BOOL, FLOAT, INT, Left, Name, Type};
+use super::types::{ANY, BOOL, FLOAT, INT, Left, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::collection::{Operation, PoolKind};
 use crate::part::FAULT;
-use crate::scope::{Declared, Dimensions, Holder, Parts};
+use crate::scope::{Declared, Dimensions, Holder, Parts, Role};
 
 impl Checker<'_, '_> {
     /// A list that is written out.
@@ -16,9 +16,8 @@ impl Checker<'_, '_> {
             [] => self.types.left(line, Left::Empty),
             _ => self.types.var(line),
         };
-        for &item in items {
-            let got = self.typ(item);
-            if self.expect(element, got, item, MISFIT) {
+        for (item, got, of) in self.as_one(items.iter().copied()) {
+            if self.expect(element, of, item, MISFIT) {
                 self.soon(Later::Held {
                     got,
                     node: item,
@@ -27,6 +26,18 @@ impl Checker<'_, '_> {
             }
         }
         self.types.list(element)
+    }
+
+    /// These expressions, whose types must be one, each with its type and with what that is where a hole in it has what
+    /// the others say (TYPE-34).
+    fn as_one(&mut self, items: impl Iterator<Item = usize>) -> Vec<(usize, Type, Type)> {
+        let types: Vec<(usize, Type)> = items.map(|item| (item, self.typ(item))).collect();
+        let whole = types.iter();
+        let whole = whole.fold(ANY, |whole, &(_, of)| self.types.completed(whole, of));
+        let types = types.into_iter();
+        types
+            .map(|(item, got)| (item, got, self.types.completed(got, whole)))
+            .collect()
     }
 
     /// `{k v …}` (DATA-09): its keys have one type, which is that of a key (DATA-08), and its values have one, which
@@ -38,9 +49,8 @@ impl Checker<'_, '_> {
                 [] => self.types.left(line, Left::Empty),
                 _ => self.types.var(line),
             };
-            for &item in items.iter().skip(side).step_by(2) {
-                let got = self.typ(item);
-                if self.expect(one, got, item, MISFIT) && side == 1 {
+            for (item, got, of) in self.as_one(items.iter().copied().skip(side).step_by(2)) {
+                if self.expect(one, of, item, MISFIT) && side == 1 {
                     self.soon(Later::Held {
                         got,
                         node: item,
@@ -50,10 +60,7 @@ impl Checker<'_, '_> {
             }
             one
         });
-        self.soon(Later::Key {
-            of: keys,
-            about: About::Call(id),
-        });
+        self.soon(Later::Key { of: keys, node: id });
         self.types.made(Name::Map, &[keys, values])
     }
 
@@ -151,6 +158,28 @@ impl Checker<'_, '_> {
         self.becomes(of, out, node);
     }
 
+    /// What the text of an operation lacks, whatever the types are: a value over an empty collection (COLL-49) or an end
+    /// (COLL-42).
+    pub(super) fn what_operations_lack(&mut self) {
+        let scoped = self.scoped;
+        for (id, role) in scoped.roles.iter().enumerate() {
+            let Role::Operation { of, args, options } = role else {
+                continue;
+            };
+            let has = |word| {
+                options
+                    .iter()
+                    .any(|&(k, _)| self.tree.leaf(k) == Some(word))
+            };
+            if of.needs_else() && !args.is_empty() && !has(of.options()[0]) {
+                self.found_there("E-SAMMLUNG-01", self.line(id));
+            }
+            if *of == Operation::IterateUntil && !has(of.options()[0]) {
+                self.found_there("E-SCHLEIFE-01", self.line(id));
+            }
+        }
+    }
+
     /// A call of an operation (COLL-01).
     pub(super) fn operation(
         &mut self,
@@ -159,21 +188,12 @@ impl Checker<'_, '_> {
         args: &[usize],
         options: &[(usize, usize)],
     ) -> Type {
-        let line = self.line(id);
         let given = |word: &str| {
             let of_the_word = |&&(k, _): &&(usize, usize)| self.tree.leaf(k) == Some(word);
             options.iter().find(of_the_word).map(|&(_, value)| value)
         };
         let words = of.options();
         let named: Vec<Option<usize>> = words.iter().map(|word| given(word)).collect();
-        // What the text shows: a value over an empty collection (COLL-49), an end (COLL-42), and no
-        // delegate (COLL-46).
-        if of.needs_else() && named[0].is_none() && !args.is_empty() {
-            self.found_there("E-SAMMLUNG-01", line);
-        }
-        if of == Operation::IterateUntil && named[0].is_none() {
-            self.found_there("E-SCHLEIFE-01", line);
-        }
         let more = of.is_aggregate() && args.len() == of.takes() + 1;
         let is_known = named.iter().flatten().count() == options.len();
         let lacks = of.needs_all() && named.contains(&None);
@@ -270,7 +290,17 @@ impl Checker<'_, '_> {
                 self.takes_and_gives(&[start, INT], start, delegate, args[2]);
                 self.are_steps(option);
                 match of {
-                    Operation::IterateAll => self.types.list(start),
+                    Operation::IterateAll => {
+                        // A function is no element of a list (FN-27).
+                        let stage = self.types.var(line);
+                        self.types.unify(stage, start);
+                        self.soon(Later::Held {
+                            got: start,
+                            node: args[0],
+                            element: Some(stage),
+                        });
+                        self.types.list(stage)
+                    }
                     _ => start,
                 }
             }
@@ -377,6 +407,11 @@ impl Checker<'_, '_> {
         node: usize,
         out: Type,
     ) {
+        if self.types.is_any(collection) {
+            // It may be on the GPU: what takes the value may say so.
+            self.at_end.push(Later::GivenUp(out));
+            return;
+        }
         let on_the_gpu = self.types.has_sides(collection)
             || self.types.name(collection) == Some(Name::Pool) && self.is_on_the_gpu(over);
         let of = match on_the_gpu {
@@ -412,10 +447,7 @@ impl Checker<'_, '_> {
         for of in [known, key_known] {
             self.soon(Later::NoFunction { of, node: id });
         }
-        self.soon(Later::Key {
-            of: key,
-            about: About::Call(id),
-        });
+        self.soon(Later::Key { of: key, node: id });
         let element = self.types.made(Name::Retained, &[known]);
         self.types.list(element)
     }
@@ -441,7 +473,10 @@ impl Checker<'_, '_> {
                 element
             }
             None => {
-                self.report("E-TYP-03", self.first_line(written));
+                // The type may still come (HOLE-05).
+                if !self.scoped.is_a_written_hole(self.tree, written) {
+                    self.report("E-TYP-03", self.line(written));
+                }
                 ANY
             }
         };

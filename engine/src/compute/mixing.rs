@@ -19,12 +19,13 @@ use super::kernel::{self, Around, At, Builder, Entered, NO_KERNEL};
 use super::lifted::{LERP, Texel, like_lanes, one_of, texels_of};
 use super::raster::AT_ONCE;
 use super::{Task, Walk, add, both, operators};
+use crate::check::LARGE_TYPES;
 use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Extent, Raster};
 use crate::library::Head;
 use crate::op::Op;
 use crate::part::FAULT;
-use crate::scope::{Declared, Dimensions, Parts, Role};
+use crate::scope::{Declared, Dimensions, Parts, Role, Scoped};
 
 /// What mixes two values of a type.
 #[derive(Clone)]
@@ -263,6 +264,74 @@ fn are_the_same(a: &Column, b: &Column, left: &mut usize) -> Result<Vec<bool>, &
     Ok(like_lanes(&a.data, &b.data, &lanes, true, left))
 }
 
+impl Mixer {
+    /// What mixes two values of this type; none where the library does it alone.
+    fn of(scoped: &Scoped, of: &Declared) -> Option<Mixer> {
+        let (way, of_rasters) = match (of, scoped.own_lerp(of)) {
+            (Declared::Raster(..), Some(method)) => (Way::Own(method), true),
+            (Declared::Raster(_, texel), None) => (way(scoped, texel, &mut BTreeMap::new()), false),
+            _ => (way(scoped, of, &mut BTreeMap::new()), false),
+        };
+        let has_a_part = !matches!(way, Way::Library);
+        has_a_part.then_some(Mixer { way, of_rasters })
+    }
+}
+
+/// What mixes two values of this type. No value of it need be there yet, so each type in it is looked at once.
+fn way(scoped: &Scoped, of: &Declared, known: &mut BTreeMap<usize, Way>) -> Way {
+    if let Some(method) = scoped.own_lerp(of) {
+        return Way::Own(method);
+    }
+    let of = match of {
+        Declared::Named(of) => *of,
+        // DATA-07.
+        Declared::Pair(parts) => return way_of(scoped, &parts[..], known),
+        _ => return Way::Library,
+    };
+    let Parts::Record(fields) = &scoped.types[of].parts else {
+        return Way::Library;
+    };
+    if let Some(way) = known.get(&of) {
+        return way.clone();
+    }
+    let way = way_of(scoped, fields, known);
+    known.insert(of, way.clone());
+    way
+}
+
+/// The same of two values with such fields.
+fn way_of(scoped: &Scoped, fields: &[Declared], known: &mut BTreeMap<usize, Way>) -> Way {
+    let ways = fields.iter().map(|field| way(scoped, field, known));
+    let ways: Rc<[Way]> = ways.collect();
+    match ways.iter().all(|way| matches!(way, Way::Library)) {
+        true => Way::Library,
+        false => Way::Fields(ways),
+    }
+}
+
+/// How many methods can mix two values of one type.
+const MOST_METHODS: usize = 1 << 16;
+
+/// The definitions of the methods that mix two values of this type, one for each part, in their order (IFACE-28).
+pub(super) fn methods(scoped: &Scoped, of: &Declared) -> Result<Vec<usize>, &'static str> {
+    let mut todo: Vec<Way> = Mixer::of(scoped, of).map(|of| of.way).into_iter().collect();
+    let mut out = Vec::new();
+    while let Some(way) = todo.pop() {
+        match way {
+            Way::Library => {}
+            Way::Own(method) => out.push(method),
+            Way::Fields(ways) => {
+                let with_a_part = ways.iter().filter(|way| !matches!(way, Way::Library));
+                todo.extend(with_a_part.rev().cloned());
+            }
+        }
+        if out.len() + todo.len() > MOST_METHODS {
+            return Err(LARGE_TYPES);
+        }
+    }
+    Ok(out)
+}
+
 impl Walk<'_, '_, '_> {
     /// What mixes the values at this node, by what its type stands for; none where the library does it alone.
     pub(super) fn mixer(
@@ -270,14 +339,7 @@ impl Walk<'_, '_, '_> {
         node: usize,
         stands_for: impl Fn(&Declared) -> Declared,
     ) -> Option<Mixer> {
-        let of = stands_for(self.typed.mixed.get(&node)?);
-        let (way, of_rasters) = match (&of, self.scoped.own_lerp(&of)) {
-            (Declared::Raster(..), Some(method)) => (Way::Own(method), true),
-            (Declared::Raster(_, texel), None) => (self.way(texel, &mut BTreeMap::new()), false),
-            _ => (self.way(&of, &mut BTreeMap::new()), false),
-        };
-        let has_a_part = !matches!(way, Way::Library);
-        has_a_part.then_some(Mixer { way, of_rasters })
+        Mixer::of(self.scoped, &stands_for(self.typed.mixed.get(&node)?))
     }
 
     pub(super) fn mixer_at(&self, (instance, node): Key) -> Option<Mixer> {
@@ -288,37 +350,6 @@ impl Walk<'_, '_, '_> {
     pub(super) fn way_of_the_texels(&self, at: Key) -> Way {
         let mixer = self.mixer_at(at);
         mixer.map_or(Way::Library, |mixer| mixer.way)
-    }
-
-    /// What mixes two values of this type. No value of it need be there yet, so each type in it is looked at once.
-    fn way(&self, of: &Declared, known: &mut BTreeMap<usize, Way>) -> Way {
-        if let Some(method) = self.scoped.own_lerp(of) {
-            return Way::Own(method);
-        }
-        let of = match of {
-            Declared::Named(of) => *of,
-            // DATA-07.
-            Declared::Pair(parts) => return self.way_of(&parts[..], known),
-            _ => return Way::Library,
-        };
-        let Parts::Record(fields) = &self.scoped.types[of].parts else {
-            return Way::Library;
-        };
-        if let Some(way) = known.get(&of) {
-            return way.clone();
-        }
-        let way = self.way_of(fields, known);
-        known.insert(of, way.clone());
-        way
-    }
-
-    /// The same of two values with such fields.
-    fn way_of(&self, fields: &[Declared], known: &mut BTreeMap<usize, Way>) -> Way {
-        let ways: Rc<[Way]> = fields.iter().map(|field| self.way(field, known)).collect();
-        match ways.iter().all(|way| matches!(way, Way::Library)) {
-            true => Way::Library,
-            false => Way::Fields(ways),
-        }
     }
 
     /// A `lerp` or `mix` in which a method of the program has a part begins once its arguments are computed.

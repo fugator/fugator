@@ -617,15 +617,6 @@ impl<'t, 'a> Meanings<'t, 'a> {
         }
     }
 
-    /// Whether something around a name binds it: a `let`, a parameter, a pattern or an element.
-    pub(crate) fn is_bound(&self, node: usize) -> bool {
-        let any = self
-            .tree
-            .name(node)
-            .is_some_and(|name| self.bound.contains(name));
-        any && self.means(node) != Meaning::Free
-    }
-
     /// The names that this binder gives: itself, or those of the pair that it takes apart.
     pub(crate) fn names_in(&self, binder: usize) -> impl Iterator<Item = usize> + '_ {
         let parts = match self.tree.takes_apart(binder) {
@@ -756,7 +747,7 @@ mod tests {
         let meanings = Meanings::of(&tree);
         // The engine writes out what takes a pair apart. A name stands where it stood.
         let pairs = apart::Names::of(&tree);
-        let written = tree.clone().with_pairs_apart(&pairs).expect("no chain");
+        let written = tree.clone().with_pairs_apart(&pairs);
         let Ok(program) = module::read(text, &written, None) else {
             return 0;
         };

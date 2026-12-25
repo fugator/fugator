@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::effect::top_of;
-use super::{Context, Role, Walk};
+use super::{Context, Role, Walk, unknown};
 use crate::medium::Look;
 use crate::module::{self, Why};
 use crate::part;
@@ -81,7 +81,7 @@ impl Walk<'_, '_> {
         if names.is_empty() {
             return false;
         }
-        let hidden = self.hidden(false);
+        let hidden = self.hidden();
         (0..hidden.len()).any(|node| {
             let word = self.leaf(node).map(module::without_fields);
             word.is_some_and(|word| names.contains(word))
@@ -101,8 +101,7 @@ impl Walk<'_, '_> {
         }
         let (mut found, mut places) = (Vec::new(), HashSet::new());
         let used: HashSet<usize> = self.out.uses.iter().map(|of| of.node).collect();
-        let hidden = self.hidden(false);
-        let hidden_in_the_text = self.hidden(true);
+        let hidden = self.hidden();
         for (node, unseen) in unseen {
             let code = match unseen.why {
                 Why::Twice => "E-NAME-06",
@@ -142,21 +141,16 @@ impl Walk<'_, '_> {
                 continue;
             }
             if hidden[place] {
+                // One that cannot be read binds no name, so MOD-23 holds in it all the same (FIND-10).
                 let mut around = std::iter::successors(Some(place), |&of| self.tree.parent(of));
                 let unread = around.find(|&of| !hidden[of]);
                 let is_in_a_format =
                     unread.is_some_and(|form| self.tree.head(form) == Some("format-time"));
                 let word = self.leaf(node).unwrap_or("");
-                // The model looks where the word stands in the text, before a chain hands it on (DEFOP-31).
-                match hidden_in_the_text[place] {
-                    // One that cannot be read binds no name, so MOD-23 holds in it all the same (FIND-10).
-                    true if is_in_a_format && module::is_prefixed(word) => {
-                        if !self.is_bound_around(node, word) {
-                            found.push((code, self.line(node)));
-                        }
-                    }
-                    true if !is_in_a_format => {}
-                    _ => self.unstated_at(node, part::FAULT),
+                if is_in_a_format && !module::is_prefixed(word) {
+                    self.unstated_at(node, part::FAULT);
+                } else if is_in_a_format && !self.is_bound_around(node, word) {
+                    found.push((code, self.line(node)));
                 }
                 continue;
             }
@@ -175,9 +169,7 @@ impl Walk<'_, '_> {
                         parts.any(|&part| !self.tree.children(part).is_empty())
                     };
                     let is_a_top = form.is_some_and(|form| {
-                        self.tree.parent(form).is_none()
-                            && !self.tree.is_a_chain(form)
-                            && !holds_a_form(form)
+                        self.tree.parent(form).is_none() && !holds_a_form(form)
                     });
                     let around = self
                         .tree
@@ -229,7 +221,11 @@ impl Walk<'_, '_> {
             let is_itself = unseen.prefixed == module::is_prefixed(word);
             let beside = (!is_unique).then(|| self.is_defined_beside_the_top(word));
             if let Some(is_followed) = beside.flatten() {
-                if !(is_itself && is_followed && is_meant) {
+                // At the head of a declaration the model finds it, too.
+                let is_a_declaration =
+                    |form| self.tree.parent(form).is_none() && unknown::declares(self.tree, form);
+                let is_a_head = form.is_some_and(is_a_declaration);
+                if !(is_itself && is_followed && is_meant) || is_a_head {
                     self.unstated_at(node, part::FAULT);
                 }
                 continue;
@@ -293,33 +289,20 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// For each node, whether it stands in a form where the checker does not look; in the text the value of a
-    /// chain stands before the form that the chain hands it to.
-    pub(super) fn hidden(&self, in_the_text: bool) -> Vec<bool> {
+    /// For each node, whether it stands in a form where the checker does not look.
+    pub(super) fn hidden(&self) -> Vec<bool> {
         let ends = &self.out.ends;
         let mut hidden = vec![false; ends.len()];
         for node in 0..ends.len() {
             if let Role::Apart(parts) = &self.out.roles[node] {
                 let around = hidden[node];
                 hidden[node + 1..ends[node]].fill(true);
-                let handed = in_the_text.then(|| self.tree.value_of_a_stage(node));
-                for part in parts.iter().copied().chain(handed.flatten()) {
+                for &part in parts {
                     hidden[part..ends[part]].fill(around);
                 }
             }
         }
         hidden
-    }
-
-    /// What a chain hands to a form where the checker does not look.
-    pub(super) fn handed_on(&self) -> Vec<usize> {
-        let nodes = self.tree.nodes();
-        if nodes.iter().all(|node| node.chain().is_none()) {
-            return Vec::new();
-        }
-        let (hidden, hidden_in_the_text) = (self.hidden(false), self.hidden(true));
-        let is_handed = |&node: &usize| hidden[node] && !hidden_in_the_text[node];
-        (0..nodes.len()).filter(is_handed).collect()
     }
 
     /// Whether a definition, a `let`, a parameter or a pattern has its name at this node.

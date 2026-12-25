@@ -7,6 +7,7 @@
 use super::{Context, Frame, NON_FINITE, Role, Step, Walk};
 use crate::island::{Clock, Island, MAX_DT, SECOND};
 use crate::leaf::{self, Kind};
+use crate::part::ISLAND_RASTERS;
 use crate::time;
 
 /// The box of the model at what several machines make of an island.
@@ -30,7 +31,7 @@ const WORDS: [(&str, Option<&str>); 15] = [
     (":max-catchup", Some("overrun")),
     (":nan-guard", Some("non-finite")),
     (":phase", Some("phase")),
-    (":size", Some("island-rasters")),
+    (":size", Some(ISLAND_RASTERS)),
     (":runs-on", Some(CLUSTER)),
     (":placement", Some(CLUSTER)),
     (":reanchor", Some(CLUSTER)),
@@ -140,9 +141,7 @@ impl Walk<'_, '_> {
         let &[head, samples, of, rate] = self.tree.call_of(node)? else {
             return None;
         };
-        let is_one = self.leaf(head) == Some("block") && self.leaf(of) == Some(":of");
-        // What stands there is no expression, and so no chain.
-        if !is_one || self.tree.is_a_chain(node) {
+        if self.leaf(head) != Some("block") || self.leaf(of) != Some(":of") {
             return None;
         }
         Some(Clock {

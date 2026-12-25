@@ -65,8 +65,7 @@ impl<'a> Tree<'a> {
             let new = out.add(&open, of.line, of.from, item);
             if is_old {
                 let new = &mut out.nodes[new];
-                (new.written, new.chain) = (of.written, of.chain);
-                (new.unseen, new.whole) = (of.unseen, of.whole);
+                (new.written, new.unseen) = (of.written, of.unseen);
             }
             if is_a_bracket {
                 open.push(new);

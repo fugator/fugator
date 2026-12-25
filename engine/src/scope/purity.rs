@@ -114,7 +114,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         Place {
             node,
             in_fn: !self.fns.is_empty(),
-            in_start: !self.starts.is_empty(),
+            // In the `:init` of a pool nothing may act either, as in a delegate (EFFECT-21).
+            in_start: self.starts.len() > self.pools,
         }
     }
 
@@ -166,17 +167,13 @@ impl<'t, 'a> Walk<'t, 'a> {
                 return self.unstated(MANY_FINDINGS);
             }
         }
-        self.found_in_inits(&mut found);
         self.found_in_defops(&mut found);
-        let defaults = self.bound_defaults();
-        if found.len() + defaults.len() > MOST_FINDINGS {
+        self.found_in_defaults(&mut found);
+        if found.len() > MOST_FINDINGS {
             return self.unstated(MANY_FINDINGS);
         }
         for (code, node) in found {
             self.found(code, self.line(node));
-        }
-        for default in defaults {
-            self.found("E-FREI-01", self.first_line(default));
         }
     }
 
@@ -226,25 +223,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                 usize::from(defop.stateful || defop.reads && is_inside)
             }
             _ => self.cells_at(site.node),
-        }
-    }
-
-    /// PURE-12: an `:init` is the start value of every place, and what a `fn` in it computes has no state; but of
-    /// the `fn` that lie in one another only the outermost counts.
-    fn found_in_inits(&self, found: &mut Vec<(&'static str, usize)>) {
-        for &init in &self.inits {
-            let mut node = init;
-            while node < self.out.ends[init] {
-                if !matches!(self.out.roles[node], Role::Fn { .. }) {
-                    node += 1;
-                    continue;
-                }
-                for site in self.sites_in(node) {
-                    let cells = self.cells_for(site, node);
-                    found.extend(std::iter::repeat_n(("E-REIN-05", site.node), cells));
-                }
-                node = self.out.ends[node];
-            }
         }
     }
 
@@ -328,6 +306,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         for (of, next) in every.iter_mut().enumerate() {
             next.extend(self.defined_methods(of));
+            next.extend(self.mixing_methods(of));
         }
         for (of, circle) in circles(&every).into_iter().enumerate() {
             self.out.defops[of].is_counted = circle.is_some();
@@ -345,6 +324,17 @@ impl<'t, 'a> Walk<'t, 'a> {
         let defops = &self.out.defops;
         let of = defops[method].method.and(name(&defops[method]));
         (0..defops.len()).filter(move |&k| of.is_some() && defops[k].free && name(&defops[k]) == of)
+    }
+
+    /// The method of each instance of `Lerp` with which the library may mix in this one (FADE-52, IFACE-28).
+    fn mixing_methods(&self, defop: usize) -> impl Iterator<Item = usize> {
+        let node = self.out.defops[defop].node;
+        let mut inside = node..self.out.ends[node];
+        let is_mixing = inside.any(|node| self.out.mixes(self.tree, node));
+        let defops = self.out.defops.iter().enumerate();
+        let methods = defops.filter(move |_| is_mixing);
+        let methods = methods.filter(|(_, of)| of.free && self.tree.head(of.node) == Some("lerp"));
+        methods.map(|(k, _)| k)
     }
 
     /// Whether a branch or the body of a `for-each` lies between a `defop` and a place in it.
@@ -550,15 +540,15 @@ impl<'t, 'a> Walk<'t, 'a> {
         })
     }
 
-    /// The defaults that are not free of their surroundings (DEFOP-38).
-    fn bound_defaults(&self) -> Vec<usize> {
+    /// DEFOP-38: a default is free of its surroundings.
+    fn found_in_defaults(&self, found: &mut Vec<(&'static str, usize)>) {
         if self.out.defaults.is_empty() {
-            return Vec::new();
+            return;
         }
         let needing = self.needing_their_place();
         let defaults = self.out.defaults.iter().copied();
         let bound = defaults.filter(|&default| self.is_bound_to_its_place(default, &needing));
-        bound.collect()
+        found.extend(bound.map(|default| ("E-FREI-01", default)));
     }
 }
 

@@ -111,14 +111,12 @@ impl Walk<'_, '_> {
         let tree = self.tree;
         // The type in the lists and the `Option` around it.
         let mut inner = written;
-        // A chain is no type to the model.
-        let call = |node: usize| tree.call_of(node).filter(|_| !tree.is_a_chain(node));
-        while let Some(&[head, of]) = call(inner)
+        while let Some(&[head, of]) = tree.call_of(inner)
             && matches!(tree.leaf(head), Some("List" | "Option"))
         {
             inner = of;
         }
-        let events = match call(inner) {
+        let events = match tree.call_of(inner) {
             Some(&[head, of]) if tree.leaf(head) == Some("Events") => {
                 (!self.definitions.types.contains_key("Events")).then_some(of)
             }

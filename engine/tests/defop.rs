@@ -317,36 +317,41 @@ fn a_chain_sees_what_hides_a_rewrite() {
     }
 }
 
-/// DEFOP-31, PORT-18, PORT-26: a chain is an expression, also where the call that it writes would declare something, and
-/// so nothing has the name.
+/// DEFOP-31, PORT-18, PORT-26: a chain on the top level is the call that it writes, also where that one declares
+/// something: so the name has the same meaning, and the same is found.
 #[test]
-fn a_chain_declares_nothing() {
+fn a_chain_declares_what_its_call_declares() {
     let programs = [
-        ("(|> k (Control :default 1.0))", "(control k)"),
-        ("(|> k (Trigger))", "(count (port k k))"),
-        ("(|> p (Pen))", "(port p x)"),
-        ("(|> s (OscIn :port 9000 :out [(x Float)]))", "(port s x)"),
+        (
+            "(|> k (Control :default 1.0))",
+            "(Control k :default 1.0)",
+            "(control k)",
+        ),
+        ("(|> k (Trigger))", "(Trigger k)", "(count (port k k))"),
+        ("(|> p (Pen))", "(Pen p)", "(port p x)"),
+        (
+            "(|> s (OscIn :port 9000 :out [(x Float)]))",
+            "(OscIn s :port 9000 :out [(x Float)])",
+            "(port s x)",
+        ),
     ];
-    for (declared, reads) in programs {
-        let found = |text: &str| match run(&Program::new(text), &Recording::ticks(TICKS)) {
-            Outcome::Error { findings } => findings,
-            other => panic!("{text}: {other:?}"),
+    for (chain, call, reads) in programs {
+        let of = |declared: &str| {
+            let program = format!("{declared}\n{reads}");
+            run(&Program::new(&program), &Recording::ticks(TICKS))
         };
-        let beside = format!("\n{reads}");
-        assert_eq!(
-            found(&format!("{declared}\n{reads}")),
-            found(&beside),
-            "{declared}"
-        );
+        let found = of(chain);
+        assert!(!matches!(found, Outcome::Stop { .. }), "{chain}: {found:?}");
+        assert_eq!(found, of(call), "{chain}");
     }
 }
 
-/// FIND-07, DEFOP-31: what is wrong with the value of a chain is found in the line where the chain begins, as at a call
-/// that begins there.
+/// DEFOP-41: what is wrong with the value of a chain is found in the line of its last step, as at a call that begins
+/// there.
 #[test]
-fn a_finding_stands_where_the_chain_begins() {
+fn a_finding_stands_at_the_last_step_of_a_chain() {
     let chain = "(|>\n 1\n (str))";
-    let call = "(str\n 1\n)";
+    let call = "\n\n (str 1)";
     let around = [
         "(sin\n IT)",
         "(if\n IT 1 2)",

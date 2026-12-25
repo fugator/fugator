@@ -308,9 +308,12 @@ fn what_is_lifted_has_the_time_of_its_place() {
         "(every-when (= (mod t 3) 2) (every-when (< 1 t) Y))",
         "(every-when (< 3 t) Y)",
     ];
+    // Two rasters in one call may differ in their size, and what an `every-when` holds then, the engine lacks (#754).
+    let fits = |call: &str, place: &str| place == "Y" || call.matches('X').count() == 1;
     for (call, place) in calls
         .iter()
         .flat_map(|c| places.iter().map(move |p| (c, p)))
+        .filter(|(call, place)| fits(call, place))
     {
         let texel = call.replace('X', "(* p.uv.x 3.0)");
         let [lifted, one_by_one] = [

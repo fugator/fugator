@@ -12,9 +12,10 @@ use std::sync::Arc;
 use crate::carried;
 use crate::check::{Checked, NON_FINITE};
 use crate::civil::Setting;
-use crate::device::{self, Declaration, HELD, Kind, RELEASED, SAMPLES};
+use crate::device::{self, Declaration, HELD, RELEASED, SAMPLES};
 use crate::effect::SIGNATURES;
 use crate::island::Clock;
+use crate::leaf::{self, Kind};
 use crate::medium::{Look, Medium};
 use crate::part::FAULT;
 use crate::port::{Load, Post, TYPE_AT_A_PORT, to_input};
@@ -26,6 +27,12 @@ use crate::{Input, Recording, Value, compute};
 
 /// The reason to stop at a line that ADR-0091 does not allow in a script.
 pub(crate) const NO_LINE: &str = "no line of a script";
+
+/// The question whether a Control without a `:default` may stand on a value of another type than its readers give it.
+const OF_ITS_READERS: &str = "NR-134";
+
+/// The question whether an output that the program names `notes`, `held`, `level` or `audio` falls when its device goes.
+const OF_THE_NAMES: &str = "NR-218";
 
 /// With what stands in a file go two more messages: that the device delivered, and that this is there.
 pub(crate) const BESIDE_CONTENT: usize = 2;
@@ -169,6 +176,7 @@ impl<'r> Script<'r> {
     /// clock, or this is how the clock stands before the first line.
     pub(crate) fn happens(
         &self,
+        version: &Version<'_>,
         mut clock: Option<Setting>,
         value: impl Fn(&Written<'_>, Option<Setting>) -> Result<Value, &'static str>,
     ) -> Result<Vec<Happens>, Halt> {
@@ -178,7 +186,13 @@ impl<'r> Script<'r> {
             }
             let value = match &of.medium {
                 Some(medium) => medium.clone().map(|of| Value::Medium(Arc::new(of))),
-                None => of.value.map_or(Ok(Value::Unit), |of| value(&of, clock)),
+                None => of.value.map_or(Ok(Value::Unit), |written| {
+                    match of.moves {
+                        Moves::Fader(control) => float_at(version, control, written.text),
+                        _ => None,
+                    }
+                    .unwrap_or_else(|| value(&written, clock))
+                }),
             };
             let line = Some(number);
             Ok(Happens {
@@ -271,7 +285,7 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -
     let declared = tops
         .filter_map(|&top| declared_name(tree, top).map(|(head, name)| (top, head, name)))
         .filter(|&(_, head, _)| {
-            matches!(head, "defisland" | "Control" | "Trigger") || Kind::of(head).is_some()
+            matches!(head, "defisland" | "Control" | "Trigger") || device::Kind::of(head).is_some()
         })
         .find_map(|(top, head, name)| (name == word).then_some((top, head)));
     let Some((top, kind)) = declared else {
@@ -373,6 +387,26 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -
     })
 }
 
+/// What the fader of a Control of the type `Float` gets of a number that is written without a point: a `Float` (SRC-28).
+/// None at any other text or Control.
+fn float_at(
+    version: &Version<'_>,
+    control: usize,
+    written: &str,
+) -> Option<Result<Value, &'static str>> {
+    let control = &version.scoped.outside.sources.controls[control];
+    let of = version.checked.elements[control.output].as_ref();
+    let tree = read::read(written).ok()?;
+    let text = tree.leaf(*tree.tops().first()?)?;
+    let is_whole = leaf::kind(text) == Kind::Number && !text.contains('.');
+    let is_a_float = is_whole && control.default.is_some() && of == Some(&Declared::Float);
+    let number = is_a_float.then(|| text.parse::<f32>().ok()).flatten()?;
+    Some(match number.is_finite() {
+        true => Ok(Value::Float(number)),
+        false => Err(NON_FINITE),
+    })
+}
+
 /// The first word of a text, at white space, and what stands behind it.
 fn word_of(text: &str) -> (&str, &str) {
     let text = text.trim_start_matches(is_space);
@@ -412,6 +446,8 @@ struct Delivering {
     has_delivered: bool,
     /// What it delivered last at [`HELD`], where the kind brings that output.
     held: Option<Value>,
+    /// It has delivered something at an output that the program names `notes`.
+    has_played: bool,
     /// The file of the source is not read anew (FILE-66).
     is_read_once: bool,
     /// What it delivers last when it goes (DEVICE-43): each output with its start value, or why the engine does
@@ -469,18 +505,17 @@ impl Show {
                 is_there: of.is_set_up() && !of.is_a_source(),
                 has_delivered: false,
                 held: None,
+                has_played: false,
                 is_read_once: of.says(tree, ":watch", "false"),
-                last: match of.lets_go(tree) || of.falls_without_types(tree) {
-                    true => Err(FAULT),
+                last: match of.names_one_that_falls() {
+                    true => Err(OF_THE_NAMES),
                     false => last.collect(),
                 },
             });
         }
         let mut faders = Vec::new();
         for control in &scoped.outside.sources.controls {
-            let is_a_value = |node: &usize| !checked.typed.functions.contains(node);
-            let start = control.default.filter(is_a_value);
-            let start = start.map(&mut computed).transpose()?;
+            let start = control.default.map(&mut computed).transpose()?;
             let bounds = match control.bounds {
                 Some([lo, hi]) => Some([computed(lo)?, computed(hi)?]),
                 None => None,
@@ -622,6 +657,7 @@ impl Show {
                 if declared.brings(HELD) == Some(output) {
                     device.held = Some(value.clone());
                 }
+                device.has_played |= declared.named_notes() == Some(output);
                 let is_an_event = Value::Bool(outside.outputs[output].events);
                 send(Sends::To(output, value));
                 send(Sends::To(declared.heard, is_an_event));
@@ -633,12 +669,16 @@ impl Show {
             Says::Holds(_) | Says::Unreadable => unreachable!("only a source has a content"),
         };
         if !is_back && device.is_there && device.has_delivered {
+            if device.has_played && declared.named_notes().is_some() {
+                return Err(OF_THE_NAMES);
+            }
+            let last = device.last.clone()?;
             // DEVICE-42.
             let released = declared.brings(RELEASED);
             for value in device.held.take().map_or(Vec::new(), let_go) {
                 send(Sends::To(released.expect("what is held is let go"), value));
             }
-            for (output, start) in device.last.clone()? {
+            for (output, start) in last {
                 send(Sends::To(output, start));
             }
         }
@@ -720,6 +760,7 @@ impl Show {
             device.is_there = before.devices[last].is_there;
             device.has_delivered = before.devices[last].has_delivered;
             device.held.clone_from(&before.devices[last].held);
+            device.has_played = before.devices[last].has_played;
             let declared = &new.outside.sources.devices[of];
             if declared.is_opened_again(&to.tree, (&old.sources.devices[last], &from.tree)) {
                 self.hears(self.begun, (of, Says::Gone), Value::Unit, new)?;
@@ -754,7 +795,12 @@ impl Show {
 
     /// Its next tick: each Control whose value changes, then what the script lets it send
     /// (PORT-24, SRC-08, SRC-19).
-    pub(crate) fn turn(&mut self, post: &mut Post) -> Result<(), Halt> {
+    pub(crate) fn turn(
+        &mut self,
+        post: &mut Post,
+        scoped: &Scoped,
+        checked: &Checked,
+    ) -> Result<(), Halt> {
         let k = self.begun;
         self.begun += 1;
         let at = Clock::SHOW.begins(k);
@@ -766,6 +812,18 @@ impl Show {
             if let Some(value) = &value
                 && fader.shown.as_ref().is_none_or(|shown| !same(shown, value))
             {
+                // It has the type of its `:default`, whether somebody reads it or not (SRC-25). Without one nobody knows
+                // whether it may have another than its readers give it.
+                let element = checked.elements[fader.output].as_ref();
+                if element.is_some_and(|of| !of.is_type_of(value, &scoped.types)) {
+                    return Err(Halt {
+                        reason: match fader.start {
+                            Some(_) => SIGNATURES,
+                            None => OF_ITS_READERS,
+                        },
+                        line: fader.moved(k).map(|of| of.line),
+                    });
+                }
                 post.send(fader.output, at, at, value)?;
             }
             fader.shown = value;
@@ -791,10 +849,15 @@ impl Fader {
         self.moves.drain(..begun.saturating_sub(1));
     }
 
+    /// The line that has moved it to where it stands in tick `k`.
+    fn moved(&self, k: u64) -> Option<&Move> {
+        let moved = self.moves.partition_point(|of| of.k <= k).checked_sub(1);
+        moved.map(|k| &self.moves[k])
+    }
+
     /// What `show` computes of it in tick `k`; none where it sends nothing (SRC-09).
     fn value(&self, k: u64) -> Result<Option<Value>, Halt> {
-        let moved = self.moves.partition_point(|of| of.k <= k).checked_sub(1);
-        let moved = moved.map(|k| &self.moves[k]);
+        let moved = self.moved(k);
         let stands = moved.map(|of| &of.value).or(self.start.as_ref());
         let Some(stands) = stands else {
             return Ok(None);
@@ -872,7 +935,8 @@ fn is_delivered(
     }
 }
 
-/// The value of a Control has the type that whoever reads its output expects.
+/// The value of a Control has the type of its `:default` (SRC-25), whoever reads it. One without a `:default` has a
+/// type only where somebody reads it (NR-134).
 fn is_read_as(
     output: usize,
     value: &Value,
@@ -880,12 +944,13 @@ fn is_read_as(
     checked: &Checked,
 ) -> Result<(), &'static str> {
     let mut reads = scoped.outside.reads.iter();
-    let element = checked.elements[output].as_ref();
-    match reads.any(|read| read.output == Some(output))
-        && !element.is_some_and(|element| element.is_type_of(value, &scoped.types))
-    {
-        true => Err(TYPE_AT_A_PORT),
-        false => Ok(()),
+    let is_of_its_type = match &checked.elements[output] {
+        Some(element) => element.is_type_of(value, &scoped.types),
+        None => !reads.any(|read| read.output == Some(output)),
+    };
+    match is_of_its_type {
+        true => Ok(()),
+        false => Err(TYPE_AT_A_PORT),
     }
 }
 

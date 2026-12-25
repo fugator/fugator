@@ -92,7 +92,7 @@ impl Checker<'_, '_> {
         }
         for &(of, node) in args {
             if is_beside_another && matches!(self.types.shape(of), Shape::Raster(_)) {
-                self.report(MISFIT, self.first_line(node));
+                self.report(MISFIT, self.line(node));
                 if args
                     .iter()
                     .any(|&(_, arg)| self.tree.keyword(arg).is_some())
@@ -141,6 +141,7 @@ impl Checker<'_, '_> {
         let (want, line) = (self.types.now(want), self.line(node));
         let args = self.types.args(want).to_vec();
         match (want, self.types.shape(want)) {
+            _ if want == ANY => want,
             (_, Shape::Raster(of)) if of.has_sides() => want,
             (_, Shape::Raster(_)) => self.types.one_or_raster(line, args[0], true),
             (Type::Var(_), Shape::One) => want,
