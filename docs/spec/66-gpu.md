@@ -593,10 +593,12 @@ def runs_from(function, facts):
              and use.binding.place in [i.path for i in facts.notes.get('interfaces', [])] and not lifts(use.path[:-1], facts)]
     ways = [(use, way) for use in named for way in ways_and_calls(use, facts) or [([function], ())] * (not left_open(use, facts))]
     ways += [(use, way) for use in mixes(facts) for way in ways_and_calls(use, facts, False)]
-    places += [(use.path, use.path, calls) for use, (forms, calls) in ways if any(m is function for m in forms)]
-    for value in [use for use, defop in bare_operator_names(facts) if defop is function] + [fn for fn, owner in facts.notes.get('fns', []) if fn is function]:
+    values = [(use, calls) for use, (forms, calls) in ways if any(m is function for m in forms)]
+    values += [(use, ()) for use, defop in bare_operator_names(facts) if defop is function]
+    values += [(fn, ()) for fn, owner in facts.notes.get('fns', []) if fn is function]
+    for value, calls in values:
         found, elsewhere = goes_to(value, facts)
-        places += [(p, value.path, ()) for p in [call for call, args in found] + [e for e in elsewhere if not not_chosen(e[:-1], facts)]]
+        places += [(p, value.path, calls) for p in [call for call, args in found] + [e for e in elsewhere if not not_chosen(e[:-1], facts)]]
     return places
 
 

@@ -471,6 +471,17 @@ def meant_by(head, facts):
     return fns[0] if fns else meant_operators(facts).get(id(last))
 
 
+def operators_written(facts):
+    """The defops and the methods of the instances, each as its form."""
+    return [node for node, b in facts.notes.get('defops', [])] + [m for node in facts.notes.get('instance-forms', []) for m in node.items[3:]]
+
+
+def calls_into(form, facts):
+    """The calls that run the body of this defop or this method, under any name."""
+    return ([call for call, head in facts.notes.get('calls', []) if meant_by(head, facts) is form]
+            + [call for find in METHOD_CALLS for call, methods in find(facts) if any(form is m for m in methods)])
+
+
 def parameters_given(path, facts):
     """The call that gets the expression at this path as an argument, and the parameter it goes to, where the call is one
     of a defop or of a fn a let binds, or one for each method that the call of a method may run (IFACE-42)."""

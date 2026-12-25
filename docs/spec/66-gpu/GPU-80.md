@@ -103,13 +103,38 @@ Ein zweiter Name für den Operator, den `fn` oder die Methode ist dasselbe wie d
   (z 1 (fn [x] (if x (count ps) 0))))
 ```
 
-Ebenso, wenn der Operator eine Funktion zurückgibt; sie läuft, wo sein Ergebnis gerufen wird:
+```fuga clean value=2x1x1[0;0]
+(definterface Ruft [t] (ruft [(x t) (g (Fn [] Int))] -> Int))
+(instance Ruft Int (ruft [x g] (g)))
+(let [ps (pool Int :capacity 2)
+      z  ruft]
+  (generate (vox 2 1 1) (fn [p] (z 1 (fn [] (count ps))))))
+```
+
+```fuga finding=E-TYP-09@5
+(definterface Ruft [t] (ruft [(x t) (g (Fn [] Int))] -> Int))
+(instance Ruft Int (ruft [x g] (g)))
+(let [ps (pool Int :capacity 2)
+      z  ruft]
+  (z 1 (fn [] (count ps))))
+```
+
+Ebenso, wenn der Operator oder die Methode eine Funktion zurückgibt; sie läuft, wo das Ergebnis gerufen wird:
 
 ```fuga clean value=2x1x1[0;0]
 (defop reicht [(g (Fn [Bool] Int))] -> (Fn [Bool] Int) g)
 (let [ps (pool Int :capacity 2)
       z  reicht
       h  (z (fn [x] (if x (count ps) 0)))]
+  (generate (vox 2 1 1) (fn [p] (h true))))
+```
+
+```fuga clean value=2x1x1[0;0]
+(definterface Reicht [t]
+  (reicht [(x t) (g (Fn [Bool] Int))] -> (Fn [Bool] Int)))
+(instance Reicht Int (reicht [x g] g))
+(let [ps (pool Int :capacity 2)
+      h  (reicht 1 (fn [x] (if x (count ps) 0)))]
   (generate (vox 2 1 1) (fn [p] (h true))))
 ```
 

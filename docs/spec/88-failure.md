@@ -305,8 +305,8 @@ def way_on(q, facts, outward, into):
     if head == 'fn':
         calls, elsewhere = goes_to(up, facts)
         return [c for c, args in calls] + [e[:-1] for e in elsewhere if outward], [], []
-    if head == 'defop':
-        return [call.path for call, callee in operator_calls(facts) if callee is up and outward and last], [], []
+    if any(up is form for form in operators_written(facts)):
+        return [call.path for call in calls_into(up, facts) if outward and last], [], []
     if up.path in effect_places(facts):
         return [], [up.path], []
     call, given = parameters_given(q, facts)
