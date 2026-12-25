@@ -1,31 +1,24 @@
-//! Which functions arrive where the body of an `every-when` calls one: at the head of a call, or where it hands a
-//! function to a form, an operator, a `fn` or a method that calls it (EVERY-25).
-//!
-//! The model that judges the engine reads three things otherwise than the rules (#837). It loses a function that goes
-//! through one operator twice, and one that a pattern takes out of a value, as `(match o ((Some f) (f 1)))` does. And in
-//! an operator over a type variable a method calls a function for it as soon as that of any instance does, and not only
-//! that of the instance that the call takes (IFACE-11). So each question has two readings here, and where they give two
-//! answers, the engine stops ([`super::slower::are_the_same_code`]).
+//! Which functions arrive, as the model that judges the engine reads it, where the body of an `every-when` calls one: at
+//! the head of a call, or where it hands a function to a form, an operator, a `fn` or a method that calls it (EVERY-25).
+//! The model reads some of that otherwise than the rules (#837); what these say stands in [`super::called`], and where
+//! the two differ, the engine stops.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
-use super::Side;
 use super::forms::Version;
-use super::slower::told_apart;
 use crate::compute::instances::Types;
 use crate::hints::value_place;
-use crate::part::FAULT;
 use crate::scope::{Declared, Role, Scoped};
 
 /// How many expressions the engine looks at to follow the functions of a program, how many of them for one, and through
 /// how many operators, each of which hands on what it gets.
-const MOST_VISITED: usize = 1 << 22;
-const MOST_FOR_ONE: usize = 1 << 12;
-const DEEPEST: usize = 200;
+pub(super) const MOST_VISITED: usize = 1 << 22;
+pub(super) const MOST_FOR_ONE: usize = 1 << 12;
+pub(super) const DEEPEST: usize = 200;
 
 /// The reason to stop at more.
-const FOLLOWED: &str = "a function that is handed on further than the engine follows";
+pub(super) const FOLLOWED: &str = "a function that is handed on further than the engine follows";
 
 /// The number of [`Frames`] that stands for no call.
 pub(super) const NONE: usize = 0;
@@ -77,18 +70,10 @@ pub(super) struct Handed {
     bound: HashMap<usize, usize>,
     /// Of each binding the leaves of its uses.
     uses: Vec<Vec<usize>>,
-    calls_it: RefCell<HashMap<Asked, bool>>,
-    gives_back: RefCell<HashMap<Asked, bool>>,
+    calls_it: RefCell<HashMap<usize, bool>>,
+    gives_back: RefCell<HashMap<usize, bool>>,
     visited: Cell<usize>,
-    /// Whether something came that the model reads otherwise than the rules.
-    pub(super) is_misread: Cell<bool>,
-    /// Whether it is read as the rules say, and not as the model does.
-    pub(super) by_rule: Cell<bool>,
 }
-
-/// A parameter, for which reading it is asked, and by which methods the types differ that the type variables around it
-/// stand for.
-type Asked = (usize, bool, Vec<Vec<usize>>);
 
 impl Handed {
     pub(super) fn of(scoped: &Scoped) -> Handed {
@@ -105,8 +90,6 @@ impl Handed {
             calls_it: RefCell::default(),
             gives_back: RefCell::default(),
             visited: Cell::default(),
-            is_misread: Cell::default(),
-            by_rule: Cell::default(),
         }
     }
 
@@ -119,22 +102,21 @@ impl Handed {
     }
 }
 
-/// The parameters that a call gives an argument to, one for each method that it may run, each with what the type
-/// variables around it stand for.
+/// The parameters that a call gives an argument to, one for each method that it may run (IFACE-42).
 struct Given {
     call: usize,
-    params: Vec<(usize, Types)>,
-}
-
-/// Whether the type holds a type variable.
-fn is_open(of: &Declared) -> bool {
-    matches!(of, Declared::Variable(_)) || of.args().iter().any(is_open)
+    params: Vec<usize>,
 }
 
 impl Version<'_> {
     /// Whether a function can arrive anywhere by a name.
     pub(super) fn hands_on(&self) -> bool {
         self.handed.any
+    }
+
+    /// The binding of the parameter at this leaf.
+    pub(super) fn binding_of(&self, param: usize) -> Option<usize> {
+        self.handed.bound.get(&param).copied()
     }
 
     /// The name that a `let` gives to the expression at this node.
@@ -145,7 +127,7 @@ impl Version<'_> {
 
     /// Where the argument at this node goes, if the call is one of an operator or a method of the program, or of a `fn`
     /// that a `let` binds.
-    fn given_to(&self, node: usize, around: &Types) -> Option<Given> {
+    fn given_to(&self, node: usize) -> Option<Given> {
         let (tree, scoped) = (self.side.tree, self.side.scoped);
         let call = tree.parent(node)?;
         let param = |params: &[usize], k: usize| {
@@ -155,18 +137,14 @@ impl Version<'_> {
         let params = match &scoped.roles[call] {
             Role::Call { defop, args, .. } => {
                 let k = args.iter().position(|&arg| arg == node)?;
-                let within = match self.handed.by_rule.get() {
-                    true => self.types_at(call, around),
-                    false => Types::default(),
-                };
-                let called = match scoped.defops[*defop].method {
-                    None => vec![*defop],
-                    Some(_) => self.methods_at(call, *defop, &within),
-                };
-                let params = called
-                    .into_iter()
-                    .filter_map(|of| Some((param(&scoped.defops[of].params, k)?, within.clone())));
-                params.collect()
+                let params = |of: usize| param(&scoped.defops[of].params, k);
+                match scoped.defops[*defop].method {
+                    None => params(*defop).into_iter().collect(),
+                    Some(_) => {
+                        let methods = self.methods_at(call, *defop).into_iter();
+                        methods.filter_map(params).collect()
+                    }
+                }
             }
             Role::Apply(used) => {
                 let binding = &scoped.bindings[scoped.uses[*used].binding];
@@ -175,32 +153,25 @@ impl Version<'_> {
                 };
                 let args = &tree.children(call)[1..];
                 let k = args.iter().position(|&arg| arg == node)?;
-                let param = param(params, k).into_iter();
-                param.map(|param| (param, around.clone())).collect()
+                param(params, k).into_iter().collect()
             }
             _ => return None,
         };
         Some(Given { call, params })
     }
 
-    /// The methods that a call may run, in which the type variables stand for these: that of the instance for its type. In
-    /// an operator over a type variable the model takes that of each instance.
-    fn methods_at(&self, call: usize, method: usize, within: &Types) -> Vec<usize> {
+    /// The methods that a call may run: that of the instance for its type, or in an operator over a type variable that of
+    /// each instance, in the order of the text.
+    fn methods_at(&self, call: usize, method: usize) -> Vec<usize> {
         let (scoped, typed) = (self.side.scoped, &self.side.checked.typed);
-        if self.handed.by_rule.get() {
-            return scoped
-                .method_at(method, within.of.first())
-                .into_iter()
-                .collect();
-        }
         let of = typed.fixed.get(&call).and_then(|fixed| fixed.first());
-        if of.is_some_and(is_open) {
-            self.handed.is_misread.set(true);
-        }
         match (of, scoped.defops[method].method) {
             (Some(Declared::Variable(_)), Some((interface, number))) => {
                 let instances = scoped.interfaces[interface].instances.values();
-                instances.filter_map(|methods| methods[number]).collect()
+                let mut methods: Vec<usize> =
+                    instances.filter_map(|methods| methods[number]).collect();
+                methods.sort_unstable();
+                methods
             }
             _ => scoped.method_at(method, of).into_iter().collect(),
         }
@@ -208,14 +179,14 @@ impl Version<'_> {
 
     /// The places whose value this one gives, from the inside out: through a `let` and a `do`, and through each call
     /// that gives it back.
-    fn way_of(&self, node: usize, around: &Types, deep: usize) -> Result<Vec<usize>, &'static str> {
+    fn way_of(&self, node: usize, deep: usize) -> Result<Vec<usize>, &'static str> {
         let (tree, scoped) = (self.side.tree, self.side.scoped);
         let mut places = vec![value_place(tree, scoped, node)];
         let mut at = 0;
         while let Some(&place) = places.get(at) {
             self.handed.visit()?;
             at += 1;
-            if let Some(call) = self.given_back(place, around, deep)? {
+            if let Some(call) = self.given_back(place, deep)? {
                 places.push(value_place(tree, scoped, call));
             }
         }
@@ -223,17 +194,12 @@ impl Version<'_> {
     }
 
     /// The call that gives back the argument at this node.
-    fn given_back(
-        &self,
-        node: usize,
-        around: &Types,
-        deep: usize,
-    ) -> Result<Option<usize>, &'static str> {
-        let Some(Given { call, params }) = self.given_to(node, around) else {
+    fn given_back(&self, node: usize, deep: usize) -> Result<Option<usize>, &'static str> {
+        let Some(Given { call, params }) = self.given_to(node) else {
             return Ok(None);
         };
-        for (param, within) in params {
-            if self.gives_back(param, &within, deep + 1)? {
+        for param in params {
+            if self.gives_back(param, deep + 1)? {
                 return Ok(Some(call));
             }
         }
@@ -241,43 +207,30 @@ impl Version<'_> {
     }
 
     /// Whether the value of this parameter arrives at the end of the body.
-    fn gives_back(&self, param: usize, around: &Types, deep: usize) -> Result<bool, &'static str> {
-        let asked = self.asked(param, around)?;
-        if let Some(&known) = self.handed.gives_back.borrow().get(&asked) {
+    fn gives_back(&self, param: usize, deep: usize) -> Result<bool, &'static str> {
+        if let Some(&known) = self.handed.gives_back.borrow().get(&param) {
             return Ok(known);
         }
         if deep > DEEPEST {
             return Err(FOLLOWED);
         }
         // An operator that calls itself on the way to the end gives nothing back.
-        let mut known = self.handed.gives_back.borrow_mut();
-        known.insert(asked.clone(), false);
-        drop(known);
+        self.handed.gives_back.borrow_mut().insert(param, false);
         let form = self.side.scoped.bindings[param].form();
         let end = self.side.tree.children(form).last();
-        let places = self.arrivals(param, around, deep)?;
+        let places = self.arrivals(param, deep)?;
         let gives = places.iter().any(|place| Some(place) == end);
-        self.handed.gives_back.borrow_mut().insert(asked, gives);
+        self.handed.gives_back.borrow_mut().insert(param, gives);
         Ok(gives)
     }
 
-    fn asked(&self, param: usize, around: &Types) -> Result<Asked, &'static str> {
-        let types = told_apart(self.side.scoped, around)?;
-        Ok((param, self.handed.by_rule.get(), types))
-    }
-
     /// Where the value of this name arrives, also by each name that a `let` gives it.
-    fn arrivals(
-        &self,
-        binding: usize,
-        around: &Types,
-        deep: usize,
-    ) -> Result<Vec<usize>, &'static str> {
+    fn arrivals(&self, binding: usize, deep: usize) -> Result<Vec<usize>, &'static str> {
         let (mut names, mut seen) = (vec![binding], HashSet::from([binding]));
         let mut places = Vec::new();
         while let Some(name) = names.pop() {
             for &used in &self.handed.uses[name] {
-                for place in self.way_of(used, around, deep)? {
+                for place in self.way_of(used, deep)? {
                     let further = self.name_of(place);
                     names.extend(further.filter(|&name| seen.insert(name)));
                     places.push(place);
@@ -287,55 +240,52 @@ impl Version<'_> {
         Ok(places)
     }
 
-    /// Whether something calls the function that arrives at this place, around which the type variables stand for these.
-    pub(super) fn is_called(&self, node: usize, around: &Types) -> Result<bool, &'static str> {
-        let mut places = vec![(node, around.clone())];
+    /// Whether something calls the function that arrives at this place.
+    pub(super) fn is_called(&self, node: usize) -> Result<bool, &'static str> {
+        let mut places = vec![node];
         let mut seen = HashSet::new();
-        while let Some((node, around)) = places.pop() {
+        while let Some(node) = places.pop() {
             if !self.stays(node) {
                 continue;
             }
-            let Some(Given { params, .. }) = self.given_to(node, &around) else {
+            let Some(Given { params, .. }) = self.given_to(node) else {
                 return Ok(true);
             };
-            for (param, within) in params {
-                let asked = self.asked(param, &within)?;
-                if !seen.insert(asked.clone()) {
+            for param in params {
+                if !seen.insert(param) {
                     continue;
                 }
-                if let Some(&known) = self.handed.calls_it.borrow().get(&asked) {
+                if let Some(&known) = self.handed.calls_it.borrow().get(&param) {
                     if known {
                         return Ok(true);
                     }
                     continue;
                 }
-                let further = self.arrivals(param, &within, 0)?.into_iter();
-                places.extend(further.map(|place| (place, within.clone())));
+                places.extend(self.arrivals(param, 0)?);
             }
         }
         Ok(false)
     }
 
     /// Whether the body with this parameter calls the function that it gets.
-    pub(super) fn calls_it(&self, param: usize, around: &Types) -> Result<bool, &'static str> {
-        let asked = self.asked(param, around)?;
-        if let Some(&known) = self.handed.calls_it.borrow().get(&asked) {
+    pub(super) fn calls_it(&self, param: usize) -> Result<bool, &'static str> {
+        if let Some(&known) = self.handed.calls_it.borrow().get(&param) {
             return Ok(known);
         }
         let mut calls = false;
-        for place in self.arrivals(param, around, 0)? {
-            if self.is_called(place, around)? {
+        for place in self.arrivals(param, 0)? {
+            if self.is_called(place)? {
                 calls = true;
                 break;
             }
         }
-        self.handed.calls_it.borrow_mut().insert(asked, calls);
+        self.handed.calls_it.borrow_mut().insert(param, calls);
         Ok(calls)
     }
 
     /// Whether the value of this place does not go on from there without a call: under a name, out of a `let` or a `do`,
     /// at the end of an operator, a `fn` or a method, or as the default of a parameter.
-    fn stays(&self, node: usize) -> bool {
+    pub(super) fn stays(&self, node: usize) -> bool {
         let (tree, scoped) = (self.side.tree, self.side.scoped);
         let is_an_end = tree.parent(node).is_some_and(|up| {
             let is_a_function = matches!(scoped.roles[up], Role::Fn { .. } | Role::Defop(_));
@@ -348,50 +298,28 @@ impl Version<'_> {
     }
 
     /// The functions that the expression at this node gives in these calls, each by its code and the calls in which that
-    /// lies. By the rules one that a pattern takes out of a value stands for that value: what makes it says which function
-    /// is called.
+    /// lies.
     pub(super) fn functions_at(
         &self,
         frames: &mut Frames,
-        (node, calls): In,
+        of: In,
     ) -> Result<Vec<In>, &'static str> {
         let (tree, scoped) = (self.side.tree, self.side.scoped);
-        let (mut out, mut seen) = (Vec::new(), HashSet::new());
-        // Each with whether it is a value out of which a pattern takes the function.
-        let mut todo = vec![(node, calls, false)];
-        let by_rule = self.handed.by_rule.get();
-        let mut visited = 0;
-        while let Some((node, calls, is_opened)) = todo.pop() {
+        let (mut out, mut todo, mut seen) = (Vec::new(), vec![of], HashSet::new());
+        while let Some((node, calls)) = todo.pop() {
             self.handed.visit()?;
-            visited += 1;
+            // The model loses here what goes through one operator twice.
             if !seen.insert(node) {
-                self.handed.is_misread.set(true);
-                if !by_rule {
-                    continue;
-                }
-                if visited > MOST_FOR_ONE {
-                    return Err(FOLLOWED);
-                }
+                continue;
             }
             if let Some(binding) = self.origins.binding(node) {
-                if let Some((value, calls)) = self.given_at(frames, binding, calls) {
-                    todo.push((value, calls, is_opened));
-                } else if self.is_a_function_of_a_pattern(binding) {
-                    self.handed.is_misread.set(true);
-                    if by_rule {
-                        todo.push((scoped.bindings[binding].reads, calls, true));
-                    }
-                } else if is_opened {
-                    // Out of a value that a `fn` gets, for one: where that is made is not followed.
-                    return Err(FAULT);
-                }
+                todo.extend(self.given_at(frames, binding, calls));
                 continue;
             }
             match &scoped.roles[node] {
                 Role::Fn { .. } => out.push((node, calls)),
                 Role::Body { .. } => {
-                    let end = *tree.children(node).last().expect("a body");
-                    todo.push((end, calls, is_opened));
+                    todo.push((*tree.children(node).last().expect("a body"), calls))
                 }
                 &Role::Bare { defop, .. } => {
                     let within = frames.within(self, calls, node);
@@ -403,22 +331,20 @@ impl Version<'_> {
                 }
                 &Role::Call { defop, .. } if scoped.defops[defop].method.is_none() => {
                     let end = *scoped.defops[defop].body.last().expect("a body");
-                    todo.push((end, frames.within(self, calls, node), is_opened));
+                    todo.push((end, frames.within(self, calls, node)));
                 }
-                _ if is_opened => out.push((node, calls)),
                 role @ (Role::Call { .. } | Role::Apply(_)) => {
                     // What it gives back of its arguments, behind what a `fn` gives itself.
-                    let around = frames.types(calls);
                     for &arg in tree.children(node)[1..].iter().rev() {
-                        if self.given_back(arg, around, 0)?.is_some() {
-                            todo.push((arg, calls, false));
+                        if self.given_back(arg, 0)?.is_some() {
+                            todo.push((arg, calls));
                         }
                     }
                     if let Role::Apply(used) = role {
                         let binding = &scoped.bindings[scoped.uses[*used].binding];
                         if let Role::Fn { .. } = scoped.roles[binding.expression] {
                             let end = tree.children(binding.expression).last();
-                            todo.push((*end.expect("a body"), calls, false));
+                            todo.push((*end.expect("a body"), calls));
                         }
                     }
                 }
@@ -426,16 +352,6 @@ impl Version<'_> {
             }
         }
         Ok(out)
-    }
-
-    /// Whether a pattern binds this name, to a function or a value that holds one.
-    fn is_a_function_of_a_pattern(&self, binding: usize) -> bool {
-        let Side {
-            scoped, checked, ..
-        } = self.side;
-        let leaf = scoped.bindings[binding].expression;
-        let holds = checked.held.get(&leaf).is_some_and(|of| of.function);
-        holds && matches!(scoped.roles[leaf], Role::Caught)
     }
 
     /// What gives a name its value in these calls: what its `let` binds to it, or what the innermost call hands to the
@@ -464,13 +380,8 @@ impl Version<'_> {
         Some((arg, calls))
     }
 
-    /// The defaults that this call of an operator leaves to parameters that the operator calls, in which the type variables
-    /// stand for these.
-    pub(super) fn defaults_called(
-        &self,
-        call: usize,
-        around: &Types,
-    ) -> Result<Vec<usize>, &'static str> {
+    /// The defaults that this call of an operator leaves to parameters that the operator calls.
+    pub(super) fn defaults_called(&self, call: usize) -> Result<Vec<usize>, &'static str> {
         let scoped = self.side.scoped;
         let Role::Call { defop, args, .. } = &scoped.roles[call] else {
             return Ok(Vec::new());
@@ -479,7 +390,7 @@ impl Version<'_> {
         for (&arg, param) in args.iter().zip(&scoped.defops[*defop].params) {
             let param = self.handed.bound.get(param);
             if let Some(&param) = param.filter(|_| scoped.is_default(arg))
-                && self.calls_it(param, &self.types_at(call, around))?
+                && self.calls_it(param)?
             {
                 out.push(arg);
             }

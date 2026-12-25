@@ -417,10 +417,10 @@ the devices say themselves which one it is, as `device`. The reasons are:
   `src/compute/swap/mod.rs`, `src/session/swap.rs` and `src/module.rs`. So it is, for one, where a swap changes the
   clock of an island and an island reads (#735), brings back a port that was gone, gives a module another place in the
   program or another name, or takes over the cell of an operator whose type variable stands for another type now
-  (SWAP-11, #837); where a swap changes nothing in the body of an `every-when` but a function that the model loses
-  there, one that went through one operator twice, as in `(id (id f))`, or that a pattern takes out of a value, or
-  nothing but a method of another instance than the one that the call takes, which the model counts, too (EVERY-20,
-  EVERY-25, IFACE-11, #837); and in a program of several modules where a port is called `module` or `use`. So it is at a type variable with the name of an
+  (SWAP-11, #837); where it hangs on a function whether the body of an `every-when` runs again after a swap, and the
+  model loses that function, as in `(id (id f))` or behind a `Some`, or counts one that nobody calls (EVERY-20,
+  EVERY-25, #837; `src/compute/swap/called.rs` follows them as the rules say, `handed.rs` as the model does); and in a
+  program of several modules where a port is called `module` or `use`. So it is at a type variable with the name of an
   own type (REC-13, #752); at a name of a module of the library under a `count`, and at a `merge` where a number
   without a point stands beside a `Float` (MOD-23, NUM-08, #786); at a `hash` of a pair of which only a call says the
   type (#727); and at two holes of which nothing fixes the type, in a program without a name (TYPE-35, #837). It is so
@@ -677,7 +677,8 @@ Beside them:
   types that a swap compares, and `check/result.rs` what the engine takes from all this.
 - `compute/instances.rs` holds the instances of the calls and of the steps of a `sequence`, `compute/cells.rs`
   the state between two ticks, and `compute/swap/` what another version takes over of it, in `steps.rs` where a
-  sequence goes on there, and in `handed.rs` which functions the body of an `every-when` calls.
+  sequence goes on there, and in `called.rs` what the body of an `every-when` calls, with `handed.rs` for how the model
+  reads that.
 - `compute/vertex.rs` makes numbers of vertices, `compute/triangles.rs` and `compute/strokes.rs` what
   `src/draw/` covers of them, and `compute/target.rs` holds the raster that is painted.
 - `compute/kernel.rs` builds kernels, with loops and lists in `compute/loops.rs`, what comes from outside in

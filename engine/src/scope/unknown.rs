@@ -105,9 +105,6 @@ impl Walk<'_, '_> {
         self.open_at(node, reason);
         self.out.roles[node] = Role::Apart(Vec::new());
         self.out.of_any_type.insert(node);
-        if self.holds_a_hole(node) {
-            self.under_a_hole(node);
-        }
     }
 
     /// A form of the language that the engine lacks.

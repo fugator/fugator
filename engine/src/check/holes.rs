@@ -268,6 +268,8 @@ impl Checker<'_, '_> {
         self.run_waiting();
         let later = self.go_back(trial);
         let counts = self.counts_of_parameters();
+        // Those that the model leaves out, though the rule says them: beside a call with a hole at its head.
+        let mut left_out = Vec::new();
         for (v, hole) in open {
             let mut found: Vec<(FoundIn, Tries)> = Vec::new();
             for (shape, tries) in self.shapes(v, hole, &counts) {
@@ -317,9 +319,17 @@ impl Checker<'_, '_> {
             if of_the_rule != fewest(Tries::Rule) {
                 self.unstated.get_or_insert(FAULT);
             }
-            for (at, form) in of_the_rule.cloned().unwrap_or_default() {
+            let found = of_the_rule.cloned().unwrap_or_default();
+            if self.tree.leaf(hole).is_none() {
+                left_out.extend(found.into_keys());
+                continue;
+            }
+            for (at, form) in found {
                 self.find_in(at, form);
             }
+        }
+        if !left_out.iter().all(|at| self.found.contains(at)) {
+            self.unstated.get_or_insert(FAULT);
         }
     }
 

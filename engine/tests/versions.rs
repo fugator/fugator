@@ -463,8 +463,9 @@ fn a_changed_body_runs_with_the_swap() {
     }
 }
 
-/// EVERY-25: a function that the body of an `every-when` hands to what calls it is code of that body like one that it
-/// calls itself, whatever way it takes; one that nobody calls is none.
+/// EVERY-20, EVERY-25: a function that the body of an `every-when` hands to what calls it is code of that body like one
+/// that it calls itself, whatever way it takes; one that nobody calls is none. The model loses some of the first and counts
+/// some of the others (#837): there the engine stops.
 #[test]
 fn a_function_that_is_handed_on_is_code_of_the_body() {
     let version = |body: &str, sign: &str| {
@@ -475,15 +476,18 @@ fn a_function_that_is_handed_on_is_code_of_the_body() {
              (defop never [(f (Fn [Int Int] Int))] -> Int 7)
              (defop back [(f (Fn [Int Int] Int))] -> (Fn [Int Int] Int) f)
              (defop which [] -> (Fn [Int Int] Int) own)
-             (let [t (+ (prev t 0) 1) here (fn [f] (f 1 2))] (every-when (= t 1) {body}))"
+             (let [t (+ (prev t 0) 1) here (fn [f] (f 1 2)) kept (Some own) twice (back (back own)) again never
+                   closed (fn [h] (fn [a x] (h a x)))]
+               (every-when (= t 1) {body}))"
         )
     };
     let over = |body: &str, k: usize| {
         let [old, new] = ["+", "-"].map(|sign| version(body, sign));
-        numbers(&format!("{old}\n;; === swap {k}\n{new}"))
+        format!("{old}\n;; === swap {k}\n{new}")
     };
+    let is_open = |text: &str| matches!(answer(text), Outcome::Stop { .. });
     for k in [2, 5] {
-        let called = over("(own 1 2)", k);
+        let called = numbers(&over("(own 1 2)", k));
         assert_ne!(called[k], called[k - 1]);
         for body in [
             "(on own)",
@@ -495,20 +499,51 @@ fn a_function_that_is_handed_on_is_code_of_the_body() {
             "(on (back own))",
             "(on (fn [a x] (own a x)))",
         ] {
-            assert_eq!(over(body, k), called, "{body}");
+            assert_eq!(numbers(&over(body, k)), called, "{body}");
         }
-        assert_eq!(over("(never own)", k), over("7", k));
-        // The model loses these on their way (#837): the engine stops there or says what the rule says.
         for body in [
-            "(on (back (back own)))",
-            "(match (Some own) ((Some f) (f 1 2)) ((None) 0))",
-            "(let [some (Some own)] (match some ((Some f) (on f)) ((None) 0)))",
+            "(on twice)",
+            "(twice 1 2)",
+            "(on (closed own))",
+            "(match kept ((Some f) (f 1 2)) ((None) 0))",
+            "(match (if (= t 99) (None) kept) ((Some f) (on f)) ((None) 0))",
         ] {
-            let [old, new] = ["+", "-"].map(|sign| version(body, sign));
-            let block = format!("{old}\n;; === swap {k}\n{new}");
-            let is_open = matches!(answer(&block), Outcome::Stop { .. });
-            assert!(is_open || numbers(&block) == called, "{body}");
+            let text = over(body, k);
+            assert!(is_open(&text) || numbers(&text) == called, "{body}");
         }
+        let none = numbers(&over("7", k));
+        assert_eq!(numbers(&over("(never own)", k)), none);
+        for body in [
+            "(again own)",
+            "(let [some (Some own)] 7)",
+            "(let [f (fn [a] (own a 1))] 7)",
+        ] {
+            let text = over(body, k);
+            assert!(is_open(&text) || numbers(&text) == none, "{body}");
+        }
+    }
+}
+
+/// EVERY-25, SWAP-08: a swap that changes nothing that a function comes from does not make the body run again that calls
+/// it, also where a pattern takes it out of a value.
+#[test]
+fn a_function_that_stays_leaves_the_body_as_it_is() {
+    for body in [
+        "(match kept ((Some f) (f t)) ((None) 0))",
+        "(inner kept)",
+        "(match (Some own) ((Some f) (f t)) ((None) 0))",
+        "(fold t [1 2] (fn [a x] (+ a (own x))))",
+    ] {
+        let version = |beside: usize| {
+            format!(
+                "(let [t (+ (prev t 0) 1) own (fn [x] (* 2 x)) kept (Some own)
+                       inner (fn [o] (match o ((Some f) (f t)) ((None) 0)))]
+                   (+ {beside} (every-when (= t 1) {body})))"
+            )
+        };
+        let [old, new] = [1, 2].map(version);
+        let given = numbers(&format!("{old}\n;; === swap 3\n{new}"));
+        assert_eq!(given[3], given[2] + 1, "{body}");
     }
 }
 
