@@ -195,6 +195,30 @@ const LIVE: &[Played] = &[
             (6, ""),
         ],
     ),
+    // The clock of the computer, in the forms of TIME-41.
+    (
+        "(let [n (+ (prev n 0) 1)] (if (< n 3) 0 wall-clock.time.second))",
+        &[
+            (3, "wall-clock 2026-12-24T18:29:59.98+01:00"),
+            (4, "wall-clock 2026-12-24 18:29:59.98 +01:00"),
+            (4, "wall-clock 18:30"),
+            (4, "wall-clock"),
+            (5, "wall-clock 2026-02-30T18:30:00Z"),
+            (6, "wall-clock now"),
+            (6, "wall-clock 9223372036854775807000"),
+            (7, "wall-clock 1797965241"),
+        ],
+    ),
+    // A line is read by the last module.
+    (
+        "(use teile)\n(defop halb [] -> Float 0.5)\n(Control k :default 0.0)\n(+ (control k) (halb))\n;; ---\n\
+         (module teile)\n(defop viertel [] -> Float 0.25)",
+        &[
+            (1, "k (viertel)"),
+            (2, "k (halb)"),
+            (3, "k (+ (viertel) 1.0)"),
+        ],
+    ),
 ];
 
 /// What came in while a program played, and was taken, computes the same run again.
@@ -380,6 +404,7 @@ fn performed(
         size: SIZE,
         ticks: Some(ticks),
         lines: &receive,
+        writes: false,
         changes: None,
     };
     let mut told = Vec::new();
@@ -522,6 +547,7 @@ fn a_performance_ends_with_a_problem() {
         size: SIZE,
         ticks: Some(3),
         lines: &lines,
+        writes: false,
         changes: None,
     };
     let picture = project("(generate (rel 1.0) (fn [p] p.uv.x))");

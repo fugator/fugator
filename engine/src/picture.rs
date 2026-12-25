@@ -12,14 +12,13 @@ use std::sync::LazyLock;
 use crate::{Texels, Value};
 
 /// A picture in greys or in colours, the first row on top.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Picture {
     width: u32,
     height: u32,
-    /// How many numbers a texel has: one for a grey, or red, green, blue and the opacity.
-    channels: usize,
-    /// Row by row, light as sRGB.
-    numbers: Vec<u8>,
+    /// The light of each texel, row by row, as the raster holds it: the greys, or the reds, the greens, the
+    /// blues and the opacities.
+    channels: Vec<Vec<f32>>,
 }
 
 /// Why a value is no picture that is no raster, which the value shows by itself.
@@ -40,23 +39,20 @@ impl Picture {
         if width == 0 || height == 0 {
             return Err("the raster has no texel".to_string());
         }
-        let numbers = match texels {
-            Texels::Float(texels) => Ok((1, texels.iter().map(|&light| grey(light)).collect())),
+        let channels = match texels {
+            Texels::Float(greys) => Ok(vec![greys.clone()]),
             Texels::Int(_) => Err("Int"),
             Texels::Bool(_) => Err("Bool"),
-            Texels::Vector(channels) => {
-                colours(channels).map(|of| (4, of)).ok_or("of another type")
-            }
+            Texels::Vector(channels) => colours(channels).ok_or("of another type"),
             Texels::Others(_) => Err("of another type"),
         };
-        let (channels, numbers) = numbers.map_err(|of| {
+        let channels = channels.map_err(|of| {
             format!("the texels are {of}, and those of a picture are Float or Color")
         })?;
         Ok(Picture {
             width,
             height,
             channels,
-            numbers,
         })
     }
 
@@ -65,10 +61,21 @@ impl Picture {
         (self.width, self.height)
     }
 
+    /// What an output shows of it, row by row: red, green and blue in sRGB and an opacity of 255, each of 8
+    /// bits. A grey is as bright in all three (DEVICE-68), and what is transparent stands on black (DEVICE-70).
+    pub fn rgba(&self) -> Vec<u8> {
+        let greys = |light| {
+            let grey = grey(light);
+            [grey, grey, grey, 255]
+        };
+        self.numbers(greys, on_screen)
+    }
+
     /// The file: a PNG with 8 bits for each channel.
     pub fn png(&self) -> Vec<u8> {
-        let mut rows = Vec::with_capacity(self.numbers.len() + self.height as usize);
-        for row in self.numbers.chunks(self.channels * self.width as usize) {
+        let numbers = in_file(self);
+        let mut rows = Vec::with_capacity(numbers.len() + self.height as usize);
+        for row in numbers.chunks(numbers.len() / self.height as usize) {
             // Each row begins with its filter; 0 is none.
             rows.push(0);
             rows.extend_from_slice(row);
@@ -77,7 +84,7 @@ impl Picture {
         let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
         // 8 bits for each channel, colour type 0 (grey) or 6 (colours with their opacity), and no other way
         // than the only ones there are.
-        let kind = if self.channels == 1 { 0 } else { 6 };
+        let kind = if self.channels.len() == 1 { 0 } else { 6 };
         chunk(
             b"IHDR",
             &[&width[..], &height, &[8, kind, 0, 0, 0]].concat(),
@@ -87,6 +94,29 @@ impl Picture {
         chunk(b"IDAT", &stored(&rows), &mut out);
         chunk(b"IEND", &[], &mut out);
         out
+    }
+
+    /// Texel by texel the numbers that `greys` makes of a grey or `colours` of a colour.
+    fn numbers<const N: usize>(
+        &self,
+        greys: impl Fn(f32) -> [u8; N],
+        colours: impl Fn([f32; 4]) -> [u8; 4],
+    ) -> Vec<u8> {
+        let mut numbers = Vec::new();
+        match self.channels.as_slice() {
+            [red, green, blue, opacity] => {
+                numbers.reserve_exact(4 * red.len());
+                let texels = red.iter().zip(green).zip(blue).zip(opacity);
+                for (((&red, &green), &blue), &opacity) in texels {
+                    numbers.extend_from_slice(&colours([red, green, blue, opacity]));
+                }
+            }
+            channels => {
+                let texels = channels.iter().flatten();
+                numbers.extend(texels.flat_map(|&light| greys(light)));
+            }
+        }
+        numbers
     }
 }
 
@@ -114,23 +144,21 @@ fn curved(light: f64) -> u8 {
     }
 }
 
-/// The four numbers of each colour, one colour after the other; none where these are no channels of
-/// colours.
-fn colours(channels: &[Texels]) -> Option<Vec<u8>> {
-    let [
-        Texels::Float(red),
-        Texels::Float(green),
-        Texels::Float(blue),
-        Texels::Float(opacity),
-    ] = channels
-    else {
-        return None;
+/// The numbers of the texels of a picture in its file, one for a grey and four for a colour.
+fn in_file(picture: &Picture) -> Vec<u8> {
+    picture.numbers(|light| [grey(light)], colour)
+}
+
+/// The channels of colours; none where these are no such channels.
+fn colours(channels: &[Texels]) -> Option<Vec<Vec<f32>>> {
+    let float = |channel: &Texels| match channel {
+        Texels::Float(of) => Some(of.clone()),
+        _ => None,
     };
-    let mut numbers = Vec::with_capacity(4 * red.len());
-    for (((&red, &green), &blue), &opacity) in red.iter().zip(green).zip(blue).zip(opacity) {
-        numbers.extend_from_slice(&colour([red, green, blue, opacity]));
+    match channels.len() {
+        4 => channels.iter().map(float).collect(),
+        _ => None,
     }
-    Some(numbers)
 }
 
 /// The four numbers of a colour: its light as it is without its opacity, and that as a share of 255.
@@ -143,6 +171,18 @@ fn colour(channels: [f32; 4]) -> [u8; 4] {
     };
     let share = (255.0 * opacity).round() as u8;
     [light(red), light(green), light(blue), share]
+}
+
+/// The four numbers of a colour on a screen: a raster holds its light multiplied with the opacity already
+/// (RASTER-53), so it stands on black as it is. One that is not finite is black.
+fn on_screen(channels: [f32; 4]) -> [u8; 4] {
+    match channels.iter().all(|of| of.is_finite()) {
+        true => {
+            let [red, green, blue, _] = channels.map(grey);
+            [red, green, blue, 255]
+        }
+        false => [0, 0, 0, 255],
+    }
 }
 
 /// A part of the file: its length, its name, its data and the check sum of the last two.
@@ -273,8 +313,29 @@ mod tests {
         let channels = [0.0, 0.5, 1.0, 1.0].map(|light| Texels::Float(vec![light; 6]));
         let file = Picture::of(&raster(&[3, 2], Texels::Vector(channels.to_vec()))).unwrap();
         assert_eq!(file.size(), (3, 2));
-        assert_eq!(file.numbers, [0, 188, 255, 255].repeat(6));
+        assert_eq!(in_file(&file), [0, 188, 255, 255].repeat(6));
         assert_eq!(file.png()[24..26], [8, 6]);
+    }
+
+    /// DEVICE-68, DEVICE-70: a grey is like a colour with that light in all channels, and a colour that is
+    /// transparent stands on black, so its opacity changes nothing any more.
+    #[test]
+    fn a_screen_shows_light_on_black() {
+        let light = [0.0, 0.2, 0.5, 1.0, 2.0, -1.0, f32::NAN, f32::INFINITY];
+        let of = |texels| Picture::of(&raster(&[4, 2], texels)).unwrap().rgba();
+        let colour = |[red, green, blue, opacity]: [[f32; 8]; 4]| {
+            let channels = [red, green, blue, opacity].map(|of| Texels::Float(of.to_vec()));
+            of(Texels::Vector(channels.to_vec()))
+        };
+        let greys = of(Texels::Float(light.to_vec()));
+        for opacity in [0.0, 0.5, 1.0] {
+            assert_eq!(colour([light, light, light, [opacity; 8]]), greys);
+        }
+        assert_eq!(greys[8..12], [188, 188, 188, 255]);
+        let dark = [[0.0; 8], light, [0.2; 8], [0.5; 8]];
+        assert_eq!(colour(dark)[8..12], [0, 188, 124, 255]);
+        // Where one number is not finite, nothing of the texel is seen.
+        assert_eq!(colour(dark)[24..], [0, 0, 0, 255].repeat(2));
     }
 
     #[test]
@@ -335,7 +396,7 @@ mod tests {
                 assert_eq!(row[0], 0);
                 &row[1..]
             });
-            assert!(greys.eq(&picture.numbers));
+            assert!(greys.eq(&in_file(&picture)));
         }
     }
 }

@@ -81,9 +81,9 @@ Im Körper selbst gelesen, wären die Events dort `E-TAKT-01` ([[EVERY-11]]):
 (every 2 (count (gather true (port ohr beat))))
 ```
 
-Es nimmt Events. Ob eine Liste an ihre Stelle passt, sagt kein entschiedener Text (Kasten `signatures` in [[20-expressions]]), und etwas anderes passt nicht:
+Es nimmt Events, keine Liste ([[COLL-76]]) und nichts anderes:
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@1
 (gather true [1 2])
 ```
 

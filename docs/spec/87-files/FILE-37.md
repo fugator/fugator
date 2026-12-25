@@ -17,7 +17,7 @@ Satz N37 zu P10 ([[ADR-0133]]). In der Diashow ist damit jedes Foto da, wenn die
 ([1, 2, 3, 4], [0, 1, 11], [0, 1], [])
 ```
 
-Ein Bild, das der Host nicht bereithält und das ein Tick liest, lädt er dann; bis dahin gilt [[FILE-24]]. Im Modell ist jedes Bild sofort da.
+Ein Bild, das der Host nicht bereithält und das ein Tick liest, lädt er dann; bis dahin gilt [[FILE-24]]. Im Modell ist jedes Bild sofort da, wenn das Drehbuch nichts anderes sagt ([[MEDIA-05]]).
 
 ## Modell
 

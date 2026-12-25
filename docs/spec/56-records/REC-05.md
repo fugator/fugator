@@ -27,3 +27,17 @@ Mit einem Vektor um die Felder ist der Record anders geschrieben, als der Satz e
 ```fuga finding=E-FORM-03@1
 (defrecord Dot [(id Int) (x Float)])
 ```
+
+Was in einem Record oder einem Enum steht, ist auch dann ein Feld, wenn es aussieht wie eine Definition; `farbe` ist hier ein `defop` und kein Typ ([[TYPE-09]]):
+
+```fuga finding=E-TYP-03@1
+(defrecord Lampe (defop farbe))
+(defop farbe [] -> Int 1)
+(farbe)
+```
+
+```fuga finding=E-TYP-03@1
+(defenum Licht (Blau (defop farbe)))
+(defop farbe [] -> Int 1)
+(farbe)
+```

@@ -3,6 +3,9 @@
 //! is held against a rehearsal of the recording (ZS-10), against the same program with something else coming in,
 //! or against the effects that it has.
 
+#[path = "devices/files.rs"]
+mod files;
+
 use std::net::UdpSocket;
 use std::ops::ControlFlow;
 use std::sync::mpsc::channel;
@@ -351,6 +354,141 @@ fn a_text_comes_in_one_form() {
     assert!(same(&of("Ha\u{308}nsel").ticks, &of("H\u{e4}nsel").ticks));
 }
 
+/// A program with an entry of each type of a day or a time (DEVICE-08).
+const TIMES: &str = r#"(defrecord Termin (tag Date) (von TimeOfDay) (seit WallTime) (pausen (List TimeOfDay)))
+(OscIn s :port 9000 :out [
+  (tag Date :init 2026-01-01) (um TimeOfDay :init 18:00) (tage (List Date) :init [2026-01-01])
+  (punkte (List WallTime) :init (list WallTime)) (wann (Events WallTime)) (termin (Events Termin))
+  (heute (Events Weekday))])
+(send (port s tag) -> tag) (send (port s um) -> um) (send (port s tage) -> tage)
+(send (port s punkte) -> punkte) (send (port s termin) -> termin) (send (port s heute) -> heute)
+(port s wann)"#;
+
+/// The computer is an hour ahead of UTC.
+const CLOCK: &str = "wall-clock 2026-12-24T18:29:50+01:00";
+
+/// TIME-40, TIME-41, DEVICE-96: days and times come in as text, a point of the wall clock also as a number, and the
+/// recording says the same of them.
+#[test]
+fn days_and_times_come_in() {
+    use Argument::{Double, Other, Single, Truth, Whole};
+    let point = 1_797_965_241;
+    let points = [
+        Whole(point),
+        Whole(point * 1000),
+        Double(point as f64),
+        text("1797965241"),
+        text("2026-12-22T18:47:21Z"),
+        text("22.12.2026 19:47:21"),
+        text("2026-12-23 00:17:21+05:30"),
+    ];
+    // Each group says one and the same.
+    let groups = [
+        ("/wann", points.to_vec()),
+        ("/punkte", points.to_vec()),
+        (
+            "/tag",
+            vec![text("2026-02-01"), text("1.2.2026"), text("01.02.2026")],
+        ),
+        ("/tage", vec![text("2026-02-01"), text("1.2.2026")]),
+        (
+            "/um",
+            vec![text("08:30"), text("8:30:00"), text("08:30:00")],
+        ),
+    ];
+    let silent = played(TIMES, 4, Vec::new());
+    let clock = (0, Incoming::Line(CLOCK.into()));
+    let with = |address: &str, arguments: &[Argument]| {
+        let host = played(
+            TIMES,
+            4,
+            vec![clock.clone(), (1, message(address, arguments))],
+        );
+        assert!(
+            same(&host.ticks, &rehearsed(TIMES, &host)),
+            "{address} {arguments:?}"
+        );
+        host
+    };
+    for (address, arguments) in &groups {
+        let first = with(address, &arguments[..1]);
+        assert!(!same(&first.ticks, &silent.ticks), "{address}");
+        for argument in &arguments[1..] {
+            let other = with(address, std::slice::from_ref(argument));
+            assert!(same(&first.ticks, &other.ticks), "{address} {argument:?}");
+        }
+        let nothing = [
+            Single(1.0),
+            Truth(true),
+            Other,
+            Double(f64::NAN),
+            Double(1e300),
+        ];
+        let texts = ["", "gestern", "2026-02-30", "24:00", "2026-02-30 08:30"].map(text);
+        for argument in nothing.into_iter().chain(texts) {
+            let host = with(address, std::slice::from_ref(&argument));
+            assert_eq!(host.missed, [*address], "{argument:?}");
+            assert!(same(&host.ticks, &silent.ticks), "{address} {argument:?}");
+        }
+    }
+    // To a microsecond, at both ends of what a leaf can write, and none at all.
+    for argument in [
+        Double(point as f64 + 0.123_456),
+        text("2026-12-22T18:47:21.000001Z"),
+        text("2026-12-22T18:47:21.999999Z"),
+        text("1965-03-02 04:05:06.5"),
+        text("0001-01-01 01:00"),
+        text("9999-12-31 23:59:59.999999"),
+    ] {
+        assert!(with("/wann", &[argument]).refused.is_empty());
+    }
+    let termin = [
+        text("1.2.2026"),
+        text("8:30"),
+        Whole(point),
+        text("9:00"),
+        text("9:30"),
+    ];
+    for (address, arguments) in [
+        ("/tage", &termin[..0]),
+        ("/punkte", &[]),
+        ("/termin", &termin),
+        ("/termin", &termin[..3]),
+        ("/heute/Friday", &[]),
+    ] {
+        let host = with(address, arguments);
+        assert_eq!(host.taken.lines().count(), 2, "{address}");
+        // A list without points is what that entry begins with.
+        let is_the_start = address == "/punkte";
+        assert_eq!(same(&host.ticks, &silent.ticks), is_the_start, "{address}");
+    }
+}
+
+/// TIME-33: only with the time zone of the computer does a program name a point of the wall clock. Where no line has
+/// said it, the program goes on without the message.
+#[test]
+fn a_point_needs_the_zone_of_the_computer() {
+    let silent = played(TIMES, 4, Vec::new());
+    let point = |of: &str| (1, message("/wann", &[text(of)]));
+    for of in ["2026-12-22T18:47:21Z", "2026-12-22 18:47", "1797965241"] {
+        let host = played(TIMES, 4, vec![point(of)]);
+        assert_eq!((host.refused.len(), host.missed.len()), (1, 0), "{of}");
+        assert!(same(&host.ticks, &silent.ticks));
+    }
+    let clock = Incoming::Line(CLOCK.into());
+    let far = [(0, clock.clone()), point("9223372036854775807000")];
+    assert_eq!(played(TIMES, 4, far.to_vec()).refused.len(), 1);
+    // Only the fraction of a second is written with `seconds`.
+    let own = format!("(defop seconds [(x Float)] -> Float x)\n{TIMES}");
+    let come = [point("1797965241.5"), point("1797965241")];
+    let host = played(&own, 4, [vec![(0, clock)], come.to_vec()].concat());
+    assert_eq!((host.refused.len(), host.taken.lines().count()), (1, 2));
+    // DEVICE-12: what has an argument too many is for no entry, whether the zone is known or not.
+    let two = message("/wann", &[text("2026-12-22 18:47"), text("x")]);
+    let host = played(TIMES, 4, vec![(1, two)]);
+    assert_eq!((host.refused.len(), host.missed.len()), (0, 1));
+}
+
 /// A line writes some values with names of the library: where the program means something else by one of them, the
 /// value is not taken, and any other is.
 #[test]
@@ -366,6 +504,72 @@ fn a_name_that_the_program_defines_writes_no_value() {
     assert_eq!(host.taken.lines().count(), 1);
     assert_eq!(host.refused.len(), 1);
     assert!(same(&host.ticks, &rehearsed(own, &host)));
+}
+
+/// A record or a case of the program can have the name of one of the library, which it hides (MOD-30): a line writes
+/// the program's by this name, and the library's not at all.
+#[test]
+fn a_type_with_a_name_of_the_library_comes_in() {
+    let own = "(defenum Tag (Friday) (Andere (x Float)))\n(defrecord Hit (x Int))\n\
+               (OscIn s :port 9000 :out [(tag (Events Tag)) (heute (Events Weekday)) (ort (Events Hit)) \
+                 (orte (List Hit) :init [(Hit :x 1)])])\n\
+               (send (count (port s tag)) -> a) (send (count (port s heute)) -> b) (send (port s ort) -> c)\n\
+               (port s orte)";
+    let none = [
+        message("/orte", &[]),
+        message("/tag/Friday", &[]),
+        message("/tag/Andere", &floats(&[0.5])),
+    ];
+    for (come, refused) in none.map(|of| (of, 0)).into_iter().chain([
+        (message("/heute/Monday", &[]), 0),
+        (message("/heute/Friday", &[]), 1),
+        (message("/ort", &[Argument::Whole(3)]), 0),
+    ]) {
+        let host = played(own, 3, vec![(1, come.clone())]);
+        assert_eq!(host.refused.len(), refused, "{come:?}");
+        assert!(same(&host.ticks, &rehearsed(own, &host)), "{come:?}");
+    }
+}
+
+/// The recording stands behind the last module of the text, which reads it (MOD-01, `72-sources`): a value with a
+/// type of the program comes in where that module sees the type.
+#[test]
+fn the_last_module_reads_what_comes_in() {
+    let of = |behind: &str| {
+        format!(
+            "(module haupt)\n(defrecord Ort (x Int))\n(defop rgb [(r Float) (g Float) (b Float)] -> Color \
+               (rgba b g r 1.0))\n\
+             (OscIn s :port 9000 :out [(ort (Events Ort)) (orte (List Ort) :init [(Ort :x 1)]) (n Int :init 0) \
+               (farbe (Events Color)) (v (Events Vec2))])\n\
+             (send (port s ort) -> a) (send (port s farbe) -> b) (send (port s v) -> c) (send (port s n) -> d)\n\
+             (port s orte){behind}"
+        )
+    };
+    let come = [
+        message("/ort", &[Argument::Whole(3)]),
+        message("/orte", &[]),
+        message("/orte", &[Argument::Whole(4)]),
+        message("/n", &[Argument::Whole(5)]),
+        message("/v", &floats(&[0.5, 0.25])),
+        message("/farbe", &floats(&[0.5, 0.25, 0.125, 1.0])),
+    ];
+    let come = come.map(|of| (1, of)).to_vec();
+    for (behind, taken) in [
+        ("", 5),
+        ("\n;; ---\n(module entwurf)\n(use haupt)", 5),
+        ("\n;; ---\n(module entwurf)", 2),
+        ("\n;; ---\n(module entwurf)\n(defrecord Ort (y Int))", 2),
+        (
+            "\n;; ---\n(module entwurf)\n(defop vec2 [(x Float)] -> Float x)",
+            1,
+        ),
+    ] {
+        let text = of(behind);
+        let host = played(&text, 3, come.clone());
+        assert_eq!(host.taken.lines().count(), taken, "{behind}");
+        assert_eq!(host.refused.len(), come.len() - taken, "{behind}");
+        assert!(same(&host.ticks, &rehearsed(&text, &host)), "{behind}");
+    }
 }
 
 /// DEVICE-43, DEVICE-52: a device that goes and comes back does so in the recording, too, and what comes from it
@@ -697,6 +901,7 @@ fn performed(
         size: Size::Unknown,
         ticks: Some(ticks),
         lines: &lines,
+        writes: false,
         changes: Some(&changing),
     };
     let mut told = Vec::new();
@@ -718,6 +923,7 @@ fn a_line_ends_the_performance() {
         size: Size::Unknown,
         ticks: None,
         lines: &lines,
+        writes: false,
         changes: None,
     };
     let mut ticks = 0;
@@ -736,6 +942,23 @@ fn a_line_ends_the_performance() {
 fn free_port() -> u16 {
     let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
     socket.local_addr().unwrap().port()
+}
+
+/// The port of a protocol for light at this machine. Every test that sends light there takes it first, and waits
+/// while another has it, also one in another process: it would hear the light of both.
+fn port_for_light(port: u16) -> UdpSocket {
+    let begun = Instant::now();
+    loop {
+        match UdpSocket::bind(("127.0.0.1", port)) {
+            Err(problem)
+                if problem.kind() == std::io::ErrorKind::AddrInUse
+                    && begun.elapsed() < Duration::from_secs(60) =>
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            bound => return bound.unwrap(),
+        }
+    }
 }
 
 fn states(told: &[Told]) -> Vec<&State> {
@@ -824,6 +1047,7 @@ fn a_program_goes_on_without_its_devices() {
 /// stays, also where the new version names the protocol that held before without a word.
 #[test]
 fn a_swap_opens_and_closes_devices() {
+    let _light = port_for_light(5568);
     let [a, b, c] = [free_port(), free_port(), free_port()];
     let device = |name: &str, port: u16| format!("(OscIn {name} :port {port} :out [])\n");
     let light = |more: &str| {
@@ -859,7 +1083,7 @@ fn light_goes_out_over_the_network() {
     // The port of each, the place before the channels, where both have a 0, and how many packets say the end.
     for (protocol, port, before, ends) in [("", 5568, 125, 3), (":protocol :art-net", 6454, 17, 0)]
     {
-        let receiver = UdpSocket::bind(("127.0.0.1", port)).unwrap();
+        let receiver = port_for_light(port);
         receiver
             .set_read_timeout(Some(Duration::from_millis(100)))
             .unwrap();

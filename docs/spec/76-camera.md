@@ -152,14 +152,15 @@ class View:
     far: float
 
 
-def named_call(head, node, t, positional, required, optional):
+def named_call(head, node, t, positional, required, optional, unread=()):
     """The arguments and options of a call of a name of the library with named parameters: (positional nodes, options
-    by keyword), or None after E-AUFRUF-01 where they do not fit (DEFOP-34)."""
+    by keyword), or None after E-AUFRUF-01 where they do not fit (DEFOP-34). unread: the parts of the call that are no
+    expression."""
     parts = call_parts(node)
     if (parts is None or len(parts[0]) != positional or set(parts[1]) - set(required) - set(optional)
             or set(required) - set(parts[1])):
         t.miscalled(node, f'{head} mit Argumenten, die nicht zu seinen Parametern passen')
-        each_alone([a for a in node.items[1:] if not is_keyword(a)], t)
+        each_alone([a for a in node.items[1:] if not is_keyword(a) and a not in unread], t)
         return None
     return parts
 ```

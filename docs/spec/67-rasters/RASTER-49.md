@@ -83,8 +83,6 @@ def eval_sample(node, env, run):
     edge = edge_of(options, node)
     if ':filter' not in options:
         return raster((), [sampled(r, at.components, edge, run)])
-    if text_of(options[':filter']) != ':nearest':
-        not_modelled('raster-signatures', f'der Filter {text_of(options[":filter"])} in Zeile {node.line}')
     return raster((), [texel_at(r, nearest_place(at.components, r.size), edge, run)])
 
 

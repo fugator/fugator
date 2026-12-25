@@ -6,6 +6,8 @@
 //! That the two have met at a place, the checker notes there; whether that is wrong, the GPU bodies say once
 //! all types are known ([`super::places`]).
 
+use std::collections::HashSet;
+
 use super::types::{ANY, Name, STRING, Shape, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
@@ -185,11 +187,33 @@ impl Checker<'_, '_> {
             }
         }
         self.run_waiting();
+        // What a check that waits is about to say comes last, where the types of a tick are looked for.
+        let mut before = Vec::new();
+        while self.meets_again {
+            let given: HashSet<u32> = self.given_later();
+            let mut open = self.open_rasters_seen();
+            open.retain(|v| !given.contains(v));
+            if open.is_empty() || open == before {
+                break;
+            }
+            self.are_values(&open);
+            self.meet_again();
+            before = open;
+        }
+        let open = self.open_rasters_seen();
+        self.are_values(&open);
+    }
+
+    fn open_rasters_seen(&mut self) -> Vec<u32> {
         let mut open = Vec::new();
         for &node in &self.seen {
             open.extend(self.types.open_rasters(self.typ(node)));
         }
-        for v in open {
+        open
+    }
+
+    fn are_values(&mut self, open: &[u32]) {
+        for &v in open {
             if let Some(texel) = self.types.open_texel(Type::Var(v))
                 && self.types.root(Type::Var(v)) == Some(v)
             {

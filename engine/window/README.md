@@ -1,0 +1,118 @@
+# engine/window
+
+The part of the engine that opens a window ([ADR-0153](../../docs/decisions/ADR-0153.md)), and the only one that
+depends on egui, egui-winit and winit ([ADR-0154](../../docs/decisions/ADR-0154.md)) and on egui_tiles
+([ADR-0163](../../docs/decisions/ADR-0163.md)). It shows the picture of a program while it performs, and beside it the
+Controls and triggers with which one plays it. The graph comes next to them, painting after that; so far there is
+neither.
+
+It is a workspace of its own with its own `Cargo.lock`, so the engine in the folder above and the part for the GPU
+build without it.
+
+```
+Cargo.toml          egui, egui_tiles, egui-winit and winit, and wgpu to draw what egui says; no other crate from outside
+src/main.rs         the command fugator-window
+src/shell.rs        the window, as the system gives it
+src/start.rs        the page on which one chooses a program
+src/desk.rs         what stands in it and what one does there
+src/areas.rs        its areas, and where one has put them
+src/kept.rs         what it still knows of them after a restart
+src/performer.rs    the program that performs, on a thread of its own
+src/paint.rs        the piece between egui and wgpu
+src/fonts.rs        the fonts, which are those of the computer
+src/report.rs       what went wrong, told where nobody reads standard error
+tests/desk.rs       a mouse and keys at the desk, and the lines that come out
+tests/kept.rs       what is kept, and files that nobody can read
+tests/start.rs      the page on which one chooses a program
+tests/paint.rs      the window drawn into a texture by each GPU, and the texels of the picture in it
+tests/performer.rs  a program that performs beside a window, and its recording
+tests/rings.fuga    a program to try the window with
+../deny.toml        the licences a crate may carry (ADR-0083)
+```
+
+## The command
+
+In this folder
+
+```
+cargo run --release --locked -- tests/rings.fuga
+```
+
+builds it and opens the window with rings that run outwards, three sliders, a box and a button. `--help`, as any call
+it cannot read, says what else it takes. What computes is what `fugator-gpu` takes, a graphics card before all others,
+and standard error says which one it is (`../gpu/README.md`, "The command"). It ends with 0 when the window is closed,
+and with 2 where it cannot open one, or where the program of the call cannot begin and someone reads standard error.
+
+**Without a program**, as at a double click, it begins with a page: the programs (`*.fuga`) that lie beside
+`fugator-window` or in a folder there, each with the comment of its first line. A click opens one, and "programs" at the
+lower edge leads back. A program can also be dropped on the window, at any time. The page looks again every second, and
+it says which GPU computes and which one draws.
+
+With Windows it is a program without a console, so where nobody reads its standard error, the page says why a program
+did not begin, and where there is no window either, the editor opens with the reason (`src/report.rs`). What standard
+error is to say, someone has to redirect. The folder that one can hand on is made by [../package](../package/README.md).
+
+**What performs** is what `fugator play` performs, tick by tick, with the clock of a run without a screen: 60 ticks of
+`main` a second. What a clock of the screen would be, the model does not know (box `display-clock` of `60-islands`), nor
+does any rule say that the picture grows with the window. So its size comes from the call, as with `play`, or else is
+1280 by 720, and the window shows it as large as it fits, over black. A window that is slower than the program leaves
+pictures out, never a tick.
+
+**Whoever moves a Control** writes the line that `play` takes on standard input, such as `speed 1.5`, so with
+`--record evening.fuga` a performance can be computed again (ADR-0091); one that begins anew writes `evening-2.fuga`.
+A Control of `Float` or `Int` with a `:range` is a slider, without one a number to drag, a `Bool` is a box, and for
+every other type one types an expression and Enter. A number can be typed, too, and counts with Enter. A trigger is a
+button. Where the engine does not take a line, the fader goes back and the reason stands below. A Control shows where
+its fader stands, not what `show` sends on its way there under `:slew`.
+
+**The picture and the Controls** are areas that one moves (ADR-0163). One takes an area by its tab, or all that lie over
+each other by the bar beside their tabs, and lets go at an edge of another area, so that it lies beside it, above or
+below, or in its middle or among its tabs, so that both lie over each other and a click brings each to the front. The
+line between two areas moves, too. No area can be closed. One that has nothing to show, as the Controls of a program
+without any, is not seen meanwhile and comes back where it was, in front if it was there. A window begins with the
+Controls beside the picture, 280 points wide; when the window becomes larger, each area grows with it.
+
+Where the areas are belongs to the window and not to a program, so they stay when another one is opened, and also
+after a restart: as soon as one has let go of an area, that is kept in the file `fugator/areas.txt` where the system
+has the settings of programs (`%APPDATA%` with Windows, `~/Library/Application Support` with macOS, else
+`$XDG_CONFIG_HOME` or `~/.config`). The button "areas as at first" in the lowest line, which is there once something
+was moved, brings back the beginning and removes the file. A file that this window does not understand counts as none
+and stays as it is until something is moved, as a later version may have written it.
+
+**F11** makes the picture fill the screen on which the window is, without the pointer, and F11 brings everything back to
+where it was; Escape does the latter too.
+
+**When a file is saved**, the program goes on as the new one, with what it holds, as `play` does it. Where the new one
+has an error or something would get lost, the one before plays on, and below stands why; for a loss there is a button
+that takes the new one all the same. Where the engine has stopped, or the first program had an error, the next one that
+is saved with another text begins anew, and so does the program as its files are, with the button for it.
+
+**When a graphics card is lost**, as when its driver starts anew, the engine stops with that reason, and whatever begins
+after it opens the card again. The window looks for a card by itself, twice a second.
+
+Below stand the findings, how it is with each device of the program and the last message it did not take, the effects
+of the last tick, how many pictures were shown within the last second, and how many ticks have been late.
+
+## How it is built
+
+The program performs on a thread of its own, so its time does not depend on the window. The window takes the last tick
+that is ready, hands it to the desk, and draws. With 60 ticks a second it draws 60 times, and between two of them only
+where someone does something there.
+
+A picture goes from the GPU that computes it over the CPU to the GPU that draws it, also where both are the same: the
+engine gives values, and keeps the device to itself. On that way the CPU makes the numbers of a screen out of light,
+which for 1920 by 1080 texels in colour took it about 40 ms here, more than a tick has. What the way costs besides, and
+whether a program and its window hinder each other on one card, needs a computer with a graphics card.
+
+The desk knows neither a window nor a GPU. It takes what `fugator::command::perform` tells and gives lines, so the
+tests move a mouse over it without a screen. In the cloud, or wherever there is no screen, `Xvfb` gives one for the
+whole command, and `mesa-vulkan-drivers` a GPU made of software.
+
+Two features of the crates stay off for their licences (ADR-0083, ADR-0154): `default_fonts` of egui, so the fonts are
+those of the computer (Segoe UI and Consolas with Windows), and `clipboard` of egui-winit, so what one copies in the
+window can only be pasted there.
+
+## Not there yet
+
+The graph and a field for the text, which become areas like the others, painting with mouse or pen, a window of its own
+for a projector or for an area on a second screen, and a cue list.

@@ -73,7 +73,7 @@ Nur das `raise` nimmt den Typ der Zahl an; was sonst offen ist, bleibt es ([[TYP
   b)
 ```
 
-Neben einem Loch weiß noch niemand, welchen Typ die Stelle erwartet; das ist kein Fehler ([[TYPE-07]]):
+Neben einem Loch weiß noch niemand, welchen Typ die Stelle erwartet; das ist kein Fehler ([[TYPE-35]]):
 
 ```fuga clean value=_ unfinished=1
 (+ _ (raise "x"))
@@ -87,10 +87,17 @@ Neben einem Loch weiß noch niemand, welchen Typ die Stelle erwartet; das ist ke
 (max _ (raise "x"))
 ```
 
+Auch in einem Startwert, denn dort legt vielleicht das Loch den Typ fest. Hier passt ein `(ivec2 3 4)`:
+
+```fuga finding=W-HINWEIS-30@1 value=_ unfinished=1
+(let [n (prev n (+ 0 (if true _ (raise "x"))))]
+  (= n (ivec2 1 2)))
+```
+
 ## Modell
 
 ```python
-def raised_beside(t, types, waits):
+def raised_beside(t, types, waits, free):
     """Beside a number, + and the like take a number or a vector of such numbers; of a raise there, where nothing else fixes
     its type, they expect the number."""
     raised = [resolved(r) for r in t.facts.notes.get('raised', [])]
@@ -98,7 +105,7 @@ def raised_beside(t, types, waits):
     for args, out in waits:
         known = [a for a in args if numeric(seen(a, t))]
         for a in args:
-            if known and any(resolved(a) is r for r in raised) and plain(resolved(a)):
+            if known and any(resolved(a) is r for r in raised) and plain(resolved(a)) and resolved(a) not in free:
                 unify(known[0], a, t.trail)
                 waiting(t)
 

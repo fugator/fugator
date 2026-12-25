@@ -21,7 +21,7 @@ Satz S4b, nach F2 in `ne-abschluss.md` 6.1a: „`check` führt sie als unfertig,
 [(1, '_ am Kopf eines Aufrufs, für den Aufruf erwartet: Int')]
 ```
 
-Den Typ sagt die Stelle, auch über einen Namen: Hier ist `x` ein `Float`, weil sein Gebrauch einen verlangt. Wo keiner erwartet wird, passt jeder ([[TYPE-07]]):
+Den Typ sagt die Stelle, auch über einen Namen: Hier ist `x` ein `Float`, weil sein Gebrauch einen verlangt. Wo keiner erwartet wird, passt jeder ([[TYPE-35]]):
 
 ```pycon
 >>> unfinished_in(read('(let [x _]\n  (+ x 0.5))'))

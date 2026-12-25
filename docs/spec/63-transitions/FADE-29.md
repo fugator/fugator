@@ -46,6 +46,13 @@ Der Wert hinter `:time` ist ein `Float`:
   (xfade l :time true ((Hell) 1.0) ((Dunkel) 0.25)))
 ```
 
+`Option` ist ein Enum wie jedes andere ([[LIB-44]]):
+
+```fuga clean value=1.0,1.0,0.0
+(let [t (+ (prev t 0) 1)]
+  (xfade (if (< t 3) (Some 1.0) (None)) :time 0.01 ((Some x) x) ((None) 0.0)))
+```
+
 Wie der Operator heißt, sagt erst die Bibliothek (NM).
 
 ## Modell
@@ -56,7 +63,7 @@ Der Operator hält am Ort des `xfade` je Fall den letzten Wert und sein Gewicht,
 @functools.lru_cache(maxsize=32)
 def case_order(trees):
     """('case', name) -> where the case stands in its enum."""
-    return {('case', c): k for tree, cases in defined(trees).enums.values() for k, c in enumerate(cases)}
+    return {('case', c): k for cases in (LIBRARY_CASES, *(cases for tree, cases in defined(trees).enums.values())) for k, c in enumerate(cases)}
 
 
 TYPED.append(case_order)

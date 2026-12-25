@@ -4,14 +4,13 @@
 //! its name is first read, or with its `let` where a cell runs with it, once in the tick (LET-05).
 
 use super::cells::Key;
+use super::civil::civil_on;
 use super::collections::has_room;
 use super::kernel::fields_of;
 use super::raster::{field_of_a_place, vector_of_a_place};
 use super::{Task, Walk};
 use crate::column::{Column, Data};
 use crate::kernel::Field;
-use crate::leaf::{self, Kind};
-use crate::read::Item;
 use std::borrow::Cow;
 
 /// What the fields on this path give, one of the other, of the value of the name before them: also of the
@@ -39,13 +38,11 @@ impl Walk<'_, '_, '_> {
         used: usize,
         active: Vec<bool>,
     ) -> Result<Column, &'static str> {
-        let Item::Leaf(text) = self.tree.nodes()[id].item else {
-            unreachable!("a name is a leaf")
-        };
         let expression = self.expression(used);
         let (owner, lanes) = self.owner(instance, expression);
         let of = &self.computed((owner, expression)).data;
-        if leaf::kind(text) != Kind::FieldPath {
+        let path = self.tree.fields(id);
+        if path.is_empty() {
             if lanes.is_some() {
                 has_room(of, active.len())?;
             }
@@ -58,8 +55,27 @@ impl Walk<'_, '_, '_> {
             None => Ok(data.clone()),
             Some(lanes) => has_room(data, lanes.len()).map(|()| data.pick(lanes)),
         };
-        let path = text.split_once('.').map_or("", |(_, path)| path);
-        Ok(Column::new(of_these(&of_a_path(of, path))?, active))
+        let data = match civil_on(of, path) {
+            Some((time, names)) => self.parts_of_a_time(of_these(time)?, names, &active)?,
+            None => of_these(&of_a_path(of, path))?,
+        };
+        Ok(Column::new(data, active))
+    }
+
+    /// What the fields on this path give of one of these values, and the lane in which it stands there.
+    pub(super) fn in_a_lane<'d>(
+        &self,
+        of: &'d Data,
+        lane: usize,
+        path: &str,
+    ) -> Result<(Cow<'d, Data>, usize), &'static str> {
+        Ok(match civil_on(of, path) {
+            Some((time, names)) => {
+                let part = self.parts_of_a_time(time.pick(&[lane]), names, &[true])?;
+                (Cow::Owned(part), 0)
+            }
+            None => (of_a_path(of, path), lane),
+        })
     }
 
     /// What the name has in each lane of this instance, also where it is bound in one around its

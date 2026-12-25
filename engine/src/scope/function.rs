@@ -4,7 +4,6 @@ use std::collections::HashSet;
 
 use super::{Binding, Context, Frame, Role, Step, Walk};
 use crate::leaf::{self, Kind};
-use crate::part;
 
 impl<'t, 'a> Walk<'t, 'a> {
     /// `(fn [name …] body…)` (FN-01): the parameters are names of the innermost level.
@@ -15,14 +14,11 @@ impl<'t, 'a> Walk<'t, 'a> {
                 .map(|entries| (entries.to_vec(), body.to_vec())),
             _ => None,
         };
-        let is_param = |&k: &usize| self.tree.is_name_or_blank(k) || self.tree.takes_apart(k);
+        let is_param = |&k: &usize| self.tree.is_name_or_blank(k);
         let parts = parts.filter(|(params, _)| params.iter().all(is_param));
         let Some((params, body)) = parts else {
             return self.broken(node, "E-FORM-03", &[], context);
         };
-        if params.iter().any(|&param| self.leaf(param).is_none()) {
-            return self.is_lacking(node, part::TAKEN_APART);
-        }
         for &param in &params {
             self.out.roles[param] = Role::Arg;
             self.out.order.push(param);
@@ -32,7 +28,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let frame = self.frames.len();
         // FN-07.
-        let names = self.parameters(node, &params, frame);
+        let names = self.parameters(node, &params, body[0], frame);
         self.out.roles[node] = Role::Fn {
             params,
             body: body.clone(),
@@ -73,26 +69,34 @@ impl<'t, 'a> Walk<'t, 'a> {
             .entry(text)
             .or_default()
             .push((frame, 0, binding));
-        self.is_bound(leaf, text);
+        if !self.has_an_option_nobody_knows(form) {
+            self.is_bound(leaf, text);
+        }
         binding
     }
 
     /// Brings names into sight that one form binds: the parameters of a `fn` or a `defop` (DEFOP-13), the
     /// binders of a `for-each`. Each later one of the same name has its finding (FN-07, DEFOP-10, IFACE-18,
-    /// EACH-40).
-    pub(super) fn parameters(&mut self, form: usize, params: &[usize], frame: usize) -> Vec<usize> {
+    /// EACH-40), also where a vector that takes a pair apart has it: those bind in the body that begins here.
+    pub(super) fn parameters(
+        &mut self,
+        form: usize,
+        params: &[usize],
+        body: usize,
+        frame: usize,
+    ) -> Vec<usize> {
         let mut names = Vec::new();
         let mut before = HashSet::new();
-        for &param in params {
-            let text = self.leaf(param).expect("a name or _");
+        let tree = self.tree;
+        for (&param, given) in params.iter().zip(tree.names_given(params, body)) {
             // _ binds nothing (LET-09, DEFOP-36).
-            if leaf::kind(text) == Kind::Blank {
-                continue;
+            if self.leaf(param).map(leaf::kind) != Some(Kind::Blank) {
+                names.push(self.bind(form, param, param, frame));
             }
-            names.push(self.bind(form, param, param, frame));
-            if !before.insert(text) {
+            for _ in given.iter().filter(|&name| before.contains(name)) {
                 self.found("E-NAME-02", self.line(param));
             }
+            before.extend(given);
         }
         names
     }

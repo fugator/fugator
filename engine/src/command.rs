@@ -5,15 +5,20 @@ use std::ops::ControlFlow;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+use crate::disk::Disk;
 use crate::dmx::Levels;
 use crate::json::Json;
 use crate::kernel::Device;
+use crate::media::Played;
 use crate::network::Network;
 use crate::osc::Message;
 use crate::picture::{NO_RASTER, Picture};
-use crate::play::{self, Change, Host, Incoming, New, Peripheral, begins_at};
+use crate::play::{
+    self, Change, Contents, Host, Incoming, New, Peripheral, Sent, Unreadable, begins_at,
+};
 use crate::project::Project;
 use crate::shown::{readable_value, shortened_value, tame};
+use crate::speakers::Speakers;
 use crate::{Effect, Finding, Outcome, Place, Program, Recording, Size, Tick, Value, run_each};
 
 /// The most texels of a raster that an answer writes out.
@@ -178,8 +183,10 @@ pub fn rehearse(
             at,
         } => (findings, Some(Reason::of(project, &reason, at.as_ref()))),
     };
+    let mut disk = Disk::of(project, rehearsal.size, false);
+    let missing = missing_files(project, rehearsal.size, &mut disk);
     Ok(Answer {
-        findings: placed(project, &findings),
+        findings: all_placed(project, &findings, &missing),
         ticks,
         stops,
     })
@@ -235,6 +242,26 @@ fn shown(
     })
 }
 
+/// A hint at each source of a program whose file is missing or cannot be read (FILE-72).
+fn missing_files(project: &Project, size: Size, disk: &mut Disk) -> Vec<Finding> {
+    let mut missing = Vec::new();
+    play::sources(project.text(), size, &mut |source| {
+        if !disk.can_read(source) {
+            let code = "W-HINWEIS-24".to_string();
+            let line = source.line;
+            missing.push(Finding { code, line });
+        }
+    });
+    missing
+}
+
+/// These findings and those at the files of a program, each in its file.
+fn all_placed(project: &Project, findings: &[Finding], of_files: &[Finding]) -> Vec<Placed> {
+    let mut all = [findings, of_files].concat();
+    crate::in_order(&mut all);
+    placed(project, &all)
+}
+
 /// Each finding in its file.
 fn placed(project: &Project, findings: &[Finding]) -> Vec<Placed> {
     let placed = |of: &Finding| {
@@ -260,6 +287,8 @@ pub struct Performance<'r> {
     /// The lines that come in, and what comes in and is no text, as far as it can be shown. When no
     /// one sends any more, the run goes on without them.
     pub lines: &'r Receiver<Result<String, String>>,
+    /// Whether the program writes files into its folder.
+    pub writes: bool,
     /// Other versions of the program, each of which is to take the place of the one that plays. Of those
     /// that came in one after the other only the last counts.
     pub changes: Option<&'r Receiver<Changed>>,
@@ -370,10 +399,14 @@ pub fn perform(
         coming: None,
         losing: None,
         network: Network::default(),
+        disk: Disk::of(project, performance.size, performance.writes),
+        speakers: Speakers::of(project.media().cloned()),
         screen: Screen::default(),
         failed: None,
     };
     let outcome = play::play(&program, device, &mut stage);
+    let told = stage.disk.ends();
+    stage.tell_all(told);
     if let Some(problem) = stage.failed {
         return Err(problem);
     }
@@ -386,7 +419,8 @@ pub fn perform(
         } => (findings, Some(Reason::of(project, &reason, at.as_ref()))),
     };
     if stage.begun.is_none() {
-        hear(Told::Findings(placed(project, &findings)))?;
+        let missing = missing_files(project, performance.size, &mut stage.disk);
+        hear(Told::Findings(all_placed(project, &findings, &missing)))?;
     }
     stops.map_or(Ok(()), |reason| hear(Told::Stops(reason)))
 }
@@ -418,13 +452,24 @@ struct Stage<'s, 'k, 'h> {
     hear: Hear<'h>,
     begun: Option<Instant>,
     ticks: usize,
-    /// The version that is on its way, and whether a loss is confirmed.
-    coming: Option<(Project, bool)>,
+    /// The version that is on its way, whether a loss is confirmed, and what is missing of its files.
+    coming: Option<(Project, bool, Vec<Finding>)>,
     /// The one that was not taken because of a loss, and when that was told.
     losing: Option<(Project, Instant)>,
     network: Network,
+    disk: Disk,
+    speakers: Speakers,
     screen: Screen,
     failed: Option<String>,
+}
+
+/// A message as it is told where the program takes nothing of it.
+fn in_part(mut message: String) -> String {
+    if message.len() > MESSAGE {
+        message.truncate(message.floor_char_boundary(MESSAGE));
+        message.push('…');
+    }
+    message
 }
 
 impl Stage<'_, '_, '_> {
@@ -459,14 +504,9 @@ impl Stage<'_, '_, '_> {
         if !self.network.misses(device, &message.address) {
             return;
         }
-        let mut shown = message.to_string();
-        if shown.len() > MESSAGE {
-            shown.truncate(shown.floor_char_boundary(MESSAGE));
-            shown.push('…');
-        }
         let _ = self.tell(Told::Missed {
             device: device.to_string(),
-            message: shown,
+            message: in_part(message.to_string()),
             reason: reason.to_string(),
         });
     }
@@ -496,14 +536,42 @@ impl Stage<'_, '_, '_> {
 
 impl Host for Stage<'_, '_, '_> {
     fn begins(&mut self, findings: &[Finding]) {
-        let _ = self.tell(Told::Findings(placed(self.project, findings)));
+        let missing = missing_files(self.project, self.performance.size, &mut self.disk);
+        let findings = all_placed(self.project, findings, &missing);
+        let _ = self.tell(Told::Findings(findings));
         self.begun = Some(Instant::now());
     }
 
     fn opens(&mut self, devices: &[Peripheral]) {
         let told = self.network.opens(devices);
         self.tell_all(told);
+        let told = self.disk.opens(devices);
+        self.tell_all(told);
+        let is_first = self.speakers.is_first();
+        let told = self.speakers.opens(devices);
+        self.tell_all(told);
+        if is_first {
+            // To open them takes a while, and the first tick is not to be late for that.
+            self.begun = Some(Instant::now());
+        }
         self.screen.is_of_a_version_before = true;
+    }
+
+    fn loads(&mut self, sources: &[Peripheral]) {
+        self.disk.loads(sources);
+    }
+
+    fn loaded(&mut self, waits: bool) -> Option<Vec<Incoming>> {
+        let loaded = self.disk.loaded(waits)?;
+        if waits {
+            // The show begins once everything is there.
+            self.begun = Some(Instant::now());
+        }
+        Some(loaded)
+    }
+
+    fn uses(&mut self, sources: Vec<&str>) {
+        self.disk.uses(&sources);
     }
 
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
@@ -513,9 +581,15 @@ impl Host for Stage<'_, '_, '_> {
             return None;
         }
         let mut incoming = self.lines_until(self.begun? + begins_at(k))?;
-        let (from_devices, told) = self.network.comes_in();
-        self.tell_all(told);
-        incoming.extend(from_devices);
+        let all = [
+            self.network.comes_in(),
+            self.disk.comes_in(),
+            self.speakers.comes_in(),
+        ];
+        for (come, told) in all {
+            self.tell_all(told);
+            incoming.extend(come);
+        }
         Some(incoming)
     }
 
@@ -527,6 +601,10 @@ impl Host for Stage<'_, '_, '_> {
             (Err(reason), Incoming::Message(device, message)) => {
                 return self.miss(device, message, reason);
             }
+            (Err(reason), Incoming::File(..)) => Told::Refused {
+                line: in_part(line),
+                reason: reason.to_string(),
+            },
             (Err(reason), _) => Told::Refused {
                 line,
                 reason: reason.to_string(),
@@ -536,6 +614,22 @@ impl Host for Stage<'_, '_, '_> {
 
     fn passes_by(&mut self, device: &str, message: &Message) {
         self.miss(device, message, "no entry of the device takes it");
+    }
+
+    fn reads(&mut self, source: &str, contents: &Contents, read: Result<(), Unreadable>) {
+        let told = self.disk.reads(source, contents, read);
+        self.tell_all(told.into_iter().collect());
+    }
+
+    fn sends(&mut self, sent: Vec<Sent>) {
+        if let Some(begun) = self.begun {
+            let told = self.disk.sends(sent, begun);
+            self.tell_all(told);
+        }
+    }
+
+    fn sounds(&mut self, output: &str, tick: Played) {
+        self.speakers.plays(output, tick);
     }
 
     fn shines(&mut self, lights: &[(&str, Levels)]) {
@@ -589,7 +683,8 @@ impl Host for Stage<'_, '_, '_> {
         match project {
             Ok(project) => {
                 let text = project.text().to_string();
-                self.coming = Some((project, confirm));
+                let missing = missing_files(&project, self.performance.size, &mut self.disk);
+                self.coming = Some((project, confirm, missing));
                 Some(New { text, confirm })
             }
             Err(problem) => {
@@ -603,10 +698,16 @@ impl Host for Stage<'_, '_, '_> {
     }
 
     fn changed(&mut self, change: Change<'_>, findings: &[Finding]) {
-        let Some((project, confirm)) = self.coming.take() else {
+        let Some((project, confirm, mut missing)) = self.coming.take() else {
             return;
         };
-        let findings = placed(&project, findings);
+        if self.disk.has_unreadable() {
+            missing = missing_files(&project, self.performance.size, &mut self.disk);
+        }
+        if !matches!(change, Change::Swapped { .. }) {
+            self.disk.stays();
+        }
+        let findings = all_placed(&project, findings, &missing);
         let reason = match change {
             Change::Swapped { after } => {
                 let _ = self.tell(Told::Swapped {

@@ -13,6 +13,7 @@ use super::interface::Common;
 use super::names::circles;
 use super::{Context, Declared, Role, Scoped, Walk};
 use crate::check::LARGE_TYPES;
+use crate::civil::WEEKDAYS;
 use crate::column::{Names, Of};
 use crate::leaf::{self, Initial};
 use crate::library;
@@ -27,16 +28,17 @@ pub(crate) const KEYWORD_AS_VALUE: &str = "keyword as the value of a field";
 /// deep.
 const DEEPEST: usize = 64;
 
-/// The heads of the types that hold a value of one other type, but for a list (TYPE-11).
-const HOLDERS: [&str; 8] = [
-    "Events", "Texture", "Volume", "GpuValue", "Option", "Curve", "Mesh", "Anim",
+/// The heads of the types that hold values of other types, but for a list (TYPE-11).
+const HOLDERS: [&str; 10] = [
+    "Events", "Texture", "Volume", "GpuValue", "Option", "Curve", "Mesh", "Anim", "Pair", "Map",
 ];
 
 /// A record or an enum that the program defines, whose name holds in the whole program (REC-14); or `Option`,
-/// which is built in (LIB-44) and of which only the cases are the same for every type in it.
+/// which is built in (LIB-44) and of which only the cases are the same for every type in it, or `Weekday`
+/// (TIME-26).
 #[derive(Debug)]
 pub(crate) struct Defined {
-    /// Its definition; none for the `Option` of the library.
+    /// Its definition; none for one of the library.
     pub(crate) node: Option<usize>,
     /// Its name, and those of its fields or its cases.
     pub(crate) names: Rc<Names>,
@@ -61,8 +63,8 @@ impl Scoped {
                 }
                 continue;
             }
-            for held in defined.held() {
-                match held.innermost() {
+            for held in defined.held().flat_map(Declared::innermost) {
+                match held {
                     Declared::Named(held) => holders[*held].push(of),
                     other if !self.has(Common::Eq, other) => todo.push(of),
                     _ => {}
@@ -298,6 +300,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 continue;
             };
             self.out.roles[top] = Role::Definition;
+            if is_record {
+                self.fields_with_one_name(&written);
+            }
             let name = self.leaf(written.name).expect("a name");
             if !names.insert((is_record, name)) {
                 continue;
@@ -315,6 +320,9 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Reads the types that the records and enums hold (TYPE-09).
     pub(super) fn define_types(&mut self, written: Vec<Definition<'a>>) {
+        // Those of the library stand behind them.
+        self.out.option = written.len();
+        self.out.weekday = written.len() + 1;
         self.types_in_types(&written);
         for of in written {
             let number = self.out.types.len();
@@ -334,14 +342,30 @@ impl<'t, 'a> Walk<'t, 'a> {
                 twice,
             });
         }
-        self.out.option = self.out.types.len();
-        self.out.types.push(Defined {
-            node: None,
-            names: Rc::new(library::names_of_an_option()),
-            parts: Parts::Enum(vec![vec![Declared::Untyped], Vec::new()]),
-            twice: Vec::new(),
-        });
+        let of_an_option = vec![vec![Declared::Untyped], Vec::new()];
+        let of_a_weekday = vec![Vec::new(); WEEKDAYS.len()];
+        for (names, cases) in [
+            (library::names_of_an_option(), of_an_option),
+            (library::names_of_a_weekday(), of_a_weekday),
+        ] {
+            self.out.types.push(Defined {
+                node: None,
+                names: Rc::new(names),
+                parts: Parts::Enum(cases),
+                twice: Vec::new(),
+            });
+        }
         self.depth_of_types();
+    }
+
+    /// REC-17: the later ones of the fields with one name, also in the second of two records with one name.
+    fn fields_with_one_name(&mut self, written: &Written) {
+        let mut names = HashSet::new();
+        for &(field, _) in &written.parts {
+            if !names.insert(self.leaf(field)) {
+                self.found("E-NAME-02", self.line(field));
+            }
+        }
     }
 
     /// The fields of a record: what a name means that two of them have, only the repair shows (REC-17,
@@ -360,7 +384,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Some(first) => {
                     let before = std::mem::replace(&mut types[first], Declared::Untyped);
                     twice.extend([(first, before), (first, of)]);
-                    self.found("E-NAME-02", self.line(*field));
                 }
                 None => {
                     names.push(name);
@@ -494,11 +517,15 @@ impl<'t, 'a> Walk<'t, 'a> {
         let types = self.out.types.iter();
         let holds: Vec<Vec<usize>> = types
             .map(|of| {
-                let held = of.held().filter_map(|held| match held.behind_options() {
-                    Declared::Named(k) => Some(*k),
-                    _ => None,
-                });
-                held.collect()
+                let (mut held, mut todo) = (Vec::new(), Vec::from_iter(of.held()));
+                while let Some(of) = todo.pop() {
+                    match of {
+                        Declared::Named(k) => held.push(*k),
+                        Declared::Option(_) | Declared::Pair(_) => todo.extend(of.args()),
+                        _ => {}
+                    }
+                }
+                held
             })
             .collect();
         // Each type once all it holds are known, the way down kept apart.
