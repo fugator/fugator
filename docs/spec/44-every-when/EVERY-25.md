@@ -261,6 +261,24 @@ Auch ein `fn` kann sie geben. Es zählt nur der Aufruf, der sie gibt: Der Swap �
    (every-when (= t 1) (fold t [1 2] g))])
 ```
 
+Gibt der `fn` zurück, was er bekommt, zählt, was dieser Aufruf ihm gibt:
+
+```fuga clean value=[4|7],[4|7],[4|7],[4|-2],[4|-2]
+(let [t    (+ (prev t 0) 1)
+      nimm (fn [h] h)
+      f    (nimm (fn [a x] (+ a x)))
+      g    (nimm (fn [a x] (+ a (* 2 x))))]
+  [(every-when (= t 1) (fold t [1 2] f))
+   (every-when (= t 1) (fold t [1 2] g))])
+;; === swap 3
+(let [t    (+ (prev t 0) 1)
+      nimm (fn [h] h)
+      f    (nimm (fn [a x] (+ a x)))
+      g    (nimm (fn [a x] (- a (* 2 x))))]
+  [(every-when (= t 1) (fold t [1 2] f))
+   (every-when (= t 1) (fold t [1 2] g))])
+```
+
 Nennt der Körper sie nur in einer Bindung, ruft er sie nicht auf ([[EVERY-20]]), auch wenn ein anderer Ausdruck es tut:
 
 ```fuga clean value=[3|3],[3|3],[3|3],[3|21],[3|21]

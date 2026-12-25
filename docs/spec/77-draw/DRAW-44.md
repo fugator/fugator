@@ -38,6 +38,15 @@ Mit `:replace` hat `nr` den Wert in jedem Texel, dessen Mitte das Dreieck deckt;
 '2x2[7;0|0;0]'
 ```
 
+Steht hinter `:blend` oder hinter dem Namen, der dort steht, eine andere Art, meldet es diese Regel; was der Text nicht zeigt, ist Sache von [[LAYER-04]]:
+
+```pycon
+>>> dreieck = '(mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])'
+>>> art = lambda oben, blend: [f.line for f in RULES['DRAW-44'](gather(read(f'(let [{oben}]\n  (draw {dreieck} :blend {blend} :fragment (fn [f i] 3)))')))]
+>>> art('', ':max'), art('art :max', 'art'), art('', ':replace'), art('art (prev art :max)', 'art')
+([2], [2], [], [])
+```
+
 Steht erst im Lauf fest, mit welcher Art `draw` mischt, ist es derselbe Fehler ([[LAYER-04]]):
 
 ```fuga finding=E-ZEICHNEN-03@3 size=2x2
