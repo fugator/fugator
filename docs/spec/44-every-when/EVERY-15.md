@@ -139,3 +139,27 @@ Auch `(every n k)` ist ein `every-when` ([[EVERY-14]]):
   (every 2
     (reset-when (= t 4) t)))
 ```
+
+Über einen Namen, den das Muster einer Gruppe in einem `states` bindet, liest die Bedingung, was dessen Zustand liest ([[STATES-09]]), hier `t`:
+
+```fuga finding=W-HINWEIS-14@6 value=0,0,0,1
+(defenum Z (A) (C Int))
+(let [t (+ (prev t 0) 1)]
+  (every-when (pulse-every 3)
+    (match (states (A)
+             ((A) (to (C 1) :when true))
+             ((C v) (to (A) :when (reset-when (= v 1) (= t 9)))))
+      ((A) 0) ((C v) v))))
+```
+
+Liest das `states` nichts von außen, gibt es keinen Hinweis:
+
+```fuga clean value=0,0,0,1
+(defenum Z (A) (C Int))
+(let [t (+ (prev t 0) 1)]
+  (every-when (pulse-every 3)
+    (match (states (A)
+             ((A) (to (C 1) :when true))
+             ((C v) (to (A) :when (reset-when (= v 1) true))))
+      ((A) 0) ((C v) v))))
+```

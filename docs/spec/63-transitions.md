@@ -401,6 +401,9 @@ def belonging(places, facts):
     return inside
 
 
+MATCHED = []              # functions(b, facts) -> the places of the value that a pattern of a later form matches, None for a name of another
+
+
 def value_places(b, inside, facts):
     """Where the value of a name bound in these parts comes from (see the text above). The model stops before any fn
     goes to its calls in another way (lost_fn)."""
@@ -417,7 +420,8 @@ def value_places(b, inside, facts):
     if head == 'for-each':
         pairs = each_parts(node)[0]
         return [pairs[b.index][1].path] if b.index < len(pairs) else []
-    return [node_at(facts, b.place[:-1]).items[1].path]    # a pattern of a match or an xfade: the value it matches
+    later = next((places for find in MATCHED for places in [find(b, facts)] if places is not None), None)
+    return [node_at(facts, b.place[:-1]).items[1].path] if later is None else later    # of a match or an xfade: the value it matches
 
 
 def names_definition(b, facts):

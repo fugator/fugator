@@ -145,6 +145,21 @@ def pattern_frame(place, pattern, facts):
     return frame
 
 
+def matched_in_states(b, facts):
+    """Where the value comes from that a pattern of a states matches: that of a group the state, which the whole states
+    gives, that behind :on what stands behind :events (RESET-05, EVERY-15)."""
+    for node in facts.notes.get('states', []):
+        start, events, groups = states_parts(node)
+        if any(b.place == group.node.path for group in groups):
+            return [node.path]
+        if any(b.place == line.node.path for group in groups for line in group.lines):
+            return [events.path]
+    return None
+
+
+MATCHED.append(matched_in_states)
+
+
 def as_in_a_match(pattern, got, place, t):
     """The type of a pattern (pattern_type in 58-match)."""
     pattern_type(pattern, got, place, iter(range(len(pattern_names(pattern)))), t)
@@ -196,14 +211,27 @@ def type_states(node, t):
         for state in bringing or perhaps or [start]:
             t.report('E-FUNKTION-02', t.origin(state).line, f'die Zustände des states: in {show_type(seen(value, t))} steckt eine Funktion')
         t.give_up(value)
+    t.facts.note('states-typed', (node, value))
     t.known(value, enum)
     t.soon(no_function_held, lambda: cases_of(seen(value, t), t) is not None and has_function(value))
     return value if fits else ANY                         # where they do not fit, only that (TYPE-25)
+
+
+def events_in_a_state(t):
+    """May a state carry events to a later tick in its payload? No text says so (NR-245)."""
+    for node, value in t.facts.notes.get('states-typed', []):
+        if any(part.name == 'Events' for part in types_held(value, t)):
+            leave_open(t.facts, 'NR-245', f'ein Zustand des states in Zeile {node.line} hält Events, {show_type(value)}')
+
+
+AT_LAST.append(events_in_a_state)
 ```
 
 ![[STATES-03]]
 
 ![[STATES-04]]
+
+![[NR-245]]
 
 ![[STATES-26]]
 
