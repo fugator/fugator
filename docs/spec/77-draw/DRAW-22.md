@@ -228,7 +228,7 @@ def probes_of(v):
 def empty_canvas(size, kinds, depth, far, blend):
     """An empty target with the fields of the value of :fragment; with :depth true the field depth first, and a value
     without a name in the field color (DRAW-48)."""
-    texels = range(size[0] * size[1])
+    texels = range(texels_in(size))
     if depth:
         kinds = {'color' if name is None else name: kind for name, kind in kinds.items()}
     order = None if list(kinds) == [None] else ('depth',) * depth + tuple(kinds)

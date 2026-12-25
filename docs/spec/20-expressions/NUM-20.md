@@ -40,9 +40,9 @@ Ein genaues Ergebnis in der Mitte zwischen zwei Nachbarn gibt nur `pow` ([[MATH-
 (pow 4097.0 2.0)
 ```
 
-Was über jeder `Float` liegt, rundet zu Unendlich, wie nach [[NUM-11]] (Kasten `non-finite` in [[20-expressions]]), und was weit unter der kleinsten liegt, zu 0.0:
+Was über jeder `Float` liegt, rundet zu Unendlich, wie nach [[NUM-11]], und was weit unter der kleinsten liegt, zu 0.0:
 
-```fuga clean open=non-finite
+```fuga clean value=inf
 (exp 89.0)
 ```
 
@@ -65,14 +65,14 @@ import functools
 import math
 
 
-def exactly_rounded(what, value):
+def exactly_rounded(value):
     """The Float nearest to the real number value(one) / one. value misses that number by less than slack units, so
     the answer stands once both ends of this doubt round to the same Float; until then it computes finer. It would
     never end at a number in the middle between two Floats; only pow gives one, and there short_power helps."""
     one = slack = scaled(INFINITY)
     while True:
         v = value(one)
-        low, high = (rounded(abs(w), one, w != abs(w), what) for w in (v - slack, v + slack))
+        low, high = (rounded(abs(w), one, w != abs(w)) for w in (v - slack, v + slack))
         if low == high:
             return high
         one *= one

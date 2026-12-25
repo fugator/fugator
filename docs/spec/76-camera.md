@@ -12,7 +12,7 @@ Das Kapitel bringt aus dem Paket „Zeichnen in 3D“ ([[ADR-0094]]) die Welt, i
 
 ## Rechnen beim Zeichnen
 
-Das Zeichnen rechnet jeden Schritt in `Float` nach [[NUM-02]] und [[NUM-11]], in der Folge, in der die Regeln ihn schreiben, und eine Wurzel nach [[LIB-20]] (P9 in [[ADR-0094]]). Ein Produkt von Vektoren rechnet von links, x·x' + y·y', dann + z·z', wie `dot` nach [[LIB-36]], und eine Richtung mit Länge 1 teilt jede Komponente durch die Wurzel dieses Produkts, wie `normalize` nach [[LIB-37]] und [[LIB-39]], außer wo [[DRAW-82]] eine Richtung der Länge 0 zu (0, 0, 0) macht; die übrigen Rechenwege nennt P22 in [[ADR-0094]]. Das Modell rundet dabei mit `single` auf binary32: Es gibt dieselben Bits wie `float_result` ([[NUM-11]]), ist aber schnell genug für die vielen Strahlen eines Bildes. Ergibt eine Rechnung Unendlich oder teilt sie durch 0, hält das Modell an (Kasten `non-finite` in [[20-expressions]]).
+Das Zeichnen rechnet jeden Schritt in `Float` nach [[NUM-02]] und [[NUM-11]], in der Folge, in der die Regeln ihn schreiben, und eine Wurzel nach [[LIB-20]] (P9 in [[ADR-0094]]). Ein Produkt von Vektoren rechnet von links, x·x' + y·y', dann + z·z', wie `dot` nach [[LIB-36]], und eine Richtung mit Länge 1 teilt jede Komponente durch die Wurzel dieses Produkts, wie `normalize` nach [[LIB-37]] und [[LIB-39]], außer wo [[DRAW-82]] eine Richtung der Länge 0 zu (0, 0, 0) macht; die übrigen Rechenwege nennt P22 in [[ADR-0094]]. Das Modell rundet dabei mit `single` auf binary32: Es gibt dieselben Bits wie `float_result` ([[NUM-11]]), ist aber schnell genug für die vielen Strahlen eines Bildes. NaN und Unendlich sind auch hier gewöhnliche Werte ([[NUM-22]]); was sie decken, sagen [[FINITE-20]] bis [[FINITE-23]].
 
 ```python
 import math
@@ -26,17 +26,17 @@ def single(x):
     """x, computed in binary64 from Floats, rounded to binary32 as NUM-11 and LIB-20 round it: struct rounds to the
     nearest, at a tie to the even one, and for + - * / and the root rounding twice gives the same bits (53 >= 2 * 24 + 2)."""
     try:
-        return SINGLE.unpack(SINGLE.pack(x))[0]
+        return math.nan if is_nan(x) else SINGLE.unpack(SINGLE.pack(x))[0]
     except OverflowError:
-        not_modelled('non-finite', 'eine Rechnung beim Zeichnen ergibt Unendlich')
+        return math.copysign(math.inf, x)
 
 
 def half(x):
     """x rounded to binary16, the format of a raster of Color (RASTER-50)."""
     try:
-        return HALF.unpack(HALF.pack(x))[0]
+        return math.nan if is_nan(x) else HALF.unpack(HALF.pack(x))[0]
     except OverflowError:
-        not_modelled('non-finite', 'ein Kanal einer Farbe ist zu groß für 16 Bit')
+        return math.copysign(math.inf, x)
 
 
 FORMATS[Color] = lambda c: Color(tuple(half(x) for x in c.channels))
@@ -55,9 +55,7 @@ def f_mul(a, b):
 
 
 def f_div(a, b):
-    if b == 0:
-        not_modelled('non-finite', 'eine Rechnung beim Zeichnen teilt durch 0')
-    return single(a / b)
+    return single(a / b) if b else divide(a, b)
 
 
 def f_root(a):
@@ -94,16 +92,21 @@ def v_unit(a):
     """a with length 1."""
     n = f_root(v_dot(a, a))
     return tuple(f_div(x, n) for x in a)
+
+
+def all_finite(places):
+    return all(math.isfinite(x) for p in places for x in p)
 ```
 
-Ein Dreieck, dessen Ecken so weit draußen liegen, dass eine Rechnung des Bildes in binary32 Unendlich ergibt, und eine Farbe, deren Kanal für ein Raster aus `Color` zu groß ist ([[RASTER-50]]):
+Ein Dreieck, dessen Ecken so weit draußen liegen, dass manche Rechnung des Bildes in binary32 Unendlich ergibt, deckt, was es mit 3.0 statt 3·10³⁸ deckt, solange seine Ecken im Bild endlich bleiben ([[FINITE-20]]). Eine Farbe, deren Kanal für ein Raster aus `Color` zu groß ist, wird darin zu Unendlich ([[RASTER-50]]); im Texel, das nur 6 der 16 Probepunkte füllen, ist 70000·6/16 = 26250 noch darstellbar, gerundet auf 16 Bit 26256:
 
-```fuga clean open=non-finite size=2x2
-(draw (mesh [(vec2 -300000000000000000000000000000000000000.0 -300000000000000000000000000000000000000.0) (vec2 300000000000000000000000000000000000000.0 -300000000000000000000000000000000000000.0) (vec2 -300000000000000000000000000000000000000.0 300000000000000000000000000000000000000.0)]) :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
-```
-
-```fuga clean open=non-finite size=2x2
-(draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 70000.0 0.0 0.0)))
+```pycon
+>>> weiss = ':fragment (fn [f i] (rgb 1.0 1.0 1.0))'
+>>> gross = '300000000000000000000000000000000000000.0'
+>>> [picture(f'(draw (mesh [(vec2 -{m} -{m}) (vec2 {m} -{m}) (vec2 -{m} {m})]) {weiss})', 2, 2) for m in ('3.0', gross)]
+['2x2[0.375;0.0|1.0;0.375]', '2x2[0.375;0.0|1.0;0.375]']
+>>> picture('(draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 70000.0 0.0 0.0)))', 2, 2, 'r')
+'2x2[inf;26256.0|26256.0;0.0]'
 ```
 
 ## Bilder in den Beispielen

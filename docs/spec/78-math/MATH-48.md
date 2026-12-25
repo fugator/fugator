@@ -10,7 +10,7 @@ decisions:
 
 > Mit den n Farben c₀ bis cₙ₋₁ und s = `(* (clamp x 0.0 1.0) (float (- n 1)))` ist `(gradient-map x …)` gleich `(lerp cᵢ cᵢ₊₁ (- s (float i)))`, mit i der größten ganzen Zahl nicht über s, höchstens n − 2.
 
-Satz N44 zu P15 ([[ADR-0107]]), wie der Nachtrag vom 22.12.2026 ihn unter der Antwort A der Karte 4 stehen lässt. Die Farben stehen in gleichen Abständen; zwischen zweien mischt `lerp` nach [[LIB-40]] je Kanal wie auf `Float` ([[FADE-18]]). `x` wird auf 0 bis 1 begrenzt; ein NaN gäbe nach [[LIB-15]] und [[LIB-14]] die erste Farbe, aber das Modell bildet kein NaN.
+Satz N44 zu P15 ([[ADR-0107]]), wie der Nachtrag vom 22.12.2026 ihn unter der Antwort A der Karte 4 stehen lässt. Die Farben stehen in gleichen Abständen; zwischen zweien mischt `lerp` nach [[LIB-40]] je Kanal wie auf `Float` ([[FADE-18]]). `x` wird auf 0 bis 1 begrenzt; ein NaN gibt nach [[LIB-15]] und [[LIB-14]] die erste Farbe ([[LIB-62]]).
 
 Mit den Farben, die das Dokument für `:coral` vorschlug:
 

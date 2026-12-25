@@ -549,3 +549,48 @@ Die Nummern vergibt der Bau; sie stehen, wo ihr Kapitel schon von der Sache spri
 - `docs/brainstorming/ne-abschluss.md` 6.5 mit „Präzisierung nach der Entscheidung“, 6.3 (Punkt 7, die Tabelle der Senken), 6.2, 5.2b Regel 6 und P9 zum Sample-Takt; `nd-abschluss.md`, Nachtrag „aus NE Schritt 2, fünfter Teil“; `nf-abschluss.md` (bitweise vergleichen); `kern.md` 4.1 Nr. 8 und 10.3 (NF, NG, NM); E8 in `korpus/befunde.md`.
 - [[ADR-0017]], [[ADR-0022]], [[ADR-0049]], [[ADR-0079]], [[ADR-0085]], [[ADR-0090]], [[ADR-0091]], [[ADR-0107]], [[ADR-0113]], [[ADR-0124]], [[ADR-0131]] und ADR-0125 (Löcher und Fehler, mit den Regeln `FAIL-08` und `FAIL-11` bis `FAIL-13` und der Zusage `ZS-31`; sie kommen mit PR 706 auf `main`).
 - IEEE 754-2019, Abschnitt 9.2.1. Der Text ist nicht frei zugänglich, ich habe ihn nicht vor mir; dieselben Werte verlangt der Anhang F der C-Norm. Darum habe ich den Versuch mit der C-Bibliothek dieses Rechners (glibc) verglichen: 165 Aufrufe von `sqrt` und den zehn Funktionen aus N24, in denen mindestens ein Argument NaN, `inf` oder `-inf` ist. 162 geben dasselbe, die drei anderen sind die aus W6.
+
+## Nachtrag vom 24.12.2026, 23:15 UTC: Die Antwort auf Karte 1
+
+„Die letzte gute Farbe“ (Karte, 24.12.2026, 22:13:47 UTC), Antwort B wie empfohlen. Alle Sätze gelten damit in der Fassung, in der sie oben stehen.
+
+## Nachtrag vom 24.12.2026, 23:15 UTC: Was der Bau anders macht
+
+Der Bau hat gezeigt, wo die Sätze oben eine Lücke lassen. Zwei Sätze kommen dazu, einer steht anders da, und aus einer Frage wird ein Kasten.
+
+> N52: `is-nan`, `finite?` und `finite` liegen in `core`.
+
+Jeder Name der Bibliothek liegt in einem Modul ([[LIB-02]]), und oben steht nicht, in welchem diese drei. In `core` liegt, was ohne `use` da ist, und nach NaN fragt man überall. Der Satz steht in [[FINITE-26]].
+
+> N53: Hält ein Ablauf einen Namen, dessen Wert oder ein Teil davon nie endlich war, gibt der Name vom nächsten Tick an dort den neutralen Wert seines Typs.
+
+Ein Name in einem Ablauf trägt seinen Wert weiter, bis sein `let` zu Ende ist ([[STEP-22]]). Er ist also eine Zelle, aber ohne Startwert, und niemand hat gefragt, was er zeigt, wenn sein Wert NaN war. N5 sagt das für einen `prev` ohne Startwert; N53 sagt dasselbe für den Namen. `(sequence (let [x (/ 1.0 0.0)] (stay x)))` zeigt `inf`, 0.0, 0.0. Der Satz steht in [[STEP-60]].
+
+**N18 steht als Regel für sich** und kann nicht „ihnen“ sagen: „Nichts scheitert an NaN und Unendlich.“ ([[NUM-23]]).
+
+**Ein Raster, das zu groß ist, ist keine offene Frage.** `ne-abschluss.md` 6.6 Punkt 9 sagt: „Ein einzelner Wert über der Größengrenze entsteht nicht, und der Ausdruck scheitert (5.2b).“ Offen ist nur, wie hoch die Grenze liegt; das ist eine Zahl, die noch niemand gemessen hat, und keine Frage an die Sprache. Statt NR-227 steht deshalb der Kasten `raster-limits` in [[67-rasters]]. Das Modell hält an, wo ein Raster mehr als 8192 mal 8192 Texel hätte, auch bei `(rel 100000.0)`. Die Nummer NR-227 bleibt frei.
+
+**Lesarten.** Sie folgen aus den Sätzen und stehen mit einem Beispiel in den genannten Regeln.
+
+1. Was an einem Wert-Port zuletzt hinausging, gehört zum Zustand der Island. Mit `:resume true` hält ein Teil, der nicht endlich ist, also auch über einen Neustart, was er hatte ([[PORT-53]], [[STORE-23]]). Ein Swap ändert daran nichts, solange der Port bleibt.
+2. Ein `readback` ist kein `prev`: Der Name, den es liest, zeigt weiter, was sein Ausdruck gibt, und nur das `readback` bekommt den alten Wert. N1 spricht nur vom `prev` ([[FINITE-16]]).
+3. Die Funktion hinter [[ZS-29]] (Wiederaufnahme) vergleicht nicht, wo die Island in ihrem ersten Tick nach dem Neustart nichts sendet, weil der Wert nicht endlich ist. `main` beginnt dort neu und liest weiter sein `:init`; das ist kein Verstoß, denn der Satz spricht von der Island.
+4. Die Funktion hinter ZS-32 sieht die Zellen von `main`. Ports und `Stored` zeigen nur die Beispiele von [[PORT-53]] und [[STORE-32]]; das steht so in ihrem Grad.
+
+**Kleine Programme.** Die Muster `(/ 1.0 0.0)`, `(/ 0.0 0.0)`, `(finite? …)` und `(finite … …)` kommen dazu, damit der Treiber NaN und Unendlich überhaupt sieht. Sie gelten bis vier Knoten ([[ADR-0061]]): Das sind 85 858 Programme mehr, 3,7 Prozent; bis fünf Knoten wären es 49 Prozent.
+
+**Wo die Sätze stehen.** N1 bis N6 und N39, N40 in [[FINITE-16]], [[FINITE-17]], [[FINITE-12]] bis [[FINITE-15]], [[FINITE-19]], [[FINITE-18]]; N7, N14, N36 bis N38, N42 in [[STATE-44]], [[STATE-43]], [[STATE-45]] bis [[STATE-47]], [[STATE-42]]; N8 bis N10 in [[PORT-53]] bis [[PORT-55]]; N11 in [[STORE-32]]; N12 in [[ZS-24]]; N13 in [[SRC-33]]; N15 in [[SWAP-68]]; N16, N43, N44 in [[ISLAND-42]] bis [[ISLAND-44]]; N17 bis N19 in [[NUM-22]] bis [[NUM-24]]; N20 bis N23 in [[FINITE-01]] bis [[FINITE-04]]; N24 in [[MATH-52]]; N25 bis N28 in [[LIB-60]], [[RASTER-94]], [[LIB-62]] und [[COLL-77]]; N29 bis N35 in [[FINITE-05]] bis [[FINITE-11]]; N41 in [[SRC-34]]; N45 bis N50 in [[FINITE-20]] bis [[FINITE-25]]; N51 in [[ZS-32]].
+
+## Nachtrag vom 25.12.2026, 00:20 UTC: Was die Prüfung des Baus ergab
+
+Eine Durchsicht mit frischem Kontext hielt den Bau gegen die Sätze und fand zwölf Einwände. Die meisten waren Fehler im Code und sind behoben, etwa dass eine Liste mit NaN sich selbst gleich war, entgegen P4. An drei Stellen sagt erst eine Lesart, was gilt; die Zählung geht weiter:
+
+5. Ändert ein Raster in einer Zelle seine Größe, geht in einen neuen Texel womöglich einer ein, der nie endlich war. Dann hat auch der neue keinen alten Wert, und es gilt N4: Er kommt aus dem Startwert ([[FINITE-11]]).
+6. An einem Port ist „gar nichts Neues“ (N8) auch das: Es ging noch nichts hinaus, kein Teil ist endlich, und hinaus ginge nur, was schon im `:init` steht. Dann geht keine Nachricht hinaus ([[PORT-53]]).
+7. Scheitert das `:init` eines Ports, hat es keinen Teil, der eintreten könnte, und es gilt das „und sonst“ aus N9: der neutrale Wert ([[PORT-54]]).
+
+Dazu drei Folgen der Sätze, die oben nicht ausgeschrieben sind:
+
+- [[PREV-06]] rechnet den Startwert nur, „wenn ein Leser keinen vorigen Wert findet“. Fehlt der Zelle nur ein Teil, findet der Leser für diesen Teil keinen, und der Startwert wird gerechnet (W2, N4).
+- Was nach N15 als nie angenommen zählt, kommt auch dann nicht wieder, wenn ein späterer Swap den Schutz von neuem abschaltet ([[SWAP-68]]).
+- Auch ein Paar, eine `pose` und eine `camera` haben Felder; ein unendliches Literal darin ist als Startwert `E-ZUSTAND-03` (N39, [[FINITE-19]]).

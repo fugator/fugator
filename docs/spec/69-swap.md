@@ -502,7 +502,8 @@ def swap(s, trees, confirm):
     sent_typed(s, trees)
     new = begin(trees, s.islands.kept, DISPLAY.begins(s.done['main']))
     gone = {port for port, typ in port_types(s.islands.trees).items() if not typ.startswith('(Events')} - port_types(trees).keys()
-    new.islands.letters = {port: letters for port, letters in s.islands.letters.items() if port not in gone}
+    new.islands.letters, new.islands.went = [{port: v for port, v in held.items() if port not in gone}
+                                             for held in (s.islands.letters, s.islands.went)]
     new.islands.arrivals, new.islands.saves = s.islands.arrivals, s.islands.saves
     lost = False
     for name, cells in s.cells.items():
@@ -530,6 +531,7 @@ def swap(s, trees, confirm):
                 lost = lost or less
             new.cells[name][there] = value
         side_by_side(new.cells[name], b)
+        new.cells[name] = GUARD['swapped'](new.cells[name], new.islands.heads.get(name), trees)
     if lost and not confirm:
         return s
     for told in SWAPPED:
@@ -695,6 +697,8 @@ Ein Name, den kein `prev` und kein `readback` liest, ist keine Zelle ([[SWAP-12]
 ![[SWAP-16]]
 
 ![[SWAP-17]]
+
+![[SWAP-68]]
 
 ## Was das Modell weglässt
 

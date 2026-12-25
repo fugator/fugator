@@ -468,6 +468,8 @@ def type_group_elsewhere(node, t):
 
 ![[STEP-22]]
 
+![[STEP-60]]
+
 ![[STEP-45]]
 
 ![[STEP-46]]

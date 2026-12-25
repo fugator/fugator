@@ -435,6 +435,8 @@ def zero_with_sign(value, x):
 
 ![[LIB-16]]
 
+![[LIB-62]]
+
 ![[LIB-17]]
 
 ![[LIB-18]]
@@ -444,6 +446,8 @@ def zero_with_sign(value, x):
 ![[LIB-20]]
 
 ![[LIB-21]]
+
+![[LIB-60]]
 
 ![[LIB-22]]
 

@@ -327,12 +327,7 @@ Was `merge` gibt, hat den Typ seiner Argumente ([[73-library]]):
 (Control c :default (erst 7 (fn [es] (count (merge es es)))) :range [0 1])
 ```
 
-Hält das Modell erst beim Rechnen an, ist auch das kein Befund, und was sonst im Programm steht, meldet der Prüfer trotzdem ([[FIND-02]]):
-
-```fuga finding=E-TYP-09@2 open=non-finite
-(Control c :default (/ 0.0 0.0) :range [0 1])
-(+ 1 true)
-```
+Hält das Modell erst beim Rechnen an, ist das kein Befund ([[FIND-02]]):
 
 ```fuga open=depth
 (defop f [(n Int)] -> Int
@@ -414,7 +409,7 @@ Ein anderer `:default` in demselben Programm hat seinen Befund:
 def default_outside_range(facts):
     for node in facts.notes.get('controls', []):
         default, lo, hi, slew = numbers_of(node, facts) or (None, None, None, None)
-        if lo is not None and not lo <= default <= hi:
+        if lo is not None and (default < lo or hi < default):
             yield Finding('E-QUELLE-01', node.line, f'der :default {show_value(default)} liegt außerhalb von '
                                                     f':range [{show_value(lo)} {show_value(hi)}]')
 ```

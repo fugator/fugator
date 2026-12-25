@@ -64,7 +64,7 @@ TYPED.append(case_order)
 
 def seconds(dt):
     """The time of tick-dt in seconds, the nearest number in binary32."""
-    return rounded(dt, SECOND, False, 'tick-dt')
+    return rounded(dt, SECOND, False)
 
 
 AT_TICK_DT.append(lambda facts: [x for x in facts.notes.get('xfades', []) if TIME in xfade_parts(x)[1]])
@@ -81,10 +81,11 @@ def timed(node, value, t, run):
         stored = {c: (v, w) for c, (v, w) in stored.items() if w > 0.0}             # FADE-33
         rising = apply_operator('+', [before[case][1], step]) if case in before else step
         stored[case] = (value, min(1.0, rising))                                    # FADE-35, FADE-36
-    run.fresh[(node.path, TIME)] = stored
+    held = {c: v for c, (v, w) in (before or {}).items()}
+    run.fresh[(node.path, TIME)] = {c: (into_cell(v, held.get(c), run), w) for c, (v, w) in stored.items()}     # STATE-43
     order = sorted(stored, key=lambda c: run.types[('case', c)])
     total = stored[order[0]][1]
     for c in order[1:]:
         total = apply_operator('+', [total, stored[c][1]])
-    return tuple((stored[c][0], apply_operator('/', [stored[c][1], total])) for c in order)
+    return tuple((value if c == case else from_cell(stored[c][0]), apply_operator('/', [stored[c][1], total])) for c in order)
 ```

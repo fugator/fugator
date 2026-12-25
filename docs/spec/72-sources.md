@@ -478,6 +478,43 @@ Fehlt an einem Leser ein Teil des Typs, ist das heute `E-TYP-01`; nennt ihn ein 
 
 ![[SRC-13]]
 
+![[SRC-34]]
+
+Was ein Startwert ist, der endlich sein muss, und welche Literale darin stehen, sagt [[FINITE-19]]; die Funktionen stehen hier, weil sie Köpfe, Leser und Controls lesen:
+
+```python
+BUILDERS = {'list', 'vec2', 'vec3', 'rgb', 'rgba', 'Some', 'Ok', 'Err', 'pair', 'pose', 'camera', 'curve', 'mesh', 'anim'}    # what makes a value of the values one writes in it, beside records and enums
+
+
+def written_starts(facts):
+    """The start values a program writes for what refuses a number that is not finite: of a prev and a readback, except in
+    what only islands with :nan-guard false compute (ISLAND-43), and what counts like one (FINITE-18)."""
+    heads = island_heads(facts.top)
+    off = {name for name, head in heads.items() if takes_everything(head)}
+    places = {name: reached(paths, facts) for name, paths in island_bodies(facts.top, facts).items()} if off else {}
+
+    def without_guard(place):
+        users = {name for name, inside in places.items() if any(lies_in(place, p) for p in inside)}
+        return bool(users) and users <= off
+    return ([p.start for p in facts.notes.get('prevs', []) if p.start is not None and not without_guard(p.place)]
+            + reader_inits(facts)
+            + [e.get(':init') for head in heads.values() for side in (':in', ':out') for e in entries(head, side) if e.get(':init')]
+            + [value for kind, word in (('controls', ':default'), ('stored', ':else')) for node in facts.notes.get(kind, [])
+               if (value := option(read_parts(node, 1)[1], word)) is not None])
+
+
+def endless_in(node, facts):
+    """The literals that round to infinity in a start value: itself, or a component, a field or an element of what it builds."""
+    if is_number(node):
+        if math.isinf(as_float(node) if '.' not in node.text else number_of(node)) and final_type(node, typing(facts)) == FLOAT:
+            yield node
+    elif isinstance(node, Seq):
+        head = node.items[0].text if is_call(node) else None
+        if node.open in '[{' or built_in(node, facts) in BUILDERS | set(LIBRARY_RECORDS) or head in defined_in(facts).records or head in defined_in(facts).cases:
+            for item in node.items[node.open == '(':]:
+                yield from endless_in(item, facts)
+```
+
 ![[SRC-14]]
 
 ![[SRC-15]]
@@ -510,7 +547,7 @@ def control_value(islands, declared, k):
     name, pairs = declared.items[1].text, read_parts(declared, 1)[1]
     default, bounds, slew = (option(pairs, word) for word in OPTIONS[:3])
     turn = turn_of(islands, 'show', k, ())
-    start = None if default is None else tried(once, islands, default, turn)
+    start = None if default is None else tried(lambda: as_start(once(islands, default, turn)))
     f = fader_of(islands, name, k, start)
     if f is None:
         return None
@@ -805,7 +842,7 @@ def begin_script(islands, text):
     own = set(checked(tuple(islands.trees) + (behind(islands.trees, read('0')[0]),))[0].undetermined) if script else set()
     for line in script:
         if line.kind == 'control' and float_at(islands, line.word, line.written):
-            line.value = as_float(line.written)
+            line.value = finite_in_script(line, as_float(line.written))
         elif line.written is not None:
             line.value = script_value(islands, line, own)
         if line.kind in SCRIPT_WORDS:
@@ -925,7 +962,14 @@ def script_value(islands, line, own):
     said_now = tried(evaluate, trees[-1].items[1], defined_env(islands.trees), Run({}, {}, types=types_of(trees), island=turn_of(islands, 'show', line.k, ())))
     if isinstance(said_now, NoValue):
         raise ValueError(f'{said} hat keinen Wert und ist kein Wert des Drehbuchs')
-    return said_now
+    return finite_in_script(line, said_now)
+
+
+def finite_in_script(line, value):
+    """A value of the script, which the tool refuses where a number in it is not finite (SRC-33)."""
+    if not GUARD['finite'](value):
+        raise ValueError(f'Zeile {line.line}: {text_of(line.written)} ist nicht endlich und kein Wert des Drehbuchs')
+    return value
 
 
 def behind(trees, value):
@@ -1095,18 +1139,20 @@ Was der Prüfer im Programm selbst offen lässt, hält an keinem Wert des Drehbu
 [0.0, 0.5]
 ```
 
-Einen Wert, der nicht endlich ist, gibt das Drehbuch nicht (Z7 in [[ADR-0090]]): Wo ein Literal zu Unendlich gerundet wird ([[NUM-10]]) oder eine Rechnung keinen endlichen Wert gibt, hält das Modell an (Kasten `non-finite` in [[20-expressions]]):
+Einen Wert, der nicht endlich ist, gibt das Drehbuch nicht (Z7 in [[ADR-0090]], [[SRC-33]]), gleich ob ein Literal zu Unendlich gerundet wird ([[NUM-10]]) oder eine Rechnung keinen endlichen Wert gibt:
 
 ```pycon
 >>> island_values('(Control c :default 0.0)\n(control c)\n;; @ 1 c 340282356779733661637539395458142568448.0', 'main', 2)
 Traceback (most recent call last):
     ...
-NotModelled: non-finite: das Literal 340282356779733661637539395458142568448.0 wird zu Unendlich gerundet
+ValueError: Zeile 3: 340282356779733661637539395458142568448.0 ist nicht endlich und kein Wert des Drehbuchs
 >>> island_values('(Control c :default 0.0)\n(control c)\n;; @ 1 c (/ 1.0 0.0)', 'main', 2)
 Traceback (most recent call last):
     ...
-NotModelled: non-finite: / mit 1.0 und 0.0
+ValueError: Zeile 3: (/ 1.0 0.0) ist nicht endlich und kein Wert des Drehbuchs
 ```
+
+![[SRC-33]]
 
 Ein Fader, der einen Wert eines anderen Typs hat als der `:default`, hält an, auch wo sich der Typ erst in einem `Option` unterscheidet:
 

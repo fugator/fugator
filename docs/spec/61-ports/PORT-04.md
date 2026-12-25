@@ -32,6 +32,14 @@ Ist einem Tick keine Nachricht zugestellt, liest `:latest`, was es zuletzt geles
 (port b n)
 ```
 
+Eine Zahl, die nicht endlich ist, wird nicht gesendet ([[PORT-53]]): `:latest` liest weiter den Wert davor, und bei `:all` fehlt sie.
+
+```fuga clean value=0.0,1.0,1.0,3.0
+(defisland a :tick 60 :out [(p Float :init 0.0)]
+  (let [t (+ (prev t 0) 1)] (send (if (= t 2) (/ 0.0 0.0) (float t)) -> p)))
+(port a p)
+```
+
 ## Modell
 
 `read_port` liest einen Port einer Island, eines Geräts oder von `show`: ein Control, einen Trigger oder was die Show an einen Eingang ohne `:from` sendet ([[72-sources]]). Die Nachrichten, die schon gesendet sind, liegen im Lauf der Islands je Sender und Port in der Folge, in der sie gesendet sind ([[61-ports]]); für einen Sender ist das die Folge von [[ISLAND-08]], nach der Sendezeit und die eines Ticks in der Folge des Sendens. Welcher Tick eine liest, sagt `arrival` ([[ISLAND-32]]), und eine später gesendete liest nie ein früherer Tick als eine vorher gesendete. Darum sucht `read_port` von der letzten Nachricht an rückwärts, so dass ein Lauf über viele Ticks nicht in jedem Tick jede Nachricht ansieht ([[ADR-0091]], T3). Mit `:latest` ist es die letzte Nachricht, die diesem Tick oder einem früheren zugestellt ist: Was ein Tick zuletzt gelesen hat, ist das, was ihm oder einem Tick vor ihm zuletzt zugestellt wurde. Vor der ersten Nachricht liest er den Startwert des Lesers ([[PORT-09]]). Den rechnet er bei jedem Lesen neu, bis die erste Nachricht da ist ([[PORT-40]]).

@@ -40,5 +40,5 @@ Was ein anderer Filter ist, sagt kein Text (Kasten `raster-signatures` in [[67-r
 
 ```python
 def nearest_place(uv, size):
-    return tuple(math.floor(float_result(u * n, 'sample')) for u, n in zip(uv, size))
+    return tuple(place_of(float_result(u * n)) for u, n in zip(uv, size))
 ```

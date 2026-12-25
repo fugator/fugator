@@ -76,6 +76,6 @@ def blended(blend, kind, z, s):
     elif blend == ':add':
         out = [f_add(d, c) for c, d in zip(ss, zs)]
     else:                                                  # :max; no other comes so far (DRAW-96)
-        out = [max(c, d) for c, d in zip(ss, zs)]
+        out = [SCALAR['max'](c, d) for c, d in zip(ss, zs)]
     return like(z, out) if components(z) is not None else out[0]
 ```

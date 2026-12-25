@@ -54,20 +54,22 @@ def eval_readback(node, env, run):
     if first[1] is None:
         kept_in(first, tried(evaluate, g, env, run), run)
     kept = (node.path, READBACK)
-    begin = tried(evaluate, start, env, run) if kept not in run.cells else run.cells[kept]
+    begin = tried(lambda: from_cell(refilled(run.cells.get(kept), lambda: evaluate(start, env, run), run)))
     k, scale = delay_of(options), evaluate(options[':scale'], env, run) if ':scale' in options else None
     all_of([begin])
     run.fresh[kept] = begin
     cells = [first] + [(node.path, (READBACK, i)) for i in range(2, k + 1)]
     scales = [(node.path, (READBACK, ':scale', i)) for i in range(1, k + 1)]
-    run.fresh[scales[0]] = scale
+    run.fresh[scales[0]] = show_value(scale)              # only asked whether it is the same: no number that lasts (ZS-32)
     for newer, older in list(zip(cells, cells[1:])) + list(zip(scales, scales[1:])):
         if newer in run.cells:
             run.fresh[older] = run.cells[newer]
-    if cells[-1] not in run.cells:
+    if nothing_held(run.cells.get(cells[-1])):
         return begin
-    if run.cells.get(scales[-1], scale) != scale:
+    if run.cells.get(scales[-1], show_value(scale)) != show_value(scale):
         open_question('NR-202', f':scale in Zeile {node.line} ist {show_value(scale)}, im Tick des Bildes war es '
-                                f'{show_value(run.cells[scales[-1]])}')
-    return back(read_from_cell(node, first, run.cells[cells[-1]], run), node, scale)
+                                f'{run.cells[scales[-1]]}')
+    held = read_from_cell(node, first, run.cells[cells[-1]], run)
+    held = from_cell(held) if isinstance(held, Raster) and held.size else held
+    return from_cell(refilled(back(held, node, scale), lambda: begin, run))
 ```

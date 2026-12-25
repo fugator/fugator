@@ -358,9 +358,8 @@ def eval_match(node, env, run):
     inner = Env(dict(env.values), dict(env.places))
     place = branch_place(node, k)
     for name, w in zip(pattern_names(pattern), got):
-        inner.values[name.text] = w
         inner.places[name.text] = place                  # a prev on the name reads its cell in this branch (PREV-02)
-        run.fresh[(place, name.text)] = w
+        inner.values[name.text] = kept_in((place, name.text), w, run)
     return evaluate(expression, inner, run)
 ```
 

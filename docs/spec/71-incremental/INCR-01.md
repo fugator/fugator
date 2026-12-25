@@ -13,24 +13,24 @@ source: "kern 7 Nr. 13"
 
 Der zweite Satz von kern 7 Nr. 13, wörtlich ([[ADR-0085]], F4). Senken sind der Wert von `main`, die Ausgänge einer Island und was eine Wirkung hinausgibt (P7). Ein Zweig, der nicht läuft, ist inaktiv ([[IF-02]]); im Körper eines `every-when`, der nicht läuft, wird nichts gebraucht (P10, [[EVERY-02]]).
 
-Eine Bindung, die niemand braucht, wird nicht gerechnet; was sie rechnen würde, ist nicht endlich, und das Modell hält trotzdem nicht an:
+Eine Bindung, die niemand braucht, wird nicht gerechnet; was sie rechnen würde, scheitert, und niemand merkt es ([[FAIL-02]]):
 
 ```fuga clean value=1,1,1,1
-(let [a (* 340282346638528859811704183484516925440.0 2.0)]
+(let [a (+ 1 (raise "x"))]
   1)
 ```
 
 Nur ein Zweig braucht `x`, und der läuft nicht:
 
 ```fuga clean value=0.0,0.0,0.0,0.0
-(let [x (* 340282346638528859811704183484516925440.0 2.0)]
+(let [x (raise "x")]
   (if false x 0.0))
 ```
 
-Braucht `main` den Namen, wird die Bindung gerechnet, und das Modell hält an, wo der Wert nicht endlich ist ([[NUM-10]]):
+Braucht `main` den Namen, wird die Bindung gerechnet und scheitert:
 
-```fuga clean open=non-finite
-(let [x (* 340282346638528859811704183484516925440.0 2.0)]
+```fuga clean value=_
+(let [x (raise "x")]
   (if true x 0.0))
 ```
 
