@@ -63,6 +63,6 @@ Heißt er wie ein Ausgang für Ton, meint `output` diesen, und der eigene behäl
 def output_to_none(facts):
     for node, target, how in named_targets(facts):
         if how == 'output' and '.' not in target and not shows(target, facts) and not from_outside(node, target, facts):
-            if declaration_of(target, facts) is None or of_known_kind(target, facts):
+            if declaration_of(target, facts) is None and not venue_unfinished(facts) or of_known_kind(target, facts):
                 yield Finding('E-PORT-04', node.line, f'{target} ist kein Ausgang für Bild, Ton oder Licht')
 ```
