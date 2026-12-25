@@ -36,6 +36,10 @@ use crate::time::Moment;
 /// How much of two values is compared at most, as [`Data::same`] counts. A larger one counts as changed.
 const COMPARED: usize = 1 << 22;
 
+/// How deep a value may lie that is compared: the comparison calls itself for each part. A deeper one counts as
+/// changed.
+const DEEPEST_COMPARED: usize = 64;
+
 /// How many places something may have read beside those that it reads when its other lanes are computed anew:
 /// with more of them all lanes are.
 const MOST_READ: usize = 64;
@@ -774,15 +778,42 @@ impl Stood {
 
 /// Whether a value may stand: no function, which reads where it stands, and nothing that is there for a tick only.
 fn can_stand(data: &Data) -> bool {
-    match data {
-        Data::Raster(_) => true,
-        _ => {
-            is_told_by_its_bits(data) || {
-                let parts = parts_of(data);
-                !parts.is_empty() && parts.into_iter().all(can_stand)
-            }
+    each_part(data, |part, _| {
+        matches!(part, Data::Raster(_)) || is_compared(part)
+    })
+}
+
+/// Whether two values of this kind are compared bit for bit.
+fn is_told_by_its_bits(data: &Data) -> bool {
+    each_part(data, |part, deep| {
+        deep < DEEPEST_COMPARED && is_compared(part)
+    })
+}
+
+/// Whether this holds of the value and of all that is in it, each with how deep it lies.
+fn each_part(data: &Data, holds: impl Fn(&Data, usize) -> bool) -> bool {
+    let mut todo = vec![(data, 0)];
+    while let Some((part, deep)) = todo.pop() {
+        if !holds(part, deep) {
+            return false;
         }
+        todo.extend(parts_of(part).into_iter().map(|part| (part, deep + 1)));
     }
+    true
+}
+
+/// Whether the bits say all of a value but for its parts: not on the GPU (INCR-11), and of no function.
+fn is_compared(data: &Data) -> bool {
+    !matches!(
+        data,
+        Data::Function(_)
+            | Data::Events(_)
+            | Data::TexelPlace(_)
+            | Data::Away(_)
+            | Data::Raster(_)
+            | Data::Audio(_)
+            | Data::ToWrite(_)
+    )
 }
 
 /// The parts of a value that is made of others.
@@ -797,20 +828,6 @@ fn parts_of(data: &Data) -> Vec<&Data> {
         Data::List(lists) => vec![&*lists.of],
         Data::Pool(pools) => vec![&*pools.values.of],
         _ => Vec::new(),
-    }
-}
-
-/// Whether two values of this kind are compared bit for bit: not on the GPU (INCR-11), and no function.
-fn is_told_by_its_bits(data: &Data) -> bool {
-    match data {
-        Data::Function(_)
-        | Data::Events(_)
-        | Data::TexelPlace(_)
-        | Data::Away(_)
-        | Data::Raster(_)
-        | Data::Audio(_)
-        | Data::ToWrite(_) => false,
-        _ => parts_of(data).into_iter().all(is_told_by_its_bits),
     }
 }
 
