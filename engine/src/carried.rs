@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use crate::library::{Generic, Vector};
 use crate::scope::{Declared, Defined, Parts};
-use crate::{Step, Texels, Value};
+use crate::{Events, Step, Texels, Value};
 
 impl Declared {
     /// Whether the engine sends values of this type: all but functions and those of a type that nobody knows, also
@@ -262,6 +262,48 @@ fn same_texels(a: &Texels, b: &Texels) -> bool {
     }
 }
 
+/// How deep values lie in one another in it, as [`Data::depth`](crate::column::Data::depth) counts it.
+pub(crate) fn depth(value: &Value) -> usize {
+    fn around<'v>(parts: impl IntoIterator<Item = &'v Value>) -> usize {
+        1 + parts.into_iter().map(depth).max().unwrap_or(0)
+    }
+    match value {
+        Value::List(values)
+        | Value::Vector(values)
+        | Value::Curve(values)
+        | Value::Mesh(values)
+        | Value::Anim(values)
+        | Value::Events(Events { values, .. })
+        | Value::OscMessage {
+            arguments: values, ..
+        }
+        | Value::Case {
+            payload: values, ..
+        } => around(values),
+        Value::Record { fields, .. } | Value::Layers(fields) => {
+            around(fields.iter().map(|(_, value)| value))
+        }
+        Value::Pair(parts) => around(&parts[..]),
+        Value::Pool { places, .. } => around(places.iter().flatten()),
+        Value::Map(entries) => around(entries.iter().flat_map(|(key, value)| [key, value])),
+        Value::ToWrite { content, .. } => around([&**content]),
+        // What they hold cannot hold one of them.
+        Value::Raster { .. } | Value::Audio(_) => 1,
+        Value::Int(_)
+        | Value::Float(_)
+        | Value::Bool(_)
+        | Value::String(_)
+        | Value::Keyword(_)
+        | Value::Unit
+        | Value::ShowTime(_)
+        | Value::Duration(_)
+        | Value::Civil(..)
+        | Value::Id(_)
+        | Value::Size(_)
+        | Value::Medium(_) => 1,
+    }
+}
+
 /// How much a value holds: each number, list, record, pair and map counts, and each character of a text.
 pub(crate) fn size(value: &Value) -> usize {
     match value {
@@ -288,6 +330,7 @@ pub(crate) fn size(value: &Value) -> usize {
             1 + address.len() + arguments.iter().map(size).sum::<usize>()
         }
         Value::Pair(parts) => 1 + parts.iter().map(size).sum::<usize>(),
+        Value::Pool { places, .. } => 1 + places.iter().flatten().map(size).sum::<usize>(),
         Value::Map(entries) => {
             1 + (entries.iter().map(|(key, value)| size(key) + size(value))).sum::<usize>()
         }
