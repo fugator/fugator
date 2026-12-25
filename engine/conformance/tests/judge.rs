@@ -72,6 +72,7 @@ const VALUES: &[&str] = &[
     "(let [n (+ (prev n 0) 1)] (pair n (pair \"7.0} \" [0.1 -0.0])))",
     "(let [n (+ (prev n 0) 1)] {n 7 2 n (* n 5) 1})",
     "[{} {\"a} \" (Some 0.1) \"|b\" (None)}]",
+    "(defrecord W (t Duration) (v Float))\n(anim [(W :t (seconds 0) :v 0.1) (W :t (seconds 2) :v -7.0)])",
     "(defisland a :tick 240 :out [(e (Events Float))]\n  (let [c (+ (prev c 0.0) 0.1)] (send c -> e)))\n(port a e)",
     "(defisland a :tick 120 :out [(e (Events String))] (send \"7.0|\" -> e))\n(port a e)",
 ];
