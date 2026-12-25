@@ -137,12 +137,15 @@ class Model:
                 return ['error', found]
             if undetermined:
                 return ['open', undetermined[0].split(':')[0], found]
-            if not example:                            # as korpus.py runs a file: values only
-                seen = [(v, []) for v in ns['run_program'](ns['read'](program), ticks)]
-            else:                                      # as spec.py verdicts runs an example
-                session = ns.get('run_session')
-                seen = (session(program, ticks, *sized(session, size)) if session else
-                        ns['run_ticks'](ns['read'](program), ticks, *sized(ns['run_ticks'], size)))
+            try:
+                if not example:                        # as korpus.py runs a file: values only
+                    seen = [(v, []) for v in ns['run_program'](ns['read'](program), ticks)]
+                else:                                  # as spec.py verdicts runs an example
+                    session = ns.get('run_session')
+                    seen = (session(program, ticks, *sized(session, size)) if session else
+                            ns['run_ticks'](ns['read'](program), ticks, *sized(ns['run_ticks'], size)))
+            except RecursionError:                     # as run_text says it in chapter 90-program
+                return ['open', 'depth', found]
             out = ['values', found, [ns['show_value'](v) for v, _ in seen]]
             if example:
                 out.append([[ns['show_effect'](e) for e in effects] for _, effects in seen])
@@ -169,6 +172,8 @@ class Model:
             return ['values', found, [ns['show_value'](v) for v in values]]
         except api.Unspecified as stop:
             return ['open', stop.question, found]
+        except RecursionError:
+            return ['open', 'depth', found]
 
     def cases(self, sources, seed=damage.SEED, rounds=damage.ROUNDS):
         """(source, case, program or None, ticks, size) for every program, in a fixed order; size as in a line."""

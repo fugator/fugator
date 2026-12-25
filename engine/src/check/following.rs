@@ -896,6 +896,16 @@ impl<'c, 'a> Following<'c, 'a> {
             let is_a_seq = self.is_a_seq(&of, &[])?;
             return Some((!is_a_seq).then_some(node).into_iter().collect());
         }
+        // Nobody follows what arrives in a method.
+        let mut tops = self.tree.tops().iter();
+        let in_a_method = tops.any(|&top| {
+            let within = top..self.scoped.ends[top];
+            let mut outermost = ways.keys().map(|way| way.first().unwrap_or(&node));
+            self.tree.head(top) == Some("instance") && outermost.any(|k| within.contains(k))
+        });
+        if in_a_method {
+            return None;
+        }
         let mut found = BTreeSet::new();
         for way in ways.keys() {
             if let Some(&entry) = way.iter().find(|&&call| is_there(call))

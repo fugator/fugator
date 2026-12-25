@@ -11,3 +11,4 @@ KeyError in of_name #593
 IndexError in shape #593
 IndexError in carried #593
 ValueError in type_prev #593
+KeyError in value_at #593

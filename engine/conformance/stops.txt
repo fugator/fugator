@@ -16,4 +16,7 @@ cond #753
 holes #754
 failure #754
 fallback #754
+depth #754
+sizes that differ in a tick #754
+island-rasters #773
 native operator #755
