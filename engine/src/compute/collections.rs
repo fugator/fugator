@@ -1007,3 +1007,35 @@ pub(super) fn aggregate(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The tree as COLL-52 says it: each level from the one below.
+    fn level_by_level(mut level: Vec<u64>, combine: impl Fn(u64, u64) -> u64) -> Option<u64> {
+        while level.len() > 1 {
+            let pairs = level.chunks(2).map(|pair| match *pair {
+                [a, b] => combine(a, b),
+                _ => pair[0],
+            });
+            level = pairs.collect();
+        }
+        level.pop()
+    }
+
+    #[test]
+    fn a_tree_is_the_one_of_its_levels() {
+        // What comes of it says which values met, and in which order.
+        let combine = |a: u64, b: u64| (a.rotate_left(7) ^ b).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let lengths = (0..1100).chain([4095, 4096, 4097, 65_535, 65_537, 100_000]);
+        for length in lengths {
+            let values: Vec<u64> = (1..=length).collect();
+            assert_eq!(
+                tree(&values, combine),
+                level_by_level(values, combine),
+                "{length}"
+            );
+        }
+    }
+}

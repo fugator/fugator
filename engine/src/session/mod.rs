@@ -287,6 +287,7 @@ impl Session {
         if show.begins() == now {
             show.turn(post, &version.scoped, &version.checked)?;
         }
+        let mut is_of_main = false;
         for island in running {
             while island.begins() == now {
                 let out = given.out.as_mut().map(|out| (&mut *sounds, out));
@@ -294,11 +295,15 @@ impl Session {
                 let tick = turn(version, *number, island, out, by.again())?;
                 if island.owner == Owner::Main {
                     given.ticks.push(tick);
+                    is_of_main = true;
                 }
             }
         }
         post.pictures.forget(now);
-        row::a_tick_is_over();
+        // An island can have a far quicker clock, and `main` needs its memory in its next tick again.
+        if is_of_main {
+            row::a_tick_is_over();
+        }
         Ok(())
     }
 

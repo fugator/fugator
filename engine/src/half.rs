@@ -3,7 +3,6 @@
 
 use crate::column::Data;
 use crate::library::Vector;
-use crate::row::Row;
 
 /// `x` rounded to the nearest number of binary16, at a tie to the one with an even last digit; None
 /// where that would be beyond the largest.
@@ -51,14 +50,17 @@ pub(crate) fn in_format(values: Data, active: &[bool]) -> Option<Data> {
     };
     let fields = record.fields().iter().map(|field| match field {
         Data::Float(channel) if is_a_colour(&values) => {
-            let rounded = channel
-                .iter()
-                .zip(active)
-                .map(|(&x, &computes)| match computes {
-                    true => half(x),
-                    false => Some(0.0),
-                });
-            rounded.collect::<Option<Row<f32>>>().map(Data::Float)
+            let mut fits = true;
+            let lanes = channel.iter().zip(active);
+            let rounded = lanes.map(|(&x, &computes)| match computes {
+                true => half(x).unwrap_or_else(|| {
+                    fits = false;
+                    0.0
+                }),
+                false => 0.0,
+            });
+            let rounded = rounded.collect();
+            fits.then_some(Data::Float(rounded))
         }
         other => in_format(other.clone(), active),
     });

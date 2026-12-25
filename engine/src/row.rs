@@ -13,7 +13,7 @@ use std::thread::LocalKey;
 /// From so many values on a row is long. The memory of a shorter one comes and goes quickly.
 const LONG: usize = 1 << 10;
 
-/// For so many ticks memory stays that no row takes: an island can have a slower clock than the others.
+/// For so many ticks of `main` memory stays that no row takes.
 const TICKS: u32 = 8;
 
 /// Numbers or bits, one after the other.
@@ -80,9 +80,9 @@ fn take<T>(left: &mut Left<T>, many: usize) -> Option<Vec<T>> {
     last.map(|(memory, _)| memory)
 }
 
-/// The system gives memory for so many values, so as much of what is left goes back. In this way rows, with
-/// what is left of them, never hold more than they once held together: each round of a loop may make a list
-/// that is a little longer.
+/// The system gives memory for so many values, so as much of what is left goes back. In this way the rows of one
+/// kind of number, with what is left of them, hold no more than such rows once held together: each round of a loop
+/// may make a list that is a little longer. Of the other kinds nothing goes back, for most ticks need all of them.
 fn make_room<T>(left: &mut Left<T>, many: usize) {
     let mut room = 0;
     while room < many {
@@ -113,6 +113,16 @@ impl<T: InRows> Row<T> {
         Row(values)
     }
 
+    /// These parts, one after the other.
+    pub(crate) fn joined(parts: &[&[T]]) -> Row<T> {
+        let mut memory = memory(parts.iter().map(|part| part.len()).sum());
+        memory.clear();
+        for part in parts {
+            memory.extend_from_slice(part);
+        }
+        Row(memory)
+    }
+
     /// So many values, the new ones this one.
     pub(crate) fn resize(&mut self, many: usize, value: T) {
         if many > self.0.capacity() {
@@ -125,7 +135,7 @@ impl<T: InRows> Row<T> {
     }
 }
 
-/// A tick is over: memory that no row took for long goes back to the system.
+/// A tick of `main` is over: memory that no row took for long goes back to the system.
 pub(crate) fn a_tick_is_over() {
     fn of<T: InRows>() {
         T::left().with_borrow_mut(|left| {
@@ -196,9 +206,14 @@ impl<T: InRows> FromIterator<T> for Row<T> {
             return Row::from(values.collect::<Vec<T>>());
         }
         let mut memory = memory(many);
+        let had = memory.capacity();
         memory.clear();
         memory.extend(values);
-        Row(memory)
+        match memory.capacity() == had {
+            true => Row(memory),
+            // They were more than they said.
+            false => Row::from(memory),
+        }
     }
 }
 
@@ -294,21 +309,24 @@ mod tests {
         drop(short);
 
         // Each round of a loop makes a longer one and gives back the last.
+        let more_than_it_says = |many: usize| (0..LONG).chain((LONG..many).filter(|_| true));
+        let ways: [&dyn Fn(usize) -> Row<i32>; 4] = [
+            &|many| Row::all(1, many),
+            &|many| Row::joined(&[&vec![1; LONG], &vec![1; many - LONG]]),
+            &row,
+            &|many| more_than_it_says(many).map(|_| 1).collect(),
+        ];
         i32::left().take();
         let mut last = row(LONG);
-        for many in (LONG..64 * LONG).step_by(LONG / 2) {
-            let before = last.0.capacity();
-            last = Row::all(1, many);
-            let held: usize = left().iter().sum();
-            assert!(held <= before, "{held} beside {many}");
+        for make in ways {
+            for many in (LONG..64 * LONG).step_by(LONG / 2) {
+                let before = last.0.capacity();
+                last = make(many);
+                let held: usize = left().iter().sum();
+                assert!(held <= before, "{held} beside {many}");
+                assert!(last.len() == many && last.iter().all(|&x| x == 1));
+            }
         }
-        for many in (LONG..64 * LONG).step_by(LONG / 2) {
-            let before = last.0.capacity();
-            last = row(many);
-            let held: usize = left().iter().sum();
-            assert!(held <= before, "{held} beside {many}");
-        }
-        assert!(last.iter().all(|&x| x == 1));
 
         // So does one that grows.
         for many in (64 * LONG..128 * LONG).step_by(LONG / 2) {

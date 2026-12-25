@@ -676,14 +676,24 @@ impl Data {
                     };
                     all.extend_from_slice(&values[begin..begin + length]);
                 }
-                Data::$variant(all.into())
+                Data::$variant(all)
+            }};
+        }
+        macro_rules! row_of {
+            ($variant:ident) => {{
+                let parts = pieces.iter().filter(|&&(_, _, n)| n > 0);
+                let parts = parts.map(|&(data, begin, length)| match data {
+                    Data::$variant(values) => &values[begin..begin + length],
+                    _ => unreachable!("the checker gives the elements one type"),
+                });
+                Data::$variant(Row::joined(&parts.collect::<Vec<_>>()))
             }};
         }
         match whole.next().map(|&(data, _, _)| data) {
             None => Data::Int(Row::default()),
-            Some(Data::Int(_)) => of!(Int),
-            Some(Data::Float(_)) => of!(Float),
-            Some(Data::Bool(_)) => of!(Bool),
+            Some(Data::Int(_)) => row_of!(Int),
+            Some(Data::Float(_)) => row_of!(Float),
+            Some(Data::Bool(_)) => row_of!(Bool),
             Some(Data::String(_)) => of!(String),
             Some(Data::Keyword(_)) => of!(Keyword),
             Some(Data::Function(_)) => of!(Function),
