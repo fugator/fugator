@@ -580,8 +580,8 @@ impl Show {
             }
             Moves::Fire(output) => self.sends.push_back((k, Sends::To(output, value))),
             Moves::Send(output) => {
-                fits(output, &value, scoped, checked)?;
-                if !carried::is_carried(&value) {
+                let element = checked.elements[output].as_ref();
+                if !element.is_some_and(|of| of.is_carried(&value, &scoped.types)) {
                     return Err(SIGNATURES);
                 }
                 self.sends.push_back((k, Sends::To(output, value)));

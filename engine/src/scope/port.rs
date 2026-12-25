@@ -347,6 +347,15 @@ impl<'a> Walk<'_, 'a> {
         self.start_value(options.init, context);
     }
 
+    /// `(merge a b)` (EACH-33). What it gives without an argument, its signature would say.
+    pub(super) fn merge_form(&mut self, node: usize, args: &[usize], context: Context) {
+        if args.is_empty() {
+            self.open_at(node, SIGNATURES);
+        }
+        self.out.roles[node] = Role::Merge(args.to_vec());
+        self.children(node, args, context);
+    }
+
     /// The input `k` of an island: it reads what `(port q n)` with the same words reads (PORT-20).
     pub(super) fn input(&mut self, island: usize, k: usize) {
         let of = &self.out.outside.islands[island];
@@ -453,7 +462,7 @@ impl<'a> Walk<'_, 'a> {
             matches!(of.kind.ports, Ports::Files(name) if name == port) && of.name == source
         });
         if is_a_result && output.is_some() {
-            self.open_at(node, part::LIBRARY);
+            self.open_at(node, part::FAILURE);
         }
         self.out.roles[node] = Role::Read(self.out.outside.reads.len());
         self.reads_from(Read {

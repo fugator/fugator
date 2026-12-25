@@ -17,10 +17,8 @@ use crate::draw::{
 };
 use crate::half::half;
 use crate::library::Vector;
+use crate::part::FAILURE;
 use crate::scope::{Drawing, OUTPUT_SIZE, Says};
-
-/// The reason to stop at a way to mix that does not exist (DRAW-96, box `failure` of the model).
-const FAILURE: &str = "failure";
 
 /// The field of the depths (DRAW-48), and that of a colour where the target has more fields than one.
 const DEPTH: &str = "depth";

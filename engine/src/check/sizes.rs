@@ -9,7 +9,7 @@ use super::{Checker, NON_FINITE};
 use crate::leaf::{self, Kind};
 use crate::part::{FAULT, ISLAND_RASTERS};
 use crate::reading::Filter;
-use crate::scope::{Kinds, Parts, Role};
+use crate::scope::{Geometry, Kinds, Parts, Role};
 
 /// How many types the engine looks at on the ways through one.
 const MOST_STEPS: usize = 10_000;
@@ -39,7 +39,6 @@ impl Checker<'_, '_> {
         self.sizes_on_the_gpu();
         self.readings_past_a_lerp();
         self.rasters_of_islands();
-        self.sizes_that_may_differ();
     }
 
     /// RASTER-17, RASTER-64, DRAW-22: without a size of reference each `(rel k)` that `main` measures has a
@@ -263,14 +262,24 @@ impl Checker<'_, '_> {
         self.any_within(of, |name| name != Name::Function, found)
     }
 
-    /// The same, but not for what a raster in it is made of, nor for that of which it is a value on the GPU.
-    pub(super) fn carries_beside_rasters(
-        &mut self,
-        of: Type,
-        found: impl Fn(&Types, Type) -> bool,
-    ) -> bool {
-        let goes_on = |name| !matches!(name, Name::Function | Name::Raster(_));
-        self.any_within(of, goes_on, found)
+    /// Whether a value of this type holds a collection, a curve or a mesh, and whether it holds an animation, also in
+    /// a field, in a payload or behind a `Some`; what these hold says nothing (GPU-28, ANIM-24), nor what a raster in
+    /// it is made of.
+    pub(super) fn unfixed_in(&mut self, of: Type) -> [bool; 2] {
+        let (mut held, mut todo, mut met) = ([false; 2], vec![of], BTreeSet::new());
+        while let Some(of) = todo.pop() {
+            match self.types.name(of) {
+                Some(Name::Geometry(Geometry::Anim)) => held[1] = true,
+                Some(Name::List | Name::Map | Name::Pool | Name::Events | Name::Geometry(_)) => {
+                    held[0] = true;
+                }
+                Some(Name::Function | Name::Raster(_)) => {}
+                Some(Name::Defined(number)) if !met.insert(number) => {}
+                Some(Name::Defined(_)) => todo.extend(self.parts_of(of).unwrap_or_default()),
+                _ => todo.extend(self.types.args(of)),
+            }
+        }
+        held
     }
 
     fn any_within(

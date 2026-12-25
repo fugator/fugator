@@ -199,6 +199,28 @@ fn a_condition_goes_on_from_the_stairs_to_the_cond() {
     });
 }
 
+/// ENTER-08, ENTER-13, SWAP-12: what the body of an `every-when` has seen in an operator that a condition calls goes
+/// with a swap, also in the tick in which a reset takes its value; where the new version has no such call, it is lost.
+#[test]
+fn a_called_operator_goes_on_with_what_it_has_seen() {
+    let asks = "(defop asks [(t Int)] -> Bool (every-when (= (mod t 4) 2) (entered?)))";
+    let form = "(cond ((= (mod t 5) 0) 1) ((asks t) 2) :else (if (entered?) 3 4))";
+    for place in [0, 2, 4].map(|k| PLACES[k]) {
+        let text = format!("{asks} {}", place.replace("HERE", form));
+        let stays = answer(&text);
+        assert!(is_computed(&stays), "{text}: {stays:?}");
+        let other = place.replace("HERE", "(+ t 100)");
+        for tick in 2..7 {
+            let same = format!("{text}\n;; === swap {tick}\n{text}");
+            assert_eq!(answer(&same), stays, "{same}");
+            let lost = format!("{text}\n;; === swap {tick}\n{other}");
+            assert_eq!(answer(&lost), stays, "{lost}");
+            let confirmed = lost.replace(&format!("swap {tick}"), &format!("swap {tick} confirm"));
+            assert_ne!(answer(&confirmed), stays, "{confirmed}");
+        }
+    }
+}
+
 /// COND-08, LET-11: a binding or a definition hides the word, and a call of it is a call of what is bound.
 #[test]
 fn a_binding_hides_a_cond() {
