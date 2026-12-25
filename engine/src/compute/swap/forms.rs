@@ -18,6 +18,7 @@ use super::slower::Slower;
 use super::structure::{self, Origins, Sure};
 use super::{NEW, OLD, Side};
 use crate::part::FAULT;
+use crate::read::is_of_a_hold;
 use crate::scope::{Role, Target};
 use crate::stateful::Stateful;
 
@@ -34,6 +35,10 @@ const HOLDING: [&str; 9] = [
     "pulse-every",
     "retain",
 ];
+
+/// The reason to stop where a swap changes how many `hold-when` stand around another at a binding: no rule
+/// says which of them then finds its value again.
+const NESTED_HOLDS: &str = "NR-124";
 
 /// The forms with branches: these are also forms of their own where they are the whole value of a
 /// binding.
@@ -513,11 +518,37 @@ impl<'v> Found<'v> {
         name: &'v str,
         of: Names,
     ) -> Result<Option<usize>, &'static str> {
+        let there = self.place_that_binds(versions, place, name, of)?;
+        // Another `hold-when` was put around this one, or was taken from it. The model asks only which ones stand
+        // anywhere in the binding, and so it answers the question where others lie in each other beside this one.
+        if let (Some(there), true) = (there, is_of_a_hold(name)) {
+            let [old, new] = &self.bodies;
+            let deepest = |body: &Body<'v>, version: &Version<'v>, place: usize| {
+                version.side.deepest_hold(body.places[place].node)
+            };
+            if deepest(old, versions[OLD], place) != deepest(new, versions[NEW], there) {
+                return Err(FAULT);
+            }
+        }
+        Ok(there)
+    }
+
+    fn place_that_binds(
+        &self,
+        versions: [&Version<'v>; 2],
+        place: usize,
+        name: &'v str,
+        of: Names,
+    ) -> Result<Option<usize>, &'static str> {
         let [old, new] = &self.bodies;
         let here = old.places[place];
         let spot = here.spot(name);
-        let there = self.spot(spot, of)?;
-        let there = there.map_or(&[][..], |spot| new.binders(spot, of));
+        let found = self.spot(spot, of)?;
+        let there = found.map_or(&[][..], |spot| new.binders(spot, of));
+        let nests_the_same = |found| old.held(spot, of) == new.held(found, of);
+        if !there.is_empty() && !found.is_none_or(nests_the_same) {
+            return Err(NESTED_HOLDS);
+        }
         if let ([_], &[there]) = (old.binders(spot, of), there) {
             return Ok(Some(there));
         }

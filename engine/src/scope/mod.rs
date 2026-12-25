@@ -115,6 +115,7 @@ pub(crate) use defop::{Declared, Defop, Fit};
 pub(crate) use device::Status;
 pub(crate) use draw::{Drawing, FIELDS_OF_A_CAMERA, Geometry, Says};
 pub(crate) use gpu::{GpuBody, makes_a_collection, most};
+pub(crate) use identity::CallSite;
 pub(crate) use interface::{Common, Interface, Variable};
 pub(crate) use purity::MANY_FINDINGS;
 pub(crate) use raster::{OUTPUT_SIZE, SIGNATURES as RASTER_SIGNATURES};
@@ -208,6 +209,8 @@ pub(crate) enum Hole {
     /// The name of a `defop` that is not written as it must be: nothing says what type it has, but each use
     /// of it is one of some type.
     Defop,
+    /// The name of a method that an interface declares, or a call of one, where another definition has the name, too.
+    Method,
 }
 
 /// What a node is for the checker and the tick.
@@ -560,6 +563,10 @@ impl Role {
                 | Role::Texel { .. }
                 | Role::Draw(_)
                 | Role::Grain { .. }
+                | Role::Miscalled {
+                    gives: Given::Picture,
+                    ..
+                }
                 | Role::Vector { .. }
                 | Role::Prev { delay: Some(_), .. }
         )
@@ -666,6 +673,16 @@ impl Use {
     }
 }
 
+/// A name in a form where the checker does not look.
+#[derive(Debug)]
+pub(crate) struct Unseen {
+    pub(crate) leaf: usize,
+    /// What it means.
+    pub(crate) binding: usize,
+    /// Whether the form defines or imports something beside the top level (DEFOP-06, REC-12, MOD-42).
+    pub(crate) is_in_a_definition: bool,
+}
+
 /// A program of which the engine lacks no part, with its names resolved.
 #[derive(Debug)]
 pub(crate) struct Scoped {
@@ -690,8 +707,8 @@ pub(crate) struct Scoped {
     pub(crate) open: Option<&'static str>,
     /// Of the reasons to stop those that one node gives, with the first such node of each.
     places: Vec<(&'static str, usize)>,
-    /// The bindings that a name means in a form where the checker does not look (FIND-04, FIND-14).
-    pub(crate) under_unknown: Vec<usize>,
+    /// The names in the forms where the checker does not look (FIND-04, FIND-14).
+    pub(crate) under_unknown: Vec<Unseen>,
     /// Each `fn` in the expression of a binding, and that binding (FN-08).
     pub(crate) functions: Vec<(usize, usize)>,
     /// The names of definitions of the program as values, and the calls of them.
@@ -699,6 +716,12 @@ pub(crate) struct Scoped {
     /// The leaves with a name that is like a hole (FIND-12), where the name means something. That of an
     /// output, of a port or of a case in a pattern is none.
     holes: HashSet<usize>,
+    /// Each form that stands for another tree: `hold-when`, and `prev` with `:reset`. As long as there is one,
+    /// nothing else here says anything ([`Tree::rewritten`]).
+    pub(crate) rewrites: HashSet<usize>,
+    /// Whether a `hold-when` stands as a case of a `defenum`, where it is a `let`, and another one as an expression.
+    /// The model takes that one for a call of this case and leaves it as it is, against REWRITE-03.
+    pub(crate) is_a_rewrite_called: bool,
     /// The effects of the program and where they stand.
     effects: Effects,
     /// The islands of the program and its ports.
@@ -724,6 +747,8 @@ pub(crate) struct Scoped {
     pub(crate) variables: Vec<Variable>,
     /// The operators of which an own sign is not read (FIND-12).
     pub(crate) unread_signs: Vec<Op>,
+    /// What a chain hands to a form where the checker does not look, in reading order (DEFOP-31).
+    pub(crate) handed_on: Vec<usize>,
     /// The interfaces, in reading order.
     pub(crate) interfaces: Vec<Interface>,
     /// What each form names that would be an instance or a `derive` but is none (FIND-15).
@@ -732,8 +757,8 @@ pub(crate) struct Scoped {
     /// where the program does not read the time (EVERY-07).
     pub(crate) slower: Vec<Option<usize>>,
     /// The call sites of `random`, `new-id` and the operators of the program (RAND-02), where it
-    /// calls one of the first two.
-    pub(crate) sites: HashMap<usize, String>,
+    /// calls one of the first two; or why it has none.
+    pub(crate) sites: HashMap<usize, CallSite>,
     /// Whether it calls `new-id`, which asks for the elements around it (ID-03).
     pub(crate) makes_ids: bool,
     /// The size of the device `main` writes to (RASTER-16).
@@ -1109,6 +1134,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                 {
                     self.open_at(node, part::LIBRARY);
                 }
+                if is_top && head == "derive" {
+                    // The model takes it for no expression of `main`, though the name means what is defined (LET-11).
+                    self.unstated(part::FAULT);
+                }
                 return self.meant(node, meaning, children, context);
             }
             // Such a head is no name, also where an island elsewhere is called that.
@@ -1141,6 +1170,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             "xfade" => self.fade_form(node, context),
             "prev" => self.state_form(node, children, context),
             "readback" => self.readback_form(node, children, context),
+            "hold-when" => self.hold_form(node, children, context),
             "for-each" => self.each_form(node, children, context),
             "sequence" => self.sequence_form(node, children, context),
             "wait" | "wait-for" | "stay" => self.waiting_form(node, head, children, context),
@@ -1295,6 +1325,10 @@ pub(crate) fn resolve(tree: &Tree<'_>, modules: &Modules, size: Size) -> Scoped 
         walk.out.sequences = sequences;
         walk.through(&unmet);
     }
+    walk.rewrites_beside_expressions();
+    if !walk.out.rewrites.is_empty() {
+        return walk.out;
+    }
     walk.after()
 }
 
@@ -1322,6 +1356,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 functions: Vec::new(),
                 defined: Vec::new(),
                 holes: HashSet::new(),
+                rewrites: HashSet::new(),
+                is_a_rewrite_called: false,
                 effects: Effects::default(),
                 outside: Outside::default(),
                 ends: ends.to_vec(),
@@ -1332,6 +1368,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 variables: Vec::new(),
                 interfaces: Vec::new(),
                 unread_signs: Vec::new(),
+                handed_on: Vec::new(),
                 maybe_given: Vec::new(),
                 slower: Vec::new(),
                 sites: HashMap::new(),
@@ -1383,6 +1420,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             .map(|&top| Step::Enter(top, Context::default()))
             .collect();
         self.walk();
+        self.holes_of_the_unmet();
     }
 
     /// What only the whole program shows.
@@ -1410,6 +1448,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.stored();
         self.of_modules();
         self.effects();
+        self.out.handed_on = self.handed_on();
         let mut out = self.out;
         calls::add(tree, &mut out);
         time::add(tree, &mut out);

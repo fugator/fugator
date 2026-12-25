@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use super::{Role, Walk};
 use crate::op::Op;
+use crate::part;
 use crate::sign::Sign;
 
 impl Walk<'_, '_> {
@@ -60,12 +61,28 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// Whether this `defop` is named by a sign and stands in a function that computes with the sign, though it may stand
+    /// on the top level alone (DEFOP-06). A field that no value there has (TYPE-15), the model finds in some of these
+    /// functions only.
+    fn is_beside_its_calls(&self, node: usize) -> bool {
+        let sign = self.leaf(self.tree.children(node)[1]);
+        if sign.and_then(Op::of_a_sign).is_none() {
+            return false;
+        }
+        let around = std::iter::successors(self.tree.parent(node), |&k| self.tree.parent(k));
+        let mut functions = around.filter(|&k| self.tree.head(k) == Some("fn"));
+        functions.any(|of| (of..self.out.ends[of]).any(|k| self.tree.head(k) == sign))
+    }
+
     /// The operators of which a `defop` with that name has no signature: whether it is an own sign, and for
     /// which types, nobody knows, so what a call gives is like a hole (FIND-12).
     fn unread_signs(&mut self) {
         let signs = self.definitions.signs.keys().copied();
         let nodes: Vec<usize> = signs.chain(self.operators()).collect();
         for node in nodes {
+            if self.is_beside_its_calls(node) {
+                self.unstated(part::FAULT);
+            }
             let is_typed = match self.out.roles[node] {
                 Role::Other => continue,
                 Role::Defop(k) => self.out.defops[k].is_typed,

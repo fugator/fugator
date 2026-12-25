@@ -240,8 +240,10 @@ impl Checker<'_, '_> {
                         Some(of) => todo.push(of),
                         None => shown.is_unseen = true,
                     },
-                    Kind::FieldPath => shown.is_unseen = true,
-                    _ => shown.literals.push(id),
+                    Kind::Number | Kind::Bool | Kind::String | Kind::Keyword => {
+                        shown.literals.push(id);
+                    }
+                    _ => shown.is_unseen = true,
                 }
                 continue;
             }

@@ -100,6 +100,10 @@ const UNICODE: &str = "unicode";
 /// The reason to stop at a text with more lines than a line of a finding counts.
 const LINES: &str = "more lines than the engine counts";
 
+/// The reason to stop at a program whose rewrites stand for too much text, as start values that stand in each other
+/// do behind `:reset` (PREV-15).
+const LARGE_REWRITES: &str = "rewrites that write too much";
+
 /// A program as the tools give it: its text, and what the run says about the size of its picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Program<'a> {
@@ -710,12 +714,13 @@ fn at_its_place(
     Stopped { reason, at }
 }
 
-/// Resolves a program, or names the reason to stop: a part of it that the engine lacks. The types say
-/// which calls of `+`, `-`, `*` and `/` are ones of an own sign (SIGN-05), and the type that such a call
-/// gives can tell what the next one means: the tree that comes back names them all.
+/// Resolves a program, or names the reason to stop: a part of it that the engine lacks. Which names a program
+/// binds says where the head of a rewrite is one, and the types say which calls of `+`, `-`, `*` and `/` are ones of
+/// an own sign (SIGN-05), of which the type that such a call gives can tell what the next one means: the tree that
+/// comes back has every rewrite written out (REWRITE-02) and names all these calls.
 fn resolved<'a>(
     mut tree: read::Tree<'a>,
-    modules: &module::Modules,
+    modules: &'a module::Modules,
     size: Size,
 ) -> Result<(read::Tree<'a>, scope::Scoped), &'static str> {
     let mut leaves = (0..tree.size()).filter_map(|node| tree.leaf(node));
@@ -724,6 +729,14 @@ fn resolved<'a>(
     }
     loop {
         let scoped = scope::resolve(&tree, modules, size);
+        if scoped.is_a_rewrite_called {
+            return Err(part::FAULT);
+        }
+        if !scoped.rewrites.is_empty() {
+            let written = tree.rewritten(&scoped.rewrites, &modules.names_of_cells);
+            tree = written.ok_or(LARGE_REWRITES)?;
+            continue;
+        }
         if scoped.defops.iter().all(|defop| defop.sign.is_none()) {
             return Ok((tree, scoped));
         }
