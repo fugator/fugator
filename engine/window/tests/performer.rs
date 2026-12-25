@@ -369,3 +369,24 @@ fn films_photos_and_sounds_are_there_in_every_performance() {
         performance.closed();
     }
 }
+
+/// Without a program, or with a recording that would go over another file, nothing begins.
+#[test]
+fn what_cannot_begin_says_why() {
+    let folder = std::env::temp_dir().join(format!("fugator-window-{}-none", std::process::id()));
+    std::fs::create_dir(&folder).unwrap();
+    let mut call = Call {
+        program: folder.join("a.fuga"),
+        others: Vec::new(),
+        size: SIZE,
+        record: None,
+        confirm: false,
+    };
+    let problem = |call: &Call| Performer::of(call, Parts::default(), || {}).err().unwrap();
+    assert!(problem(&call).contains("a.fuga"));
+    std::fs::write(&call.program, PROGRAM).unwrap();
+    std::fs::write(folder.join("b"), "").unwrap();
+    call.record = Some(folder.join("b"));
+    assert!(problem(&call).contains("there is a file already"));
+    std::fs::remove_dir_all(folder).unwrap();
+}
