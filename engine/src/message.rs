@@ -411,15 +411,14 @@ impl Text<'_> {
         }
     }
 
-    /// The name of a type, or of one of its cases, as the line writes it, if it means that type there.
-    fn defined<'n>(&self, of: &Defined, name: &'n str) -> Result<&'n str, &'static str> {
-        let written = module::written(name);
-        match of.node {
-            None => self.of_the_library(name)?,
-            Some(_) if self.modules.lacks.contains(written) => return Err(UNSEEN),
-            Some(_) => {}
+    /// The word for a type, or for one of its cases, that means it where the line is read.
+    fn defined<'n>(&'n self, of: &Defined, name: &'n str) -> Result<&'n str, &'static str> {
+        if of.node.is_none() {
+            self.of_the_library(name)?;
+            return Ok(name);
         }
-        Ok(written)
+        let word = self.modules.types.get(name).map(String::as_str);
+        word.ok_or(UNSEEN)
     }
 
     /// The name of a type that a message can have.

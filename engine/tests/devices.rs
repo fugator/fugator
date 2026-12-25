@@ -40,6 +40,8 @@ struct Rehearsed {
     /// For each tick of `show` where the lamps stand.
     lights: Vec<Vec<(String, Levels)>>,
     coming: Option<New>,
+    /// The engine may keep the old version of the program where it cannot go over to the new one.
+    may_keep: bool,
 }
 
 impl Host for Rehearsed {
@@ -86,10 +88,13 @@ impl Host for Rehearsed {
 
     fn changed(&mut self, change: Change<'_>, _: &[Finding]) {
         let New { text, confirm } = self.coming.take().expect("a version is on its way");
-        let Change::Swapped { after } = change else {
-            panic!("{change:?}");
-        };
-        self.taken += &format!("{}\n{text}\n", swap_line(after, confirm));
+        match change {
+            Change::Swapped { after } => {
+                self.taken += &format!("{}\n{text}\n", swap_line(after, confirm));
+            }
+            Change::Kept { .. } if self.may_keep => {}
+            _ => panic!("{change:?}"),
+        }
     }
 }
 
@@ -557,18 +562,67 @@ fn the_last_module_reads_what_comes_in() {
     for (behind, taken) in [
         ("", 5),
         ("\n;; ---\n(module entwurf)\n(use haupt)", 5),
+        ("\n;; ---\n(module entwurf)\n(use haupt :as h)", 5),
         ("\n;; ---\n(module entwurf)", 2),
         ("\n;; ---\n(module entwurf)\n(defrecord Ort (y Int))", 2),
         (
             "\n;; ---\n(module entwurf)\n(defop vec2 [(x Float)] -> Float x)",
             1,
         ),
+        // What a module sees that no other uses is not known beside a `use` of one that is not there.
+        ("\n;; ---\n(module entwurf)\n(use haupt fehlt)", 2),
     ] {
         let text = of(behind);
         let host = played(&text, 3, come.clone());
         assert_eq!(host.taken.lines().count(), taken, "{behind}");
         assert_eq!(host.refused.len(), come.len() - taken, "{behind}");
         assert!(same(&host.ticks, &rehearsed(&text, &host)), "{behind}");
+    }
+}
+
+/// A device, its entries and their types can stand in a module of their own (MOD-13 to MOD-15): what comes in
+/// from it gives the same in the recording, where the last module sees the types, also behind a prefix (MOD-21).
+#[test]
+fn a_device_in_a_module_takes_what_comes_in() {
+    let first = |uses: &str| {
+        format!(
+            "(module haupt)\n(use technik)\n{uses}(defop s [] -> Float 0.5)\n\
+             (send (port s ort) -> a) (send (port s wahl) -> b) (send (port s orte) -> c)\n\
+             [(if (ok? s) (s) 0.0) (port s level)]"
+        )
+    };
+    let devices = "\n;; ---\n(module technik)\n(defrecord Ort (x Int))\n(defenum Wahl (An) (Zu (ort Ort)))\n\
+                   (OscIn s :port 9000 :out [(ort (Events Ort)) (wahl (Events Wahl)) (orte (Events (List Ort))) \
+                     (level Float :init 0.0)])";
+    let come = [
+        message("/ort", &[Argument::Whole(3)]),
+        message("/wahl/An", &[]),
+        message("/wahl/Zu", &[Argument::Whole(4)]),
+        message("/orte", &[]),
+        message("/level", &floats(&[0.25])),
+        Incoming::Gone("s".to_string()),
+    ];
+    let come = come.map(|of| (1, of)).to_vec();
+    for (uses, last, taken) in [
+        ("", "", 6),
+        ("(use bild)\n", "\n;; ---\n(module bild)\n(use technik)", 6),
+        (
+            "(use bild)\n",
+            "\n;; ---\n(module bild)\n(use technik :as t)\n(defrecord Ort (y Int))",
+            6,
+        ),
+        (
+            "(use bild :as b)\n",
+            "\n;; ---\n(module bild)\n(use technik :only [An Zu Wahl])",
+            3,
+        ),
+        ("(use bild)\n", "\n;; ---\n(module bild)", 2),
+    ] {
+        let text = [&first(uses), devices, last].concat();
+        let host = played(&text, 3, come.clone());
+        assert_eq!(host.taken.lines().count(), taken, "{last}");
+        assert_eq!(host.refused.len(), come.len() - taken, "{last}");
+        assert!(same(&host.ticks, &rehearsed(&text, &host)), "{last}");
     }
 }
 
@@ -701,6 +755,88 @@ fn a_device_goes_on_in_another_version() {
     };
     assert_eq!(before, same);
     assert_ne!(same, other);
+}
+
+/// DEVICE-53: what a device has given at an entry of a type of its module is not lost where another version changes
+/// something else, also where that module has another place or another name in it.
+#[test]
+fn a_device_in_a_module_goes_on_in_another_version() {
+    let devices = "(defrecord Ort (x Int))\n(OscIn s :port 9000 :out [(ort Ort :init (Ort :x 1))])";
+    let of = |modules: [&str; 2], [one, other]: [&str; 2]| {
+        let [first, second] = modules;
+        format!(
+            "(module haupt)\n(use {first} {second})\n(let [o (port s ort)] o.x)\n\
+             ;; ---\n(module {first})\n{one}\n;; ---\n(module {second})\n{other}"
+        )
+    };
+    let sees = "(use technik)";
+    let first = of(["technik", "bild"], [devices, sees]);
+    let come = vec![(1, message("/ort", &[Argument::Whole(3)]))];
+    let without = played(&first, 7, come.clone());
+    assert_ne!(without.ticks.first(), without.ticks.last());
+    for (text, is_sure) in [
+        (
+            of(
+                ["technik", "bild"],
+                [devices, "(use technik)\n(defop b [] -> Int 1)"],
+            ),
+            true,
+        ),
+        (of(["technik", "buehne"], [devices, sees]), true),
+        (of(["bild", "technik"], [sees, devices]), false),
+        (of(["geraete", "bild"], [devices, "(use geraete)"]), false),
+        (of(["bild", "technik"], [devices, "(use bild)"]), false),
+    ] {
+        let new = New {
+            text: text.clone(),
+            confirm: false,
+        };
+        let mut host = Rehearsed {
+            incoming: come.clone(),
+            ends: 14,
+            versions: vec![(3, new)],
+            may_keep: !is_sure,
+            ..Rehearsed::default()
+        };
+        let played = play(&program(&first), None, &mut host);
+        assert!(matches!(played, Outcome::Values { .. }), "{text}");
+        assert!(same(&host.ticks, &without.ticks), "{text}");
+    }
+}
+
+/// DEVICE-53, PORT-05: events that every island has read hold up no other version, wherever it has the module of
+/// their type, or whatever that is called there.
+#[test]
+fn events_that_all_have_read_do_not_hold_up_a_version() {
+    let devices = "(defrecord Ort (x Int))\n(OscIn s :port 9000 :out [(ort (Events Ort))])";
+    let of = |[first, second]: [&str; 2], [one, other]: [&str; 2]| {
+        format!(
+            "(module haupt)\n(use {first} {second})\n(let [n (+ (prev n 0) (count (port s ort)))] n)\n\
+             ;; ---\n(module {first})\n{one}\n;; ---\n(module {second})\n{other}"
+        )
+    };
+    let first = of(["technik", "bild"], [devices, "(use technik)"]);
+    let come = vec![(1, message("/ort", &[Argument::Whole(3)]))];
+    let without = played(&first, 7, come.clone());
+    assert_ne!(without.ticks.first(), without.ticks.last());
+    for text in [
+        of(["bild", "technik"], ["(use technik)", devices]),
+        of(["geraete", "bild"], [devices, "(use geraete)"]),
+    ] {
+        let new = New {
+            text: text.clone(),
+            confirm: false,
+        };
+        let mut host = Rehearsed {
+            incoming: come.clone(),
+            ends: 14,
+            versions: vec![(3, new)],
+            ..Rehearsed::default()
+        };
+        let played = play(&program(&first), None, &mut host);
+        assert!(matches!(played, Outcome::Values { .. }), "{text}");
+        assert!(same(&host.ticks, &without.ticks), "{text}");
+    }
 }
 
 /// DEVICE-63, DEVICE-87, DEVICE-88: a lamp stands at the last number that was given to it, before that at 0.
