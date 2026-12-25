@@ -122,7 +122,7 @@ const INTERFACES: &str = "Eq Ord Hash Lerp";
 fn is_of_the_library(name: &str) -> bool {
     OF_THE_LIBRARY.iter().any(|(_, names)| holds(names, name))
         || holds(INTERFACES, name)
-        || name == "Result"
+        || matches!(name, "Result" | "OscMessage")
 }
 
 /// Whether every module sees the name without a `use` (MOD-05).
@@ -208,6 +208,7 @@ pub(crate) fn as_written(value: &mut Value) {
             | Value::Vector(_)
             | Value::Size(_)
             | Value::ToWrite { .. }
+            | Value::OscMessage { .. }
             | Value::Medium(_) => {}
         }
     }

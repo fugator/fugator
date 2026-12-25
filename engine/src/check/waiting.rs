@@ -240,6 +240,11 @@ pub(super) enum Later<'a> {
         device: usize,
         node: usize,
     },
+    /// What stands behind the address of a message for the network (DEVICE-91).
+    Argument {
+        of: Type,
+        node: usize,
+    },
     /// What `texel` and `sample` read of a raster.
     TexelOf {
         got: Type,
@@ -350,6 +355,7 @@ impl Later<'_> {
                 | Later::Events { .. }
                 | Later::Heard { .. }
                 | Later::Told { .. }
+                | Later::Argument { .. }
                 | Later::Chosen { .. }
                 | Later::NoFunction { .. }
                 | Later::Kept { .. }
@@ -408,6 +414,7 @@ impl<'a> Checker<'_, 'a> {
             | Later::Events { of, .. }
             | Later::Heard { of, .. }
             | Later::Told { of, .. }
+            | Later::Argument { of, .. }
             | Later::Kept { of, .. }
             | Later::With { of, .. }
             | Later::Covered { of, .. }
@@ -660,6 +667,7 @@ impl<'a> Checker<'_, 'a> {
             Later::Events { of, node } => self.are_events(of, node),
             Later::Heard { of, node } => self.is_heard(of, node),
             Later::Told { of, device, node } => self.is_told(of, device, node),
+            Later::Argument { of, node } => self.is_an_argument(of, node),
             Later::Pattern { of, node } => self.fits_its_pattern(of, node),
             Later::PartOfAnId { of, call } => self.part_of_an_id(of, call),
             Later::ReadBack {

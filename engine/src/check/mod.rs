@@ -813,7 +813,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 parts.sort_unstable();
                 parts
             }
-            Role::ToWrite { args, .. } => args.clone(),
+            Role::ToWrite { args, .. } | Role::Osc(args) => args.clone(),
             Role::Waits(waiting) => waiting.expressions().collect(),
             Role::Repeat { .. } | Role::Together(_) => self.args(id).to_vec(),
             Role::Fill { size, value } => vec![*size, *value],
@@ -905,6 +905,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             }
             Role::Silence => self.sound(id),
             Role::ToWrite { is_a_picture, args } => self.file_to_write(id, *is_a_picture, args),
+            Role::Osc(args) => self.osc_message(id, args),
             Role::Fn { params, body, .. } => self.leave_fn(params, body),
             Role::Call {
                 defop, args, fit, ..
@@ -1062,6 +1063,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 let is_a_picture = *is_a_picture;
                 self.types.atom(Name::ToWrite { is_a_picture })
             }
+            Declared::OscMessage => self.types.atom(Name::OscMessage),
             Declared::Civil(of) => types::civil(*of),
             Declared::Id => types::ID,
             Declared::Untyped => ANY,

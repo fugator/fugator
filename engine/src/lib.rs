@@ -312,6 +312,13 @@ pub enum Value {
         /// What is to stand in it: a string of a `WriteText`, or the raster of a `WriteImage`.
         content: Box<Value>,
     },
+    /// A message for the network (DEVICE-91): its address and its arguments, each a number, a `Bool` or a string.
+    OscMessage {
+        /// The address, such as `/cue/3/go`.
+        address: String,
+        /// What stands behind it.
+        arguments: Vec<Value>,
+    },
     /// What stands in the file of a source. No expression of a program gives it.
     Medium(Arc<Medium>),
 }

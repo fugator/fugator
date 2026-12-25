@@ -612,6 +612,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 };
                 Data::ToWrite(vec![Rc::new((String::new(), content))])
             }
+            Declared::OscMessage => Data::OscMessage(vec![Rc::new((String::new(), Vec::new()))]),
             Declared::Civil(of) => Data::Civil(*of, vec![0]),
             Declared::Id => Data::Id(vec![Id::new(None, Vec::new())]),
             Declared::Keyword => {

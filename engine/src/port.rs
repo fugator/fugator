@@ -160,6 +160,8 @@ pub(crate) struct Output {
     pub(crate) is_unread: bool,
     /// Its `:init`, at a Control its `:default` (PORT-29).
     pub(crate) init: Option<usize>,
+    /// What holds there before the first message, where the kind of a device says it (DEVICE-37).
+    pub(crate) before: Option<Value>,
     /// Where no one names the type, the expression that gives it: for an output of `main` what its
     /// first `send` sends, for a Control its `:default` or, without one, the `:init` of its first
     /// reader.
@@ -177,6 +179,7 @@ impl Output {
             events: false,
             is_unread: false,
             init: None,
+            before: None,
             first: None,
         }
     }
@@ -217,6 +220,8 @@ pub(crate) struct Outside {
     /// Each `audio` and `(silence)` that an island on the sample or the block clock comes to: no rule says of
     /// what type it is there (FILE-19).
     pub(crate) sampled: HashSet<usize>,
+    /// Each place that reads the samples of a microphone for an island that computes none (DEVICE-21).
+    pub(crate) misheard: Vec<usize>,
     /// The walk has met a `Venue` that is written as one.
     pub(crate) has_a_venue: bool,
     /// Each `defisland` that the walk has met with its name, also one that is wrong.
@@ -745,13 +750,26 @@ fn kept(
     out.goes_on.extend(was.content.zip(is.content));
     for (name, to) in &is.outputs {
         let from = was.output(name);
-        let from = from.filter(|&from| holds(from) != Holds::Nothing);
-        let (Some(from), Some((a, b))) = (from, was.entry(name).zip(is.entry(name))) else {
+        let Some(from) = from.filter(|&from| holds(from) != Holds::Nothing) else {
             continue;
         };
-        if a.events && b.events && holds(from) == Holds::WhatAllHaveSeen {
+        let events = [(old, from), (new, *to)].map(|(of, k)| of.scoped.outside.outputs[k].events);
+        if events == [true; 2] && holds(from) == Holds::WhatAllHaveSeen {
             out.is_over.push(from);
-        } else if a.events == b.events && old.spelled_at(a.of).is(&new.spelled_at(b.of))? {
+            continue;
+        }
+        let has_its_type = match was.entry(name).zip(is.entry(name)) {
+            Some((a, b)) => {
+                a.events == b.events && old.spelled_at(a.of).is(&new.spelled_at(b.of))?
+            }
+            // The kind brings it, with a type of the library.
+            None => {
+                let [was, is] = [(old, from), (new, *to)]
+                    .map(|(of, output)| &of.scoped.outside.outputs[output].declared);
+                was == is
+            }
+        };
+        if has_its_type {
             out.goes_on.push((from, *to));
         }
     }
@@ -866,7 +884,10 @@ impl Turn<'_> {
                         None => return Ok(None),
                     }
                 }
-                (None, _) => return Ok(None),
+                (None, _) => match &of.before {
+                    Some(before) if read.init.is_none() => before,
+                    _ => return Ok(None),
+                },
             };
             let is_seen = match &self.elements[output] {
                 None => false,

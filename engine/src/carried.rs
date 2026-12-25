@@ -59,6 +59,7 @@ impl Declared {
             | (Declared::ShowTime, Value::ShowTime(_))
             | (Declared::Duration, Value::Duration(_))
             | (Declared::Audio, Value::Audio(_))
+            | (Declared::OscMessage, Value::OscMessage { .. })
             | (Declared::Id, Value::Id(_)) => true,
             (Declared::ToWrite { is_a_picture }, Value::ToWrite { content, .. }) => {
                 *is_a_picture == matches!(**content, Value::Raster { .. })
@@ -143,6 +144,9 @@ pub(crate) fn size(value: &Value) -> usize {
                 content => size(content),
             };
             1 + name.len() + texels
+        }
+        Value::OscMessage { address, arguments } => {
+            1 + address.len() + arguments.iter().map(size).sum::<usize>()
         }
         Value::Pair(parts) => 1 + parts.iter().map(size).sum::<usize>(),
         Value::Map(entries) => {

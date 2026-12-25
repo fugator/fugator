@@ -354,6 +354,8 @@ pub(crate) enum Role {
         is_a_picture: bool,
         args: Vec<usize>,
     },
+    /// `(osc address x…)` (DEVICE-91) with its arguments.
+    Osc(Vec<usize>),
     /// `now`, `tick-dt` or `tick-rate` (TIME-03, TIME-04, ISLAND-30), also at the head of a field
     /// path.
     Moment(Moment),
@@ -1257,6 +1259,11 @@ impl<'t, 'a> Walk<'t, 'a> {
                 if self.look_form(node, head, children, context).is_some() => {}
             "silence" => self.silence_form(node, children, context),
             "WriteText" | "WriteImage" => self.file_to_write(node, children, context),
+            "osc" => {
+                let args = children[1..].to_vec();
+                self.children(node, &args, context);
+                self.out.roles[node] = Role::Osc(args);
+            }
             "stored" => self.stored_call(node, children),
             "Save" => self.save_call(node, children, context),
             // They are declarations on the top level alone.
