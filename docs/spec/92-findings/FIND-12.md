@@ -95,6 +95,28 @@ Ebenso ein `Stored`, dem eine Angabe fehlt oder dessen Angaben nicht stimmen, au
 (not (stored n))
 ```
 
+Hat ein Operator noch eine zweite Definition, geht der Prüfer von einem Gebrauch seines Namens in keine der beiden hinein. Ob das `zahl` nach der Reparatur Zustand hat, weiß er nicht, auch nicht, wo es als Funktion steht oder ein Vorgabewert es ruft:
+
+```fuga finding=E-FORM-03@2,E-NAME-02@2
+(defop zahl [] -> Int (let [n (+ (prev n 0) 1)] n))
+(defop zahl)
+(let [f (fn [x] (+ x (zahl)))] (f 1))
+```
+
+```fuga finding=E-FORM-03@2,E-NAME-02@2
+(defop zahl [(x Int)] -> Int (let [n (+ (prev n 0) x)] n))
+(defop zahl)
+(defop zwei [(g (Fn [Int] Int))] -> Int (+ (g 1) (g 2)))
+(zwei zahl)
+```
+
+```fuga finding=E-FORM-03@2,E-NAME-02@2
+(defop zahl [] -> Int (let [n (+ (prev n 0) 1)] n))
+(defop zahl)
+(defop g [(x Int) :k (k Int :default (zahl))] -> Int (+ x k))
+(g 1)
+```
+
 Auch was für eine Sammlung sie ist, sagt eine falsch geschriebene Form nicht ([[COLL-65]], [[COLL-13]]):
 
 ```fuga finding=E-FORM-02@1
@@ -103,6 +125,30 @@ Auch was für eine Sammlung sie ist, sagt eine falsch geschriebene Form nicht ([
 
 ```fuga finding=E-FORM-02@1
 (for-each [x (if true (range 3)) :key x] (prev x 0))
+```
+
+Auch nicht, ob es Events sind und die Länge offen ist ([[EACH-31]], [[COLL-57]]), hier im falsch geschriebenen `if` und im falsch geschriebenen `let`:
+
+```fuga finding=E-FORM-02@2
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(let [xs (if true (port takt e))]
+  (for-each [x xs] (prev x 0)))
+```
+
+```fuga finding=E-FORM-03@2
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(let [xs (let [y] (port takt e))]
+  (for-each [x xs] (prev x 0)))
+```
+
+Im GPU-Körper meldet der Prüfer für das, was ein `fold` von einem falsch geschriebenen `if` bekommt, dasselbe wie für ein Loch, nur die leere Liste und das falsche `fn`:
+
+```fuga finding=E-FORM-02@1,E-GPU-04@1,E-TYP-09@1 size=1x1
+(generate (rel 1.0) (fn [p] (fold [] (if 1) (fn [a x] x))))
+```
+
+```fuga finding=E-GPU-04@1,E-TYP-09@1 size=1x1 unfinished=1
+(generate (rel 1.0) (fn [p] (fold [] _ (fn [a x] x))))
 ```
 
 Ein Leser einer Island mit einem Fehler im Kopf bekommt keinen Befund, auch nicht für einen Ausgang, den ihr Kopf nicht nennt ([[PORT-18]]):
@@ -146,6 +192,21 @@ Ebenso, wo ein Parameter falsch geschrieben ist, wo ein Zeichen an der falschen 
 (+ (Meter :wert 1.0) (Meter :wert 2.0))
 ```
 
+Ebenso, wo der Typ eines Parameters einen Vorsatz hat, den niemand kennt, oder ein Feldpfad ist:
+
+```fuga finding=E-NAME-07@2
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b q/Meter)] -> Meter a)
+(+ (Meter :wert 1.0) (Meter :wert 2.0))
+```
+
+```fuga finding=E-TYP-03@2,E-TYP-09@4
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b x.y)] -> Meter a)
+(+ (Meter :wert 1.0) (Meter :wert 2.0))
+(+ 1 true)
+```
+
 ```fuga finding=E-FORM-03@1,E-FORM-03@2
 (defop + [(a Meter) (b Meter)] Meter a)
 (defop + [(a Meter) (b Meter)] Meter a)
@@ -175,4 +236,31 @@ Auch eine Definition, die richtig geschrieben ist, gilt so, wenn sie steht, wo d
 ```fuga clean open=library
 (foo (defop f [x] -> Int 1))
 (f 1)
+```
+
+Ebenso, wo nur ein Typ sie nennt; der Prüfer hält nur an `foo` an:
+
+```fuga clean open=library
+(foo (defrecord p (a Int)))
+(derive Lerp p)
+```
+
+Das gilt in ihrem Modul. `F` meint im ersten Modul die Definition an falscher Stelle, nicht das `F` in `fx`, und `glow` in `fx` bleibt, was es ist ([[MOD-16]]):
+
+```fuga finding=E-FORM-04@2
+(use fx)
+(let [z 1] (defenum F (A)))
+(defop f [(x F)] -> Int 1)
+;; ---
+(module fx)
+(defrecord F (n Int))
+```
+
+```fuga finding=E-FORM-04@2,E-TYP-09@6
+(use fx)
+(let [z 1] (defop glow [] -> Int 1))
+;; ---
+(module fx)
+(defop glow [] -> Int 2)
+(defop hell [] -> Bool (glow))
 ```

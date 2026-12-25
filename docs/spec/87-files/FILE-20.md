@@ -130,7 +130,7 @@ def audio_pair(head, a, b, node, t):
     if head == '+' and A == B == AUDIO or head == '*' and AUDIO in (A, B) and any(numeric(x) for x in (A, B)):
         call = up_to(node)
         whole = [t.types[x.path] for x in call.items[1:]]
-        only_beside_texels(whole, whole, call, t)
+        only_beside_texels(zip(whole, call.items[1:]), whole, call, t)
         return AUDIO
     return None
 

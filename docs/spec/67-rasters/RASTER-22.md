@@ -67,6 +67,13 @@ Die Größe eines Rasters, das ein Operator, ein `select` oder ein `defop` gibt,
 (+ (f (generate (rel 0.5) (fn [p] 1.0))) (generate (rel 1.0) (fn [p] 1.0)))
 ```
 
+Ein Fehler ist es einmal, auch wenn mehrere Aufrufe denselben `fn` nehmen:
+
+```fuga finding=E-GROESSE-01@2 size=2x1
+(defenum S (L) (R))
+(let [f (fn [x] (xfade (L) ((L) (fill (rel 1.0) x)) ((R) (fill (rel 0.5) x))))] [(f 1.0) (f 2.0)])
+```
+
 ## Modell
 
 ```python

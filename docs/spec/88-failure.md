@@ -381,6 +381,8 @@ def kept_after(place, facts, resting, outward, into):
 
 ![[FAIL-34]]
 
+![[FAIL-43]]
+
 ![[FAIL-35]]
 
 ![[FAIL-36]]

@@ -633,7 +633,20 @@ def of_name(node, t):
 def like_a_hole(use, t):
     """A use of a name whose type says nothing: its fault is reported elsewhere (TYPE-23, FIND-12)."""
     return (use.how == 'forward' and not use.in_prev or use.how == 'unseen' or circled(use.binding, t) or bound_twice_there(use.binding, t)
-            or (use.binding in t.schemes or use.binding.index is None) and use.name in t.facts.notes.get('like-holes', ()))
+            or of_no_use(use, t))
+
+
+def of_no_use(use, t):
+    """Is this the name of a definition that is like a hole (FIND-12), and not one that a let or a parameter gives?"""
+    return use.name in t.facts.notes.get('like-holes', ()) and (use.binding is None or use.binding.index is None or use.binding in t.schemes)
+
+
+def incomplete(node, facts, but=()):
+    """Does something compute in this node, also in the operators it calls, that is like a hole (FIND-03, FIND-12)? Then
+    nothing can be missing in it. What a part at one of the places of but calls does not count."""
+    places = reached([node.path], facts, but)
+    return any(lies_in(path, place) for place in places for path in
+               [*facts.notes.get('apart', {}), *facts.notes.get('unread-signs', ()), *(u.path for u in facts.uses if of_no_use(u, typing(facts)))])
 
 
 def misdefined(use, t):
@@ -1052,8 +1065,10 @@ def settle(t):
                 fits_cell(own, written, node.items[1], t)
             still_open(node.items[2].path, own, t)
         t.give_up(cell)
+    giving_on = {form.path for form in t.facts.notes.get('forms', []) if form.items[0].text in ('let', 'do')}    # what stands last there is asked itself
     for path, typ in t.types.items():
-        still_open(path, typ, t)
+        if path not in giving_on:
+            still_open(path, typ, t)
 
 
 def beside(types, t):
@@ -1168,14 +1183,14 @@ def shapes(line, path, t):
 
 def findings_now(t):
     """What the checks that wait find with the types as they are now; nothing of it stays."""
-    start, later, found, sides, stops, places = len(t.trail), t.later, t.found, t.sides, len(t.facts.undetermined), t.places
+    start, later, found, sides, stops, places, lifts = len(t.trail), t.later, t.found, t.sides, len(t.facts.undetermined), t.places, len(t.lifts)
     notes, t.facts.notes = t.facts.notes, notes_copy(t.facts.notes)
     t.later, t.found, t.sides, t.places = list(later), {}, list(sides), {}
     waiting(t)
     wrong, t.later, t.found, t.sides = {at: (f, t.places.get(at, NOWHERE)) for at, f in t.found.items()}, later, found, sides
     t.places, t.facts.notes = places, notes
     undo(t.trail, start)
-    del t.facts.undetermined[stops:]
+    del t.facts.undetermined[stops:], t.lifts[lifts:]
     return wrong
 
 
@@ -1213,7 +1228,7 @@ def meet(b, t):
     value = b.place if b.index is None else (*b.place, 1, 2 * b.index + 1)      # where its own expression stands
     for want, node in uses:
         t.here = node.path
-        if len(uses) > 1 and open_vars(own) and any(inside(node, t.facts) for inside in IN_GPU_BODY):
+        if open_vars(own) and any(inside(node, t.facts) for inside in IN_GPU_BODY):
             want = on_either_side(want, node, t)
         mark, met, joins = len(t.trail), t.trail.met, unify(own, want, t.trail, holes=False)
         now = findings_now(t) if joins and len(uses) > 1 else before
@@ -1262,28 +1277,31 @@ IN_GPU_BODY = []          # functions(node, facts) -> does the node stand in a G
 
 def on_either_side(want, node, t):
     """The type a use in a GPU body wants of a name: there a T is a (GpuValue T) too, and what another use on the top
-    level may still fix is which of the two it is. Where the type of the use is open, it is not known yet whether it is
-    a texture or a volume, which the name then takes as it is."""
-    want = resolved(want)
-    if want == ANY or shape(want) in ('Texture', 'Volume') or isinstance(want, Var) and one_alone(want):
+    level or a call may still fix is which of the two it is. Where the type of the use is open, it is not known yet
+    whether it is a texture or a volume, which the name then takes as it is, before anything else waits for that type."""
+    whole = resolved(want)
+    if whole == ANY or shape(whole) in ('Texture', 'Volume') or isinstance(whole, Var) and one_alone(whole):
         return want
-    if isinstance(want, Var):
-        either = one_or_raster(node.line, texel_view(want, t), near=False)
+    if isinstance(whole, Var):
+        either = one_or_raster(node.line, texel_view(whole, t), near=False)
 
-        def images():
-            return any(shape(typ) in ('Texture', 'Volume') for typ in (want, either))
-        t.soon(lambda: images() and t.expect(either, want, node, text_of(node)),
-               lambda: images() or None not in (shape(want), shape(either)))
+        def known():
+            return resolved(either) == ANY or any(shape(typ) in ('Texture', 'Volume') for typ in (whole, either))
+        t.later = [(known, lambda: t.expect(either, whole, node, text_of(node)), node.path), *t.later]
+        t.at_end.append(lambda: open_vars(whole) and t.expect(either, whole, node, text_of(node)))    # no other use says it
         return either
-    if want.args and shape(want) == '':
-        return Con(want.name, tuple(on_either_side(a, node, t) for a in want.args))
-    return one_or_raster(node.line, want.args[0] if want.args else want)
+    if whole.args and shape(whole) == '':
+        return Con(whole.name, tuple(on_either_side(a, node, t) for a in whole.args))
+    return one_or_raster(node.line, whole.args[0] if whole.args else want)
 
 
 def unused(t):
     """A fn that nobody uses leaves its parameters open, and that is no error (N1)."""
     used = set(t.wanted)                                  # a use before its binding or on a circle does not count (of_name)
-    t.exempt += [node.path for node, owner in t.facts.notes.get('fns', []) if owner is not None and owner not in used]
+    blank = [node.path + (1, 2 * i + 1) for node in t.facts.notes.get('forms', []) if node.items[0].text == 'let'
+             for i, name in enumerate((let_parts(node) or ((),))[0]) if is_blank(name)]    # nobody can use what stands at _
+    t.exempt += [node.path for node, owner in t.facts.notes.get('fns', [])
+                 if (owner not in used if owner is not None else any(lies_in(node.path, place) for place in blank))]
 ```
 
 Den Vorschlag `defop` nennt der Befund, wo der Name an einen `fn` gebunden ist ([[FN-10]]):
@@ -1390,6 +1408,14 @@ Die Gebräuche eines Namens, den der Startwert bindet, treffen sich dort einmal;
 ```fuga finding=E-FUNKTION-02@1,E-TYP-10@1
 (let [c (prev c (fn [y] (bounded y y)))]
   1)
+```
+
+```fuga finding=E-TYP-10@4
+(let [x (prev x
+          (let [f (fn [z] z)]
+            (+ (f 1)
+               (if (f true) 1 2))))]
+  x)
 ```
 
 Hat der Startwert keinen ganzen Typ, steht der Befund an dem, was ihn offen lässt, hier an der leeren Liste ([[TYPE-29]]), und kein zweiter am `prev`:
@@ -1631,10 +1657,11 @@ def type_prev(node, t):
 
 
 def meet_in(place, t):
-    """The names bound in the expression at this place meet their uses there."""
+    """The names bound in the expression at this place meet their uses there, once: settle finds none left."""
     for b in list(t.own):
-        if lies_in(b.place, place):
+        if lies_in(b.place, place) and b in t.wanted:
             meet(b, t)
+            t.wanted[b] = []
     waiting(t)
 
 
@@ -1828,15 +1855,27 @@ def key(got, node, t):
             t.report('E-TYP-02', t.origin(node).line, f'{show_type(whole)} ist kein Schlüssel')
             t.give_up(whole)
 
-    def ready():
-        whole = seen(got, t)
-        parts = next((p for p in (f(whole, t) for f in KEY_PARTS) if p is not None), ())
-        return not isinstance(whole, Var) and not any(isinstance(seen(p, t), Var) for p in parts)
-    t.soon(check, ready)
+    t.soon(check, lambda: known_within(got, t))
+
+
+def known_within(typ, t):
+    """Is the type known, and in an Option or a Result also what stands in it?"""
+    whole = seen(typ, t)
+    return not isinstance(whole, Var) and all(known_within(part, t) for parts in KEY_PARTS for part in parts(whole, t) or ())
 
 
 PARTS = []                # functions(type, typing) -> the types of its fields or payloads, None for a type not theirs (chapter 56)
 HOLDERS = []              # the same for a type that is no enum and no record, which no pool carries (COLL-73; chapter 85: Pair)
+
+
+def types_held(typ, t, met=()):
+    """A type and every type a value of it holds: in an element, in a field or in a payload; a function holds none. A type
+    that holds itself in a list is met once."""
+    typ = resolved(typ)
+    if not isinstance(typ, Con) or typ in met:
+        return []
+    parts = [*typ.args, *(part for of in PARTS for part in of(typ, t) or ())] if typ.name != 'Fn' else []
+    return [typ] + [inner for part in parts for inner in types_held(part, t, (*met, typ))]
 
 
 def unfixed(typ, t, met=(), kinds=('List', 'Pool', 'Events', 'Fn', 'Map', 'Curve', 'Mesh', 'Anim')):
@@ -1866,12 +1905,12 @@ def no_texel(typ, t, also=(), met=()):
     payloads may stand there too, as in a pool on the CPU (COLL-73). None if there is no such part. A type that holds
     itself has its finding already (TYPE-11)."""
     typ = resolved(typ)
-    if not isinstance(typ, Con) or typ.name in met or typ == ANY or typ in TEXEL_TYPES or typ in also:
+    if not isinstance(typ, Con) or typ in met or typ == ANY or typ in TEXEL_TYPES or typ in also:
         return None
     kinds = [parts(typ, t) for parts in PARTS + KEY_PARTS]
     if not (any(record(typ, t) for record in RECORDS) or also is POOLED_TYPES and any(k is not None for k in kinds)):
         return typ
-    return next((found for k in kinds for part in k or () for found in [no_texel(part, t, also, (*met, typ.name))] if found is not None), None)
+    return next((found for k in kinds for part in k or () for found in [no_texel(part, t, also, (*met, typ))] if found is not None), None)
 
 
 def texel_variables(typ, sig):
@@ -1906,13 +1945,17 @@ def pool_on_gpu(node, t):
 
 def fixed_size(typ, node, on_gpu, t):
     """A pool carries values of a fixed size (COLL-15): on the GPU texel types, where GPU-33 names the code of an Id in
-    a record, on the CPU what COLL-73 names."""
+    a record, on the CPU what COLL-73 names. Where on_gpu is None, it may lie on either, and only what neither carries is
+    wrong (FIND-02): a texel of the GPU counts there as the value in it."""
+    def unfit(whole, gpu):
+        return whole if gpu and whole == ID else no_texel(whole, t, (ID,) if gpu else POOLED_TYPES)
+
     def check():
         whole = seen(typ, t)
-        part = whole if on_gpu and whole == ID else no_texel(whole, t, (ID,) if on_gpu else POOLED_TYPES)
-        if part is not None:
+        part = unfit(whole, on_gpu)
+        if part is not None and (on_gpu is not None or unfit(texel_view(whole, t), on_gpu) is not None):
             t.report('E-TYP-09', t.origin(node).line, f'dieser Pool trägt nur Werte fester Größe, nicht {show_type(part)}')
-    t.known(typ, check)
+    t.soon(check, lambda: known_within(typ, t))
 ```
 
 An der Stelle eines Typs steht ein Typ, den entschiedener Text nennt, ein Typ, den das Programm definiert, oder in der Signatur eines `defop` oder Interfaces eine Typvariable ([[TYPE-08]], [[TYPE-09]]); bei jedem anderen großgeschriebenen Namen hält das Modell an `library` an. Ein `defop` ist generisch: Jeder Gebrauch bekommt frische Typen für seine Typvariablen ([[ADR-0063]], Z4). Für den Lauf gibt das Kapitel jedem Ausdruck seinen Typ mit (`TYPED` in [[20-expressions]]): Ein Zahlliteral ohne Punkt, dessen Typ `Float` ist, ist dann ein `Float`.
@@ -1962,7 +2005,8 @@ def written_head(node):
 def type_from(node, t, rigid=None):
     """The type written at the place of a type (T3). rigid: the type variables of a defop or an interface by name;
     None where no type variable may stand (TYPE-09)."""
-    if is_name(node) and any(waits(node.text) for waits in WAITING_TYPES) or written_head(node) in t.facts.notes.get('like-holes', ()):
+    waiting = any(waits(written_head(node)) for waits in WAITING_TYPES)
+    if is_name(node) and waiting or not waiting and written_head(node) in t.facts.notes.get('like-holes', ()):    # (x/T Int) is no type (FAIL-42)
         return ANY
     if is_name(node) and node.text in KNOWN:
         return Con(node.text)

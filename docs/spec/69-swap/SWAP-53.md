@@ -194,8 +194,7 @@ def seen_at(s):
         if q.role == 'branch' and not (k and holds(chain[k - 1].node) and around.role == 'value'):
             labels += q.labels[len(around.labels):]
         if q.role == 'value' and bound is None and not holds(around.node):
-            names, values, _ = let_parts(around.node)
-            bound = labels, next(n.text for n, v in zip(names, values) if v is q.node)
+            bound = labels, q.bound[2]
     return labels, bound
 
 

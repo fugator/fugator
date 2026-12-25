@@ -577,13 +577,14 @@ def collection_kind(node, facts):
 
 
 def pool_domain(node, t):
-    """Does the pool here lie on the GPU: as the text shows it, else as every pool the program makes does; where these
-    lie apart, the model stops (box pool-domains). None where a hole behind a :domain may say either."""
+    """Does the pool here lie on the GPU: as the text shows it, else as every pool the program makes does; None
+    where these lie apart, and the model stops (box pool-domains), and where a hole behind a :domain may say either."""
     kind, domains = collection_kind(node, t.facts), pool_kinds(t.facts)
     if 'either-pool' in ({kind} if kind else domains):
         return None
     if kind is None and len(domains) > 1:
         leave_open(t.facts, 'pool-domains', f'der Pool in Zeile {node.line} kann auf der CPU oder der GPU liegen')
+        return None
     return (kind or next(iter(domains), None)) == 'gpu-pool'
 
 
@@ -968,7 +969,7 @@ PLAIN, UNSEEN = Shape(), Shape(frozenset())
 METHOD = Shape(functions=frozenset([(None, None)]))      # which instance it is, the checker does not follow
 LOST = Shape(frozenset([None]))              # what the checker does not follow
 UNHEARD = Shape(frozenset(['?']))            # from an operator the model does not have; there it stops at the box library anyway; or from a hole
-LAST = ('do', 'reset-when', 'every-when')    # they give what their last expression gives
+LAST = ('do', 'reset-when', 'every-when', 'every')     # they give what their last expression gives
 IN_PARENTHESES = ('match', 'xfade')                # their branches stand in parentheses: (muster ausdruck)
 
 
@@ -1054,8 +1055,12 @@ class Following:
         if not isinstance(node, Seq):
             return self.name(node, names) if node.path in self.meant else UNHEARD if is_blank(node) else PLAIN
         if not is_call(node):
-            return Shape(inside=one_of(self.each(node.items, names, way)))
-        head, args = node.items[0], node.items[1:]
+            inside = one_of(self.each(node.items, names, way))
+            return UNHEARD if node.open == '(' else Shape(inside=inside)     # a call without a name is like a hole (box values)
+        head, args, parts = node.items[0], node.items[1:], self.facts.notes.get('apart', {}).get(node.path)
+        if parts is not None:                            # not written as it must be: like a hole (FIND-12)
+            self.each(parts, names, way)
+            return UNHEARD
         known = None if head.path in self.meant else head.text
         if known == 'let' and let_parts(node) is not None:
             for i, e in enumerate(let_parts(node)[1]):
@@ -1133,6 +1138,8 @@ class Following:
             return Shape(frozenset([True]), first.inside, passed=frozenset([None]))
         if name == 'prev':
             return PLAIN
+        if name == 'list':
+            return Shape(inside=one_of(given))           # [a b] is (list a b) (COLL-05)
         delegates = OPERATIONS[name][2] if name in OPERATIONS else ()
         if delegates and len(given) > max(delegates):
             state, before = first, None
