@@ -348,6 +348,7 @@ impl<'t> Walk<'t, '_, '_> {
             unreachable!("the checker counted the arguments")
         };
         let [name, content] = [name, content].map(|k| self.computed((instance, k)));
+        content.data.bring_in(&active)?;
         let made = |lane: usize| -> Rc<(String, Value)> {
             match name.value(lane) {
                 Value::String(name) if active[lane] => Rc::new((name, content.value(lane))),

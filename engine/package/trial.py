@@ -196,6 +196,14 @@ class Window:
         self.shot('failed')
         raise Failed(f'{says} within {seconds} s')
 
+    def soon(self, until, seconds=3):
+        """What `until` gives, but no later than this. What the mouse does counts in the next picture that the window
+        draws, and of all it does before that only the last: a computer that draws slowly needs a break after each."""
+        end = time.time() + seconds
+        while not (found := until()) and time.time() < end:
+            time.sleep(0.05)
+        return found
+
     def title(self):
         now = next(self.its_windows(), None)
         return now.title if now else ''
@@ -236,8 +244,7 @@ class Window:
         # Where the first program stands is for the page to say; it is the topmost thing that takes a click.
         for down in range(60, height, 14):
             desktop.click(left + 80, top + down)
-            time.sleep(0.4)
-            if self.title() != 'Fugator':
+            if self.soon(lambda: self.title() != 'Fugator'):
                 break
         holds(self.title() == self.program.name, f'the click opens {self.title()!r}, not {self.program.name}')
         self.runs()
@@ -253,12 +260,15 @@ class Window:
 
     def moves(self):
         left, top, width, height = desktop.inside(self.window)
+
+        def line_of_a_fader():
+            lines = self.recorded()
+            return next((line for line in lines if line.startswith(';; @') and len(line.split()) == 5), None)
         for down in range(30, height // 2, 9):
             desktop.drag(left + width - 240, top + down, left + width - 110, top + down)
-            if any(line.startswith(';; @') and len(line.split()) == 5 for line in self.recorded()):
+            if self.soon(line_of_a_fader):
                 break
-        line = self.waits(lambda: next((of for of in self.recorded() if of.startswith(';; @') and len(of.split()) == 5),
-                                       None), 'no line of a fader comes', 5)
+        line = self.waits(line_of_a_fader, 'no line of a fader comes', 5)
         self.shot('3-fader')
         return f'it writes {line!r}'
 
