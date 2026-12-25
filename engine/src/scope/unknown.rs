@@ -179,7 +179,7 @@ impl Walk<'_, '_> {
             }
             "Save" => self.nobody_knows(node, SIGNATURES),
             // What the declaration of a case means, no rule says (REC-15), nor what that of a record of the library does.
-            "Some" | "None" => self.nobody_knows(node, part::LIBRARY),
+            "Some" | "None" | "Ok" | "Err" | "Error" => self.nobody_knows(node, part::LIBRARY),
             _ if civil::weekday(head).is_some() || Spatial::named(head).is_some() => {
                 self.nobody_knows(node, part::LIBRARY);
             }

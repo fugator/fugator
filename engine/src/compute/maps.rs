@@ -101,10 +101,13 @@ impl Walk<'_, '_, '_> {
                     Some([keys, _]) => self.places_of(&entries, keys, key, &active)?,
                     None => vec![None; active.len()],
                 };
-                if of == Generic::Get {
+                if of.that_never_fails() == Generic::Get {
                     let nothing = Data::joined(&[]);
                     let values = sides_of(&entries).map_or(&nothing, |[_, values]| values);
-                    return Ok(self.options(values, there, active));
+                    return Ok(match of.that_fails() {
+                        Some(name) => self.or_fails(name, values, &there, active),
+                        None => self.options(values, there, active),
+                    });
                 }
                 let lengths = lanes_of(&active).map(|lane| entries.length(lane));
                 self.more_elements(lengths.fold(1, usize::saturating_add))?;

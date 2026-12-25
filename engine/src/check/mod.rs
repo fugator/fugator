@@ -206,6 +206,14 @@ pub(crate) struct Unfinished {
     pub(crate) kernels: HashSet<usize>,
 }
 
+/// How many literals, names and calls that waited for the types of their arguments the walk had met at a place.
+#[derive(Clone, Copy)]
+struct Before {
+    literals: usize,
+    names: usize,
+    calls: usize,
+}
+
 /// What the walk does next.
 enum Step {
     /// To type this expression.
@@ -214,8 +222,8 @@ enum Step {
     Leave(usize),
     /// The expression of a binding of a `let` has its type.
     Bind(usize),
-    /// The start value of a `prev` has its type; how many literals and names came before it.
-    Started(usize, usize, usize),
+    /// The start value of a `prev` has its type; what came before it.
+    Started(usize, Before),
     /// The leaf of a name that a `prev` looks back at gets its type: this use.
     Named(usize, usize),
     /// The expression has its type, and its place expects this one.
@@ -392,6 +400,8 @@ struct Checker<'t, 'a> {
     /// it is one of an own sign.
     computed: Vec<(Call, Type, bool)>,
     own_calls: Calls,
+    /// The type of each `raise`.
+    raised: Vec<Type>,
     /// The calls that a raster may lift ([`texels`]).
     lifts: HashSet<usize>,
     /// Where the names of methods lead, once the types are known.
@@ -513,6 +523,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             instantiated: HashMap::new(),
             computed: Vec::new(),
             own_calls: Calls::new(),
+            raised: Vec::new(),
             lifts: HashSet::new(),
             ways: Rc::default(),
             calls_of: None,
@@ -714,7 +725,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 Step::Expect(want, node) => {
                     self.expect(want, self.typ(node), node, MISFIT);
                 }
-                Step::Started(id, literals, names) => self.started(id, literals, names),
+                Step::Started(id, before) => self.started(id, before),
                 Step::Pattern(form, branch) => self.pattern_of(form, branch),
                 Step::Begin(defop) => self.begin(defop),
                 Step::End(defop) => self.end(defop),
@@ -903,7 +914,9 @@ impl<'t, 'a> Checker<'t, 'a> {
                 parts
             }
             Role::Send { value, .. } | Role::Save { value, .. } => vec![*value],
-            Role::Rel(of) | Role::SizeOf(of) | Role::Is { value: of, .. } => vec![*of],
+            Role::Rel(of) | Role::SizeOf(of) | Role::Catch(of) | Role::Is { value: of, .. } => {
+                vec![*of]
+            }
             Role::Read(read) => self.scoped.outside.reads[*read].init.into_iter().collect(),
             Role::Sides(sides) => sides.clone(),
             Role::Select(sides) => sides.to_vec(),
@@ -1075,6 +1088,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::With { record, .. } => self.with(id, *record),
             Role::Nothing | Role::Act => UNIT,
             Role::Send { value, goal } => self.send(*value, *goal),
+            Role::Catch(caught) => self.catch(id, *caught),
             Role::Read(read) => self.read(*read),
             Role::Merge(args) => self.merge(id, args),
             Role::Content { of, .. } => self.of_a_stored(*of),
@@ -1195,9 +1209,10 @@ impl<'t, 'a> Checker<'t, 'a> {
                 let held = self.declared(of);
                 self.option(held)
             }
-            Declared::Pair(of) | Declared::Map(of) => {
+            Declared::Result(of) | Declared::Pair(of) | Declared::Map(of) => {
                 let parts = [0, 1].map(|k| self.declared(&of[k]));
                 let name = match declared {
+                    Declared::Result(_) => Name::Result,
                     Declared::Pair(_) => Name::Pair,
                     _ => Name::Map,
                 };
@@ -1609,6 +1624,9 @@ impl<'t, 'a> Checker<'t, 'a> {
         free.extend(self.unplaced.iter().filter_map(|&k| self.of[k]));
         self.either_number(&free);
         self.give_up(&free);
+        self.raised_beside(0);
+        let known: Vec<Type> = self.of.iter().chain(&self.own).copied().flatten().collect();
+        self.errors_left_open(known);
         self.one_value();
         self.numbers_beside_signs();
         let literals = std::mem::take(&mut self.literals);

@@ -55,6 +55,7 @@ mod each;
 mod eager;
 mod effect;
 mod events;
+mod failure;
 mod file;
 mod function;
 mod generic;
@@ -411,6 +412,8 @@ pub(crate) enum Role {
         values: Vec<(Option<usize>, usize)>,
         paired: bool,
     },
+    /// A `catch` (FAIL-21): the expression whose failure it catches.
+    Catch(usize),
     /// A `match` (MATCH-09): the value, and the brackets of its branches.
     Match { value: usize, branches: Vec<usize> },
     /// An `xfade` (FADE-22): the value of the enum that gives the weights, the expression after
@@ -845,11 +848,13 @@ pub(crate) struct Scoped {
     pub(crate) unfinished: HashSet<usize>,
     /// Each `prev` with something behind its start value that may not stand there (PREV-16).
     pub(crate) miswritten: HashSet<usize>,
-    /// The records and enums, in reading order, and behind them `Option`, `Weekday` and the records of the library.
+    /// The records and enums, in reading order, and behind them those that are built in and those of the library.
     pub(crate) types: Vec<Defined>,
-    /// Which of them `Option` and `Weekday` are.
+    /// Which of them `Option`, `Result`, `Weekday` and `Error` are.
     pub(crate) option: usize,
+    result: usize,
     pub(crate) weekday: usize,
+    pub(crate) error: usize,
     /// Whether each of them has `=`.
     equalities: Vec<bool>,
     /// A value of its script reads, acts or has state.
@@ -1315,8 +1320,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             _ if let Some(of) = Noise::of(head) => self.noise_call(node, of, children, context),
             "pose" | "project" => self.pose_call(node, head, children, context),
             _ if let Some(of) = Spatial::named(head) => {
-                self.library_record(node, of, children, context);
+                self.library_record(node, self.out.spatial(of), children, context);
             }
+            "Error" => self.library_record(node, self.out.error, children, context),
+            "catch" => self.catch_form(node, &children[1..], context),
+            "try" => self.try_form(node, &children[1..], context),
             "paper-grain" => self.grain_call(node, children, context),
             _ if let Some(of) = Vector::of(head) => {
                 let parts = children[1..].to_vec();
@@ -1433,8 +1441,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         match self.definitions.meanings.get(name) {
             Some(&meaning) => self.meant(node, meaning, &[], context),
             None if module::is_prefixed(name) => self.apart(node, &[], context),
-            // REC-16 for the cases of the library, too.
-            None if civil::weekday(name).is_some()
+            // REC-16 for the cases that are built in, too.
+            None if name == "Error"
+                || civil::weekday(name).is_some()
                 || Generic::of(name).is_some_and(|of| of.case().is_some()) =>
             {
                 self.out.roles[node] = Role::BareBuilder;
@@ -1574,7 +1583,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 unbound: HashSet::new(),
                 types: Vec::new(),
                 option: 0,
+                result: 0,
                 weekday: 0,
+                error: 0,
                 equalities: Vec::new(),
                 binds_values: false,
                 versions: false,

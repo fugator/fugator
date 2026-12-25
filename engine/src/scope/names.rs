@@ -138,7 +138,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         let path = written.rsplit_once('/').map_or(written, |(_, path)| path);
         let own = path.split('.').next().unwrap_or(path);
         self.binding_of(name, in_prev).is_some()
-            || module::NOT_KNOWN.contains(&own) && self.binding_of(own, in_prev).is_some()
+            || own == module::NOT_KNOWN && self.binding_of(own, in_prev).is_some()
     }
 
     /// Whether this is a method that is called `defenum` or `defrecord`, in an instance of an interface that has it or

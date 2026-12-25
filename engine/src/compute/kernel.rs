@@ -1294,7 +1294,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                         }
                     }
                     _ => match of.case() {
-                        Some(case) => self.case_of(walk.scoped.option, case, args)?,
+                        Some((of, case)) => self.case_of(walk.scoped.built_in(of), case, args)?,
                         // The functions over lists and maps.
                         None => return Err(NO_KERNEL),
                     },

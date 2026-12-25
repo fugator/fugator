@@ -19,7 +19,7 @@ use super::{
 use crate::check::LARGE_TYPES;
 use crate::civil::Civil;
 use crate::leaf::{self, Initial, Kind};
-use crate::library::{Spatial, Vector};
+use crate::library::{SOME, Spatial, Vector};
 use crate::module;
 use crate::op::Op;
 use crate::part;
@@ -37,6 +37,8 @@ pub(crate) enum Declared {
     List(Rc<Declared>),
     /// `(Option A)`: the type of what is in a `Some` (LIB-44).
     Option(Rc<Declared>),
+    /// `(Result T E)`: the types of what is in an `Ok` and in an `Err` (FAIL-27).
+    Result(Rc<[Declared; 2]>),
     /// `(Pair A B)`: the types of its parts (DATA-01).
     Pair(Rc<[Declared; 2]>),
     /// `(Map K V)`: the types of its keys and of its values (DATA-08).
@@ -119,9 +121,19 @@ impl Declared {
             | Declared::Events(of)
             | Declared::Raster(_, of)
             | Declared::Geometry(_, of) => slice::from_ref(of),
-            Declared::Pair(of) | Declared::Map(of) => &of[..],
+            Declared::Result(of) | Declared::Pair(of) | Declared::Map(of) => &of[..],
             _ => &[],
         }
+    }
+
+    /// What a case of an enum that the language has holds where this is its type: `Some`, `None`, `Ok` or `Err`.
+    pub(crate) fn held_in(&self, case: usize) -> Option<&[Declared]> {
+        Some(match (self, case) {
+            (Declared::Option(of), SOME) => slice::from_ref(of),
+            (Declared::Option(_), _) => &[],
+            (Declared::Result(of), _) => slice::from_ref(&of[case]),
+            _ => return None,
+        })
     }
 
     /// The type with what this gives for each of them.
@@ -134,6 +146,7 @@ impl Declared {
             Declared::Events(of) => Declared::Events(one(of)),
             Declared::Raster(raster, of) => Declared::Raster(*raster, one(of)),
             Declared::Geometry(kind, of) => Declared::Geometry(*kind, one(of)),
+            Declared::Result(of) => Declared::Result(two(of)),
             Declared::Pair(of) => Declared::Pair(two(of)),
             Declared::Map(of) => Declared::Map(two(of)),
             other => other.clone(),
@@ -153,7 +166,6 @@ const DEFAULTS: &str = "default that is no literal";
 /// that is written with so many types. None for a name that nobody knows.
 fn lacking_type(name: &str, count: usize) -> Option<&'static str> {
     Some(match (name, count) {
-        ("Result", 1 | 2) | ("Error", 0) => part::FAILURE,
         ("NoteEvent" | "ControlChange" | "TouchPoint", 0) => part::DEVICES,
         _ => return None,
     })
@@ -718,6 +730,15 @@ impl<'t, 'a> Walk<'t, 'a> {
             Some(("Events", &[of])) if !self.definitions.types.contains_key("Events") => {
                 Declared::Events(Rc::new(self.declared(of, depth + 1, reading)))
             }
+            Some(("Result", args @ ([_] | [_, _])))
+                if !self.definitions.types.contains_key("Result") =>
+            {
+                // `(Result T)` means `(Result T Error)` (FAIL-27).
+                let error = Declared::Named(self.out.error);
+                let mut parts = args.iter().map(|&of| self.declared(of, depth + 1, reading));
+                let value = parts.next().expect("one at least");
+                Declared::Result(Rc::new([value, parts.next().unwrap_or(error)]))
+            }
             Some((head @ ("Pair" | "Map"), &[first, second]))
                 if !self.definitions.types.contains_key(head) =>
             {
@@ -798,6 +819,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         if name == "Weekday" {
             return Declared::Named(self.out.weekday);
         }
+        if name == "Error" {
+            return Declared::Named(self.out.error);
+        }
         if let Some(of) = Declared::of_the_library(name) {
             return of;
         }
@@ -827,12 +851,13 @@ impl<'t, 'a> Walk<'t, 'a> {
         args: usize,
         reading: &mut Reading<'a>,
     ) -> bool {
-        let is_defined = self.definitions.types.contains_key(head) || head == "Weekday";
+        let is_defined = self.definitions.types.contains_key(head) || ["Weekday", "Error"].contains(&head);
         if is_defined || ["Op", "Seq", "Fn", "List"].contains(&head) || Declared::of(head).is_some()
         {
             return false;
         }
-        if head == "Result" && lacking_type(head, args).is_none() {
+        // FAIL-28.
+        if head == "Result" {
             return false;
         }
         if let Some(part) = lacking_type(head, args)

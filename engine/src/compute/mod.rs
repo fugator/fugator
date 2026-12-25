@@ -71,6 +71,7 @@ mod effect;
 mod elements;
 mod fade;
 mod fading;
+mod failing;
 mod function;
 mod generic;
 mod grain;
@@ -620,6 +621,10 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Operation { of, args, options } if of.has_delegate() => {
                 self.begin_loop(at, *of, args, options, active)?
             }
+            Role::Generic {
+                of: Generic::AndThen,
+                args,
+            } => self.begin_and_then(at, [args[0], args[1]], active)?,
             Role::Generic { of, args } if of.has_delegate() => {
                 self.begin_asking(at, *of, args, active)?
             }
@@ -748,7 +753,12 @@ impl<'t> Walk<'t, '_, '_> {
                 Task::each(instance, values.iter().map(|&(_, value)| value), active)
             }
             Role::Case { parts, .. } => Task::each(instance, parts.iter().copied(), active),
+            Role::Generic {
+                of: Generic::AndThen,
+                args,
+            } => self.needs_of_and_then(at, [args[0], args[1]], active),
             Role::Generic { args, .. } => self.needs_of_operation(at, args.iter().copied(), active),
+            Role::Catch(caught) => Task::each(instance, [*caught], active),
             Role::With { record, values, .. } => {
                 let values = values.iter().map(|&(_, value)| value);
                 Task::each(instance, [*record].into_iter().chain(values), active)
@@ -898,6 +908,7 @@ impl<'t> Walk<'t, '_, '_> {
                 self.compute_case(instance, (*of, *case), parts, active)
             }
             Role::Generic { of, args } => self.compute_generic(at, *of, args, active)?,
+            Role::Catch(caught) => self.compute_catch((instance, *caught), active),
             Role::Is { value, case } => self.compute_is((instance, *value), *case, active),
             Role::With { record, values, .. } => self.compute_with(at, *record, values, active),
             Role::Nothing => self.compute_nothing(active),

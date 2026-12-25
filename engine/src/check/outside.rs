@@ -131,7 +131,7 @@ impl Checker<'_, '_> {
     /// its `:range` have, too (SRC-10). Without a `:default` nothing says it (NR-134).
     pub(super) fn type_of_a_control(&mut self, control: usize) -> Type {
         let control = &self.scoped.outside.sources.controls[control];
-        let (literals, names) = (self.literals.len(), self.names.len());
+        let before = self.met_so_far();
         let of = match control.default {
             Some(default) => {
                 self.walk_these([default]);
@@ -146,13 +146,13 @@ impl Checker<'_, '_> {
             self.walk_these([bound]);
             self.expect(of, self.typ(bound), bound, MISFIT);
         }
-        self.meet_since(names);
+        self.meet_since(before.names);
         if self.types.has_function(of) {
             self.leave_open_at(control.node, SIGNATURES);
             return ANY;
         }
         if control.default.is_some() {
-            self.fixed_alone(of, literals);
+            self.fixed_alone(of, before);
         }
         of
     }

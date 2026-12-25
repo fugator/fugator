@@ -119,13 +119,17 @@ impl Walk<'_, '_, '_> {
             return Ok(Column::new(data, active));
         }
         let mut lists = self.elements_in((instance, args[0]));
-        if matches!(of, Generic::First | Generic::Last) {
+        let named = of.that_never_fails();
+        if matches!(named, Generic::First | Generic::Last) {
             let one = lists.spans.iter().map(|&(begin, length)| {
                 let last = length.checked_sub(1)?;
-                Some(begin + if of == Generic::First { 0 } else { last })
+                Some(begin + if named == Generic::First { 0 } else { last })
             });
-            let one = one.collect();
-            return Ok(self.options(&lists.of, one, active));
+            let one: Vec<Option<usize>> = one.collect();
+            return Ok(match of.that_fails() {
+                Some(name) => self.or_fails(name, &lists.of, &one, active),
+                None => self.options(&lists.of, one, active),
+            });
         }
         let most = args.get(1).map(|&n| self.ints((instance, n)));
         for (lane, (begin, length)) in lists.spans.iter_mut().enumerate() {

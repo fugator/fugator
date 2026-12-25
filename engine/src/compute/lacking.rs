@@ -66,13 +66,19 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// What is computed just now has no value in these lanes: a column that has none in any.
     pub(super) fn fails(&mut self, lanes: &[bool], why: &Lack) -> Column {
-        if lanes.contains(&true) {
-            let failed = self.failed.get_or_insert_with(|| vec![None; lanes.len()]);
-            for lane in (0..lanes.len()).filter(|&lane| lanes[lane]) {
-                failed[lane].get_or_insert_with(|| why.clone());
+        self.fails_so(lanes.iter().map(|&on| on.then(|| why.clone())).collect())
+    }
+
+    /// The same in the lanes for which this says why.
+    pub(super) fn fails_so(&mut self, why: Lacks) -> Column {
+        let lanes = why.len();
+        if why.iter().any(Option::is_some) {
+            let failed = self.failed.get_or_insert_with(|| vec![None; lanes]);
+            for (failed, why) in failed.iter_mut().zip(why) {
+                *failed = failed.take().or(why);
             }
         }
-        Column::new(Data::Unit(vec![(); lanes.len()]), vec![false; lanes.len()])
+        Column::new(Data::Unit(vec![(); lanes]), vec![false; lanes])
     }
 
     /// Nothing in this call runs, as it is unfinished (HOLE-05).
@@ -314,8 +320,10 @@ impl<'t> Walk<'t, '_, '_> {
                 target: Target::Expression(k) | Target::Unsaid(k),
                 ..
             } => needed.1 != *k,
+            // It says why there is none.
+            Role::Catch(_) => false,
             Role::Hole { .. } => false,
-            Role::Call { .. } | Role::Apply(_) if needed.0 != instance => {
+            Role::Call { .. } | Role::Apply(_) | Role::Generic { .. } if needed.0 != instance => {
                 self.gives_the_value(needed)
             }
             _ => true,

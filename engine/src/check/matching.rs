@@ -5,11 +5,11 @@
 use super::types::{ANY, BOOL, FLOAT, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Step};
+use crate::library::BuiltIn;
 use crate::part::FAULT;
 use crate::scope::{Common, Declared, Parts, Role};
+use std::collections::HashMap;
 use std::rc::Rc;
-
-/// The reason to stop where a value may fit no branch (box `holes` of `20-expressions`).
 
 /// How many patterns the engine looks at to tell whether every value fits a branch.
 const MOST_LOOKED_AT: usize = 1 << 22;
@@ -193,10 +193,13 @@ impl Checker<'_, '_> {
             } => (*value, branches),
             _ => unreachable!("a form with patterns"),
         };
-        let is_an_option = |of: &Type| self.types.name(*of) == Some(Name::Option);
         let of = match cases {
-            // An `Option` is an enum (LIB-44), so its value can stand there (FADE-21); for the model it is none.
-            Some(cases) if [of, cases].iter().all(is_an_option) => {
+            // An `Option` and a `Result` are enums (LIB-44, FAIL-27), so their values can stand there (FADE-21); for the
+            // model they are none.
+            Some(cases)
+                if matches!(self.types.name(of), Some(Name::Option | Name::Result))
+                    && self.types.name(cases) == self.types.name(of) =>
+            {
                 self.unstated.get_or_insert(FAULT);
                 self.give_up(&[of]);
                 return;
@@ -237,16 +240,34 @@ impl Checker<'_, '_> {
     /// The type as a signature names it, as far as there may be cases in it: those of a value on the GPU are
     /// those of its texel (GPU-79).
     fn with_cases(&self, of: Type) -> Declared {
-        let (mut at, mut options) = (self.types.off_the_gpu(of), 0);
-        while self.types.name(at) == Some(Name::Option) {
-            at = self.types.off_the_gpu(self.types.args(at)[0]);
-            options += 1;
+        // Each type once all that it holds is known, those of one that several hold together.
+        let mut known: HashMap<Type, Declared> = HashMap::new();
+        let mut todo = vec![of];
+        while let Some(&next) = todo.last() {
+            let at = self.types.off_the_gpu(next);
+            let name = self.types.name(at);
+            let held = match name {
+                Some(Name::Option | Name::Result) => self.types.args(at),
+                _ => &[],
+            };
+            let lacks = held.iter().filter(|of| !known.contains_key(of));
+            let lacks: Vec<Type> = lacks.copied().collect();
+            if !lacks.is_empty() {
+                todo.extend(lacks);
+                continue;
+            }
+            let of = match (name, held) {
+                (Some(Name::Defined(of)), _) => Declared::Named(of),
+                (Some(Name::Option), &[held]) => Declared::Option(Rc::new(known[&held].clone())),
+                (Some(Name::Result), &[value, error]) => {
+                    Declared::Result(Rc::new([value, error].map(|of| known[&of].clone())))
+                }
+                _ => Declared::Untyped,
+            };
+            known.insert(next, of);
+            todo.pop();
         }
-        let held = match self.types.name(at) {
-            Some(Name::Defined(of)) => Declared::Named(of),
-            _ => Declared::Untyped,
-        };
-        (0..options).fold(held, |held, _| Declared::Option(Rc::new(held)))
+        known.remove(&of).expect("the last of them")
     }
 
     /// The enum that a type is, if it is one.
@@ -254,6 +275,7 @@ impl Checker<'_, '_> {
         match declared.off_the_gpu() {
             Declared::Named(of) => self.scoped.types[*of].is_an_enum().then_some(*of),
             Declared::Option(_) => Some(self.scoped.option),
+            Declared::Result(_) => Some(self.scoped.built_in(BuiltIn::Result)),
             _ => None,
         }
     }
@@ -295,6 +317,10 @@ impl Checker<'_, '_> {
             let cases = match (first.off_the_gpu(), &self.scoped.types[of].parts) {
                 (Declared::Option(held), _) => {
                     of_the_library = [vec![Declared::clone(held)], Vec::new()];
+                    &of_the_library[..]
+                }
+                (Declared::Result(held), _) => {
+                    of_the_library = held.each_ref().map(|held| vec![held.clone()]);
                     &of_the_library[..]
                 }
                 (_, Parts::Enum(cases)) => cases,

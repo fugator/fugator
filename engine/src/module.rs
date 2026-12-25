@@ -45,8 +45,8 @@ pub(crate) fn is_asking(head: &str) -> bool {
 /// The other forms in which a word names no definition of a module.
 const KEEPING: [&str; 6] = ["defrecord", "defenum", "defisland", "send", "emit", "count"];
 
-/// The heads of rewrites that the model knows nothing of (kern 1.2).
-pub(crate) const NOT_KNOWN: [&str; 2] = ["frame", "try"];
+/// The head of a form that the model knows nothing of (kern 1.1).
+pub(crate) const NOT_KNOWN: &str = "frame";
 
 /// The modules of the library (LIB-01), each with the names that LIB-02 puts into it. Of every other
 /// name only the library says where it lies.
@@ -404,8 +404,8 @@ pub(crate) struct Modules {
     pub(crate) findings: Vec<Finding>,
     /// Why these are not known.
     pub(crate) unstated: Option<&'static str>,
-    /// The names of the cells of its `hold-when` ([`read::names_of_cells`]).
-    pub(crate) names_of_cells: String,
+    /// The names of the cells of its `hold-when` and `try`.
+    pub(crate) names_of_cells: read::Cells,
 }
 
 impl Modules {
@@ -601,7 +601,7 @@ fn read_with(
         words: Words::default(),
         modules: Modules {
             are_many: many,
-            names_of_cells: read::names_of_cells(text),
+            names_of_cells: read::Cells::of(text),
             ..Modules::default()
         },
     };
@@ -1734,7 +1734,7 @@ impl<'a> Within<'_, '_, 'a> {
             let why = (brought.len() > 1).then_some(Why::Twice);
             return (brought[0].clone().into(), why);
         }
-        let is_a_head = NOT_KNOWN.contains(&word);
+        let is_a_head = word == NOT_KNOWN;
         if is_given(word) && !is_a_head {
             return (word.into(), None);
         }

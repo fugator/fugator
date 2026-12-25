@@ -4,7 +4,7 @@
 
 use super::types::{ANY, Name, Type};
 use super::waiting::Later;
-use super::{Cell, Checker, MISFIT, Step};
+use super::{Before, Cell, Checker, MISFIT, Step};
 use crate::scope::{Cases, Role, Target};
 
 impl Checker<'_, '_> {
@@ -59,8 +59,7 @@ impl Checker<'_, '_> {
             Target::Expression(node) | Target::Unsaid(node) => Step::Enter(node),
         });
         if let Some(start) = start {
-            let (literals, names) = (self.literals.len(), self.names.len());
-            self.steps.push(Step::Started(id, literals, names));
+            self.steps.push(Step::Started(id, self.met_so_far()));
             self.steps.push(Step::Enter(start));
         }
     }
@@ -103,11 +102,21 @@ impl Checker<'_, '_> {
             .any(|&(_, form)| form.is_none_or(|form| !self.lies_in(form, start)))
     }
 
+    /// What the walk has met by now.
+    pub(super) fn met_so_far(&self) -> Before {
+        Before {
+            literals: self.literals.len(),
+            names: self.names.len(),
+            calls: self.computed.len(),
+        }
+    }
+
     /// What stands at one place alone gives a type, that of a cell or of a Control (PREV-07, SRC-25): nothing outside
-    /// fixes what is open in it, and a number without a point is an `Int` (PREV-08). The literals from this one on stand
-    /// there.
-    pub(super) fn fixed_alone(&mut self, of: Type, literals: usize) {
-        let literals = self.literals_since(literals);
+    /// fixes what is open in it, and a number without a point is an `Int` (PREV-08). What came behind these stands there.
+    pub(super) fn fixed_alone(&mut self, of: Type, before: Before) {
+        self.raised_beside(before.calls);
+        self.errors_left_open([of]);
+        let literals = self.literals_since(before.literals);
         self.are_ints(&literals);
         if self.types.has_open(of) && !self.types.has_function(of) {
             let left = self.types.left_open();
@@ -123,18 +132,18 @@ impl Checker<'_, '_> {
 
     /// The start value of a `prev` has its type: where it names nothing from outside, that is the type of
     /// the cell now, else an earlier round has found it.
-    pub(super) fn started(&mut self, id: usize, literals: usize, names: usize) {
+    pub(super) fn started(&mut self, id: usize, before: Before) {
         let Role::Prev { start, .. } = self.scoped.roles[id] else {
             unreachable!("a prev")
         };
         let start = start.expect("it has one");
         let own = self.typ(start);
-        self.meet_since(names);
+        self.meet_since(before.names);
         if self.types.holds_any(own) {
             self.begun_with_a_hole.insert(id);
         }
         if !self.names_from_outside(start) {
-            self.fixed_alone(own, literals);
+            self.fixed_alone(own, before);
         }
         let cell = if self.is_whole(own) {
             self.types.now(own)

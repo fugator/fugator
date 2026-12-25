@@ -7,6 +7,7 @@ use super::Checker;
 use super::operators::Call;
 use super::raster::ByRaster;
 use super::types::{Name, Type, Types, UNIT};
+use crate::library::Generic;
 use crate::scope::{Geometry, Limited};
 
 /// A check that may have to wait for a type.
@@ -87,10 +88,17 @@ pub(super) enum Later<'a> {
         call: Call,
         out: Type,
     },
-    /// An `or-else` over a value of this type.
-    OrElse {
-        of: Type,
+    /// An `or-else` or an `and-then` over a value of this type.
+    OverEither {
+        first: Type,
+        of: Generic,
         node: usize,
+        out: Type,
+    },
+    /// What a `raise` with this type gets.
+    Raised {
+        of: Type,
+        given: usize,
         out: Type,
     },
     /// What such a call gives is known before they are.
@@ -397,7 +405,7 @@ impl Later<'_> {
             | Later::Computed { out, .. }
             | Later::Own { out, .. }
             | Later::NumberOrVector { out, .. }
-            | Later::OrElse { out, .. }
+            | Later::OverEither { out, .. }
             | Later::Result { out, .. }
             | Later::Element { out, .. }
             | Later::Aggregated { out, .. }
@@ -451,7 +459,8 @@ impl Later<'_> {
                 | Later::Stroke { .. }
                 | Later::Target { .. }
                 | Later::Drawn { .. }
-                | Later::OrElse { .. }
+                | Later::OverEither { .. }
+                | Later::Raised { .. }
         )
     }
 }
@@ -491,7 +500,8 @@ impl<'a> Checker<'_, 'a> {
             | Later::Covered { of, .. }
             | Later::Word { of, .. }
             | Later::Result { out: of, .. }
-            | Later::OrElse { of, .. }
+            | Later::OverEither { first: of, .. }
+            | Later::Raised { of, .. }
             | Later::FixedSize { of, .. }
             | Later::FixedSizeOfTheHeld { of }
             | Later::Mixed { of, .. }
@@ -510,9 +520,9 @@ impl<'a> Checker<'_, 'a> {
             | Later::Target { got: of, .. }
             | Later::Drawn { value: of, .. } => root(&mut self.types, *of),
             Later::Key { of, .. } => match self.types.name(*of) {
-                Some(Name::Option) => {
-                    let held = self.types.args(*of)[0];
-                    root(&mut self.types, held)
+                Some(Name::Option | Name::Result) => {
+                    let held = self.types.args(*of).to_vec().into_iter();
+                    held.flat_map(|of| root(&mut self.types, of)).collect()
                 }
                 _ => root(&mut self.types, *of),
             },
@@ -800,7 +810,8 @@ impl<'a> Checker<'_, 'a> {
             Later::Equality { of, node } => self.equality(of, node),
             Later::Own { call, out } => self.own_sign(&call, out),
             Later::NumberOrVector { call, out } => self.is_a_vector_there(call, out),
-            Later::OrElse { node, out, .. } => self.or_else(node, out),
+            Later::OverEither { of, node, out, .. } => self.over_either(of, node, out),
+            Later::Raised { of, given, out } => self.is_raised(of, given, out),
             Later::LeftOpen(types) => self.left_to_a_hole(&types),
             Later::GivenUp(of) => self.give_up(&[of]),
             Later::AnswerToAHole(of) => {

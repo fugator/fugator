@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use crate::Value;
-use crate::library::{Generic, Vector};
+use crate::library::{ERR, Generic, OK, Vector};
 use crate::scope::{Declared, Defined, Parts};
 
 impl Declared {
@@ -16,9 +16,11 @@ impl Declared {
         let mut todo = vec![self];
         while let Some(of) = todo.pop() {
             match of {
-                Declared::List(_) | Declared::Option(_) | Declared::Pair(_) | Declared::Map(_) => {
-                    todo.extend(of.args())
-                }
+                Declared::List(_)
+                | Declared::Option(_)
+                | Declared::Result(_)
+                | Declared::Pair(_)
+                | Declared::Map(_) => todo.extend(of.args()),
                 Declared::Named(k) => {
                     if !seen.insert(*k) {
                         continue;
@@ -94,6 +96,13 @@ impl Declared {
                 match (Generic::of(name), &payload[..]) {
                     (Some(Generic::Some), [value]) => of.has_the_value(value, types, at_a_port),
                     (Some(Generic::None), []) => true,
+                    _ => false,
+                }
+            }
+            (Declared::Result(of), Value::Case { name, payload }) => {
+                match (Generic::of(name), &payload[..]) {
+                    (Some(Generic::Ok), [value]) => of[OK].has_the_value(value, types, at_a_port),
+                    (Some(Generic::Err), [error]) => of[ERR].has_the_value(error, types, at_a_port),
                     _ => false,
                 }
             }

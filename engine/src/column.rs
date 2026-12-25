@@ -556,11 +556,9 @@ impl Data {
                 in_parts(&v.fields, lanes, of)
             }
             Data::Case(v) => v.payloads.iter().any(|(case, payload)| {
-                let of = match (of, parts) {
-                    // Of its cases one has a payload.
-                    (Some(Declared::Option(of)), _) => Some(slice::from_ref(&**of)),
-                    (_, Some(Parts::Enum(cases))) => cases.get(*case).map(Vec::as_slice),
-                    _ => None,
+                let of = match parts {
+                    Some(Parts::Enum(cases)) => cases.get(*case).map(Vec::as_slice),
+                    _ => of.and_then(|of| of.held_in(*case)),
                 };
                 let with = lanes.iter().copied().filter(|&lane| v.case[lane] == *case);
                 in_parts(payload, &with.collect::<Vec<_>>(), of)

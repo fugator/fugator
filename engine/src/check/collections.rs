@@ -5,6 +5,7 @@ use super::types::{ANY, BOOL, FLOAT, INT, Left, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::collection::{Operation, PoolKind};
+use crate::library::BuiltIn;
 use crate::part::FAULT;
 use crate::scope::{Declared, Dimensions, Holder, Parts, Role};
 
@@ -494,20 +495,27 @@ impl Checker<'_, '_> {
             true => Holder::PoolOnTheGpu,
             false => Holder::Pool,
         };
-        // A `T` that is an `Id` itself has no other finding (GPU-84).
-        let is_an_id = on_the_gpu && self.types.name(of) == Some(Name::Id);
-        let mut held = of;
-        if by == Holder::Pool && self.types.name(of) == Some(Name::Option) {
-            held = self.types.args(of)[0];
-            if self.types.is_open(held) || self.types.name(held) == Some(Name::Option) {
-                self.fixed_size_of_the_held(held);
-                return;
+        let name = self.types.name(of);
+        let inside = match name {
+            Some(Name::Option) if !on_the_gpu => Some(BuiltIn::Option),
+            Some(Name::Result) if !on_the_gpu => Some(BuiltIn::Result),
+            _ => return self.fits_in(by, of, None, node),
+        };
+        for held in self.types.args(of).to_vec() {
+            match self.types.is_open(held) || self.types.name(held) == name {
+                true => self.fixed_size_of_the_held(held),
+                false => self.fits_in(by, held, inside, node),
             }
         }
+    }
+
+    /// Whether this holds values of a type, which may lie in one of those.
+    fn fits_in(&mut self, by: Holder, held: Type, inside: Option<BuiltIn>, node: usize) {
+        // A `T` that is an `Id` itself has no other finding (GPU-84).
+        let is_an_id = by == Holder::PoolOnTheGpu && self.types.name(held) == Some(Name::Id);
         if is_an_id || !self.is_held(by, held) {
-            let is_inside = held != of;
             let written = self.types.written(held).filter(|_| !is_an_id);
-            let for_the_model = |of| (self.scoped).is_held_for_the_model(by, &of, is_inside);
+            let for_the_model = |of| (self.scoped).is_held_for_the_model(by, &of, inside);
             if written.is_some_and(for_the_model) {
                 self.unstated.get_or_insert(FAULT);
                 return;
@@ -517,14 +525,15 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// The same of what an `Option` in a pool on the CPU holds, where it lies in another one or was not known: there
-    /// the model does not look.
+    /// The same of what an `Option` or a `Result` in a pool on the CPU holds, where it lies in another one or was not
+    /// known: there the model does not look.
     pub(super) fn fixed_size_of_the_held(&mut self, of: Type) {
-        let of = self.types.behind_options(of);
-        if self.types.is_open(of) {
-            self.soon(Later::FixedSizeOfTheHeld { of });
-        } else if !self.is_held(Holder::Pool, of) {
-            self.unstated.get_or_insert(FAULT);
+        for of in self.types.behind_the_built_in(of) {
+            if self.types.is_open(of) {
+                self.soon(Later::FixedSizeOfTheHeld { of });
+            } else if !self.is_held(Holder::Pool, of) {
+                self.unstated.get_or_insert(FAULT);
+            }
         }
     }
 

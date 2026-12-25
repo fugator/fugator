@@ -612,6 +612,7 @@ impl Checker<'_, '_> {
                 | Role::Generic { args: parts, .. } => {
                     todo.extend(parts);
                 }
+                Role::Catch(caught) => todo.push(*caught),
                 Role::Record { values, .. } => todo.extend(values.iter().map(|(_, value)| value)),
                 Role::With { record, values, .. } => {
                     todo.push(*record);

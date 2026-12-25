@@ -69,6 +69,7 @@ impl Written {
             }
             Declared::List(_)
             | Declared::Option(_)
+            | Declared::Result(_)
             | Declared::Pair(_)
             | Declared::Map(_)
             | Declared::Raster(..)
@@ -195,6 +196,7 @@ impl Checker<'_, '_> {
             Name::List => "List",
             Name::Pool => "Pool",
             Name::Option => "Option",
+            Name::Result => "Result",
             Name::Pair => "Pair",
             Name::Map => "Map",
             Name::Retained => "Retained",

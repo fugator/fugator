@@ -7,7 +7,7 @@
 //! are deeper than its stack, and types that share their parts are exponentially large written out,
 //! so the walks are counted ([`Types::is_large`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::civil::Civil;
@@ -56,6 +56,8 @@ pub(super) enum Name {
     Pool,
     /// What is in a `Some` (LIB-44).
     Option,
+    /// What is in an `Ok` and what in an `Err` (FAIL-27).
+    Result,
     /// A pair of values of two types (DATA-01).
     Pair,
     /// From keys of a type to values of one (DATA-08).
@@ -537,13 +539,36 @@ impl Types {
         }
     }
 
-    /// What an `Option` holds in the end, of another type itself.
-    pub(super) fn behind_options(&self, t: Type) -> Type {
-        let mut at = t;
-        while self.name(at) == Some(Name::Option) {
-            at = self.args(at)[0];
+    /// What an `Option` or a `Result` holds in the end, of another type itself.
+    pub(super) fn behind_the_built_in(&self, t: Type) -> Vec<Type> {
+        let (mut behind, mut todo, mut met) = (Vec::new(), vec![t], HashSet::new());
+        while let Some(t) = todo.pop() {
+            let t = self.now(t);
+            match self.name(t) {
+                _ if !met.insert(t) => {}
+                Some(Name::Option | Name::Result) => todo.extend(self.args(t)),
+                _ => behind.push(t),
+            }
         }
-        at
+        behind
+    }
+
+    /// The type of the error of each `Result` in these types.
+    pub(super) fn of_errors(&mut self, types: impl IntoIterator<Item = Type>) -> Vec<Type> {
+        let mut todo: Vec<Type> = types.into_iter().collect();
+        let (mut errors, mut met) = (Vec::new(), HashSet::new());
+        while let Some(t) = todo.pop() {
+            let t = self.now(t);
+            if !met.insert(t) {
+                continue;
+            }
+            self.visited += 1;
+            if self.name(t) == Some(Name::Result) {
+                errors.push(self.args(t)[1]);
+            }
+            todo.extend(self.args(t));
+        }
+        errors
     }
 
     /// Whether it is a hole.
@@ -810,6 +835,7 @@ impl Types {
             Name::Rigid(of) => Declared::Variable(of),
             Name::List => Declared::List(Rc::new(part(0)?)),
             Name::Option => Declared::Option(Rc::new(part(0)?)),
+            Name::Result => Declared::Result(Rc::new([part(0)?, part(1)?])),
             Name::Pair => Declared::Pair(Rc::new([part(0)?, part(1)?])),
             Name::Map => Declared::Map(Rc::new([part(0)?, part(1)?])),
             Name::Raster(of) => Declared::Raster(of, Rc::new(part(0)?)),
