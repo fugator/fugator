@@ -9,6 +9,7 @@ use egui::{
     Color32, CursorIcon, Event, Frame, Key, Modifiers, MouseWheelSource, MouseWheelUnit,
     PointerButton, Pos2, RawInput, Rect, Shape, TouchPhase, Vec2,
 };
+use fugator::graph::Places;
 use fugator::graph::look::{CHOSEN, Colour};
 use fugator::project::{File, Project};
 use fugator_window::sheet::Sheet;
@@ -650,6 +651,49 @@ fn a_broken_file_holds_nothing_up() {
     assert!(table.shows("a.layout.json"));
     table.clicks(table.node("exp").center());
     assert!(!table.shows("a.layout.json") && table.shows("(exp"));
+}
+
+/// Those that made room for a node go back with it when one takes it back, and what lies on the same ground stays where
+/// one sees it, also where that was the first node that one put somewhere.
+#[test]
+fn undo_moves_the_ground_nowhere() {
+    for first in [Vec2::ZERO, Vec2::new(40.0, 0.0)] {
+        let mut table = Table::new(PROGRAM);
+        if first != Vec2::ZERO {
+            table.puts("tan", first);
+        }
+        let titles = ["sin", "cos", "tan", "control", "+"];
+        let was = titles.map(|title| table.node(title));
+        let [sin, _, tan, control, _] = was;
+        table.puts("control", sin.center() - control.center());
+        assert!(table.node("sin").top() > sin.bottom(), "no room was made");
+        assert!(is_there(table.node("tan"), tan));
+        table.presses(Modifiers::COMMAND, Key::Z);
+        for (title, was) in titles.into_iter().zip(was) {
+            assert!(is_there(table.node(title), was), "{title} after {first:?}");
+        }
+    }
+}
+
+/// Where the places cannot be written it tries that again, also when nobody moves anything any more.
+#[test]
+fn it_writes_the_places_as_soon_as_it_can() {
+    let folder = folder("again");
+    let file = folder.join("a.layout.json");
+    let mut table = Table::with(&file, PROGRAM);
+    std::fs::create_dir(&file).expect("a folder in the place of the file");
+    table.puts("tan", Vec2::new(40.0, 0.0));
+    assert!(table.shows("a.layout.json"), "{:?}", table.words);
+    assert!(table.waits < Duration::from_secs(3), "{:?}", table.waits);
+    let frames = |table: &mut Table| (0..200).for_each(|_| table.frame(Vec::new()));
+    frames(&mut table);
+    assert!(table.shows("a.layout.json"), "{:?}", table.words);
+    std::fs::remove_dir(&file).expect("nothing in it");
+    frames(&mut table);
+    assert!(!table.shows("a.layout.json"), "{:?}", table.words);
+    let kept = Places::of(&file).expect("places");
+    assert!(!kept.is_empty() && table.waits > Duration::from_secs(3));
+    std::fs::remove_dir_all(folder).unwrap();
 }
 
 /// One sees the node go back that one takes back, wherever it lies, and the others stay.

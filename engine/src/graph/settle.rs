@@ -2,6 +2,8 @@
 //! and a new one finds its own beside what it belongs to, where nothing lies. What someone has put there stays. The
 //! others make room only where something else needs it, by going as little away as they can.
 
+use std::collections::BTreeMap;
+
 use super::layout::{Point, Rect};
 use super::places::{By, Spot};
 
@@ -80,19 +82,36 @@ impl Lot<'_> {
         self.make_room(&settlers.into_iter().flatten().collect::<Vec<_>>())
     }
 
-    /// Those that were missing for a while have their places again, or where something else lies there by now, one
-    /// near it.
+    /// Those that were missing for a while have their places again, or where something else lies there by now, places
+    /// near them. What lies with one of them goes with it.
     fn come_back(&self, there: &mut [Option<Rect>]) {
-        let is_back = |k: &usize| self.spots[*k].is_some_and(|spot| spot.by == By::Before);
-        let back = (0..there.len()).filter(is_back);
-        let back: Vec<(usize, Rect)> = back.filter_map(|k| Some((k, there[k].take()?))).collect();
-        for (k, at) in back {
+        let is_back = |k: usize| self.spots[k].is_some_and(|spot| spot.by == By::Before);
+        let mut back: BTreeMap<usize, Vec<(usize, Rect)>> = BTreeMap::new();
+        for k in 0..there.len() {
+            let way = std::iter::successors(Some(k), |&k| self.with[k]);
+            // The one farthest up the way that comes back takes all with it.
+            if let Some(first) = way.filter(|&k| is_back(k)).last()
+                && let Some(at) = there[k].take()
+            {
+                back.entry(first).or_default().push((k, at));
+            }
+        }
+        for group in back.into_values() {
             let others: Vec<&Rect> = there.iter().flatten().collect();
-            let at = match others.iter().any(|of| lie_on(&at, of)) {
-                true => self.free(at, &others, true),
-                false => at,
+            let lies = |(_, at): &(usize, Rect)| others.iter().any(|of| lie_on(at, of));
+            let around = group.iter().map(|(_, at)| *at).reduce(around);
+            let (true, Some(was)) = (group.iter().any(lies), around) else {
+                group.into_iter().for_each(|(k, at)| there[k] = Some(at));
+                continue;
             };
-            there[k] = Some(at);
+            let now = self.free(was, &others, true);
+            for (k, at) in group {
+                there[k] = Some(Rect {
+                    x: at.x + now.x - was.x,
+                    y: at.y + now.y - was.y,
+                    ..at
+                });
+            }
         }
     }
 
@@ -343,6 +362,17 @@ impl Lot<'_> {
 /// Whether two boxes lie on one another.
 fn lie_on(a: &Rect, b: &Rect) -> bool {
     is_too_near(a, b, [0.0; 2])
+}
+
+/// The box around two of them.
+fn around(a: Rect, b: Rect) -> Rect {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    Rect {
+        x,
+        y,
+        width: a.right().max(b.right()) - x,
+        height: a.bottom().max(b.bottom()) - y,
+    }
 }
 
 /// Whether two boxes lie less far apart than that, beside one another and one below the other.

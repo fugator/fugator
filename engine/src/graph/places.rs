@@ -168,20 +168,6 @@ impl Places {
         self.with(graph, layout, Some(node))
     }
 
-    /// Whether a node with this name stays where it is when these places take the place of those: nobody has put it
-    /// somewhere else in them, nor one that it lies with or in, nor one in it, by which its edge goes.
-    pub fn leaves(&self, name: &str, those: &Places) -> bool {
-        let (here, there) = (&self.moved, &those.moved);
-        let mut either = here.keys().chain(there.keys());
-        let is_in = |of: &str, around: &str| {
-            let rest = of.strip_prefix(around);
-            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
-        };
-        let is_main = name.ends_with(&format!("({})", Kind::Main.word()));
-        let goes_with = |of: &String| is_in(name, of) || is_in(of, name);
-        !is_main && !either.any(|of| here.get(of) != there.get(of) && goes_with(of))
-    }
-
     fn with(&self, graph: &Graph, layout: &Layout, node: Option<usize>) -> Places {
         let mut out = Places {
             moved: self.moved.clone(),
@@ -193,13 +179,13 @@ impl Places {
         for name in &names {
             out.gone.remove(name);
         }
-        let around = node.map(|node| graph.nodes[node].parent);
         let mut points: HashMap<Option<usize>, Option<Point>> = HashMap::new();
         for (k, name) in names.into_iter().enumerate() {
             let region = graph.nodes[k].parent;
             let point = points.entry(region).or_insert_with(|| {
                 let point = layout.point_of(region);
-                point.or_else(|| (around == Some(region)).then(|| corner(graph, layout, region)))
+                let here = node.filter(|&node| graph.nodes[node].parent == region);
+                point.or_else(|| Some(corner(graph, layout, here?)))
             });
             let Some(point) = *point else { continue };
             let from = match graph.nodes[k].with {
@@ -231,18 +217,27 @@ fn writes_whole(file: &Path, text: &str) -> io::Result<()> {
     written
 }
 
-/// The upper left corner around all that lies in a region, or on the sheet.
-fn corner(graph: &Graph, layout: &Layout, region: Option<usize>) -> Point {
-    let all = layout.boxes.iter().zip(&graph.nodes);
-    let inside = all.filter(|(_, node)| node.parent == region);
-    let first = Point {
-        x: f64::INFINITY,
-        y: f64::INFINITY,
-    };
-    inside.fold(first, |of, (at, _)| Point {
-        x: of.x.min(at.x),
-        y: of.y.min(at.y),
-    })
+/// The point from which the place of a node is counted that lies with no other: it stays where it is on the sheet's
+/// ground, however far the sheet reaches.
+pub fn ground(graph: &Graph, layout: &Layout, node: usize) -> Point {
+    let point = layout.point_of(graph.nodes[node].parent);
+    point.unwrap_or_else(|| corner(graph, layout, node))
+}
+
+/// The upper left corner around all that lies beside a node in its region, or on the sheet, and does not go with it, so
+/// that it is the same wherever one puts the node; that of the node itself where it is alone.
+fn corner(graph: &Graph, layout: &Layout, node: usize) -> Point {
+    let nodes = &graph.nodes;
+    let goes_with =
+        |k: usize| std::iter::successors(Some(k), |&k| nodes[k].with).any(|k| k == node);
+    let stays = |&k: &usize| nodes[k].parent == nodes[node].parent && !goes_with(k);
+    let corners = (0..nodes.len()).filter(stays);
+    let corners = corners.map(|k| layout.boxes[k].corner());
+    let corner = corners.reduce(|a, b| Point {
+        x: a.x.min(b.x),
+        y: a.y.min(b.y),
+    });
+    corner.unwrap_or_else(|| layout.boxes[node].corner())
 }
 
 /// What each node of a graph is called, as `Places` calls it. No two are called the same.

@@ -50,6 +50,9 @@ const PATIENCE: Duration = Duration::from_millis(20);
 /// How often one can take back what one has put somewhere.
 const TAKEN_BACK: usize = 100;
 
+/// How long after it could not write the places it tries again, in seconds.
+const AGAIN: f64 = 2.0;
+
 /// The sheet with the graph of a program.
 #[derive(Default)]
 pub struct Sheet {
@@ -65,12 +68,13 @@ pub struct Sheet {
     chosen: Option<Chosen>,
     /// The node that one holds.
     held: Option<Held>,
-    /// The node that stays where one sees it when the next graph comes, by its name.
-    stays: Option<String>,
+    /// What stays where one sees it when the next graph comes; none where that is what one looks at.
+    stays: Option<Stays>,
     /// Where the nodes lie that one has put somewhere.
     places: Places,
-    /// The places before that one can have back, the latest last.
-    before: Vec<Places>,
+    /// The places before that one can have back, the latest last, each with the name of the node that one has put
+    /// somewhere then; none where it was all of them.
+    before: Vec<(Places, Option<String>)>,
     kept: Kept,
     /// Where it stands; none where it is not seen.
     place: Option<Rect>,
@@ -85,6 +89,16 @@ struct Kept {
     places: Places,
     /// Why nobody can read it, or write it.
     problem: Option<String>,
+    /// When it is written again, where it could not be; none where it could.
+    again: Option<f64>,
+}
+
+/// What stays where one sees it, by the name of a node.
+enum Stays {
+    /// The node.
+    Node(String),
+    /// The ground on which the node lies, with all there that lies where it lay.
+    Ground(String),
 }
 
 /// How the graph fits into its area.
@@ -191,19 +205,25 @@ impl Drawn {
         (is_one && head.contains(at)).then_some(node)
     }
 
-    /// The name of the node in whose middle this place of the sheet nearly is, of those of which this holds.
-    fn nearest(&self, at: Pos2, is_one: impl Fn(&str) -> bool) -> Option<&String> {
+    /// The name of the node in whose middle this place of the sheet nearly is.
+    fn nearest(&self, at: Pos2) -> Option<&String> {
         let far = |(_, of): &(&String, &graph::Rect)| on_the_sheet(of).center().distance_sq(at);
         let nodes = self.names.iter().zip(&self.layout.boxes);
-        let nodes = nodes.filter(|(name, _)| is_one(name));
         let nearest = nodes.min_by(|a, b| far(a).total_cmp(&far(b)));
         nearest.map(|(name, _)| name)
     }
 
-    /// The node with this name, and where on the sheet it stands.
-    fn stands(&self, name: &str) -> Option<Pos2> {
+    /// Where on the sheet it stands.
+    fn stands(&self, of: &Stays) -> Option<Pos2> {
+        let (Stays::Node(name) | Stays::Ground(name)) = of;
         let node = self.names.iter().position(|of| of == name)?;
-        Some(on_the_sheet(&self.layout.boxes[node]).min)
+        Some(match of {
+            Stays::Node(_) => on_the_sheet(&self.layout.boxes[node]).min,
+            Stays::Ground(_) => {
+                let Point { x, y } = graph::ground(&self.graph, &self.layout, node);
+                Pos2::new(x as f32, y as f32)
+            }
+        })
     }
 
     /// What there is to say about a node: first the line in its file where it begins, and last what stands there.
@@ -348,7 +368,7 @@ impl Sheet {
 
     fn takes(&mut self, ui: &Ui) {
         let Some(coming) = &self.coming else {
-            return;
+            return self.keeps_again(ui);
         };
         let drawn = match coming.try_recv() {
             Ok(drawn) => drawn,
@@ -359,7 +379,7 @@ impl Sheet {
         let before = self.drawn.replace(drawn);
         let (Some(Ok(before)), Some(Ok(drawn))) = (before, &self.drawn) else {
             (self.chosen, self.held, self.stays) = (None, None, None);
-            return self.keeps();
+            return self.keeps(ui);
         };
         // Its nodes have other numbers, but one that is called the same is the same.
         let numbers = drawn.names.iter().zip(0..);
@@ -375,47 +395,73 @@ impl Sheet {
         self.held = held.and_then(|of| Some(drawn.held(same(of.node)?, of.from, of.by)));
         // Where one has put nodes somewhere, what one looks at stays where one sees it.
         let stays = self.stays.take();
-        let stays = stays.or_else(|| self.in_the_middle(&before, |_| true));
+        let stays = stays.or_else(|| self.in_the_middle(&before));
         if let Fits::Moved(view) = &mut self.fits
             && !(before.places.is_empty() && drawn.places.is_empty())
-            && let Some(name) = stays
-            && let (Some(was), Some(is)) = (before.stands(&name), drawn.stands(&name))
+            && let Some(stays) = stays
+            && let (Some(was), Some(is)) = (before.stands(&stays), drawn.stands(&stays))
         {
             view.at -= view.scale * (is - was);
             if let Some(held) = &mut self.held {
                 held.from += is - was;
             }
         }
-        self.keeps();
+        self.keeps(ui);
     }
 
-    /// Writes the places into their file, if they have become others.
-    fn keeps(&mut self) {
+    /// Writes the places into their file, if they are others than those that stand in it.
+    fn keeps(&mut self, ui: &Ui) {
         if let Some(Ok(drawn)) = &self.drawn {
             self.places.clone_from(&drawn.places);
         }
         let Some(file) = &self.kept.file else { return };
-        if self.places != self.kept.places {
-            self.kept.problem = self.places.keep(file).err();
-            self.kept.places.clone_from(&self.places);
-            if self.kept.problem.is_some() {
-                // The line below the graph is to say this now, and not what there is to say about a node.
-                self.chosen = None;
+        let is_new = self.kept.again.take().is_none();
+        if self.places == self.kept.places {
+            // They have become those again that it could not replace.
+            if !is_new {
+                self.kept.problem = None;
             }
+            return;
+        }
+        self.kept.problem = self.places.keep(file).err();
+        if self.kept.problem.is_none() {
+            self.kept.places.clone_from(&self.places);
+            return;
+        }
+        self.kept.again = Some(ui.input(|input| input.time) + AGAIN);
+        if is_new {
+            // The line below the graph is to say this now, and not what there is to say about a node.
+            self.chosen = None;
         }
     }
 
-    /// The name of the node that one sees nearest to the middle, of those of which this holds.
-    fn in_the_middle(&self, drawn: &Drawn, is_one: impl Fn(&str) -> bool) -> Option<String> {
-        let (view, place) = (self.view?, self.place?);
-        let middle = (place.size() / 2.0 - view.at) / view.scale;
-        drawn.nearest(middle.to_pos2(), is_one).cloned()
+    /// Writes the places when it is time to try that again: another program may have had their file open.
+    fn keeps_again(&mut self, ui: &Ui) {
+        let Some(again) = self.kept.again else { return };
+        let rest = again - ui.input(|input| input.time);
+        if rest <= 0.0 {
+            self.keeps(ui);
+        }
+        if self.kept.again.is_some() {
+            let rest = Duration::from_secs_f64(rest.clamp(0.0, AGAIN));
+            ui.ctx().request_repaint_after(rest);
+        }
     }
 
-    /// The nodes lie by these places from now on, and one can have those before back.
-    fn puts(&mut self, places: Places) {
-        self.before
-            .push(std::mem::replace(&mut self.places, places));
+    /// The node that one sees nearest to the middle.
+    fn in_the_middle(&self, drawn: &Drawn) -> Option<Stays> {
+        let (view, place) = (self.view?, self.place?);
+        let middle = (place.size() / 2.0 - view.at) / view.scale;
+        let name = drawn.nearest(middle.to_pos2())?;
+        Some(Stays::Node(name.clone()))
+    }
+
+    /// The nodes lie by these places from now on, and one can have those before back. The name is that of the node that
+    /// one has put somewhere, if it was one.
+    fn puts(&mut self, places: Places, name: Option<String>) {
+        let before = std::mem::replace(&mut self.places, places);
+        self.before.push((before, name.clone()));
+        self.stays = name.map(Stays::Node);
         if self.before.len() > TAKEN_BACK {
             self.before.remove(0);
         }
@@ -424,11 +470,9 @@ impl Sheet {
 
     /// Takes back the last time that one has put a node somewhere.
     fn takes_back(&mut self) {
-        if let Some(places) = self.before.pop() {
-            if let Some(Ok(drawn)) = &self.drawn {
-                // One sees the node go back, and not all others go away from it.
-                self.stays = self.in_the_middle(drawn, |name| places.leaves(name, &self.places));
-            }
+        if let Some((places, name)) = self.before.pop() {
+            // One sees the node go back, and not all others go away from it.
+            self.stays = name.map(Stays::Ground);
             self.places = places;
             self.lays_out();
         }
@@ -568,7 +612,7 @@ impl Sheet {
         brush.draws(drawn, self.held.as_ref(), self.chosen.as_ref());
         self.lets_go(&hand, ui);
         match asked {
-            Some(Asked::ByItself) => self.puts(Places::default()),
+            Some(Asked::ByItself) => self.puts(Places::default(), None),
             Some(Asked::Before) => self.takes_back(),
             _ => {}
         }
@@ -595,8 +639,8 @@ impl Sheet {
             let places = self.places.moved(&drawn.graph, &held.layout, held.node);
             // It is seen there already before the others have made room.
             (drawn.layout, drawn.steps) = (held.layout, held.steps);
-            self.stays = Some(drawn.names[held.node].clone());
-            self.puts(places);
+            let name = drawn.names[held.node].clone();
+            self.puts(places, Some(name));
             ui.ctx().request_repaint();
         }
     }

@@ -847,6 +847,36 @@ fn what_comes_back_pushes_nobody_away() {
     }
 }
 
+/// Where that is so, what stands in the one that comes back lies as far from it as before, also where one has put that
+/// somewhere (ADR-0158: a call without a name belongs to the place of the node it stands in).
+#[test]
+fn what_comes_back_keeps_together() {
+    let text = |lines: &str| format!("(let [ziel (f now) {lines} z (h ziel)] (output main z))");
+    let line = |name: &str| format!("{name} (* (weich ziel) 2.0)");
+    let texts = [
+        line("bild"),
+        line("foto"),
+        line("foto") + " " + &line("bild"),
+    ];
+    let [bild, foto, both] = texts.map(|lines| of_text(&text(&lines)).expect("a text"));
+    for (name, to) in [("z", [40.0, 60.0]), ("weich", [70.0, -20.0])] {
+        let [x, y] = to;
+        let node = named(&bild, name);
+        let (places, was) = put(&bild, &Places::default(), node, Point { x, y });
+        let places = places.after(&foto, &Layout::with(&foto, &places));
+        let now = Layout::with(&both, &places);
+        holds_together("both", &both, &now, &[]);
+        let far = |graph: &Graph, of: &Layout| {
+            let node = named(graph, "bild");
+            let is_inside = |&k: &usize| graph.nodes[k].with == Some(node);
+            let inside = (0..graph.nodes.len()).find(is_inside);
+            away(of, node, inside.expect("a call that stands in it"))
+        };
+        let are = [far(&bild, &was), far(&both, &now)];
+        assert!(is_as_far(are[0], are[1]), "{name}: {are:?}");
+    }
+}
+
 /// Another name in an editor: only this node lies anew (the third example of ADR-0158), also where one has put another
 /// so near that there is hardly any room.
 #[test]

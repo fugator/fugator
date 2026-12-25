@@ -34,7 +34,7 @@ pub use command::draw;
 pub use data::json;
 pub use layout::{Layout, Point, Rect};
 pub use page::page;
-pub use places::{Places, beside, names};
+pub use places::{Places, beside, ground, names};
 pub use svg::svg;
 
 /// The graph of a text.
