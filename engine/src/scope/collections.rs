@@ -218,6 +218,15 @@ impl<'t, 'a> Walk<'t, 'a> {
         let Some(of) = Operation::of(head) else {
             return self.pool(node, given, parts, context);
         };
+        // The first of a `retain` is its list, whatever stands there, as with any operator that has parameters.
+        let parts = match *given {
+            [list, ref rest @ ..] if of == Operation::Retain && self.keyword(list).is_some() => {
+                let rest = self.tree.options_apart(rest);
+                let rest = rest.filter(|(others, _)| others.is_empty());
+                rest.map(|(_, options)| (vec![list], options))
+            }
+            _ => parts,
+        };
         let Some((args, options)) = parts else {
             let counts = of == Operation::Retain;
             return self.called_wrong(node, given, Given::Of(of), counts, context);

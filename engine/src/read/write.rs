@@ -75,7 +75,6 @@ impl<'a> Tree<'a> {
                 todo.extend(parts.map(|part| Some((part, around))));
             }
         }
-        out.bindable = self.bindable;
         out.with_values_behind(self.tops.len())
     }
 }

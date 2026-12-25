@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::definitions::Sort;
 use super::defop::Declared;
 use super::events::Paths;
 use super::{Context, Role, Step, Walk};
@@ -193,6 +194,7 @@ impl<'a> Walk<'_, 'a> {
         for &top in tree.tops() {
             let children = tree.children(top);
             if tree.head(top) != Some("Venue")
+                || tree.is_a_chain(top)
                 || !matches!(children, [_, name, ..] if self.name(*name).is_some())
             {
                 continue;
@@ -219,7 +221,7 @@ impl<'a> Walk<'_, 'a> {
 
     /// The name of an `(Output name words…)`.
     fn output_of_a_venue(&self, node: usize) -> Option<&'a str> {
-        match *self.tree.children(node) {
+        match *self.part_of(node)? {
             [_, name, ref rest @ ..] if self.tree.head(node) == Some("Output") => {
                 self.tree.pairs(rest)?;
                 self.name(name)
@@ -307,8 +309,10 @@ impl<'a> Walk<'_, 'a> {
         } else if is_missing {
             self.open_at(node, ENTRIES);
         } else if is_wrong {
-            let vector = vector.expect("it is not missing");
-            self.found("E-FORM-03", self.line(vector));
+            self.found(
+                "E-FORM-03",
+                tree.first_line(vector.expect("it is not missing")),
+            );
         }
         self.steps.push(Step::Leave(node));
         for &start in starts.iter().rev() {
@@ -404,10 +408,14 @@ impl<'a> Walk<'_, 'a> {
             }
             self.entries_of_a_device(of, &mut found);
         }
+        let bound = self.bound_starts(&devices);
         self.out.outside.sources.devices = devices;
         self.two_writers(&mut found);
         for (code, node) in found {
             self.found(code, self.line(node));
+        }
+        for init in bound {
+            self.found("E-FREI-01", self.first_line(init));
         }
     }
 
@@ -420,6 +428,18 @@ impl<'a> Walk<'_, 'a> {
         }
         let same = same.into_values().filter(|nodes| nodes.len() > 1);
         same.flatten().map(|node| ("E-GERAET-04", node)).collect()
+    }
+
+    /// The start values of outputs that are not free of their surroundings (DEVICE-17).
+    fn bound_starts(&self, devices: &[Declaration]) -> Vec<usize> {
+        let read = devices.iter().filter(|of| of.kind.ports != Ports::Lamps);
+        let entries = read.flat_map(|of| of.entries.as_deref().unwrap_or_default());
+        let mut bound: Vec<usize> = entries.filter_map(|entry| entry.init).collect();
+        if !bound.is_empty() {
+            let reading = self.reading_or_acting();
+            bound.retain(|&init| self.is_bound_outside(init, &reading));
+        }
+        bound
     }
 
     fn entries_of_a_device(&self, of: &Declaration, found: &mut Vec<(&'static str, usize)>) {
@@ -457,7 +477,6 @@ impl<'a> Walk<'_, 'a> {
             }
             return;
         }
-        let reading = self.reading_or_acting();
         for entry in entries {
             // DEVICE-08, DEVICE-10.
             if !self.fits_an_entry(entry) {
@@ -465,13 +484,6 @@ impl<'a> Walk<'_, 'a> {
             }
             if self.has_a_list_before_a_field(self.carried(entry), &mut Vec::new()) {
                 found.push(("E-GERAET-02", entry.node));
-            }
-            // DEVICE-17.
-            if let Some(init) = entry
-                .init
-                .filter(|&init| self.is_bound_outside(init, &reading))
-            {
-                found.push(("E-FREI-01", init));
             }
         }
     }
@@ -519,7 +531,8 @@ impl<'a> Walk<'_, 'a> {
         if let Some(&[head, one]) = self.made_of(of)
             && self.leaf(head) == Some("List")
         {
-            return lists && self.fits_a_message(one, false, inside);
+            // A chain is a call, and none is a type (DEFOP-31).
+            return lists && !self.tree.is_a_chain(of) && self.fits_a_message(one, false, inside);
         }
         let Some(name) = self.leaf(of) else {
             return self.made_of(of).is_none();
@@ -545,7 +558,10 @@ impl<'a> Walk<'_, 'a> {
     /// Whether a list stands before another field in the record that this type is or holds (DEVICE-10).
     fn has_a_list_before_a_field(&self, of: usize, inside: &mut Vec<&'a str>) -> bool {
         if let Some(call) = self.made_of(of) {
-            return self.has_a_list_before_a_field(call[call.len() - 1], inside);
+            let last = call[call.len() - 1];
+            // What a chain hands to a stage does not stand in it.
+            return self.tree.value_of_a_stage(of) != Some(last)
+                && self.has_a_list_before_a_field(last, inside);
         }
         let Some((name, fields)) = self.fields_beside(of, inside) else {
             return false;
@@ -589,23 +605,19 @@ impl<'a> Walk<'_, 'a> {
 
     /// The types of the fields of a record of the program, as they are written.
     fn fields_of(&self, name: &str) -> Option<Vec<usize>> {
-        let of = &self.out.types[*self.definitions.types.get(name)?];
-        let node = of
-            .node
-            .filter(|&node| self.tree.head(node) == Some("defrecord"))?;
-        let written = self.tree.record_parts(self.tree.children(node))?;
-        Some(written.parts.iter().map(|(_, of)| of[0]).collect())
+        self.first_of(name, Sort::Record, |node| {
+            let written = self.tree.record_parts(self.tree.children(node))?;
+            Some(written.parts.iter().map(|(_, of)| of[0]).collect())
+        })
     }
 
     /// The types in the payloads of all the cases of an enum of the program, as they are written.
     fn payloads(&self, name: &str) -> Option<Vec<usize>> {
-        let of = &self.out.types[*self.definitions.types.get(name)?];
-        let node = of
-            .node
-            .filter(|&node| self.tree.head(node) == Some("defenum"))?;
-        let written = self.tree.enum_parts(self.tree.children(node))?;
-        let parts = written.parts.iter().flat_map(|(_, parts)| parts);
-        Some(parts.map(|&part| self.payload_part(part)).collect())
+        self.first_of(name, Sort::Enum, |node| {
+            let written = self.tree.enum_parts(self.tree.children(node))?;
+            let parts = written.parts.iter().flat_map(|(_, parts)| parts);
+            Some(parts.map(|&part| self.payload_part(part)).collect())
+        })
     }
 
     /// The types of what a program reads or gives (PORT-17): only there the checker reads them.

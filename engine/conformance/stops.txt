@@ -1,5 +1,4 @@
 default that is no literal #435
-chain beside a bound head of a rewrite #435
 value of a broken operator #435
 keyword as the value of a field #457
 type at a port #388
@@ -9,7 +8,6 @@ anim #559
 fault of the model #593
 is over a swap #635
 device #598
-device beside modules #606
 file #607
 pools that show the same #642
 random in a hold-when #687

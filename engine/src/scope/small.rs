@@ -159,7 +159,8 @@ impl Within {
     }
 }
 
-/// Whether a form with this head goes over a collection, the texels of a raster or a text.
+/// Whether a form with this head goes over a collection, the texels of a raster or a text. The last ones the engine
+/// does not know yet.
 pub(super) fn is_a_word_for_a_loop(head: &str) -> bool {
     matches!(
         head,
@@ -167,6 +168,10 @@ pub(super) fn is_a_word_for_a_loop(head: &str) -> bool {
     ) || is_over_a_collection(head)
         || goes_over_a_text(head)
         || Stateful::of(head).is_some_and(Stateful::is_over_a_collection)
+        || matches!(
+            head,
+            "contains?" | "distinct" | "drop" | "merge" | "reverse" | "set-at" | "sort" | "sort-by"
+        )
 }
 
 /// Whether a form with this head goes over a collection, and runs the function that it gets (INCR-17, INCR-21).
@@ -360,9 +365,10 @@ impl<'x, 'a> Small<'x, 'a> {
                 return Err(INSTANCES);
             }
             // What these compute, no rule says yet.
-            _ if self.tree.head(id).is_some_and(|head| {
-                matches!(head, "output" | "event-id") || civil::weekday(head).is_some()
-            }) =>
+            _ if self
+                .tree
+                .head(id)
+                .is_some_and(|head| head == "event-id" || civil::weekday(head).is_some()) =>
             {
                 return Err(part::LIBRARY);
             }
@@ -484,17 +490,11 @@ impl<'x, 'a> Small<'x, 'a> {
                 && self.tree.head(id).is_some_and(is_a_word_for_a_loop)
     }
 
-    /// Whether this is the call of a form over a collection, which runs a function that it gets (INCR-21): not a
-    /// `for-each`, whose body is none, a `generate`, a form that draws, or one over a text.
+    /// Whether this is the call of a form over a collection, which runs a function that it gets (INCR-21), one that
+    /// draws among them (INCR-17): not a `for-each`, whose body is none, a `generate` or one over a text.
     pub(super) fn runs_a_function(&self, id: usize) -> bool {
         let is_one = match &self.out.roles[id] {
-            Role::ForEach { .. }
-            | Role::Generate { .. }
-            | Role::Geometry { .. }
-            | Role::FitCurve { .. }
-            | Role::Draw(_)
-            | Role::Text(_)
-            | Role::Format(_) => false,
+            Role::ForEach { .. } | Role::Generate { .. } | Role::Text(_) | Role::Format(_) => false,
             Role::Miscalled { .. } => self.tree.head(id).is_some_and(is_over_a_collection),
             role => match role.stateful() {
                 Some(of) => of.compares_lists(),

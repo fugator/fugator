@@ -29,9 +29,9 @@ pub(crate) const WORDS: [&str; 9] = [
 ];
 /// Why there is no line where the program calls something of its own by such a name.
 const HIDDEN: &str = "the program defines a name of the library that the value is written with";
-/// Why there is no line for a value with a record or a case that the last module of the block does not see: in its
-/// text the line stands (MOD-01).
-const UNSEEN: &str = "the last module, which reads the lines, does not see a type of the value";
+/// Why there is no line for a value with a record or a case that the last module of the text does not see: in its
+/// text the line stands (MOD-01). What performs has one that sees them all ([`crate::project::Project::performing`]).
+const UNSEEN: &str = "the module that reads the lines does not see a type of the value";
 /// Why the engine does nothing with a message for an entry with a type such as `TouchPoint`.
 const UNKNOWN_TYPE: &str = "the engine lacks the type of the entry";
 
@@ -393,15 +393,14 @@ impl Text<'_> {
         }
     }
 
-    /// The name of a type, or of one of its cases, as the line writes it, if it means that type there.
-    fn defined<'n>(&self, of: &Defined, name: &'n str) -> Result<&'n str, &'static str> {
-        let written = module::written(name);
-        match of.node {
-            None => self.of_the_library(name)?,
-            Some(_) if self.modules.lacks.contains(written) => return Err(UNSEEN),
-            Some(_) => {}
+    /// The word for a type, or for one of its cases, that means it where the line is read.
+    fn defined<'n>(&'n self, of: &Defined, name: &'n str) -> Result<&'n str, &'static str> {
+        if of.node.is_none() {
+            self.of_the_library(name)?;
+            return Ok(name);
         }
-        Ok(written)
+        let word = self.modules.types.get(name).map(String::as_str);
+        word.ok_or(UNSEEN)
     }
 
     /// The name of a type that a message can have.

@@ -1,7 +1,7 @@
 //! Lists, pools and the operations over collections (`64-collections`): the elements of a list have one
 //! type (COLL-05), a function is no element (FN-27), and what each operation takes and gives.
 
-use super::types::{ANY, BOOL, FLOAT, INT, Left, Name, Type};
+use super::types::{ANY, About, BOOL, FLOAT, INT, Left, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::collection::{Operation, PoolKind};
@@ -50,7 +50,10 @@ impl Checker<'_, '_> {
             }
             one
         });
-        self.soon(Later::Key { of: keys, node: id });
+        self.soon(Later::Key {
+            of: keys,
+            about: About::Call(id),
+        });
         self.types.made(Name::Map, &[keys, values])
     }
 
@@ -409,7 +412,10 @@ impl Checker<'_, '_> {
         for of in [known, key_known] {
             self.soon(Later::NoFunction { of, node: id });
         }
-        self.soon(Later::Key { of: key, node: id });
+        self.soon(Later::Key {
+            of: key,
+            about: About::Call(id),
+        });
         let element = self.types.made(Name::Retained, &[known]);
         self.types.list(element)
     }
@@ -435,7 +441,7 @@ impl Checker<'_, '_> {
                 element
             }
             None => {
-                self.report("E-TYP-03", self.line(written));
+                self.report("E-TYP-03", self.first_line(written));
                 ANY
             }
         };

@@ -21,7 +21,7 @@ use crate::module::Modules;
 use crate::part::FAULT;
 use crate::port::{Owner, TYPE_AT_A_PORT};
 use crate::read::Tree;
-use crate::scope::{Declared, Dimensions, Role, Scoped, resolve_with};
+use crate::scope::{Declared, Dimensions, Role, Scoped, resolve, resolve_with};
 use crate::source::Control;
 
 /// How many expressions the checker looks at to see where one compared value is made.
@@ -87,7 +87,52 @@ pub(super) fn alone(tree: &Tree<'_>, modules: &Modules, scoped: Scoped) -> (Scop
 
 /// Checks a program of which the engine lacks no part.
 pub(crate) fn check(tree: &Tree<'_>, modules: &Modules, scoped: Scoped) -> (Scoped, Checked) {
-    with_the_zone(tree, modules, scoped, |scoped| look(tree, modules, scoped))
+    let (scoped, mut checked) =
+        with_the_zone(tree, modules, scoped, |scoped| look(tree, modules, scoped));
+    if let Some(misread) = misread(tree, &checked.findings) {
+        let mut again = resolve(&misread, modules, scoped.size);
+        again.versions = scoped.versions;
+        let look = |scoped: &Scoped| look(&misread, modules, scoped);
+        let (_, found) = with_the_zone(&misread, modules, again, look);
+        if !is_the_same(&checked.findings, &found.findings) {
+            checked.unstated.get_or_insert(FAULT);
+        }
+    }
+    (scoped, checked)
+}
+
+/// The program as the model takes it, where that is against a rule and something else may be found in it.
+fn misread<'a>(tree: &Tree<'a>, findings: &[Finding]) -> Option<Tree<'a>> {
+    let without_chains = may_be_in_a_lost_line(tree, findings);
+    let mut nodes = 0..tree.size();
+    let has_a_defop_in_a_type = !findings.is_empty()
+        && nodes.any(|node| tree.head(node) == Some("defop") && tree.is_in_a_type(node));
+    (without_chains || has_a_defop_in_a_type).then(|| tree.clone().with_faults(without_chains))
+}
+
+/// Whether something is found in the line where a chain over several lines begins, in a program that calls an own sign:
+/// the model takes each chain there for the call that it stands for.
+fn may_be_in_a_lost_line(tree: &Tree<'_>, findings: &[Finding]) -> bool {
+    let calls_a_sign = || tree.nodes().iter().any(|node| node.sign().is_some());
+    if findings.is_empty() || !calls_a_sign() {
+        return false;
+    }
+    let lines: HashSet<u32> = findings.iter().map(|of| of.line).collect();
+    let mut chains = (0..tree.size()).filter(|&node| tree.is_a_chain(node));
+    chains.any(|node| {
+        let first = tree.first_line(node);
+        first != tree.nodes()[node].line && lines.contains(&first)
+    })
+}
+
+/// Whether the same is found, each as often, in whatever order.
+fn is_the_same(one: &[Finding], other: &[Finding]) -> bool {
+    let sorted = |of: &[Finding]| {
+        let mut of = of.to_vec();
+        of.sort();
+        of
+    };
+    sorted(one) == sorted(other)
 }
 
 /// Which nodes read the time zone of the computer, only their types say (TIME-23, TIME-43, TIME-44), and what may not
@@ -564,7 +609,7 @@ impl Checker<'_, '_> {
         let findings = self.findings();
         let is_a_fault = self.is_counted_twice()
             || self.takes_two_types_for_one()
-            || self.hands_on_open && findings.iter().any(Finding::is_error);
+            || (self.hands_on_open || self.is_side_open) && findings.iter().any(Finding::is_error);
         let types = &self.scoped.types;
         let element = |of: &Option<Declared>| of.clone().filter(|of| of.can_be_sent(types));
         Checked {

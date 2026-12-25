@@ -143,8 +143,8 @@ impl Watched {
     /// How many looks behind a change read the files.
     const SETTLES: u32 = 40;
 
-    /// The program as [`gathered`] reads it from these files and folders, and what looks at them from
-    /// then on; its `record` is none of them.
+    /// The program as [`gathered`] reads it from these files and folders, as it performs
+    /// ([`Project::performing`]), and what looks at them from then on; its `record` is none of them.
     pub fn gathered(
         program: &Path,
         others: &[PathBuf],
@@ -167,7 +167,8 @@ impl Watched {
 
     fn read(&self) -> Result<Project, String> {
         let root = Root::Path(self.program.clone());
-        gathered(root, &self.others, self.record.as_deref(), Path::new(""))
+        let project = gathered(root, &self.others, self.record.as_deref(), Path::new(""));
+        project.map(Project::performing)
     }
 
     fn looks(&self) -> Vec<Look> {

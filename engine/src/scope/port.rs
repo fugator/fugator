@@ -7,7 +7,7 @@ use super::defop::{Declared, Reading};
 use super::device::is_a_declaration;
 use super::events::Paths;
 use super::source::is_source;
-use super::{Context, Role, Step, Walk};
+use super::{Context, KERN_FORMS, Role, Step, Walk};
 use crate::calls::LARGE;
 use crate::effect::{BUILT_IN, SIGNATURES, TARGETS};
 use crate::island::Island;
@@ -38,11 +38,12 @@ impl<'a> Walk<'_, 'a> {
         self.out.outside.written = named.map(str::to_string).collect();
         for &top in tree.tops() {
             let children = tree.children(top);
+            // A chain is an expression, also where it stands for the call of something that is declared (DEFOP-31).
             let head = tree.head(top).filter(|_| !tree.is_a_chain(top));
             if let Some(head) = head.filter(|head| is_a_declaration(head)) {
                 self.declare(top, head);
             }
-            match tree.head(top) {
+            match head {
                 // One that the program gives the name to declares nothing (LET-11).
                 Some("Stored") if !self.has_the_name("Stored") => self.stored_name(children),
                 Some("defisland") => {
@@ -55,7 +56,7 @@ impl<'a> Walk<'_, 'a> {
             }
         }
         for &top in tree.tops() {
-            if tree.head(top) == Some("Venue") {
+            if tree.head(top) == Some("Venue") && !tree.is_a_chain(top) {
                 self.declare_in_a_venue(top);
             }
         }
@@ -109,6 +110,8 @@ impl<'a> Walk<'_, 'a> {
         let tree = self.tree;
         for main in self.out.main(tree) {
             for node in main..self.out.ends[main] {
+                let misread = tree.misread_goal(node).map(str::to_string);
+                self.out.outside.misread.extend(misread);
                 let Some(&[_, value, _, target]) = tree.call_of(node) else {
                     continue;
                 };
@@ -237,7 +240,7 @@ impl<'a> Walk<'_, 'a> {
     }
 
     fn entry(&self, node: usize, known: &[&str]) -> Option<Entry> {
-        let &[name, of, ref pairs @ ..] = self.tree.call_of(node)? else {
+        let &[name, of, ref pairs @ ..] = self.part_of(node)? else {
             return None;
         };
         let word = self.name(name)?;
@@ -246,12 +249,13 @@ impl<'a> Walk<'_, 'a> {
             return None;
         }
         let options = reader_options(self.tree, &pairs, known);
-        let events = self.tree.head(of) == Some("Events");
+        let kind = self.part_of(of);
+        let events = kind.is_some_and(|kind| self.leaf(kind[0]) == Some("Events"));
         // PORT-21.
         if events && (options.read || options.init.is_some()) {
             return None;
         }
-        let one = match self.tree.call_of(of) {
+        let one = match kind {
             Some(&[_, one]) if events => Some(one),
             _ => None,
         };
@@ -303,7 +307,7 @@ impl<'a> Walk<'_, 'a> {
         let options = reader_options(self.tree, &pairs, &[":read", ":init", ":offset"]);
         self.open_options(node, &options);
         self.of_a_source(node, (children[1], children[2]), false);
-        self.reader(node, node, (source, port), &options, false);
+        self.reader(node, node, (source, port), &options, None);
         self.steps.push(Step::Leave(node));
         self.start_value(options.init, context);
     }
@@ -330,7 +334,7 @@ impl<'a> Walk<'_, 'a> {
         if entry.on {
             self.open_at(entry.node, SIGNATURES);
         }
-        self.reader(entry.name, entry.node, read, &entry.options, true);
+        self.reader(entry.name, entry.node, read, &entry.options, Some(&entry));
         let read = self
             .out
             .outside
@@ -368,16 +372,17 @@ impl<'a> Walk<'_, 'a> {
         }
     }
 
-    /// Notes a reader and what the checker finds on it, in the line of the node `at`.
+    /// Notes a reader and what the checker finds on it, in the line of the node `at`. It may be this input of an
+    /// island.
     fn reader(
         &mut self,
         node: usize,
         at: usize,
         (source, port): (&str, &str),
         options: &Options,
-        is_input: bool,
+        input: Option<&Entry>,
     ) {
-        let line = self.line(at);
+        let (line, is_input) = (self.line(at), input.is_some());
         let output = self.out.outside.output(source, port);
         if source == "show" {
             self.beside_a_show(node, port);
@@ -386,10 +391,14 @@ impl<'a> Walk<'_, 'a> {
         let mut events = reads_all;
         if let Some(output) = output {
             let of = &self.out.outside.outputs[output];
-            events |= of.events;
-            let has_no_start = options.init.is_none() && of.init.is_none();
+            // What `show` sends to an input has the type of the input itself (SRC-08), also where an island before it
+            // has the same names (E-NAME-02).
+            let own = input.filter(|entry| entry.from.is_none());
+            let of = own.map_or((of.events, of.init), |own| (own.events, own.options.init));
+            events |= of.0;
+            let has_no_start = options.init.is_none() && of.1.is_none();
             // PORT-21: at an input that names events its head is not written as one.
-            let is_too_much = of.events && !is_input && (options.read || options.init.is_some());
+            let is_too_much = of.0 && !is_input && (options.read || options.init.is_some());
             let is_a_control = self.out.outside.sources.control(output).is_some();
             if !events && has_no_start {
                 self.found("E-PORT-02", line);
@@ -447,6 +456,9 @@ impl<'a> Walk<'_, 'a> {
             // PORT-44.
             !is_known && !self.may_be_brought(named),
         ];
+        if source == "main" && self.out.outside.misread.contains(port) {
+            self.unstated_at(at, FAULT);
+        }
         if source == "system" {
             self.open_at(at, TARGETS);
         } else if declared == Some(false) {
@@ -483,7 +495,7 @@ impl<'a> Walk<'_, 'a> {
                         .init
                         .is_some_and(|init| self.is_bound_outside(init, &reading))
                     {
-                        found.push(("E-FREI-01", entry.node));
+                        found.push(("E-FREI-01", self.line(entry.node)));
                     }
                 }
             }
@@ -495,13 +507,13 @@ impl<'a> Walk<'_, 'a> {
         if let Some(node) = unclear {
             self.open_at(node, SIGNATURES);
         }
-        for (code, node) in found {
-            self.found(code, self.line(node));
+        for (code, line) in found {
+            self.found(code, line);
         }
     }
 
     /// PORT-23 at a `port`: the islands that read there are those whose bodies reach it.
-    fn offsets(&self, paths: &mut Paths<'_>) -> Vec<(&'static str, usize)> {
+    fn offsets(&self, paths: &mut Paths<'_>) -> Vec<(&'static str, u32)> {
         let outside = &self.out.outside;
         let reads = outside.reads.iter().filter(|read| !read.is_input);
         let offsets = reads.filter_map(|read| Some((read.node, read.output?, read.offset?)));
@@ -520,7 +532,9 @@ impl<'a> Walk<'_, 'a> {
         let wrong = offsets
             .into_iter()
             .filter(|&(node, output, offset)| !self.offset_fits(output, offset, !reached[node]));
-        wrong.map(|(node, ..)| ("E-FORM-03", node)).collect()
+        wrong
+            .map(|(node, ..)| ("E-FORM-03", self.line(node)))
+            .collect()
     }
 }
 
@@ -548,4 +562,34 @@ pub(super) fn reader_options(tree: &Tree<'_>, pairs: &[(&str, usize)], known: &[
         }
     }
     out
+}
+
+impl<'a> Tree<'a> {
+    /// The output to which a `send` in a chain sends, where the model takes this for a chain without asking whether a
+    /// name in sight hides `|>`, or takes the chain for none, as it does not ask whether one hides the head of a stage.
+    fn misread_goal(&self, node: usize) -> Option<&'a str> {
+        let is_a_stage = |node: usize| self.nodes()[node].chain().is_some();
+        match self.head(node) {
+            Some("|>") if self.is_written_like_a_chain(node) => {
+                let mut stages = self.children(node).iter().skip(2);
+                stages.find_map(|&stage| match *self.call_of(stage)? {
+                    [send, _, goal] if self.leaf(send) == Some("send") => self.name(goal),
+                    _ => None,
+                })
+            }
+            Some("send") if is_a_stage(node) => {
+                let mut last = node;
+                while !self.is_a_chain(last) {
+                    last = self.parent(last)?;
+                }
+                let is_like_a_form = |node: usize| {
+                    let head = self.head(node).filter(|&head| head != "for-each");
+                    is_a_stage(node) && head.is_some_and(|head| KERN_FORMS.contains(&head))
+                };
+                let is_none = (last..self.end(last)).any(is_like_a_form);
+                self.name(*self.children(node).get(3).filter(|_| is_none)?)
+            }
+            _ => None,
+        }
+    }
 }

@@ -346,8 +346,6 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   site of each names the binding that the `hold-when` stands for (RAND-02), and no rule says what that is called
   (REWRITE-03);
 - `default that is no literal` (#435): a default of a parameter that is no literal;
-- `chain beside a bound head of a rewrite` (#435): a `|>` in a program that may bind the head of a rewrite
-  (LET-11), as the engine writes a `|>` out before it knows what is bound where;
 - `value of a broken operator` (#435): a Control whose numbers call an operator that has a finding, or in
   which something stands that no rule explains; the model computes it all the same;
 - `keyword as the value of a field` (#457): a keyword written as the value of a field of another type, where
@@ -359,7 +357,6 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   type, and where `main` reads an output of its own to which it sends what it reads there;
 - `device` (#598): the other kinds of device, such as `MidiIn` and `Camera`, their functions, and the names
   they bring, such as `TouchPoint`;
-- `device beside modules` (#606): a device in a program of several modules;
 - `file` (#607): what the chapter `87-files` reads from a file;
 - `tick-rate beyond binary32` (#452): the reciprocal of ISLAND-30 is no number a `Float` can hold (NUM-02),
   as at `:tick 165`, and the model gives it in 64 bits;
@@ -367,15 +364,17 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   at one with a counter in its value that asks for another case, at one that becomes a `match` with an
   `(entered?)`, or in an `every-when` where the case gets another payload; so too at a `became?` as the `rising`
   over that `match`, such as where the one becomes the other, or where the swap would take another `rising` for it;
-- `fault of the model` (#593): the model says something else than a rule, and the issue says at which
-  programs. The comments in the code name each place, the largest groups are in `src/compute/swap/mod.rs`,
+- `fault of the model` (#593): the model says something else than a rule, and the issue, #734 or #752 says at
+  which programs. The comments in the code name each place, the largest groups are in `src/compute/swap/mod.rs`,
   `src/session/swap.rs` and `src/module.rs`. So it is, for one, at a device that goes whose `held`, `level` or
   `audio` begins with a list in brackets or an operation over one, which the model computes without the types
   there (DEVICE-43), where a swap changes the clock of an island, brings back a port that was gone, gives a
-  module another place in the program or takes over the bit of a branch behind a `:key` (COLL-58), and where a
-  port is called `module` or `use`. For an `Option` it is so
-  at `(Some x)` and `(None)` as an expression of the top level, a declaration (REC-15), at an `xfade` over
-  one (FADE-21), at a key that is one in another (EACH-24), and at what a pool cannot hold where only a later
+  module another place in the program or another name, or takes over the bit of a branch behind a `:key`
+  (COLL-58), and where a port is called `module` or `use`. So it is at a chain where this model does not read the
+  call that the chain writes out (DEFOP-31), such as in the hints, between the steps of a sequence and beside an
+  own sign; the model of `main` reads that call everywhere. For an `Option` it is so at `(Some x)` and `(None)`
+  as an expression of the top level, a declaration (REC-15), at an `xfade` over one (FADE-21), at a key that is
+  one in another (EACH-24), and at what a pool cannot hold where only a later
   place says so or it lies in one in another (COLL-15); and beside them at a `Stored` of a raster, or of
   events in a field or a payload (STORE-07), and at an `xfade` that mixes whole rasters by an `instance` of
   the program for them (RASTER-32), where the model gives the method their texels one by one. Those of #572 are about
@@ -743,8 +742,12 @@ cmd 7` for an input without `:from`.
 - A tick of `main` begins every sixtieth of a second and one of `show` every 120th (ISLAND-23, PORT-27),
   and none of them begins before its time; the ticks of a faster island are computed together, with the
   tick of `show` before them. A line goes to the next tick of `show`; the end of the input ends nothing.
-- A value is an expression over the definitions of the program, as in a script. In a program of several modules the
-  last one reads its names, as the line stands in its text in the recording (`72-sources`). A line that the engine
+- A value is an expression over the definitions of the program, as in a script. A line of a script lies in the text of
+  the last module, which reads its names (`72-sources`). So `play` puts one more module behind the others of a
+  program of several, `(module outside)`, with a `use` of each module that the program reaches and a prefix for it:
+  a line calls `viertel` of the module `technik` by `technik/viertel`, whichever module is the last one. No module
+  of the program reaches `outside`, so it changes nothing about the run (MOD-33). A file of several versions gets
+  none, and `run` adds none. A line that the engine
   cannot take, such as `1` for a Control of `Float` or one that is no text in UTF-8, is refused with the
   reason, and the run goes on as if it had not come. The reasons are those of the engine where it stops.
 - A number, `true`, a string, a keyword, a day, a time of day, and `list`, `vec2`, `vec3`, `ivec2`, `ivec3`,
@@ -792,8 +795,9 @@ The engine opens each `OscIn` and each `DmxOut` that a program declares (chapter
 - A message that no entry takes, by its address or by what it holds, does nothing (DEVICE-12). The command says
   so once for each address, up to 100 of them in each version. It says so, too, where the entry has a type that
   the engine lacks, such as `TouchPoint` (#598), and where no line can write the value: it needs `vec2` or
-  another name of the library that the program has given a meaning of its own, or a type that the last module of the
-  text does not see, which reads the line, or lies more than 64 values deep.
+  another name of the library that the module that reads the line gives a meaning of its own, or a type that this
+  module does not see, or lies more than 64 values deep. In a program of several modules that module is `outside`,
+  which sees them all and defines nothing itself.
 - An entry takes a `Date` and a `TimeOfDay` from a text, and a `WallTime` also from a number, but not from one of
   32 bits (TIME-40, TIME-41, DEVICE-96). A program names such a point only by what the clock of the computer shows
   at it (TIME-33), and so does the line that delivers it, `sensor seit (wall-time 2026-12-24 18:29:50)`, with
