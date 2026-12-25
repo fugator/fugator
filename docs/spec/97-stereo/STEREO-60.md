@@ -27,7 +27,7 @@ Eine Zahl ohne Punkt ist dort eine `Float`, und der Ton eines Mikrofons oder ein
 (AudioIn mic)
 (Video film :file "wal.mp4")
 (AudioOut boxen)
-(defisland klang :tick 48000 :block 256 :out [(l Float :init 0.5)]
+(defisland klang :tick 6000 :block 32 :out [(l Float :init 0.5)]
   (output boxen (+ (pan (port mic audio) -0.5) (pan (audio film) 0.5)))
   (let [x (pan 1 -1)] (send x.left -> l)))
 (port klang l)
@@ -58,7 +58,7 @@ Ein `Audio` ist dort nichts, was man legen kann, und außerhalb ein Sample nicht
 
 ```fuga clean value=0.0,0.5
 (defop rechts [(x Float)] -> Stereo (pan x 1.0))
-(defisland klang :tick 48000 :block 256 :out [(audio Stereo :init (stereo 0.0 0.0))]
+(defisland klang :tick 6000 :block 32 :out [(audio Stereo :init (stereo 0.0 0.0))]
   (send (rechts 0.5) -> audio))
 (let [x (port klang audio)] x.right)
 ```

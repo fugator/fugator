@@ -27,7 +27,7 @@ Satz N51 zu P10 ([[ADR-0161]]). Ein zweites `pan` darum rechnet wie an einem Fil
 Im Sample-Takt sagt es der Typ ([[STEREO-60]]):
 
 ```fuga clean value=0.0,0.3535533845424652
-(defisland klang :tick 48000 :block 256 :out [(l Float :init 0.0)]
+(defisland klang :tick 6000 :block 32 :out [(l Float :init 0.0)]
   (let [x (pan (pan 0.5 0.0) 0.0)] (send x.left -> l)))
 (port klang l)
 ```
