@@ -88,7 +88,7 @@ use crate::leaf::{self, Kind};
 use crate::library::Vector;
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
-use crate::scope::{Common, Declared, Fit, Given, Hole, Kinds, Role, Scoped, Status};
+use crate::scope::{Common, Declared, Fit, Given, Hole, Kinds, Role, Scoped, Status, Target};
 use crate::sign::Calls;
 use operators::Call;
 use places::Places;
@@ -627,6 +627,9 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.report("E-FUNKTION-02", self.line(value));
             }
         }
+        if !is_wrong {
+            self.functions_in_cells();
+        }
         if let Some(&last) = self.scoped.main(self.tree).last() {
             let of_main = self.typ(last);
             if self.types.is_function(of_main) {
@@ -634,6 +637,23 @@ impl<'t, 'a> Checker<'t, 'a> {
             } else if !is_wrong && self.types.has_function(of_main) {
                 self.leave_open_at(last, FUNCTION_INSIDE);
             }
+        }
+    }
+
+    /// No cell holds a function (FN-27). The model asks that of the start value, and misses it where a hole leaves the type
+    /// of that open and only the value says it.
+    fn functions_in_cells(&mut self) {
+        let scoped = self.scoped;
+        let cells = scoped.roles.iter().filter_map(|role| match role {
+            Role::Prev { target, .. } => Some(match *target {
+                Target::Name(used) => scoped.uses[used].node,
+                Target::Expression(of) | Target::Unsaid(of) => of,
+            }),
+            _ => None,
+        });
+        let mut cells = cells.filter(|&of| self.types.has_function(self.typ(of)));
+        if cells.next().is_some() {
+            self.unstated.get_or_insert(FAULT);
         }
     }
 

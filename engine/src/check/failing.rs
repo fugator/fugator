@@ -188,7 +188,14 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
                 forms.push((node, CELL));
             }
             match role {
-                Role::Prev { target, .. } => values.extend(self.source_of_a_cell(*target)),
+                Role::Prev { target, delay, .. } => {
+                    let source = self.source_of_a_cell(*target);
+                    // The model does not follow a name to the cell of a `readback`.
+                    let is_missed = delay.is_some() && matches!(target, Target::Name(_));
+                    values.extend(
+                        source.map(|(of, stays)| (of, if is_missed { WRONG } else { stays })),
+                    );
+                }
                 Role::EveryWhen { body, .. } => values.extend(body.last().map(|&of| (of, CELL))),
                 Role::Call { defop, .. } => {
                     if scoped.defops[*defop].stateful {
