@@ -6,15 +6,16 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::alike::STRUCTURE;
-use super::fleeting::{Light, Lying, Of};
+use super::fleeting::{Firm, Light, Lying, Of};
 use super::structure::Sure;
 use super::{GPU_STATE, Key, NEW, OLD, Pair, Swap, has_a_cell};
-use crate::compute::cells::Standing;
+use crate::compute::cells::Cells;
 use crate::compute::instances::TOP;
+use crate::part::FAULT;
 use crate::scope::Role;
 
 /// The reason to stop where the content of a cell leads into a `for-each` that the swap has not found for the one around
-/// it, or into a sequence that goes on.
+/// it.
 pub(super) const ELSEWHERE: &str = "a value on the GPU found by its content in another loop";
 
 /// What leads into an instance.
@@ -110,10 +111,12 @@ impl Swap<'_, '_> {
 
     /// Gives each cell on the GPU that found no place the one with its content.
     pub(super) fn by_content(&mut self) -> Result<(), &'static str> {
-        let left = std::mem::take(&mut self.left);
+        let mut left = std::mem::take(&mut self.left);
         if left.is_empty() {
             return Ok(());
         }
+        // What a `readback` holds goes with the value it reads itself, and so asks for its place before that has gone.
+        left.sort_by_key(|light| !matches!(light.of, Of::Readback(_)));
         let cells = [self.written_cells(OLD)?, self.written_cells(NEW)?];
         let mut seen: [HashMap<(Option<usize>, usize), Seen>; 2] = Default::default();
         for side in [OLD, NEW] {
@@ -166,30 +169,27 @@ impl Swap<'_, '_> {
                 }
             }
             if let ([_], &[there]) = (&same[OLD][..], &same[NEW][..]) {
-                self.goes_to(light, there)?;
+                match light.firm {
+                    // To the model it is none that goes by its content, or by the rules it is none.
+                    Firm::Disputed => return Err(FAULT),
+                    _ => self.goes_to(light, there)?,
+                }
             }
         }
         Ok(())
     }
 
-    /// The cell goes to this one, if no other has it.
+    /// The cell goes to this one, in the lanes in which no other has it: an element goes there by itself.
     fn goes_to(&mut self, light: Light, there: Written) -> Result<(), &'static str> {
         let Lying {
             instance: from,
             calls,
             there: lies_there,
+            ..
         } = light.lying;
         let Some((instance, is_in_a_loop)) = self.instance_of(from, lies_there, there)? else {
             return Ok(());
         };
-        let to = (instance, there.node(self, NEW));
-        let is_taken = match light.of {
-            Of::Readback(_) => self.waiting.iter().any(|of| of.to == to),
-            _ => self.to.holds_at(to),
-        };
-        if is_taken {
-            return Ok(());
-        }
         let is_varied = |side: usize, calls: usize| {
             let checked = self.versions[side].side.checked;
             let around = self.ways[side].calls.seen_from_outside(calls);
@@ -200,17 +200,47 @@ impl Swap<'_, '_> {
         let calls = [calls, there.calls];
         let mut pair = Pair::of_a_cell([from, instance], calls, [lies_there, is_in_a_loop]);
         pair.varied = is_varied(OLD, calls[OLD]) || is_varied(NEW, calls[NEW]);
+        let to = (instance, there.node(self, NEW));
+        let before = self.to.only_at(to);
+        let taken = before.lanes_at(to);
         // Where its type does not fit, it is lost all the same.
         match (light.of, there.binding) {
-            (Of::Name(k), Some(other)) => self.takes_a_name(&pair, k, other)?,
-            (Of::Form(node), None) => self.takes_a_form(&pair, node, there.expression)?,
             (Of::Readback(node), None) => {
-                self.waits(&pair, node, Some(there.expression))?;
-                true
+                self.waits(&pair, light.lying, [node, there.expression], taken)?;
+            }
+            (Of::Name(k), Some(other)) => {
+                let at = (from, self.versions[OLD].side.scoped.bindings[k].name);
+                let held = self.held_by(light.lying, at, &taken);
+                if held.lanes_at(at).contains(&true) {
+                    self.takes_a_name(&pair, [k, other], &held)?;
+                    self.to.join_at(to, &before);
+                }
+            }
+            (Of::Form(node), None) => {
+                let at = (from, node);
+                let held = self.held_by(light.lying, at, &taken);
+                if held.lanes_at(at).contains(&true) || self.looking.contains(&at) {
+                    self.takes_a_form(&pair, [node, there.expression], &held, &taken)?;
+                    self.to.join_at(to, &before);
+                }
             }
             _ => unreachable!("a name goes to a name"),
-        };
+        }
         Ok(())
+    }
+
+    /// What this place of the old version holds that found no place by itself, but for these lanes.
+    fn held_by(&self, lying: Lying, at: Key, taken: &[bool]) -> Cells {
+        let mut out = match lying.rest {
+            false => self.from.only_at(at),
+            true => {
+                let mut whole = self.whole.only_at(at);
+                whole.leave_at(at, &self.from.lanes_at(at));
+                whole
+            }
+        };
+        out.leave_at(at, taken);
+        out
     }
 
     /// The instance in the new version in which this cell lies that takes over one of this old instance, and whether
@@ -232,9 +262,12 @@ impl Swap<'_, '_> {
         {
             let (mut around, mut inner, mut is_in_a_step) = (Vec::new(), node, false);
             while let Some(form) = tree.parent(inner) {
-                // All steps of a sequence begin in the instance in which it stands itself, also one in another.
+                // All steps of a sequence begin in the instance in which it stands itself, also one in another. What
+                // stands between them lies there itself.
                 if !is_in_a_step && scoped.sequences.what(inner).is_some() {
-                    around.push((inner, Into::Step));
+                    around.extend(
+                        (scoped.sequences.is_computed(inner)).then_some((inner, Into::Step)),
+                    );
                     is_in_a_step = true;
                 }
                 is_in_a_step &= !matches!(scoped.roles[form], Role::Sequence(_));
@@ -248,44 +281,28 @@ impl Swap<'_, '_> {
             way.extend(around.into_iter().rev());
             way.extend(is_a_call.then_some((node, Into::Operator)));
         }
-        // What a sequence comes to begins anew (STEP-37), so nothing goes to where none stands.
-        let mut instance = Some(TOP);
-        for &(node, into) in &way {
-            let around = instance;
-            instance = around.and_then(|around| self.to.called_at((around, node)));
-            if into == Into::Step && instance.is_none() {
-                match around.is_some_and(|around| self.goes_through(around, node)) {
-                    true => return Err(ELSEWHERE),
-                    false => return Ok(None),
-                }
-            }
-        }
-        let mut of_the_old = self.way_from_outside(from);
-        of_the_old.retain(|&(_, _, into)| into != Into::Operator);
-        let of_the_new = way.iter().map(|&(_, into)| into);
-        let of_the_new: Vec<Into> = of_the_new.filter(|&into| into != Into::Operator).collect();
-        let loops =
-            |of: &mut dyn Iterator<Item = Into>| of.filter(|&of| of == Into::Element).count();
-        if loops(&mut of_the_new.iter().copied()) != loops(&mut of_the_old.iter().map(|of| of.2)) {
+        let mut elements = self.way_from_outside(from);
+        elements.retain(|&(_, _, into)| into == Into::Element);
+        let loops = way.iter().filter(|&&(_, into)| into == Into::Element);
+        if loops.count() != elements.len() {
             return Err(GPU_STATE);
-        }
-        if !of_the_old.iter().map(|of| of.2).eq(of_the_new) {
-            return Err(ELSEWHERE);
         }
         let is_there = way.iter().any(|(form, _)| loops_there.contains(form));
         if lies_there && !is_there {
             return Ok(None);
         }
         let mut instance = TOP;
-        let mut of_the_old = of_the_old.into_iter();
+        let mut elements = elements.into_iter();
         for (node, into) in way {
             instance = match into {
-                Into::Operator => self.to.instance((instance, node)),
-                Into::Element | Into::Step => {
-                    let (old, _, _) = of_the_old.next().expect("as many as there");
+                // In a step in which the sequence does not stand it waits for another swap: what the sequence comes to
+                // begins anew (STEP-37).
+                Into::Operator | Into::Step => self.to.instance((instance, node)),
+                Into::Element => {
+                    let (old, _, _) = elements.next().expect("as many as there");
                     match self.to.called_at((instance, node)) {
                         Some(new) if self.partners.get(&old) == Some(&new) => new,
-                        None if into == Into::Element && !self.partners.contains_key(&old) => {
+                        None if !self.partners.contains_key(&old) => {
                             self.goes_along(old, (instance, node))?
                         }
                         _ => return Err(ELSEWHERE),
@@ -307,22 +324,6 @@ impl Swap<'_, '_> {
         self.takes_the_elements([old, instance], [call, new.1])?;
         self.partners.insert(old, instance);
         Ok(instance)
-    }
-
-    /// Whether a sequence of the new version goes through this form and has something to go on with.
-    fn goes_through(&self, instance: usize, form: usize) -> bool {
-        let scoped = self.versions[NEW].side.scoped;
-        if scoped.sequences.is_computed(form) {
-            return false;
-        }
-        let mut sequence = form;
-        while !matches!(scoped.roles[sequence], Role::Sequence(_)) {
-            let around = self.versions[NEW].side.tree.parent(sequence);
-            sequence = around.expect("a sequence stands around");
-        }
-        let steps = (instance, sequence)..(instance, scoped.ends[sequence]);
-        let mut steps = self.to.steps.range(steps);
-        steps.any(|(_, of)| of.iter().any(|&standing| standing != Standing::Not))
     }
 
     /// The instances of the old version on the way to this one and it itself, from outside in, each with the node that

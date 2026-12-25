@@ -360,3 +360,45 @@ fn a_new_name_loses_no_raster() {
         }
     }
 }
+
+/// SWAP-60, STEP-53: each element of a `for-each` goes on for itself: where the swap leads two of them to one place, one
+/// by the name and the other one by what it holds, both go on as they do where each has a place of its own.
+#[test]
+fn an_element_goes_to_another_place_for_itself() {
+    let pictures = "(generate (vox 2 1 1) (fn [p] (+ t (float p.px.x))))";
+    for [form, other] in [
+        [
+            "(+ (prev NAME (fill (vox 2 1 1) 0.0)) t)",
+            "(+ (prev NAME (fill (vox 2 1 1) 0.0)) (* 2.0 t))",
+        ],
+        [
+            "(every-when (= t 2.0) R)",
+            "(every-when (= t 2.0) (* 3.0 R))",
+        ],
+        [
+            "(readback (sum R) 0.0 :delay 2)",
+            "(readback (mean R :else 0.0) 0.0 :delay 2)",
+        ],
+        [
+            "(sequence (repeat (let [NAME (* 2.0 R)] (stay NAME :for 0.1))))",
+            "(sequence (repeat (let [NAME (* 3.0 R)] (stay NAME :for 0.1))))",
+        ],
+    ] {
+        let named = |form: &str, name: &str| {
+            let form = form.replace("NAME", name).replace('R', pictures);
+            format!("(let [{name} {form}] {name})")
+        };
+        let [a, b, a_as_b] = [named(form, "a"), named(other, "b"), named(other, "a")];
+        let swapped = |before: &str, after: &str| {
+            let of = |last: &str| format!("(let [t (+ (prev t 0.0) 1.0)] {last})");
+            values(&format!("{}\n;; === swap 2\n{}", of(before), of(after)))
+        };
+        let together = swapped(
+            &format!("(for-each [x [1 2]] (if (< x 2) {a} {b}))"),
+            &format!("(for-each [x [1 2]] {a_as_b})"),
+        );
+        let apart = swapped(&format!("[{a} {b}]"), &format!("[{a_as_b} {b}]"));
+        let shown = |values: &[Value]| values.iter().map(shown).collect::<Vec<_>>();
+        assert_eq!(shown(&together), shown(&apart), "{form}");
+    }
+}

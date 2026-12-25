@@ -14,7 +14,6 @@ island-rasters #773
 native operator #755
 a raster that gets another size with a swap #847
 a value on the GPU found by its content in another loop #847
-a value on the GPU that a sequence held #847
 hint for a swap #827
 a hold-when at a swap #827
 states #812

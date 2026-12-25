@@ -2,7 +2,7 @@
 //! were.
 
 use super::{Running, Session, Version};
-use crate::compute::{Roots, Side, carried, ended};
+use crate::compute::{Firm, Roots, Side, carried, ended};
 use crate::part::FAULT;
 use crate::port::{Owner, Reads};
 use crate::scope::Role;
@@ -67,7 +67,7 @@ impl Session {
         let sides = [from.side(), to.side()];
         self.post.fits(sides)?;
         let mut session = Session::begin(to, self.number, self.now(), true)?;
-        let mut lost = false;
+        let mut lost = Firm::No;
         for before in &self.running {
             let mut islands = session.running.iter_mut();
             let Some(island) = islands.find(|island| island.name == before.name) else {
@@ -75,7 +75,9 @@ impl Session {
                     unreachable!("every version has main")
                 };
                 let node = from.scoped.outside.islands[index].node;
-                lost |= ended(sides[0], node, &before.cells);
+                if ended(sides[0], node, &before.cells) {
+                    lost = Firm::Yes;
+                }
                 continue;
             };
             // To the model an island that goes on over a restart has computed a tick.
@@ -90,7 +92,7 @@ impl Session {
             });
             let of_island = carried(sides, roots, &before.cells, before.exact)?;
             (island.cells, island.ticks) = (of_island.cells, before.ticks);
-            lost |= of_island.lost;
+            lost = lost.max(of_island.lost);
         }
         // The model remembers in which tick of its old clock a message reaches an island.
         session.read_by.clone_from(&self.read_by);
@@ -107,8 +109,11 @@ impl Session {
         if to.reads_messages() && session.running.iter().any(by_another) {
             return Err(FAULT);
         }
-        if !confirm && lost {
-            return Ok(None);
+        match lost {
+            _ if confirm => {}
+            Firm::Yes => return Ok(None),
+            Firm::Disputed => return Err(FAULT),
+            Firm::No => {}
         }
         let islands: Vec<Reads> = session.running.iter().map(Running::reads).collect();
         session.post.take_over(&self.post, sides, &islands)?;

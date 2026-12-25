@@ -2,12 +2,12 @@
 //! `readback` into the logic (SWAP-59). Where its type changes, or its pool comes to the CPU, it begins anew
 //! (SWAP-63, SWAP-65). What finds no place by itself may find one by its content ([`super::content`]).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 use super::content::Into;
 use super::pools::{In, MOST_WAYS, NO_CALL, WAYS};
-use super::{Key, NEW, OF_A_SEQUENCE, OLD, Pair, Swap, active, has_a_cell};
+use super::{Key, NEW, OLD, Pair, Swap, active, has_a_cell};
 use crate::column::{Column, Data};
 use crate::compute::cells::{Fading, Standing};
 use crate::compute::instances::TOP;
@@ -35,6 +35,8 @@ pub(super) struct Lying {
     pub(super) calls: usize,
     /// It lies in an element of a pool on the GPU.
     pub(super) there: bool,
+    /// Only what a sequence held that does not go on with it.
+    pub(super) rest: bool,
 }
 
 /// What a cell of the old version belongs to.
@@ -53,6 +55,7 @@ pub(super) enum Of {
 pub(super) struct Light {
     pub(super) of: Of,
     pub(super) lying: Lying,
+    pub(super) firm: Firm,
 }
 
 /// Where a value lies.
@@ -64,12 +67,13 @@ pub(super) enum Side {
     Open,
 }
 
-/// Whether something has state that a swap may not lose just so.
+/// Whether something has state that a swap may not lose just so, or loses some.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Firm {
+pub(crate) enum Firm {
     No,
-    /// By the rules it has none, but the model finds some.
-    ForTheModel,
+    /// The rules say something else than the model, or it is not told what they say. With a word that confirms the swap
+    /// it makes no difference.
+    Disputed,
     Yes,
 }
 
@@ -91,6 +95,7 @@ impl Pair {
             instance: self.instances[OLD],
             calls: self.calls[OLD],
             there: self.there[OLD],
+            rest: false,
         }
     }
 }
@@ -137,8 +142,12 @@ impl<'v> Swap<'v, '_> {
         if let Some(side) = column.and_then(told_by) {
             return side;
         }
-        let node = self.expression_of(of);
-        let is_one_of = |nodes: &HashSet<usize>| node.is_some_and(|node| nodes.contains(&node));
+        // The type of a parameter, an element and the name of a pattern is that at its leaf.
+        let node = match of {
+            Of::Name(binding) => side.scoped.bindings[binding].expression,
+            Of::Form(node) | Of::Readback(node) => node,
+        };
+        let is_one_of = |nodes: &HashSet<usize>| nodes.contains(&node);
         let keeps = matches!(role, Some(Role::Stateful { .. }));
         if is_one_of(&told.rasters) || keeps && is_one_of(&told.pools) {
             Side::There
@@ -149,12 +158,27 @@ impl<'v> Swap<'v, '_> {
         }
     }
 
-    /// The expression that gives a cell its value; none for a parameter and the name of a pattern.
+    /// The expression that gives a cell its value, or the branch in whose pattern its name stands; none for a parameter.
     fn expression_of(&self, of: Of) -> Option<usize> {
-        match of {
-            Of::Name(binding) => self.versions[OLD].origins.given(binding),
-            Of::Form(node) | Of::Readback(node) => Some(node),
-        }
+        let version = &self.versions[OLD];
+        let binding = match of {
+            Of::Name(binding) => binding,
+            Of::Form(node) | Of::Readback(node) => return Some(node),
+        };
+        version.origins.given(binding).or_else(|| {
+            let form = version.side.scoped.bindings[binding].form();
+            matches!(version.side.scoped.roles[form], Role::Branch { .. }).then_some(form)
+        })
+    }
+
+    /// Whether this is a parameter that comes back through a `readback`. The model does not follow what a call hands to it
+    /// (#857).
+    fn is_a_parameter_back(&self, of: Of) -> bool {
+        let Of::Name(binding) = of else {
+            return false;
+        };
+        let mut uses = self.versions[OLD].origins.uses(binding).iter();
+        self.expression_of(of).is_none() && uses.any(|used| self.flow.nodes[1].contains(used))
     }
 
     /// A cell of the old version finds no place.
@@ -167,9 +191,10 @@ impl<'v> Swap<'v, '_> {
         if self.looks {
             return Ok(());
         }
-        match self.is_a_loss(lying, of, column)? {
-            true => self.lost = true,
-            false => self.left.push(Light { of, lying }),
+        let firm = self.is_a_loss(lying, of, column)?;
+        self.lost = self.lost.max(firm);
+        if firm < Firm::Yes {
+            self.left.push(Light { of, lying, firm });
         }
         Ok(())
     }
@@ -180,41 +205,58 @@ impl<'v> Swap<'v, '_> {
         lying: Lying,
         of: Of,
         column: Option<&Column>,
-    ) -> Result<bool, &'static str> {
+    ) -> Result<Firm, &'static str> {
         let side = self.side_of(lying.there, of, column);
-        if side == Side::Here || !self.is_light(lying.calls, of)? {
-            return Ok(true);
+        if side == Side::Here {
+            return Ok(Firm::Yes);
         }
-        match side {
+        Ok(match self.is_light(lying.calls, of)? {
             // To the model a cell whose type is a type variable is one of the logic (#848).
-            Side::Open => Err(FAULT),
-            _ => Ok(false),
-        }
+            Firm::No if side == Side::Open || self.is_a_number(lying, of, column) => Firm::Disputed,
+            firm => firm,
+        })
     }
 
-    /// Whether the value of a cell on the GPU can not flow into the logic (SWAP-59).
-    fn is_light(&mut self, calls: usize, of: Of) -> Result<bool, &'static str> {
+    /// Whether the model takes this cell on the GPU for a number of the CPU: that of a value on the GPU without texels in
+    /// a `fill`, which it computes like the body of a kernel (#857).
+    fn is_a_number(&self, lying: Lying, of: Of, column: Option<&Column>) -> bool {
+        let side = self.versions[OLD].side;
+        let node = match of {
+            Of::Name(binding) => side.scoped.bindings[binding].name,
+            Of::Form(node) => match side.scoped.roles[node] {
+                Role::Prev { delay: None, .. } | Role::EveryWhen { .. } => node,
+                _ => return false,
+            },
+            Of::Readback(_) => return false,
+        };
+        let has_texels = column.is_some_and(|of| matches!(of.data, Data::Raster(_)));
+        if lying.there || has_texels {
+            return false;
+        }
+        let is_in_a_fill = |node: usize| {
+            let mut around = std::iter::successors(Some(node), |&node| side.tree.parent(node));
+            around.any(|node| matches!(side.scoped.roles[node], Role::Fill { .. }))
+        };
+        let calls = self.ways[OLD].calls.seen_from_outside(lying.calls);
+        calls.into_iter().chain([node]).any(is_in_a_fill)
+    }
+
+    /// Whether the value of a cell on the GPU may flow into the logic (SWAP-59).
+    fn is_light(&mut self, calls: usize, of: Of) -> Result<Firm, &'static str> {
         self.look_what_comes_back()?;
         let Some(expression) = self.expression_of(of) else {
-            // The model does not follow what a call hands to a parameter, or a `match` to its patterns.
-            let origins = &self.versions[OLD].origins;
-            let Of::Name(binding) = of else {
-                unreachable!("a form gives its value itself")
-            };
-            let uses = origins.uses(binding);
-            let nodes = &self.flow.nodes[1];
-            return match uses.iter().any(|used| nodes.contains(used)) {
-                true => Err(FAULT),
-                false => Ok(true),
-            };
+            return Ok(match self.is_a_parameter_back(of) {
+                true => Firm::Disputed,
+                false => Firm::No,
+            });
         };
         let back = self.flow.back.as_ref().expect("looked for");
         let is_back = [0, 1].map(|k| back[k].contains(&(expression, calls)));
-        match is_back {
-            [true, _] => Ok(false),
-            [false, true] => Err(FAULT),
-            _ => Ok(true),
-        }
+        Ok(match is_back {
+            [true, _] => Firm::Yes,
+            [false, true] => Firm::Disputed,
+            _ => Firm::No,
+        })
     }
 
     fn look_what_comes_back(&mut self) -> Result<(), &'static str> {
@@ -399,11 +441,11 @@ impl<'v> Swap<'v, '_> {
         }
         self.look_what_comes_back()?;
         let (firm, is_open) = self.firmest(form, form, false)?;
-        match is_open {
-            // #848, as in [`Self::is_a_loss`].
-            true if firm < Firm::Yes => Err(FAULT),
-            _ => Ok(firm),
-        }
+        // #848, as in [`Self::is_a_loss`].
+        Ok(match is_open {
+            true => firm.max(Firm::Disputed),
+            false => firm,
+        })
     }
 
     fn has_a_readback(&self) -> bool {
@@ -467,10 +509,8 @@ impl<'v> Swap<'v, '_> {
                 _ if has_a_cell(role) => None,
                 _ => continue,
             };
-            let expression = match binding {
-                Some(binding) => versions[OLD].origins.given(binding),
-                None => Some(node),
-            };
+            let of = binding.map_or(Of::Form(node), Of::Name);
+            let expression = self.expression_of(of);
             let comes_back = |k: usize| {
                 let nodes = &self.flow.nodes[k];
                 expression.is_some_and(|expression| nodes.contains(&expression))
@@ -481,11 +521,13 @@ impl<'v> Swap<'v, '_> {
                 || is_a_readback
                 || told.rasters.contains(&node)
                 || told.pools.contains(&node);
-            is_open |= told.open.contains(&node) || comes_back(0) != comes_back(1);
+            is_open |= told.open.contains(&node)
+                || comes_back(0) != comes_back(1)
+                || self.is_a_parameter_back(of);
             firm = firm.max(match lies_there && !is_a_fade && !comes_back(0) {
                 true => Firm::No,
                 // The model asks only for the loops in the same text.
-                false if called_there && !comes_back(0) => Firm::ForTheModel,
+                false if called_there && !comes_back(0) => Firm::Disputed,
                 false => Firm::Yes,
             });
         }
@@ -520,12 +562,11 @@ impl<'v> Swap<'v, '_> {
         if self.looks {
             return Ok(());
         }
-        match self.holds_firmly(form)? {
-            Firm::No => {}
-            _ if lying.there && self.is_light(lying.calls, Of::Form(bit))? => {}
-            Firm::ForTheModel => return Err(FAULT),
-            Firm::Yes => self.lost = true,
+        let mut firm = self.holds_firmly(form)?;
+        if firm > Firm::No && lying.there {
+            firm = firm.min(self.is_light(lying.calls, Of::Form(bit))?);
         }
+        self.lost = self.lost.max(firm);
         Ok(())
     }
 
@@ -633,49 +674,39 @@ impl<'v> Swap<'v, '_> {
     /// what is in the whole of the old version and not in what is left of it.
     pub(super) fn loses_what_sequences_held(&mut self) -> Result<(), &'static str> {
         let (whole, left) = (self.whole, self.from);
-        let is_there =
-            |column: Option<&Column>, lane: usize| column.is_some_and(|of| of.active[lane]);
-        for (&(instance, node), column) in &whole.values {
-            let now = left.values.get(&(instance, node));
-            let lanes = active(column);
-            let stay = lanes.iter().filter(|&&lane| is_there(now, lane)).count();
-            if stay == lanes.len() {
-                continue;
-            }
-            let of = match self.named.get(&node) {
-                Some(&binding) => Of::Name(binding),
-                None => Of::Form(node),
-            };
-            let lying = self.lying(instance);
-            let is_a_loss = self.is_a_loss(lying, of, Some(column))?;
-            match is_a_loss {
-                true => self.lost = true,
-                false if stay > 0 => return Err(OF_A_SEQUENCE),
-                false => self.left.push(Light { of, lying }),
+        let is_less = |whole: Vec<bool>, left: Vec<bool>| {
+            let mut lanes = whole.into_iter().enumerate();
+            lanes.any(|(lane, holds)| holds && left.get(lane) != Some(&true))
+        };
+        let keys = whole.values.keys().chain(whole.counts.keys());
+        let keys = keys.chain(whole.retained.keys()).chain(whole.fades.keys());
+        for at in keys.copied().collect::<BTreeSet<Key>>() {
+            if is_less(whole.lanes_at(at), left.lanes_at(at)) {
+                let of = match self.named.get(&at.1) {
+                    Some(&binding) => Of::Name(binding),
+                    None => Of::Form(at.1),
+                };
+                let lying = self.lying(at.0);
+                self.loses(lying, of, whole.values.get(&at))?;
             }
         }
         for (&(instance, node), held) in &whole.readbacks {
-            let count = |of: Option<&Held>| of.map_or(0, Held::count);
-            let now = count(left.readbacks.get(&(instance, node)));
-            if now == held.count() {
-                continue;
-            }
-            let (of, lying) = (Of::Readback(node), self.lying(instance));
-            match self.is_a_loss(lying, of, None)? {
-                true => self.lost = true,
-                false if now > 0 => return Err(OF_A_SEQUENCE),
-                false => self.left.push(Light { of, lying }),
+            let now = left.readbacks.get(&(instance, node));
+            if is_less(held.lanes(), now.map_or(Vec::new(), Held::lanes)) {
+                let lying = self.lying(instance);
+                self.loses(lying, Of::Readback(node), None)?;
             }
         }
         Ok(())
     }
 
-    /// Where what this instance of the old version holds lies.
+    /// Where what this instance of the old version holds lies that a sequence does not go on with.
     fn lying(&mut self, instance: usize) -> Lying {
         let mut lying = Lying {
             instance: TOP,
             calls: NO_CALL,
             there: false,
+            rest: true,
         };
         for (inner, call, into) in self.way_from_outside(instance) {
             match into {
@@ -726,10 +757,11 @@ impl<'v> Swap<'v, '_> {
             if super::are_called_alike(sides, nodes) {
                 return Err(SHAPES);
             }
-            return match side {
-                // #848, as in [`Self::is_a_loss`].
-                Side::Open => Err(FAULT),
-                _ => Ok(false),
+            // As in [`Self::is_a_loss`].
+            let is_disputed = side == Side::Open || self.is_a_number(pair.lying(), of, column);
+            return match is_disputed {
+                true => Err(FAULT),
+                false => Ok(false),
             };
         }
         same?;

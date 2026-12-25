@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use super::cells::Key;
+use super::cells::{Key, off};
 use super::{Task, Walk};
 use crate::column::{Column, Data};
 use crate::scope::Target;
@@ -42,15 +42,10 @@ impl Written {
         let Some(gone) = gone.get(&self.place.0) else {
             return true;
         };
-        let off = |lanes: &mut [bool]| {
-            for (lane, &gone) in lanes.iter_mut().zip(gone) {
-                *lane &= !gone;
-            }
-        };
-        off(&mut self.start.active);
+        off(&mut self.start.active, gone);
         for (_, lanes, goes) in &mut self.older {
-            off(lanes);
-            goes.iter_mut().for_each(|goes| off(&mut goes.active));
+            off(lanes, gone);
+            goes.iter_mut().for_each(|goes| off(&mut goes.active, gone));
         }
         self.start.active.contains(&true)
     }
@@ -61,11 +56,50 @@ impl Held {
         self.start.iter_mut().chain(self.older.iter_mut().flatten())
     }
 
-    /// How many values it holds.
-    pub(super) fn count(&self) -> usize {
-        let columns = self.start.iter().chain(self.older.iter().flatten());
-        let held = columns.map(|of| of.active.iter().filter(|&&on| on).count());
-        held.sum()
+    /// The lanes in which it holds something: a start value at least.
+    pub(super) fn lanes(&self) -> Vec<bool> {
+        self.start
+            .as_ref()
+            .map_or(Vec::new(), |of| of.active.clone())
+    }
+
+    /// The lanes in which it holds what it read before the last tick.
+    pub(super) fn lanes_of_older(&self) -> Vec<bool> {
+        let mut out = vec![false; self.lanes().len()];
+        for column in self.older.iter().flatten() {
+            for (out, &is_there) in out.iter_mut().zip(&column.active) {
+                *out |= is_there;
+            }
+        }
+        out
+    }
+
+    /// What it holds in these lanes is there no more.
+    pub(super) fn leave(&mut self, lanes: &[bool]) {
+        for column in self.columns() {
+            off(&mut column.active, lanes);
+        }
+    }
+
+    /// What the other one holds, which is in other lanes, comes to it.
+    pub(super) fn join(&mut self, other: Held) {
+        let lanes = other.lanes();
+        if let Some(start) = other.start {
+            Column::keep(&mut self.start, start);
+        }
+        let places = self.older.len().max(other.older.len());
+        self.older.resize_with(places, || None);
+        for (mine, theirs) in self.older.iter_mut().zip(other.older) {
+            if let Some(theirs) = theirs {
+                Column::keep(mine, theirs);
+            }
+        }
+        self.next.resize(self.next.len().max(other.next.len()), 0);
+        for (lane, next) in other.next.into_iter().enumerate() {
+            if lanes.get(lane) == Some(&true) {
+                self.next[lane] = next;
+            }
+        }
     }
 
     /// From now on it looks so many ticks back instead of `before` (GPU-57); whether something falls away with that.

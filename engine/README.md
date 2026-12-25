@@ -409,11 +409,9 @@ the devices say themselves which one it is, as `device`. The reasons are:
   `TouchPoint`;
 - `states` (#812), `timeline` (#813), `lettering` (#828), and `stereo` and `sound-types` (#829): the forms of
   `94-states` and `95-timeline`, the names of `96-lettering`, a `Stereo` and what else `97-stereo` brings;
-- `a raster that gets another size with a swap`, `a value on the GPU found by its content in another loop` and `a value on
-  the GPU that a sequence held` (#847): the new version gives a raster in a cell another size, or the engine does not see
-  that it stays as it was (SWAP-64); the content of a cell leads into a `for-each` that the swap did not find for the one
-  around it, or into a sequence that goes on (SWAP-60); and in some elements of a `for-each` a sequence goes on with a
-  raster that a name between its steps holds, and in others it begins anew;
+- `a raster that gets another size with a swap` and `a value on the GPU found by its content in another loop` (#847): the
+  new version gives a raster in a cell another size, or the engine does not see that it stays as it was (SWAP-64); and
+  the content of a cell leads into a `for-each` that the swap did not find for the one around it (SWAP-60);
 - `hint for a swap` (#827): what a `Moved` or a `Keep` tells a swap (SWAP-35 to SWAP-52, SWAP-56, SWAP-67);
 - `a hold-when at a swap` (#827): a swap that puts one `hold-when` or `try` with `:hold` around another, or takes it
   away (SWAP-53);
@@ -425,7 +423,10 @@ the devices say themselves which one it is, as `device`. The reasons are:
   `src/compute/swap/mod.rs`, `src/session/swap.rs` and `src/module.rs`. So it is, for one, where a swap changes the
   clock of an island and an island reads (#735), brings back a port that was gone, gives a module another place in the
   program or another name, or takes over the cell of an operator whose type variable stands for another type now
-  (SWAP-11, #837), or for a raster, which the model takes for state of the logic (SWAP-58, SWAP-59, #848); where it
+  (SWAP-11, #837), or for a raster, which the model takes for state of the logic (SWAP-58, SWAP-59, #848); where a
+  `readback` reads a name after a swap and its own expression before it, or the other way round, and what it read before
+  comes back, and where a cell in the value of a `fill`, or a `prev` that a parameter leads to the logic, goes away
+  without the word `confirm` (SWAP-58, SWAP-59, SWAP-63, #857); where it
   hangs on a function whether the body of an `every-when` runs again after a swap, and the model loses that function, as
   in `(id (id f))` or behind a `Some`, or counts one that nobody calls (EVERY-20, EVERY-25, #837;
   `src/compute/swap/called.rs` follows them as the rules say, `handed.rs` as the model does); and in a program of
