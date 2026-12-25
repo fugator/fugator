@@ -215,6 +215,22 @@ fn a_long_text_for_each_element_comes_to_a_limit() {
         ("(starts-with? s s)", "more steps than the engine counts"),
         ("(parse-int s)", "more steps than the engine counts"),
         ("(parse-float s)", "more steps than the engine counts"),
+        ("{s i}", "more steps than the engine counts"),
+        ("(put {\"a\" 1} s i)", "more steps than the engine counts"),
+        (
+            "(from-entries [(pair s i)])",
+            "more steps than the engine counts",
+        ),
+        ("(get {\"a\" 1} s)", "more steps than the engine counts"),
+        (
+            "(group-by [i] (fn [k] s))",
+            "more steps than the engine counts",
+        ),
+        ("(hash (pair s i))", "more steps than the engine counts"),
+        (
+            "(= (pair s i) (pair s i))",
+            "more steps than the engine counts",
+        ),
     ] {
         // In the tick in which the text has four million bytes.
         let last = format!("(count (for-each [i (range 30000)] {each}))");

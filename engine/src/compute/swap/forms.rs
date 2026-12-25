@@ -18,7 +18,7 @@ use super::slower::Slower;
 use super::structure::{self, Origins, Sure};
 use super::{NEW, OLD, Side};
 use crate::part::FAULT;
-use crate::read::is_of_a_hold;
+use crate::read::{apart, is_of_a_hold};
 use crate::scope::{Role, Target};
 use crate::stateful::Stateful;
 
@@ -376,23 +376,55 @@ impl<'v> Found<'v> {
         bodies: [Rc<Body<'v>>; 2],
         by_module: bool,
         is_between: bool,
-    ) -> Result<Found<'v>, &'static str> {
+    ) -> Found<'v> {
         let mut out = Found {
             bodies,
             forms: Err(FAULT),
             calls: Err(FAULT),
             by_module,
         };
+        let forms = match out.forms_inside(codes, versions, is_between) {
+            Ok(forms) => forms,
+            Err(reason) => {
+                (out.forms, out.calls) = (Err(reason), Err(reason));
+                return out;
+            }
+        };
+        let pairs = forms.pairs(codes, versions, is_between);
+        // No instance of a call lies there: a sequence computes each expression in one of its own.
+        if !is_between {
+            out.calls = match &pairs {
+                Ok(pairs) => out.found_calls(codes, versions, &forms, pairs),
+                Err(reason) => Err(reason),
+            };
+        }
+        out.forms = pairs.map(|pairs| {
+            let pairs = forms.all[OLD].iter().zip(&pairs.to);
+            let pairs = pairs.filter_map(|(form, to)| Some((form, forms.all[NEW][(*to)?].place)));
+            pairs
+                .map(|(form, there)| ((form.place, form.kind), there))
+                .collect()
+        });
+        out
+    }
+
+    /// The forms of both bodies, and what tells one from another.
+    fn forms_inside(
+        &self,
+        codes: &mut Codes,
+        versions: [&Version<'v>; 2],
+        is_between: bool,
+    ) -> Result<Forms<'v>, &'static str> {
         let (mut all, mut unnamed) = ([Vec::new(), Vec::new()], [Vec::new(), Vec::new()]);
         let mut classes = HashMap::new();
         for side in [OLD, NEW] {
             let version = versions[side];
-            for (k, place) in out.bodies[side].inside() {
-                let kinds = version.kinds(&out.bodies[side], k, by_module);
+            for (k, place) in self.bodies[side].inside() {
+                let kinds = version.kinds(&self.bodies[side], k, self.by_module);
                 if kinds.is_empty() {
                     continue;
                 }
-                let bound = out.bound(side, place.bound)?;
+                let bound = self.bound(side, place.bound)?;
                 let node = place.node;
                 let code = &version.code;
                 let masked = match is_between && !version.steps.is_empty() {
@@ -410,30 +442,21 @@ impl<'v> Found<'v> {
                 }
             }
         }
-        let bodies = out.bodies.each_ref().map(|body| &**body);
-        let forms = Forms::of(versions, bodies, all, unnamed);
-        let pairs = forms.pairs(codes, versions, is_between);
-        // No instance of a call lies there: a sequence computes each expression in one of its own.
-        if !is_between {
-            out.calls = match &pairs {
-                Ok(pairs) => out.found_calls(codes, versions, &forms, pairs)?,
-                Err(reason) => Err(reason),
-            };
-        }
-        out.forms = pairs.map(|pairs| {
-            let pairs = forms.all[OLD].iter().zip(&pairs.to);
-            let pairs = pairs.filter_map(|(form, to)| Some((form, forms.all[NEW][(*to)?].place)));
-            pairs
-                .map(|(form, there)| ((form.place, form.kind), there))
-                .collect()
-        });
-        Ok(out)
+        let bodies = self.bodies.each_ref().map(|body| &**body);
+        Ok(Forms::of(versions, bodies, all, unnamed))
     }
 
     /// The spot in the new body of a name that the old one binds at this spot: the same, or that of the
     /// same name where each body binds it once (SWAP-08, SWAP-10). Of the names with a cell alone or of
     /// all.
     fn spot(&self, spot: Spot<'v>, of: Names) -> Result<Option<Spot<'v>>, &'static str> {
+        if [Some(spot.name), spot.outer]
+            .into_iter()
+            .flatten()
+            .any(apart::is_a_pair)
+        {
+            return Err(apart::UNNAMED);
+        }
         let [old, new] = &self.bodies;
         if !new.binders(spot, of).is_empty() {
             return Ok(Some(spot));
@@ -461,7 +484,7 @@ impl<'v> Found<'v> {
         versions: [&Version<'v>; 2],
         forms: &Forms<'v>,
         pairs: &Pairs,
-    ) -> Result<Result<HashMap<usize, usize>, &'static str>, &'static str> {
+    ) -> Result<HashMap<usize, usize>, &'static str> {
         let (mut calls, mut unnamed) = ([Vec::new(), Vec::new()], [Vec::new(), Vec::new()]);
         let mut classes = HashMap::new();
         for side in [OLD, NEW] {
@@ -494,12 +517,12 @@ impl<'v> Found<'v> {
         let found = alike::paired(codes, versions, false, lists, at_home, |texts| {
             calls_by(&calls, &unnamed, texts)
         });
-        Ok(found.map(|pairs| {
+        found.map(|pairs| {
             let found = unnamed[OLD].iter().zip(&pairs.to);
             found
                 .filter_map(|(call, to)| Some((call.node, unnamed[NEW][(*to)?].node)))
                 .collect()
-        }))
+        })
     }
 
     /// The `for-each` or the call of the new version that takes over the instance of this one.

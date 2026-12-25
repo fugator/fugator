@@ -6,7 +6,6 @@
 
 use super::{Context, Frame, Role, Scoped, Step, Target, Walk};
 use crate::leaf::{self, Kind};
-use crate::part;
 use crate::read::Item;
 
 /// A `for-each` as it is written.
@@ -44,10 +43,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                     parts.pairs.push((name, value));
                     continue;
                 }
-                None if self.tree.takes_apart(name) => {
-                    parts.pairs.push((name, value));
-                    continue;
-                }
                 Some((Kind::Keyword, ":index")) => &mut parts.index,
                 Some((Kind::Keyword, ":key")) => &mut parts.key,
                 Some((Kind::Keyword, ":wrap")) => &mut parts.wrap,
@@ -69,13 +64,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         let Some(parts) = self.each_parts(children) else {
             return self.broken(node, "E-FORM-03", &[], context);
         };
-        if parts
-            .pairs
-            .iter()
-            .any(|&(name, _)| self.leaf(name).is_none())
-        {
-            return self.is_lacking(node, part::TAKEN_APART);
-        }
         // EACH-04 knows no other value of `:wrap`.
         if parts.wrap.is_some_and(|k| self.leaf(k) != Some("true")) {
             return self.broken(node, "E-FORM-03", &[], context);
@@ -116,7 +104,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let frame = self.frames.len();
         // EACH-40: each later binder of a name has a finding.
-        let names = self.parameters(node, &binders, frame);
+        let names = self.parameters(node, &binders, body[0], frame);
         self.frames.push(Frame {
             ready: usize::MAX,
             names,

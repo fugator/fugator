@@ -550,6 +550,10 @@ impl<'t, 'a> Checker<'t, 'a> {
             let of = self.declared(of);
             self.vertex(of, *node, false);
         }
+        for (of, node) in &self.scoped.keys {
+            let of = self.declared(of);
+            self.key(of, *node);
+        }
         // The definitions, those of the operators before those of the instances.
         let defops = 0..self.scoped.defops.len();
         let has_a_body = |&k: &usize| self.scoped.defops[k].method.is_none();
@@ -601,10 +605,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                     self.of[id] = Some(of);
                     self.seen.push(id);
                 }
-                Step::Bind(expression) => {
-                    let of = self.typ(expression);
-                    self.bind(expression, of);
-                }
+                Step::Bind(expression) => self.bind_value(expression),
                 Step::Named(node, used) => {
                     let of = self.name(node, used);
                     self.of[node] = Some(of);
@@ -740,6 +741,11 @@ impl<'t, 'a> Checker<'t, 'a> {
                 scale,
             } => [*picture, *strength].into_iter().chain(*scale).collect(),
             Role::List(items) | Role::Stateful { args: items, .. } => items.clone(),
+            // First its keys, and then its values.
+            Role::Map(items) => {
+                let of = |side: usize| items.iter().copied().skip(side).step_by(2);
+                of(0).chain(of(1)).collect()
+            }
             Role::Operation { args, options, .. } => {
                 let mut parts = args.clone();
                 parts.extend(options.iter().map(|&(_, value)| value));
@@ -882,6 +888,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Vector { of, parts } => self.vector(id, *of, parts),
             Role::Generic { of, args } => self.generic(id, *of, args),
             Role::List(items) => self.list_of(id, items),
+            Role::Map(items) => self.map_of(id, items),
             Role::Stateful { of, args, .. } => self.stateful(id, *of, args),
             Role::Empty(of) => {
                 let element = self.declared(of);
@@ -984,8 +991,8 @@ impl<'t, 'a> Checker<'t, 'a> {
     }
 
     /// The type a signature or a definition names. It is not deep.
-    fn declared(&mut self, of: &Declared) -> Type {
-        match of {
+    fn declared(&mut self, declared: &Declared) -> Type {
+        match declared {
             Declared::Int => INT,
             Declared::Float => FLOAT,
             Declared::Bool => BOOL,
@@ -1006,6 +1013,14 @@ impl<'t, 'a> Checker<'t, 'a> {
             Declared::Option(of) => {
                 let held = self.declared(of);
                 self.option(held)
+            }
+            Declared::Pair(of) | Declared::Map(of) => {
+                let parts = [0, 1].map(|k| self.declared(&of[k]));
+                let name = match declared {
+                    Declared::Pair(_) => Name::Pair,
+                    _ => Name::Map,
+                };
+                self.types.made(name, &parts)
             }
             Declared::Events(of) => {
                 let element = self.declared(of);
@@ -1060,14 +1075,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// What a call gives whose arguments do not fit.
     fn of_a_miscalled(&mut self, given: &Given, args: &[usize]) -> Type {
         match given {
-            Given::List | Given::Option | Given::Float
-                if args.iter().any(|&arg| self.types.is_any(self.typ(arg))) =>
-            {
-                ANY
-            }
-            Given::List => self.types.list(ANY),
-            Given::Option => self.option(ANY),
-            Given::Float => FLOAT,
+            Given::Generic(of) => self.of_a_wrong_generic(*of, args),
             Given::Bool => BOOL,
             Given::Unit => UNIT,
             Given::Camera => self.type_of_a_camera(),
@@ -1536,6 +1544,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         while !self.types.is_large() {
             for k in std::mem::take(&mut self.unmet.changed) {
                 let own = self.own[self.names[k]].expect("it has a type of its own");
+                self.types.shorten(own);
                 match self.types.first_open(own) {
                     _ if !self.unmet.open.contains(&k) => {}
                     Some(v) => self.unmet.by.entry(v).or_default().push(k),

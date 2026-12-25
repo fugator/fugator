@@ -442,6 +442,21 @@ pub(crate) enum Generic {
     /// `(find xs p)` and `(find-last xs p)` (LIB-54, LIB-55).
     Find,
     FindLast,
+    /// `(pair a b)` (DATA-02).
+    Pair,
+    /// `(get m k)` (DATA-12).
+    Get,
+    /// `(entries m)`, `(keys m)` and `(values m)` (DATA-13, DATA-17, DATA-18).
+    Entries,
+    Keys,
+    Values,
+    /// `(put m k v)` and `(remove m k)` (DATA-41, DATA-42).
+    Put,
+    Remove,
+    /// `(from-entries ps)` (DATA-43).
+    FromEntries,
+    /// `(group-by xs f)` (DATA-15).
+    GroupBy,
     /// `(points c)` and `(length-of c)` of a curve (DATA-39, DATA-40).
     Points,
     LengthOf,
@@ -468,6 +483,15 @@ impl Generic {
             "drop-last" => Generic::DropLast,
             "find" => Generic::Find,
             "find-last" => Generic::FindLast,
+            "pair" => Generic::Pair,
+            "get" => Generic::Get,
+            "entries" => Generic::Entries,
+            "keys" => Generic::Keys,
+            "values" => Generic::Values,
+            "put" => Generic::Put,
+            "remove" => Generic::Remove,
+            "from-entries" => Generic::FromEntries,
+            "group-by" => Generic::GroupBy,
             "points" => Generic::Points,
             "length-of" => Generic::LengthOf,
             _ => return None,
@@ -492,6 +516,10 @@ impl Generic {
             | Generic::Last
             | Generic::Flatten
             | Generic::DropLast
+            | Generic::Entries
+            | Generic::Keys
+            | Generic::Values
+            | Generic::FromEntries
             | Generic::Points
             | Generic::LengthOf => 1,
             Generic::OrElse
@@ -499,8 +527,12 @@ impl Generic {
             | Generic::Take
             | Generic::TakeLast
             | Generic::Find
-            | Generic::FindLast => 2,
-            Generic::UpdateWhere => 3,
+            | Generic::FindLast
+            | Generic::Pair
+            | Generic::Get
+            | Generic::Remove
+            | Generic::GroupBy => 2,
+            Generic::UpdateWhere | Generic::Put => 3,
         }
     }
 
@@ -514,25 +546,58 @@ impl Generic {
                 | Generic::Last
                 | Generic::Find
                 | Generic::FindLast
+                | Generic::Get
         )
     }
 
-    /// Whether it gives a list.
-    pub(crate) fn gives_a_list(self) -> bool {
-        !self.gives_an_option() && !matches!(self, Generic::OrElse | Generic::LengthOf)
+    /// Whether it is one over pairs or maps (`85-data`): these take no events in the place of a list, nor anywhere
+    /// else.
+    pub(crate) fn is_of_pairs(self) -> bool {
+        self == Generic::Pair || self == Generic::Get || self.is_made_anew()
+    }
+
+    /// Whether it makes a collection, as `entries` does and `take`, which gives a part of one, does not (GPU-29).
+    pub(crate) fn is_made_anew(self) -> bool {
+        matches!(
+            self,
+            Generic::Entries
+                | Generic::Keys
+                | Generic::Values
+                | Generic::Put
+                | Generic::Remove
+                | Generic::FromEntries
+                | Generic::GroupBy
+        )
     }
 
     /// Whether it goes over a collection or the vertices of a curve (INCR-17): `first` and `last` take one
-    /// element.
+    /// element, `get` one entry.
     pub(crate) fn goes_over_a_collection(self) -> bool {
-        self.gives_a_list() || matches!(self, Generic::Find | Generic::FindLast | Generic::LengthOf)
+        self.is_made_anew()
+            || matches!(
+                self,
+                Generic::RemoveWhere
+                    | Generic::UpdateWhere
+                    | Generic::Flatten
+                    | Generic::Take
+                    | Generic::TakeLast
+                    | Generic::DropLast
+                    | Generic::Find
+                    | Generic::FindLast
+                    | Generic::Points
+                    | Generic::LengthOf
+            )
     }
 
     /// Whether it calls a function with each element of its list.
     pub(crate) fn has_delegate(self) -> bool {
         matches!(
             self,
-            Generic::RemoveWhere | Generic::UpdateWhere | Generic::Find | Generic::FindLast
+            Generic::RemoveWhere
+                | Generic::UpdateWhere
+                | Generic::Find
+                | Generic::FindLast
+                | Generic::GroupBy
         )
     }
 }
