@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::{Binding, CORE_FORMS, Context, Frame, Role, Scoped, Step, Use, Walk};
 use crate::leaf::{self, Kind};
+use crate::part;
 use crate::read::Tree;
 
 /// The pairs of name and expression of a `let`, and its body.
@@ -28,6 +29,20 @@ impl Scoped {
     pub(crate) fn expression_of(&self, tree: &Tree<'_>, node: usize) -> Option<usize> {
         let text = tree.leaf(node)?;
         self.let_by(node).filter(|_| leaf::kind(text) == Kind::Name)
+    }
+
+    /// The value of the `match` whose pattern binds the name at this leaf.
+    pub(crate) fn matched_by(&self, tree: &Tree<'_>, node: usize) -> Option<usize> {
+        let Role::Name(used) = self.roles[node] else {
+            return None;
+        };
+        let is_a_name = leaf::kind(tree.leaf(node)?) == Kind::Name;
+        match self.roles[self.bindings[self.uses[used].binding].form] {
+            Role::Branch {
+                value, fade: None, ..
+            } if is_a_name => Some(value),
+            _ => None,
+        }
     }
 
     /// The expression that a `let` binds to the name at this leaf, or to that before the first point of the
@@ -154,7 +169,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         let entries = self.square(*vector)?;
         let (pairs, rest) = entries.as_chunks();
-        let is_named = |&[name, _]: &[usize; 2]| self.tree.is_name_or_blank(name);
+        let is_named = |&[name, _]: &[usize; 2]| {
+            self.tree.is_name_or_blank(name) || self.tree.takes_apart(name)
+        };
         if body.is_empty() || !rest.is_empty() || !pairs.iter().all(is_named) {
             return None;
         }
@@ -171,6 +188,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         let Some(Parts { pairs, body }) = self.parts(children) else {
             return self.broken(node, "E-FORM-03", &[], context);
         };
+        if pairs.iter().any(|&(name, _)| self.leaf(name).is_none()) {
+            return self.is_lacking(node, part::TAKEN_APART);
+        }
         let frame = self.frames.len();
         let mut names = Vec::new();
         let mut before = HashSet::new();

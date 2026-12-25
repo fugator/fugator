@@ -1,32 +1,42 @@
 //! Calls of the eight operators (`20-expressions`), lane by lane; over a raster they are lifted
-//! (`compute/lifted.rs`), and over vectors they compute per component.
+//! (`compute/lifted.rs`), and over vectors and colours they compute per component.
 
 use std::rc::Rc;
 
-use super::Walk;
-use super::cells::Key;
+use super::components::over_all;
+use super::composed::over_lanes;
 use super::library;
 use super::lifted::Texel;
+use super::mixing::Way;
 use super::time::over_times;
+use super::{Key, Walk};
 use crate::arithmetic;
 use crate::column::{Column, Data, Names};
+use crate::library::Head;
 use crate::op::Op;
 
 impl Walk<'_, '_, '_> {
     pub(super) fn compute_operator(
         &mut self,
-        (instance, id): Key,
+        at: Key,
+        nodes: &[usize],
         op: Op,
         active: Vec<bool>,
     ) -> Result<Column, &'static str> {
-        let nodes = self.arguments(id);
-        if let Some(rasters) =
-            self.over_rasters(&Texel::Operator(op), (instance, nodes), &active)?
-        {
+        let instance = at.0;
+        if let Some(mean) = self.all_mixed(at) {
+            return Ok(Column::new(mean, active));
+        }
+        let texel = match self.way_of_the_texels(at) {
+            Way::Library => Texel::Operator(op),
+            way => Texel::Mixed(way),
+        };
+        if let Some(rasters) = self.over_rasters(&texel, (instance, nodes), &active)? {
             return Ok(rasters);
         }
         let data = |k: usize| &self.computed((instance, k)).data;
-        let text = nodes.iter().map(|&k| data(k).text()).sum();
+        let text = nodes.iter().map(|&k| data(k).text());
+        let text = text.fold(0, usize::saturating_add);
         self.more_steps(text)?;
         let args = nodes.iter().map(|&k| self.computed((instance, k)));
         let args: Vec<&Column> = args.collect();
@@ -37,8 +47,24 @@ impl Walk<'_, '_, '_> {
 /// An operator over its arguments, lane by lane; a lane that does not compute keeps a value of no
 /// meaning.
 pub(super) fn apply(op: Op, args: &[&Column], active: Vec<bool>) -> Column {
-    let vector = args.iter().find_map(|arg| arg.data.vector());
-    if let Some(names) = vector.filter(|_| op != Op::Equal) {
+    if let Op::Library(head) = op
+        && head.is_composed()
+    {
+        return over_lanes(head, args, &active);
+    }
+    if let Op::Library(head) = op
+        && !head.is_per_component()
+    {
+        let args: Vec<&Data> = args.iter().map(|arg| &arg.data).collect();
+        return Column::new(over_all(head, &args, active.len()), active);
+    }
+    // A record after `(derive Lerp …)` mixes field by field (IFACE-28), as a vector does.
+    let mixes = matches!(op, Op::Library(Head::Mix | Head::Lerp));
+    let parts = args.iter().find_map(|arg| match &arg.data {
+        Data::Record(of) if mixes => Some(of.names()),
+        data => data.vector(),
+    });
+    if let Some(names) = parts.filter(|_| op != Op::Equal) {
         return per_component(names, args, active, |args, active| apply(op, args, active));
     }
     if let Op::Library(head) = op {
@@ -54,7 +80,8 @@ pub(super) fn apply(op: Op, args: &[&Column], active: Vec<bool>) -> Column {
             (Data::Int(a), Data::Int(b)) => zip(a, b, |a, b| a < b),
             // NUM-18: less by IEEE 754.
             (Data::Float(a), Data::Float(b)) => zip(a, b, |a, b| a < b),
-            _ => unreachable!("the checker passes < only for numbers"),
+            // IFACE-21, IFACE-23, IFACE-24.
+            (a, b) => a.less(b, active.len()),
         }),
         (Op::Subtract, Data::Int(a)) if args.len() == 1 => {
             Data::Int(a.iter().map(|&x| arithmetic::negate(x)).collect())
@@ -103,8 +130,8 @@ pub(super) fn apply(op: Op, args: &[&Column], active: Vec<bool>) -> Column {
     Column::new(data, active)
 }
 
-/// What this gives over vectors: for each component by itself, a number beside them with each (LIB-33,
-/// LIB-34).
+/// What this gives over vectors, colours or records: for each component by itself, a number beside them with
+/// each (LIB-33, LIB-34, LIB-43).
 fn per_component(
     names: &Rc<Names>,
     args: &[&Column],
@@ -113,12 +140,13 @@ fn per_component(
 ) -> Column {
     let mut finite = vec![true; active.len()];
     let components = (0..names.parts.len()).map(|k| {
-        let args = args.iter().map(|arg| match arg.data.vector() {
-            Some(_) => Column {
-                data: arg.data.fields()[k].clone(),
-                ..(*arg).clone()
+        let args = args.iter().map(|arg| match &arg.data {
+            Data::Record(of) => Column {
+                data: of.fields()[k].clone(),
+                active: arg.active.clone(),
+                finite: arg.finite.clone(),
             },
-            None => (*arg).clone(),
+            _ => (*arg).clone(),
         });
         let args: Vec<Column> = args.collect();
         let args: Vec<&Column> = args.iter().collect();

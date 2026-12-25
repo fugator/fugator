@@ -15,7 +15,7 @@ use crate::scope::Target;
 const VALUE: usize = 16;
 
 /// What a `readback` holds between two ticks beside the cell of what it reads.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Held {
     /// Its start value, computed in the first tick of its context (GPU-59).
     pub(super) start: Option<Column>,
@@ -34,6 +34,26 @@ pub(super) struct Written {
     older: Vec<(usize, Vec<bool>, Option<Column>)>,
     /// How many places the circle has.
     places: usize,
+}
+
+impl Written {
+    /// Whether it still writes anything once these lanes, by the instance they are in, are gone.
+    pub(super) fn without(&mut self, gone: &BTreeMap<usize, Vec<bool>>) -> bool {
+        let Some(gone) = gone.get(&self.place.0) else {
+            return true;
+        };
+        let off = |lanes: &mut [bool]| {
+            for (lane, &gone) in lanes.iter_mut().zip(gone) {
+                *lane &= !gone;
+            }
+        };
+        off(&mut self.start.active);
+        for (_, lanes, goes) in &mut self.older {
+            off(lanes);
+            goes.iter_mut().for_each(|goes| off(&mut goes.active));
+        }
+        self.start.active.contains(&true)
+    }
 }
 
 impl Held {
@@ -89,7 +109,7 @@ impl Walk<'_, '_, '_> {
             };
             needs.push(Task {
                 at: (instance, start),
-                active,
+                active: active.into(),
             });
         }
         needs

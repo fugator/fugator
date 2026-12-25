@@ -760,7 +760,7 @@ class Run:
     slower: dict = field(default_factory=dict)    # path of an every-when that runs in this tick -> tick-dt in its body (44-every-when)
     size: tuple = None                            # the reference size of the island, where the run names one (chapter 67)
     on_gpu: bool = False                          # does a GPU body compute: then a value on the GPU is its texel (chapter 67)
-    calls: tuple = ()                             # the places of the instances around this one, the outermost first (chapter 53)
+    calls: tuple = ()                             # the places of the instances around this one, the outermost first; more than PURE-30 allows, only those in a circle
     lost: list = field(default_factory=list)      # the errors of what stands before the last expression of a body (FAIL-04; chapter 91 asks)
 
 
