@@ -570,6 +570,9 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         first.extend(&scoped.blanks);
         let mut from = From::new();
         let (mut unsaid, mut circles) = (Vec::new(), Vec::new());
+        // The model takes a case that the program defines for what a parameter calls.
+        let is_built = |role: &Role| matches!(*role, Role::Case { of, .. } if of < scoped.option);
+        let built = scoped.all(is_built);
         for (node, role) in scoped.roles.iter().enumerate() {
             let blends = |pair: &[usize]| {
                 tree.leaf(pair[0]) == Some(":blend") && tree.keyword(pair[1]).is_none()
@@ -614,11 +617,11 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
             }
         }
         self.first_values(&mut from, &mut unsaid);
-        let of_the_model = self.spread(first.iter().copied(), &from);
+        let of_the_model = self.spread(first.iter().chain(&built).copied(), &from);
         for &(part, node) in &unsaid {
             from.entry(part).or_default().push(node);
         }
-        let of_the_rules = match unsaid.is_empty() && circles.is_empty() {
+        let of_the_rules = match unsaid.is_empty() && circles.is_empty() && built.is_empty() {
             true => of_the_model.clone(),
             false => self.spread(first.into_iter().chain(circles), &from),
         };

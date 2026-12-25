@@ -86,12 +86,13 @@ impl<'t> Walk<'t, '_, '_> {
         active: &[bool],
     ) -> Result<bool, &'static str> {
         let (instance, id) = at;
+        // A default lies in the code of the operator, which another instance may not hold.
         let missing = |(k, &arg): (usize, &usize)| {
-            let is_there = match self.lacks_any && !self.reads_the_argument(id, defop, k) {
-                true => self.is_done((instance, arg), active),
-                false => self.has((instance, arg), active),
-            };
-            !is_there && !self.scoped.is_default(arg)
+            !self.scoped.is_default(arg)
+                && match self.lacks_any && !self.reads_the_argument(id, defop, k) {
+                    true => !self.is_done((instance, arg), active),
+                    false => !self.has((instance, arg), active),
+                }
         };
         if args.iter().enumerate().any(missing) {
             return Ok(false);
