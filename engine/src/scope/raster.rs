@@ -1,17 +1,21 @@
 //! Rasters (`67-rasters`): the forms `rel`, `vox`, `pixels`, `size-of`, `generate`, `fill`, `select`, `texel`
-//! and `sample`, and the findings on them that need no types: a `(rel k)` without a size of reference
-//! (RASTER-17), and a size at the head of an island (RASTER-67, RASTER-68). State in a delegate (RASTER-14)
+//! and `sample`, and the findings on them that need no types: a `(rel k)` or a target without a size of
+//! reference (RASTER-17, DRAW-22), and a size at the head of an island (RASTER-67, RASTER-68). State in a delegate (RASTER-14)
 //! finds [`super::purity`], what is wrong with their types the checker (`check/raster.rs`).
 
-use super::{Given, Role, Walk};
+use super::device::is_an_output;
+use super::{Given, Role, Says, Walk, rates};
 use crate::Size;
-use crate::effect::head_of;
 use crate::leaf::{self, Kind};
+use crate::part;
 use crate::read::{Bracket, Item};
 use crate::reading::{Edge, Filter};
 
 /// The box of the model for options that no text names.
 pub(crate) const SIGNATURES: &str = "raster-signatures";
+
+/// The reason to stop where `main` has the size of an output that nobody says.
+pub(crate) const OUTPUT_SIZE: &str = "output-size";
 
 impl<'t, 'a> Walk<'t, 'a> {
     /// `(rel k)`, `(vox x y z)`, `(pixels x y)`, `(size-of r)`, `(generate size delegate)`, `(fill size value)`,
@@ -67,18 +71,31 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// The edge rule (RASTER-42) and the filter (RASTER-48) that a `texel` or a `sample` writes; none for one
-    /// that no text names ([`SIGNATURES`]).
-    fn reading(&self, head: &str, options: &[(usize, usize)]) -> (Option<Edge>, Option<Filter>) {
-        let written = |word: &str| {
+    /// that no text names: a run stops there ([`SIGNATURES`]) as soon as it reads a texel.
+    fn reading(
+        &mut self,
+        head: &str,
+        options: &[(usize, usize)],
+    ) -> (Option<Edge>, Option<Filter>) {
+        let value = |word: &str| {
             let option = options.iter().find(|of| self.leaf(of.0) == Some(word));
-            option.map(|&(_, value)| self.leaf(value).unwrap_or_default())
+            option.map(|of| of.1)
         };
-        let edge = written(":edge").map_or(Some(Edge::Clamp), Edge::of);
-        let filter = match (head, written(":filter")) {
+        let [at_edge, at_filter] = [":edge", ":filter"].map(value);
+        let word = |value: usize| self.leaf(value).unwrap_or_default();
+        let edge = at_edge.map_or(Some(Edge::Clamp), |value| Edge::of(word(value)));
+        let filter = match (head, at_filter) {
             ("sample", None) => Some(Filter::Linear),
-            ("sample", Some(word)) => (word == ":nearest").then_some(Filter::Nearest),
+            ("sample", Some(value)) => (word(value) == ":nearest").then_some(Filter::Nearest),
             _ => Some(Filter::None),
         };
+        let unnamed = [
+            at_edge.filter(|_| edge.is_none()),
+            at_filter.filter(|_| filter.is_none()),
+        ];
+        if let Some(first) = unnamed.into_iter().flatten().min() {
+            self.out.stops_at(first, SIGNATURES);
+        }
         (edge, filter)
     }
 
@@ -127,20 +144,35 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// RASTER-17, RASTER-64: without a size of reference each `(rel k)` that `main` measures has a finding, but
-    /// none that another island reaches, or that stands in an operator which `main` does not reach.
+    /// RASTER-17, RASTER-64, DRAW-22: without a size of reference each `(rel k)` that `main` measures has a
+    /// finding, and each target that takes it, but none that another island reaches, or that stands in an operator
+    /// which `main` does not reach. An output gives `main` the size of its device (RASTER-16), and where nobody says
+    /// that one, a run stops at the first of them ([`OUTPUT_SIZE`]).
     fn without_a_size(&mut self) {
-        let is_without = match self.out.size {
-            Size::Of(..) => false,
-            Size::Without => true,
-            // An output gives `main` the size of its device (RASTER-16).
-            Size::Unknown => !self.has_an_output(),
+        let (is_without, is_unsaid) = match self.out.size {
+            Size::Of(..) => (false, false),
+            Size::Without => (true, false),
+            Size::Unknown => {
+                let has_an_output = self.has_an_output();
+                (!has_an_output, has_an_output)
+            }
         };
-        if !is_without {
+        self.misread_as_a_drawing(is_without);
+        let mut each = self.out.all(|role| match role {
+            Role::Rel(_) => true,
+            Role::Draw(drawing) => {
+                let of = [Says::Size, Says::Into].map(|says| drawing.option(says));
+                of == [None, None]
+            }
+            _ => false,
+        });
+        let Some(&first) = each.first() else {
             return;
+        };
+        if is_unsaid {
+            self.out.stops_at(first, OUTPUT_SIZE);
         }
-        let mut each = self.out.all(|role| matches!(role, Role::Rel(_)));
-        if each.is_empty() {
+        if !is_without {
             return;
         }
         let tops = self.tree.tops().iter().copied();
@@ -153,6 +185,22 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.found_at_each("E-GROESSE-02", &each);
     }
 
+    /// A field, a case or a pattern called `draw` or `draw-strokes` draws nothing, and the model reports there what
+    /// it reports at a target: that it has no size, or what is wrong with its options.
+    fn misread_as_a_drawing(&mut self, is_without_a_size: bool) {
+        let is_word = |head: &str| matches!(head, "draw" | "draw-strokes");
+        let each = rates::misread(self.tree, &self.out, is_word);
+        let has_options = |&id: &usize| {
+            let parts = self.tree.children(id).iter();
+            parts.skip(1).any(|&part| self.keyword(part).is_some())
+        };
+        let with_options = each.iter().copied().find(has_options);
+        let first = each.first().copied().filter(|_| is_without_a_size);
+        if let Some(at) = first.or(with_options) {
+            self.unstated_at(at, part::FAULT);
+        }
+    }
+
     /// The same finding at each of these forms, also where two begin in one line.
     fn found_at_each(&mut self, code: &str, forms: &[usize]) {
         for &id in forms {
@@ -162,7 +210,6 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     fn has_an_output(&self) -> bool {
         let mut roles = self.out.roles.iter().enumerate();
-        roles
-            .any(|(id, role)| matches!(role, Role::Act) && head_of(self.tree, id) == Some("output"))
+        roles.any(|(id, role)| is_an_output(self.tree, id, role))
     }
 }

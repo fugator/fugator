@@ -44,7 +44,7 @@ Im Modell rechnet `evaluate` in [[20-expressions]] einen Ausdruck zu seinem Wert
 
 ![[HOLE-05]]
 
-Welchen Typ ein Loch hat, sagen [[TYPE-06]] und [[TYPE-07]].
+Welchen Typ ein Loch hat, sagen [[TYPE-06]], [[TYPE-34]] und [[TYPE-35]].
 
 ## Ein Wert oder keiner
 
@@ -259,7 +259,7 @@ def way_on(q, facts, outward, into):
     if b is not None:
         return used_at(b, facts), [], []
     up = node_at(facts, q[:-1])
-    k = next((k for k, e in enumerate(up.items) if e.path == q), 1)      # what a chain gives a for-each goes to its binders
+    k = next(k for k, e in enumerate(up.items) if e.path == q)
     head, last = built_in(up, facts), q == up.items[-1].path
     found = next((way for way in (find(up, k, facts) for find in WAYS) if way is not None), None)
     if found is not None:
@@ -281,11 +281,11 @@ def way_on(q, facts, outward, into):
         return [call.path for call, callee in operator_calls(facts) if callee is up and outward and last], [], []
     if up.path in effect_places(facts):
         return [], [up.path], []
-    call, parameter = parameter_given(q, facts)
+    call, given = parameters_given(q, facts)
     sizes = [a.path for n, items in typing(facts).lifts for a in items if shows_raster(a, facts)]
-    if call is not None and (parameter is None or parameter.name == '_') and q not in sizes:
+    if call is not None and all(b.name == '_' for b in given) and q not in sizes:
         return [], [], []                                 # a parameter _ needs no value, only the raster a call gets its size from (FAIL-02)
-    return used_at(parameter, facts) if into and parameter is not None else [up.path], [up.path], []
+    return [u for b in given for u in used_at(b, facts)] if into and given else [up.path], [up.path], []
 
 
 def lost_after(place, facts, outward, into):

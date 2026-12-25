@@ -20,7 +20,7 @@ Der sechste Satz von Z9 ([[ADR-0052]]). `:capacity` ist die Zahl der Plätze:
 (pool Int :capacity 3 :domain :cpu :init (fn [i] (* i 10)))
 ```
 
-Ohne `:capacity`, mit `:capacity` aus einer Zahl, die keine ganze ist, mit `:overflow` anders als `:ring`, mit `:domain` anders als `:cpu` und `:gpu` und mit einem `:init`, das einen Wert eines anderen Typs gibt, sagen die Signaturen, was gilt, und das Modell hält an:
+Ohne `:capacity`, mit `:capacity` aus einer Zahl, die keine ganze ist, mit `:overflow` anders als `:ring`, mit `:domain` anders als `:cpu` und `:gpu` ([[DATA-47]]) und mit einem `:init`, das einen Wert eines anderen Typs gibt, ist ein `pool` falsch aufgerufen:
 
 ```fuga finding=E-AUFRUF-01@1
 (count (pool Int :domain :cpu))
@@ -30,15 +30,15 @@ Ohne `:capacity`, mit `:capacity` aus einer Zahl, die keine ganze ist, mit `:ove
 (count (pool Int :capacity 2.5 :domain :cpu))
 ```
 
-```fuga clean open=library
+```fuga finding=E-TYP-09@1
 (count (pool Int :capacity 2 :domain :cpu :overflow :drop))
 ```
 
-```fuga clean open=library
+```fuga finding=E-TYP-09@1
 (count (pool Int :capacity 2 :domain :disk))
 ```
 
-```fuga clean open=library
+```fuga finding=E-TYP-09@1
 (count (pool Int :capacity 2 :domain 4))
 ```
 

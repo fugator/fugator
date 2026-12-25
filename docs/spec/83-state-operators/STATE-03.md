@@ -80,7 +80,7 @@ Jede solche Liste ist ein Fehler für sich, auch eine in einer anderen:
       (history p :depth 2) :depth 3))))
 ```
 
-`time-true`, `since-enter`, `debounce` und `pulse-rate` zählen in `Duration`, und die ist kein Texel-Typ ([[RASTER-90]]). Was dort gilt, fragt [[NR-125]]. Wer je Teilchen Zeit braucht, zählt `(seconds tick-dt)` in einem `Float`:
+`time-true`, `since-enter`, `debounce` und `pulse-rate` zählen in `Duration`, und die ist kein Texel-Typ ([[RASTER-90]]). In einem GPU-Körper sind sie ein Fehler ([[STATE-40]]). Wer je Teilchen Zeit braucht, zählt `(seconds tick-dt)` in einem `Float`:
 
 ```fuga clean value=gpu<0.01666666753590107|0.01666666753590107>,gpu<0.03333333507180214|0.03333333507180214>
 (let [ps (pool Float :capacity 2 :init (fn [i] 0.5))]
@@ -92,17 +92,4 @@ Jede solche Liste ist ein Fehler für sich, auch eine in einer anderen:
 ```python
 MADE.extend(('history', 'gather', 'added', 'removed'))
 TIMED = ('time-true', 'since-enter', 'debounce', 'pulse-rate')      # what counts in Duration
-
-
-@rule('STATE-03')
-def timed_on_the_gpu(facts):
-    """Where the model stops: a cell with a time in a body on the GPU, of an operator of this chapter or of a prev (NR-125)."""
-    cells = [(node, node.items[0].text) for node, what in facts.notes.get('state-calls', []) if node.items[0].text in TIMED]
-    for p in facts.notes.get('prevs', []):
-        if p.start is not None and final_type(p.start, typing(facts)) in (DURATION, SHOW_TIME):
-            cells.append((p.start, p.head))
-    for node, head in cells:
-        if reported(node, gpu_bodies(facts)):
-            leave_open(facts, 'NR-125', f'{head} hält eine Zeit in einem GPU-Körper in Zeile {node.line}')
-    return []
 ```

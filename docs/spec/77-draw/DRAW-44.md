@@ -38,9 +38,9 @@ Mit `:replace` hat `nr` den Wert in jedem Texel, dessen Mitte das Dreieck deckt;
 '2x2[7;0|0;0]'
 ```
 
-Steht erst im Lauf fest, mit welcher Art `draw` mischt, sagt kein Text, ob es ein Fehler ist, und das Modell hält an ([[NR-151]]):
+Steht erst im Lauf fest, mit welcher Art `draw` mischt, ist es derselbe Fehler ([[LAYER-04]]):
 
-```fuga clean open=NR-151 size=2x2
+```fuga finding=E-ZEICHNEN-03@3 size=2x2
 (defrecord Treffer (da Bool))
 (let [art (prev art :replace)]
   (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :blend art :fragment (fn [f i] (Treffer :da true))))
@@ -51,15 +51,19 @@ Steht erst im Lauf fest, mit welcher Art `draw` mischt, sagt kein Text, ob es ei
 ```python
 @rule('DRAW-44')
 def one_probe_replaces(facts):
+    for node, what in with_one_probe(facts):
+        if blend_shown(node, facts) not in (':replace', None):    # what the text does not show: LAYER-04
+            yield Finding('E-ZEICHNEN-03', node.line, f'{what} hat einen Probepunkt und geht nur mit :blend :replace')
+
+
+def with_one_probe(facts):
+    """Each draw and draw-strokes that writes into fields with a single probe, with what a message calls the first."""
     t = typing(facts)
     for node, value in drawn_values(facts):
         kinds = {name: kind_of_type(typ, t) for name, typ in fields_drawn(value, t).items()}
         ones = [name for name, kind in kinds.items() if kind is not None and one_probe(kind)]
-        blend = blend_shown(node, facts)
-        if ones and blend is None:
-            leave_open(facts, 'NR-151', f'mit welcher Art draw in Zeile {node.line} mischt')
-        elif ones and blend != ':replace':
-            yield Finding('E-ZEICHNEN-03', node.line, f'{"das Raster" if ones[0] is None else "das Feld " + ones[0]} hat einen Probepunkt und geht nur mit :blend :replace')
+        if ones:
+            yield node, "das Raster" if ones[0] is None else "das Feld " + ones[0]
 
 
 def blend_shown(node, facts):

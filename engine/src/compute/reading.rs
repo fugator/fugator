@@ -8,6 +8,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::slice;
 
 use super::Walk;
 use super::collections::{aggregate, aggregate_of_vectors};
@@ -15,6 +16,7 @@ use super::lifted::Texel;
 use crate::check::NON_FINITE;
 use crate::collection::Operation;
 use crate::column::{Column, Data, Raster};
+use crate::half::in_format;
 use crate::library::Vector;
 use crate::reading::{Edge, Filter, Reading, between, mixed, texel, under};
 use crate::scope::{Declared, Defined, Dimensions, Parts};
@@ -119,6 +121,9 @@ impl Walk<'_, '_, '_> {
         let lanes = active.iter().enumerate();
         let of_lanes = lanes.map(|(lane, &a)| &rasters[if a { lane } else { first }]);
         let of_lanes: Vec<&Raster> = of_lanes.collect();
+        for raster in &of_lanes {
+            raster.texels().bring()?;
+        }
         let texels: Vec<&Data> = of_lanes.iter().map(|raster| raster.texels()).collect();
         let mut at = vec![None; active.len()];
         let mut corners = vec![Corner::default(); active.len()];
@@ -135,7 +140,8 @@ impl Walk<'_, '_, '_> {
             at[lane] = texel(index, raster.size.sides(), how.edge);
         }
         if how.filter != Filter::Linear {
-            return Ok(Column::new(Data::texels_at(&texels, &at), active));
+            let data = in_format(Data::texels_at(&texels, &at), &active).ok_or(NON_FINITE)?;
+            return Ok(Column::new(data, active));
         }
         let is_finite = Cell::new(true);
         let mixed = |lane: usize, texels: &[f32]| {
@@ -150,6 +156,7 @@ impl Walk<'_, '_, '_> {
         if !is_finite.get() {
             return Err(NON_FINITE);
         }
+        let data = in_format(data, &active).ok_or(NON_FINITE)?;
         Ok(Column::new(data, active))
     }
 
@@ -190,11 +197,13 @@ impl Walk<'_, '_, '_> {
             return Ok(given.clone());
         }
         let texels = raster.texels();
+        texels.bring()?;
         let all = [(0, texels.len())];
         let given = match self.typed.vectors.get(&id) {
             Some(&vector) => aggregate_of_vectors(of, (&all, texels), &[true], vector)?,
             None => aggregate(of, (&all, texels), &[true], self.typed.floats[id]),
         };
+        let given = in_format(given, &[true]).ok_or(NON_FINITE)?;
         self.aggregates.borrow_mut().keep(of, raster, given.clone());
         Ok(given)
     }
@@ -221,12 +230,15 @@ fn each_float(
     at: &[Option<usize>],
     mixed: &dyn Fn(usize, &[f32]) -> f32,
 ) -> Data {
-    match rasters[0] {
+    match rasters[0].here() {
         Data::Float(_) => {
-            let lanes = rasters.iter().enumerate().map(|(lane, of)| match of {
-                Data::Float(texels) => mixed(lane, texels),
-                _ => unreachable!("the checker gives the rasters one type"),
-            });
+            let lanes = rasters
+                .iter()
+                .enumerate()
+                .map(|(lane, of)| match of.here() {
+                    Data::Float(texels) => mixed(lane, texels),
+                    _ => unreachable!("the checker gives the rasters one type"),
+                });
             Data::Float(lanes.collect())
         }
         Data::Record(first) => {
@@ -317,17 +329,16 @@ pub(super) fn on_the_gpu(value: Value, of: &Declared, types: &[Defined]) -> Valu
     match (value, of) {
         (value, Declared::Raster(Dimensions::Zero, _)) => Value::Raster {
             size: Vec::new(),
-            texels: match value {
-                Value::Int(of) => Texels::Int(vec![of]),
-                Value::Float(of) => Texels::Float(vec![of]),
-                Value::Bool(of) => Texels::Bool(vec![of]),
-                other => Texels::Others(vec![other]),
-            },
+            texels: Texels::one(value),
         },
         (Value::List(values), Declared::List(of)) => {
             let values = values.into_iter();
             Value::List(values.map(|value| on_the_gpu(value, of, types)).collect())
         }
+        (Value::Case { name, payload }, Declared::Option(of)) => Value::Case {
+            name,
+            payload: all(payload, slice::from_ref(&**of)),
+        },
         (Value::Record { name, fields }, &Declared::Named(number)) => {
             let Parts::Record(of) = &types[number].parts else {
                 unreachable!("the checker gives a record its type")

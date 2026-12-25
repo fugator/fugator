@@ -49,6 +49,28 @@ const PROGRAMS: &[(&str, &[&str], &str)] = &[
     ),
 ];
 
+/// The same with what a module declares: a Control, a trigger, something `Stored`, an island and its output. A
+/// definition may have the name of one of them.
+const DECLARATIONS: &[(&str, &[&str], &str)] = &[
+    ("(Control hell :default 3)", &["hell"], "(control hell)"),
+    (
+        "(Control hell :default 3)\n(defop hell [] -> Int 5)",
+        &["hell"],
+        "(+ (control hell) (hell))",
+    ),
+    ("(Trigger blitz)", &["blitz"], "(fired? blitz)"),
+    (
+        "(Stored stand :type Int :else 1)",
+        &["stand"],
+        "(let [n (+ (prev n 0) (stored stand))] (Save stand n) n)",
+    ),
+    (
+        "(defisland uhr :tick 30 :out [(n Int :init 0)]\n (let [c (+ (prev c 0) 1)] (send c -> n)))",
+        &["uhr"],
+        "(port uhr n)",
+    ),
+];
+
 /// The expression with a prefix before each of these names.
 fn prefixed(main: &str, names: &[&str], prefix: &str) -> String {
     let mut out = String::new();
@@ -73,7 +95,7 @@ fn prefixed(main: &str, names: &[&str], prefix: &str) -> String {
 /// does not matter how a name comes from there.
 #[test]
 fn definitions_can_stand_in_another_module() {
-    for (definitions, names, main) in PROGRAMS {
+    for (definitions, names, main) in PROGRAMS.iter().chain(DECLARATIONS) {
         let whole = ticks(&format!("{definitions}\n{main}"));
         let module = format!("(module teile)\n{definitions}");
         for root in [
@@ -221,4 +243,113 @@ fn a_module_without_a_name_stops() {
             other => panic!("{text}: {other:?}"),
         }
     }
+}
+
+/// DEFOP-31, MOD-11, MOD-13, MOD-23: a chain says what the calls say that it writes out, also where what it hands on
+/// is a name that another module holds, or that none holds. The model reads the words of a module before it writes
+/// a chain out; where that is not the same, the engine stops and finds nothing.
+#[test]
+fn a_chain_names_what_its_calls_name() {
+    let held = [
+        "",
+        "(Control h :default 3)",
+        "(Trigger h)",
+        "(Stored h :type Int :else 1)",
+        "(defop h [] -> Int 2)",
+        "(Control h :default 3)\n(defop h [] -> Int 2)",
+        "(defisland h :tick 30 :out [(n Int :init 0)] (send 1 -> n))",
+        "(defrecord h (n Int))",
+    ];
+    let ways = [
+        ("(|> NAME (control))", "(control NAME)"),
+        ("(|> NAME (control) (+ 1))", "(+ (control NAME) 1)"),
+        ("(|> NAME (stored))", "(stored NAME)"),
+        ("(|> NAME (fired?))", "(fired? NAME)"),
+        ("(|> NAME (count))", "(count NAME)"),
+        ("(|> NAME (port n))", "(port NAME n)"),
+        ("(|> h (port NAME))", "(port h NAME)"),
+        ("(|> NAME (Save 1))", "(Save NAME 1)"),
+        ("(|> h (Save NAME))", "(Save h NAME)"),
+        ("(|> NAME (not) (stored))", "(stored (not NAME))"),
+        ("(|> (count [NAME]) (+ 1))", "(+ (count [NAME]) 1)"),
+        ("(|> (NAME) (+ 1) (* 2))", "(* (+ (NAME) 1) 2)"),
+        ("(|> 1 (NAME) (NAME))", "(NAME (NAME 1))"),
+    ];
+    let (mut agreed, mut stopped) = (0, 0);
+    for (held, used) in held.iter().flat_map(|held| {
+        ["", "(use teile)", "(use teile :as x)", "(use fern)"].map(|used| (held, used))
+    }) {
+        let here = "(defop k [(n Int)] -> Int n)";
+        for (chain, calls) in ways {
+            // A stage is a call, and none begins with a field path.
+            let path = (!chain.contains("(NAME)")).then_some("h.n");
+            for name in ["h", "x/h", "teile/h", "y/h", "k"].into_iter().chain(path) {
+                let of = |main: &str| {
+                    let root = format!("{used}\n{here}\n{}", main.replace("NAME", name));
+                    let far = "(module fern)\n(use teile)";
+                    answer(&block(&[&root, &format!("(module teile)\n{held}"), far]))
+                };
+                match (of(chain), of(calls)) {
+                    (Outcome::Stop { findings, .. }, _) | (_, Outcome::Stop { findings, .. }) => {
+                        assert!(findings.is_empty(), "{held}\n{used}\n{chain} of {name}");
+                        stopped += 1;
+                    }
+                    (chained, called) => {
+                        assert_eq!(chained, called, "{held}\n{used}\n{chain} of {name}");
+                        agreed += 1;
+                    }
+                }
+            }
+        }
+    }
+    // At three of the ways the model tells nearly every name otherwise.
+    assert!(3 * agreed > stopped, "{agreed} agree, {stopped} stop");
+}
+
+/// MATCH-09, MOD-23: a branch is a pattern and an expression, so what stands in it means the same, whatever name the
+/// pattern binds, also that of a form that reads a declaration or of one that defines something.
+#[test]
+fn a_branch_is_no_call() {
+    let bound = ["stored", "port", "control", "age", "count", "send"];
+    // No pattern binds the name of a core form (LET-10).
+    let refused = ["use", "module", "defop", "defisland", "defrecord"];
+    let forms = bound.map(|form| (form, "sonst")).into_iter();
+    let forms: Vec<_> = forms.chain(refused.map(|form| (form, "let"))).collect();
+    let held = [
+        "",
+        "(Control h :default 3)",
+        "(Stored h 4)",
+        "(defop h [] -> Int 2)",
+    ];
+    let inside = ["NAME", "(NAME)", "(+ NAME 1)", "(+ (NAME) 1)", "[NAME 1]"];
+    let (mut agreed, mut stopped) = (0, 0);
+    for (held, used) in held
+        .iter()
+        .flat_map(|held| ["", "(use teile)", "(use teile :as x)"].map(|used| (held, used)))
+    {
+        for (&(form, other), inside) in
+            (forms.iter()).flat_map(|form| inside.map(|inside| (form, inside)))
+        {
+            for name in ["h", "x/h", "y/h"] {
+                let inside = inside.replace("NAME", name);
+                for branches in ["(match 1 (WORD OF))", "(match 1 (2 0) (WORD OF))"] {
+                    let of = |word: &str| {
+                        let main = branches.replace("WORD", word).replace("OF", &inside);
+                        answer(&block(&[
+                            &format!("{used}\n{main}"),
+                            &format!("(module teile)\n{held}"),
+                        ]))
+                    };
+                    match (of(form), of(other)) {
+                        (Outcome::Stop { .. }, _) | (_, Outcome::Stop { .. }) => stopped += 1,
+                        (one, other) => {
+                            assert_eq!(one, other, "{held}\n{used}\n{form} at {inside}");
+                            agreed += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(2 * agreed > stopped, "{agreed} agree, {stopped} stop");
 }

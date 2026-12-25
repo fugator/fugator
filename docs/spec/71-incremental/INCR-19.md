@@ -104,6 +104,16 @@ L S - -  (count xs)  (im Aufruf (f))
 - - L S  (count xs)  (im Aufruf (g))
 ```
 
+Auch was sie dabei liest, liest sie und nicht der Ausdruck, der sie als erster braucht; für ihn ist nur ihr Wert ein Eingang ([[INCR-09]]). Hier ändert sich die Zeit in jedem Tick, der Wert von `a` aber nicht, also bleibt die Liste stehen:
+
+```pycon
+>>> report('''(let [t (seconds now)
+...       a (if (> t 100.0) 1 2)]
+...   (sum [a a]))''')
+L S S S  (sum [a a])
+L S S S  [a a]
+```
+
 Mischt die Bibliothek mit einer Instanz von `Lerp` ([[IFACE-28]]), ruft sie deren Methode für jeden Teil auf, dessen Typ die Instanz nennt, und ein `xfade` ruft sie für jeden weiteren Zweig auf, der läuft. Jeder dieser Aufrufe ist ein Kontext für sich und hat im Bericht eine Zeile. Gezählt wird in ihrer Folge, und die Zeile des zweiten nennt den Aufruf `zum 2. Mal`; läuft ein Zweig nicht mehr, rücken die hinter ihm nach. Hier ändert sich nur der zweite Teil des Paares, und der erste bleibt stehen:
 
 ```pycon
