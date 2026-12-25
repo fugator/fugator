@@ -68,6 +68,12 @@ pub(crate) enum Data {
     Away(Rc<Away>),
 }
 
+/// How many elements of lists [`Data::same`] compares in one go, and how many steps one value is there, and a list
+/// beside it.
+const AT_ONCE: usize = 1 << 16;
+const COMPARED: usize = 4;
+const COMPARED_LIST: usize = 16;
+
 const IN_A_RASTER: &str = "only a raster holds such texels";
 
 /// The device went while it computed or while its texels were read. Nothing moves to the CPU in its place
@@ -1473,9 +1479,31 @@ impl Data {
     /// show the same, and with `also_hidden` only where those were also filled as often and in the same order, and
     /// both have one `:overflow`. Two rasters are where all their texels are, which whoever compares them brings
     /// ([`Data::bring_in`]). Every kind of value has a line here.
-    pub(crate) fn same(&self, other: &Data, lanes: &[[usize; 2]], also_hidden: bool) -> Vec<bool> {
+    ///
+    /// What lies in a value for each of its lanes can be far more than what it holds. So elements and texels are
+    /// compared in parts, and in each part once what several lanes share, where it lies alike in both values. It may
+    /// make as many steps as are `left`; once that is nothing, the answer says nothing.
+    pub(crate) fn same(
+        &self,
+        other: &Data,
+        lanes: &[[usize; 2]],
+        also_hidden: bool,
+        left: &mut usize,
+    ) -> Vec<bool> {
         fn each<T: PartialEq>(a: &[T], b: &[T], lanes: &[[usize; 2]]) -> Vec<bool> {
             lanes.iter().map(|&[k, l]| a[k] == b[l]).collect()
+        }
+        /// The answers for these lanes, asked once for those whose values lie at one place.
+        fn once<At: Eq + hash::Hash>(
+            lanes: &[[usize; 2]],
+            at: impl Fn([usize; 2]) -> At,
+            mut is_same: impl FnMut([usize; 2]) -> bool,
+        ) -> Vec<bool> {
+            let mut met = HashMap::new();
+            let answers = lanes
+                .iter()
+                .map(|&lane| *met.entry(at(lane)).or_insert_with(|| is_same(lane)));
+            answers.collect()
         }
         /// Where these parts of the values are the same, in the entries that are still on.
         fn all(
@@ -1483,11 +1511,12 @@ impl Data {
             (a, b): (&[Data], &[Data]),
             lanes: &[[usize; 2]],
             also_hidden: bool,
+            left: &mut usize,
         ) {
             let on: Vec<usize> = (0..same.len()).filter(|&k| same[k]).collect();
             let there: Vec<[usize; 2]> = on.iter().map(|&k| lanes[k]).collect();
             for (a, b) in a.iter().zip(b) {
-                for (&k, one) in on.iter().zip(a.same(b, &there, also_hidden)) {
+                for (&k, one) in on.iter().zip(a.same(b, &there, also_hidden, left)) {
                     same[k] &= one;
                 }
             }
@@ -1497,33 +1526,84 @@ impl Data {
             (a, b): (&Lists, &Lists),
             lanes: &[[usize; 2]],
             also_hidden: bool,
+            left: &mut usize,
         ) {
-            let (mut elements, mut of) = (Vec::new(), Vec::new());
+            *left = left.saturating_sub(COMPARED_LIST.saturating_mul(lanes.len()));
+            if *left == 0 {
+                return;
+            }
+            // Of each two lists how far the elements of the second lie behind those of the first, the first of these,
+            // how many there are, and the entry. In this order lists that share elements stand side by side.
+            let mut lists: Vec<[usize; 4]> = Vec::new();
             for (k, &[i, j]) in lanes.iter().enumerate() {
                 let ((first, length), (other, others)) = (a.spans[i], b.spans[j]);
                 same[k] &= length == others;
-                if same[k] {
-                    elements.extend((0..length).map(|n| [first + n, other + n]));
-                    of.extend(vec![k; length]);
+                if same[k] && length > 0 {
+                    lists.push([other.wrapping_sub(first), first, length, k]);
                 }
+            }
+            lists.sort_unstable();
+            let (mut elements, mut answered) = (Vec::new(), 0);
+            // Compares these elements, and answers for the lists that need no other one. The next one has all those
+            // that were compared from its first on, and there none differs: so no list behind it needs them either.
+            let mut compare = |elements: &mut Vec<[usize; 2]>| {
+                let answers = a.of.same(&b.of, elements, also_hidden, left);
+                let at = |&[n, other]: &[usize; 2]| [other.wrapping_sub(n), n];
+                let last = elements.last().map(at);
+                let answers = elements.drain(..).zip(answers);
+                let differing = answers.filter(|&(_, is_same)| !is_same);
+                let differing: Vec<[usize; 2]> = differing.map(|(of, _)| at(&of)).collect();
+                while let Some(&[behind, first, length, k]) = lists.get(answered) {
+                    let next = differing.partition_point(|&of| of < [behind, first]);
+                    let end = [behind, first + length];
+                    let differs = differing.get(next).is_some_and(|&of| of < end);
+                    if !differs && last.is_none_or(|[of, n]| [of, n + 1] < end) {
+                        break;
+                    }
+                    same[k] = !differs;
+                    answered += 1;
+                }
+                *left > 0
+            };
+            // Up to where the elements that lie so far behind the others were met.
+            let mut met = [0, 0];
+            for &[behind, first, length, _] in &lists {
+                let from = match met[0] == behind {
+                    true => first.max(met[1]),
+                    false => first,
+                };
+                for n in from..first + length {
+                    if elements.len() == AT_ONCE && !compare(&mut elements) {
+                        return;
+                    }
+                    elements.push([n, n.wrapping_add(behind)]);
+                }
+                met = [behind, from.max(first + length)];
             }
             // Where there is no element, its kind of data says nothing.
             if !elements.is_empty() {
-                for (k, one) in of.into_iter().zip(a.of.same(&b.of, &elements, also_hidden)) {
-                    same[k] &= one;
-                }
+                compare(&mut elements);
             }
         }
+        *left = left.saturating_sub(COMPARED.saturating_mul(lanes.len()));
         let mut same = vec![true; lanes.len()];
+        if *left == 0 {
+            return same;
+        }
         match (self.here(), other.here()) {
             (Data::Int(a), Data::Int(b)) => return each(a, b, lanes),
             (Data::Float(a), Data::Float(b)) => {
-                let bits = |of: &[f32]| of.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
-                return each(&bits(a), &bits(b), lanes);
+                let is_same = |&[k, l]: &[usize; 2]| a[k].to_bits() == b[l].to_bits();
+                return lanes.iter().map(is_same).collect();
             }
             (Data::Bool(a), Data::Bool(b)) => return each(a, b, lanes),
             (Data::String(a), Data::String(b)) | (Data::Keyword(a), Data::Keyword(b)) => {
-                return each(a, b, lanes);
+                let texts = lanes.iter().map(|&[k, _]| a[k].len());
+                *left = left.saturating_sub(texts.fold(0, usize::saturating_add));
+                return match *left {
+                    0 => same,
+                    _ => each(a, b, lanes),
+                };
             }
             (Data::Unit(_), Data::Unit(_)) => {}
             (Data::Id(a), Data::Id(b)) => return each(a, b, lanes),
@@ -1531,7 +1611,7 @@ impl Data {
             (Data::Duration(a), Data::Duration(b)) => return each(a, b, lanes),
             (Data::Size(a), Data::Size(b)) => return each(a, b, lanes),
             (Data::Record(a), Data::Record(b)) => {
-                all(&mut same, (&a.fields, &b.fields), lanes, also_hidden)
+                all(&mut same, (&a.fields, &b.fields), lanes, also_hidden, left)
             }
             (Data::Case(a), Data::Case(b)) => {
                 same = each(&a.case, &b.case, lanes);
@@ -1543,31 +1623,45 @@ impl Data {
                     };
                     let there: Vec<[usize; 2]> = on.iter().map(|&k| lanes[k]).collect();
                     let mut of_it = vec![true; on.len()];
-                    all(&mut of_it, (x, y), &there, also_hidden);
+                    all(&mut of_it, (x, y), &there, also_hidden, left);
                     for (k, one) in on.into_iter().zip(of_it) {
                         same[k] = one;
                     }
                 }
             }
-            (Data::List(a), Data::List(b)) => in_lists(&mut same, (a, b), lanes, also_hidden),
+            (Data::List(a), Data::List(b)) => in_lists(&mut same, (a, b), lanes, also_hidden, left),
             (Data::Pool(a), Data::Pool(b)) => {
-                for (k, &[i, j]) in lanes.iter().enumerate() {
-                    let filled = |of: &Pools, lane| {
-                        let places = of.places(lane).iter().map(|place| place.filled);
-                        places.collect::<Vec<_>>()
-                    };
-                    same[k] = filled(a, i) == filled(b, j)
-                        && (!also_hidden || a.kinds[i] == b.kinds[j] && a.order(i) == b.order(j));
+                let kinds = |[i, j]: [usize; 2]| !also_hidden || a.kinds[i] == b.kinds[j];
+                let spans = |[i, j]: [usize; 2]| [a.spans[i], b.spans[j]];
+                same = once(lanes, spans, |[i, j]| {
+                    let places = [a.places(i), b.places(j)];
+                    let steps = COMPARED.saturating_mul(16 + places[0].len() + places[1].len());
+                    *left = left.saturating_sub(steps);
+                    let [x, y] = places.map(|of| of.iter().map(|place| place.filled));
+                    *left == 0 || x.eq(y) && (!also_hidden || a.order(i) == b.order(j))
+                });
+                for (same, &lane) in same.iter_mut().zip(lanes) {
+                    *same &= kinds(lane);
                 }
-                in_lists(&mut same, (&a.values, &b.values), lanes, also_hidden);
+                in_lists(&mut same, (&a.values, &b.values), lanes, also_hidden, left);
             }
             (Data::Raster(a), Data::Raster(b)) => {
-                for (same, &[i, j]) in same.iter_mut().zip(lanes) {
-                    let (a, b) = (&a[i], &b[j]);
-                    let texels: Vec<[usize; 2]> = (0..a.texels().len()).map(|k| [k, k]).collect();
-                    *same = a.size == b.size
-                        && !(a.texels().same(b.texels(), &texels, also_hidden)).contains(&false);
-                }
+                let sizes = |[i, j]: [usize; 2]| a[i].size == b[j].size;
+                let texels = |[i, j]: [usize; 2]| [&a[i], &b[j]].map(|of| of.texels());
+                let of = |lane| (sizes(lane), texels(lane).map(std::ptr::from_ref));
+                same = once(lanes, of, |lane| {
+                    let [a, b] = texels(lane);
+                    let mut parts = (0..a.len()).step_by(AT_ONCE);
+                    sizes(lane)
+                        && parts.all(|first| {
+                            if *left == 0 {
+                                return true;
+                            }
+                            let part = first..a.len().min(first + AT_ONCE);
+                            let part: Vec<[usize; 2]> = part.map(|k| [k, k]).collect();
+                            !a.same(b, &part, also_hidden, left).contains(&false)
+                        })
+                });
             }
             (Data::Function(_) | Data::Events(_) | Data::TexelPlace(_), _) => {
                 unreachable!(
