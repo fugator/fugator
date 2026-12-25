@@ -901,7 +901,8 @@ plays what the program gives to an `AudioOut`. What the engine does with them is
   writes only rasters of `Float`: a picture in colours it writes through a `generate` that takes a channel of it, as in
   `(let [c (sample a p.uv)] c.g)`.
 - What a body of a raster reads of a source, such as `(sample (texture film t) p.uv)`, the CPU finds out before it
-  computes the texels, as it is the same in all of them. Where each texel asks for another picture, as in
+  computes the texels, as it is the same in all of them. It does so for each branch of the body, so a film with
+  `:preload :on-use` is also read where no texel takes its branch yet. Where each texel asks for another picture, as in
   `(texture bilder p.px.x)`, the body has no kernel: the CPU computes it texel by texel, and a GPU stops
   (`GPU body without a kernel`, #564).
 - A voice at an `AudioOut` is what one `audio` of the program gives, the n-th time for the n-th voice (FILE-12,
