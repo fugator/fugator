@@ -330,6 +330,28 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// `(merge a b)` gives any type, as what a reader reads of `main`: the model does not ask whether these are events
+    /// (box `signatures`). It says so once more with the type of the first one ([`Known::merged`]).
+    pub(super) fn merge(&mut self, node: usize, args: &[usize]) -> Type {
+        let args: Vec<Type> = args.iter().map(|&arg| self.typ(arg)).collect();
+        let first = args.first().copied();
+        self.soon(Later::Merged { args, node });
+        let knows = self.known.is_some_and(|known| known.merged);
+        first.filter(|_| knows).unwrap_or(ANY)
+    }
+
+    /// Of arguments of two types only the signature of `merge` could say what it gives, which the model does not know.
+    /// A number without a point fits a `Float` there, and yet stays an `Int` in the model, so that some events are one
+    /// and some the other ([`FAULT`], #786); that shows once each of these numbers has its type.
+    pub(super) fn merged(&mut self, args: &[Type], node: usize) {
+        let mut pairs = args.iter().flat_map(|&a| args.iter().map(move |&b| (a, b)));
+        // Beyond the limit nothing is compared any more, and the engine stops for that.
+        if pairs.any(|(a, b)| self.types.is_large() || !self.types.fits(a, b)) {
+            let is_fixed = self.known.is_some_and(|known| known.floats.is_some());
+            self.leave_open_at(node, if is_fixed { FAULT } else { SIGNATURES });
+        }
+    }
+
     /// `(send value -> q)` is a `Unit` (EFFECT-19). Its value has the type of the port at an own output of
     /// an island (PORT-17), at an output of `main` that of the first message to it (PORT-34), and any at
     /// another goal. What an `output` gives, its output says.

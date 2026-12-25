@@ -638,9 +638,9 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.at_end.push(Later::Texel { of, node: *node });
             }
         }
-        for (of, node) in &self.scoped.vertices {
+        for (geometry, of, node) in &self.scoped.vertices {
             let of = self.declared(of);
-            self.vertex(of, *node, false);
+            self.vertex(*geometry, of, *node, false);
         }
         for (of, node) in &self.scoped.keys {
             let of = self.declared(of);
@@ -847,6 +847,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 args
             }
             Role::Generic { args, .. }
+            | Role::Merge(args)
             | Role::FormatTime { args, .. }
             | Role::Miscalled { args, .. }
             | Role::Apart(args)
@@ -923,7 +924,10 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Fill { size, value } => vec![*size, *value],
             Role::Camera(fields) => fields.iter().map(|&(_, value)| value).collect(),
             Role::Geometry { list, .. } => vec![*list],
-            Role::FitCurve { list, tolerance } => {
+            Role::AnimAt { anim, time } => vec![*anim, *time],
+            Role::Fit {
+                list, tolerance, ..
+            } => {
                 let mut parts = vec![*list, *tolerance];
                 parts.sort_unstable();
                 parts
@@ -944,7 +948,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Literal => self.literal(id),
             Role::Name(used) => self.name(id, *used),
             Role::Operator(op) => self.operator(id, *op),
-            Role::Named { op, args } => self.named(id, *op, args),
+            Role::Named { op, fits, args } => self.named(id, *op, *fits, args),
             Role::Apply(used) => self.apply(id, *used),
             Role::Body { body, .. } => self.let_or_do(id, body),
             Role::If {
@@ -1072,6 +1076,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Nothing | Role::Act => UNIT,
             Role::Send { value, goal } => self.send(*value, *goal),
             Role::Read(read) => self.read(*read),
+            Role::Merge(args) => self.merge(id, args),
             Role::Content { of, .. } => self.of_a_stored(*of),
             Role::Save { of, value, .. } => self.save(*of, *value),
             Role::Moment(moment) => self.moment(id, *moment),
@@ -1095,7 +1100,12 @@ impl<'t, 'a> Checker<'t, 'a> {
             } => self.grain(*picture, *strength, *scale),
             Role::Camera(fields) => self.camera(fields),
             Role::Geometry { of, list } => self.geometry(id, *of, *list),
-            Role::FitCurve { list, tolerance } => self.fit_curve(id, *list, *tolerance),
+            Role::Fit {
+                of,
+                list,
+                tolerance,
+            } => self.fitted(id, *of, *list, *tolerance),
+            Role::AnimAt { anim, time } => self.key_at(id, *anim, *time),
             Role::Draw(drawing) => self.drawing(id, drawing),
             Role::Texel {
                 raster,
@@ -1172,6 +1182,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Declared::OscMessage => self.types.atom(Name::OscMessage),
             Declared::Civil(of) => types::civil(*of),
             Declared::Id => types::ID,
+            Declared::StrokeId => self.types.atom(Name::StrokeId),
             Declared::Untyped => ANY,
             Declared::Named(of) => self.types.atom(Name::Defined(*of)),
             Declared::Variable(of) => self.types.atom(Name::Rigid(*of)),
@@ -1588,11 +1599,10 @@ impl<'t, 'a> Checker<'t, 'a> {
         let under = &self.scoped.under_unknown;
         let unseen = under.iter().map(|of| &of.binding).chain(&self.unseen);
         let mut free: Vec<Type> = unseen.map(|&k| self.own[k].unwrap_or(ANY)).collect();
-        // The model says at what stands in a definition beside the top level that nothing fixes its type (FIND-09,
-        // FIND-14).
+        // Of some the model says that nothing fixes their type.
         for (unseen, &of) in under.iter().zip(&free) {
             let mut open = self.types.open(of).into_iter();
-            if unseen.is_in_a_definition && open.any(|v| self.is_wrong_alone(v)) {
+            if unseen.is_missed && open.any(|v| self.is_wrong_alone(v)) {
                 self.unstated.get_or_insert(FAULT);
             }
         }
@@ -2077,6 +2087,7 @@ fn is_one_for_a_line(code: &str) -> bool {
             "E-SAMMLUNG-07",
             "E-SPEICHER-01",
             "E-ZEICHNEN-01",
+            "E-ANIMATION-01",
             "W-HINWEIS-13",
             "W-HINWEIS-14",
         ]

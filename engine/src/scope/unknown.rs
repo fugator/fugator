@@ -12,7 +12,7 @@ use super::{CORE_FORMS, Context, Hole, Role, Step, Walk, rates};
 use crate::civil::{self, Dated};
 use crate::effect::SIGNATURES;
 use crate::leaf::{self, Kind as Leaf};
-use crate::library::{Generic, Head};
+use crate::library::Spatial;
 use crate::module::{self, Why};
 use crate::part;
 use crate::read::Tree;
@@ -135,9 +135,9 @@ impl Walk<'_, '_> {
         if unseen.is_some_and(|unseen| unseen.why == Why::Head) {
             self.unstated_at(node, part::FAULT);
         }
-        // What a function that the engine calls is as a value, no rule says, as of one it does not know.
-        let is_called = name == "is" || Head::of(name).is_some() || Generic::of(name).is_some();
-        if part != part::UNKNOWN && !is_called {
+        // The engine has what the library brings. What such a name is as a value or as a declaration, no rule says, as
+        // of one that nobody knows.
+        if !matches!(part, part::UNKNOWN | part::LIBRARY) {
             return self.is_lacking(node, part);
         }
         let is_known = |name: &str| {
@@ -178,9 +178,11 @@ impl Walk<'_, '_> {
                 self.hole(node, part::LIBRARY);
             }
             "Save" => self.nobody_knows(node, SIGNATURES),
-            // What the declaration of a case means, no rule says (REC-15).
+            // What the declaration of a case means, no rule says (REC-15), nor what that of a record of the library does.
             "Some" | "None" => self.nobody_knows(node, part::LIBRARY),
-            _ if civil::weekday(head).is_some() => self.nobody_knows(node, part::LIBRARY),
+            _ if civil::weekday(head).is_some() || Spatial::named(head).is_some() => {
+                self.nobody_knows(node, part::LIBRARY);
+            }
             _ => match part::of_declaration(head) {
                 Some(part) => self.is_lacking(node, part),
                 None => self.unknown_name(node, head),

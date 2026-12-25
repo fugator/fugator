@@ -179,8 +179,8 @@ impl Walk<'_, '_, '_> {
             Data::List(lists) => lists.clone(),
             Data::Pool(pools) => pools.values.clone(),
             Data::Events(events) => {
-                let lengths = events.iter().map(Vec::len);
-                let values = events.iter().flatten();
+                let lengths = events.iter().map(|events| events.values.len());
+                let values = events.iter().flat_map(|events| &events.values);
                 let values = values.map(|value| Data::of(value, 1, &self.scoped.types));
                 let values: Vec<Data> = values.collect();
                 let pieces: Vec<Piece<'_>> = values.iter().map(|of| (of, 0, 1)).collect();

@@ -142,7 +142,7 @@ impl Checker<'_, '_> {
             (_, Some(of)) => {
                 let has_it = self.scoped.has(interface, &of);
                 // The same of an enum that holds one.
-                if has_it && interface == Common::Eq && self.scoped.holds_a_drawing(&of) {
+                if has_it && interface == Common::Eq && self.scoped.asks_the_library(&of) {
                     self.leave_open(LIBRARY);
                 }
                 has_it
@@ -301,6 +301,7 @@ impl Checker<'_, '_> {
     fn is_a_key(&self, of: Type) -> bool {
         match self.types.name(of) {
             Some(Name::Defined(of)) => self.scoped.types[of].is_a_key(&self.scoped.types),
+            Some(Name::StrokeId) => true,
             _ => self.types.is_any(of) || [INT, STRING, ID].contains(&self.types.now(of)),
         }
     }

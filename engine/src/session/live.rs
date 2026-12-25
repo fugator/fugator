@@ -188,7 +188,7 @@ pub(crate) fn play<'v>(
             break;
         }
         let devices = &version.scoped.outside.sources.devices;
-        let mut asked: Vec<_> = session.post.asked.drain().collect();
+        let mut asked: Vec<_> = session.post.asked.get_mut().drain().collect();
         asked.sort_unstable();
         host.uses(asked.iter().map(|&of| devices[of].name.as_str()).collect());
         host.shines(&session.lights(&version, end - 1));

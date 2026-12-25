@@ -1,0 +1,33 @@
+:root{color-scheme:dark;--ground:#17181c;--bar:#1e2025;--rule:#33373f;--ink:#e8eaed;--quiet:#9aa1ac;--on:#4c9dff}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{display:grid;grid-template:auto 1fr auto/minmax(0,1fr);background:var(--ground);color:var(--ink);font:14px/1.45 system-ui,"Segoe UI",sans-serif}
+header,footer{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:center;padding:8px 14px;background:var(--bar)}
+header{border-bottom:1px solid var(--rule)}
+footer{border-top:1px solid var(--rule);color:var(--quiet);font-size:12.5px;min-height:36px}
+h1{font-size:14px;font-weight:600;margin:0;overflow-wrap:anywhere}
+.quiet{color:var(--quiet)}
+.zoom{margin-left:auto;display:flex;gap:4px}
+button{font:inherit;color:inherit;background:none;border:1px solid var(--rule);border-radius:6px;min-width:34px;padding:3px 9px;cursor:pointer}
+button:hover{border-color:var(--quiet)}
+button:focus-visible{outline:2px solid var(--on);outline-offset:1px}
+main{display:flex;min-height:0}
+#text{flex:none;width:min(38%,620px);overflow:auto;resize:horizontal;border-right:1px solid var(--rule);display:flex;align-items:flex-start;font:12.5px/1.55 ui-monospace,"Cascadia Mono",Consolas,Menlo,"DejaVu Sans Mono",monospace}
+#text pre{font:inherit;margin:0;padding:12px 14px 40vh 0}
+#text .lines{position:sticky;left:0;padding:12px 12px 40vh 14px;text-align:right;color:#6d7480;background:var(--ground);user-select:none}
+#graph{flex:1;min-width:0;overflow:auto;cursor:grab}
+#graph.moves{cursor:grabbing;user-select:none}
+#graph svg{display:block}
+#graph text{pointer-events:none}
+.fuga-graph .n:not(.main){cursor:pointer}
+.fuga-graph .on>.box{stroke:var(--on);stroke-width:2.5;stroke-opacity:1}
+.fuga-graph .w.on{stroke:var(--on);stroke-width:2.5}
+::highlight(on){background:#24508a;color:#fff}
+.key{display:flex;flex-wrap:wrap;gap:4px 14px;margin-left:auto}
+.key span::before{content:"";display:inline-block;width:10px;height:10px;margin-right:6px;border:1.5px solid var(--is);border-radius:3px;vertical-align:-1px}
+@media (max-width:760px){
+main{flex-direction:column-reverse}
+#text{width:auto;height:36%;resize:none;border-right:0;border-top:1px solid var(--rule)}
+#graph{flex:1}
+.key{display:none}
+}

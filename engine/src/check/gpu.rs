@@ -9,11 +9,12 @@ use super::following::{FLOW, Following, makes_a_seq};
 use super::types::{DURATION, ID, Name, SHOW_TIME, STRING, Shape, Type, Types};
 use super::{BOOL, Checker, INT, MISFIT};
 use crate::collection::Operation;
+use crate::library::Generic;
 use crate::part::FAULT;
 use crate::read::{Bracket, Item};
 use crate::reading::Filter;
 use crate::scope::{
-    Common, Dimensions, Given, Kinds, Parts, Role, Target, makes_a_collection, most,
+    Common, Dimensions, Geometry, Given, Kinds, Parts, Role, Target, makes_a_collection, most,
 };
 use crate::stateful::Stateful;
 
@@ -137,12 +138,17 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// each of its loops a number of steps or a `:max` (GPU-43); and no `sequence` runs in it (STEP-36).
     fn forms_there(&mut self) {
         let (tree, scoped) = (self.tree, self.scoped);
-        // Of these forms the engine has none, so they are like holes.
-        let fails = |id: usize, role: &Role| {
-            let head = tree.head(id).filter(|_| matches!(role, Role::Apart(_)));
-            head.is_some_and(|head| {
+        // Of these forms the engine has `at!` alone, so the others are like holes.
+        let fails = |id: usize, role: &Role| match role {
+            Role::Generic { of, .. }
+            | Role::Miscalled {
+                gives: Given::Generic(of),
+                ..
+            } => *of == Generic::AtOrFail,
+            Role::Apart(_) => tree.head(id).is_some_and(|head| {
                 matches!(head, "raise" | "catch" | "try") || head.ends_with('!')
-            })
+            }),
+            _ => false,
         };
         let sends = |id: usize, _: &Role| matches!(scoped.form_at(tree, id), Some("send" | "emit"));
         let makes = |_: usize, role: &Role| makes_a_collection(role);
@@ -281,28 +287,30 @@ impl<'t, 'a> Checker<'t, 'a> {
     }
 
     /// E-GPU-03 at a field that holds a collection, also in a record in it, but for a list that a `bounded` cuts
-    /// (GPU-28, GPU-70).
+    /// (GPU-28, GPU-70), and once more where it holds an animation (ANIM-24).
     fn fields_there(&mut self, typed: &[usize]) {
         let bounded = self.bounded();
-        let mut found = Vec::new();
+        let (mut found, mut anims) = (Vec::new(), Vec::new());
         for &id in typed {
+            if !self.is_a_path(id) {
+                continue;
+            }
             let is_a_list = self.types.name(self.typ(id)) == Some(Name::List);
-            if self.is_an_unfixed_field(id) && !(is_a_list && bounded.contains(&id)) {
+            let [a_collection, an_anim] = self.unfixed_in(self.typ(id));
+            if a_collection && !(is_a_list && bounded.contains(&id)) {
                 found.push(id);
+            }
+            if an_anim {
+                anims.push(id);
             }
         }
         self.found_at("E-GPU-03", &found);
+        self.found_at("E-GPU-03", &anims);
     }
 
     /// Whether this is a field path whose field holds a collection, also in a record in it (COLL-15).
     fn is_an_unfixed_field(&mut self, id: usize) -> bool {
-        let is_one = |types: &Types, of: Type| {
-            matches!(
-                types.name(of),
-                Some(Name::List | Name::Map | Name::Pool | Name::Events | Name::Geometry(_))
-            )
-        };
-        self.is_a_path(id) && self.carries_beside_rasters(self.typ(id), is_one)
+        self.is_a_path(id) && self.unfixed_in(self.typ(id)).contains(&true)
     }
 
     /// Whether this is such a field, or a name in the same GPU body for what a `match` or a `let` takes out of one,
@@ -319,13 +327,19 @@ impl<'t, 'a> Checker<'t, 'a> {
         true
     }
 
-    /// E-GPU-03 where a body reads a curve or a mesh by a name that is bound outside of it (GPU-24).
+    /// E-GPU-03 where a body reads a curve or a mesh by a name that is bound outside of it (GPU-24), and E-GPU-04 where
+    /// it is an animation, which counts as a list there (ANIM-24).
     fn geometry_there(&mut self, typed: &[usize]) {
-        let is_one = |&&id: &&usize| {
-            matches!(self.types.name(self.typ(id)), Some(Name::Geometry(_))) && !self.is_a_path(id)
-        };
-        let names: Vec<usize> = typed.iter().filter(is_one).copied().collect();
-        self.found_in("E-GPU-03", self.lines_of_what_is_captured(&names));
+        let (mut drawn, mut anims) = (Vec::new(), Vec::new());
+        for &id in typed.iter().filter(|&&id| !self.is_a_path(id)) {
+            match self.types.name(self.typ(id)) {
+                Some(Name::Geometry(Geometry::Anim)) => anims.push(id),
+                Some(Name::Geometry(_)) => drawn.push(id),
+                _ => {}
+            }
+        }
+        self.found_in("E-GPU-03", self.lines_of_what_is_captured(&drawn));
+        self.found_in("E-GPU-04", self.lines_of_what_is_captured(&anims));
     }
 
     /// E-GPU-04 where a list whose length is not fixed comes into a GPU body or arises there, once: not at what gives
