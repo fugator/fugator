@@ -393,6 +393,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "egui_tiles"
+version = "0.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ad6c2b2093a44ff741890b8ca68a9d989c7d2eaf65ddebf5b9698901a60d7888"
+dependencies = [
+ "ahash",
+ "egui",
+ "itertools",
+ "log",
+]
+
+[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -536,6 +548,7 @@ version = "0.0.0"
 dependencies = [
  "egui",
  "egui-winit",
+ "egui_tiles",
  "fugator",
  "fugator-gpu",
  "wgpu",

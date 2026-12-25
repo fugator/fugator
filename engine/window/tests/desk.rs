@@ -2,10 +2,13 @@
 //! comes back. What a program gives is not stated here (AGENTS.md rule 30).
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
-use fugator::Size;
-use fugator::command::{At, LOSS, Placed, Reason, State, Told};
+use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told};
+use fugator::picture::Picture;
+use fugator::{Size, Texels, Value};
+use fugator_window::areas::Areas;
 use fugator_window::desk::{ALONE, Asked, Desk};
-use fugator_window::performer::News;
+use fugator_window::paint::PICTURE;
+use fugator_window::performer::{Latest, News};
 
 const PROGRAM: &str = "\
 (Trigger flash)
@@ -15,11 +18,13 @@ const PROGRAM: &str = "\
 (Control free :default 0.5)
 (if (fired? flash) 0.0 (if (control on) (control speed) (+ (control free) (float (control many)))))";
 
-/// A desk with a pointer and keys, and the texts it shows with the places where they stand.
+/// A desk with a pointer and keys, and the texts and pictures it shows with the places where they stand.
 struct Table {
     context: egui::Context,
     desk: Desk,
+    areas: Areas,
     texts: Vec<(String, Rect)>,
+    pictures: Vec<Rect>,
 }
 
 impl Table {
@@ -28,10 +33,26 @@ impl Table {
         context.set_fonts(fugator_window::of_this_computer().unwrap());
         let mut desk = Desk::new("a.fuga".to_string(), Size::Unknown);
         desk.hears(News::Begins(program.to_string()));
+        let texels = Texels::Float(vec![0.5; 32]);
+        let size = vec![8, 4];
+        let picture = Picture::of(&Value::Raster { size, texels }).unwrap();
+        desk.takes(&Latest {
+            number: 1,
+            shown: Shown {
+                value: None,
+                effects: Vec::new(),
+                picture: None,
+                no_picture: None,
+            },
+            picture: Some(picture),
+            late: 0,
+        });
         let mut table = Table {
             context,
             desk,
+            areas: Areas::default(),
             texts: Vec::new(),
+            pictures: Vec::new(),
         };
         table.settles();
         table
@@ -39,17 +60,19 @@ impl Table {
 
     fn frame(&mut self, events: Vec<Event>) -> Vec<Asked> {
         let input = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 600.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0))),
             events,
             ..RawInput::default()
         };
         let mut asked = Vec::new();
-        let output = self
-            .context
-            .run_ui(input, |ui| asked.extend(self.desk.show(ui)));
+        let output = self.context.run_ui(input, |ui| {
+            asked.extend(self.desk.show(&mut self.areas, ui))
+        });
         self.texts.clear();
+        self.pictures.clear();
         for of in &output.shapes {
             texts(&of.shape, &mut self.texts);
+            pictures(&of.shape, &mut self.pictures);
         }
         output.drop_without_applying_deltas();
         asked
@@ -63,6 +86,12 @@ impl Table {
             .unwrap_or_else(|| panic!("no {text} in {:?}", self.texts));
         assert!(places.next().is_none(), "{text} stands there twice");
         place.1
+    }
+
+    /// The place of the picture, which is there once.
+    fn picture(&self) -> Rect {
+        assert_eq!(self.pictures.len(), 1);
+        self.pictures[0]
     }
 
     fn shows(&self, text: &str) -> bool {
@@ -82,6 +111,13 @@ impl Table {
         asked.extend(self.frame(vec![Event::PointerMoved(to)]));
         asked.extend(self.frame(vec![button(to, false)]));
         asked
+    }
+
+    /// Takes an area by its tab and lets go of it there. That asks the program for nothing.
+    fn drags_an_area(&mut self, title: &str, to: Pos2) {
+        let from = self.place(title).center();
+        assert_eq!(self.drags(from, to), []);
+        self.settles();
     }
 
     fn clicks(&mut self, at: Pos2) -> Vec<Asked> {
@@ -144,6 +180,14 @@ fn texts(shape: &egui::Shape, into: &mut Vec<(String, Rect)>) {
             into.push((text.galley.text().to_string(), place));
         }
         egui::Shape::Vec(shapes) => shapes.iter().for_each(|of| texts(of, into)),
+        _ => {}
+    }
+}
+
+fn pictures(shape: &egui::Shape, into: &mut Vec<Rect>) {
+    match shape {
+        egui::Shape::Mesh(mesh) if mesh.texture_id == PICTURE => into.push(mesh.calc_bounds()),
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|of| pictures(of, into)),
         _ => {}
     }
 }
@@ -446,6 +490,143 @@ fn nothing_is_asked_for_where_nothing_performs() {
     assert_eq!(table.clicks(table.place("flash").center()), []);
     let button = table.place("begin anew now").center();
     assert_eq!(table.clicks(button), [Asked::Again]);
+}
+
+fn swapped(text: &str) -> Told {
+    Told::Swapped {
+        from: 7,
+        findings: Vec::new(),
+        text: text.to_string(),
+        confirm: false,
+    }
+}
+
+/// A window begins with the Controls beside the picture (ADR-0155 sentence 1), and one drags each by its tab to another
+/// place (ADR-0163 sentence 1). There it stays, whatever performs, and also where only the picture was seen meanwhile
+/// (ADR-0155 sentence 2).
+#[test]
+fn an_area_stays_where_one_drags_it() {
+    let mut table = Table::new(PROGRAM);
+    let (picture, controls) = (table.place("picture"), table.place("controls"));
+    assert!(controls.min.x > picture.max.x && controls.min.y == picture.min.y);
+    let begins = table.picture();
+    assert!(begins.min.y > picture.max.y && begins.max.x < controls.min.x);
+    // To the lower edge of the picture.
+    table.drags_an_area("controls", Pos2::new(500.0, 600.0));
+    let put = table.place("controls");
+    assert!(put.min.x == picture.min.x && put.min.y > picture.max.y + 100.0);
+    let above = table.picture();
+    assert!(above.min.y > picture.max.y && above.max.y < put.min.y);
+    let from = table.below("speed");
+    assert!(from.y > put.max.y);
+    let line = words(&table.drags(from, from + Vec2::new(2000.0, 0.0)));
+    assert_eq!(line, ("speed".to_string(), "4.0".to_string()));
+    let stays = |table: &Table| {
+        table.place("controls") == put && table.shows("speed") && table.picture() == above
+    };
+    table.types(ALONE);
+    table.settles();
+    let alone = table.picture();
+    assert!(alone.width() > above.width() && alone.width() > begins.width());
+    table.types(ALONE);
+    table.settles();
+    assert!(stays(&table));
+    table.is_told(swapped(&format!("{PROGRAM}\n")));
+    assert!(stays(&table));
+    // Without a Control there is nothing in it, and the picture has all the room and needs no tab.
+    table.is_told(swapped("1.0"));
+    let is_tab = |(text, _): &(String, Rect)| text == "controls" || text == "picture";
+    assert!(!table.texts.iter().any(is_tab));
+    assert!(table.picture().height() > above.height());
+    table.is_told(swapped(PROGRAM));
+    assert!(stays(&table));
+    // The same where one opens another program in the window.
+    table.desk = Desk::new("b.fuga".to_string(), Size::Unknown);
+    table.settles();
+    table.desk.hears(News::Begins(PROGRAM.to_string()));
+    table.settles();
+    assert!(table.place("controls") == put && table.shows("speed"));
+}
+
+/// The picture is an area like any other.
+#[test]
+fn the_picture_is_dragged_too() {
+    let mut table = Table::new(PROGRAM);
+    // To the right edge of the Controls.
+    let to = table.place("controls").max + Vec2::new(200.0, 300.0);
+    table.drags_an_area("picture", to);
+    let (picture, controls) = (table.place("picture"), table.place("controls"));
+    assert!(picture.min.x > controls.max.x && picture.min.y == controls.min.y);
+    assert!(table.picture().min.x > table.place("speed").max.x);
+}
+
+/// Two areas can lie over each other, and the tab of each brings it to the front (ADR-0163 sentence 1). The one in front
+/// is there again also where it had nothing to show meanwhile.
+#[test]
+fn a_tab_brings_an_area_to_the_front() {
+    let mut table = Table::new(PROGRAM);
+    table.drags_an_area("controls", table.place("picture").center());
+    let (picture, controls) = (table.place("picture"), table.place("controls"));
+    assert!(controls.min.x != picture.min.x && controls.min.y == picture.min.y);
+    for (tab, sees_controls) in [(picture, false), (controls, true), (picture, false)] {
+        table.clicks(tab.center());
+        table.settles();
+        let in_front = |table: &Table| {
+            (table.shows("speed"), table.pictures.len())
+                == (sees_controls, usize::from(!sees_controls))
+        };
+        assert!(in_front(&table), "{sees_controls}");
+        table.is_told(swapped("1.0"));
+        assert!(!table.shows("speed") && table.pictures.len() == 1);
+        table.is_told(swapped(PROGRAM));
+        assert!(in_front(&table), "{sees_controls}");
+    }
+    // And one takes it out again, to the right edge.
+    table.drags_an_area("controls", Pos2::new(1200.0, 400.0));
+    let controls = table.place("controls");
+    assert!(table.shows("speed") && table.picture().max.x < controls.min.x);
+}
+
+/// One can take the bar beside the tabs as well, with all that lies there; what one drags then is called as its tabs are.
+#[test]
+fn a_bar_is_dragged_with_its_tabs() {
+    let mut table = Table::new(PROGRAM);
+    let tab = table.place("picture");
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let beside = tab.right_center() + Vec2::new(300.0, 0.0);
+    let to = Pos2::new(1270.0, 400.0);
+    table.frame(vec![Event::PointerMoved(beside)]);
+    table.frame(vec![button(beside, true)]);
+    table.frame(vec![Event::PointerMoved(to)]);
+    // It takes a frame to find out how large its name is.
+    for _ in 0..3 {
+        table.frame(Vec::new());
+    }
+    let titles = table.texts.iter().filter(|(of, _)| of == "picture");
+    assert!(titles.count() == 2 && !table.shows("Tabs"));
+    table.frame(vec![button(to, false)]);
+    table.settles();
+    assert!(table.place("picture").min.x > table.place("controls").max.x);
+}
+
+/// The Controls begin as wide in a large window as in a small one, and the line between two areas gives the one what it
+/// takes from the other (ADR-0163 sentence 1).
+#[test]
+fn a_line_changes_the_size_of_the_areas() {
+    let mut table = Table::new(PROGRAM);
+    let before = table.place("controls").min.x;
+    assert!((before - 1000.0).abs() < 20.0, "{before}");
+    let line = Pos2::new(before - 8.0, 400.0);
+    table.drags(line, line - Vec2::new(300.0, 0.0));
+    table.settles();
+    let after = table.place("controls").min.x;
+    assert!((before - after - 300.0).abs() < 10.0, "{before} {after}");
+    assert!(table.picture().max.x < after);
 }
 
 /// One key leaves only the picture, and the same key brings everything back as it was (ADR-0155 sentence 2).

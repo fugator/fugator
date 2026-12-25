@@ -4,6 +4,7 @@
 //! What the program gives is what `fugator play` gives: the window neither chooses its clock nor its size, and whoever
 //! moves a Control writes a line of a script (ADR-0091), so that a recording computes the same performance again.
 
+pub mod areas;
 pub mod desk;
 mod fonts;
 pub mod paint;
