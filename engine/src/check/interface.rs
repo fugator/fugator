@@ -159,6 +159,14 @@ impl Checker<'_, '_> {
             None => self.has_an_instance(interface, of, node),
         };
         if has_it {
+            let common = self.scoped.interfaces[interface].common;
+            let asked = common.filter(|&of| variable.is_some() && of != Common::Lerp);
+            self.interfaces_met.extend(asked.map(|interface| Met {
+                interface,
+                node,
+                of,
+                is_unsure: false,
+            }));
             return;
         }
         // The bare name of a method needs it too (IFACE-10), but the model has no finding there.

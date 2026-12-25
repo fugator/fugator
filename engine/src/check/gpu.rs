@@ -344,7 +344,13 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// it on, nor at what is made there, and neither under a `bounded` nor at a field, which have their own findings
     /// (GPU-41, COLL-66 to COLL-70).
     fn lists_there(&mut self, typed: &[usize], following: &OnceCell<Following<'t, 'a>>) {
-        let loose = self.loose();
+        let mut loose = self.loose();
+        let is_a_list = |checker: &mut Self, of: Type| checker.types.name(of) == Some(Name::List);
+        for &id in typed {
+            // One that only a call gives.
+            let there = self.lines_by_the_calls(self.typ(id), id, id, &is_a_list);
+            loose[id] |= !there.is_empty();
+        }
         let is_first = |&id: &usize| loose[id] && !self.is_a_path(id) && !self.makes_one(id);
         let first: Vec<usize> = typed.iter().copied().filter(is_first).collect();
         let mut of_a_field = first.clone();
