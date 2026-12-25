@@ -298,14 +298,15 @@ def givers(interface, typ, t):
         if typ in seen:
             continue
         seen.append(typ)
+        on_gpu = Con('GpuValue', (typ,))
         if (interface, show_type(typ)) in table:
             places.append(table[(interface, show_type(typ))].path)
             continue
-        if (interface, f'(GpuValue {show_type(typ)})') in table:
-            places.append(table[(interface, f'(GpuValue {show_type(typ)})')].path)
+        if (interface, show_type(on_gpu)) in table:
+            places.append(table[(interface, show_type(on_gpu))].path)
         if typ.name in derived:
             places.append(derived[typ.name].path)
-        elif asks_the_program(interface, typ, t) and may_give(interface, typ, t.facts):
+        elif asks_the_program(interface, typ, t) and (may_give(interface, typ, t.facts) or may_give(interface, on_gpu, t.facts)):
             places.append(None)
         if interface in HAS:
             todo += [part for of in PARTS for part in of(typ, t) or ()] + list(typ.args)

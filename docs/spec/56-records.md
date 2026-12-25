@@ -153,11 +153,11 @@ def scan_type_definition(node, scope, owner, facts):
     facts.bindings.extend(b for frame in scope if isinstance(frame, TypeNames) for b in frame.defined if b.place == node.path)
     if len(node.path) > 1:
         facts.note('nested-definitions', node)           # E-FORM-04 (REC-12)
-        return nameless(node, facts)
+        return nameless(node, scope, facts)
     head = node.items[0].text
     if (record_parts(node) if head == 'defrecord' else enum_parts(node)) is None:
         facts.malformed.append((node.line, f'{head} ist nicht so geschrieben, wie kern 2 Nr. 3 und 4 es zeigen'))
-        nameless(node, facts)
+        nameless(node, scope, facts)
 
 
 SCANNERS['defrecord'] = scan_type_definition

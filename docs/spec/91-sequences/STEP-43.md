@@ -47,7 +47,7 @@ def kept_by_sequences(there, p, state, cells):
         around, own = whole[:len(whole) - len(old)], list(keys_of_steps(old, p.a))
         stands, ended = [{q: state[(around + q, name)] for q in own for name in names if (around + q, name) in there} for names in ((STANDS, BEFORE), (ENDED,))]
         running = [pairs.get(q) for q in stands or ended]    # one that has ended stands behind its last step (STEP-50)
-        names = {(written(cell[0]), cell[1]) for cell in there.values() if cell}
+        names = {(written(cell[0]), cell[1]) for cell in there.values() if cell and cell[0] == prefix + written(cell[0])}    # in the same element
         if not (all(q and names_known(q, steps, names, p.b) for q in running) and stands_together(running, steps)
                 and (stands or not never_ends(step_at(running[0], steps, p.b), p.b.facts))
                 and (p.b.types[written(now)] in ('Unit', '?') or not may_end(steps_of(written(now), p.b.facts), running, p.b.facts))):     # STEP-59

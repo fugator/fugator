@@ -21,7 +21,7 @@ Das Kapitel bringt die Regeln des Pakets Inkrementelles Rechnen ([[ADR-0085]]) z
 
 `report(text, ticks=4, size=None)` rechnet ein Programm wie `run_session` in [[65-stored]], auch über einen Swap oder Neustart, und schreibt dabei je Ausdruck, der nicht klein ist, und je Kontext eine Zeile: ein Zeichen je Tick, dann den Ausdruck, dann, wo er in einem Element oder in einem Aufruf steht, den Kontext. `L` heißt, er läuft; `S`, er steht und gibt den Wert vom letzten Mal; `D`, er darf laufen oder stehen; `-`, niemand braucht ihn. Die Zeilen folgen der Stelle des Ausdrucks im Programm. Wo ein Ausdruck läuft, steht, darf oder nicht gebraucht wird, sagen die Regeln dieses Kapitels; der Bericht schreibt es nur auf.
 
-Der Bericht sieht `main` rechnen: Er hängt sich an jede Form, die über eine Sammlung läuft oder eine Liste baut ([[INCR-17]]), an jedes Listenliteral, an jede Form, die liest, was kein Name des Programms hält, und an `now`, `tick-dt` und `tick-rate` ([[INCR-09]]), an jeden Aufruf eines Operators, einer Methode und einer Funktion, an jede Bindung, die wartet ([[LET-05]]), an den Beginn jedes Ticks von `main` und an jeden Neustart ([[65-stored]]); danach ist das Modell wieder, wie es war. Jeder Ausdruck merkt sich seine Eingänge von der Auswertung, nach der er zuletzt lief. Nach einem Swap ist ein Ausdruck derselbe, wenn der Swap ihn wiederfindet ([[INCR-40]]); seine Zeile geht dann weiter, geschrieben wie in der neuen Fassung. Nach einem Neustart steht nichts mehr ([[STORE-21]]), und beginnt mit ihm ein anderes Programm, bekommt jeder Ausdruck eine neue Zeile. Mit `told`, den Zeichen eines Berichts davor, lässt der Bericht stehen, was dort steht oder stehen darf, und gibt dafür den Wert vom letzten Mal; so rechnet `both_runs` den zweiten Lauf, den [[ZS-30]] mit dem ersten vergleicht.
+Der Bericht sieht `main` rechnen: Er hängt sich an jede Form, die über eine Sammlung läuft oder eine Liste baut ([[INCR-17]]), an jedes Listenliteral, an jede Form, die liest, was kein Name des Programms hält, an `now`, `wall-clock`, `tick-dt` und `tick-rate` und an das, was `READ` in [[20-expressions]] weitergibt ([[INCR-09]]), an jeden Aufruf eines Operators, einer Methode und einer Funktion, an jede Bindung, die wartet ([[LET-05]]), an den Beginn jedes Ticks von `main` und an jeden Neustart ([[65-stored]]); danach ist das Modell wieder, wie es war. Jeder Ausdruck merkt sich seine Eingänge von der Auswertung, nach der er zuletzt lief. Nach einem Swap ist ein Ausdruck derselbe, wenn der Swap ihn wiederfindet ([[INCR-40]]); seine Zeile geht dann weiter, geschrieben wie in der neuen Fassung. Nach einem Neustart steht nichts mehr ([[STORE-21]]), und beginnt mit ihm ein anderes Programm, bekommt jeder Ausdruck eine neue Zeile. Mit `told`, den Zeichen eines Berichts davor, lässt der Bericht stehen, was dort steht oder stehen darf, und gibt dafür den Wert vom letzten Mal; so rechnet `both_runs` den zweiten Lauf, den [[ZS-30]] mit dem ersten vergleicht.
 
 ```python
 START = 'start'               # what a prev reads where its cell holds nothing yet
@@ -38,6 +38,9 @@ def node_at(trees, path):
 def ended(path):
     """Is this the place of an element, which begins anew when it ends (EACH-16)?"""
     return isinstance(path[-1], tuple)
+
+
+PART = 'part'                # the step from a mix to a call of an instance in it: (PART, the how manieth of that instance)
 
 
 @dataclass
@@ -66,7 +69,8 @@ class Report:
         self.contexts, self.frames, self.operators, self.reads, self.lacks = [], [], [], [], []
 
     def defined(self, trees):
-        """The program of this tick; in a new version, what the swap finds is the same expression (INCR-40)."""
+        """The program of this tick; in a new version, what the swap finds is the same expression (INCR-40). parts: the methods
+        each mix of it called so far, by its place."""
         if trees is self.trees:
             return
         self.over()
@@ -74,7 +78,7 @@ class Report:
             self.now, self.given = {}, {}
         else:
             self.now, self.given = swapped(self, trees)
-        self.trees, self.version = trees, self.tick
+        self.trees, self.version, self.parts = trees, self.tick, {}
 
     def restarted(self):
         """After a restart nothing stands (STORE-21, INCR-19); a program that begins with it finds nothing."""
@@ -146,18 +150,20 @@ class Report:
 
     def read(self, evaluate):
         """A form that reads what no name of the program holds: a port, a control, a Stored, the bit of a context; or a
-        name the island gives: what it gives is read by each expression it computes in (INCR-09)."""
-        def watched(node, *rest):
-            value, run = evaluate(node, *rest), rest[-1]
-            for reads in self.reads:
-                reads.append(value_of(self, value, run))
+        name the island gives: what it gives is read by each expression it computes in (INCR-09). A picture of a file counts
+        by what was read for it (READ), as whatever is small on the GPU does (INCR-33)."""
+        def watched(*args):
+            value = evaluate(*args)
+            for reads in self.reads if not isinstance(value, Raster) else ():
+                reads.append(value_of(self, value, self.run))
             return value
         return watched
 
     def waits(self, begin):
-        """A binding that waits keeps where its let stands: the calls and expressions around it."""
+        """A binding that waits keeps where its let stands: the calls and expressions around it; and what it reads."""
         def init(w, *args):
             begin(w, *args)
+            w.read = []
             w.around = tuple(list(a) for a in (self.contexts, self.frames, self.operators, self.reads, self.lacks))
         return init
 
@@ -165,6 +171,7 @@ class Report:
         """A binding that waits computes where its let stands, not where someone first needs it (LET-05, INCR-19)."""
         saved = self.contexts, self.frames, self.operators, self.reads, self.lacks
         self.contexts, self.frames, self.operators, self.reads, self.lacks = (list(a) for a in w.around)
+        self.reads.append(w.read)
         try:
             return compute()
         finally:
@@ -221,12 +228,20 @@ class Report:
         """A method computes like a defop; where a form calls it, nothing stands in its runs (INCR-21)."""
         if self.runs(call):
             return self.quiet(compute)
-        return self.operator(form, args, run, call, compute)
+        if call.path not in self.parts:
+            return self.operator(form, args, run, call, compute)
+        self.parts[call.path].append(form.path)           # a mix calls it once for each part of its type, each call a context (INCR-19)
+        self.contexts.append(call.path + ((PART, self.parts[call.path].count(form.path)),))
+        try:
+            return self.operator(form, args, run, call, compute)
+        finally:
+            self.contexts.pop()
 
 
     def mix(self, node, typ, values, run, compute):
         """What the library mixes with instances that are not small is one expression too, in a circle of calls as in one of
         them; what it mixes and how much of each are its inputs."""
+        self.parts[node.path] = []
         facts = typing(facts_of(self.trees)).facts
         taken = instances_at('Lerp', typ, facts.notes['instance-of'], facts.notes['fields'])
         if any(self.closes_circle(method, facts) for inst in taken for method in inst.items[3:]):
@@ -238,12 +253,14 @@ class Report:
 
 
 def where(report, key):
-    """The context of an expression, in words: the elements and the calls it lies in (INCR-19, INCR-20)."""
-    words = []
-    for path in key[0] + (key[1],):
+    """The context of an expression, in words: the elements and the calls it lies in (INCR-19, INCR-20); of a mix that calls
+    an instance more than once, also the how manieth call (often)."""
+    words, often = [], {path[:-1]: path[-1][1] for path in key[0] if isinstance(path[-1], tuple)}
+    for path in [p for p in key[0] if not isinstance(p[-1], tuple)] + [key[1]]:
         for i, step in enumerate(path):
             if step == AT and not isinstance(path[i - 1], tuple):          # an instance; after an element, its body
-                words.append(f'im Aufruf {text_of(node_at(report.trees, written(path[:i])))}')
+                words.append(f'im Aufruf {text_of(node_at(report.trees, written(path[:i])))}'
+                             + (f' zum {often[path[:i]]}. Mal' if often.get(path[:i], 1) > 1 else ''))
             if isinstance(step, tuple) and step[:1] == (EACH,):
                 keyed = ':key' in each_parts(node_at(report.trees, written(path[:i])))[1]
                 words.append(f'beim Schlüssel {show_value(step[1])}' if keyed else f'im Element {step[1]}')
@@ -255,14 +272,15 @@ def where(report, key):
 def watching(report, text, ticks, size):
     """What main gives over the versions of the text (run_session), while the report watches."""
     saved = (dict(FORMS), BRACKETS['['], Function.__call__, Bare.__call__, Operator.__call__, Turn.enter, Waiting.__init__,
-             Waiting.needed, list(DEFINED), list(RESTARTED), dict(NAMES), list(LACKING), Bound.__call__, MIXED[0])
+             Waiting.needed, list(DEFINED), list(RESTARTED), dict(NAMES), list(LACKING), Bound.__call__, MIXED[0], READ[0])
     function, bare, operator, enter, begin, needed = saved[2:8]
-    for head in LOOPS:
-        FORMS[head] = report.form(saved[0][head])
     for head in READING:
         FORMS[head] = report.read(saved[0][head])
+    for head in LOOPS:
+        FORMS[head] = report.form(FORMS[head])            # count runs over a list or reads a folder
     for name in READ_NAMES:
         NAMES[name] = report.read(saved[10][name])
+    READ[0] = report.read(READ[0])
     BRACKETS['['] = (saved[1][0], report.form(saved[1][1]))
     Function.__call__ = lambda f, args, run, call: report.called(call, lambda: function(f, args, run, call))
     Bare.__call__ = lambda b, args, run, call: report.called(call, lambda: bare(b, args, run, call))
@@ -283,7 +301,7 @@ def watching(report, text, ticks, size):
         BRACKETS['['] = saved[1]
         Function.__call__, Bare.__call__, Operator.__call__, Turn.enter, Waiting.__init__, Waiting.needed = saved[2:8]
         DEFINED[:], RESTARTED[:], LACKING[:] = saved[8], saved[9], saved[11]
-        Bound.__call__, MIXED[0] = saved[12:]
+        Bound.__call__, MIXED[0], READ[0] = saved[12:]
 
 
 def report(text, ticks=4, size=None):
@@ -469,7 +487,7 @@ L S  [3]
 ```
 
 > [!missing] rates
-> Die Raten leitet das Modell je Name ab, nicht je Ausprägung ([[INCR-28]]): Einem Parameter gibt es die Raten aller Argumente, mit denen seine Funktion aufgerufen wird, und `(entered?)` und dem Zustand in ihrem Körper die Raten der Kontexte und Resets um alle ihre Aufrufe ([[INCR-38]], [[INCR-39]]). Hat etwas, das nicht klein ist, eine Rate nur darüber, und läuft seine Funktion an einer Stelle im Körper eines `every-when` und an einer anderen außerhalb, weiß es nicht, ob die Rate zu einem Aufruf außerhalb gehört. Rufen `iterate`, `iterate-until`, `iterate-all`, `pool`, `retain`, `draw` oder `draw-strokes` die Funktion auf, oder haben der Aufruf oder die Parameter ein Schlüsselwort, gibt es jedem Parameter die Raten aller Argumente, mehr als nötig. Geht die Funktion als Wert weiter, an einen Parameter oder an etwas anderes als einen Aufruf, weiß es nicht, wo sie läuft und was sie bekommt; ebenso bei einem Namen, dessen Wert es nicht herleitet, wie der Methode eines Interface, und im Körper einer Methode. Wo davon abhängt, ob etwas, das nicht klein ist, die Rate „in jedem Tick“ hat, hält es an, und die Meldung nennt den Ausdruck. Hier rechnet `g` mit `now` nur im Körper des `every-when`:
+> Die Raten leitet das Modell je Name ab, nicht je Ausprägung ([[INCR-28]]): Einem Parameter gibt es die Raten aller Argumente, mit denen seine Funktion aufgerufen wird, und `(entered?)` und dem Zustand in ihrem Körper die Raten der Kontexte und Resets um alle ihre Aufrufe ([[INCR-38]], [[INCR-39]]). Hat etwas, das nicht klein ist, eine Rate nur darüber, und läuft seine Funktion an einer Stelle im Körper eines `every-when` und an einer anderen außerhalb, weiß es nicht, ob die Rate zu einem Aufruf außerhalb gehört. Rufen `iterate`, `iterate-until`, `iterate-all`, `pool`, `retain`, `draw` oder `draw-strokes` die Funktion auf, oder haben der Aufruf oder die Parameter ein Schlüsselwort, gibt es jedem Parameter die Raten aller Argumente, mehr als nötig. Geht die Funktion als Wert weiter, an einen Parameter oder an etwas anderes als einen Aufruf, weiß es nicht, wo sie läuft und was sie bekommt; ebenso bei einem Namen, dessen Wert es nicht herleitet, und im Körper einer Methode bei deren Parametern. Wo davon abhängt, ob etwas, das nicht klein ist, die Rate „in jedem Tick“ hat, hält es an, und die Meldung nennt den Ausdruck. Hier rechnet `g` mit `now` nur im Körper des `every-when`:
 
 ```fuga clean open=rates
 (defop g [(k Int)] -> Int (count [k]))
@@ -502,7 +520,7 @@ Hat keines der Argumente eine Rate, hat auch der Parameter keine:
 (+ (round-int (seconds now)) (f 2.0 1))
 ```
 
-Hier geht ein `fn` als Wert an `ruf`, und hier kommt ein Wert aus der Methode eines Interface:
+Hier geht ein `fn` als Wert an `ruf`, und hier rechnet eine Methode mit ihrem Parameter:
 
 ```fuga clean open=rates
 (defop ruf [(f (Fn [Int] Int))] -> Int (f 1))
@@ -510,6 +528,24 @@ Hier geht ein `fn` als Wert an `ruf`, und hier kommt ein Wert aus der Methode ei
 ```
 
 ```fuga clean open=rates
+(definterface Groesse [t] (groesse [(x t)] -> Int))
+(instance Groesse Int (groesse [x] (count [x])))
+(+ (round-int (seconds now)) (groesse 3))
+```
+
+Ebenso hält es an, wo eine Instanz ihre Parameter weiter mischt und die Instanz dafür nicht klein ist:
+
+```fuga clean open=rates
+(defrecord S (n Float))
+(defrecord T (m Float))
+(instance Lerp T (lerp [a b w] (T :m (sum [1.0 2.0]))))
+(instance Lerp S (lerp [a b w] (let [q (mix (T :m a.n) (T :m b.n) w)] (S :n q.m))))
+(let [m (mix (S :n 1.0) (S :n 1.0) 0.5)] (+ (seconds now) m.n))
+```
+
+Eine Methode liest nur ihre Parameter. Hat keins der Argumente eine Rate, hat auch ihr Aufruf keine, und die Liste ebenso wenig:
+
+```fuga clean
 (definterface Groesse [t] (groesse [(x t)] -> Int))
 (instance Groesse Int (groesse [x] x))
 (+ (round-int (seconds now)) (count [(groesse 3)]))

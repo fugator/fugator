@@ -425,7 +425,7 @@ def in_venues(trees):
 
 def declared_names(trees):
     """The names the declarations among these trees declare."""
-    return {text_of(t.items[1]) for t in declaring(trees)}
+    return {t.items[1].text for t in declaring(trees) if is_name(t.items[1])}
 
 
 def with_main(trees, heads):
@@ -626,9 +626,12 @@ def island_target(node, target, head, facts):
 
 def from_outside(node, name, facts):
     """Is it no finding of its own that the program does not declare the name this form has in it: a use of its module
-    names a module that is not in the program (MOD-52), or the finding is E-NAME-07 already (70-modules)."""
+    names a module that is not in the program (MOD-52), or the finding is E-NAME-07 already (70-modules), at the name itself
+    and not at a value beside it: (Save h h), (send h -> h)."""
+    words = [text_of(x) for x in node.items]
+    here = next(((*node.path, i) for i, w in enumerate(words) if i and w == name and ('->' not in words or words[i - 1] == '->')), None)
     return facts.modules is not None and (any(node.path[:1] in m.places for m in facts.modules.outside)
-                                          or any(place[:-1] == node.path and word == name for code, place, word, m in facts.modules.forced))
+                                          or any(place == here for code, place, word, m in facts.modules.forced))
 ```
 
 Im Körper der Island, auch im Körper eines `for-each` dort, darf das `send` stehen; das Modell rechnet es, in der Folge der Elemente ([[EFFECT-16]]):
@@ -845,7 +848,7 @@ def default_free(facts):
     """A default reads nothing, holds no state and does not act: not in itself and its delegates, not in what it calls
     and not in an operator it names as a function value (kern 3 Nr. 1)."""
     places = environment_places(facts)
-    defops = {id(b): node for node, b in facts.notes.get('defops', [])}
+    defops = meant_operators(facts)
     for node, default in defaults(facts):
         named = [defops[id(u.binding)] for u in facts.uses if id(u.binding) in defops and lies_in(u.path, default.path)]
         if any(lies_in(p, default.path) for p in places) or any(in_body(d, places, facts) for d in named):
@@ -876,11 +879,8 @@ def all_read(pairs):
 
 
 def events_read(node, heads):
-    """Does this read of a port give events? One that is not written so is like a hole (FIND-12)."""
-    parts = read_parts(node, 2)
-    if parts is None:
-        return False
-    (q, n), pairs = parts
+    """Does this read of a port give events?"""
+    (q, n), pairs = read_parts(node, 2)
     entry = output_of(heads, q.text, n.text)
     return entry is not None and (is_events(entry) or all_read(pairs))
 
@@ -949,21 +949,23 @@ def events_in_every_when(facts):
             leave_open(facts, 'signatures', f'ob der Körper des every-when in Zeile {w.line} Events liest')
 ```
 
-Über Events ist jeder solche Zustand ein Fehler ([[EACH-31]], [[EACH-32]]), auch mit `:key`. Ob eine Sammlung Events sind, sagt der Text, wo der Prüfer ihm folgen kann: an einem Leser, am Namen eines Eingangs oder eines `let`, an den Zweigen eines `if` oder `match`, am letzten Ausdruck eines `let` und an der Sammlung eines `for-each` ([[EACH-03]]). An allem anderen, auch an einem Feld, sagt es der Typ ([[54-types]]), und wo der Prüfer ihn nicht kennt, hält das Modell an (Kasten `signatures` in [[20-expressions]]). Eine Lücke bleibt: Den Typ von `merge` kennt der Prüfer nicht, und der Typ eines `for-each` darüber sagt `List`. Reicht erst ein Aufruf solche Events weiter, wie `(f)` mit `(fn [] (for-each [y (merge (port takt e) (port takt e))] 1))` hinter `f`, rechnet das Modell den Zustand, statt ihn zu melden. Mehrere Zustände in einer Zeile sind für jede der zwei Regeln ein Befund.
+Über Events ist jeder solche Zustand ein Fehler ([[EACH-31]], [[EACH-32]]), auch mit `:key`. Ob eine Sammlung Events sind, sagt der Text, wo der Prüfer ihm folgen kann: an einem Leser, am Namen eines Eingangs oder eines `let`, an den Zweigen eines `if` oder `match`, am letzten Ausdruck eines `let` und an der Sammlung eines `for-each` ([[EACH-03]]). An allem anderen, auch an einem Feld, sagt es der Typ ([[54-types]]), und wo der Prüfer ihn nicht kennt, hält das Modell an (Kasten `signatures` in [[20-expressions]]). Eine falsch geschriebene Form sagt es nicht und gibt keinen Befund ([[FIND-12]]). Eine Lücke bleibt: Den Typ von `merge` kennt der Prüfer nicht, und der Typ eines `for-each` darüber sagt `List`. Reicht erst ein Aufruf solche Events weiter, wie `(f)` mit `(fn [] (for-each [y (merge (port takt e) (port takt e))] 1))` hinter `f`, rechnet das Modell den Zustand, statt ihn zu melden. Mehrere Zustände in einer Zeile sind für jede der zwei Regeln ein Befund.
 
 ```python
 def shows_events(node, facts, seen=()):
     """Are the elements of this collection events: True, False, or None where neither the text nor its type shows it?"""
     heads, head = island_heads(facts.top), node.items[0].text if is_call(node) else None
+    if unchecked(node, facts):
+        return False                                     # like a hole (FIND-03, FIND-12)
     if head == 'port':
         return events_read(node, heads)
     if head == 'if':
         return either([shows_events(x, facts, seen) for x in node.items[2:]])
     if head == 'match':
-        return either([shows_events(b.items[-1], facts, seen) for b in node.items[2:] if getattr(b, 'items', ())])
+        return either([shows_events(b.items[-1], facts, seen) for b in node.items[2:]])
     if head == 'let':
         return shows_events(node.items[-1], facts, seen)
-    if head == 'for-each':                               # one not written as such is E-FORM-03
+    if head == 'for-each':
         return either([shows_events(each_parts(e)[0][0][1], facts, seen) for e in facts.notes['for-eachs'] if e.path == node.path])
     b = next((u.binding for u in facts.uses if u.path == node.path and '.' not in node.text), None)      # a field has a type of its own
     if b is not None and bound_by_let(b, facts) and b not in seen:
@@ -1238,6 +1240,8 @@ class Islands:
     saves: list = field(default_factory=list)       # a Letter for each Save, its port the name of the Stored (65-stored)
     kept: dict = field(default_factory=dict)        # name of a Stored -> what it held when the run began (65-stored)
     forced: dict = field(default_factory=dict)      # island -> the places of each every-when that runs once after a swap, in each instance and element (69-swap)
+    resized: dict = field(default_factory=dict)     # island -> {cell: its rasters of before a swap that changed the size in its start value, with the sizes there} (69-swap)
+    computed: dict = field(default_factory=dict)    # island -> {cell: the tick that computed its value, by its begin and its number} (69-swap)
     walls: list = field(default_factory=list)       # (time, WallTime, time zone) for each line of the script that sets the wall clock (74-time)
     present: dict = field(default_factory=dict)     # device -> is it there when the run begins (72-sources)
     since: dict = field(default_factory=dict)       # device -> the time since which it stands in the program (65-stored, 86-devices)
@@ -1257,7 +1261,7 @@ class Islands:
         return self.arrivals[key]
 ```
 
-Ein Tick einer Island ist für `tick` ([[TICK-01]]) ein `Turn`: welche Island ihn rechnet, ihre Uhr, `tick-dt` in diesem Tick und was sie liest. Zu Beginn gibt er dem Körper die Namen der Eingänge ([[PORT-20]]). Rechnet `main` allein, wie die Treiber es tun, hat sie keinen Eingang und bekommt keine Nachricht; ihre Ticks zählt dann niemand, und ihr `tick-dt` ist in jedem Tick die Periode der Anzeige ([[ISLAND-23]]).
+Ein Tick einer Island ist für `tick` ([[TICK-01]]) ein `Turn`: welche Island ihn rechnet, ihre Uhr, `tick-dt` in diesem Tick und was sie liest. Zu Beginn gibt er dem Körper die Namen der Eingänge ([[PORT-20]]), und am Ende schreibt er zu jeder Zelle, die er gerechnet hat, auf, dass er es war; das braucht nur der Swap ([[SWAP-67]]). Rechnet `main` allein, wie die Treiber es tun, hat sie keinen Eingang und bekommt keine Nachricht; ihre Ticks zählt dann niemand, und ihr `tick-dt` ist in jedem Tick die Periode der Anzeige ([[ISLAND-23]]).
 
 ```python
 @dataclass
@@ -1276,6 +1280,11 @@ class Turn:
             env.values[e.name.text] = tried(read_entry, self, e, env, run)
             env.places[e.name.text] = place
             kept_in((place, e.name.text), env.values[e.name.text], run)
+
+    def leave(self, run):
+        if self.islands:                                  # a tick of main that runs alone keeps nothing for a swap
+            tick = self.clock.begins(self.k), self.k      # the ticks of a block begin together
+            self.islands.computed.setdefault(self.name, {}).update(dict.fromkeys(run.fresh, tick))
 
 
 ALONE.append(Turn('main', None, DISPLAY, DISPLAY.time(1)))
