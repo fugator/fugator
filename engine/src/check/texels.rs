@@ -176,16 +176,20 @@ impl Checker<'_, '_> {
         if !self.types.has_texels() {
             return;
         }
+        let (mut unused, mut used) = (Vec::new(), HashSet::new());
         for binding in 0..self.own.len() {
             let Some(own) = self.own[binding] else {
                 continue;
             };
-            let form = self.scoped.bindings[binding].form();
-            for v in self.types.open_rasters(own) {
-                if self.is_unused(form) {
-                    self.types.bind(v, ANY);
-                }
+            let open = self.types.open_rasters(own);
+            match self.is_unused(self.scoped.bindings[binding].form()) {
+                true => unused.extend(open),
+                false => used.extend(open),
             }
+        }
+        self.shares_an_open_type |= unused.iter().any(|v| used.contains(v));
+        for v in unused {
+            self.types.bind(v, ANY);
         }
         self.run_waiting();
         // What a check that waits is about to say comes last, where the types of a tick are looked for.

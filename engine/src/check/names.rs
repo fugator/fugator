@@ -1,5 +1,7 @@
 //! Names, `let` and `do` (`30-names`, `52-defop`): one type for all uses of a name (TYPE-02).
 
+use std::collections::HashMap;
+
 use super::types::{ANY, Left, Name, Shape, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
@@ -63,9 +65,56 @@ impl<'a> Checker<'_, 'a> {
         self.fields(id, of)
     }
 
+    /// For each node whether it lies in a `fn` that nobody uses, or that only such a `fn` uses. A `fn` in the
+    /// expression of a name is used where that is.
+    pub(super) fn in_unused_functions(&self) -> Vec<bool> {
+        let scoped = self.scoped;
+        let mut fns = scoped.functions.clone();
+        fns.sort_unstable();
+        // The innermost of them around each node, by its number.
+        let (mut inside, mut open) = (Vec::new(), Vec::new());
+        let mut next = 0;
+        for node in 0..scoped.ends.len() {
+            while open
+                .last()
+                .is_some_and(|&k: &usize| scoped.ends[fns[k].0] <= node)
+            {
+                open.pop();
+            }
+            if fns.get(next).is_some_and(|&(form, _)| form == node) {
+                open.push(next);
+                next += 1;
+            }
+            inside.push(open.last().copied());
+        }
+        let mut named: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (k, &(_, owner)) in fns.iter().enumerate() {
+            named.entry(owner).or_default().push(k);
+        }
+        let (mut uses, mut todo) = (vec![Vec::new(); fns.len()], Vec::new());
+        for used in &scoped.uses {
+            match inside[used.node] {
+                Some(k) => uses[k].push(used.binding),
+                None => todo.push(used.binding),
+            }
+        }
+        let mut is_used = vec![false; fns.len()];
+        while let Some(binding) = todo.pop() {
+            for k in named.remove(&binding).unwrap_or_default() {
+                is_used[k] = true;
+                todo.append(&mut uses[k]);
+            }
+        }
+        let inside = inside.into_iter();
+        inside.map(|k| k.is_some_and(|k| !is_used[k])).collect()
+    }
+
     /// The type of the name before the fields.
     fn used(&mut self, id: usize, used: usize) -> Type {
         let binding = self.scoped.uses[used].binding;
+        if self.left_out.get(id) == Some(&true) {
+            return ANY;
+        }
         if self.is_like_a_hole(used) {
             self.unseen.push(binding);
             return ANY;
