@@ -71,7 +71,17 @@ impl<'t, 'a> Checker<'t, 'a> {
                     false => scoped.is_a_module_in_a_form(self.tree, node),
                 }
         };
-        if brackets.any(is_misread) || (0..inside.len()).any(is_a_module) {
+        // Nobody reads what stands in an `output` that is not written as one (box `signatures`), but the model.
+        let is_unread = |node: usize| {
+            matches!(scoped.roles[node], Role::Act)
+                && inside[node]
+                && self.tree.head(node) == Some("output")
+                && (self.tree.children(node).iter())
+                    .any(|&part| scoped.holds_one_like_a_form(self.tree, part))
+        };
+        if brackets.any(is_misread)
+            || (0..inside.len()).any(|node| is_a_module(node) || is_unread(node))
+        {
             self.unstated.get_or_insert(FAULT);
         }
         // Where a name is bound stands no expression.
@@ -209,30 +219,37 @@ impl<'t, 'a> Checker<'t, 'a> {
                 .expect("a function gives something");
             let is_a_string = self.types.now(gives) == STRING;
             if is_a_string || self.types.name(gives) == Some(Name::List) {
-                let given = self.texel_given(delegate);
+                let (given, by_a_chain) = self.texel_given(delegate);
                 if !given.is_some_and(|given| self.has_a_code(given, following)) {
                     self.report(MISFIT, self.line(id));
+                } else if by_a_chain {
+                    // The model does not find the function in the value of a chain, against DEFOP-31.
+                    self.unstated.get_or_insert(FAULT);
                 }
             }
         }
     }
 
     /// The expression whose value a delegate gives, where the text shows its function: a `fn`, also behind names
-    /// or as the value of a `let`, or the `defop` that its bare name names (FN-05).
-    fn texel_given(&self, delegate: usize) -> Option<usize> {
+    /// or as the value of a `let`, or the `defop` that its bare name names (FN-05). And whether a chain gives that.
+    fn texel_given(&self, delegate: usize) -> (Option<usize>, bool) {
         let scoped = self.scoped;
         let mut node = scoped.behind_names(delegate);
         let mut seen = BTreeSet::new();
+        let mut by_a_chain = false;
         while let Role::Body { body, .. } = &scoped.roles[node]
+            && let Some(&last) = body.last()
             && seen.insert(node)
         {
-            node = scoped.behind_names(*body.last()?);
+            by_a_chain |= self.tree.is_a_chain(node);
+            node = scoped.behind_names(last);
         }
-        match &scoped.roles[node] {
+        let given = match &scoped.roles[node] {
             Role::Fn { body, .. } => body.last().copied(),
             Role::Bare { defop, .. } => scoped.defops[*defop].body.last().copied(),
             _ => None,
-        }
+        };
+        (given, by_a_chain)
     }
 
     /// Whether something else is wrong with the `String` or the list that this expression in a GPU body gives: a
@@ -316,7 +333,8 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.found_at("E-GPU-03", &found);
     }
 
-    /// Whether this is a field path whose field holds a collection, also in a record in it (COLL-15).
+    /// Whether this is a field path whose field holds a collection, also in a record in it (COLL-15). A texture has one
+    /// size, whatever its texels are, and a texel is none.
     fn is_an_unfixed_field(&mut self, id: usize) -> bool {
         let is_one = |types: &Types, of: Type| {
             matches!(
@@ -324,7 +342,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 Some(Name::List | Name::Map | Name::Pool | Name::Events | Name::Geometry(_))
             )
         };
-        self.is_a_path(id) && self.carries(self.typ(id), is_one)
+        self.is_a_path(id) && self.carries_beside_rasters(self.typ(id), is_one)
     }
 
     /// Whether this is such a field, or a name in the same GPU body for what a `match` or a `let` takes out of one,

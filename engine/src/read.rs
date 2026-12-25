@@ -135,6 +135,8 @@ pub struct Tree<'a> {
     /// The expressions behind the program that a script gives (`source.rs`).
     values: Vec<usize>,
     depth: usize,
+    /// It is read as the model does where that is against a rule ([`Self::with_faults`]).
+    has_faults: bool,
 }
 
 impl<'a> Tree<'a> {
@@ -555,6 +557,21 @@ impl<'a> Tree<'a> {
         self.nodes[node].whole
     }
 
+    /// The program as the model takes it, against the rules. A `defop` in a type is one that is written wrong and no
+    /// hole (FIND-12). Without the chains, each is only the call that it stands for, in the line of the last stage
+    /// (FIND-07).
+    pub(crate) fn with_faults(mut self, without_chains: bool) -> Tree<'a> {
+        self.has_faults = true;
+        for node in self.nodes.iter_mut().filter(|_| without_chains) {
+            (node.chain, node.whole) = (None, false);
+        }
+        self
+    }
+
+    pub(crate) fn has_faults(&self) -> bool {
+        self.has_faults
+    }
+
     /// The line in which an expression begins: that of a chain is the one of its `(|>` (DEFOP-31, FIND-07).
     pub(crate) fn first_line(&self, node: usize) -> u32 {
         let chain = self.nodes[node].chain.filter(|_| self.is_a_chain(node));
@@ -625,6 +642,11 @@ impl<'a> Tree<'a> {
             (!is_a_form).then_some((stage, None))
         });
         Some((value, stages.collect::<Option<Vec<_>>>()?))
+    }
+
+    /// Whether this is a chain where no name in sight hides `|>` or the head of a stage.
+    pub(crate) fn is_written_like_a_chain(&self, node: usize) -> bool {
+        self.chain(node, |_| false).is_some()
     }
 
     /// The tree with every chain of `|>` written out as the calls it stands for (DEFOP-31), so

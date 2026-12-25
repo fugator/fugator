@@ -12,7 +12,7 @@ use super::definitions::Meaning;
 use super::effect::top_of;
 use super::interface::Variable;
 use super::texel::Dimensions;
-use super::{Context, Frame, Geometry, Hole, LETTERS, Role, Step, Walk, unknown};
+use super::{CORE_FORMS, Context, Frame, Geometry, Hole, LETTERS, Role, Step, Walk, unknown};
 use crate::check::LARGE_TYPES;
 use crate::civil::Civil;
 use crate::leaf::{self, Initial, Kind};
@@ -968,7 +968,8 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// (FIND-10).
     pub(super) fn broken_chain(&mut self, node: usize, children: &[usize], context: Context) {
         let first = if children.len() > 2 { 2 } else { 1 };
-        let mut parts = children[1..first].to_vec();
+        let parts = children[1..first].iter();
+        let mut parts: Vec<(usize, Context)> = parts.map(|&part| (part, context)).collect();
         if children[first..]
             .iter()
             .any(|&step| self.tree.is_a_chain(step))
@@ -978,13 +979,27 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         for &step in &children[first..] {
             let call = self.tree.call_of(step);
+            if let Some([head, name, ..]) = call
+                && matches!(self.leaf(*head), Some("defop" | "defrecord"))
+                && (self.leaf(*name)).is_some_and(|name| CORE_FORMS.contains(&name))
+            {
+                // The model reports the name, against FIND-10; it does not for what else defines one.
+                self.unstated_at(step, part::FAULT);
+            }
             match call.map(|call| (self.leaf(call[0]), call)) {
                 Some((Some("let" | "fn" | "for-each" | "match" | "xfade"), _)) => {}
-                Some((Some(_), call)) => parts.extend(&call[1..]),
-                _ => parts.push(step),
+                // What stands behind the first part of an `if` is a branch, also here (ENTER-02).
+                Some((Some("if"), [_, condition, branches @ ..])) => {
+                    parts.push((*condition, context));
+                    let each = branches.iter();
+                    parts.extend(each.map(|&of| (of, self.branch_of(step, of, context))));
+                }
+                Some((Some(_), call)) => parts.extend(call[1..].iter().map(|&of| (of, context))),
+                _ => parts.push((step, context)),
             }
         }
-        self.broken(node, "E-FORM-03", &parts, context);
+        self.found("E-FORM-03", self.line(node));
+        self.apart_in(node, &parts);
     }
 }
 

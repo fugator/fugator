@@ -335,8 +335,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             {
                 self.found("E-FORM-03", self.line(node));
             }
-            // A name with a capital letter is a type wherever a type stands (TYPE-08); the model takes the one of the
-            // type parameter for this parameter.
+            // A name with a capital letter is a type wherever a type stands (TYPE-08). Where the type parameter has
+            // such a name, the model takes it for the parameter instead.
             let is_named_as = |node: usize| {
                 let is_a_head =
                     |call| self.tree.head(call).is_some() && self.tree.children(call)[0] == node;

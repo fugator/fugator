@@ -565,7 +565,7 @@ impl<'a> Tree<'a> {
     fn misread_goal(&self, node: usize) -> Option<&'a str> {
         let is_a_stage = |node: usize| self.nodes()[node].chain().is_some();
         match self.head(node) {
-            Some("|>") => {
+            Some("|>") if self.is_written_like_a_chain(node) => {
                 let mut stages = self.children(node).iter().skip(2);
                 stages.find_map(|&stage| match *self.call_of(stage)? {
                     [send, _, goal] if self.leaf(send) == Some("send") => self.name(goal),
