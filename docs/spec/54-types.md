@@ -1147,7 +1147,7 @@ def whatever_there(given_up, t):
 NEW = Con('Neuer Typ')    # a type that the program does not name yet: it may have any field
 BROUGHT = ('E-ZEICHNEN-01', 'E-ANIMATION-01')     # what its definition can heal: the field pos, the field t
 OWN_TYPES = []            # functions(typing) -> the names of the types the program defines (chapter 56)
-NEVER_WRITTEN = []            # types of the library no program writes as such (chapters 67, 77)
+NEVER_WRITTEN = []            # types of the library no program writes as such (chapter 67)
 
 
 def shapes(line, path, t):
