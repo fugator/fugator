@@ -134,8 +134,8 @@ def atoms(node):
 
 
 def with_hole(node):
-    """Does a hole stand in this part of a declaration? Then nothing in it is wrong yet (kern 2 Nr. 13)."""
-    return any(is_blank(a) for a in atoms(node))
+    """Does a hole stand in this part of a declaration, as holes_beside finds it? Then nothing in it is wrong yet (kern 2 Nr. 13)."""
+    return any(holes_beside([node], ()))
 ```
 
 Spätere Kapitel hängen sich an sechs Stellen ein: wie ein Name gefunden wird (`LOOKUPS`), in welchem Aufruf eines Namens, den nichts bindet und der keine Kernform nennt, der Prüfer nichts liest (`WAITING`, [[70-modules]]), was die oberste Ebene um jeden Baum legt (`AROUND`), was sich den ganzen Gang ansieht, wenn er fertig ist (`AFTER`), welche Klammer ohne Kopf ein Wert ist (`BRACKETS`, [[64-collections]]) und was der Prüfer an jedem Aufruf eines Operators ableitet, den das Programm definiert (`DERIVED`): ob der Operator Zustand hat und ob er an der Stelle des Aufrufs liest, jeweils mit dem Weg dorthin ([[DEFOP-19]], [[DEFOP-17]]). Die Regeln über Startwert und `fn` stehen in früheren Kapiteln als die Operatoren und fragen deshalb hier.
@@ -695,18 +695,6 @@ Das gilt an jeder Stelle einer Deklaration, auch in einem Eintrag, für einen Ty
 1
 ```
 
-Ein Eintrag ist kein Ausdruck, auch wenn er wie eine Form beginnt:
-
-```fuga clean open=holes unfinished=1
-(OscIn s :port 9000 :out [(prev _ 1.0)])
-(port s prev :init 1.0)
-```
-
-```fuga clean open=holes unfinished=1
-(DmxOut b :universe 0 :in [(if _ :at 1)])
-1
-```
-
 Fehlt der Name, führt das Modell das Loch auch; anhalten muss es dort schon, weil es eine Deklaration ohne Namen nicht kennt (Kasten `library`):
 
 ```fuga clean open=library unfinished=1
@@ -731,12 +719,10 @@ def holes_in_declarations(facts):
 
 def holes_beside(items, read):
     """The holes among these parts and in the parts of these, where no expression stands that was read; a `_` that binds
-    nothing stands only in a core form, and an entry behind :in or :out is none, whatever its name."""
-    for k, item in enumerate(items):
+    nothing stands only in a core form."""
+    for item in items:
         if is_blank(item):
             yield item
-        elif isinstance(item, Seq) and item.open == '[' and k and text_of(items[k - 1]) in (':in', ':out'):
-            yield from holes_beside([part for entry in item.items for part in getattr(entry, 'items', [entry])], read)
         elif isinstance(item, Seq) and item.path not in read and not (item.items and text_of(item.items[0]) in CORE_FORMS):
             yield from holes_beside(item.items, read)
 

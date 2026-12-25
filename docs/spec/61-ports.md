@@ -758,6 +758,16 @@ def unfinished(tree):
     return own_entries(tree) is None
 
 
+def holes_in_entries(facts):
+    """Notes the holes in the entries of the devices: an entry is no expression, also where its name is that of a form (HOLE-02)."""
+    for hole in [h for d in facts.notes.get('devices', []) for e in own_entries(d) or () for h in holes_beside(e.node.items[1:], ())]:
+        if hole not in facts.notes.get('holes', []):
+            facts.note('holes', hole)
+
+
+AFTER.insert(0, holes_in_entries)                     # before anything asks for the types; holes_in_declarations stops there
+
+
 @dataclass(frozen=True)
 class Sink:
     """What a program gives something to beside the outputs of its islands."""
