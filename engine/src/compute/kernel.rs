@@ -1187,7 +1187,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             return self.all_elements(at, &list);
         }
         if walk.typed.stays[node] == Stay::Moves {
-            walk.moves();
+            walk.note_what_moves(node, self.slower(at).is_some());
         }
         let held = match &walk.scoped.roles[node] {
             Role::Literal => {

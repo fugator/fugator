@@ -11,9 +11,12 @@
 //! An expression looks at the value of what stands in it by itself, not at what that hangs on. So where that is
 //! computed anew and gives the same, everything around it stands.
 //!
-//! What stands belongs to its instance and its lane, as a cell does (INCR-19), and a `reset-when` takes it away
-//! with those. Without state an instance is gone with the tick: nothing stands in the body of a `fn` by itself,
-//! nor in the calls that an operator makes of itself (INCR-21).
+//! What stands belongs to its instance and its lane, as a cell does, and ends with them (INCR-19); it is no state,
+//! so a `reset-when` leaves it. Nothing stands by itself in an instance that is gone with the tick, as that of a
+//! `fn` is, nor in the calls that an operator makes of itself (INCR-21).
+
+#[cfg(test)]
+mod tests;
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -25,6 +28,7 @@ use super::instances::{Lanes, lasts};
 use super::{Task, Walk, both, within};
 use crate::column::{Column, Data};
 use crate::scope::{Role, Stay};
+use crate::time::Moment;
 
 /// How much of two values is compared at most, as [`Data::same`] counts. A larger one counts as changed.
 const COMPARED: usize = 1 << 22;
@@ -37,11 +41,23 @@ const MOST_READ: usize = 64;
 #[derive(Clone)]
 pub(super) struct Stood {
     /// The lanes in which it stands.
-    pub(super) lanes: Vec<bool>,
+    lanes: Vec<bool>,
     /// What it gives there. In other lanes that says nothing.
     value: Rc<Column>,
     /// In the order in which each lane comes to them.
     read: Vec<Read>,
+    /// What it has read of the tick.
+    of_the_tick: Vec<OfTheTick>,
+}
+
+/// What an element or a function has read that no place of the program holds.
+#[derive(Clone, Debug)]
+enum OfTheTick {
+    /// How long the tick is: `tick-dt` and `tick-rate`.
+    Length(i128),
+    /// This one of [`Outside::reads`](crate::port::Outside::reads), and what it found in one lane; none where that
+    /// is its start value.
+    Port(usize, Option<Column>),
 }
 
 /// What an expression has read.
@@ -78,6 +94,7 @@ struct Open {
     noted: Vec<Noted>,
     /// By place, the lanes there that are noted as needed.
     needed: BTreeMap<Key, Vec<bool>>,
+    of_the_tick: Vec<OfTheTick>,
     /// Whether something in it hangs on more than what it reads.
     moves: bool,
 }
@@ -190,6 +207,8 @@ impl Walk<'_, '_, '_> {
                     Stage::IsComputed(has_begun) => {
                         let begins = !std::mem::replace(has_begun, true);
                         let lanes = Rc::clone(active);
+                        #[cfg(test)]
+                        tests::is_computed(self.tree, at, &lanes, begins);
                         return Ok(Next::IsComputed(lanes, open.number, begins));
                     }
                     Stage::Compares(next, stands, asked) => (*next, stands.clone(), *asked),
@@ -219,6 +238,7 @@ impl Walk<'_, '_, '_> {
         let number = numbers.len();
         numbers.push(around);
         let stood = self.cells.stood.get(&at);
+        let stood = stood.filter(|stood| stood.of_the_tick.iter().all(|of| self.is_as_then(of)));
         let stands = stood.map(|stood| of_both(active, &stood.lanes));
         let stage = match stands.filter(|stands| stands.contains(&true)) {
             Some(stands) => Stage::Compares(0, stands, false),
@@ -232,6 +252,7 @@ impl Walk<'_, '_, '_> {
             lanes: active.to_vec(),
             noted: Vec::new(),
             needed: BTreeMap::new(),
+            of_the_tick: Vec::new(),
             moves: false,
         });
     }
@@ -362,6 +383,8 @@ impl Walk<'_, '_, '_> {
             return Ok(Next::Stood);
         }
         let open = opens.last_mut().expect("it has begun");
+        #[cfg(test)]
+        tests::is_computed(self.tree, at, &rest, true);
         open.lanes.clone_from(&rest);
         open.stage = Stage::IsComputed(true);
         Ok(Next::IsComputed(rest.into(), open.number, true))
@@ -403,6 +426,7 @@ impl Walk<'_, '_, '_> {
             lanes: open.lanes,
             value,
             read,
+            of_the_tick: open.of_the_tick,
         };
         let Some(mut before) = before else {
             return Some(now);
@@ -437,7 +461,7 @@ impl Walk<'_, '_, '_> {
             return;
         }
         if self.typed.stays[id] == Stay::Moves {
-            self.moves();
+            self.note_what_moves(id, self.slower(instance, id).is_some());
             return;
         }
         let mut needs = self.needs(at, active);
@@ -459,14 +483,47 @@ impl Walk<'_, '_, '_> {
         self.note_for(self.opens.now(), None, task, needed);
     }
 
-    /// What the walk computes now hangs on more than what it reads.
-    pub(super) fn moves(&self) {
+    /// Notes that what the walk computes now hangs on more than what it reads: on this node, which moves. Whether
+    /// that stands in the body of an `every-when`.
+    pub(super) fn note_what_moves(&self, node: usize, is_slower: bool) {
+        let of = match self.scoped.roles[node] {
+            Role::Moment(Moment::TickDt | Moment::TickRate) if !is_slower => {
+                Some(OfTheTick::Length(self.turn.tick_dt()))
+            }
+            Role::Read(read) | Role::Fired(read) => {
+                let found = self.found_at(read);
+                found.ok().map(|found| OfTheTick::Port(read, found))
+            }
+            _ => None,
+        };
         let mut opens = self.opens.of.borrow_mut();
         let mut number = self.opens.now();
         while number != 0 {
             let k = place(&opens, number);
-            opens[k].moves = true;
-            number = opens[k].around;
+            let open = &mut opens[k];
+            match &of {
+                None => open.moves = true,
+                Some(of) if open.of_the_tick.iter().any(|other| other.is_of_the_same(of)) => {}
+                Some(of) => open.of_the_tick.push(of.clone()),
+            }
+            number = open.around;
+        }
+    }
+
+    /// What this reader finds in one lane.
+    fn found_at(&self, read: usize) -> Result<Option<Column>, &'static str> {
+        let read = &self.scoped.outside.reads[read];
+        self.turn.read(self.tree, self.scoped, read, &[true])
+    }
+
+    fn is_as_then(&self, of: &OfTheTick) -> bool {
+        match of {
+            OfTheTick::Length(length) => *length == self.turn.tick_dt(),
+            OfTheTick::Port(read, then) => match (then, self.found_at(*read)) {
+                (None, Ok(None)) => true,
+                (Some(then), Ok(Some(now))) => unchanged(&then.data, &now.data, &[[0, 0]])[0],
+                _ => false,
+            },
         }
     }
 
@@ -510,8 +567,21 @@ impl Walk<'_, '_, '_> {
     }
 }
 
+impl OfTheTick {
+    fn is_of_the_same(&self, other: &OfTheTick) -> bool {
+        match (self, other) {
+            (OfTheTick::Length(_), OfTheTick::Length(_)) => true,
+            (OfTheTick::Port(read, _), OfTheTick::Port(other, _)) => read == other,
+            _ => false,
+        }
+    }
+}
+
 impl Open {
     fn note(&mut self, task: &Task, needed: bool) {
+        if !task.active.contains(&true) {
+            return;
+        }
         let known = self.needed.get_mut(&task.at);
         let is_known = |known: &Vec<bool>| {
             known.len() == task.active.len() && within(&task.active, known)
@@ -548,9 +618,19 @@ impl Open {
 }
 
 impl Stood {
+    /// These lanes end. Whether it stands nowhere else.
+    pub(super) fn ends_in(&mut self, lanes: &[bool]) -> bool {
+        self.lanes = without(&self.lanes, lanes);
+        !self.lanes.contains(&true)
+    }
+
     /// The same with what stood before in other lanes.
-    fn beside(self, mut before: Stood) -> Stood {
+    fn beside(mut self, mut before: Stood) -> Stood {
         let stands = either(&self.lanes, &before.lanes);
+        // What stands in the other lanes has found the same in this tick.
+        let mut of_the_tick = std::mem::take(&mut self.of_the_tick);
+        before.of_the_tick.retain(|of| !of_the_tick.iter().any(|other| other.is_of_the_same(of)));
+        of_the_tick.append(&mut before.of_the_tick);
         before.read.retain_mut(|read| {
             read.lanes = of_both(&read.lanes, &before.lanes);
             read.lanes.contains(&true)
@@ -576,10 +656,11 @@ impl Stood {
                 read: read.collect(),
                 lanes: stands,
                 value: self.value,
+                of_the_tick,
             };
         }
         if before.read.len() > MOST_READ + self.read.len() {
-            return self;
+            return Stood { of_the_tick, ..self };
         }
         let value = match is_in_the_column {
             true => self.value,
@@ -597,6 +678,7 @@ impl Stood {
             read: before.read,
             lanes: stands,
             value,
+            of_the_tick,
         }
     }
 }
@@ -655,6 +737,11 @@ fn unchanged(then: &Data, now: &Data, lanes: &[[usize; 2]]) -> Vec<bool> {
                 a[i].size == b[j].size && std::ptr::eq(a[i].texels(), b[j].texels())
             };
             lanes.iter().map(same).collect()
+        }
+        // Mostly a tick has none.
+        (Data::Events(a), Data::Events(b)) => {
+            let none = |&[i, j]: &[usize; 2]| a[i].is_empty() && b[j].is_empty();
+            lanes.iter().map(none).collect()
         }
         (Data::Record(_), Data::Record(_)) => {
             let mut same = vec![true; lanes.len()];

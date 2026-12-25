@@ -386,30 +386,45 @@ impl Cells {
     /// in the range, and all state of the instances that are called from there, however deep
     /// (RESET-02, RESET-03).
     pub(super) fn begin_anew(&mut self, instance: usize, range: Range<usize>, lanes: &[bool]) {
+        self.take_all_away(instance, range, lanes, false);
+    }
+
+    /// The same, and whether the lanes themselves end, with what stands in them (INCR-19).
+    fn take_all_away(
+        &mut self,
+        instance: usize,
+        range: Range<usize>,
+        lanes: &[bool],
+        end: bool,
+    ) {
         if !lanes.contains(&true) {
             return;
         }
-        let mut inside = vec![(instance, range, lanes.to_vec())];
-        while let Some((instance, range, lanes)) = inside.pop() {
+        let mut inside = vec![(instance, range, lanes.to_vec(), end)];
+        while let Some((instance, range, lanes, end)) = inside.pop() {
             let calls = self
                 .ways
                 .range((instance, range.start)..(instance, range.end));
             for (_, &callee) in calls {
-                let there = match self.elements.get_mut(&callee) {
-                    None => lanes.clone(),
+                let (there, end) = match self.elements.get_mut(&callee) {
+                    None => (lanes.clone(), end),
                     // All the elements that these lanes have (EACH-15).
                     Some(elements) => {
                         let gone = |of: &mut Option<Element>| {
                             of.take_if(|element| lanes[element.around]).is_some()
                         };
-                        elements.iter_mut().map(gone).collect()
+                        (elements.iter_mut().map(gone).collect(), true)
                     }
                 };
                 if there.contains(&true) {
-                    inside.push((callee, 0..usize::MAX, there));
+                    inside.push((callee, 0..usize::MAX, there, end));
                 }
             }
-            self.take_away((instance, range.start)..(instance, range.end), &lanes);
+            let range = (instance, range.start)..(instance, range.end);
+            self.take_away(range.clone(), &lanes);
+            if end {
+                self.stood.extract_if(range, |_, stood| stood.ends_in(&lanes)).for_each(drop);
+            }
         }
     }
 
@@ -529,7 +544,7 @@ impl Cells {
                 })
             })
             .collect();
-        self.begin_anew(instance, 0..usize::MAX, &gone);
+        self.take_all_away(instance, 0..usize::MAX, &gone, true);
         self.grow(instance, new.len());
         (lanes, new)
     }
@@ -597,10 +612,6 @@ impl Cells {
             column.active.contains(&true)
         };
         clear(&mut self.values, range.clone(), rest);
-        clear(&mut self.stood, range.clone(), |of| {
-            off(&mut of.lanes, lanes);
-            of.lanes.contains(&true)
-        });
         clear(&mut self.readbacks, range.clone(), |held| {
             let mut some = false;
             for column in held.columns() {

@@ -552,8 +552,9 @@ impl Checker<'_, '_> {
         types
     }
 
-    /// What each node is where something stands from tick to tick.
-    fn what_stays(&self) -> Vec<Stay> {
+    /// What each node is where something stands from tick to tick, and in the elements of which `for-each`
+    /// something does.
+    fn what_stays(&self) -> (Vec<Stay>, Vec<bool>) {
         let over_texels = self.lifts.iter().copied();
         let over_texels = over_texels.filter(|&id| self.types.has_sides(self.typ(id)));
         let in_a_zone = self.zone_reads.iter().map(|&(node, _)| node);
@@ -576,6 +577,7 @@ impl Checker<'_, '_> {
             || self.hands_on_open && findings.iter().any(Finding::is_error);
         let types = &self.scoped.types;
         let element = |of: &Option<Declared>| of.clone().filter(|of| of.can_be_sent(types));
+        let (stays, keeps_elements) = self.what_stays();
         Checked {
             findings,
             unstated: self.unstated.or(is_a_fault.then_some(FAULT)),
@@ -597,7 +599,8 @@ impl Checker<'_, '_> {
                 filled: self.filled(),
                 outside: self.types_outside(),
                 drawn: self.kinds_drawn(),
-                stays: self.what_stays(),
+                stays,
+                keeps_elements,
             },
             elements: outputs.iter().map(element).collect(),
             held,

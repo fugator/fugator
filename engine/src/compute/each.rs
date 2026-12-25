@@ -143,11 +143,20 @@ fn elements_of(around: &[usize], keys: &[ElementKey], can_be_twice: bool) -> Vec
     elements.collect()
 }
 
+fn lie_on_the_gpu(pools: &Pools) -> bool {
+    pools.kinds.iter().any(|kind| kind.on_the_gpu)
+}
+
 impl<'t> Walk<'t, '_, '_> {
-    /// Whether nothing asks for the elements of this `for-each` in a later tick; a swap does.
-    fn is_stateless(&self, (instance, id): Key) -> bool {
-        !self.scoped.state_of_elements[id] && !self.cells.keeps
-            || self.frames[&instance].is_stateless()
+    /// Whether nothing asks for the elements of this `for-each` over these pools, if they are any, in a later
+    /// tick. A swap does, and what stands in an element.
+    fn is_stateless(&self, (instance, id): Key, pools: Option<&Pools>) -> bool {
+        let frame = &self.frames[&instance];
+        let on_the_gpu = pools.is_some_and(lie_on_the_gpu);
+        let lets_stand =
+            self.lets_stand && self.typed.keeps_elements[id] && frame.lets_stand() && !on_the_gpu;
+        !self.scoped.state_of_elements[id] && !self.cells.keeps && !lets_stand
+            || frame.is_stateless()
     }
 
     fn each(&self, id: usize) -> Parts<'t> {
@@ -331,7 +340,7 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Result<(), &'static str> {
         let (_, id) = at;
         let given = std::mem::take(&mut each.given);
-        let stateless = self.is_stateless(at);
+        let stateless = self.is_stateless(at, each.pools.as_ref());
         let ranked = !stateless || self.scoped.makes_ids;
         // Only a key that the program gives can be there twice.
         let has_a_key = self.each(id).key.is_some();
@@ -339,8 +348,7 @@ impl<'t> Walk<'t, '_, '_> {
             true => elements_of(&each.around, &keys, has_a_key),
             false => Vec::new(),
         };
-        let lie_there = |pools: &Pools| pools.kinds.iter().any(|kind| kind.on_the_gpu);
-        let on_the_gpu = each.pools.as_ref().is_some_and(lie_there);
+        let on_the_gpu = each.pools.as_ref().is_some_and(lie_on_the_gpu);
         let on_the_device = self.turn.by.is_a_device() && on_the_gpu;
         if stateless {
             let elements = each.around.len();
@@ -469,7 +477,7 @@ impl<'t> Walk<'t, '_, '_> {
         }
         let units = self.typed.units.contains(&id);
         // Without state nothing asks for this instance again.
-        if self.is_stateless(at) {
+        if self.is_stateless(at, each.pools.as_ref()) {
             self.leave(at);
         }
         if each.over_events {

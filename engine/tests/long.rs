@@ -27,6 +27,7 @@ fn both_ways(text: &str, ticks: usize, rounds: usize) -> Outcome {
                 threads: 1,
                 for_a_part,
                 rounds,
+                stands: true,
             };
             let with = run_in_blocks(&program, &recording, blocks);
             assert_eq!(shown(&with), shown(&without), "{text}");

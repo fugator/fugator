@@ -187,6 +187,8 @@ pub(crate) struct Typed {
     pub(crate) drawn: HashMap<usize, Vec<FieldDrawn>>,
     /// For each node what it is where something stands from tick to tick.
     pub(crate) stays: Vec<Stay>,
+    /// For each `for-each` whether something may stand in one of its elements by itself.
+    pub(crate) keeps_elements: Vec<bool>,
 }
 
 /// What the walk does next.

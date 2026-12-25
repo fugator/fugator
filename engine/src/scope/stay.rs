@@ -1,7 +1,7 @@
 //! What can stand from tick to tick (`71-incremental`), as far as the text says so: for each node what kind of
 //! computation it is. What it hangs on the tick finds out ([`crate::compute`]).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::{Role, Scoped};
 use crate::collection::Operation;
@@ -14,8 +14,8 @@ pub(crate) enum Stay {
     /// It is small and gives what its parts say, so it is a part of the expression around it.
     Part,
     /// It gives what its parts say, too, but it is not a part of another expression: that looks at its value.
-    /// It is a name, whose expression stands elsewhere; a call, whose body may hold what stands by itself; or a
-    /// `match`, which gives names their values.
+    /// It is a name, whose expression stands elsewhere; a call, whose body may hold what stands by itself or
+    /// nothing that is not small; or a `match`, which gives names their values.
     Apart,
     /// It is not small and gives what its parts say: it stands as long as nothing has changed that it reads
     /// (INCR-06, INCR-07).
@@ -26,13 +26,14 @@ pub(crate) enum Stay {
     Moves,
 }
 
-/// What each node is. `over_texels` are the calls that give a raster because an argument is one, and `in_a_zone`
-/// what reads the time zone.
+/// What each node is, and for each `for-each` whether something may stand by itself in one of its elements, also in
+/// what the body calls (INCR-19). `over_texels` are the calls that give a raster because an argument is one, and
+/// `in_a_zone` what reads the time zone.
 pub(crate) fn stays(
     scoped: &Scoped,
     over_texels: &HashSet<usize>,
     in_a_zone: &HashSet<usize>,
-) -> Vec<Stay> {
+) -> (Vec<Stay>, Vec<bool>) {
     // How many nodes before this one have state.
     let mut before = vec![0; scoped.roles.len() + 1];
     for node in 0..scoped.roles.len() {
@@ -58,12 +59,64 @@ pub(crate) fn stays(
             of => of,
         }
     };
-    scoped.roles.iter().enumerate().map(of).collect()
+    let mut stays: Vec<Stay> = scoped.roles.iter().enumerate().map(of).collect();
+    let stand = |stays: &[Stay]| {
+        let holds = stays.iter().map(|&of| of == Stay::Stands).collect();
+        with_the_calls(scoped, holds)
+    };
+    let mut holds = stand(&stays);
+    // Only where a function computes something that is not small its call does.
+    let is_in_a_function = |(node, role): (usize, &Role)| {
+        matches!(role, Role::Fn { .. } | Role::Bare { .. }) && is_in(scoped, &holds, node)
+    };
+    if scoped.roles.iter().enumerate().any(is_in_a_function) {
+        for (stay, role) in stays.iter_mut().zip(&scoped.roles) {
+            if let (Stay::Apart, Role::Apply(_)) = (*stay, role) {
+                *stay = Stay::Stands;
+            }
+        }
+        holds = stand(&stays);
+    }
+    let of_elements = scoped.roles.iter().map(|role| match role {
+        Role::ForEach { body, .. } => body.iter().any(|&node| is_in(scoped, &holds, node)),
+        _ => false,
+    });
+    let of_elements = of_elements.collect();
+    (stays, of_elements)
+}
+
+/// Which nodes these are, and with them every call of an operator in whose body one of them is.
+fn with_the_calls(scoped: &Scoped, mut holds: Vec<bool>) -> Vec<bool> {
+    let mut calls: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (node, role) in scoped.roles.iter().enumerate() {
+        if let Role::Call { defop, .. } | Role::Bare { defop, .. } = role {
+            calls.entry(*defop).or_default().push(node);
+        }
+    }
+    let mut left: Vec<usize> = (0..scoped.defops.len()).collect();
+    while let Some(defop) = left.pop() {
+        let of = &scoped.defops[defop];
+        if !of.body.iter().any(|&node| is_in(scoped, &holds, node)) {
+            continue;
+        }
+        for node in calls.remove(&defop).into_iter().flatten() {
+            holds[node] = true;
+            // The operator in whose body it stands.
+            let next = scoped.defops.partition_point(|of| of.node < node);
+            left.extend(next.checked_sub(1));
+        }
+    }
+    holds
+}
+
+/// Whether this node is one of them, or one that lies in it.
+fn is_in(scoped: &Scoped, holds: &[bool], node: usize) -> bool {
+    holds[node..scoped.ends[node]].contains(&true)
 }
 
 fn of_a_role(scoped: &Scoped, role: &Role) -> Stay {
     match role {
-        Role::Name(_) | Role::Match { .. } => Stay::Apart,
+        Role::Name(_) | Role::Match { .. } | Role::Apply(_) => Stay::Apart,
         Role::Literal
         | Role::Constant(_)
         | Role::Fn { .. }
@@ -73,7 +126,7 @@ fn of_a_role(scoped: &Scoped, role: &Role) -> Stay {
         | Role::If { .. }
         | Role::Nothing
         | Role::Timed(_)
-        | Role::Make(Maker::Hash | Maker::HashFloat)
+        | Role::Make(Maker::Hash | Maker::HashFloat | Maker::IdOf)
         | Role::Record { .. }
         | Role::Case { .. }
         | Role::With { .. }
@@ -106,7 +159,6 @@ fn of_a_role(scoped: &Scoped, role: &Role) -> Stay {
         Role::Operation { of, .. } if *of != Operation::Retain => Stay::Stands,
         Role::List(_)
         | Role::Map(_)
-        | Role::Apply(_)
         | Role::Generate { .. }
         | Role::Fill { .. }
         | Role::Draw(_)
