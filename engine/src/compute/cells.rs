@@ -16,7 +16,7 @@ use super::each::Arranged;
 use super::instances::Lanes;
 use super::readback::Held;
 use super::renew::OUTERMOST;
-use super::stands::Stood;
+use super::stands::{Restless, Stood};
 use crate::Value;
 use crate::column::{Column, Names};
 use crate::identity::Id;
@@ -282,6 +282,10 @@ pub(crate) struct Cells {
     pub(super) dropped: u32,
     /// What stands (`71-incremental`). It is no state: without it the next tick computes the same anew.
     pub(super) stood: BTreeMap<Key, Stood>,
+    /// What was found changed each time.
+    pub(super) restless: BTreeMap<Key, Restless>,
+    /// How many ticks have been computed.
+    pub(super) runs: u64,
 }
 
 /// Takes away what is held in these lanes.

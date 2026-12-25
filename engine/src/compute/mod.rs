@@ -421,15 +421,16 @@ impl<'t> Walk<'t, '_, '_> {
                 self.note_what_it_begins_with(at, &active);
             }
             self.begin(at, &active)?;
-            let needs = self.needs(at, &active).into_iter();
-            let needs: Vec<Task> = needs.map(|task| self.of_the_owner(task)).collect();
-            let mut needs = self.note_all(at.0, needs);
-            needs.retain(|(task, _)| {
-                task.active.contains(&true) && !self.has(task.at, &task.active)
-            });
-            if !needs.is_empty() {
-                let needs = needs.into_iter().rev();
-                todo.extend(needs.map(|(task, part_of)| (task, part_of, true)));
+            let done = todo.len();
+            for task in self.needs(at, &active) {
+                let task = self.of_the_owner(task);
+                let part_of = self.note(at.0, &task);
+                if task.active.contains(&true) && !self.has(task.at, &task.active) {
+                    todo.push((task, part_of, true));
+                }
+            }
+            if todo.len() > done {
+                todo[done..].reverse();
                 continue;
             }
             self.more_steps(EXPRESSION + active.len() + self.outward(at, active.len()))?;
@@ -956,6 +957,7 @@ impl<'t> Walk<'t, '_, '_> {
             self.cells.values.extend(cell.map(|cell| (place, cell)));
         }
         self.cells.ran = true;
+        self.cells.runs += 1;
     }
 
     /// The column of a node of the code of this instance, if it has been computed in any lane.

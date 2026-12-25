@@ -11,6 +11,9 @@
 //! An expression looks at the value of what stands in it by itself, not at what that hangs on. So where that is
 //! computed anew and gives the same, everything around it stands.
 //!
+//! To write down and to compare costs time, too. So an expression that has changed again and again is computed for
+//! some ticks without a look at what it reads, and then watched again ([`Restless`]).
+//!
 //! What stands belongs to its instance and its lane, as a cell does, and ends with them (INCR-19); it is no state,
 //! so a `reset-when` leaves it. Nothing stands by itself in an instance that is gone with the tick, as that of a
 //! `fn` is, nor in the calls that an operator makes of itself (INCR-21).
@@ -36,6 +39,23 @@ const COMPARED: usize = 1 << 22;
 /// How many places something may have read beside those that it reads when its other lanes are computed anew:
 /// with more of them all lanes are.
 const MOST_READ: usize = 64;
+
+/// How often in a row an expression is found changed before nobody watches it for a while.
+const PATIENCE: u32 = 4;
+
+/// For how many ticks nobody watches an expression at first, and at most: a quarter to half a second.
+const REST: u64 = 4;
+const LONGEST_REST: u64 = 32;
+
+/// An expression that was found changed each time.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Restless {
+    times: u32,
+    /// Nobody watches it from the tick after this one up to that one, as [`Cells::runs`](super::cells::Cells::runs)
+    /// counts them.
+    since: u64,
+    until: u64,
+}
 
 /// The value of an expression, and what it read when it was computed.
 #[derive(Clone)]
@@ -102,8 +122,12 @@ struct Open {
     /// By place, the lanes there that are noted as needed.
     needed: BTreeMap<Key, Vec<bool>>,
     of_the_tick: Vec<OfTheTick>,
+    /// Whether one of the noted was only looked at.
+    looks: bool,
     /// Whether something in it hangs on more than what it reads.
     moves: bool,
+    /// Whether nobody watches it from the next tick on, so that what it reads says nothing.
+    rests: bool,
 }
 
 enum Stage {
@@ -193,6 +217,29 @@ impl Walk<'_, '_, '_> {
         self.lets_stand
             && self.typed.stays.of[id] == Stay::Stands
             && self.frames[&instance].lets_stand()
+            && self.is_watched((instance, id))
+    }
+
+    /// Whether what this expression reads is written down in this tick.
+    fn is_watched(&self, at: Key) -> bool {
+        let runs = self.cells.runs;
+        let rests = |of: &Restless| of.since < runs && runs <= of.until;
+        !self.cells.restless.get(&at).is_some_and(rests)
+    }
+
+    /// The expression does not stand in any lane, though it was watched. Whether nobody watches it for a while from
+    /// the next tick on.
+    fn does_not_stand(&mut self, at: Key) -> bool {
+        let runs = self.cells.runs;
+        let of = self.cells.restless.entry(at).or_default();
+        of.times = of.times.saturating_add(1);
+        let Some(more) = of.times.checked_sub(PATIENCE) else {
+            return false;
+        };
+        let rest = REST.checked_shl(more).unwrap_or(LONGEST_REST);
+        (of.since, of.until) = (runs, runs + rest.min(LONGEST_REST));
+        self.cells.stood.remove(&at);
+        true
     }
 
     /// What is next at an expression that may stand and that is needed in these lanes, where it has no value yet; it
@@ -246,12 +293,15 @@ impl Walk<'_, '_, '_> {
         }
         let number = numbers.len();
         numbers.push(around);
-        let stood = self.cells.stood.get(&at);
-        let stood = stood.filter(|stood| stood.of_the_tick.iter().all(|of| self.is_as_then(of)));
-        let stands = stood.map(|stood| of_both(active, &stood.lanes));
-        let stage = match stands.filter(|stands| stands.contains(&true)) {
-            Some(stands) => Stage::Compares(0, stands, false),
-            None => Stage::IsComputed(false),
+        drop(numbers);
+        let stood = self.cells.stood.get(&at).map(|stood| {
+            let is_as_then = stood.of_the_tick.iter().all(|of| self.is_as_then(of));
+            (of_both(active, &stood.lanes), is_as_then)
+        });
+        let (stage, rests) = match stood.filter(|(stands, _)| stands.contains(&true)) {
+            Some((stands, true)) => (Stage::Compares(0, stands, false), false),
+            Some((_, false)) => (Stage::IsComputed(false), self.does_not_stand(at)),
+            None => (Stage::IsComputed(false), false),
         };
         self.opens.of.borrow_mut().push(Open {
             at,
@@ -262,7 +312,9 @@ impl Walk<'_, '_, '_> {
             noted: Vec::new(),
             needed: BTreeMap::new(),
             of_the_tick: Vec::new(),
+            looks: false,
             moves: false,
+            rests,
         });
     }
 
@@ -385,6 +437,10 @@ impl Walk<'_, '_, '_> {
             // It makes room for the next value before that arises.
             self.cells.stood.remove(&at);
         }
+        let rests = !stands.contains(&true) && self.does_not_stand(at);
+        if stands.contains(&true) {
+            self.cells.restless.remove(&at);
+        }
         let mut opens = self.opens.of.borrow_mut();
         if !rest.contains(&true) {
             opens.pop();
@@ -395,6 +451,7 @@ impl Walk<'_, '_, '_> {
         tests::is_computed(self.tree, at, &rest);
         open.lanes.clone_from(&rest);
         open.stage = Stage::IsComputed(true);
+        open.rests = rests;
         Ok(Next::IsComputed(rest.into(), open.number, true))
     }
 
@@ -402,9 +459,17 @@ impl Walk<'_, '_, '_> {
     pub(super) fn stands_from_now_on(&mut self, at: Key) {
         let open = self.opens.of.borrow_mut().pop().expect("it has begun");
         debug_assert_eq!(open.at, at, "what is computed for it ends before it");
+        if open.rests {
+            return;
+        }
         let stood = self.cells.stood.remove(&at);
-        if let Some(stood) = self.all_that_stands(at, open, stood) {
-            self.cells.stood.insert(at, stood);
+        match self.all_that_stands(at, open, stood) {
+            Some(stood) => {
+                self.cells.stood.insert(at, stood);
+            }
+            None => {
+                self.does_not_stand(at);
+            }
         }
     }
 
@@ -453,19 +518,13 @@ impl Walk<'_, '_, '_> {
         }
     }
 
-    /// Notes that what the walk computes now needs these, which nodes of this instance ask for. Each is then a part
-    /// of the expression with the number beside it.
-    pub(super) fn note_all(&self, instance: usize, tasks: Vec<Task>) -> Vec<(Task, usize)> {
-        let now = self.opens.now();
-        let tasks = tasks.into_iter();
-        let noted = tasks.map(|task| match now {
-            0 => (task, 0),
-            _ => {
-                let part_of = self.note_for(now, Some(instance), &task, true);
-                (task, part_of)
-            }
-        });
-        noted.collect()
+    /// Notes that what the walk computes now needs this, which a node of this instance asks for: it is then a part of
+    /// the expression with this number.
+    pub(super) fn note(&self, instance: usize, task: &Task) -> usize {
+        match self.opens.now() {
+            0 => 0,
+            now => self.note_for(now, Some(instance), task, true),
+        }
     }
 
     /// Notes what a node needs before it does anything, while the walk computes a part of what may stand: where that
@@ -600,7 +659,7 @@ impl OfTheTick {
 
 impl Open {
     fn note(&mut self, task: &Task, needed: bool) {
-        if !task.active.contains(&true) {
+        if self.moves || self.rests || !task.active.contains(&true) {
             return;
         }
         let known = self.needed.get_mut(&task.at);
@@ -617,7 +676,9 @@ impl Open {
         let is_there = |noted: &Noted| noted.at == task.at && within(&there, &noted.there);
         match needed {
             true => {
-                self.noted.retain(|noted| noted.needed || !is_there(noted));
+                if self.looks {
+                    self.noted.retain(|noted| noted.needed || !is_there(noted));
+                }
                 match known {
                     Some(known) => super::add(known, &task.active),
                     None => {
@@ -626,7 +687,7 @@ impl Open {
                 }
             }
             false if self.noted.iter().any(is_there) => return,
-            false => {}
+            false => self.looks = true,
         }
         self.noted.push(Noted {
             at: task.at,
