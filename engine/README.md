@@ -1123,6 +1123,10 @@ wires and places as data. Without it the page goes to standard output.
   `(Show (Intro))`, so its lines are one arrow each and not one for each state. A line for every state leads
   away from the diagram itself, one with `back-to` is dashed, and one whose goal only shows while the program
   runs ends beside the boxes and says it in words.
+- A `Timeline` has its score in it (`src/graph/timeline.rs`, `src/graph/score.rs`): a row for each track over
+  one scale of time, with a point at each Key, the way of a `Float` between them, a bar for each Clip, the
+  loops as stretches above and a line for each marker. What is written in another way than the rules say
+  stands below as its text.
 - A call of an operator says whether state is kept in it (DEFOP-19) and what it reads from outside
   (PURE-51), and each effect has its number in the order of its definition or island (EFFECT-14). Of an
   operator that is called by a name from a `let` or a parameter it says none of this.

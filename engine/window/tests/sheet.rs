@@ -797,6 +797,29 @@ fn a_node_opens_at_its_sign() {
     }
 }
 
+/// So does a `Timeline`, which is its text as long as it is closed.
+#[test]
+fn a_timeline_opens_at_its_sign() {
+    let program = "\
+(Timeline stueck (Track wind (Key 0:00 0.0) (Key 2:00 1.0)) (Marker sturm 1:00))
+(let [first (control level)] (sin first))";
+    let mut table = Table::new(program);
+    let text = "(Timeline stueck (Track wind (Key 0:00 0.0)";
+    assert!(table.shows(text) && !table.shows("1:30"));
+    let sin = table.node("sin");
+    let sign = table.sheet.opener_of("Timeline stueck").expect("a sign");
+    table.clicks(sign);
+    let open = table.node("Timeline stueck");
+    assert!(open.contains(sign) && !table.shows(text));
+    for word in ["wind", "sturm", "0:00", "1:30"] {
+        assert!(open.contains_rect(table.word(word)), "{word}");
+    }
+    assert!(table.node("sin").top() > open.bottom());
+    table.clicks(table.sheet.opener_of("Timeline stueck").expect("a sign"));
+    assert!(table.shows(text) && !table.shows("1:30"));
+    assert!(is_there(table.node("sin"), sin));
+}
+
 /// Where one has put nodes somewhere, what one looks at stays where one sees it, also when something new comes above.
 #[test]
 fn what_one_looks_at_stays() {
