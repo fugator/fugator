@@ -141,7 +141,7 @@ impl Scoped {
     }
 
     /// These places, and the bodies that something in them calls, also through others.
-    pub(super) fn reached(&self, tree: &Tree<'_>, places: Vec<usize>) -> Vec<usize> {
+    pub(crate) fn reached(&self, tree: &Tree<'_>, places: Vec<usize>) -> Vec<usize> {
         let mut found = places;
         let mut seen: HashSet<usize> = found.iter().copied().collect();
         let mut next = 0;
@@ -152,12 +152,6 @@ impl Scoped {
             found.extend(callees.filter(|&callee| seen.insert(callee)));
         }
         found
-    }
-
-    /// For each node whether an island other than `main` reaches it, or the declaration of a Control.
-    pub(crate) fn in_other_islands(&self, tree: &Tree<'_>) -> Vec<bool> {
-        let islands = self.all(|role| matches!(role, Role::Island | Role::Source(Some(_))));
-        self.inside(&self.reached(tree, islands))
     }
 
     /// The head of a call that the checker reads as a form of the language, where it is written as one.

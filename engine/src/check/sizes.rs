@@ -30,6 +30,7 @@ impl Checker<'_, '_> {
     /// What is wrong with the rasters of the program.
     pub(super) fn over_rasters(&mut self) {
         self.resizes();
+        self.without_a_size();
         if !super::raster::computes_on_the_gpu(self.scoped) {
             return;
         }
@@ -37,6 +38,31 @@ impl Checker<'_, '_> {
         self.sizes_on_the_gpu();
         self.readings_past_a_lerp();
         self.rasters_of_islands();
+    }
+
+    /// RASTER-17, RASTER-64, DRAW-22: without a size of reference each `(rel k)` that `main` measures has a
+    /// finding, and each target that takes it, but none that another island reaches, or that stands in an operator
+    /// which `main` does not reach.
+    fn without_a_size(&mut self) {
+        let scoped = self.scoped;
+        if scoped.unmeasured.is_empty() {
+            return;
+        }
+        let is_defined = |&top: &usize| matches!(scoped.roles[top], Role::Defop(_) | Role::Island);
+        let tops = self.tree.tops().iter().copied();
+        let main = self.reached(tops.filter(|top| !is_defined(top)).collect());
+        let elsewhere = self.in_other_islands();
+        for &id in &scoped.unmeasured {
+            if !elsewhere[id] && (main[id] || scoped.defop_around(id).is_none()) {
+                self.found_there("E-GROESSE-02", self.line(id));
+            }
+        }
+    }
+
+    /// For each node whether an island other than `main` reaches it, or the declaration of a Control.
+    fn in_other_islands(&self) -> Vec<bool> {
+        let is_one = |role: &Role| matches!(role, Role::Island | Role::Source(Some(_)));
+        self.reached(self.scoped.all(is_one))
     }
 
     /// RASTER-22, RASTER-26, RASTER-79: rasters that are lifted together and whose sizes the text shows to
@@ -311,7 +337,7 @@ impl Checker<'_, '_> {
         if !scoped.roles.iter().any(is_one) {
             return;
         }
-        let elsewhere = scoped.in_other_islands(self.tree);
+        let elsewhere = self.in_other_islands();
         let islands = scoped.outside.islands.iter();
         let sizes: Vec<usize> = islands.filter_map(|island| island.size).collect();
         let of_a_size = scoped.inside(&sizes);

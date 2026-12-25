@@ -200,6 +200,26 @@ impl Checker<'_, '_> {
         found
     }
 
+    /// For each node whether it computes when these places do: they and the bodies that something in them calls, also
+    /// through others, and those of the methods for each type that the calls there give.
+    pub(super) fn reached(&self, places: Vec<usize>) -> Vec<bool> {
+        let scoped = self.scoped;
+        let mut found = scoped.reached(self.tree, places);
+        loop {
+            let inside = scoped.inside(&found);
+            let mut more = BTreeSet::new();
+            for node in self.ways.places().filter(|&node| inside[node]) {
+                let forms = self.ways.leads_within(scoped, node, &inside);
+                more.extend(forms.into_iter().filter(|&form| !inside[form]));
+            }
+            if more.is_empty() {
+                return inside;
+            }
+            found.extend(more);
+            found = scoped.reached(self.tree, found);
+        }
+    }
+
     /// Those of the bodies that a call reaches which lie in a circle of calls: no `fn`, as which nothing calls itself.
     fn recursive(&self, bodies: &[GpuBody], calls: &HashMap<usize, Vec<GpuBody>>) -> Vec<GpuBody> {
         let mut known: HashMap<usize, bool> = HashMap::new();

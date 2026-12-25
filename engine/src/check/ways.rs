@@ -90,6 +90,17 @@ impl Ways {
         self.all(scoped, node).concat()
     }
 
+    /// The same where only the calls inside of some places say the types.
+    pub(crate) fn leads_within(&self, scoped: &Scoped, node: usize, inside: &[bool]) -> Vec<usize> {
+        let of = self.uses.get(&node).filter(|of| !of.ways.is_empty());
+        let Some(of) = of else {
+            return self.leads(scoped, node);
+        };
+        let ways = of.ways.iter();
+        let ways = ways.filter(|way| way.calls.iter().all(|&call| inside[call]));
+        ways.flat_map(|way| way.forms.iter().copied()).collect()
+    }
+
     /// What the name leads to where there is one way, and nothing where there is none; none where there are several.
     pub(crate) fn one(
         &self,

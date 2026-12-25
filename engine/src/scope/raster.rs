@@ -144,10 +144,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// RASTER-17, RASTER-64, DRAW-22: without a size of reference each `(rel k)` that `main` measures has a
-    /// finding, and each target that takes it, but none that another island reaches, or that stands in an operator
-    /// which `main` does not reach. An output gives `main` the size of its device (RASTER-16), and where nobody says
-    /// that one, a run stops at the first of them ([`OUTPUT_SIZE`]).
+    /// Each `(rel k)`, and each target that takes the size of reference: where there is none, those that `main` measures
+    /// have a finding, which the types say ([`Scoped::unmeasured`]). An output gives `main` the size of its device
+    /// (RASTER-16), and where nobody says that one, a run stops at the first of them ([`OUTPUT_SIZE`]).
     fn without_a_size(&mut self) {
         let (is_without, is_unsaid) = match self.out.size {
             Size::Of(..) => (false, false),
@@ -158,7 +157,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
         };
         self.misread_as_a_drawing(is_without);
-        let mut each = self.out.all(|role| match role {
+        let each = self.out.all(|role| match role {
             Role::Rel(_) => true,
             Role::Draw(drawing) => {
                 let of = [Says::Size, Says::Into].map(|says| drawing.option(says));
@@ -172,17 +171,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         if is_unsaid {
             self.out.stops_at(first, OUTPUT_SIZE);
         }
-        if !is_without {
-            return;
+        if is_without {
+            self.out.unmeasured = each;
         }
-        let tops = self.tree.tops().iter().copied();
-        let is_defined =
-            |&top: &usize| matches!(self.out.roles[top], Role::Defop(_) | Role::Island);
-        let main = tops.filter(|top| !is_defined(top)).collect();
-        let main = self.out.inside(&self.out.reached(self.tree, main));
-        let elsewhere = self.out.in_other_islands(self.tree);
-        each.retain(|&id| !elsewhere[id] && (main[id] || self.lies_in(id).is_none()));
-        self.found_at_each("E-GROESSE-02", &each);
     }
 
     /// A field, a case or a pattern called `draw` or `draw-strokes` draws nothing, and the model reports there what
@@ -199,13 +190,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         let first = each.first().copied().filter(|_| is_without_a_size);
         if let Some(at) = first.or(with_options) {
             self.unstated_at(at, part::FAULT);
-        }
-    }
-
-    /// The same finding at each of these forms, also where two begin in one line.
-    fn found_at_each(&mut self, code: &str, forms: &[usize]) {
-        for &id in forms {
-            self.found(code, self.line(id));
         }
     }
 

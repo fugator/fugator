@@ -706,7 +706,9 @@ pub(crate) struct Scoped {
     pub(crate) on_circle: Vec<bool>,
     /// The findings that need no types.
     pub(crate) findings: Vec<Finding>,
-    /// Those that come from the types that the definitions name, each with its line.
+    /// The forms that take a size of reference where nobody says one.
+    pub(crate) unmeasured: Vec<usize>,
+    /// The findings that come from the types that the definitions name, each with its line.
     pub(crate) of_types: Vec<(&'static str, u32)>,
     /// For the expression of a binding, whether it is computed with its `let` although no one may
     /// read it: a cell of its name, or one that arises in it, runs (INCR-01, INCR-27).
@@ -1394,6 +1396,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 uses: Vec::new(),
                 on_circle: Vec::new(),
                 findings: Vec::new(),
+                unmeasured: Vec::new(),
                 of_types: Vec::new(),
                 texels: Vec::new(),
                 vertices: Vec::new(),
