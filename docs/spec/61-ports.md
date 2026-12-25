@@ -1242,6 +1242,8 @@ class Islands:
     saves: list = field(default_factory=list)       # a Letter for each Save, its port the name of the Stored (65-stored)
     kept: dict = field(default_factory=dict)        # name of a Stored -> what it held when the run began (65-stored)
     forced: dict = field(default_factory=dict)      # island -> the places of each every-when that runs once after a swap, in each instance and element (69-swap)
+    resized: dict = field(default_factory=dict)     # island -> {cell: its rasters of before a swap that changed the size in its start value, with the sizes there} (69-swap)
+    computed: dict = field(default_factory=dict)    # island -> {cell: the tick that computed its value, by its begin and its number} (69-swap)
     walls: list = field(default_factory=list)       # (time, WallTime, time zone) for each line of the script that sets the wall clock (74-time)
     present: dict = field(default_factory=dict)     # device -> is it there when the run begins (72-sources)
     since: dict = field(default_factory=dict)       # device -> the time since which it stands in the program (65-stored, 86-devices)
@@ -1261,7 +1263,7 @@ class Islands:
         return self.arrivals[key]
 ```
 
-Ein Tick einer Island ist für `tick` ([[TICK-01]]) ein `Turn`: welche Island ihn rechnet, ihre Uhr, `tick-dt` in diesem Tick und was sie liest. Zu Beginn gibt er dem Körper die Namen der Eingänge ([[PORT-20]]). Rechnet `main` allein, wie die Treiber es tun, hat sie keinen Eingang und bekommt keine Nachricht; ihre Ticks zählt dann niemand, und ihr `tick-dt` ist in jedem Tick die Periode der Anzeige ([[ISLAND-23]]).
+Ein Tick einer Island ist für `tick` ([[TICK-01]]) ein `Turn`: welche Island ihn rechnet, ihre Uhr, `tick-dt` in diesem Tick und was sie liest. Zu Beginn gibt er dem Körper die Namen der Eingänge ([[PORT-20]]), und am Ende schreibt er zu jeder Zelle, die er gerechnet hat, auf, dass er es war; das braucht nur der Swap ([[SWAP-67]]). Rechnet `main` allein, wie die Treiber es tun, hat sie keinen Eingang und bekommt keine Nachricht; ihre Ticks zählt dann niemand, und ihr `tick-dt` ist in jedem Tick die Periode der Anzeige ([[ISLAND-23]]).
 
 ```python
 @dataclass
@@ -1280,6 +1282,11 @@ class Turn:
             env.values[e.name.text] = tried(read_entry, self, e, env, run)
             env.places[e.name.text] = place
             kept_in((place, e.name.text), env.values[e.name.text], run)
+
+    def leave(self, run):
+        if self.islands:                                  # a tick of main that runs alone keeps nothing for a swap
+            tick = self.clock.begins(self.k), self.k      # the ticks of a block begin together
+            self.islands.computed.setdefault(self.name, {}).update(dict.fromkeys(run.fresh, tick))
 
 
 ALONE.append(Turn('main', None, DISPLAY, DISPLAY.time(1)))

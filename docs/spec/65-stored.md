@@ -270,6 +270,7 @@ class Session:
     cells: dict           # island -> its cells
     done: dict            # island -> how many ticks it has begun; main counts its ticks through the whole block
     ran: set              # the islands that computed a tick in this run or bring their cells along
+    size: tuple = None    # the reference size of main, where the run names one (67-rasters)
 
 
 def first_from(clock, now):
@@ -297,8 +298,14 @@ def begin(trees, kept, now=0, carried=None, text=None):
 def run_session(text, ticks, size=None):
     """What main gives in its first ticks over the runs and versions of a block (ADR-0076): its value and its effects
     in each tick."""
+    return session_after(text, ticks, size)[0]
+
+
+def session_after(text, ticks, size=None):
+    """What run_session gives, and the session as it stands then."""
     vs, seen = versions(text), []
     s = begin(read(vs[0].text), {}, text=text)
+    s.size = size
     for v, nxt in zip(vs, vs[1:] + [None]):
         until = min(nxt.after, ticks) if nxt else ticks
         while next_time(s.islands, s.done) < DISPLAY.begins(until):
@@ -306,7 +313,7 @@ def run_session(text, ticks, size=None):
                 s.ran.add(n)
                 seen += [(value, effects)] if n == 'main' else []
         if nxt is None or nxt.after >= ticks:
-            return seen
+            return seen, s
         s = restart(s, read(nxt.text), nxt.confirm) if nxt.kind == 'restart' else SWAPS[0](s, read(nxt.text), nxt.confirm)
 
 
@@ -319,6 +326,8 @@ def restart(s, trees, confirm):
     now = DISPLAY.begins(s.done['main'])
     carried = {n: (s.cells[n], s.done[n]) for n, head in s.islands.heads.items() if resumes(head)}
     again = begin(s.islands.trees, left(s.islands), now, carried)
+    again.size = s.size
+    again.islands.computed = s.islands.computed
     again.islands.forced = s.islands.forced              # what waits runs on; in an island that begins anew every body runs first anyway
     for note in RESUMED:
         note(s.islands, again.islands, carried)
