@@ -150,6 +150,26 @@ fn what_first_comes_up_later_has_the_kernel_of_the_first_tick() {
     }
 }
 
+/// GPU-13: nor is it that two rasters are the same one for a while, such as two pictures that change at other times.
+#[test]
+fn a_kernel_stays_the_same_where_two_rasters_become_one() {
+    let text = "(let [t (+ (prev t 0) 1)
+           a (generate (vox 2 1 1) (fn [p] p.uvw.x)) b (generate (vox 2 1 1) (fn [p] 0.25))
+           v (if (= (mod t 3) 0) a b) w (if (= (mod t 2) 0) a b)]
+         (generate (vox 2 1 1) (fn [p] (- (texel v p.px) (* p.uvw.x (texel w p.px))))))";
+    let (program, recording) = (rasters::program(text), Recording::ticks(9));
+    let mut device = StepByStep::default();
+    let with = run_on(&program, &recording, &mut device);
+    assert_eq!(shown(&with), shown(&run(&program, &recording)));
+    let mut kernels = device.kernels;
+    let mut different = Vec::new();
+    while let Some(kernel) = kernels.pop() {
+        kernels.retain(|of| *of != kernel);
+        different.push(kernel);
+    }
+    assert_eq!(different.len(), 3, "one for each `generate`");
+}
+
 /// PORT-05: a kernel that reads the start value of a port leaves the same behind as the delegate, so a
 /// swap that brings another one stops the engine or goes on, as it does without a device.
 #[test]
@@ -190,12 +210,12 @@ fn a_start_value_is_known_after_a_kernel() {
 }
 
 /// IF-02: a reader that no texel and no element needs has read nothing, wherever it stands in a GPU
-/// body: a Control without a `:default` that gets a value of another type than its first reader has does
-/// not stop the engine there. Where one needs it, it does (PORT-17, SRC-10).
+/// body: a start value that the engine does not compute does not stop it there. Where one needs it, it
+/// does (PORT-40).
 #[test]
 fn what_no_texel_needs_is_not_read() {
     let defined = "(defenum E (A) (B)) (defop g [(k Int)] -> Int k) (Control c)
-                     (defop f [(k Int)] -> Int (fold k (range ROUNDS) (fn [a j] (control c :init 1))))";
+                     (defop f [(k Int)] -> Int (fold k (range ROUNDS) (fn [a j] READER)))";
     for body in [
         "(generate (vox 2 1 1) (fn [p] (if (< p.px.x BELOW) 1 READER)))",
         "(generate (vox 2 1 1) (fn [p] (match (if (< p.px.x BELOW) (A) (B)) ((A) 1) ((B) READER))))",
@@ -207,9 +227,8 @@ fn what_no_texel_needs_is_not_read() {
     ] {
         let outcome = |needed: bool| {
             let (below, rounds) = if needed { ("0", "2") } else { ("9", "0") };
-            let text = format!("{defined}\n{body}\n;; @ 2 c 0.5").replace("BELOW", below);
-            // The signature of `g` says of which type its value is: beside a number no one knows that (NR-137).
-            let text = text.replace("READER", "(g (control c :init 1))");
+            let text = format!("{defined}\n{body}").replace("BELOW", below);
+            let text = text.replace("READER", "(g (control c :init (floor-int (sqrt -1.0))))");
             let text = text.replace("ROUNDS", rounds);
             let (program, recording) = (Program::new(&text), Recording::of_block(&text, 4));
             let mut device = StepByStep::default();

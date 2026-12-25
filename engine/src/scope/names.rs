@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use super::{Binding, CORE_FORMS, Context, Frame, Role, Scoped, Step, Unseen, Use, Walk};
 use crate::leaf::{self, Kind};
 use crate::read::Tree;
+use crate::{module, part};
 
 /// The pairs of name and expression of a `let`, and its body.
 struct Parts {
@@ -58,7 +59,7 @@ impl Scoped {
 
     /// The expression that a use of a name stands for, also through further names: the name itself where no `let`
     /// binds it.
-    pub(super) fn behind_a_use(&self, used: usize) -> usize {
+    pub(crate) fn behind_a_use(&self, used: usize) -> usize {
         let used = &self.uses[used];
         let binding = &self.bindings[used.binding];
         match self.roles[binding.form].is_let() {
@@ -89,6 +90,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         if self.definitions.holes.contains(name) {
             self.out.holes.insert(node);
         }
+        if self.is_taken_for_a_local_name(node, name, in_prev) {
+            self.unstated(part::FAULT);
+        }
         let Some(meant) = self.binding_of(name, in_prev) else {
             self.is_unbound(node);
             if self.is_of_the_unmet(name) {
@@ -110,6 +114,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         if ambiguous {
             self.found("E-NAME-03", self.line(node));
         }
+        if self.is_like_a_type(form) {
+            self.unstated(part::FAULT);
+        }
         self.out.uses.push(Use {
             node,
             binding,
@@ -119,6 +126,38 @@ impl<'t, 'a> Walk<'t, 'a> {
             owner: context.owner,
         });
         Some(self.out.uses.len() - 1)
+    }
+
+    /// Whether the word has a prefix and the model takes it for what a `let`, a parameter or a pattern binds under the
+    /// same name without one: by MOD-21 it means the definition of the module, which no local name hides.
+    fn is_taken_for_a_local_name(&self, node: usize, name: &str, in_prev: bool) -> bool {
+        let written = self.tree.nodes()[node].written();
+        if !module::is_prefixed(written) || module::is_prefixed(name) {
+            return false;
+        }
+        let path = written.rsplit_once('/').map_or(written, |(_, path)| path);
+        let own = path.split('.').next().unwrap_or(path);
+        self.binding_of(name, in_prev).is_some()
+            || module::NOT_KNOWN.contains(&own) && self.binding_of(own, in_prev).is_some()
+    }
+
+    /// Whether this is a method that is called `defenum` or `defrecord`, in an instance of an interface that has it or
+    /// is not written as it must be. The model takes a parameter of it for the name of a case or a record (REC-16,
+    /// ENUM-05).
+    fn is_like_a_type(&self, form: usize) -> bool {
+        let tree = self.tree;
+        let head = tree.head(form);
+        let head = head.filter(|head| matches!(*head, "defenum" | "defrecord"));
+        let Some((method, instance)) = head.zip(tree.parent(form)) else {
+            return false;
+        };
+        let name = tree.children(instance).get(1);
+        name.and_then(|&name| tree.leaf(name)).is_some_and(|name| {
+            let interface = self.definitions.interfaces.get(name);
+            let interface = interface.map(|&of| &self.out.interfaces[of]);
+            interface.is_some_and(|of| of.has(tree, method))
+                || self.definitions.holes.contains(name)
+        })
     }
 
     /// Whether a name means a binding here.
@@ -166,10 +205,16 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         if let Some(meant) = self.binding_of(name, false) {
             self.out.under_unknown.push(Unseen {
-                leaf,
                 binding: meant.binding,
-                is_in_a_definition: false,
+                is_missed: false,
             });
+        }
+    }
+
+    /// Marks what [`Walk::may_be_fixed`] has noted since there were so many: the model does not see it.
+    pub(super) fn are_missed(&mut self, since: usize) {
+        for unseen in &mut self.out.under_unknown[since..] {
+            unseen.is_missed = true;
         }
     }
 

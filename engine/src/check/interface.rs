@@ -109,8 +109,7 @@ impl Checker<'_, '_> {
         }
         let name = self.types.name(of);
         if let Some(Name::Rigid(variable)) = name {
-            let needs = &self.scoped.variables[variable].needs;
-            if !needs.contains(&self.scoped.common(interface)) {
+            if !(self.scoped).asks_for(variable, self.scoped.common(interface)) {
                 self.lacks_an_interface(variable);
             }
             return true;
@@ -143,7 +142,7 @@ impl Checker<'_, '_> {
             (_, Some(of)) => {
                 let has_it = self.scoped.has(interface, &of);
                 // The same of an enum that holds one.
-                if has_it && interface == Common::Eq && self.scoped.holds_a_drawing(&of) {
+                if has_it && interface == Common::Eq && self.scoped.asks_the_library(&of) {
                     self.leave_open(LIBRARY);
                 }
                 has_it
@@ -200,7 +199,8 @@ impl Checker<'_, '_> {
     fn lacks_an_interface(&mut self, variable: usize) {
         let of = &self.scoped.variables[variable];
         if of.bounded {
-            self.report("E-TYP-13", self.line(of.definition));
+            // It says something of the head of the definition, not of the form that needs the interface (TYPE-22).
+            self.find_in((self.line(of.definition), "E-TYP-13"), None);
         }
     }
 
@@ -221,10 +221,18 @@ impl Checker<'_, '_> {
             _ => None,
         };
         let has_it = match variable {
-            Some(variable) => self.scoped.variables[variable].needs.contains(&interface),
+            Some(variable) => self.scoped.asks_for(variable, interface),
             None => self.has_an_instance(interface, of, node),
         };
         if has_it {
+            let common = self.scoped.interfaces[interface].common;
+            let asked = common.filter(|&of| variable.is_some() && of != Common::Lerp);
+            self.interfaces_met.extend(asked.map(|interface| Met {
+                interface,
+                node,
+                of,
+                is_unsure: false,
+            }));
             return;
         }
         // The bare name of a method needs it too (IFACE-10), but the model has no finding there.
@@ -259,6 +267,10 @@ impl Checker<'_, '_> {
     /// Whether a type has an interface: one of the program where there is an instance for it, also for a value of
     /// it on the GPU, or may be one.
     fn has_an_instance(&mut self, number: usize, whole: Type, node: usize) -> bool {
+        // What a hole in it stands for may have one.
+        if self.types.has_hole(whole) {
+            return true;
+        }
         let (interface, of) = (&self.scoped.interfaces[number], whole);
         if let Some(common) = interface.common {
             let before = self.interfaces_met.len();
@@ -273,34 +285,15 @@ impl Checker<'_, '_> {
             // An `=` finds that an enum lacks it all the same.
             return has_it || is_unsure;
         }
-        let is_there = |of: &Declared| interface.instances.contains_key(of);
-        let of = match self.types.is_any(of) {
-            true => return true,
-            false => self.types.written(of),
+        let Some(of) = self.types.written(whole) else {
+            return self.scoped.is_maybe_given(&interface.name, &interface.name);
         };
-        let written = of.as_ref().map(|of| self.scoped.written(of));
-        let is_maybe_given = |written: Option<&str>| {
-            let interface = &interface.name;
-            self.scoped
-                .is_maybe_given(interface, written.unwrap_or(interface))
-        };
-        if self.both_hold_a_hole(number, whole) {
-            self.unstated.get_or_insert(FAULT);
-        }
-        is_maybe_given(written.as_deref())
-            || of.is_some_and(|of| {
-                is_there(&of) || is_there(&Declared::Raster(Dimensions::Zero, Rc::new(of)))
-            })
-    }
-
-    /// Whether this is a texture of what nobody knows, and the interface has an instance for one. The model takes the
-    /// two for one type, though what is like a hole fits any type, also the texel of another instance (TYPE-06).
-    pub(super) fn both_hold_a_hole(&self, interface: usize, of: Type) -> bool {
-        let mut instances = self.scoped.interfaces[interface].instances.keys();
-        let texel = self.types.texel_of(of);
-        texel.is_some_and(|texel| self.types.now(texel) == ANY)
-            && instances
-                .any(|of| matches!(of, Declared::Raster(_, texel) if **texel == Declared::Untyped))
+        // An instance for a value on the GPU has its own open question.
+        let on_the_gpu = Declared::Raster(Dimensions::Zero, Rc::new(of.clone()));
+        [of, on_the_gpu].iter().any(|of| {
+            let is_there = interface.instances.contains_key(of);
+            is_there || (self.scoped).is_maybe_given(&interface.name, &self.scoped.written(of))
+        })
     }
 
     /// Whether a type is a key: `Int`, `String`, `Id`, and an enum whose payloads are keys (EACH-20,
@@ -308,6 +301,7 @@ impl Checker<'_, '_> {
     fn is_a_key(&self, of: Type) -> bool {
         match self.types.name(of) {
             Some(Name::Defined(of)) => self.scoped.types[of].is_a_key(&self.scoped.types),
+            Some(Name::StrokeId) => true,
             _ => self.types.is_any(of) || [INT, STRING, ID].contains(&self.types.now(of)),
         }
     }
@@ -338,7 +332,8 @@ impl Checker<'_, '_> {
         };
         let fresh = self.types.left(self.line(id), Left::Call);
         let mut known = fresh;
-        for (&want, (got, arg)) in [fresh, fresh, FLOAT].iter().zip(args) {
+        for k in self.holes_last(&whole) {
+            let (want, (got, arg)) = ([fresh, fresh, FLOAT][k], args[k]);
             if !self.expect(want, got, arg, MISFIT) && want != FLOAT {
                 known = ANY;
             }

@@ -180,7 +180,7 @@ pub(crate) fn play<'v>(
             break;
         }
         let devices = &version.scoped.outside.sources.devices;
-        let mut asked: Vec<_> = session.post.asked.drain().collect();
+        let mut asked: Vec<_> = session.post.asked.get_mut().drain().collect();
         asked.sort_unstable();
         host.uses(asked.iter().map(|&of| devices[of].name.as_str()).collect());
         host.shines(&session.lights(&version, end - 1));
@@ -245,7 +245,8 @@ impl Version<'_> {
 
     /// The sources from files, but for those that go on from the version before (DEVICE-53).
     fn sources(&self, before: Option<&Version<'_>>) -> Vec<Peripheral> {
-        let stay = before.map(|before| device::stay([before.side(), self.side()]));
+        // Where nobody can say it, the swap stops.
+        let stay = before.and_then(|before| device::stay([before.side(), self.side()]).ok());
         let goes_on = |number: usize| stay.as_ref().is_some_and(|stay| stay[number].is_some());
         let sources = self
             .devices()

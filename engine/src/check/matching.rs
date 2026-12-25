@@ -35,7 +35,6 @@ impl Checker<'_, '_> {
     ) {
         self.steps.push(Step::Leave(id));
         for &branch in branches.iter().rev() {
-            self.steps.push(Step::Branch(id, branch));
             self.steps.push(Step::Enter(self.expression_of(branch)));
             self.steps.push(Step::Pattern(id, branch));
         }
@@ -44,11 +43,8 @@ impl Checker<'_, '_> {
             self.steps.push(Step::Enter(time));
         }
         self.steps.push(Step::Enter(value));
-        let line = self.line(id);
-        let result = self.types.var(line);
-        self.shared.insert(id, (result, true));
         if matches!(self.scoped.roles[id], Role::Fade { .. }) {
-            let cases = self.types.var(line);
+            let cases = self.types.var(self.line(id));
             self.cases.insert(id, cases);
         }
     }
@@ -144,50 +140,39 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// The expression of a branch: all have one type (TYPE-04).
-    pub(super) fn branch_of(&mut self, form: usize, branch: usize) {
-        let expression = self.expression_of(branch);
-        let (result, fit) = self.shared[&form];
-        let fits = self.expect(result, self.typ(expression), expression, MISFIT);
-        self.shared.insert(form, (result, fit && fits));
+    /// The type that these branches have together (TYPE-04).
+    fn of_the_branches(&mut self, branches: &[usize]) -> Type {
+        let given = branches.iter().map(|&branch| {
+            let expression = self.expression_of(branch);
+            (self.typ(expression), expression)
+        });
+        let given: Vec<(Type, usize)> = given.collect();
+        self.together(&given)
     }
 
-    /// What the branches have together; none where they do not fit, and then that is all the form says
-    /// (TYPE-25).
-    fn of_the_branches(&mut self, id: usize) -> Option<Type> {
-        let (result, fit) = self.shared.remove(&id).expect("the branches are behind");
-        fit.then_some(result)
-    }
-
-    pub(super) fn leave_match(&mut self, id: usize, value: usize) -> Type {
-        let result = self.of_the_branches(id);
+    pub(super) fn leave_match(&mut self, id: usize, value: usize, branches: &[usize]) -> Type {
         let of = self.types.texel_view(self.typ(value));
         self.soon(Later::Covered {
             of,
             cases: None,
             node: id,
         });
-        match result {
-            Some(result) => self.no_function(result, id),
-            None => ANY,
-        }
+        let result = self.of_the_branches(branches);
+        self.no_function(result, id)
     }
 
     /// An `xfade`: its first argument is a value of the enum whose cases the patterns name (FADE-22), and
     /// what its branches give has `Lerp` (FADE-18).
-    pub(super) fn leave_fade(&mut self, id: usize, value: usize) -> Type {
+    pub(super) fn leave_fade(&mut self, id: usize, value: usize, branches: &[usize]) -> Type {
         let cases = self.cases.remove(&id).expect("the branches are behind");
         let got = self.typ(value);
         self.expect(cases, got, value, MISFIT);
-        let result = self.of_the_branches(id);
         self.soon(Later::Covered {
             of: got,
             cases: Some(cases),
             node: id,
         });
-        let Some(result) = result else {
-            return ANY;
-        };
+        let result = self.of_the_branches(branches);
         self.lifts.insert(id); // over rasters it mixes texel by texel (FADE-52)
         self.soon(Later::Needs {
             interface: self.scoped.common(Common::Lerp),

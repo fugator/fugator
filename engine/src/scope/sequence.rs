@@ -7,12 +7,9 @@
 //! (STEP-37), and no state in it freezes (STEP-18).
 
 use std::collections::{HashMap, HashSet};
-use std::ops::Range;
 
-use super::purity::Site;
 use super::{Context, Role, Scoped, Step, Walk};
 use crate::leaf::{self, Kind};
-use crate::part::FAULT;
 use crate::read::Tree;
 
 /// A waiting step (STEP-02): `wait`, `wait-for` or `stay`.
@@ -278,9 +275,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             return;
         }
-        // DEFOP-31: a chain is the call that it writes. The model looks for a sequence and for state in the last stage alone,
-        // and goes the way to an `(entered?)` there in the chain as it is written.
-        let mut at_fault = None;
         let holding = out.holding_sequences(tree);
         let waits = out.surely_waiting(tree);
         for sequence in &out.sequences.all {
@@ -322,31 +316,18 @@ impl<'t, 'a> Walk<'t, 'a> {
                 if holding[node] {
                     // STEP-29 and STEP-54.
                     found.push(("E-ABLAUF-01", node));
-                    if !self.holds_in_its_stage(node, &holding) {
-                        at_fault.get_or_insert(node);
-                    }
                 } else if what == What::Acts || is_held {
                     // The names that the `let` binds there or later.
                     let is_bound = |(form, name): (usize, &'a str)| {
                         let here = bound.get(&node).filter(|&&(of, _)| of == form);
                         here.is_some_and(|(_, k)| last.get(&(form, name)).is_some_and(|of| of >= k))
                     };
-                    let [has_state, in_its_stage] = self.state_in_one_moment(node, is_bound);
                     // STEP-23.
-                    if has_state {
+                    if self.state_in_one_moment(node, is_bound) {
                         found.push(("W-HINWEIS-26", node));
-                    }
-                    let mut sites = self.sites_in(node).iter();
-                    if has_state != in_its_stage
-                        || tree.is_a_chain(node) && sites.any(|site| self.asks_for_entries(site))
-                    {
-                        at_fault.get_or_insert(node);
                     }
                 }
             }
-        }
-        if let Some(node) = at_fault {
-            self.unstated_at(node, FAULT);
         }
         for (code, node) in found {
             self.found(code, self.line(node));
@@ -354,48 +335,15 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// Whether state stands in an expression that a sequence computes only once: a cell of its own, or that of a
-    /// name that the `let` binds there or later; and whether it does in the last stage of a chain.
+    /// name that the `let` binds there or later.
     fn state_in_one_moment(
         &self,
         node: usize,
         is_bound: impl Fn((usize, &'a str)) -> bool,
-    ) -> [bool; 2] {
-        let before = self.before_the_stage(node);
-        let has_state = |site: &&Site| {
+    ) -> bool {
+        self.sites_in(node).iter().any(|site| {
             self.cells_for(site, node) > 0 || self.looked_at(site.node).is_some_and(&is_bound)
-        };
-        let mut sites = self.sites_in(node).iter().filter(has_state).peekable();
-        let has_state = sites.peek().is_some();
-        [has_state, sites.any(|site| !before.contains(&site.node))]
-    }
-
-    /// The nodes that a chain writes into its last stage, which stand before that in the text; none for another node.
-    fn before_the_stage(&self, node: usize) -> Range<usize> {
-        let value = self.tree.value_of_a_stage(node);
-        let value = value.filter(|_| self.tree.is_a_chain(node));
-        value.map_or(0..0, |value| value..self.out.ends[value])
-    }
-
-    /// Whether a sequence stands in a node, also through a call, and where that is a chain in its last stage.
-    fn holds_in_its_stage(&self, node: usize, holding: &[bool]) -> bool {
-        let before = self.before_the_stage(node);
-        if before.is_empty() {
-            return holding[node];
-        }
-        let is_around = |k: usize| k < before.start && before.start < self.out.ends[k];
-        let mut inside = (node + 1..before.start).chain(before.end..self.out.ends[node]);
-        let is_one = |defop: usize| holding[self.out.defops[defop].node];
-        inside.any(|k| holding[k] && !is_around(k))
-            || matches!(self.out.roles[node], Role::Call { defop, .. } if is_one(defop))
-    }
-
-    /// Whether a place is an `(entered?)`, or a call of an operator that has one.
-    fn asks_for_entries(&self, site: &Site) -> bool {
-        match self.out.roles[site.node] {
-            Role::Entered { .. } => true,
-            Role::Call { defop, .. } | Role::Bare { defop, .. } => self.out.defops[defop].reads,
-            _ => false,
-        }
+        })
     }
 
     /// The form that binds the name at which the `prev` here looks back, and the name.
@@ -464,10 +412,11 @@ impl Scoped {
         Some(Ways { asked, on })
     }
 
-    /// The parts of an `if`, a `when` or a `repeat` that is not written as it must be: which of them is which,
-    /// the repair says, but a step among them stands right (STEP-03).
-    fn torn<'t>(&self, tree: &'t Tree<'_>, node: usize) -> &'t [usize] {
-        let is_one = match self.roles[node] {
+    /// The parts of an `if`, a `cond`, a `when` or a `repeat` that is not written as it must be: which of them is
+    /// which, the repair says, but a step among them stands right (STEP-03).
+    fn torn<'t>(&'t self, tree: &'t Tree<'_>, node: usize) -> &'t [usize] {
+        let is_one = match &self.roles[node] {
+            Role::Apart(parts) if tree.head(node) == Some("cond") => return parts,
             Role::Apart(_) => matches!(tree.head(node), Some("if" | "repeat")),
             _ => self.is_a_miscounted_when(tree, node),
         };

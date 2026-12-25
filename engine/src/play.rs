@@ -240,7 +240,7 @@ pub fn play(
             }
         };
         let pairs = pairs.keep(apart::Names::of(&read));
-        let read = read.with_pairs_apart(pairs).map_err(nothing)?;
+        let read = read.with_pairs_apart(pairs);
         let program = modules.keep(module::read(text, &read, None).map_err(nothing)?);
         let version = crate::version(text, &read, program, size, Some(&mut names));
         let version = version.map_err(|of| crate::stop(of, Vec::new()))?;
@@ -263,7 +263,7 @@ pub fn play(
         let line = Recording { inputs: vec![line] };
         let script =
             Script::of(&version.tree, &version.scoped, &line).map_err(|halt| halt.reason)?;
-        let happens = script.happens(show.clock(), |value, clock| {
+        let happens = script.happens(version, show.clock(), |value, clock| {
             crate::value_beside(version, size, value, clock)
         });
         let happens = happens.map_err(|halt| halt.reason)?;

@@ -239,11 +239,13 @@ pub(crate) fn words_of(value: &Value, word: &mut dyn FnMut(u32)) {
         | Value::Size(_)
         | Value::Audio(_)
         | Value::ToWrite { .. }
+        | Value::OscMessage { .. }
         | Value::Medium(_)
         | Value::Raster { .. }
         | Value::Layers(_)
         | Value::Curve(_)
-        | Value::Mesh(_) => {
+        | Value::Mesh(_)
+        | Value::Anim(_) => {
             unreachable!("the checker passes only types that hash mixes")
         }
     }

@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use fugator::{Civil, Outcome, Program, Recording, Texels, Value, Voice, run};
+use fugator::{Civil, Events, Outcome, Program, Recording, Texels, Value, Voice, run};
 
 /// Texts to take answers from. Which of them the engine reports an error at and which it stops at does
 /// not matter here, as long as it does each at one; if it does no longer, another text belongs here.
@@ -79,11 +79,13 @@ const VALUES: &[&str] = &[
     "(let [n (+ (prev n 0) 1)] (pair n (pair \"7.0} \" [0.1 -0.0])))",
     "(let [n (+ (prev n 0) 1)] {n 7 2 n (* n 5) 1})",
     "[{} {\"a} \" (Some 0.1) \"|b\" (None)}]",
+    "(defrecord W (t Duration) (v Float))\n(anim [(W :t (seconds 0) :v 0.1) (W :t (seconds 2) :v -7.0)])",
     "(defisland a :tick 240 :out [(e (Events Float))]\n  (let [c (+ (prev c 0.0) 0.1)] (send c -> e)))\n(port a e)",
     "(defisland a :tick 120 :out [(e (Events String))] (send \"7.0|\" -> e))\n(port a e)",
     "(silence)",
     "(Sound a :file \"a.wav\")\n(let [n (+ (prev n 0) 1)] (+ (* 0.1 (audio a)) (audio a (seconds 0.5))))\n;; @ 0 a (Sound :duration 7)",
     "[(WriteText \"7.0\" \"a|\") (WriteText \"a\" \"\")]",
+    "[(osc \"/7.0\") (osc \"/a\" 7 0.1 \"b|\" true (vec2 0.1 -0.0))]",
     "(let [] (WriteImage \"a.png\" (fill (pixels 2 1) (rgb 0.1 0.5 7.0))))",
 ];
 
@@ -211,6 +213,7 @@ fn shown(value: &Option<Value>) -> String {
         Some(Value::Mesh(vertices)) => {
             String::from("mesh") + &in_a_row(vertices.iter().map(one).collect())
         }
+        Some(Value::Anim(keys)) => String::from("anim") + &in_a_row(keys.iter().map(one).collect()),
         Some(Value::Case { name, payload }) => {
             let payload: String = payload.iter().map(|v| format!(" {}", one(v))).collect();
             format!("({name}{payload})")
@@ -238,9 +241,12 @@ fn shown(value: &Option<Value>) -> String {
             format!("{}T{}Z", day(days), time_of_day(time))
         }
         Some(Value::Id(_)) => "Id".to_string(),
-        Some(Value::Events(values)) => in_a_row(values.iter().map(one).collect()),
+        Some(Value::Events(events)) => in_a_row(events.values.iter().map(one).collect()),
         Some(Value::Audio(voices)) => sounds(voices.iter().map(voice).collect()),
         Some(Value::ToWrite { name, content }) => to_write(content, &json(name), &one(content)),
+        Some(Value::OscMessage { address, arguments }) => {
+            message(address, arguments.iter().map(one).collect())
+        }
         Some(of @ Value::Medium(_)) => unreachable!("no text here gives {of:?}"),
     }
 }
@@ -313,6 +319,14 @@ fn to_write(content: &Value, name: &str, whole: &str) -> String {
     format!("{kind}[{name}|{whole}]")
 }
 
+/// A message for the network as the model writes it, from the texts of its arguments.
+fn message(address: &str, arguments: Vec<String>) -> String {
+    match arguments.is_empty() {
+        true => address.to_string(),
+        false => address.to_string() + &in_a_row(arguments),
+    }
+}
+
 /// The text of a place of a pool, which can be empty.
 fn place(value: &Option<Value>) -> String {
     value.as_ref().map_or("_".to_string(), one)
@@ -340,7 +354,7 @@ fn with_another_part(values: &[Value], whole: impl Fn(&[String]) -> String) -> V
     wrong
 }
 
-/// What a curve or a mesh is not: one with other vertices, the other of the two, and a list.
+/// What a curve, a mesh or an animation is not: one with other vertices, another of them, and a list.
 fn with_other_vertices(vertices: &[Value], of: &str, other: &str) -> Vec<String> {
     let row = in_a_row(vertices.iter().map(one).collect());
     let list = others(&Some(Value::List(vertices.to_vec())));
@@ -548,6 +562,7 @@ fn others(value: &Option<Value>) -> Vec<String> {
         }
         Some(Value::Curve(vertices)) => with_other_vertices(vertices, "curve", "mesh"),
         Some(Value::Mesh(vertices)) => with_other_vertices(vertices, "mesh", "curve"),
+        Some(Value::Anim(keys)) => with_other_vertices(keys, "anim", "curve"),
         Some(Value::Case { name, payload }) => {
             let whole = |name: &str, texts: &[String]| {
                 let payload: String = texts.iter().map(|v| format!(" {v}")).collect();
@@ -611,7 +626,7 @@ fn others(value: &Option<Value>) -> Vec<String> {
             next.into_iter().chain(others).collect()
         }
         Some(Value::Id(_)) => vec!["Id2".to_string(), "()".to_string(), json("Id")],
-        Some(Value::List(values) | Value::Events(values)) => {
+        Some(Value::List(values) | Value::Events(Events { values, .. })) => {
             let texts: Vec<String> = values.iter().map(one).collect();
             let mut others = another_row(&texts, in_a_row);
             others.extend(with_another_part(values, |texts| in_a_row(texts.to_vec())));
@@ -648,6 +663,16 @@ fn others(value: &Option<Value>) -> Vec<String> {
             others.extend(with_another_part(&[(**content).clone()], |of| {
                 to_write(content, &name, &of[0])
             }));
+            others
+        }
+        Some(Value::OscMessage { address, arguments }) => {
+            let texts: Vec<String> = arguments.iter().map(one).collect();
+            let mut others = another_row(&texts, |texts| message(address, texts));
+            others.extend(with_another_part(arguments, |texts| {
+                message(address, texts.to_vec())
+            }));
+            others.push(message(&(address.clone() + "/a"), texts));
+            others.push(json(address));
             others
         }
         Some(of @ Value::Medium(_)) => unreachable!("no text here gives {of:?}"),

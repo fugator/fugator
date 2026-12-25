@@ -17,11 +17,8 @@ use crate::draw::{
 };
 use crate::half::half;
 use crate::library::Vector;
-use crate::part::FAULT;
+use crate::part::FAILURE;
 use crate::scope::{Drawing, OUTPUT_SIZE, Says};
-
-/// The reason to stop at a way to mix that does not exist (DRAW-96, box `failure` of the model).
-const FAILURE: &str = "failure";
 
 /// The field of the depths (DRAW-48), and that of a colour where the target has more fields than one.
 const DEPTH: &str = "depth";
@@ -144,10 +141,6 @@ impl Walk<'_, '_, '_> {
                 Target::new(size, far, drawn, blend, empty)
             }
         };
-        if target.depths.is_some() && target.fields.iter().all(|field| field.kind.has_one_probe()) {
-            // The model keeps the depths of such a target as they were, against DRAW-47 and DRAW-49.
-            return Err(FAULT);
-        }
         for _ in 0..target.fields.len() + usize::from(target.depths.is_some()) {
             self.count(target.size)?;
         }
@@ -345,9 +338,11 @@ impl Target {
             Onto::Many(probes.collect())
         });
         let onto: Vec<Onto> = onto.collect();
-        let wanted = onto.iter().map(|onto| match onto {
-            Onto::Many(_) => MANY,
-            Onto::One(_) => ONE,
+        // The depth of a texel comes from the sixteen, too (DRAW-49).
+        let by_the_depths = if self.depths.is_some() { MANY } else { 0 };
+        let wanted = onto.iter().fold(by_the_depths, |all, onto| match onto {
+            Onto::Many(_) => all | MANY,
+            Onto::One(_) => all | ONE,
         });
         let depths = self.depths.as_ref().map(|depths| {
             let Data::Float(depths) = depths.before.part(texels) else {
@@ -358,7 +353,7 @@ impl Target {
         let band = Band {
             width: self.width,
             rows,
-            wanted: wanted.fold(0, |all, one| all | one),
+            wanted,
             depths,
             hits: Vec::new(),
         };

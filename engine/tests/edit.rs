@@ -692,6 +692,29 @@ fn comments_and_lines_go_with_their_node() {
     holds(DESK, table);
 }
 
+/// The name of a source or a device is none of a node (FILE-76, DEVICE-44, DEVICE-46), but behind `texture` it
+/// may be one.
+#[test]
+fn the_name_of_a_source_stays() {
+    let film = "\
+(let [film (tint 0.5)
+      bild (texture film)
+      zeit (mod (seconds now) (duration film))]
+  (when (ok? film) (output ton (audio film zeit)))
+  (if (and (ended? film) (ready? film)) bild (texture film))) ; (age film)
+";
+    let table = vec![case(
+        "a node gets another name",
+        &[
+            ("[film (tint", "[farbe (tint"),
+            ("bild (texture film)\n", "bild (texture farbe)\n"),
+            ("(texture film)))", "(texture farbe)))"),
+        ],
+        vec![named("[«film» (tint", "farbe")],
+    )];
+    holds(film, table);
+}
+
 /// The name of a step is none of a node, also where one has the same (STEP-33).
 #[test]
 fn the_name_of_a_step_stays() {
@@ -716,6 +739,15 @@ fn the_name_of_a_step_stays() {
     )];
     holds(steps, table);
 }
+
+/// A program with two `cond`.
+const SCENES: &str = "\
+(let [n (mod 7 3) b 0.25]
+  (cond ((= n 2) (send (Gruss) -> pult))
+        :else    (nothing))
+  (cond ((= n 1) (+ 0.5 b)) ; hell
+        :else    (+ 0.1 b)))
+";
 
 /// A program with a chain and with effects.
 const WALL: &str = "\
@@ -786,6 +818,45 @@ fn chains_and_effects_are_changed_as_they_are_written() {
         ),
     ];
     holds(WALL, table);
+}
+
+/// COND-01, COND-03: the value of a case is a body of its own, its condition is none, and the last case stands behind
+/// `:else` without brackets.
+#[test]
+fn the_cases_of_a_cond_are_changed_as_they_are_written() {
+    let table = vec![
+        case(
+            "the value of a case gets a name in the case",
+            &[("(+ 0.5 b)", "(let [x (+ 0.5 b)] x)")],
+            vec![named("«(+ 0.5 b)»", "x")],
+        ),
+        case(
+            "a condition gets one around the `cond`",
+            &[("b 0.25]", "b 0.25 x (= n 1)]"), ("((= n 1)", "(x")],
+            vec![named("«(= n 1)»", "x")],
+        ),
+        case(
+            "the value of the last case gets one there, too",
+            &[("(+ 0.1 b)", "(let [x (+ 0.1 b)] x)")],
+            vec![named("«(+ 0.1 b)»", "x")],
+        ),
+        case(
+            "the value of a case deleted leaves a hole",
+            &[("(+ 0.5 b)", "_")],
+            vec![delete("«(+ 0.5 b)»", None)],
+        ),
+        case(
+            "two effects of a case stand in a `do`",
+            &[(
+                "(send (Gruss) -> pult)",
+                "(do (send (Gruss) -> pult) (send (Gruss) -> pult))",
+            )],
+            vec![step(|text| Gesture::Copy {
+                node: at(text, "«(send (Gruss) -> pult)»"),
+            })],
+        ),
+    ];
+    holds(SCENES, table);
 }
 
 /// A gesture that would change what another name means, or that no text says, is refused.

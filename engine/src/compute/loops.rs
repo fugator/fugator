@@ -20,6 +20,7 @@ use crate::collection::Operation;
 use crate::kernel::{Field, Kind, Scalar, Step};
 use crate::library::Head;
 use crate::op::Op;
+use crate::reading::Edge;
 
 /// In how many loops a step lies at most. The language of the shaders has room for some hundred blocks
 /// in one another. Where each loop makes a round, `MOST_MADE` ends it before.
@@ -165,6 +166,8 @@ pub(super) enum Does {
         is_on_the_gpu: bool,
         over_nothing: OverNothing,
     },
+    /// Whether an element equals this value (DATA-34).
+    Contains(Held),
     /// The elements are computed, no more.
     Nothing,
 }
@@ -452,6 +455,67 @@ impl<'t> Builder<'_, 't, '_, '_> {
         match list_of(list)? {
             Some(list) => self.go_over(at, &list, Does::Nothing),
             None => Ok(Some(What::Unknown.into())),
+        }
+    }
+
+    /// The element of a list at this place, and whether the list has it (DATA-26 to DATA-28); none while the list is
+    /// not computed yet. Where each element is computed, as in what a `for-each` gives, there is no kernel for it.
+    pub(super) fn element_of(
+        &mut self,
+        list: &Held,
+        at: &Held,
+        edge: Option<Edge>,
+    ) -> Result<Option<(Held, usize)>, &'static str> {
+        let Some(list) = list_of(list)?.filter(|_| !matches!(at.what, What::Unknown)) else {
+            return Ok(None);
+        };
+        let [Move::Source(Source { of, length })] = &list.moves[..] else {
+            return Err(NO_KERNEL);
+        };
+        let (at, length) = (self.number(at)?, *length);
+        let nothing = self.push(Step::Literal(Scalar::Int(0)))?;
+        let mut call = |op: Op, a: usize, b: usize| self.push(Step::Call(op, vec![a, b]));
+        let (place, is_there) = match edge {
+            None => {
+                let [before, inside] = [call(Op::Less, at, nothing)?, call(Op::Less, at, length)?];
+                let never = self.push(Step::Literal(Scalar::Bool(false)))?;
+                (at, self.push(Step::If(before, never, inside))?)
+            }
+            Some(edge) => {
+                let is_there = call(Op::Less, nothing, length)?;
+                let place = match edge {
+                    Edge::Clamp => {
+                        let least = call(Op::Library(Head::Max), at, nothing)?;
+                        let one = self.push(Step::Literal(Scalar::Int(1)))?;
+                        let last = self.push(Step::Call(Op::Subtract, vec![length, one]))?;
+                        self.push(Step::Call(Op::Library(Head::Min), vec![least, last]))?
+                    }
+                    // The rest has the sign of the place (NUM-14), so the length comes to it once more.
+                    Edge::Wrap => {
+                        let rest = call(Op::Modulo, at, length)?;
+                        let above = call(Op::Add, rest, length)?;
+                        call(Op::Modulo, above, length)?
+                    }
+                    Edge::Zero | Edge::Mirror => unreachable!("`at` has two rules (DATA-29)"),
+                };
+                (place, is_there)
+            }
+        };
+        let held = self.of_a_source(of, place)?;
+        Ok(Some((held, is_there)))
+    }
+
+    /// Begins to look for an element that equals this value (DATA-34).
+    pub(super) fn contains(
+        &mut self,
+        at: At,
+        [list, wanted]: [&Held; 2],
+    ) -> Result<Option<Held>, &'static str> {
+        match list_of(list)? {
+            Some(list) if !matches!(wanted.what, What::Unknown) => {
+                self.go_over(at, &list, Does::Contains(wanted.clone()))
+            }
+            _ => Ok(Some(What::Unknown.into())),
         }
     }
 
@@ -797,7 +861,16 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 }
             }
         }
-        let element = making.elements.pop();
+        let mut element = making.elements.pop();
+        if let (Does::Contains(wanted), Some(element)) = (&making.does, &mut element) {
+            element.held = self.equal(&element.held, &wanted.clone())?;
+            making.does = Does::Aggregate {
+                of: Operation::Any,
+                float: false,
+                is_on_the_gpu: false,
+                over_nothing: OverNothing::Zero,
+            };
+        }
         if let Does::Step(stepping) = &making.does {
             let other = match (stepping.of_an_element, &element) {
                 (true, Some(element)) => element.held.clone(),
@@ -838,15 +911,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
             true => None,
             false => Some(self.push(Step::Call(Op::Less, vec![at, of.length]))?),
         };
-        let (held, places) = match &of.of {
-            Of::Place => (Held::of_step(at), None),
-            Of::Outside { of, begin, places } => {
-                let place = match begin {
-                    Some(begin) => self.push(Step::Call(Op::Add, vec![*begin, at]))?,
-                    None => at,
-                };
-                (self.element_at(of, place)?, *places)
-            }
+        let held = self.of_a_source(&of.of, at)?;
+        let places = match &of.of {
+            Of::Outside { places, .. } => *places,
+            Of::Place => None,
         };
         let in_a_pool = places
             .map(|places| self.number_at(places, at))
@@ -857,6 +925,20 @@ impl<'t> Builder<'_, 't, '_, '_> {
             place: Some(at),
             in_a_pool,
         })
+    }
+
+    /// What stands at this place there. Behind the end it is any value.
+    fn of_a_source(&mut self, of: &Of, at: usize) -> Result<Held, &'static str> {
+        match of {
+            Of::Place => Ok(Held::of_step(at)),
+            Of::Outside { of, begin, .. } => {
+                let place = match begin {
+                    Some(begin) => self.push(Step::Call(Op::Add, vec![*begin, at]))?,
+                    None => at,
+                };
+                self.element_at(of, place)
+            }
+        }
     }
 
     /// The step of the place of an element among those that are there.

@@ -30,7 +30,7 @@ use crate::identity::{Hash, Id};
 use crate::kernel::{Kind, Slice, There};
 use crate::library::Vector;
 use crate::scope::{Declared, Defined, FIELDS_OF_A_CAMERA, Geometry, Parts};
-use crate::{Texels, Value, Voice, carried};
+use crate::{Events, Texels, Value, Voice, carried};
 
 /// What [`Data::any_within`] asks of values, of their lanes and of their type, as far as that is known.
 type Holds<'f> = dyn Fn(&Data, &[usize], Option<&Declared>) -> bool + 'f;
@@ -57,7 +57,7 @@ pub(crate) enum Data {
     Civil(Civil, Vec<i64>),
     Id(Vec<Id>),
     /// The events that a tick reads from a port, in their order (PORT-05).
-    Events(Vec<Vec<Value>>),
+    Events(Vec<Events>),
     /// Values of a record.
     Record(Rc<Record>),
     /// Values of an enum.
@@ -71,6 +71,8 @@ pub(crate) enum Data {
     Audio(Vec<Rc<[Voice]>>),
     /// What a `Folder` takes (FILE-88): the name of a file and what is to stand in it.
     ToWrite(Vec<Rc<(String, Value)>>),
+    /// Messages for the network (DEVICE-91): the address and the arguments.
+    OscMessage(Vec<Rc<(String, Vec<Value>)>>),
     /// Texels of a raster that lie on a device; only in a [`Raster`].
     Away(Rc<Away>),
 }
@@ -469,6 +471,7 @@ impl Data {
             Data::Raster(v) => v.len(),
             Data::Audio(v) => v.len(),
             Data::ToWrite(v) => v.len(),
+            Data::OscMessage(v) => v.len(),
             Data::Away(v) => v.there.len(),
         }
     }
@@ -607,6 +610,7 @@ impl Data {
             Data::Raster(v) => Data::Raster(pick(v, lanes)),
             Data::Audio(v) => Data::Audio(pick(v, lanes)),
             Data::ToWrite(v) => Data::ToWrite(pick(v, lanes)),
+            Data::OscMessage(v) => Data::OscMessage(pick(v, lanes)),
             Data::Away(_) => self.here().pick(lanes),
         }
     }
@@ -648,6 +652,7 @@ impl Data {
             Data::Raster(v) => grow(v, lanes),
             Data::Audio(v) => grow(v, lanes),
             Data::ToWrite(v) => grow(v, lanes),
+            Data::OscMessage(v) => grow(v, lanes),
             Data::Away(_) => unreachable!("{IN_A_RASTER}"),
         }
     }
@@ -686,6 +691,7 @@ impl Data {
             Some(Data::Raster(_)) => of!(Raster),
             Some(Data::Audio(_)) => of!(Audio),
             Some(Data::ToWrite(_)) => of!(ToWrite),
+            Some(Data::OscMessage(_)) => of!(OscMessage),
             Some(Data::Away(_)) => unreachable!("{IN_A_RASTER}"),
             Some(Data::Civil(kind, _)) => {
                 let mut all = Vec::new();
@@ -870,6 +876,12 @@ impl Data {
                 };
                 v.iter().map(|of| size(of)).collect()
             }
+            Data::OscMessage(v) => {
+                let size = |(address, arguments): &(String, Vec<Value>)| {
+                    1 + address.len() + arguments.iter().map(carried::size).sum::<usize>()
+                };
+                v.iter().map(|of| size(of)).collect()
+            }
             _ => vec![1; self.len()],
         }
     }
@@ -905,6 +917,13 @@ impl Data {
                     content: Box::new(content.clone()),
                 }
             }
+            Data::OscMessage(v) => {
+                let (address, arguments) = &*v[lane];
+                Value::OscMessage {
+                    address: address.clone(),
+                    arguments: arguments.clone(),
+                }
+            }
             Data::Record(of) => {
                 let values: Vec<Value> = each(&of.fields);
                 let named =
@@ -934,6 +953,7 @@ impl Data {
                         match geometry {
                             Geometry::Curve => Value::Curve(vertices),
                             Geometry::Mesh => Value::Mesh(vertices),
+                            Geometry::Anim => Value::Anim(vertices),
                         }
                     }
                     Of::Rasters => Value::Layers(named(values)),
@@ -1049,6 +1069,10 @@ impl Data {
                 let one = Rc::new((name.clone(), (**content).clone()));
                 Data::ToWrite(vec![one; lanes])
             }
+            Value::OscMessage { address, arguments } => {
+                let one = Rc::new((address.clone(), arguments.clone()));
+                Data::OscMessage(vec![one; lanes])
+            }
             Value::Medium(_) => unreachable!("a tick reads what it shows and how long it lasts"),
             Value::Pair(parts) => {
                 Data::pair(parts.each_ref().map(|of| Data::of(of, lanes, types)), lanes)
@@ -1058,10 +1082,11 @@ impl Data {
                 let pairs = entries.map(|(k, v)| Value::Pair(Box::new([k.clone(), v.clone()])));
                 Data::map(Data::of(&Value::List(pairs.collect()), lanes, types), lanes)
             }
-            Value::Curve(vertices) | Value::Mesh(vertices) => {
+            Value::Curve(vertices) | Value::Mesh(vertices) | Value::Anim(vertices) => {
                 let of = match value {
                     Value::Curve(_) => Geometry::Curve,
-                    _ => Geometry::Mesh,
+                    Value::Mesh(_) => Geometry::Mesh,
+                    _ => Geometry::Anim,
                 };
                 let list = Data::of(&Value::List(vertices.clone()), lanes, types);
                 Data::geometry(of, list, lanes)
@@ -1117,14 +1142,14 @@ impl Data {
         Data::record(&Rc::new(names), vec![vertices], lanes)
     }
 
-    /// The lists of the vertices of curves or meshes.
+    /// The lists of the vertices of curves or meshes, or of the keys of animations.
     pub(crate) fn vertices(&self) -> &Lists {
         match self {
             Data::Record(of) => match &of.fields[..] {
                 [Data::List(vertices)] => vertices,
                 _ => unreachable!("they have the list of their vertices"),
             },
-            _ => unreachable!("the checker gives a curve or a mesh"),
+            _ => unreachable!("the checker gives a curve, a mesh or an animation"),
         }
     }
 
@@ -1300,46 +1325,6 @@ impl Data {
         Data::record(&of.names, fields, of.lanes)
     }
 
-    /// Whether [`Data::equal`] compares such values.
-    pub(crate) fn has_equality(&self) -> bool {
-        match self {
-            Data::Int(_)
-            | Data::Float(_)
-            | Data::Bool(_)
-            | Data::String(_)
-            | Data::Keyword(_)
-            | Data::Id(_)
-            | Data::ShowTime(_)
-            | Data::Duration(_)
-            | Data::Civil(..) => true,
-            Data::Record(of) => match of.names.of {
-                Of::Named | Of::Vector | Of::Pair | Of::Map => {
-                    of.fields.iter().all(Data::has_equality)
-                }
-                // No rule says when two curves or two meshes are equal, though two lists of vertices can be.
-                Of::Geometry(_) | Of::Rasters => false,
-            },
-            Data::Case(of) => {
-                let mut payloads = of.payloads.iter();
-                payloads.all(|(_, payload)| payload.iter().all(Data::has_equality))
-            }
-            // Where no list has an element, its kind of data says nothing.
-            Data::List(of) => {
-                of.spans.iter().all(|&(_, length)| length == 0) || of.of.has_equality()
-            }
-            Data::Function(_)
-            | Data::Unit(_)
-            | Data::Events(_)
-            | Data::Pool(_)
-            | Data::Size(_)
-            | Data::TexelPlace(_)
-            | Data::Away(_)
-            | Data::Raster(_)
-            | Data::Audio(_)
-            | Data::ToWrite(_) => false,
-        }
-    }
-
     /// In each lane whether the two values are equal: numbers, `Bool`, `String` and `Keyword` by
     /// themselves, two values of an enum in one case with equal payloads (IFACE-01), two of a record
     /// field by field (IFACE-14), two lists of one length element by element (DATA-37). The walk is as
@@ -1401,8 +1386,8 @@ impl Data {
             (Data::Size(_) | Data::TexelPlace(_) | Data::Raster(_), _) => {
                 unreachable!("the checker compares no sizes, places and rasters")
             }
-            (Data::Audio(_) | Data::ToWrite(_), _) => {
-                unreachable!("the checker compares no sounds and no files")
+            (Data::Audio(_) | Data::ToWrite(_) | Data::OscMessage(_), _) => {
+                unreachable!("the checker compares no sounds, no files and no messages")
             }
             (
                 Data::Int(_)
@@ -1478,6 +1463,52 @@ impl Data {
         order.into_iter().map(Ordering::is_lt).collect()
     }
 
+    /// For each lane a number that is less than that of another one where its value stands before that one's, and the
+    /// same where neither does: so many numbers take the place of the values that are sorted (DATA-20). The order is
+    /// that of [`Data::order`], but NaN, beside which neither is less there, stands behind every other `Float`, also in
+    /// a part (DATA-22).
+    pub(crate) fn ranks(&self) -> Vec<usize> {
+        fn ranked<K: Ord>(keys: impl Iterator<Item = K>) -> Vec<usize> {
+            let keys: Vec<K> = keys.collect();
+            let mut lanes: Vec<usize> = (0..keys.len()).collect();
+            lanes.sort_by(|&a, &b| keys[a].cmp(&keys[b]));
+            let mut ranks = vec![0; keys.len()];
+            for next in lanes.windows(2) {
+                let is_more = keys[next[0]] < keys[next[1]];
+                ranks[next[1]] = ranks[next[0]] + usize::from(is_more);
+            }
+            ranks
+        }
+        match self {
+            Data::Int(of) => ranked(of.iter()),
+            Data::Float(of) => ranked(of.iter().map(|&x| place_in_order(x))),
+            Data::String(of) => ranked(of.iter()),
+            Data::ShowTime(of) => ranked(of.iter()),
+            Data::Duration(of) => ranked(of.iter()),
+            // IFACE-23.
+            Data::Record(of) => {
+                let fields = of.fields.iter().map(Data::ranks);
+                fields.fold(vec![0; of.lanes], |all, field| {
+                    ranked(all.into_iter().zip(field))
+                })
+            }
+            // IFACE-24.
+            Data::Case(of) => {
+                let parts = of
+                    .payloads
+                    .iter()
+                    .flat_map(|(case, payload)| payload.iter().map(move |part| (case, part)));
+                parts.fold(ranked(of.case.iter()), |all, (case, part)| {
+                    // What a payload has in the lanes of another case says nothing.
+                    let part = part.ranks().into_iter().zip(&of.case);
+                    let part = part.map(|(part, there)| (there == case).then_some(part));
+                    ranked(all.into_iter().zip(part))
+                })
+            }
+            _ => unreachable!("the checker orders only values of one type with Ord"),
+        }
+    }
+
     /// For each lane the first one whose value is equal to its own ([`Data::equal`]).
     pub(crate) fn first_equals(&self) -> Vec<usize> {
         fn first<K: Eq + hash::Hash>(keys: impl Iterator<Item = K>) -> Vec<usize> {
@@ -1489,8 +1520,11 @@ impl Data {
         }
         match self {
             Data::Int(of) => first(of.iter()),
-            // The two zeros are equal.
-            Data::Float(of) => first(of.iter().map(|x| (x + 0.0).to_bits())),
+            // The two zeros are equal, and NaN equals nothing (NUM-17).
+            Data::Float(of) => first(of.iter().enumerate().map(|(lane, x)| match x.is_nan() {
+                true => Err(lane),
+                false => Ok((x + 0.0).to_bits()),
+            })),
             Data::Bool(of) => first(of.iter()),
             Data::String(of) | Data::Keyword(of) => first(of.iter()),
             Data::Id(of) => first(of.iter()),
@@ -1514,7 +1548,8 @@ impl Data {
                     first(all.into_iter().zip(part))
                 })
             }
-            // Two lists are equal where their elements are, one after another (DATA-38).
+            // Two lists are equal where their elements are, one after another (DATA-38). Two that share their elements
+            // count as equal here also with a NaN in them; the engine stops for `non-finite` before one comes here.
             Data::List(of) => {
                 let elements = match of.spans.iter().any(|&(_, length)| length > 0) {
                     true => of.of.first_equals(),
@@ -1535,7 +1570,8 @@ impl Data {
             | Data::Away(_)
             | Data::Raster(_)
             | Data::Audio(_)
-            | Data::ToWrite(_) => unreachable!("they have no equality"),
+            | Data::ToWrite(_)
+            | Data::OscMessage(_) => unreachable!("they have no equality"),
         }
     }
 
@@ -1778,6 +1814,7 @@ impl Data {
             (Data::Raster(a), Data::Raster(b)) => Data::Raster(pick(condition, a, b)),
             (Data::Audio(a), Data::Audio(b)) => Data::Audio(pick(condition, a, b)),
             (Data::ToWrite(a), Data::ToWrite(b)) => Data::ToWrite(pick(condition, a, b)),
+            (Data::OscMessage(a), Data::OscMessage(b)) => Data::OscMessage(pick(condition, a, b)),
             (Data::Record(a), Data::Record(b)) => {
                 Data::record(&a.names, each(condition, &a.fields, &b.fields), a.lanes)
             }
@@ -1802,6 +1839,19 @@ impl Data {
                 Data::joined(&pieces.collect::<Vec<Piece<'_>>>())
             }
             _ => unreachable!("the checker gives both one type"),
+        }
+    }
+}
+
+/// A number for this one that is less where it stands before another one: the two zeros have the same, and NaN stands
+/// at the end (NUM-17, DATA-22).
+fn place_in_order(x: f32) -> i32 {
+    match x.is_nan() {
+        true => i32::MAX,
+        false => {
+            let bits = (x + 0.0).to_bits().cast_signed();
+            // Of two numbers below zero the one with the greater bits is the lesser one.
+            if bits < 0 { i32::MIN - bits } else { bits }
         }
     }
 }
@@ -2144,6 +2194,7 @@ impl Column {
             | Data::List(_)
             | Data::Pool(_)
             | Data::ToWrite(_)
+            | Data::OscMessage(_)
             | Data::Raster(_)
             | Data::Away(_) => vec![true; active.len()],
         };
@@ -2260,6 +2311,21 @@ mod tests {
         assert!(!column.is_finite());
         let column = Column::new(Data::Int(vec![i32::MIN]), vec![true]);
         assert!(column.is_finite());
+    }
+
+    /// DATA-22: NaN stands behind every other `Float`, also in a part of a key, and two of them stand at one place; so do
+    /// the two zeros (NUM-17).
+    #[test]
+    fn nan_stands_behind_every_other_float() {
+        let floats = || Data::Float(vec![f32::NAN, f32::MAX, -0.0, -f32::NAN, 0.0, f32::MIN]);
+        assert_eq!(floats().ranks(), [3, 2, 1, 3, 1, 0]);
+        let names = Rc::new(Names {
+            name: String::from("Key"),
+            parts: vec![String::from("a"), String::from("b")],
+            of: Of::Named,
+        });
+        let fields = vec![Data::Int(vec![1, 1, 0, 0, 2, 2]), floats()];
+        assert_eq!(Data::record(&names, fields, 6).ranks(), [3, 2, 0, 1, 5, 4]);
     }
 
     /// PREV-03: a cell keeps what it holds in a lane that does not compute, and takes over the
