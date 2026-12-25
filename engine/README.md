@@ -390,10 +390,10 @@ the devices say themselves which one it is, as `device`. The reasons are:
 - `value of a broken operator` (#435): a Control whose numbers call an operator that has a finding, or in
   which something stands that no rule explains; the model computes it all the same;
 - `native operator` (#755) and `holes` (#754), the parts above;
-- `failure` (#754): the forms of `88-failure`; a way to mix two rasters that does not exist (DRAW-96); and rasters
-  that are lifted together, whose sizes the text does not show to be equal, where something keeps or sends what comes
-  of them: where they differ in a tick, nothing comes (RASTER-24), a cell keeps what it had, and a hint says so
-  (FAIL-07, FAIL-37; `src/check/loose.rs`);
+- `failure` (#754): the forms of `88-failure`; a way to mix two rasters that does not exist (DRAW-96); an `at!` in a
+  tick in which its list has no such place (DATA-30); and one, or rasters that are lifted together, whose sizes the
+  text does not show to be equal, where something keeps or sends what comes of it: where it fails in a tick, nothing
+  comes (RASTER-24), a cell keeps what it had, and a hint says so (FAIL-07, FAIL-37; `src/check/loose.rs`);
 - `sizes that differ in a tick` (#754): where that happens and nothing keeps it;
 - `depth` (#754): more than a thousand calls inside one another (PURE-59), of which the model takes the value for a
   missing one;
