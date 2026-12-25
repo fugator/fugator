@@ -494,12 +494,15 @@ GIVES_BACK.append(gives_back)
 
 
 def not_chosen(path, facts):
-    """Is this a call whose operator is not chosen yet: with a hole at its head or what is like one (FIND-12), or a name there
-    that a let binds to it? It may call what it gets, or leave it be (FIND-17)."""
-    wrong = [use.path for use in facts.uses if use.name in facts.notes.get('like-holes', ()) and (use.binding is None or use.binding.index is None)]
-    holes = [*(hole.path for hole in facts.notes.get('holes', [])), *facts.notes.get('apart', {}), *wrong]
-    names = [let_binding(hole, facts) for hole in holes]
-    return path + (0,) in holes or any(call.path == path and any(head.binding is b is not None for b in names) for call, head in facts.notes.get('calls', []))
+    """May this form call what it gets, or leave it be (FIND-17)? One that is written wrong itself (FIND-12), and a call whose
+    operator is not chosen yet: with a hole at its head, with what is like one, or with a name there that a let binds to it."""
+    apart = facts.notes.get('apart', {})
+    wrong = [use.path for use in facts.uses if use.name in facts.notes.get('like-holes', ()) and getattr(use.binding, 'index', None) is None]
+    places = [*(hole.path for hole in facts.notes.get('holes', [])), *apart, *wrong]
+    for place in places:
+        named = let_binding(value_place(place, facts), facts)
+        places += [use.path for use in facts.uses if use.binding is named is not None and use.path not in places]
+    return path in apart or path != () and path + (0,) in places and is_call(node_at(facts, path))
 
 
 def functions_around(path, facts):
