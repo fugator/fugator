@@ -51,7 +51,7 @@ exact result, rounded once (NUM-20), so the same bits on every computer (`src/ex
 and where that leaves two `Float` open, whole numbers say which one is nearer. What `78-math` says by other
 names, such as `rotate`, `smoothstep` or `shift-hue`, stands once in `src/compute/composed.rs`, for the
 columns and for the steps of a kernel. The noise is one step for both (`src/noise.rs`). A `prev` of `pi` or
-`tau` stops for `fault of the model` (#593): nothing binds them, so no rule says which form holds the cell,
+`tau` stops for `fault of the model` (#796): nothing binds them, so no rule says which form holds the cell,
 and the checker of the model says it otherwise than its run.
 
 **State.** An `if` computes its condition and each branch that a lane takes; in the other a cell keeps
@@ -373,21 +373,24 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   at one with a counter in its value that asks for another case, at one that becomes a `match` with an
   `(entered?)`, or in an `every-when` where the case gets another payload; so too at a `became?` as the `rising`
   over that `match`, such as where the one becomes the other, or where the swap would take another `rising` for it;
-- `fault of the model` (#593): the model says something else than a rule, and the issue says at which programs. The
-  comments in the code name each place, the largest groups are in `src/compute/swap/mod.rs`, `src/session/swap.rs`
-  and `src/module.rs`. So it is, for one, at a device that goes whose `held`, `level` or `audio` begins with a list
-  in brackets or an operation over one, which the model computes without the types there (DEVICE-43), where a swap
-  changes the clock of an island and an island reads (#735), brings back a port that was gone, gives a module
-  another place in the program or takes over the bit of a branch behind a `:key` (COLL-58), and where a port is
-  called `module` or `use`. For an `Option` it is so at an `xfade` over one (FADE-21), at a key that is one in
-  another (EACH-24), and at what a pool cannot hold where only a later place says so or it lies in one in another
-  (COLL-15); and beside them at a `Stored` of a raster, or of events in a field or a payload (STORE-07), and at an
-  `xfade` that mixes whole rasters by an `instance` of the program for them (RASTER-32), where the model gives the
-  method their texels one by one. So it is where a `changed?` or a `debounce` goes over a `draw` that gives a record
-  of rasters, as the model does not see them there (NR-121); at a method with a further type variable that stands
-  for the type of another instance, which the model takes, too (IFACE-11, #784); and at a line of a script in a
-  module that the program does not reach, where its value names something that only this module sees, something that
-  it does not see, or something of the library where the root defines that name as well: the model takes what the
+- `fault of the model` (#796): the model says something else than a rule. The issue names the faults, each with
+  the issue that says at which programs, and the comments in the code name each place; the largest groups are
+  in `src/compute/swap/mod.rs`, `src/session/swap.rs` and `src/module.rs`. So it is, for one, at a device that
+  goes whose `held`, `level` or `audio` begins with a list in brackets or an operation over one, which the
+  model computes without the types there (DEVICE-43), where a swap changes the clock of an island and an island
+  reads (#735), brings back a port that was gone, gives a module another place in the program or takes over the
+  bit of a branch behind a `:key` (COLL-58), and where a port is called `module` or `use`. For an `Option` it
+  is so at an `xfade` over one (FADE-21), at a key that is one in another (EACH-24), and at what a pool cannot
+  hold where only a later place says so or it lies in one in another (COLL-15); and beside them at a `Stored`
+  of a raster, or of events in a field or a payload (STORE-07), and at an `xfade` that mixes whole rasters by
+  an `instance` of the program for them (RASTER-32), where the model gives the method their texels one by one.
+  So it is where a `changed?` or a `debounce` goes over a `draw` that gives a record of rasters, as the model
+  does not see them there (NR-121); at a method with a further type variable that stands for the type of
+  another instance, which the model takes, too (IFACE-11, #784); at a `defop` that calls itself and has a
+  `random` or a `new-id`, or an instance to choose that is another one deeper down, as the model computes each
+  call where the outermost one stands (RAND-02, IFACE-11, #794); and at a line of a script in a module that the
+  program does not reach, where its value names something that only this module sees, something that it does
+  not see, or something of the library where the root defines that name as well: the model takes what the
   program has by that name (#734).
 
 Some reasons have no line, although beyond the compared programs the engine meets them where the model gives
@@ -453,7 +456,7 @@ A short program can ask for more than any computer does, so there are limits (AD
 | `more messages than the engine keeps` | more than 1 048 576 messages on their way, or messages that hold more than 4 194 304 plain values together |
 | `more events than an Int counts`, `later events than the engine counts`, `longer times than the engine counts`, `faster clocks than the engine counts` | numbers of events, offsets, times and clocks beyond what the engine holds |
 | `larger types than the engine counts` | types that hold one another more than 64 deep, one that the text writes in a signature, a field or a case more than 8 deep, or the type of a cell that a swap compares more than 16 deep or of more than 256 parts; one of more than 16 deep where a value is shown, sent or compared that holds one of the GPU; more steps through the types of a program than 16 777 216 |
-| `more findings than the engine counts` | more than 10 000 findings on state (PURE-09) or bodies that the GPU bodies reach (GPU-25) |
+| `more findings than the engine counts` | more than 10 000 findings on state (PURE-09) or bodies that the GPU bodies reach (GPU-25), more than 65 536 calls to follow to the types with which methods are called (IFACE-11), or more than 200 methods each in the body of the one before (INCR-18) |
 | `rewrites that write too much` | what `prev … :reset` and `hold-when` stand for has 1 048 576 nodes more than the text, as a start value stands twice behind `:reset`, and doubles with each one in the start value of another |
 | `more calls than the hints follow` | the hints of `reset-when` and `every-when` go through more than 67 108 864 nodes |
 | `a Seq that a function passes on` | following the values of a program to where a `Seq` arrives (COLL-69) takes too long |
@@ -836,7 +839,7 @@ the reason, and the next time a file is saved is the next try:
 - The engine stops at it, in the swap or in its first tick. It does so where the model that judges it
   (`spec-commit`) does, at a raster or a pool on the GPU that a `prev` or a `readback` reads, so at every
   feedback of a picture (box `gpu-state`, #575), and at what its list of reasons names, above all at a program
-  that brings back an island that a swap took away (`fault of the model`, #593).
+  that brings back an island that a swap took away (`fault of the model`, #796).
 - It could read messages that the run has dropped, as no island of the old one could read them any more
   (`messages that the engine has dropped`). The run keeps what was sent in the last second at least, as long
   as that is no more than half a million messages; so this takes a longer `:offset`, a slower island, or very
