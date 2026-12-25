@@ -177,7 +177,7 @@ impl Scoped {
     }
 
     /// The expression whose value a name has, what a `let` binds to it or what an input reads; or, for a name in a
-    /// pattern of a `match`, the one that is matched.
+    /// pattern of a `match`, the one that is matched. Of a name in a `states` nothing says it.
     fn bound_to(&self, binding: usize) -> Option<(usize, Way)> {
         let of = &self.bindings[binding];
         match self.roles[of.form()] {
@@ -185,7 +185,6 @@ impl Scoped {
             Role::Branch {
                 value, fade: None, ..
             } => Some((value, Way::Part)),
-            Role::Group { .. } | Role::Line(_) => Some((of.reads, Way::Part)),
             _ => None,
         }
     }

@@ -1044,6 +1044,21 @@ fn what_gives_nothing_is_an_effect() {
     assert!(!gives(&[unit]) && !gives(&[unit, unit]));
 }
 
+/// STATES-05, STEP-04: an operator keeps what a form of the core in it keeps from tick to tick.
+#[test]
+fn an_operator_with_a_machine_keeps_its_state() {
+    for (body, keeps) in [
+        ("(states 1 (_ (to 2 :after 1.0)))", true),
+        ("(sequence 1 (wait 1.0) 2)", true),
+        ("(match 1 (_ 2))", false),
+    ] {
+        let text = format!("(defop f [] -> Int {body})\n(f)");
+        let graph = of_text(&text).expect("a text that can be read");
+        let of = definition(&graph, "f").expect("it is defined");
+        assert_eq!(graph.nodes[of].state, keeps, "{body}");
+    }
+}
+
 /// What stands too deep to be drawn keeps state and does effects as what is drawn.
 #[test]
 fn what_stands_deep_says_the_same() {
