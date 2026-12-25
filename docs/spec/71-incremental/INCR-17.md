@@ -37,11 +37,33 @@ Heißt ein eigener Operator wie eine dieser Formen, meint der Name ihn, und er i
 >>> report('(defop sum [(x Float)] -> Float x)\n(sum 1.0)')
 ```
 
+Auch `anim` und `fit-anim` laufen über eine Liste, die der Schlüssel, und bauen daraus eine Animation ([[ANIM-05]], [[ANIM-16]]):
+
+```pycon
+>>> wert = '(defrecord Wert (t Duration) (v Float))\n(let [xs (list (Wert :t (seconds 0) :v 1.0))] '
+>>> report(wert + '(anim xs))')
+L S S S  (list (Wert :t (seconds 0) :v 1.0))
+L S S S  (anim xs)
+>>> report(wert + '(fit-anim xs :tolerance 0.1))')
+L S S S  (list (Wert :t (seconds 0) :v 1.0))
+L S S S  (fit-anim xs :tolerance 0.1)
+```
+
+Laufen sie in jedem Tick, gibt `check` den Hinweis an ihnen wie an der Liste ([[INCR-28]]):
+
+```fuga finding=W-KOSTEN-02@2,W-KOSTEN-02@3,W-KOSTEN-02@4
+(defrecord Wert (t Duration) (v Float))
+(let [xs (list (Wert :t (seconds 0) :v 0.0) (Wert :t (seconds 1) :v (seconds now)))
+      a (fit-anim xs :tolerance 0.1)
+      b (anim xs)]
+  1)
+```
+
 ## Modell
 
 ```python
 OVER_COLLECTION = [*OPERATIONS,                          # what runs over a collection or builds one: chapter 64, 85,
     'take', 'take-last', 'drop-last', 'find', 'find-last', 'remove-where', 'update-where', 'flatten',     # chapter 73,
-    'merge', 'retain', 'curve', 'fit-curve', 'mesh', 'draw', 'draw-strokes']                 # EACH-33, chapters 63 and 77
+    'merge', 'retain', 'curve', 'fit-curve', 'mesh', 'draw', 'draw-strokes', 'anim', 'fit-anim']      # EACH-33, chapters 63, 77 and 81
 LOOPS = ['for-each', 'generate', *OVER_COLLECTION]       # small only where their work on the GPU is fixed (INCR-15); chapter 82 adds what runs over a text
 ```
