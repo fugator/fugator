@@ -174,6 +174,9 @@ fn what_is_read_further_inside_counts() {
         // Some elements see one of the values around them, and the others another one.
         "(for-each [w (if (< n 4) [3] (if (= n 6) [1 1] [1 3]))]
             (sum (for-each [x (append [0] (range (if (= n 6) 1 3)))] (count (filter [1] (fn [q] (< q w)))))))",
+        // What an element looks at is what others need.
+        "(for-each [w [(if (< n 5) 0 2) (if (< n 9) 2 3)]]
+            (for-each [x [1 2]] (for-each [y (if (= x 2) [x] [(if (< n 5) 0 2)])] (for-each [z [2]] w))))",
         // Only an element that is gone has asked for the number that is not finite.
         "(+ early (sum (for-each [x [1 (if (< n 2) 2 1)]] (sum (for-each [y [1.0 2.0]] (if (= x 2) (* y bad) y))))))",
         "(+ early (sum (for-each [x (if (< n 2) [2 1] [1])] (sum (for-each [y [1.0 2.0]] (if (= x 2) (* y bad) y))))))",

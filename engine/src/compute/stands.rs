@@ -742,7 +742,10 @@ impl Open {
         match needed {
             true => {
                 if self.looks {
-                    self.noted.retain(|noted| noted.needed || !is_there(noted));
+                    // One that was looked at in more lanes says something of the others.
+                    let is_all = |noted: &Noted| within(&noted.there, &there);
+                    let says_more = |noted: &Noted| noted.at != task.at || !is_all(noted);
+                    self.noted.retain(|noted| noted.needed || says_more(noted));
                 }
                 match known {
                     Some(known) => super::add(known, &task.active),
