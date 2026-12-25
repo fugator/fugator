@@ -24,10 +24,12 @@ use crate::effect::Goal;
 use crate::island::{Clock, MAX_DT};
 use crate::kernel::By;
 use crate::light::Lights;
+use crate::media::Played;
 use crate::module::Modules;
 use crate::port::{Owner, Post, Reads, Turn};
 use crate::read::Tree;
 use crate::scope::Scoped;
+use crate::sound::Sounds;
 use crate::source::{Halt, Happens, Show};
 use crate::{Input, Recording, Tick, Value};
 
@@ -100,8 +102,17 @@ type Told = (usize, i128, Value);
 struct Given {
     /// What `main` does in each of its ticks.
     ticks: Vec<Tick>,
-    /// What was sent to devices, in its order; none where no one writes it down.
-    told: Option<Vec<Told>>,
+    /// What goes out to devices; none where there is no one around.
+    out: Option<Out>,
+}
+
+/// What goes out to devices beside what `main` shows.
+#[derive(Default)]
+struct Out {
+    /// What was sent to them, in its order.
+    told: Vec<Told>,
+    /// What the outputs for sound get from each tick that can give something there, in its order.
+    heard: Vec<(String, Played)>,
 }
 
 /// What of a run changes from tick to tick. The version of the program that it computes stands beside it,
@@ -114,6 +125,7 @@ struct Session {
     show: Show,
     post: Post,
     lights: Lights,
+    sounds: Sounds,
     /// The names of the islands that ended with a swap.
     gone: HashSet<String>,
 }
@@ -225,6 +237,7 @@ impl Session {
             show: Show::begin(tree, scoped, checked, now)?,
             post: Post::new(tree, scoped, now)?,
             lights: Lights::default(),
+            sounds: Sounds::default(),
             gone: HashSet::new(),
         })
     }
@@ -266,6 +279,7 @@ impl Session {
             show,
             post,
             lights,
+            sounds,
             ..
         } = self;
         if show.begins() == now {
@@ -273,7 +287,8 @@ impl Session {
         }
         for island in running {
             while island.begins() == now {
-                let out = (&mut *post, &mut *lights, &mut given.told);
+                let out = given.out.as_mut().map(|out| (&mut *sounds, out));
+                let out = (&mut *post, &mut *lights, out);
                 let tick = turn(version, *number, island, out, by.again())?;
                 if island.owner == Owner::Main {
                     given.ticks.push(tick);
@@ -331,7 +346,7 @@ fn turn(
     version: &Version<'_>,
     run: u32,
     island: &mut Running,
-    (post, lights, told): (&mut Post, &mut Lights, &mut Option<Vec<Told>>),
+    (post, lights, mut out): (&mut Post, &mut Lights, Option<(&mut Sounds, &mut Out)>),
     by: By<'_>,
 ) -> Result<Tick, &'static str> {
     let Version {
@@ -358,6 +373,9 @@ fn turn(
     let cells = &mut island.cells;
     let typed = &checked.typed;
     let (value, sent) = compute::tick(tree, scoped, typed, &island.roots, cells, &mut turn)?;
+    if let Some((sounds, out)) = &mut out {
+        out.heard.extend(sounds.hear((tree, scoped), &turn, &sent));
+    }
     let outside = &scoped.outside;
     let mut effects = Vec::new();
     for (goal, effect) in sent {
@@ -377,8 +395,8 @@ fn turn(
                 store.save(stored, &island.name, (sent, leaves), &effect.value)?;
             }
             Goal::Told(sink) => {
-                if let Some(told) = told {
-                    told.push((sink, leaves, effect.value.clone()));
+                if let Some((_, out)) = &mut out {
+                    out.told.push((sink, leaves, effect.value.clone()));
                 }
             }
             Goal::None => {}

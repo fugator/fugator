@@ -63,6 +63,14 @@ kind of damage. The engine reads the same bytes in a program that plays, and mus
 same line. What the message says beside the line is not compared. A copy with a power of four digits or more is left
 out, as the model writes such a number out.
 
+## What the host does with a voice
+
+That a voice waits, goes on or jumps in a tick, and where in its sound (FILE-08 to FILE-12, FILE-96), no value of a
+program shows. So the source `voices` compares it by itself: `voices.py` draws sixty programs with several voices whose
+times go on, stand still and jump, and which come and go. `model.py` asks `voices_played` for each tick, and the engine
+plays the same program while the lines of its script come in. What is heard of it, no one compares: how a voice fades,
+the model does not compute (FILE-09).
+
 To hunt with other copies, and more of them:
 
 ```
@@ -84,7 +92,7 @@ cd engine && cargo run --release --locked -p conformance -- ../../verdicts.jsonl
 ```
 
 `model.py` takes most of the time: it checks and runs every small program in the model, on all
-cores. `model.py CHECKOUT kept examples korpus damaged files` leaves the small programs out, for a quick
+cores. `model.py CHECKOUT kept examples korpus damaged files voices` leaves the small programs out, for a quick
 look of less than a minute; the comparison with the model is only the one over all of them.
 `--with WORD` leaves only the programs that hold a word, such as `--with generate` for those that
 [../gpu/](../gpu/README.md) compares.
@@ -98,7 +106,7 @@ One JSON array per program, `[source, case, program, ticks, size, verdict]`:
 
 | Entry | What it is |
 | --- | --- |
-| source | `kept`, `examples`, `small`, `korpus`, `damaged` or `files` |
+| source | `kept`, `examples`, `small`, `korpus`, `damaged`, `files` or `voices` |
 | case | the program itself, or for the corpus the name of the file; for `files` the bytes in the file of the source `x` of the program, each as the character with its number |
 | program | the text the engine reads, every module of it in one block; `null` where it is the case |
 | ticks | how many ticks the program runs: four, or for an example as many as its attributes name; for a damaged copy as many as for its program |

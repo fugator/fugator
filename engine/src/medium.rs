@@ -3,19 +3,24 @@
 //! lies on a raster of another size.
 //!
 //! A line of a script says only that much of a file; there the picture of number `n` is one grey, `n`.
-//! Whoever plays a program gives the pictures themselves ([`Frames`]).
+//! Whoever plays a program gives the pictures themselves ([`Inside`]).
 
+use std::any::Any;
 use std::collections::VecDeque;
 use std::fmt::Debug;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::Value;
 use crate::column::{Data, Extent, Raster};
+use crate::half::{from_bits, nearest};
 use crate::island::SECOND;
 use crate::leaf::{self, Kind as Leaf, string_of};
 use crate::library::Vector;
+use crate::message::written;
 use crate::part::FAULT;
 use crate::read::Tree;
+use crate::unicode::normal;
 
 /// The reason to stop at a file that is longer or larger than the engine counts.
 const LARGE: &str = "a larger film or picture than the engine counts";
@@ -126,64 +131,199 @@ impl Fit {
     }
 }
 
-/// A picture that someone has read from a file.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Picture {
-    /// Its width and its height.
+/// On which raster a picture is to lie, and how.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Onto {
+    /// How wide and how high the raster is.
     pub size: [u32; 2],
-    /// Its texels, the first row first: red, green, blue and the opacity, each a linear number, the colours
-    /// multiplied with the opacity (LIB-42).
-    pub texels: Vec<[f32; 4]>,
+    pub fit: Fit,
 }
 
-impl Picture {
-    /// Its channels on a raster of this size, row by row, each texel from those of the picture around its centre
-    /// ([`parts`]).
-    fn on(&self, size: [u32; 2], fit: Fit) -> [Vec<f32>; 4] {
-        let [width, height] = size.map(|side| side as usize);
-        let mut channels = [(); 4].map(|()| vec![0.0; width * height]);
-        let [left, top, w, h] = fit.lies(self.size, size);
-        let across = parts(self.size[0], left, w, size[0]);
-        let down = parts(self.size[1], top, h, size[1]);
-        let row_of = |y: usize| {
-            let begin = y * self.size[0] as usize;
-            &self.texels[begin..begin + self.size[0] as usize]
-        };
-        // The rows of the picture on the columns of the raster, as far as the next rows need them.
-        let mut rows: VecDeque<(usize, Vec<[f32; 4]>)> = VecDeque::new();
-        for (y, down) in down.iter().enumerate() {
-            let Some((first, _)) = down.first() else {
-                continue;
-            };
-            while rows.front().is_some_and(|row| row.0 < *first) {
-                rows.pop_front();
-            }
-            let mut sums = vec![[0.0; 4]; width];
-            for &(of, share) in down {
-                let held = rows.iter().position(|row| row.0 == of);
-                let held = held.unwrap_or_else(|| {
-                    let row = row_of(of);
-                    let row = across.iter().map(|across| {
-                        let mut sum = [0.0; 4];
-                        for &(x, share) in across {
-                            add(&mut sum, row[x], share);
-                        }
-                        sum
-                    });
-                    rows.push_back((of, row.collect()));
-                    rows.len() - 1
+/// A picture that someone has read from a file.
+pub trait Picture: Sync {
+    /// Its width and its height.
+    fn size(&self) -> [u32; 2];
+
+    /// Writes the texels of the row `y`, counted from the upper edge on, of which there are as many as it is wide:
+    /// red, green, blue and the opacity, each a linear number, the colours multiplied with the opacity (LIB-42).
+    fn row(&self, y: u32, texels: &mut [[f32; 4]]);
+}
+
+/// The texels of a picture on a raster, whose channels are binary16, as those of every raster of colours (RASTER-50).
+pub struct Placed {
+    size: [u32; 2],
+    channels: [Vec<u16>; 4],
+}
+
+impl Placed {
+    /// Each texel of the raster from those of the picture around its centre ([`parts`]), computed by so many threads.
+    pub fn of(picture: &dyn Picture, onto: Onto, threads: usize) -> Placed {
+        let [width, height] = onto.size.map(|side| side as usize);
+        let mut channels = [(); 4].map(|()| vec![0; width * height]);
+        let [left, top, w, h] = onto.fit.lies(picture.size(), onto.size);
+        let across = Across::of(parts(picture.size()[0], left, w, onto.size[0]));
+        let down = parts(picture.size()[1], top, h, onto.size[1]);
+        let rows = height.div_ceil(threads.max(1)).max(1);
+        std::thread::scope(|scope| {
+            let mut left = channels.each_mut().map(|channel| channel.as_mut_slice());
+            let mut parts = down.chunks(rows).peekable();
+            while let Some(down) = parts.next() {
+                let count = down.len() * width;
+                let here = left.each_mut().map(|channel| {
+                    let (here, rest) = std::mem::take(channel).split_at_mut(count);
+                    *channel = rest;
+                    here
                 });
-                for (sum, texel) in sums.iter_mut().zip(&rows[held].1) {
-                    add(sum, *texel, share);
+                let across = &across;
+                match parts.peek() {
+                    Some(_) => {
+                        scope.spawn(move || lays(picture, across, down, here));
+                    }
+                    // The last ones this thread computes itself.
+                    None => lays(picture, across, down, here),
                 }
             }
-            for (x, sum) in sums.into_iter().enumerate() {
-                for (channel, value) in channels.iter_mut().zip(sum) {
-                    channel[y * width + x] = value;
+        });
+        let size = onto.size;
+        Placed { size, channels }
+    }
+
+    /// The texel at this place, counted from the upper left one on.
+    pub fn texel(&self, x: u32, y: u32) -> [f32; 4] {
+        let at = y as usize * self.size[0] as usize + x as usize;
+        self.channels
+            .each_ref()
+            .map(|channel| from_bits(channel[at]))
+    }
+
+    /// The same turned clockwise by so many quarters.
+    pub fn turned(self, quarters: u8) -> Placed {
+        let quarters = quarters % 4;
+        if quarters == 0 {
+            return self;
+        }
+        let [width, height] = self.size.map(|side| side as usize);
+        let size = match quarters {
+            2 => self.size,
+            _ => [self.size[1], self.size[0]],
+        };
+        let [across, down] = size.map(|side| side as usize);
+        let turned = |channel: Vec<u16>| {
+            let place = |k: usize| {
+                let (x, y) = (k % across, k / across);
+                match quarters {
+                    1 => (height - 1 - x) * width + y,
+                    2 => (height - 1 - y) * width + (width - 1 - x),
+                    _ => x * width + (width - 1 - y),
                 }
+            };
+            (0..across * down).map(|k| channel[place(k)]).collect()
+        };
+        let channels = self.channels.map(turned);
+        Placed { size, channels }
+    }
+
+    fn raster(&self) -> Raster {
+        let all = |channel: &Vec<u16>| channel.iter().map(|&bits| from_bits(bits)).collect();
+        raster(self.size, self.channels.each_ref().map(all))
+    }
+}
+
+/// A raster of colours with these channels.
+fn raster(size: [u32; 2], channels: [Vec<f32>; 4]) -> Raster {
+    let [width, height] = size.map(|side| side as usize);
+    let channels = channels.map(Data::Float).into();
+    let texels = Data::record(&Vector::COLOR.names(), channels, width * height);
+    Raster::new(Extent::of(&size), Rc::new(texels))
+}
+
+/// Which texels of a row of a picture each column of a raster shows.
+enum Across {
+    /// The first column shows this one, and each the next one.
+    One(usize),
+    Parts(Vec<Vec<(usize, f32)>>),
+}
+
+impl Across {
+    fn of(parts: Vec<Vec<(usize, f32)>>) -> Across {
+        let first = parts.first().and_then(|parts| parts.first()).map(|of| of.0);
+        let is_the_next = |(x, parts): (usize, &Vec<(usize, f32)>)| {
+            first.is_some_and(|first| parts[..] == [(first + x, 1.0)])
+        };
+        match first {
+            Some(first) if parts.iter().enumerate().all(is_the_next) => Across::One(first),
+            _ => Across::Parts(parts),
+        }
+    }
+
+    /// A row of the picture on the columns of the raster.
+    fn row(&self, row: &[[f32; 4]], out: &mut Vec<[f32; 4]>, width: usize) {
+        out.clear();
+        match self {
+            Across::One(first) => out.extend_from_slice(&row[*first..first + width]),
+            Across::Parts(columns) => out.extend(columns.iter().map(|parts| {
+                let mut sum = [0.0; 4];
+                for &(x, share) in parts {
+                    add(&mut sum, row[x], share);
+                }
+                sum
+            })),
+        }
+    }
+}
+
+/// Lays a picture on some rows of a raster, whose channels these are.
+fn lays(
+    picture: &dyn Picture,
+    across: &Across,
+    down: &[Vec<(usize, f32)>],
+    mut channels: [&mut [u16]; 4],
+) {
+    let width = channels[0].len() / down.len();
+    let mut texels = vec![[0.0; 4]; picture.size()[0] as usize];
+    // The rows of the picture on the columns of the raster, as far as the next rows need them, and those that no one
+    // needs any more.
+    let mut rows: VecDeque<(usize, Vec<[f32; 4]>)> = VecDeque::new();
+    let mut spare = Vec::new();
+    let mut sums = vec![[0.0; 4]; width];
+    for (y, down) in down.iter().enumerate() {
+        let Some((first, _)) = down.first() else {
+            continue;
+        };
+        while let Some((_, row)) = rows.pop_front_if(|row| row.0 < *first) {
+            spare.push(row);
+        }
+        if let (&[(of, 1.0)], Across::One(first)) = (&down[..], across) {
+            // Texel for texel.
+            picture.row(of as u32, &mut texels);
+            holds(&texels[*first..*first + width], y, &mut channels);
+            continue;
+        }
+        sums.fill([0.0; 4]);
+        for &(of, share) in down {
+            let held = rows.iter().position(|row| row.0 == of);
+            let held = held.unwrap_or_else(|| {
+                picture.row(of as u32, &mut texels);
+                let mut row = spare.pop().unwrap_or_default();
+                across.row(&texels, &mut row, width);
+                rows.push_back((of, row));
+                rows.len() - 1
+            });
+            for (sum, texel) in sums.iter_mut().zip(&rows[held].1) {
+                add(sum, *texel, share);
             }
         }
-        channels
+        holds(&sums, y, &mut channels);
+    }
+}
+
+/// Writes a row of texels.
+fn holds(texels: &[[f32; 4]], y: usize, channels: &mut [&mut [u16]; 4]) {
+    for (k, channel) in channels.iter_mut().enumerate() {
+        let row = &mut channel[y * texels.len()..][..texels.len()];
+        for (held, texel) in row.iter_mut().zip(texels) {
+            *held = nearest(texel[k]);
+        }
     }
 }
 
@@ -226,11 +366,34 @@ fn parts(count: u32, begin: f64, length: f64, side: u32) -> Vec<Vec<(usize, f32)
     (0..side).map(of).collect()
 }
 
-/// The pictures of a file, for one that plays a program.
-pub trait Frames: Debug + Send + Sync {
-    /// The picture of this number, counted from 0, or the one that was shown last while this one is not unpacked
-    /// yet (FILE-06); none before the first.
-    fn picture(&self, number: usize) -> Option<Arc<Picture>>;
+/// What stands in a file, for one that plays a program: its pictures, or its sound, which only what plays it knows.
+pub trait Inside: Any + Debug + Send + Sync {
+    /// The number of the picture that stands where this one is asked for: this one, as soon as it is unpacked, and until
+    /// then the one of a film that was shown last (FILE-06); none before the first. Whoever asks for a picture is about
+    /// to show it, so what follows it can be made ready for this raster. `every`: how many ticks of `show` begin from one
+    /// tick of the island that asks to its next, at least one.
+    fn stands(&self, _number: usize, _onto: Onto, _every: u64) -> Option<usize> {
+        None
+    }
+
+    /// A tick of `show` begins, whether the program reads something here in it or not. So it can be told how long no one
+    /// has read here: by the clock alone, a slow program would look like one that reads no more.
+    fn ticks(&self) {}
+
+    /// The picture that stands so on this raster; none where it is not there any more.
+    fn placed(&self, _number: usize, _onto: Onto) -> Option<Arc<Placed>> {
+        None
+    }
+
+    /// How large the picture of this number is, where not all are of one size.
+    fn size_of(&self, _number: usize) -> Option<[u32; 2]> {
+        None
+    }
+
+    /// The numbers of the pictures of which only now is known that no one can read them, each with the reason: once.
+    fn unreadable(&self) -> Vec<(usize, String)> {
+        Vec::new()
+    }
 }
 
 /// What a tick shows of a source.
@@ -238,15 +401,15 @@ pub trait Frames: Debug + Send + Sync {
 pub(crate) enum Shown {
     /// A picture of this size of which only its number is known.
     Grey(usize, [u32; 2]),
-    Picture(Arc<Picture>),
+    /// This picture of a file.
+    Picture(usize, Arc<dyn Inside>),
 }
 
 /// A picture on a raster of a size; none is transparent.
 #[derive(Clone, Debug)]
 pub(crate) struct OnARaster {
     pub(crate) of: Option<Shown>,
-    pub(crate) size: [u32; 2],
-    pub(crate) fit: Fit,
+    pub(crate) onto: Onto,
 }
 
 impl PartialEq for OnARaster {
@@ -254,49 +417,46 @@ impl PartialEq for OnARaster {
         let is_one = match (&self.of, &other.of) {
             (None, None) => true,
             (Some(Shown::Grey(a, size)), Some(Shown::Grey(b, other))) => (a, size) == (b, other),
-            (Some(Shown::Picture(a)), Some(Shown::Picture(b))) => Arc::ptr_eq(a, b),
+            (Some(Shown::Picture(a, inside)), Some(Shown::Picture(b, other))) => {
+                a == b && Arc::ptr_eq(inside, other)
+            }
             _ => false,
         };
-        is_one && (self.size, self.fit) == (other.size, other.fit)
+        is_one && self.onto == other.onto
     }
 }
 
 impl OnARaster {
-    /// Its texels: those of the picture where their centres lie in it, and transparent ones elsewhere (FILE-28). None
-    /// where a channel is beyond what a raster holds.
-    pub(crate) fn raster(&self) -> Option<Raster> {
-        let [width, height] = self.size.map(|side| side as usize);
-        let extent = Extent::of(&self.size);
-        let raster = |channels: [Vec<f32>; 4]| {
-            let channels = channels.map(Data::Float).into();
-            Data::record(&Vector::COLOR.names(), channels, width * height)
-        };
+    /// Its texels: those of the picture where their centres lie in it, and transparent ones elsewhere (FILE-28).
+    pub(crate) fn raster(&self) -> Raster {
+        let Onto { size: target, fit } = self.onto;
+        let [width, height] = target.map(|side| side as usize);
         let clear = || [(); 4].map(|()| vec![0.0; width * height]);
-        match &self.of {
-            None => Some(Raster::new(extent, Rc::new(raster(clear())))),
-            &Some(Shown::Grey(number, size)) => {
-                let [left, top, w, h] = self.fit.lies(size, self.size);
-                let is_in = |k: usize, begin: f64, length: f64| {
-                    let centre = k as f64 + 0.5;
-                    begin <= centre && centre < begin + length
-                };
-                let columns: Vec<bool> = (0..width).map(|x| is_in(x, left, w)).collect();
-                let mut channels = clear();
-                for y in (0..height).filter(|&y| is_in(y, top, h)) {
-                    for x in (0..width).filter(|&x| columns[x]) {
-                        for (channel, value) in channels.iter_mut().zip([number as f32; 3]) {
-                            channel[y * width + x] = value;
-                        }
-                        channels[3][y * width + x] = 1.0;
-                    }
-                }
-                // Its number stays whole, which no picture holds.
-                Some(Raster::new(extent, Rc::new(raster(channels))))
+        let (number, size) = match &self.of {
+            None => return raster(target, clear()),
+            Some(Shown::Picture(number, inside)) => {
+                let placed = inside.placed(*number, self.onto);
+                return placed.map_or_else(|| raster(target, clear()), |of| of.raster());
             }
-            Some(Shown::Picture(picture)) => {
-                Raster::held(extent, raster(picture.on(self.size, self.fit)))
+            Some(Shown::Grey(number, size)) => (*number, *size),
+        };
+        let [left, top, w, h] = fit.lies(size, target);
+        let is_in = |k: usize, begin: f64, length: f64| {
+            let centre = k as f64 + 0.5;
+            begin <= centre && centre < begin + length
+        };
+        let columns: Vec<bool> = (0..width).map(|x| is_in(x, left, w)).collect();
+        let mut channels = clear();
+        for y in (0..height).filter(|&y| is_in(y, top, h)) {
+            for x in (0..width).filter(|&x| columns[x]) {
+                for (channel, value) in channels.iter_mut().zip([number as f32; 3]) {
+                    // Its number stays whole, which no picture holds.
+                    channel[y * width + x] = value;
+                }
+                channels[3][y * width + x] = 1.0;
             }
         }
+        raster(target, channels)
     }
 }
 
@@ -340,18 +500,20 @@ pub struct Medium {
     duration: i64,
     /// The pictures of a folder in their order, each with its name and its number (FILE-33).
     pictures: Vec<(String, usize)>,
-    frames: Option<Arc<dyn Frames>>,
+    /// The names of all files of a folder, in the order of their numbers, and of those among them that no one can read.
+    names: [Vec<String>; 2],
+    inside: Option<Arc<dyn Inside>>,
 }
 
 impl PartialEq for Medium {
     fn eq(&self, other: &Medium) -> bool {
         let whole = |of: &Medium| (of.kind, of.size, of.rate, of.duration);
-        let is_one = match (&self.frames, &other.frames) {
+        let is_one = match (&self.inside, &other.inside) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (None, None) => true,
             _ => false,
         };
-        is_one && whole(self) == whole(other) && self.pictures == other.pictures
+        is_one && whole(self) == whole(other) && self.names == other.names
     }
 }
 
@@ -363,8 +525,124 @@ impl Medium {
             rate: [0, 1],
             duration: 0,
             pictures: Vec::new(),
-            frames: None,
+            names: Default::default(),
+            inside: None,
         }
+    }
+
+    /// A picture of this size.
+    pub fn image(size: [u32; 2], inside: Arc<dyn Inside>) -> Medium {
+        Medium {
+            size,
+            inside: Some(inside),
+            ..Medium::new("Image")
+        }
+    }
+
+    /// The pictures of a folder with these files, whose places here are their numbers, and those of them that no one
+    /// can read. `size` is that of one of them; it stands for all where a program is rehearsed without the files.
+    pub fn images(
+        files: &[String],
+        unreadable: &[String],
+        size: [u32; 2],
+        inside: Arc<dyn Inside>,
+    ) -> Medium {
+        // As every string of a program is, whatever the disk makes of a name.
+        let composed = |names: &[String]| -> Vec<String> {
+            let names = names.iter().map(|name| normal::composed(name).into_owned());
+            names.collect()
+        };
+        let [names, unreadable] = [files, unreadable].map(composed);
+        Medium {
+            size,
+            pictures: in_their_order(names.clone(), &unreadable),
+            names: [names, unreadable],
+            inside: Some(inside),
+            ..Medium::new("Images")
+        }
+    }
+
+    /// A film of so many pictures, of which so many stand in a second, as a fraction; none where the engine cannot
+    /// count them.
+    pub fn film(
+        size: [u32; 2],
+        rate: [u32; 2],
+        pictures: u32,
+        inside: Arc<dyn Inside>,
+    ) -> Option<Medium> {
+        // A line of a script says the rate in decimals (ZS-10), and rounded up no picture begins later for it. A film
+        // of ten hours shows its last ones a millionth of a second early.
+        let [number, seconds] = rate.map(i128::from);
+        let rate = [(number * DECIMALS).checked_div_euclid(seconds)?, DECIMALS];
+        let rate = match (number * DECIMALS).checked_rem_euclid(seconds)? {
+            0 => rate,
+            _ => [rate[0] + 1, rate[1]],
+        };
+        let duration = (i128::from(pictures) * SECOND * rate[1]).checked_div_euclid(rate[0])?;
+        Some(Medium {
+            size,
+            rate: [i64::try_from(rate[0]).ok()?, rate[1] as i64],
+            duration: i64::try_from(duration).ok().filter(|&of| of > 0)?,
+            inside: Some(inside),
+            ..Medium::new("Video")
+        })
+    }
+
+    /// A sound that lasts so long, in units of show time.
+    pub fn sound(duration: i64, inside: Arc<dyn Inside>) -> Medium {
+        Medium {
+            duration,
+            inside: Some(inside),
+            ..Medium::new("Sound")
+        }
+    }
+
+    /// What stands in it, for whoever has put it there.
+    pub fn inside(&self) -> Option<&Arc<dyn Inside>> {
+        self.inside.as_ref()
+    }
+
+    /// A folder without these pictures too, as no one can read them.
+    pub(crate) fn without(&self, numbers: &[usize]) -> Medium {
+        let mut medium = self.clone();
+        let [names, unreadable] = &mut medium.names;
+        unreadable.extend(numbers.iter().filter_map(|&k| names.get(k)).cloned());
+        medium.pictures = in_their_order(names.clone(), unreadable);
+        medium
+    }
+
+    /// What a line of a script says of it, such as `(Image :size 4 2)`.
+    pub(crate) fn line(&self) -> String {
+        let mut line = format!("({}", self.kind);
+        if self.kind == "Video" {
+            line += &format!(" :fps {}", in_decimals(self.rate));
+        }
+        if self.duration > 0 {
+            // So many digits that the units come back as they are.
+            let digits = 10i128.pow(12);
+            let seconds = (i128::from(self.duration) * digits).div_euclid(SECOND) + 1;
+            let is_exact = (i128::from(self.duration) * digits).rem_euclid(SECOND) == 0;
+            let seconds = seconds - i128::from(is_exact);
+            line += &format!(
+                " :duration {}",
+                in_decimals([seconds as i64, digits as i64])
+            );
+        }
+        if self.kind != "Sound" {
+            let [width, height] = self.size;
+            line += &format!(" :size {width} {height}");
+        }
+        for (word, names) in [":names", ":unreadable"].iter().zip(&self.names) {
+            if self.kind != "Images" || names.is_empty() && *word == ":unreadable" {
+                continue;
+            }
+            line += &format!(" {word}");
+            for name in names {
+                line += &format!(" {}", written(&Value::String(name.clone())));
+            }
+        }
+        line.push(')');
+        line
     }
 
     /// What a line of a script says stands in a source of this kind, such as `(Image :size 4 2)`; none where it is
@@ -450,6 +728,34 @@ impl Medium {
         Ok(Some(medium))
     }
 
+    /// What it is, for a person.
+    pub(crate) fn says(&self) -> String {
+        let [width, height] = self.size;
+        let seconds = self.duration as f64 / SECOND as f64;
+        match self.kind {
+            "Image" => format!("{width} x {height}"),
+            "Images" => match self.pictures.len() {
+                1 => "1 picture".to_string(),
+                count => format!("{count} pictures"),
+            },
+            "Video" => {
+                let rate = self.rate[0] as f64 / self.rate[1] as f64;
+                let rate = (rate * 1000.0).round() / 1000.0;
+                format!("{width} x {height}, {rate} pictures a second, {seconds:.2} s")
+            }
+            _ => format!("{seconds:.2} s"),
+        }
+    }
+
+    /// What the picture of this number is called.
+    pub(crate) fn named(&self, number: usize) -> String {
+        match self.names[0].get(number) {
+            Some(name) => name.clone(),
+            None if self.kind == "Sound" => format!("second {number}"),
+            None => format!("picture {number}"),
+        }
+    }
+
     /// The kind of source in which it stands.
     pub(crate) fn kind(&self) -> &'static str {
         self.kind
@@ -471,12 +777,22 @@ impl Medium {
     }
 
     /// The picture of this number, or a grey of this number where nobody has read the file; none before the first one
-    /// is unpacked.
-    pub(crate) fn picture(&self, number: usize) -> Option<Shown> {
-        match &self.frames {
-            Some(frames) => frames.picture(number).map(Shown::Picture),
+    /// is unpacked. `every`: see [`Inside::stands`].
+    pub(crate) fn picture(&self, number: usize, onto: Onto, every: u64) -> Option<Shown> {
+        match &self.inside {
+            Some(inside) => {
+                let number = inside.stands(number, onto, every)?;
+                Some(Shown::Picture(number, Arc::clone(inside)))
+            }
             None => Some(Shown::Grey(number, self.size)),
         }
+    }
+
+    /// How large the picture of this number is.
+    pub(crate) fn size_of(&self, number: usize) -> [u32; 2] {
+        let inside = self.inside.as_ref();
+        let size = inside.and_then(|inside| inside.size_of(number));
+        size.unwrap_or(self.size)
     }
 
     /// The number of the picture of a film that stands at this time since its beginning: before that the first
@@ -519,6 +835,20 @@ impl Medium {
     }
 }
 
+/// How finely the rate of a film is rounded.
+const DECIMALS: i128 = 1_000_000_000;
+
+/// A fraction whose denominator is a power of ten, as a number is written.
+fn in_decimals([number, power]: [i64; 2]) -> String {
+    let digits = power.ilog10() as usize;
+    let (whole, part) = (number / power, number % power);
+    let part = format!("{part:0digits$}");
+    match part.trim_end_matches('0') {
+        "" => format!("{whole}"),
+        part => format!("{whole}.{part}"),
+    }
+}
+
 /// A positive number as a fraction, with its denominator a power of ten; none where none is written, the reason to
 /// stop where it is too long.
 fn fraction(text: &str) -> Option<Result<[i64; 2], &'static str>> {
@@ -545,6 +875,17 @@ pub(crate) fn in_their_order(names: Vec<String>, unreadable: &[String]) -> Vec<(
     let mut pictures: Vec<(String, usize)> = pictures.map(|(k, name)| (name, k)).collect();
     pictures.sort_by_cached_key(|(name, _)| (parts_of(name), name.clone()));
     pictures
+}
+
+/// The files of a folder in the order of its pictures (FILE-33).
+pub(crate) fn in_order(files: Vec<String>) -> Vec<String> {
+    let composed: Vec<String> = files
+        .iter()
+        .map(|name| normal::composed(name).into())
+        .collect();
+    let mut files: Vec<(String, String)> = composed.into_iter().zip(files).collect();
+    files.sort_by_cached_key(|(name, _)| (parts_of(name), name.clone()));
+    files.into_iter().map(|(_, file)| file).collect()
 }
 
 /// Whether this path, from the folder on, is a picture that lies in the folder itself.
@@ -583,13 +924,56 @@ fn parts_of(name: &str) -> Vec<(char, usize, String)> {
 mod tests {
     use super::*;
 
+    struct Whole {
+        size: [u32; 2],
+        texels: Vec<[f32; 4]>,
+    }
+
+    impl Picture for Whole {
+        fn size(&self) -> [u32; 2] {
+            self.size
+        }
+
+        fn row(&self, y: u32, texels: &mut [[f32; 4]]) {
+            let begin = (y * self.size[0]) as usize;
+            texels.copy_from_slice(&self.texels[begin..begin + texels.len()]);
+        }
+    }
+
     /// A picture whose texels are all different.
-    fn picture(width: u32, height: u32) -> Picture {
+    fn picture(width: u32, height: u32) -> Whole {
         let texel = |k: u32| [k as f32, 1.0, 2.0 * k as f32, 1.0];
-        Picture {
+        Whole {
             size: [width, height],
             texels: (0..width * height).map(texel).collect(),
         }
+    }
+
+    fn on(of: &Whole, size: [u32; 2], fit: Fit) -> [Vec<f32>; 4] {
+        let channels = |threads| Placed::of(of, Onto { size, fit }, threads).channels;
+        assert_eq!(channels(1), channels(3));
+        channels(1).map(|channel| channel.into_iter().map(from_bits).collect())
+    }
+
+    /// FILE-39: a quarter turn clockwise brings the lower left texel to the upper left, and four of them change nothing.
+    #[test]
+    fn a_picture_is_turned_by_quarters() {
+        let of = picture(3, 2);
+        let onto = Onto {
+            size: of.size,
+            fit: Fit::Contain,
+        };
+        let numbers = |quarters: u8| {
+            let placed = Placed::of(&of, onto, 1).turned(quarters);
+            let [width, height] = placed.size;
+            let row = |y| (0..width).map(|x| placed.texel(x, y)[0]).collect();
+            (0..height).map(row).collect::<Vec<Vec<f32>>>()
+        };
+        assert_eq!(numbers(0), [[0.0, 1.0, 2.0], [3.0, 4.0, 5.0]]);
+        assert_eq!(numbers(1), [[3.0, 0.0], [4.0, 1.0], [5.0, 2.0]]);
+        assert_eq!(numbers(2), [[5.0, 4.0, 3.0], [2.0, 1.0, 0.0]]);
+        assert_eq!(numbers(3), [[2.0, 5.0], [1.0, 4.0], [0.0, 3.0]]);
+        assert_eq!(numbers(4), numbers(0));
     }
 
     /// FILE-26: on a raster as large as it is, a picture is the same.
@@ -597,7 +981,7 @@ mod tests {
     fn a_picture_stays_on_a_raster_of_its_size() {
         let of = picture(5, 3);
         for fit in [Fit::Contain, Fit::Cover, Fit::Stretch] {
-            let channels = of.on(of.size, fit);
+            let channels = on(&of, of.size, fit);
             for (k, texel) in of.texels.iter().enumerate() {
                 assert_eq!([0, 1, 2, 3].map(|c: usize| channels[c][k]), *texel);
             }
@@ -610,9 +994,9 @@ mod tests {
         let colour = [0.25, 0.5, 1.0, 1.0];
         for (size, target) in [([7, 2], [3, 3]), ([2, 7], [40, 9]), ([1, 1], [5, 4])] {
             let texels = vec![colour; (size[0] * size[1]) as usize];
-            let of = Picture { size, texels };
+            let of = Whole { size, texels };
             for fit in [Fit::Contain, Fit::Cover, Fit::Stretch] {
-                let channels = of.on(target, fit);
+                let channels = on(&of, target, fit);
                 let texels =
                     (0..channels[0].len()).map(|k| [0, 1, 2, 3].map(|c: usize| channels[c][k]));
                 let is_near = |texel: &[f32; 4], other: [f32; 4]| {
@@ -632,11 +1016,13 @@ mod tests {
     fn a_picture_that_no_tick_shows_any_more_is_dropped() {
         let of = |number: usize| OnARaster {
             of: Some(Shown::Grey(number, [2, 1])),
-            size: [2, 1],
-            fit: Fit::Contain,
+            onto: Onto {
+                size: [2, 1],
+                fit: Fit::Contain,
+            },
         };
         let mut pictures = Pictures::default();
-        let raster = of(1).raster().expect("no channel is too large");
+        let raster = of(1).raster();
         pictures.shows(0, of(1), 0, &raster);
         pictures.forget(SECOND);
         assert!(pictures.shown(0, &of(1), SECOND).is_some());

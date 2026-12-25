@@ -50,6 +50,11 @@ impl Clock {
         self.time(k - k % self.block)
     }
 
+    /// How many ticks of `show` begin from one block of ticks to the next, at least one.
+    pub(crate) fn ticks_of_show(&self) -> u64 {
+        Clock::SHOW.begun(self.time(self.block) - 1).max(1)
+    }
+
     /// The first tick whose time lies after `t`, for a `t` that is not before the show.
     fn after(&self, t: i128) -> u64 {
         let k = ((t + 1) * self.rate - 1) / (self.step * SECOND) + 1;
@@ -125,5 +130,25 @@ impl Island {
             || self
                 .resume
                 .is_some_and(|node| tree.leaf(node) == Some("true"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_island_begins_again_after_so_many_ticks_of_show() {
+        let of = |rate, step, block| Clock { rate, step, block }.ticks_of_show();
+        // A slow one, `main`, `show` itself, a faster one, and blocks of samples.
+        let all = [
+            of(1, 1, 1),
+            of(60, 1, 1),
+            of(120, 1, 1),
+            of(240, 1, 1),
+            of(48_000, 1, 800),
+            of(48_000, 1, 256),
+        ];
+        assert_eq!(all, [120, 2, 1, 1, 2, 1]);
     }
 }
