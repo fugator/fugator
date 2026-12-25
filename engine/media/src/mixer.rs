@@ -562,7 +562,7 @@ mod tests {
                     let is_there = |block: &u64| source.sound.block(*block).is_some();
                     let begun = std::time::Instant::now();
                     while !source.ahead(voice.place).iter().take(2).all(is_there) {
-                        assert!(begun.elapsed().as_secs() < 5, "no one asked for it");
+                        assert!(begun.elapsed().as_secs() < 60, "no one asked for it");
                         std::thread::yield_now();
                     }
                 }

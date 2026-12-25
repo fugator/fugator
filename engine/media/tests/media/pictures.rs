@@ -5,7 +5,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use fugator::media::{Lies, Media, Opened, Opening};
 use fugator::medium::{Fit, Inside, Onto};
@@ -104,11 +104,11 @@ fn the_pictures_beside_the_shown_one_are_ready() {
     }
     // Others come when the program reads them.
     assert_eq!(soon(|| grey(&*inside, 4, SMALL)), 100);
-    let begin = Instant::now();
-    while begin.elapsed() < Duration::from_millis(300) {
+    let is_there = |number| inside.placed(number, SMALL).is_some();
+    soon(|| {
         assert_eq!(grey(&*inside, 4, SMALL), Some(100));
-        std::thread::sleep(Duration::from_millis(5));
-    }
+        [3, 5].into_iter().all(is_there).then_some(())
+    });
     for number in [3, 5] {
         assert_eq!(grey(&*inside, number, SMALL), Some(number as u8 * 20 + 20));
     }
@@ -221,6 +221,9 @@ fn slow_ticks_find_the_pictures_of_a_folder_ready() {
     let seen = |_| {
         // Two pictures in one tick, of which neither stands beside the other.
         let seen = [1, 4].map(|number| grey(&*inside, number, SMALL));
+        let is_there = |number| inside.placed(number, SMALL).is_some();
+        soon(|| [1, 4].into_iter().all(is_there).then_some(()));
+        // Longer than a picture is kept that no one reads.
         std::thread::sleep(Duration::from_millis(600));
         seen
     };
@@ -242,15 +245,17 @@ fn pictures_that_the_program_does_not_read_any_more_go() {
     stands(&*inside, 0, SMALL);
     std::thread::sleep(Duration::from_secs(1));
     (1..=8).for_each(|number| assert_eq!(soon(|| grey(&*inside, number, SMALL)), 50));
-    let begin = Instant::now();
-    while begin.elapsed() < Duration::from_secs(1) {
-        inside.ticks();
-        std::thread::sleep(Duration::from_millis(10));
-    }
     let is_there = |number: &usize| inside.placed(*number, SMALL).is_some();
     // The one that the program read last stays with those beside it, as the program may go on there.
-    let there: Vec<usize> = (0..12).filter(is_there).collect();
-    assert_eq!(there, [7, 8, 9]);
+    let stays = || {
+        inside.ticks();
+        (0..12).filter(is_there).collect::<Vec<_>>() == [7, 8, 9]
+    };
+    soon(|| stays().then_some(()));
+    for _ in 0..30 {
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(stays());
+    }
     assert_eq!(grey(&*inside, 8, SMALL), Some(50));
 }
 

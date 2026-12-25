@@ -4,7 +4,6 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
 use fugator::media::{Media, Opened, Opening};
 use fugator::medium::{Fit, Inside, Onto};
@@ -125,9 +124,11 @@ fn a_film_that_begins_again_has_its_first_picture_ready() {
     comes(&*inside, 48, 48);
     comes(&*inside, 49, 49);
     // As long as the last one stands, those behind it are unpacked.
-    std::thread::sleep(Duration::from_millis(200));
-    assert_eq!(seen(&*inside, 49, ONTO), Some(49));
-    std::thread::sleep(Duration::from_millis(200));
+    soon(|| {
+        assert_eq!(seen(&*inside, 49, ONTO), Some(49));
+        let is_there = |number| inside.placed(number, ONTO).is_some();
+        (0..3).all(is_there).then_some(())
+    });
     for number in 0..3 {
         assert_eq!(seen(&*inside, number, ONTO), Some(number));
     }
