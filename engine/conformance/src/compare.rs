@@ -23,7 +23,7 @@ pub enum Said {
     },
     /// The model itself failed on the program; the comparison cannot judge it and fails.
     Crash { text: String },
-    /// The model came to no end with a damaged copy, for this reason; nothing is compared.
+    /// The model came to no end with it, for this reason; nothing is compared.
     LeftOut { why: String },
 }
 

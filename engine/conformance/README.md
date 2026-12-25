@@ -51,7 +51,9 @@ reject the copy.
 - No rule bounds how large a size may be, and damage can make one very large. A copy that keeps the
   model busy for more than ten seconds, or for which it runs out of memory, is left out, and the
   comparison counts it as `left out`. Today these are some copies
-  of one large scenario of the corpus.
+  of one large scenario of the corpus. So is any program at which the stack of Python ends before the thousand calls
+  inside one another that PURE-59 allows (box `depth` in `53-purity`): what it gives is determined, the model
+  does not get there, and how far it gets hangs on which Python runs it.
 
 To hunt with other copies, and more of them:
 
@@ -102,7 +104,7 @@ One JSON array per program, `[source, case, program, ticks, size, verdict]`:
 | `["error", findings]` | reports an error |
 | `["open", question, findings]` | is not determined: it stops at a box or an open question, maybe after findings |
 | `["crash", text]` | failed itself; the text begins with the error and the function it came from, such as `KeyError in id_on_the_gpu: …` |
-| `["left out", why]` | came to no end with a damaged copy, as said above; nothing is compared |
+| `["left out", why]` | came to no end with it, as said above; nothing is compared |
 
 The lines `;; @` of a program (ADR-0091) come into the engine as they do into the model: as the
 script of the block, through the recording of the run (`Recording::of_block`).

@@ -26,7 +26,7 @@ one of
     ["open", question, findings]             the model is not determined: it stops at a box or an open question
     ["crash", text]                          the model itself failed on the program; the text begins with the
                                              error and the function it came from, "KeyError in f: ..."
-    ["left out", why]                        a damaged copy the model comes to no end with, below
+    ["left out", why]                        nothing is compared, below
 
 findings is a list of [code, line], values a list of what the model shows of the value of each tick, effects a
 list per tick of what it shows of each effect. Values and effects are shown as the model shows them (show_value,
@@ -35,6 +35,9 @@ show_effect); a Float so shown reads back to the same 32 bits. The small program
 
 A damaged copy can make a size so large that the model does not come to an end; no rule bounds sizes. A copy the
 model needs more than LIMIT seconds for, or more memory than there is, is left out, and the comparison counts it.
+So is a program of any source at which the stack of Python ends before the 1000 calls inside one another that PURE-59
+allows (box `depth` in 53-purity): what it gives is determined, but the model does not get there, and one Python gets
+further than another.
 
 Nothing here judges: the script only asks the model, the way spec.py verdicts and the drivers do, and keeps the
 line of each finding, which spec.py verdicts leaves out. A file of the corpus is asked as the program its block
@@ -108,7 +111,8 @@ class Model:
             signal.signal(signal.SIGALRM, too_long)
             signal.alarm(LIMIT)
         try:
-            return self.judge_small(text) if source == 'small' else self.judge_block(text, ticks, size)
+            said = self.judge_small(text) if source == 'small' else self.judge_block(text, ticks, size)
+            return ['left out', 'deeper than the stack of Python'] if said[:2] == ['open', 'depth'] else said
         except TooLong:
             return ['left out', f'more than {LIMIT} seconds']
         except Exception as e:                         # noqa: BLE001 (the model failed; the comparison says so)

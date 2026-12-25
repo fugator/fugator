@@ -306,6 +306,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         for (of, next) in every.iter_mut().enumerate() {
             next.extend(self.defined_methods(of));
+            next.extend(self.mixing_methods(of));
         }
         for (of, circle) in circles(&every).into_iter().enumerate() {
             self.out.defops[of].is_counted = circle.is_some();
@@ -323,6 +324,17 @@ impl<'t, 'a> Walk<'t, 'a> {
         let defops = &self.out.defops;
         let of = defops[method].method.and(name(&defops[method]));
         (0..defops.len()).filter(move |&k| of.is_some() && defops[k].free && name(&defops[k]) == of)
+    }
+
+    /// The method of each instance of `Lerp` with which the library may mix in this one (FADE-52, IFACE-28).
+    fn mixing_methods(&self, defop: usize) -> impl Iterator<Item = usize> {
+        let node = self.out.defops[defop].node;
+        let mut inside = node..self.out.ends[node];
+        let is_mixing = inside.any(|node| self.out.mixes(self.tree, node));
+        let defops = self.out.defops.iter().enumerate();
+        let methods = defops.filter(move |_| is_mixing);
+        let methods = methods.filter(|(_, of)| of.free && self.tree.head(of.node) == Some("lerp"));
+        methods.map(|(k, _)| k)
     }
 
     /// Whether a branch or the body of a `for-each` lies between a `defop` and a place in it.
