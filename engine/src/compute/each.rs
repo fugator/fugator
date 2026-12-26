@@ -19,11 +19,11 @@ use super::cells::{CaseName, Element, ElementKey, Key, Quick};
 use super::collections::Loop;
 use super::instances::{Callee, Context, Lanes, Types};
 use super::kernel::NO_KERNEL;
-use super::pooled::OnTheDevice;
+use super::pooled::{Blocked, OnTheDevice, Otherwise};
 use super::stands::unchanged;
 use super::{Task, Walk, add, over};
 use crate::Step;
-use crate::column::{Column, Data, Lists, Mask, Pools};
+use crate::column::{Column, Data, Extent, Lists, Mask, Pools};
 use crate::port::Position;
 use crate::scope::Role;
 
@@ -39,13 +39,15 @@ pub(super) struct Arranged {
     around: Rc<[usize]>,
     keys: Rc<[ElementKey]>,
     lanes: Rc<[usize]>,
+    /// Whether each lane has the element of its place.
+    pub(super) in_order: bool,
     /// For each lane the element in it, whether there is one, and the lane around that; without one these say nothing.
     element: Rc<[usize]>,
     on: Rc<[bool]>,
     seen: Lanes,
     /// What it went over, if those are lists, and what each binder had then, by the lanes of the elements.
     from: Vec<Rc<Column>>,
-    given: Vec<Rc<Column>>,
+    pub(super) given: Vec<Rc<Column>>,
 }
 
 /// A `for-each` that has begun and is not computed yet.
@@ -64,11 +66,20 @@ pub(super) struct Each {
     pub(super) lanes: Option<Rc<[usize]>>,
     /// The key of each, from then on.
     keys: Rc<[ElementKey]>,
-    /// Where a device computes the body: what it has given.
+    /// Where a device computes the body, or the blocks: what has been given.
     pub(super) device: Option<OnTheDevice>,
 }
 
 impl Each {
+    /// How many elements it has in all lanes around it.
+    pub(super) fn elements(&self) -> usize {
+        self.around.len()
+    }
+
+    pub(super) fn is_over_events(&self) -> bool {
+        self.events.is_some()
+    }
+
     /// For each of so many lanes, which element is in it, in the order of the elements.
     pub(super) fn order(&self, lanes: usize) -> Vec<usize> {
         let mut order = vec![0; lanes];
@@ -453,22 +464,19 @@ impl<'t> Walk<'t, '_, '_> {
         let on_the_device = self.turn.by.is_a_device() && on_the_gpu;
         if stateless {
             let elements = each.around.len();
-            if on_the_device {
-                (each.given, each.device) = (given, Some(OnTheDevice::of(vec![false; elements])));
-            } else if elements > 0 {
-                let all = vec![true; elements];
-                let given = given.into_iter().map(|data| Column::new(data, all.clone()));
-                let callee = self.element_of_each(at, Rc::clone(&each.around), true);
-                self.enter(at, callee, given.collect(), &all)?;
-                if on_the_gpu {
-                    self.calls_on_the_gpu(at);
-                }
-                let inner = self.inner(at);
-                let frame = self.frames.get_mut(&inner).expect("just made");
-                frame.for_ids = elements_there;
-            }
+            each.given = given;
             each.lanes = Some((0..elements).collect());
-            return self.with_the_device(at, each);
+            if on_the_device {
+                each.device = Some(OnTheDevice::of(vec![false; elements]));
+            }
+            if on_the_device || elements == 0 {
+                return self.with_the_device(at, each);
+            }
+            let otherwise = Otherwise::Stateless(elements_there);
+            return match self.comes_as_a_kernel(at, &each) {
+                true => self.with_the_blocks(at, each, vec![false; elements], otherwise),
+                false => self.with_the_walk(at, each, otherwise),
+            };
         }
         let inner = self.cells.instance(at);
         if self.cells.are_untold(inner) {
@@ -495,7 +503,9 @@ impl<'t> Walk<'t, '_, '_> {
         }
         let around = self.cells.elements[&inner].iter();
         let around = around.map(|of| of.as_ref().map_or(0, |of| of.around));
+        let in_order = lanes.len() == many && lanes.iter().enumerate().all(|(k, &lane)| k == lane);
         let then = Arranged {
+            in_order,
             active: active.into(),
             lengths: Rc::clone(&each.lengths),
             around: Rc::clone(&each.around),
@@ -526,7 +536,10 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Result<(), &'static str> {
         let given = std::mem::take(&mut each.given);
         let given = given.iter().filter(|_| !arranged.lanes.is_empty());
-        let given = given.map(|data| data.pick(&arranged.element));
+        let given = given.map(|data| match arranged.in_order {
+            true => data.clone(),
+            false => data.pick(&arranged.element),
+        });
         let given = given.map(|data| Rc::new(Column::new(data, arranged.on.to_vec())));
         arranged.given = given.collect();
         arranged.from = self.lists_of(at);
@@ -536,6 +549,80 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// Begins the body for the elements in these lanes, of which these are new.
     fn begin_the_body(
+        &mut self,
+        at: Key,
+        each: Each,
+        arranged: Arranged,
+        new: Option<Vec<bool>>,
+    ) -> Result<(), &'static str> {
+        if !self.comes_as_a_kernel(at, &each) {
+            return self.walk_the_lanes(at, each, arranged, new);
+        }
+        if self.lets_stand {
+            let inner = self.cells.instance(at);
+            self.cells.arranged.insert(inner, arranged.clone());
+        }
+        let of_each = new.clone();
+        let of_each = of_each.unwrap_or_else(|| vec![false; arranged.on.len()]);
+        let otherwise = Otherwise::Arranged(arranged, new);
+        self.with_the_blocks(at, each, of_each, otherwise)
+    }
+
+    /// Lets the blocks compute the body for these elements, of which these are new, or else the walk.
+    fn with_the_blocks(
+        &mut self,
+        at: Key,
+        mut each: Each,
+        new: Vec<bool>,
+        otherwise: Otherwise,
+    ) -> Result<(), &'static str> {
+        let elements = u32::try_from(each.around.len()).unwrap_or(u32::MAX);
+        let to_look_at = self.parts_for(Extent::of(&[elements, 1]));
+        let is_on_the_gpu =
+            self.is_on_the_gpu(at) || each.pools.as_ref().is_some_and(lie_on_the_gpu);
+        let blocked = Blocked::of(otherwise, to_look_at, is_on_the_gpu);
+        each.device = Some(OnTheDevice::in_blocks(new, blocked));
+        self.with_the_device(at, each)
+    }
+
+    /// Lets the walk compute the body.
+    fn with_the_walk(
+        &mut self,
+        at: Key,
+        mut each: Each,
+        otherwise: Otherwise,
+    ) -> Result<(), &'static str> {
+        each.device = None;
+        match otherwise {
+            Otherwise::Stateless(elements) => self.walk_without_state(at, each, elements),
+            Otherwise::Arranged(of, new) => self.walk_the_lanes(at, each, of, new),
+        }
+    }
+
+    /// Begins the body for elements without state, each in the lane of its place.
+    fn walk_without_state(
+        &mut self,
+        at: Key,
+        mut each: Each,
+        elements: Vec<Element>,
+    ) -> Result<(), &'static str> {
+        let all = vec![true; each.around.len()];
+        let given = std::mem::take(&mut each.given).into_iter();
+        let given = given.map(|data| Column::new(data, all.clone()));
+        let callee = self.element_of_each(at, Rc::clone(&each.around), true);
+        self.enter(at, callee, given.collect(), &all)?;
+        if each.pools.as_ref().is_some_and(lie_on_the_gpu) {
+            self.calls_on_the_gpu(at);
+        }
+        let inner = self.inner(at);
+        let frame = self.frames.get_mut(&inner).expect("just made");
+        frame.for_ids = elements;
+        self.loops.insert(at, Loop::Each(each));
+        Ok(())
+    }
+
+    /// Begins the body for the elements in these lanes, of which these are new.
+    fn walk_the_lanes(
         &mut self,
         at: Key,
         each: Each,
@@ -563,10 +650,16 @@ impl<'t> Walk<'t, '_, '_> {
         Ok(())
     }
 
-    /// Goes on with the kernels of the body, if a device computes it.
+    /// Goes on with the kernels of the body, if a device computes it, or the blocks.
     fn with_the_device(&mut self, at: Key, mut each: Each) -> Result<(), &'static str> {
-        if each.device.is_some() {
-            self.go_on_the_device(at, &mut each)?;
+        match &each.device {
+            None => {}
+            Some(device) if device.is_in_blocks() => {
+                if let Some(otherwise) = self.go_on_in_blocks(at, &mut each)? {
+                    return self.with_the_walk(at, each, otherwise);
+                }
+            }
+            Some(_) => self.go_on_the_device(at, &mut each)?,
         }
         self.loops.insert(at, Loop::Each(each));
         Ok(())
@@ -612,7 +705,7 @@ impl<'t> Walk<'t, '_, '_> {
             unreachable!("it has begun")
         };
         let lanes = each.lanes.expect("the elements have their lanes");
-        let of = match &each.device {
+        let of = match each.device {
             Some(device) => device.values(),
             None if lanes.is_empty() => Data::joined(&[]),
             None => {

@@ -14,6 +14,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use super::trace::Guesses;
 use crate::column::Data;
 use crate::kernel::{Kernel, Kind, Outside, Raster, Scalar, Slice, Step};
+use crate::op::Op;
 use crate::row::Row;
 use plan::{Plan, Register};
 use registers::{Registers, Taken};
@@ -30,7 +31,7 @@ const MANY: usize = 256;
 /// One value for each of the `N` lanes of a block.
 type Lanes<T, const N: usize> = [T; N];
 
-/// How many texels a thread takes at once.
+/// How many texels a thread takes at once at most.
 const PART: usize = 32 * MANY;
 
 /// How many steps the texels of a tick make at most in blocks: some more than the walk makes
@@ -57,6 +58,17 @@ const READING: u64 = 8;
 
 /// How many steps are worth a thread of its own: to start one takes as long as some ten thousand.
 const WORTH_A_THREAD: u64 = 1 << 19;
+
+/// How many steps one is that calls a function which is rounded once: it computes with far more than its bits.
+const ROUNDED_ONCE: usize = 64;
+
+/// As how many steps those of a kernel count for one texel, for the time that they take.
+pub(super) fn as_long_as(kernel: &Kernel) -> usize {
+    let is_rounded_once =
+        |step: &&Step| matches!(step, Step::Call(Op::Library(head), _) if head.is_rounded_once());
+    let rounded_once = kernel.steps().iter().filter(is_rounded_once).count();
+    kernel.steps().len() + ROUNDED_ONCE * rounded_once
+}
 
 /// What a kernel takes from outside ([`Outside`]), all of it on the CPU, where several threads can read it.
 #[derive(Clone, Copy)]
@@ -204,7 +216,6 @@ fn in_blocks<const N: usize>(
     left: &mut u64,
 ) -> Result<Vec<Data>, Refused> {
     let (gives, notes) = kernel.gives();
-    debug_assert!(notes.is_empty(), "only the elements of a pool have notes");
     let rasters = outside.rasters.iter().map(Image::of);
     let Some(rasters) = rasters.collect::<Option<Vec<_>>>() else {
         return Err(Refused::Never);
@@ -214,15 +225,22 @@ fn in_blocks<const N: usize>(
         rasters: &rasters,
     };
     let plan = Plan::of(kernel, sides, outside);
+    // Which texels need a mark, no one knows once a round is gone.
+    if plan.has_loops && !notes.is_empty() {
+        return Err(Refused::Never);
+    }
     let count = sides.iter().map(|&side| side as usize).product();
-    let mut given: Vec<Data> = gives
-        .iter()
-        .map(|&step| match plan.registers[step].kind {
-            Kind::Int => Data::Int(Row::any(0, count)),
-            Kind::Float => Data::Float(Row::any(0.0, count)),
-            Kind::Bool => Data::Bool(Row::any(false, count)),
-        })
-        .collect();
+    let any = |kind: Kind| match kind {
+        Kind::Int => Data::Int(Row::any(0, count)),
+        Kind::Float => Data::Float(Row::any(0.0, count)),
+        Kind::Bool => Data::Bool(Row::any(false, count)),
+    };
+    let of_step = |&step: &usize| any(plan.registers[step].kind);
+    let mut given: Vec<Data> = gives.iter().map(of_step).collect();
+    for note in notes {
+        given.push(any(Kind::Bool));
+        given.extend(note.gives.iter().map(of_step));
+    }
     // What is the same in all texels is computed once, for all threads.
     let mut registers = Registers::<N>::of(&plan);
     let of_all = Block::<N> {
@@ -236,9 +254,22 @@ fn in_blocks<const N: usize>(
         registers.compute(&plan, step, &of_all);
         leaves[step] = plan.rounds[step] && !registers.are_finite(plan.registers[step], &[true; N]);
     }
-    let parts = in_parts(&mut given, count);
-    let worth = how.made.saturating_mul(count as u64) / WORTH_A_THREAD + 1;
-    let threads = how.threads.min(parts.len()).min(worth as usize);
+    let steps = kernel.steps().len();
+    let as_long_as = as_long_as(kernel) as u64;
+    let made = how.made.saturating_mul(as_long_as) / steps as u64;
+    let worth = (made.saturating_mul(count as u64) / WORTH_A_THREAD + 1) as usize;
+    // Where a texel needs what is not there yet, the raster is computed once more. So one block of each part
+    // goes ahead: it finds most of what only one region of the raster needs.
+    let ahead = !kernel.asks().is_empty();
+    // Several threads shall end at about the same time.
+    let part = match worth {
+        1 => PART,
+        _ => count / worth.saturating_mul(4),
+    };
+    let least = if ahead { 8 * MANY } else { MANY };
+    let part = part.next_multiple_of(MANY).clamp(least, PART);
+    let parts = in_parts(&mut given, count, part);
+    let threads = how.threads.min(parts.len()).min(worth);
     let shared = Shared {
         plan,
         leaves,
@@ -248,9 +279,6 @@ fn in_blocks<const N: usize>(
         never: AtomicBool::new(false),
         needed: Mutex::new(vec![None; kernel.asks().len()]),
     };
-    // Where a texel needs what is not there yet, the raster is computed once more. So one block of each part
-    // goes ahead: it finds most of what only one region of the raster needs.
-    let ahead = !kernel.asks().is_empty();
     if ahead {
         for part in open(&shared.parts).iter_mut().rev() {
             shared.go(part, 0..1, (sides, outside), &mut registers);
@@ -284,24 +312,24 @@ fn in_blocks<const N: usize>(
     }
 }
 
-/// The parts of a raster of so many texels, the first one last, so that it is taken first.
-fn in_parts(given: &mut [Data], count: usize) -> Vec<Part<'_>> {
-    let parts = (0..count).step_by(PART).map(|first| Part {
+/// The parts of a raster of so many texels, each of so many, the first one last, so that it is taken first.
+fn in_parts(given: &mut [Data], count: usize, part: usize) -> Vec<Part<'_>> {
+    let parts = (0..count).step_by(part).map(|first| Part {
         first,
-        texels: PART.min(count - first),
+        texels: part.min(count - first),
         to: Vec::new(),
     });
     let mut parts: Vec<Part<'_>> = parts.collect();
     for given in given {
         let mut parts = parts.iter_mut();
         let mut add = |of| {
-            let part = parts.next().expect("each value has as many texels");
-            part.to.push(of);
+            let next = parts.next().expect("each value has as many texels");
+            next.to.push(of);
         };
         match given {
-            Data::Int(of) => of.chunks_mut(PART).for_each(|of| add(Place::Int(of))),
-            Data::Float(of) => of.chunks_mut(PART).for_each(|of| add(Place::Float(of))),
-            Data::Bool(of) => of.chunks_mut(PART).for_each(|of| add(Place::Bool(of))),
+            Data::Int(of) => of.chunks_mut(part).for_each(|of| add(Place::Int(of))),
+            Data::Float(of) => of.chunks_mut(part).for_each(|of| add(Place::Float(of))),
+            Data::Bool(of) => of.chunks_mut(part).for_each(|of| add(Place::Bool(of))),
             _ => unreachable!("a kernel gives numbers and Bool"),
         }
     }
@@ -345,12 +373,7 @@ impl<'o> Shared<'o, '_> {
                 lanes: N.min(part.texels - at),
             };
             match block.compute(self, registers) {
-                Ok(()) => {
-                    let (gives, _) = self.plan.kernel.gives();
-                    for (to, &step) in part.to.iter_mut().zip(gives) {
-                        to.put(at, block.lanes, self.plan.registers[step], registers);
-                    }
-                }
+                Ok(()) => self.give(part, at, block.lanes, registers),
                 Err(Refused::Never) => self.never.store(true, Ordering::Relaxed),
                 Err(Refused::Needs(marks)) => {
                     for (all, of) in open(&self.needed).iter_mut().zip(marks) {
@@ -360,6 +383,37 @@ impl<'o> Shared<'o, '_> {
                     if self.plan.has_loops {
                         return;
                     }
+                }
+            }
+        }
+    }
+
+    /// Takes over what a block gives, from this texel of the part on.
+    fn give<const N: usize>(
+        &self,
+        part: &mut Part<'_>,
+        at: usize,
+        lanes: usize,
+        registers: &Registers<N>,
+    ) {
+        let plan = &self.plan;
+        let (gives, notes) = plan.kernel.gives();
+        let (values, noted) = part.to.split_at_mut(gives.len());
+        for (to, &step) in values.iter_mut().zip(gives) {
+            to.put(at, lanes, plan.registers[step], registers);
+        }
+        let mut noted = noted.iter_mut();
+        for (note, needed) in notes.iter().zip(plan.noted(lanes, registers)) {
+            let by_all = !needed[..lanes].contains(&false);
+            let mut next = || noted.next().expect("each value has its place");
+            if let Place::Bool(to) = next() {
+                to[at..at + lanes].copy_from_slice(&needed[..lanes]);
+            }
+            for &step in &note.gives {
+                let to = next();
+                to.put(at, lanes, plan.registers[step], registers);
+                if !by_all {
+                    to.clear_without(at, &needed[..lanes]);
                 }
             }
         }
@@ -393,6 +447,20 @@ impl Place<'_> {
             Place::Int(of) => of[to].copy_from_slice(&registers.ints[from.number][..lanes]),
             Place::Float(of) => of[to].copy_from_slice(&registers.floats[from.number][..lanes]),
             Place::Bool(of) => of[to].copy_from_slice(&registers.bools[from.number][..lanes]),
+        }
+    }
+
+    /// Puts a 0 or a `false` where these say no, from this texel of its part on.
+    fn clear_without(&mut self, at: usize, on: &[bool]) {
+        fn clear<T: Copy>(of: &mut [T], on: &[bool], nothing: T) {
+            for (of, &on) in of.iter_mut().zip(on) {
+                *of = if on { *of } else { nothing };
+            }
+        }
+        match self {
+            Place::Int(of) => clear(&mut of[at..], on, 0),
+            Place::Float(of) => clear(&mut of[at..], on, 0.0),
+            Place::Bool(of) => clear(&mut of[at..], on, false),
         }
     }
 }
@@ -441,8 +509,10 @@ impl<'a, const N: usize> Block<'a, N> {
         let mut loops: Vec<Open<N>> = Vec::new();
         // Whether no texel can need a number that is not finite, or a mark.
         let mut is_sure = true;
-        let (mut at, mut made, mut before) = (0, 0, 0);
         let step = N.max(TO_BEGIN) as u64;
+        let (mut at, mut before) = (0, 0);
+        // To say which texels need its marks takes about as long as to compute them.
+        let mut made = plan.to_note as u64 * step;
         while at < steps.len() {
             made += PASSING;
             let (pass, any) = &passes[plan.guard[at]];

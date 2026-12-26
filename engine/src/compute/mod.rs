@@ -75,6 +75,7 @@ mod formula;
 mod function;
 mod generic;
 mod grain;
+mod habit;
 mod held;
 mod identity;
 mod instances;

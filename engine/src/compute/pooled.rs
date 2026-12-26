@@ -15,19 +15,22 @@
 //! writes something down gets a [`Step::Mark`] beside its value ([`Builder::marked`]), and a [`Note`] of the
 //! kernel says which elements need it, and gives there what is written down.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
 
 use super::cells::{Element, ElementKey, Key, is_new};
+use super::collections::MOST_ELEMENTS;
 use super::composed::Steps;
-use super::each::Each;
+use super::each::{Arranged, Each};
 use super::fading::{Kept, KeptByLane, Weights};
 use super::held::{Agree, Held, What};
 use super::instances::Types;
 use super::kernel::{Around, At, Builder, Callee, Entered, NO_KERNEL, Ready, Slower, fields_of};
 use super::lifted::Texel;
 use super::outside::Type;
+use super::raster::InBlocks;
 use super::stateful::covered;
 use super::{Task, Walk, both, raster};
 use crate::column::{Column, Data, Extent};
@@ -94,6 +97,8 @@ enum Wrote {
 pub(super) struct Elements<'w> {
     /// For each texel the lane of its element in the instance of the `for-each`.
     pub(super) lanes: &'w [usize],
+    /// Whether these lie one after another.
+    in_order: bool,
     /// The lanes there whose element is new in this tick (EACH-14).
     new: &'w [bool],
     /// Of each cell that the kernel reads, by its place, the step that says whether it holds a value,
@@ -156,10 +161,12 @@ pub(super) struct State {
     call: Option<At>,
 }
 
-/// What a device computes of a `for-each`.
+/// What a device computes of a `for-each`, or the blocks ([`super::blocks`]).
 pub(super) struct OnTheDevice {
     /// For each lane of the elements, whether its element is new.
     new: Vec<bool>,
+    /// Where the blocks compute it, what they are at.
+    in_blocks: Option<Blocked>,
     /// What the body gives for the elements so far, those of the lanes around one after another.
     values: Vec<Rc<Data>>,
     /// How many of these lanes are done.
@@ -168,10 +175,65 @@ pub(super) struct OnTheDevice {
     pub(super) outside: Vec<Task>,
 }
 
+/// What the blocks have computed of a `for-each`. Nothing of it is written down before all of it is there: up to
+/// then the walk can still compute the body in their place.
+pub(super) struct Blocked {
+    otherwise: Otherwise,
+    /// Whether the body computes on the GPU (GPU-05).
+    is_on_the_gpu: bool,
+    /// How many parts of the program the making of the kernels may still look at.
+    to_look_at: usize,
+    /// For each lane around that is done, if it has elements, their kernel and what that gives.
+    given: Vec<Option<OfABody>>,
+}
+
+/// The kernel of a body and what it gives for the elements of one lane around.
+type OfABody = (Box<OfElements>, Vec<Rc<Data>>);
+
+/// How the walk computes the body where the blocks do not.
+pub(super) enum Otherwise {
+    /// For elements without state, each in the lane of its place among all.
+    Stateless(Vec<Element>),
+    /// For those in these lanes, of which these are new, if any are.
+    Arranged(Arranged, Option<Vec<bool>>),
+}
+
+impl Otherwise {
+    /// Whether the elements lie in their lanes in their order, one after another.
+    fn is_in_order(&self) -> bool {
+        match self {
+            Otherwise::Stateless(_) => true,
+            Otherwise::Arranged(of, _) => of.in_order,
+        }
+    }
+}
+
+impl Blocked {
+    pub(super) fn of(otherwise: Otherwise, to_look_at: usize, is_on_the_gpu: bool) -> Blocked {
+        Blocked {
+            otherwise,
+            is_on_the_gpu,
+            to_look_at,
+            given: Vec::new(),
+        }
+    }
+}
+
 impl OnTheDevice {
+    pub(super) fn in_blocks(new: Vec<bool>, blocked: Blocked) -> OnTheDevice {
+        let mut of = OnTheDevice::of(new);
+        of.in_blocks = Some(blocked);
+        of
+    }
+
+    pub(super) fn is_in_blocks(&self) -> bool {
+        self.in_blocks.is_some()
+    }
+
     pub(super) fn of(new: Vec<bool>) -> OnTheDevice {
         OnTheDevice {
             new,
+            in_blocks: None,
             values: Vec::new(),
             done: 0,
             outside: Vec::new(),
@@ -179,7 +241,11 @@ impl OnTheDevice {
     }
 
     /// The values of all elements in their order.
-    pub(super) fn values(&self) -> Data {
+    pub(super) fn values(mut self) -> Data {
+        if self.values.len() == 1 {
+            let of = self.values.pop().expect("there is one");
+            return Rc::try_unwrap(of).unwrap_or_else(|of| Data::clone(&of));
+        }
         let pieces = self.values.iter().map(|of| (&**of, 0, of.len()));
         Data::joined(&pieces.collect::<Vec<_>>())
     }
@@ -201,10 +267,10 @@ impl Walk<'_, '_, '_> {
             if length > 0 {
                 let lanes = each.lanes.as_ref().expect("the elements have their lanes");
                 let lanes = &lanes[elements.clone()];
-                let given = &each.given;
+                let given = each.given.iter().map(|data| data.part_of(elements.clone()));
+                let given: Vec<Cow<'_, Data>> = given.collect();
                 let built = self.built(|builder| {
-                    let elements = elements.clone();
-                    self.kernel_of_elements(builder, at, device, given, (lanes, elements))
+                    self.kernel_of_elements(builder, at, device, (&given, lanes, false))
                 })?;
                 let of = match built {
                     Built::Needs(tasks) => {
@@ -216,7 +282,7 @@ impl Walk<'_, '_, '_> {
                 self.more_elements(of.ready.kernel.count().saturating_mul(length))?;
                 let row = u32::try_from(length).map_err(|_| raster::LARGE)?;
                 let texels = self.all_of_the_device(&of.ready, Extent::of(&[row, 1]))?;
-                let value = self.write_down(at, of, texels, (lanes, device.new.len()))?;
+                let value = self.write_down(at, of, texels, (lanes, device.new.len(), false))?;
                 device.values.push(Rc::new(value));
             }
             device.done += 1;
@@ -224,18 +290,129 @@ impl Walk<'_, '_, '_> {
         Ok(())
     }
 
-    /// The kernel of the body for these elements of one lane around it, whose binders have these
-    /// values; or what must be computed before.
+    /// Computes the body for all elements in blocks, or up to where they need something from outside. Where they
+    /// cannot say what it gives, the walk has to compute it for all of them, in this way.
+    pub(super) fn go_on_in_blocks(
+        &mut self,
+        at: Key,
+        each: &mut Each,
+    ) -> Result<Option<Otherwise>, &'static str> {
+        let device = each.device.as_mut().expect("the blocks compute it");
+        let mut blocked = device.in_blocks.take().expect("the blocks compute it");
+        device.outside.clear();
+        let lanes = each.lanes.as_ref().expect("the elements have their lanes");
+        let mut first = each.lengths[..device.done].iter().sum();
+        while let Some(&length) = each.lengths.get(device.done) {
+            let elements: Range<usize> = first..first + length;
+            first += length;
+            if length == 0 {
+                blocked.given.push(None);
+                device.done += 1;
+                continue;
+            }
+            match self.elements_in_blocks(at, &each.given, device, &mut blocked, (lanes, elements))
+            {
+                InBlocks::Computed(of) => blocked.given.push(Some(of)),
+                InBlocks::Needs(tasks) => {
+                    device.outside = tasks;
+                    device.in_blocks = Some(blocked);
+                    return Ok(None);
+                }
+                InBlocks::Never => {
+                    let (_, id) = at;
+                    self.without_a_kernel.insert(id, lanes.len() as u128);
+                    self.came_as_a_kernel(at, false);
+                    return Ok(Some(blocked.otherwise));
+                }
+            }
+            device.done += 1;
+        }
+        self.came_as_a_kernel(at, true);
+        let in_order = blocked.otherwise.is_in_order();
+        let mut first = 0;
+        for (of, &length) in blocked.given.drain(..).zip(&*each.lengths) {
+            if let Some((of, texels)) = of {
+                let lanes = &lanes[first..first + length];
+                let many = device.new.len();
+                let of_all = in_order && length == many;
+                let value = self.write_down(at, of, texels, (lanes, many, of_all))?;
+                device.values.push(Rc::new(value));
+            }
+            first += length;
+        }
+        device.in_blocks = Some(blocked);
+        Ok(None)
+    }
+
+    /// What the blocks say to these elements, those of the next lane around.
+    fn elements_in_blocks(
+        &mut self,
+        at: Key,
+        given: &[Data],
+        device: &OnTheDevice,
+        blocked: &mut Blocked,
+        (lanes, elements): (&[usize], Range<usize>),
+    ) -> InBlocks<OfABody> {
+        let lanes = &lanes[elements.clone()];
+        let given: Vec<Cow<'_, Data>> = match &blocked.otherwise {
+            Otherwise::Stateless(_) => {
+                let given = given.iter().map(|data| data.part_of(elements.clone()));
+                given.collect()
+            }
+            Otherwise::Arranged(of, _) => {
+                let given = of.given.iter().map(|given| match of.in_order {
+                    true => given.data.part_of(elements.clone()),
+                    false => Cow::Owned(given.data.pick(lanes)),
+                });
+                given.collect()
+            }
+        };
+        let in_order = blocked.otherwise.is_in_order();
+        // What else has a kernel has nothing to do with this limit.
+        let before = self.to_look_at.replace(blocked.to_look_at);
+        let built = self.built(|mut builder| {
+            builder.for_a_device = false;
+            builder.is_on_the_gpu = blocked.is_on_the_gpu;
+            self.kernel_of_elements(builder, at, device, (&given, lanes, in_order))
+        });
+        blocked.to_look_at = self.to_look_at.replace(before);
+        let of = match built {
+            Ok(Built::Kernel(of)) => of,
+            Ok(Built::Needs(tasks)) => return InBlocks::Needs(tasks),
+            Err(_) => return InBlocks::Never,
+        };
+        let missing = of.ready.always_missing();
+        if !missing.is_empty() {
+            return InBlocks::Needs(missing);
+        }
+        let Ok(row) = u32::try_from(lanes.len()) else {
+            return InBlocks::Never;
+        };
+        let kernel = &of.ready.kernel;
+        if kernel.count().saturating_mul(lanes.len()) > MOST_ELEMENTS
+            || !self.is_worth_blocks(kernel, lanes.len())
+        {
+            return InBlocks::Never;
+        }
+        match self.given_in_blocks(&of.ready, Extent::of(&[row, 1]), true) {
+            InBlocks::Computed(texels) => InBlocks::Computed((of, texels)),
+            InBlocks::Needs(tasks) => InBlocks::Needs(tasks),
+            InBlocks::Never => InBlocks::Never,
+        }
+    }
+
+    /// The kernel of the body for the elements of one lane around it, whose binders have these values, in these lanes,
+    /// which lie in the same order or not; or what must be computed before.
     fn kernel_of_elements<'w>(
         &self,
         mut builder: Builder<'w, '_, '_, '_>,
         (instance, id): Key,
         device: &'w OnTheDevice,
-        given: &[Data],
-        (lanes, elements): (&'w [usize], Range<usize>),
+        (given, lanes, in_order): (&[Cow<'_, Data>], &'w [usize], bool),
     ) -> Result<Built, &'static str> {
         builder.elements = Some(Elements {
             lanes,
+            in_order,
             new: &device.new,
             cells: BTreeMap::new(),
             entering: BTreeMap::new(),
@@ -244,9 +421,7 @@ impl Walk<'_, '_, '_> {
             filled: BTreeMap::new(),
             weights: BTreeMap::new(),
         });
-        let elements: Vec<usize> = elements.collect();
-        let given = given.iter().map(|data| data.pick(&elements));
-        let given = given.map(|data| builder.of_each_element(&data));
+        let given = given.iter().map(|data| builder.of_each_element(data));
         let given = given.collect::<Result<_, _>>()?;
         let slower = self.slower(instance, id);
         let of = Callee {
@@ -297,13 +472,13 @@ impl Walk<'_, '_, '_> {
     }
 
     /// Writes down what the kernel gave for the elements in these lanes of so many, and gives the values
-    /// of the body.
+    /// of the body. `of_all` says that each lane has the element of its place.
     fn write_down(
         &mut self,
         at: Key,
         of: Box<OfElements>,
         texels: Vec<Rc<Data>>,
-        (lanes, many): (&[usize], usize),
+        (lanes, many, of_all): (&[usize], usize, bool),
     ) -> Result<Data, &'static str> {
         let (_, notes) = of.ready.kernel.gives();
         let mut texels = texels.into_iter();
@@ -320,14 +495,20 @@ impl Walk<'_, '_, '_> {
             })
             .collect();
         // For each lane the element in it.
-        let mut element = vec![None; many];
-        for (k, &lane) in lanes.iter().enumerate() {
-            element[lane] = Some(k);
+        let mut element = Vec::new();
+        if !of_all {
+            element.resize(many, None);
+            for (k, &lane) in lanes.iter().enumerate() {
+                element[lane] = Some(k);
+            }
         }
         let in_the_lanes = |given: &Data| -> Vec<bool> {
             let Data::Bool(given) = given else {
                 unreachable!("a condition is a Bool")
             };
+            if of_all {
+                return given.to_vec();
+            }
             let of = |element: &Option<usize>| element.is_some_and(|k| given[k]);
             element.iter().map(of).collect()
         };
@@ -350,15 +531,23 @@ impl Walk<'_, '_, '_> {
             // Of an element in which it did not run the texels say nothing; there stands what another one
             // has.
             let some = ran.iter().position(|&ran| ran);
-            let elements = ran.iter().enumerate().map(|(lane, &ran)| match ran {
-                true => element[lane],
-                false => some.and_then(|some| element[some]),
-            });
-            let elements: Option<Vec<usize>> = elements.collect();
-            let elements = elements.unwrap_or_default();
+            let as_they_lie = of_all && !ran.contains(&false);
+            let mut elements = Vec::new();
+            if let Some(some) = some.filter(|_| !as_they_lie) {
+                let element = |lane: usize| match of_all {
+                    true => lane,
+                    false => element[lane].expect("an element ran there"),
+                };
+                let of_lanes = ran.iter().enumerate();
+                let of_lanes = of_lanes.map(|(lane, &ran)| element(if ran { lane } else { some }));
+                elements = of_lanes.collect();
+            }
             let mut of_the_lanes = |parts: usize| -> Vec<Rc<Data>> {
                 let texels = (0..parts).map(|_| next());
-                texels.map(|of| Rc::new(of.pick(&elements))).collect()
+                match as_they_lie {
+                    true => texels.collect(),
+                    false => texels.map(|of| Rc::new(of.pick(&elements))).collect(),
+                }
             };
             let (mut held, mut cases) = (None, Vec::new());
             match &what {
@@ -504,8 +693,29 @@ impl<'t> Builder<'_, 't, '_, '_> {
     pub(super) fn flag(&mut self, of_lane: impl Fn(usize) -> bool) -> Result<usize, &'static str> {
         let elements = self.elements.as_ref().expect("it has some");
         let flags = elements.lanes.iter().map(|&lane| of_lane(lane)).collect();
-        let raster = self.row(Data::Bool(flags))?;
+        self.flags(Data::Bool(flags))
+    }
+
+    /// The step of this `Bool` for each element.
+    fn flags(&mut self, flags: Data) -> Result<usize, &'static str> {
+        // A device keeps its kernel while elements come and go; the blocks make a new one in each tick.
+        if let Data::Bool(flags) = &flags
+            && !self.for_a_device
+            && let Some(&first) = flags.first()
+            && !flags.contains(&!first)
+        {
+            return self.push(Step::Literal(Scalar::Bool(first)));
+        }
+        let raster = self.row(flags)?;
         self.push(Step::Texel(raster))
+    }
+
+    /// The lanes of the elements among so many, if they lie one after another and all are there.
+    fn in_a_row(&self, many: usize) -> Option<Range<usize>> {
+        let elements = self.elements.as_ref().filter(|of| of.in_order)?;
+        let first = *elements.lanes.first()?;
+        let lanes = first..first + elements.lanes.len();
+        (lanes.end <= many).then_some(lanes)
     }
 
     /// The state of a body that this call in another one calls.
@@ -604,6 +814,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let (body, _) = at;
         if self.bodies[body].state.is_none() || !self.walk.cells.keeps {
             return Ok(None);
+        }
+        // The walk knows more of its elements than whether there are some, and so does a swap after it.
+        if !self.for_a_device {
+            return Err(NO_KERNEL);
         }
         let filled = |of: &Self| {
             of.elements
@@ -713,10 +927,18 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let lanes = elements.lanes;
         // It is there for every round that reads it later.
         let round = std::mem::take(&mut self.round);
-        let held =
-            self.flag(|lane| cell.is_some_and(|cell| cell.active.get(lane) == Some(&true)))?;
+        let in_a_row = cell.and_then(|cell| self.in_a_row(cell.active.len()));
+        let held = match (cell, &in_a_row) {
+            (Some(cell), Some(lanes)) => {
+                self.flags(Data::Bool(cell.active[lanes.clone()].into()))?
+            }
+            _ => self.flag(|lane| cell.is_some_and(|cell| cell.active.get(lane) == Some(&true)))?,
+        };
         let held = self.unless_reset(at, held, false)?;
         let value = match cell {
+            Some(cell) if let Some(lanes) = in_a_row => {
+                self.of_each_element(&cell.data.behind(fields_of(path)).part_of(lanes))?
+            }
             Some(cell) => {
                 // Of an element that has none it is any value.
                 let last = cell.active.len() - 1;

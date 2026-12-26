@@ -133,10 +133,10 @@ struct Current {
     to_look_at: usize,
 }
 
-/// What the blocks say to a raster.
-pub(super) enum InBlocks {
+/// What the blocks say to a raster, or to the elements of a `for-each`.
+pub(super) enum InBlocks<T = Data> {
     /// The texels.
-    Computed(Data),
+    Computed(T),
     /// Some texel needs these expressions outside the delegate, which are not computed yet.
     Needs(Vec<Task>),
     Never,
@@ -419,7 +419,25 @@ impl<'t> Walk<'t, '_, '_> {
         size: Extent,
         traces_all: bool,
     ) -> InBlocks {
-        let ready = &of.ready;
+        match self.given_in_blocks(&of.ready, size, traces_all) {
+            InBlocks::Computed(given) => {
+                let texels =
+                    self.data_of(&of.value, &mut given.into_iter(), size.texels() as usize);
+                InBlocks::Computed(texels)
+            }
+            InBlocks::Needs(tasks) => InBlocks::Needs(tasks),
+            InBlocks::Never => InBlocks::Never,
+        }
+    }
+
+    /// What the blocks compute with the kernel for a raster of this size: the texels, for each value that the
+    /// kernel gives and then for its notes.
+    pub(super) fn given_in_blocks(
+        &mut self,
+        ready: &Ready,
+        size: Extent,
+        traces_all: bool,
+    ) -> InBlocks<Vec<Rc<Data>>> {
         // Every texel needs what such a reader does not give.
         if ready.readers.iter().any(|reader| reader.always) {
             return InBlocks::Never;
@@ -439,11 +457,7 @@ impl<'t> Walk<'t, '_, '_> {
         };
         let left = &mut self.in_blocks;
         match blocks::texels(&ready.kernel, size.sides(), outside, how, left) {
-            Ok(given) => {
-                let mut leaves = given.into_iter().map(Rc::new);
-                let texels = self.data_of(&of.value, &mut leaves, size.texels() as usize);
-                InBlocks::Computed(texels)
-            }
+            Ok(given) => InBlocks::Computed(given.into_iter().map(Rc::new).collect()),
             Err(Refused::Never) => InBlocks::Never,
             Err(Refused::Needs(marks)) => {
                 // The marks of the readers come first. Where a texel needs what one of them does not give, the

@@ -14,6 +14,7 @@ use std::rc::Rc;
 
 use super::each::Arranged;
 use super::formula::Known;
+use super::habit::Habit;
 use super::instances::{Frames, Lanes};
 use super::readback::Held;
 use super::renew::OUTERMOST;
@@ -284,6 +285,8 @@ pub(crate) struct Cells {
     pub(super) stood: BTreeMap<Key, Stood>,
     /// What was found changed each time.
     pub(super) restless: BTreeMap<Key, Restless>,
+    /// What the ticks have found out of the body of each `for-each`. It is no state either.
+    pub(super) habits: BTreeMap<Key, Habit>,
     /// What the ticks have found out of each node of the program. It is no state either.
     pub(super) known: Vec<Known>,
     /// The memory of the instances of the tick before.
