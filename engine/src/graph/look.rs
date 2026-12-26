@@ -18,6 +18,7 @@ pub const THICK: f64 = 2.5;
 const BOX: Colour = Colour(0x2a, 0x2e, 0x36);
 const REGION: Colour = Colour(0x1e, 0x20, 0x25);
 const HEAD: Colour = Colour(0x26, 0x29, 0x30);
+const STATE: Colour = Colour(0x35, 0x3a, 0x45);
 const EDGE: Colour = Colour(0x6d, 0x74, 0x80);
 /// The edge of a form that is no program.
 const FAINT: Colour = Colour(0x42, 0x46, 0x4e);
@@ -166,6 +167,45 @@ pub(super) fn of_a_word(role: Role, kind: Kind) -> Letters {
         Role::Line if kind == Kind::Divider => small(INK),
         Role::Caption | Role::Line | Role::Point | Role::Hole => small(QUIET),
     }
+}
+
+/// The box of a state, or that around several.
+pub(super) fn of_a_state(is_around: bool) -> Ink {
+    let (fill, edge) = match is_around {
+        true => (REGION, FAINT),
+        false => (STATE, EDGE),
+    };
+    Ink {
+        fill: Some(fill),
+        ..Ink::line(edge, 1.0, None)
+    }
+}
+
+/// The name of a state, and what stands in the row of a line.
+pub(super) fn of_a_title() -> Letters {
+    of_a_word(Role::Head, Kind::Form)
+}
+
+pub(super) fn of_a_condition() -> Letters {
+    Letters {
+        colour: INK,
+        ..of_a_word(Role::Line, Kind::Form)
+    }
+}
+
+/// The point at the state with which a `states` begins.
+pub(super) fn of_a_start() -> Ink {
+    Ink::fill(INK)
+}
+
+/// The sign at which one opens a node.
+pub(super) fn of_an_opener() -> Ink {
+    Ink::line(INK, 1.6, None)
+}
+
+/// The arrow of a line, which may lead back to where a state was left.
+pub(super) fn of_an_arrow(is_back: bool) -> Ink {
+    Ink::line(WIRE, 1.2, is_back.then_some([4.0, 3.0]))
 }
 
 /// The number of an effect beside its node.

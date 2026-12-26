@@ -8,16 +8,22 @@
 //! The width of a word follows from its number of characters, as in a font whose characters are all
 //! as wide. No font is read for it, so the same text gives the same graph everywhere.
 
+use super::diagram::Diagram;
+use super::layout::Point;
 use super::look::{SMALL, WIDE};
 use super::{Entry, Kind, Node};
 
 /// How high a line of the head and one of the small words is.
-const LINE: f64 = 18.0;
-const SMALL_LINE: f64 = 14.0;
+pub(super) const LINE: f64 = 18.0;
+pub(super) const SMALL_LINE: f64 = 14.0;
 
 /// From the edge of a node to its words, and between two of them.
 const EDGE: f64 = 10.0;
 const APART: f64 = 12.0;
+/// From the words to the diagram below them.
+const BEFORE: f64 = 6.0;
+/// The room for what opens a node, at the right end of its head.
+pub(super) const OPENER: f64 = 18.0;
 /// The room of the point that stands for a wire.
 const POINT: f64 = 14.0;
 
@@ -63,12 +69,19 @@ pub(super) struct Face {
     pub pins: Vec<Option<f64>>,
     /// How far to the right the inputs with a pin reach.
     pub pinned: f64,
+    /// The diagram in it, if it is open, with its place.
+    pub diagram: Option<(Point, Diagram)>,
 }
 
 /// How many columns a text takes: a character of the wide scripts of East Asia takes two.
 fn columns(text: &str) -> usize {
     let wide = |c: char| matches!(c, '\u{1100}'..='\u{115F}' | '\u{2E80}'..='\u{A4CF}' | '\u{AC00}'..='\u{D7A3}' | '\u{F900}'..='\u{FAFF}' | '\u{FE30}'..='\u{FE6F}' | '\u{FF00}'..='\u{FF60}' | '\u{1F300}'..='\u{1FAFF}');
     text.chars().map(|c| 1 + usize::from(wide(c))).sum()
+}
+
+/// How wide a word of the head is.
+pub(super) fn headline(text: &str) -> f64 {
+    columns(text) as f64 * WIDE
 }
 
 /// How wide a small word is.
@@ -121,7 +134,7 @@ pub(super) fn of(node: &Node) -> Face {
         let base = y - 5.0;
         let head = short(&node.title, LONGEST_VALUE + 12);
         let mut x = EDGE;
-        let wide = columns(&head) as f64 * WIDE;
+        let wide = headline(&head);
         if !head.is_empty() {
             face.put(x, base, Role::Head, head);
             x += wide + APART;
@@ -145,7 +158,7 @@ pub(super) fn of(node: &Node) -> Face {
                 face.pins[k] = Some(x + POINT / 2.0);
                 at += POINT;
             }
-            let reaches = at + columns(&written) as f64 * WIDE;
+            let reaches = at + headline(&written);
             if !written.is_empty() {
                 face.put(at, base, Role::Value, written);
             }
@@ -186,6 +199,17 @@ pub(super) fn of(node: &Node) -> Face {
             Role::Name,
             short(&node.names.join(", "), LONGEST_LINE),
         );
+    }
+    if let Some(machine) = node.opens.as_ref().filter(|_| node.is_open) {
+        let diagram = Diagram::of(machine);
+        y += BEFORE;
+        let at = Point { x: EDGE, y };
+        y += diagram.height;
+        right = right.max(EDGE + diagram.width);
+        face.diagram = Some((at, diagram));
+    }
+    if node.opens.is_some() {
+        right += OPENER;
     }
     face.width = (right + EDGE).max(34.0);
     face.height = y + 5.0;

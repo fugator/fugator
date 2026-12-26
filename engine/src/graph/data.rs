@@ -1,6 +1,7 @@
 //! The graph as data, for a tool that draws it itself or a program that asks what a text has.
 
 use super::layout::Point;
+use super::machine::Machine;
 use super::{Carries, End, Entry, Graph, Layout, Node};
 use crate::json::Json;
 
@@ -68,6 +69,9 @@ fn node(number: usize, of: &Node, layout: &Layout) -> Json {
         ("state", Json::Bool(of.state)),
         ("reads", Json::list(&of.reads, |name| text(name))),
     ];
+    if let Some(machine) = &of.opens {
+        entries.push(("states", states(machine)));
+    }
     if let Some(number) = of.effect {
         entries.push(("effect", Json::Int(number.into())));
     }
@@ -85,6 +89,41 @@ fn node(number: usize, of: &Node, layout: &Layout) -> Json {
         ),
     ]);
     Json::object(entries)
+}
+
+/// The diagram of a `states`: its boxes, each with the number of the one around it, and an arrow for each line, from and
+/// to a box by its number, or `null` where it leads away from all or the text does not say where to. `says` is what the
+/// box does not say of its goal.
+fn states(of: &Machine) -> Json {
+    let number = |of: Option<usize>| of.map_or(Json::Null, count);
+    Json::object([
+        (
+            "boxes",
+            Json::list(&of.states, |state| {
+                Json::object([
+                    ("title", text(&state.title)),
+                    ("in", number(state.around)),
+                    ("from", count(state.range.start)),
+                    ("to", count(state.range.end)),
+                ])
+            }),
+        ),
+        (
+            "arrows",
+            Json::list(&of.lines, |line| {
+                Json::object([
+                    ("of", number(line.from)),
+                    ("goal", number(line.to)),
+                    ("back", Json::Bool(line.is_back)),
+                    ("words", text(&line.words)),
+                    ("says", line.goal.as_deref().map_or(Json::Null, text)),
+                    ("from", count(line.range.start)),
+                    ("to", count(line.range.end)),
+                ])
+            }),
+        ),
+        ("start", number(of.start)),
+    ])
 }
 
 /// An end of a wire: the node, and the number of its input or `null` for its output.
