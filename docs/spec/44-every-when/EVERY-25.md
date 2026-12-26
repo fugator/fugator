@@ -155,6 +155,20 @@ Bekommt sie ein Operator, der sie nicht aufruft, zählt sie nicht, auch nicht ü
   (every-when (= t 1) (weiter summe)))
 ```
 
+```fuga clean value=4,4,4,4,4
+(defop summe [(a Int) (x Int)] -> Int (+ a x))
+(defop nie [(f (Fn [Int Int] Int))] -> Int 3)
+(let [t (+ (prev t 0) 1)
+      z nie]
+  (every-when (= t 1) (+ t (z summe))))
+;; === swap 3
+(defop summe [(a Int) (x Int)] -> Int (+ a (* 10 x)))
+(defop nie [(f (Fn [Int Int] Int))] -> Int 3)
+(let [t (+ (prev t 0) 1)
+      z nie]
+  (every-when (= t 1) (+ t (z summe))))
+```
+
 ```fuga clean value=3,3,3,30,30
 (defop summe [(a Int) (x Int)] -> Int (+ a x))
 (defop erst [(f (Fn [Int Int] Int)) (g (Fn [Int Int] Int))] -> (Fn [Int Int] Int) f)

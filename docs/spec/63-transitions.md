@@ -369,8 +369,8 @@ def goes_to(fn, facts, outer=()):
             given, lost = goes_to(up, facts, outer + (fn.path,))
             elsewhere += lost
             more = [c for c, args in given]
-        elif last and head == 'defop':
-            more = [call.path for call, callee in operator_calls(facts) if callee is up]
+        elif last and any(up is form for form in operators_written(facts)):
+            more = [call.path for call in calls_into(up, facts)]
         else:
             elsewhere.append(q)
             continue
@@ -391,12 +391,13 @@ def lost_fn(facts):
 
 
 def belonging(places, facts):
-    """These places as reached (52-defop) and each fn called there, with what it reaches, also through those."""
+    """These places as reached (52-defop) and each fn, defop and method called there, with what it reaches, also through those."""
+    calls = [(fn, [c for c, args in calls_of_fn(fn, facts) or []]) for fn, owner in facts.notes.get('fns', [])]
+    calls += [(form, [call.path for call in calls_into(form, facts)]) for form in operators_written(facts)]
     inside = reached(places, facts)
     more = True
     while more:
-        more = [fn.path for fn, owner in facts.notes.get('fns', []) if not any(lies_in(fn.path, i) for i in inside)
-                and any(lies_in(c, i) for c, args in calls_of_fn(fn, facts) or [] for i in inside)]
+        more = [form.path for form, at in calls if not any(lies_in(form.path, i) for i in inside) and any(lies_in(c, i) for c in at for i in inside)]
         inside = reached(inside + more, facts)
     return inside
 
@@ -408,9 +409,9 @@ def value_places(b, inside, facts):
     head = node.items[0].text if is_call(node) else None
     if head == 'let':
         return [b.place + (1, 2 * b.index + 1)]
-    if head == 'defop':
-        return [a.path for call, callee in operator_calls(facts) if callee is node and any(lies_in(call.path, i) for i in inside)
-                for name, a in passed(call, node) if name == b.name]
+    if any(node is form for form in operators_written(facts)):
+        return [a.path for call in calls_into(node, facts) if any(lies_in(call.path, i) for i in inside)
+                for a in call.items[1:] if any(p is b for p in parameters_given(a.path, facts)[1])]
     if head == 'fn':
         return [args[b.index] for c, args in calls_of_fn(node, facts)
                 if len(args) > b.index and any(lies_in(c, i) for i in inside)]
