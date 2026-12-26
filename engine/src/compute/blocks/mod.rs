@@ -225,8 +225,8 @@ fn in_blocks<const N: usize>(
         rasters: &rasters,
     };
     let plan = Plan::of(kernel, sides, outside);
-    // Which texels need a mark, no one knows once a round is gone.
-    if plan.has_loops && !notes.is_empty() {
+    // Which texels need a mark that not all of them need, no one knows once a round is gone.
+    if plan.has_loops && plan.to_note > 0 {
         return Err(Refused::Never);
     }
     let count = sides.iter().map(|&side| side as usize).product();

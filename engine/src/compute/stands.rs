@@ -772,6 +772,11 @@ impl Open {
 }
 
 impl Stood {
+    /// How many steps it took to compute it.
+    pub(super) fn steps(&self) -> u64 {
+        self.steps
+    }
+
     /// These lanes end. Whether it stands nowhere else.
     pub(super) fn ends_in(&mut self, lanes: &[bool]) -> bool {
         self.lanes = without(&self.lanes, lanes);

@@ -14,6 +14,10 @@
 //! an element needs of that it knows of itself, as only that can stop the engine (IF-02). So each node that
 //! writes something down gets a [`Step::Mark`] beside its value ([`Builder::marked`]), and a [`Note`] of the
 //! kernel says which elements need it, and gives there what is written down.
+//!
+//! The CPU computes the body of a `for-each` in blocks from such a kernel, too ([`super::habit`] says when), also over a
+//! list, which has a key where a pool has a place. There no value lies on the GPU, and what is not computed yet need not
+//! be there before, as in a raster in blocks ([`super::blocks`]).
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -388,9 +392,8 @@ impl Walk<'_, '_, '_> {
         let Ok(row) = u32::try_from(lanes.len()) else {
             return InBlocks::Never;
         };
-        let kernel = &of.ready.kernel;
-        if kernel.count().saturating_mul(lanes.len()) > MOST_ELEMENTS
-            || !self.is_worth_blocks(kernel, lanes.len())
+        if of.ready.kernel.count().saturating_mul(lanes.len()) > MOST_ELEMENTS
+            || !self.is_worth_blocks(at, &of.ready, lanes.len())
         {
             return InBlocks::Never;
         }

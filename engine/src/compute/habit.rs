@@ -8,12 +8,13 @@
 use super::blocks::as_long_as;
 use super::cells::Key;
 use super::instances::lasts;
+use super::kernel::Ready;
 use super::{Walk, each::Each};
-use crate::kernel::{By, Kernel};
+use crate::kernel::By;
 
 /// How many steps ([`as_long_as`]) the kernel of a body has at least for all elements together: to make it takes about
 /// as long as the walk needs for those.
-const STEPS: usize = 1 << 17;
+const STEPS: usize = 1 << 18;
 
 /// How many elements there are at least for each texel from which on a raster comes in blocks.
 const ELEMENTS: usize = 4;
@@ -22,8 +23,12 @@ const ELEMENTS: usize = 4;
 /// is written down for the elements of all.
 const MOST_KERNELS: usize = 4;
 
-/// In so many ticks the walk looks whether something stands: what one writes down, the next one compares.
+/// In so many ticks the walk looks what stands: what one writes down, the next one compares.
 const TO_LOOK: u32 = 2;
+
+/// What stands in the elements took this part of the steps of their kernel at most: the blocks compute it again, some times
+/// as fast as the walk.
+const THAT_STAND: u64 = 2;
 
 /// For so many ticks the blocks compute a body before the walk looks again, and for so many the walk does at most
 /// before the blocks try again.
@@ -33,8 +38,9 @@ const LONG: u64 = 64;
 /// longer.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Habit {
-    /// How many ticks in a row the walk has looked whether something stands in the elements.
+    /// How many ticks the walk has looked what stands in the elements, and how many steps it took in all of them.
     looked: u32,
+    saved: u64,
     /// Up to this tick the blocks compute the body without another look.
     in_blocks: u64,
     /// How often in a row the blocks could not compute it, and up to which tick they do not try again.
@@ -83,49 +89,57 @@ impl Walk<'_, '_, '_> {
         }
         let may_stand = self.lets_stand && self.typed.stays.in_elements[id];
         let comes = !may_stand || ticks < habit.in_blocks || {
-            let comes = habit.looked >= TO_LOOK && !self.something_stands_in(at);
-            match comes {
-                true => (habit.looked, habit.in_blocks) = (0, ticks + LONG),
-                false => habit.looked = habit.looked.saturating_add(1),
+            let has_looked = habit.looked >= TO_LOOK;
+            match has_looked {
+                true => habit.saved = self.steps_that_stand_in(at),
+                false => habit.looked += 1,
             }
-            comes
+            has_looked
         };
         self.cells.habits.insert(at, habit);
         comes
     }
 
     /// Whether it is worth it that the blocks compute this body for so many elements.
-    pub(super) fn is_worth_blocks(&self, kernel: &Kernel, elements: usize) -> bool {
+    pub(super) fn is_worth_blocks(&self, at: Key, of: &Ready, elements: usize) -> bool {
         let By::Cpu(blocks) = self.turn.by else {
             return false;
         };
-        blocks.for_a_part == 0 || as_long_as(kernel).saturating_mul(elements) >= STEPS
+        let saved = self.cells.habits.get(&at).map_or(0, |habit| habit.saved);
+        blocks.for_a_part == 0
+            || as_long_as(&of.kernel).saturating_mul(elements) >= STEPS
+                && saved.saturating_mul(THAT_STAND) <= of.made.saturating_mul(elements as u64)
     }
 
     /// The blocks could compute the body, or they could not, or it was not worth it.
     pub(super) fn came_as_a_kernel(&mut self, at: Key, did: bool) {
         let ticks = self.cells.ticks;
-        if let Some(habit) = self.cells.habits.get_mut(&at) {
-            habit.refused = if did {
-                0
-            } else {
-                habit.refused.saturating_add(1)
-            };
+        let Some(habit) = self.cells.habits.get_mut(&at) else {
+            return;
+        };
+        if !did {
+            habit.refused = habit.refused.saturating_add(1);
             let more = 1u64.checked_shl(habit.refused).unwrap_or(LONG);
-            habit.walks = if did { 0 } else { ticks + more.min(LONG) };
+            habit.walks = ticks + more.min(LONG);
+            return;
+        }
+        (habit.refused, habit.walks) = (0, 0);
+        if ticks >= habit.in_blocks {
+            (habit.looked, habit.in_blocks) = (0, ticks + LONG);
         }
     }
 
-    /// Whether anything stands in the elements of this `for-each`, also in what they call.
-    fn something_stands_in(&self, at: Key) -> bool {
+    /// How many steps it took to compute what stands in the elements of this `for-each`, also in what they call.
+    fn steps_that_stand_in(&self, at: Key) -> u64 {
+        let mut steps = 0u64;
         let mut inside: Vec<usize> = self.cells.called_at(at).into_iter().collect();
         while let Some(instance) = inside.pop() {
             let range = (instance, 0)..=(instance, usize::MAX);
-            if self.cells.stood.range(range).next().is_some() {
-                return true;
+            for (_, stood) in self.cells.stood.range(range) {
+                steps = steps.saturating_add(stood.steps());
             }
             inside.extend(self.cells.calls(instance).map(|(_, callee)| callee));
         }
-        false
+        steps
     }
 }

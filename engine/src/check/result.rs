@@ -620,7 +620,9 @@ impl Checker<'_, '_> {
             _ => None,
         });
         let loops: Vec<usize> = loops.flatten().copied().collect();
-        if self.places.bodies.is_empty() && loops.is_empty() {
+        // So can the body of a `for-each`.
+        let each = self.scoped.all(|role| matches!(role, Role::ForEach { .. }));
+        if self.places.bodies.is_empty() && loops.is_empty() && each.is_empty() {
             return types;
         }
         let bindings = self.scoped.bindings.iter();
