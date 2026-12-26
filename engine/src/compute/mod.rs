@@ -278,8 +278,10 @@ struct Walk<'t, 'a, 'r> {
     elements: usize,
     /// How many steps the texels that a device computes make at most.
     on_the_device: u64,
-    /// How many more the CPU may make for those that it computes in blocks.
+    /// How many more the CPU may make for those that it computes in blocks, and how many for the elements of a
+    /// `for-each`: what those take, the walk still has for the rasters and loops in them if it computes them after all.
     in_blocks: u64,
+    of_elements: u64,
     /// How many parts of the program the making of the next kernel may look at.
     to_look_at: Cell<usize>,
     /// The calls and the `generate` whose texels had no kernel in this tick, or none that was worth it, each
@@ -365,6 +367,7 @@ pub(crate) fn tick(
         elements: 0,
         on_the_device: 0,
         in_blocks: blocks::MOST_STEPS,
+        of_elements: blocks::MOST_STEPS,
         to_look_at: Cell::new(usize::MAX),
         without_a_kernel: BTreeMap::new(),
         texels: Cell::new(0),

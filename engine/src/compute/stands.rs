@@ -75,6 +75,8 @@ pub(super) struct Stood {
     of_the_tick: Vec<OfTheTick>,
     /// How many steps it took to compute it in all lanes that needed it.
     steps: u64,
+    /// How many ticks had been computed when it was, and not only in a few of its lanes.
+    computed: u64,
 }
 
 /// What an element or a function has read that no place of the program holds.
@@ -524,7 +526,11 @@ impl Walk<'_, '_, '_> {
             self.cells.restless.remove(&at);
         }
         let steps = if open.stands { in_all } else { steps };
-        let stood = self.all_that_stands(at, (open, steps), stood);
+        let computed = match &stood {
+            Some(stood) if open.stands && !is_in_vain => stood.computed,
+            _ => self.cells.ticks,
+        };
+        let stood = self.all_that_stands(at, (open, steps, computed), stood);
         if (is_in_vain || stood.is_none()) && self.does_not_stand(at) {
             return;
         }
@@ -535,7 +541,7 @@ impl Walk<'_, '_, '_> {
     fn all_that_stands(
         &self,
         at: Key,
-        (mut open, steps): (Open, u64),
+        (mut open, steps, computed): (Open, u64, u64),
         before: Option<Stood>,
     ) -> Option<Stood> {
         let (instance, id) = at;
@@ -572,6 +578,7 @@ impl Walk<'_, '_, '_> {
             read,
             of_the_tick: open.of_the_tick,
             steps,
+            computed,
         };
         let Some(mut before) = before else {
             return Some(now);
@@ -772,9 +779,12 @@ impl Open {
 }
 
 impl Stood {
-    /// How many steps it took to compute it.
-    pub(super) fn steps(&self) -> u64 {
-        self.steps
+    /// How many steps it saved in the last of so many ticks: those that it took before, or none if it was computed.
+    pub(super) fn saved(&self, ticks: u64) -> u64 {
+        match self.computed + 1 < ticks {
+            true => self.steps,
+            false => 0,
+        }
     }
 
     /// These lanes end. Whether it stands nowhere else.
@@ -849,6 +859,7 @@ impl Stood {
                 value: self.value,
                 of_the_tick,
                 steps: self.steps,
+                computed: self.computed,
             };
         }
         if before.read.len() > MOST_READ + self.read.len() {
@@ -875,6 +886,7 @@ impl Stood {
             value,
             of_the_tick,
             steps: self.steps,
+            computed: self.computed,
         }
     }
 }

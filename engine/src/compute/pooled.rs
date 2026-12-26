@@ -314,8 +314,8 @@ impl Walk<'_, '_, '_> {
                 device.done += 1;
                 continue;
             }
-            match self.elements_in_blocks(at, &each.given, device, &mut blocked, (lanes, elements))
-            {
+            let of = (&*each.lengths, &**lanes, elements);
+            match self.elements_in_blocks(at, &each.given, device, &mut blocked, of) {
                 InBlocks::Computed(of) => blocked.given.push(Some(of)),
                 InBlocks::Needs(tasks) => {
                     device.outside = tasks;
@@ -355,7 +355,7 @@ impl Walk<'_, '_, '_> {
         given: &[Data],
         device: &OnTheDevice,
         blocked: &mut Blocked,
-        (lanes, elements): (&[usize], Range<usize>),
+        (lengths, lanes, elements): (&[usize], &[usize], Range<usize>),
     ) -> InBlocks<OfABody> {
         let lanes = &lanes[elements.clone()];
         let given: Vec<Cow<'_, Data>> = match &blocked.otherwise {
@@ -393,11 +393,15 @@ impl Walk<'_, '_, '_> {
             return InBlocks::Never;
         };
         if of.ready.kernel.count().saturating_mul(lanes.len()) > MOST_ELEMENTS
-            || !self.is_worth_blocks(at, &of.ready, lanes.len())
+            || !self.is_worth_blocks(at, &of.ready, lengths)
         {
             return InBlocks::Never;
         }
-        match self.given_in_blocks(&of.ready, Extent::of(&[row, 1]), true) {
+        let idle = self.idle_steps(&of.ready, lanes.len());
+        let mut left = self.of_elements;
+        let given = self.given_in_blocks(&of.ready, Extent::of(&[row, 1]), (true, idle), &mut left);
+        self.of_elements = left;
+        match given {
             InBlocks::Computed(texels) => InBlocks::Computed((of, texels)),
             InBlocks::Needs(tasks) => InBlocks::Needs(tasks),
             InBlocks::Never => InBlocks::Never,

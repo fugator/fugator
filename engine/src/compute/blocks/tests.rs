@@ -90,6 +90,7 @@ fn how(threads: usize) -> How {
         threads,
         made: 1 << 40,
         traces_all: true,
+        idle: None,
     }
 }
 

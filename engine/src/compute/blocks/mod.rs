@@ -56,6 +56,10 @@ const FOR_A_TRACED: u64 = 16;
 /// How many steps it is to read a texel of another raster: it can lie anywhere in the memory.
 const READING: u64 = 8;
 
+/// As how many steps one of a round counts that a block of a single texel makes: a loop of few texels is computed for
+/// each of them alone in less time than in a block of many.
+const ALONE: u64 = 32;
+
 /// How many steps are worth a thread of its own: to start one takes as long as some ten thousand.
 const WORTH_A_THREAD: u64 = 1 << 19;
 
@@ -138,6 +142,8 @@ struct Shared<'o, 'k> {
     traces_all: bool,
     /// How many steps may still be made.
     left: AtomicU64,
+    /// As in [`How`].
+    idle: Option<AtomicU64>,
     /// Whether a block has said [`Refused::Never`].
     never: AtomicBool,
     /// What the blocks need. One that needs something keeps none of the others from being computed, so that
@@ -188,6 +194,9 @@ pub(super) struct How {
     pub(super) made: u64,
     /// Whether it may take long to find out what a texel needs, or the walk goes on then.
     pub(super) traces_all: bool,
+    /// How many steps the rounds of its loops may make at most beyond those that they took if each texel that is
+    /// still in a loop was computed alone. None: as many as they do.
+    pub(super) idle: Option<u64>,
 }
 
 /// The texels of a raster with these sides, for each value that the kernel gives. All texels may make no more
@@ -276,6 +285,7 @@ fn in_blocks<const N: usize>(
         traces_all: how.traces_all,
         parts: Mutex::new(parts),
         left: AtomicU64::new(*left),
+        idle: how.idle.map(AtomicU64::new),
         never: AtomicBool::new(false),
         needed: Mutex::new(vec![None; kernel.asks().len()]),
     };
@@ -422,14 +432,46 @@ impl<'o> Shared<'o, '_> {
     /// Takes so many steps from those that may be made. Where there are not as many, none is left for the
     /// other rasters of the tick either, whichever block came last.
     fn make(&self, steps: u64) -> Result<(), Refused> {
-        let order = Ordering::Relaxed;
-        let before = self
-            .left
-            .update(order, order, |left| left.saturating_sub(steps));
-        match before >= steps {
-            true => Ok(()),
-            false => Err(Refused::Never),
+        take(&self.left, steps)
+    }
+}
+
+/// Takes so many steps from these, or all if there are not as many.
+fn take(from: &AtomicU64, steps: u64) -> Result<(), Refused> {
+    let order = Ordering::Relaxed;
+    let before = from.update(order, order, |left| left.saturating_sub(steps));
+    match before >= steps {
+        true => Ok(()),
+        false => Err(Refused::Never),
+    }
+}
+
+/// How many steps more the rounds of a block have made than its texels took alone ([`How::idle`]).
+#[derive(Default)]
+struct Idle {
+    now: i64,
+    /// The most it ever was: rounds in which many texels are pay for later ones with few.
+    most: i64,
+}
+
+impl Idle {
+    /// Counts a round of so many steps, in which so many of `N` texels are. What it comes to does not hang on which
+    /// block is faster.
+    fn round<const N: usize>(
+        &mut self,
+        from: &AtomicU64,
+        steps: u64,
+        running: &Lanes<bool, N>,
+    ) -> Result<(), Refused> {
+        let texels = running.iter().filter(|&&is_in| is_in).count() as u64;
+        let alone = steps * texels * ALONE.min(N as u64) / N as u64;
+        self.now += steps as i64 - alone as i64;
+        let more = self.now - self.most;
+        if more <= 0 {
+            return Ok(());
         }
+        self.most = self.now;
+        take(from, more as u64)
     }
 }
 
@@ -513,6 +555,8 @@ impl<'a, const N: usize> Block<'a, N> {
         let (mut at, mut before) = (0, 0);
         // To say which texels need its marks takes about as long as to compute them.
         let mut made = plan.to_note as u64 * step;
+        // How many of them came before the round that is computed.
+        let (mut idle, mut earlier) = (Idle::default(), 0);
         while at < steps.len() {
             made += PASSING;
             let (pass, any) = &passes[plan.guard[at]];
@@ -528,6 +572,7 @@ impl<'a, const N: usize> Block<'a, N> {
                         registers.put(state, &value, &running);
                     }
                     loops.push(Open { running });
+                    earlier = made;
                 }
                 Step::While(begin, condition) => {
                     let holds = &registers.bools[plan.registers[*condition].number];
@@ -536,6 +581,7 @@ impl<'a, const N: usize> Block<'a, N> {
                     if !around.running.contains(&true) {
                         loops.pop();
                         at = plan.ends[*begin];
+                        earlier = made;
                     }
                 }
                 Step::Next(begin, _) => {
@@ -556,8 +602,12 @@ impl<'a, const N: usize> Block<'a, N> {
                     for (state, value, on) in &updates {
                         registers.put(*state, value, on);
                     }
+                    if let Some(of_all) = &shared.idle {
+                        idle.round(of_all, made - earlier, running)?;
+                    }
                     shared.make(made)?;
                     before += std::mem::take(&mut made);
+                    earlier = 0;
                     at = *begin;
                 }
                 Step::State(..) | Step::After(..) | Step::With(..) | Step::Give(..) => {}

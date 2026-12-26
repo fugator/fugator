@@ -419,7 +419,10 @@ impl<'t> Walk<'t, '_, '_> {
         size: Extent,
         traces_all: bool,
     ) -> InBlocks {
-        match self.given_in_blocks(&of.ready, size, traces_all) {
+        let mut left = self.in_blocks;
+        let given = self.given_in_blocks(&of.ready, size, (traces_all, None), &mut left);
+        self.in_blocks = left;
+        match given {
             InBlocks::Computed(given) => {
                 let texels =
                     self.data_of(&of.value, &mut given.into_iter(), size.texels() as usize);
@@ -431,12 +434,13 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// What the blocks compute with the kernel for a raster of this size: the texels, for each value that the
-    /// kernel gives and then for its notes.
+    /// kernel gives and then for its notes. The last two of [`How`], and how many steps are left, are the caller's.
     pub(super) fn given_in_blocks(
-        &mut self,
+        &self,
         ready: &Ready,
         size: Extent,
-        traces_all: bool,
+        (traces_all, idle): (bool, Option<u64>),
+        left: &mut u64,
     ) -> InBlocks<Vec<Rc<Data>>> {
         // Every texel needs what such a reader does not give.
         if ready.readers.iter().any(|reader| reader.always) {
@@ -454,8 +458,8 @@ impl<'t> Walk<'t, '_, '_> {
             },
             made: ready.made,
             traces_all,
+            idle,
         };
-        let left = &mut self.in_blocks;
         match blocks::texels(&ready.kernel, size.sides(), outside, how, left) {
             Ok(given) => InBlocks::Computed(given.into_iter().map(Rc::new).collect()),
             Err(Refused::Never) => InBlocks::Never,

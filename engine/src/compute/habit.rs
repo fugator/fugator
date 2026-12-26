@@ -26,8 +26,8 @@ const MOST_KERNELS: usize = 4;
 /// In so many ticks the walk looks what stands: what one writes down, the next one compares.
 const TO_LOOK: u32 = 2;
 
-/// What stands in the elements took this part of the steps of their kernel at most: the blocks compute it again, some times
-/// as fast as the walk.
+/// What stands in the elements saves this part of the steps of their kernel at most: the blocks compute it again, but
+/// each step in less time than the walk.
 const THAT_STAND: u64 = 2;
 
 /// For so many ticks the blocks compute a body before the walk looks again, and then twice as long each time: a look
@@ -39,7 +39,7 @@ const LONG: u64 = 64;
 /// longer.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Habit {
-    /// How many ticks the walk has looked what stands in the elements, and how many steps it took in all of them.
+    /// How many ticks the walk has looked what stands in the elements, and how many steps that saved in the last one.
     looked: u32,
     saved: u64,
     /// Up to this tick the blocks compute the body without another look, and how often in a row a look has said so.
@@ -66,15 +66,14 @@ impl Walk<'_, '_, '_> {
             || each.is_over_events()
             || self.typed.units.contains(&id)
             || self.typed.stays.acts[id]
-            || self.in_blocks == 0
+            || self.of_elements == 0
             // Else the next tick that the walk computes would stop.
             || !self.has_room_for(id, elements)
             || without.is_some_and(|&without| elements as u128 <= without)
         {
             return false;
         }
-        // At any price.
-        if blocks.for_a_part == 0 {
+        if self.at_any_price() {
             return true;
         }
         let has_state = self.scoped.state_of_elements[id] || self.cells.keeps;
@@ -96,7 +95,7 @@ impl Walk<'_, '_, '_> {
         let comes = !may_stand || ticks < habit.in_blocks || {
             let has_looked = habit.looked >= TO_LOOK;
             match has_looked {
-                true => habit.saved = self.steps_that_stand_in(at),
+                true => habit.saved = self.steps_saved_in(at),
                 false => habit.looked += 1,
             }
             has_looked
@@ -105,15 +104,28 @@ impl Walk<'_, '_, '_> {
         comes
     }
 
-    /// Whether it is worth it that the blocks compute this body for so many elements.
-    pub(super) fn is_worth_blocks(&self, at: Key, of: &Ready, elements: usize) -> bool {
-        let By::Cpu(blocks) = self.turn.by else {
-            return false;
-        };
+    /// Whether the blocks compute what they compute in any case.
+    fn at_any_price(&self) -> bool {
+        matches!(&self.turn.by, By::Cpu(blocks) if blocks.for_a_part == 0)
+    }
+
+    /// Whether it is worth it that the blocks compute this body, whose elements lie in lanes around of these lengths,
+    /// each with a kernel like this one.
+    pub(super) fn is_worth_blocks(&self, at: Key, of: &Ready, lengths: &[usize]) -> bool {
+        let elements: usize = lengths.iter().sum();
+        let kernels = lengths.iter().filter(|&&length| length > 0).count();
         let saved = self.cells.habits.get(&at).map_or(0, |habit| habit.saved);
-        blocks.for_a_part == 0
-            || as_long_as(&of.kernel).saturating_mul(elements) >= STEPS
+        self.at_any_price()
+            || as_long_as(&of.kernel).saturating_mul(elements) >= STEPS.saturating_mul(kernels)
                 && saved.saturating_mul(THAT_STAND) <= of.made.saturating_mul(elements as u64)
+    }
+
+    /// How many steps the blocks may make in vain for so many elements ([`super::blocks::How`]). The walk computes a long
+    /// loop of few elements for each of them alone, so that the blocks can take many times as long as it. What
+    /// they have made up to then is as much as half of what all take without their loops.
+    pub(super) fn idle_steps(&self, of: &Ready, elements: usize) -> Option<u64> {
+        let all = as_long_as(&of.kernel).saturating_mul(elements) as u64;
+        (!self.at_any_price()).then_some(all / 2)
     }
 
     /// The blocks could compute the body, or they could not, or it was not worth it.
@@ -129,6 +141,8 @@ impl Walk<'_, '_, '_> {
             habit.walks = ticks + more.min(LONG);
             return;
         }
+        #[cfg(test)]
+        tests::IN_BLOCKS.set(tests::IN_BLOCKS.get() + 1);
         (habit.refused, habit.walks) = (0, 0);
         if ticks >= habit.in_blocks {
             habit.looked = 0;
@@ -138,17 +152,88 @@ impl Walk<'_, '_, '_> {
         }
     }
 
-    /// How many steps it took to compute what stands in the elements of this `for-each`, also in what they call.
-    fn steps_that_stand_in(&self, at: Key) -> u64 {
+    /// How many steps the walk has saved in the last tick by what stands in the elements of this `for-each`, also in
+    /// what they call.
+    fn steps_saved_in(&self, at: Key) -> u64 {
         let mut steps = 0u64;
         let mut inside: Vec<usize> = self.cells.called_at(at).into_iter().collect();
         while let Some(instance) = inside.pop() {
             let range = (instance, 0)..=(instance, usize::MAX);
             for (_, stood) in self.cells.stood.range(range) {
-                steps = steps.saturating_add(stood.steps());
+                steps = steps.saturating_add(stood.saved(self.cells.ticks));
             }
             inside.extend(self.cells.calls(instance).map(|(_, callee)| callee));
         }
         steps
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use fugator::kernel::Blocks;
+    use fugator::{Outcome, Program, Recording, run_in_blocks};
+
+    thread_local! {
+        /// How often the blocks have computed the elements of a `for-each` on this thread.
+        pub(super) static IN_BLOCKS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// How often in so many ticks the blocks compute a `for-each`.
+    fn in_blocks(ticks: usize, each: &str) -> usize {
+        let text = format!(
+            "(defop swings [(x Int) (t Float)] -> Float (smooth (sin (* t (float x))) 0.3))
+             (defop goes-round [(x Int) (n Int) (rounds Int)] -> Float
+               (float (fold 0 (range rounds) (fn [a k] (mod (+ (* a 7) k n x) 101)))))
+             (let [n (+ (prev n 0) 1) t (float n)] {each})"
+        );
+        IN_BLOCKS.set(0);
+        let outcome = run_in_blocks(
+            &Program::new(&text),
+            &Recording::ticks(ticks),
+            Blocks::default(),
+        );
+        let gives = matches!(outcome, Outcome::Values { .. });
+        assert!(gives, "{each}: {outcome:?}");
+        IN_BLOCKS.get()
+    }
+
+    /// The blocks compute many elements in which there is much to do, as soon as the walk has looked what stands in
+    /// them, and nothing else.
+    #[test]
+    fn the_blocks_compute_what_is_worth_it() {
+        let ticks = 9;
+        for each in [
+            "(for-each [x (range 4000)] (swings x t))",
+            "(for-each [x (range 4000)] (* (sin (* t (float x))) (cos t)))",
+            "(for-each [x (range 4000)] (+ (swings x t) (goes-round x n 9)))",
+            "(for-each [x (range 4000)] (+ (swings x t) (if (< x 99) (goes-round x n 300) 0.0)))",
+        ] {
+            let of = in_blocks(ticks, each);
+            assert!((ticks - 3..=ticks).contains(&of), "{each}: {of}");
+        }
+        for each in [
+            // Few elements, or little to do.
+            "(for-each [x (range 400)] (swings x t))",
+            "(for-each [x (range 4000)] (+ x n))",
+            // Most of it stands.
+            "(for-each [x (range 4000)] (+ (goes-round x 1 9) t))",
+            // They act, or have no kernel.
+            "(for-each [x (range 4000)] (do (when (< x n) (send x -> p)) (swings x t)))",
+            "(for-each [x (range 4000)] (if (< 0.0 (swings x t)) \"a\" \"b\"))",
+            // A long loop that only one of them needs.
+            "(for-each [x (range 4000)] (+ (swings x t) (if (= x 9) (goes-round x n 3000) 0.0)))",
+        ] {
+            assert_eq!(in_blocks(ticks, each), 0, "{each}");
+        }
+    }
+
+    /// Four lanes around with a kernel each, of which three have hardly an element.
+    #[test]
+    fn elements_in_unlike_many_lanes_are_worth_it_together() {
+        let each = "(for-each [k (range 4)] (sum (for-each [x (range (if (= k (mod n 4)) 9000 1))]
+                      (* (sin (* t (float x))) (cos (+ t (float x)))))))";
+        assert!(in_blocks(9, each) > 3);
     }
 }
