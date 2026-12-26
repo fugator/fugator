@@ -67,6 +67,26 @@ fn blocks_give_what_the_body_gives() {
     most_give_values(outcomes.collect());
 }
 
+/// EFFECT-16, LET-05: what an element does beside giving a value happens in each way, in the same order.
+#[test]
+fn elements_have_their_effects() {
+    for body in [
+        "(do (send x -> p) (+ x 1))",
+        "(do (sequence (send x -> p) (wait 0.02) (send (* 10 x) -> p)) 0)",
+        "(if (= (mod x 2) 0) (do (when (< x n) (send n -> p)) x) (* 2 x))",
+        "(let [h (+ (prev h x) (do (send n -> p) x))] h)",
+        "(reset-when (= n 3) (send x -> p) x)",
+        "(every-when (= n 3) (send x -> p) x)",
+    ] {
+        let text =
+            format!("(let [n (+ (prev n 0) 1)] (for-each [x (range (mod (* 3 n) 5))] {body}))");
+        let Outcome::Values { ticks, .. } = every_way(&text, 9) else {
+            panic!("{text}: no values");
+        };
+        assert!(ticks.iter().any(|tick| !tick.effects.is_empty()), "{text}");
+    }
+}
+
 /// SWAP-01: another version takes over the state that the blocks have written down, and the walk what they have.
 #[test]
 fn another_version_finds_the_state() {

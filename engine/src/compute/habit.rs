@@ -65,6 +65,7 @@ impl Walk<'_, '_, '_> {
             || elements / kernels < blocks.from
             || each.is_over_events()
             || self.typed.units.contains(&id)
+            || self.typed.stays.acts[id]
             || self.in_blocks == 0
             // Else the next tick that the walk computes would stop.
             || !self.has_room_for(id, elements)
