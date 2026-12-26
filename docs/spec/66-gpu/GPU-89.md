@@ -4,14 +4,14 @@ id: GPU-89
 title: "append holt einen Pool der GPU nur über readback"
 status: proposed
 decisions:
-  - "[[ADR-0174]]"
+  - "[[ADR-0175]]"
 diagnostic: E-GPU-19
 ---
 # GPU-89 append holt einen Pool der GPU nur über readback
 
 > Einen Pool auf der GPU ohne `readback` mit `append` an eine Sammlung auf der CPU zu hängen ist ein Fehler, `E-GPU-19`.
 
-Antwort auf einer Karte ([[ADR-0174]]). `append` rechnet auf der CPU, wenn sein Ziel dort liegt, und zurück geht es nur über `readback` ([[GPU-11]]), den der Compiler nie von selbst einfügt ([[GPU-09]]). Der Fehler steht am `append`, und die Meldung nennt den Ausweg ([[GPU-10]]):
+Antwort auf einer Karte ([[ADR-0175]]). `append` rechnet auf der CPU, wenn sein Ziel dort liegt, und zurück geht es nur über `readback` ([[GPU-11]]), den der Compiler nie von selbst einfügt ([[GPU-09]]). Der Fehler steht am `append`, und die Meldung nennt den Ausweg ([[GPU-10]]):
 
 ```fuga finding=E-GPU-19@2
 (let [funken (pool Int :capacity 2 :init (fn [i] 5))]
