@@ -49,14 +49,15 @@ pub(super) fn without<'t>(tree: &Tree<'t>) -> Tree<'t> {
     })
 }
 
-/// The names that the text gives itself: in a `let`, as a parameter, in a pattern, and on the top level with what stands in
-/// a form there, such as a case.
+/// The names that the text gives itself: in a `let`, as a parameter, in a pattern, and in its definitions and declarations
+/// with their cases.
 fn own<'t>(tree: &Tree<'t>) -> HashSet<&'t str> {
     let meanings = Meanings::of(tree);
     let nodes = 0..tree.nodes().len();
     let binders = nodes.filter(|&node| meanings.slot(node) == Slot::Binder);
     let forms = tree.tops().iter();
-    let forms = forms.filter(|&&top| tree.head(top) != Some("use"));
+    let forms =
+        forms.filter(|&&top| meanings.slot(top) == Slot::Form && tree.head(top) != Some("use"));
     let named = forms.flat_map(|&top| tree.children(top).get(1..).unwrap_or(&[]));
     let named = named.filter(|&&of| tree.bracket(of).is_none());
     let cases = tree.tops().iter();
