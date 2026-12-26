@@ -788,8 +788,8 @@ impl Host for Stage<'_, '_, '_> {
         self.speakers.plays(output, tick);
     }
 
-    fn shines(&mut self, lights: &[(&str, Levels)]) {
-        let told = self.network.now().shines(lights);
+    fn shines(&mut self, lamps: Vec<Falls>, lights: &[(&str, Levels)]) {
+        let told = self.network.now().gives(lamps, lights);
         self.tell_all(told);
     }
 

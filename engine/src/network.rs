@@ -251,7 +251,10 @@ impl Network {
             let mut devices = devices.iter();
             devices.all(|of| of.name != *name || planned(of).is_none())
         });
-        let mut told: Vec<_> = closed.map(|name| is_now(name, State::Closed)).collect();
+        let closed = closed.map(|name| is_now(name, State::Closed));
+        // What became of the devices until now stands before that.
+        let mut told: Vec<_> = std::mem::take(&mut self.untold);
+        told.extend(closed);
         before.retain(|open| devices.contains(&open.of));
         self.missed.clear();
         for of in devices {
@@ -411,9 +414,16 @@ impl Network {
         self.light.falls = falls.collect();
     }
 
+    /// The program has given these lamps something, or has not, and lets them stand so. Both come at once: whoever keeps the
+    /// light would else show the one without the other.
+    pub(crate) fn gives(&mut self, lamps: Vec<Falls>, lights: &[(&str, Levels)]) -> Vec<Told> {
+        self.falls_back(lamps);
+        self.shines(lights)
+    }
+
     /// Lets the lamps stand so, but for what they fall back to, and sends the light that is due; says of a device that
     /// it cannot be sent to. Of two with one name the first counts.
-    pub(crate) fn shines(&mut self, lights: &[(&str, Levels)]) -> Vec<Told> {
+    fn shines(&mut self, lights: &[(&str, Levels)]) -> Vec<Told> {
         self.light.at = self.begun.elapsed();
         let lights = lights.iter().rev();
         self.light.levels = lights
@@ -1015,6 +1025,30 @@ mod tests {
             let told = std::mem::take(&mut network.untold);
             assert_eq!(told.len(), usize::from(!has_ended), "{told:?}");
         }
+    }
+
+    /// What became of a device while the program hung stands before that a new version does not have it.
+    #[test]
+    fn a_device_that_is_closed_is_not_told_of_afterwards() {
+        let (device, mut network, asker) = asked();
+        assert!(network.shines(&[("s", [2; 512])]).is_empty());
+        std::thread::sleep(LATE);
+        answers(&device, asker);
+        let begun = Instant::now();
+        while network.untold.is_empty() {
+            assert!(begun.elapsed() < Duration::from_secs(5));
+            network.goes_on();
+        }
+        let told = network.opens(&[]);
+        let states: Vec<_> = told
+            .iter()
+            .map(|of| match of {
+                Told::Device { state, .. } => state,
+                of => panic!("{of:?}"),
+            })
+            .collect();
+        assert!(matches!(states[..], [State::Open(_), State::Closed]));
+        assert!(network.comes_in().1.is_empty());
     }
 
     /// LIGHT-06: Art-Net without an address goes to a device once it has answered that it takes the universe.

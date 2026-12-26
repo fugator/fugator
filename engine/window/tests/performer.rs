@@ -1,6 +1,7 @@
 //! A program that performs beside a window. What it gives is not stated here (AGENTS.md rule 30): it is held against a
 //! rehearsal of the recording (ZS-10).
 
+use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -12,6 +13,7 @@ use fugator::command::{self, Opened, Opens, State, Told, in_short};
 use fugator::files::Watched;
 use fugator::kernel::{Device, Given, Kernel, Outside, Refusal};
 use fugator::keys::Stroke;
+use fugator::lighting::Lighting;
 use fugator::media::Media;
 use fugator::mode::Mode;
 use fugator::picture::Picture;
@@ -35,6 +37,8 @@ const PATIENCE: Duration = Duration::from_secs(20);
 struct Performance {
     folder: PathBuf,
     call: Call,
+    /// As the window has it.
+    lighting: Lighting,
     performer: Performer,
     woken: Receiver<()>,
     news: Vec<News>,
@@ -87,13 +91,15 @@ impl Performance {
             std::fs::write(folder.join("foto.png"), photo.unwrap().png()).unwrap();
         }
         let (wake, woken) = channel();
-        let performer = Performer::of(&call, parts, move || {
+        let lighting = Lighting::default();
+        let performer = Performer::of(&call, parts, &lighting, move || {
             let _ = wake.send(());
         });
         let performer = performer.unwrap();
         Performance {
             folder,
             call,
+            lighting,
             performer,
             woken,
             news: Vec::new(),
@@ -404,7 +410,10 @@ fn what_cannot_begin_says_why() {
         confirm: false,
         mode: Mode::Develop,
     };
-    let problem = |call: &Call| Performer::of(call, Parts::default(), || {}).err().unwrap();
+    let problem = |call: &Call| {
+        let performer = Performer::of(call, Parts::default(), &Lighting::default(), || {});
+        performer.err().unwrap()
+    };
     assert!(problem(&call).contains("a.fuga"));
     std::fs::write(&call.program, PROGRAM).unwrap();
     std::fs::write(folder.join("b"), "").unwrap();
@@ -543,4 +552,65 @@ fn a_wall_without_new_pictures_falls_back() {
         performance.performer.shows().is_none() && performance.performer.shows_again().is_none()
     );
     performance.closed();
+}
+
+/// FILE-66: while someone rehearses, the picture of a file that the wall falls back to is read anew when it changes, also
+/// where the program has ended.
+#[test]
+fn a_still_is_read_anew_when_its_file_changes() {
+    let parts = Parts {
+        media: Some(files),
+        ..Parts::default()
+    };
+    let program =
+        "(Venue saal (Output wand :display 1 :fallback [:last-frame 0.1 (still \"foto.png\")]))\n1";
+    let performance = Performance::in_mode(Mode::Rehearsal, "still", program, true, parts);
+    let other = "(generate (rel 1.0) (fn [p] (- 1.0 p.uv.x)))";
+    let [first, second] = [PHOTO, other].map(|of| rehearsed(of, 1).remove(0).unwrap());
+    shown_until(&performance.performer, &first.rgba());
+    performance.saves("(");
+    std::fs::write(performance.folder.join("foto.png"), second.png()).unwrap();
+    shown_until(&performance.performer, &second.rgba());
+    performance.closed();
+}
+
+/// FALLBACK-04: the light goes on also where the window has left the program, until it is closed itself.
+#[test]
+fn the_light_goes_on_without_the_program() {
+    let receiver = {
+        let begun = Instant::now();
+        loop {
+            match UdpSocket::bind(("127.0.0.1", 5568)) {
+                // The tests of the engine hear light there too.
+                Err(_) if begun.elapsed() < PATIENCE => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                bound => break bound.unwrap(),
+            }
+        }
+    };
+    receiver.set_read_timeout(Some(PATIENCE)).unwrap();
+    // The first channel of the next packet for universe 77 of which this holds.
+    let next = |holds: fn(u8, bool) -> bool| {
+        let begun = Instant::now();
+        let mut packet = [0; 1000];
+        loop {
+            assert!(begun.elapsed() < PATIENCE, "it did not come");
+            receiver.recv(&mut packet).unwrap();
+            let is_last = packet[112] == 0x40;
+            if packet[113..115] == [0, 77] && holds(packet[126], is_last) {
+                break;
+            }
+        }
+    };
+    let lamps = "(DmxOut s :universe 77 :address \"127.0.0.1\" :in ";
+    let program =
+        format!("{lamps}[(a Int :at 1 :fallback [:hold 0.3 (value 4)])])\n(output s.a 200)");
+    let performance = Performance::of("light", &program);
+    next(|level, _| level == 200);
+    let lighting = performance.lighting.clone();
+    performance.closed();
+    next(|level, is_last| level == 4 && !is_last);
+    drop(lighting);
+    next(|_, is_last| is_last);
 }

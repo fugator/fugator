@@ -151,6 +151,10 @@ impl Lights {
                     Shown::Last | Shown::Still(_) | Shown::Black => None,
                 };
                 steps.push(Step { shows, lasts });
+                // What stands behind one without an end never shines (FALLBACK-03).
+                if lasts.is_none() {
+                    break;
+                }
             }
             let outside = &version.scoped.outside;
             let entry = outside.lamp(device, entry);

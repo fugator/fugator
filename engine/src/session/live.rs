@@ -200,8 +200,7 @@ pub(crate) fn play<'v>(
             host.lacks(k, &format!("{} {}", devices[of].name, late.line()));
         }
         let lights = session.lights(&version, end - 1);
-        host.falls_back(session.lights.falls());
-        host.shines(&lights);
+        host.shines(session.lights.falls(), &lights);
         let Out { told, heard } = out.unwrap_or_default();
         for (output, tick) in heard {
             host.sounds(&output, tick);
