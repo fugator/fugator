@@ -3068,3 +3068,5 @@
 ["(let [x (raise \"x\")] (sequence x))", "what is missing in a step lies outside of the sequence (FAIL-02, #754)"]
 ["(defisland i :tick 60 :in [(x Weekday :init (Sunday))] :out [(y Weekday :init (Monday))] (send x -> y))\n(port i y)\n;; @ 1 i x (Friday)", "an input takes a value of an enum of the library from a line, too (PORT-17, #754)"]
 ["(defisland i :tick 60 :out [(y Error)] (send (Error :text \"b\" :unfinished false) -> y))\n(port i y :init (Error :text \"a\" :unfinished false))", "a port carries a record of the library, too (PORT-17, #754)"]
+["(let [s (raise \"a\") f (fn [p] (+ (float _) (float s)))]\n  (catch (generate (vox 2 1 1) f)))", "a kernel with a hole: the function has no value for a name that it misses from outside, and that says why (FAIL-19, FAIL-02, GPU-20, #754)"]
+["(defrecord Vec2 (x Int))\n(let [g (fn [Vec2 [Vec2 b]] b)] (g 1 (pair 2 3)))", "a parameter and a name in a vector that takes a pair apart are one name twice, whatever the program defines (FN-07, DATA-06, #876)"]

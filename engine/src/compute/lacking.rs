@@ -140,16 +140,11 @@ impl<'t> Walk<'t, '_, '_> {
             && !matches!(self.scoped.roles[node], Role::Fade { .. })
     }
 
-    /// What such a call computes outside its kernel.
+    /// What such a call computes outside its kernel, a function that it gets among it.
     pub(super) fn beside_the_kernel(&self, node: usize) -> Vec<usize> {
         match &self.scoped.roles[node] {
-            Role::Generate { size, .. } => vec![*size],
-            Role::Draw(drawing) => {
-                let bodies: Vec<usize> = drawing.bodies().collect();
-                let mut parts = drawing.parts();
-                parts.retain(|part| !bodies.contains(part));
-                parts
-            }
+            Role::Generate { size, delegate } => vec![*size, *delegate],
+            Role::Draw(drawing) => drawing.parts(),
             Role::ForEach { pairs, .. } => {
                 pairs.iter().map(|&(_, collection)| collection).collect()
             }
