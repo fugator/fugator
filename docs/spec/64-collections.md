@@ -530,14 +530,15 @@ def nobody_knows(node, facts):
 POOLS = {'pool', 'gpu-pool', 'either-pool'}
 
 
-def kinds_of(node, facts, seen=()):
+def kinds_of(node, facts, seen={}):
     """The kinds a collection here may have, 'list', 'seq', 'pool', 'gpu-pool' or, beside a hole behind :domain, 'either-pool', as
-    far as the text shows them; None where it does not, and nothing where each may come (nobody_knows)."""
+    far as the text shows them; None where it does not, and nothing where each may come (nobody_knows). seen gives the
+    kinds of the places that a circle leads back to."""
     if node.path in seen:
-        return {None}
+        return seen[node.path]
     if nobody_knows(node, facts):
         return set()
-    seen += (node.path,)
+    seen = {**seen, node.path: {None}}
     if isinstance(node, Seq) and node.open == '[':
         return {'list'}
     if is_name(node):
@@ -561,7 +562,8 @@ def kinds_of(node, facts, seen=()):
     if head in ('filter', 'append') and args:
         return kinds_of(args[0], facts, seen) or ({'list'} if head == 'append' else set())      # to a Seq nothing is appended (COLL-65)
     if head == 'prev' and len(args) == 2:
-        return {'list' if k == 'seq' else k for k in kinds_of(args[1], facts, seen)}
+        begins = {'list' if k == 'seq' else k for k in kinds_of(args[1], facts, seen)}
+        return begins | (kinds_of(args[0], facts, dict.fromkeys((*seen, node.path), begins)) if begins & POOLS else set())
     if head == 'if':
         return set().union(*(kinds_of(b, facts, seen) for b in args[1:]))
     if head == 'let':
@@ -594,6 +596,20 @@ def pool_kinds(facts):
 
 
 POOL_KINDS.append(pool_domain)
+
+
+def on_one_side(original):
+    """The type of a prev as before. The model stops where its start value lies on one side and what it writes can lie on
+    the other (NR-247)."""
+    def typed(node, t):
+        begins, kinds = kinds_of(node.items[2], t.facts), kinds_of(node, t.facts)
+        if len(begins) == 1 and {'pool', 'gpu-pool'} <= kinds:
+            leave_open(t.facts, 'NR-247', f'der Pool im prev in Zeile {node.line} wechselt zwischen CPU und GPU')
+        return original(node, t)
+    return typed
+
+
+TYPERS['prev'] = on_one_side(TYPERS['prev'])
 
 
 def fixed_length(node, facts, seen=(), unknown=None, lone=math.inf):
@@ -808,6 +824,8 @@ Den Typ eines `prev` gibt sein Startwert ([[PREV-07]]); hier ist der innere `for
 ![[COLL-21]]
 
 ![[NR-62]]
+
+![[NR-247]]
 
 ![[COLL-64]]
 
