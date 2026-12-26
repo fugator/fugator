@@ -92,7 +92,7 @@ Was `merge` ergibt, hat für den Prüfer des Modells jeden Typ ([[73-library]]).
 
 Was ein Loch noch sagen wird, können Events sein oder nicht ([[TYPE-35]]); dann hat das `prev` keinen Befund:
 
-```fuga finding=W-ZUSTAND-03@2 value=_,_ unfinished=2
+```fuga finding=W-ZUSTAND-03@2 value=_,_ unfinished=2,2
 (defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
 (prev (fold _ (port takt e) (fn [a x] a)) _)
 ```
