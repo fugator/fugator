@@ -25,6 +25,10 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
 - what fails in a tick and what catches it, such as `raise`, `try` and `Result`, and what a program gives beside a
   hole `_` (`88-failure`; #754);
 - the operators of another language, `delay` among them (`89-native`; #755);
+- the machines of `states` (`94-states`; #812), a `Timeline` (`95-timeline`; #813), lettering (`96-lettering`; #828)
+  and stereo (`97-stereo`; #829);
+- what a swap takes over of a value on the GPU (`69-swap`, SWAP-58 to SWAP-65; #703), and what a `Moved` or a `Keep`
+  tells it (SWAP-35 to SWAP-52, SWAP-56, SWAP-67; #827);
 - the clock of the computer and the time zone in which it stands (`74-time`, TIME-22, TIME-23; #733): what
   `wall-clock` shows, only a line of a script or one that comes in while a program plays says so far.
 
@@ -114,9 +118,9 @@ list of its entries, in the order in which their keys first came (DATA-14), and 
 over the maps of all lanes at once and compares their keys by a number for each (`src/compute/maps.rs`). None of these
 functions has a kernel but `pair`. A vector that takes a pair apart is written out behind the reader (DATA-04,
 `src/read/apart.rs`): the pair has a name, which no program can write, and the names in the vector stand for its
-fields. So what checks and computes knows only names. By that name an error stands where the vector does, and what
-has its place under it, a call site and a cell that a swap looks for, stops for `NR-120`. Only what changes the
-text of a program (`src/meaning.rs`, `src/edit/`) sees the vector itself.
+fields. So what checks and computes knows only names. By that name an error stands where the vector does, and a call
+site and a cell that a swap looks for name both names as the vector writes them (DATA-45). Only what changes the text of
+a program (`src/meaning.rs`, `src/edit/`) sees the vector itself.
 
 **Collections.** A function that an operation calls for each element is computed for all elements at
 once; `fold` and the forms of `iterate` go step by step (COLL-33, COLL-34). Several lanes share the
@@ -148,8 +152,8 @@ TIME-12). A call site (RAND-02) is found before the run, the way of calls to it 
 **Days and times of day.** A `WallTime`, a `Date` and a `TimeOfDay` are whole numbers of microseconds or days
 (TIME-21), and `src/civil.rs` counts them as the Gregorian calendar does. A line `;; @ k wall-clock t` sets
 the clock at tick `k` of `show`; from there it goes on with the show, and the zone of the line is that of the
-computer (`74-time`). Such a zone is always as far from UTC, so TIME-34, about the nights when clocks are
-changed, has nothing to say there yet. What reads the clock or its zone where no line has set them stops for
+computer (`74-time`). Behind commas it may name the points at which clocks are changed, each with the zone from then on
+(TIME-34). What reads the clock or its zone where no line has set them stops for
 `wall-clock`, but only where it is computed. Which nodes read the zone, only their types say, as at `t.date`
 and at the text of a `WallTime` (TIME-23, TIME-43); so the names of a program with such a node are looked
 through twice.
@@ -380,12 +384,9 @@ the devices say themselves which one it is, as `device`. The reasons are:
 - `what a compared value holds` (#694): in a body on the GPU, a `changed?` or a `debounce` over a value in which one of
   the GPU can lie, where the text does not show that all of it is made in the body, as at `(with r :g x)` with `r` from
   outside. The body reads a single value of the GPU as its number (GPU-79), and only one that lies in a value from
-  outside is one of the GPU still (NR-121);
+  outside is one of the GPU still, which it does not compare (STATE-41);
 - `pools that show the same` (#642): whether a `changed?` or a `debounce` takes two pools for one value where their
   places show the same, but were filled in another way, or of which only one is a `:ring` (STATE-06);
-- `random in a hold-when` (#687): which number `random` gives in a `hold-when`, and which `Id` `new-id`: the call
-  site of each names the binding that the `hold-when` stands for (RAND-02), and no rule says what that is called
-  (REWRITE-03);
 - `default that is no literal` (#435): a default of a parameter that is no literal;
 - `value of a broken operator` (#435): a Control whose numbers call an operator that has a finding, or in
   which something stands that no rule explains; the model computes it all the same;
@@ -402,48 +403,48 @@ the devices say themselves which one it is, as `device`. The reasons are:
 - `island-rasters` (#773): a size at the head of an island, in which the model finds errors though it stops there;
 - `device` (#801): `MidiIn`, `MidiOut`, `Touch` and `Camera`, and the names that they bring, such as `NoteOn` and
   `TouchPoint`;
+- `states` (#812), `timeline` (#813), `lettering` (#828), and `stereo` and `sound-types` (#829): the forms of
+  `94-states` and `95-timeline`, the names of `96-lettering`, a `Stereo` and what else `97-stereo` brings;
+- `gpu-state` (#703): what a swap takes over of a value on the GPU that is computed on the CPU here (SWAP-58 to SWAP-65);
+- `hint for a swap` (#827): what a `Moved` or a `Keep` tells a swap (SWAP-35 to SWAP-52, SWAP-56, SWAP-67);
+- `a hold-when at a swap` (#827): a swap that puts one `hold-when` or `try` with `:hold` around another, or takes it
+  away (SWAP-53);
+- `fn-flow` (#798): a function that comes out of a form over a collection;
 - `tick-rate beyond binary32` (#452): the reciprocal of ISLAND-30 is no number a `Float` can hold (NUM-02),
   as at `:tick 165`, and the model gives it in 64 bits;
-- `is over a swap` (#635): where it matters whether a swap sees an `is` as the `match` that it stands for, such as
-  at one with a counter in its value that asks for another case, at one that becomes a `match` with an
-  `(entered?)`, or in an `every-when` where the case gets another payload; so too at a `became?` as the `rising`
-  over that `match`, such as where the one becomes the other, or where the swap would take another `rising` for it;
-- `fault of the model` (#796): the model says something else than a rule. The issue names the faults, each with
-  the issue that says at which programs, and the comments in the code name each place; the largest groups are
-  in `src/compute/swap/mod.rs`, `src/session/swap.rs` and `src/module.rs`. So it is, for one, where a swap
-  changes the clock of an island and an island reads (#735), brings back a port that was gone, gives a module another
-  place in the program or another name, or takes over the bit of a branch behind a `:key` (COLL-58), and where a port is
-  called `module` or `use`. For an `Option` it is so at an `xfade` over one (FADE-21), at a key that is one in another
-  (EACH-24), and at what a pool cannot hold where only a later place says so or it lies in one in another (COLL-15);
-  and beside them at a `Stored` of a raster, or of events in a field or a payload (STORE-07), and at an `xfade` that
-  mixes whole rasters by an `instance` of the program for them (RASTER-32), where the model gives the method their
-  texels one by one. So it is where a `changed?` or a `debounce` goes over a `draw` that gives a record of rasters, as
-  the model does not see them there (NR-121); at a method with a further type variable that stands for the type of
-  another instance, which the model takes, too (IFACE-11, #784); at a `defop` that calls itself and has a
-  `random` or a `new-id`, or an instance to choose that is another one deeper down, as the model computes each
-  call where the outermost one stands (RAND-02, IFACE-11, #794); and at a line of a script in a module that the
-  program does not reach, where its value names something that only this module sees, something that it does
-  not see, or something of the library where the root defines that name as well: the model takes what the
-  program has by that name (#734). So it is at a chain that writes its value into a `for-each` with a pair taken
-  apart and a `:key` or another such pair behind it, as the model does not see the names of the pair there
-  (DEFOP-31, #727), and at an output of `main` whose type hangs on what `main` reads of it, where the start value
-  of the reader does not say it: the model takes what is read there for any type (PORT-34, #800). And it is so at a
-  `cond` where what the model reads otherwise gives other findings: the engine checks the program once more as the
-  model reads it. Behind a word in a `cond` that is written wrong it reads what stands in the call and not the call
-  (FIND-09), and it compares the cases behind a hole, or behind a number that does not fit, with nothing (COND-06,
-  TYPE-34). In the condition of a later case it lets the conditions before that one decide on the rate of an
-  `(entered?)` that a `defop` reads, once it has come to a call of that `defop` in another context (INCR-38). And at a
-  swap from the `if` in each other to a `cond` it takes the body of an `every-when` for one that has nothing left to see
-  where it has seen the last entry of only one of the two, such an `if` or what is around the `cond` (COND-07, ENTER-08;
-  all #752).
+- `fault of the model` (#796): the model says something else than a rule. The issue names the faults, each with the
+  issue that says at which programs, and the comments in the code name each place; the largest groups are in
+  `src/compute/swap/mod.rs`, `src/session/swap.rs` and `src/module.rs`. So it is, for one, where a swap changes the
+  clock of an island and an island reads (#735), brings back a port that was gone, gives a module another place in the
+  program or another name, or takes over the cell of an operator whose type variable stands for another type now
+  (SWAP-11, #837); where it hangs on a function whether the body of an `every-when` runs again after a swap, and the
+  model loses that function, as in `(id (id f))` or behind a `Some`, or counts one that nobody calls (EVERY-20,
+  EVERY-25, #837; `src/compute/swap/called.rs` follows them as the rules say, `handed.rs` as the model does); and in a
+  program of several modules where a port is called `module` or `use`. So it is at a type variable with the name of an
+  own type (REC-13, #752); at a name of a module of the library under a `count`, and at a `merge` where a number
+  without a point stands beside a `Float` (MOD-23, NUM-08, #786); at a `hash` of a pair of which only a call says the
+  type (#727); and at two holes of which nothing fixes the type, in a program without a name (TYPE-35, #837). It is so
+  at a method with a further type variable that stands for the type of another instance, which the model takes, too
+  (IFACE-11, #784); at a `defop` that calls itself and has a `random` or a `new-id`, or an instance to choose that is
+  another one deeper down, as the model computes each call where the outermost one stands (RAND-02, IFACE-11, #794);
+  and at a line of a script in a module that the program does not reach, where its value names something that only
+  this module sees, something that it does not see, or something of the library where the root defines that name as
+  well: the model takes what the program has by that name (#734). So it is at an output of `main` whose type hangs on
+  what `main` reads of it, where the start value of the reader does not say it: the model takes what is read there for
+  any type (PORT-34, #800). And it is so at a `cond` where what the model reads otherwise gives other findings: the
+  engine checks the program once more as the model reads it. Behind a word in a `cond` that is written wrong it reads
+  what stands in the call and not the call (FIND-09), and it compares the cases behind a hole, or behind a number that
+  does not fit, with nothing (COND-06, TYPE-34). In the condition of a later case it lets the conditions before that
+  one decide on the rate of an `(entered?)` that a `defop` reads, once it has come to a call of that `defop` in
+  another context (INCR-38). And at a swap from the `if` in each other to a `cond` it takes the body of an
+  `every-when` for one that has nothing left to see where it has seen the last entry of only one of the two, such an
+  `if` or what is around the `cond` (COND-07, ENTER-08; all #752).
 
-Some reasons have no line, although beyond the compared programs the engine meets them where the model gives
-a verdict: `capital and small letters` (#454), at a name on the top level or of a case that begins beyond
-ASCII with a sign that is both or none of the two; `no line of a script`, where the model never comes to the
-script; `unicode`, where a newer Python than 3.11 runs the model, which needs no issue as long as
-`.github/workflows/engine.yml` judges with 3.11, and at a letter of the scripts of India and its neighbours in the
-pattern of a `format-time`, where the engine does not tell letters from marks (TIME-46, #745); and the limits of
-the engine, below.
+Some reasons have no line, although beyond the compared programs the engine meets them where the model gives a
+verdict: `no line of a script`, where the model never comes to the script; `unicode`, where a newer Python
+than 3.11 runs the model, which needs no issue as long as `.github/workflows/engine.yml` judges with 3.11, and
+at a letter of the scripts of India and its neighbours in the pattern of a `format-time`, where the engine
+does not tell letters from marks (TIME-46, #745); and the limits of the engine, below.
 
 ### What nobody knows yet
 
@@ -453,26 +454,19 @@ chapters of `docs/spec/`, or the number of an open question:
 | Reason | Chapter |
 | --- | --- |
 | `library`, such as a name of it that stands where a value does, as in `(let [f sin] (f 1.0))`, `signatures`, `holes`, `non-finite` | `20-expressions` |
-| `NR-201` | `48-for-each` |
 | `function-inside` | `50-fn` |
 | `options`, `instances` | `52-defop` |
-| `NR-122`, `NR-153` | `59-interfaces` |
 | `journal`, `overrun`, `phase`, `cluster`, `offline`, `time-values` | `60-islands` |
-| `NR-156` | `61-ports` |
 | `builtin-targets`, `emit-hint`, `effect-purity` | `62-effects` |
 | `fn-flow`, `show-engine` | `63-transitions` |
 | `pool-domains` | `64-collections` |
-| `island-rasters`, `raster-signatures`, `output-size`, `NR-204` | `67-rasters` |
-| `gpu-state`, `structure`, `shapes`, `NR-124`, `NR-203`, `NR-207` | `69-swap` |
+| `island-rasters`, `raster-signatures`, `output-size` | `67-rasters` |
+| `gpu-state`, `structure`, `shapes` | `69-swap` |
 | `small-instances`, `gpu-work`, `rates` | `71-incremental` |
 | `wall-clock` | `74-time` |
 | `unicode` | `10-reading`, `74-time`, `82-text` |
 | `event-ids`, `call-sites`, `salt-reads` | `75-identity` |
-| `NR-150`, `NR-151`, `NR-152`, `NR-195` | `77-draw` |
-| `NR-121`, `NR-125` | `83-state-operators` |
-| `NR-120`, `NR-123` | `85-data` |
-| `NR-134` | `72-sources` |
-| `device-entries`, `fallback`, `output-status` | `86-devices` |
+| `device-entries`, `fallback`, `output-status`, `sound-types` | `86-devices` |
 
 What `upper`, `lower`, `trim` and the names over grapheme clusters do hangs on the version of Unicode
 (TEXT-31), and with `trim` what `parse-int` and `parse-float` pass over beside a number. The model asks its
@@ -484,7 +478,7 @@ Rust and from its own tables, and stops at the same places (ADR-0054 sentence 4)
 
 Two reasons have a name of their own here: `a program of several versions is only rehearsed`, where such a one is to
 play, and `type at a port`, where a value comes to a reader that expects another type, or where nobody knows which
-one the reader expects. The model stops there for `signatures`, `shapes` or `NR-134`.
+one the reader expects. The model stops there for `signatures` or `shapes`.
 
 ### Limits of the engine
 
@@ -503,6 +497,7 @@ A short program can ask for more than any computer does, so there are limits (AD
 | `more findings than the engine counts` | more than 10 000 findings on state (PURE-09) or bodies that the GPU bodies reach (GPU-25), more than 65 536 calls to follow to the types with which methods are called (IFACE-11), or more than 200 methods each in the body of the one before (INCR-18) |
 | `rewrites that write too much` | what `prev … :reset` and `hold-when` stand for has 1 048 576 nodes more than the text, as a start value stands twice behind `:reset`, and doubles with each one in the start value of another |
 | `more calls than the hints follow` | the hints of `reset-when` and `every-when` go through more than 67 108 864 nodes |
+| `a function that is handed on further than the engine follows` | a swap with an `every-when` in a program whose functions go to forms and operators that call them: more than 200 operators that hand one on, more than 4096 expressions to look at for one, or 4 194 304 for all of them (EVERY-25) |
 | `a Seq that a function passes on` | following the values of a program to where a `Seq` arrives (COLL-69) takes too long |
 | `more ways to compare two versions than the engine tries`, `more ways to a pool than the engine follows` | a swap between two versions with too many ways to pair them |
 | `more lines than the engine counts` | a text with more lines than 32 bits count |
@@ -682,7 +677,8 @@ Beside them:
   types that a swap compares, and `check/result.rs` what the engine takes from all this.
 - `compute/instances.rs` holds the instances of the calls and of the steps of a `sequence`, `compute/cells.rs`
   the state between two ticks, and `compute/swap/` what another version takes over of it, in `steps.rs` where a
-  sequence goes on there.
+  sequence goes on there, and in `called.rs` what the body of an `every-when` calls, with `handed.rs` for how the model
+  reads that.
 - `compute/vertex.rs` makes numbers of vertices, `compute/triangles.rs` and `compute/strokes.rs` what
   `src/draw/` covers of them, and `compute/target.rs` holds the raster that is painted.
 - `compute/kernel.rs` builds kernels, with loops and lists in `compute/loops.rs`, what comes from outside in
@@ -1001,9 +997,9 @@ the reason, and the next time a file is saved is the next try:
   `--confirm` says so beforehand for every version of this run. A line that came before the loss was told is
   refused. The agent that changes a program does not decide this for the one who plays it.
 - The engine stops at it, in the swap or in its first tick. It does so where the model that judges it
-  (`spec-commit`) does, at a raster or a pool on the GPU that a `prev` or a `readback` reads, so at every
-  feedback of a picture (box `gpu-state`, #575), and at what its list of reasons names, above all at a program
-  that brings back an island that a swap took away (`fault of the model`, #796).
+  (`spec-commit`) does, and at what its list of reasons names, above all at a raster or a pool on the GPU that a
+  `prev` or a `readback` reads, so at every feedback of a picture (`gpu-state`, #703), and at a program that brings
+  back an island that a swap took away (`fault of the model`, #796).
 - It could read messages that the run has dropped, as no island of the old one could read them any more
   (`messages that the engine has dropped`). The run keeps what was sent in the last second at least, as long
   as that is no more than half a million messages; so this takes a longer `:offset`, a slower island, or very

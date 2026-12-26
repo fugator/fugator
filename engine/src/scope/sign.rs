@@ -77,15 +77,17 @@ impl Walk<'_, '_> {
     /// The operators of which a `defop` with that name has no signature: whether it is an own sign, and for
     /// which types, nobody knows, so what a call gives is like a hole (FIND-12).
     fn unread_signs(&mut self) {
-        let signs = self.definitions.signs.keys().copied();
-        let nodes: Vec<usize> = signs.chain(self.operators()).collect();
-        for node in nodes {
+        let signs = &self.definitions.signs;
+        let of_signs = signs.iter().map(|(&node, sign)| (node, sign.is_some()));
+        let others = self.operators().map(|node| (node, true));
+        let nodes: Vec<(usize, bool)> = of_signs.chain(others).collect();
+        for (node, is_whole) in nodes {
             if self.is_beside_its_calls(node) {
                 self.unstated(part::FAULT);
             }
             let is_typed = match self.out.roles[node] {
                 Role::Other => continue,
-                Role::Defop(k) => self.out.defops[k].is_typed,
+                Role::Defop(k) => is_whole && self.out.defops[k].is_typed,
                 _ => false,
             };
             let name = self.leaf(self.tree.children(node)[1]).expect("a name");

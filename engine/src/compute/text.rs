@@ -27,15 +27,23 @@ impl Walk<'_, '_, '_> {
         nodes: &[usize],
         active: Vec<bool>,
     ) -> Result<Column, &'static str> {
+        // Events are read like a list of them.
+        let first = (instance, nodes[0]);
+        let events = matches!(self.computed(first).data, Data::Events(_));
+        let events = events.then(|| Data::List(self.elements_in(first)));
+        let args = nodes.iter().map(|&k| &self.computed((instance, k)).data);
+        let mut args: Vec<&Data> = args.collect();
+        args[0] = events.as_ref().unwrap_or(args[0]);
         // A text that it makes is no more than a few times as long as what it reads.
-        let read = self.length_of_texts(instance, nodes, &active);
+        let read = length_of_texts(&args, &active);
         match of {
             Text::Graphemes => self.more_steps(read.saturating_mul(CLUSTERED))?,
             Text::StartsWith | Text::ParseInt | Text::ParseFloat => self.more_steps(read)?,
             _ => self.more_elements(read)?,
         }
         let args = nodes.iter().map(|&k| &self.computed((instance, k)).data);
-        let args: Vec<&Data> = args.collect();
+        let mut args: Vec<&Data> = args.collect();
+        args[0] = events.as_ref().unwrap_or(args[0]);
         let string = |k: usize, lane: usize| match args[k] {
             Data::String(texts) => &*texts[lane],
             _ => unreachable!("the checker gives a String"),
@@ -44,7 +52,7 @@ impl Walk<'_, '_, '_> {
         let zone = self.zone_for(&args, &active)?;
         let data = match of {
             Text::Str => strings(&active, |lane| {
-                Ok(args.iter().map(|of| text_of(of, lane, zone)).collect())
+                Ok(args.iter().map(|of| text_of(of, lane, &zone)).collect())
             })?,
             Text::Upper => strings(&active, |lane| text::upper(first(lane)))?,
             Text::Lower => strings(&active, |lane| text::lower(first(lane)))?,
@@ -58,7 +66,7 @@ impl Walk<'_, '_, '_> {
                 };
                 strings(&active, |lane| {
                     let (of, begin, length) = lists.piece(lane);
-                    let texts = (begin..begin + length).map(|k| text_of(of, k, zone));
+                    let texts = (begin..begin + length).map(|k| text_of(of, k, &zone));
                     Ok(texts.collect::<Vec<_>>().join(string(1, lane)))
                 })?
             }
@@ -90,7 +98,7 @@ impl Walk<'_, '_, '_> {
         let is_one = |of: &&Data| matches!(of, Data::Civil(Civil::WallTime, _));
         match args.iter().any(is_one) {
             true => self.zone(active),
-            false => Ok(Zone::UTC),
+            false => Ok(Zone::utc()),
         }
     }
 
@@ -114,7 +122,9 @@ impl Walk<'_, '_, '_> {
         nodes: &[usize],
         active: Vec<bool>,
     ) -> Result<Column, &'static str> {
-        self.more_elements(self.length_of_texts(instance, nodes, &active))?;
+        let args = nodes.iter().map(|&k| &self.computed((instance, k)).data);
+        let read = length_of_texts(&args.collect::<Vec<_>>(), &active);
+        self.more_elements(read)?;
         let args = nodes[1..].iter();
         let args: Vec<&Data> = args.map(|&k| &self.computed((instance, k)).data).collect();
         let zone = self.zone_for(&args, &active)?;
@@ -123,7 +133,7 @@ impl Walk<'_, '_, '_> {
             let mut next = || *args.next().expect("the checker counts the arguments");
             let texts = parts.iter().map(|part| match part {
                 Part::Written(text) => text.into(),
-                Part::Place(Place::Text) => text_of(next(), lane, zone),
+                Part::Place(Place::Text) => text_of(next(), lane, &zone),
                 Part::Place(Place::Rounded(places)) => match next() {
                     Data::Float(x) => text::rounded(x[lane], *places).into(),
                     _ => unreachable!("the checker gives a Float"),
@@ -137,31 +147,29 @@ impl Walk<'_, '_, '_> {
         })?;
         Ok(Column::new(data, active))
     }
+}
 
-    /// How many bytes the texts of these arguments have at most in the lanes that compute, and one more for each of
-    /// them; where the first is a list, the others stand between each two of its texts (TEXT-23).
-    fn length_of_texts(&self, instance: usize, nodes: &[usize], active: &[bool]) -> usize {
-        let lanes = active.iter().enumerate().filter(|&(_, &a)| a);
-        let args = nodes.iter().map(|&k| &self.computed((instance, k)).data);
-        let args: Vec<&Data> = args.collect();
-        let mut all = 0usize;
-        for (lane, _) in lanes {
-            let mut times = 1;
-            for &of in &args {
-                let length = match of {
-                    Data::List(lists) => {
-                        let (of, begin, length) = lists.piece(lane);
-                        times = length;
-                        let texts = (begin..begin + length).map(|k| length_of(of, k));
-                        texts.fold(0, usize::saturating_add)
-                    }
-                    _ => length_of(of, lane).saturating_mul(times),
-                };
-                all = all.saturating_add(length);
-            }
+/// How many bytes the texts of these arguments have at most in the lanes that compute, and one more for each of
+/// them; where the first is a list, the others stand between each two of its texts (TEXT-23).
+fn length_of_texts(args: &[&Data], active: &[bool]) -> usize {
+    let lanes = active.iter().enumerate().filter(|&(_, &a)| a);
+    let mut all = 0usize;
+    for (lane, _) in lanes {
+        let mut times = 1;
+        for &of in args {
+            let length = match of {
+                Data::List(lists) => {
+                    let (of, begin, length) = lists.piece(lane);
+                    times = length;
+                    let texts = (begin..begin + length).map(|k| length_of(of, k));
+                    texts.fold(0, usize::saturating_add)
+                }
+                _ => length_of(of, lane).saturating_mul(times),
+            };
+            all = all.saturating_add(length);
         }
-        all
     }
+    all
 }
 
 fn length_of(of: &Data, lane: usize) -> usize {
@@ -171,12 +179,12 @@ fn length_of(of: &Data, lane: usize) -> usize {
         Data::Float(_) => LONGEST_FLOAT,
         Data::Bool(_) => LONGEST_BOOL,
         Data::Civil(..) => LONGEST_TIME,
-        _ => text_of(of, lane, Zone::UTC).len(),
+        _ => text_of(of, lane, &Zone::utc()).len(),
     }
 }
 
 /// The text of a value (TEXT-08), in this time zone (TIME-43).
-fn text_of(of: &Data, lane: usize, zone: Zone) -> Cow<'_, str> {
+fn text_of<'d>(of: &'d Data, lane: usize, zone: &Zone) -> Cow<'d, str> {
     match of {
         Data::String(texts) | Data::Keyword(texts) => (&*texts[lane]).into(),
         Data::Int(n) => n[lane].to_string().into(),

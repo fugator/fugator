@@ -863,7 +863,7 @@ fn value_beside(
     version: &Version<'_>,
     size: Size,
     value: &source::Written<'_>,
-    clock: Option<Setting>,
+    clock: Option<&Setting>,
 ) -> Result<Value, &'static str> {
     let source::Written {
         text: value,
@@ -898,7 +898,7 @@ fn value_beside(
         return Err(source::NO_LINE);
     }
     let mut post = Post::new(&tree, &scoped, 0)?;
-    post.clock = clock;
+    post.clock = clock.cloned();
     compute::alone(&tree, &scoped, &checked.typed, node, &mut post)
 }
 
