@@ -1175,14 +1175,15 @@ def pure_body(node, side):
 
 
 def main_reads(trees):
-    """For each output of main that has a reader the type of the :init of one; any type where none has an :init, as with
-    :read :all (PORT-41)."""
-    types, found = types_of(trees), {}
-    for form, line, q, n in sources_named(gather(trees)):
-        given = [types[b.path] for a, b in zip(form.items, form.items[1:]) if text_of(a) == ':init']
-        if q == 'main' and (given or (q, n) not in found):
-            found[q, n] = given[0] if given else ANY.name
-    return found
+    """For each output of main that has a reader the type its readers say (TYPE-34): the one an input names, or that of the
+    :init of a port; any type where none says one, as with :read :all alone (PORT-07), or where two say different ones."""
+    types, facts, found = types_of(trees), gather(trees), {}
+    reads = facts.notes.get('port-reads', [])
+    for form, line, q, n in sources_named(facts):
+        if q == 'main':
+            said = found.setdefault((q, n), set())
+            said.update([types[b.path] for a, b in zip(form.items, form.items[1:]) if text_of(a) == ':init'] if form in reads else [text_of(form.items[1])])
+    return {k: min(said - {ANY.name}) if len(said - {ANY.name}) == 1 else ANY.name for k, said in found.items()}
 
 
 def port_types(trees):
@@ -1202,14 +1203,23 @@ def port_types(trees):
 
 def sent_typed(s, trees):
     """A message keeps the type of its port: where the swap changes that type, or the definition of a record or an
-    enum it names (STORE-14), E17 decides (box shapes). A type of main that a hole leaves open does no harm where nobody reads."""
-    before, after, read = port_types(s.islands.trees), port_types(trees), main_reads(trees)
-    changes = {k for k in after if k in before and (
-        before[k] != after[k] and (k in read or k[0] != 'main' or ANY.name not in (before[k], after[k])) or named_definitions(s.islands.trees, after[k]) != named_definitions(trees, after[k]))}
+    enum it names (STORE-14), E17 decides (box shapes). A type of main that a hole leaves open does no harm where nobody
+    reads; where one does, the model knows it only as long as the swap leaves main as it is."""
+    old = s.islands.trees
+    before, after, read = port_types(old), port_types(trees), main_reads(trees)
+    main = [text_of(t) for t in old if head_of(t) != 'defisland'] == [text_of(t) for t in trees if head_of(t) != 'defisland']
+
+    def changed(k):
+        if named_definitions(old, after[k]) != named_definitions(trees, after[k]):
+            return True
+        if k[0] == 'main' and ANY.name in (before[k], after[k]):
+            return k in read and not (main and before[k] == after[k])
+        return before[k] != after[k]
+    changes = {k for k in after if k in before and changed(k)}
     for (sender, port), letters in s.islands.letters.items():
         if letters and (sender, port) in changes:
             raise Unspecified('shapes', f'eine Nachricht an {port} hat den Typ {before[(sender, port)]}, '
-                                        f'der Port in der neuen Fassung einen anderen')
+                                        f'der Port in der neuen Fassung {after[(sender, port)]}')
 
 
 SWAPPED = []              # functions(session before, session after) told of a swap that is done (86-devices)
@@ -1367,7 +1377,7 @@ Ein Control hat den Typ seines `:default` ([[SRC-25]]). Ändert ihn der Swap, l�
 (control c)
 ```
 
-Was `main` sendet, sagt der Typ des Ausgangs, auch an einem Leser mit `:read :all`, der kein `:init` hat ([[PORT-41]]). Bleibt er, wie er war, läuft die Island weiter:
+Was `main` sendet, sagt der Typ des Ausgangs, auch an einem Leser mit `:read :all`, der kein `:init` hat ([[PORT-07]]). Bleibt er, wie er war, läuft die Island weiter:
 
 ```fuga clean value=0,0,1,1 effects=1->p,1->p,1->p,1->p ticks=4
 (defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
@@ -1379,7 +1389,7 @@ Was `main` sendet, sagt der Typ des Ausgangs, auch an einem Leser mit `:read :al
 (port a n)
 ```
 
-Ändert ihn der Swap, liest die Island im Tick danach noch die 1 der alten Fassung. Ebenso, wo ein Loch ihn offen lässt und kein anderer Leser ihn sagt:
+Ändert ihn der Swap, läse die Island im Tick danach noch die 1 der alten Fassung, und das Modell hält an (Kasten `shapes`). Ebenso, wo ein Loch ihn offen lässt und kein Leser ihn sagt:
 
 ```fuga clean open=shapes ticks=4
 (defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
@@ -1401,7 +1411,29 @@ Was `main` sendet, sagt der Typ des Ausgangs, auch an einem Leser mit `:read :al
 (port a n)
 ```
 
-Sagt ihn das `:init` eines anderen, auch wenn der davor steht, bleibt er:
+Lässt ihn schon die alte Fassung offen, bleibt er nur, solange `main` bleibt, wie es ist:
+
+```fuga clean unfinished=2,6 value=0,0,1,1 ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send (if true 1 _) -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send (if true 1 _) -> p)
+(port a n)
+```
+
+```fuga clean unfinished=1,6 open=shapes ticks=4
+(send (if true 1 _) -> p)
+0
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)]
+  (send (fold 0 (port main p :read :all) (fn [s x] (+ s (count x)))) -> n))
+(send _ -> p)
+(port a n)
+```
+
+Sagt ihn das `:init` eines anderen Lesers, auch wenn der dahinter steht, bleibt er. Ein Loch als `:init` sagt nichts:
 
 ```fuga clean unfinished=8 value=0,0,2,2 ticks=4
 (defisland a :tick 60 :out [(n Int :init 0)]
@@ -1410,7 +1442,54 @@ Sagt ihn das `:init` eines anderen, auch wenn der davor steht, bleibt er:
 (port a n)
 ;; === swap 2
 (defisland a :tick 60 :out [(n Int :init 0)]
-  (send (+ (port main p :init 0) (count (port main p :read :all))) -> n))
+  (send (+ (count (port main p :read :all)) (port main p :init 0)) -> n))
+(send _ -> p)
+(port a n)
+```
+
+```fuga clean unfinished=2,7,8 value=0,0,1,1 ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)]
+  (send (let [x (port main p :init 0) y (port main p :init _)] x) -> n))
+(send 1 -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)]
+  (send (let [x (port main p :init 0) y (port main p :init _)] x) -> n))
+(send _ -> p)
+(port a n)
+```
+
+Ebenso ein Eingang im Kopf, der den Typ nennt ([[PORT-42]]):
+
+```fuga clean unfinished=6 value=0,0,1,1 ticks=4
+(defisland a :tick 60 :in [(p Int :from main :read :all)] :out [(n Int :init 0)] (send (count p) -> n))
+(send 1 -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :in [(p Int :from main :read :all)] :out [(n Int :init 0)] (send (count p) -> n))
+(send _ -> p)
+(port a n)
+```
+
+```fuga clean unfinished=6 open=shapes ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)] (send (port main p :init 0) -> n))
+(send 1 -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :in [(p Bool :from main :read :all)] :out [(n Int :init 0)] (send (fold 0 p (fn [s x] (if x 10 20))) -> n))
+(send _ -> p)
+(port a n)
+```
+
+Sagen zwei Leser Verschiedenes, sagt keiner ihn:
+
+```fuga clean unfinished=7 open=shapes ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)] (send (port main p :init 0) -> n))
+(send 1 -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)]
+  (send (+ (count (port main p :init [2])) (port main p :init 0)) -> n))
 (send _ -> p)
 (port a n)
 ```
