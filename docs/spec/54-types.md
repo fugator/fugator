@@ -945,22 +945,34 @@ GIVEN = {}                # name -> the type of a name the language gives and no
 BARE = {}                 # name -> function(node, typing) typing a name the language gives where it stands alone, such as a case of the library (chapter 73)
 LIBRARY_VALUES.append(BARE)
 AT_LAST = []              # functions(typing) that say what is wrong once all types are known (chapter 66)
+LEFT_OPEN_BY = []         # functions(typing) -> the notes with which one more round knows what this one leaves open; none where none would (chapter 61)
 
 
 def typing(facts):
     """The types of the program, once for all rules: (findings, the number literals that are Float). The start value alone
     types a cell (PREV-07); where it names something, its type is known only at the end of a round, and the next round
-    types the program with it, until none changes. The last round is the one that holds."""
+    types the program with it, until none changes; then the same with what the rounds so far leave open and only one more
+    can tell (LEFT_OPEN_BY). The last round is the one that holds."""
     if 'typing' not in facts.notes:
-        left, notes = len(facts.undetermined), notes_copy(facts.notes)
+        left, notes, more = len(facts.undetermined), notes_copy(facts.notes), True
         t = one_round(facts, {})
-        for _ in t.cells:                               # a round finds the type of one more start value, or none changes
-            if t.next != t.starts:
-                del facts.undetermined[left:]
-                facts.notes = notes_copy(notes)
-                t = one_round(facts, t.next)
+        while more:
+            for _ in t.cells:                           # a round finds the type of one more start value, or none changes
+                if t.next != t.starts:
+                    t = round_after(t, left, notes)
+            more = {key: told for ask in LEFT_OPEN_BY for key, told in ask(t).items()}
+            if more:
+                notes |= more
+                t = round_after(t, left, notes)
         facts.notes['untyped'] = notes                    # for one who types the program anew (HOLE-02)
     return facts.notes['typing']
+
+
+def round_after(t, left, notes):
+    """One more round, with the start values this one found: of its stops and its notes nothing stays."""
+    del t.facts.undetermined[left:]
+    t.facts.notes = notes_copy(notes)
+    return one_round(t.facts, t.next)
 
 
 def notes_copy(notes):
@@ -1658,7 +1670,8 @@ def type_prev(node, t):
     before = len(t.facts.notes.get('waits', []))
     own = type_of(start, t)
     meet_in(start.path, t)
-    if not any(u.binding is not None and lies_in(u.path, start.path) and not lies_in(u.binding.place, start.path) for u in t.facts.uses):
+    if not (any(u.binding is not None and lies_in(u.path, start.path) and not lies_in(u.binding.place, start.path) for u in t.facts.uses)
+            or any(lies_in(p, start.path) for p in t.facts.notes.get('typed-like-names', []))):
         fixed_alone(own, start.path, f'der Startwert {text_of(start)}', t, before)
     hole = any(v in left_to_holes(start.path, t) for v in open_vars(own))         # an expression there says more of the start value (TYPE-35)
     t.here = node.path                                    # the checks that ran meanwhile have places of their own (waiting)
