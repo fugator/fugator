@@ -127,8 +127,10 @@ def param_parts(params):
             k += 1
             continue
         q = params[k + 1] if is_keyword(p) and k + 1 < len(params) else None
-        word = p.text.partition('/')[2] if isinstance(q, Seq) and isinstance(q.items[0], Prefixed) else p.text[1:]    # MOD-24 reports it
-        if not isinstance(q, Seq) or text_of(q.items[0]).partition('{')[0] != word or len(q.items) not in (2, 4):
+        if not isinstance(q, Seq):
+            return None
+        word = p.text.partition('/')[2] if isinstance(q.items[0], Prefixed) else p.text[1:]    # MOD-24 reports it
+        if text_of(q.items[0]).partition('{')[0] != word or len(q.items) not in (2, 4):
             return None
         if len(q.items) == 4 and text_of(q.items[2]) != ':default':
             return None
