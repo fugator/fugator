@@ -66,6 +66,15 @@ Das gilt auch, wo ein weiterer Name dazwischen steht:
   (g 1))
 ```
 
+Eine Zahl hat kein Feld ([[REC-04]]), und das steht an jedem Gebrauch des Felds. Dass `if` dort einen `Bool` nimmt und `+` eine Zahl, kommt nicht dazu:
+
+```fuga finding=E-TYP-11@2,E-TYP-11@3
+(let [h 2]
+  (if h.a.b
+    (+ h.a.b 1)
+    2))
+```
+
 Was nicht davon abhängt, bekommt seinen Befund:
 
 ```fuga finding=E-TYP-07@1,E-TYP-09@2
