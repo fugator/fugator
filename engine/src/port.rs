@@ -711,6 +711,7 @@ impl Post {
                 _ => None,
             };
             // Here the model does not say what the type is, or not that it is another one.
+            let types = types.filter(|&types| !compute::is_one_open(sides, types));
             match types.map(|types| compute::same_type(sides, types, false)) {
                 Some(same) if from.events == to.events => match same? {
                     true => {}

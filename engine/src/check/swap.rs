@@ -1,10 +1,10 @@
 //! The types of the values that cells can hold, as a swap compares them (`69-swap`, SWAP-11).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::Checker;
 use super::types::{Name, Type};
-use crate::scope::{Declared, Role, Scoped};
+use crate::scope::{Declared, Kinds, Role, Scoped};
 
 /// How deep and how large a type may be that the engine writes; a swap stops at a cell of another.
 const DEEPEST: usize = 16;
@@ -22,9 +22,43 @@ pub(crate) struct Written {
     pub(crate) variable: bool,
     /// It holds a value on the GPU that is no pool.
     pub(crate) raster: bool,
+    /// Nothing fixes the type of a part of it, which is written `?`, or `Any` where the checker took it as unknown.
+    pub(crate) is_open: bool,
     /// It is deeper or larger than what the engine writes, and so only its beginning stands here.
     pub(crate) is_cut: bool,
     parts: usize,
+}
+
+/// What of the state of a program lies on the GPU, as a swap has to know it (SWAP-58).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct LiesThere {
+    /// The `for-each` over a pool there.
+    pub(crate) loops: HashSet<usize>,
+    /// The forms with state and the expressions of names that give a raster or a `GpuValue`.
+    pub(crate) rasters: HashSet<usize>,
+    /// The forms with state that give a pool there; one in a cell says itself where it lies.
+    pub(crate) pools: HashSet<usize>,
+    /// Every pool that the program makes lies there.
+    pub(crate) all_pools: bool,
+    /// The forms and expressions of which it is not told: a type variable may stand for such a value, or the text does
+    /// not show which pool it is.
+    pub(crate) open: HashSet<usize>,
+}
+
+impl LiesThere {
+    /// What another look at the program tells otherwise is not told.
+    pub(super) fn agreeing_with(mut self, other: LiesThere) -> LiesThere {
+        let sets = [
+            (&mut self.rasters, other.rasters),
+            (&mut self.pools, other.pools),
+        ];
+        for (own, others) in sets {
+            self.open.extend(own.symmetric_difference(&others));
+            own.retain(|node| others.contains(node));
+        }
+        self.open.extend(other.open);
+        self
+    }
 }
 
 impl Written {
@@ -93,7 +127,8 @@ impl Checker<'_, '_> {
         for (id, variables) in instances {
             let mut written = Written::default();
             let mut variables = variables.into_iter();
-            if variables.all(|(_, of)| self.write(of, 0, &mut written).is_some()) {
+            let is_written = variables.all(|(_, of)| self.write(of, 0, &mut written).is_some());
+            if is_written && !written.is_open {
                 out.insert(id, written);
             }
         }
@@ -101,11 +136,8 @@ impl Checker<'_, '_> {
     }
 
     /// The type of each expression whose value a cell can hold or a name can have, or which gives an
-    /// output its type, by its node; none where it is not known. And the plain ones of those that hold a
-    /// value on the GPU that is no pool.
-    pub(super) fn held_types(
-        &mut self,
-    ) -> (HashMap<usize, Written>, HashMap<usize, Option<Declared>>) {
+    /// output its type, by its node; none where it holds what the engine carries in no cell.
+    pub(super) fn held_types(&mut self) -> HashMap<usize, Written> {
         let bindings = self.scoped.bindings.iter().zip(&self.own);
         let names = bindings.filter_map(|(binding, own)| Some((binding.expression, (*own)?)));
         let roles = self.scoped.roles.iter().enumerate();
@@ -136,23 +168,105 @@ impl Checker<'_, '_> {
             }
         });
         let types: Vec<(usize, Type)> = names.chain(others).chain(too).collect();
-        let (mut out, mut on_the_gpu) = (HashMap::new(), HashMap::new());
+        let mut out = HashMap::new();
         for (node, of) in types {
-            if self.holds_a_raster(of) {
-                on_the_gpu.insert(node, self.types.written(of));
-            }
             let mut written = Written::default();
             if self.write(of, 0, &mut written).is_some() || written.is_cut {
                 out.insert(node, written);
             }
         }
-        (out, on_the_gpu)
+        out
+    }
+
+    /// What of the state of the program lies on the GPU.
+    pub(super) fn what_lies_there(&mut self) -> LiesThere {
+        // The second check, which knows the types at the ports, looks for no hints and so not for the kinds.
+        if self.kinds.is_empty() {
+            self.find_kinds();
+        }
+        let of_all = self.side_of_all_pools();
+        let mut out = LiesThere {
+            all_pools: of_all == Some(Kinds::GPU_POOL),
+            ..LiesThere::default()
+        };
+        for (node, role) in self.scoped.roles.iter().enumerate() {
+            if let Role::ForEach { pairs, .. } = role {
+                let is_there = |&(_, of): &(usize, usize)| {
+                    let kind = self.kinds[of].only();
+                    kind.or_else(|| self.side_of(of, of_all)) == Some(Kinds::GPU_POOL)
+                };
+                if pairs.iter().any(is_there) {
+                    out.loops.insert(node);
+                }
+            }
+            let is_a_form = matches!(role, Role::Prev { .. } | Role::EveryWhen { .. });
+            if is_a_form || role.cells() > 0 {
+                self.place(node, self.typ(node), of_all, &mut out);
+            }
+        }
+        for (binding, own) in self.scoped.bindings.iter().zip(&self.own) {
+            if let Some(own) = own {
+                self.place(binding.expression, *own, of_all, &mut out);
+            }
+        }
+        out
+    }
+
+    /// Notes where the value of this type lies that this node gives.
+    fn place(&self, node: usize, of: Type, of_all: Option<Kinds>, out: &mut LiesThere) {
+        match self.types.name(of) {
+            Some(Name::Raster(_)) => {
+                out.rasters.insert(node);
+            }
+            Some(Name::Pool) => match self.kinds[node].only() {
+                Some(Kinds::GPU_POOL) => {
+                    out.pools.insert(node);
+                }
+                // Where only the other pools of the program say it, the model asks the text alone.
+                None if self.side_of(node, of_all) != Some(Kinds::POOL) => {
+                    out.open.insert(node);
+                }
+                _ => {}
+            },
+            _ if matches!(self.types.written(of), Some(Declared::Variable(_))) => {
+                out.open.insert(node);
+            }
+            _ => {}
+        }
+    }
+
+    /// Where the pool here lies, if the type says that it is one and every pool of the program lies there.
+    fn side_of(&self, node: usize, of_all: Option<Kinds>) -> Option<Kinds> {
+        let of = self.typ(node);
+        let is_a_pool = !self.types.is_any(of) && self.types.name(of) == Some(Name::Pool);
+        of_all.filter(|_| is_a_pool)
     }
 
     fn write(&mut self, of: Type, deep: usize, out: &mut Written) -> Option<()> {
         if deep > DEEPEST || out.parts > LARGEST {
             out.is_cut = true;
             return None;
+        }
+        if self.types.is_any(of) {
+            out.is_open = true;
+            out.add("Any");
+            return Some(());
+        }
+        if self.types.name(of).is_none() {
+            let elements = self.types.open_elements(of);
+            if let Some(texel) = self.types.open_texel(of) {
+                return self.write(texel, deep + 1, out);
+            }
+            let Some(elements) = elements else {
+                out.is_open = true;
+                out.add("?");
+                return Some(());
+            };
+            out.add("(");
+            out.add("List");
+            self.write(elements, deep + 1, out)?;
+            out.add(")");
+            return Some(());
         }
         let kind = match self.types.name(of)? {
             Name::Function => {

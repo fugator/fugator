@@ -3,9 +3,9 @@
 //! there when its time has come, so no deadline is missed (GPU-50). `:scale` stands at a texture alone
 //! (RASTER-80), of which the checker does not know yet what it gives (GPU-51).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
-use super::cells::Key;
+use super::cells::{Key, off};
 use super::{Task, Walk};
 use crate::column::{Column, Data, Mask};
 use crate::scope::Target;
@@ -42,15 +42,10 @@ impl Written {
         let Some(gone) = gone.get(&self.place.0) else {
             return true;
         };
-        let off = |lanes: &mut [bool]| {
-            for (lane, &gone) in lanes.iter_mut().zip(gone) {
-                *lane &= !gone;
-            }
-        };
-        off(self.start.lanes_mut());
+        off(self.start.lanes_mut(), gone);
         for (_, lanes, goes) in &mut self.older {
-            off(lanes);
-            goes.iter_mut().for_each(|goes| off(goes.lanes_mut()));
+            off(lanes, gone);
+            goes.iter_mut().for_each(|goes| off(goes.lanes_mut(), gone));
         }
         self.start.active.contains(&true)
     }
@@ -59,6 +54,94 @@ impl Written {
 impl Held {
     pub(super) fn columns(&mut self) -> impl Iterator<Item = &mut Column> {
         self.start.iter_mut().chain(self.older.iter_mut().flatten())
+    }
+
+    /// The lanes in which it holds something: a start value at least.
+    pub(super) fn lanes(&self) -> Vec<bool> {
+        self.start
+            .as_ref()
+            .map_or(Vec::new(), |of| of.active.to_vec())
+    }
+
+    /// The lanes in which it holds what it read before the last tick.
+    pub(super) fn lanes_of_older(&self) -> Vec<bool> {
+        let mut out = vec![false; self.lanes().len()];
+        for column in self.older.iter().flatten() {
+            for (out, &is_there) in out.iter_mut().zip(&*column.active) {
+                *out |= is_there;
+            }
+        }
+        out
+    }
+
+    /// What it holds in these lanes is there no more.
+    pub(super) fn leave(&mut self, lanes: &[bool]) {
+        for column in self.columns() {
+            off(column.lanes_mut(), lanes);
+        }
+    }
+
+    /// What the other one holds, which is in other lanes, comes to it.
+    pub(super) fn join(&mut self, other: Held) {
+        let lanes = other.lanes();
+        if let Some(start) = other.start {
+            Column::keep(&mut self.start, start);
+        }
+        let places = self.older.len().max(other.older.len());
+        self.older.resize_with(places, || None);
+        for (mine, theirs) in self.older.iter_mut().zip(other.older) {
+            if let Some(theirs) = theirs {
+                Column::keep(mine, theirs);
+            }
+        }
+        self.next.resize(self.next.len().max(other.next.len()), 0);
+        for (lane, next) in other.next.into_iter().enumerate() {
+            if lanes.get(lane) == Some(&true) {
+                self.next[lane] = next;
+            }
+        }
+    }
+
+    /// From now on it looks so many ticks back instead of `before` (GPU-57); whether something falls away with that.
+    pub(super) fn looks_back(&mut self, before: usize, now: usize) -> bool {
+        if before == now {
+            return false;
+        }
+        let (had, has) = (before - 1, now - 1);
+        let (older, next) = (
+            std::mem::take(&mut self.older),
+            std::mem::take(&mut self.next),
+        );
+        let mut falls = false;
+        self.older.resize_with(has, || None);
+        for (place, column) in older.into_iter().enumerate() {
+            let Some(column) = column else {
+                continue;
+            };
+            // How many ticks ago it was read, in each lane: the one that comes back next is the oldest.
+            let ago = |lane: usize| {
+                let next = next.get(lane).copied().unwrap_or(0);
+                before - (place + had - next) % had
+            };
+            let mut at: Vec<usize> = (0..column.active.len()).map(ago).collect();
+            for (lane, at) in at.iter_mut().enumerate() {
+                *at = match column.active[lane] {
+                    true if *at <= now => now - *at,
+                    is_there => {
+                        falls |= is_there;
+                        has
+                    }
+                };
+            }
+            for place in at.iter().copied().collect::<HashSet<_>>() {
+                if place < has {
+                    let mut column = column.clone();
+                    column.active = at.iter().map(|&at| at == place).collect();
+                    Column::keep(&mut self.older[place], column);
+                }
+            }
+        }
+        falls
     }
 
     /// Takes over what a tick wrote.
