@@ -1162,6 +1162,9 @@ wires and places as data. Without it the page goes to standard output.
   the state in a bright line with its time, the arrow of the line that was taken bright for a moment, and a line
   over all tracks for each head. A `states` that is closed says its state in its node, and an open one does so where
   no box of its diagram stands for it, as with a goal that is computed.
+- A word of the library is the same one behind the prefix of its module, `m/Timeline` behind `(use media :as m)`
+  (`src/graph/prefixes.rs`), and stands in its node without it. Where the text has a name of its own that is the
+  same, the word keeps its prefix and its node is a call like any other.
 - A call of an operator says whether state is kept in it (DEFOP-19) and what it reads from outside
   (PURE-51), and each effect has its number in the order of its definition or island (EFFECT-14). Of an
   operator that is called by a name from a `let` or a parameter it says none of this.

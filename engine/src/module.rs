@@ -126,6 +126,12 @@ fn is_of_the_library(name: &str) -> bool {
         || holds(TYPES, name)
 }
 
+/// Whether decided text puts the name into this module of the library (LIB-02).
+pub(crate) fn lies_in_the_library(module: &str, name: &str) -> bool {
+    let mut modules = OF_THE_LIBRARY.iter();
+    modules.any(|(of, names)| *of == module && holds(names, name))
+}
+
 /// Whether every module sees the name without a `use` (MOD-05).
 pub(crate) fn is_given(name: &str) -> bool {
     holds(GIVEN, name) || is_of_the_library(name) || holds(IN_NO_MODULE, name) || is_built_in(name)

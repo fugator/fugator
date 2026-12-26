@@ -2133,3 +2133,68 @@ fn the_command_writes_the_graph() {
     let still = std::fs::read_to_string(at("a.fuga")).expect("the program");
     assert_eq!(still, text);
 }
+
+/// A word of the library is the same word behind the prefix that a `use` gives its module (MOD-22), but where that leaves it
+/// out (MOD-53), and where the text gives its name to something of its own.
+#[test]
+fn a_prefix_changes_no_graph() {
+    let program = |of: [&str; 2]| {
+        let [m, f] = of;
+        format!(
+            "({m}Timeline stueck (Track wind (Key 0:00 0.0) (Key 0:10 1.0)) (Marker sturm 0:05))
+({m}Video film :file \"wal.mp4\")
+(defop weich [x] (smooth x 0.5))
+(let [kopf ({m}playhead stueck)
+      bild ({m}texture film)
+      text ({f}draw-text \"wal\")
+      da (states (Aus) ((Aus) (to (An) :when ({m}passed? stueck.sturm kopf))))]
+  (list (weich ({m}track stueck.wind kopf)) bild text da))"
+        )
+    };
+    let drawn = |use_it: &str, of: [&str; 2]| {
+        let graph = of_text(&format!("{use_it}\n{}", program(of))).expect("a text");
+        // The first node is the card of what is used.
+        let nodes = graph.nodes.into_iter().skip(1);
+        let shapes: Vec<String> = nodes
+            .map(|node| {
+                let inputs: Vec<_> = node.inputs.iter().map(|of| (&of.name, of.of)).collect();
+                let opens = node.opens.as_ref().map(|of| match of {
+                    Inside::Timeline(of) => format!("{:?} {:?}", of.tracks.len(), of.others),
+                    Inside::States(of) => format!("{:?}", of.states.len()),
+                });
+                let (kind, title, inner) = (node.kind, &node.title, &node.inner);
+                let (state, reads) = (node.state, &node.reads);
+                format!("{kind:?} {title} {state} {reads:?} {inner:?} {inputs:?} {opens:?}")
+            })
+            .collect();
+        (shapes, format!("{:?}", graph.wires))
+    };
+    let both = "(use media :as m) (use text :as f)";
+    let without = drawn(&both.replace(' ', "  "), ["", ""]);
+    assert_eq!(drawn(both, ["m/", "f/"]).0.len(), without.0.len());
+    assert_eq!(drawn(both, ["m/", "f/"]), without);
+    for other in [
+        "(use media :as n) (use text :as f)",
+        "(use text :as m) (use text :as f)",
+        "(use technik :as m) (use text :as f)",
+        "(use media :only [Video] :as m) (use text :as f)",
+        "(use media :as) (use text :as f)",
+    ] {
+        assert_ne!(drawn(other, ["m/", "f/"]).0, without.0, "{other}");
+    }
+}
+
+/// What the text gives a name itself keeps it, and the word of the library beside it stays with its prefix.
+#[test]
+fn a_prefix_stays_beside_an_own_name() {
+    for own in [
+        "(let [track 1] (list track (m/track s.a 0)))",
+        "(defop track [x] x) (list (track 1) (m/track s.a 0))",
+        "(defenum Art (Video) (Ton)) (list (Video) (m/Video film :file \"a.mp4\"))",
+        "(for-each [texture [1 2]] (list texture (m/texture film)))",
+    ] {
+        let graph = of_text(&format!("(use media :as m) {own}")).expect("a text");
+        let is_there = |node: &fugator::graph::Node| node.title.starts_with("m/");
+        assert!(graph.nodes.iter().any(is_there), "{own}");
+    }
+}

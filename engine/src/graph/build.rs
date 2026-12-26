@@ -11,7 +11,7 @@ use std::ops::Range;
 use super::known::{SIGNS, TIMES, Text, reading, reads_outside, takes_any_number};
 use super::machine::Machine;
 use super::timeline::Timeline;
-use super::{Carries, End, Entry, Graph, Input, Inside, Kind, Node, Wire};
+use super::{Carries, End, Entry, Graph, Input, Inside, Kind, Node, Wire, prefixes};
 use crate::block::divides;
 use crate::meaning::{Meaning, Meanings, Slot, before_the_point};
 use crate::read::{self, Failure, Item, Tree};
@@ -57,7 +57,7 @@ fn part(text: &str, part: Range<usize>, all: &mut Graph) -> Result<(), Failure> 
     let before = text[..part.start].bytes();
     let before = before.map(|b| if b == b'\n' { '\n' } else { ' ' });
     let text = before.collect::<String>() + &text[part];
-    let tree = read::read(&text)?;
+    let tree = prefixes::without(&read::read(&text)?);
     let meanings = Meanings::of(&tree);
     let mut builder = Builder::new(&text, &tree, &meanings);
     builder.sheet();
