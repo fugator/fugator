@@ -76,6 +76,15 @@ folder were not there in time (MEDIA-05). `model.py` asks `voices_played` for ea
 value of `main`; the engine plays the same program while the lines of its script come in. What is heard of it, no one
 compares: how a voice fades, the model does not compute (FILE-09).
 
+## What is unfinished
+
+That a program has holes and that a `match` lacks cases is no finding (HOLE-02), so the source `unfinished` compares it by
+itself: for each program of the sources `kept`, `examples`, `small`, `korpus` and `damaged` in which a `_`, a `match` or an
+`xfade` stands, `model.py` asks what `check` lists there (`unfinished_text`), and the engine must list the same, with the
+same lines, the same types and the same cases. Each entry of the list stands for a tick whose value is its text;
+`src/unfinished.rs` writes what the engine says in the words of the model. The model does not say of what part of a
+declaration a hole stands, such as behind `:port`, and takes any type for it (#876): there only the line is compared.
+
 To hunt with other copies, and more of them:
 
 ```
@@ -97,7 +106,7 @@ cd engine && cargo run --release --locked -p conformance -- ../../verdicts.jsonl
 ```
 
 `model.py` takes most of the time: it checks and runs every small program in the model, on all
-cores. `model.py CHECKOUT kept examples korpus damaged files voices` leaves the small programs out, for a quick
+cores. `model.py CHECKOUT kept examples korpus damaged files voices unfinished` leaves the small programs out, for a quick
 look of less than a minute; the comparison with the model is only the one over all of them.
 `--with WORD` leaves only the programs that hold a word, such as `--with generate` for those that
 [../gpu/](../gpu/README.md) compares.
@@ -111,16 +120,16 @@ One JSON array per program, `[source, case, program, ticks, size, verdict]`:
 
 | Entry | What it is |
 | --- | --- |
-| source | `kept`, `examples`, `small`, `korpus`, `damaged`, `files` or `voices` |
+| source | `kept`, `examples`, `small`, `korpus`, `damaged`, `files`, `voices` or `unfinished` |
 | case | the program itself, or for the corpus the name of the file; for `files` the bytes in the file of the source `x` of the program, each as the character with its number |
 | program | the text the engine reads, every module of it in one block; `null` where it is the case |
-| ticks | how many ticks the program runs: four, or for an example as many as its attributes name; for a damaged copy as many as for its program |
+| ticks | how many ticks the program runs: four, or for an example as many as its attributes name; for a damaged copy as many as for its program, for `unfinished` none |
 | size | `[width, height]` where an example names the size; `[]` for an example that names none, where `main` has no size of reference; `null` for a small program and the corpus, where no one names the size (RASTER-17); for a damaged copy as for its program, for a kept program `[]` |
 | verdict | what the model says, below |
 
 | Verdict | The model |
 | --- | --- |
-| `["values", findings, values]` | gives values; the findings are warnings |
+| `["values", findings, values]` | gives values; the findings are warnings; for `unfinished` the entries of the list are the values |
 | `["values", findings, values, effects]` | the same where the size is not `null`, with the effects of each tick |
 | `["error", findings]` | reports an error; for `files` the finding `E-UNREADABLE`, a code of no rule, stands for a content that cannot be read, with its line |
 | `["open", question, findings]` | is not determined: it stops at a box or an open question, maybe after findings |
