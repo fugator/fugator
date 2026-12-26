@@ -16,7 +16,7 @@ use crate::scope::{self, Declared, Elsewhere, Given, Kinds, Role, Shown, Small, 
 
 /// The reason to stop where a pool may lie on the CPU or on the GPU (box `pool-domains` of
 /// `64-collections`).
-const DOMAINS: &str = "pool-domains";
+pub(crate) const DOMAINS: &str = "pool-domains";
 
 impl Checker<'_, '_> {
     pub(super) fn enter_each(&mut self, id: usize) {
@@ -624,7 +624,7 @@ impl Checker<'_, '_> {
         self.pool_on_the_gpu(pool) == Some(true)
     }
 
-    fn makes_a_pool(&self) -> bool {
+    pub(super) fn makes_a_pool(&self) -> bool {
         let is_one = |role: &Role| {
             let is_a_wrong_one = |of: &Given| matches!(of, Given::Pool { is_read: true, .. });
             matches!(role, Role::Pool { .. })

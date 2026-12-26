@@ -3,7 +3,6 @@
 //! these are, and whether one of them loses something: a smaller one is a loss, if it is held for the logic (SWAP-59),
 //! and so is one that begins anew with `:resize :reset`.
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
@@ -13,7 +12,6 @@ use crate::check::shown_behind;
 use crate::column::{Column, Data, Extent, Raster};
 use crate::compute::kernel::fields_of;
 use crate::compute::resized::{Sizes, Unread};
-use crate::part::FAULT;
 use crate::scope::{Role, Target};
 
 /// What a cell begins with in a version.
@@ -32,7 +30,6 @@ type Begun = BTreeMap<u32, Option<Extent>>;
 /// A raster in a cell whose size a swap changes, with the sizes that the start values had for it.
 struct Changed<'v> {
     fields: &'v str,
-    by_a_field: bool,
     lane: usize,
     raster: Raster,
     sizes: Rc<Begun>,
@@ -107,28 +104,40 @@ impl<'v> Swap<'v, '_> {
                 }
             }
         }
+        let before: Vec<(&str, &Begun)> = sizes[OLD].iter().map(|(&path, of)| (path, of)).collect();
+        let before = sizes[NEW].keys().map(|&fields| {
+            let begun = beside(&column.data, fields, &before);
+            (fields, Rc::new(begun))
+        });
+        let before: BTreeMap<&str, Rc<Begun>> = before.collect();
         let mut changed = Vec::new();
         for (&fields, now) in &sizes[NEW] {
-            let read = column.data.behind(fields_of(fields));
-            let before = Rc::new(sizes[OLD].get(fields).cloned().unwrap_or_default());
+            let (_, lying) = column.data.way_behind(fields_of(fields));
             for &lane in &lanes {
-                for raster in read.rasters(lane) {
+                for raster in lying.rasters(lane) {
                     let lane = lies_in.unwrap_or(lane);
-                    let mut earlier = self.whole.waiting((at[OLD], lane), fields);
-                    let sizes = match earlier.find(|of| of.raster.is(&raster)) {
-                        // By the rules none that lay there at the swap (#857).
-                        Some(of) if of.is_over => return Err(FAULT),
-                        Some(of) => {
-                            let texts = of.sizes.texts.iter();
-                            let texts = texts.map(|of| self.codes.of_a_lasting(of));
-                            Rc::new(texts.map(|code| (code, of.sizes.one)).collect())
-                        }
-                        None => Rc::clone(&before),
+                    // Since an earlier swap it may wait behind this path, or behind another one where the version in between
+                    // has not read this one.
+                    let waits = self.whole.unread.get(&at[OLD]).into_iter().flatten();
+                    let waits = waits.filter(|of| of.lane == lane && of.raster.is(&raster));
+                    let is_read = sizes[OLD].contains_key(fields);
+                    let mut earlier: Vec<(Rc<str>, Begun)> = Vec::new();
+                    for of in waits.filter(|of| *of.fields == *fields || !is_read) {
+                        let texts = of.sizes.texts.iter();
+                        let texts = texts.map(|text| self.codes.of_a_lasting(text));
+                        let begun = texts.map(|code| (code, of.sizes.one)).collect();
+                        earlier.push((Rc::clone(&of.fields), begun));
+                    }
+                    let earlier: Vec<(&str, &Begun)> =
+                        earlier.iter().map(|(path, of)| (&**path, of)).collect();
+                    let waited = beside(&column.data, fields, &earlier);
+                    let sizes = match waited.is_empty() {
+                        true => Rc::clone(&before[fields]),
+                        false => Rc::new(waited),
                     };
                     if !sizes.keys().eq(now.keys()) {
                         changed.push(Changed {
                             fields,
-                            by_a_field: matches!(read, Cow::Owned(_)),
                             lane,
                             raster,
                             sizes,
@@ -146,7 +155,7 @@ impl<'v> Swap<'v, '_> {
             .collect();
         let of_a_lane = |lane: usize| {
             let changed = changed.iter().filter(|of| of.lane == lane);
-            loses(&begins, &sizes[OLD], &changed.collect::<Vec<_>>())
+            loses(&begins, &before, &changed.collect::<Vec<_>>())
         };
         let own = lanes.iter().map(|&lane| lies_in.unwrap_or(lane));
         let losses: Vec<Loses> = own.map(of_a_lane).collect();
@@ -184,7 +193,6 @@ impl<'v> Swap<'v, '_> {
             false => self.codes.lasting(codes.into_iter()),
         };
         self.to.resized = changed.iter().map(|&(at, _)| at).collect();
-        let around = self.to.around();
         let mut told: HashMap<*const Begun, Rc<Sizes>> = HashMap::new();
         for (at, of) in changed {
             let sizes = told.entry(Rc::as_ptr(&of.sizes)).or_insert_with(|| {
@@ -200,38 +208,46 @@ impl<'v> Swap<'v, '_> {
             });
             let unread = Unread {
                 fields: of.fields.into(),
-                by_a_field: of.by_a_field,
                 lane: of.lane,
-                keys: self.to.keys_around(&around, (at.0, of.lane)),
-                is_over: false,
                 raster: of.raster.identity(),
                 sizes: Rc::clone(sizes),
                 anew: None,
             };
             self.to.unread.entry(at).or_default().push(unread);
         }
-        // Once something is lost, the model asks no more of the cells behind it. Which of them comes first, no rule
-        // says (#857).
-        let asks = untold && self.lost != Firm::Yes;
-        let others = lost.max(cut);
-        self.lost = match asks && others != Firm::No {
-            true => Firm::Disputed,
-            false => self.lost.max(others),
-        };
-        asks && self.lost == Firm::No
+        self.lost = self.lost.max(lost).max(cut);
+        untold && self.lost == Firm::No
     }
 }
 
+/// What these hold beside a field path into this value: what this very path has, else what each one has that leads to the
+/// same place, as into the texels of one raster.
+fn beside(value: &Data, fields: &str, all: &[(&str, &Begun)]) -> Begun {
+    let place = |path: &str| {
+        let (steps, _) = value.way_behind(fields_of(path));
+        let names = fields_of(path).take(steps).map(str::to_string);
+        names.collect::<Vec<String>>()
+    };
+    let is_there = all.iter().any(|&(path, _)| path == fields);
+    let near = all.iter().filter(|&&(path, _)| match is_there {
+        true => path == fields,
+        false => place(path) == place(fields),
+    });
+    let sizes = near.flat_map(|(_, sizes)| sizes.iter());
+    sizes.map(|(&code, &size)| (code, size)).collect()
+}
+
 /// Whether the rasters of one lane of a cell lose something with the sizes that the new version begins it with, each with
-/// its field path, its size and what stands behind its `:resize`; `before` are those of the old version.
+/// its field path, its size and what stands behind its `:resize`; `before` are those of the old version. What is lost for
+/// sure comes before what is not told (SWAP-59).
 fn loses(
     begins: &[(&str, Option<Extent>, Shown)],
-    before: &BTreeMap<&str, Begun>,
+    before: &BTreeMap<&str, Rc<Begun>>,
     changed: &[&Changed<'_>],
 ) -> Loses {
-    let none = Begun::new();
+    let mut out = Loses::Nothing;
     for (fields, now, shown) in begins {
-        let texts = before.get(fields).unwrap_or(&none);
+        let texts = &before[fields];
         let known = match texts.values().collect::<Vec<_>>()[..] {
             [&one] => one.filter(|_| now.is_some()),
             _ => None,
@@ -244,7 +260,8 @@ fn loses(
                 _ => size,
             };
             let Some(now) = *now else {
-                return Loses::Untold;
+                out = Loses::Untold;
+                continue;
             };
             if now == size || known == Some(now) {
                 continue;
@@ -254,13 +271,13 @@ fn loses(
             if !is_smaller && !shown.may_reset {
                 continue;
             }
-            return match known.is_some() && (is_smaller || shown.resets) {
-                true => Loses::Some,
-                false => Loses::Untold,
-            };
+            if known.is_some() && (is_smaller || shown.resets) {
+                return Loses::Some;
+            }
+            out = Loses::Untold;
         }
     }
-    Loses::Nothing
+    out
 }
 
 /// The smaller one of these two in each direction.

@@ -3,16 +3,15 @@
 //! along; one that has waited longer than the new `:delay` looks back falls away (GPU-57).
 
 use std::collections::HashMap;
-use std::rc::Rc;
 
 use super::fleeting::{Lying, Of};
 use super::pools::Cell;
 use super::{Key, NEW, OLD, Pair, Swap};
-use crate::compute::cells::{self, Cells};
 use crate::compute::instances::TOP;
 use crate::compute::readback::Held;
 use crate::part::FAULT;
 use crate::scope::{Role, Target};
+use crate::stored::SHAPES;
 
 /// A `readback` that found a place.
 pub(super) struct Waiting {
@@ -41,8 +40,14 @@ impl Swap<'_, '_> {
         let last = self.whole.values.get(&(pair.instances[OLD], node));
         let last = last.map(|cell| &**cell);
         let last = last.filter(|column| column.active.contains(&true));
-        if !self.goes_on(pair, of, [node, other], other, last)? {
+        if !self.goes_on(pair, of, [node, other], other, last)?
+            || !self.is_of_the_same_type(pair, [node, other])?
+        {
             return self.loses(lying, of, None);
+        }
+        // What the name held in the last tick it has not noted, and in the new version nobody else has.
+        if self.name_read(OLD, node).is_some() && self.name_read(NEW, other).is_none() {
+            self.cut = self.cut.max(self.is_a_loss(lying, of, None)?);
         }
         self.waiting.push(Waiting {
             from: (pair.instances[OLD], node),
@@ -103,18 +108,6 @@ impl Swap<'_, '_> {
             }
             there.join(held);
         }
-        // What it read in the last tick lies in the cell of what it reads now. Where there is nothing in that, the model
-        // gives what it read before then a second time (#857).
-        for (&at, held) in &self.to.readbacks {
-            let older = held.lanes_of_older();
-            let last = match self.read_by(NEW, &around[NEW], at, older.len()) {
-                Some((name, lanes)) => self.lanes_of(&self.to, name, &lanes),
-                None => self.lanes_of(&self.to, at, &(0..older.len()).collect::<Vec<_>>()),
-            };
-            if older.iter().zip(last).any(|(&older, last)| older && !last) {
-                return Err(FAULT);
-            }
-        }
         Ok(())
     }
 
@@ -147,33 +140,44 @@ impl Swap<'_, '_> {
             self.loses(of.lying, Of::Readback(of.from.1), None)?;
             held.leave(&gone);
         }
-        // What it read itself before an earlier swap gave it the name to read still lies in its own cell.
-        let Some(own) = self.whole.values.get(&of.from) else {
-            return Ok(());
-        };
-        let stays = self.name_read(NEW, of.to.1).is_some();
-        let mut off = vec![false; own.active.len()];
-        for (lane, off) in off.iter_mut().enumerate() {
-            if own.active[lane] && lanes.get(lane) == Some(&true) {
-                match gone[lane] {
-                    true => *off = true,
-                    // The model gives it as what it read in the last tick (#857).
-                    false if !stays => return Err(FAULT),
-                    false => {}
-                }
-            }
-        }
-        if let Some(column) = self.to.values.get_mut(&of.to) {
-            cells::off(Rc::make_mut(column).lanes_mut(), &off);
-        }
         Ok(())
     }
 
-    /// The lanes of these in which a name or a form holds a value at this place.
-    fn lanes_of(&self, cells: &Cells, at: Key, lanes: &[usize]) -> Vec<bool> {
-        let active = cells.values.get(&at).map(|of| &of.active);
-        let holds = |&lane: &usize| active.is_some_and(|of| of.get(lane) == Some(&true));
-        lanes.iter().map(holds).collect()
+    /// Whether two `readback` look back at values of one type: of a name that is the whole of it, also where they read a field.
+    fn is_of_the_same_type(
+        &mut self,
+        pair: &Pair,
+        nodes: [usize; 2],
+    ) -> Result<bool, &'static str> {
+        let looked_at = [OLD, NEW].map(|side| {
+            let scoped = self.versions[side].side.scoped;
+            match scoped.roles[nodes[side]] {
+                Role::Prev {
+                    target: Target::Name(used),
+                    ..
+                } => scoped.bindings[scoped.uses[used].binding].expression,
+                Role::Prev {
+                    target: Target::Expression(node) | Target::Unsaid(node),
+                    ..
+                } => node,
+                _ => unreachable!("a readback"),
+            }
+        });
+        match self.same_type(looked_at, pair.varied) {
+            Ok(()) => Ok(true),
+            Err(SHAPES) => Ok(false),
+            Err(reason) => Err(reason),
+        }
+    }
+
+    /// Whether what a `readback` of the old version has read itself in the last tick says nothing to that one of the new: it
+    /// reads the cell of a name (PREV-02), or a value of another type.
+    pub(super) fn reads_elsewhere(
+        &mut self,
+        pair: &Pair,
+        nodes: [usize; 2],
+    ) -> Result<bool, &'static str> {
+        Ok(self.name_read(NEW, nodes[NEW]).is_some() || !self.is_of_the_same_type(pair, nodes)?)
     }
 
     /// The name that this `readback` of a version reads; none where it reads another expression.

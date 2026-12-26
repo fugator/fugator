@@ -10,12 +10,14 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::code::Codes;
+use super::fleeting::Side;
 use super::forms::Version;
 use super::structure::{Depends, Origins};
 use super::{GPU_STATE, NEW, OLD};
 use crate::Size;
 use crate::column::{Column, Data, Extent, Place, Pools};
 use crate::compute::collections::{ELEMENTS, MOST_ELEMENTS, count};
+use crate::compute::instances::Types;
 use crate::compute::literal::literal;
 use crate::compute::operators;
 use crate::compute::raster::size_of;
@@ -179,10 +181,60 @@ impl Sized {
 pub(super) struct Ways {
     pub(super) calls: Calls,
     traced: HashMap<In, Traced>,
+    /// What the type variables stand for in the operators to which these calls lead.
+    types: HashMap<usize, Rc<Types>>,
     visits: usize,
 }
 
 impl Ways {
+    /// What the type variables stand for in the operator to which these calls lead.
+    fn types_at(&mut self, version: &Version<'_>, calls: usize) -> Rc<Types> {
+        if let Some(types) = self.types.get(&calls) {
+            return Rc::clone(types);
+        }
+        let all = self.calls.seen_from_outside(calls);
+        let types = all.into_iter().fold(Types::default(), |around, call| {
+            version.types_at(call, &around)
+        });
+        let types = Rc::new(types);
+        self.types.insert(calls, Rc::clone(&types));
+        types
+    }
+
+    /// Where the value of this form or of this expression of a name lies, in the operator to which its calls lead.
+    pub(super) fn side_of(&mut self, version: &Version<'_>, of: In) -> Result<Side, &'static str> {
+        let told = &version.side.checked.lies_there;
+        let (node, calls) = of;
+        if told.rasters.contains(&node) || told.pools.contains(&node) {
+            return Ok(Side::There);
+        }
+        if let Some(&variable) = told.varied.get(&node) {
+            match self.types_at(version, calls).get(variable) {
+                Some(Declared::Raster(..)) => return Ok(Side::There),
+                // No type is written for a pool.
+                None | Some(Declared::Untyped) => {}
+                _ => return Ok(Side::Here),
+            }
+        } else if !told.open.contains(&node) {
+            return Ok(Side::Here);
+        }
+        let (sources, _) = self.sources(version, of)?;
+        let roles = &version.side.scoped.roles;
+        let is_one = |&(node, _): &In| matches!(roles[node], Role::Pool { .. });
+        if !told.open.contains(&node) && !sources.iter().any(is_one) {
+            return Ok(Side::Here);
+        }
+        let sides = sources
+            .iter()
+            .map(|&(node, _)| version.is_surely_there(node));
+        let sides: Vec<Option<bool>> = sides.collect();
+        Ok(match sides.contains(&Some(false)) {
+            true => Side::Here,
+            false if sides.contains(&None) => Side::Open,
+            false => Side::There,
+        })
+    }
+
     /// What the version writes of the pools from which this value may come; of a value that only holds
     /// some, all it may depend on.
     fn written(
@@ -289,6 +341,8 @@ impl Ways {
                 _ if tree.name(node).is_some() => {
                     self.given(&version.origins, of).map(|given| vec![given])
                 }
+                // It calls itself.
+                Role::Call { .. } if self.calls.seen_from_outside(calls).contains(&node) => None,
                 Role::Call { defop, .. } if scoped.defops[defop].method.is_none() => {
                     let body = &scoped.defops[defop].body;
                     Some(vec![(body[body.len() - 1], self.calls.within(calls, node))])
@@ -397,10 +451,12 @@ fn passed_on(version: &Version<'_>, node: usize) -> Option<Vec<usize>> {
     let head = version.origins.built_in(node)?;
     let items = tree.children(node);
     Some(match (head, &scoped.roles[node]) {
-        ("append" | "filter", _) => items[1..2].to_vec(),
+        ("append" | "filter" | "delay", _) => items[1..2].to_vec(),
         ("prev", _) => items[1..].to_vec(),
         ("if", _) => items[2..].to_vec(),
-        ("let" | "every" | "every-when", _) => items[items.len() - 1..].to_vec(),
+        ("let" | "do" | "every" | "every-when" | "reset-when", _) => {
+            items[items.len() - 1..].to_vec()
+        }
         (_, Role::ForEach { pairs, .. }) => vec![pairs[0].1],
         (_, Role::Match { branches, .. }) => {
             let branches = branches.iter().map(|&branch| match scoped.roles[branch] {

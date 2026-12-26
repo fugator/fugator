@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use super::Walk;
 use super::blocks::middle;
-use super::cells::{ElementKey, Key};
+use super::cells::Key;
 use super::instances::Lanes;
 use super::kernel::fields_of;
 use super::lifted::one_of;
@@ -16,7 +16,6 @@ use super::reading::{Corner, each_float, filtered};
 use super::swap::{GPU_STATE, Lasting};
 use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Extent, Identity, Lists, Piece, Raster};
-use crate::part::FAULT;
 use crate::reading::{Edge, between, texel, under};
 use crate::stateful::Stateful;
 
@@ -25,14 +24,7 @@ use crate::stateful::Stateful;
 pub(super) struct Unread {
     /// The field path behind which a `prev` reads it.
     pub(super) fields: Rc<str>,
-    /// That path leads into its texels.
-    pub(super) by_a_field: bool,
     pub(super) lane: usize,
-    /// Whose cell that lane is ([`super::cells::Cells::keys_around`]).
-    pub(super) keys: Vec<(ElementKey, usize)>,
-    /// The state of that lane has begun anew since, or its element has ended: then no raster waits there any more by the
-    /// rules (RESET-02, EACH-18). To the model it does where the same one comes into that cell again (#857).
-    pub(super) is_over: bool,
     pub(super) raster: Identity,
     pub(super) sizes: Rc<Sizes>,
     /// What it became when it was read last, in this size: it stays in its cell as long as nothing takes its place.
@@ -49,7 +41,7 @@ pub(super) struct Sizes {
 
 impl Unread {
     /// Whether it lies in this value in this lane.
-    fn lies_in(&self, value: &Data, lane: usize) -> bool {
+    fn lies_in(&self, (value, lane): (&Data, usize)) -> bool {
         let is_it = |data: &Data, lanes: &[usize], _: Option<&_>| match data {
             Data::Raster(rasters) => lanes.iter().any(|&lane| self.raster.is(&rasters[lane])),
             _ => false,
@@ -158,7 +150,10 @@ impl Walk<'_, '_, '_> {
         let mut all = self.cells.waiting((at, lane), path);
         let cell = self.cells.values.get(&at);
         cell.filter(|cell| cell.active.get(lane) == Some(&true))
-            .is_some_and(|cell| all.any(|of| of.lies_in(&cell.data.behind(fields_of(path)), lane)))
+            .is_some_and(|cell| {
+                let (_, lying) = cell.data.way_behind(fields_of(path));
+                all.any(|of| of.lies_in((lying, lane)))
+            })
     }
 
     /// What stands behind the `:resize` of a `prev`, where that is an expression.
@@ -196,6 +191,8 @@ impl Walk<'_, '_, '_> {
             .get(&prev)
             .and_then(|&how| self.keyword_at(how));
         let written = written.map_or(How::Filtered, How::of);
+        let whole = Rc::clone(&self.cells.values[at]);
+        let (_, lying) = whole.data.way_behind(fields_of(path));
         let mut others = vec![None; active.len()];
         for lane in (0..active.len()).filter(|&lane| waits[lane]) {
             let how = match &words {
@@ -208,7 +205,8 @@ impl Walk<'_, '_, '_> {
                 how,
             };
             let there = lanes.as_ref().map_or(lane, |lanes| lanes[lane]);
-            others[lane] = self.after_a_swap((*at, there), path, (&held.data, lane), begun)?;
+            let held = (&held.data, lane);
+            others[lane] = self.after_a_swap((*at, there), path, held, (lying, there), begun)?;
         }
         held.data = with_these(&held.data, &others);
         Ok(())
@@ -223,12 +221,6 @@ impl Walk<'_, '_, '_> {
         active: &[bool],
     ) -> Result<(), &'static str> {
         let held = self.cells.values.get(&at).map(|cell| cell.data.clone());
-        self.cells.lists_read |= match &held {
-            Some(Data::List(lists)) if of == Stateful::History => {
-                matches!(&*lists.of, Data::List(_))
-            }
-            held => matches!(held, Some(Data::List(_))),
-        };
         let waits = self.waits_for_a_size(&(at, None), "", active);
         if !waits.contains(&true) {
             return Ok(());
@@ -246,8 +238,8 @@ impl Walk<'_, '_, '_> {
                 // Each value that it has kept goes on by itself.
                 Data::List(lists) if of == Stateful::History => {
                     let (values, first, length) = lists.piece(lane);
-                    let anew = (first..first + length)
-                        .map(|k| self.after_a_swap((at, lane), "", (values, k), begun));
+                    let anew = (first..first + length).map(|k| (values, k));
+                    let anew = anew.map(|of| self.after_a_swap((at, lane), "", of, of, begun));
                     let anew: Vec<Option<Data>> = anew.collect::<Result<_, _>>()?;
                     let pieces = anew.iter().enumerate().map(|(k, of)| match of {
                         Some(of) => (of, 0, 1),
@@ -256,7 +248,10 @@ impl Walk<'_, '_, '_> {
                     let values = Data::joined(&pieces.collect::<Vec<_>>());
                     Some(Data::List(Lists::of_lengths([length], values)))
                 }
-                held => self.after_a_swap((at, lane), "", (held, lane), begun)?,
+                held => {
+                    let of = (held, lane);
+                    self.after_a_swap((at, lane), "", of, of, begun)?
+                }
             };
         }
         let cell = self.cells.values.get_mut(&at).expect("it holds one");
@@ -279,7 +274,6 @@ impl Walk<'_, '_, '_> {
         let Data::List(lists) = &held.data else {
             unreachable!("they are kept as a list")
         };
-        self.cells.lists_read |= matches!(&*lists.of, Data::List(_));
         let mut elements = vec![None; lists.of.len()];
         for lane in (0..active.len()).filter(|&lane| active[lane] && held.active[lane]) {
             let begun = Begun {
@@ -289,7 +283,7 @@ impl Walk<'_, '_, '_> {
             };
             let (values, first, length) = lists.piece(lane);
             for (k, other) in elements.iter_mut().enumerate().skip(first).take(length) {
-                *other = self.after_a_swap((at, lane), "", (values, k), begun)?;
+                *other = self.after_a_swap((at, lane), "", (values, k), (values, k), begun)?;
             }
         }
         if elements.iter().any(Option::is_some) {
@@ -301,20 +295,21 @@ impl Walk<'_, '_, '_> {
         Ok(())
     }
 
-    /// What is read of this value of a cell instead; none where it is read as it is.
+    /// What is read of this value of a cell instead; none where it is read as it is. A field path that leads into the texels
+    /// of a raster gives a part of the one that lies in the cell.
     fn after_a_swap(
         &mut self,
         (at, lane): (Key, usize),
         path: &str,
         (held, k): (&Data, usize),
+        lying: (&Data, usize),
         begun: Begun<'_>,
     ) -> Result<Option<Data>, &'static str> {
         let mut waiting = self.cells.waiting((at, lane), path);
-        let Some(first) = waiting.find(|of| of.lies_in(held, k)) else {
+        let Some(first) = waiting.find(|of| of.lies_in(lying)) else {
             return Ok(None);
         };
         let (before, kept) = (first.sizes.one, first.anew.clone());
-        let is_at_fault = first.by_a_field || first.is_over;
         drop(waiting);
         if is_listed(begun.value, begun.lane) {
             return Err(GPU_STATE);
@@ -325,8 +320,6 @@ impl Walk<'_, '_, '_> {
                 let read = if held.size == start.size || before == Some(start.size) {
                     // Once read, it is one of the new version.
                     held.as_another()
-                } else if is_at_fault {
-                    return Err(FAULT);
                 } else if before.is_none() {
                     return Err(GPU_STATE);
                 } else if begun.how == How::Reset {
@@ -337,7 +330,7 @@ impl Walk<'_, '_, '_> {
                         Some((of, by, anew)) if (of, by) == (size, how) => anew.as_another(),
                         _ => {
                             let anew = self.converted(&held, size, how)?;
-                            self.keeps((at, lane), path, &held, (size, how, anew.clone()));
+                            self.keeps((at, lane), path, lying, (size, how, anew.clone()));
                             anew
                         }
                     }
@@ -363,11 +356,11 @@ impl Walk<'_, '_, '_> {
         &mut self,
         (at, lane): (Key, usize),
         path: &str,
-        held: &Raster,
+        lying: (&Data, usize),
         anew: (Extent, How, Raster),
     ) {
         let mut all = self.cells.unread.get_mut(&at).into_iter().flatten();
-        let is_it = |of: &&mut Unread| of.lane == lane && *of.fields == *path && of.raster.is(held);
+        let is_it = |of: &&mut Unread| of.lane == lane && *of.fields == *path && of.lies_in(lying);
         if let Some(of) = all.find(is_it) {
             of.anew = Some(anew);
         }

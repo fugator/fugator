@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::Checker;
 use super::types::{Name, Type};
-use crate::scope::{Declared, Kinds, Role, Scoped};
+use crate::scope::{Declared, Kinds, Role, Scoped, Target};
 
 /// How deep and how large a type may be that the engine writes; a swap stops at a cell of another.
 const DEEPEST: usize = 16;
@@ -40,8 +40,11 @@ pub(crate) struct LiesThere {
     pub(crate) pools: HashSet<usize>,
     /// Every pool that the program makes lies there.
     pub(crate) all_pools: bool,
-    /// The forms and expressions of which it is not told: a type variable may stand for such a value, or the text does
-    /// not show which pool it is.
+    /// The program makes pools there and on the CPU.
+    pub(crate) on_both_sides: bool,
+    /// The forms and expressions whose type is a type variable, with its number: what the call puts there says it.
+    pub(crate) varied: HashMap<usize, usize>,
+    /// The forms and expressions that give a pool of which the text here does not show where it lies.
     pub(crate) open: HashSet<usize>,
 }
 
@@ -57,6 +60,7 @@ impl LiesThere {
             own.retain(|node| others.contains(node));
         }
         self.open.extend(other.open);
+        self.varied.extend(other.varied);
         self
     }
 }
@@ -172,7 +176,16 @@ impl Checker<'_, '_> {
             Role::States { events, .. } => *events,
             _ => None,
         });
-        let waiting = waiting.map(|node| (node, self.typ(node)));
+        // What a `readback` looks back at, where that is no name (SWAP-58).
+        let looked_at = self.scoped.roles.iter().filter_map(|role| match *role {
+            Role::Prev {
+                target: Target::Expression(node),
+                delay: Some(_),
+                ..
+            } => Some(node),
+            _ => None,
+        });
+        let waiting = waiting.chain(looked_at).map(|node| (node, self.typ(node)));
         let types: Vec<(usize, Type)> = names.chain(others).chain(too).chain(waiting).collect();
         let mut out = HashMap::new();
         for (node, of) in types {
@@ -193,6 +206,7 @@ impl Checker<'_, '_> {
         let of_all = self.side_of_all_pools();
         let mut out = LiesThere {
             all_pools: of_all == Some(Kinds::GPU_POOL),
+            on_both_sides: of_all.is_none() && self.makes_a_pool(),
             ..LiesThere::default()
         };
         for (node, role) in self.scoped.roles.iter().enumerate() {
@@ -234,10 +248,11 @@ impl Checker<'_, '_> {
                 }
                 _ => {}
             },
-            _ if matches!(self.types.written(of), Some(Declared::Variable(_))) => {
-                out.open.insert(node);
+            _ => {
+                if let Some(Declared::Variable(variable)) = self.types.written(of) {
+                    out.varied.insert(node, variable);
+                }
             }
-            _ => {}
         }
     }
 

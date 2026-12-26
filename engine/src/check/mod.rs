@@ -97,6 +97,7 @@ use types::{ANY, BOOL, FLOAT, INT, KEYWORD, Left, Name, STRING, Type, Types, UNI
 use waiting::{FoundIn, Later, Waiting};
 pub(crate) use ways::Ways;
 
+pub(crate) use each::DOMAINS;
 pub(crate) use result::{FromOutside, check};
 pub(crate) use signs::own_calls;
 pub(crate) use sizes::shown_behind;

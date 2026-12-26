@@ -63,17 +63,6 @@ impl Held {
             .map_or(Vec::new(), |of| of.active.to_vec())
     }
 
-    /// The lanes in which it holds what it read before the last tick.
-    pub(super) fn lanes_of_older(&self) -> Vec<bool> {
-        let mut out = vec![false; self.lanes().len()];
-        for column in self.older.iter().flatten() {
-            for (out, &is_there) in out.iter_mut().zip(&*column.active) {
-                *out |= is_there;
-            }
-        }
-        out
-    }
-
     /// What it holds in these lanes is there no more.
     pub(super) fn leave(&mut self, lanes: &[bool]) {
         for column in self.columns() {
@@ -217,11 +206,9 @@ impl Walk<'_, '_, '_> {
         active: &[bool],
     ) -> Result<Column, &'static str> {
         let (instance, _) = at;
+        // Of a name it holds the whole value, also where it reads a field of it (SWAP-58).
         let read = match target {
-            Target::Name(used) => {
-                let held = self.held_by_name(instance, used, active)?;
-                held.map(|(held, _)| held)
-            }
+            Target::Name(used) => self.cell(&self.cell_of_name(instance, used)),
             Target::Expression(k) | Target::Unsaid(k) => {
                 self.write_the_value(at, (instance, k));
                 self.cells.values.get(&at).map(|cell| Column::clone(cell))
@@ -245,21 +232,30 @@ impl Walk<'_, '_, '_> {
             }
         }
         // `a` in these lanes, where it has a value there, else `b`.
-        let first = |a: Option<&Column>, lanes: &[bool], b: &Column| match a {
-            Some(a) => {
-                let from = only(&a.active, lanes);
-                Column::select(&from, Some(&living(a)), Some(b), active)
-            }
-            None => b.clone(),
+        let first = |a: Option<&Column>, lanes: &[bool], b: &Column| {
+            let Some(a) = a else {
+                return Ok(b.clone());
+            };
+            let from = only(&a.active, lanes);
+            let given = match target {
+                Target::Name(used) => self.behind_a_path(a.clone(), used, &from)?.0,
+                Target::Expression(_) | Target::Unsaid(_) => a.clone(),
+            };
+            Ok::<Column, &'static str>(Column::select(
+                &from,
+                Some(&living(&given)),
+                Some(b),
+                active,
+            ))
         };
         let mut given = start.clone();
         if places == 0 {
-            given = first(read.as_ref(), active, &given);
+            given = first(read.as_ref(), active, &given)?;
         }
         let mut older = Vec::new();
         for (place, lanes) in lanes_of {
             let comes = held.and_then(|held| held.older.get(place)?.as_ref());
-            given = first(comes, &lanes, &given);
+            given = first(comes, &lanes, &given)?;
             let goes = read.clone().map(|mut read| {
                 read.active = only(&read.active, &lanes).into();
                 read

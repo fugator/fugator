@@ -1387,6 +1387,19 @@ impl Data {
         }
     }
 
+    /// How far these names lead until the texels of a raster begin, and what lies there.
+    pub(crate) fn way_behind<'n>(&self, names: impl Iterator<Item = &'n str>) -> (usize, &Data) {
+        let (mut of, mut steps) = (self, 0);
+        for name in names {
+            if matches!(of, Data::Raster(_)) {
+                break;
+            }
+            of = &of.fields()[of.number(name)];
+            steps += 1;
+        }
+        (steps, of)
+    }
+
     /// What the field of this name holds, where these are values of a record of the program that has one.
     pub(crate) fn field(&self, name: &str) -> Option<&Data> {
         match self {

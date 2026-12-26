@@ -8,6 +8,7 @@ use std::ops::Range;
 use super::content::Into;
 use super::pools::{In, MOST_WAYS, NO_CALL, WAYS};
 use super::{Key, NEW, OLD, Pair, Swap, active, has_a_cell};
+use crate::check::DOMAINS;
 use crate::column::{Column, Data};
 use crate::compute::cells::{Fading, Standing};
 use crate::compute::instances::TOP;
@@ -63,7 +64,7 @@ pub(super) struct Light {
 pub(super) enum Side {
     Here,
     There,
-    /// It is not told.
+    /// The text does not show it, and the program makes pools on both sides (`pool-domains`).
     Open,
 }
 
@@ -81,13 +82,19 @@ pub(crate) enum Firm {
 /// What of the state of the old version may flow into the logic, worked out once something asks.
 #[derive(Default)]
 pub(super) struct Flow {
-    /// What a `readback` may bring there: each expression with the calls around it; first of the forms of which it is
-    /// told where they lie, then as if all others lay on the CPU, and through the names in the patterns of a `states`.
+    /// What a `readback` may bring there: each expression with the calls around it; first as if each pool of which the
+    /// text does not show where it lies lay on the GPU, then as if it lay on the CPU.
     back: Option<[HashSet<In>; 2]>,
-    /// The same, in whatever instance.
-    nodes: [HashSet<usize>; 2],
-    /// Of an operator, called from the body of a pool on the GPU or not, whether it has such state.
-    operators: HashMap<(usize, bool), Firm>,
+    /// Of a form, with the calls around it, whether it has state that a swap may not lose just so.
+    forms: HashMap<In, Firm>,
+}
+
+/// An expression, or the code of an operator, in the operator to which its calls lead, and whether it is called from the
+/// body of a pool on the GPU.
+struct Run {
+    nodes: Range<usize>,
+    calls: usize,
+    there: bool,
 }
 
 impl Pair {
@@ -120,70 +127,80 @@ fn told_by(column: &Column) -> Option<Side> {
 }
 
 impl<'v> Swap<'v, '_> {
-    /// Where a cell of the old version lies, in an element of a pool on the GPU or not.
-    fn side_of(&self, there: bool, of: Of, column: Option<&Column>) -> Side {
-        let side = self.versions[OLD].side;
-        let told = &side.checked.lies_there;
-        if there {
-            return Side::There;
+    /// Where a cell of the old version lies.
+    fn side_of(
+        &mut self,
+        lying: Lying,
+        of: Of,
+        column: Option<&Column>,
+    ) -> Result<Side, &'static str> {
+        let versions = std::rc::Rc::clone(&self.versions);
+        let side = versions[OLD].side;
+        if lying.there {
+            return Ok(Side::There);
         }
         let role = match of {
             Of::Name(_) => None,
             Of::Form(node) | Of::Readback(node) => Some(&side.scoped.roles[node]),
         };
         match role {
-            Some(Role::Prev { delay: Some(_), .. }) => return Side::There,
+            Some(Role::Prev { delay: Some(_), .. }) => return Ok(Side::There),
             // Of a film and of a `playhead` or a `passed?` the cell is a time, and the weights of an `xfade` and what a
             // `retain` keeps are values of the CPU.
             Some(
                 Role::Look { .. } | Role::Fade { .. } | Role::Operation { .. } | Role::Reads(_),
             ) => {
-                return Side::Here;
+                return Ok(Side::Here);
             }
             _ => {}
         }
         if let Some(side) = column.and_then(told_by) {
-            return side;
+            return Ok(side);
         }
         // The type of a parameter, an element and the name of a pattern is that at its leaf.
         let node = match of {
             Of::Name(binding) => side.scoped.bindings[binding].expression,
             Of::Form(node) | Of::Readback(node) => node,
         };
-        let is_one_of = |nodes: &HashSet<usize>| nodes.contains(&node);
-        let keeps = matches!(role, Some(Role::Stateful { .. }));
-        if is_one_of(&told.rasters) || keeps && is_one_of(&told.pools) {
-            Side::There
-        } else if is_one_of(&told.open) {
-            Side::Open
-        } else {
-            Side::Here
+        // A pool in another cell says itself where it lies.
+        let lies_there = &side.checked.lies_there;
+        let is_a_pool = lies_there.pools.contains(&node) || lies_there.open.contains(&node);
+        let keeps = matches!(role, Some(Role::Stateful { .. } | Role::EveryWhen { .. }));
+        match is_a_pool && !keeps {
+            true => Ok(Side::Here),
+            false => self.ways[OLD].side_of(&versions[OLD], (node, lying.calls)),
         }
     }
 
-    /// The expression that gives a cell its value, or the branch or the group in whose pattern its name stands; none for a
-    /// parameter.
-    fn expression_of(&self, of: Of) -> Option<usize> {
+    /// The expression that gives a cell its value, with the calls around it: what a name is bound to, what the innermost
+    /// call hands to a parameter, what a pattern takes apart, all of a `states` for a name of a group in it, else the form.
+    fn expression_of(&self, of: Of, calls: usize) -> In {
         let version = &self.versions[OLD];
+        let scoped = version.side.scoped;
         let binding = match of {
             Of::Name(binding) => binding,
-            Of::Form(node) | Of::Readback(node) => return Some(node),
+            Of::Form(node) | Of::Readback(node) => return (node, calls),
         };
-        version.origins.given(binding).or_else(|| {
-            let form = version.side.scoped.bindings[binding].form();
-            let role = &version.side.scoped.roles[form];
-            matches!(role, Role::Branch { .. } | Role::Group { .. }).then_some(form)
-        })
+        self.given_to(binding, calls)
+            .unwrap_or((scoped.bindings[binding].form(), calls))
     }
 
-    /// Whether this is a parameter that comes back through a `readback`. The model does not follow what a call hands to it
-    /// (#857).
-    fn is_a_parameter_back(&self, of: Of) -> bool {
-        let Of::Name(binding) = of else {
-            return false;
-        };
-        let mut uses = self.versions[OLD].origins.uses(binding).iter();
-        self.expression_of(of).is_none() && uses.any(|used| self.flow.nodes[1].contains(used))
+    /// What gives a name its value, as [`Self::expression_of`] says; none for one of which nothing tells it.
+    fn given_to(&self, binding: usize, calls: usize) -> Option<In> {
+        let version = &self.versions[OLD];
+        let scoped = version.side.scoped;
+        if let Some(given) = version.origins.given(binding) {
+            return Some((given, calls));
+        }
+        let form = scoped.bindings[binding].form();
+        if let Role::Branch { value, .. } = scoped.roles[form] {
+            return Some((value, calls));
+        }
+        if let Some(states) = self.states_around(form) {
+            return Some((states, calls));
+        }
+        let (call, around) = self.ways[OLD].calls.innermost(calls)?;
+        Some((version.origins.handed_by(call, binding)?, around))
     }
 
     /// A cell of the old version finds no place.
@@ -211,53 +228,22 @@ impl<'v> Swap<'v, '_> {
         of: Of,
         column: Option<&Column>,
     ) -> Result<Firm, &'static str> {
-        let side = self.side_of(lying.there, of, column);
+        let side = self.side_of(lying, of, column)?;
         if side == Side::Here {
             return Ok(Firm::Yes);
         }
         Ok(match self.is_light(lying.calls, of)? {
-            // To the model a cell whose type is a type variable is one of the logic (#848).
-            Firm::No if side == Side::Open || self.is_a_number(lying, of, column) => Firm::Disputed,
+            Firm::No if side == Side::Open => Firm::Disputed,
             firm => firm,
         })
-    }
-
-    /// Whether the model takes this cell on the GPU for a number of the CPU: that of a value on the GPU without texels in
-    /// a `fill`, which it computes like the body of a kernel (#857).
-    fn is_a_number(&self, lying: Lying, of: Of, column: Option<&Column>) -> bool {
-        let side = self.versions[OLD].side;
-        let node = match of {
-            Of::Name(binding) => side.scoped.bindings[binding].name,
-            Of::Form(node) => match side.scoped.roles[node] {
-                Role::Prev { delay: None, .. } | Role::EveryWhen { .. } => node,
-                _ => return false,
-            },
-            Of::Readback(_) => return false,
-        };
-        let has_texels = column.is_some_and(|of| matches!(of.data, Data::Raster(_)));
-        if lying.there || has_texels {
-            return false;
-        }
-        let is_in_a_fill = |node: usize| {
-            let mut around = std::iter::successors(Some(node), |&node| side.tree.parent(node));
-            around.any(|node| matches!(side.scoped.roles[node], Role::Fill { .. }))
-        };
-        let calls = self.ways[OLD].calls.seen_from_outside(lying.calls);
-        calls.into_iter().chain([node]).any(is_in_a_fill)
     }
 
     /// Whether the value of a cell on the GPU may flow into the logic (SWAP-59).
     fn is_light(&mut self, calls: usize, of: Of) -> Result<Firm, &'static str> {
         self.look_what_comes_back()?;
-        let Some(expression) = self.expression_of(of) else {
-            return Ok(match self.is_a_parameter_back(of) {
-                true => Firm::Disputed,
-                false => Firm::No,
-            });
-        };
+        let expression = self.expression_of(of, calls);
         let back = self.flow.back.as_ref().expect("looked for");
-        let is_back = [0, 1].map(|k| back[k].contains(&(expression, calls)));
-        Ok(match is_back {
+        Ok(match [0, 1].map(|k| back[k].contains(&expression)) {
             [true, _] => Firm::Yes,
             [false, true] => Firm::Disputed,
             _ => Firm::No,
@@ -266,42 +252,32 @@ impl<'v> Swap<'v, '_> {
 
     fn look_what_comes_back(&mut self) -> Result<(), &'static str> {
         if self.flow.back.is_none() {
-            let side = self.versions[OLD].side;
-            let mut roles = side.scoped.roles.iter();
-            let is_told = side.checked.lies_there.open.is_empty()
-                && !roles.any(|role| matches!(role, Role::States { .. }));
             let surely = self.what_comes_back(false)?;
-            let maybe = match is_told {
-                true => surely.clone(),
-                false => self.what_comes_back(true)?,
+            let maybe = match self.versions[OLD].side.checked.lies_there.on_both_sides {
+                false => surely.clone(),
+                true => self.what_comes_back(true)?,
             };
-            let back = [surely, maybe];
-            self.flow.nodes = back
-                .each_ref()
-                .map(|back| back.iter().map(|&(node, _)| node).collect());
-            self.flow.back = Some(back);
+            self.flow.back = Some([surely, maybe]);
         }
         Ok(())
     }
 
-    /// What a `readback` may bring into the logic, where the forms count of which it is not told where they lie, and the
-    /// names in the patterns of a `states`, or do not.
+    /// What a `readback` may bring into the logic, where the pools of which the text does not show where they lie count
+    /// as such of the CPU or not.
     fn what_comes_back(&mut self, with_the_open: bool) -> Result<HashSet<In>, &'static str> {
         let logic = self.logic(with_the_open)?;
-        let from = self.sources_of(logic, with_the_open)?;
+        let from = self.sources_of(logic)?;
         let roles = &self.versions[OLD].side.scoped.roles;
         let is_a_readback = |node: usize| matches!(roles[node], Role::Prev { delay: Some(_), .. });
         let from = from.into_iter().filter(|&(node, _)| is_a_readback(node));
-        self.sources_of(from.collect(), with_the_open)
+        self.sources_of(from.collect())
     }
 
     /// Each expression of the island that has state on the CPU, sends or saves, with what decides whether it
     /// computes.
     fn logic(&mut self, with_the_open: bool) -> Result<Vec<In>, &'static str> {
         let versions = std::rc::Rc::clone(&self.versions);
-        let side = versions[OLD].side;
-        let scoped = side.scoped;
-        let told = &side.checked.lies_there;
+        let scoped = versions[OLD].side.scoped;
         let mut out = Vec::new();
         for (nodes, calls) in self.bodies_run(OLD)? {
             for node in nodes {
@@ -311,9 +287,11 @@ impl<'v> Swap<'v, '_> {
                 if !has_a_part || matches!(role, Role::Prev { delay: Some(_), .. }) {
                     continue;
                 }
-                let lies_there = told.rasters.contains(&node)
-                    || told.pools.contains(&node)
-                    || !with_the_open && told.open.contains(&node);
+                let lies_there = match self.ways[OLD].side_of(&versions[OLD], (node, calls))? {
+                    Side::There => true,
+                    Side::Open => !with_the_open,
+                    Side::Here => false,
+                };
                 let from = match (lies_there, role) {
                     (false, _) => node,
                     // Its weights lie on the CPU.
@@ -335,12 +313,24 @@ impl<'v> Swap<'v, '_> {
         &mut self,
         side: usize,
     ) -> Result<Vec<(Range<usize>, usize)>, &'static str> {
+        let ends = &self.versions[side].side.scoped.ends;
+        let roots = self.roots[side].body.iter();
+        let roots = roots.map(|&root| Run {
+            nodes: root..ends[root],
+            calls: NO_CALL,
+            there: false,
+        });
+        let bodies = self.bodies_from(side, roots.collect())?.into_iter();
+        Ok(bodies.map(|run| (run.nodes, run.calls)).collect())
+    }
+
+    /// These, and each body that is called in them.
+    fn bodies_from(&mut self, side: usize, mut out: Vec<Run>) -> Result<Vec<Run>, &'static str> {
         let scoped = self.versions[side].side.scoped;
         let whole = |node: usize| node..scoped.ends[node];
-        let roots = self.roots[side].body.iter();
-        let mut out: Vec<_> = roots.map(|&root| (whole(root), NO_CALL)).collect();
         let (mut k, mut nodes_seen) = (0, 0);
-        while let Some((nodes, calls)) = out.get(k).cloned() {
+        while let Some(run) = out.get(k) {
+            let (nodes, calls, there) = (run.nodes.clone(), run.calls, run.there);
             k += 1;
             nodes_seen += nodes.len();
             if nodes_seen > 16 * MOST_WAYS {
@@ -362,7 +352,12 @@ impl<'v> Swap<'v, '_> {
                 let around = self.ways[side].calls.seen_from_outside(calls);
                 if !around.contains(&node) {
                     let within = self.ways[side].calls.within(calls, node);
-                    out.extend(of.body.iter().map(|&body| (whole(body), within)));
+                    let there = there || side == OLD && self.is_in_a_loop_there(node);
+                    out.extend(of.body.iter().map(|&body| Run {
+                        nodes: whole(body),
+                        calls: within,
+                        there,
+                    }));
                 }
             }
         }
@@ -389,13 +384,8 @@ impl<'v> Swap<'v, '_> {
         }
     }
 
-    /// Everything that the values of these expressions may come from; also through the names in the patterns of a
-    /// `states`, or without them, as the model does (#907).
-    fn sources_of(
-        &mut self,
-        from: Vec<In>,
-        with_the_states: bool,
-    ) -> Result<HashSet<In>, &'static str> {
+    /// Everything that the values of these expressions may come from.
+    fn sources_of(&mut self, from: Vec<In>) -> Result<HashSet<In>, &'static str> {
         let versions = std::rc::Rc::clone(&self.versions);
         let (version, scoped) = (&versions[OLD], versions[OLD].side.scoped);
         let (mut seen, mut todo) = (HashSet::new(), from);
@@ -414,6 +404,11 @@ impl<'v> Swap<'v, '_> {
                 match of.method {
                     Some(_) if version.stateful[defop] => return Err(FAULT),
                     Some(_) => {}
+                    // It calls itself.
+                    None if self.ways[OLD]
+                        .calls
+                        .seen_from_outside(calls)
+                        .contains(&node) => {}
                     None => {
                         let within = self.ways[OLD].calls.within(calls, node);
                         todo.extend(of.body.iter().map(|&body| (body, within)));
@@ -421,19 +416,8 @@ impl<'v> Swap<'v, '_> {
                 }
                 continue;
             }
-            let Some(binding) = version.origins.binding(node) else {
-                continue;
-            };
-            if let Some(given) = self.ways[OLD].given(&version.origins, of) {
-                todo.push(given);
-            } else if let Some(given) = version.origins.given(binding) {
-                todo.push((given, calls));
-            } else if let Role::Branch { value, .. } = scoped.roles[scoped.bindings[binding].form()]
-            {
-                todo.push((value, calls));
-            } else if with_the_states {
-                let of = self.states_around(scoped.bindings[binding].form());
-                todo.extend(of.map(|of| (of, calls)));
+            if let Some(binding) = version.origins.binding(node) {
+                todo.extend(self.given_to(binding, calls));
             }
         }
         Ok(seen)
@@ -450,8 +434,9 @@ impl<'v> Swap<'v, '_> {
         around.find(|&node| matches!(side.scoped.roles[node], Role::States { .. }))
     }
 
-    /// Whether this form of the old version has state that a swap may not lose just so, or an `(entered?)` (SWAP-34).
-    pub(super) fn holds_firmly(&mut self, form: usize) -> Result<Firm, &'static str> {
+    /// Whether this form of the old version, in the operator to which these calls lead, has state that a swap may not lose
+    /// just so, or an `(entered?)` (SWAP-34).
+    pub(super) fn holds_firmly(&mut self, form: usize, calls: usize) -> Result<Firm, &'static str> {
         let version = &self.versions[OLD];
         let form = match version.side.scoped.roles[form] {
             // That of a `became?` holds what its value does.
@@ -463,16 +448,16 @@ impl<'v> Swap<'v, '_> {
         }
         let told = &version.side.checked.lies_there;
         let nodes = [&told.loops, &told.rasters, &told.pools, &told.open];
-        if nodes.iter().all(|of| of.is_empty()) && !self.has_a_readback() {
+        let is_none_there = nodes.iter().all(|of| of.is_empty()) && told.varied.is_empty();
+        if is_none_there && !self.has_a_readback() {
             return Ok(Firm::Yes);
         }
-        self.look_what_comes_back()?;
-        let (firm, is_open) = self.firmest(form, form, false)?;
-        // #848, as in [`Self::is_a_loss`].
-        Ok(match is_open {
-            true => firm.max(Firm::Disputed),
-            false => firm,
-        })
+        if let Some(&firm) = self.flow.forms.get(&(form, calls)) {
+            return Ok(firm);
+        }
+        let firm = self.firmest(form, calls)?;
+        self.flow.forms.insert((form, calls), firm);
+        Ok(firm)
     }
 
     fn has_a_readback(&self) -> bool {
@@ -480,85 +465,61 @@ impl<'v> Swap<'v, '_> {
         roles.any(|role| matches!(role, Role::Prev { delay: Some(_), .. }))
     }
 
-    /// The same of all in this form, called from the body of a pool on the GPU or not, and whether something of it
-    /// is not told. A `prev` on a name that is bound outside of `whole` reads the cell there.
-    fn firmest(
-        &mut self,
-        form: usize,
-        whole: usize,
-        called_there: bool,
-    ) -> Result<(Firm, bool), &'static str> {
+    /// The same of all state in this form and in what it calls. A `prev` on a name that is bound outside of the form reads
+    /// the cell there.
+    fn firmest(&mut self, form: usize, calls: usize) -> Result<Firm, &'static str> {
         let versions = std::rc::Rc::clone(&self.versions);
-        let (side, scoped) = (versions[OLD].side, versions[OLD].side.scoped);
-        let told = &side.checked.lies_there;
-        let inside = whole..scoped.ends[whole];
-        let (mut firm, mut is_open) = (Firm::No, false);
-        for node in form..scoped.ends[form] {
-            if firm == Firm::Yes {
-                break;
+        let scoped = versions[OLD].side.scoped;
+        let whole = form..scoped.ends[form];
+        let run = Run {
+            nodes: whole.clone(),
+            calls,
+            there: false,
+        };
+        let mut out = Firm::No;
+        for (k, run) in self.bodies_from(OLD, vec![run])?.into_iter().enumerate() {
+            for node in run.nodes {
+                if out == Firm::Yes {
+                    return Ok(out);
+                }
+                let role = &scoped.roles[node];
+                let of = match *role {
+                    Role::Prev {
+                        target: Target::Name(used),
+                        ..
+                    } => {
+                        let binding = scoped.uses[used].binding;
+                        if k == 0 && !whole.contains(&scoped.bindings[binding].form()) {
+                            continue;
+                        }
+                        Of::Name(binding)
+                    }
+                    Role::Prev {
+                        target: Target::Unsaid(_),
+                        ..
+                    } => continue,
+                    _ if has_a_cell(role) => Of::Form(node),
+                    _ => continue,
+                };
+                let is_in_a_loop = self.is_in_a_loop_there(node);
+                let side = match role {
+                    Role::Fade { .. } => Side::Here,
+                    Role::Prev { delay: Some(_), .. } => Side::There,
+                    _ if is_in_a_loop => Side::There,
+                    _ => self.ways[OLD].side_of(&versions[OLD], (node, run.calls))?,
+                };
+                let light = match side {
+                    // The model asks only for the loops in the same text.
+                    Side::Here if !run.there => Firm::Yes,
+                    _ => self.is_light(run.calls, of)?,
+                };
+                out = out.max(match (side, light) {
+                    (Side::Here | Side::Open, Firm::No) => Firm::Disputed,
+                    (_, light) => light,
+                });
             }
-            let there = self.is_in_a_loop_there(node);
-            let role = &scoped.roles[node];
-            let binding = match *role {
-                Role::Call { defop, .. } | Role::Bare { defop, .. } => {
-                    if versions[OLD].stateful[defop] {
-                        let there = called_there || there;
-                        let of = match self.flow.operators.get(&(defop, there)) {
-                            Some(&of) => of,
-                            None => {
-                                // An operator does not call itself; until it is known, it has none.
-                                self.flow.operators.insert((defop, there), Firm::No);
-                                let node = scoped.defops[defop].node;
-                                let (of, open) = self.firmest(node, node, there)?;
-                                is_open |= open;
-                                self.flow.operators.insert((defop, there), of);
-                                of
-                            }
-                        };
-                        firm = firm.max(of);
-                    }
-                    continue;
-                }
-                Role::Prev {
-                    target: Target::Name(used),
-                    ..
-                } => {
-                    let binding = scoped.uses[used].binding;
-                    if !inside.contains(&scoped.bindings[binding].form()) {
-                        continue;
-                    }
-                    Some(binding)
-                }
-                Role::Prev {
-                    target: Target::Unsaid(_),
-                    ..
-                } => continue,
-                _ if has_a_cell(role) => None,
-                _ => continue,
-            };
-            let of = binding.map_or(Of::Form(node), Of::Name);
-            let expression = self.expression_of(of);
-            let comes_back = |k: usize| {
-                let nodes = &self.flow.nodes[k];
-                expression.is_some_and(|expression| nodes.contains(&expression))
-            };
-            let is_a_readback = matches!(role, Role::Prev { delay: Some(_), .. });
-            let is_a_fade = matches!(role, Role::Fade { .. });
-            let lies_there = there
-                || is_a_readback
-                || told.rasters.contains(&node)
-                || told.pools.contains(&node);
-            is_open |= told.open.contains(&node)
-                || comes_back(0) != comes_back(1)
-                || self.is_a_parameter_back(of);
-            firm = firm.max(match lies_there && !is_a_fade && !comes_back(0) {
-                true => Firm::No,
-                // The model asks only for the loops in the same text.
-                false if called_there && !comes_back(0) => Firm::Disputed,
-                false => Firm::Yes,
-            });
         }
-        Ok((firm, is_open))
+        Ok(out)
     }
 
     /// Whether this node of the old version stands in the body of a `for-each` over a pool on the GPU.
@@ -589,7 +550,7 @@ impl<'v> Swap<'v, '_> {
         if self.looks {
             return Ok(());
         }
-        let mut firm = self.holds_firmly(form)?;
+        let mut firm = self.holds_firmly(form, lying.calls)?;
         if firm > Firm::No && lying.there {
             firm = firm.min(self.is_light(lying.calls, Of::Form(bit))?);
         }
@@ -767,7 +728,7 @@ impl<'v> Swap<'v, '_> {
         column: Option<&Column>,
     ) -> Result<bool, &'static str> {
         let is_unnamed = !matches!(of, Of::Name(_));
-        let side = self.side_of(pair.there[OLD], of, column);
+        let side = self.side_of(pair.lying(), of, column)?;
         if side == Side::There {
             let pools = column.filter(|of| matches!(of.data, Data::Pool(_)));
             let from = (begins, pair.calls[NEW]);
@@ -793,10 +754,8 @@ impl<'v> Swap<'v, '_> {
             if super::are_called_alike(sides, nodes) || super::is_one_open(sides, nodes) {
                 return Err(SHAPES);
             }
-            // As in [`Self::is_a_loss`].
-            let is_disputed = side == Side::Open || self.is_a_number(pair.lying(), of, column);
-            return match is_disputed {
-                true => Err(FAULT),
+            return match side == Side::Open {
+                true => Err(DOMAINS),
                 false => Ok(false),
             };
         }

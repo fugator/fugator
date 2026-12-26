@@ -96,9 +96,18 @@ impl Walk<'_, '_, '_> {
         used: usize,
         active: &[bool],
     ) -> Result<Option<(Column, bool)>, &'static str> {
-        let Some(mut held) = self.cell(&self.cell_of_name(instance, used)) else {
-            return Ok(None);
-        };
+        let held = self.cell(&self.cell_of_name(instance, used));
+        held.map(|held| self.behind_a_path(held, used, active))
+            .transpose()
+    }
+
+    /// The same of a value that the cell of the name holds or has held.
+    pub(super) fn behind_a_path(
+        &self,
+        mut held: Column,
+        used: usize,
+        active: &[bool],
+    ) -> Result<(Column, bool), &'static str> {
         let path = self.tree.fields(self.scoped.uses[used].node);
         let (data, is_of_texels) = match civil_on(&held.data, path) {
             Some((time, names)) => {
@@ -112,7 +121,7 @@ impl Walk<'_, '_, '_> {
             },
         };
         held.data = data;
-        Ok(Some((held, is_of_texels)))
+        Ok((held, is_of_texels))
     }
 
     /// The cell itself, where that is the value of a `prev` on the name in just these lanes.
@@ -169,12 +178,6 @@ impl Walk<'_, '_, '_> {
             Target::Expression(_) | Target::Unsaid(_) => (at, None),
         });
         let resized = resized.filter(|(place, _)| self.cells.resized.contains(place));
-        let start = self.column((instance, begin));
-        if resized.is_some() {
-            // The start value counts, too, where that is what it reads.
-            let read = cell.as_ref().or(start);
-            self.cells.lists_read |= read.is_some_and(|read| matches!(read.data, Data::List(_)));
-        }
         let Some(mut cell) = cell else {
             let start = self.column((instance, begin));
             return Ok(start.expect("computed before").clone());

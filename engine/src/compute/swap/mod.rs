@@ -593,7 +593,6 @@ impl<'v, 'c> Swap<'v, 'c> {
         // ENTER-13: the top level is a context that stays.
         swap.to.ticks = from.ticks;
         swap.to.dropped = from.dropped;
-        swap.to.lists_read = from.lists_read;
         let mut todo = vec![Pair {
             instances: [TOP; 2],
             codes: [Whose::Island; 2],
@@ -948,6 +947,13 @@ impl<'v, 'c> Swap<'v, 'c> {
         let column = column.map(|cell| &**cell);
         if !self.goes_on(pair, of, nodes, other, column)? {
             return Ok(false);
+        }
+        let is_a_readback = matches!(here.roles[node], Role::Prev { delay: Some(_), .. });
+        if is_a_readback && self.reads_elsewhere(pair, nodes)? {
+            if column.is_some() {
+                self.cut = self.cut.max(self.is_a_loss(pair.lying(), of, column)?);
+            }
+            return Ok(true);
         }
         if let Some(column) = column {
             self.notes_sizes(pair, nodes.map(Of::Form), [key, at], column)?;
