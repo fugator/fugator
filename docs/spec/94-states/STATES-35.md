@@ -4,7 +4,7 @@ id: STATES-35
 title: "Keine Events in einem Zustand"
 status: proposed
 decisions:
-  - "[[ADR-0173]]"
+  - "[[ADR-0174]]"
 diagnostic: E-ZUSTAND-01
 implementation: "`events_in_a_state` in [[STATES-35]]; sieht der Prüfer es dem Typ nicht an, hält das Modell in dem Tick an, in dem der Zustand Events aus einem früheren trägt (`Tick.value` in [[94-states]])"
 ---
@@ -12,7 +12,7 @@ implementation: "`events_in_a_state` in [[STATES-35]]; sieht der Prüfer es dem 
 
 > Steckt in einem Payload der Zustände eines `states` `(Events T)`, meldet der Prüfer `E-ZUSTAND-01`.
 
-Die Antwort auf [[NR-245]] ([[ADR-0173]]). Events leben einen Tick (R7 in [[ADR-0145]]), und ein Zustand gilt länger; wer ihn läse, sähe denselben Tipp in jedem Tick wieder. Der Fehler steht an jedem Zustand, der sie mitbringt:
+Die Antwort auf [[NR-245]] ([[ADR-0174]]). Events leben einen Tick (R7 in [[ADR-0145]]), und ein Zustand gilt länger; wer ihn läse, sähe denselben Tipp in jedem Tick wieder. Der Fehler steht an jedem Zustand, der sie mitbringt:
 
 ```fuga finding=E-ZUSTAND-01@5
 (defenum T (Go))
