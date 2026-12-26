@@ -586,7 +586,7 @@ def pool_kinds(facts):
 def pool_sides(node, facts, seen=()):
     """The kinds a pool here may have, as far as the text shows where it comes from; with None where it does not, and nothing
     where nobody knows it. It goes further than kinds_of, which tells a pool from a list and goes through no do."""
-    if node.path in seen or nobody_knows(node, facts):
+    if node.path in seen or nobody_knows(node, facts) or not_chosen(node.path, facts):
         return set()
     head = built_in(node, facts)
     if head == 'pool':

@@ -209,26 +209,12 @@ Und fehlt noch der Operator, der die Funktion bekommt, kann sie ein GPU-Körper 
 Ob das Ziel oder die Sammlung dahinter ein Pool ist, sagt der Typ. Auf welcher Seite er liegt, sucht der Prüfer dort, woher er kommt; zeigt der Text es nicht, zählen alle Pools des Programms und jedes Loch, das noch einen machen kann.
 
 ```python
-def pool_sides(node, facts, seen=()):
-    """Where the pool that this expression gives may lie, as far as the text shows it: 'cpu', 'gpu', and 'hole' where a hole may still say it."""
-    if node.path in seen:
-        return set()
-    if nobody_knows(node, facts) or not_chosen(node.path, facts):
-        return {'hole'}
-    head = built_in(node, facts)
-    if is_name(node):
-        parts = [bound_expression(node, facts)]
-    elif head in IN_PARENTHESES or head == 'for-each':
-        parts = gives_on(node, facts)
-    else:
-        parts = {'let': node.items[-1:], 'do': node.items[-1:], 'reset-when': node.items[-1:], 'every-when': node.items[-1:],
-                 'if': node.items[2:], 'prev': node.items[1:], 'filter': node.items[1:2], 'append': node.items[1:2]}.get(head, [None])
-    if None not in parts:
-        return set().union(*(pool_sides(part, facts, (*seen, node.path)) for part in parts))
-    side = {'pool': 'cpu', 'gpu-pool': 'gpu', 'either-pool': 'hole'}
-    if head == 'pool':
-        return {side[kind] for kind in kinds_of(node, facts)}
-    return {'cpu', 'gpu'} if facts.notes.get('holes') or facts.notes.get('apart') else {side[kind] for kind in pool_kinds(facts)}
+def may_lie(node, facts):
+    """The kinds the pool here may have (pool_sides); where the text does not show them, those of the pools the program makes,
+    and both where a hole may bring one."""
+    sides = pool_sides(node, facts)
+    unseen = SIDES if facts.notes.get('holes') or facts.notes.get('apart') else pool_kinds(facts)
+    return sides - {None} | unseen if None in sides else sides
 
 
 @rule('GPU-89')
@@ -240,8 +226,8 @@ def append_to_the_cpu(facts):
         names = [getattr(final_type(part, typing(facts)), 'name', '') for part in node.items[1:]]
         if names not in (['List', 'Pool'], ['Pool', 'Pool']):
             continue
-        to, what = [pool_sides(part, facts) if name == 'Pool' else {'cpu'} for part, name in zip(node.items[1:], names)]
-        if 'hole' in to | what or 'cpu' not in to or 'gpu' not in what:
+        to, what = [may_lie(part, facts) if name == 'Pool' else {'pool'} for part, name in zip(node.items[1:], names)]
+        if 'either-pool' in to | what or 'pool' not in to or 'gpu-pool' not in what:
             continue
         if len(to) == len(what) == 1:
             yield Finding('E-GPU-19', node.line, 'append holt einen Pool der GPU auf die CPU; dazwischen gehört ein readback, (append xs (readback pool []))')
