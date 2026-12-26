@@ -360,6 +360,14 @@ Ein Name in einem Muster steht für den Teil des Werts, den das `match` ansieht,
 (send (+ (f (A 1)) (f (A 2))) -> p)
 ```
 
+```fuga finding=W-HINWEIS-30@5 value=_ effects=-
+(defenum E (A (x Int) (y Int)))
+(let [e (A 1 2)
+      r (match e ((A x y) (fill (pixels x 1) 1.0)))
+      s (match e ((A y x) (fill (pixels x 1) 1.0)))]
+  (send (+ r s) -> p))
+```
+
 In zwei Läufen eines `for-each` steht der Name für zwei Elemente, in einem für eines:
 
 ```fuga finding=W-HINWEIS-01@1,W-KOSTEN-01@2 ticks=1
@@ -422,6 +430,30 @@ Ein Raster in einer Zelle behält die Größe vom Anfang. Steht sie im Text, ist
   s)
 ```
 
+Das gilt auch hinter einem Aufruf und hinter einem Blick zurück:
+
+```fuga finding=W-HINWEIS-30@3 value=1x1[2.0],1x1[3.0]
+(defop z [] -> Int (+ 1 (floor-int (seconds now))))
+(let [a (fill (pixels (z) 1) 1.0)
+      s (+ (prev s a) a)]
+  s)
+```
+
+```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0]
+(defop z [] -> Int (+ 1 1))
+(let [a (fill (pixels (z) 1) 1.0)
+      s (+ (prev s a) a)]
+  s)
+```
+
+```fuga finding=W-HINWEIS-30@4 value=1x1[2.0],1x1[3.0],_
+(let [t (+ (prev t 0) 1)
+      u t
+      a (fill (pixels (prev u 1) 1) 1.0)
+      s (+ (prev s a) a)]
+  s)
+```
+
 Ein Bild von außen und eine Kamera behalten ihre Größe, und eine Rückkopplung darüber ist kein Grund für einen Hinweis; zwei Bilder können verschieden groß sein:
 
 ```fuga clean ticks=1
@@ -442,6 +474,16 @@ Ein Bild von außen und eine Kamera behalten ihre Größe, und eine Rückkopplun
 (Image bild :file "a.png")
 (Image zwei :file "b.png")
 (output main (+ (texture bild) (texture zwei)))
+```
+
+Eine Island kann dagegen im nächsten Tick ein anderes Raster senden:
+
+```fuga finding=W-HINWEIS-30@4 open=island-rasters
+(defisland a :tick 60 :out [(r (Texture Float) :init (fill (pixels 1 1) 0.0))]
+  (send (fill (pixels 1 1) 1.0) -> r))
+(let [t (port a r)
+      z (+ (* 0.9 (prev z t)) (* 0.1 t))]
+  (output main z))
 ```
 
 In einem Tick liest dagegen derselbe Text dasselbe:
@@ -510,6 +552,12 @@ Zwei Felder sind zwei Werte, auch hinter einer Zelle und hinter einem Aufruf, un
 (defrecord S (a Int) (b Int))
 (let [st (prev st (S :a 1 :b 2))]
   (send (+ (fill (pixels st.a 1) 1.0) (fill (pixels st.b 1) 1.0)) -> p))
+```
+
+```fuga finding=W-HINWEIS-30@3 value=(),_ effects=1x1[2.0]->q,-
+(defrecord P (n Int) (m Int))
+(let [p (P :n 1 :m 2)]
+  (send (+ (fill (pixels (prev p.n 1) 1) 1.0) (fill (pixels (prev p.m 1) 1) 1.0)) -> q))
 ```
 
 ```fuga finding=W-HINWEIS-30@4 value=_ effects=-

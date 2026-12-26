@@ -218,7 +218,7 @@ def size_shown(node, facts, given=None, seen=(), fields=(), whole=False):
             if (e.path, fields, whole) not in known:
                 known[e.path, fields, whole] = more(e, fields=fields)
             return known[e.path, fields, whole]
-        if b is not None:
+        if b is not None and not any(b is x for form, x in facts.notes.get('defops', [])):
             what, taken = what_it_names(b, facts)
             return shown(what, value(taken))
         return shown(node.text if node.text not in READ_NAMES else (node.text,))
@@ -250,7 +250,8 @@ def size_shown(node, facts, given=None, seen=(), fields=(), whole=False):
             return one_of(found, lambda: shown(place_in(node.path, given))) if found else more(rasters[0])
     if node.path in own:
         return shown(place_in(node.path, given))
-    stands = node.path not in reading or not whole and (head == 'texture' or head == 'port' and text_of(args[0]) not in written_islands(facts.top))
+    sent = head == 'port' and text_of(args[0]) in written_islands(facts.top)      # an island may send another size, a device or a texture keeps its own
+    stands = node.path not in reading or not whole and not sent
     return shown(node.open if stands else (node.open,), *map(value, node.items)) if isinstance(node, Seq) else shown(text_of(node))
 
 
