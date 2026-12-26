@@ -14,18 +14,18 @@ diagnostic: E-FREI-01
 Satz S14k zu P14 ([[ADR-0125]]). Der Wert gilt gerade dann, wenn das Programm nicht mehr rechnet; er kann also nichts lesen.
 
 ```fuga finding=E-TYP-09@2
-(DmxOut buehne :universe 0 :in [(nebel Float :at 40
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40
   :fallback [:hold 2.0 (value (rgb 1.0 0.0 0.0))])])
 ```
 
 ```fuga finding=E-FREI-01@3
 (Control dunst :default 0.5)
-(DmxOut buehne :universe 0 :in [(nebel Float :at 40
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40
   :fallback [:hold 2.0 (value (control dunst))])])
 ```
 
 ```fuga finding=E-FREI-01@2
-(DmxOut buehne :universe 0 :in [(nebel Float :at 40
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40
   :fallback [(value (let [n (+ (prev n 0.0) 1.0)] n))])])
 ```
 
@@ -33,38 +33,30 @@ Rechnen darf er, und eine ganze Zahl ist an einem `Float` ein `Float` ([[NUM-08]
 
 ```fuga clean value=0
 (defop halb [(x Float)] -> Float (* 0.5 x))
-(DmxOut buehne :universe 0 :in [(nebel Float :at 40 :fallback [:hold 2.0 (value (halb 0.5)) 3.0 (value 1)])])
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [:hold 2.0 (value (halb 0.5)) 3.0 (value 1)])])
 0
 ```
 
 Bei `:count` ist es der Wert einer Lampe, und er gilt für jede:
 
 ```pycon
->>> islands = run_until("""(DmxOut buehne :universe 0 :in [(reihe Float :at 1 :count 3 :fallback [:hold 2.0 (value 1)])])
+>>> islands = run_until("""(DmxOut buehne :universe 1 :in [(reihe Float :at 1 :count 3 :fallback [:hold 2.0 (value 1)])])
 ... (let [n (+ (prev n 0) 1)] (when (= n 1) (output buehne.reihe (list 0.0 0.2 0.4))))""", 1)
 >>> [channels(islands, 'buehne', SECOND * s)[:4] for s in (1, 2)]
 [[0, 51, 102, 0], [255, 255, 255, 0]]
 ```
 
 ```fuga finding=E-TYP-06@2
-(DmxOut buehne :universe 0 :in [(reihe Float :at 1 :count 3
+(DmxOut buehne :universe 1 :in [(reihe Float :at 1 :count 3
   :fallback [:hold 2.0 (value (list 0.0 0.0 0.0))])])
 ```
 
-Scheitern darf `x` nicht, sonst hätte die Lampe gerade dann keinen Wert ([[FAIL-43]]). Steht darin noch ein Loch, sagt kein Satz, was sie leuchtet:
-
-```pycon
->>> islands = run_until('(DmxOut buehne :universe 0 :in [(nebel Float :at 1 :fallback [:hold 2.0 (value _)])])', 1)
->>> channels(islands, 'buehne', SECOND * 2)
-Traceback (most recent call last):
-    ...
-NotModelled: holes: was nebel neben dem Loch in (value _) leuchtet
-```
+Scheitern darf `x` nicht, sonst hätte die Lampe gerade dann keinen Wert ([[FAIL-43]]), und endlich muss es sein ([[FALLBACK-15]]). Was sie leuchtet, wenn darin noch ein Loch steht, sagt [[FALLBACK-16]].
 
 Fehlt der Typ des Eintrags, sagt der Prüfer nur das ([[DEVICE-82]]):
 
 ```fuga finding=E-GERAET-02@1
-(DmxOut buehne :universe 0 :in [(nebel Bool :at 40 :fallback [:hold 2.0 (value 0.0)])])
+(DmxOut buehne :universe 1 :in [(nebel Bool :at 40 :fallback [:hold 2.0 (value 0.0)])])
 ```
 
 ## Modell
@@ -104,7 +96,7 @@ def fallen_back(islands, sink, seconds):
     if not is_form(step, 'value'):
         return None
     value = tried(evaluate, step.items[1], defined_env(islands.trees), Run({}, {}, types=types_of(islands.trees)))
-    if isinstance(value, NoValue):
-        not_modelled('holes', f'was {sink.entry.name.text} neben dem Loch in {text_of(step)} leuchtet')
+    if isinstance(value, NoValue):                        # it hangs on a hole (FALLBACK-16)
+        return [0] * len(channels_of(sink.entry))
     return levels_of(value)
 ```

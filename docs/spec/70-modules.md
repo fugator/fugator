@@ -506,7 +506,6 @@ PROGRAMS.insert(0, modules_read)      # first: what else the reader does, it doe
 ANEW.append(modules_anew)
 
 
-BESIDE = []               # functions(program) -> the program as the run computes it, where its last tree is one that read_beside read (84-own-signs)
 
 
 def read_beside(modules, tree, place):

@@ -1,0 +1,88 @@
+---
+type: rule
+id: PLUG-08
+title: "Ein Touch auf einem Ausgang, den es nicht gibt"
+status: proposed
+decisions:
+  - "[[ADR-0176]]"
+diagnostic: E-GERAET-02
+---
+# PLUG-08 Ein Touch auf einem Ausgang, den es nicht gibt
+
+> Steht hinter `:output` kein Bild-Ausgang des Programms, meldet der Prüfer `E-GERAET-02`.
+
+Zu #912, Punkt 7 ([[ADR-0176]]). Ein Schreibfehler fiele sonst erst auf, wenn an der Wand kein Finger ankommt:
+
+```fuga finding=E-GERAET-02@3
+(Venue Foyer
+  (Output wand :display 1))
+(Touch tisch :output wnad)
+(count (port tisch held))
+```
+
+```fuga clean value=0
+(Venue Foyer
+  (Output wand :display 1))
+(Touch tisch :output wand)
+(count (port tisch held))
+```
+
+Ohne `Venue` heißt der eine Ausgang `main` ([[DEVICE-72]]):
+
+```fuga clean value=0
+(Touch tisch :output main)
+(count (port tisch held))
+```
+
+```fuga finding=E-GERAET-02@1
+(Touch tisch :output wand)
+(count (port tisch held))
+```
+
+Eine Lampe ist kein Bild, und eine Zahl kein Name:
+
+```fuga finding=E-GERAET-02@2
+(DmxOut licht :universe 1 :in [(front Float :at 1)])
+(Touch tisch :output licht.front)
+(count (port tisch held))
+```
+
+```fuga finding=E-GERAET-02@1
+(Touch tisch :output 1)
+(count (port tisch held))
+```
+
+Ein Loch ist noch kein Fehler, auch nicht dort, wo die `Venue` ihre Ausgänge nennt; es kann `wand` werden:
+
+```fuga clean open=holes unfinished=1
+(Touch tisch :output _)
+(count (port tisch held))
+```
+
+```fuga clean open=holes unfinished=2
+(Venue Foyer
+  (Output _ :display 1))
+(Touch tisch :output wand)
+(count (port tisch held))
+```
+
+```fuga finding=E-GERAET-02@4 open=holes unfinished=2
+(Venue Foyer
+  (Output _ :display 1))
+(DmxOut licht :universe 1 :in [(front Float :at 1)])
+(Touch tisch :output licht.front)
+(count (port tisch held))
+```
+
+## Modell
+
+```python
+@rule('PLUG-08')
+def no_such_picture(facts):
+    for d in facts.notes.get('devices', []):
+        where = option(read_parts(d, 1)[1], ':output') if d.items[0].text == 'Touch' else None
+        sink = None if where is None else heads_in(facts).sinks.get(text_of(where))
+        may_come = sink is None and is_name(where) and venue_unfinished(facts)
+        if where is not None and not is_blank(where) and not may_come and (sink is None or sink.what != 'image'):
+            yield Finding('E-GERAET-02', where.line, f'{text_of(where)} ist kein Bild-Ausgang des Programms')
+```

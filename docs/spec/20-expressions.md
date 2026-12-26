@@ -531,7 +531,7 @@ Was `sin`, `exp` und die anderen Funktionen der Bibliothek auf der CPU ergeben, 
 ![[NR-77]]
 
 > [!missing] library
-> Der Korpus benutzt 558 verschiedene Köpfe (`abgleich.md` Abschnitt 1). Das Modell kennt die Formen seiner Kapitel, diese acht Operatoren und die Namen, die [[73-library]], [[74-time]], [[78-math]] und [[88-failure]] bringen. Ein Programm, das etwas anderes benutzt, ist nicht bestimmt. Unter einem Kopf, den das Modell nicht kennt, liest der Prüfer nichts, auch keinen Namen ([[ADR-0010]]).
+> Der Korpus benutzt 558 verschiedene Köpfe (`abgleich.md` Abschnitt 1). Das Modell kennt die Formen seiner Kapitel, diese acht Operatoren und die Namen, die [[73-library]], [[74-time]], [[78-math]] und [[88-failure]] bringen. Ein Programm, das etwas anderes benutzt, ist nicht bestimmt, auch wo der Name allein als Funktionswert steht. Unter einem Kopf, den das Modell nicht kennt, liest der Prüfer nichts, auch keinen Namen ([[ADR-0010]]).
 
 ```fuga clean open=library
 (no-such-op 3)
@@ -557,6 +557,12 @@ Was unter dem unbekannten Kopf steht, ist für den Prüfer kein Name. In den Pro
 ```fuga clean open=library size=2x1
 (let [p (generate (rel 1.0) (fn [p] (no-such-op p)))]
   p)
+```
+
+Der bloße Name eines Operators, den das Modell kennt, steht für einen `fn` ([[FN-05]]). An einem Namen, den es nicht kennt, hält es auch dort an; der einer Form ist ein Fehler ([[LIB-64]]):
+
+```fuga clean open=library
+(let [f no-such-op] 1)
 ```
 
 Was außerhalb steht, prüft er weiter:
@@ -703,7 +709,7 @@ Das gilt an jeder Stelle einer Deklaration, auch in einem Eintrag, für einen Ty
 ```
 
 ```fuga clean open=holes unfinished=1,1
-(DmxOut b :universe 0 :in [(front _ :at 1) (nebel Float :at 2 :fallback [:hold _ (value 0.0)])])
+(DmxOut b :universe 1 :in [(front _ :at 1) (nebel Float :at 2 :fallback [:hold _ (value 0.0)])])
 1
 ```
 
