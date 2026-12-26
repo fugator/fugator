@@ -142,6 +142,9 @@ pub(crate) struct Checked {
     pub(crate) staying: HashSet<usize>,
     /// The sequences that surely give other values than `()` (STEP-20).
     pub(crate) with_values: HashSet<usize>,
+    /// The number literals of which a hole leaves open whether they are an `Int` (TYPE-39), where the program is a
+    /// version among others.
+    pub(crate) open_numbers: HashSet<usize>,
     /// The types of the values as far as the rules say them, where the engine knows more.
     pub(crate) seen: Option<HashMap<usize, Written>>,
 }

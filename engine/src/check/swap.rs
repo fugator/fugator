@@ -148,8 +148,13 @@ impl Checker<'_, '_> {
     /// The type of each expression whose value a cell can hold or a name can have, or which gives an
     /// output its type, by its node; none where it holds what the engine carries in no cell.
     pub(super) fn held_types(&mut self) -> HashMap<usize, Written> {
-        let bindings = self.scoped.bindings.iter().zip(&self.own);
-        let names = bindings.filter_map(|(binding, own)| Some((binding.expression, (*own)?)));
+        // The start value alone says the type of a cell (PREV-07), and with it the `prev`.
+        let read = self.types_of_the_readers();
+        let bindings = self.scoped.bindings.iter().zip(&self.own).enumerate();
+        let names = bindings.filter_map(|(k, (binding, own))| {
+            let of = read.get(&k).copied().or(*own);
+            Some((binding.expression, of?))
+        });
         let roles = self.scoped.roles.iter().enumerate();
         let unnamed = roles.filter(|(_, role)| {
             matches!(role, Role::Prev { .. } | Role::EveryWhen { .. }) || role.cells() > 0
@@ -177,8 +182,8 @@ impl Checker<'_, '_> {
                 false => (node, of),
             }
         });
-        // Where a hole leaves the type of a name or of an output open, the start value of a reader says it (SWAP-11).
-        let starts = self.starts_of_the_readers();
+        // Where a hole leaves the type of an output open, the start value of a reader says it (SWAP-11).
+        let starts = self.starts_at_the_ports();
         let types: Vec<(usize, Type)> = names.chain(others).chain(too).chain(starts).collect();
         let mut out = HashMap::<usize, Written>::new();
         for (node, of) in types {
@@ -257,31 +262,33 @@ impl Checker<'_, '_> {
         of_all.filter(|_| is_a_pool)
     }
 
-    /// The type of the start value of each reader of a name or of an output of `main`, by what the name stands for or
-    /// what is sent first.
-    fn starts_of_the_readers(&self) -> Vec<(usize, Type)> {
-        let scoped = self.scoped;
-        let roles = scoped.roles.iter();
-        let looked_at = roles.filter_map(|role| match role {
-            Role::Prev {
+    /// The type of the first `prev` that reads each name whole, by the binding of the name.
+    fn types_of_the_readers(&self) -> HashMap<usize, Type> {
+        let mut out = HashMap::new();
+        for (node, role) in self.scoped.roles.iter().enumerate() {
+            if let Role::Prev {
                 target: Target::Name(used),
-                start: Some(start),
                 ..
-            } => {
-                let used = &scoped.uses[*used];
-                let is_a_path = !self.tree.fields(used.node).is_empty();
-                (!is_a_path).then(|| (scoped.bindings[used.binding].expression, *start))
+            } = role
+            {
+                let used = &self.scoped.uses[*used];
+                if self.tree.fields(used.node).is_empty() {
+                    out.entry(used.binding).or_insert_with(|| self.typ(node));
+                }
             }
-            _ => None,
-        });
-        let outside = &scoped.outside;
+        }
+        out
+    }
+
+    /// The type of the start value of each reader of an output of `main`, by the node that gives the output its type.
+    fn starts_at_the_ports(&self) -> Vec<(usize, Type)> {
+        let outside = &self.scoped.outside;
         let read = outside.reads.iter().filter_map(|read| {
             let output = &outside.outputs[read.output?];
             let is_of_main = output.owner == Owner::Main;
             output.first.filter(|_| is_of_main).zip(read.init)
         });
-        let nodes = looked_at.chain(read);
-        nodes.map(|(node, start)| (node, self.typ(start))).collect()
+        read.map(|(node, start)| (node, self.typ(start))).collect()
     }
 
     fn write(&mut self, of: Type, deep: usize, out: &mut Written) -> Option<()> {
