@@ -2,10 +2,8 @@ default that is no literal #435
 value of a broken operator #435
 tick-rate beyond binary32 #452
 fault of the model #796
-is over a swap #635
 device #801
 pools that show the same #642
-random in a hold-when #687
 what a compared value holds #694
 holes #754
 failure #754
@@ -14,3 +12,11 @@ depth #754
 sizes that differ in a tick #754
 island-rasters #773
 native operator #755
+hint for a swap #827
+a hold-when at a swap #827
+states #812
+timeline #813
+lettering #828
+stereo #829
+sound-types #829
+structure #796

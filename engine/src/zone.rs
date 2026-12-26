@@ -1,412 +1,289 @@
-//! The time zone to which the computer is set: how far its clock is ahead of UTC at a moment (FILE-78), and the text
-//! of that clock. The system says it: a file as `tzfile(5)` describes it (RFC 9636) on Linux and macOS, and on
-//! Windows its registry.
+//! The time zone of a computer: how many seconds its clocks are ahead of UTC, with every change of them (TIME-23,
+//! TIME-33, TIME-34), and how a line of a script names it (`74-time`).
+//!
+//! Which zone it is, the computer that the engine runs on says itself ([`follows`]). A program names none, so the
+//! engine has no table of the zones of the world.
 
-use std::path::PathBuf;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+mod computer;
+#[cfg(any(not(windows), test))]
+mod file;
+pub(crate) mod follows;
+#[cfg(any(windows, test))]
+mod registry;
+mod rule;
 
-const DAY: i64 = 24 * 60 * 60;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// The zone of the computer. What a system tells only of the present moment it is asked again now and then.
+use crate::civil::{self, Civil, DAY, MICROS, Told};
+use crate::read::is_space;
+
+/// The clocks of this zone show the same at all times.
+pub(crate) static UTC: Zone = Zone::fixed(0);
+
+/// How far the clocks of a computer are ahead of UTC.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Zone {
-    rules: Option<Rules>,
-    /// How many seconds the clock is ahead now, where the system has no rules to read, and when it was asked.
-    now: Option<(i64, Instant)>,
+    /// So many seconds before the first change.
+    first: i64,
+    /// The changes: from which point on they are ahead by how much, in the order of time.
+    changes: Vec<(i64, i64)>,
 }
 
 impl Zone {
-    /// How long what the system said of the present moment counts.
-    const HOLDS: Duration = Duration::from_secs(60);
-
-    pub(crate) fn of_the_computer() -> Zone {
-        let variable = std::env::var("TZ").ok();
-        let rules = match file_of(variable.as_deref()) {
-            Some(path) => std::fs::read(path).ok().and_then(|of| Rules::read(&of)),
-            None => variable.and_then(|rule| Rules::of_each_year(&rule)),
-        };
-        Zone { rules, now: None }
-    }
-
-    /// The clock on the wall at this moment, as in `2026-12-22 18:00:03`.
-    pub(crate) fn text(&mut self, moment: SystemTime) -> String {
-        let seconds = match moment.duration_since(UNIX_EPOCH) {
-            Ok(since) => i64::try_from(since.as_secs()).unwrap_or(i64::MAX / 2),
-            Err(before) => -i64::try_from(before.duration().as_secs()).unwrap_or(i64::MAX / 2),
-        };
-        let ahead = match &self.rules {
-            Some(rules) => rules.ahead(seconds),
-            None => self.ahead_now(),
-        };
-        shown(seconds + ahead)
-    }
-
-    fn ahead_now(&mut self) -> i64 {
-        match self.now {
-            Some((ahead, at)) if at.elapsed() < Zone::HOLDS => ahead,
-            _ => {
-                let ahead = asked().unwrap_or(0);
-                self.now = Some((ahead, Instant::now()));
-                ahead
-            }
-        }
-    }
-}
-
-/// The file with the rules of the zone: that of the computer, or one that the variable `TZ` names. None where the
-/// variable says the rule itself or nothing, or a system has no such files.
-fn file_of(variable: Option<&str>) -> Option<PathBuf> {
-    match variable.map(|name| name.strip_prefix(':').unwrap_or(name)) {
-        None => Some(PathBuf::from("/etc/localtime")),
-        Some("") => None,
-        Some(name) if name.starts_with('/') => Some(PathBuf::from(name)),
-        Some(name) => {
-            let folders = ["/usr/share/zoneinfo", "/var/db/timezone/zoneinfo"];
-            let mut paths = folders
-                .iter()
-                .map(|folder| PathBuf::from(folder).join(name));
-            paths.find(|path| path.is_file())
-        }
-    }
-}
-
-/// How many seconds the clock of Windows is ahead now: its registry holds how many minutes it is behind.
-fn asked() -> Option<i64> {
-    if !cfg!(windows) {
-        return None;
-    }
-    let key = r"HKLM\SYSTEM\CurrentControlSet\Control\TimeZoneInformation";
-    let mut asks = std::process::Command::new("reg");
-    let answer = asks.args(["query", key, "/v", "ActiveTimeBias"]).output();
-    behind(&String::from_utf8_lossy(&answer.ok()?.stdout)).map(|minutes| -60 * minutes)
-}
-
-/// The number in what `reg query` says, such as `ActiveTimeBias    REG_DWORD    0xffffffc4`, which has 32 bits with a
-/// sign.
-fn behind(answer: &str) -> Option<i64> {
-    let mut words = answer.split_whitespace();
-    let digits = words.find_map(|word| word.strip_prefix("0x"))?;
-    let bits = u32::from_str_radix(digits, 16).ok()?;
-    Some(i64::from(bits.cast_signed()))
-}
-
-/// Seconds since the begin of 1970 on some clock as its day and its time.
-fn shown(seconds: i64) -> String {
-    let (day, time) = (seconds.div_euclid(DAY), seconds.rem_euclid(DAY));
-    let (year, month, day) = date(day);
-    let (hour, minute, second) = (time / 3600, time / 60 % 60, time % 60);
-    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}")
-}
-
-/// The year, the month and the day that lies so many days behind the first of 1970.
-fn date(day: i64) -> (i64, i64, i64) {
-    // Counted from the first of March of the year 0, a leap day ends its year, and 400 years are alike.
-    let day = day + 719_468;
-    let (era, day) = (day.div_euclid(146_097), day.rem_euclid(146_097));
-    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
-    let day = day - (365 * year + year / 4 - year / 100);
-    let month = (5 * day + 2) / 153;
-    let first = (153 * month + 2) / 5;
-    let (year, month) = (400 * era + year, (month + 2) % 12 + 1);
-    (year + i64::from(month <= 2), month, day - first + 1)
-}
-
-/// How many days the first day of a month lies behind the first of 1970.
-fn day_of(year: i64, month: i64) -> i64 {
-    let year = year - i64::from(month <= 2);
-    let (era, year) = (year.div_euclid(400), year.rem_euclid(400));
-    let month = (month + 9) % 12;
-    146_097 * era + 365 * year + year / 4 - year / 100 + (153 * month + 2) / 5 - 719_468
-}
-
-/// The rules of a zone.
-#[derive(Debug)]
-struct Rules {
-    /// From when on the clock is how many seconds ahead, in the order of time.
-    changes: Vec<(i64, i64)>,
-    /// How many it is before all of them.
-    first: i64,
-    /// What holds behind the last of them, if the file says more than that.
-    then: Option<Yearly>,
-}
-
-impl Rules {
-    /// The rule that the variable `TZ` says itself, such as `CET-1CEST,M3.5.0,M10.5.0/3`.
-    fn of_each_year(rule: &str) -> Option<Rules> {
-        let then = Yearly::read(rule)?;
-        Some(Rules {
+    /// A zone whose clocks never change, so many seconds ahead of UTC.
+    pub(crate) const fn fixed(ahead: i64) -> Zone {
+        Zone {
+            first: ahead,
             changes: Vec::new(),
-            first: then.standard,
-            then: Some(then),
+        }
+    }
+
+    /// The zone of the computer that the engine runs on; UTC where it names none.
+    pub(crate) fn of_the_computer() -> Zone {
+        computer::zone().unwrap_or(Zone::fixed(0))
+    }
+
+    /// The zone whose clocks are so far ahead of UTC from each of these points on, and before the first of them as
+    /// far as there. None without a point, and where one of them is given two distances.
+    pub(crate) fn from_points(mut points: Vec<(i64, i64)>) -> Option<Zone> {
+        points.sort_unstable();
+        points.dedup();
+        if points.windows(2).any(|of| of[0].0 == of[1].0) {
+            return None;
+        }
+        let first = points.first()?.1;
+        // Where they are as far ahead as before nothing changes.
+        let mut before = first;
+        points.retain(|&(_, ahead)| std::mem::replace(&mut before, ahead) != ahead);
+        Some(Zone {
+            first,
+            changes: points,
         })
     }
 
-    fn read(file: &[u8]) -> Option<Rules> {
-        /// What a file begins with.
-        const HEAD: usize = 44;
-        let counts = |head: &[u8]| -> Option<[usize; 6]> {
-            let head = head.get(..HEAD).filter(|head| head.starts_with(b"TZif"))?;
-            let (counts, _) = head[20..].as_chunks::<4>();
-            let counts: &[[u8; 4]; 6] = counts.try_into().ok()?;
-            Some(counts.map(|count| u32::from_be_bytes(count) as usize))
-        };
-        // The first half holds the times that 32 bits can say; the second one, where there is one, all of them.
-        let [utc, standard, leaps, times, types, letters] = counts(file)?;
-        let (file, size) = match file.get(4)? {
-            0 => (file, 4),
-            _ => {
-                let first = 5 * times + 6 * types + letters + 8 * leaps + standard + utc;
-                (file.get(HEAD + first..)?, 8)
-            }
-        };
-        let [utc, standard, leaps, times, types, letters] = counts(file)?;
-        let (moments, rest) = file[HEAD..].split_at_checked(times * size)?;
-        let (kinds, rest) = rest.split_at_checked(times)?;
-        let (ahead, rest) = rest.split_at_checked(6 * types)?;
-        let (ahead, _) = ahead.as_chunks::<6>();
-        let ahead = ahead
-            .iter()
-            .map(|&[a, b, c, d, ..]| i32::from_be_bytes([a, b, c, d]).into());
-        let ahead: Vec<i64> = ahead.collect();
-        let moment = |bytes: &[u8]| match *bytes {
-            [a, b, c, d] => i32::from_be_bytes([a, b, c, d]).into(),
-            _ => i64::from_be_bytes(bytes.try_into().expect("eight bytes")),
-        };
-        let changes = moments.chunks_exact(size).map(moment).zip(kinds);
-        let changes = changes.map(|(from, &kind)| Some((from, *ahead.get(usize::from(kind))?)));
-        let then = rest.get(letters + leaps * (size + 4) + standard + utc..);
-        let then = then
-            .and_then(|then| str::from_utf8(then).ok())
-            .map(str::trim);
-        Some(Rules {
-            changes: changes.collect::<Option<_>>()?,
-            first: *ahead.first()?,
-            then: then.and_then(Yearly::read),
-        })
-    }
-
-    /// How many seconds the clock is ahead of UTC at this moment.
-    fn ahead(&self, moment: i64) -> i64 {
-        let behind = self.changes.partition_point(|&(from, _)| from <= moment);
-        match (&self.then, behind.checked_sub(1)) {
-            (Some(then), _) if behind == self.changes.len() => then.ahead(moment),
-            (_, Some(last)) => self.changes[last].1,
-            (_, None) => self.first,
+    /// How many seconds its clocks are ahead of UTC at this point.
+    pub(crate) fn ahead(&self, micros: i64) -> i64 {
+        match self.changes.partition_point(|&(from, _)| from <= micros) {
+            0 => self.first,
+            k => self.changes[k - 1].1,
         }
     }
-}
 
-/// What holds each year, as POSIX writes it: `CET-1CEST,M3.5.0,M10.5.0/3`.
-#[derive(Debug, PartialEq, Eq)]
-struct Yearly {
-    standard: i64,
-    /// In summer: how many seconds the clock is ahead then, and when it begins and ends, each by the clock that
-    /// holds until then.
-    summer: Option<(i64, [Turns; 2])>,
-}
+    /// What its clocks show at this moment, as in `2026-12-22 18:00:03`.
+    pub(crate) fn text(&self, moment: SystemTime) -> String {
+        civil::text(Civil::WallTime, point_of(moment), self)
+    }
 
-/// A time of the year.
-#[derive(Debug, PartialEq, Eq)]
-struct Turns {
-    day: Day,
-    /// In seconds from the begin of that day on.
-    time: i64,
-}
+    /// The day and the time of day that its clocks show at a point (TIME-23).
+    pub(crate) fn local(&self, micros: i64) -> (i64, i64) {
+        let shown = i128::from(micros) + i128::from(self.ahead(micros) * MICROS);
+        let day = i128::from(DAY);
+        let part = |of: i128| i64::try_from(of).expect("a day and a time in it are smaller");
+        (part(shown.div_euclid(day)), part(shown.rem_euclid(day)))
+    }
 
-#[derive(Debug, PartialEq, Eq)]
-enum Day {
-    /// The n-th day of the year from 1 on, without a leap day.
-    Of365(i64),
-    /// The n-th from 0 on, with it.
-    Of366(i64),
-    /// In this month the n-th of these days of the week, 0 for Sunday, and the fifth is the last.
-    Of { month: i64, week: i64, day: i64 },
-}
-
-impl Yearly {
-    fn read(text: &str) -> Option<Yearly> {
-        let (standard, rest) = ahead_in(name_in(text)?)?;
-        if rest.is_empty() {
-            let summer = None;
-            return Some(Yearly { standard, summer });
+    /// The point at which its clocks show this day and this time of day (TIME-33): of two the first, and where they
+    /// jump over it, the point at which they do (TIME-34). None where no `WallTime` reaches so far.
+    pub(crate) fn moment(&self, day: i64, time: i64) -> Option<i64> {
+        let shown = i128::from(day) * i128::from(DAY) + i128::from(time);
+        // No clock is a day or more ahead or behind: what changes earlier or later does not matter.
+        let near = i128::from(DAY);
+        let begin = |&(from, _): &(i64, i64)| i128::from(from) < shown - near;
+        let begin = self.changes.partition_point(begin);
+        let before = begin.checked_sub(1).map(|k| self.changes[k]);
+        let first = before.map_or((None, self.first), |(from, ahead)| (Some(from), ahead));
+        let others = self.changes[begin..].iter();
+        let others = others.map(|&(from, ahead)| (Some(from), ahead));
+        let mut periods = std::iter::once(first).chain(others).peekable();
+        let mut jumped = None;
+        while let Some((from, ahead)) = periods.next() {
+            let point = shown - i128::from(ahead * MICROS);
+            let is_later =
+                |&(next, _): &(Option<i64>, i64)| next.is_some_and(|next| point >= next.into());
+            if periods.peek().is_some_and(is_later) {
+                continue;
+            }
+            match from.map(i128::from) {
+                Some(from) if point < from => {
+                    jumped = jumped.or(Some(from));
+                    if from > shown + near {
+                        break;
+                    }
+                }
+                _ => return i64::try_from(point).ok(),
+            }
         }
-        let rest = name_in(rest)?;
-        let (ahead, rest) = match rest.starts_with(',') {
-            true => (standard + 3600, rest),
-            false => ahead_in(rest)?,
-        };
-        let (begins, ends) = rest.strip_prefix(',')?.split_once(',')?;
-        let turns = [Turns::read(begins)?, Turns::read(ends)?];
-        Some(Yearly {
-            standard,
-            summer: Some((ahead, turns)),
-        })
+        jumped.and_then(|from| i64::try_from(from).ok())
     }
 
-    fn ahead(&self, moment: i64) -> i64 {
-        let Some((summer, [begins, ends])) = &self.summer else {
-            return self.standard;
-        };
-        let (year, ..) = date((moment + self.standard).div_euclid(DAY));
-        let begins = begins.in_the_year(year) - self.standard;
-        let ends = ends.in_the_year(year) - summer;
-        // In the south summer lies over the turn of the year.
-        let is_summer = match begins < ends {
-            true => (begins..ends).contains(&moment),
-            false => !(ends..begins).contains(&moment),
-        };
-        if is_summer { *summer } else { self.standard }
-    }
-}
-
-/// What stands behind the name of a zone.
-fn name_in(text: &str) -> Option<&str> {
-    match text.strip_prefix('<') {
-        Some(quoted) => quoted.split_once('>').map(|(_, rest)| rest),
-        None => {
-            let rest = text.trim_start_matches(|c: char| c.is_ascii_alphabetic());
-            (rest.len() < text.len()).then_some(rest)
+    /// What a line of a script says that sets the clock to this point in this zone: the point as the clocks there
+    /// show it, and behind it, after commas, the changes of the zone.
+    pub(crate) fn line(&self, micros: i64) -> String {
+        let mut points = vec![(micros, self.ahead(micros))];
+        points.extend(&self.changes);
+        // Before the earliest point of a line its zone is as at that one.
+        if let Some(&(first, _)) = self.changes.first()
+            && first <= micros
+        {
+            points.insert(1, (first - DAY, self.first));
         }
+        let points = points.iter().map(|&(point, ahead)| {
+            let (day, time) = Zone::fixed(ahead).local(point);
+            civil::written_ahead(day, time, ahead)
+        });
+        points.collect::<Vec<_>>().join(", ")
+    }
+
+    /// The point to which a line of a script sets the clock, and the zone that it names, as [`Zone::line`] writes
+    /// them; UTC where the first point names none, as each of the others has to.
+    pub(crate) fn read(line: &str) -> Option<(i64, Zone)> {
+        let points = line.split(',').enumerate().map(|(k, point)| {
+            let told = civil::told(point.trim_matches(is_space))?;
+            let ahead = match told {
+                Told::Point(_, Some(ahead)) => ahead,
+                _ if k == 0 => 0,
+                _ => return None,
+            };
+            Some((told.point(&UTC)?, ahead))
+        });
+        let points: Vec<(i64, i64)> = points.collect::<Option<_>>()?;
+        let (micros, _) = *points.first()?;
+        Some((micros, Zone::from_points(points)?))
     }
 }
 
-/// How many seconds a clock is ahead, of which POSIX says how far it is behind, and what stands after that.
-fn ahead_in(text: &str) -> Option<(i64, &str)> {
-    let end = text.find(|c: char| !(c.is_ascii_digit() || "+-:".contains(c)));
-    let (time, rest) = text.split_at(end.unwrap_or(text.len()));
-    Some((-seconds_in(time)?, rest))
+/// The point of the wall clock that this moment is.
+fn point_of(moment: SystemTime) -> i64 {
+    match moment.duration_since(UNIX_EPOCH) {
+        Ok(since) => micros_of(since),
+        Err(before) => -micros_of(before.duration()),
+    }
 }
 
-/// `[+-]hh[:mm[:ss]]` in seconds.
-fn seconds_in(text: &str) -> Option<i64> {
-    let (sign, digits) = match text.strip_prefix('-') {
-        Some(digits) => (-1, digits),
-        None => (1, text.strip_prefix('+').unwrap_or(text)),
-    };
-    let mut seconds = 0;
-    let mut parts = digits.split(':');
-    for unit in [3600, 60, 1] {
-        let Some(part) = parts.next() else { break };
-        seconds += unit * number_in(part)?;
-    }
-    parts.next().is_none().then_some(sign * seconds)
-}
-
-/// A number of few digits.
-fn number_in(text: &str) -> Option<i64> {
-    let is_one = (1..=3).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit());
-    is_one.then(|| text.parse().ok())?
-}
-
-impl Turns {
-    fn read(text: &str) -> Option<Turns> {
-        let (day, time) = match text.split_once('/') {
-            Some((day, time)) => (day, seconds_in(time)?),
-            None => (text, 2 * 3600),
-        };
-        let day = if let Some(rest) = day.strip_prefix('M') {
-            let mut parts = rest.split('.').map(number_in);
-            let mut next = |from: i64, to: i64| parts.next()?.filter(|n| (from..=to).contains(n));
-            Day::Of {
-                month: next(1, 12)?,
-                week: next(1, 5)?,
-                day: next(0, 6)?,
-            }
-        } else if let Some(day) = day.strip_prefix('J') {
-            Day::Of365(number_in(day)?)
-        } else {
-            Day::Of366(number_in(day)?)
-        };
-        Some(Turns { day, time })
-    }
-
-    /// When it is in this year, in seconds since the begin of 1970 on the clock that holds until then.
-    fn in_the_year(&self, year: i64) -> i64 {
-        let first = day_of(year, 1);
-        let day = match self.day {
-            Day::Of365(n) => {
-                let is_leap = day_of(year, 3) - first == 60;
-                first + n - 1 + i64::from(is_leap && n >= 60)
-            }
-            Day::Of366(n) => first + n,
-            Day::Of { month, week, day } => {
-                let first = day_of(year, month);
-                let next = day_of(year + month / 12, month % 12 + 1);
-                // The first of 1970 was a Thursday.
-                let nth = first + (day - 4 - first).rem_euclid(7) + 7 * (week - 1);
-                if nth < next { nth } else { nth - 7 }
-            }
-        };
-        day * DAY + self.time
-    }
+fn micros_of(of: Duration) -> i64 {
+    of.as_micros().try_into().unwrap_or(i64::MAX)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_day_has_one_date() {
-        let mut last = date(-800_000);
-        for day in -799_999..800_000 {
-            let of @ (year, month, number) = date(day);
-            assert!(of > last, "{day}");
-            assert_eq!(day_of(year, month) + number - 1, day);
-            last = of;
-        }
-        assert_eq!(shown(0), "1970-01-01 00:00:00");
-        // `date -u -d @1797965243`
-        assert_eq!(shown(1_797_965_243), "2026-12-22 18:47:23");
+    /// Zones as different as the engine meets them: without a change, with summer time in the north and in the south,
+    /// with one of half an hour, with a clock that is behind in winter, and west of Greenwich.
+    const RULES: [&str; 7] = [
+        "UTC0",
+        "<+0530>-5:30",
+        "CET-1CEST,M3.5.0,M10.5.0/3",
+        "NZST-12NZDT,M9.5.0,M4.1.0/3",
+        "<+1030>-10:30<+11>-11,M10.1.0,M4.1.0",
+        "IST-1GMT0,M10.5.0,M3.5.0/1",
+        "<-02>2<-01>,M3.5.0/-1,M10.5.0/0",
+    ];
+
+    /// Points around some changes of a zone, each a quarter of an hour behind the one before, and some of any time.
+    fn points(zone: &Zone) -> Vec<i64> {
+        let quarter = 900 * MICROS;
+        let changes = zone.changes.iter().step_by(7);
+        let near = changes.flat_map(|&(from, _)| (-20..20).map(move |k| from + k * quarter));
+        let any = (-40..140).map(|k| k * 300 * DAY + k * 1_234_567);
+        near.chain(any).collect()
     }
 
+    /// TIME-23, TIME-33, TIME-34: a clock shows a time at the point that the time names, or twice, and then it names
+    /// the first of both; where the clocks jump over it, it names the point at which they do.
     #[test]
-    fn the_rule_of_a_year_is_read_as_posix_writes_it() {
-        let ahead = |rule: &str, moment| Yearly::read(rule).unwrap().ahead(moment);
-        let berlin = "CET-1CEST,M3.5.0,M10.5.0/3";
-        // In 2026 summer begins on 29 March and ends on 25 October, both at 01:00 UTC.
-        let (begins, ends) = (1_774_746_000, 1_792_890_000);
-        let hours = |moment| ahead(berlin, moment) / 3600;
-        assert_eq!(
-            [begins - 1, begins, ends - 1, ends].map(hours),
-            [1, 2, 2, 1]
-        );
-        // The variable `TZ` can say it.
-        let rules = Rules::of_each_year(berlin).unwrap();
-        assert_eq!([begins - 1, begins].map(|of| rules.ahead(of)), [3600, 7200]);
-        // The day of the year without the leap day and with it, a name in brackets, minutes, and no summer.
-        assert_eq!(ahead("<+0530>-5:30", 0), 19_800);
-        let days = ["A0B,J60/0,J61/0", "A0B,59/0,60/0"];
-        for year in [2026, 2028] {
-            let march = day_of(year, 3) * DAY;
-            let is_leap = year == 2028;
-            assert_eq!(
-                days.map(|of| ahead(of, march)),
-                [3600, if is_leap { 0 } else { 3600 }]
-            );
+    fn a_time_names_the_point_at_which_the_clocks_show_it() {
+        for rule in RULES {
+            let zone = rule::zone(rule).unwrap();
+            let (mut twice, mut never) = (0, 0);
+            for point in points(&zone) {
+                let shown = zone.local(point);
+                let first = zone.moment(shown.0, shown.1).unwrap();
+                assert!(first <= point, "{rule} {point}");
+                assert_eq!(zone.local(first), shown, "{rule} {point}");
+                twice += usize::from(first < point);
+                // The same time of the next day, whether the clocks show it or not.
+                let (day, time) = zone.local(point - DAY);
+                let next = (day + 1, time);
+                let named = zone.moment(next.0, next.1).unwrap();
+                if zone.local(named) != next {
+                    never += 1;
+                    let is_one = |&(from, _): &(i64, i64)| from == named;
+                    assert!(zone.changes.iter().any(is_one), "{rule} {point}");
+                    assert!(zone.local(named) > next && zone.local(named - 1) < next);
+                }
+            }
+            let has_changes = !zone.changes.is_empty();
+            assert_eq!((twice > 0, never > 0), (has_changes, has_changes), "{rule}");
         }
-        for wrong in [
-            "",
-            "1",
-            "CET",
-            "CET-1CEST",
-            "CET-1CEST,M3.5.0",
-            "CET-1CEST,M13.5.0,M10.5.0",
+    }
+
+    /// ZS-10: the line that sets the clock names the point and the whole zone.
+    #[test]
+    fn a_line_names_the_whole_zone() {
+        for rule in RULES {
+            let zone = rule::zone(rule).unwrap();
+            for point in points(&zone).into_iter().step_by(23) {
+                let line = zone.line(point);
+                let read = Zone::read(&line);
+                assert!(
+                    read == Some((point, zone.clone())),
+                    "{rule} {point}: {line}"
+                );
+            }
+        }
+    }
+
+    /// FILE-78: the column `time` of a log says what the clocks of the computer show.
+    #[test]
+    fn a_moment_has_the_text_of_its_point() {
+        let berlin = rule::zone("CET-1CEST,M3.5.0,M10.5.0/3").unwrap();
+        for (seconds, utc, there) in [
+            // `date -u -d @1797965243`
+            (1_797_965_243, "2026-12-22 18:47:23", "2026-12-22 19:47:23"),
+            (1_782_864_000, "2026-07-01 00:00:00", "2026-07-01 02:00:00"),
         ] {
-            assert_eq!(Yearly::read(wrong), None, "{wrong}");
+            let moment = UNIX_EPOCH + Duration::from_millis(1000 * seconds + 999);
+            assert_eq!([&UTC, &berlin].map(|of| of.text(moment)), [utc, there]);
+        }
+        let before = UNIX_EPOCH - Duration::from_secs(1);
+        assert_eq!(UTC.text(before), "1969-12-31 23:59:59");
+    }
+
+    /// A line of the vault that names one distance, or none, says that the clocks never change.
+    #[test]
+    fn a_line_may_name_one_point() {
+        for (line, ahead) in [
+            ("2026-12-24T18:29:50+01:00", 3600),
+            ("2026-12-24 18:29:50.5Z", 0),
+            ("2026-12-24 18:29", 0),
+            ("1766429241", 0),
+        ] {
+            let (point, zone) = Zone::read(line).unwrap();
+            assert_eq!(zone, Zone::fixed(ahead), "{line}");
+            assert_eq!(Zone::read(&zone.line(point)), Some((point, zone)));
+        }
+        for none in ["", ",", "2026-12-24T18:29:50+01:00,", "gestern"] {
+            assert_eq!(Zone::read(none), None, "{none}");
         }
     }
 
+    /// A change of the zone names a point with its distance from UTC, and one point has one distance.
     #[test]
-    fn what_the_registry_says_is_behind() {
-        let answer = "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\r\n    ActiveTimeBias    REG_DWORD    0xffffffc4\r\n\r\n";
-        assert_eq!(behind(answer), Some(-60));
-        assert_eq!(behind("ActiveTimeBias REG_DWORD 0x12c"), Some(300));
-        assert_eq!(behind("ERROR"), None);
-    }
-
-    #[test]
-    fn a_broken_file_has_no_rules() {
-        assert!(Rules::read(b"").is_none());
-        assert!(Rules::read(&[b"TZif2".as_slice(), &[0xff; 100]].concat()).is_none());
-        assert!(Rules::read(&[b"TZif2".as_slice(), &[0; 39]].concat()).is_none());
+    fn a_change_names_its_distance() {
+        let start = "2026-07-01T12:00+02:00";
+        for change in ["2026-10-25T01:00Z", "2026-10-25T02:00+01:00", start] {
+            let line = format!("{start}, {change}");
+            assert!(Zone::read(&line).is_some(), "{line}");
+        }
+        for change in [
+            "2026-07-01T10:00Z",
+            "2026-10-25T02:00",
+            "1792890000",
+            "morgen",
+        ] {
+            let line = format!("{start}, {change}");
+            assert_eq!(Zone::read(&line), None, "{line}");
+        }
     }
 }

@@ -239,76 +239,63 @@ fn is_is_a_match_over_a_swap() {
     }
 }
 
-/// LIB-56, REWRITE-02, SWAP-12: whether an `is` loses the bit of a branch as its `match` does, no rule says. The
-/// engine stops where that decides whether a swap holds: where state stands in the `is`.
+/// SWAP-57: what an `is` asks for can change with every swap, also where state stands in its value, for it remembers
+/// no branch that could be lost (SWAP-12).
 #[test]
-fn a_swap_with_another_case_may_be_open() {
-    let line = ";; === swap 4";
+fn a_swap_with_another_case_needs_no_word() {
     for place in PLACES {
-        for (of, is_open) in [
-            ("e", false),
-            ("(prev e (B))", false),
-            ("<counted>", true),
-            ("(own e)", true),
-        ] {
+        for of in ["e", "<counted>", "(own e)", "(prev e (B))"] {
             let is = |case: &str| format!("(is {of} {case})");
-            let swapped = over_a_swap(place, &is("A"), line, &is("C"));
-            assert_eq!(
-                matches!(swapped, Outcome::Stop { .. }),
-                is_open,
-                "{place} {of}: {swapped:?}"
-            );
-            // The same case needs no word that confirms it.
-            let stays = over_a_swap(place, &is("A"), line, &is("A"));
-            let confirmed = over_a_swap(place, &is("A"), &format!("{line} confirm"), &is("A"));
-            assert!(
-                matches!(stays, Outcome::Values { .. }),
-                "{place} {of}: {stays:?}"
-            );
-            assert_eq!(stays, confirmed, "{place} {of}");
+            for case in ["A", "C"] {
+                let [bare, confirmed] = [";; === swap 4", ";; === swap 4 confirm"]
+                    .map(|line| over_a_swap(place, &is("A"), line, &is(case)));
+                assert!(
+                    matches!(bare, Outcome::Values { .. }),
+                    "{place} {of}: {bare:?}"
+                );
+                assert_eq!(bare, confirmed, "{place} {of} {case}");
+            }
         }
     }
 }
 
-/// LIB-56, REWRITE-02, ENTER-15: whether a branch of a `match` that was one of an `is` has the bit of that, no
-/// rule says. The engine stops where an `(entered?)` asks for it, also with the word that confirms the swap. In an
-/// operator and in a `for-each` it also stops where a later version could ask.
+/// SWAP-57: to a swap an `is` is a call like `=`, which gives the same here, and not the `match` that it stands for:
+/// what comes in its place or was there before it begins and ends alike.
 #[test]
-fn an_is_that_becomes_a_match_may_be_open() {
+fn an_is_leaves_a_swap_what_an_equality_leaves_it() {
+    let [is, equality] = ["(is e A)", "(= e (A))"];
     for place in PLACES {
         for line in [";; === swap 4", ";; === swap 4 confirm"] {
-            for (written, asks) in [
-                ("((A) (entered?)) (_ false)", true),
-                ("((A) true) (_ (entered?))", true),
-                ("((A) (fresh)) (_ false)", true),
-                ("((A) true) (_ false)", false),
-                ("((A) (< 1 2)) (_ (< 2 1))", false),
+            for written in [
+                "(match e ((A) (entered?)) (_ false))",
+                "(match e ((A) true) (_ (entered?)))",
+                "(match e ((A) (fresh)) (_ false))",
+                "(match e ((A) true) (_ false))",
+                "(match e ((A) (< 1 2)) (_ (< 2 1)))",
+                "(match (own e) ((A) true) (_ false))",
             ] {
-                let written = format!("(match e {written})");
-                let given = over_a_swap(place, "(is e A)", line, &written);
-                assert_eq!(
-                    matches!(given, Outcome::Stop { .. }),
-                    asks || *place != "<is>",
-                    "{place} {written}: {given:?}"
-                );
-            }
-            // Back to an `is` nothing is lost, for no state and no `(entered?)` stands in such a `match` (SWAP-34).
-            for written in ["((C _ _) true) (_ false)", "((C _ _) (< 1 2)) (_ (< 2 1))"] {
-                let written = format!("(match e {written})");
-                let back = over_a_swap(place, &written, line, "(is e C)");
+                let gone = [is, equality].map(|of| over_a_swap(place, of, line, written));
                 assert!(
-                    !matches!(back, Outcome::Stop { .. }),
-                    "{place} {written}: {back:?}"
+                    matches!(gone[0], Outcome::Values { .. }),
+                    "{place} {written}: {gone:?}"
                 );
+                assert_eq!(gone[0], gone[1], "{place} {line} {written}");
+                let come = [is, equality].map(|of| over_a_swap(place, written, line, of));
+                assert!(
+                    matches!(come[0], Outcome::Values { .. }),
+                    "{place} {written}: {come:?}"
+                );
+                assert_eq!(come[0], come[1], "{place} {line} back from {written}");
             }
         }
     }
 }
 
-/// Conditions over `e`, each with what it stands for. `<A>` is the pattern of the case `A`.
+/// Conditions over `e`, each with one that gives the same and has as many parts to a swap. `<A>` is the pattern of the
+/// case `A`, and `<a>` its value.
 const CONDITIONS_OVER_E: &[(&str, &str)] = &[
-    ("(is e A)", "(match e (<A> true) (_ false))"),
-    ("(is e B)", "(match e ((B) true) (_ false))"),
+    ("(is e A)", "(= e <a>)"),
+    ("(is e B)", "(= e (B))"),
     (
         "(match e (<A> true) (_ false))",
         "(match e (<A> true) (_ false))",
@@ -337,11 +324,9 @@ const USED_OVER_SWAPS: &[&str] = &[
     "(defisland a :tick 20 :out [(o Int :init 0)] (let <over> (send (if <is> 1 2) -> o)))\n(port a o)",
 ];
 
-/// LIB-56, REWRITE-02: over swaps that are confirmed an `is` gives what the `match` gives that it stands for, or
-/// the engine stops. The case can have another payload after a swap, and then the text of the `match` has
-/// changed (EVERY-16, SWAP-05).
+/// SWAP-57, EVERY-16, SWAP-19: over swaps that are confirmed an `is` gives what an equality gives in its place.
 #[test]
-fn over_swaps_an_is_is_a_match_or_the_engine_stops() {
+fn over_swaps_an_is_is_a_call_like_an_equality() {
     let version = |used: &str, [is, other]: [&str; 2], has_a_part: bool| {
         let [case, pattern, value] = match has_a_part {
             true => ["(A Int)", "(A _)", "(A 1)"],
@@ -352,22 +337,17 @@ fn over_swaps_an_is_is_a_match_or_the_engine_stops() {
         let main = main.replace("<other>", other).replace("<A>", pattern);
         format!(
             "(defenum E {case} (B))
-             (defop f [(b Bool) (n Int)] -> Int (let [c (+ (prev c 0) (if b n 1))] c))\n{main}"
+             (defop f [(b Bool) (n Int)] -> Int (let [c (+ (prev c 0) (if b n 1))] c))\n{}",
+            main.replace("<a>", value)
         )
     };
     let of = |(short, long): (&'static str, &'static str)| [short, long];
-    let (mut same, mut open) = (0, 0);
     for used in USED_OVER_SWAPS {
         for first in CONDITIONS_OVER_E {
             for second in CONDITIONS_OVER_E {
-                for (parts, last) in [
-                    ([false, false], 0),
-                    ([false, false], 4),
-                    ([false, true], 0),
-                    ([true, true], 4),
-                ] {
+                for (has_a_part, last) in [(false, 0), (false, 4), (true, 4)] {
                     let last = CONDITIONS_OVER_E[last];
-                    let [short, long] = [0, 1].map(|way| {
+                    let [is, equality] = [0, 1].map(|way| {
                         let [one, two, three] = [*first, *second, last].map(|it| of(it)[way]);
                         let other = of(CONDITIONS_OVER_E[1])[way];
                         // Two conditions change places with the first swap.
@@ -375,150 +355,84 @@ fn over_swaps_an_is_is_a_match_or_the_engine_stops() {
                             true => [other, two],
                             false => [two, other],
                         };
-                        let one = version(used, [one, other], parts[0]);
-                        let two = version(used, second, parts[1]);
-                        let three = version(used, [three, other], parts[1]);
+                        let one = version(used, [one, other], has_a_part);
+                        let two = version(used, second, has_a_part);
+                        let three = version(used, [three, other], has_a_part);
                         format!(
                             "{one}\n;; === swap 1 confirm\n{two}\n;; === swap 3 confirm\n{three}"
                         )
                     });
-                    match answer(&short) {
-                        Outcome::Stop { .. } => open += 1,
-                        is => {
-                            assert!(matches!(is, Outcome::Values { .. }), "{short}: {is:?}");
-                            assert_eq!(is, answer(&long), "{short}");
-                            same += 1;
-                        }
-                    }
+                    let given = answer(&is);
+                    assert!(matches!(given, Outcome::Values { .. }), "{is}: {given:?}");
+                    assert_eq!(given, answer(&equality), "{is}");
                 }
             }
         }
     }
-    assert!(same > 0 && open > 0, "{same} {open}");
 }
 
-/// LIB-56, REWRITE-02, SWAP-19: whether an `is` is told from another one as its `match` is from another `match`,
-/// no rule says. The engine stops where that decides which of two counters goes where, also with the word that
-/// confirms the swap.
+/// SWAP-57, MOD-23: the same with a case of another module, beside which a swap brings one more.
 #[test]
-fn which_of_two_is_stays_may_be_open() {
-    let both = |around: &str, of: [&str; 2]| {
-        let [one, other] = of.map(|case| format!("(is <counted> {case})"));
-        around.replace("<one>", &one).replace("<other>", &other)
-    };
-    // In one branch, and in two, where each stays in its own and only loses the bits of its case.
-    for (around, new, is_open) in [
-        ("(= <one> <other>)", ["B", "A"], [false, false]),
-        ("(= <one> <other>)", ["A", "A"], [true, true]),
-        ("(if (= e (A)) <one> <other>)", ["B", "A"], [false, false]),
-        ("(if (= e (A)) <one> <other>)", ["A", "B"], [true, false]),
-    ] {
-        let [old, new] = [["B", "A"], new].map(|of| both(around, of));
-        for (word, is_open) in ["", " confirm"].into_iter().zip(is_open) {
-            let given = over_a_swap("<is>", &old, &format!(";; === swap 4{word}"), &new);
-            assert_eq!(
-                matches!(given, Outcome::Stop { .. }),
-                is_open,
-                "{new}{word}: {given:?}"
-            );
-        }
-    }
-}
-
-/// LIB-56, SWAP-05, SWAP-19: only the `match` that an `is` stands for has its text. One that binds a name has
-/// another text to every reading, and so two counters go in their order.
-#[test]
-fn a_match_that_binds_a_name_is_no_is() {
-    let both = |of: [&str; 2]| {
-        let [one, other] =
-            of.map(|condition| format!("(let [c (+ (prev c 0) (if {condition} 1 2))] c)"));
-        format!("(= {one} {other})")
-    };
-    let old = both(["(is e C)", "(is e A)"]);
-    for (written, is_open) in [
-        ("(match e ((C _ _) true) (_ false))", true),
-        ("(match e ((C x _) true) (_ false))", false),
-        ("(match e ((C _ _) true) (x false))", false),
-        ("(match e ((C _ _) 1.0) (_ 2.0))", false),
-        // To a swap this one is beside the `match` that differs only in its literals.
-        ("(match e ((C _ _) false) (_ true))", true),
-    ] {
-        let written = match written.contains("1.0") {
-            true => format!("(< {written} 1.5)"),
-            false => written.to_string(),
-        };
-        let new = both(["(is e B)", &written]);
-        let given = over_a_swap("<is>", &old, ";; === swap 4 confirm", &new);
-        assert_eq!(
-            matches!(given, Outcome::Stop { .. }),
-            is_open,
-            "{new}: {given:?}"
-        );
-    }
-}
-
-/// LIB-56, EVERY-16, SWAP-05: with a module more before the one that has the type, the engine still stops where an
-/// `is` becomes its `match` in an `every-when`, and still answers where the text of that stays.
-#[test]
-fn an_is_over_a_type_of_a_module_is_a_match() {
+fn an_is_over_a_type_of_a_module_is_a_call_like_an_equality() {
     let version = |condition: &str, other: [&str; 2]| {
         format!(
             "(module main)\n{}(use a :as a)
              (let [t (+ (prev t 0) 1) e (if (< t 100) (a/Go) (a/Pause))]
                [t (every-when (= t 1) (if {condition} t 0))])
-             {}\n;; ---\n(module a)\n(defenum Move (Go) (Pause))",
+             ;; ---\n(module a)\n(defenum Move (Go) (Pause)){}",
             other[0], other[1]
         )
     };
     let alone = ["", ""];
     let beside = [
         "(use b :as b)\n",
-        ";; ---\n(module b)\n(defenum Other (One))",
+        "\n;; ---\n(module b)\n(defenum Other (One))",
     ];
-    let [is, written] = ["(is e a/Go)", "(match e ((a/Go) true) (_ false))"];
-    for (old, new, other, is_open) in [
-        (is, is, alone, false),
-        (is, written, alone, true),
-        (written, is, alone, true),
-        (is, written, beside, true),
-        (written, is, beside, true),
-    ] {
-        let [old, new] = [version(old, alone), version(new, other)];
-        let given = answer(&format!("{old}\n;; === swap 3 confirm\n{new}"));
-        assert_eq!(
-            matches!(given, Outcome::Stop { .. }),
-            is_open,
-            "{new}: {given:?}"
-        );
+    let [is, equality] = ["(is e a/Go)", "(= e (a/Go))"];
+    let written = "(match e ((a/Go) true) (_ false))";
+    for other in [alone, beside] {
+        let over = |old: &str, new: &str| {
+            let [old, new] = [version(old, alone), version(new, other)];
+            answer(&format!("{old}\n;; === swap 3 confirm\n{new}"))
+        };
+        let stays = over(is, is);
+        assert!(matches!(stays, Outcome::Values { .. }), "{stays:?}");
+        assert_eq!(stays, over(equality, equality));
+        assert_eq!(over(is, written), over(equality, written));
+        assert_eq!(over(written, is), over(written, equality));
     }
 }
 
-/// LIB-56, ENTER-15: what is open in an island is open for the version, also where the text of `main` stays.
+/// SWAP-66, SWAP-12, SWAP-13: a `became?` is another operator to a swap than the `rising` it stands for, as `falling`
+/// is: without the word that confirms it the swap is refused, and with it the new one begins anew.
 #[test]
-fn an_is_in_an_island_beside_main_may_be_open() {
-    let version = |condition: &str| {
+fn a_became_and_its_rising_have_nothing_of_each_other() {
+    let version = |edge: &str| {
         format!(
-            "(defenum E (A) (B))
-             (defisland a :tick 60 :out [(o Int :init 0)]
-               (let [k (+ (prev k 0) 1) e (if (= (mod k 3) 0) (B) (A))]
-                 (send (if {condition} k 0) -> o)))
-             (defisland b :tick 60 :out [(o Int :init 0)] (let [k (+ (prev k 0) 1)] (send k -> o)))
-             (+ (port a o) (port b o))"
+            "{TYPES}(let [k (let [n (+ (prev n 0) 1)] n) e (if (= (mod k 3) 0) (A) (B))] (if {edge} k 0))"
         )
     };
-    for (new, is_open) in [
-        ("(is e A)", false),
-        ("(is e B)", false),
-        ("(match e ((A) (entered?)) (_ false))", true),
-    ] {
-        let [old, new] = ["(is e A)", new].map(version);
-        let given = answer(&format!("{old}\n;; === swap 4 confirm\n{new}"));
+    let over = |old: &str, word: &str, new: &str| {
+        let [old, new] = [old, new].map(version);
+        answer(&format!("{old}\n;; === swap 4{word}\n{new}"))
+    };
+    let [became, rising] = ["(became? e A)", "(rising (is e A))"];
+    for [old, new] in [[became, rising], [rising, became]] {
+        let refused = over(old, "", new);
+        assert!(matches!(refused, Outcome::Values { .. }), "{refused:?}");
+        assert_eq!(refused, answer(&version(old)), "{old}");
+        // Beside no edge there is nothing to lose, and what comes begins anew all the same.
         assert_eq!(
-            matches!(given, Outcome::Stop { .. }),
-            is_open,
-            "{new}: {given:?}"
+            over(old, " confirm", new),
+            over("(is e A)", "", new),
+            "{old}"
         );
     }
+    // One that asks for another case goes on with what it remembers.
+    assert_eq!(
+        over(became, "", "(became? e B)"),
+        over(became, " confirm", "(became? e B)")
+    );
 }
 
 /// LIB-56, EVERY-16, SWAP-05: beside an `is`, each other `match` keeps the text that it has.

@@ -22,7 +22,7 @@ import tomllib
 HERE = pathlib.Path(__file__).resolve().parent
 SLOWER = 5                            # how many times as long as without a fault the tests may run with it
 LEAST = 20                            # seconds they may run in any case
-MEMORY = 1_500_000_000                # bytes for one test program: a fault can make a loop that never ends eat all
+MEMORY = 3_000_000_000                # bytes for one test program: a fault can make a loop that never ends eat all
 HUNTING = 4_000_000_000               # bytes for the hunt, which has a fault on in each of its threads, and
 STACK = 1 << 30                       # for the stack of each
 QUICK = 1                             # seconds: tests that take less run in one process, one after the other
@@ -246,26 +246,33 @@ class Together:
                               threading.Lock() if any(what in code for what in SHARED) else None)
 
     def reach(self):
-        """Runs each test without a fault: it must pass, and says how long it takes and what it reaches. It runs twice
-        at once, as it later does with two faults: a test that then fails would say that it notices them."""
-        tests = []
+        """Runs each test without a fault: it must pass, and says how long it takes and what it reaches. That is two
+        runs at once, as later with two faults: a test that then fails would say that it notices them."""
+        tests, runs = [], []
         for program in self.programs():
             listed = subprocess.run([program.path, '--list', '--format', 'terse'], cwd=program.folder, text=True,
                                     stdout=subprocess.PIPE, check=True).stdout
-            tests += [(program, line.removesuffix(': test')) for line in listed.splitlines() if line.endswith(': test')]
+            for line in listed.splitlines():
+                if line.endswith(': test'):
+                    name, file = line.removesuffix(': test'), pathlib.Path(self.out, f'reached-{len(tests)}')
+                    file.touch()
+                    tests.append((program, name, file))
+                    # To write down what it reaches takes a test longer than a fault does.
+                    runs += [(program, name, {'REACHED': str(file)}), (program, name, {'FAULT': str(SILENT)})]
 
-        def one(test):
-            program, name = test
-            file = pathlib.Path(tempfile.mkstemp(dir=self.out)[1])
-            kind, _, seconds = self.said(program, [*ALONE, name], 3600, REACHED=str(file))
+        def one(run):
+            program, name, variables = run
+            kind, _, seconds = self.said(program, [*ALONE, name], 3600, **variables)
             if kind:
                 raise Stop(f'the test {name} fails without a fault')
-            reached = {int(n) for n in file.read_text().split()}
-            file.unlink()
-            return Test(program, name, seconds, reached)
+            return seconds
         with concurrent.futures.ThreadPoolExecutor(self.jobs) as pool:
-            twice = pool.map(one, [test for test in tests for _ in range(2)])
-            self.tests = sorted(itertools.islice(twice, 0, None, 2), key=lambda test: test.seconds)
+            seconds = list(pool.map(one, runs))[1::2]
+        self.tests = []
+        for (program, name, file), took in zip(tests, seconds):
+            self.tests.append(Test(program, name, took, {int(n) for n in file.read_text().split()}))
+            file.unlink()
+        self.tests.sort(key=lambda test: test.seconds)
 
     def test(self):
         """Turns on each fault left in the tests that reach it, the quick ones first."""

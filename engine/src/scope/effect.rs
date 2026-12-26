@@ -301,17 +301,10 @@ impl Walk<'_, '_> {
         let acting = self
             .out
             .reaching(|node, _| acts.binary_search(&node).is_ok());
-        let mut is_unsaid = false;
         for place in &effects.names {
-            match self.out.roles[place.node] {
-                // A bare name of an operator that acts (FN-15).
-                Role::Bare { defop, .. } => impure |= acting[defop],
-                // The call of an operator with an effect is one (EFFECT-01), but the model computes it
-                // where none may stand.
-                Role::Call { defop, .. } => {
-                    is_unsaid |= acting[defop] && !codes(place).is_empty();
-                }
-                _ => {}
+            // A bare name of an operator that acts (FN-15).
+            if let Role::Bare { defop, .. } = self.out.roles[place.node] {
+                impure |= acting[defop];
             }
         }
         for (code, node) in found {
@@ -319,9 +312,6 @@ impl Walk<'_, '_> {
         }
         if impure {
             self.open(PURITY);
-        }
-        if is_unsaid {
-            self.unstated(FAULT);
         }
         self.out.effects = effects;
     }

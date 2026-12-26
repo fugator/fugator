@@ -5,7 +5,7 @@
 use super::cells::Key;
 use super::{Walk, animation};
 use crate::check::NON_FINITE;
-use crate::column::{Column, Data, Lists, Names, Of, Piece};
+use crate::column::{Column, Data, Lists, Mask, Names, Of, Piece};
 use crate::draw::{self, Cuts, Unwatched, V3, Watched};
 use crate::library::Vector;
 use crate::scope::{FIELDS_OF_A_CAMERA, Geometry};
@@ -165,7 +165,7 @@ impl Walk<'_, '_, '_> {
         &self,
         instance: usize,
         given: &[(usize, usize)],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Column {
         let field = |(number, name): (usize, &&str)| {
             let mut given = given.iter();
@@ -181,7 +181,7 @@ impl Walk<'_, '_, '_> {
     }
 
     /// DRAW-03, DRAW-19.
-    pub(super) fn compute_geometry(&self, of: Geometry, list: Key, active: Vec<bool>) -> Column {
+    pub(super) fn compute_geometry(&self, of: Geometry, list: Key, active: Mask) -> Column {
         let vertices = Data::List(self.elements_in(list));
         Column::new(Data::geometry(of, vertices, active.len()), active)
     }
@@ -192,7 +192,7 @@ impl Walk<'_, '_, '_> {
         of: Geometry,
         list: Key,
         tolerance: Key,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let lists = self.elements_in(list);
         let Data::Float(tolerance) = &self.computed(tolerance).data else {
@@ -235,7 +235,7 @@ impl Walk<'_, '_, '_> {
     pub(super) fn compute_length(
         &mut self,
         curve: Key,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let curves = self.computed(curve).data.vertices().clone();
         // Those with a full piece; the others have the length 0.
