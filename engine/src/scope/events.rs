@@ -1,11 +1,10 @@
 //! Where a value is events (`61-ports`): the text shows it through names, `let` and `if`, and of any other call its
 //! type. Events live one tick: no `prev` carries them (PREV-13), and no body of an `every-when` reads them (EVERY-11).
 
-use super::{Declared, Role, Scoped, What};
+use super::{Declared, Defop, Role, Scoped, What};
 use crate::calls::LARGE;
 use crate::effect::SIGNATURES;
 use crate::read::Tree;
-use crate::stateful::Stateful;
 
 /// How many nodes the walks visit for one program before the engine stops.
 const MOST_VISITED: usize = 1 << 23;
@@ -300,7 +299,12 @@ impl Scoped {
             .filter(|(_, role)| matches!(role, Role::Fired(_)))
             .map(|(node, _)| node)
             .collect();
-        if fired.is_empty() && !scoped.outside.reads.iter().any(|read| read.seen) {
+        // Without a reader the signature of an operator may still say that it gives events, as at a native one.
+        let gives_some = |of: &Defop| matches!(of.result, Declared::Events(_));
+        if fired.is_empty()
+            && !scoped.outside.reads.iter().any(|read| read.seen)
+            && !scoped.defops.iter().any(gives_some)
+        {
             return out;
         }
         let shown = shown(tree, scoped, by_type);
@@ -328,7 +332,9 @@ impl Scoped {
         }
         // STATE-29: these keep a value like a `prev`.
         for (node, role) in roles() {
-            let keeps = role.stateful().is_some_and(Stateful::keeps_any_value);
+            let keeps = role
+                .stateful()
+                .is_some_and(|of| of.keeps_any_value() && !of.is_native());
             let over = tree.children(node).get(1).filter(|_| keeps);
             if over.is_some_and(|&of| shown[of] == Shown::Events) {
                 found.push(("E-ZUSTAND-01", node));

@@ -358,6 +358,7 @@ impl Checker<'_, '_> {
         let following = OnceCell::new();
         self.over_a_seq(&following);
         self.on_the_gpu(&following);
+        self.native_operators();
         self.over_rasters();
         self.what_may_fail();
         self.without_a_binder();

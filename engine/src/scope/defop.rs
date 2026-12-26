@@ -19,6 +19,7 @@ use crate::civil::Civil;
 use crate::leaf::{self, Kind};
 use crate::library::{Input, SOME, Vector};
 use crate::module;
+use crate::native::{self, Native};
 use crate::op::Op;
 use crate::part;
 use crate::read::Tree;
@@ -854,7 +855,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// The lines of the findings on a `defop` that is not written as one (DEFOP-01, DEFOP-21, IFACE-06,
-    /// IFACE-17); none where it is. What stands wrong in its options is found at the option.
+    /// IFACE-17, NATIVE-22); none where it is. What stands wrong in its options is found at the option.
     pub(super) fn wrong_lines(&self, node: usize, children: &[usize]) -> Vec<u32> {
         let form = vec![self.line(node)];
         if !self.tree.is_a_defop(children) {
@@ -866,6 +867,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         let Some(parameters) = self.tree.parameters(children[2]) else {
             return form;
         };
+        if let Some(options) = native::options(self.tree, children)
+            && let Err(wrong) = Native::read(self.tree, options)
+        {
+            return vec![wrong.map_or(form[0], |option| self.line(option))];
+        }
         let Some(bounds) = self.options(children).bounds else {
             return Vec::new();
         };

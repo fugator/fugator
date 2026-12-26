@@ -540,17 +540,20 @@ pub(crate) fn read(
     read_with(text, tree, value, false)
 }
 
-/// The tree of a text with every chain of `|>` written out as the calls it stands for (DEFOP-31). What a word names
-/// hangs on its place in its call, and what is a chain on the names: so they are looked for, also in the expressions
-/// that belong to no program (MOD-25), until there is none. Which names a pair gives that is taken apart (DATA-04), only
-/// a tree says in which it is written out: there they are looked for.
-pub(crate) fn without_chains<'a>(
+/// The tree of a text with every chain of `|>` written out as the calls it stands for (DEFOP-31), and every `defnative` as
+/// a `defop` (NATIVE-23). What a word names hangs on its place in its call, and what is a chain on the names: so they are
+/// looked for, also in the expressions that belong to no program (MOD-25), until there is none. Which names a pair gives
+/// that is taken apart (DATA-04), only a tree says in which it is written out: there they are looked for.
+pub(crate) fn written_out<'a>(
     text: &str,
     mut tree: Tree<'a>,
     value: Option<usize>,
 ) -> Result<Tree<'a>, &'static str> {
-    let is_an_arrow = |tree: &Tree<'_>, node: usize| tree.leaf(node) == Some("|>");
-    while (0..tree.size()).any(|node| is_an_arrow(&tree, node)) {
+    let is_a_head = |tree: &Tree<'_>, node: usize| {
+        let word = tree.leaf(node);
+        word.is_some_and(|word| matches!(word, "|>" | "defnative"))
+    };
+    while (0..tree.size()).any(|node| is_a_head(&tree, node)) {
         let pairs = apart::Names::of(&tree);
         let written = tree.clone().with_pairs_apart(&pairs);
         let read = read_with(text, &written, value, true)?;
@@ -562,15 +565,23 @@ pub(crate) fn without_chains<'a>(
             let place = tops.partition_point(|&top| top <= node) - 1;
             read.tops[place] + node - tops[place]
         };
-        let chains = scope::chains(&program, &read.modules);
-        // Each arrow stands once in both, at its place in the text.
+        let (chains, natives) = scope::chains_and_natives(&program, &read.modules);
+        // Each head stands once in both, at its place in the text.
         let place = |tree: &Tree<'_>, node: usize| tree.nodes()[node].range().start;
-        let heads = chains.into_iter().map(in_the_text);
-        let heads = heads.filter_map(|chain| written.children(chain).first());
-        let heads: HashSet<usize> = heads.map(|&head| place(&written, head)).collect();
-        let arrows = (0..tree.size()).filter(|&node| is_an_arrow(&tree, node));
-        let chains = arrows.filter(|&node| heads.contains(&place(&tree, node)));
-        let chains: HashSet<usize> = chains.filter_map(|node| tree.parent(node)).collect();
+        let of_the_text = |forms: Vec<usize>| -> HashSet<usize> {
+            let heads = forms.into_iter().map(in_the_text);
+            let heads = heads.filter_map(|form| written.children(form).first());
+            let heads: HashSet<usize> = heads.map(|&head| place(&written, head)).collect();
+            let there = (0..tree.size()).filter(|&node| is_a_head(&tree, node));
+            let there = there.filter(|&node| heads.contains(&place(&tree, node)));
+            there.filter_map(|node| tree.parent(node)).collect()
+        };
+        let natives = of_the_text(natives);
+        if !natives.is_empty() {
+            tree = tree.natives_written_out(&natives);
+            continue;
+        }
+        let chains = of_the_text(chains);
         if chains.is_empty() {
             break;
         }
@@ -1087,7 +1098,7 @@ impl<'t, 'a> View<'t, 'a> {
     /// Whether the form may stand on the top level of a module that is not the root (MOD-25):
     /// `module`, `use`, a definition or a declaration.
     fn is_definition(&self, form: usize, names_derive: bool) -> bool {
-        // A native operator is one, too, and no part of the engine yet.
+        // A native operator is one, too, before it is written out as a `defop`.
         is_a_definition(self.tree, form, names_derive)
             || self.tree.head(form) == Some("defnative")
             || is_a_declaration(self.tree, form)

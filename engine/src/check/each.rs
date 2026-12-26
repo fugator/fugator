@@ -13,6 +13,7 @@ use crate::effect::SIGNATURES;
 use crate::leaf;
 use crate::part::FAULT;
 use crate::scope::{self, Declared, Elsewhere, Given, Kinds, Role, Shown, Small, Target, rates};
+use crate::stateful::Stateful;
 
 /// The reason to stop where a pool may lie on the CPU or on the GPU (box `pool-domains` of
 /// `64-collections`).
@@ -378,6 +379,7 @@ impl Checker<'_, '_> {
     /// Events where none may stand (PREV-13, STEP-46, EVERY-11), of which a type may show that they are some.
     pub(super) fn events_elsewhere(&mut self) {
         let (tree, scoped) = (self.tree, self.scoped);
+        self.events_in_a_delay();
         let Elsewhere {
             found,
             open,
@@ -391,6 +393,25 @@ impl Checker<'_, '_> {
         }
         if let Some(reason) = unstated {
             self.unstated.get_or_insert(reason);
+        }
+    }
+
+    /// A `delay` carries no events into a later tick, whether the text shows them or only their type (NATIVE-20).
+    fn events_in_a_delay(&mut self) {
+        let (tree, scoped) = (self.tree, self.scoped);
+        let delays = scoped.roles.iter().enumerate();
+        let delays = delays.filter(|(_, role)| role.stateful().is_some_and(Stateful::is_native));
+        let kept = delays.filter_map(|(node, _)| Some((node, *tree.children(node).get(1)?)));
+        let kept: Vec<(usize, usize)> = kept.collect();
+        if kept.is_empty() {
+            return;
+        }
+        let shown = self.shown_events();
+        for (node, of) in kept {
+            // A name that comes back to itself has the type of what it gives.
+            if shown[of] == Some(true) || self.shown_by_type(of) == Shown::Events {
+                self.found_there("E-ZUSTAND-01", self.line(node));
+            }
         }
     }
 

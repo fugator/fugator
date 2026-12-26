@@ -199,13 +199,13 @@ impl Within {
     }
 }
 
-/// Whether a form with this head goes over a collection, the texels of a raster or a text. The last ones the engine
-/// does not know yet.
+/// Whether a form with this head goes over a collection, the texels of a raster or a text, or is a native operator of the
+/// library (INCR-15). The last ones the engine does not know yet.
 pub(super) fn is_a_word_for_a_loop(head: &str) -> bool {
     head == "generate"
         || is_over_a_collection(head)
         || goes_over_a_text(head)
-        || Stateful::of(head).is_some_and(Stateful::is_over_a_collection)
+        || Stateful::of(head).is_some_and(Stateful::is_not_small)
         || matches!(
             head,
             "contains?" | "distinct" | "drop" | "merge" | "reverse" | "set-at" | "sort" | "sort-by"
@@ -712,7 +712,8 @@ impl<'x, 'a> Small<'x, 'a> {
         found
     }
 
-    /// Whether a node is a list or a map, or goes over a collection, the texels of a raster or a text (INCR-17).
+    /// Whether a node is a list or a map, or goes over a collection, the texels of a raster or a text (INCR-17), or a
+    /// native operator that does not say that it is small (NATIVE-30).
     pub(super) fn is_a_loop(&self, id: usize) -> bool {
         let role = &self.out.roles[id];
         role.is_over_a_collection()
@@ -721,7 +722,8 @@ impl<'x, 'a> Small<'x, 'a> {
                 Role::Generate { .. } | Role::Text(_) | Role::Format(_)
             )
             || matches!(role, Role::Look { look, .. } if *look == Look::Count)
-            || role.stateful().is_some_and(Stateful::is_over_a_collection)
+            || role.stateful().is_some_and(Stateful::is_not_small)
+            || matches!(role, Role::Native(of) if !of.small)
             || matches!(role, Role::Miscalled { .. })
                 && self.tree.head(id).is_some_and(is_a_word_for_a_loop)
     }
@@ -730,7 +732,11 @@ impl<'x, 'a> Small<'x, 'a> {
     /// `for-each`, whose body is none, a `generate`, or one over a text. One that draws runs its slots.
     pub(super) fn runs_a_function(&self, id: usize) -> bool {
         let is_one = match &self.out.roles[id] {
-            Role::ForEach { .. } | Role::Generate { .. } | Role::Text(_) | Role::Format(_) => false,
+            Role::ForEach { .. }
+            | Role::Generate { .. }
+            | Role::Text(_)
+            | Role::Format(_)
+            | Role::Native(_) => false,
             Role::Miscalled { .. } => self.tree.head(id).is_some_and(is_over_a_collection),
             role => match role.stateful() {
                 Some(of) => of.compares_lists(),

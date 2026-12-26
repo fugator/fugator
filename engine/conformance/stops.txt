@@ -5,7 +5,6 @@ fault of the model #796
 pools that show the same #642
 what a compared value holds #694
 island-rasters #773
-native operator #755
 a raster that gets another size with a swap #847
 a value on the GPU found by its content in another loop #847
 hint for a swap #827

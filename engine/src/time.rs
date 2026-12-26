@@ -137,6 +137,19 @@ pub(crate) fn is_at_least(units: i64, seconds: f32) -> bool {
     seconds <= 0.0 || !is_shorter(units.into(), seconds)
 }
 
+/// Whether so many seconds lie as near to the older of two ages as to the newer, or nearer, exactly (NATIVE-06): not before
+/// the middle between them. No age is below zero, and the seconds are finite.
+pub(crate) fn is_as_near_to_the_older(newer: i64, older: i64, seconds: f32) -> bool {
+    let (whole, exponent) = parts(seconds);
+    let twice = 2 * whole * SECOND;
+    let twice = match exponent {
+        // Behind so many digits any two ages lie before it.
+        0.. => twice << exponent.min(60),
+        _ => twice >> (-exponent).min(127),
+    };
+    newer == older || seconds > 0.0 && i128::from(newer) + i128::from(older) <= twice
+}
+
 /// Whether a time that goes on from `before` to `now` reaches another multiple of one over `rate` seconds, exactly
 /// (STATE-34). The rate is finite and above zero.
 pub(crate) fn reaches_another(before: i64, now: i64, rate: f32) -> bool {

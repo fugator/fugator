@@ -17,7 +17,8 @@
 //! functions of `78-math`, `Quat`, `Pose`, `Hit` and those over them, and of rasters `rel`, `vox`, `pixels`,
 //! `size-of`, `generate`, `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the
 //! operators and `defop`s that get one, vectors, own signs, the functions over text, `format` among them, and of
-//! drawing `camera`, `curve`, `mesh`, `fit-curve`, `draw` and `draw-strokes`.
+//! drawing `camera`, `curve`, `mesh`, `fit-curve`, `draw` and `draw-strokes`; and `delay`, and of a `defnative` all but its
+//! foreign code.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
@@ -26,7 +27,7 @@ pub(crate) const HEADLESS: &str = "call without a name";
 pub(crate) const NAMELESS_PATH: &str = "field path without a name";
 /// A `_` in a declaration, or one that leaves open which instance has the method: there the model stops for its box.
 pub(crate) const HOLES: &str = "holes";
-/// The operators that are written in another language, `delay` among them (`89-native`).
+/// The foreign code of an operator that a `defnative` declares, which nobody knows (`89-native`).
 pub(crate) const NATIVE: &str = "native operator";
 /// `states` and `state-time` (`94-states`).
 pub(crate) const STATES: &str = "states";
@@ -64,7 +65,6 @@ pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
 /// engine has, and [`UNKNOWN`] for one that names none.
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
-        "defnative" | "delay" => NATIVE,
         "states" | "state-time" => STATES,
         "track" | "playhead" | "passed?" => TIMELINE,
         "Layout" | "layout" | "text" | "extent" | "draw-text" | "hud" => LETTERING,

@@ -16,6 +16,7 @@ use crate::reading::Filter;
 use crate::scope::{
     Common, Dimensions, Geometry, Given, Kinds, Parts, Role, Target, makes_a_collection, most,
 };
+use crate::stateful::Stateful;
 
 /// The heads of the forms with a condition, or with a value that says which branch computes (GPU-30).
 const CONDITIONS: [&str; 6] = ["if", "when", "every-when", "reset-when", "match", "is"];
@@ -34,6 +35,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             self.loops_over_rasters();
             self.readbacks();
             self.rasters_of_elements();
+            self.native_operators_there();
         }
     }
 
@@ -225,6 +227,45 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.found_there("E-ABLAUF-01", line);
             }
         }
+    }
+
+    /// E-GPU-07 where a native operator computes for each element on the GPU: in a GPU body, or in the delegate of a `filter`
+    /// over a pool there, which is none (GPU-05, GPU-35); and where one that the program declares computes for each place of
+    /// such a pool, in the delegate behind its `:init` (GPU-88). A `delay` there has state, which has a finding (COLL-58).
+    fn native_operators_there(&mut self) {
+        let scoped = self.scoped;
+        let roles = scoped.roles.iter().enumerate();
+        let declared = roles
+            .clone()
+            .filter(|(_, role)| matches!(role, Role::Native(_)));
+        let declared: Vec<usize> = declared.map(|(id, _)| id).collect();
+        let native = roles.clone().filter(|(id, role)| {
+            let is_a_delay = || role.stateful().is_some_and(Stateful::is_native);
+            declared.binary_search(id).is_ok() || is_a_delay()
+        });
+        let native: Vec<usize> = native.map(|(id, _)| id).collect();
+        if native.is_empty() {
+            return;
+        }
+        let is_a_pool_there = |id: usize| {
+            self.types.name(self.typ(id)) == Some(Name::Pool)
+                && self.kinds[id].only() == Some(Kinds::GPU_POOL)
+        };
+        let filters = roles.filter_map(|(id, role)| match role {
+            Role::Operation { of, args, .. } if *of == Operation::Filter && is_a_pool_there(id) => {
+                args.get(1).copied()
+            }
+            _ => None,
+        });
+        let filters: Vec<usize> = filters.collect();
+        let inits = scoped.inits.iter().copied();
+        let inits = inits.filter(|&init| self.tree.parent(init).is_some_and(is_a_pool_there));
+        let inits: Vec<usize> = inits.collect();
+        let (mut bodies, _) = self.with_called(self.bodies_at(&filters), None);
+        bodies.extend(&self.places.bodies);
+        self.found_in("E-GPU-07", self.lines_in(&bodies, &native));
+        let (bodies, _) = self.with_called(self.bodies_at(&inits), None);
+        self.found_in("E-GPU-07", self.lines_in(&bodies, &declared));
     }
 
     /// A finding in each line where a GPU body has a node that is `wanted`.

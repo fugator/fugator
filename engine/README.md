@@ -23,7 +23,6 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
 
 - what `check` lists as unfinished, the holes with their types and the cases that lack, and that outside of `:develop` no
   output hangs on them (HOLE-02, MATCH-08; #862);
-- the operators of another language, `delay` among them (`89-native`; #755);
 - the machines of `states` (`94-states`; #812), a `Timeline` (`95-timeline`; #813), lettering (`96-lettering`; #828)
   and stereo (`97-stereo`; #829);
 - a swap that gives a raster in a cell another size (`69-swap`, SWAP-64; #847), and what a `Moved` or a `Keep` tells a
@@ -59,6 +58,15 @@ in the first tick in which it is computed, where its condition holds, and in the
 `reset-when` around it fires (EVERY-06), and holds the value in between (EVERY-02, EVERY-03);
 `(every n k)` is that with `(pulse-every n)` as its condition (EVERY-14, REWRITE-02), and `:phase` moves the
 beat of a `pulse-every` (EVERY-23).
+
+**Native operators.** `delay` is the one that Fugator brings. It holds what it was given in each tick with the age of it
+(`src/compute/stateful.rs`), and gives the one that lies nearest to its time (NATIVE-06). An operator that a `defnative` declares is a `defop` whose body is the code behind `:crate` or `:wasm`
+(NATIVE-23), and so the reader writes it out (`src/read/native.rs`): its calls, its name as a value and its signature
+are those of a `defop`. The checker says what is wrong with it and where none of its kind may be reached: in a body on
+the GPU, in an exact island, beside a `:resume` (E-FORM-03, E-NATIV-02, E-REIN-06, E-GPU-07, E-EXAKT-01, E-EXAKT-02,
+W-NATIV-01; `src/check/native.rs`, `src/check/gpu.rs`). The code itself it neither has nor runs. By NATIVE-37 and
+NATIVE-38 each such operator would then be an `E-NATIV-01`; the model leaves that open, so the engine stops for
+`native operator` instead, after all other findings.
 
 **Values that are missing.** In a tick an expression has a value or none (FAIL-01), and what needs one that lacks has
 none either (FAIL-02). Beside the column of a node its instance keeps in which lanes it is computed and has no value,
@@ -415,8 +423,9 @@ The program goes through these steps, and the first reason that comes up counts:
    call wants something written in the text, such as the `n` of an `every`, is no error either (HOLE-05).
 7. Without an error a program with something that nobody knows has no value (ADR-0010). It stops for
    `call without a name`, `field path without a name` or `unknown name`, by the first one in the order of the
-   text, and for `holes` at a `_` in a declaration. Every other one is computed, and beside a `_` in an
-   expression what does not need it (HOLE-01).
+   text, for `holes` at a `_` in a declaration, and for `native operator` at the name of one that a `defnative`
+   declares, whether something calls it or not. Every other one is computed, and beside a `_` in an expression what
+   does not need it (HOLE-01).
 
 ### Parts that it lacks, and faults of the model
 
@@ -433,7 +442,6 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 - `default that is no literal` (#435): a default of a parameter that is no literal;
 - `value of a broken operator` (#435): a Control whose numbers call an operator that has a finding, or in
   which something stands that no rule explains; the model computes it all the same;
-- `native operator` (#755), the part above;
 - `island-rasters` (#773): a size at the head of an island, in which the model finds errors though it stops there;
 - `states` (#812), `timeline` (#813), `lettering` (#828), and `stereo` and `sound-types` (#829): the forms of
   `94-states` and `95-timeline`, the names of `96-lettering`, a `Stereo` and what else `97-stereo` brings;

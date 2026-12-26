@@ -63,6 +63,7 @@ mod message;
 pub mod mode;
 mod module;
 pub mod movable;
+mod native;
 mod network;
 mod nodes;
 mod noise;
@@ -746,7 +747,7 @@ fn at_a_line(text: &str, line: u32, reason: &'static str) -> Stopped {
 /// reason to stop.
 fn read_as_far(text: &str) -> Result<Result<read::Tree<'_>, Finding>, &'static str> {
     match read::read(text) {
-        Ok(tree) => module::without_chains(text, tree, None).map(Ok),
+        Ok(tree) => module::written_out(text, tree, None).map(Ok),
         Err(read::Failure::Error { line }) => Ok(Err(unreadable(line))),
         Err(read::Failure::Lines) => Err(LINES),
     }
@@ -903,7 +904,7 @@ fn value_beside(
     };
     let behind = format!("{text}\n{value}\n");
     let read = read::read(&behind).map_err(|_| source::NO_LINE)?;
-    let read = module::without_chains(&behind, read, Some(module))?;
+    let read = module::written_out(&behind, read, Some(module))?;
     let pairs = apart::Names::of(&read);
     let read = read.with_pairs_apart(&pairs);
     let program = module::read(&behind, &read, Some(module))?;

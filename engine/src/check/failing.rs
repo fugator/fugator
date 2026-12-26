@@ -500,7 +500,7 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
             });
             return of.body.iter().copied().chain(left_out).collect();
         }
-        self.checker.ways.may_lead(scoped, node)
+        self.checker.ways.leads_by_its_place(scoped, node)
     }
 
     /// The function that a call runs which gets the value of this expression: the `fn` or the operator, also behind names.

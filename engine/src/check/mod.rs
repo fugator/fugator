@@ -58,6 +58,7 @@ mod loose;
 mod matching;
 mod medium;
 mod names;
+mod native;
 mod operators;
 mod outside;
 mod places;
@@ -1130,6 +1131,8 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.look(id, &read)
             }
             Role::Silence => self.sound(id),
+            // What it gives, the signature says.
+            Role::Native(_) => ANY,
             Role::ToWrite { is_a_picture, args } => self.file_to_write(id, *is_a_picture, args),
             Role::Osc(args) => self.osc_message(id, args),
             Role::Fn { params, body, .. } => self.leave_fn(params, body),

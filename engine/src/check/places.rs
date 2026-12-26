@@ -118,13 +118,7 @@ impl Checker<'_, '_> {
         beside: Option<usize>,
     ) -> (Vec<GpuBody>, HashMap<usize, Vec<GpuBody>>) {
         let scoped = self.scoped;
-        let mut found: Vec<GpuBody> = Vec::new();
-        for &node in &written.bodies {
-            let behind = scoped.behind_names(node);
-            let is_a_fn = matches!(scoped.roles[behind], Role::Fn { .. });
-            let node = if is_a_fn { behind } else { node };
-            found.push(GpuBody { node, line: None });
-        }
+        let mut found = self.bodies_at(&written.bodies);
         for call in written.lifted(scoped) {
             self.leads_to(call, call, None, &mut found);
         }
@@ -133,6 +127,27 @@ impl Checker<'_, '_> {
         for node in mixing {
             self.leads_to(node, node, Some(true), &mut found);
         }
+        self.with_called(found, beside)
+    }
+
+    /// These as bodies that nothing had to call: of a name the `fn` that it stands for, else the node itself.
+    pub(super) fn bodies_at(&self, nodes: &[usize]) -> Vec<GpuBody> {
+        let nodes = nodes.iter().map(|&node| {
+            let behind = self.scoped.behind_names(node);
+            let is_a_fn = matches!(self.scoped.roles[behind], Role::Fn { .. });
+            if is_a_fn { behind } else { node }
+        });
+        nodes.map(|node| GpuBody { node, line: None }).collect()
+    }
+
+    /// These bodies and those that the calls in them reach, beside that what each of them calls. The calls of the operator
+    /// `beside` are not followed.
+    pub(super) fn with_called(
+        &mut self,
+        mut found: Vec<GpuBody>,
+        beside: Option<usize>,
+    ) -> (Vec<GpuBody>, HashMap<usize, Vec<GpuBody>>) {
+        let scoped = self.scoped;
         found.sort_unstable_by_key(|body| (body.node, body.line));
         found.dedup();
         let mut seen: HashSet<GpuBody> = found.iter().copied().collect();
@@ -368,7 +383,8 @@ impl Checker<'_, '_> {
         self.lines_in(&self.places.bodies, nodes)
     }
 
-    fn lines_in(&self, bodies: &[GpuBody], nodes: &[usize]) -> BTreeSet<u32> {
+    /// The same for these bodies.
+    pub(super) fn lines_in(&self, bodies: &[GpuBody], nodes: &[usize]) -> BTreeSet<u32> {
         let mut lines = BTreeSet::new();
         for body in bodies {
             let first = nodes.partition_point(|&id| id < body.node);
