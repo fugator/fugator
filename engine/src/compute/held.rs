@@ -269,8 +269,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
     }
 
     /// The same leaves, but what stands in the payload of a case counts only where the value has that
-    /// case: elsewhere it has no meaning, and may be no finite number, so there another value stands. Beside them the steps that were computed on the way to a
-    /// part of the value, which count as well (IF-02).
+    /// case: elsewhere it has no meaning, and may be no finite number, so there another value stands. Beside them the
+    /// steps that were computed on the way to a part of the value, which count as well (IF-02).
     pub(super) fn leaves_that_count(
         &mut self,
         held: &Held,

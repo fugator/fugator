@@ -836,9 +836,10 @@ Beside them:
 - `compute/formula.rs` computes operators in one another in one go, and `compute/mod.rs` each by itself.
 - `check/starts.rs` finds a start value that the text gives as an infinite number (FINITE-19).
 - `compute/instances.rs` holds the instances of the calls and of the steps of a `sequence`, `compute/cells.rs`
-  the state between two ticks, `compute/taken.rs` what a cell takes of a value that is not finite, and `compute/swap/`
-  what another version takes over of it, in `steps.rs` where a sequence goes on there, in `called.rs` what the body of an
-  `every-when` calls, with `handed.rs` for how the model reads that, in `fleeting.rs` what of the state on the GPU may be lost, in `content.rs` where it goes by its content, and in
+  the state between two ticks, `compute/taken.rs` what a cell takes of a value that is not finite, and
+  `compute/swap/` what another version takes over of it, in `steps.rs` where a sequence goes on there, in
+  `called.rs` what the body of an `every-when` calls, with `handed.rs` for how the model reads that, in
+  `fleeting.rs` what of the state on the GPU may be lost, in `content.rs` where it goes by its content, and in
   `readbacks.rs` what a `readback` waits for.
 - `compute/vertex.rs` makes numbers of vertices, `compute/triangles.rs` and `compute/strokes.rs` what
   `src/draw/` covers of them, and `compute/target.rs` holds the raster that is painted.

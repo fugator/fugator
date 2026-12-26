@@ -1,6 +1,7 @@
-//! The numbers one by one: which of two `Float` is the smaller one, and `Int` in 32 bits (NUM-01). A result outside the range is the number in it that differs by a
-//! multiple of 2³² (NUM-03, LIB-09); a division rounds toward zero (NUM-13), the remainder is zero
-//! or has the sign of the divided number (NUM-14), and both are 0 for a divisor 0 (NUM-15).
+//! The numbers one by one: which of two `Float` is the smaller one, and `Int` in 32 bits (NUM-01). A result
+//! outside the range is the number in it that differs by a multiple of 2³² (NUM-03, LIB-09); a division rounds
+//! toward zero (NUM-13), the remainder is zero or has the sign of the divided number (NUM-14), and both are 0 for
+//! a divisor 0 (NUM-15).
 //!
 //! The warnings at run time (NUM-04, NUM-16) are not findings of the checker and are not given yet.
 

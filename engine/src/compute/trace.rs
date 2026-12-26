@@ -214,7 +214,8 @@ impl Trace<'_> {
         self.columns[step].as_ref().expect("it is computed")
     }
 
-    /// What the lanes need by now, if they surely need a guess in the rounds of a loop that all of them need. It has looked at so many needs already.
+    /// What the lanes need by now, if they surely need a guess in the rounds of a loop that all of them need. It has
+    /// looked at so many needs already.
     fn surely_needs(&self, looked_at: &mut usize) -> Option<Traced> {
         let [open] = &self.open[..] else {
             return None;
