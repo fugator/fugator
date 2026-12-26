@@ -5,7 +5,7 @@ title: "Eine weitergegebene Funktion ist Code des Körpers"
 status: proposed
 decisions:
   - "[[ADR-0168]]"
-implementation: "`is_called` und `functions_at` in [[69-swap]]"
+implementation: "`is_called` und `functions_at` in [[69-swap]]; welcher Aufruf einem Parameter die Funktion gibt, sagt `call_around`"
 ---
 # EVERY-25 Eine weitergegebene Funktion ist Code des Körpers
 
@@ -275,6 +275,116 @@ Wer sie gibt, darf unter einem zweiten Namen gerufen sein. Es zählt, was dieser
       z     macht
       f     (z 1)]
   (every-when (= t 1) (f t)))
+```
+
+Bekommt ein `fn` die Funktion und gibt eine, die sie aufruft, zählt, was dieser Aufruf ihm gibt. Beide Körper rufen eine Funktion von `erst`, der Swap ändert nur, was der erste Aufruf ihm gibt, und nur der erste Körper läuft noch einmal:
+
+```fuga clean value=[1|2],[1|2],[1|2],[40|2],[40|2]
+(let [t    (+ (prev t 0) 1)
+      erst (fn [f] (fn [x] (f x)))
+      h    (erst (fn [x] (* 1 x)))
+      k    (erst (fn [x] (* 2 x)))]
+  [(every-when (= t 1) (h t)) (every-when (= t 1) (k t))])
+;; === swap 3
+(let [t    (+ (prev t 0) 1)
+      erst (fn [f] (fn [x] (f x)))
+      h    (erst (fn [x] (* 10 x)))
+      k    (erst (fn [x] (* 2 x)))]
+  [(every-when (= t 1) (h t)) (every-when (= t 1) (k t))])
+```
+
+Das gilt auch zweimal über denselben Operator oder denselben `fn`, ob er die Funktion aufruft oder nur zurückgibt. Der äußere Aufruf bekommt sie vom inneren:
+
+```fuga clean value=1,1,1,40,40
+(defop erst [(f (Fn [Int] Int))] -> (Fn [Int] Int) (fn [x] (f x)))
+(let [t (+ (prev t 0) 1)
+      h (erst (erst (fn [x] (* 1 x))))]
+  (every-when (= t 1) (h t)))
+;; === swap 3
+(defop erst [(f (Fn [Int] Int))] -> (Fn [Int] Int) (fn [x] (f x)))
+(let [t (+ (prev t 0) 1)
+      h (erst (erst (fn [x] (* 10 x))))]
+  (every-when (= t 1) (h t)))
+```
+
+```fuga clean value=[1|2],[1|2],[1|2],[40|2],[40|2]
+(let [t    (+ (prev t 0) 1)
+      nimm (fn [g] g)
+      h    (nimm (nimm (fn [x] (* 1 x))))
+      k    (nimm (nimm (fn [x] (* 2 x))))]
+  [(every-when (= t 1) (h t)) (every-when (= t 1) (k t))])
+;; === swap 3
+(let [t    (+ (prev t 0) 1)
+      nimm (fn [g] g)
+      h    (nimm (nimm (fn [x] (* 10 x))))
+      k    (nimm (nimm (fn [x] (* 2 x))))]
+  [(every-when (= t 1) (h t)) (every-when (= t 1) (k t))])
+```
+
+Ebenso, wenn der Name am Kopf des Aufrufs selbst für etwas steht, das ein Aufruf oder ein Parameter gibt:
+
+```fuga clean value=2,2,2,41,41
+(let [t     (+ (prev t 0) 1)
+      nach  (fn [f] (fn [g] (fn [x] (f (g x)))))
+      plus  (nach (fn [x] (+ x 1)))
+      h     (plus (fn [x] (* 1 x)))]
+  (every-when (= t 1) (h t)))
+;; === swap 3
+(let [t     (+ (prev t 0) 1)
+      nach  (fn [f] (fn [g] (fn [x] (f (g x)))))
+      plus  (nach (fn [x] (+ x 1)))
+      h     (plus (fn [x] (* 10 x)))]
+  (every-when (= t 1) (h t)))
+```
+
+```fuga clean value=1,1,1,40,40
+(defop erst [(f (Fn [Int] Int))] -> (Fn [Int] Int) (fn [x] (f x)))
+(defop wende [(m (Fn [(Fn [Int] Int)] (Fn [Int] Int))) (f (Fn [Int] Int))] -> (Fn [Int] Int) (m f))
+(let [t (+ (prev t 0) 1)
+      h (wende erst (fn [x] (* 1 x)))]
+  (every-when (= t 1) (h t)))
+;; === swap 3
+(defop erst [(f (Fn [Int] Int))] -> (Fn [Int] Int) (fn [x] (f x)))
+(defop wende [(m (Fn [(Fn [Int] Int)] (Fn [Int] Int))) (f (Fn [Int] Int))] -> (Fn [Int] Int) (m f))
+(let [t (+ (prev t 0) 1)
+      h (wende erst (fn [x] (* 10 x)))]
+  (every-when (= t 1) (h t)))
+```
+
+Welche Instanz eine Methode in einer solchen Funktion nimmt, sagt der Operator, in dem sie steht, und nicht der, der sie aufruft. `mach` steht hier mit einem `Int`, `ruft` mit einem `Float`:
+
+```fuga clean value=1,1,1,40,40
+(definterface Hoch [t] (hoch [(x t)] -> Int))
+(instance Hoch Int (hoch [x] (* 1 x)))
+(instance Hoch Float (hoch [x] 0))
+(defop ruft [(k t) (f (Fn [Int] (Fn [Int] Int)))] -> (Fn [Int] Int) (f 1))
+(defop mach [(k t)] -> (Fn [Int] Int) :where [(Hoch t)] (ruft 1.0 (fn [q] (fn [x] (* x (hoch k))))))
+(let [t (+ (prev t 0) 1)
+      h (mach 1)]
+  (every-when (= t 1) (h t)))
+;; === swap 3
+(definterface Hoch [t] (hoch [(x t)] -> Int))
+(instance Hoch Int (hoch [x] (* 10 x)))
+(instance Hoch Float (hoch [x] 0))
+(defop ruft [(k t) (f (Fn [Int] (Fn [Int] Int)))] -> (Fn [Int] Int) (f 1))
+(defop mach [(k t)] -> (Fn [Int] Int) :where [(Hoch t)] (ruft 1.0 (fn [q] (fn [x] (* x (hoch k))))))
+(let [t (+ (prev t 0) 1)
+      h (mach 1)]
+  (every-when (= t 1) (h t)))
+```
+
+Ruft ein Operator sich dabei selbst auf und gibt er so nie eine Funktion, ruft der Körper keine auf, die sich ändert:
+
+```fuga clean value=1,1,1,1,1
+(defop ewig [(f (Fn [Int] Int))] -> (Fn [Int] Int) (ewig (fn [x] (f x))))
+(let [t (+ (prev t 0) 1)
+      h (ewig (fn [x] (* 1 x)))]
+  (every-when (= t 1) (+ t (try (h 1) :else 0))))
+;; === swap 3
+(defop ewig [(f (Fn [Int] Int))] -> (Fn [Int] Int) (ewig (fn [x] (f x))))
+(let [t (+ (prev t 0) 1)
+      h (ewig (fn [x] (* 10 x)))]
+  (every-when (= t 1) (+ t (try (h 1) :else 0))))
 ```
 
 Auch eine Methode kann sie geben, selbst oder als das, was sie bekommt:
