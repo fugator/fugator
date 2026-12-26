@@ -9,9 +9,10 @@ use super::held::{Held, What};
 use super::kernel::{At, Builder, NO_KERNEL};
 use super::raster::LARGE;
 use super::{Task, Walk};
-use crate::column::{Column, Data, Extent, Raster};
+use crate::column::{Column, Data, Extent, Mask, Raster};
 use crate::medium::{Fit, Look, Medium, OnARaster, Onto, Shown};
 use crate::part::FAULT;
+use crate::row::Row;
 use crate::scope::{OUTPUT_SIZE, Role};
 use crate::{Size, Value, Voice};
 
@@ -38,7 +39,7 @@ impl Reads<'_> {
 
 /// Which picture of a source a lane shows.
 #[derive(Clone, Copy)]
-enum Which {
+pub(super) enum Which {
     /// That of this number.
     Of(usize),
     /// None before the first event: transparent, as large as one would be (FILE-18).
@@ -48,7 +49,7 @@ enum Which {
 }
 
 /// What a `texture` shows.
-struct ToShow {
+pub(super) struct ToShow {
     picture: Option<Shown>,
     /// Whether a picture stands behind `:else` for it, if the program names one.
     is_missing: bool,
@@ -67,7 +68,7 @@ fn in_the_folder(content: Option<&Arc<Medium>>, which: &Data, lane: usize) -> Wh
 }
 
 /// Which picture of a film stands so long after its beginning.
-fn of_the_film(
+pub(super) fn of_the_film(
     content: Option<&Arc<Medium>>,
     time: Option<i128>,
     loops: bool,
@@ -89,7 +90,7 @@ fn count(content: Option<&Arc<Medium>>) -> Result<i32, &'static str> {
 }
 
 /// The time that a program names, in this lane.
-fn time_of(data: &Data, lane: usize) -> i128 {
+pub(super) fn time_of(data: &Data, lane: usize) -> i128 {
     match data {
         Data::ShowTime(times) => times[lane],
         Data::Duration(times) => times[lane].into(),
@@ -125,7 +126,7 @@ impl<'t> Walk<'t, '_, '_> {
         }
     }
 
-    pub(super) fn needs_of_look(&self, at: Key, reads: Reads<'_>, active: &[bool]) -> Vec<Task> {
+    pub(super) fn needs_of_look(&self, at: Key, reads: Reads<'_>, active: &Mask) -> Vec<Task> {
         Task::each(at.0, reads.nodes(), active)
     }
 
@@ -133,20 +134,20 @@ impl<'t> Walk<'t, '_, '_> {
         &mut self,
         at: Key,
         reads: Reads<'_>,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let of = reads.of.expect("the checker saw the source");
         let declared = &self.scoped.outside.sources.devices[of];
         let loops = declared.says(self.tree, ":loop", "true");
-        let content = self.turn.content(self.scoped, of);
-        if content.is_none() && active.contains(&true) {
-            self.turn.post.asked.borrow_mut().insert(of);
-        }
+        let content = match active.contains(&true) {
+            true => self.content_of(of),
+            false => self.turn.content(self.scoped, of),
+        };
         let content = content.as_ref();
         let lanes = active.len();
         let data = match reads.look {
             Look::Duration => Data::Duration(vec![duration(content); lanes]),
-            Look::Count => Data::Int(vec![count(content)?; lanes]),
+            Look::Count => Data::Int(Row::all(count(content)?, lanes)),
             Look::Ended => {
                 let times = self.times_since(at, reads, &active)?.into_iter();
                 let is_over = |time: Option<i128>| {
@@ -160,7 +161,7 @@ impl<'t> Walk<'t, '_, '_> {
                 let mut voices = silence(lanes);
                 if content.is_some() {
                     let calls = self.ways(at, lanes);
-                    let lanes = times.into_iter().zip(calls).zip(&active).enumerate();
+                    let lanes = times.into_iter().zip(calls).zip(&*active).enumerate();
                     for (lane, ((time, call), _)) in lanes.filter(|of| *of.1.1) {
                         // Silence before the first event (FILE-18).
                         voices[lane] = time.map_or_else(Default::default, |time| {
@@ -184,6 +185,15 @@ impl<'t> Walk<'t, '_, '_> {
         Ok(Column::new(data, active))
     }
 
+    /// What stands in the file of this source. Where nothing does yet, someone is to open it.
+    pub(super) fn content_of(&self, of: usize) -> Option<Arc<Medium>> {
+        let content = self.turn.content(self.scoped, of);
+        if content.is_none() {
+            self.turn.post.asked.borrow_mut().insert(of);
+        }
+        content
+    }
+
     /// In each lane the time since the beginning of a film or a sound that a read asks for: the one it names, else that
     /// since the last event behind its `:on` (FILE-17), and none before the first, else `now` (FILE-02).
     fn times_since(
@@ -197,7 +207,7 @@ impl<'t> Walk<'t, '_, '_> {
             let Data::Events(events) = &self.computed((instance, events)).data else {
                 unreachable!("the checker saw events behind `:on`")
             };
-            let cell = self.cells.values.get(&at);
+            let cell = self.cells.values.get(&at).map(|cell| &**cell);
             let before = |lane: usize| match cell {
                 Some(Column {
                     data: Data::ShowTime(sums),
@@ -213,9 +223,9 @@ impl<'t> Walk<'t, '_, '_> {
             let times = (0..active.len()).map(|lane| active[lane].then(|| time(lane))?);
             let times: Vec<Option<i128>> = times.collect();
             let sums = times.iter().map(|time| time.unwrap_or(0)).collect();
-            let begun = times.iter().map(Option::is_some).collect();
+            let begun: Mask = times.iter().map(Option::is_some).collect();
             let sums = Column::new(Data::ShowTime(sums), begun);
-            self.written.push((at, sums));
+            self.write(at, sums);
             return Ok(times);
         }
         let Some(&time) = reads.args.first() else {
@@ -232,7 +242,7 @@ impl<'t> Walk<'t, '_, '_> {
         at @ (instance, _): Key,
         reads: Reads<'_>,
         content: Option<&Arc<Medium>>,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let of = reads.of.expect("the checker saw the source");
         let declared = &self.scoped.outside.sources.devices[of];
@@ -284,21 +294,44 @@ impl<'t> Walk<'t, '_, '_> {
         which: Which,
     ) -> Result<ToShow, &'static str> {
         let declared = &self.scoped.outside.sources.devices[of];
-        let fit = declared
-            .option(":fit")
-            .and_then(|node| self.tree.leaf(node));
-        let fit = fit.and_then(Fit::of).unwrap_or_default();
         let is_as_the_file = declared.says(self.tree, ":size", ":original");
         let size = match (which, content) {
             (Which::Of(number), Some(content)) if is_as_the_file => Ok(content.size_of(number)),
             (Which::NoneYet, Some(content)) if is_as_the_file => Ok(content.size()),
             _ => self.size_of_reference(),
         };
+        self.shown_as_large(of, content, which, size)
+    }
+
+    /// The same as large as this, whatever its declaration says of that.
+    pub(super) fn shown_as_large(
+        &self,
+        of: usize,
+        content: Option<&Arc<Medium>>,
+        which: Which,
+        size: Result<[u32; 2], &'static str>,
+    ) -> Result<ToShow, &'static str> {
+        let declared = &self.scoped.outside.sources.devices[of];
+        let fit = declared
+            .option(":fit")
+            .and_then(|node| self.tree.leaf(node));
+        let fit = fit.and_then(Fit::of).unwrap_or_default();
         let onto = size.map(|size| Onto { size, fit });
-        // One that is not unpacked yet is as one that is not there (FILE-06, FILE-24).
-        let every = self.turn.clock.ticks_of_show();
+        // One that is not there yet is as one that never is (FILE-24), but where another one of the film stands
+        // (FILE-06).
         let picture = match (which, content) {
-            (Which::Of(number), Some(content)) => content.picture(number, onto?, every),
+            (Which::Of(number), Some(content)) => {
+                let (onto, every) = (onto?, self.turn.clock.ticks_of_show());
+                let finds = || content.stands(number, onto, every);
+                let stands = match content.names(number) {
+                    Some(name) => {
+                        let mut stands = self.turn.post.stands.borrow_mut();
+                        stands.instead_of(of, (name, number), finds)
+                    }
+                    None => finds(),
+                };
+                stands.map(|number| content.picture(number))
+            }
             _ => None,
         };
         Ok(ToShow {
@@ -309,7 +342,7 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// The size of reference (FILE-26).
-    fn size_of_reference(&self) -> Result<[u32; 2], &'static str> {
+    pub(super) fn size_of_reference(&self) -> Result<[u32; 2], &'static str> {
         match self.scoped.size {
             Size::Of(width, height) => Ok([width, height]),
             Size::Unknown => Err(OUTPUT_SIZE),
@@ -320,7 +353,7 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// The picture on its raster, or a transparent one. The one that a tick shows is there for the next, which most
     /// often shows the same.
-    fn picture(&self, of: usize, shown: ToShow) -> Result<Raster, &'static str> {
+    pub(super) fn picture(&self, of: usize, shown: ToShow) -> Result<Raster, &'static str> {
         let onto = shown.onto?;
         let picture = OnARaster {
             of: shown.picture,
@@ -342,7 +375,7 @@ impl<'t> Walk<'t, '_, '_> {
         &mut self,
         instance: usize,
         args: &[usize],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let &[name, content] = args else {
             unreachable!("the checker counted the arguments")
@@ -365,7 +398,7 @@ impl<'t> Walk<'t, '_, '_> {
         &mut self,
         instance: usize,
         args: &[usize],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let args: Vec<&Column> = args.iter().map(|&k| self.computed((instance, k))).collect();
         let made = |lane: usize| -> Rc<(String, Vec<Value>)> {
@@ -416,10 +449,10 @@ impl Builder<'_, '_, '_, '_> {
             return self.computed_before(&args, &mut |_, args| {
                 Ok(match reads.look {
                     Look::Duration => Data::Duration(vec![duration(content)]),
-                    Look::Count => Data::Int(vec![count(content)?]),
+                    Look::Count => Data::Int(vec![count(content)?].into()),
                     _ => {
                         let is_over = |of: &Arc<Medium>| of.is_over(time(args), loops);
-                        Data::Bool(vec![content.is_none_or(is_over)])
+                        Data::Bool(vec![content.is_none_or(is_over)].into())
                     }
                 })
             });
@@ -461,7 +494,7 @@ impl Builder<'_, '_, '_, '_> {
     }
 
     /// Whether one of these hangs on a value that is not there yet.
-    fn are_late(&self, args: &[Held]) -> Result<bool, &'static str> {
+    pub(super) fn are_late(&self, args: &[Held]) -> Result<bool, &'static str> {
         let late = args.iter().map(|arg| self.is_late(arg));
         let late: Option<Vec<bool>> = late.collect();
         Ok(late.ok_or(NO_KERNEL)?.contains(&true))

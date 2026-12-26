@@ -234,7 +234,8 @@ fn findings(expression: &str) -> Vec<Finding> {
     }
 }
 
-/// What a wrong call gives is like a hole where nobody knows the type of an argument (FIND-03).
+/// FIND-03: an unknown name as an argument is like a hole. What a wrong call gives has the type of its keys, and so the
+/// place around it says nothing.
 #[test]
 fn a_wrong_call_beside_an_unknown_name_is_like_a_hole() {
     for around in [
@@ -244,9 +245,8 @@ fn a_wrong_call_beside_an_unknown_name_is_like_a_hole() {
         "(or-else CALL 1)",
     ] {
         let with = |call: &str| findings(&around.replace("CALL", call));
-        let hole = with("(first nobody 1)");
         for call in ["(anim nobody 1)", "(anim-at nobody)", "(fit-anim nobody 1)"] {
-            assert_eq!(with(call), hole, "{call}: {around}");
+            assert_eq!(with(call), findings(call), "{call}: {around}");
         }
     }
 }

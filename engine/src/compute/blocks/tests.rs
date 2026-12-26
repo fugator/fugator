@@ -6,9 +6,12 @@ use fugator::{Recording, run_in_blocks};
 use super::registers::floor;
 use super::{How, MOST_STEPS, Refused, middle, texels};
 use crate::Texels;
+use crate::column::Data;
 use crate::compute::trace::{Guesses, Traced};
 use crate::kernel::{Kernel, Outside};
 
+#[path = "../../../tests/shared/elements.rs"]
+mod elements;
 #[path = "../../../tests/shared/late.rs"]
 mod late;
 #[path = "../../../tests/shared/long.rs"]
@@ -71,6 +74,7 @@ fn compared_for(ticks: usize, programs: impl Iterator<Item = String>) -> [usize;
         threads: 1,
         for_a_part: 0,
         rounds: 0,
+        stands: true,
     };
     for text in programs {
         let recording = Recording::of_block(&text, ticks);
@@ -86,6 +90,7 @@ fn how(threads: usize) -> How {
         threads,
         made: 1 << 40,
         traces_all: true,
+        idle: None,
     }
 }
 
@@ -140,6 +145,7 @@ impl Compared {
                 Ok(given) => {
                     self.with_too_few_steps(kernel, sides, outside, (threads, MOST_STEPS - left));
                     assert!(is_there, "a texel needs what is not there: {kernel:?}");
+                    let given: Vec<Texels> = given.iter().map(Data::as_texels).collect();
                     assert_eq!(bits(&given), bits(&traced.given.texels), "{kernel:?}");
                     self.computed += 1;
                 }
@@ -155,8 +161,11 @@ impl Compared {
                     self.needed += 1;
                 }
                 Err(Refused::Never) => {
+                    let (_, notes) = kernel.gives();
+                    let always = kernel.always_needed(outside.values);
+                    let some_only = notes.iter().any(|note| !always[note.mark]);
                     assert!(
-                        !is_finite,
+                        !is_finite || has_loops && some_only,
                         "the numbers that a texel needs are finite: {kernel:?}"
                     );
                     self.refused += 1;
@@ -195,6 +204,14 @@ fn a_loop_is_a_kernel_of_one_value() {
         assert!(computed + needed + refused > 0, "{text}");
     }
     let of = compared(long::programs().chain(long::others()));
+    assert!(!of.contains(&0), "{of:?}");
+}
+
+/// The same for the elements of a `for-each`, of which some write down their state and others do not, and for its
+/// notes.
+#[test]
+fn the_body_of_a_for_each_is_a_kernel() {
+    let of = compared(elements::programs());
     assert!(!of.contains(&0), "{of:?}");
 }
 

@@ -13,19 +13,23 @@ use super::code::Codes;
 use super::forms::Version;
 use super::structure::{Depends, Origins};
 use super::{GPU_STATE, NEW, OLD};
-use crate::column::{Column, Data, Place, Pools};
+use crate::Size;
+use crate::column::{Column, Data, Extent, Place, Pools};
 use crate::compute::collections::{ELEMENTS, MOST_ELEMENTS, count};
+use crate::compute::literal::literal;
 use crate::compute::operators;
+use crate::compute::raster::size_of;
 use crate::read::Bracket;
 use crate::scope::{Declared, Role, Target};
 use crate::stored::SHAPES;
 
-/// The reason to stop where several `:init` could fill the new places of a pool.
-const INIT: &str = "NR-207";
-
 /// The reason to stop at more ways than these from a cell to a `pool`.
-const WAYS: &str = "more ways to a pool than the engine follows";
-const MOST_WAYS: usize = 1 << 16;
+pub(super) const WAYS: &str = "more ways to a pool than the engine follows";
+pub(super) const MOST_WAYS: usize = 1 << 16;
+
+/// The forms that give a raster of the size that they say, and those that say a size by numbers.
+const SIZED: [&str; 3] = ["generate", "fill", "size-of"];
+const MEASURES: [&str; 3] = ["rel", "pixels", "vox"];
 
 /// No call around: the body of an island.
 pub(super) const NO_CALL: usize = 0;
@@ -68,30 +72,22 @@ impl Calls {
     }
 
     /// The innermost of these calls, and the number of those around it.
-    fn innermost(&self, calls: usize) -> Option<(usize, usize)> {
+    pub(super) fn innermost(&self, calls: usize) -> Option<(usize, usize)> {
         let (around, call) = self.all[calls];
         (calls != NO_CALL).then_some((call, around))
     }
 }
 
 /// An expression in an instance: its node and the number of the calls around it.
-type In = (usize, usize);
+pub(super) type In = (usize, usize);
 
 /// What a version writes of a pool.
 struct Written {
     size: Traced,
     ring: bool,
-    init: Option<Init>,
+    /// The code of all that its `:init` may depend on.
+    init: Option<u32>,
     on_the_gpu: bool,
-}
-
-/// The `:init` of a pool.
-#[derive(Clone, Copy)]
-struct Init {
-    /// The expression that gives it.
-    of: In,
-    /// The code of all it may depend on.
-    code: u32,
 }
 
 /// What a cell is read by.
@@ -124,7 +120,58 @@ struct Traced {
     /// The code of that.
     code: u32,
     /// The number that it gives; none where the way to it leads further.
-    number: Option<i32>,
+    number: Option<Number>,
+}
+
+/// A number that the text shows.
+#[derive(Clone, Copy, Debug)]
+enum Number {
+    Int(i32),
+    Float(f32),
+}
+
+impl Number {
+    fn of(data: &Data) -> Option<Number> {
+        match data {
+            Data::Int(of) => Some(Number::Int(of[0])),
+            Data::Float(of) => Some(Number::Float(of[0])),
+            _ => None,
+        }
+    }
+
+    /// The same as the only one of its kind.
+    fn data(self) -> Data {
+        match self {
+            Number::Int(of) => Data::Int(vec![of].into()),
+            Number::Float(of) => Data::Float(vec![of].into()),
+        }
+    }
+
+    fn whole(self) -> Option<i32> {
+        match self {
+            Number::Int(of) => Some(of),
+            Number::Float(_) => None,
+        }
+    }
+}
+
+/// The size of a raster as a version writes it.
+pub(super) struct Sized {
+    /// The code of the size; where the way to it leads further, that of all it may depend on.
+    pub(super) code: u32,
+    /// Its sides, where the text shows them.
+    sides: Option<Vec<Number>>,
+}
+
+impl Sized {
+    /// How large that is in a run with this size of reference; none where the text does not show it.
+    pub(super) fn measured(&self, reference: Size) -> Result<Option<Extent>, &'static str> {
+        let Some(sides) = &self.sides else {
+            return Ok(None);
+        };
+        let sides: Vec<Data> = sides.iter().map(|side| side.data()).collect();
+        size_of(reference, &sides.iter().collect::<Vec<_>>(), 0).map(Some)
+    }
 }
 
 /// The ways to the pools of one version.
@@ -169,28 +216,57 @@ impl Ways {
             } => Written {
                 size: self.traced(codes, version, (capacity, calls)),
                 ring: kind.ring,
-                init: init.map(|init| self.init(codes, version, (init, calls))),
+                init: init.map(|init| self.traced(codes, version, (init, calls)).code),
                 on_the_gpu: kind.on_the_gpu,
             },
             _ => Written {
                 size: self.traced(codes, version, (node, calls)),
                 ring: false,
                 init: None,
-                on_the_gpu: false,
+                on_the_gpu: version.lies_there(node),
             },
         });
         written.collect()
     }
 
-    /// The `:init` that this expression gives.
-    fn init(&mut self, codes: &mut Codes, version: &Version<'_>, mut of: In) -> Init {
-        let code = self.traced(codes, version, of).code;
-        while version.side.tree.name(of.0).is_some()
-            && let Some(given) = self.given(&version.origins, of)
-        {
-            of = given;
+    /// Whether every pool that this expression may give lies on the CPU.
+    pub(super) fn lie_here(&mut self, version: &Version<'_>, of: In) -> Result<bool, &'static str> {
+        let (sources, _) = self.sources(version, of)?;
+        let mut sources = sources.into_iter();
+        Ok(sources.all(|(node, _)| !version.lies_there(node)))
+    }
+
+    /// The size of the raster that this expression gives.
+    pub(super) fn size(&mut self, codes: &mut Codes, version: &Version<'_>, mut of: In) -> Sized {
+        loop {
+            while version.side.tree.name(of.0).is_some()
+                && let Some(given) = self.given(&version.origins, of)
+            {
+                of = given;
+            }
+            let (node, calls) = of;
+            let parts = version.side.tree.children(node);
+            match version.origins.built_in(node) {
+                Some(head) if SIZED.contains(&head) => of = (parts[1], calls),
+                Some(head) if MEASURES.contains(&head) => {
+                    let sides = parts[1..].iter();
+                    let sides = sides.map(|&part| self.traced(codes, version, (part, calls)));
+                    let sides: Vec<Traced> = sides.collect();
+                    let head = version.code.head(version.side.tree, node);
+                    let out = [head].into_iter().chain(sides.iter().map(|side| side.code));
+                    return Sized {
+                        code: codes.bracket(Bracket::Round, out.collect()),
+                        sides: sides.iter().map(|side| side.number).collect(),
+                    };
+                }
+                _ => {
+                    return Sized {
+                        code: self.traced(codes, version, of).code,
+                        sides: None,
+                    };
+                }
+            }
         }
-        Init { of, code }
     }
 
     /// The expressions from which the pool that this one gives may come, in the order of the text: each a
@@ -230,7 +306,7 @@ impl Ways {
 
     /// What gives a name its value in an instance: what its `let` binds to it, or what the innermost call
     /// hands to the parameter.
-    fn given(&self, origins: &Origins<'_>, (node, calls): In) -> Option<In> {
+    pub(super) fn given(&self, origins: &Origins<'_>, (node, calls): In) -> Option<In> {
         let binding = origins.binding(node)?;
         if let Some(value) = origins.bound(binding) {
             return Some((value, calls));
@@ -269,7 +345,9 @@ impl Ways {
                 (&[given], Some(_)) => given,
                 (_, Some(text)) if side.is_a_literal(node) => Traced {
                     code: version.code.whole[node],
-                    number: text.parse().ok(),
+                    number: Number::of(
+                        &literal(text, side.checked.typed.floats[node], [true].into()).data,
+                    ),
                 },
                 (_, None) if origins.computes(node) => {
                     let head = version.code.head(side.tree, node);
@@ -335,21 +413,17 @@ fn passed_on(version: &Version<'_>, node: usize) -> Option<Vec<usize>> {
     })
 }
 
-/// What an operator gives over these whole numbers; none where it is no whole number.
-fn computed(role: &Role, numbers: Vec<Option<i32>>) -> Option<i32> {
+/// What an operator gives over these numbers; none where it is no number.
+fn computed(role: &Role, numbers: Vec<Option<Number>>) -> Option<Number> {
     let Role::Operator(op) = role else {
         return None;
     };
-    let columns = numbers.into_iter().map(|of| {
-        let of = Data::Int(vec![of?]);
-        Some(Column::new(of, vec![true]))
-    });
+    let columns = numbers.into_iter();
+    let columns = columns.map(|of| Some(Column::new(of?.data(), [true])));
     let columns: Vec<Column> = columns.collect::<Option<_>>()?;
     let columns: Vec<&Column> = columns.iter().collect();
-    match operators::apply(*op, &columns, vec![true]).data {
-        Data::Int(of) => Some(of[0]),
-        _ => None,
-    }
+    let column = operators::apply(*op, &columns, [true].into());
+    Number::of(&column.data).filter(|_| column.is_finite())
 }
 
 /// What a swap takes over of the pools of a cell.
@@ -402,16 +476,33 @@ impl Refit<'_, '_> {
             self.ways[side].written(self.codes, version, begins[side], pools.is_some())
         };
         let (old, new) = (written(OLD)?, written(NEW)?);
-        if new.iter().any(|of| of.on_the_gpu) {
-            return Err(GPU_STATE);
+        let side_of = |of: &[Written]| {
+            let sides: HashSet<bool> = of.iter().map(|of| of.on_the_gpu).collect();
+            sides
+        };
+        let sides = [side_of(&old), side_of(&new)];
+        if let (Data::Pool(pools), true) = (&mut out.column.data, pools.is_some())
+            && sides[OLD] != sides[NEW]
+        {
+            // SWAP-65: from the CPU to the GPU it takes its elements along.
+            let [is_there] = sides[NEW].iter().copied().collect::<Vec<_>>()[..] else {
+                return Err(GPU_STATE);
+            };
+            for &lane in lanes {
+                pools.kinds[lane].on_the_gpu = is_there;
+            }
         }
         let is_same = |(old, new): (&Written, &Written)| {
             old.size.code == new.size.code && old.ring == new.ring
         };
         let are_same = old.len() == new.len() && old.iter().zip(&new).all(is_same);
-        let Some(pools) = pools else {
+        if pools.is_none() {
             return if are_same { Ok(out) } else { Err(SHAPES) };
+        }
+        let Data::Pool(pools) = out.column.data.clone() else {
+            unreachable!("a pool")
         };
+        let pools = &pools;
         let (before, after) = (numbers(&old), numbers(&new));
         let has_one_of =
             |of: &HashSet<usize>| lanes.iter().all(|&lane| of.contains(&pools.spans[lane].1));
@@ -472,9 +563,9 @@ impl Refit<'_, '_> {
         Ok(out)
     }
 
-    /// Whether the new places of a pool wait for what the start value of a `prev` has there (SWAP-32); if
-    /// not, they are empty. The pool of so many places comes from these, and where an earlier swap has left
-    /// places that nothing has read yet, those of the old version stand beside.
+    /// Whether the new places of a pool wait for what the start value of each `prev` that reads them has there
+    /// (SWAP-32, SWAP-55); if not, they are empty. The pool of so many places comes from these, and where an earlier
+    /// swap has left places that nothing has read yet, those of the old version stand beside.
     fn fills(
         &mut self,
         cell: Cell,
@@ -493,7 +584,7 @@ impl Refit<'_, '_> {
                     &Role::Prev {
                         target: Target::Name(used),
                         start,
-                        ..
+                        delay: None,
                     } if scoped.uses[used].binding == binding => start,
                     _ => None,
                 })
@@ -505,27 +596,23 @@ impl Refit<'_, '_> {
             starts.extend(ways.all_written(self.codes, version, sources));
             changes |= changes_it;
         }
-        let codes = |of: &[Written]| -> HashSet<Option<u32>> {
-            of.iter().map(|of| of.init.map(|init| init.code)).collect()
+        let codes =
+            |of: &[Written]| -> HashSet<Option<u32>> { of.iter().map(|of| of.init).collect() };
+        let inits = match &starts[..] {
+            [] => codes(sources),
+            starts => codes(starts),
         };
-        let mut inits = codes(sources);
-        inits.extend(codes(&starts));
         let sizes = numbers(&starts).ok_or(SHAPES)?;
-        if awaited.is_some_and(|old| codes(old) != inits) {
+        if awaited.is_some_and(|old| codes(old) != inits || inits.len() > 1) {
             return Err(SHAPES);
         }
-        if inits.len() > 1 {
-            return Err(INIT);
-        }
-        if inits.contains(&None) {
+        if inits == HashSet::from([None]) {
             return Ok(false);
         }
-        let of = sources.iter().chain(&starts).filter_map(|of| of.init);
-        let of: HashSet<In> = of.map(|init| init.of).collect();
         // A name that a sequence holds is read not only by a `prev`.
         let is_held = |binding: usize| version.held.contains(&scoped.bindings[binding].name);
         changes |= matches!(cell, Cell::Named(binding) if is_held(binding));
-        match sizes == HashSet::from([places]) && of.len() == 1 && !changes {
+        match sizes == HashSet::from([places]) && !changes {
             true => Ok(true),
             false => Err(SHAPES),
         }
@@ -534,7 +621,8 @@ impl Refit<'_, '_> {
 
 /// How many places these pools have; none where the way to one leads further.
 fn numbers(of: &[Written]) -> Option<HashSet<usize>> {
-    of.iter().map(|of| of.size.number.map(count)).collect()
+    let numbers = of.iter().map(|of| of.size.number?.whole().map(count));
+    numbers.collect()
 }
 
 /// The pools with these numbers of places: the first of those they had, and behind them ones like this

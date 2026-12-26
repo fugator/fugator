@@ -3,9 +3,12 @@
 
 use super::cells::Key;
 use super::{Task, Walk, add, both};
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Mask};
 use crate::part::HOLES;
 use crate::scope::Role;
+
+/// The lanes in which a pattern fits, and what each of its names gets there.
+type Fitting = (Vec<bool>, Vec<(usize, Data)>);
 
 impl Walk<'_, '_, '_> {
     /// Once the value is computed, each lane takes its branch, and the names of the pattern there
@@ -62,26 +65,9 @@ impl Walk<'_, '_, '_> {
             let Role::Branch { pattern, .. } = self.scoped.roles[branch] else {
                 unreachable!("a branch")
             };
-            let mut lanes = free.clone();
-            let mut caught = Vec::new();
-            let mut todo = vec![(pattern, value)];
-            while let Some((node, of)) = todo.pop() {
-                match &self.scoped.roles[node] {
-                    Role::Caught => caught.push((node, of.clone())),
-                    Role::Pattern { case, parts, .. } => {
-                        let (cases, payload) = of.payload(*case);
-                        for (lane, has) in lanes.iter_mut().zip(cases) {
-                            *lane &= has == case;
-                        }
-                        // No lane has a payload that is not there.
-                        todo.extend(parts.iter().copied().zip(payload));
-                    }
-                    _ => {}
-                }
-            }
-            if !lanes.contains(&true) {
+            let Some((lanes, caught)) = self.fitting(pattern, value, &free) else {
                 continue;
-            }
+            };
             let frame = self.frames.get_mut(&instance).expect("it computes");
             for (leaf, data) in caught {
                 frame.set(leaf, Column::new(data, lanes.clone()));
@@ -94,7 +80,29 @@ impl Walk<'_, '_, '_> {
         taken
     }
 
-    pub(super) fn needs_of_match(&self, at: Key, value: usize, active: &[bool]) -> Vec<Task> {
+    /// Those of these lanes in which the pattern fits the value, if there are any, and what its names get there.
+    pub(super) fn fitting(&self, pattern: usize, value: &Data, lanes: &[bool]) -> Option<Fitting> {
+        let mut lanes = lanes.to_vec();
+        let mut caught = Vec::new();
+        let mut todo = vec![(pattern, value)];
+        while let Some((node, of)) = todo.pop() {
+            match &self.scoped.roles[node] {
+                Role::Caught => caught.push((node, of.clone())),
+                Role::Pattern { case, parts, .. } => {
+                    let (cases, payload) = of.payload(*case);
+                    for (lane, has) in lanes.iter_mut().zip(cases) {
+                        *lane &= has == case;
+                    }
+                    // No lane has a payload that is not there.
+                    todo.extend(parts.iter().copied().zip(payload));
+                }
+                _ => {}
+            }
+        }
+        lanes.contains(&true).then_some((lanes, caught))
+    }
+
+    pub(super) fn needs_of_match(&self, at: Key, value: usize, active: &Mask) -> Vec<Task> {
         let (instance, _) = at;
         if !self.has_begun(at, active) {
             return Task::each(instance, [value], active);
@@ -136,7 +144,7 @@ impl Walk<'_, '_, '_> {
         &self,
         value: Key,
         case: Option<(usize, usize)>,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Column {
         let (_, case) = case.expect("the engine stops at a case that nobody knows");
         let (cases, _) = self.computed(value).data.payload(case);
@@ -151,8 +159,7 @@ impl Walk<'_, '_, '_> {
         };
         for leaf in pattern..self.scoped.ends[pattern] {
             if let Some(name) = self.scoped.cell_of(leaf) {
-                let written = self.computed((instance, leaf)).clone();
-                self.written.push(((instance, name), written));
+                self.write_the_value((instance, name), (instance, leaf));
             }
         }
     }
