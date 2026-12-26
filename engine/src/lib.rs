@@ -20,6 +20,7 @@
 extern crate self as fugator;
 
 mod arithmetic;
+mod audio;
 mod block;
 mod calls;
 mod carried;
@@ -38,13 +39,17 @@ pub mod edit;
 mod effect;
 mod exact;
 pub mod files;
+pub mod graph;
 mod half;
 mod hints;
 mod identity;
 mod island;
 pub mod json;
 pub mod kernel;
+pub mod keys;
+mod late;
 pub mod leaf;
+mod level;
 mod library;
 mod light;
 pub mod line;
@@ -69,17 +74,18 @@ pub mod read;
 pub mod reading;
 mod row;
 mod scope;
+mod serial;
 mod session;
 mod shelf;
 pub mod shown;
 mod sign;
 mod sound;
 mod source;
-mod speakers;
 mod stateful;
 mod stored;
 mod text;
 mod time;
+mod timeline;
 mod unicode;
 mod zone;
 
@@ -99,7 +105,7 @@ use civil::Setting;
 use column::Names;
 use kernel::{Blocks, By};
 use medium::Medium;
-use port::Post;
+use port::{Position, Post};
 use read::{Item, Tree, apart};
 use session::Version;
 use source::{Halt, Script};
@@ -287,7 +293,7 @@ pub enum Value {
     /// What tells one thing from another (ID-01).
     Id(Id),
     /// The events that a tick reads from a port, in their order (PORT-05).
-    Events(Vec<Value>),
+    Events(Events),
     /// A size: how many texels it has in each direction (RASTER-04).
     Size(Vec<u32>),
     /// A raster (RASTER-01).
@@ -304,6 +310,8 @@ pub enum Value {
     Curve(Vec<Value>),
     /// A mesh: its vertices in their order, three for each triangle (DRAW-19).
     Mesh(Vec<Value>),
+    /// An animation: its keys in their order (ANIM-05).
+    Anim(Vec<Value>),
     /// Sound that is played as a whole (FILE-19): the voices that sound together, none for silence.
     Audio(Vec<Voice>),
     /// A message to a `Folder` (FILE-88).
@@ -348,6 +356,24 @@ pub enum Step {
     /// Which element of the `for-each` before it: its key, and how many before it have the same (EACH-12). So a voice
     /// goes with its element where that moves in its list.
     Element(Value, usize),
+    /// Which clip of the track of a `Timeline` that the `audio` before it reads (LINE-36).
+    Clip(usize),
+}
+
+/// Events, in the order in which a tick reads them (PORT-05). Two are equal where their values are, whatever messages
+/// these come from.
+#[derive(Clone, Debug, Default)]
+pub struct Events {
+    /// The value of each.
+    pub values: Vec<Value>,
+    /// Where each stands among the messages that a tick reads, by which `merge` orders them (EACH-33).
+    pub(crate) at: Vec<Position>,
+}
+
+impl PartialEq for Events {
+    fn eq(&self, other: &Self) -> bool {
+        self.values == other.values
+    }
 }
 
 /// The texels of a raster, all of one type (RASTER-09).
@@ -845,7 +871,7 @@ fn value_beside(
     version: &Version<'_>,
     size: Size,
     value: &source::Written<'_>,
-    clock: Option<Setting>,
+    clock: Option<&Setting>,
 ) -> Result<Value, &'static str> {
     let source::Written {
         text: value,
@@ -880,7 +906,7 @@ fn value_beside(
         return Err(source::NO_LINE);
     }
     let mut post = Post::new(&tree, &scoped, 0)?;
-    post.clock = clock;
+    post.clock = clock.cloned();
     compute::alone(&tree, &scoped, &checked.typed, node, &mut post)
 }
 

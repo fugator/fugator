@@ -9,7 +9,7 @@ use crate::library::Vector;
 use crate::medium::Look;
 use crate::part::LIBRARY;
 use crate::reading::Filter;
-use crate::scope::{Dimensions, Given, Role, Scoped, Target};
+use crate::scope::{Dimensions, Given, Reader, Role, Scoped, Target};
 
 /// Whether the program computes with rasters, or on the GPU, or names the type of one.
 pub(super) fn computes_on_the_gpu(scoped: &Scoped) -> bool {
@@ -21,6 +21,7 @@ pub(super) fn computes_on_the_gpu(scoped: &Scoped) -> bool {
         } => *on_the_gpu,
         Role::Vector { .. } => false,
         Role::Look { look, .. } => matches!(look, Look::Texture),
+        Role::Reads(reading) => reading.by == Reader::Texture,
         _ => role.is_of_rasters(),
     };
     !scoped.texels.is_empty() || scoped.roles.iter().any(is_there)
@@ -96,7 +97,7 @@ impl Checker<'_, '_> {
                 if !self.types.is_any(got) {
                     let code = self.mismatch(out, got, MISFIT);
                     let (line, _) = self.blamed(item, MISFIT);
-                    self.unfit(got, code, line);
+                    self.report(code, line);
                 }
                 return self.give_up(&[out]);
             }
@@ -153,7 +154,7 @@ impl Checker<'_, '_> {
     }
 
     /// Whether the delegate gives a texture or a volume that it makes itself: that has its own finding (GPU-29,
-    /// GPU-83).
+    /// GPU-83). A `generate` and a `fill` make one whatever their size is.
     fn gives_its_raster(&mut self, delegate: usize) -> bool {
         let function = match self.scoped.roles[delegate] {
             Role::Name(used) if !self.is_a_path(delegate) => {
@@ -173,13 +174,15 @@ impl Checker<'_, '_> {
             return false;
         };
         let (value, _) = self.origin(value, MISFIT);
+        let role = &self.scoped.roles[value];
+        if matches!(role, Role::Generate { .. } | Role::Fill { .. }) {
+            return true;
+        }
         self.types.has_sides(self.typ(value))
             && (self.lifts.contains(&value)
                 || matches!(
                     self.scoped.roles[value],
-                    Role::Generate { .. }
-                        | Role::Fill { .. }
-                        | Role::Grain { .. }
+                    Role::Grain { .. }
                         | Role::Miscalled {
                             gives: Given::Picture,
                             ..

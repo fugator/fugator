@@ -1,6 +1,6 @@
 //! What a program reads from files (`87-files`), as a line says what stands there.
 
-use fugator::play::{Incoming, New};
+use fugator::play::{Contents, Incoming, New};
 use fugator::{Effect, Step, Value, Voice};
 
 use super::{Rehearsed, changing, played, rehearsed, same};
@@ -81,6 +81,56 @@ fn what_is_read_once_takes_no_second_content() {
         "{refused:?}"
     );
     assert!(same(&host.ticks, &rehearsed(&of, &host)));
+}
+
+/// FILE-61, TRACK-02: a file can hold persons as a tracker sees them, also in a record of the program, and what is read
+/// of it is what a line says.
+#[test]
+fn persons_can_stand_in_a_file() {
+    let person = r#"{"id": 3, "pos": [0, 0, 2], "head": [0, 1.5, 2], "hand-left": [-0.25, 1, 2], "hand_right": [0.25, 1, 2]}"#;
+    let body = "(Body :id 3 :pos (vec3 0.0 0.0 2.0) :head (vec3 0.0 1.5 2.0) :hand-left (vec3 -0.25 1.0 2.0) \
+        :hand-right (vec3 0.25 1.0 2.0))";
+    let nobody = body.replace(":id 3", ":id 0");
+    for (of, otherwise, written, said) in [
+        (
+            "Body",
+            nobody.as_str(),
+            person.to_string(),
+            body.to_string(),
+        ),
+        (
+            "(List Body)",
+            "(list Body)",
+            format!("[{person}, {person}]"),
+            format!("[{body} {body}]"),
+        ),
+        (
+            "Probe",
+            &format!("(Probe :wer {nobody} :takt 0)"),
+            format!("{{\"takt\": 4, \"wer\": {person}}}"),
+            format!("(Probe :wer {body} :takt 4)"),
+        ),
+    ] {
+        let text = format!(
+            "(defrecord Probe (wer Body) (takt Int))\n\
+             (File x :file \"a.json\" :type {of} :else {otherwise} :watch true)\n(file x)"
+        );
+        let contents = Contents {
+            bytes: Ok(written.into_bytes()),
+            before: None,
+            is_whole: true,
+        };
+        let read = played(
+            &text,
+            4,
+            vec![(2, Incoming::File("x".to_string(), contents))],
+        );
+        let told = played(&text, 4, vec![(2, line(&format!("x {said}")))]);
+        assert_eq!([&read.refused, &told.refused], [&[][..], &[]]);
+        assert_ne!(read.ticks.first(), read.ticks.last());
+        assert!(same(&read.ticks, &told.ticks), "{of}");
+        assert!(same(&read.ticks, &rehearsed(&text, &read)), "{of}");
+    }
 }
 
 /// Plays a program that becomes another one after three ticks.

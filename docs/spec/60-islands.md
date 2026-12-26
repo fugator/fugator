@@ -278,16 +278,16 @@ TIME = ('tick-dt', 'now', 'wall-clock')
 
 
 def time_values(facts):
-    """Where the model stops: a prev over tick-rate or a name of TIME."""
+    """Where the model stops: a prev over a name the language gives, such as tick-rate, or one of TIME."""
     for p in facts.notes.get('prevs', []):
-        if p.target is not None and p.target.binding is None and p.target.name in ('tick-rate', *TIME):
+        if p.target is not None and p.target.binding is None and p.target.name in (*GIVEN, *TIME):
             leave_open(facts, 'time-values', f'prev über {p.target.name} in Zeile {p.line}')
 
 
 AFTER.append(time_values)
 ```
 
-Wo `tick-rate`, `tick-dt`, `now` und `wall-clock` definiert sind, kennt das Modell nicht: Dort liegt die Zelle eines `prev` über dem Namen ([[PREV-02]], [[ADR-0067]]). An einem `prev` über einem dieser Namen hält das Modell deshalb an, auch im Körper eines Operators:
+Wo `tick-rate`, `tick-dt`, `now`, `wall-clock` und die Konstanten der Bibliothek ([[MATH-07]], [[MATH-08]]) definiert sind, kennt das Modell nicht: Dort liegt die Zelle eines `prev` über dem Namen ([[PREV-02]], [[ADR-0067]]). An einem `prev` über einem dieser Namen hält das Modell deshalb an, auch im Körper eines Operators:
 
 ```fuga clean open=time-values
 (let [t (+ (prev t 0) 1)]
@@ -301,6 +301,11 @@ Wo `tick-rate`, `tick-dt`, `now` und `wall-clock` definiert sind, kennt das Mode
 
 ```fuga clean open=time-values
 (prev wall-clock.time 00:00)
+```
+
+```fuga clean open=time-values
+(let [t (+ (prev t 0) 1)]
+  (if (< t 3) 0.0 (prev pi 0.0)))
 ```
 
 Bindet ein `let` den Namen, liegt die Zelle dort:
@@ -521,4 +526,4 @@ Liest ein Tick mehr als eine Nachricht, kommt es auf ihre Reihenfolge an: `:late
 > Eine Island im Bildtakt mit `:replicate :exact`: Ohne Bildschirm hat sie einen festen Takt ([[ISLAND-23]]), mit einem nicht. Was beim Rechnen ohne Echtzeit gilt, sagt die Gruppe NI.
 
 > [!missing] time-values
-> Ein `prev` über `tick-rate`, `tick-dt` oder `now`, dessen Zelle dort liegt, wo der Name definiert ist, und der Wert von `now` in einem Tick ohne Nummer, wie ihn ein Treiber allein rechnet ([[TIME-03]]).
+> Ein `prev` über einem Namen, den die Sprache gibt, wie `tick-rate`, `now` oder `pi`, dessen Zelle dort liegt, wo der Name definiert ist, und der Wert von `now` in einem Tick ohne Nummer, wie ihn ein Treiber allein rechnet ([[TIME-03]]).

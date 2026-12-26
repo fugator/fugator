@@ -1,40 +1,52 @@
-//! Which values a port carries (PORT-17): those of the types without parts, records, enums and lists of
+//! Which values a port carries (PORT-17): those of the types without parts, records, enums, lists and events of
 //! them. The checker sees the types of what a program sends; what a script sends and a start value are
-//! looked at when they come, as the model does.
+//! looked at when they come, as the model does, which knows no events there.
 
 use std::collections::HashSet;
 
-use crate::Value;
 use crate::library::{Generic, Vector};
 use crate::scope::{Declared, Defined, Parts};
+use crate::{Events, Step, Texels, Value};
 
 impl Declared {
-    /// Whether the engine sends values of this type: all but functions, rasters and those of a type that
-    /// nobody knows, also where one lies in another value.
+    /// Whether the engine sends values of this type: all but functions and those of a type that nobody knows, also
+    /// where one lies in another value. Nothing outside of `main` makes a raster (box `island-rasters`), so a value of
+    /// a type in which one can lie holds none.
     pub(crate) fn can_be_sent(&self, types: &[Defined]) -> bool {
+        self.holds_only(types, &|of| {
+            !matches!(
+                of,
+                Declared::Function(_) | Declared::Variable(_) | Declared::Untyped
+            )
+        })
+    }
+
+    /// Whether no function, raster or events can lie in a value of this type.
+    pub(crate) fn is_of_plain_parts(&self, types: &[Defined]) -> bool {
+        self.can_be_sent(types)
+            && self.holds_only(types, &|of| {
+                !matches!(of, Declared::Raster(..) | Declared::Events(_))
+            })
+    }
+
+    /// Whether this holds of the type and of each that can lie in it.
+    fn holds_only(&self, types: &[Defined], holds: &dyn Fn(&Declared) -> bool) -> bool {
         let mut seen = HashSet::new();
         let mut todo = vec![self];
         while let Some(of) = todo.pop() {
-            match of {
-                Declared::List(_) | Declared::Option(_) | Declared::Pair(_) | Declared::Map(_) => {
-                    todo.extend(of.args())
-                }
-                Declared::Named(k) => {
-                    if !seen.insert(*k) {
-                        continue;
-                    }
-                    match &types[*k].parts {
-                        Parts::Record(fields) => todo.extend(fields),
-                        Parts::Enum(cases) => todo.extend(cases.iter().flatten()),
-                    }
-                }
-                Declared::Events(_)
-                | Declared::Raster(..)
-                | Declared::Function(_)
-                | Declared::Variable(_)
-                | Declared::Untyped => return false,
-                _ => {}
+            if !holds(of) {
+                return false;
             }
+            if let Declared::Named(k) = of {
+                if !seen.insert(*k) {
+                    continue;
+                }
+                match &types[*k].parts {
+                    Parts::Record(fields) => todo.extend(fields),
+                    Parts::Enum(cases) => todo.extend(cases.iter().flatten()),
+                }
+            }
+            todo.extend(of.args());
         }
         true
     }
@@ -47,8 +59,27 @@ impl Declared {
         )
     }
 
-    /// Whether this value has the type. The walk is as deep as the value.
+    /// Whether this value has the type.
     pub(crate) fn is_type_of(&self, value: &Value, types: &[Defined]) -> bool {
+        self.has_the_value(value, types, false)
+    }
+
+    /// Whether this value has the type, and a port of an island carries it where the model looks at it: it does not
+    /// know the types of keywords and ids there, nor most records of the library.
+    pub(crate) fn is_carried(&self, value: &Value, types: &[Defined]) -> bool {
+        self.has_the_value(value, types, true)
+    }
+
+    /// The walk is as deep as the value.
+    fn has_the_value(&self, value: &Value, types: &[Defined], at_a_port: bool) -> bool {
+        let is_unknown = match self {
+            Declared::Keyword | Declared::Id => true,
+            Declared::Named(k) => !types[*k].is_as_written(),
+            _ => false,
+        };
+        if at_a_port && is_unknown {
+            return false;
+        }
         match (self, value) {
             (Declared::Int, Value::Int(_))
             | (Declared::Float, Value::Float(_))
@@ -68,30 +99,32 @@ impl Declared {
             (Declared::Vector(of), Value::Vector(components)) => {
                 *of == Vector::of_these(components)
             }
-            (Declared::List(of), Value::List(values)) => {
-                values.iter().all(|value| of.is_type_of(value, types))
-            }
+            (Declared::List(of), Value::List(values)) => values
+                .iter()
+                .all(|value| of.has_the_value(value, types, at_a_port)),
             (Declared::Option(of), Value::Case { name, payload }) => {
                 match (Generic::of(name), &payload[..]) {
-                    (Some(Generic::Some), [value]) => of.is_type_of(value, types),
+                    (Some(Generic::Some), [value]) => of.has_the_value(value, types, at_a_port),
                     (Some(Generic::None), []) => true,
                     _ => false,
                 }
             }
             (Declared::Pair(of), Value::Pair(parts)) => {
                 let mut each = of.iter().zip(&parts[..]);
-                each.all(|(of, value)| of.is_type_of(value, types))
+                each.all(|(of, value)| of.has_the_value(value, types, at_a_port))
             }
-            (Declared::Map(of), Value::Map(entries)) => entries
-                .iter()
-                .all(|(key, value)| of[0].is_type_of(key, types) && of[1].is_type_of(value, types)),
+            (Declared::Map(of), Value::Map(entries)) => entries.iter().all(|(key, value)| {
+                of[0].has_the_value(key, types, at_a_port)
+                    && of[1].has_the_value(value, types, at_a_port)
+            }),
             (Declared::Named(k), Value::Record { name, fields }) => {
                 let Defined { names, parts, .. } = &types[*k];
                 let Parts::Record(of) = parts else {
                     return false;
                 };
                 let mut each = of.iter().zip(fields);
-                names.name == *name && each.all(|(of, (_, value))| of.is_type_of(value, types))
+                names.name == *name
+                    && each.all(|(of, (_, value))| of.has_the_value(value, types, at_a_port))
             }
             (Declared::Named(k), Value::Case { name, payload }) => {
                 let Defined { names, parts, .. } = &types[*k];
@@ -101,7 +134,7 @@ impl Declared {
                 let case = names.parts.iter().position(|case| case == name);
                 case.is_some_and(|case| {
                     let mut each = cases[case].iter().zip(payload);
-                    each.all(|(of, value)| of.is_type_of(value, types))
+                    each.all(|(of, value)| of.has_the_value(value, types, at_a_port))
                 })
             }
             _ => false,
@@ -109,21 +142,165 @@ impl Declared {
     }
 }
 
-/// Whether a port of an island carries this value where the model looks at it: it does not know the types of
-/// keywords and ids there.
-pub(crate) fn is_carried(value: &Value) -> bool {
+/// Whether two values are the same to the bit (INCR-10): 0.0 and -0.0 are not. Of events their values count, and not
+/// from which messages they come.
+pub(crate) fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Float(a), Value::Float(b)) => a.to_bits() == b.to_bits(),
+        (Value::List(a), Value::List(b))
+        | (Value::Vector(a), Value::Vector(b))
+        | (Value::Curve(a), Value::Curve(b))
+        | (Value::Mesh(a), Value::Mesh(b))
+        | (Value::Anim(a), Value::Anim(b)) => all(a, b, same),
+        (Value::Events(a), Value::Events(b)) => all(&a.values, &b.values, same),
+        (Value::Pair(a), Value::Pair(b)) => all(&a[..], &b[..], same),
+        (Value::Map(a), Value::Map(b)) => all(a, b, |a, b| same(&a.0, &b.0) && same(&a.1, &b.1)),
+        (Value::Pool { places: x, .. }, Value::Pool { places: y, .. }) => {
+            let is_one = |x: &Option<Value>, y: &Option<Value>| match (x, y) {
+                (Some(x), Some(y)) => same(x, y),
+                _ => x.is_none() && y.is_none(),
+            };
+            all(x, y, is_one)
+        }
+        (
+            Value::Record { name, fields },
+            Value::Record {
+                name: other,
+                fields: others,
+            },
+        ) => name == other && all(fields, others, same_part),
+        (Value::Layers(a), Value::Layers(b)) => all(a, b, same_part),
+        (
+            Value::Case { name, payload },
+            Value::Case {
+                name: other,
+                payload: others,
+            },
+        ) => name == other && all(payload, others, same),
+        (
+            Value::Raster { size, texels },
+            Value::Raster {
+                size: other,
+                texels: others,
+            },
+        ) => size == other && same_texels(texels, others),
+        (Value::Audio(a), Value::Audio(b)) => all(a, b, |a, b| {
+            let is_one = |a: &Step, b: &Step| match (a, b) {
+                (Step::Element(a, k), Step::Element(b, l)) => k == l && same(a, b),
+                _ => a == b,
+            };
+            (&a.name, a.time) == (&b.name, b.time)
+                && a.factor.to_bits() == b.factor.to_bits()
+                && all(&a.call, &b.call, is_one)
+        }),
+        (
+            Value::ToWrite { name, content },
+            Value::ToWrite {
+                name: other,
+                content: others,
+            },
+        ) => name == other && same(content, others),
+        (
+            Value::OscMessage { address, arguments },
+            Value::OscMessage {
+                address: other,
+                arguments: others,
+            },
+        ) => address == other && all(arguments, others, same),
+        (
+            Value::Int(_)
+            | Value::Bool(_)
+            | Value::String(_)
+            | Value::Keyword(_)
+            | Value::Unit
+            | Value::ShowTime(_)
+            | Value::Duration(_)
+            | Value::Civil(..)
+            | Value::Id(_)
+            | Value::Size(_)
+            | Value::Medium(_),
+            _,
+        ) => a == b,
+        (
+            Value::Float(_)
+            | Value::List(_)
+            | Value::Vector(_)
+            | Value::Curve(_)
+            | Value::Mesh(_)
+            | Value::Anim(_)
+            | Value::Events(_)
+            | Value::Pair(_)
+            | Value::Map(_)
+            | Value::Pool { .. }
+            | Value::Record { .. }
+            | Value::Layers(_)
+            | Value::Case { .. }
+            | Value::Raster { .. }
+            | Value::Audio(_)
+            | Value::ToWrite { .. }
+            | Value::OscMessage { .. },
+            _,
+        ) => false,
+    }
+}
+
+/// Whether these are as many, and each is as the one at its place.
+fn all<T>(a: &[T], b: &[T], is_same: impl Fn(&T, &T) -> bool) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| is_same(a, b))
+}
+
+fn same_part((name, a): &(String, Value), (other, b): &(String, Value)) -> bool {
+    name == other && same(a, b)
+}
+
+fn same_texels(a: &Texels, b: &Texels) -> bool {
+    match (a, b) {
+        (Texels::Float(a), Texels::Float(b)) => all(a, b, |a, b| a.to_bits() == b.to_bits()),
+        (Texels::Vector(a), Texels::Vector(b)) => all(a, b, same_texels),
+        (Texels::Others(a), Texels::Others(b)) => all(a, b, same),
+        _ => a == b,
+    }
+}
+
+/// How deep values lie in one another in it, as [`Data::depth`](crate::column::Data::depth) counts it.
+pub(crate) fn depth(value: &Value) -> usize {
+    fn around<'v>(parts: impl IntoIterator<Item = &'v Value>) -> usize {
+        1 + parts.into_iter().map(depth).max().unwrap_or(0)
+    }
     match value {
-        Value::Keyword(_) | Value::Id(_) => false,
         Value::List(values)
+        | Value::Vector(values)
+        | Value::Curve(values)
+        | Value::Mesh(values)
+        | Value::Anim(values)
+        | Value::Events(Events { values, .. })
+        | Value::OscMessage {
+            arguments: values, ..
+        }
         | Value::Case {
             payload: values, ..
-        } => values.iter().all(is_carried),
-        Value::Record { fields, .. } => fields.iter().all(|(_, value)| is_carried(value)),
-        Value::Pair(parts) => parts.iter().all(is_carried),
-        Value::Map(entries) => entries
-            .iter()
-            .all(|(key, value)| is_carried(key) && is_carried(value)),
-        _ => true,
+        } => around(values),
+        Value::Record { fields, .. } | Value::Layers(fields) => {
+            around(fields.iter().map(|(_, value)| value))
+        }
+        Value::Pair(parts) => around(&parts[..]),
+        Value::Pool { places, .. } => around(places.iter().flatten()),
+        Value::Map(entries) => around(entries.iter().flat_map(|(key, value)| [key, value])),
+        Value::ToWrite { content, .. } => around([&**content]),
+        // What they hold cannot hold one of them.
+        Value::Raster { .. } | Value::Audio(_) => 1,
+        Value::Int(_)
+        | Value::Float(_)
+        | Value::Bool(_)
+        | Value::String(_)
+        | Value::Keyword(_)
+        | Value::Unit
+        | Value::ShowTime(_)
+        | Value::Duration(_)
+        | Value::Civil(..)
+        | Value::Id(_)
+        | Value::Size(_)
+        | Value::Medium(_) => 1,
     }
 }
 
@@ -133,10 +310,14 @@ pub(crate) fn size(value: &Value) -> usize {
         Value::String(text) | Value::Keyword(text) => 1 + text.len(),
         Value::List(values)
         | Value::Vector(values)
+        | Value::Curve(values)
+        | Value::Mesh(values)
+        | Value::Anim(values)
         | Value::Case {
             payload: values, ..
         } => 1 + values.iter().map(size).sum::<usize>(),
         Value::Record { fields, .. } => 1 + fields.iter().map(|(_, of)| size(of)).sum::<usize>(),
+        Value::Events(events) => 1 + events.values.iter().map(size).sum::<usize>(),
         Value::Audio(voices) => 1 + voices.len(),
         Value::ToWrite { name, content } => {
             let texels = match &**content {
@@ -149,6 +330,7 @@ pub(crate) fn size(value: &Value) -> usize {
             1 + address.len() + arguments.iter().map(size).sum::<usize>()
         }
         Value::Pair(parts) => 1 + parts.iter().map(size).sum::<usize>(),
+        Value::Pool { places, .. } => 1 + places.iter().flatten().map(size).sum::<usize>(),
         Value::Map(entries) => {
             1 + (entries.iter().map(|(key, value)| size(key) + size(value))).sum::<usize>()
         }

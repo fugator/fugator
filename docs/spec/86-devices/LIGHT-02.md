@@ -33,11 +33,14 @@ Wohin Art-Net ohne Adresse geht, sagt [[LIGHT-06]].
 
 ```python
 WITHOUT_ADDRESS = {'sACN': lambda tree, net: list(net)}
+SACN_NUMBERS = range(1, 64000)      # the universes there are (ANSI E1.31)
 
 
 def receivers(tree, net):
     """The addresses to which a DmxOut sends that is set up (DEVICE-58). `net` has the address of every device for light
     in the net and, for each, the universes it answers to take with Art-Net."""
+    if protocol_of(tree) == 'sACN' and integer(options_of(tree)[':universe']) not in SACN_NUMBERS:
+        open_question('NR-243', f':universe {options_of(tree)[":universe"]} mit sACN an {tree.items[1].text}')
     address, everyone = options_of(tree).get(':address'), WITHOUT_ADDRESS[protocol_of(tree)]
     return everyone(tree, net) if address is None else [string_of(address)]
 ```

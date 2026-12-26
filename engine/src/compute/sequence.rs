@@ -681,6 +681,11 @@ impl<'t> Walk<'t, '_, '_> {
         }
         let (asked, ways) = match &self.scoped.roles[node] {
             Role::Body { .. } => {
+                // Where it comes to them now, the names begin anew: a swap can have brought something there by its content
+                // (SWAP-60, STEP-18).
+                if thread.ago.is_some() {
+                    self.forget_names(instance, node, lane);
+                }
                 thread.levels.push(Level::Let { node, next: 0 });
                 return Some(Event::Next);
             }
@@ -958,18 +963,25 @@ impl<'t> Walk<'t, '_, '_> {
             if let Some((_, held)) = running.names.get_mut(&leaf) {
                 held[lane] = false;
             }
-            if let Some(cell) = self.cells.values.get_mut(&(instance, leaf)) {
-                Rc::make_mut(cell).lanes_mut()[lane] = false;
-            }
         }
+        self.forget_names(instance, node, lane);
         thread.levels.pop();
         Event::Past
     }
 
+    /// The cells of the names that a sequence holds in this form hold nothing.
+    fn forget_names(&mut self, instance: usize, node: usize, lane: usize) {
+        for &(leaf, _) in self.scoped.sequences.names(node) {
+            if let Some(cell) = self.cells.values.get_mut(&(instance, leaf)) {
+                Rc::make_mut(cell).lanes_mut()[lane] = false;
+            }
+        }
+    }
+
     /// The sequence is at its end, and stands behind its last step from now on (STEP-19).
     ///
-    /// One that gives other values than `()` has no end (STEP-20), but a swap can bring it behind the step that never
-    /// ends. What it is worth at its end no rule says; to the model that is `()`, whatever its type.
+    /// One that surely gives other values than `()` has no end (STEP-20), and no swap brings it to one (STEP-59). What one
+    /// is worth at its end of which nobody knows what it gives, no rule says; to the model that is `()`.
     fn has_ended(
         &mut self,
         (instance, id): Key,

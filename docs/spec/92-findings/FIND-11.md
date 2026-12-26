@@ -33,6 +33,26 @@ Auch wenn hinter dem Namen nichts mehr steht:
 1
 ```
 
+Fehlt einem Record seine letzte Klammer, verschluckt er, was folgt; die Island `takt` gibt es trotzdem:
+
+```fuga finding=E-FORM-03@1
+(defrecord Punkt (x Float)
+  (defisland takt :tick 60 :out [(n Int :init 0)] (send 1 -> n)))
+(port takt n)
+```
+
+Ein Ausgang ist keine Definition, auch wenn er `defop` heißt; `Float` ist nicht vergeben:
+
+```fuga clean value=0.0,1.0
+(module haupt)
+(use fx)
+(defisland i :tick 60 :out [(defop Float :init (null))] (send 1.0 -> defop))
+(port i defop)
+;; ---
+(module fx)
+(defop null [] -> Float 0.0)
+```
+
 Ebenso in einem Modul: `glow` kommt aus `fx` und aus `licht` ([[MOD-12]]), auch wenn es in `fx` nur angefangen ist:
 
 ```fuga finding=E-NAME-06@3,E-FORM-03@6

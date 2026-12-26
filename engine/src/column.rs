@@ -15,12 +15,12 @@
 //! `holes` and would bring it.
 
 use std::borrow::Cow;
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 use std::hash;
 use std::ops::Range;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::slice;
 
 use crate::civil::Civil;
@@ -29,9 +29,10 @@ use crate::half::in_format;
 use crate::identity::{Hash, Id};
 use crate::kernel::{Kind, Slice, There};
 use crate::library::Vector;
+use crate::port::Position;
 use crate::row::{InRows, Row};
 use crate::scope::{Declared, Defined, FIELDS_OF_A_CAMERA, Geometry, Parts};
-use crate::{Texels, Value, Voice, carried};
+use crate::{Events, Texels, Value, Voice, carried};
 
 /// What [`Data::any_within`] asks of values, of their lanes and of their type, as far as that is known.
 type Holds<'f> = dyn Fn(&Data, &[usize], Option<&Declared>) -> bool + 'f;
@@ -58,7 +59,7 @@ pub(crate) enum Data {
     Civil(Civil, Vec<i64>),
     Id(Vec<Id>),
     /// The events that a tick reads from a port, in their order (PORT-05).
-    Events(Vec<Vec<Value>>),
+    Events(Vec<Events>),
     /// Values of a record.
     Record(Rc<Record>),
     /// Values of an enum.
@@ -186,6 +187,7 @@ pub(crate) struct Record {
     lanes: usize,
     size: usize,
     depth: usize,
+    has_rasters: bool,
 }
 
 /// The values of an enum: for each lane the number of its case, and for each case that a lane has,
@@ -198,6 +200,7 @@ pub(crate) struct Cases {
     payloads: Vec<(usize, Vec<Data>)>,
     size: usize,
     depth: usize,
+    has_rasters: bool,
 }
 
 impl Record {
@@ -334,6 +337,16 @@ impl Lists {
             spans: one_after_the_other(lengths),
             of: Rc::new(of),
         }
+    }
+
+    /// The same as events that stand at these places among the messages: in each lane the values of its list.
+    pub(crate) fn as_events(&self, at: Vec<Vec<Position>>) -> Data {
+        let of_a_lane = |(&(begin, length), mut at): (&(usize, usize), Vec<Position>)| {
+            at.truncate(length);
+            let values = (begin..begin + length).map(|k| self.of.value(k)).collect();
+            Events { values, at }
+        };
+        Data::Events(self.spans.iter().zip(at).map(of_a_lane).collect())
     }
 
     /// The lists in the lanes these entries name, one after the other.
@@ -568,6 +581,88 @@ impl Data {
             }),
             _ => false,
         }
+    }
+
+    /// Whether a raster can lie in these values, by their kinds alone.
+    pub(crate) fn has_rasters(&self) -> bool {
+        match self {
+            Data::Raster(_) => true,
+            Data::Record(of) => of.has_rasters,
+            Data::Case(of) => of.has_rasters,
+            Data::List(of) => of.of.has_rasters(),
+            Data::Pool(of) => of.values.of.has_rasters(),
+            _ => false,
+        }
+    }
+
+    /// The rasters that lie in it in this lane.
+    pub(crate) fn rasters(&self, lane: usize) -> Vec<Raster> {
+        let out = RefCell::new(Vec::new());
+        let notes = |data: &Data, lanes: &[usize], _: Option<&_>| {
+            if let Data::Raster(rasters) = data {
+                let rasters = lanes.iter().map(|&lane| rasters[lane].clone());
+                out.borrow_mut().extend(rasters);
+            }
+            false
+        };
+        if self.has_rasters() {
+            self.any_within(&[lane], None, &[], &notes);
+        }
+        out.into_inner()
+    }
+
+    /// The same with another one in place of each raster in it for which there is one; none where there is none at all.
+    pub(crate) fn with_rasters(&self, other: &dyn Fn(&Raster) -> Option<Raster>) -> Option<Data> {
+        fn with<T: Clone>(all: &[T], other: impl Fn(&T) -> Option<T>) -> Option<Vec<T>> {
+            let others: Vec<Option<T>> = all.iter().map(other).collect();
+            let is_any = others.iter().any(Option::is_some);
+            let all = all.iter().zip(others);
+            is_any.then(|| {
+                all.map(|(one, other)| other.unwrap_or_else(|| one.clone()))
+                    .collect()
+            })
+        }
+        let parts = |parts: &[Data]| with(parts, |part| part.with_rasters(other));
+        let lists = |lists: &Lists| {
+            Some(Lists {
+                spans: lists.spans.clone(),
+                of: Rc::new(lists.of.with_rasters(other)?),
+            })
+        };
+        Some(match self {
+            Data::Raster(rasters) => Data::Raster(with(rasters, other)?),
+            Data::Record(of) => Data::record(&of.names, parts(&of.fields)?, of.lanes),
+            Data::Case(of) => {
+                let payloads = with(&of.payloads, |(case, payload)| {
+                    parts(payload).map(|payload| (*case, payload))
+                });
+                Data::of_cases(&of.names, of.case.clone(), payloads?)
+            }
+            Data::List(of) => Data::List(lists(of)?),
+            Data::Pool(of) => Data::Pool(Pools {
+                values: lists(&of.values)?,
+                ..of.clone()
+            }),
+            _ => return None,
+        })
+    }
+
+    /// The same once a cell holds it from this tick on: none of its rasters is one that is computed later, though it may
+    /// have the same texels.
+    pub(crate) fn laid(&self, tick: u64) -> Option<Data> {
+        let laid = |raster: &Raster| {
+            raster.laid.is_none().then(|| Raster {
+                laid: Some(tick),
+                ..raster.clone()
+            })
+        };
+        self.has_rasters().then(|| self.with_rasters(&laid))?
+    }
+
+    /// The same as other rasters.
+    pub(crate) fn as_others(&self) -> Option<Data> {
+        self.has_rasters()
+            .then(|| self.with_rasters(&|raster| Some(raster.as_another())))?
     }
 
     /// The lanes these entries name, one after the other.
@@ -898,7 +993,36 @@ impl Data {
                 };
                 v.iter().map(|of| size(of)).collect()
             }
+            Data::Events(v) => {
+                let size = |of: &Events| 1 + of.values.iter().map(carried::size).sum::<usize>();
+                v.iter().map(size).collect()
+            }
             _ => vec![1; self.len()],
+        }
+    }
+
+    /// The value in one lane as far as it takes no work to say it: the cases, and the single values in them. Anything
+    /// else, such as a list or what lies on the GPU, is `…`.
+    pub(crate) fn outline(&self, lane: usize) -> Value {
+        match self {
+            Data::Case(of) => {
+                let case = of.case[lane];
+                let payload = of.payload(case).into_iter().flatten();
+                Value::Case {
+                    name: of.names.parts[case].clone(),
+                    payload: payload.map(|part| part.outline(lane)).collect(),
+                }
+            }
+            Data::Int(_)
+            | Data::Float(_)
+            | Data::Bool(_)
+            | Data::String(_)
+            | Data::Keyword(_)
+            | Data::Unit(_)
+            | Data::ShowTime(_)
+            | Data::Duration(_)
+            | Data::Civil(..) => self.value(lane),
+            _ => Value::Keyword("…".to_string()),
         }
     }
 
@@ -969,6 +1093,7 @@ impl Data {
                         match geometry {
                             Geometry::Curve => Value::Curve(vertices),
                             Geometry::Mesh => Value::Mesh(vertices),
+                            Geometry::Anim => Value::Anim(vertices),
                         }
                     }
                     Of::Rasters => Value::Layers(named(values)),
@@ -1097,10 +1222,11 @@ impl Data {
                 let pairs = entries.map(|(k, v)| Value::Pair(Box::new([k.clone(), v.clone()])));
                 Data::map(Data::of(&Value::List(pairs.collect()), lanes, types), lanes)
             }
-            Value::Curve(vertices) | Value::Mesh(vertices) => {
+            Value::Curve(vertices) | Value::Mesh(vertices) | Value::Anim(vertices) => {
                 let of = match value {
                     Value::Curve(_) => Geometry::Curve,
-                    _ => Geometry::Mesh,
+                    Value::Mesh(_) => Geometry::Mesh,
+                    _ => Geometry::Anim,
                 };
                 let list = Data::of(&Value::List(vertices.clone()), lanes, types);
                 Data::geometry(of, list, lanes)
@@ -1118,6 +1244,7 @@ impl Data {
             names: names.clone(),
             size: size(&fields),
             depth: depth(&fields),
+            has_rasters: fields.iter().any(Data::has_rasters),
             fields,
             lanes,
         }))
@@ -1156,14 +1283,14 @@ impl Data {
         Data::record(&Rc::new(names), vec![vertices], lanes)
     }
 
-    /// The lists of the vertices of curves or meshes.
+    /// The lists of the vertices of curves or meshes, or of the keys of animations.
     pub(crate) fn vertices(&self) -> &Lists {
         match self {
             Data::Record(of) => match &of.fields[..] {
                 [Data::List(vertices)] => vertices,
                 _ => unreachable!("they have the list of their vertices"),
             },
-            _ => unreachable!("the checker gives a curve or a mesh"),
+            _ => unreachable!("the checker gives a curve, a mesh or an animation"),
         }
     }
 
@@ -1189,6 +1316,9 @@ impl Data {
             size: payloads.iter().fold(1, |all, (_, payload)| {
                 usize::saturating_add(all, size(payload))
             }),
+            has_rasters: payloads
+                .iter()
+                .any(|(_, payload)| payload.iter().any(Data::has_rasters)),
             case,
             payloads,
         }))
@@ -1214,6 +1344,11 @@ impl Data {
             Data::Case(of) => of.depth,
             Data::List(of) => of.of.depth() + 1,
             Data::Pool(of) => of.values.of.depth() + 1,
+            // One that came through a port can lie in what is sent there next.
+            Data::Events(of) => {
+                let values = of.iter().flat_map(|of| &of.values);
+                1 + values.map(carried::depth).max().unwrap_or(0)
+            }
             _ => 1,
         }
     }
@@ -1477,6 +1612,52 @@ impl Data {
         order.into_iter().map(Ordering::is_lt).collect()
     }
 
+    /// For each lane a number that is less than that of another one where its value stands before that one's, and the
+    /// same where neither does: so many numbers take the place of the values that are sorted (DATA-20). The order is
+    /// that of [`Data::order`], but NaN, beside which neither is less there, stands behind every other `Float`, also in
+    /// a part (DATA-22).
+    pub(crate) fn ranks(&self) -> Vec<usize> {
+        fn ranked<K: Ord>(keys: impl Iterator<Item = K>) -> Vec<usize> {
+            let keys: Vec<K> = keys.collect();
+            let mut lanes: Vec<usize> = (0..keys.len()).collect();
+            lanes.sort_by(|&a, &b| keys[a].cmp(&keys[b]));
+            let mut ranks = vec![0; keys.len()];
+            for next in lanes.windows(2) {
+                let is_more = keys[next[0]] < keys[next[1]];
+                ranks[next[1]] = ranks[next[0]] + usize::from(is_more);
+            }
+            ranks
+        }
+        match self {
+            Data::Int(of) => ranked(of.iter()),
+            Data::Float(of) => ranked(of.iter().map(|&x| place_in_order(x))),
+            Data::String(of) => ranked(of.iter()),
+            Data::ShowTime(of) => ranked(of.iter()),
+            Data::Duration(of) => ranked(of.iter()),
+            // IFACE-23.
+            Data::Record(of) => {
+                let fields = of.fields.iter().map(Data::ranks);
+                fields.fold(vec![0; of.lanes], |all, field| {
+                    ranked(all.into_iter().zip(field))
+                })
+            }
+            // IFACE-24.
+            Data::Case(of) => {
+                let parts = of
+                    .payloads
+                    .iter()
+                    .flat_map(|(case, payload)| payload.iter().map(move |part| (case, part)));
+                parts.fold(ranked(of.case.iter()), |all, (case, part)| {
+                    // What a payload has in the lanes of another case says nothing.
+                    let part = part.ranks().into_iter().zip(&of.case);
+                    let part = part.map(|(part, there)| (there == case).then_some(part));
+                    ranked(all.into_iter().zip(part))
+                })
+            }
+            _ => unreachable!("the checker orders only values of one type with Ord"),
+        }
+    }
+
     /// For each lane the first one whose value is equal to its own ([`Data::equal`]).
     pub(crate) fn first_equals(&self) -> Vec<usize> {
         fn first<K: Eq + hash::Hash>(keys: impl Iterator<Item = K>) -> Vec<usize> {
@@ -1488,8 +1669,11 @@ impl Data {
         }
         match self {
             Data::Int(of) => first(of.iter()),
-            // The two zeros are equal.
-            Data::Float(of) => first(of.iter().map(|x| (x + 0.0).to_bits())),
+            // The two zeros are equal, and NaN equals nothing (NUM-17).
+            Data::Float(of) => first(of.iter().enumerate().map(|(lane, x)| match x.is_nan() {
+                true => Err(lane),
+                false => Ok((x + 0.0).to_bits()),
+            })),
             Data::Bool(of) => first(of.iter()),
             Data::String(of) | Data::Keyword(of) => first(of.iter()),
             Data::Id(of) => first(of.iter()),
@@ -1513,7 +1697,8 @@ impl Data {
                     first(all.into_iter().zip(part))
                 })
             }
-            // Two lists are equal where their elements are, one after another (DATA-38).
+            // Two lists are equal where their elements are, one after another (DATA-38). Two that share their elements
+            // count as equal here also with a NaN in them; the engine stops for `non-finite` before one comes here.
             Data::List(of) => {
                 let elements = match of.spans.iter().any(|&(_, length)| length > 0) {
                     true => of.of.first_equals(),
@@ -1729,10 +1914,36 @@ impl Data {
                         })
                 });
             }
-            (Data::Function(_) | Data::Events(_) | Data::TexelPlace(_), _) => {
-                unreachable!(
-                    "no cell holds a function or events, and none here the place of a texel"
-                )
+            // They come through a port in a case, a record or a list.
+            (Data::Events(a), Data::Events(b)) => {
+                let steps = |of: &Events| of.values.iter().map(carried::size).sum::<usize>();
+                same = once(
+                    lanes,
+                    |lane| lane,
+                    |[i, j]| {
+                        let (a, b) = (&a[i], &b[j]);
+                        *left = left.saturating_sub(COMPARED.saturating_mul(steps(a)));
+                        let mut each = a.values.iter().zip(&b.values);
+                        let are_same = a.values.len() == b.values.len();
+                        *left == 0 || are_same && each.all(|(a, b)| carried::same(a, b))
+                    },
+                );
+            }
+            (Data::Audio(_), Data::Audio(_))
+            | (Data::ToWrite(_), Data::ToWrite(_))
+            | (Data::OscMessage(_), Data::OscMessage(_)) => {
+                same = once(
+                    lanes,
+                    |lane| lane,
+                    |[i, j]| {
+                        let (a, b) = (self.value(i), other.value(j));
+                        *left = left.saturating_sub(COMPARED.saturating_mul(carried::size(&a)));
+                        *left == 0 || carried::same(&a, &b)
+                    },
+                );
+            }
+            (Data::Function(_) | Data::TexelPlace(_), _) => {
+                unreachable!("no cell holds a function, and none here the place of a texel")
             }
             _ => unreachable!("the checker gives both one type"),
         }
@@ -1803,6 +2014,19 @@ impl Data {
                 Data::joined(&pieces.collect::<Vec<Piece<'_>>>())
             }
             _ => unreachable!("the checker gives both one type"),
+        }
+    }
+}
+
+/// A number for this one that is less where it stands before another one: the two zeros have the same, and NaN stands
+/// at the end (NUM-17, DATA-22).
+fn place_in_order(x: f32) -> i32 {
+    match x.is_nan() {
+        true => i32::MAX,
+        false => {
+            let bits = (x + 0.0).to_bits().cast_signed();
+            // Of two numbers below zero the one with the greater bits is the lesser one.
+            if bits < 0 { i32::MIN - bits } else { bits }
         }
     }
 }
@@ -2026,6 +2250,40 @@ pub(crate) struct Raster {
     whole: Rc<Data>,
     /// The numbers of the fields that lead to its own texels, one in the other.
     fields: Vec<usize>,
+    /// What tells it from another one with the same texels, such as the one that a swap found in a cell from what a `prev`
+    /// has read there (SWAP-64).
+    other: Option<Rc<()>>,
+    /// The tick in which a cell held it for the first time. What stands (INCR-06) gives in each tick the texels of the
+    /// one before, but another raster, as if it had been computed.
+    laid: Option<u64>,
+}
+
+/// Which raster it is, whatever texels it has. It does not hold on to them.
+#[derive(Clone, Debug)]
+pub(crate) struct Identity {
+    whole: Weak<Data>,
+    fields: Vec<usize>,
+    other: Option<Weak<()>>,
+    laid: Option<u64>,
+}
+
+impl Identity {
+    /// Whether nothing holds it any more.
+    pub(crate) fn is_gone(&self) -> bool {
+        self.whole.strong_count() == 0
+    }
+
+    pub(crate) fn is(&self, raster: &Raster) -> bool {
+        let is_no_other = match (&self.other, &raster.other) {
+            (None, None) => true,
+            (Some(one), Some(other)) => std::ptr::eq(one.as_ptr(), Rc::as_ptr(other)),
+            _ => false,
+        };
+        std::ptr::eq(self.whole.as_ptr(), Rc::as_ptr(&raster.whole))
+            && self.fields == raster.fields
+            && self.laid == raster.laid
+            && is_no_other
+    }
 }
 
 impl Raster {
@@ -2040,6 +2298,27 @@ impl Raster {
             size,
             whole: texels,
             fields: Vec::new(),
+            other: None,
+            laid: None,
+        }
+    }
+
+    /// Which one it is.
+    pub(crate) fn identity(&self) -> Identity {
+        Identity {
+            whole: Rc::downgrade(&self.whole),
+            fields: self.fields.clone(),
+            other: self.other.as_ref().map(Rc::downgrade),
+            laid: self.laid,
+        }
+    }
+
+    /// Another one with the same texels.
+    pub(crate) fn as_another(&self) -> Raster {
+        Raster {
+            other: Some(Rc::new(())),
+            laid: None,
+            ..self.clone()
         }
     }
 
@@ -2233,6 +2512,17 @@ impl Column {
         }
     }
 
+    /// The same once a cell holds it from this tick on ([`Data::laid`]).
+    pub(crate) fn laid(self: Rc<Column>, tick: u64) -> Rc<Column> {
+        match self.data.laid(tick) {
+            Some(data) => Rc::new(Column {
+                data,
+                ..Rc::unwrap_or_clone(self)
+            }),
+            None => self,
+        }
+    }
+
     /// Takes over the lanes of `new` that compute; the others keep what they hold (PREV-03).
     pub(crate) fn keep(cell: &mut Option<Column>, new: Column) {
         match cell {
@@ -2324,6 +2614,22 @@ mod tests {
         assert!(!column.is_finite());
         let column = Column::new(Data::Int(vec![i32::MIN].into()), vec![true]);
         assert!(column.is_finite());
+    }
+
+    /// DATA-22: NaN stands behind every other `Float`, also in a part of a key, and two of them stand at one place; so do
+    /// the two zeros (NUM-17).
+    #[test]
+    fn nan_stands_behind_every_other_float() {
+        let floats =
+            || Data::Float(vec![f32::NAN, f32::MAX, -0.0, -f32::NAN, 0.0, f32::MIN].into());
+        assert_eq!(floats().ranks(), [3, 2, 1, 3, 1, 0]);
+        let names = Rc::new(Names {
+            name: String::from("Key"),
+            parts: vec![String::from("a"), String::from("b")],
+            of: Of::Named,
+        });
+        let fields = vec![Data::Int(vec![1, 1, 0, 0, 2, 2].into()), floats()];
+        assert_eq!(Data::record(&names, fields, 6).ranks(), [3, 2, 0, 1, 5, 4]);
     }
 
     /// PREV-03: a cell keeps what it holds in a lane that does not compute, and takes over the

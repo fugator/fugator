@@ -1,4 +1,4 @@
-//! The functions over lists that the library gives (`73-library`, LIB-46 to LIB-55).
+//! The functions over lists that the library gives (`73-library`, LIB-46 to LIB-55), and `sort-by` (`85-data`).
 //!
 //! Those that take a function call it for all elements of all their lists at once, as a `filter` does; an
 //! `update-where` then calls its other one for those where the first holds.
@@ -27,15 +27,11 @@ impl Walk<'_, '_, '_> {
     pub(super) fn begin_asking(
         &mut self,
         (instance, id): Key,
-        of: Generic,
         args: &[usize],
         active: &[bool],
     ) -> Result<bool, &'static str> {
         if args.iter().any(|&arg| !self.has((instance, arg), active)) {
             return Ok(false);
-        }
-        if of.is_of_pairs() {
-            self.no_events((instance, args[0]))?;
         }
         let lists = self.elements_in((instance, args[0]));
         let calls = self.call_with_each((instance, id), &lists, (instance, args[1]), active)?;
@@ -116,6 +112,9 @@ impl Walk<'_, '_, '_> {
         if of == Generic::Flatten {
             return self.compute_flatten(instance, args[0], active);
         }
+        if let Some(data) = self.compute_of_elements(instance, of, args, &active)? {
+            return Ok(Column::new(data, active));
+        }
         let mut lists = self.elements_in((instance, args[0]));
         if matches!(of, Generic::First | Generic::Last) {
             let one = lists.spans.iter().map(|&(begin, length)| {
@@ -143,6 +142,9 @@ impl Walk<'_, '_, '_> {
         if of == Generic::UpdateWhere {
             return Ok(self.updated(at, asking));
         }
+        if of == Generic::SortBy {
+            return self.sorted_by(at, asking);
+        }
         asking.holds = self.answers(at, asking.calls);
         let chosen = asking.chosen(of != Generic::RemoveWhere);
         let Asking { active, lists, .. } = &asking;
@@ -162,6 +164,24 @@ impl Walk<'_, '_, '_> {
             }
         }
         Ok(self.options(&lists.of, found, active.clone()))
+    }
+
+    /// The lists in the order of the keys that the function has given (DATA-20).
+    fn sorted_by(&mut self, at: Key, asking: Asking) -> Result<Column, &'static str> {
+        let Asking {
+            active,
+            lists,
+            calls,
+            ..
+        } = asking;
+        let keys = match calls {
+            0 => Data::joined(&[]),
+            _ => self.applied(at, &vec![true; calls]).data,
+        };
+        self.leave(at);
+        let (lengths, elements) = self.elements_of(&lists, &active)?;
+        let sorted = self.sorted(lengths, &keys, &elements, &lists)?;
+        Ok(Column::new(sorted, active))
     }
 
     /// The lists with the new elements in the places of those that the first function holds for (LIB-48).

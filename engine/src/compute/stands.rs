@@ -30,7 +30,7 @@ use super::cells::Key;
 use super::collections::EXPRESSION;
 use super::instances::{Lanes, TOP, lasts};
 use super::{Task, Walk, both, within};
-use crate::column::{Column, Data, Mask};
+use crate::column::{Column, Data, Mask, Raster};
 use crate::scope::{Role, Stay};
 use crate::time::Moment;
 
@@ -439,6 +439,11 @@ impl Walk<'_, '_, '_> {
         if stay_there && Rc::ptr_eq(value, &read.value) {
             return (stands, None);
         }
+        for (&lane, &[then, now]) in lanes.iter().zip(&pairs) {
+            let has_it = value.active.get(now) == Some(&true);
+            let passes_on = || self.passes_on(at, lane, [(&read.value, then), (value, now)]);
+            stands[lane] &= !(has_it && passes_on());
+        }
         let is_one = value.active.len() == 1 && read.value.active.len() == 1;
         match self.opens.are_the_same(&read.value, value) {
             Some(true) if stay_there => return (stands, None),
@@ -461,6 +466,24 @@ impl Walk<'_, '_, '_> {
             }
         }
         (stands, None)
+    }
+
+    /// Whether the value that the expression had in this lane holds a raster of the first of these, of which the second
+    /// one has another in its place, with the same texels: only a new value holds that one. Which one it is matters after
+    /// a swap that changes its size (SWAP-64).
+    fn passes_on(&self, at: Key, lane: usize, read: [(&Column, usize); 2]) -> bool {
+        let given = &self.cells.stood[&at].value.data;
+        if !given.has_rasters() || !read[0].0.data.has_rasters() {
+            return false;
+        }
+        let [then, now] = read.map(|(of, lane)| of.data.rasters(lane));
+        let others = then.iter().map(Raster::identity).zip(&now);
+        let mut others = others.filter(|(then, now)| !then.is(now)).peekable();
+        if others.peek().is_none() {
+            return false;
+        }
+        let given = given.rasters(lane);
+        others.any(|(then, _)| given.iter().any(|raster| then.is(raster)))
     }
 
     /// The expression has its value in the lanes in which it stands, and is computed in the others.
@@ -962,7 +985,7 @@ pub(super) fn unchanged(then: &Data, now: &Data, lanes: &[[usize; 2]]) -> Vec<bo
         }
         // Mostly a tick has none.
         (Data::Events(a), Data::Events(b)) => {
-            let none = |&[i, j]: &[usize; 2]| a[i].is_empty() && b[j].is_empty();
+            let none = |&[i, j]: &[usize; 2]| a[i].values.is_empty() && b[j].values.is_empty();
             lanes.iter().map(none).collect()
         }
         (Data::Record(_), Data::Record(_)) => {

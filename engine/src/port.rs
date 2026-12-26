@@ -11,10 +11,10 @@
 //! stops where it reads a start value or a value of a script that the port does not carry
 //! ([`crate::carried`]).
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
-use crate::Value;
 use crate::carried;
 use crate::civil::Setting;
 use crate::column::{Column, Data};
@@ -23,6 +23,7 @@ use crate::device::{self, CONTENT, Declaration, Sink, Sounding};
 use crate::effect::Goal;
 use crate::island::{Clock, Island};
 use crate::kernel::{Blocks, By};
+use crate::late::Stands;
 use crate::medium::{Medium, Pictures};
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
@@ -30,6 +31,8 @@ use crate::scope::{Declared, Scoped, Spelled, Status};
 use crate::source::Sources;
 use crate::stored::{Declarations, SHAPES, Store};
 use crate::time;
+use crate::timeline::Timeline;
+use crate::{Events, Value};
 
 /// The reason to stop at an `:offset` of more samples than the engine counts.
 const FAR: &str = "later events than the engine counts";
@@ -132,7 +135,7 @@ pub(crate) enum How {
     #[default]
     Latest,
     All,
-    /// `:interpolated`, or what no rule names: the box of the model.
+    /// `:interpolated`: the box of the model.
     Else(&'static str),
 }
 
@@ -140,6 +143,8 @@ pub(crate) enum How {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Options {
     pub(crate) how: How,
+    /// What stands behind `:read` and is none of its words (DATA-47).
+    pub(crate) no_word: Option<usize>,
     /// It says `:read`.
     pub(crate) read: bool,
     pub(crate) init: Option<usize>,
@@ -242,6 +247,8 @@ pub(crate) struct Outside {
     pub(crate) heads: Vec<usize>,
     pub(crate) sources: Sources,
     pub(crate) stored: Declarations,
+    /// Each `Timeline` in reading order; of two with one name the first is meant.
+    pub(crate) timelines: Vec<Timeline>,
 }
 
 impl Outside {
@@ -279,6 +286,25 @@ impl Outside {
         !self.hidden.contains(source) && self.islands.iter().any(|i| i.name == source)
     }
 
+    /// The type of an output of an island, or of what the show sends to an input without `:from`, as the head of the
+    /// island writes it.
+    fn entry_of(&self, output: &Output) -> Option<usize> {
+        let mut entries = self.islands.iter().enumerate().flat_map(|(k, island)| {
+            let entries = match output.owner {
+                Owner::Show => &island.inputs,
+                _ => &island.outputs,
+            };
+            entries.iter().map(move |entry| (k, island, entry))
+        });
+        let is_it = |&(k, island, entry): &(usize, &Island, &Entry)| match output.owner {
+            Owner::Show => {
+                entry.from.is_none() && to_input(&island.name, &entry.word) == output.name
+            }
+            of => of == Owner::Island(k) && entry.word == output.name,
+        };
+        entries.find(is_it).map(|(.., entry)| entry.of)
+    }
+
     /// Whether a Control or a trigger has this name, an output of `show` (PORT-26).
     pub(crate) fn is_of_the_show(&self, port: &str) -> bool {
         let mut outputs = self.outputs.iter();
@@ -304,6 +330,16 @@ impl Outside {
             Owner::Island(k) => &self.islands[k].name,
             Owner::Device(k) => &self.sources.devices[k].name,
         }
+    }
+
+    /// Where its messages stand among those of the others: by the name (ISLAND-25).
+    fn place_of(&self, owner: Owner) -> usize {
+        let islands = (0..self.islands.len()).map(Owner::Island);
+        let devices = (0..self.sources.devices.len()).map(Owner::Device);
+        let all = [Owner::Main, Owner::Show].into_iter();
+        let all = all.chain(islands).chain(devices);
+        let name = self.name_of(owner);
+        all.filter(|&of| self.name_of(of) < name).count()
     }
 
     /// The output of this name of this island itself.
@@ -387,9 +423,36 @@ impl Load {
     }
 }
 
+/// Where a message stands in the order in which a tick reads the messages of all islands (ISLAND-08).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Position {
+    /// Where the island that sent it stands among all by their names (ISLAND-25).
+    sender: usize,
+    sent: i128,
+    /// The number of the message among all that were sent.
+    number: u64,
+}
+
+impl Events {
+    /// The events of all of these in the order of their messages, at one position that of the earlier one first
+    /// (EACH-33).
+    pub(crate) fn merged(all: &[&Events]) -> Events {
+        let mut events: Vec<(Position, &Value)> = all
+            .iter()
+            .flat_map(|of| of.at.iter().copied().zip(&of.values))
+            .collect();
+        events.sort_by_key(|&(at, _)| at);
+        Events {
+            values: events.iter().map(|&(_, value)| value.clone()).collect(),
+            at: events.iter().map(|&(at, _)| at).collect(),
+        }
+    }
+}
+
 /// A message on its way.
 #[derive(Clone, Debug)]
 struct Letter {
+    number: u64,
     sent: i128,
     leaves: i128,
     value: Value,
@@ -418,7 +481,7 @@ struct Opened {
     there: bool,
     /// Since when it stands in the program (DEVICE-48).
     since: i128,
-    /// What stood in the file of a source when the run began.
+    /// What stood in the file of a source then.
     loaded: Option<Value>,
 }
 
@@ -426,19 +489,23 @@ struct Opened {
 /// they were sent; what it knows of the devices, and what the `Stored` hold.
 pub(crate) struct Post {
     letters: Vec<VecDeque<Letter>>,
+    /// How many were sent.
+    sent: u64,
     /// The devices, as [`Sources::devices`] has them.
     opened: Vec<Opened>,
     /// What the `Stored` hold.
     pub(crate) store: Store,
     /// The pictures that the ticks have shown last.
-    pub(crate) pictures: Pictures,
+    pub(crate) pictures: RefCell<Pictures>,
+    /// Which of them were not there in this tick of `show`.
+    pub(crate) stands: RefCell<Stands>,
     /// How the wall clock is set, once something has set it.
     pub(crate) clock: Option<Setting>,
     /// The events that found no place in the program at a swap and may in one to come, as none is lost, by the
     /// names of who sent them and of the output.
     gone: HashMap<(String, String), Gone>,
     /// The sources that were asked for something while nothing stood in them: these of the devices of the program.
-    pub(crate) asked: HashSet<usize>,
+    pub(crate) asked: RefCell<HashSet<usize>>,
     /// The latest `:offset` of the program.
     latest: u64,
     /// The latest times at which a message was sent and left that the run found every island to have
@@ -464,12 +531,14 @@ impl Post {
         });
         Ok(Post {
             letters: vec![VecDeque::new(); scoped.outside.outputs.len()],
+            sent: 0,
             opened: opened.collect(),
             store: Store::default(),
-            pictures: Pictures::default(),
+            pictures: RefCell::default(),
+            stands: RefCell::default(),
             clock: None,
             gone: HashMap::new(),
-            asked: HashSet::new(),
+            asked: RefCell::default(),
             latest,
             behind: None,
             held: Load::default(),
@@ -487,7 +556,9 @@ impl Post {
     ) -> Result<(), &'static str> {
         let size = carried::size(value);
         self.held.take(size)?;
+        self.sent += 1;
         self.letters[output].push_back(Letter {
+            number: self.sent,
             sent,
             leaves,
             value: value.clone(),
@@ -620,17 +691,10 @@ impl Post {
             let to = &new.outputs[to];
             let types = match (from.owner, to.owner) {
                 // What a device has delivered does not go to an output of another type (DEVICE-55).
-                (Owner::Show, Owner::Show) | (Owner::Device(_), _) | (_, Owner::Device(_)) => {
-                    continue;
-                }
+                (Owner::Device(_), _) | (_, Owner::Device(_)) => continue,
                 (Owner::Main, Owner::Main) => from.first.zip(to.first).map(|(a, b)| [a, b]),
-                (Owner::Island(a), Owner::Island(b)) => {
-                    let entry = |of: &Outside, island: usize| {
-                        let mut entries = of.islands[island].outputs.iter();
-                        entries.find(|entry| entry.word == from.name).map(|e| e.of)
-                    };
-                    let nodes = entry(old, a).zip(entry(new, b)).map(|(a, b)| [a, b]);
-                    if let Some([a, b]) = nodes {
+                (Owner::Island(_), Owner::Island(_)) | (Owner::Show, Owner::Show) => {
+                    if let Some((a, b)) = old.entry_of(from).zip(new.entry_of(to)) {
                         let same = from.events == to.events
                             && sides[0].spelled_at(a).is(&sides[1].spelled_at(b))?;
                         match same {
@@ -638,11 +702,19 @@ impl Post {
                             false => return Err(SHAPES),
                         }
                     }
-                    None
+                    match (from.owner, from.first, to.first) {
+                        (Owner::Island(_), ..) => None,
+                        // A trigger has no type, and a Control none that nobody reads and that has no `:default`.
+                        (_, None, None) => continue,
+                        _ if from.events || to.events => continue,
+                        (_, Some(a), Some(b)) => Some([a, b]),
+                        _ => return Err(SHAPES),
+                    }
                 }
                 _ => None,
             };
             // Here the model does not say what the type is, or not that it is another one.
+            let types = types.filter(|&types| !compute::is_one_open(sides, types));
             match types.map(|types| compute::same_type(sides, types, false)) {
                 Some(same) if from.events == to.events => match same? {
                     true => {}
@@ -671,7 +743,7 @@ impl Post {
         }
         let [here, there] = [old, new].map(|side| &side.scoped.outside);
         self.store = before.store.clone();
-        self.clock = before.clock;
+        self.clock.clone_from(&before.clock);
         self.gone = before.gone.clone();
         for (to, output) in there.outputs.iter().enumerate() {
             let name = (there.name_of(output.owner).to_string(), output.name.clone());
@@ -804,10 +876,10 @@ fn kept(
             Some((a, b)) => {
                 a.events == b.events && old.spelled_at(a.of).is(&new.spelled_at(b.of))?
             }
-            // The kind brings it, with a type of the library.
+            // The kind brings it, with a type of the library, whose number is another one in each version.
             None => {
-                let [was, is] = [(old, from), (new, *to)]
-                    .map(|(of, output)| &of.scoped.outside.outputs[output].declared);
+                let [was, is] =
+                    [(was, old), (is, new)].map(|(of, side)| of.type_brought(side.tree, name, 0));
                 was == is
             }
         };
@@ -952,10 +1024,19 @@ impl Turn<'_> {
         };
         let before = self.k.checked_sub(1).map_or(0, |k| arrived(k, offset));
         let here = letters.range(before..arrived(self.k, offset));
-        let here: Vec<Value> = here.map(|letter| letter.value.clone()).collect();
-        if !here.is_empty() && self.elements[output].is_none() {
+        if here.len() > 0 && self.elements[output].is_none() {
             return Err(TYPE_AT_A_PORT);
         }
+        let sender = scoped.outside.place_of(of.owner);
+        let position = |letter: &Letter| Position {
+            sender,
+            sent: letter.sent,
+            number: letter.number,
+        };
+        let here = Events {
+            values: here.clone().map(|letter| letter.value.clone()).collect(),
+            at: here.map(position).collect(),
+        };
         let events = Data::Events(vec![here; active.len()]);
         Ok(Some(Column::new(events, active.to_vec())))
     }
@@ -970,6 +1051,7 @@ impl Turn<'_> {
     ) -> Result<(), &'static str> {
         let output = read.output.expect("the checker saw the output");
         let of = &scoped.outside.outputs[output];
+        let is_a_control = scoped.outside.sources.control(output).is_some();
         let lanes: Vec<usize> = (0..start.active.len())
             .filter(|&lane| start.active[lane])
             .collect();
@@ -982,12 +1064,14 @@ impl Turn<'_> {
             !holds_none
                 && lanes.iter().all(|&lane| {
                     let value = start.value(lane);
-                    element.is_type_of(&value, &scoped.types)
-                        && match of.owner {
-                            Owner::Main => element.is_plain(),
-                            Owner::Island(_) => carried::is_carried(&value),
-                            Owner::Show | Owner::Device(_) => true,
+                    match of.owner {
+                        Owner::Main => {
+                            element.is_plain() && element.is_type_of(&value, &scoped.types)
                         }
+                        Owner::Show if is_a_control => element.is_type_of(&value, &scoped.types),
+                        // Also at an input without a `:from`, which reads from `show`.
+                        _ => element.is_carried(&value, &scoped.types),
+                    }
                 })
         };
         match &self.elements[output] {
@@ -1024,9 +1108,10 @@ impl Turn<'_> {
             self.post.letters[output].iter().rev().find(arrived)
         };
         let now = self.clock.time(self.k);
-        // What was there when the run began, the source has read then (FILE-70, FILE-71).
+        // What was there when the run began, or with the swap that brought it, the source has read then (FILE-70, FILE-71,
+        // MEDIA-02).
         let heard = last(of.heard).map(|letter| now - letter.sent);
-        let heard = heard.or(loaded.as_ref().map(|_| now));
+        let heard = heard.or(loaded.as_ref().map(|_| now - since));
         Ok(match status {
             Status::Ok => {
                 let is_there = last(of.there).map_or(there, |l| l.value == Value::Bool(true));
@@ -1072,11 +1157,13 @@ impl Turn<'_> {
 fn a_message_for_a_version_to_come_takes_no_room() {
     let mut post = Post {
         letters: vec![VecDeque::new(); 2],
+        sent: 0,
         opened: Vec::new(),
         store: Store::default(),
-        pictures: Pictures::default(),
+        pictures: RefCell::default(),
+        stands: RefCell::default(),
         gone: HashMap::new(),
-        asked: HashSet::new(),
+        asked: RefCell::default(),
         latest: 0,
         behind: None,
         clock: None,

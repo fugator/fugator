@@ -1,13 +1,14 @@
-//! Rasters that are lifted together and of which only the run says whether they have the same size (RASTER-24).
-//! Where they have not, nothing comes out, and a hint says so if something keeps what it had before (FAIL-37). The
-//! engine gives no such hint, so it stops where something could.
+//! What can fail in a tick: rasters that are lifted together and of which only the run says whether they have the same
+//! size (RASTER-24), and an `at!` (DATA-30). Where it does, nothing comes out, and a hint says so if something keeps
+//! what it had before (FAIL-37). The engine gives no such hint, so it stops where something could.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::Checker;
+use crate::library::Generic;
 use crate::part::FAILURE;
-use crate::scope::{Fit, Hole, Role};
+use crate::scope::{Hole, Role};
 
 /// How many expressions the comparison looks at before it takes sizes for different.
 const MOST_LOOKED_AT: usize = 1 << 16;
@@ -75,23 +76,21 @@ struct Sizes<'c, 't, 'a> {
 }
 
 impl Checker<'_, '_> {
-    /// Stops where the hint of FAIL-37 may stand: at rasters whose sizes the text does not show to be equal, where
-    /// something that needs what they give keeps what it had, or acts.
-    pub(super) fn sizes_that_may_differ(&mut self) {
+    /// Stops where the hint of FAIL-37 may stand: at an `at!` and at rasters whose sizes the text does not show to be
+    /// equal, where something that needs what they give keeps what it had, or acts.
+    pub(super) fn what_may_fail(&mut self) {
         if !self.scoped.roles.iter().any(keeps_or_acts) {
             return;
         }
-        let mut sites: Vec<usize> = self.lifts.iter().copied().collect();
-        sites.sort_unstable();
-        sites.retain(|&id| {
-            let is_reported = self.there.contains(&(self.line(id), "E-GROESSE-01"));
-            !is_reported && self.lifted_there(id).len() > 1
-        });
-        if sites.is_empty() {
-            return;
-        }
-        let mut sizes = Sizes::new(self);
-        sites.retain(|&id| sizes.is_loose(id));
+        let mut sites = self.sizes_that_may_differ();
+        // One that is written wrong can fail as well.
+        let tree = self.tree;
+        let nodes = 0..self.scoped.roles.len();
+        sites.extend(nodes.filter(|&id| match self.scoped.roles[id] {
+            Role::Generic { of, .. } => of == Generic::AtOrFail,
+            Role::Miscalled { .. } => tree.head(id) == Some("at!"),
+            _ => false,
+        }));
         if sites.is_empty() {
             return;
         }
@@ -99,6 +98,21 @@ impl Checker<'_, '_> {
         if sites.iter().any(|&id| needed.leads_to_a_cell(id)) {
             self.unstated.get_or_insert(FAILURE);
         }
+    }
+
+    /// The calls over rasters whose sizes the text does not show to be equal.
+    fn sizes_that_may_differ(&mut self) -> Vec<usize> {
+        let mut sites: Vec<usize> = self.lifts.iter().copied().collect();
+        sites.sort_unstable();
+        sites.retain(|&id| {
+            let is_reported = self.there.contains(&(self.line(id), "E-GROESSE-01"));
+            !is_reported && self.lifted_there(id).len() > 1
+        });
+        if !sites.is_empty() {
+            let mut sizes = Sizes::new(self);
+            sites.retain(|&id| sizes.is_loose(id));
+        }
+        sites
     }
 }
 
@@ -142,7 +156,7 @@ fn builds_a_value(role: &Role) -> bool {
     )
 }
 
-/// Whether it has a cell, is an effect or declares a port.
+/// Whether it has a cell, is an effect or declares a port or something stored.
 fn keeps_or_acts(role: &Role) -> bool {
     role.cells() > 0
         || matches!(
@@ -154,6 +168,7 @@ fn keeps_or_acts(role: &Role) -> bool {
                 | Role::Save { .. }
                 | Role::Island
                 | Role::Source(_)
+                | Role::Stored
         )
 }
 
@@ -367,7 +382,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         let Role::Call {
             defop,
             args,
-            fit: Fit::Fits,
+            fits: true,
             ..
         } = &self.checker.scoped.roles[call]
         else {

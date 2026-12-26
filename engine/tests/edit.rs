@@ -692,6 +692,73 @@ fn comments_and_lines_go_with_their_node() {
     holds(DESK, table);
 }
 
+/// The name of a source or a device is none of a node (FILE-76, DEVICE-44, DEVICE-46), but behind `texture` it
+/// may be one.
+#[test]
+fn the_name_of_a_source_stays() {
+    let film = "\
+(let [film (tint 0.5)
+      bild (texture film)
+      zeit (mod (seconds now) (duration film))]
+  (when (ok? film) (output ton (audio film zeit)))
+  (if (and (ended? film) (ready? film)) bild (texture film))) ; (age film)
+";
+    let table = vec![case(
+        "a node gets another name",
+        &[
+            ("[film (tint", "[farbe (tint"),
+            ("bild (texture film)\n", "bild (texture farbe)\n"),
+            ("(texture film)))", "(texture farbe)))"),
+        ],
+        vec![named("[«film» (tint", "farbe")],
+    )];
+    holds(film, table);
+}
+
+/// LINE-01, LINE-05, LINE-09, LINE-30: what a `Timeline`, a track, a marker or a source is called is none of a node, but
+/// the value of a `Key` is an expression.
+#[test]
+fn the_names_on_a_timeline_stay() {
+    let sheet = "\
+(defop licht [] -> Float 0.5)
+(defop bild [] -> Float 1.0)
+(Timeline t
+  (Track licht (Key 0:00 0.0) (Key 0:01 (licht) :ease :in)) ; licht
+  (Track b (Clip bild 0:00 :fade-in 1)) (Marker licht 0:00.05) (Loop 1 2))
+(let [t (playhead t :run (> (licht) 0.0))]
+  (if (passed? t.licht t) (track t.licht t) (bild)))
+";
+    let table = vec![
+        case(
+            "a node gets another name",
+            &[
+                ("(let [t (", "(let [kopf ("),
+                ("t.licht t) (track", "t.licht kopf) (track"),
+                ("(track t.licht t)", "(track t.licht kopf)"),
+            ],
+            vec![named("[«t» (playhead", "kopf")],
+        ),
+        case(
+            "an operator gets another name",
+            &[
+                ("(defop licht", "(defop hell"),
+                ("0:01 (licht)", "0:01 (hell)"),
+                ("(> (licht)", "(> (hell)"),
+            ],
+            vec![named("(defop «licht»", "hell")],
+        ),
+        case(
+            "an operator with the name of a source gets another name",
+            &[
+                ("(defop bild", "(defop eins"),
+                ("t) (bild)))", "t) (eins)))"),
+            ],
+            vec![named("(defop «bild»", "eins")],
+        ),
+    ];
+    holds(sheet, table);
+}
+
 /// The name of a step is none of a node, also where one has the same (STEP-33).
 #[test]
 fn the_name_of_a_step_stays() {
@@ -1711,6 +1778,17 @@ const PAIRS: &str = "\
   (+ (beide paar) (beide (pair v r) :mal 3) (fold 0 laengen (fn [s k] (+ s k))) summe u))
 ";
 
+/// A program along a `Timeline`, with an operator and a name that are called like something on it.
+const SHEET: &str = "\
+(defop spur [(k Duration) (x Float)] -> Float (* x (track t.spur k)))
+(Timeline t (Track spur (Key 0 (hoch 1.0)) (Key 0.05 (hoch 3.0) :ease :in)) (Marker n 0.05) (Loop 0.05 0.08))
+(defop hoch [(x Float)] -> Float (+ x 0.5))
+(let [n (+ (prev n 0) 1)
+      t (playhead t :run (> n 2))
+      m (if (passed? t.n t) 1.0 0.0)]
+  [(spur t (float n)) (track t.spur t) m])
+";
+
 /// What a program gives in its first ticks.
 fn values(text: &str) -> Vec<Option<Value>> {
     match run(&Program::new(text), &Recording::ticks(7)) {
@@ -1725,8 +1803,8 @@ fn values(text: &str) -> Vec<Option<Value>> {
 fn what_only_changes_the_text_changes_no_value() {
     let mut chance = Chance(2);
     let mut written = 0;
-    for k in 0..90 {
-        let program = [COUNTERS, COUNTERS, PAIRS][k % 3];
+    for k in 0..120 {
+        let program = [COUNTERS, COUNTERS, PAIRS, SHEET][k % 4];
         let before = values(program);
         let mut text = program.to_string();
         for _ in 0..60 {

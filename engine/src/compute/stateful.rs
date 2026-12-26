@@ -18,19 +18,16 @@ use crate::check::{LARGE_TYPES, NON_FINITE};
 use crate::column::{Column, Data, Lists, Mask, Names, Of, Piece, Raster};
 use crate::effect::SIGNATURES;
 use crate::exact;
-use crate::part::FAULT;
 use crate::scope::{Declared, RASTER_SIGNATURES};
 use crate::stateful::Stateful;
 use crate::time::{self, LONG};
 
-/// Whether `changed?` and `debounce` go over a value that holds one on the GPU, is an open question.
-const HOLDS_ONE_ON_THE_GPU: &str = "NR-121";
 /// In a body on the GPU the text does not show whether that value comes from outside as one on the GPU, or whether the
 /// body has read it as its number (GPU-79, #694).
 const HELD: &str = "what a compared value holds";
 /// Whether two pools are one value where their places show the same, but were filled in another way, no rule says
 /// (#642).
-const POOLS_THAT_SHOW_THE_SAME: &str = "pools that show the same";
+pub(super) const POOLS_THAT_SHOW_THE_SAME: &str = "pools that show the same";
 
 /// What the cell of a `time-true` holds where its condition did not: it has run, and no time goes on.
 const NONE: i64 = i64::MIN;
@@ -50,6 +47,9 @@ impl Walk<'_, '_, '_> {
     ) -> Result<Column, &'static str> {
         if of.compares_lists() {
             return self.compute_compared(at, of);
+        }
+        if self.cells.resized.contains(&at) {
+            self.goes_on_after_a_swap(at, of, args[0], &active)?;
         }
         let (instance, _) = at;
         let given = args.iter().map(|&k| self.computed((instance, k)).clone());
@@ -155,18 +155,12 @@ impl Walk<'_, '_, '_> {
             Data::Pool(pools) => lanes.iter().any(|&lane| pools.kinds[lane].on_the_gpu),
             _ => matches!(of, Some(Declared::Raster(..))),
         };
-        // The model does not see the rasters in what a `draw` gives.
-        let is_of_a_draw = |data: &Data, _: &[usize], _: Option<&_>| match data {
-            Data::Record(of) => of.names().of == Of::Rasters,
-            _ => false,
-        };
         let is_a_pool = |data: &Data, _: &[usize], _: Option<&_>| matches!(data, Data::Pool(_));
         match data {
             Data::Events(_) => Err(SIGNATURES),
             _ if of == Stateful::History => Ok(()),
             Data::Raster(_) => Err(RASTER_SIGNATURES),
-            _ if data.any_within(&lanes, None, types, &is_of_a_draw) => Err(FAULT),
-            _ if data.any_within(&lanes, None, types, &is_there) => Err(HOLDS_ONE_ON_THE_GPU),
+            _ if data.any_within(&lanes, None, types, &is_there) => Err(RASTER_SIGNATURES),
             // A single value on the GPU is known by its type alone.
             _ => match self.typed.compared.get(&id) {
                 _ if lanes.is_empty() => Ok(()),
@@ -182,7 +176,7 @@ impl Walk<'_, '_, '_> {
                     }
                     of if !data.any_within(&lanes, Some(&of), types, &is_there) => Ok(()),
                     _ if on_the_gpu => Err(HELD),
-                    _ => Err(HOLDS_ONE_ON_THE_GPU),
+                    _ => Err(RASTER_SIGNATURES),
                 },
             },
         }
@@ -269,7 +263,7 @@ impl Walk<'_, '_, '_> {
         args: &[usize],
         active: &[bool],
     ) -> Result<Data, &'static str> {
-        let value = self.computed((at.0, args[0])).clone();
+        let mut value = self.computed((at.0, args[0])).clone();
         let mixed = self.all_mixed(at);
         let mixer = self.mixer_at(at);
         let (texel, mixed) = match (mixed, mixer) {
@@ -283,6 +277,14 @@ impl Walk<'_, '_, '_> {
                 (Texel::Smoothed(way), None)
             }
         };
+        // The library gives other rasters also where they have the same texels, an own method those that it was given.
+        let is_from_the_library = matches!(texel, Texel::Smoothed(_));
+        if let Some(others) = is_from_the_library
+            .then(|| value.data.as_others())
+            .flatten()
+        {
+            value.data = others;
+        }
         let Some([before, share]) = self.on_the_way(at, args[1], active)? else {
             return Ok(value.data);
         };
@@ -465,7 +467,10 @@ impl Walk<'_, '_, '_> {
         }
         self.leave(at);
         let mut keys = keys.into_iter();
-        let before = self.cells.retained.remove(&at);
+        let mut before = self.cells.retained.remove(&at);
+        if let Some(before) = before.as_mut().filter(|_| self.cells.resized.contains(&at)) {
+            self.compares_after_a_swap(at, &mut before.values, &lists, &active)?;
+        }
         let values = before.as_ref().map(|before| &before.values);
         let held = lists_in(values.map(|values| &values.data));
         let mut entries: Vec<Vec<Entry>> = Vec::new();
@@ -507,7 +512,8 @@ impl Walk<'_, '_, '_> {
             false => Data::joined(&pieces),
         };
         let given = Lists::of_lengths(lengths, of);
-        let now = Column::new(Data::List(lists), active.clone());
+        let now = Data::List(lists);
+        let now = Column::new(now.laid(self.cells.ticks).unwrap_or(now), active.clone());
         let mut kept = values.cloned();
         Column::keep(&mut kept, now);
         let values = kept.expect("the elements of this tick");

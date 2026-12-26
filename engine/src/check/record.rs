@@ -15,11 +15,14 @@ impl<'t> Checker<'t, '_> {
     }
 
     /// The record of this name. A name with two definitions names both, a record and an enum, so that a value
-    /// of the enum has the fields of the record beside the finding on the names (E-NAME-02).
+    /// of the enum has the fields of the record beside the finding on the names (E-NAME-02). A record of the library
+    /// keeps out of it.
     fn record_of(&self, of: usize) -> usize {
         let types = &self.scoped.types;
-        let is_it = |other: &usize| {
-            !types[*other].is_an_enum() && types[*other].names.name == types[of].names.name
+        let is_it = |&other: &usize| {
+            let other = &types[other];
+            let is_defined = other.node.is_some() && !other.is_an_enum();
+            is_defined && other.names.name == types[of].names.name
         };
         match types[of].is_an_enum() {
             true => (0..types.len()).find(is_it).unwrap_or(of),
@@ -111,7 +114,7 @@ impl<'t> Checker<'t, '_> {
         };
         let given: Vec<Type> = values.iter().map(|&(_, value)| self.typ(value)).collect();
         let of = self.one_texel(of, *record);
-        if self.types.is_any(of) {
+        if self.types.is_any(of) || self.types.name(of) == Some(Name::New) {
             self.give_up(&given);
             return got;
         }
@@ -124,7 +127,7 @@ impl<'t> Checker<'t, '_> {
         };
         let Some((number, fields)) = defined else {
             let (line, _) = self.blamed(*record, MISFIT);
-            self.unfit(of, MISFIT, line);
+            self.report(MISFIT, line);
             self.give_up(&[of]);
             return ANY;
         };

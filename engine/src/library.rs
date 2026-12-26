@@ -10,6 +10,7 @@ use std::rc::Rc;
 use crate::Value;
 use crate::civil::WEEKDAYS;
 use crate::column::{Names, Of};
+use crate::reading::Edge;
 
 /// The type of a vector: `Vec2`, `Vec3`, `IVec2` or `IVec3` (LIB-30); or `Color`, which computes like a
 /// vector of its four channels (LIB-43).
@@ -215,6 +216,28 @@ pub enum Head {
         /// `:octaves`
         octaves: bool,
     },
+    /// `turn`
+    Turn,
+    /// `pose`, and which of the fields its call names. They follow one another in this order.
+    Pose {
+        /// `:pos`
+        pos: bool,
+        /// `:rot`
+        rot: bool,
+        /// `:scale`
+        scale: bool,
+    },
+    /// `place`
+    Place,
+    /// `compose`
+    Compose,
+    /// `invert`
+    Invert,
+    /// `project`
+    Project {
+        /// Whether a `:camera` follows the point and the pose.
+        camera: bool,
+    },
     /// `fade`
     Fade,
     /// `shift-hue`
@@ -223,6 +246,49 @@ pub enum Head {
     Luma,
     /// `gradient-map`
     GradientMap,
+}
+
+/// A record that the library brings (POSE-02, POSE-05, POSE-14).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Spatial {
+    /// A turn.
+    Quat,
+    /// A place, a turn and a size.
+    Pose,
+    /// Where the ray of `project` meets a plane.
+    Hit,
+}
+
+impl Spatial {
+    /// All of them, in the order of their numbers.
+    pub(crate) const ALL: [Spatial; 3] = [Spatial::Quat, Spatial::Pose, Spatial::Hit];
+
+    /// The one of this name.
+    pub(crate) fn named(name: &str) -> Option<Spatial> {
+        Self::ALL.into_iter().find(|of| of.name() == name)
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Spatial::Quat => "Quat",
+            Spatial::Pose => "Pose",
+            Spatial::Hit => "Hit",
+        }
+    }
+
+    /// The names that its values are held with.
+    pub(crate) fn names(self) -> Rc<Names> {
+        let fields: &[&str] = match self {
+            Spatial::Quat => &["w", "x", "y", "z"],
+            Spatial::Pose => &["pos", "rot", "scale"],
+            Spatial::Hit => &["pos", "scale"],
+        };
+        Rc::new(Names {
+            name: self.name().to_string(),
+            parts: fields.iter().map(ToString::to_string).collect(),
+            of: Of::Named,
+        })
+    }
 }
 
 /// The names of `78-math` that give a noise.
@@ -315,13 +381,17 @@ impl Head {
             "shift-hue" => Head::ShiftHue,
             "luma" => Head::Luma,
             "gradient-map" => Head::GradientMap,
+            "turn" => Head::Turn,
+            "place" => Head::Place,
+            "compose" => Head::Compose,
+            "invert" => Head::Invert,
             _ => return None,
         })
     }
 
     /// Whether it takes this many arguments: `and` and `or` two or more (LIB-03), `gradient-map` a number and
-    /// two colours or more (MATH-47), the others as many as their rules write (LIB-11 to LIB-41, POSE-01, DRAW-05,
-    /// MATH-09 to MATH-46, STATE-36 to STATE-38). Another number is `E-AUFRUF-01` (DEFOP-34).
+    /// two colours or more (MATH-47), the others as many as their rules write (LIB-11 to LIB-41, POSE-01 to POSE-15,
+    /// DRAW-05, MATH-09 to MATH-46, STATE-36 to STATE-38). Another number is `E-AUFRUF-01` (DEFOP-34).
     pub(crate) fn takes(self, count: usize) -> bool {
         match self {
             Head::And | Head::Or => count >= 2,
@@ -329,11 +399,16 @@ impl Head {
             Head::Dot | Head::Cross | Head::Distance | Head::Over => count == 2,
             Head::Atan2 | Head::Pow | Head::Rotate | Head::LimitLength => count == 2,
             Head::NotEqual | Head::Step | Head::Fade | Head::ShiftHue => count == 2,
+            Head::Turn | Head::Place | Head::Compose => count == 2,
             Head::Clamp | Head::Mix | Head::Lerp | Head::Rgb | Head::Smoothstep => count == 3,
             Head::GradientMap => count >= 3,
             Head::Noise { seed, octaves, .. } => {
                 count == 1 + usize::from(seed) + usize::from(octaves)
             }
+            Head::Pose { pos, rot, scale } => {
+                count == usize::from(pos) + usize::from(rot) + usize::from(scale)
+            }
+            Head::Project { camera } => count == 2 + usize::from(camera),
             Head::Rgba => count == 4,
             Head::Abs
             | Head::Sqrt
@@ -361,6 +436,7 @@ impl Head {
             | Head::Log
             | Head::UnitCircle
             | Head::AngleOf
+            | Head::Invert
             | Head::Luma => count == 1,
         }
     }
@@ -398,6 +474,12 @@ impl Head {
                 | Head::ShiftHue
                 | Head::Luma
                 | Head::GradientMap
+                | Head::Turn
+                | Head::Pose { .. }
+                | Head::Place
+                | Head::Compose
+                | Head::Invert
+                | Head::Project { .. }
         )
     }
 
@@ -461,6 +543,24 @@ pub(crate) enum Generic {
     /// `(points c)` and `(length-of c)` of a curve (DATA-39, DATA-40).
     Points,
     LengthOf,
+    /// `(sort-by xs f)` and `(sort xs)` (DATA-20, DATA-23).
+    SortBy,
+    Sort,
+    /// `(reverse xs)` and `(drop xs n)` (DATA-24, DATA-25).
+    Reverse,
+    Drop,
+    /// `(at xs i)` (DATA-26), and with the rule for a place that is not there (DATA-27). A rule that `at` does not
+    /// have (DATA-29) stands behind the two arguments.
+    At(Option<Edge>),
+    /// `(at! xs i)` (DATA-30).
+    AtOrFail,
+    /// `(set-at xs i x)` (DATA-31, DATA-32).
+    SetAt,
+    /// `(contains? xs x)` and `(distinct xs)` (DATA-34, DATA-35).
+    Contains,
+    Distinct,
+    /// `(is-none o)` (DATA-33).
+    IsNone,
 }
 
 /// The number of the case `Some` of an `Option`, and that of `None`.
@@ -495,6 +595,16 @@ impl Generic {
             "group-by" => Generic::GroupBy,
             "points" => Generic::Points,
             "length-of" => Generic::LengthOf,
+            "sort-by" => Generic::SortBy,
+            "sort" => Generic::Sort,
+            "reverse" => Generic::Reverse,
+            "drop" => Generic::Drop,
+            "at" => Generic::At(None),
+            "at!" => Generic::AtOrFail,
+            "set-at" => Generic::SetAt,
+            "contains?" => Generic::Contains,
+            "distinct" => Generic::Distinct,
+            "is-none" => Generic::IsNone,
             _ => return None,
         })
     }
@@ -522,7 +632,11 @@ impl Generic {
             | Generic::Values
             | Generic::FromEntries
             | Generic::Points
-            | Generic::LengthOf => 1,
+            | Generic::LengthOf
+            | Generic::Sort
+            | Generic::Reverse
+            | Generic::Distinct
+            | Generic::IsNone => 1,
             Generic::OrElse
             | Generic::RemoveWhere
             | Generic::Take
@@ -532,8 +646,13 @@ impl Generic {
             | Generic::Pair
             | Generic::Get
             | Generic::Remove
-            | Generic::GroupBy => 2,
-            Generic::UpdateWhere | Generic::Put => 3,
+            | Generic::GroupBy
+            | Generic::SortBy
+            | Generic::Drop
+            | Generic::At(_)
+            | Generic::AtOrFail
+            | Generic::Contains => 2,
+            Generic::UpdateWhere | Generic::Put | Generic::SetAt => 3,
         }
     }
 
@@ -548,20 +667,17 @@ impl Generic {
                 | Generic::Find
                 | Generic::FindLast
                 | Generic::Get
+                | Generic::At(_)
         )
     }
 
-    /// Whether it is one over pairs or maps (`85-data`): these take no events in the place of a list, nor anywhere
-    /// else.
+    /// Whether it is one over pairs or maps (`85-data`).
     pub(crate) fn is_of_pairs(self) -> bool {
-        self == Generic::Pair || self == Generic::Get || self.is_made_anew()
-    }
-
-    /// Whether it makes a collection, as `entries` does and `take`, which gives a part of one, does not (GPU-29).
-    pub(crate) fn is_made_anew(self) -> bool {
         matches!(
             self,
-            Generic::Entries
+            Generic::Pair
+                | Generic::Get
+                | Generic::Entries
                 | Generic::Keys
                 | Generic::Values
                 | Generic::Put
@@ -571,10 +687,53 @@ impl Generic {
         )
     }
 
-    /// Whether it goes over a collection or the vertices of a curve (INCR-17): `first` and `last` take one
+    /// Whether no rule says what it does with events as this argument, as each name of `85-data` where it takes no list
+    /// (COLL-74).
+    pub(crate) fn takes_no_events(self, place: usize) -> bool {
+        let is_of_data = self.is_of_pairs()
+            || self.makes_a_collection()
+            || matches!(
+                self,
+                Generic::At(_) | Generic::AtOrFail | Generic::Contains | Generic::IsNone
+            );
+        let begins_with_a_list = !matches!(
+            self,
+            Generic::Pair
+                | Generic::Get
+                | Generic::Entries
+                | Generic::Keys
+                | Generic::Values
+                | Generic::Put
+                | Generic::Remove
+                | Generic::IsNone
+        );
+        is_of_data && !(begins_with_a_list && place == 0)
+    }
+
+    /// Whether it makes a collection to the rules of a GPU body, as `drop` does and `take` does not (GPU-29, TEXT-05).
+    pub(crate) fn makes_a_collection(self) -> bool {
+        matches!(
+            self,
+            Generic::Entries
+                | Generic::Keys
+                | Generic::Values
+                | Generic::Put
+                | Generic::Remove
+                | Generic::FromEntries
+                | Generic::GroupBy
+                | Generic::SortBy
+                | Generic::Sort
+                | Generic::Reverse
+                | Generic::Drop
+                | Generic::SetAt
+                | Generic::Distinct
+        )
+    }
+
+    /// Whether it goes over a collection or the vertices of a curve (INCR-17): `first`, `last` and `at` take one
     /// element, `get` one entry.
     pub(crate) fn goes_over_a_collection(self) -> bool {
-        self.is_made_anew()
+        self.makes_a_collection()
             || matches!(
                 self,
                 Generic::RemoveWhere
@@ -587,6 +746,7 @@ impl Generic {
                     | Generic::FindLast
                     | Generic::Points
                     | Generic::LengthOf
+                    | Generic::Contains
             )
     }
 
@@ -599,6 +759,7 @@ impl Generic {
                 | Generic::Find
                 | Generic::FindLast
                 | Generic::GroupBy
+                | Generic::SortBy
         )
     }
 }
@@ -608,6 +769,19 @@ pub(crate) fn names_of_a_weekday() -> Names {
     Names {
         name: "Weekday".to_string(),
         parts: WEEKDAYS.map(String::from).to_vec(),
+        of: Of::Named,
+    }
+}
+
+/// The record in which a tracker tells of one person (TRACK-02).
+pub(crate) const BODY: &str = "Body";
+
+/// The names that its values are held with.
+pub(crate) fn names_of_a_body() -> Names {
+    let fields = ["id", "pos", "head", "hand-left", "hand-right"];
+    Names {
+        name: BODY.to_string(),
+        parts: fields.map(String::from).to_vec(),
         of: Of::Named,
     }
 }

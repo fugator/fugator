@@ -59,6 +59,15 @@ impl Version<'_> {
             .map(|node| &node.item)
             .eq(those.map(|node| &node.item))
     }
+
+    /// Whether it says the same, also where one of the two writes a chain with `|>`: a swap from one to the other
+    /// changes nothing (ZS-26), and each node has the same number in both.
+    fn says_the_same(&self, other: &Version<'_>) -> bool {
+        let (these, those) = (self.tree.nodes().iter(), other.tree.nodes().iter());
+        these
+            .map(|node| &node.item)
+            .eq(those.map(|node| &node.item))
+    }
 }
 
 /// One island in a run, `main` among them; `show` is a [`Show`].
@@ -299,7 +308,7 @@ impl Session {
                 }
             }
         }
-        post.pictures.forget(now);
+        post.pictures.get_mut().forget(now);
         // An island can have a far quicker clock, and `main` needs its memory in its next tick again.
         if is_of_main {
             row::a_tick_is_over();

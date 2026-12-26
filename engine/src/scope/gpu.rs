@@ -57,11 +57,11 @@ pub(crate) fn makes_a_collection(role: &Role) -> bool {
         } => matches!(of, Operation::Append | Operation::IterateAll),
         _ if let Some(of) = role.stateful() => of.is_over_a_collection(),
         Role::Miscalled { gives, .. } => match gives {
-            Given::Generic(of) => of.is_made_anew(),
+            Given::Generic(of) => of.makes_a_collection(),
             _ => matches!(gives, Given::Pool { .. } | Given::Picture),
         },
         Role::Text(of) => of.gives_a_list(),
-        Role::Generic { of, .. } => of.is_made_anew(),
+        Role::Generic { of, .. } => of.makes_a_collection(),
         Role::List(_) | Role::Empty(_) | Role::Pool { .. } | Role::Grain { .. } => true,
         _ => false,
     }
@@ -167,6 +167,8 @@ impl Scoped {
                 | Role::Definition
                 | Role::Defop(_)
                 | Role::Branch { .. }
+                | Role::Group { .. }
+                | Role::Line(_)
                 | Role::Pattern { .. }
         );
         tree.head(node).filter(|_| !is_none)

@@ -87,6 +87,75 @@ Bindet das Modul den Namen selbst, meint er die Bindung ([[LET-08]]):
 (defop glow [(x Float)] -> Float (* (helfer x) 0.5))
 ```
 
+Auch in einem Zweig, der wie das Lesen eines `Stored` aussieht, und hinter einem Wort, das eine Bindung verdeckt: Hier ist `control` eine Zahl, und nichts liest ein Control ([[LET-11]]):
+
+```fuga clean value=1
+(use m :as x)
+(let [h 1] (match 1 (stored h)))
+;; ---
+(module m)
+(defop h [] -> Int 2)
+```
+
+```fuga finding=E-MUSTER-04@3
+(use m :as x)
+(defenum Look (Hell))
+(let [h 1.0] (xfade (Hell) (stored h)))
+;; ---
+(module m)
+(defop h [] -> Float 2.0)
+```
+
+```fuga finding=E-KAUSAL-01@2,E-TYP-09@2
+(use m :as x)
+(let [control 1] (let [h (control h)] h))
+;; ---
+(module m)
+(defop h [] -> Int 2)
+```
+
+`xfade` ist hier eine Funktion mit zwei Zahlen, und `(control h)` ein Aufruf; ein Ausgang, der `control` heißt, verdeckt in seinem `:init` nichts:
+
+```fuga finding=E-NAME-07@2
+(use m :only [q])
+(let [xfade (fn [a b] (+ a b))] (xfade 1.0 (control h)))
+;; ---
+(module m)
+(defop q [] -> Int 1)
+(Control h :default 1.0)
+```
+
+```fuga finding=E-NAME-07@2,E-FREI-01@2
+(use m :only [q])
+(defisland i :tick 60 :out [(control Float :init (control h))] (send 1.0 -> control))
+;; ---
+(module m)
+(defop q [] -> Int 1)
+(Control h :default 1.0)
+```
+
+In der Klammer eines Payloads steht hinter seinem Namen ein Typ; `h` ist dort keiner ([[TYPE-09]]) und liest auch kein Control:
+
+```fuga finding=E-TYP-03@2
+(use m :as x)
+(defenum Regler (Dreh (control h)))
+1
+;; ---
+(module m)
+(Control h :default 1.0)
+```
+
+Eine Deklaration ohne Namen macht nichts zu einem; die `1` hinter `Save` hat nur den Befund von [[STORE-13]]:
+
+```fuga finding=E-SPEICHER-02@6 open=library
+(use m)
+(P 1)
+(+ 1 1)
+;; ---
+(module m)
+(defop a [(x Int)] -> Unit (Save 1 x))
+```
+
 Ebenso eine Island hinter `:from` ([[MOD-14]]):
 
 ```fuga finding=E-NAME-07@3

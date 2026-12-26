@@ -62,7 +62,7 @@ Der Delegate von `filter` ist kein GPU-Körper ([[GPU-05]]), aber er rechnet je 
   1)
 ```
 
-Ob dasselbe für den Delegate hinter `:init` gilt, fragt [[NR-180]].
+Für den Delegate hinter `:init` gilt dasselbe ([[GPU-88]]).
 
 Über die ganze Sammlung und über ein ganzes Raster darf er rechnen, und in einem `for-each` über eine Liste läuft er auf der CPU:
 

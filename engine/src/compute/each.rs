@@ -24,6 +24,7 @@ use super::stands::unchanged;
 use super::{Task, Walk, add, over};
 use crate::Step;
 use crate::column::{Column, Data, Lists, Mask, Pools};
+use crate::port::Position;
 use crate::scope::Role;
 
 /// The elements that a `for-each` had when it ran last, each in its lane. As long as it has the same ones, the next
@@ -57,8 +58,8 @@ pub(super) struct Each {
     pub(super) given: Vec<Data>,
     /// The pool it goes over, if it is one.
     pools: Option<Pools>,
-    /// Whether it goes over events.
-    over_events: bool,
+    /// Over events where each of them stands among the messages, in each lane.
+    events: Option<Vec<Vec<Position>>>,
     /// The lane of each element, once its key is known.
     pub(super) lanes: Option<Rc<[usize]>>,
     /// The key of each, from then on.
@@ -233,7 +234,7 @@ impl<'t> Walk<'t, '_, '_> {
                 around: Rc::clone(&then.around),
                 given: Vec::new(),
                 pools: None,
-                over_events: false,
+                events: None,
                 lanes: Some(Rc::clone(&then.lanes)),
                 keys: Rc::clone(&then.keys),
                 device: None,
@@ -246,10 +247,10 @@ impl<'t> Walk<'t, '_, '_> {
             .iter()
             .map(|&(_, k)| self.elements_in((instance, k)))
             .collect();
-        let (pools, over_events) = match &self.computed((instance, parts.pairs[0].1)).data {
-            Data::Pool(pools) => (Some(pools.clone()), false),
-            Data::Events(_) => (None, true),
-            _ => (None, false),
+        let (pools, events) = match &self.computed((instance, parts.pairs[0].1)).data {
+            Data::Pool(pools) => (Some(pools.clone()), None),
+            Data::Events(events) => (None, Some(events.iter().map(|of| of.at.clone()).collect())),
+            _ => (None, None),
         };
         let length = |lane: usize| {
             let mut all = lists.iter().map(|lists| lists.length(lane));
@@ -302,7 +303,7 @@ impl<'t> Walk<'t, '_, '_> {
             around: around.into(),
             given,
             pools,
-            over_events,
+            events,
             lanes: None,
             keys: Rc::default(),
             device: None,
@@ -552,7 +553,7 @@ impl<'t> Walk<'t, '_, '_> {
             let new = new.unwrap_or_else(|| vec![false; arranged.on.len()]);
             add(self.entering.entry(body).or_default(), &new);
         }
-        if self.lets_stand && !each.over_events {
+        if self.lets_stand && each.events.is_none() {
             self.cells.arranged.insert(inner, arranged);
         }
         self.loops.insert(at, Loop::Each(each));
@@ -616,7 +617,8 @@ impl<'t> Walk<'t, '_, '_> {
                 body.data.pick(&lanes)
             }
         };
-        if each.over_events {
+        let events = each.events;
+        if events.is_some() {
             of.bring_in(&vec![true; of.len()])?;
         }
         let units = self.typed.units.contains(&id);
@@ -624,24 +626,17 @@ impl<'t> Walk<'t, '_, '_> {
         if self.is_stateless(at, each.pools.as_ref()) || self.has_no_state(id) {
             self.leave(at);
         }
-        if each.over_events {
+        if events.is_some() {
             // Each event has a copy of its text.
             self.more_elements(of.text())?;
         }
         let values = Lists::of_lengths(each.lengths.iter().copied(), of);
-        let data = match each.pools {
+        let data = match (each.pools, events) {
             // The effects are what the body does (EFFECT-05).
             _ if units => Data::Unit(vec![(); active.len()]),
-            None if each.over_events => Data::Events(
-                (0..active.len())
-                    .map(|lane| {
-                        let (of, begin, length) = values.piece(lane);
-                        (begin..begin + length).map(|k| of.value(k)).collect()
-                    })
-                    .collect(),
-            ),
-            None => Data::List(values),
-            Some(pools) => Data::Pool(Pools { values, ..pools }),
+            (Some(pools), _) => Data::Pool(Pools { values, ..pools }),
+            (_, None) => Data::List(values),
+            (_, Some(at)) => values.as_events(at),
         };
         Ok(Column::new(data, active))
     }

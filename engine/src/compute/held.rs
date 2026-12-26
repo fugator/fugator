@@ -199,20 +199,6 @@ impl Held {
         true
     }
 
-    /// Whether two rasters, or two values that no kernel computes with, are the same one.
-    fn is_that_one(&self, other: &Held) -> bool {
-        match (&self.what, &other.what) {
-            (What::Raster(a), What::Raster(b)) => a == b,
-            // No kernel reads any of them.
-            (What::Other, What::Other) => true,
-            (What::Same(a), What::Same(b)) => match (&**a, &**b) {
-                (Data::Size(a), Data::Size(b)) => a == b,
-                (a, b) => a.equal(b, 1)[0],
-            },
-            _ => false,
-        }
-    }
-
     /// Itself, or one of those between which it is chosen; they are of one kind.
     fn one(&self) -> &Held {
         let mut one = self;
@@ -502,8 +488,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
         })
     }
 
-    /// Those between which such a value is chosen, each once. Two times that are equal are one here:
-    /// a loop may compute the same one anew each time it is written.
+    /// Those between which such a value is chosen, each once. Two times that are equal are one here, and
+    /// so is the same raster: a loop may compute or read the same one anew each time it is written.
     fn options(&mut self, held: &Held) -> Result<Vec<Held>, &'static str> {
         let (mut options, mut todo) = (Vec::<Held>::new(), vec![held]);
         while let Some(held) = todo.pop() {
@@ -511,13 +497,31 @@ impl<'t> Builder<'_, 't, '_, '_> {
             match &held.what {
                 What::Either(_, two) => todo.extend(two.iter().rev()),
                 What::OneOf(_, of, _) => todo.extend(of.iter().rev()),
-                _ if options.iter().any(|one| one.is_that_one(held)) => {}
+                _ if options.iter().any(|one| self.is_that_one(one, held)) => {}
                 what => options.push(what.clone().into()),
             }
         }
         match options.len() > MOST_OPTIONS {
             true => Err(self.too_large()),
             false => Ok(options),
+        }
+    }
+
+    /// Whether two rasters, or two values that no kernel computes with, are the same one. A loop is written several
+    /// times, and each time a raster that it reads has another number.
+    fn is_that_one(&self, one: &Held, other: &Held) -> bool {
+        match (&one.what, &other.what) {
+            (What::Raster(a), What::Raster(b)) => {
+                let [a, b] = [a, b].map(|&of| &self.images[of].raster);
+                a.size == b.size && std::ptr::eq(a.texels(), b.texels())
+            }
+            // No kernel reads any of them.
+            (What::Other, What::Other) => true,
+            (What::Same(a), What::Same(b)) => match (&**a, &**b) {
+                (Data::Size(a), Data::Size(b)) => a == b,
+                (a, b) => a.equal(b, 1)[0],
+            },
+            _ => false,
         }
     }
 
@@ -529,7 +533,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             let [a, b] = [&two[0], &two[1]].map(|one| self.number_among(one, of));
             return self.push(Step::If(*condition, a?, b?));
         }
-        let number = of.iter().position(|one| one.is_that_one(held));
+        let number = of.iter().position(|one| self.is_that_one(one, held));
         self.push(Step::Literal(number_of(number.unwrap_or(0))))
     }
 
@@ -585,7 +589,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             (What::OneOf(number, of, left), _) => {
                 let mut all = of.to_vec();
                 for option in self.options(other)? {
-                    if !of.iter().any(|one| one.is_that_one(&option)) {
+                    if !of.iter().any(|one| self.is_that_one(one, &option)) {
                         all.push(option);
                     }
                 }

@@ -1,13 +1,16 @@
-//! What the body of an `every-when` runs: its own code and what is called by its name in it (EVERY-20). Two bodies
-//! are the same code if each has the same text, and call by call the same code is called; of a method that of the
-//! instance the call takes (IFACE-11), so that each instance of a generic operator has its own answer.
+//! What the body of an `every-when` runs: its own code, what is called by its name in it (EVERY-20) and the functions that
+//! it calls or hands on to what calls them (EVERY-25). Two bodies are the same code if each has the same text, and call by
+//! call the same code is called; of a method that of the instance the call takes (IFACE-11), so that each instance of a
+//! generic operator has its own answer.
 
 use std::collections::HashSet;
 
 use super::forms::Version;
-use super::{Side, has_a_cell};
+use super::handed::{Frames, NONE};
+use super::{Side, called, has_a_cell, reaching};
 use crate::compute::instances::Types;
 use crate::compute::mixing;
+use crate::part::FAULT;
 use crate::scope::{Declared, Role, Scoped};
 
 /// What is called by its name.
@@ -15,8 +18,6 @@ use crate::scope::{Declared, Role, Scoped};
 enum Called {
     /// This operator, or the method of an instance.
     Operator(usize),
-    /// The `fn` at this node.
-    Fn(usize),
     /// The methods with which the library mixes two values (IFACE-28).
     Mixed,
 }
@@ -24,7 +25,7 @@ enum Called {
 pub(super) struct Slower {
     /// All that is called by its name, in order.
     called: Vec<(usize, Called)>,
-    /// Of each node, how many before it act or have a cell.
+    /// Of each node, how many before it act or have a cell, also through an operator that they call or name.
     acting: Vec<usize>,
 }
 
@@ -32,19 +33,21 @@ impl Slower {
     pub(super) fn of(side: Side<'_>) -> Slower {
         let scoped = side.scoped;
         let roles = || scoped.roles.iter().enumerate();
+        let acts = |role: &Role| {
+            let sends = matches!(role, Role::Send { .. } | Role::Save { .. } | Role::Act);
+            sends || has_a_cell(role)
+        };
+        let through = reaching(scoped, acts);
         let mut acting = vec![0];
         for (at, role) in roles() {
-            let acts = matches!(role, Role::Send { .. } | Role::Save { .. } | Role::Act);
-            acting.push(acting[at] + usize::from(acts || has_a_cell(role)));
+            let here = match role {
+                Role::Call { defop, .. } | Role::Bare { defop, .. } => through[*defop],
+                role => acts(role),
+            };
+            acting.push(acting[at] + usize::from(here));
         }
         let called = |at: usize, role: &Role| match role {
             Role::Call { defop, .. } => Some(Called::Operator(*defop)),
-            Role::Apply(used) => {
-                let binding = scoped.uses[*used].binding;
-                let expression = scoped.bindings[binding].expression;
-                let is_a_fn = matches!(scoped.roles[expression], Role::Fn { .. });
-                is_a_fn.then_some(Called::Fn(expression))
-            }
             _ => {
                 let mixed = &side.checked.typed.mixed;
                 mixed.contains_key(&at).then_some(Called::Mixed)
@@ -66,44 +69,26 @@ impl Slower {
     }
 }
 
-/// An expression of the run, with what the type variables of the operator around it stand for.
-type In<'t> = (usize, &'t Types);
-
 impl Version<'_> {
-    /// Whether anything in the body of this `every-when` acts or has state, also through what it calls by its name.
+    /// Whether anything in the body of this `every-when` acts or has state, also in an operator that it calls or
+    /// names (EVERY-18). A `fn` that stands outside reads the context there, which is none of the body.
     pub(super) fn acts(&self, every: usize) -> bool {
-        let scoped = self.side.scoped;
-        let (mut todo, mut seen) = (self.body_of(every).to_vec(), HashSet::new());
-        while let Some(node) = todo.pop() {
-            if !seen.insert(node) {
-                continue;
-            }
-            let end = scoped.ends[node];
-            if self.run.acting[node] < self.run.acting[end] {
-                return true;
-            }
-            // A method neither acts nor has state (PURE-22).
-            todo.extend(self.run.within(node, end).filter_map(|(_, of)| match of {
-                Called::Operator(of) if scoped.defops[of].method.is_none() => {
-                    Some(scoped.defops[of].node)
-                }
-                Called::Fn(of) => Some(of),
-                Called::Operator(_) | Called::Mixed => None,
-            }));
-        }
-        false
+        let (acting, ends) = (&self.run.acting, &self.side.scoped.ends);
+        let mut body = self.body_of(every).iter();
+        body.any(|&node| acting[node] < acting[ends[node]])
     }
 
-    fn body_of(&self, every: usize) -> &[usize] {
+    pub(super) fn body_of(&self, every: usize) -> &[usize] {
         match &self.side.scoped.roles[every] {
             Role::EveryWhen { body, .. } => body,
             _ => unreachable!("an every-when"),
         }
     }
 
-    /// What the type variables of the operator that is called there stand for.
-    fn types_at(&self, call: usize, around: &Types) -> Types {
-        let Role::Call { defop, .. } = self.side.scoped.roles[call] else {
+    /// What the type variables of the operator that is called there, or of which the name stands there, stand for.
+    pub(super) fn types_at(&self, call: usize, around: &Types) -> Types {
+        let (Role::Call { defop, .. } | Role::Bare { defop, .. }) = self.side.scoped.roles[call]
+        else {
             return Types::default();
         };
         let fixed = self.side.checked.typed.fixed.get(&call);
@@ -111,88 +96,121 @@ impl Version<'_> {
         around.at_a_use(variables, fixed.map_or(&[], |fixed| fixed))
     }
 
-    /// The same of the innermost of these calls, from the outermost on.
-    pub(super) fn types_within(&self, calls: impl Iterator<Item = usize>) -> Types {
-        calls.fold(Types::default(), |around, call| {
-            self.types_at(call, &around)
-        })
-    }
-
-    /// What is called in this expression: where in its text, the code, and what the type variables stand for there.
-    /// None where nothing is to be said, for a type is too large.
-    fn calls(&self, (node, types): In<'_>) -> Result<Vec<(usize, usize, Types)>, &'static str> {
+    /// What is called in this expression, which runs in these calls: where in its text, the code, and the calls in which
+    /// that runs.
+    fn calls(
+        &self,
+        frames: &mut Frames,
+        (node, calls): (usize, usize),
+    ) -> Result<Vec<(usize, usize, usize)>, &'static str> {
         let Side {
             scoped, checked, ..
         } = self.side;
+        let end = scoped.ends[node];
         let mut out = Vec::new();
-        for (at, of) in self.run.within(node, scoped.ends[node]) {
-            let mut call = |code, types| out.push((at - node, code, types));
-            match of {
-                Called::Operator(of) => {
-                    let there = self.types_at(at, types);
-                    let code = match scoped.defops[of].method {
-                        Some(_) => scoped.method_at(of, there.of.first()),
-                        None => Some(of),
-                    };
-                    // Without an instance the checker has a finding.
-                    if let Some(code) = code {
-                        call(scoped.defops[code].node, there);
-                    }
+        if self.hands_on() {
+            for (at, role) in (node..end).zip(&scoped.roles[node..end]) {
+                let gives = matches!(
+                    role,
+                    Role::Bare { .. } | Role::Call { .. } | Role::Apply(_) | Role::Body { .. }
+                );
+                if (gives || self.origins.binding(at).is_some()) && self.is_called(at)? {
+                    let functions = self.functions_at(frames, (at, calls))?.into_iter();
+                    // The text of a function that stands there is that of the expression.
+                    let named = functions.filter(|&(code, _)| code != at);
+                    out.extend(named.map(|(code, within)| (at - node, code, within)));
                 }
-                Called::Fn(of) => call(of, types.clone()),
-                Called::Mixed => {
-                    let of = types.put_in(&checked.typed.mixed[&at]);
-                    for method in mixing::methods(scoped, &of)? {
-                        call(method, Types::default());
-                    }
+                for default in self.defaults_called(at)? {
+                    let within = frames.within(self, calls, at);
+                    let functions = self.functions_at(frames, (default, within))?.into_iter();
+                    out.extend(functions.map(|(code, within)| (at - node, code, within)));
                 }
             }
         }
+        for (at, of) in self.run.within(node, end) {
+            match of {
+                Called::Operator(of) => {
+                    let within = frames.within(self, calls, at);
+                    let code = match scoped.defops[of].method {
+                        Some(_) => scoped.method_at(of, frames.types(within).of.first()),
+                        None => Some(of),
+                    };
+                    // Without an instance the checker has a finding.
+                    out.extend(code.map(|code| (at - node, scoped.defops[code].node, within)));
+                }
+                Called::Mixed => {
+                    let of = frames.types(calls).put_in(&checked.typed.mixed[&at]);
+                    let within = frames.within(self, NONE, at);
+                    let methods = mixing::methods(scoped, &of)?.into_iter();
+                    out.extend(methods.map(|method| (at - node, method, within)));
+                }
+            }
+        }
+        out.sort_by_key(|&(at, ..)| at);
         Ok(out)
     }
 }
 
-/// Whether the bodies of these two `every-when` are the same code, each where these types stand for the variables
-/// around it. Each pair is compared once for the types that an instance can tell apart, and so an operator that calls
-/// itself with ever larger types comes to an end.
+/// Whether the bodies of these two `every-when` are the same code, each where it runs in these calls, the outermost first.
+/// Where the program has functions that can go anywhere, the model reads that in its own way ([`super::handed`]).
 pub(super) fn are_the_same_code(
     versions: &[Version<'_>; 2],
     everies: [usize; 2],
-    around: [Types; 2],
+    around: &[Vec<usize>; 2],
+) -> Result<bool, &'static str> {
+    let by_rule = called::are_the_same(versions, everies, around)?;
+    if !versions.iter().any(Version::hands_on) {
+        return by_rule.ok_or(FAULT);
+    }
+    let are_same = compare(versions, everies, around)?;
+    match by_rule == Some(are_same) {
+        true => Ok(are_same),
+        false => Err(FAULT),
+    }
+}
+
+/// Each pair is compared once for the types that an instance can tell apart, and so an operator that calls itself with
+/// ever larger types comes to an end.
+fn compare(
+    versions: &[Version<'_>; 2],
+    everies: [usize; 2],
+    around: &[Vec<usize>; 2],
 ) -> Result<bool, &'static str> {
     let [old, new] = versions;
     let [a, b] = [(old, everies[0]), (new, everies[1])].map(|(of, every)| of.body_of(every));
     if a.len() != b.len() {
         return Ok(false);
     }
+    let (mut before, calls_before) = Frames::of(old, &around[0]);
+    let (mut after, calls_after) = Frames::of(new, &around[1]);
     let pairs = a.iter().zip(b);
-    let mut todo: Vec<[(usize, Types); 2]> = pairs
-        .map(|(&a, &b)| [(a, around[0].clone()), (b, around[1].clone())])
+    let mut todo: Vec<[(usize, usize); 2]> = pairs
+        .map(|(&a, &b)| [(a, calls_before), (b, calls_after)])
         .collect();
     let mut seen = HashSet::new();
-    while let Some([(a, types_of_a), (b, types_of_b)]) = todo.pop() {
+    while let Some([a, b]) = todo.pop() {
         let told = [
-            (a, told_apart(old.side.scoped, &types_of_a)?),
-            (b, told_apart(new.side.scoped, &types_of_b)?),
+            (a.0, told_apart(old.side.scoped, before.types(a.1))?),
+            (b.0, told_apart(new.side.scoped, after.types(b.1))?),
         ];
         if !seen.insert(told) {
             continue;
         }
-        if old.code.whole[a] != new.code.whole[b] {
+        if old.code.whole[a.0] != new.code.whole[b.0] {
             return Ok(false);
         }
-        let (called, others) = (old.calls((a, &types_of_a))?, new.calls((b, &types_of_b))?);
+        let (called, others) = (old.calls(&mut before, a)?, new.calls(&mut after, b)?);
         if !(called.iter().map(|of| of.0)).eq(others.iter().map(|of| of.0)) {
             return Ok(false);
         }
         let both = called.into_iter().zip(others);
-        todo.extend(both.map(|((_, a, types), (_, b, others))| [(a, types), (b, others)]));
+        todo.extend(both.map(|((_, a, calls), (_, b, others))| [(a, calls), (b, others)]));
     }
     Ok(true)
 }
 
 /// Of each of these types the methods of the program that compute there: only by them does the code differ.
-fn told_apart(scoped: &Scoped, types: &Types) -> Result<Vec<Vec<usize>>, &'static str> {
+pub(super) fn told_apart(scoped: &Scoped, types: &Types) -> Result<Vec<Vec<usize>>, &'static str> {
     let of_one = |of: &Declared| {
         let own = scoped.interfaces.iter().filter_map(|i| {
             let methods = i
