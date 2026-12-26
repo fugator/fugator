@@ -243,10 +243,11 @@ const READ: &[(&str, usize, usize)] = &[
     ("(size-of r)", 3, 0),
     ("(size-of (+ r 1.0))", 6, 0),
     ("(if (< h 0.0) r (+ r 1.0))", 6, 3),
-    // The one of the tick before, which nobody reads but the next kernel. The first of them is the start value.
+    // The one of the tick before, which nobody reads but the next kernel, and the start value: a delegate needs what it
+    // names from outside in each tick (FAIL-02).
     (
         "(let [s (generate (vox 3 1 1) (fn [p] (+ p.uvw.x (texel (prev s r) p.px))))] (count [s]))",
-        4,
+        6,
         0,
     ),
     // One of the first tick, which the CPU reads in each.

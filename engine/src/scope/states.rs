@@ -26,6 +26,8 @@ pub(crate) enum Timing {
     Here(usize),
     /// That of the `states` to which the name in this use is bound (STATES-21).
     Of(usize),
+    /// That of the `states` which may still come where this leaf, a hole or a name for one, stands (FIND-17).
+    Open(usize),
     /// Nobody's (STATES-22).
     Nothing,
 }
@@ -222,7 +224,10 @@ impl Walk<'_, '_> {
                     }
                     continue;
                 }
-                [_, name] if self.may_become_states(name) => continue,
+                [_, name] if self.may_become_states(name) => {
+                    self.out.roles[node] = Role::StateTime(Timing::Open(name));
+                    continue;
+                }
                 [_, name] => self.use_of_states(name).map(Timing::Of),
                 _ => None,
             };

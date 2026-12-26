@@ -358,7 +358,7 @@ impl Walk<'_, '_> {
             Operation::Filter => &[1],
             of => of.delegates(),
         });
-        let others = self.delegates.iter().chain(&self.inits);
+        let others = self.delegates.iter().chain(&self.out.inits);
         self.fill(&mut inside, others.copied());
         inside
     }

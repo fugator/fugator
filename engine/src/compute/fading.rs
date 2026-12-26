@@ -311,7 +311,7 @@ impl Builder<'_, '_, '_, '_> {
             let sums = &self.walk.cells.sums;
             let sums = state.instance.and_then(|of| sums.get(&(of, node)));
             for (length, &lane) in lengths.iter_mut().zip(lanes) {
-                *length += sums.and_then(|sums| sums.get(lane)).unwrap_or(&0);
+                *length += sums.and_then(|sums| *sums.get(lane)?).unwrap_or(0);
             }
         }
         let seconds = lengths.iter().map(|&length| in_seconds(length)).collect();

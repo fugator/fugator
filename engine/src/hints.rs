@@ -16,7 +16,7 @@ use crate::scope::{Defop, Hole, Role, Scoped};
 use crate::time::Moment;
 
 /// Where the functions of a program stand, and where their values go.
-struct Program<'s, 'a> {
+pub(crate) struct Program<'s, 'a> {
     tree: &'s Tree<'a>,
     scoped: &'s Scoped,
     /// Which functions each call runs.
@@ -28,7 +28,7 @@ struct Program<'s, 'a> {
     /// For each leaf that is a use, its binding.
     used: HashMap<usize, usize>,
     /// The name that a `let` binds to the value of an expression.
-    names: HashMap<usize, usize>,
+    pub(crate) names: HashMap<usize, usize>,
     /// The binding of each leaf that binds a name.
     bindings: HashMap<usize, usize>,
     /// Each parameter that its `fn`, `defop` or method gives back: the function and the number.
@@ -47,9 +47,9 @@ struct Reading<'r> {
 
 /// The functions that a call may call, each with the number of the parameter that one of its arguments goes to, where it
 /// goes to one.
-struct GivenTo {
+pub(crate) struct GivenTo {
     call: usize,
-    parameters: Vec<(usize, usize)>,
+    pub(crate) parameters: Vec<(usize, usize)>,
 }
 
 /// Which parameters are called, by their bindings.
@@ -100,7 +100,7 @@ fn contexts(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Option<usize>> {
 }
 
 impl<'s, 'a> Program<'s, 'a> {
-    fn new(tree: &'s Tree<'a>, scoped: &'s Scoped, meant: &'s Meant) -> Program<'s, 'a> {
+    pub(crate) fn new(tree: &'s Tree<'a>, scoped: &'s Scoped, meant: &'s Meant) -> Program<'s, 'a> {
         let mut uses = vec![Vec::new(); scoped.bindings.len()];
         for used in &scoped.uses {
             uses[used.binding].push(used.node);
@@ -132,7 +132,7 @@ impl<'s, 'a> Program<'s, 'a> {
     }
 
     /// The argument that a call of the function gives to this parameter.
-    fn given_for(&self, call: usize, function: usize, number: usize) -> Option<usize> {
+    pub(crate) fn given_for(&self, call: usize, function: usize, number: usize) -> Option<usize> {
         let args = &self.tree.children(call)[1..];
         let mut numbers = 0..args.len();
         let number_of = |arg| meant::number_of(self.tree, self.scoped, args, arg, function);
@@ -141,13 +141,13 @@ impl<'s, 'a> Program<'s, 'a> {
     }
 
     /// The binding of the parameter with this number; `_` binds nothing (DEFOP-36).
-    fn param(&self, function: usize, number: usize) -> Option<usize> {
+    pub(crate) fn param(&self, function: usize, number: usize) -> Option<usize> {
         let leaf = self.scoped.params_of(function).get(number)?;
         self.bindings.get(leaf).copied()
     }
 
     /// Where the value at this place goes, if it is an argument of a call.
-    fn given_to(&self, place: usize) -> Option<GivenTo> {
+    pub(crate) fn given_to(&self, place: usize) -> Option<GivenTo> {
         let call = self.tree.parent(place)?;
         let is_an_argument = self.tree.children(call)[0] != place;
         (is_an_argument && !self.meant.by(call).is_empty()).then(|| GivenTo {

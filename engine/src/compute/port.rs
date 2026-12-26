@@ -8,8 +8,9 @@ use super::outside::Type;
 use super::{Task, Walk};
 use crate::carried;
 use crate::column::{Column, Data, Mask};
+use crate::device::Before;
 use crate::effect::SIGNATURES;
-use crate::port::Read;
+use crate::port::{Owner, Read};
 use crate::row::Row;
 use crate::scope::Status;
 use crate::{Events, Value};
@@ -38,6 +39,26 @@ impl Walk<'_, '_, '_> {
         self.turn.status(self.tree, self.scoped, of, status)
     }
 
+    /// What the tick reads from a port, none where that is the start value.
+    pub(super) fn read_from(
+        &self,
+        read: &Read,
+        active: &[bool],
+    ) -> Result<Option<Column>, &'static str> {
+        let there = self.turn.read(self.tree, self.scoped, read, active)?;
+        let of = &self.scoped.outside.outputs[read.output.expect("the checker saw the output")];
+        match (&of.before, of.owner) {
+            (Some(Before::NoPicture(size)), Owner::Device(device))
+                if there.is_none() && read.init.is_none() =>
+            {
+                let raster = self.no_picture(device, *size)?;
+                let rasters = Data::Raster(vec![raster; active.len()]);
+                Ok(Some(Column::new(rasters, active.to_vec())))
+            }
+            _ => Ok(there),
+        }
+    }
+
     /// Looks what the tick reads.
     pub(super) fn begin_read(
         &mut self,
@@ -46,7 +67,7 @@ impl Walk<'_, '_, '_> {
         active: &[bool],
     ) -> Result<bool, &'static str> {
         let read = &self.scoped.outside.reads[read];
-        let read = self.turn.read(self.tree, self.scoped, read, active)?;
+        let read = self.read_from(read, active)?;
         match (self.read.get_mut(&at), read) {
             (Some(held), Some(more)) => Column::keep(held, more),
             (Some(_), None) => {}
@@ -172,8 +193,7 @@ pub(super) fn count(events: &[Events]) -> Result<Data, &'static str> {
 impl Builder<'_, '_, '_, '_> {
     /// What the tick reads there; none where that is the start value.
     fn message(&self, read: &Read) -> Result<Option<Data>, &'static str> {
-        let walk = self.walk;
-        let read = walk.turn.read(walk.tree, walk.scoped, read, &[true])?;
+        let read = self.walk.read_from(read, &[true])?;
         Ok(read.map(|column| column.data))
     }
 

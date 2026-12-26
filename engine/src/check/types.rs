@@ -56,6 +56,8 @@ pub(super) enum Name {
     Pool,
     /// What is in a `Some` (LIB-44).
     Option,
+    /// What is in an `Ok` and what in an `Err` (FAIL-27).
+    Result,
     /// A pair of values of two types (DATA-01).
     Pair,
     /// From keys of a type to values of one (DATA-08).
@@ -674,13 +676,36 @@ impl Types {
         }
     }
 
-    /// What an `Option` holds in the end, of another type itself.
-    pub(super) fn behind_options(&self, t: Type) -> Type {
-        let mut at = t;
-        while self.name(at) == Some(Name::Option) {
-            at = self.args(at)[0];
+    /// What an `Option` or a `Result` holds in the end, of another type itself.
+    pub(super) fn behind_the_built_in(&self, t: Type) -> Vec<Type> {
+        let (mut behind, mut todo, mut met) = (Vec::new(), vec![t], HashSet::new());
+        while let Some(t) = todo.pop() {
+            let t = self.now(t);
+            match self.name(t) {
+                _ if !met.insert(t) => {}
+                Some(Name::Option | Name::Result) => todo.extend(self.args(t)),
+                _ => behind.push(t),
+            }
         }
-        at
+        behind
+    }
+
+    /// The type of the error of each `Result` in these types.
+    pub(super) fn of_errors(&mut self, types: impl IntoIterator<Item = Type>) -> Vec<Type> {
+        let mut todo: Vec<Type> = types.into_iter().collect();
+        let (mut errors, mut met) = (Vec::new(), HashSet::new());
+        while let Some(t) = todo.pop() {
+            let t = self.now(t);
+            if !met.insert(t) {
+                continue;
+            }
+            self.visited += 1;
+            if self.name(t) == Some(Name::Result) {
+                errors.push(self.args(t)[1]);
+            }
+            todo.extend(self.args(t));
+        }
+        errors
     }
 
     /// Whether it is a hole.
@@ -929,7 +954,12 @@ impl Types {
     /// The type as a signature names it, if it can; one that is deeper than any that is written in one
     /// is none.
     pub(super) fn written(&self, t: Type) -> Option<Declared> {
-        self.written_in(t, 0)
+        self.written_in(t, 0, false)
+    }
+
+    /// The type as [`Types::written`] says it, with [`Declared::Untyped`] for what a hole leaves open in it.
+    pub(super) fn written_so_far(&self, t: Type) -> Option<Declared> {
+        self.written_in(t, 0, true)
     }
 
     /// Whether a type is too deep to be written.
@@ -942,12 +972,13 @@ impl Types {
         self.args(t).iter().any(deeper)
     }
 
-    fn written_in(&self, t: Type, depth: usize) -> Option<Declared> {
+    fn written_in(&self, t: Type, depth: usize, so_far: bool) -> Option<Declared> {
         if depth > DEEPEST_WRITTEN {
             return None;
         }
-        let part = |k: usize| self.written_in(self.args(t)[k], depth + 1);
-        Some(match self.name(t)? {
+        let part = |k: usize| self.written_in(self.args(t)[k], depth + 1, so_far);
+        Some(match self.name(t).unwrap_or(Name::Any) {
+            Name::Any | Name::New if so_far => Declared::Untyped,
             Name::Int => Declared::Int,
             Name::Float => Declared::Float,
             Name::Bool => Declared::Bool,
@@ -968,6 +999,7 @@ impl Types {
             Name::Rigid(of) => Declared::Variable(of),
             Name::List => Declared::List(Rc::new(part(0)?)),
             Name::Option => Declared::Option(Rc::new(part(0)?)),
+            Name::Result => Declared::Result(Rc::new([part(0)?, part(1)?])),
             Name::Pair => Declared::Pair(Rc::new([part(0)?, part(1)?])),
             Name::Map => Declared::Map(Rc::new([part(0)?, part(1)?])),
             Name::Raster(of) => Declared::Raster(of, Rc::new(part(0)?)),
@@ -1399,6 +1431,33 @@ impl Types {
                 return !self.is_large();
             }
             todo.extend(self.args(t));
+        }
+        false
+    }
+
+    /// Whether something else than an `Int` comes together with a number that a hole has left open: `was` is a type
+    /// before that, as another round has it ([`Types::closed`]), `is` the same one now, and `beside` what it meets.
+    pub(super) fn is_no_int_beside(&mut self, was: Type, is: Type, beside: Type) -> bool {
+        let mut todo = vec![(was, is, beside)];
+        while let Some((was, is, beside)) = todo.pop() {
+            self.visited += 1;
+            if self.is_large() {
+                return false;
+            }
+            if self.name(was) == Some(Name::SomeNumber) {
+                let now = self.now(beside);
+                if self.is_any(is) && !matches!(now, INT | ANY | Type::Var(_)) {
+                    return true;
+                }
+                continue;
+            }
+            let args = [is, beside].map(|of| self.args(of).to_vec());
+            let args = self
+                .args(was)
+                .to_vec()
+                .into_iter()
+                .zip(args[0].iter().zip(&args[1]));
+            todo.extend(args.map(|(was, (&is, &beside))| (was, is, beside)));
         }
         false
     }

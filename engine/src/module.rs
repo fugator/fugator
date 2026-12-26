@@ -22,6 +22,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use crate::leaf::{self, Kind};
+use crate::native::{CODE, DEFNATIVE};
 use crate::op::Op;
 use crate::part;
 use crate::read::{self, Item, Tree, apart};
@@ -409,8 +410,8 @@ pub(crate) struct Modules {
     pub(crate) findings: Vec<Finding>,
     /// Why these are not known.
     pub(crate) unstated: Option<&'static str>,
-    /// The names of the cells of its `hold-when` ([`read::names_of_cells`]).
-    pub(crate) names_of_cells: String,
+    /// The names of the cells of its `hold-when` and `try`.
+    pub(crate) names_of_cells: read::Cells,
 }
 
 impl Modules {
@@ -573,17 +574,20 @@ pub(crate) fn read(
     read_with(text, tree, value, false)
 }
 
-/// The tree of a text with every chain of `|>` written out as the calls it stands for (DEFOP-31). What a word names
-/// hangs on its place in its call, and what is a chain on the names: so they are looked for, also in the expressions
-/// that belong to no program (MOD-25), until there is none. Which names a pair gives that is taken apart (DATA-04), only
-/// a tree says in which it is written out: there they are looked for.
-pub(crate) fn without_chains<'a>(
+/// The tree of a text with every chain of `|>` written out as the calls it stands for (DEFOP-31), and every `defnative` as
+/// a `defop` (NATIVE-23). What a word names hangs on its place in its call, and what is a chain on the names: so they are
+/// looked for, also in the expressions that belong to no program (MOD-25), until there is none. Which names a pair gives
+/// that is taken apart (DATA-04), only a tree says in which it is written out: there they are looked for.
+pub(crate) fn written_out<'a>(
     text: &str,
     mut tree: Tree<'a>,
     value: Option<usize>,
 ) -> Result<Tree<'a>, &'static str> {
-    let is_an_arrow = |tree: &Tree<'_>, node: usize| tree.leaf(node) == Some("|>");
-    while (0..tree.size()).any(|node| is_an_arrow(&tree, node)) {
+    let is_a_head = |tree: &Tree<'_>, node: usize| {
+        let word = tree.leaf(node);
+        word.is_some_and(|word| matches!(word, "|>" | DEFNATIVE))
+    };
+    while (0..tree.size()).any(|node| is_a_head(&tree, node)) {
         let pairs = apart::Names::of(&tree);
         let written = tree.clone().with_pairs_apart(&pairs);
         let read = read_with(text, &written, value, true)?;
@@ -595,15 +599,27 @@ pub(crate) fn without_chains<'a>(
             let place = tops.partition_point(|&top| top <= node) - 1;
             read.tops[place] + node - tops[place]
         };
-        let chains = scope::chains(&program, &read.modules);
-        // Each arrow stands once in both, at its place in the text.
+        let (chains, natives) = scope::chains_and_natives(&program, &read.modules);
+        // Each head stands once in both, at its place in the text.
         let place = |tree: &Tree<'_>, node: usize| tree.nodes()[node].range().start;
-        let heads = chains.into_iter().map(in_the_text);
-        let heads = heads.filter_map(|chain| written.children(chain).first());
-        let heads: HashSet<usize> = heads.map(|&head| place(&written, head)).collect();
-        let arrows = (0..tree.size()).filter(|&node| is_an_arrow(&tree, node));
-        let chains = arrows.filter(|&node| heads.contains(&place(&tree, node)));
-        let chains: HashSet<usize> = chains.filter_map(|node| tree.parent(node)).collect();
+        let of_the_text = |forms: Vec<usize>| -> HashSet<usize> {
+            let heads = forms.into_iter().map(in_the_text);
+            let heads = heads.filter_map(|form| written.children(form).first());
+            let heads: HashSet<usize> = heads.map(|&head| place(&written, head)).collect();
+            let there = (0..tree.size()).filter(|&node| is_a_head(&tree, node));
+            let there = there.filter(|&node| heads.contains(&place(&tree, node)));
+            there.filter_map(|node| tree.parent(node)).collect()
+        };
+        let natives = of_the_text(natives);
+        if !natives.is_empty() {
+            // It misses one, too, as in the branch `(fn [x (defnative …)])`, which it takes for a `fn` with parameters.
+            if !natives.is_subset(&natives_to_the_model(&tree)) {
+                return Err(part::FAULT);
+            }
+            tree = tree.natives_written_out(&natives);
+            continue;
+        }
+        let chains = of_the_text(chains);
         if chains.is_empty() {
             break;
         }
@@ -639,7 +655,7 @@ fn read_with(
         words: Words::default(),
         modules: Modules {
             are_many: many,
-            names_of_cells: read::names_of_cells(text),
+            names_of_cells: read::Cells::of(text),
             ..Modules::default()
         },
     };
@@ -1120,9 +1136,9 @@ impl<'t, 'a> View<'t, 'a> {
     /// Whether the form may stand on the top level of a module that is not the root (MOD-25):
     /// `module`, `use`, a definition or a declaration.
     fn is_definition(&self, form: usize, names_derive: bool) -> bool {
-        // A native operator is one, too, and no part of the engine yet.
+        // A native operator is one, too, before it is written out as a `defop`.
         is_a_definition(self.tree, form, names_derive)
-            || self.tree.head(form) == Some("defnative")
+            || self.tree.head(form) == Some(DEFNATIVE)
             || is_a_declaration(self.tree, form)
     }
 
@@ -1264,6 +1280,19 @@ impl<'t, 'a> View<'t, 'a> {
         let bound = vectors.next().unwrap_or(&[]).iter().step_by(step);
         let names = bound.map(|&of| self.tree.head(of).unwrap_or_else(|| self.text(of)));
         names.collect()
+    }
+
+    /// Whether a `for-each` or a method binds the name at this leaf.
+    fn is_bound_apart(&self, node: usize) -> bool {
+        let tree = self.tree;
+        let mut around = std::iter::successors(tree.parent(node), |&of| tree.parent(of));
+        let [Some(near), far] = [around.next(), around.next()] else {
+            return false;
+        };
+        let mut of_a_method = || around.next().and_then(|of| tree.head(of)) == Some("instance");
+        tree.head(near) == Some("for-each")
+            || tree.square(near).is_some()
+                && (far.and_then(|of| tree.head(of)) == Some("for-each") || of_a_method())
     }
 
     /// Those that a pattern binds in its branch.
@@ -1528,6 +1557,27 @@ struct Bound<'a> {
     around: Option<Rc<Bound<'a>>>,
 }
 
+impl<'a> Bound<'a> {
+    /// These names inside those around.
+    fn within(names: Vec<&'a str>, around: Option<Rc<Bound<'a>>>) -> Option<Rc<Bound<'a>>> {
+        match names.is_empty() {
+            true => around,
+            false => Some(Rc::new(Bound { names, around })),
+        }
+    }
+
+    /// Whether this name is one of these, or of those around.
+    fn holds(mut bound: Option<&Bound<'_>>, name: &str) -> bool {
+        while let Some(of) = bound {
+            if of.names.contains(&name) {
+                return true;
+            }
+            bound = of.around.as_deref();
+        }
+        false
+    }
+}
+
 /// A form where the words get their names in the program.
 struct Place<'a> {
     node: usize,
@@ -1561,6 +1611,10 @@ impl<'a> Within<'_, '_, 'a> {
                 Item::Leaf(text) => {
                     if !stays {
                         self.word(node, text, out);
+                        // What a `for-each` or a method binds of this name is to the head of a call as to the model.
+                        out.has_a_fault |= *text == DEFNATIVE
+                            && out.written.contains_key(&node)
+                            && self.view.is_bound_apart(node);
                     }
                     continue;
                 }
@@ -1581,6 +1635,10 @@ impl<'a> Within<'_, '_, 'a> {
                 }
                 let goals = self.view.goals(children);
                 let mut names = Vec::new();
+                // No definition hides `defnative`: it is no name of the library and none that kern 1.3 names (DEFOP-08).
+                if head == DEFNATIVE && !is_no_call && !Bound::holds(bound.as_deref(), head) {
+                    kept.insert(children[0]);
+                }
                 // The name of a field is no form.
                 if !is_no_call && !self.is_taken(head, bound.as_deref()) {
                     kept.extend(self.view.kept(children));
@@ -1625,18 +1683,12 @@ impl<'a> Within<'_, '_, 'a> {
                     }
                 }
                 let names = self.view.hiding(head, children);
-                if !names.is_empty() {
-                    let around = bound.take();
-                    bound = Some(Rc::new(Bound { names, around }));
-                }
+                bound = Bound::within(names, bound);
             }
             todo.extend(children.iter().map(|&node| {
                 let around = bound.clone();
                 let bound = match within.contains(&node) {
-                    true => Some(Rc::new(Bound {
-                        names: self.view.hiding_in(node),
-                        around,
-                    })),
+                    true => Bound::within(self.view.hiding_in(node), around),
                     false => around,
                 };
                 Place {
@@ -1651,19 +1703,14 @@ impl<'a> Within<'_, '_, 'a> {
 
     /// Whether this head of a call means a definition that the module sees, or what a `let` or a parameter
     /// binds, and not the form of that name (DEFOP-08, LET-08).
-    fn is_taken(&self, head: &str, mut bound: Option<&Bound<'_>>) -> bool {
-        while let Some(of) = bound {
-            if of.names.contains(&head) {
-                return true;
-            }
-            bound = of.around.as_deref();
-        }
+    fn is_taken(&self, head: &str, bound: Option<&Bound<'_>>) -> bool {
         let sight = self.sight;
         let is_prefixed_there = || {
             let (prefix, name) = head.split_once('/')?;
             self.module_of(prefix)?.public(name)
         };
-        sight.own.contains_key(head)
+        Bound::holds(bound, head)
+            || sight.own.contains_key(head)
             || sight.brought.contains_key(head)
             || is_prefixed(head) && is_prefixed_there().is_some()
     }
@@ -1876,6 +1923,51 @@ fn no_calls(tree: &Tree<'_>, form: usize) -> Vec<usize> {
         return entries(tree, children);
     }
     Vec::new()
+}
+
+/// The brackets with the head `defnative` that the model takes for declarations. It looks for them in the text alone, before
+/// anything else is read, and misses there that a payload, an entry of an island, a type and a method are no call, and what a
+/// `for-each` or a method binds (against NATIVE-23 and LET-08, #876).
+pub(crate) fn natives_to_the_model(tree: &Tree<'_>) -> HashSet<usize> {
+    let view = View { tree };
+    let mut found = HashSet::new();
+    if !(0..tree.size()).any(|node| tree.head(node) == Some(DEFNATIVE)) {
+        return found;
+    }
+    // Each with what is bound around it, and whether it is no call.
+    let tops = tree.tops().iter().chain(tree.values());
+    let mut todo: Vec<(usize, Option<Rc<Bound<'_>>>, bool)> =
+        tops.map(|&top| (top, None, false)).collect();
+    while let Some((node, bound, is_no_call)) = todo.pop() {
+        let children = tree.children(node);
+        let Some(head) = tree.head(node) else {
+            todo.extend(children.iter().map(|&of| (of, bound.clone(), false)));
+            continue;
+        };
+        if head == DEFNATIVE && !is_no_call && !Bound::holds(bound.as_deref(), head) {
+            found.insert(node);
+        }
+        let no_calls = match Bound::holds(bound.as_deref(), head) {
+            true => Vec::new(),
+            false => no_calls(tree, node),
+        };
+        // One that is written out already: to the model its parameters hide nothing in it.
+        let is_a_native = children.last().and_then(|&body| tree.head(body)) == Some(CODE);
+        let names = match is_a_native {
+            true => Vec::new(),
+            false => view.hiding(head, children),
+        };
+        let inside = Bound::within(names, bound);
+        todo.extend(children.iter().map(|&of| {
+            let is_no_call = no_calls.contains(&of);
+            let inside = match is_no_call && matches!(head, "match" | "xfade") {
+                true => Bound::within(view.hiding_in(of), inside.clone()),
+                false => inside.clone(),
+            };
+            (of, inside, is_no_call)
+        }));
+    }
+    found
 }
 
 /// The same in all these nodes.

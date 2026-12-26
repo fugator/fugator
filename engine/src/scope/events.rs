@@ -1,11 +1,10 @@
 //! Where a value is events (`61-ports`): the text shows it through names, `let` and `if`, and of any other call its
 //! type. Events live one tick: no `prev` carries them (PREV-13), and no body of an `every-when` reads them (EVERY-11).
 
-use super::{Declared, Role, Scoped, Target, What};
+use super::{Declared, Defop, Role, Scoped, What};
 use crate::calls::LARGE;
 use crate::effect::SIGNATURES;
 use crate::read::Tree;
-use crate::stateful::Stateful;
 
 /// How many nodes the walks visit for one program before the engine stops.
 const MOST_VISITED: usize = 1 << 23;
@@ -129,9 +128,48 @@ fn shown(tree: &Tree<'_>, scoped: &Scoped, mut by_type: impl FnMut(usize) -> Sho
         }
     }
     let is_some = |&node: &usize| shown[node] != Shown::Nothing;
-    let mut todo: Vec<usize> = (0..count).filter(is_some).collect();
+    let first: Vec<usize> = (0..count).filter(is_some).collect();
+    let mut all = shown.clone();
+    spread(&mut all, first.clone(), &leads, &mut by_type, |_, _| true);
+    let round = on_a_circle(&all, &leads);
+    if !round.contains(&true) {
+        return all;
+    }
+    // Inside its own value a name is no events, so there a `prev` of it has only its start value to show.
+    let roles = scoped.roles.iter().zip(round.iter());
+    let of: Vec<Option<usize>> = roles
+        .map(|(role, &round)| match role {
+            Role::Prev { target, .. } if round => Some(scoped.looked_at(*target)),
+            _ => None,
+        })
+        .collect();
+    spread(&mut shown, first, &leads, &mut by_type, |from, to| {
+        of[to] != Some(from)
+    });
+    let mut later = Vec::new();
+    for (node, of) in of.iter().enumerate() {
+        if of.is_some_and(|of| shown[of] != Shown::Nothing) {
+            let value = by_type(node);
+            if value > shown[node] {
+                shown[node] = value;
+                later.push(node);
+            }
+        }
+    }
+    spread(&mut shown, later, &leads, &mut by_type, |_, to| !round[to]);
+    shown
+}
+
+/// Hands what shows of these nodes on to those whose value comes from them, where the last one says that it goes there.
+fn spread(
+    shown: &mut [Shown],
+    mut todo: Vec<usize>,
+    leads: &[Vec<(usize, Way)>],
+    mut by_type: impl FnMut(usize) -> Shown,
+    goes: impl Fn(usize, usize) -> bool,
+) {
     while let Some(node) = todo.pop() {
-        for &(to, way) in &leads[node] {
+        for &(to, way) in leads[node].iter().filter(|&&(to, _)| goes(node, to)) {
             let value = match way {
                 Way::Call => by_type(to),
                 way => passed_on(shown[node], way),
@@ -142,7 +180,41 @@ fn shown(tree: &Tree<'_>, scoped: &Scoped, mut by_type: impl FnMut(usize) -> Sho
             }
         }
     }
-    shown
+}
+
+/// For each node whether events may come back to it, or whether it lies between two such: what is left once each node
+/// is taken away that no other one leads to, and then each that leads to no other one.
+fn on_a_circle(shown: &[Shown], leads: &[Vec<(usize, Way)>]) -> Vec<bool> {
+    let mut left: Vec<bool> = shown.iter().map(|&of| of != Shown::Nothing).collect();
+    let mut back = vec![Vec::new(); leads.len()];
+    for (from, leads) in leads.iter().enumerate() {
+        for &(to, _) in leads {
+            back[to].push(from);
+        }
+    }
+    let on: Vec<Vec<usize>> = leads
+        .iter()
+        .map(|leads| leads.iter().map(|&(to, _)| to).collect())
+        .collect();
+    for (into, out) in [(&back, &on), (&on, &back)] {
+        let mut waits: Vec<usize> = into
+            .iter()
+            .map(|from| from.iter().filter(|&&from| left[from]).count())
+            .collect();
+        let mut todo: Vec<usize> = (0..left.len())
+            .filter(|&node| left[node] && waits[node] == 0)
+            .collect();
+        while let Some(node) = todo.pop() {
+            left[node] = false;
+            for &to in &out[node] {
+                waits[to] -= 1;
+                if left[to] && waits[to] == 0 {
+                    todo.push(to);
+                }
+            }
+        }
+    }
+    left
 }
 
 /// How a value comes from another one.
@@ -166,6 +238,17 @@ fn passed_on(shown: Shown, way: Way) -> Shown {
 }
 
 impl Scoped {
+    /// For each node whether it shows that its value is no events; `by_type` is what the type of a call shows of its
+    /// value.
+    pub(crate) fn no_events(
+        &self,
+        tree: &Tree<'_>,
+        by_type: impl FnMut(usize) -> Shown,
+    ) -> Vec<bool> {
+        let shown = shown(tree, self, by_type);
+        shown.into_iter().map(|of| of == Shown::Nothing).collect()
+    }
+
     /// What the name of an operator shows: what its signature says that it gives; of a method nothing says it.
     fn shown_by_its_name(&self, defop: usize) -> Shown {
         let of = &self.defops[defop];
@@ -218,19 +301,20 @@ impl Scoped {
             .filter(|(_, role)| matches!(role, Role::Fired(_)))
             .map(|(node, _)| node)
             .collect();
-        if fired.is_empty() && !scoped.outside.reads.iter().any(|read| read.seen) {
+        // Without a reader the signature of an operator may still say that it gives events, as at a native one.
+        let gives_some = |of: &Defop| matches!(of.result, Declared::Events(_));
+        if fired.is_empty()
+            && !scoped.outside.reads.iter().any(|read| read.seen)
+            && !scoped.defops.iter().any(gives_some)
+        {
             return out;
         }
         let shown = shown(tree, scoped, by_type);
         for (node, role) in roles() {
-            if let Role::Prev { target, .. } = role {
-                let of = match *target {
-                    Target::Name(used) => scoped.uses[used].node,
-                    Target::Expression(of) | Target::Unsaid(of) => of,
-                };
-                if shown[of] == Shown::Events {
-                    found.push(("E-ZUSTAND-01", node));
-                }
+            if let Role::Prev { target, .. } = role
+                && shown[scoped.looked_at(*target)] == Shown::Events
+            {
+                found.push(("E-ZUSTAND-01", node));
             }
         }
         // A step-wise `let` holds its names over ticks (STEP-46), the answer of a waiting step apart.
@@ -250,7 +334,9 @@ impl Scoped {
         }
         // STATE-29: these keep a value like a `prev`.
         for (node, role) in roles() {
-            let keeps = role.stateful().is_some_and(Stateful::keeps_any_value);
+            let keeps = role
+                .stateful()
+                .is_some_and(|of| of.keeps_any_value() && !of.is_native());
             let over = tree.children(node).get(1).filter(|_| keeps);
             if over.is_some_and(|&of| shown[of] == Shown::Events) {
                 found.push(("E-ZUSTAND-01", node));

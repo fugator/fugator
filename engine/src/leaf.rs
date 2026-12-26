@@ -1,6 +1,8 @@
 //! What a leaf is, by its text alone (READ-03, READ-05 to READ-09, READ-12 to READ-15, READ-18,
 //! READ-22, TIME-27, TIME-28).
 
+use std::cmp::Ordering;
+
 use crate::{civil, unicode};
 
 /// The kinds of leaves. Every leaf is of exactly one.
@@ -121,6 +123,17 @@ pub(crate) fn is_value(text: &str) -> bool {
 /// Whether a leaf is a number above 0, one with a point after rounding (NUM-10).
 pub(crate) fn is_above_zero(text: &str) -> bool {
     kind(text) == Kind::Number && text.parse::<f32>().is_ok_and(|number| number > 0.0)
+}
+
+/// On which side of 0 the number lies that a leaf writes, before a `Float` comes of it (NATIVE-12, NATIVE-14); none where
+/// the leaf is no number.
+pub(crate) fn side_of_zero(text: &str) -> Option<Ordering> {
+    let is_a_number = kind(text) == Kind::Number;
+    is_a_number.then(|| match text.contains(|c| ('1'..='9').contains(&c)) {
+        true if text.starts_with('-') => Ordering::Less,
+        true => Ordering::Greater,
+        false => Ordering::Equal,
+    })
 }
 
 /// Whether the text is a row of the digits 0 to 9, at least one long (READ-12).

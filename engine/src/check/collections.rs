@@ -490,8 +490,8 @@ impl Checker<'_, '_> {
     }
 
     /// A pool holds values of a fixed size (COLL-15): on the GPU those that a texel can be, and an `Id`, which has
-    /// a finding of its own in a record (GPU-33), on the CPU a few more (COLL-73), in an `Option` too. Where it may lie
-    /// on either, only what neither holds is wrong (FIND-02): a value on the GPU counts there as the one in it.
+    /// a finding of its own in a record (GPU-33), on the CPU a few more (COLL-73), in an `Option` or a `Result` too. Where
+    /// it may lie on either, only what neither holds is wrong (FIND-02): a value on the GPU counts there as the one in it.
     pub(super) fn fixed_size(&mut self, of: Type, node: usize, on_the_gpu: Option<bool>) {
         let is_held = match on_the_gpu {
             // A `T` that is an `Id` itself has no other finding (GPU-84).
@@ -512,7 +512,8 @@ impl Checker<'_, '_> {
 
     /// Whether a pool on the CPU holds it.
     fn is_held_here(&self, of: Type) -> bool {
-        self.is_held(Holder::Pool, self.types.behind_options(of))
+        let held = self.types.behind_the_built_in(of);
+        held.into_iter().all(|of| self.is_held(Holder::Pool, of))
     }
 
     /// Whether this holds for a type, or for one of the types that a value of it holds, in the fields of

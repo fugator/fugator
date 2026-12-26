@@ -33,7 +33,8 @@ pub(crate) const LARGE: &str = "more calls than the hints follow";
 /// The box of the model where the value of a `fn` goes another way to its calls (63-transitions).
 const FN_FLOW: &str = "fn-flow";
 
-struct Program<'s, 'a> {
+/// Where the functions of a program go, and what belongs to its bodies.
+pub(crate) struct Program<'s, 'a> {
     tree: &'s Tree<'a>,
     scoped: &'s Scoped,
     /// Which functions each call runs.
@@ -67,7 +68,7 @@ struct Program<'s, 'a> {
 /// What belongs to a body: whole expressions, none of them in another, each by its node with the end of what
 /// stands in it.
 #[derive(Default)]
-struct Inside {
+pub(crate) struct Inside {
     roots: BTreeMap<usize, usize>,
 }
 
@@ -78,7 +79,7 @@ impl Inside {
         (node < end).then_some(root)
     }
 
-    fn holds(&self, node: usize) -> bool {
+    pub(crate) fn holds(&self, node: usize) -> bool {
         self.top(node).is_some()
     }
 
@@ -336,7 +337,7 @@ fn is_a_retain(role: &Role) -> bool {
 }
 
 impl<'s, 'a> Program<'s, 'a> {
-    fn new(tree: &'s Tree<'a>, scoped: &'s Scoped, meant: Rc<Meant>) -> Program<'s, 'a> {
+    pub(crate) fn new(tree: &'s Tree<'a>, scoped: &'s Scoped, meant: Rc<Meant>) -> Program<'s, 'a> {
         let count = scoped.roles.len();
         let mut program = Program {
             tree,
@@ -370,7 +371,7 @@ impl<'s, 'a> Program<'s, 'a> {
         program
     }
 
-    fn is_large(&self) -> bool {
+    pub(crate) fn is_large(&self) -> bool {
         self.visited > MOST_VISITED
     }
 
@@ -451,7 +452,11 @@ impl<'s, 'a> Program<'s, 'a> {
     /// Where a function that stands here goes: each call of it, through the names a `let` binds to it, the
     /// parameters it is given to and the `let`, `do`, `fn` and `defop` whose result it is; and each place at
     /// which it goes anywhere else. These `fn` are around, each the result of the next.
-    fn goes_to(&mut self, node: usize, around: &mut Vec<usize>) -> (Vec<usize>, Vec<usize>) {
+    pub(crate) fn goes_to(
+        &mut self,
+        node: usize,
+        around: &mut Vec<usize>,
+    ) -> (Vec<usize>, Vec<usize>) {
         let (mut calls, mut others) = (Vec::new(), Vec::new());
         let mut todo = vec![node];
         let mut seen = HashSet::from([node]);
@@ -503,8 +508,8 @@ impl<'s, 'a> Program<'s, 'a> {
         (calls, others)
     }
 
-    /// What belongs to the places.
-    fn belonging(&mut self, places: &[usize]) -> Inside {
+    /// What belongs to the places, once each `fn` is followed ([`Program::follow_all`]).
+    pub(crate) fn belonging(&mut self, places: &[usize]) -> Inside {
         let mut inside = Inside::default();
         let mut todo = places.to_vec();
         while let Some(root) = todo.pop() {
@@ -676,7 +681,8 @@ impl<'s, 'a> Program<'s, 'a> {
         false
     }
 
-    /// Whether a condition reads state that lies inside, itself or through a name (RESET-05).
+    /// Whether a condition reads state that lies inside, itself or through a name (RESET-05). A `prev` over a hole lays
+    /// no cell (HOLE-04).
     fn reads_state(&mut self, places: &[usize], inside: &Inside) -> bool {
         for &place in places {
             for node in place..self.scoped.ends[place] {
@@ -729,8 +735,8 @@ impl<'s, 'a> Program<'s, 'a> {
     }
 
     /// Finds the calls of each `fn`, each after those it needs, and what stands in the expressions of names. No
-    /// where one goes another way to its calls.
-    fn follow_all(&mut self) -> bool {
+    /// where one goes another way to its calls: such a one has none.
+    pub(crate) fn follow_all(&mut self) -> bool {
         let scoped = self.scoped;
         let is_a_fn = |&node: &usize| matches!(scoped.roles[node], Role::Fn { .. });
         let mut known: HashMap<usize, Option<Vec<usize>>> = HashMap::new();
@@ -757,9 +763,11 @@ impl<'s, 'a> Program<'s, 'a> {
                 }
             }
         }
+        let mut all_go_there = true;
         for (function, calls) in known {
             let Some(calls) = calls else {
-                return false;
+                all_go_there = false;
+                continue;
             };
             for &call in &calls {
                 self.applied.entry(call).or_default().push(function);
@@ -779,7 +787,7 @@ impl<'s, 'a> Program<'s, 'a> {
             let part = part.or_else(|| self.parts[around?]);
             self.parts.push(part);
         }
-        true
+        all_go_there
     }
 }
 

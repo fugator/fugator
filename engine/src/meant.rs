@@ -100,11 +100,7 @@ pub(crate) fn number_of(
     if defop.free {
         return Some(arg);
     }
-    match arg.checked_sub(defop.positional()) {
-        None => Some(arg),
-        Some(named) if named % 2 == 1 => defop.number_of(tree.keyword(args[arg - 1])?),
-        Some(_) => None,
-    }
+    defop.takes(tree, args, arg)
 }
 
 impl Scoped {

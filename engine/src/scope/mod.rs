@@ -56,6 +56,7 @@ mod each;
 mod eager;
 mod effect;
 mod events;
+mod failure;
 mod file;
 mod function;
 mod generic;
@@ -68,6 +69,7 @@ pub(crate) mod matching;
 mod messages;
 mod modules;
 mod names;
+mod native;
 mod port;
 mod purity;
 mod raster;
@@ -100,9 +102,10 @@ use crate::column::Names;
 use crate::effect::Goal;
 use crate::identity::Maker;
 use crate::leaf::{self, Kind};
-use crate::library::{BODY, Generic, Noise, Vector};
+use crate::library::{Generic, Input, Noise, Vector, case_of_a_note};
 use crate::medium::Look;
 use crate::module::{self, Modules};
+use crate::native::{CODE, DEFNATIVE, Native};
 use crate::op::Op;
 use crate::part;
 use crate::port::Outside;
@@ -125,6 +128,7 @@ pub(crate) use draw::{Drawing, FIELDS_OF_A_CAMERA, Geometry, Says};
 pub(crate) use events::{Elsewhere, Shown};
 pub(crate) use gpu::{GpuBody, makes_a_collection, most};
 pub(crate) use interface::{Common, Interface, Variable};
+pub(crate) use names::circles;
 pub(crate) use purity::MANY_FINDINGS;
 pub(crate) use raster::{OUTPUT_SIZE, SIGNATURES as RASTER_SIGNATURES};
 pub(crate) use record::{Defined, Parts, Spelled};
@@ -175,7 +179,7 @@ pub(crate) const TOP_LEVEL_FORMS: [&str; 9] = [
 
 /// The core forms, the heads of rewrites (kern 1.1 and 1.2, LET-11) and the steps of a `sequence`: no
 /// stage of a chain (DEFOP-32), but for `for-each` (DEFOP-31).
-const KERN_FORMS: [&str; 32] = [
+pub(crate) const KERN_FORMS: [&str; 32] = [
     "module",
     "use",
     "defop",
@@ -414,6 +418,8 @@ pub(crate) enum Role {
         values: Vec<(Option<usize>, usize)>,
         paired: bool,
     },
+    /// A `catch` (FAIL-21): the expression whose failure it catches.
+    Catch(usize),
     /// A `match` (MATCH-09): the value, and the brackets of its branches.
     Match { value: usize, branches: Vec<usize> },
     /// An `xfade` (FADE-22): the value of the enum that gives the weights, the expression after
@@ -508,6 +514,8 @@ pub(crate) enum Role {
         edge: Option<Edge>,
         filter: Option<Filter>,
     },
+    /// The foreign code of a native operator, the body of the `defop` as which it is written out (NATIVE-23).
+    Native(Native),
     /// `camera` (CAM-04): each value with the number of its field in [`FIELDS_OF_A_CAMERA`].
     Camera(Vec<(usize, usize)>),
     /// `(curve xs)`, `(mesh xs)` or `(anim xs)`: what the vertices of a list make (DRAW-03, DRAW-19), or its keys
@@ -661,6 +669,7 @@ impl Role {
             } => 1,
             // The time since the last event (FILE-17).
             Role::Look { on: Some(_), .. } => 1,
+            Role::Native(of) => usize::from(of.state),
             // The place of the tick before (LINE-21, LINE-26).
             Role::Reads(of) => usize::from(of.by.has_state()),
             _ => 0,
@@ -788,8 +797,13 @@ pub(crate) struct Scoped {
     places: Vec<(&'static str, usize)>,
     /// The names in the forms where the checker does not look (FIND-04, FIND-14).
     pub(crate) under_unknown: Vec<usize>,
+    /// The names in patterns that an expression in a hole can use, of which the model says that it cannot.
+    pub(crate) missed_there: Vec<usize>,
     /// Each `fn` in the expression of a binding, and that binding (FN-08).
     pub(crate) functions: Vec<(usize, usize)>,
+    /// For each `fn` the expressions of the names from outside that it reads (FN-03): it needs them like arguments
+    /// (FAIL-02).
+    captures: HashMap<usize, Vec<usize>>,
     /// Each `fn` in what a `let` computes for a `_`, where no binding holds it: nobody can use it.
     pub(crate) functions_of_nobody: Vec<usize>,
     /// The names of definitions of the program as values, and the calls of them.
@@ -808,6 +822,11 @@ pub(crate) struct Scoped {
     /// Each chain of `|>` that is written as one, in a tree in which they still stand
     /// ([`Tree::chains_written_out`]).
     pub(crate) chains: Vec<usize>,
+    /// Each form with the head `defnative` that nothing binds, in a tree in which they still stand
+    /// ([`Tree::natives_written_out`]).
+    pub(crate) natives: Vec<usize>,
+    /// What stands behind each `:init` of a pool, or of another operation over collections.
+    pub(crate) inits: Vec<usize>,
     /// The effects of the program and where they stand.
     effects: Effects,
     /// The islands of the program and its ports.
@@ -868,13 +887,17 @@ pub(crate) struct Scoped {
     /// The holes: each `_` where an expression may stand, or where a call wants something written in the text
     /// (HOLE-03, HOLE-05).
     pub(crate) blanks: BTreeSet<usize>,
+    /// The calls that lack what they want written in the text: nothing in them runs (HOLE-05).
+    pub(crate) unfinished: HashSet<usize>,
     /// Each `prev` with something behind its start value that may not stand there (PREV-16).
     pub(crate) miswritten: HashSet<usize>,
-    /// The records and enums, in reading order, and behind them `Option`, `Weekday` and the records of the library.
+    /// The records and enums, in reading order, and behind them those that are built in and those of the library.
     pub(crate) types: Vec<Defined>,
-    /// Which of them `Option` and `Weekday` are.
+    /// Which of them `Option`, `Result`, `Weekday` and `Error` are.
     pub(crate) option: usize,
+    result: usize,
     pub(crate) weekday: usize,
+    pub(crate) error: usize,
     /// Whether each of them has `=`.
     equalities: Vec<bool>,
     /// A value of its script reads, acts or has state.
@@ -892,6 +915,14 @@ impl Scoped {
         let is_a_beat = matches!(self.roles[node], Role::Pulse { .. }) && tree.leaf(node).is_some();
         let form = tree.parent(node).filter(|_| is_a_beat);
         tree.nodes()[form.unwrap_or(node)].line
+    }
+
+    /// The node of what a `prev` or a `readback` looks back at.
+    pub(crate) fn looked_at(&self, target: Target) -> usize {
+        match target {
+            Target::Name(used) => self.uses[used].node,
+            Target::Expression(node) | Target::Unsaid(node) => node,
+        }
     }
 
     /// A finding that needs no types.
@@ -963,6 +994,11 @@ impl Scoped {
             module::is_a_definition(tree, top, names_derive) || unknown::declares(tree, top)
         };
         tops.filter(|&top| !is_none(top)).collect()
+    }
+
+    /// What the `fn` at this node reads from outside ([`Scoped::captures`]).
+    pub(crate) fn captures(&self, function: usize) -> impl Iterator<Item = usize> {
+        self.captures.get(&function).into_iter().flatten().copied()
     }
 
     /// Whether something in the node, or it itself, is like a hole (FIND-03, FIND-12): then nothing can be
@@ -1065,6 +1101,8 @@ struct Context {
     rests: bool,
     /// Whether one is around that may rest, or one in which state begins anew: a step, or a branch in one.
     is_in_a_branch: bool,
+    /// The same, but for the later cases of a `cond`, which are none (COND-03).
+    is_in_an_own_branch: bool,
 }
 
 enum Step {
@@ -1146,8 +1184,6 @@ struct Walk<'t, 'a> {
     sites: Vec<Site>,
     /// What stands in each `generate` as its delegate.
     delegates: HashSet<usize>,
-    /// What stands behind each `:init` of a pool, or of another operation over collections.
-    inits: Vec<usize>,
     /// The words that a module does not see and that nothing binds where they stand.
     meant: HashSet<usize>,
     /// How often the walk has met something at which the model is not determined.
@@ -1317,7 +1353,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             Kind::Blank => {
                 let args = children[1..].to_vec();
                 self.out.blanks.insert(children[0]);
-                self.open_at(node, part::HOLES);
                 self.under_a_hole(node);
                 self.children(node, &args, context);
                 self.out.roles[node] = Role::Hole {
@@ -1334,6 +1369,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             if let Some(used) = self.resolve(children[0], head, context, false) {
                 self.out.roles[node] = Role::Apply(used);
                 return self.children(node, &children[1..], context);
+            }
+            // No definition hides `defnative`: it is no name of the library and none that kern 1.3 names (DEFOP-08).
+            if head == DEFNATIVE {
+                self.out.natives.push(node);
+                return self.apart(node, &[], context);
             }
             // A definition hides what is built in and what the library names (DEFOP-08, MOD-30).
             if let Some(&meaning) = self.definitions.meanings.get(head) {
@@ -1367,6 +1407,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         match head {
             "module" | "use" => self.module_form(node),
             "|>" => self.chain(node, context),
+            CODE => self.native_code(node, children, context),
             "defop" | "defrecord" | "defenum" | "definterface" | "instance" | "derive" => {
                 self.definition(node);
             }
@@ -1403,6 +1444,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             _ if let Some(of) = self.record_of_the_library(head) => {
                 self.library_record(node, of, children, context);
             }
+            "Error" => self.library_record(node, self.out.error, children, context),
+            "catch" => self.catch_form(node, &children[1..], context),
+            "try" => self.try_form(node, &children[1..], context),
             "paper-grain" => self.grain_call(node, children, context),
             _ if let Some(of) = Vector::of(head) => {
                 let parts = children[1..].to_vec();
@@ -1449,7 +1493,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             "format" => self.format_form(node, children, context),
             "format-time" => self.format_time_form(node, children, context),
-            _ if civil::weekday(head).is_some() => self.weekday(node, head, children, context),
+            _ if let Some((of, case)) = self.case_of_the_library(head) => {
+                let case = Some(case);
+                self.build(node, Builder { of, case }, &children[1..], context);
+            }
             _ if self.is_timed(node, head)
                 || self.is_dated(node, head)
                 || self.is_made(node, head)
@@ -1473,13 +1520,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// A call of a day of the week, a case of the library (TIME-26).
-    fn weekday(&mut self, node: usize, head: &str, children: &[usize], context: Context) {
-        let of = Builder {
-            of: self.out.weekday,
-            case: civil::weekday(head),
-        };
-        self.build(node, of, &children[1..], context);
+    /// The enum of the library that has a case of this name, and the number of the case: a day of the week (TIME-26) or
+    /// what a key of a piano does (DEVICE-38).
+    fn case_of_the_library(&self, name: &str) -> Option<(usize, usize)> {
+        let of_a_weekday = civil::weekday(name).map(|case| (self.out.weekday, case));
+        of_a_weekday.or_else(|| Some((self.out.input(Input::NoteEvent), case_of_a_note(name)?)))
     }
 
     fn children(&mut self, node: usize, children: &[usize], context: Context) {
@@ -1502,7 +1547,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 let place = self.place(node);
                 self.out.effects.holes.push(place);
                 self.under_a_hole(node);
-                return self.hole(node, part::HOLES);
+                return self.no_value(node);
             }
             Kind::NoNumber if self.may_read_a_leaf(node) => return self.hole(node, part::LIBRARY),
             // READ-20, READ-21, READ-23.
@@ -1528,9 +1573,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         match self.definitions.meanings.get(name) {
             Some(&meaning) => self.meant(node, meaning, &[], context),
             None if module::is_prefixed(name) => self.apart(node, &[], context),
-            // REC-16 for the cases of the library, too, and for its `Body`.
-            None if civil::weekday(name).is_some()
-                || name == BODY
+            // REC-16 for the cases and the records of the library that it has as a program would, too.
+            None if name == "Error"
+                || civil::weekday(name).is_some()
+                || case_of_a_note(name).is_some()
+                || Input::record(name).is_some()
                 || Generic::of(name).is_some_and(|of| of.case().is_some()) =>
             {
                 self.out.roles[node] = Role::BareBuilder;
@@ -1562,11 +1609,12 @@ fn ends(tree: &Tree<'_>) -> Vec<usize> {
     ends
 }
 
-/// The chains of `|>` in a program that are written as DEFOP-31 shows it, but for those inside others.
-pub(crate) fn chains(tree: &Tree<'_>, modules: &Modules) -> Vec<usize> {
+/// The chains of `|>` in a program that are written as DEFOP-31 shows it, but for those inside others, and the forms with
+/// the head `defnative`.
+pub(crate) fn chains_and_natives(tree: &Tree<'_>, modules: &Modules) -> (Vec<usize>, Vec<usize>) {
     let mut walk = Walk::new(tree, modules, Size::Unknown, &ends(tree));
     walk.through(&HashSet::new());
-    walk.out.chains
+    (walk.out.chains, walk.out.natives)
 }
 
 /// Resolves the names of a program that the engine has read. A program with no node has an empty `main`
@@ -1636,7 +1684,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 open: None,
                 places: Vec::new(),
                 under_unknown: Vec::new(),
+                missed_there: Vec::new(),
                 functions: Vec::new(),
+                captures: HashMap::new(),
                 functions_of_nobody: Vec::new(),
                 defined: Vec::new(),
                 no_cases: HashSet::new(),
@@ -1646,6 +1696,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 rewrites: HashSet::new(),
                 misread: None,
                 chains: Vec::new(),
+                natives: Vec::new(),
+                inits: Vec::new(),
                 effects: Effects::default(),
                 outside: Outside::default(),
                 ends: ends.to_vec(),
@@ -1669,11 +1721,14 @@ impl<'t, 'a> Walk<'t, 'a> {
                 scales: HashMap::new(),
                 resizes: HashMap::new(),
                 blanks: BTreeSet::new(),
+                unfinished: HashSet::new(),
                 miswritten: HashSet::new(),
                 unbound: HashSet::new(),
                 types: Vec::new(),
                 option: 0,
+                result: 0,
                 weekday: 0,
+                error: 0,
                 equalities: Vec::new(),
                 binds_values: false,
                 versions: false,
@@ -1695,7 +1750,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             pure: 0,
             sites: Vec::new(),
             delegates: HashSet::new(),
-            inits: Vec::new(),
             meant: HashSet::new(),
             opened: 0,
             untyped: Vec::new(),
@@ -1749,6 +1803,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         identity::add(tree, modules, &mut out);
         messages::add(tree, &mut out);
         out.eager = eager::eager(tree, &out);
+        out.captures = function::captures(&out);
         for binding in out.bindings.iter().filter(|binding| binding.looked) {
             out.cell_names[binding.expression] = Some(binding.name);
         }
