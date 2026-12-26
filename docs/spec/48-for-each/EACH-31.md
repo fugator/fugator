@@ -224,6 +224,20 @@ Auch durch eine Funktion, die ihr Argument gibt; was sie daneben noch nimmt, zä
   (for-each [x (zweites _ (port takt e)) :key x] (prev x 0)))
 ```
 
+Nimmt ein Operator der Bibliothek neben dem Loch Events, sagt der Text nicht, ob er sie weitergibt, und das Modell hält an:
+
+```fuga clean open=signatures unfinished=2
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(for-each [x (or-else _ (port takt e)) :key x] (prev x 0))
+```
+
+Ebenso, wo nicht ein Loch, sondern ein Operator, den das Modell nicht kennt, den Typ offen lässt:
+
+```fuga clean open=signatures
+(let [xs [] y (punkte xs)]
+  (for-each [r xs :key 1] (for-each [x r.l :key x] (prev x 0))))
+```
+
 Steht das Loch woanders, sagt es über die Sammlung nichts, und das Modell hält an wie ohne es:
 
 ```fuga clean open=signatures unfinished=2

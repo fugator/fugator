@@ -1194,8 +1194,6 @@ def shows_events(node, facts, seen=()):
     typ = resolved(typing(facts).types.get(node.path, ANY))
     if typ != ANY:                                       # one that nothing fixes is that of a fn nobody uses (FN-08)
         return isinstance(typ, Con) and typ.name == 'Events'
-    if b is not None:
-        return has_events(node, facts, heads, seen)
     beside = node.path in typing(facts).hangs or any(lies_in(hole.path, node.path) for hole in facts.notes.get('holes', []))
     return False if beside and has_events(node, facts, heads) is False else None      # a hole does not say it, and that is no fault (TYPE-35)
 

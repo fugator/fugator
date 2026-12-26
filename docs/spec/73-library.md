@@ -708,7 +708,8 @@ def of_one_type(kinds, t):
         typ = resolved(typ)
         if typ == ANY:
             fresh.append(t.var(None))
-        return fresh[-1] if typ == ANY else typ if isinstance(typ, Var) else Con(typ.name, tuple(map(opened, typ.args)))
+            return fresh[-1]
+        return typ if isinstance(typ, Var) else Con(typ.name, tuple(map(opened, typ.args)))
 
     first, *others = map(opened, kinds)
     t.at_end.append(lambda: t.give_up(*fresh))
@@ -797,6 +798,13 @@ Was der Prüfer von einem Argument nicht kennt, wie die Events eines Stifts, sag
 (defisland takt :tick 60 :out [(e (Events Bool))] (send true -> e))
 (let [f (fn [a] (for-each [x (merge a (port stift pen))] (+ x 1)))]
   (f (port takt e)))
+```
+
+Auch hier legt nur der Typ des Stifts fest, wovon die leere Liste eine ist, und den kennt der Prüfer nicht:
+
+```fuga clean open=signatures
+(Pen stift)
+(merge (port stift pen) (for-each [x (port stift pen)] []))
 ```
 
 Ein Fehler, der mit jedem Typ einer ist, bleibt auch neben einem Loch einer ([[FIND-18]]):
