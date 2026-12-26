@@ -8,11 +8,12 @@ use crate::device::{self, Declaration, Ports, Shows};
 use crate::dmx::Levels;
 use crate::island::{Clock, SECOND};
 use crate::kernel::By;
+use crate::medium::Look;
 use crate::module::as_written;
 use crate::play::{
     self, Change, Head, Held, Host, Incoming, Peripheral, Seen, Sent, Unreadable, lasts,
 };
-use crate::scope::Declared;
+use crate::scope::{Declared, Role};
 use crate::source::Show;
 use crate::{Finding, Outcome, Stopped};
 
@@ -102,6 +103,9 @@ pub(crate) fn play<'v>(
                     (Judged::PassesBy, Incoming::Message(device, message)) => {
                         host.passes_by(device, message);
                     }
+                    (Judged::PassesBy, Incoming::Words(device, line)) => {
+                        host.leaves_out(device, line);
+                    }
                     (Judged::PassesBy, _) => {}
                 }
             }
@@ -113,8 +117,9 @@ pub(crate) fn play<'v>(
             new.loaded.is_some()
         };
         if let Some(new) = waiting.take_if(|new| is_with_main && is_loaded(new)) {
-            // What still came of the file that a source of this name read before is none of its content, and that a
-            // device is gone says nothing of the one that is opened anew in its place.
+            // What still came of the file that a source of this name read before is none of its content, and what still
+            // came from a device or that it is gone says nothing of the one that is opened anew in its place
+            // (DEVICE-54).
             let is_read_anew = |name: &str| new.sources.iter().any(|source| source.name == name);
             let is_opened_anew = |name: &str| {
                 let [old, now] = [&version, &new.version].map(|version| {
@@ -131,7 +136,11 @@ pub(crate) fn play<'v>(
                 Incoming::Gone(name) | Incoming::Back(name) => {
                     is_read_anew(name) || is_opened_anew(name)
                 }
-                _ => false,
+                Incoming::Message(name, _)
+                | Incoming::Words(name, _)
+                | Incoming::Says(name, _)
+                | Incoming::Held(name, _) => is_opened_anew(name),
+                Incoming::Line(_) | Incoming::Clock(_) => false,
             };
             let come = incoming
                 .iter()
@@ -189,6 +198,9 @@ pub(crate) fn play<'v>(
         let mut asked: Vec<_> = session.post.asked.get_mut().drain().collect();
         asked.sort_unstable();
         host.uses(asked.iter().map(|&of| devices[of].name.as_str()).collect());
+        for (of, late) in session.post.stands.get_mut().told() {
+            host.lacks(k, &format!("{} {}", devices[of].name, late.line()));
+        }
         host.shines(&session.lights(&version, end - 1));
         let Out { told, heard } = out.unwrap_or_default();
         for (output, tick) in heard {
@@ -277,7 +289,18 @@ impl Version<'_> {
             Declared::Named(record) => Some(self.scoped.types[record].names.parts.clone()),
             _ => None,
         });
+        let is_without_a_time = |role: &Role| match role {
+            Role::Look {
+                look: Look::Texture,
+                of: Some(source),
+                args,
+                on: None,
+                ..
+            } => args.is_empty() && self.scoped.outside.sources.devices[*source].node == of.node,
+            _ => false,
+        };
         Peripheral {
+            goes_by_the_clock: self.scoped.roles.iter().any(is_without_a_time),
             name: of.name.clone(),
             kind: of.kind.name,
             options: of.opening(&self.tree),

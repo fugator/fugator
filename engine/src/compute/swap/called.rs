@@ -227,6 +227,7 @@ impl<'r, 'v> Runs<'r, 'v> {
         let leaf = self.version.side.scoped.bindings[binding].expression;
         match self.version.side.checked.held.get(&leaf) {
             None => Shape::Unknown,
+            Some(of) if of.is_open => Shape::Unknown,
             Some(of) if of.is_cut => Shape::More,
             Some(of) if !of.function => Shape::Other,
             Some(of) => match of.text.starts_with("(Fn") && of.text.matches("(Fn").count() == 1 {

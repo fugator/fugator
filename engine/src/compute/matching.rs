@@ -3,7 +3,7 @@
 
 use super::cells::Key;
 use super::{Task, Walk, add, both};
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Mask};
 use crate::part::HOLES;
 use crate::scope::Role;
 
@@ -102,7 +102,7 @@ impl Walk<'_, '_, '_> {
         lanes.contains(&true).then_some((lanes, caught))
     }
 
-    pub(super) fn needs_of_match(&self, at: Key, value: usize, active: &[bool]) -> Vec<Task> {
+    pub(super) fn needs_of_match(&self, at: Key, value: usize, active: &Mask) -> Vec<Task> {
         let (instance, _) = at;
         if !self.has_begun(at, active) {
             return Task::each(instance, [value], active);
@@ -144,7 +144,7 @@ impl Walk<'_, '_, '_> {
         &self,
         value: Key,
         case: Option<(usize, usize)>,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Column {
         let (_, case) = case.expect("the engine stops at a case that nobody knows");
         let (cases, _) = self.computed(value).data.payload(case);
@@ -159,8 +159,7 @@ impl Walk<'_, '_, '_> {
         };
         for leaf in pattern..self.scoped.ends[pattern] {
             if let Some(name) = self.scoped.cell_of(leaf) {
-                let written = self.computed((instance, leaf)).clone();
-                self.written.push(((instance, name), written));
+                self.write_the_value((instance, name), (instance, leaf));
             }
         }
     }

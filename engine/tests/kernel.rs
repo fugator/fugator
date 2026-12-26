@@ -130,7 +130,8 @@ fn what_first_comes_up_later_has_the_kernel_of_the_first_tick() {
         ),
     ] {
         let text = format!(
-            "{types} (let [t (+ (prev t 0) 1) v {value}] (generate (vox 2 1 1) (fn [p] {body})))"
+            "{types} (let [t (+ (prev t 0) 1) v {value}]
+               (generate (vox 2 1 1) (fn [p] (+ {body} (* 0.5 (float t))))))"
         );
         let program = rasters::program(&text);
         let recording = Recording::ticks(ticks);
