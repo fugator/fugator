@@ -174,7 +174,8 @@ program writes them, unlike a `Pose`: two of them compare only with a `derive` (
 The picture of a `Camera` is the only raster that comes from outside. Until the first one it is transparent, and it is
 always as large as `:size` says (DEVICE-35, DEVICE-37): the engine takes no line with a picture of another size, nor a
 swap that changes the `:size` of a camera whose picture stands. There the model goes on with the other size (`fault of
-the model`, #876).
+the model`, #876). A run keeps pictures of up to 1920 × 1080 if one comes for each tick of `main`; larger ones are `more
+messages than the engine keeps` until the engine opens a camera itself (#883).
 
 **Files.** `Image`, `Images`, `Video`, `Sound` and `File` are devices whose hidden output is what stands in the
 file (`src/medium.rs`, `src/scope/file.rs`): it comes in at `show` like a message, so a recording holds it
@@ -482,7 +483,8 @@ Some reasons have no line, although beyond the compared programs the engine meet
 verdict: `no line of a script`, where the model never comes to the script; `unicode`, where a newer Python
 than 3.11 runs the model, which needs no issue as long as `.github/workflows/engine.yml` judges with 3.11, and
 at a letter of the scripts of India and its neighbours in the pattern of a `format-time`, where the engine
-does not tell letters from marks (TIME-46, #745); and the limits of the engine, below.
+does not tell letters from marks (TIME-46, #745); `a lamp that does not hold first` (#895), where a program is to
+play, as the comparison does not see what goes out as light; and the limits of the engine, below.
 
 ### What nobody knows yet
 
@@ -945,10 +947,16 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
 - What a tick gives a lamp counts from the time of that tick on, also in an island whose ticks are computed
   together with those before it.
 - A lamp with a `:fallback` goes from step to step by the clock of the computer, from when the program gave it something
-  last (FALLBACK-04), so also while a tick takes long or the GPU does not answer. Light goes out then as before. When the
-  program ends, by itself or because the engine stops, `play` ends too, and with it the light; in the window it goes on
-  until another program has begun or the window is closed (`src/lighting.rs`). The value behind `(value x)` is computed
-  when a version comes, once; one that hangs on a hole says nothing, and the lamp stays as it is.
+  last (FALLBACK-04), so also while a tick takes long or the GPU does not answer, and also where another version brings
+  the chain only later. Light goes out then as before, and the devices of Art-Net are asked as before. When the program
+  ends, by itself or because the engine stops, `play` ends too, and sends nothing any more: a receiver of sACN hears
+  that, but one of Art-Net leaves every channel where it stood, also a fog machine at 255 (#895). In the window the light
+  goes on after the end of a program, until the show of another one begins, whose lamps are dark before it gives them
+  something (DEVICE-88), or until the window is closed (`src/lighting.rs`).
+- The value behind `(value x)` is computed when a version comes, once. What a lamp shines where that hangs on a hole or
+  is not finite no rule says, and neither whether a chain that does not begin with `:hold` lets a value of the program be
+  seen at all (#895): there the engine stops before the first tick, for `holes`, `non-finite` or `a lamp that does not
+  hold first`, and at a swap the version before plays on.
 - A device that cannot be opened, as another program has its port or the network is not there, is gone for the
   program: `ok?` is false (DEVICE-52). Once a second the engine tries again. A device that lacks its `:port` or
   its `:universe` is not opened (W-HINWEIS-23). A swap opens one again only where something else than its
@@ -1084,7 +1092,7 @@ plays what the program gives to an `AudioOut` and hears what an `AudioIn` does. 
 A lamp follows its `:fallback` in every mode (FALLBACK-10). Of what else hangs on a mode, two things are not
 there yet: elsewhere than in `develop` nothing unfinished may reach an output (MATCH-08; #862), and a lost GPU is opened
 again (GPU-87), where the engine stops now in every mode.
-That a note ends when nothing comes any more (FALLBACK-13) comes with a `MidiOut` that is open (#883).
+That a note ends when nothing comes any more (FALLBACK-13) comes once the engine opens a `MidiOut` itself (#883).
 
 #### Changing it while it plays
 

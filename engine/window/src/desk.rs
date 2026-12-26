@@ -219,14 +219,14 @@ impl Desk {
         self.problem = Some(problem);
     }
 
-    /// Takes a tick. What its picture shows is not its concern, only how large it is.
+    /// Takes a tick. What is to be seen with it is not its concern, only how large that is.
     pub fn takes(&mut self, latest: &Latest) {
         self.latest = Some(Seen {
             number: latest.number,
             late: latest.late,
             shown: latest.shown.clone(),
         });
-        self.picture = latest.picture.as_ref().map(|of| of.size().into());
+        self.picture = latest.sees.map(Into::into);
     }
 
     /// The output for the picture shows this, which need not be from the last tick.
@@ -300,7 +300,7 @@ impl Desk {
                 reason,
             } => self.refused = Some(format!("missed   {device} {message}: {reason}")),
             // The ticks come another way, and what a device delivers the program shows.
-            Told::Tick { .. } | Told::Heard { .. } => {}
+            Told::Begins | Told::Tick { .. } | Told::Heard { .. } => {}
         }
     }
 

@@ -446,8 +446,8 @@ fn project(text: &str) -> Project {
 }
 
 /// Of a performance: the versions wait from the beginning, and each time something was told of one, the next
-/// change is sent, or where there is none a word that confirms a loss then. Gives everything but the ticks,
-/// and after which tick it was told.
+/// change is sent, or where there is none a word that confirms a loss then. Gives everything but the ticks
+/// and that the show begins, and after which tick it was told.
 fn performed(text: &str, first: Vec<Changed>, then: Vec<Option<Changed>>) -> Vec<(usize, Told)> {
     let (_keep, lines) = channel();
     performed_with(text, &lines, first, then)
@@ -477,7 +477,7 @@ fn performed_with(
                 ticks += 1;
                 assert_eq!(number, ticks);
             }
-            Told::Findings(_) => {}
+            Told::Findings(_) | Told::Begins => {}
             _ => {
                 told.push((ticks, of));
                 if let Some(next) = then.next() {

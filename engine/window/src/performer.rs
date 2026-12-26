@@ -70,6 +70,9 @@ pub struct Latest {
     pub shown: Shown,
     /// None where its value is no picture.
     pub picture: Option<Picture>,
+    /// How large the picture is that is to be seen with it: its own, or what the output for the picture shows without one.
+    /// None where its value is to be seen.
+    pub sees: Option<(u32, u32)>,
     /// How many ticks have been late.
     pub late: usize,
 }
@@ -224,7 +227,6 @@ impl Stage {
             self.lines.try_iter().for_each(drop);
             self.begins_anew.store(false, Ordering::Relaxed);
             self.tell(News::Begins(project.clone()));
-            self.has(&project);
             project = project.with_keyboard(Some(self.keyboard.clone()));
             project = project.with_lighting(Some(lighting.clone()));
             // Whatever breaks down in the engine, the window stays, and the program can begin anew.
@@ -280,15 +282,20 @@ impl Stage {
                     lateness += usize::from(late.is_some());
                     let picture = taken.take();
                     let mut wall = held(&self.wall);
-                    match shown.given.as_ref().zip(picture.clone()) {
-                        Some((output, picture)) => wall.takes(output, picture, Instant::now()),
-                        None => wall.waits(),
+                    if let Some((output, picture)) = shown.given.as_ref().zip(picture.clone()) {
+                        wall.takes(output, picture, Instant::now());
                     }
+                    // Whoever works on a program sees its value also where the version before was a picture.
+                    let is_a_value = self.call.mode == Mode::Develop
+                        && picture.is_none()
+                        && shown.value.as_ref().is_some_and(|value| value != "()");
+                    let sees = wall.sees().filter(|_| !is_a_value);
                     drop(wall);
                     let latest = Latest {
                         number,
                         shown,
                         picture,
+                        sees,
                         late: lateness,
                     };
                     *held(&self.latest) = Some(latest);
@@ -296,6 +303,10 @@ impl Stage {
                 }
                 told => {
                     let version = match &told {
+                        Told::Begins => {
+                            held(&self.wall).begins(Instant::now());
+                            Some(project.clone())
+                        }
                         Told::Swapped { project, .. } => Some(project.clone()),
                         _ => None,
                     };
@@ -332,9 +343,10 @@ impl Stage {
         let size = self.call.size;
         let (wall, wake) = (Arc::clone(&self.wall), Arc::clone(&self.wake));
         std::thread::spawn(move || {
-            let outputs = Outputs::of(&project, size);
-            held(&wall).has(version, outputs);
-            wake();
+            if let Some(outputs) = Outputs::of(&project, size) {
+                held(&wall).has(version, outputs);
+                wake();
+            }
         });
     }
 

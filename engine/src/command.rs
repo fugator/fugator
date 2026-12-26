@@ -341,6 +341,8 @@ pub enum Told {
     /// What the checker says, once and before everything else. Where one is an error, nothing
     /// follows; else the performance begins.
     Findings(Vec<Placed>),
+    /// The show begins now, as all that it needs is there.
+    Begins,
     /// A line was taken in this tick of the island `show`, behind the tick of the program with this number,
     /// 0 where it had given none.
     Took { at: u64, after: usize, line: String },
@@ -610,7 +612,6 @@ impl Stage<'_, '_, '_> {
         let now = Instant::now();
         self.begun = Some(now);
         self.disk.show.begins(now);
-        self.network.now().show_begins();
     }
 
     /// The lines that have come in until this moment; none after a problem, or behind the last one.
@@ -661,6 +662,8 @@ impl Host for Stage<'_, '_, '_> {
         if is_first {
             // To open them takes a while, and the first tick is not to be late for that.
             self.begins_now();
+            self.network.now().show_begins();
+            let _ = self.tell(Told::Begins);
         }
         self.screen.is_of_a_version_before = true;
     }
@@ -1002,6 +1005,7 @@ impl Told {
         let number = |n: u128| Json::Int(n.try_into().unwrap_or(i64::MAX));
         match self {
             Told::Findings(findings) => vec![("findings", Json::list(findings, Placed::json))],
+            Told::Begins => Vec::new(),
             Told::Took { at, after, line } => vec![
                 ("took", line.as_str().into()),
                 ("at", number((*at).into())),

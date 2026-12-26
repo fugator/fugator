@@ -73,7 +73,9 @@ impl Devices {
         let until = Instant::now() + patience;
         let mut told = self.now().opens(devices);
         while self.now().is_opening() && Instant::now() < until {
-            told.extend(self.now().waits(PAUSE));
+            // Whoever keeps the light has the devices meanwhile.
+            std::thread::sleep(PAUSE);
+            told.extend(self.now().are_opened());
         }
         if self.now().has_lamps() {
             self.0.0.is_kept();
