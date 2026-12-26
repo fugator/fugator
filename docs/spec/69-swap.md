@@ -1041,7 +1041,7 @@ def functions_at(p, side, seen=()):
         outer = call_around(p, b.place)                            # what the call around it gives its parameter
         for form, inside in run_there(outer, side, at) if outer else ():
             found += [f for x, given in params_given(side.nodes[written(outer)], form, facts) if x is b
-                      for f in at(place_beside(inside if lies_in(given.path, b.place) else outer, given.path))]
+                      for f in at(place_beside(outer if lies_in(given.path, written(outer)) else inside, given.path))]
     return found
 
 
@@ -1063,24 +1063,27 @@ def call_around(p, form):
     """The call through which this place of the run lies in the body of this defop, this method or this fn; nothing for main."""
     around = p[:len(p) - len(written(p))]
     if around and isinstance(around[-1], Called):
-        return around[-1].call if written(around[-1].function) == form else call_around(around[-1].function, form)
+        return around[-1].caller if written(around[-1].function) == form else call_around(around[-1].function, form)
     return around[:-1]
 
 
 def beside_calls(p, side):
     """The written place, and the calls on the way to it that hand on a function: what a call gives its parameter, another
-    may give otherwise. There are only so many, so a defop that calls itself comes to an end."""
-    ways, calls = [p], set()
-    for way in ways:
-        ways += [step.call for step in way if isinstance(step, Called)]
-        calls |= {written(way)} | {written(way[:i]) for i, step in enumerate(way) if step == AT}
-    return written(p), frozenset(calls & handing_on(side.facts) - {written(p)})
+    may give otherwise. A defop that calls itself comes to an end: a way that leads through one call more often than it hands
+    on functions brings its parameters nothing that did not come to them before, and is told without its first round."""
+    q, around, hands = written(p), p[:len(p) - len(written(p))], handing_on(side.facts)
+    calls = [i for i, step in enumerate(around) if step == AT and written(p[:i]) in hands]
+    for i, j in itertools.combinations(calls, 2):
+        if written(p[:i]) == written(p[:j]) and [written(p[:k]) for k in calls].count(written(p[:i])) > hands.count(written(p[:i])):
+            return beside_calls(p[:i] + p[j:], side)
+    ways = [around[-1].function, around[-1].caller] if around and isinstance(around[-1], Called) else [around[:-1]]
+    return q, *(beside_calls(way, side) for way in ways if way and (written(way) in hands or way is not ways[-1]))
 
 
 def handing_on(facts):
-    """The places of the calls that have a function among their arguments."""
+    """The places of the calls that have a function among their arguments, once for each that is one."""
     if 'handing-on' not in facts.notes:
-        facts.notes['handing-on'] = {call.path for call, head in facts.notes.get('calls', []) if any(is_function(final_type(e, typing(facts))) for e in call.items[1:])}
+        facts.notes['handing-on'] = [call.path for call, head in facts.notes.get('calls', []) for e in call.items[1:] if is_function(final_type(e, typing(facts)))]
     return facts.notes['handing-on']
 
 

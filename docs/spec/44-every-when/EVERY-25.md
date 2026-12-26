@@ -349,6 +349,36 @@ Das gilt auch zweimal über denselben Operator oder denselben `fn`, ob er die Fu
   [(every-when (= t 1) (h t)) (every-when (= t 1) (k t))])
 ```
 
+```fuga clean value=1,1,1,40,40
+(let [t    (+ (prev t 0) 1)
+      zwei (fn [s] (fn [z] (s (s z))))
+      w    (zwei (zwei (fn [g] g)))
+      h    (w (fn [x] (* 1 x)))]
+  (every-when (= t 1) (h t)))
+;; === swap 3
+(let [t    (+ (prev t 0) 1)
+      zwei (fn [s] (fn [z] (s (s z))))
+      w    (zwei (zwei (fn [g] g)))
+      h    (w (fn [x] (* 10 x)))]
+  (every-when (= t 1) (h t)))
+```
+
+```fuga clean value=1,1,1,40,40
+(let [t     (+ (prev t 0) 1)
+      kette (fn [a b] (fn [z] (a (b z))))
+      p     (kette (fn [f] f) (fn [f] f))
+      v     (kette p p)
+      h     (v (fn [x] (* 1 x)))]
+  (every-when (= t 1) (h t)))
+;; === swap 3
+(let [t     (+ (prev t 0) 1)
+      kette (fn [a b] (fn [z] (a (b z))))
+      p     (kette (fn [f] f) (fn [f] f))
+      v     (kette p p)
+      h     (v (fn [x] (* 10 x)))]
+  (every-when (= t 1) (h t)))
+```
+
 Ebenso, wenn der Name am Kopf des Aufrufs selbst für etwas steht, das ein Aufruf oder ein Parameter gibt:
 
 ```fuga clean value=2,2,2,41,41
@@ -436,7 +466,23 @@ Welche Instanz eine Methode in einer solchen Funktion nimmt, sagt der Operator, 
   (every-when (= t 1) (h t)))
 ```
 
-Ruft ein Operator sich dabei selbst auf und gibt er so nie eine Funktion, ruft der Körper keine auf, die sich ändert:
+Ruft ein Operator sich selbst auf, kann jede Runde einem Parameter geben, was in der vorigen ein anderer hatte. Hier kommt die letzte Funktion erst in der fünften Runde an den ersten Platz:
+
+```fuga clean value=1,1,1,40,40
+(defop dreh [(n Int) (a (Fn [Int] Int)) (b (Fn [Int] Int)) (c (Fn [Int] Int)) (d (Fn [Int] Int)) (e (Fn [Int] Int)) (x Int)] -> Int
+  (if (< n 1) (a x) (dreh (- n 1) b c d e a x)))
+(let [t (+ (prev t 0) 1)
+      f (fn [x] x)]
+  (every-when (= t 1) (dreh 4 f f f f (fn [x] (* 1 x)) t)))
+;; === swap 3
+(defop dreh [(n Int) (a (Fn [Int] Int)) (b (Fn [Int] Int)) (c (Fn [Int] Int)) (d (Fn [Int] Int)) (e (Fn [Int] Int)) (x Int)] -> Int
+  (if (< n 1) (a x) (dreh (- n 1) b c d e a x)))
+(let [t (+ (prev t 0) 1)
+      f (fn [x] x)]
+  (every-when (= t 1) (dreh 4 f f f f (fn [x] (* 10 x)) t)))
+```
+
+Gibt er dabei nie eine Funktion, ruft der Körper keine auf, die sich ändert:
 
 ```fuga clean value=1,1,1,1,1
 (defop ewig [(f (Fn [Int] Int))] -> (Fn [Int] Int) (ewig (fn [x] (f x))))
