@@ -773,6 +773,7 @@ class Run:
     size: tuple = None                            # the reference size of the island, where the run names one (chapter 67)
     on_gpu: bool = False                          # does a GPU body compute: then a value on the GPU is its texel (chapter 67)
     calls: tuple = ()                             # the places of the instances around this one, the outermost first; more than PURE-30 allows, only those in a circle
+    begun: list = field(default_factory=list)     # (prev, cell, start value) for each prev that read its start value in this tick (chapter 64)
     lost: list = field(default_factory=list)      # the errors of what stands before the last expression of a body (FAIL-04; chapter 91 asks)
 
 

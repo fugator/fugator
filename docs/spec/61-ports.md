@@ -1476,7 +1476,7 @@ class Islands:
         return offset if offset in there else min(there)
 ```
 
-Ein Tick einer Island ist für `tick` ([[TICK-01]]) ein `Turn`: welche Island ihn rechnet, ihre Uhr, `tick-dt` in diesem Tick und was sie liest. Zu Beginn gibt er dem Körper die Namen der Eingänge ([[PORT-20]]), und am Ende schreibt er zu jeder Zelle, die er gerechnet hat, auf, dass er es war; das braucht nur der Swap ([[SWAP-67]]). Rechnet `main` allein, wie die Treiber es tun, hat sie keinen Eingang und bekommt keine Nachricht; ihre Ticks zählt dann niemand, und ihr `tick-dt` ist in jedem Tick die Periode der Anzeige ([[ISLAND-23]]).
+Ein Tick einer Island ist für `tick` ([[TICK-01]]) ein `Turn`: welche Island ihn rechnet, ihre Uhr, `tick-dt` in diesem Tick und was sie liest. Zu Beginn gibt er dem Körper die Namen der Eingänge ([[PORT-20]]), und am Ende schreibt er zu jeder Zelle, die er gerechnet hat, auf, dass er es war, und streicht, was der Swap sich über die Bilder in einer Zelle gemerkt hat, die neu begonnen hat; beides braucht nur der Swap ([[SWAP-67]], [[SWAP-64]]). Rechnet `main` allein, wie die Treiber es tun, hat sie keinen Eingang und bekommt keine Nachricht; ihre Ticks zählt dann niemand, und ihr `tick-dt` ist in jedem Tick die Periode der Anzeige ([[ISLAND-23]]).
 
 ```python
 @dataclass
@@ -1499,6 +1499,9 @@ class Turn:
         if self.islands:                                  # a tick of main that runs alone keeps nothing for a swap
             tick = self.clock.begins(self.k), self.k      # the ticks of a block begin together
             self.islands.computed.setdefault(self.name, {}).update(dict.fromkeys(run.fresh, tick))
+            waits = self.islands.resized.get(self.name, {})
+            for cell in [c for c in waits if any(lies_in(c[0], part) for part in run.anew)]:
+                del waits[cell]                           # it begins anew, and what lay there at the swap is gone (SWAP-64)
 
 
 ALONE.append(Turn('main', None, DISPLAY, DISPLAY.time(1)))
