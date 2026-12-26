@@ -289,11 +289,11 @@ fn a_fader_stays_where_it_was_moved_to() {
     // What `show` sends in the tick of the swap is there one tick later (ISLAND-03).
     assert_eq!(stage.ticks[4..], moved[4..]);
 
-    // Where the value is none for the new Control, the old program plays on.
+    // Where the new Control has another type, the old program plays on.
     let whole =
         "(Control a :default 5)\n(Control b :default 0.5)\n[(float (control a)) (control b)]";
     let (stage, _) = played(text, &[(3, whole, true)], &lines, 12);
-    assert_eq!(stage.came[0].0, Came::Kept("type at a port".to_string()));
+    assert_eq!(stage.came[0].0, Came::Kept("shapes".to_string()));
     assert_eq!(stage.ticks, plain);
 }
 
@@ -504,7 +504,7 @@ fn a_performance_tells_of_a_version() {
     let expected = Told::Swapped {
         from: before + 1,
         findings: Vec::new(),
-        text: DOUBLED.to_string(),
+        project: project(DOUBLED),
         confirm: false,
     };
     assert_eq!(*swapped, expected);

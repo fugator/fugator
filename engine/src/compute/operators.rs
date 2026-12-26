@@ -11,11 +11,11 @@ use super::lifted::Texel;
 use super::mixing::Way;
 use super::time::over_times;
 use super::{Key, Walk};
-use crate::Voice;
 use crate::arithmetic;
 use crate::column::{Column, Data, Names};
 use crate::library::Head;
 use crate::op::Op;
+use crate::{Lack, Voice};
 
 impl Walk<'_, '_, '_> {
     pub(super) fn compute_operator(
@@ -42,6 +42,11 @@ impl Walk<'_, '_, '_> {
         self.more_steps(text)?;
         let args = nodes.iter().map(|&k| self.computed((instance, k)));
         let args: Vec<&Column> = args.collect();
+        let is_a_sign = matches!(op, Op::Add | Op::Subtract | Op::Multiply | Op::Divide);
+        if is_a_sign && args.iter().any(|arg| arg.data.is_of_the_program()) {
+            // A hole leaves open which sign of the program it means (SIGN-09).
+            return Ok(self.fails(&active, &Lack::hole()));
+        }
         Ok(apply(op, &args, active))
     }
 }

@@ -328,13 +328,8 @@ impl Checker<'_, '_> {
                 None => vec![node],
             };
             let is_large = runs.is_large();
-            let count = places.len();
             let on_top = places.into_iter().filter(|&place| runs.is_on_top(place));
             let on_top: Vec<usize> = on_top.collect();
-            // There it is the hole alone (GPU-79), which fits everything (TYPE-07); the model lacks an instance.
-            if on_top.len() < count && self.holes_there.contains(&node) {
-                self.unstated.get_or_insert(FAULT);
-            }
             self.places.runs = Some(runs);
             if is_large {
                 self.unstated.get_or_insert(LARGE);

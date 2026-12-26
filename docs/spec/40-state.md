@@ -91,6 +91,7 @@ def library_cells(facts):
 
 
 WAYS = []                 # functions(node, k, facts) -> where the lack of a value in part k of a form of a later chapter leads (way_on in chapter 88); None for any other form (chapter 91)
+SEEN_LATE = [':blend']    # the keywords of a call behind which only the run may show one that fails it (DRAW-96; may_lack in chapter 88); chapter 96 adds its own
 STAYS = []                 # functions(facts) -> [Stays]: what stays as it was, or does not happen, where a value lacks (chapters 88, 91)
 
 

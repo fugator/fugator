@@ -4,11 +4,13 @@
 //! A form through which a sequence goes is no expression, and so it has no type: the steps in it have theirs, one
 //! after the other in the order of the text.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
+use std::rc::Rc;
 
 use super::types::{ANY, BOOL, FLOAT, INT, Name, Type, UNIT};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Step};
+use crate::part::FAULT;
 use crate::scope::{Limited, Role, Waiting, What};
 
 /// The sequences that the walk is in.
@@ -18,11 +20,14 @@ pub(super) struct Sequences {
     given: Vec<Vec<(Type, usize)>>,
     /// The steps behind which nothing comes (STEP-20).
     pub(super) never_ending: HashSet<usize>,
-    /// The sequences that give other values than `()`, or of which nobody knows what they give; each with whether that is
-    /// known.
-    pub(super) valued: HashMap<usize, bool>,
     /// The waiting steps whose answer is an `Option`.
     pub(super) options: HashSet<usize>,
+    /// What can keep a sequence for ever that comes to it (STEP-59).
+    pub(super) staying: HashSet<usize>,
+    /// The sequences that surely give other values than `()`.
+    pub(super) with_values: HashSet<usize>,
+    /// The sequences that give other values than `()`, or of which nobody knows what they give.
+    pub(super) valued: HashSet<usize>,
 }
 
 /// What is to do in a sequence; the number says which of [`Sequences`] a step gives its value to.
@@ -69,16 +74,23 @@ impl Checker<'_, '_> {
     /// The type of the values of its waiting steps; without one it only acts, and is `Unit` (STEP-17).
     pub(super) fn leave_sequence(&mut self, id: usize) -> Type {
         let given = self.sequences.given.pop().expect("its steps are behind");
+        let sequences = &self.scoped.sequences;
+        let steps = &sequences.all[sequences.number(id)].steps;
+        // What the checker does not know may be a step with a value.
+        let mut unknown = steps.iter().any(|&(_, what)| what == What::Unknown);
         if given.is_empty() {
-            let sequences = &self.scoped.sequences;
-            let steps = &sequences.all[sequences.number(id)].steps;
-            // What the checker does not know may be a step with a value.
-            return match steps.iter().any(|&(_, what)| what == What::Unknown) {
-                true => ANY,
-                false => UNIT,
-            };
+            return if unknown { ANY } else { UNIT };
         }
         let of = self.together(&given);
+        // What a form asks before a way on may be a waiting step, but not how often a `repeat` goes.
+        unknown |= steps.iter().any(|&(step, _)| {
+            let form = self.tree.parent(step).map(|form| &self.scoped.roles[form]);
+            self.tree.leaf(step) == Some("_") && !matches!(form, Some(Role::Repeat { .. }))
+        });
+        if unknown {
+            // That gives a value of this type too (TYPE-35).
+            self.holes.push(of);
+        }
         self.no_function(of, id)
     }
 
@@ -192,6 +204,7 @@ impl Checker<'_, '_> {
                         got: of,
                         node: bound[k],
                         element: None,
+                        among: Rc::default(),
                     });
                 }
             }
@@ -223,6 +236,7 @@ impl Checker<'_, '_> {
             limited: waiting.limited,
             out,
         });
+        self.at_end.push(Later::Answered { step: node, out });
         out
     }
 
@@ -232,11 +246,6 @@ impl Checker<'_, '_> {
         if !is_an_option {
             self.expect(BOOL, of, until, MISFIT);
         }
-        if limited == Limited::Timeout && self.types.is_any(of) {
-            // What uses the answer may say which of the two it is (STEP-57).
-            self.at_end.push(Later::AnswerToAHole(out));
-            return;
-        }
         let answer = match limited {
             Limited::For => UNIT,
             Limited::Timeout => of,
@@ -244,7 +253,17 @@ impl Checker<'_, '_> {
             Limited::Plainly if self.types.is_any(of) => ANY,
             Limited::Plainly => UNIT,
         };
-        self.types.unify(out, answer);
+        // The model finds nothing where the step gives another type than what stands around it takes.
+        if !self.types.unify(out, answer) {
+            self.unstated.get_or_insert(FAULT);
+        }
+    }
+
+    /// What uses the answer may say what it is, also where the step waits for a hole (STEP-57).
+    pub(super) fn is_answered(&mut self, step: usize, out: Type) {
+        if let Some(used) = self.types.open_texel(out) {
+            self.of[step] = Some(used);
+        }
     }
 
     /// Outside of a sequence E-ABLAUF-01 says all of a waiting step, a `repeat` or a `together` (STEP-03).
@@ -264,7 +283,8 @@ impl Checker<'_, '_> {
         let is_unit = |node: usize| self.types.now(self.typ(node)) == UNIT;
         let [never, maybe_never] =
             [false, true].map(|hole| scoped.never_ending(tree, hole, is_unit));
-        let (mut found, mut valued, mut options) = (Vec::new(), HashMap::new(), HashSet::new());
+        let (mut found, mut options) = (Vec::new(), HashSet::new());
+        let (mut valued, mut with_values) = (HashSet::new(), HashSet::new());
         for sequence in &scoped.sequences.all {
             let Role::Sequence(items) = &scoped.roles[sequence.node] else {
                 unreachable!("a sequence")
@@ -273,11 +293,14 @@ impl Checker<'_, '_> {
                 let of = self.types.now(self.typ(node));
                 of != UNIT && !self.types.is_any(of)
             };
-            if gives_values(sequence.node) && !items.iter().any(|k| maybe_never[k]) {
-                found.push(("E-ABLAUF-03", sequence.node));
+            if gives_values(sequence.node) {
+                with_values.insert(sequence.node);
+                if !items.iter().any(|k| maybe_never[k]) {
+                    found.push(("E-ABLAUF-03", sequence.node));
+                }
             }
             if !is_unit(sequence.node) {
-                valued.insert(sequence.node, gives_values(sequence.node));
+                valued.insert(sequence.node);
             }
             let mut series = vec![items.clone()];
             for &(node, what) in &sequence.steps {
@@ -309,7 +332,10 @@ impl Checker<'_, '_> {
         }
         let never = never.into_iter().filter(|&(_, never)| never);
         self.sequences.never_ending = never.map(|(step, _)| step).collect();
-        (self.sequences.valued, self.sequences.options) = (valued, options);
+        self.sequences.options = options;
+        self.sequences.staying = scoped.staying(maybe_never);
+        self.sequences.valued = valued;
+        self.sequences.with_values = with_values;
     }
 }
 

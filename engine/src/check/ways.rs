@@ -8,6 +8,8 @@ use std::rc::Rc;
 
 use super::Checker;
 use super::types::{Name, Type};
+use crate::hints::hints;
+use crate::part::FAULT;
 use crate::scope::{Common, Declared, Role, Scoped, circles};
 
 /// How many calls the engine follows to find the types that they give, before it stops.
@@ -81,7 +83,7 @@ fn each_once(ways: impl Iterator<Item = Vec<usize>>) -> Vec<Vec<usize>> {
 
 impl Ways {
     /// The operator on the top level that this call or this bare name means; none for a method.
-    fn of_an_operator(scoped: &Scoped, node: usize) -> Option<usize> {
+    pub(crate) fn of_an_operator(scoped: &Scoped, node: usize) -> Option<usize> {
         let (Role::Call { defop, .. } | Role::Bare { defop, .. }) = scoped.roles[node] else {
             return None;
         };
@@ -389,6 +391,56 @@ impl Checker<'_, '_> {
         Counted {
             is_unsaid: here != there,
             of: here,
+        }
+    }
+
+    /// For each call of a method those that it may run: that of the instance for its type, or where the type is a type
+    /// variable, that of each instance (IFACE-42).
+    pub(super) fn method_calls(&self) -> HashMap<usize, Vec<usize>> {
+        let (tree, scoped) = (self.tree, self.scoped);
+        let name = |form: usize, part: usize| {
+            let part = tree.children(form).get(part);
+            part.and_then(|&part| tree.leaf(part))
+        };
+        let calls = scoped.roles.iter().enumerate();
+        let calls = calls.filter_map(|(node, role)| match *role {
+            Role::Call { defop, .. } => Some((node, defop, scoped.defops[defop].method?.0)),
+            _ => None,
+        });
+        let calls: Vec<(usize, usize, usize)> = calls.collect();
+        if calls.is_empty() {
+            return HashMap::new();
+        }
+        let methods = scoped.defops.iter().filter(|of| of.free);
+        let methods: Vec<usize> = methods.map(|of| of.node).collect();
+        let run = calls.into_iter().filter_map(|(node, defop, interface)| {
+            let of = &scoped.defops[defop];
+            let typ = *self.instantiated.get(&node)?.get(&of.variables.start)?;
+            let typ = self.types.off_the_gpu(typ);
+            let is_a_variable = matches!(self.types.name(typ), Some(Name::Rigid(_)));
+            let written = self.types.written(typ);
+            let forms = scoped.interfaces[interface].forms.iter();
+            let forms = forms.filter(|&(of, _)| is_a_variable || Some(of) == written.as_ref());
+            let forms: Vec<usize> = forms.map(|(_, &form)| form).collect();
+            let called = name(of.node, 0);
+            let is_one = |&&method: &&usize| {
+                name(method, 0) == called
+                    && tree
+                        .parent(method)
+                        .is_some_and(|form| forms.contains(&form))
+            };
+            Some((node, methods.iter().filter(is_one).copied().collect()))
+        });
+        run.collect()
+    }
+
+    /// The hints on a function that reads something where it stands and is called elsewhere (`W-HINWEIS-03`).
+    pub(super) fn functions_elsewhere(&mut self) {
+        match hints(self.tree, self.scoped, &self.method_calls()) {
+            Some(lines) => lines
+                .into_iter()
+                .for_each(|line| self.found_there("W-HINWEIS-03", line)),
+            None => _ = self.unstated.get_or_insert(FAULT),
         }
     }
 

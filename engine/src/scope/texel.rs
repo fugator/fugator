@@ -4,7 +4,6 @@
 use std::collections::HashSet;
 
 use super::{Declared, Scoped, Walk};
-use crate::library::BuiltIn;
 
 /// How many dimensions a raster has, or a size or a place in one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -55,13 +54,6 @@ pub(crate) enum Holder {
     Pool,
 }
 
-/// Whether a type lies in an `Option` or in a `Result`.
-#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
-struct Inside {
-    option: bool,
-    result: bool,
-}
-
 impl Walk<'_, '_> {
     /// Which operators compute texel by texel, and which type variables stand for the type of a texel.
     pub(super) fn types_of_texels(&mut self) {
@@ -84,27 +76,8 @@ impl Scoped {
     /// Whether this holds values of the type. A type that holds itself has its finding already (TYPE-11),
     /// and a type variable stands for any type.
     pub(crate) fn is_held(&self, by: Holder, of: &Declared) -> bool {
-        self.is_held_in(by, (of, Inside::default()), true)
-    }
-
-    /// The same as the model says it of a type that lies in these: it does not look into an `Option` that lies in
-    /// another one, nor into such a `Result`.
-    pub(crate) fn is_held_for_the_model(
-        &self,
-        by: Holder,
-        of: &Declared,
-        inside: Option<BuiltIn>,
-    ) -> bool {
-        let inside = Inside {
-            option: inside == Some(BuiltIn::Option),
-            result: inside == Some(BuiltIn::Result),
-        };
-        self.is_held_in(by, (of, inside), false)
-    }
-
-    fn is_held_in(&self, by: Holder, of: (&Declared, Inside), into_nested: bool) -> bool {
         let (mut todo, mut met) = (vec![of], HashSet::new());
-        while let Some((of, inside)) = todo.pop() {
+        while let Some(of) = todo.pop() {
             match of {
                 Declared::Int
                 | Declared::Float
@@ -114,25 +87,17 @@ impl Scoped {
                 Declared::Id if by != Holder::Raster => {}
                 Declared::Unit | Declared::Duration | Declared::ShowTime | Declared::StrokeId
                     if by == Holder::Pool => {}
-                Declared::Option(_) if inside.option && !into_nested => {}
-                Declared::Result(_) if inside.result && !into_nested => {}
-                Declared::Option(of) if by == Holder::Pool => {
-                    let option = true;
-                    todo.push((of, Inside { option, ..inside }));
-                }
-                Declared::Result(of) if by == Holder::Pool => {
-                    let result = true;
-                    todo.extend(of.iter().map(|of| (of, Inside { result, ..inside })));
-                }
+                Declared::Option(of) if by == Holder::Pool => todo.push(of),
+                Declared::Result(of) if by == Holder::Pool => todo.extend(of.iter()),
                 Declared::Named(of) => {
-                    if !met.insert((*of, inside)) {
+                    if !met.insert(*of) {
                         continue;
                     }
                     let of = &self.types[*of];
                     if of.is_an_enum() && by != Holder::Pool && of.held().next().is_some() {
                         return false;
                     }
-                    todo.extend(of.held().map(|held| (held, inside)));
+                    todo.extend(of.held());
                 }
                 _ => return false,
             }

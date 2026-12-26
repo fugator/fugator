@@ -11,6 +11,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::Checker;
+use super::loose::Loose;
 use crate::calls::{self, LARGE};
 use crate::effect::Goal;
 use crate::hints;
@@ -70,7 +71,7 @@ type From = HashMap<usize, Vec<usize>>;
 
 struct Program<'c, 't, 'a> {
     checker: &'c Checker<'t, 'a>,
-    names: hints::Program<'t, 'a>,
+    names: hints::Program<'c, 'a>,
     calls: calls::Program<'t, 'a>,
     /// For each binding the leaves that need its value in this tick.
     uses: Vec<Vec<usize>>,
@@ -92,17 +93,19 @@ impl Checker<'_, '_> {
     pub(super) fn what_may_fail(&mut self) {
         let is_met = |role: &Role| matches!(role, Role::Catch(_)) || fails(role);
         let sizes = self.sizes_that_may_differ();
-        if sizes.is_empty() && !self.scoped.roles.iter().any(is_met) {
+        let are_loose = !(sizes.by_the_rules.is_empty() && sizes.by_the_model.is_empty());
+        if !are_loose && !self.scoped.roles.iter().any(is_met) {
             return;
         }
-        let mut program = Program::new(self);
+        let methods = self.method_calls();
+        let mut program = Program::new(self, &methods);
         program.what_stays();
         let mut found = BTreeSet::new();
         let mut is_wrong = program.stops_nothing(&mut found);
         is_wrong |= program.catches_nothing(&sizes, &mut found);
         is_wrong |= program.keeps_something(&sizes, &mut found);
         is_wrong |= program.gives_another_value(&mut found);
-        let is_large = program.calls.is_large();
+        let is_large = program.calls.is_large() || sizes.is_large;
         if is_wrong {
             self.unstated.get_or_insert(FAULT);
         }
@@ -142,7 +145,7 @@ fn is_a_call(role: &Role) -> bool {
 }
 
 impl<'c, 't, 'a> Program<'c, 't, 'a> {
-    fn new(checker: &'c Checker<'t, 'a>) -> Self {
+    fn new(checker: &'c Checker<'t, 'a>, methods: &'c HashMap<usize, Vec<usize>>) -> Self {
         let (tree, scoped) = (checker.tree, checker.scoped);
         let mut uses = vec![Vec::new(); scoped.bindings.len()];
         for of in scoped.uses.iter().filter(|of| !of.in_prev) {
@@ -165,7 +168,7 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         let sequences = sequences.flat_map(|of| of.steps.iter().map(|&(step, _)| (step, of.node)));
         Program {
             checker,
-            names: hints::Program::new(tree, scoped),
+            names: hints::Program::new(tree, scoped, methods),
             calls: calls::Program::new(tree, scoped),
             uses,
             bound,
@@ -366,16 +369,19 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
             return (Vec::new(), stays);
         }
         if let Some(to) = self.names.given_to(node) {
-            let param = to.number.and_then(|k| self.names.param(to.function, k));
+            let given = to.parameters.iter();
+            let params = given.filter_map(|&(function, k)| self.names.param(function, k));
+            let params: Vec<Place> = params.map(Place::Name).collect();
             let is_a_size = || {
                 self.checker.lifts.contains(&form)
                     && self.checker.lifted_there(form).contains(&node)
             };
-            match param {
-                // A `_` needs no value (FAIL-02), only a raster from which the call has its size.
-                None if !is_a_size() => return (Vec::new(), stays & !of_the_form),
-                Some(param) if reach.into => return (vec![Place::Name(param)], stays),
-                _ => {}
+            // A `_` needs no value (FAIL-02), only a raster from which the call has its size.
+            if params.is_empty() && !is_a_size() {
+                return (Vec::new(), stays & !of_the_form);
+            }
+            if !params.is_empty() && reach.into {
+                return (params, stays);
             }
         }
         (on(form), stays)
@@ -570,16 +576,18 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
 
     /// Whether something in it can have no value (FAIL-38), for each `catch` with its expression, and whether the model
     /// says so.
-    fn lacking(&self, sizes: &[usize]) -> Vec<(usize, bool, bool)> {
+    fn lacking(&self, sizes: &Loose) -> Vec<(usize, bool, bool)> {
         let (tree, scoped) = (self.checker.tree, self.checker.scoped);
-        let mut first = sizes.to_vec();
-        first.extend(self.checker.lacking.keys());
+        let mut first: Vec<usize> = self.checker.lacking.keys().copied().collect();
         first.extend(&scoped.blanks);
         let mut from = From::new();
-        let (mut unsaid, mut circles) = (Vec::new(), Vec::new());
+        let mut unsaid = Vec::new();
+        // What the rules say: sizes that may differ, and a circle of calls.
+        let mut by_the_rules = sizes.by_the_rules.clone();
         // The model takes a case that the program defines for what a parameter calls, and so a method without an instance.
         let is_built = |role: &Role| matches!(*role, Role::Case { of, .. } if of < scoped.option);
         let mut called: Vec<usize> = scoped.all(is_built);
+        called.extend(&sizes.by_the_model);
         for (node, role) in scoped.roles.iter().enumerate() {
             let blends = |pair: &[usize]| {
                 tree.leaf(pair[0]) == Some(":blend") && tree.keyword(pair[1]).is_none()
@@ -618,7 +626,7 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
             {
                 first.push(node);
             } else if self.is_on_a_circle(node, &parts) {
-                circles.push(node);
+                by_the_rules.push(node);
             }
             for part in parts {
                 from.entry(part).or_default().push(node);
@@ -635,9 +643,9 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         for &(part, node) in &unsaid {
             from.entry(part).or_default().push(node);
         }
-        let of_the_rules = match unsaid.is_empty() && circles.is_empty() && called.is_empty() {
+        let of_the_rules = match unsaid.is_empty() && by_the_rules.is_empty() && called.is_empty() {
             true => of_the_model.clone(),
-            false => self.spread(first.into_iter().chain(circles), &from),
+            false => self.spread(first.into_iter().chain(by_the_rules), &from),
         };
         let nodes = |of: Vec<bool>| (0..of.len()).filter(|&node| of[node]).collect::<Vec<_>>();
         let (of_the_model, of_the_rules) = (nodes(of_the_model), nodes(of_the_rules));
@@ -726,12 +734,21 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
     /// else than its rules.
     fn keeps_something(
         &mut self,
-        sizes: &[usize],
+        sizes: &Loose,
         found: &mut BTreeSet<(&'static str, usize)>,
     ) -> bool {
         let (calls, unsaid) = self.failing();
         let mut is_wrong = false;
-        for (nodes, reach) in [(&calls[..], AT_A_CALL), (sizes, AT_SIZES)] {
+        let by_the_model = |of: &usize| sizes.by_the_model.binary_search(of).is_ok();
+        let (agreed, mut only): (Vec<_>, Vec<_>) =
+            (sizes.by_the_rules.iter().copied()).partition(by_the_model);
+        only.extend(
+            sizes
+                .by_the_model
+                .iter()
+                .filter(|of| agreed.binary_search(of).is_err()),
+        );
+        for (nodes, reach) in [(&calls, AT_A_CALL), (&agreed, AT_SIZES)] {
             let stays = self.stays_after(nodes, reach);
             for &node in nodes {
                 match stays[&Place::Node(node)] {
@@ -743,16 +760,15 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
                 }
             }
         }
-        let stays = self.stays_after(&unsaid, AT_A_CALL);
-        is_wrong || unsaid.iter().any(|&node| stays[&Place::Node(node)] != 0)
+        for (nodes, reach) in [(&unsaid, AT_A_CALL), (&only, AT_SIZES)] {
+            let stays = self.stays_after(nodes, reach);
+            is_wrong |= nodes.iter().any(|&node| stays[&Place::Node(node)] != 0);
+        }
+        is_wrong
     }
 
     /// FAIL-38, at each `catch` in which nothing can fail.
-    fn catches_nothing(
-        &self,
-        sizes: &[usize],
-        found: &mut BTreeSet<(&'static str, usize)>,
-    ) -> bool {
+    fn catches_nothing(&self, sizes: &Loose, found: &mut BTreeSet<(&'static str, usize)>) -> bool {
         let mut is_wrong = false;
         for (node, by_the_rules, by_the_model) in self.lacking(sizes) {
             is_wrong |= by_the_rules != by_the_model;

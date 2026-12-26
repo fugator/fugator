@@ -2,6 +2,8 @@
 //! functions over lists (`73-library`), those of curves, pairs, maps and further ones over lists (`85-data`), and
 //! `Result` with its cases and the functions over it (`88-failure`).
 
+use std::collections::HashSet;
+
 use super::types::{ANY, BOOL, FLOAT, INT, Left, Name, STRING, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
@@ -17,6 +19,8 @@ impl Checker<'_, '_> {
             // Its first argument says over what it goes (LIB-45, FAIL-31, FAIL-32).
             Generic::OrElse | Generic::AndThen => {
                 let out = self.types.left(self.line(id), Left::Waits);
+                let given = args.iter().map(|&arg| self.typ(arg));
+                self.followers.push(given.chain([out]).collect());
                 self.soon(Later::OverEither {
                     first: self.typ(args[0]),
                     of,
@@ -97,8 +101,9 @@ impl Checker<'_, '_> {
     }
 
     /// Beside a number `+` and the like take a number or a vector: a `raise` there, whose type nothing else has fixed,
-    /// has the type of the number (FAIL-16). Of the calls that waited these from this one on count.
-    pub(super) fn raised_beside(&mut self, calls: usize) {
+    /// has the type of the number (FAIL-16). Of the calls that waited these from this one on count, and none of these
+    /// types, which an expression in a hole may still fix.
+    pub(super) fn raised_beside(&mut self, calls: usize, free: &HashSet<u32>) {
         if self.raised.is_empty() {
             return;
         }
@@ -109,7 +114,8 @@ impl Checker<'_, '_> {
                 continue;
             };
             for (of, _) in args {
-                if self.types.is_plain(of) && self.is_of_a_raise(of) {
+                let is_free = self.types.root(of).is_some_and(|v| free.contains(&v));
+                if self.types.is_plain(of) && self.is_of_a_raise(of) && !is_free {
                     self.types.unify(number, of);
                     self.run_waiting();
                 }
@@ -125,11 +131,17 @@ impl Checker<'_, '_> {
         })
     }
 
-    /// Where nothing fixes the type of the error in one of the `Result` in these types, it is `Error` (FAIL-29).
-    pub(super) fn errors_left_open(&mut self, types: impl IntoIterator<Item = Type>) {
+    /// Where nothing fixes the type of the error in one of the `Result` in these types, it is `Error` (FAIL-29); an
+    /// expression in a hole may still fix those in `free`.
+    pub(super) fn errors_left_open(
+        &mut self,
+        types: impl IntoIterator<Item = Type>,
+        free: &HashSet<u32>,
+    ) {
         let error = self.error();
         for of in self.types.of_errors(types) {
-            if self.types.is_plain(of) {
+            let is_free = self.types.root(of).is_some_and(|v| free.contains(&v));
+            if self.types.is_plain(of) && !is_free {
                 self.types.unify(of, error);
             }
         }
@@ -197,8 +209,11 @@ impl Checker<'_, '_> {
         let mut known = variables;
         // Behind the place of an `at` may stand an edge rule that is none.
         let given = self.given(&args[..wants.len()]);
-        for k in self.holes_last(&given) {
-            let (want, (got, arg)) = (wants[k], given[k]);
+        for (k, (&want, &(got, arg))) in wants.iter().zip(&given).enumerate() {
+            let want = match self.types.name(want) {
+                Some(Name::List) => self.listed(self.types.args(want)[0], id),
+                _ => want,
+            };
             // An argument that does not fit says nothing of the variables in its type.
             if !self.expect(want, got, arg, MISFIT) {
                 for (known, variable) in known.iter_mut().zip(variables) {
@@ -226,8 +241,7 @@ impl Checker<'_, '_> {
             });
         }
         if let (Generic::At(_), &[_, _, rule]) = (of, args) {
-            // DATA-29.
-            self.report(MISFIT, self.line(rule));
+            // Another edge rule, or a hole that may become one (DATA-29).
             self.give_up(&[self.typ(rule)]);
         }
         let gives_what_it_gives = matches!(of, Generic::OrElse | Generic::AndThen | Generic::At(_));
@@ -247,7 +261,7 @@ impl Checker<'_, '_> {
     /// What a call gives that has another number of arguments.
     pub(super) fn of_a_wrong_generic(&mut self, of: Generic, args: &[usize]) -> Type {
         let gives = self.given_by((of, BuiltIn::Option), [ANY; 3]);
-        match of != Generic::AndThen && self.has_a_hole(&self.given(args)) {
+        match of != Generic::AndThen && self.unknown(&self.given(args)) {
             true => ANY,
             false => gives,
         }

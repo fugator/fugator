@@ -735,33 +735,22 @@ fn a_device_that_goes_is_gone_in_the_recording() {
     assert_ne!(values(2), values(1));
 }
 
-/// NR-218: no text says whether an output falls to its start value where the program itself calls it `level`, `held` or
-/// `audio`, or whether what came in at its `notes` is let go. So the program does not hear that such a device goes, but
-/// for one that has not delivered anything yet.
+/// GONE-01: an output that the program names itself keeps its last value when its device goes, whatever it is called.
 #[test]
-fn a_device_goes_where_the_text_says_what_it_delivers_last() {
-    let refused = |output: &str, incoming: &[(u64, Incoming)]| {
-        let of =
-            format!("(OscIn s :port 9000 :out [(zahl Float :init 0.0) {output}])\n(port s zahl)");
-        let host = played(&of, 5, incoming.to_vec());
-        assert!(same(&host.ticks, &rehearsed(&of, &host)), "{of}");
-        host.refused
-    };
-    let number = |at: &str| (1, message(at, &floats(&[0.5])));
+fn an_output_that_the_program_names_keeps_its_value() {
     let gone = (3, Incoming::Gone("s".into()));
-    for name in ["level", "held", "audio", "notes"] {
-        let output = format!("({name} (Events Float))");
-        let at = format!("/{name}");
-        assert!(
-            refused(&output, std::slice::from_ref(&gone)).is_empty(),
-            "{name}"
-        );
-        let of = refused(&output, &[number(&at), gone.clone()]);
-        assert_eq!(of.len(), 1, "{name}");
-        assert!(of[0].1.contains("NR-218"), "{of:?}");
-        // What came in at `notes` counts, and of the others the name.
-        let of = refused(&output, &[number("/zahl"), gone.clone()]);
-        assert_eq!(of.is_empty(), name == "notes", "{name}");
+    for declared in ["Float :init 0.0", "(Events Float)"] {
+        let ticks = |name: &str| {
+            let of = format!("(OscIn s :port 9000 :out [({name} {declared})])\n(port s {name})");
+            let number = (1, message(&format!("/{name}"), &floats(&[0.5])));
+            let host = played(&of, 5, vec![number, gone.clone()]);
+            assert_eq!(host.refused, [], "{of}");
+            assert!(same(&host.ticks, &rehearsed(&of, &host)), "{of}");
+            host.ticks
+        };
+        for name in ["level", "held", "audio", "notes"] {
+            assert!(same(&ticks(name), &ticks("zahl")), "{name} {declared}");
+        }
     }
 }
 
@@ -1372,7 +1361,6 @@ fn a_program_goes_on_without_its_devices() {
         "(DmxOut s :universe 0 :in [])\n1",
         "(DmxOut s :universe 1 :address \"nirgends\" :in [])\n1",
         "(DmxOut s :universe 1 :address 7 :in [])\n1",
-        "(DmxOut s :universe 1 :protocol :dali :in [])\n1",
         "(OscOut s :address \"nirgends\" :port 9000)\n1",
         "(OscOut s :address \"127.0.0.1\" :port 0)\n1",
         "(Serial s :device \"COM3\" :out [])\n1",

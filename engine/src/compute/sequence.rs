@@ -695,7 +695,7 @@ impl<'t> Walk<'t, '_, '_> {
         event: impl Fn(usize) -> Event,
     ) -> Result<(), &'static str> {
         // One of the type `Unit` has a value also where it stands before something (STEP-30).
-        let gives_values = self.typed.valued.contains_key(&at.1);
+        let gives_values = self.typed.valued.contains(&at.1);
         let (mut worth_it, mut without) = (vec![false; lanes.len()], vec![false; lanes.len()]);
         let mut steps = 0;
         for lane in on(lanes) {
@@ -1117,8 +1117,8 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// The sequence is at its end, and stands behind its last step from now on (STEP-19).
     ///
-    /// One that gives other values than `()` has no end (STEP-20), but a swap can bring it behind the step that never
-    /// ends. What it is worth at its end no rule says; to the model that is `()`, whatever its type.
+    /// One that surely gives other values than `()` has no end (STEP-20), and no swap brings it to one (STEP-59). What one
+    /// is worth at its end of which nobody knows what it gives, no rule says; to the model that is `()`.
     fn has_ended(
         &mut self,
         (instance, id): Key,
@@ -1126,7 +1126,7 @@ impl<'t> Walk<'t, '_, '_> {
         running: &mut Running,
         lane: usize,
     ) -> Result<(), &'static str> {
-        if self.typed.valued.get(&id) == Some(&true) {
+        if self.typed.valued.contains(&id) {
             return Err(FAULT);
         }
         let ago = thread.ago.expect("a step has ended in this tick");

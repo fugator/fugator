@@ -83,7 +83,7 @@ impl Scoped {
             let mut has = |body: usize| written.push((call, body));
             match role {
                 Role::Generate { delegate, .. } => has(*delegate),
-                Role::Draw(drawing) => drawing.bodies().into_iter().for_each(has),
+                Role::Draw(drawing) => drawing.bodies().for_each(has),
                 Role::ForEach { pairs, body, .. }
                     if kinds[pairs[0].1].only() == Some(Kinds::GPU_POOL) =>
                 {

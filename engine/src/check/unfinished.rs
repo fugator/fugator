@@ -15,7 +15,7 @@ impl Checker<'_, '_> {
         }
         // Which way a cell takes, the text can say behind a name too (RASTER-78).
         let resizes = scoped.resizes.iter();
-        let to_come = resizes.filter(|&(_, &how)| self.shown_behind(how).is_to_come);
+        let to_come = resizes.filter(|&(_, &how)| self.shown_behind(how).has_a_hole);
         let mut calls: Vec<usize> = to_come.map(|(&prev, _)| prev).collect();
         // How often a loop computes a raster stands in the text (GPU-46).
         for id in 0..scoped.roles.len() {

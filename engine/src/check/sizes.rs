@@ -7,20 +7,17 @@ use std::collections::{BTreeSet, HashMap};
 use super::types::{Name, Type, Types};
 use super::{Checker, NON_FINITE};
 use crate::leaf::{self, Kind};
-use crate::part::{FAULT, ISLAND_RASTERS};
+use crate::part::ISLAND_RASTERS;
 use crate::reading::Filter;
 use crate::scope::{Geometry, Kinds, Parts, Role};
-
-/// How many types the engine looks at on the ways through one.
-const MOST_STEPS: usize = 10_000;
 
 /// What the text shows as the value of an expression, in each of its branches.
 #[derive(Default)]
 pub(super) struct ShownBehind {
     /// In one branch nobody sees it.
-    is_unseen: bool,
-    /// In one branch it will still come: a hole stands there (HOLE-05).
-    pub(super) is_to_come: bool,
+    pub(super) is_unseen: bool,
+    /// In one branch stands a hole.
+    pub(super) has_a_hole: bool,
     /// What stands there in the others.
     pub(super) literals: Vec<usize>,
 }
@@ -208,13 +205,11 @@ impl Checker<'_, '_> {
             if is_another || self.types.is_any(cell) {
                 continue;
             }
-            match self.holds_a_raster(cell) {
-                // The model does not look into a list in a list, an `Option` in an `Option` and so on (RASTER-73).
-                true if !self.shows_a_raster(cell, &mut Vec::new(), &mut 0) => {
-                    self.unstated.get_or_insert(FAULT);
-                }
-                true => {}
-                false => self.found_there("E-GROESSE-03", self.line(prev)),
+            // A function holds none.
+            if !self.carries(cell, |types, of| {
+                matches!(types.name(of), Some(Name::Raster(_)))
+            }) {
+                self.found_there("E-GROESSE-03", self.line(prev));
             }
         }
     }
@@ -224,29 +219,6 @@ impl Checker<'_, '_> {
         self.holds_anywhere(of, |types, of| {
             matches!(types.name(of), Some(Name::Raster(_)))
         })
-    }
-
-    /// The same on a way on which no kind of type comes twice, as far as a few steps show it.
-    fn shows_a_raster(&mut self, of: Type, met: &mut Vec<Name>, steps: &mut usize) -> bool {
-        *steps += 1;
-        let Some(name) = self.types.name(of) else {
-            return false;
-        };
-        if met.contains(&name) || *steps > MOST_STEPS {
-            return false;
-        }
-        if matches!(name, Name::Raster(_)) {
-            return true;
-        }
-        let mut parts = self.types.args(of).to_vec();
-        if let Name::Defined(_) = name {
-            parts.extend(self.parts_of(of).unwrap_or_default());
-        }
-        met.push(name);
-        let mut parts = parts.into_iter();
-        let shows = parts.any(|part| self.shows_a_raster(part, met, steps));
-        met.pop();
-        shows
     }
 
     /// Whether this holds for a type or for one that lies in it, as what it is made of or as a part of a value.
@@ -284,7 +256,7 @@ impl Checker<'_, '_> {
         held
     }
 
-    fn any_within(
+    pub(super) fn any_within(
         &mut self,
         of: Type,
         goes_on: impl Fn(Name) -> bool,
@@ -323,7 +295,8 @@ impl Checker<'_, '_> {
                     Kind::Number | Kind::Bool | Kind::String | Kind::Keyword => {
                         shown.literals.push(id);
                     }
-                    Kind::Blank => shown.is_to_come = true,
+                    // What will stand there, nobody knows yet (HOLE-05).
+                    Kind::Blank => shown.has_a_hole = true,
                     _ => shown.is_unseen = true,
                 }
                 continue;

@@ -67,6 +67,20 @@ Der Körper hat den Typ, den das Interface für das Ergebnis sagt:
 (instance Mischen Float (mischen [a b] true))
 ```
 
+Typen an den Parametern sind auch dort falsch, wo offen ist, was das Interface sagt ([[TYPE-33]], [[FIND-12]]):
+
+```fuga finding=E-NAME-02@1,E-TYP-16@2
+(definterface Halb [t] (halb [(a t)] -> t) (halb [(a t)] -> t))
+(instance Halb Float (halb [(a Float)] a))
+(halb 1.0)
+```
+
+```fuga finding=E-FORM-03@1,E-TYP-16@2
+(definterface Halb (halb [(a t)] -> t))
+(instance Halb Float (halb [(a Float)] a))
+1
+```
+
 ## Modell
 
 ```python

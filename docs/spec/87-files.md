@@ -22,6 +22,7 @@ Eine Quelle aus einer Datei steht als Deklaration auf oberster Ebene, wie ein Ge
 | `Images` | `:folder`, `:size`, `:fit`, `:watch` | `(texture x i)`, `(texture x name)`, `(count x)` |
 | `Video` | `:file`, `:loop` (sonst falsch), `:size`, `:fit`, `:watch`, `:preload` | `(texture x t)`, `(audio x t)`, `(ended? x t)`, `(duration x)` |
 | `Sound` | `:file`, `:loop` (sonst falsch), `:watch`, `:preload` | `(audio x t)`, `(ended? x t)`, `(duration x)` |
+| `Font` | `:file`, `:watch`, `:preload` | die Schrift hinter `:font` ([[96-lettering]]) |
 | `File` | `:file`, `:type`, `:else`, `:watch` | `(file x)` |
 | `CsvLog` | `:file`, `:type`, `:separator` (sonst `","`), `:time` (sonst wahr) | nimmt Records ihres Typs |
 | `Folder` | `:folder` | nimmt `(WriteImage name bild)` und `(WriteText name text)`; `(port x results)` |
@@ -52,6 +53,7 @@ Das Modell öffnet keine Datei ([[ADR-0133]], T1). Was in einer steht, schreibt 
 | `;; @ 0 film (Video :fps 25 :duration 4.0 :size 2 1)` | ein Film; sein Bild Nummer n ist ein Grau vom Wert n |
 | `;; @ 0 gong (Sound :duration 1.5)` | ein Ton |
 | `;; @ 0 bilder (Images :size 2 1 :names "b.jpg" "a.jpg")` | ein Ordner mit diesen Dateien; das Bild in der k-ten, von 0 an, ist ein Grau vom Wert k. Hinter `:unreadable` stehen die Namen derer, die der Host nicht lesen kann |
+| `;; @ 0 schrift (Font)` | eine Schrift; das Modell rechnet jede mit denselben Maßen ([[LETTER-24]]) |
 | `;; @ 4 film :late 26 :shows 25` | wer in einem Tick, der in Tick 4 von `show` beginnt, Bild 26 des Films liest, sieht noch Bild 25; ohne `:shows` ist keines da ([[MEDIA-05]], [[MEDIA-06]]) |
 | `;; @ 4 bilder :late "a.jpg"` | wer dann dieses Bild des Ordners liest, findet es noch nicht geladen; ein `:shows` gibt es hier nicht, denn dann gilt [[FILE-24]] |
 
@@ -69,7 +71,7 @@ class Medium:
     unreadable: tuple = ()    # those of them that the host cannot read
 
 
-MEASURES = {'Image': {':size'}, 'Images': {':size', ':names'}, 'Video': {':fps', ':duration', ':size'}, 'Sound': {':duration'}}
+MEASURES = {'Image': {':size'}, 'Images': {':size', ':names'}, 'Video': {':fps', ':duration', ':size'}, 'Sound': {':duration'}, 'Font': set()}
 
 
 def medium(kind):
@@ -97,7 +99,7 @@ def measured(word, values):
     if word == ':size':
         return tuple(number_of(v) for v in values) if all(is_whole(v) for v in values) else None
     number, parts, negative = exact(values[0].text)
-    return (number, parts) if word == ':fps' else number * SECOND // parts
+    return (number, parts) if word == ':fps' else number * SECOND // parts or None    # shorter than one unit: no duration
 
 
 MEDIUM = 'Medium{}'       # the type of what stands in such a source; no program can write it
@@ -120,6 +122,7 @@ FILES = {
     'Images': medium_kind('Images', ':folder', ':size', ':fit', ':watch'),
     'Video': medium_kind('Video', ':file', ':loop', ':size', ':fit', ':watch', ':preload'),
     'Sound': medium_kind('Sound', ':file', ':loop', ':watch', ':preload'),
+    'Font': medium_kind('Font', ':file', ':watch', ':preload'),
     'File': Kind((':file', ':type', ':else', ':watch'), (':file',), (), delivers=content_of_a_file, content=lambda tree: None),
     'CsvLog': Kind((':file', ':type', ':separator', ':time'), (':file',), (), {':separator': '","', ':time': 'true'}, takes=takes('messages')),
     'Folder': Kind((':folder',), (':folder',), (), delivers=outputs_named(results=('(Events (Result String))',)), takes=takes('messages')),
@@ -162,6 +165,8 @@ falsch: (Sound :duration "lang")
 falsch: (Sound :duration 1.0 :size 2 1)
 >>> said('Image', '(Image :size 2.5 1)'), said('Images', '(Images :size 2 1 :names a)')
 ('falsch: (Image :size 2.5 1)', 'falsch: (Images :size 2 1 :names a)')
+>>> said('Sound', '(Sound :duration 0.000000000001)'), said('Sound', '(Sound :duration 0.000000001)').duration
+('falsch: (Sound :duration 0.000000000001)', 254)
 >>> run_session('(Sound gong :file "gong.wav")\n(ok? gong)\n;; @ 0 gong 1.5', 1)
 Traceback (most recent call last):
     ...
@@ -505,21 +510,31 @@ TYPERS['texture'] = typed_read(lambda node, t: PICTURE)
 @form('texture')
 def eval_texture(node, env, run):
     args, options = call_parts(node)
-    tree, content = run.island.islands.heads.devices[args[0].text], content_of(run.island, args[0].text)
-    kind, loop = tree.items[0].text, says(tree, ':loop', 'true')
+    kind = run.island.islands.heads.devices[args[0].text].items[0].text
 
     def asked():
-        return evaluate(args[1], env, run) if kind == 'Images' else time_read(node, args, options, env, run) if kind == 'Video' else 1
+        return evaluate(args[1], env, run) if kind == 'Images' else time_read(node, args, options, env, run) if kind == 'Video' else None
     given = {word: evaluate(options[word], env, run) if word == ':else' else asked()
              for word in (options if ':on' in options else ['', *options])}                  # in the order of the text (FAIL-19)
     otherwise, which = given.pop(':else', None), *given.values()
+    return picture_of(args[0].text, which, node, run, otherwise)
+
+
+def picture_of(name, which, node, run, otherwise=None, own_size=True):
+    """What a source gives: an image, a film at the time which, None before the first event, a folder at this place or
+    under this name; otherwise: what stands for it where it is not there; own_size: does its :size count (95-timeline)?"""
+    tree, content = run.island.islands.heads.devices[name], content_of(run.island, name)
+    kind, loop = tree.items[0].text, says(tree, ':loop', 'true')
+    READ[0]((last_arrived(run.island, name, CONTENT), which, text_of(tree)), run)      # a Clip names it, not the form that reads (95-timeline)
     if content is None or kind == 'Images' and picture_in(content, which) is None:
         return transparent(reference_size(node, run)) if otherwise is None else otherwise     # FILE-24, FILE-35, FILE-36
-    size, fit = content.size if says(tree, ':size', ':original') else reference_size(node, run), option(read_parts(tree, 1)[1], ':fit')    # FILE-26, FILE-27
-    if which is None:
+    size = content.size if own_size and says(tree, ':size', ':original') else reference_size(node, run)    # FILE-26, FILE-27
+    fit = option(read_parts(tree, 1)[1], ':fit')
+    if kind == 'Video' and which is None:
         return transparent(size)                                                              # FILE-18
-    number = {'Image': lambda: which, 'Images': lambda: picture_in(content, which), 'Video': lambda: frame_at(content, which, loop)}[kind]()
-    number = picture_that_stands(run.island, args[0].text, number, content.names)
+    number = {'Image': lambda: 1, 'Images': lambda: picture_in(content, which), 'Video': lambda: frame_at(content, which, loop)}[kind]()
+    number = picture_that_stands(run.island, name, number, content.names)
+    READ[0](number, run)                                                                      # another one may stand for it (MEDIA-05)
     if number is None:
         return transparent(size) if otherwise is None else otherwise                          # FILE-24, MEDIA-05
     return on_the_target(number, content.size, size, ':contain' if fit is None else fit.text)
@@ -613,6 +628,8 @@ TYPERS['audio'] = typed_read(sound_where)
 def eval_audio(node, env, run):
     args, options = call_parts(node)
     t = time_read(node, args, options, env, run)
+    if reads_samples(run.island):
+        return SILENT                                                                         # FILE-19
     if t is None or content_of(run.island, args[0].text) is None:
         return Audio()                                                                        # FILE-18, FILE-25
     return Audio((Voice(args[0].text, t, 1.0, node.path),))

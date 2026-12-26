@@ -789,7 +789,7 @@ mod tests {
             assert!(matches!(to, To::This(to) if to.ip().to_string() == "10.0.0.7"));
         }
         let open = plan(&[(":protocol", ":dali"), address]);
-        assert!(open.is_err(), "NR-220 asks what this is");
+        assert!(open.is_err(), "LIGHT-07 knows two words");
     }
 
     /// LIGHT-06: Art-Net without an address goes to a device once it has answered that it takes the universe.

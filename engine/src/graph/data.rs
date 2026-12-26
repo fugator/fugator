@@ -1,7 +1,6 @@
 //! The graph as data, for a tool that draws it itself or a program that asks what a text has.
 
 use super::layout::Point;
-use super::svg::word;
 use super::{Carries, End, Entry, Graph, Layout, Node};
 use crate::json::Json;
 
@@ -39,7 +38,7 @@ fn node(number: usize, of: &Node, layout: &Layout) -> Json {
     let inputs = of.inputs.iter().zip(&layout.pins[number]);
     let mut entries = vec![
         ("node", count(number)),
-        ("kind", text(word(of.kind))),
+        ("kind", text(of.kind.word())),
         ("title", text(&of.title)),
         ("names", Json::list(&of.names, |name| text(name))),
         ("in", of.parent.map_or(Json::Null, count)),

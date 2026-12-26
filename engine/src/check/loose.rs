@@ -61,6 +61,9 @@ struct Given {
 
 struct Sizes<'c, 't, 'a> {
     checker: &'c Checker<'t, 'a>,
+    /// As the model reads the text: to it one text gives one value wherever it stands, and the path to a field is a text of
+    /// its own.
+    as_the_model: bool,
     /// The binding of each leaf that binds a name.
     bindings: HashMap<usize, usize>,
     /// The binding of each leaf that is a use of one.
@@ -72,20 +75,39 @@ struct Sizes<'c, 't, 'a> {
     looked_at: usize,
 }
 
+/// The calls over rasters whose sizes the text does not show to be equal.
+#[derive(Default)]
+pub(super) struct Loose {
+    pub(super) by_the_rules: Vec<usize>,
+    pub(super) by_the_model: Vec<usize>,
+    /// There is too much to look at to say it of all of them.
+    pub(super) is_large: bool,
+}
+
 impl Checker<'_, '_> {
-    /// The calls over rasters whose sizes the text does not show to be equal.
-    pub(super) fn sizes_that_may_differ(&mut self) -> Vec<usize> {
+    pub(super) fn sizes_that_may_differ(&mut self) -> Loose {
         let mut sites: Vec<usize> = self.lifts.iter().copied().collect();
         sites.sort_unstable();
         sites.retain(|&id| {
             let is_reported = self.there.contains(&(self.line(id), "E-GROESSE-01"));
             !is_reported && self.lifted_there(id).len() > 1
         });
-        if !sites.is_empty() {
-            let mut sizes = Sizes::new(self);
-            sites.retain(|&id| sizes.is_loose(id));
+        if sites.is_empty() {
+            return Loose::default();
         }
-        sites
+        let mut is_large = false;
+        let mut loose = |as_the_model: bool| {
+            let mut sizes = Sizes::new(self, as_the_model);
+            let found = sites.iter().copied().filter(|&id| sizes.is_loose(id));
+            let found = found.collect();
+            is_large |= sizes.looked_at > MOST_LOOKED_AT;
+            found
+        };
+        Loose {
+            by_the_rules: loose(false),
+            by_the_model: loose(true),
+            is_large,
+        }
     }
 }
 
@@ -141,11 +163,12 @@ fn calls_of(checker: &Checker<'_, '_>) -> Vec<Vec<usize>> {
 }
 
 impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
-    fn new(checker: &'c Checker<'t, 'a>) -> Self {
+    fn new(checker: &'c Checker<'t, 'a>, as_the_model: bool) -> Self {
         let scoped = checker.scoped;
         let bindings = scoped.bindings.iter().enumerate();
         Sizes {
             checker,
+            as_the_model,
             bindings: bindings.map(|(k, binding)| (binding.name, k)).collect(),
             used: scoped.uses.iter().map(|of| (of.node, of.binding)).collect(),
             calls: calls_of(checker),
@@ -209,7 +232,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
     fn shown(&mut self, node: usize, given: &Rc<Given>, seen: &mut Vec<usize>) -> Shown {
         self.looked_at += 1;
         if seen.contains(&node) || self.looked_at > MOST_LOOKED_AT {
-            return Shown::At(node, given.calls.clone());
+            return self.only_there(node, given);
         }
         seen.push(node);
         let shown = self.shown_by(node, given, seen);
@@ -217,18 +240,31 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         shown
     }
 
+    /// What this place gives and no other one shows.
+    fn only_there(&self, node: usize, given: &Given) -> Shown {
+        let calls = match self.as_the_model {
+            true => Vec::new(),
+            false => given.calls.clone(),
+        };
+        Shown::At(node, calls)
+    }
+
     fn shown_by(&mut self, node: usize, given: &Rc<Given>, seen: &mut Vec<usize>) -> Shown {
         let (tree, scoped) = (self.checker.tree, self.checker.scoped);
         if let Some(&binding) = self.used.get(&node) {
+            let is_a_path = !tree.fields(node).is_empty();
+            if is_a_path && self.as_the_model {
+                return Shown::Text(tree.text(node), Vec::new());
+            }
             let of = &scoped.bindings[binding];
             let value = match given.args.get(&binding) {
                 Some((arg, outer)) => self.shown(*arg, &Rc::clone(outer), seen),
                 None if scoped.roles[of.form()].is_let() => self.shown(of.expression, given, seen),
                 None => Shown::Bound(binding),
             };
-            return match tree.fields(node).is_empty() {
-                true => value,
-                false => Shown::Field(tree.text(node), Box::new(value)),
+            return match is_a_path {
+                true => Shown::Field(tree.text(node), Box::new(value)),
+                false => value,
             };
         }
         if tree.name(node).is_some() {
@@ -241,7 +277,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
             let mut shown = shown.into_iter();
             match (shown.next(), shown.next()) {
                 (Some(only), None) => only,
-                _ => Shown::At(node, given.calls.clone()),
+                _ => sizes.only_there(node, given),
             }
         };
         match (&scoped.roles[node], scoped.form_at(tree, node), args) {
@@ -259,7 +295,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
                 let shown = self.shown(start, given, seen);
                 match shown.is_settled() {
                     true => shown,
-                    false => Shown::At(node, given.calls.clone()),
+                    false => self.only_there(node, given),
                 }
             }
             (Role::Call { defop, .. }, ..) => match tree.children(scoped.defops[*defop].node) {
@@ -267,19 +303,26 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
                     let given = self.given_by(node, given);
                     self.shown(*last, &given, seen)
                 }
-                [] => Shown::At(node, given.calls.clone()),
+                [] => self.only_there(node, given),
             },
             _ => match self.checker.lifted_there(node).first() {
                 Some(&first) if self.checker.lifts.contains(&node) => {
                     self.shown(first, given, seen)
                 }
-                _ if self.differs_by_its_place(node) => Shown::At(node, given.calls.clone()),
+                _ if !self.as_the_model && self.differs_by_its_place(node) => {
+                    self.only_there(node, given)
+                }
                 _ => {
                     let mut names = Vec::new();
                     let inside = node..scoped.ends[node];
                     for (role, k) in scoped.roles[inside.clone()].iter().zip(inside) {
                         if k != node && self.used.contains_key(&k) {
-                            names.push(self.shown(k, given, seen));
+                            // The text says already where a path leads.
+                            if !self.as_the_model || tree.fields(k).is_empty() {
+                                names.push(self.shown(k, given, seen));
+                            }
+                        } else if self.as_the_model {
+                            // What it gives is what is written, whatever that reads.
                         } else if is_unsaid(role) {
                             names.push(Shown::Unsaid);
                         } else if builds_a_value(role) {

@@ -6,7 +6,6 @@ use super::types::{ANY, BOOL, FLOAT, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Step};
 use crate::library::BuiltIn;
-use crate::part::FAULT;
 use crate::scope::{Common, Declared, Parts, Role};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -98,8 +97,14 @@ impl Checker<'_, '_> {
                     }
                     (&parts[..], payload)
                 }
-                // What stands in a case that nobody knows is unknown, too.
-                Role::Hole { args: parts, .. } => (&parts[..], vec![ANY; parts.len()]),
+                // What stands in a case that nobody knows is like a hole.
+                Role::Hole { args: parts, .. } => {
+                    if self.scoped.no_cases.contains(&at) {
+                        self.report("E-MUSTER-02", self.line(at));
+                    }
+                    let parts = &parts[..];
+                    (parts, parts.iter().map(|&part| self.hole(part)).collect())
+                }
                 _ => continue,
             };
             todo.extend(parts.iter().copied().zip(payload).rev());
@@ -123,6 +128,8 @@ impl Checker<'_, '_> {
         if let Some((number, case)) = case {
             let (whole, _) = self.payload(number, case, self.line(form));
             self.expect(of, whole, form, "E-MUSTER-02");
+        } else if self.scoped.no_cases.contains(&id) {
+            self.report("E-MUSTER-02", self.line(form));
         }
         BOOL
     }
@@ -173,13 +180,28 @@ impl Checker<'_, '_> {
             node: id,
         });
         let result = self.of_the_branches(branches);
-        self.lifts.insert(id); // over rasters it mixes texel by texel (FADE-52)
+        self.soon(Later::Lifted {
+            of: result,
+            node: id,
+        });
         self.soon(Later::Needs {
             interface: self.scoped.common(Common::Lerp),
             of: result,
             node: id,
         });
         self.no_function(result, id)
+    }
+
+    /// Over rasters an `xfade` mixes texel by texel (FADE-52), unless an instance of `Lerp` may be for them.
+    pub(super) fn lifts_a_fade(&mut self, of: Type, node: usize) {
+        let lerp = self.scoped.common(Common::Lerp);
+        let has_one = match self.types.written(of) {
+            Some(of) => self.scoped.interfaces[lerp].instances.contains_key(&of),
+            None => self.may_be_one_with_an_instance(lerp, of),
+        };
+        if !has_one {
+            self.lifts.insert(node);
+        }
     }
 
     /// Whether a branch fits every value of the type: where one is missing, the form has a hole.
@@ -194,25 +216,17 @@ impl Checker<'_, '_> {
             } => (*value, branches),
             _ => unreachable!("a form with patterns"),
         };
+        let is_an_enum =
+            |checker: &Self, of: Type| checker.enum_of(&checker.with_cases(of)).is_some();
         let of = match cases {
-            // An `Option` and a `Result` are enums (LIB-44, FAIL-27), so their values can stand there (FADE-21); for the
-            // model they are none.
-            Some(cases)
-                if matches!(self.types.name(of), Some(Name::Option | Name::Result))
-                    && self.types.name(cases) == self.types.name(of) =>
-            {
-                self.unstated.get_or_insert(FAULT);
-                self.give_up(&[of]);
-                return;
-            }
             // Weights and a value of an enum are what an `xfade` takes.
-            Some(_) if !self.is_an_enum(of) => {
+            Some(_) if !is_an_enum(self, of) => {
                 let (line, _) = self.blamed(value, MISFIT);
                 self.report(MISFIT, line);
                 self.give_up(&[of]);
                 return;
             }
-            Some(cases) if !self.is_an_enum(cases) => return,
+            Some(cases) if !is_an_enum(self, cases) => return,
             Some(cases) => cases,
             None => of,
         };

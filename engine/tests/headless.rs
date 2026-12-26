@@ -606,12 +606,6 @@ const PLACES: &[(&str, &str, u32)] = &[
         "hel",
         3,
     ),
-    // An edge rule that no text names, at which only a tick stops.
-    (
-        "(texel (generate (rel 1.0) (fn [p] 1.0)) (ivec2 0 0)\n  :edge :wrop)",
-        ":wrop",
-        2,
-    ),
     // A call with state in a branch, beside another one, and events of which the text does not show whether they
     // are read.
     (
@@ -654,7 +648,7 @@ const PLACES: &[(&str, &str, u32)] = &[
         ";; @ 1 b x 5",
         3,
     ),
-    // Nobody knows whether it may stand on another type than its readers give it (NR-134).
+    // Its readers give the Control its type (SRC-29); what a line of another type does there, the model leaves open.
     (
         "(Control k)\n(Control j)\n(+ (control k :init 0.0) (control j :init 0.0))\n;; @ 0 k true\n\
          ;; @ 0 k 0.5\n;; @ 1 j true",
@@ -671,12 +665,10 @@ const PLACES: &[(&str, &str, u32)] = &[
     ("1\n;; @ 0 k 1\n;; === swap 2\n2", ";; @ 0 k 1", 2),
 ];
 
-/// Programs that stop, but at none of their lines alone: in a tick, also where a line of the script brings a value
-/// that does not fit in one that has not come.
+/// Programs that stop, but at none of their lines alone: in a tick.
 const NO_PLACES: &[&str] = &[
     "(sqrt -1.0)",
-    "(Trigger f)\n(Control k :default 0)\n(+ (control k) (count (append (port show f) [])))\n\
-     ;; @ 90000 k true",
+    "(let [n (+ (prev n 0) 1)] (sqrt (- 1.0 (float n))))",
 ];
 
 /// Where a stop comes from one place, it says the word and the line there.
@@ -721,7 +713,7 @@ fn a_stop_says_where() {
 /// A text in quotes is no word of the program.
 #[test]
 fn a_stop_at_a_text_says_its_line() {
-    let text = "(texel (generate (rel 1.0) (fn [p] 1.0)) (ivec2 0 0)\n  :edge \"a{b}\nc\")";
+    let text = "(+ 1\n  (\"a{b}\nc\" 2))";
     let outcome = run(&program(text), &Recording::of_block(text, 1));
     let Outcome::Stop { at: Some(at), .. } = outcome else {
         panic!("{outcome:?}");

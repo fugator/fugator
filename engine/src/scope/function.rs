@@ -7,7 +7,7 @@ use crate::leaf::{self, Kind};
 
 /// For each `fn` the expressions of the names from outside that it reads: where one of them has no value, it has none.
 pub(super) fn captures(scoped: &Scoped) -> HashMap<usize, Vec<usize>> {
-    let read = scoped.uses.iter();
+    let read = scoped.uses.iter().filter(|used| !used.in_prev);
     let read = read.map(|used| (used.node, scoped.bindings[used.binding].expression));
     let mut read: Vec<(usize, usize)> = read.collect();
     read.sort_unstable();
@@ -47,8 +47,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.out.roles[param] = Role::Arg;
             self.out.order.push(param);
         }
-        if let Some(owner) = context.owner {
-            self.out.functions.push((node, owner));
+        match context.owner {
+            Some(owner) => self.out.functions.push((node, owner)),
+            None if context.is_for_nobody => self.out.functions_of_nobody.push(node),
+            None => {}
         }
         let frame = self.frames.len();
         // FN-07.

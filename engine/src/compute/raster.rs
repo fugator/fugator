@@ -180,7 +180,6 @@ impl<'t> Walk<'t, '_, '_> {
         args: &'t [usize],
         active: &[bool],
     ) -> Result<bool, &'static str> {
-        self.cells.lifted.insert(at);
         let mut generated = match self.generated.remove(&at) {
             Some(generated) => generated,
             None => {

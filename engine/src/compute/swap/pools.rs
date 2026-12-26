@@ -20,9 +20,6 @@ use crate::read::Bracket;
 use crate::scope::{Declared, Role, Target};
 use crate::stored::SHAPES;
 
-/// The reason to stop where several `:init` could fill the new places of a pool.
-const INIT: &str = "NR-207";
-
 /// The reason to stop at more ways than these from a cell to a `pool`.
 const WAYS: &str = "more ways to a pool than the engine follows";
 const MOST_WAYS: usize = 1 << 16;
@@ -81,17 +78,9 @@ type In = (usize, usize);
 struct Written {
     size: Traced,
     ring: bool,
-    init: Option<Init>,
+    /// The code of all that its `:init` may depend on.
+    init: Option<u32>,
     on_the_gpu: bool,
-}
-
-/// The `:init` of a pool.
-#[derive(Clone, Copy)]
-struct Init {
-    /// The expression that gives it.
-    of: In,
-    /// The code of all it may depend on.
-    code: u32,
 }
 
 /// What a cell is read by.
@@ -169,7 +158,7 @@ impl Ways {
             } => Written {
                 size: self.traced(codes, version, (capacity, calls)),
                 ring: kind.ring,
-                init: init.map(|init| self.init(codes, version, (init, calls))),
+                init: init.map(|init| self.traced(codes, version, (init, calls)).code),
                 on_the_gpu: kind.on_the_gpu,
             },
             _ => Written {
@@ -180,17 +169,6 @@ impl Ways {
             },
         });
         written.collect()
-    }
-
-    /// The `:init` that this expression gives.
-    fn init(&mut self, codes: &mut Codes, version: &Version<'_>, mut of: In) -> Init {
-        let code = self.traced(codes, version, of).code;
-        while version.side.tree.name(of.0).is_some()
-            && let Some(given) = self.given(&version.origins, of)
-        {
-            of = given;
-        }
-        Init { of, code }
     }
 
     /// The expressions from which the pool that this one gives may come, in the order of the text: each a
@@ -474,9 +452,9 @@ impl Refit<'_, '_> {
         Ok(out)
     }
 
-    /// Whether the new places of a pool wait for what the start value of a `prev` has there (SWAP-32); if
-    /// not, they are empty. The pool of so many places comes from these, and where an earlier swap has left
-    /// places that nothing has read yet, those of the old version stand beside.
+    /// Whether the new places of a pool wait for what the start value of each `prev` that reads them has there
+    /// (SWAP-32, SWAP-55); if not, they are empty. The pool of so many places comes from these, and where an earlier
+    /// swap has left places that nothing has read yet, those of the old version stand beside.
     fn fills(
         &mut self,
         cell: Cell,
@@ -507,27 +485,23 @@ impl Refit<'_, '_> {
             starts.extend(ways.all_written(self.codes, version, sources));
             changes |= changes_it;
         }
-        let codes = |of: &[Written]| -> HashSet<Option<u32>> {
-            of.iter().map(|of| of.init.map(|init| init.code)).collect()
+        let codes =
+            |of: &[Written]| -> HashSet<Option<u32>> { of.iter().map(|of| of.init).collect() };
+        let inits = match &starts[..] {
+            [] => codes(sources),
+            starts => codes(starts),
         };
-        let mut inits = codes(sources);
-        inits.extend(codes(&starts));
         let sizes = numbers(&starts).ok_or(SHAPES)?;
-        if awaited.is_some_and(|old| codes(old) != inits) {
+        if awaited.is_some_and(|old| codes(old) != inits || inits.len() > 1) {
             return Err(SHAPES);
         }
-        if inits.len() > 1 {
-            return Err(INIT);
-        }
-        if inits.contains(&None) {
+        if inits == HashSet::from([None]) {
             return Ok(false);
         }
-        let of = sources.iter().chain(&starts).filter_map(|of| of.init);
-        let of: HashSet<In> = of.map(|init| init.of).collect();
         // A name that a sequence holds is read not only by a `prev`.
         let is_held = |binding: usize| version.held.contains(&scoped.bindings[binding].name);
         changes |= matches!(cell, Cell::Named(binding) if is_held(binding));
-        match sizes == HashSet::from([places]) && of.len() == 1 && !changes {
+        match sizes == HashSet::from([places]) && !changes {
             true => Ok(true),
             false => Err(SHAPES),
         }

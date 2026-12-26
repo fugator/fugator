@@ -1,7 +1,7 @@
 "use strict";
 {
-  // For each node its place in the text and what is said of it; for each wire its two ends.
-  const { nodes, wires } = JSON.parse(document.getElementById("places").textContent);
+  // For each node its place in the text, its wires and what is said of it.
+  const nodes = JSON.parse(document.getElementById("places").textContent);
   const graph = document.getElementById("graph");
   const picture = graph.querySelector("svg");
   const pane = document.getElementById("text");
@@ -34,30 +34,6 @@
     }
   }, { passive: false });
 
-  // The wires that lead to a node and away from it. One that goes through the edge of a region goes on
-  // beyond it: both pieces have that end.
-  const wiresAt = (node) => {
-    const [lit, todo] = [new Set(), []];
-    const isOf = (end) => end.split(/[oit]/)[0] === `${node}`;
-    wires.forEach(([from, to], k) => {
-      if (isOf(to) && !to.endsWith("o")) {
-        todo.push([k, 0]);
-      }
-      if (isOf(from) && from.endsWith("o")) {
-        todo.push([k, 1]);
-      }
-    });
-    while (todo.length) {
-      const [k, side] = todo.pop();
-      lit.add(k);
-      const end = wires[k][side];
-      if (end.includes("t")) {
-        wires.forEach((ends, other) => ends[1 - side] === end && todo.push([other, side]));
-      }
-    }
-    return lit;
-  };
-
   const choose = (node, from) => {
     picture.querySelectorAll(".on").forEach((of) => of.classList.remove("on"));
     globalThis.CSS?.highlights?.delete("on");
@@ -67,7 +43,7 @@
     }
     const box = document.getElementById(`n${node}`);
     box.classList.add("on");
-    wiresAt(node).forEach((k) => document.getElementById(`w${k}`)?.classList.add("on"));
+    nodes[node].wires.forEach((k) => document.getElementById(`w${k}`)?.classList.add("on"));
     const { from: begins, to: ends } = nodes[node];
     const range = document.createRange();
     if (text && ends > begins) {

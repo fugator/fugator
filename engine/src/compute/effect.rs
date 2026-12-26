@@ -18,12 +18,8 @@ use crate::check::LARGE_TYPES;
 use crate::column::{Column, Data};
 use crate::device::Shows;
 use crate::effect::{Goal, target_of};
-use crate::part::FAULT;
 use crate::port::{MANY_LETTERS, MOST_IN_LETTERS};
-use crate::{Effect, Step, Value};
-
-/// Whether a `send` may give a value away that lies on the GPU, is an open question.
-const FROM_THE_GPU: &str = "NR-204";
+use crate::{Effect, Step};
 
 /// Where an effect of a tick comes from: each call, `for-each` and `sequence` around its `send` with its
 /// end, its node and the number of the element or of the step, and so the `send`.
@@ -52,27 +48,6 @@ impl Act {
         self.place.starts_with(around)
     }
 }
-
-/// The reason to stop where this is a value on the GPU without sides, or a pool there, or has one in it.
-fn lies_on_the_gpu(value: &Value) -> Option<&'static str> {
-    match value {
-        Value::Raster { size, .. } => size.is_empty().then_some(FROM_THE_GPU),
-        Value::Pool { on_the_gpu, .. } => on_the_gpu.then_some(FROM_THE_GPU),
-        Value::List(values)
-        | Value::Case {
-            payload: values, ..
-        } => values.iter().find_map(lies_on_the_gpu),
-        Value::Record { fields, .. } => fields.iter().find_map(|(_, value)| lies_on_the_gpu(value)),
-        // The model does not look into these two.
-        Value::Pair(parts) => parts.iter().find_map(lies_on_the_gpu).and(Some(FAULT)),
-        Value::Map(entries) => {
-            let mut values = entries.iter().map(|(_, value)| value);
-            values.find_map(lies_on_the_gpu).and(Some(FAULT))
-        }
-        _ => None,
-    }
-}
-
 /// The effects of a tick, in their order.
 pub(super) fn in_order(mut acts: Vec<Act>) -> Vec<(Goal, Effect)> {
     acts.sort_by(|a, b| a.place.cmp(&b.place));
@@ -210,21 +185,16 @@ impl Walk<'_, '_, '_> {
         let is_shown = matches!(goal, Goal::Shown(sink) if sinks[sink].shows == Shows::Picture);
         let places = self.places(at, active.len()).into_iter().enumerate();
         let acts = places.filter(|&(lane, _)| active[lane]);
-        let acts: Vec<Act> = acts
-            .map(|(lane, place)| Act {
-                place,
-                goal,
-                effect: Effect {
-                    target: target.to_string(),
-                    value: sent(lane),
-                    is_shown,
-                },
-            })
-            .collect();
-        let mut values = acts.iter().map(|act| &act.effect.value);
-        if let Some(reason) = values.find_map(lies_on_the_gpu) {
-            return Err(reason);
-        }
+        let acts = acts.map(|(lane, place)| Act {
+            place,
+            goal,
+            effect: Effect {
+                target: target.to_string(),
+                value: sent(lane),
+                is_shown,
+            },
+        });
+        let acts: Vec<Act> = acts.collect();
         self.acts.extend(acts);
         Ok(self.compute_nothing(active))
     }
