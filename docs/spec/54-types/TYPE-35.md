@@ -190,6 +190,15 @@ Ebenso an einem Feld, auch an dem eines Felds: Was dort steht, ist eine Zahl ode
     false))
 ```
 
+Gibt eine Schleife das Loch weiter, wie es ist, bleibt es dabei:
+
+```fuga finding=E-TYP-09@3 unfinished=1
+(let [p (fold _ (range 3) (fn [a i] (let [l a m l] m)))]
+  (if (= p.x 1)
+    (not p.x)
+    false))
+```
+
 Steht in einer Liste eine Funktion neben dem Loch, ist nur sie falsch ([[FN-27]]), denn in das Loch passt auch etwas anderes:
 
 ```fuga finding=E-FUNKTION-02@2 unfinished=1
