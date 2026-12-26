@@ -358,7 +358,7 @@ impl Walk<'_, '_> {
 }
 
 /// The form on the top level in which the node stands, or the value of a script.
-pub(super) fn top_of(tree: &Tree<'_>, node: usize) -> usize {
+pub(crate) fn top_of(tree: &Tree<'_>, node: usize) -> usize {
     let values = tree.values();
     let behind = values.first().is_some_and(|&first| first <= node);
     let tops = if behind { values } else { tree.tops() };

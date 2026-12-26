@@ -21,8 +21,6 @@ to 30, and its work comes as issues of the kind `engine`.
 
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
-- what `check` lists as unfinished, the holes with their types and the cases that lack, and that outside of `:develop` no
-  output hangs on them (HOLE-02, MATCH-08; #862);
 - the machines of `states` (`94-states`; #812), a `Timeline` (`95-timeline`; #813), lettering (`96-lettering`; #828)
   and stereo (`97-stereo`; #829);
 - a swap that gives a raster in a cell another size (`69-swap`, SWAP-64; #847), and what a `Moved` or a `Keep` tells a
@@ -428,6 +426,11 @@ The program goes through these steps, and the first reason that comes up counts:
    text, for `holes` at a `_` in a declaration, and for `native operator` at the name of one that a `defnative`
    declares, whether something calls it or not. Every other one is computed, and beside a `_` in an expression what
    does not need it (HOLE-01).
+8. What is unfinished in a program, `fugator::unfinished` lists beside the findings, also where one of them is an error
+   (HOLE-02): each hole with what its place expects, and each `match` and `xfade` with the cases that it has no branch
+   for (MATCH-06, FADE-12). For this list the checker looks once more (`src/check/listed.rs`): a hole has then the type
+   that its place expects, as a `raise` does. Of a part of a declaration that is no expression, such as the number behind
+   `:port`, it says only that, as no rule gives it a type. Where it cannot say what a hole expects, it says why.
 
 ### Parts that it lacks, and faults of the model
 
@@ -488,12 +491,19 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   `every-when` for one that has nothing left to see where it has seen the last entry of only one of the two, such an
   `if` or what is around the `cond` (COND-07, ENTER-08; all #752).
 
+In the list of what is unfinished the engine stops for these reasons only at what it does not know: a program with such a
+part has no list, and one with a fault of the model at a hole says that at this hole. So it is at a hole behind the
+`:resize` of a `prev` and behind the `:size` of an island (RASTER-67, RASTER-70), and at one in a call that has another
+one at its head (HOLE-03): of the first two the model says that they may be of any type, of the last what the place of the
+call expects (all #876).
+
 Some reasons have no line, although beyond the compared programs the engine meets them where the model gives a
 verdict: `no line of a script`, where the model never comes to the script; `unicode`, where a newer Python
 than 3.11 runs the model, which needs no issue as long as `.github/workflows/engine.yml` judges with 3.11, and
 at a letter of the scripts of India and its neighbours in the pattern of a `format-time`, where the engine
 does not tell letters from marks (TIME-46, #745); `a lamp that does not hold first` (#895), where a program is to
-play, as the comparison does not see what goes out as light; and the limits of the engine, below.
+play, as the comparison does not see what goes out as light; and the limits of the engine, below. And `what goes out hangs
+on something unfinished` is no part that is missing: outside of `develop` the engine has to say so ("In which mode").
 
 ### What nobody knows yet
 
@@ -542,7 +552,7 @@ A short program can ask for more than any computer does, so there are limits (AD
 | `larger sizes than the engine counts` | a side beyond what 32 bits hold, a raster of more than 33 554 432 texels, or rasters of more than 134 217 728 in a tick, where one with more than the four numbers of a colour counts for as many as they fill |
 | `more messages than the engine keeps` | more than 1 048 576 messages on their way, or messages that hold more than 4 194 304 plain values together |
 | `more events than an Int counts`, `later events than the engine counts`, `longer times than the engine counts`, `faster clocks than the engine counts` | numbers of events, offsets, times and clocks beyond what the engine holds |
-| `larger types than the engine counts` | types that hold one another more than 64 deep, one that the text writes in a signature, a field or a case more than 8 deep, or the type of a cell that a swap compares more than 16 deep or of more than 256 parts; one of more than 16 deep where a value is shown, sent or compared that holds one of the GPU; more steps through the types of a program than 16 777 216 |
+| `larger types than the engine counts` | types that hold one another more than 64 deep, one that the text writes in a signature, a field or a case more than 8 deep, or the type of a cell that a swap compares more than 16 deep or of more than 256 parts; one of more than 16 deep where a value is shown, sent or compared that holds one of the GPU, or of more than 4096 characters where a hole expects it; more steps through the types of a program than 16 777 216 |
 | `more findings than the engine counts` | more than 10 000 findings on state (PURE-09) or bodies that the GPU bodies reach (GPU-25), more than 65 536 calls to follow to the types with which methods are called (IFACE-11), or more than 200 methods each in the body of the one before (INCR-18) |
 | `rewrites that write too much` | what `prev … :reset` and `hold-when` stand for has 1 048 576 nodes more than the text, as a start value stands twice behind `:reset`, and doubles with each one in the start value of another |
 | `more calls than the hints follow` | the hints of `reset-when` and `every-when` go through more than 67 108 864 nodes |
@@ -600,7 +610,9 @@ src/collection.rs     the operations over collections and what each takes
 src/library.rs        the names of the library over numbers, Bool, vectors and colours, and those over
                       values of any type, such as an Option, and how many arguments each takes
 src/text.rs           the functions over text, the pattern of a format, and the text of a number
-src/check/            the checker of types, and all findings together
+src/check/            the checker of types, and all findings together; in listed.rs what is unfinished, and in
+                      hanging.rs whether something that goes out hangs on it
+src/unfinished.rs     what a program still lacks, for whoever shows it
 src/exact.rs          sin, exp, pow and their like, rounded exactly
 src/noise.rs          the noise at a place
 src/half.rs           a number in binary16, and the colours of a raster in it
@@ -787,9 +799,14 @@ overwritten, every other one stays. With `--json` its answer is data instead of 
 the names that the model uses over MCP (`model/mcp_server.py`):
 
 ```
-{"findings": [{"code", "file", "line", "error"}], "ticks": [{"value", "effects", "picture", "no_picture"}],
- "stops", "where": {"word", "file", "line"}}
+{"findings": [{"code", "file", "line", "error"}], "unfinished": [{"file", "line", "text"}], "unlisted",
+ "ticks": [{"value", "effects", "picture", "no_picture"}], "stops", "where": {"word", "file", "line"}}
 ```
+
+- `unfinished` stands only where the program lacks something: each hole with what its place expects, in the order of the
+  text, and then each `match` and `xfade` with the cases for which it has no branch (HOLE-02). As text these are lines
+  such as `unfinished  line 2: _, expected: Int` and `unfinished  line 3: match lacks (Wild)`. Where the engine computes a
+  program but cannot list that, `unlisted` says why.
 
 - `picture` stands only where one was written, and `no_picture` only where `--pictures` asks for one and the
   value is none: it says why, such as that the texels are `Int`. As text that is one line, `picture  none from
@@ -1090,17 +1107,23 @@ plays what the program gives to an `AudioOut` and hears what an `AudioIn` does. 
 #### In which mode
 
 `--mode` says whether someone works on the program, `develop`, or whether it is a `rehearsal`, a `show` or an
-`installation`; without it `develop` holds. As yet two things hang on it:
+`installation`; without it `develop` holds. As yet three things hang on it:
 
+- Only in `develop` something may go out that hangs on what is unfinished, on a hole or on a `match` or an `xfade` that
+  lacks a case (MATCH-08). Elsewhere such a program does not begin, and such a version does not take the place of the one
+  that plays: `what goes out hangs on something unfinished`, with the word and the line of the first. The text alone
+  decides that, before the first tick and whichever branch a tick takes (`src/check/hanging.rs`): from what a value is
+  computed that goes to an output, a device, a port or a `Stored`, and what decides whether it goes there. What stands
+  under a name that nobody reads or in an operator that nothing calls may be unfinished in every mode, and so may the
+  value of `main`, which goes to no output by itself.
 - In `show` and `installation` a file or a folder is read anew only with `:watch true`, elsewhere unless `:watch false`
   stands there (FILE-66, FILE-67).
 - In `develop` a picture stays on the wall until another one comes. Elsewhere it goes to what stands behind its
   `:fallback`, and in an `installation` without one after 30 seconds to black (FALLBACK-09). Only the window has a wall
   ([window/](window/README.md)): what `--pictures` writes and what a tick gives is what the program gives.
 
-A lamp follows its `:fallback` in every mode (FALLBACK-10). Of what else hangs on a mode, two things are not
-there yet: elsewhere than in `develop` nothing unfinished may reach an output (MATCH-08; #862), and a lost GPU is opened
-again (GPU-87), where the engine stops now in every mode.
+A lamp follows its `:fallback` in every mode (FALLBACK-10). Of what else hangs on a mode, one thing is not there yet: a
+lost GPU is opened again (GPU-87), where the engine stops now in every mode.
 That a note ends when nothing comes any more (FALLBACK-13) comes once the engine opens a `MidiOut` itself (#883).
 
 #### Changing it while it plays

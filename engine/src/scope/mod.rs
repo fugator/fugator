@@ -123,6 +123,7 @@ pub(crate) use cond::Cases;
 pub(crate) use defop::{Declared, Defop};
 pub(crate) use device::{SOUND_TYPES, Status};
 pub(crate) use draw::{Drawing, FIELDS_OF_A_CAMERA, Geometry, Says};
+pub(crate) use effect::top_of;
 pub(crate) use events::{Elsewhere, Shown};
 pub(crate) use gpu::{GpuBody, makes_a_collection, most};
 pub(crate) use interface::{Common, Interface, Variable};

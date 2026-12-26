@@ -718,6 +718,7 @@ impl Checker<'_, '_> {
         let types = &self.scoped.types;
         let element = |of: &Option<Declared>| of.clone().filter(|of| of.can_be_sent(types));
         let stays = self.what_stays();
+        let hanging = self.hanging();
         Checked {
             findings,
             unstated: self.unstated,
@@ -760,6 +761,7 @@ impl Checker<'_, '_> {
             with_values: std::mem::take(&mut self.sequences.with_values),
             open_numbers,
             seen,
+            hanging,
         }
     }
 }

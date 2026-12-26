@@ -14,8 +14,9 @@ use crate::light::Falls;
 use crate::lighting::Devices;
 use crate::media::Played;
 use crate::message::words;
+use crate::mode::Mode;
 use crate::osc::Message;
-use crate::picture::{NO_RASTER, Picture};
+use crate::picture::{NO_RASTER, NO_VALUE, Picture};
 use crate::play::{
     self, Change, Contents, Host, Incoming, New, Peripheral, Sent, Unreadable, begins_at,
 };
@@ -277,7 +278,7 @@ fn shown(
         let output = screen.shows.as_ref().map(|(name, _)| name.clone());
         let is_new = is_new || output.is_none();
         let given = screen.shows.as_ref().map(|(_, picture)| picture.clone());
-        let nothing = || Err("the program has no value".to_string());
+        let nothing = || Err(NO_VALUE.to_string());
         match given.unwrap_or_else(|| value.map_or_else(nothing, Picture::try_from)) {
             Ok(picture) => {
                 shown.given = is_new.then(|| output.unwrap_or_else(|| "main".to_string()));
@@ -668,6 +669,10 @@ impl Stage<'_, '_, '_> {
 }
 
 impl Host for Stage<'_, '_, '_> {
+    fn mode(&self) -> Mode {
+        self.project.mode()
+    }
+
     fn begins(&mut self, findings: &[Finding]) {
         let missing = missing_files(self.project, self.performance.size, &mut self.disk);
         let findings = all_placed(self.project, findings, &missing);
@@ -1012,10 +1017,10 @@ impl Placed {
 }
 
 impl Shown {
-    /// Who has not asked for a picture sees by the value itself that it is no raster.
+    /// Who has not asked for a picture sees by the value itself that it is no raster, or that there is none.
     pub(crate) fn hide_no_raster(&mut self) {
-        let is_seen = self.value.is_none() || self.no_picture.as_deref() == Some(NO_RASTER);
-        self.no_picture.take_if(|_| is_seen);
+        self.no_picture
+            .take_if(|why| [NO_RASTER, NO_VALUE].contains(&why.as_str()));
     }
 
     fn entries(&self) -> Vec<(&'static str, Json)> {

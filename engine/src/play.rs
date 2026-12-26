@@ -33,6 +33,7 @@ pub use crate::light::Falls;
 use crate::media::Played;
 use crate::medium::Medium;
 use crate::message::Heard;
+use crate::mode::Mode;
 use crate::osc::Message;
 use crate::port::Load;
 use crate::read::apart;
@@ -48,6 +49,11 @@ use crate::{
 /// The reason to stop at a program with lines `;; ===`: when it changes to the next version, a
 /// rehearsal says by its ticks. It is no reason of the list of the comparison, which only rehearses.
 pub const VERSIONS: &str = "a program of several versions is only rehearsed";
+
+/// The reason not to perform a program, or not to go over to a version: something that it gives to the outside hangs on
+/// a hole, or on a form that lacks a case, and only in `develop` that may be (MATCH-08). It is no reason of that list
+/// either: a rehearsal of a script has no mode.
+pub const UNFINISHED: &str = "what goes out hangs on something unfinished";
 
 /// Another version of the program that plays.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,6 +157,11 @@ pub struct Peripheral {
 
 /// What stands around a program that plays: it has the clock, and it knows what happens outside.
 pub trait Host {
+    /// The mode in which the program performs.
+    fn mode(&self) -> Mode {
+        Mode::Develop
+    }
+
     /// The program has no error, only these hints, and begins now.
     fn begins(&mut self, findings: &[Finding]);
 
@@ -246,7 +257,7 @@ pub fn play(
     device: Option<&mut (dyn Device + 'static)>,
     host: &mut dyn Host,
 ) -> Outcome {
-    let size = program.size;
+    let (size, mode) = (program.size, host.mode());
     let (texts, pairs, modules) = (Shelf::new(), Shelf::new(), Shelf::new());
     let mut names = Vec::new();
     // The program, or the version that comes after another one, with its findings.
@@ -267,12 +278,16 @@ pub fn play(
         let read = read.with_pairs_apart(pairs);
         let program = modules.keep(module::read(text, &read, None).map_err(nothing)?);
         let version = crate::version(text, &read, program, size, Some(&mut names));
-        let version = version.map_err(|of| crate::stop(of, Vec::new()))?;
+        let mut version = version.map_err(|of| crate::stop(of, Vec::new()))?;
         let mut findings = version.checked.findings.clone();
         if let Some(before) = before {
             findings.extend(crate::renamed([before, &version]).map_err(nothing)?);
         }
         let findings = crate::passed(std::slice::from_ref(&version), findings)?;
+        if let Some(node) = version.checked.hanging.filter(|_| mode != Mode::Develop) {
+            version.scoped.stops_at(node, UNFINISHED);
+            return Err(crate::stop(version.stopped(UNFINISHED), findings));
+        }
         Ok((version, findings))
     };
     let (version, findings) = match load(program.text.to_string(), None) {
