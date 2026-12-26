@@ -1216,10 +1216,10 @@ UNDONE = []               # functions({cell of A: the cell of B that takes it ov
 def swap(s, trees, confirm):
     """The swap to the program after the tick of main that the line names. Where the text does not show whether a pool lies on
     the GPU, it goes through it for both, and stops where that makes a difference (box pool-domains)."""
-    UNSEEN[:] = [False]
+    UNSAID[:] = [False]
     new = version_after(s, trees, confirm)
-    if len(UNSEEN) > 1:
-        line, UNSEEN[:] = UNSEEN[1], [True]
+    if len(UNSAID) > 1:
+        line, UNSAID[:] = UNSAID[1], [True]
         other = version_after(s, trees, confirm)
         if (new and new.cells) != (other and other.cells):
             raise Unspecified('pool-domains', f'der Pool in Zeile {line} kann auf der CPU oder der GPU liegen')

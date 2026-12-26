@@ -366,7 +366,7 @@ def within_gpu_body(place, side):
     return any('gpu-pool' in known(n, kinds_in(n, side.facts), side.facts) for n in map(side.nodes.get, loops))
 
 
-UNSEEN = [False]          # whether a pool whose side the text does not show lies on the GPU; and the lines where a swap asked (swap)
+UNSAID = []               # while a swap runs: whether a pool whose side the text does not show lies on the GPU; and the lines where it asked (swap)
 
 
 def gives_gpu(node, calls, side):
@@ -375,8 +375,8 @@ def gives_gpu(node, calls, side):
     if getattr(typ, 'name', '') == 'Pool':
         there = [pool_on_gpu(n, typing(side.facts)) for n, _ in pool_sources(node, calls, side, [])]
         if None in there:
-            UNSEEN.append(node.line)
-        return all(UNSEEN[0] if on is None else on for on in there)
+            UNSAID.append(node.line)
+        return all(UNSAID[0] if on is None else on for on in there)
     return bool(shape(typ))
 
 
