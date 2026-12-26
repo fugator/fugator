@@ -466,6 +466,26 @@ Welche Instanz eine Methode in einer solchen Funktion nimmt, sagt der Operator, 
   (every-when (= t 1) (h t)))
 ```
 
+Kommt der Körper zweimal durch denselben Operator und nimmt eine Methode darin beim zweiten Mal eine andere Instanz ([[IFACE-11]]), zählt auch die:
+
+```fuga clean value=1,1,1,40,40
+(definterface Macht [t] (macht [(k t)] -> (Fn [Int] Int)))
+(instance Macht Int (macht [k] (fn [x] (* 1 x))))
+(instance Macht Float (macht [k] (geb 1)))
+(defop geb [(k s)] -> (Fn [Int] Int) :where [(Macht s)] (macht k))
+(let [t (+ (prev t 0) 1)
+      h (geb 1.0)]
+  (every-when (= t 1) (h t)))
+;; === swap 3
+(definterface Macht [t] (macht [(k t)] -> (Fn [Int] Int)))
+(instance Macht Int (macht [k] (fn [x] (* 10 x))))
+(instance Macht Float (macht [k] (geb 1)))
+(defop geb [(k s)] -> (Fn [Int] Int) :where [(Macht s)] (macht k))
+(let [t (+ (prev t 0) 1)
+      h (geb 1.0)]
+  (every-when (= t 1) (h t)))
+```
+
 Ruft ein Operator sich selbst auf, kann jede Runde einem Parameter geben, was in der vorigen ein anderer hatte. Hier kommt die letzte Funktion erst in der fünften Runde an den ersten Platz:
 
 ```fuga clean value=1,1,1,40,40
@@ -480,6 +500,24 @@ Ruft ein Operator sich selbst auf, kann jede Runde einem Parameter geben, was in
 (let [t (+ (prev t 0) 1)
       f (fn [x] x)]
   (every-when (= t 1) (dreh 4 f f f f (fn [x] (* 10 x)) t)))
+```
+
+Auf keinem Weg durch die drei Aufrufe kommt hier `u` an einen Parameter, und der Körper läuft nicht noch einmal:
+
+```fuga clean value=4,4,4,4,4
+(defop w [(n Int) (a (Fn [Int] Int)) (b (Fn [Int] Int))] -> Int
+  (if (< n 1) (a 1) (+ (+ (w (- n 1) b a) (w (- n 1) a b)) (w (- n 1) a a))))
+(let [t (+ (prev t 0) 1)
+      i (fn [x] x) 
+      u (fn [x] (* 1 x))]
+  (every-when (= t 1) (+ t (w 1 i i))))
+;; === swap 3
+(defop w [(n Int) (a (Fn [Int] Int)) (b (Fn [Int] Int))] -> Int
+  (if (< n 1) (a 1) (+ (+ (w (- n 1) b a) (w (- n 1) a b)) (w (- n 1) a a))))
+(let [t (+ (prev t 0) 1)
+      i (fn [x] x) 
+      u (fn [x] (* 10 x))]
+  (every-when (= t 1) (+ t (w 1 i i))))
 ```
 
 Gibt er dabei nie eine Funktion, ruft der Körper keine auf, die sich ändert:

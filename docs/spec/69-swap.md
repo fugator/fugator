@@ -1023,8 +1023,9 @@ def calls_it(param, facts, seen=()):
 
 def functions_at(p, side, seen=()):
     """The code of the function that the expression at this place of the run gives, or nothing where it gives none."""
-    facts, q, node, here = side.facts, written(p), side.nodes[written(p)], beside_calls(p, side)
-    if here in seen:
+    facts, q, node = side.facts, written(p), side.nodes[written(p)]
+    here = beside_calls(p, side), told_apart(types_at(p, side.program), side.program)
+    if here in seen or comes_again(p, side):
         return []
     at = lambda place: functions_at(place, side, (*seen, here))
     if is_call(node) and node.items[0].text == 'fn':
@@ -1069,15 +1070,18 @@ def call_around(p, form):
 
 def beside_calls(p, side):
     """The written place, and the calls on the way to it that hand on a function: what a call gives its parameter, another
-    may give otherwise. A defop that calls itself comes to an end: a way that leads through one call more often than it hands
-    on functions brings its parameters nothing that did not come to them before, and is told without its first round."""
-    q, around, hands = written(p), p[:len(p) - len(written(p))], handing_on(side.facts)
-    calls = [i for i, step in enumerate(around) if step == AT and written(p[:i]) in hands]
-    for i, j in itertools.combinations(calls, 2):
-        if written(p[:i]) == written(p[:j]) and [written(p[:k]) for k in calls].count(written(p[:i])) > hands.count(written(p[:i])):
-            return beside_calls(p[:i] + p[j:], side)
+    may give otherwise."""
+    around = p[:len(p) - len(written(p))]
     ways = [around[-1].function, around[-1].caller] if around and isinstance(around[-1], Called) else [around[:-1]]
-    return q, *(beside_calls(way, side) for way in ways if way and (written(way) in hands or way is not ways[-1]))
+    return written(p), *(beside_calls(way, side) for way in ways if way and (written(way) in handing_on(side.facts) or way is not ways[-1]))
+
+
+def comes_again(p, side):
+    """Does the way to this place lead so often through one defop or method that hands on functions to itself that they
+    came to each of its parameters before? A round brings one from one parameter to another, or a new one to the first."""
+    hands, calls = handing_on(side.facts), [i for i, step in enumerate(p) if step == AT and written(p[:i]) in handing_on(side.facts)]
+    into = [next(f.path for f in functions(side.facts) if f.items[0].text != 'fn' and lies_in(p[i + 1:], f.path)) for i in calls]
+    return any(into.count(form) > hands.count(written(p[:i])) + 1 for i, form in zip(calls, into))
 
 
 def handing_on(facts):
@@ -1104,11 +1108,12 @@ def code_at(places, side, read=lambda node, body: node):
 
     def calls(p):
         here = [place_beside(p, q) for q in side.nodes if lies_in(q, written(p))]
-        return ([(written(q), f) for q in here for f in functions_at(q, side) if written(f) != written(q) and is_called(written(q), facts)]
-                + [(call.path, f) for call, defop in named_calls(facts) if lies_in(call.path, written(p)) for b, e in params_given(call, defop, facts)
-                   if lies_in(e.path, defop.path) and calls_it(b, facts) for f in functions_at(place_beside(p, call.path) + (AT,) + e.path, side)]
-                + [(call.path, place_beside(p, call.path) + (AT,) + defop.path) for call, defop in operator_calls(facts) if lies_in(call.path, written(p))]
-                + [(use.path, place) for use, place in instances_taken(p, side.program) if is_call(use)])
+        found = ([(written(q), f) for q in here for f in functions_at(q, side) if written(f) != written(q) and is_called(written(q), facts)]
+                 + [(call.path, f) for call, defop in named_calls(facts) if lies_in(call.path, written(p)) for b, e in params_given(call, defop, facts)
+                    if lies_in(e.path, defop.path) and calls_it(b, facts) for f in functions_at(place_beside(p, call.path) + (AT,) + e.path, side)]
+                 + [(call.path, place_beside(p, call.path) + (AT,) + defop.path) for call, defop in operator_calls(facts) if lies_in(call.path, written(p))]
+                 + [(use.path, place) for use, place in instances_taken(p, side.program) if is_call(use)])
+        return [(call, place) for call, place in found if not comes_again(place, side)]
     return Code(places, lambda p: text_of(read(side.nodes[written(p)], place_beside(p, ()))), calls, side.program, lambda p: beside_calls(p, side))
 
 
