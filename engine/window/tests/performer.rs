@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use fugator::Size;
+use fugator::{Size, Value};
 use fugator::command::{self, Opened, Opens, State, Told, in_short};
 use fugator::files::Watched;
 use fugator::kernel::{Device, Given, Kernel, Outside, Refusal};
@@ -176,6 +176,37 @@ fn a_saved_file_comes_in() {
     performance.until(|_, latest| latest.is_some());
     assert!(!performance.told(|of| matches!(of, Told::Stops(_))));
     assert!(performance.closed().contains(";; === swap"));
+}
+
+/// With each tick comes what the program holds, and which of the versions that were told about it does.
+#[test]
+fn what_it_holds_comes_with_the_tick() {
+    let program = "(defenum Weg (Hier) (Dort))
+(let [weg (states (Hier) ((Hier) (to (Dort) :after 0.05)))] (match weg ((Hier) 0) ((Dort) 1)))";
+    let mut performance = Performance::of("holds", program);
+    let case = |of: &Latest| match &of.held[..] {
+        [held] => match &held.state {
+            Value::Case { name, .. } => (held.at, name.clone()),
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    };
+    let is_in = |latest: Option<&Latest>, name: &str, version: usize| {
+        latest.is_some_and(|of| of.version == version && case(of).1 == name)
+    };
+    let first = performance.until(|_, latest| is_in(latest, "Dort", 1));
+    let place = |text: &str| text.find("(states").unwrap();
+    assert_eq!(case(&first.unwrap()).0, place(program));
+    // The next one takes the state over and stands farther down.
+    let next = format!("\n\n{program}");
+    performance.saves(&next);
+    let second = performance
+        .until(|_, latest| is_in(latest, "Dort", 2))
+        .unwrap();
+    assert_eq!(case(&second).0, place(&next));
+    let versions = performance.news.iter().filter(|of| of.is_another_version());
+    assert_eq!(versions.count(), 2);
+    performance.closed();
 }
 
 /// Where the first program has an error, the next one that is saved begins, and only that is recorded.

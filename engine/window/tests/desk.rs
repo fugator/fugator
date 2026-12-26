@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
 use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told};
 use fugator::picture::Picture;
+use fugator::play::Held;
 use fugator::project::{File, Project};
 use fugator::{Size, Texels, Value};
 use fugator_window::areas::Areas;
@@ -40,6 +41,8 @@ struct Table {
     areas: Areas,
     texts: Vec<(String, Rect)>,
     pictures: Vec<Rect>,
+    /// The words of its graph.
+    graph: Vec<(String, Rect)>,
 }
 
 impl Table {
@@ -70,6 +73,7 @@ impl Table {
             areas: Areas::default(),
             texts: Vec::new(),
             pictures: Vec::new(),
+            graph: Vec::new(),
         };
         table.settles();
         table
@@ -87,9 +91,11 @@ impl Table {
         });
         self.texts.clear();
         self.pictures.clear();
+        self.graph.clear();
         let graph = self.desk.sheet().place();
         for of in &output.shapes {
             if Some(of.clip_rect) == graph {
+                texts(&of.shape, &mut self.graph);
                 continue;
             }
             texts(&of.shape, &mut self.texts);
@@ -663,6 +669,45 @@ fn the_graph_is_that_of_what_performs() {
     table.desk.hears(News::Begins(project("(tan 0.5)")));
     table.settles();
     assert_eq!(nodes(&table), [false, false, true]);
+}
+
+/// What a program holds lights in the graph of that version of it and in no other: not in the one before, which the tick
+/// may outrun, nor in the one behind it.
+#[test]
+fn what_holds_lights_in_its_own_version() {
+    let program = "(states (Hier) ((Hier) (to (Dort) :after 2.0)))";
+    let mut table = Table::new(program);
+    let tick = |version: usize| Latest {
+        number: 2,
+        shown: Shown {
+            value: None,
+            effects: Vec::new(),
+            picture: None,
+            no_picture: None,
+        },
+        picture: None,
+        late: 0,
+        held: vec![Held {
+            at: 0,
+            state: Value::Case {
+                name: "Dort".to_string(),
+                payload: Vec::new(),
+            },
+            time: Duration::from_secs(1),
+            taken: None,
+        }],
+        version,
+    };
+    let mut lights = |table: &mut Table, version: usize| {
+        table.desk.takes(&tick(version));
+        table.frame(Vec::new());
+        table.graph.iter().any(|(word, _)| word.contains("Dort"))
+    };
+    assert!(lights(&mut table, 1));
+    table.is_told(swapped(&program.replace("2.0", "3.0")));
+    assert!(!table.graph.iter().any(|(word, _)| word.contains("Dort")));
+    assert!(!lights(&mut table, 1) && !lights(&mut table, 3));
+    assert!(lights(&mut table, 2));
 }
 
 /// What one does at the graph asks the program for nothing, and it is an area like any other.

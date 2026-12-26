@@ -9,8 +9,10 @@ use egui::{
     Color32, CursorIcon, Event, Frame, Key, Modifiers, MouseWheelSource, MouseWheelUnit,
     PointerButton, Pos2, RawInput, Rect, Shape, TouchPhase, Vec2,
 };
+use fugator::Value;
 use fugator::graph::Places;
 use fugator::graph::look::{CHOSEN, Colour};
+use fugator::play::Held;
 use fugator::project::{File, Project};
 use fugator_window::sheet::Sheet;
 
@@ -797,7 +799,63 @@ fn a_node_opens_at_its_sign() {
     }
 }
 
-/// So does a `Timeline`, which is its text as long as it is closed.
+/// What the program holds is seen in its node, closed or open, and goes with it in the hand. With the next version it is
+/// gone until that says what it holds.
+#[test]
+fn the_state_that_holds_is_seen() {
+    let program = "\
+(let [first (states (Aus) ((Aus) (to (Standby) :after 2.0)))
+      then (sin 0.5)]
+  (list first then))";
+    let mut table = Table::new(program);
+    let case = |name: &str| Value::Case {
+        name: name.to_string(),
+        payload: Vec::new(),
+    };
+    let held = |name: &str| Held {
+        at: program.find("(states").unwrap(),
+        state: case(name),
+        time: Duration::from_millis(1500),
+        taken: None,
+    };
+    assert!(!table.shows("1.5 s"));
+    table.sheet.runs(vec![held("Standby")]);
+    table.frame(Vec::new());
+    let is_seen = |table: &Table, word: &str| {
+        let mut words = table.words.iter().filter(|(of, _)| of.contains(word));
+        let (Some((_, at)), None) = (words.next(), words.next()) else {
+            panic!("{word} is not there once in {:?}", table.words);
+        };
+        assert!(table.node("states").contains_rect(*at), "{word}");
+        *at
+    };
+    let at = is_seen(&table, "Standby");
+    is_seen(&table, "1.5 s");
+    // In the hand it goes along.
+    let from = table.node("states").left_top() + Vec2::new(12.0, 10.0);
+    table.frame(vec![Event::PointerMoved(from)]);
+    table.frame(vec![button(from, true)]);
+    let by = Vec2::new(60.0, 40.0);
+    table.frame(vec![Event::PointerMoved(from + by)]);
+    table.frame(Vec::new());
+    let moved = table.words.iter().find(|(of, _)| of.contains("Standby"));
+    let (_, moved) = moved.expect("it is still seen");
+    assert!(is_there(*moved, at.translate(by)), "{at:?} {moved:?}");
+    table.frame(vec![button(from + by, false)]);
+    table.settles();
+    // Open, the box of the state says it, and that of another one does when that holds.
+    table.clicks(table.sheet.opener_of("states").expect("a sign"));
+    let places = ["Standby", "Aus"].map(|name| {
+        table.sheet.runs(vec![held(name)]);
+        table.frame(Vec::new());
+        is_seen(&table, "1.5 s")
+    });
+    assert!(places[0].top() > places[1].bottom(), "{places:?}");
+    table.has(&program.replace("2.0", "3.0"));
+    assert!(table.shows("Standby") && !table.shows("1.5 s"));
+}
+
+/// A `Timeline` opens and closes as well, which is its text as long as it is closed.
 #[test]
 fn a_timeline_opens_at_its_sign() {
     let program = "\

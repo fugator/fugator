@@ -250,12 +250,17 @@ pub(super) fn of(node: &Node) -> Face {
         right = right.max(EDGE + width);
         face.shown = Some((at, shown));
     }
-    if let Some(Inside::States(machine)) = node.opens.as_ref().filter(|_| !node.is_open) {
-        y += SMALL_LINE;
+    // One that holds nothing of which the text says something has nothing to say.
+    if let Some(Inside::States(machine)) = &node.opens
+        && !(machine.states.is_empty() && machine.lines.is_empty())
+    {
         let longest = machine.longest_state().min(LONGEST_STATE) + LONGEST_TIME;
         right = right.max(EDGE + longest as f64 * SMALL);
-        let x = EDGE;
-        face.state = Some(Point { x, y: y - 4.0 });
+        if !node.is_open {
+            y += SMALL_LINE;
+            let x = EDGE;
+            face.state = Some(Point { x, y: y - 4.0 });
+        }
     }
     if node.opens.is_some() {
         right += OPENER;
