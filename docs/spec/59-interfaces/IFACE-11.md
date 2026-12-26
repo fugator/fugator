@@ -134,6 +134,27 @@ Ebenso in jedem Element eines `for-each` im Körper, auch in einem inneren und �
 (alle [1.0 2.0])
 ```
 
+Ruft ein solcher `defop` sich selbst auf, legt auch das den Typ fest: Im inneren Aufruf von `g` steht an `t` ein `Bool`, und der Wert ist 2:
+
+```fuga clean value=2
+(definterface N [t] (m [(a t)] -> Int))
+(instance N Float (m [a] 1))
+(instance N Bool (m [a] 2))
+(defop g [(x t) (n Int)] -> Int :where [(N t)] (if (< n 1) (m x) (g true (- n 1))))
+(g 1.5 1)
+```
+
+Ebenso, wenn er sich über einen anderen aufruft. `g` gibt `h` ein `Bool`, `h` gibt `g` ein `Float`, und der Letzte rechnet:
+
+```fuga clean value=[1|20|1|20]
+(definterface N [t] (m [(a t)] -> Int))
+(instance N Float (m [a] 1))
+(instance N Bool (m [a] 2))
+(defop g [(x t) (n Int)] -> Int :where [(N t)] (if (< n 1) (m x) (h true (- n 1))))
+(defop h [(x t) (n Int)] -> Int :where [(N t)] (if (< n 1) (* 10 (m x)) (g 1.5 (- n 1))))
+[(g 1.5 0) (g 1.5 1) (g true 2) (g true 3)]
+```
+
 Fehlt die Instanz für den Typ, den der Aufruf eines solchen `defop` festlegt, fehlt sie seiner Methode; das ist ebenso `E-TYP-12`, am Aufruf:
 
 ```fuga finding=E-TYP-12@4
