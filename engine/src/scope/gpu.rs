@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use super::{Given, Kinds, Role, Scoped, Walk};
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
+use crate::meant::not_chosen;
 use crate::read::Tree;
 
 /// A body that computes on the GPU, or one that such a body reaches.
@@ -31,17 +32,35 @@ impl Walk<'_, '_> {
         let is_there = |role: &Role| match role {
             Role::Generate { .. } => true,
             Role::Draw(drawing) => drawing.bodies().next().is_some(),
-            Role::Pool { kind, .. } => kind.on_the_gpu,
-            Role::Miscalled {
-                gives: Given::Pool { on_the_gpu, .. },
+            Role::Pool { side, .. }
+            | Role::Miscalled {
+                gives: Given::Pool { side, .. },
                 ..
-            } => *on_the_gpu,
+            } => *side == Kinds::GPU_POOL,
             _ => false,
         };
         if self.out.roles.iter().any(is_there) {
             // Before the types are known, each `for-each` counts as if its body gave a value.
             let kinds = super::kinds(self.tree, &self.out, |_| true);
-            self.out.in_written_bodies = self.out.inside(&self.out.written_bodies(&kinds));
+            self.out.may_be_on_the_gpu = self.out.inside(&self.out.written_bodies(&kinds));
+        }
+        // An operator that is not chosen yet may make a GPU body of what it gets (FIND-17).
+        let not_chosen = not_chosen(self.tree, &self.out);
+        let is_given = |node: usize| {
+            self.tree
+                .parent(node)
+                .is_some_and(|up| not_chosen.contains(&up))
+        };
+        let functions = self.out.roles.iter().enumerate();
+        let functions = functions.filter(|(_, role)| matches!(role, Role::Fn { .. }));
+        for node in functions
+            .map(|(node, _)| node)
+            .filter(|&node| is_given(node))
+        {
+            self.out
+                .may_be_on_the_gpu
+                .resize(self.out.roles.len(), false);
+            self.out.may_be_on_the_gpu[node..self.out.ends[node]].fill(true);
         }
     }
 }
@@ -72,20 +91,48 @@ impl Scoped {
     /// what the body of a `for-each` over a pool there computes, and what stands in the slots of a drawing that
     /// compute for each vertex and each pixel (DRAW-31, DRAW-32, DRAW-59). Of each collection these are the kinds.
     pub(crate) fn written_bodies(&self, kinds: &[Kinds]) -> Vec<usize> {
+        let written = self.written_kernels(kinds).into_iter();
+        written.map(|(_, body)| body).collect()
+    }
+
+    /// The same, each behind the call that it belongs to.
+    pub(crate) fn written_kernels(&self, kinds: &[Kinds]) -> Vec<(usize, usize)> {
         let mut written = Vec::new();
-        for role in &self.roles {
+        for (call, role) in self.roles.iter().enumerate() {
+            let mut has = |body: usize| written.push((call, body));
             match role {
-                Role::Generate { delegate, .. } => written.push(*delegate),
-                Role::Draw(drawing) => written.extend(drawing.bodies()),
+                Role::Generate { delegate, .. } => has(*delegate),
+                Role::Draw(drawing) => drawing.bodies().for_each(has),
                 Role::ForEach { pairs, body, .. }
                     if kinds[pairs[0].1].only() == Some(Kinds::GPU_POOL) =>
                 {
-                    written.extend(body);
+                    body.iter().copied().for_each(has);
                 }
                 _ => {}
             }
         }
         written
+    }
+
+    /// Whether a hole stands where the loop at this node takes the number of its steps, or the most of them.
+    pub(crate) fn lacks_a_bound(&self, tree: &Tree<'_>, id: usize) -> bool {
+        let is_a_hole = |k| matches!(tree.leaf(k).map(leaf::kind), Some(Kind::Blank));
+        self.bounds_of(tree, id)
+            .into_iter()
+            .flatten()
+            .any(is_a_hole)
+    }
+
+    /// The number of steps of the loop at this node, and what stands behind its `:max`; nothing at what is no loop.
+    fn bounds_of(&self, tree: &Tree<'_>, id: usize) -> Option<Vec<usize>> {
+        let Role::Operation { of, args, options } = &self.roles[id] else {
+            return None;
+        };
+        if of.count().is_none() && *of != Operation::IterateUntil {
+            return None;
+        }
+        let steps = of.count().and_then(|k| args.get(k)).copied();
+        Some(steps.into_iter().chain(most(tree, options)).collect())
     }
 
     /// For each node whether it lies in one of these.
@@ -99,9 +146,10 @@ impl Scoped {
         inside
     }
 
-    /// Whether the node stands in a body that is written to compute on the GPU.
-    pub(crate) fn is_in_a_written_body(&self, node: usize) -> bool {
-        self.in_written_bodies.get(node) == Some(&true)
+    /// Whether the node stands in a body that is written to compute on the GPU, or in a `fn` of which an operator that is
+    /// not chosen yet may make one (FIND-17).
+    pub(crate) fn may_be_in_a_gpu_body(&self, node: usize) -> bool {
+        self.may_be_on_the_gpu.get(node) == Some(&true)
     }
 
     /// The bodies that what stands here calls, each with the line of the call: a `defop`, and a function that a
@@ -183,18 +231,12 @@ impl Scoped {
     /// Whether something is done here as often as a value says, or until one holds, and the text gives
     /// neither that number nor a `:max` as a number, nor a hole where one of them will stand. That it is an `Int`, the types say (GPU-69).
     pub(crate) fn is_an_endless_loop(&self, tree: &Tree<'_>, id: usize) -> bool {
-        let Role::Operation { of, args, options } = &self.roles[id] else {
-            return false;
+        let is_given = |k| {
+            let kind = tree.leaf(k).map(leaf::kind);
+            matches!(kind, Some(Kind::Number | Kind::Blank))
         };
-        if of.count().is_none() && *of != Operation::IterateUntil {
-            return false;
-        }
-        let steps = of.count().and_then(|k| args.get(k)).copied();
-        let mut bounds = steps.into_iter().chain(most(tree, options));
-        !bounds.any(|k| {
-            tree.leaf(k)
-                .is_some_and(|text| matches!(leaf::kind(text), Kind::Number | Kind::Blank))
-        })
+        let bounds = self.bounds_of(tree, id);
+        bounds.is_some_and(|bounds| !bounds.into_iter().any(is_given))
     }
 }
 

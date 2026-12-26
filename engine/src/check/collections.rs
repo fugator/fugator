@@ -6,7 +6,7 @@ use std::rc::Rc;
 use super::types::{ANY, BOOL, FLOAT, INT, Left, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
-use crate::collection::{Operation, PoolKind};
+use crate::collection::Operation;
 use crate::scope::{Declared, Dimensions, Holder, Parts, Role};
 
 impl Checker<'_, '_> {
@@ -414,8 +414,13 @@ impl Checker<'_, '_> {
             // Nothing says whether it lies on the GPU.
             return self.becomes(ANY, out, node);
         }
-        let on_the_gpu = self.types.has_sides(collection)
-            || self.types.name(collection) == Some(Name::Pool) && self.is_on_the_gpu(over);
+        let is_a_pool = self.types.name(collection) == Some(Name::Pool);
+        let side = is_a_pool.then(|| self.pool_on_the_gpu(over));
+        if side == Some(None) {
+            // It is one of the two, and a hole says which.
+            return self.holes.push(out);
+        }
+        let on_the_gpu = self.types.has_sides(collection) || side == Some(Some(true));
         let of = match on_the_gpu {
             true => self.types.raster(Dimensions::Zero, of),
             false => of,
@@ -461,7 +466,7 @@ impl Checker<'_, '_> {
         of: Option<&Declared>,
         capacity: usize,
         init: Option<usize>,
-        on_the_gpu: bool,
+        on_the_gpu: Option<bool>,
     ) -> Type {
         let written = self.args(id)[0];
         let element = match of {
@@ -470,13 +475,13 @@ impl Checker<'_, '_> {
                 self.soon(Later::FixedSize {
                     of: element,
                     node: written,
-                    on_the_gpu: Some(on_the_gpu),
+                    on_the_gpu,
                 });
                 element
             }
             None => {
-                // The type may still come (HOLE-05).
-                if !self.scoped.is_a_written_hole(self.tree, written) {
+                // The type may still come (HOLE-05); a call is none, whatever its head is.
+                if !self.tree.is_blank(written) {
                     self.report("E-TYP-03", self.line(written));
                 }
                 ANY
@@ -490,8 +495,8 @@ impl Checker<'_, '_> {
     }
 
     /// A pool holds values of a fixed size (COLL-15): on the GPU those that a texel can be, and an `Id`, which has
-    /// a finding of its own in a record (GPU-33), on the CPU a few more (COLL-73), in an `Option` too. Where it may lie
-    /// on either, only what neither holds is wrong (FIND-02): a value on the GPU counts there as the one in it.
+    /// a finding of its own in a record (GPU-33), on the CPU a few more (COLL-73), in an `Option` or a `Result` too. Where
+    /// it may lie on either, only what neither holds is wrong (FIND-02): a value on the GPU counts there as the one in it.
     pub(super) fn fixed_size(&mut self, of: Type, node: usize, on_the_gpu: Option<bool>) {
         let is_held = match on_the_gpu {
             // A `T` that is an `Id` itself has no other finding (GPU-84).
@@ -512,7 +517,8 @@ impl Checker<'_, '_> {
 
     /// Whether a pool on the CPU holds it.
     fn is_held_here(&self, of: Type) -> bool {
-        self.is_held(Holder::Pool, self.types.behind_options(of))
+        let held = self.types.behind_the_built_in(of);
+        held.into_iter().all(|of| self.is_held(Holder::Pool, of))
     }
 
     /// Whether this holds for a type, or for one of the types that a value of it holds, in the fields of
@@ -543,13 +549,5 @@ impl Checker<'_, '_> {
     /// A finding that comes for each place in a line.
     pub(super) fn found_there(&mut self, code: &'static str, line: u32) {
         self.there.push((line, code));
-    }
-
-    /// The side on which a pool of this kind lies.
-    pub(super) fn lies_there(kind: PoolKind) -> crate::scope::Kinds {
-        match kind.on_the_gpu {
-            true => crate::scope::Kinds::GPU_POOL,
-            false => crate::scope::Kinds::POOL,
-        }
     }
 }

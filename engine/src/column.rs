@@ -570,11 +570,9 @@ impl Data {
                 in_parts(&v.fields, lanes, of)
             }
             Data::Case(v) => v.payloads.iter().any(|(case, payload)| {
-                let of = match (of, parts) {
-                    // Of its cases one has a payload.
-                    (Some(Declared::Option(of)), _) => Some(slice::from_ref(&**of)),
-                    (_, Some(Parts::Enum(cases))) => cases.get(*case).map(Vec::as_slice),
-                    _ => None,
+                let of = match parts {
+                    Some(Parts::Enum(cases)) => cases.get(*case).map(Vec::as_slice),
+                    _ => of.and_then(|of| of.held_in(*case)),
                 };
                 let with = lanes.iter().copied().filter(|&lane| v.case[lane] == *case);
                 in_parts(payload, &with.collect::<Vec<_>>(), of)
@@ -1149,6 +1147,21 @@ impl Data {
         }
     }
 
+    /// The texels of the picture of a camera, one for each lane.
+    pub(crate) fn of_texels(texels: &Texels) -> Data {
+        match texels {
+            Texels::Int(of) => Data::Int(of.clone().into()),
+            Texels::Float(of) => Data::Float(of.clone().into()),
+            Texels::Bool(of) => Data::Bool(of.clone().into()),
+            Texels::Vector(of) => {
+                let components: Vec<Data> = of.iter().map(Data::of_texels).collect();
+                let lanes = components[0].len();
+                Data::record(&Vector::COLOR.names(), components, lanes)
+            }
+            Texels::Others(_) => unreachable!("its texels are colours"),
+        }
+    }
+
     /// What a kernel gives, a number or a bit for each texel.
     pub(crate) fn of_a_kernel(texels: Texels) -> Data {
         match texels {
@@ -1240,8 +1253,12 @@ impl Data {
                 Data::geometry(of, list, lanes)
             }
             Value::Pool { .. } => unreachable!("a port or a `Stored` has no pool"),
-            Value::Size(_) | Value::Raster { .. } | Value::Layers(_) => {
-                unreachable!("the engine stops at a raster in a message or a `Stored`")
+            Value::Raster { size, texels } => {
+                let raster = Raster::new(Extent::of(size), Rc::new(Data::of_texels(texels)));
+                Data::Raster(vec![raster; lanes])
+            }
+            Value::Size(_) | Value::Layers(_) => {
+                unreachable!("no message and no `Stored` holds the rasters of a record")
             }
         }
     }
@@ -1425,6 +1442,11 @@ impl Data {
             Data::Record(of) if of.names.of == Of::Vector => Some(&of.names),
             _ => None,
         }
+    }
+
+    /// Whether these are values of a record or an enum.
+    pub(crate) fn is_of_the_program(&self) -> bool {
+        matches!(self, Data::Record(_) | Data::Case(_)) && self.vector().is_none()
     }
 
     /// The values of the fields of a record, or of the components of a vector.

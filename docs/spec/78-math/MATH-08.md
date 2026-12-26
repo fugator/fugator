@@ -23,7 +23,7 @@ tau
 ## Modell
 
 ```python
-TAU = float_result(2 * math.pi, 'tau')
+TAU = float_result(2 * math.pi)
 NAMES['tau'] = lambda node, run: TAU
 GIVEN['tau'] = FLOAT
 ```

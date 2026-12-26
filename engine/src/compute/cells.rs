@@ -230,6 +230,8 @@ pub(super) enum Standing {
     Over(i128),
     /// It is in a `repeat` that has so many rounds behind this one (STEP-24).
     Rounds(i32),
+    /// It stands before this one, or before what a form asks there, for lack of a value (STEP-30, STEP-31).
+    Before,
 }
 
 impl Standing {
@@ -237,7 +239,7 @@ impl Standing {
     pub(super) fn ago(self) -> Option<i128> {
         match self {
             Standing::Since(ago) | Standing::Over(ago) => Some(ago),
-            Standing::Not | Standing::Lasting | Standing::Rounds(_) => None,
+            Standing::Not | Standing::Lasting | Standing::Rounds(_) | Standing::Before => None,
         }
     }
 }
@@ -293,7 +295,7 @@ pub(crate) struct Cells {
     /// How many activations each `pulse-every` has counted (EVERY-14).
     pub(super) counts: BTreeMap<Key, Vec<u64>>,
     /// For each `every-when` the show time since its last run (EVERY-07).
-    pub(super) sums: BTreeMap<Key, Vec<i128>>,
+    pub(super) sums: BTreeMap<Key, Vec<Option<i128>>>,
     /// The bit of each branch of an `if` or an `xfade` (ENTER-04).
     pub(super) branches: BTreeMap<Key, Vec<Branch>>,
     /// For each `xfade` with a `:time` the cases that have a weight, in the order of the enum.
@@ -1032,7 +1034,7 @@ impl Cells {
                 counts.resize(lanes, 0);
             }
             for (_, sums) in self.sums.range_mut(range.clone()) {
-                sums.resize(lanes, 0);
+                sums.resize(lanes, None);
             }
             for (_, bits) in self.branches.range_mut(range.clone()) {
                 bits.resize(lanes, Branch::default());
@@ -1109,7 +1111,7 @@ impl Cells {
         });
         clear(&mut self.sums, range.clone(), |held| {
             off(held, lanes);
-            some_go_on
+            held.iter().any(Option::is_some)
         });
         clear(&mut self.branches, range.clone(), |held| {
             off(held, lanes);

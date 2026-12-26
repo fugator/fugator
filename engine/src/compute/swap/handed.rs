@@ -1,15 +1,17 @@
 //! Which functions arrive, as the model that judges the engine reads it, where the body of an `every-when` calls one: at
-//! the head of a call, or where it hands a function to a form, an operator, a `fn` or a method that calls it (EVERY-25).
+//! the head of a call, or where it hands a function to a form, an operator, a `fn` or a method that calls it (EVERY-25),
+//! each under any name ([`crate::meant`]).
 //! The model reads some of that otherwise than the rules (#837); what these say stands in [`super::called`], and where
 //! the two differ, the engine stops.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
+use super::Side;
 use super::forms::Version;
 use crate::compute::instances::Types;
 use crate::hints::value_place;
-use crate::scope::{Declared, Role, Scoped};
+use crate::scope::{Role, Scoped};
 
 /// How many expressions the engine looks at to follow the functions of a program, how many of them for one, and through
 /// how many operators, each of which hands on what it gets.
@@ -125,56 +127,47 @@ impl Version<'_> {
         self.origins.bound(binding).map(|_| binding)
     }
 
-    /// Where the argument at this node goes, if the call is one of an operator or a method of the program, or of a `fn`
-    /// that a `let` binds.
+    /// Where the argument at this node goes, if the call is one of an operator, a `fn` or a method of the program.
     fn given_to(&self, node: usize) -> Option<Given> {
-        let (tree, scoped) = (self.side.tree, self.side.scoped);
+        let Side {
+            tree,
+            scoped,
+            checked,
+            ..
+        } = self.side;
         let call = tree.parent(node)?;
-        let param = |params: &[usize], k: usize| {
-            let leaf = params.get(k)?;
-            self.handed.bound.get(leaf).copied()
-        };
-        let params = match &scoped.roles[call] {
-            Role::Call { defop, args, .. } => {
-                let k = args.iter().position(|&arg| arg == node)?;
-                let params = |of: usize| param(&scoped.defops[of].params, k);
-                match scoped.defops[*defop].method {
-                    None => params(*defop).into_iter().collect(),
-                    Some(_) => {
-                        let methods = self.methods_at(call, *defop).into_iter();
-                        methods.filter_map(params).collect()
-                    }
-                }
-            }
-            Role::Apply(used) => {
-                let binding = &scoped.bindings[scoped.uses[*used].binding];
-                let Role::Fn { params, .. } = &scoped.roles[binding.expression] else {
-                    return None;
-                };
-                let args = &tree.children(call)[1..];
-                let k = args.iter().position(|&arg| arg == node)?;
-                param(params, k).into_iter().collect()
-            }
-            _ => return None,
-        };
-        Some(Given { call, params })
+        tree.children(call)[1..].binary_search(&node).ok()?;
+        let given = checked.meant.given_to(tree, scoped, call, node);
+        let params = given.into_iter().filter_map(|(function, k)| {
+            let leaf = scoped.params_of(function).get(k)?;
+            self.binding_of(*leaf)
+        });
+        let runs_any = !checked.meant.by(call).is_empty();
+        runs_any.then(|| Given {
+            call,
+            params: params.collect(),
+        })
     }
 
-    /// The methods that a call may run: that of the instance for its type, or in an operator over a type variable that of
-    /// each instance, in the order of the text.
-    fn methods_at(&self, call: usize, method: usize) -> Vec<usize> {
-        let (scoped, typed) = (self.side.scoped, &self.side.checked.typed);
-        let of = typed.fixed.get(&call).and_then(|fixed| fixed.first());
-        match (of, scoped.defops[method].method) {
-            (Some(Declared::Variable(_)), Some((interface, number))) => {
-                let instances = scoped.interfaces[interface].instances.values();
-                let mut methods: Vec<usize> =
-                    instances.filter_map(|methods| methods[number]).collect();
-                methods.sort_unstable();
-                methods
+    /// The code that this call runs in these calls, or for which the bare name of an operator here stands: of a method
+    /// that of the instance for the type there (IFACE-11).
+    fn code_of(&self, frames: &mut Frames, node: usize, calls: usize) -> Option<usize> {
+        let (tree, scoped) = (self.side.tree, self.side.scoped);
+        let at = match scoped.roles[node] {
+            Role::Apply(used) => scoped.function_behind(tree, used)?,
+            _ => node,
+        };
+        let (Role::Call { defop, .. } | Role::Bare { defop, .. }) = scoped.roles[at] else {
+            return Some(at);
+        };
+        let code = match scoped.defops[defop].method {
+            Some(_) => {
+                let within = frames.within(self, calls, at);
+                scoped.method_at(defop, frames.types(within).of.first())?
             }
-            _ => scoped.method_at(method, of).into_iter().collect(),
-        }
+            None => defop,
+        };
+        Some(scoped.defops[code].node)
     }
 
     /// The places whose value this one gives, from the inside out: through a `let` and a `do`, and through each call
@@ -321,31 +314,24 @@ impl Version<'_> {
                 Role::Body { .. } => {
                     todo.push((*tree.children(node).last().expect("a body"), calls))
                 }
-                &Role::Bare { defop, .. } => {
+                Role::Bare { .. } => {
                     let within = frames.within(self, calls, node);
-                    let code = match scoped.defops[defop].method {
-                        Some(_) => scoped.method_at(defop, frames.types(within).of.first()),
-                        None => Some(defop),
-                    };
-                    out.extend(code.map(|code| (scoped.defops[code].node, within)));
+                    let code = self.code_of(frames, node, calls);
+                    out.extend(code.map(|code| (code, within)));
                 }
-                &Role::Call { defop, .. } if scoped.defops[defop].method.is_none() => {
-                    let end = *scoped.defops[defop].body.last().expect("a body");
-                    todo.push((end, frames.within(self, calls, node)));
-                }
-                role @ (Role::Call { .. } | Role::Apply(_)) => {
-                    // What it gives back of its arguments, behind what a `fn` gives itself.
+                Role::Call { .. } | Role::Apply(_) => {
+                    // What it gives back of its arguments, behind what the function gives itself.
                     for &arg in tree.children(node)[1..].iter().rev() {
                         if self.given_back(arg, 0)?.is_some() {
                             todo.push((arg, calls));
                         }
                     }
-                    if let Role::Apply(used) = role {
-                        let binding = &scoped.bindings[scoped.uses[*used].binding];
-                        if let Role::Fn { .. } = scoped.roles[binding.expression] {
-                            let end = tree.children(binding.expression).last();
-                            todo.push((*end.expect("a body"), calls));
-                        }
+                    if let Some(code) = self.code_of(frames, node, calls) {
+                        let within = match scoped.roles[code] {
+                            Role::Fn { .. } => calls,
+                            _ => frames.within(self, calls, node),
+                        };
+                        todo.push((*tree.children(code).last().expect("a body"), within));
                     }
                 }
                 _ => {}
@@ -356,43 +342,68 @@ impl Version<'_> {
 
     /// What gives a name its value in these calls: what its `let` binds to it, or what the innermost call hands to the
     /// parameter.
-    fn given_at(&self, frames: &Frames, binding: usize, calls: usize) -> Option<In> {
+    fn given_at(&self, frames: &mut Frames, binding: usize, calls: usize) -> Option<In> {
         if let Some(value) = self.origins.bound(binding) {
             return Some((value, calls));
         }
-        let scoped = self.side.scoped;
+        let (tree, scoped) = (self.side.tree, self.side.scoped);
         let of = &scoped.bindings[binding];
-        let Role::Defop(operator) = scoped.roles[of.form()] else {
-            return None;
-        };
         let &(around, call, _) = frames.all.get(calls).filter(|_| calls != NONE)?;
-        let Role::Call { defop, args, .. } = &scoped.roles[call] else {
+        if self.code_of(frames, call, around)? != of.form() {
             return None;
+        }
+        let k = scoped.params_of(of.form());
+        let k = k.iter().position(|&leaf| leaf == of.expression)?;
+        let written = match &scoped.roles[call] {
+            Role::Call { args, .. } => args.get(k),
+            Role::Apply(_) => tree.children(call)[1..].get(k),
+            // No text calls the function whose bare name stands there.
+            _ => return None,
         };
-        let params = &scoped.defops[operator].params;
-        let k = params.iter().position(|&leaf| leaf == of.expression)?;
-        let arg = *args.get(k).filter(|_| *defop == operator)?;
-        let calls = if scoped.is_default(arg) {
-            calls
-        } else {
-            around
-        };
-        Some((arg, calls))
+        match written.filter(|&&arg| !scoped.is_default(arg)) {
+            Some(&arg) => Some((arg, around)),
+            None => Some((self.default_of(of.form(), k)?, calls)),
+        }
+    }
+
+    /// The default of this parameter of an operator.
+    fn default_of(&self, function: usize, k: usize) -> Option<usize> {
+        let scoped = self.side.scoped;
+        match scoped.roles[function] {
+            Role::Defop(defop) => scoped.defops[defop].defaults.get(k).copied().flatten(),
+            _ => None,
+        }
     }
 
     /// The defaults that this call of an operator leaves to parameters that the operator calls.
     pub(super) fn defaults_called(&self, call: usize) -> Result<Vec<usize>, &'static str> {
-        let scoped = self.side.scoped;
-        let Role::Call { defop, args, .. } = &scoped.roles[call] else {
-            return Ok(Vec::new());
+        let (tree, scoped) = (self.side.tree, self.side.scoped);
+        let function = match scoped.roles[call] {
+            Role::Call { defop, .. } if scoped.defops[defop].method.is_none() => defop,
+            Role::Apply(used) => {
+                let behind = scoped.function_behind(tree, used);
+                match behind.map(|at| &scoped.roles[at]) {
+                    Some(&Role::Bare { defop, .. }) if scoped.defops[defop].method.is_none() => {
+                        defop
+                    }
+                    _ => return Ok(Vec::new()),
+                }
+            }
+            _ => return Ok(Vec::new()),
         };
         let mut out = Vec::new();
-        for (&arg, param) in args.iter().zip(&scoped.defops[*defop].params) {
-            let param = self.handed.bound.get(param);
-            if let Some(&param) = param.filter(|_| scoped.is_default(arg))
+        for (k, param) in scoped.defops[function].params.iter().enumerate() {
+            let is_left = match &scoped.roles[call] {
+                Role::Call { args, .. } => args.get(k).is_some_and(|&arg| scoped.is_default(arg)),
+                _ => k >= tree.children(call).len() - 1,
+            };
+            let default = self
+                .default_of(scoped.defops[function].node, k)
+                .filter(|_| is_left);
+            if let (Some(default), Some(param)) = (default, self.binding_of(*param))
                 && self.calls_it(param)?
             {
-                out.push(arg);
+                out.push(default);
             }
         }
         Ok(out)

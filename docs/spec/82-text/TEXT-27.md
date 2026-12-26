@@ -60,5 +60,5 @@ def eval_parse_float(node, env, run):
 def float_written(text):
     """The Float a number is read as (NUM-10); None where it is beyond the range (TEXT-28)."""
     num, den, negative = exact(text if '.' in text else text + '.0')
-    return None if nearest(num, den) == INFINITY else rounded(num, den, negative, text)
+    return None if nearest(num, den) == INFINITY else rounded(num, den, negative)
 ```

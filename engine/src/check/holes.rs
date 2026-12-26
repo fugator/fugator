@@ -6,12 +6,12 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use super::Checker;
 use super::types::{
     ANY, AUDIO, BOOL, DATE, DURATION, FLOAT, ID, INT, KEYWORD, Left, Name, SHOW_TIME, STRING,
     TIME_OF_DAY, Type, UNIT, WALL_TIME,
 };
-use super::waiting::FoundIn;
+use super::waiting::{FoundIn, Later};
+use super::{Checker, Fault};
 use crate::library::Vector;
 use crate::part::FAULT;
 use crate::scope::{Dimensions, Geometry};
@@ -35,6 +35,26 @@ impl Checker<'_, '_> {
         let of = self.types.var(self.line(id));
         self.holes.push(of);
         of
+    }
+
+    /// The type of an expression that a word in a hole leaves only these.
+    pub(super) fn one_of(&mut self, node: usize, choices: Vec<Type>) -> Type {
+        let out = self.hole(node);
+        self.choices.insert(node, choices);
+        self.at_end.push(Later::OneWay { node, out });
+        out
+    }
+
+    /// Once the uses of all names have met: where not each of these types fits, it is the first one that does, and where
+    /// none fits, that is wrong with the first.
+    pub(super) fn one_way(&mut self, node: usize, out: Type) {
+        let choices = self.choices[&node].clone();
+        let fits = |&of: &Type| self.types.fits(of, out);
+        let fitting: Vec<Type> = choices.iter().copied().filter(fits).collect();
+        if fitting.len() < choices.len() {
+            let of = *fitting.first().unwrap_or(&choices[0]);
+            self.becomes(of, out, node);
+        }
     }
 
     /// A hole, or a call of one, which may take any arguments (HOLE-03); or a name that means a definition which is like
@@ -127,7 +147,7 @@ impl Checker<'_, '_> {
     }
 
     /// These types, and with them those of each call that still waits for one of them: what fixes the one may fix the
-    /// others.
+    /// others. And those of the fields of one of them; but a field does not say what it is a field of.
     pub(super) fn beside(&mut self, types: Vec<Type>) -> Vec<Type> {
         let mut there = self.open_in(&types);
         if there.is_empty() {
@@ -143,6 +163,16 @@ impl Checker<'_, '_> {
         for (k, call) in calls.iter().enumerate() {
             for &v in call.iter().flat_map(|(_, open)| open) {
                 by.entry(v).or_default().push(k);
+            }
+        }
+        let mut calls = calls;
+        for (whose, field) in self.fields.clone() {
+            let open = self.types.open(field);
+            if !open.is_empty() {
+                for v in self.types.open(whose) {
+                    by.entry(v).or_default().push(calls.len());
+                }
+                calls.push(vec![(field, open)]);
             }
         }
         let mut todo: Vec<u32> = there.iter().copied().collect();
@@ -224,7 +254,7 @@ impl Checker<'_, '_> {
             return;
         }
         // What is known by now holds for both, and is asked for once.
-        if !self.tries_first {
+        if self.fault != Some(Fault::TriesFirst) {
             self.run_waiting();
         }
         let [ints, floats] = [INT, FLOAT].map(|number| {
@@ -246,8 +276,10 @@ impl Checker<'_, '_> {
     /// the hole and what depends on it stand, the findings of the one with the fewest. What is found once nothing fixes
     /// these types any more comes by itself.
     pub(super) fn whatever_there(&mut self, given_up: &[Type]) {
-        let is_written = |&&id: &&usize| self.scoped.is_a_written_hole(self.tree, id);
-        let holes: Vec<usize> = self.seen.iter().filter(is_written).copied().collect();
+        let is_open = |&&id: &&usize| {
+            self.scoped.is_a_written_hole(self.tree, id) || self.choices.contains_key(&id)
+        };
+        let holes: Vec<usize> = self.seen.iter().filter(is_open).copied().collect();
         let mut open = Vec::new();
         for hole in holes {
             open.extend(
@@ -260,7 +292,7 @@ impl Checker<'_, '_> {
         if open.is_empty() {
             return;
         }
-        if !self.tries_first {
+        if self.fault != Some(Fault::TriesFirst) {
             self.run_waiting();
         }
         let trial = self.try_out();
@@ -272,7 +304,11 @@ impl Checker<'_, '_> {
         let mut left_out = Vec::new();
         for (v, hole) in open {
             let mut found: Vec<(FoundIn, Tries)> = Vec::new();
-            for (shape, tries) in self.shapes(v, hole, &counts) {
+            let shapes = match self.choices.get(&hole) {
+                Some(choices) => choices.iter().map(|&of| (of, Tries::Both)).collect(),
+                None => self.shapes(v, hole, &counts),
+            };
+            for (shape, tries) in shapes {
                 if self.types.is_large() {
                     return;
                 }
@@ -320,7 +356,7 @@ impl Checker<'_, '_> {
                 self.unstated.get_or_insert(FAULT);
             }
             let found = of_the_rule.cloned().unwrap_or_default();
-            if self.tree.leaf(hole).is_none() {
+            if self.tree.leaf(hole).is_none() && !self.choices.contains_key(&hole) {
                 left_out.extend(found.into_keys());
                 continue;
             }
@@ -367,7 +403,7 @@ impl Checker<'_, '_> {
             let part = self.types.var(line);
             heads.push(self.types.made(name, &[part]));
         }
-        for name in [Name::Pair, Name::Map, Name::Unbuilt("Result")] {
+        for name in [Name::Pair, Name::Map, Name::Result] {
             let parts = [(); 2].map(|()| self.types.var(line));
             heads.push(self.types.made(name, &parts));
         }
@@ -399,7 +435,7 @@ impl Checker<'_, '_> {
         for of in vectors.into_iter().filter_map(Vector::named) {
             atoms.push(self.types.atom(Name::Vector(of)));
         }
-        atoms.push(self.types.atom(Name::Unbuilt("StrokeId")));
+        atoms.push(self.types.atom(Name::StrokeId));
         atoms.extend([SHOW_TIME, DURATION, WALL_TIME, DATE, TIME_OF_DAY]);
         atoms.push(self.types.atom(Name::Camera));
         for name in ["Quat", "Pose", "Hit", "Stereo"] {

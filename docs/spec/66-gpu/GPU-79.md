@@ -306,7 +306,7 @@ def run_places(node, t):
     if not shown_fn(final_type(node, t)):
         return [node.path]
     found, elsewhere = goes_to(node, t.facts)
-    return [call for call, args in found] + elsewhere
+    return [call for call, args in found] + [e for e in elsewhere if not not_chosen(e[:-1], t.facts)]
 
 
 def two_types(t):

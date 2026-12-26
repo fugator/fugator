@@ -6,7 +6,7 @@ status: decided
 source: "kern 8 Nr. 3 (W9 Regel 2 und 3)"
 decisions:
   - "[[ADR-0070]]"
-implementation: "`timed` in [[FADE-29]]; die Gewichte der Show-Engine kennt das Modell nicht (Kasten `show-engine` in [[63-transitions]])"
+implementation: "`timed` in [[FADE-29]]; die Gewichte eines Enum-Controls im Übergang gibt [[CUE-27]] über `WEIGHED` in [[63-transitions]]"
 ---
 # FADE-07 Woher Gewichte kommen
 
@@ -21,4 +21,4 @@ kern 8 Nr. 3, wörtlich ohne die Quelle in Klammern ([[ADR-0070]], Z1.11). Aus d
   (xfade l :time 0.06666667 ((Hell) 1.0) ((Dunkel) 0.25)))
 ```
 
-Wie ein Enum-Control im Übergang seine Gewichte gibt, sagt NK (W9 Regel 2); bis dahin ist der Wert eines Controls ein bloßer Wert, und `xfade` wählt mit ihm hart ([[FADE-06]]). Was W9 sonst an NK gibt, steht im Kasten `show-engine` ([[63-transitions]]).
+Wie ein Enum-Control im Übergang seine Gewichte gibt (W9 Regel 2), sagt seit [[ADR-0170]] [[CUE-27]]; bewegt es kein Cue, ist sein Wert ein bloßer Wert, und `xfade` wählt mit ihm hart ([[FADE-06]]). Was W9 sonst an NK gibt, steht im Kasten `show-engine` ([[63-transitions]]).

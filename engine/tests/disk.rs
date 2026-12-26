@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use fugator::command::{
     Changed, END, Performance, Placed, Rehearsal, State, Told, in_short, perform, rehearse,
 };
+use fugator::mode::Mode;
 use fugator::play::{
     Change, Contents, Host, Incoming, New, Peripheral, Unreadable, play, script_line,
 };
@@ -278,18 +279,34 @@ fn a_file_is_read_again_when_it_changes() {
     is_as_recorded(&text, &told);
 }
 
-/// FILE-66: with `:watch false` it is read once.
+/// FILE-66, FILE-67: with `:watch false` it is read once, with `:watch true` again, and without either in a show and an
+/// installation only once.
 #[test]
-fn a_file_that_is_not_watched_is_read_once() {
-    let folder = Folder::new("once");
-    folder.write("a.json", "1");
-    let text = reads("a.json", "Int", "0").replace(":watch true", ":watch false");
-    let told = performed(&folder.project(&text), 60, true, |told, _, _| {
-        if told.len() == 5 {
-            folder.write("a.json", "2");
+fn whether_a_file_is_read_once_says_the_mode() {
+    let all = [
+        (Mode::Develop, " :watch false", 1),
+        (Mode::Develop, "", 2),
+        (Mode::Rehearsal, "", 2),
+        (Mode::Show, "", 1),
+        (Mode::Installation, "", 1),
+        (Mode::Installation, " :watch true", 2),
+    ];
+    std::thread::scope(|scope| {
+        for (k, (mode, watch, contents)) in all.into_iter().enumerate() {
+            scope.spawn(move || {
+                let folder = Folder::new(&format!("once-{k}"));
+                folder.write("a.json", "1");
+                let text = reads("a.json", "Int", "0").replace(" :watch true", watch);
+                let project = folder.project(&text).with_mode(mode);
+                let told = performed(&project, 70, true, |told, _, _| {
+                    if told.len() == 5 {
+                        folder.write("a.json", "2");
+                    }
+                });
+                assert_eq!(values(&told).len(), contents, "{mode:?}{watch}");
+            });
         }
     });
-    assert_eq!(values(&told).len(), 1);
 }
 
 /// FILE-47: where a file cannot be read in the beginning, its last content that could be read holds; where it is
@@ -423,6 +440,36 @@ fn a_folder_takes_texts_and_pictures() {
     let png = fs::read(folder.0.join("f/a.png")).unwrap();
     assert!(png.starts_with(b"\x89PNG"));
     assert_eq!(png[16..24], [0, 0, 0, 4, 0, 0, 0, 2]);
+}
+
+/// FILE-89, FILE-94, FAIL-17: of each file a folder says in a later tick whether it is written, as it lies there then, and
+/// a script says the same.
+#[test]
+fn a_folder_says_what_became_of_each_file() {
+    let folder = Folder::new("results");
+    let files = ["a.txt", "../b.txt", "c/d.txt"];
+    let text = "(Folder f :folder \"f\")\n\
+        (when (entered?) (for-each [name [\"a.txt\" \"../b.txt\" \"c/d.txt\"]] (send (WriteText name \"x\") -> f)))\n\
+        (let [said (for-each [r (port f results)] (match r ((Ok _) 1) ((Err e) (if e.unfinished 0 100))))\n      \
+              all (+ (prev all 0) (sum said))]\n  all)";
+    // How many are written, and how many are not.
+    let told_of = |of: &Told| -> Option<[usize; 2]> {
+        let all: usize = value(of)?.parse().ok()?;
+        Some([all % 100, all / 100])
+    };
+    let told = performed(&folder.project(text), 60 * 60, true, |told, send, _| {
+        let all = told.last().and_then(told_of);
+        if all.is_some_and(|all| all.iter().sum::<usize>() == files.len()) {
+            send.send(Ok(END.to_string())).unwrap();
+        }
+    });
+    let is_written = |name: &&str| folder.0.join("f").join(name).exists();
+    let written = files.iter().filter(|name| is_written(name)).count();
+    let said: Vec<[usize; 2]> = told.iter().filter_map(told_of).collect();
+    assert_eq!(said.last(), Some(&[written, files.len() - written]));
+    assert_ne!(said.first(), said.last());
+    assert_eq!(missed(&told), ["../b.txt"]);
+    is_as_recorded(text, &told);
 }
 
 /// FILE-90: however many files a tick writes, all of them are.

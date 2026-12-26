@@ -2,7 +2,7 @@
 //! what it gives (EACH-03), and what is found by the kind and the length of its collections (COLL-13,
 //! COLL-19 to COLL-21, COLL-54, COLL-57, COLL-64, EACH-31, EACH-32).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::types::{INT, Left, Name, Type, Types, UNIT};
@@ -13,6 +13,7 @@ use crate::effect::SIGNATURES;
 use crate::leaf;
 use crate::part::FAULT;
 use crate::scope::{self, Declared, Elsewhere, Given, Kinds, Role, Shown, Small, Target, rates};
+use crate::stateful::Stateful;
 
 /// The reason to stop where a pool may lie on the CPU or on the GPU (box `pool-domains` of
 /// `64-collections`).
@@ -218,7 +219,9 @@ impl Checker<'_, '_> {
         if !scoped.roles.iter().any(is_one) {
             return;
         }
-        let lengths = self.lengths(None);
+        // A list of one hole has one element, or none where a type comes into it (COLL-54).
+        let lengths = [0, 1].map(|lone| self.lengths(None, lone));
+        let settled = self.lengths(Some(u64::MAX), 1);
         let events = self.shown_events();
         self.state_over_events(&events);
         for (id, role) in scoped.roles.iter().enumerate() {
@@ -246,7 +249,7 @@ impl Checker<'_, '_> {
                 match known[0] {
                     Some(Kinds::POOL) => self.found_there("E-SAMMLUNG-03", line),
                     // GPU-26 asks what the text shows.
-                    Some(Kinds::GPU_POOL) if shown[0].is_some() => {
+                    Some(Kinds::GPU_POOL | Kinds::EITHER_POOL) if shown[0].is_some() => {
                         self.found_there("E-GPU-01", line);
                     }
                     _ => {}
@@ -261,9 +264,13 @@ impl Checker<'_, '_> {
             {
                 self.found_there("E-SAMMLUNG-04", line);
             }
-            // GPU-38 asks what the text shows.
-            let shown_there = count(&shown, Kinds::GPU_POOL);
-            if shown_there > 0 && shown_there + count(&shown, Kinds::POOL) > 1 {
+            // GPU-38 asks what the text shows; on whichever side a pool lies, there is a finding.
+            let pools = |of: &[Option<Kinds>]| {
+                let of = of.iter().flatten();
+                of.filter(|kind| kind.is_a_pool()).count()
+            };
+            let shown_pools = pools(&shown);
+            if shown_pools > 1 && shown_pools > count(&shown, Kinds::POOL) {
                 self.found_there("E-GPU-10", line);
             }
             // Events stand alone (COLL-21), and beside a pool stands no list.
@@ -273,28 +280,33 @@ impl Checker<'_, '_> {
                 .collect();
             let beside_events = |of: &[bool]| of.len() > 1 && of.contains(&true);
             let beside_a_pool = |of: &[Option<Kinds>]| {
-                count(of, Kinds::POOL) + count(of, Kinds::GPU_POOL) > 0
-                    && count(of, Kinds::LIST) + count(of, Kinds::SEQ) > 0
+                pools(of) > 0 && count(of, Kinds::LIST) + count(of, Kinds::SEQ) > 0
             };
             let apart = self.line_beside(id, &collections, &of_events, beside_events);
             let apart = apart.or_else(|| self.line_beside(id, &collections, &known, beside_a_pool));
             if !is_unsure && let Some(line) = apart {
                 self.found_there("E-SAMMLUNG-05", line);
             }
-            let fixed: Vec<Option<u64>> = pairs.iter().map(|&(_, k)| lengths[k]).collect();
-            let shows_a_pool = shown_there + count(&shown, Kinds::POOL) > 0;
-            if pairs.len() > 1 && !wrap && !shows_a_pool {
-                let of: HashSet<u64> = fixed.iter().copied().flatten().collect();
-                if of.len() > 1 {
+            if pairs.len() > 1 && !wrap && shown_pools == 0 {
+                let mut may_be = pairs.iter().map(|&(_, k)| [0, 1].map(|of| lengths[of][k]));
+                let may_be = may_be.by_ref().filter(|of| of.iter().any(Option::is_some));
+                let may_be: Vec<[Option<u64>; 2]> = may_be.collect();
+                let may_all_be = |length: &Option<u64>| may_be.iter().all(|of| of.contains(length));
+                let first = may_be.first();
+                if first
+                    .is_some_and(|first| !first.iter().flatten().any(|&of| may_all_be(&Some(of))))
+                {
                     self.found_there("W-HINWEIS-05", line);
                 }
             }
-            // The state hangs on the index of the element (COLL-57).
+            // The state hangs on the index of the element (COLL-57). A collection of which nobody knows what it is may be a
+            // pool or of a fixed length (FIND-17).
             let is_a_list = matches!(known[0], Some(Kinds::LIST | Kinds::SEQ));
             if !is_unsure
                 && key.is_none()
-                && fixed.contains(&None)
+                && pairs.iter().any(|&(_, k)| settled[k].is_none())
                 && scoped.state_of_elements[id]
+                && !self.types.is_any(self.typ(first))
                 && (is_a_list || events[first] == Some(true))
             {
                 self.found_there("W-ZUSTAND-02", line);
@@ -325,9 +337,10 @@ impl Checker<'_, '_> {
 
     /// For each expression whether its value is events, as the text or its type shows it; none where
     /// neither does.
-    fn shown_events(&self) -> Vec<Option<bool>> {
+    fn shown_events(&mut self) -> Vec<Option<bool>> {
         let scoped = self.scoped;
         let mut of = vec![Some(false); scoped.roles.len()];
+        let mut no_events: Option<Vec<bool>> = None;
         for &id in &scoped.order {
             of[id] = match &scoped.roles[id] {
                 Role::Read(read) => Some(scoped.outside.reads[*read].seen),
@@ -349,28 +362,40 @@ impl Checker<'_, '_> {
                     of[*body.last().expect("a body has an expression")]
                 }
                 Role::ForEach { pairs, .. } => of[pairs[0].1],
-                role => self.events_by_type(id, role, &of),
+                role => self.events_by_type(id, role, &of).or_else(|| {
+                    let Role::Name(used) = role else {
+                        return None;
+                    };
+                    // A name in a pattern, where the value that is matched is none.
+                    let form = scoped.bindings[scoped.uses[*used].binding].form();
+                    let is_matched = matches!(scoped.roles[form], Role::Branch { .. });
+                    let none = || scoped.no_events(self.tree, |node| self.shown_by_type(node));
+                    (is_matched && no_events.get_or_insert_with(none)[id]).then_some(false)
+                }),
             };
         }
         of
     }
 
+    /// What the type of this node shows of its value.
+    fn shown_by_type(&mut self, node: usize) -> Shown {
+        let of = self.typ(node);
+        match self.types.name(of) {
+            Some(Name::Events) => Shown::Events,
+            Some(name) if name != Name::Any && !self.types.has_events(of) => Shown::Nothing,
+            _ => Shown::Unsaid,
+        }
+    }
+
     /// Events where none may stand (PREV-13, STEP-46, EVERY-11), of which a type may show that they are some.
     pub(super) fn events_elsewhere(&mut self) {
         let (tree, scoped) = (self.tree, self.scoped);
-        let by_type = |node: usize| {
-            let of = self.typ(node);
-            match self.types.name(of) {
-                Some(Name::Events) => Shown::Events,
-                Some(name) if name != Name::Any && !self.types.has_events(of) => Shown::Nothing,
-                _ => Shown::Unsaid,
-            }
-        };
+        self.events_in_a_delay();
         let Elsewhere {
             found,
             open,
             unstated,
-        } = scoped.events_elsewhere(tree, by_type);
+        } = scoped.events_elsewhere(tree, |node| self.shown_by_type(node));
         for (code, node) in found {
             self.found_there(code, self.line(node));
         }
@@ -379,6 +404,25 @@ impl Checker<'_, '_> {
         }
         if let Some(reason) = unstated {
             self.unstated.get_or_insert(reason);
+        }
+    }
+
+    /// A `delay` carries no events into a later tick, whether the text shows them or only their type (NATIVE-20).
+    fn events_in_a_delay(&mut self) {
+        let (tree, scoped) = (self.tree, self.scoped);
+        let delays = scoped.roles.iter().enumerate();
+        let delays = delays.filter(|(_, role)| role.stateful().is_some_and(Stateful::is_native));
+        let kept = delays.filter_map(|(node, _)| Some((node, *tree.children(node).get(1)?)));
+        let kept: Vec<(usize, usize)> = kept.collect();
+        if kept.is_empty() {
+            return;
+        }
+        let shown = self.shown_events();
+        for (node, of) in kept {
+            // A name that comes back to itself has the type of what it gives.
+            if shown[of] == Some(true) || self.shown_by_type(of) == Shown::Events {
+                self.found_there("E-ZUSTAND-01", self.line(node));
+            }
         }
     }
 
@@ -400,6 +444,10 @@ impl Checker<'_, '_> {
         let typ = self.typ(id);
         if !self.types.is_any(typ) {
             return Some(self.types.name(typ) == Some(Name::Events));
+        }
+        // That a hole does not say it is no fault (TYPE-07).
+        if scoped.blanks.range(id..scoped.ends[id]).next().is_some() {
+            return Some(false);
         }
         match (role, name) {
             (_, Some((Role::Island, value))) => value,
@@ -522,7 +570,8 @@ impl Checker<'_, '_> {
         let is_from_a_hole = |node: usize| {
             let is_wrong = match scoped.roles[node] {
                 Role::Name(used) => scoped.on_circle[scoped.uses[used].binding],
-                Role::Hole { of, .. } => of != scope::Hole::Anything,
+                // The name has its own finding, and not a call of it.
+                Role::Hole { of, .. } => tree.leaf(node).is_some() && of != scope::Hole::Anything,
                 _ => false,
             };
             self.of[node].is_some() && self.types.is_any(self.typ(node)) && !is_wrong
@@ -573,30 +622,31 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Where every pool that the program makes lies.
+    /// Where every pool that the program makes lies; on either side where a hole says it of one.
     pub(super) fn side_of_all_pools(&self) -> Option<Kinds> {
         let mut sides = self.scoped.roles.iter().filter_map(|role| match role {
-            Role::Pool { kind, .. } => Some(Self::lies_there(*kind)),
+            Role::Pool { side, .. } => Some(*side),
             Role::Miscalled {
                 gives:
                     Given::Pool {
-                        on_the_gpu,
+                        side,
                         is_read: true,
                         ..
                     },
                 ..
-            } => Some(match on_the_gpu {
-                true => Kinds::GPU_POOL,
-                false => Kinds::POOL,
-            }),
+            } => Some(*side),
             _ => None,
         });
         let first = sides.next()?;
-        sides.all(|side| side == first).then_some(first)
+        let sides: Vec<Kinds> = sides.collect();
+        if first == Kinds::EITHER_POOL || sides.contains(&Kinds::EITHER_POOL) {
+            return Some(Kinds::EITHER_POOL);
+        }
+        sides.iter().all(|&side| side == first).then_some(first)
     }
 
     /// Whether the pool here lies on the GPU, as the text shows it or as all pools of the program do; none where
-    /// neither says it, and the model stops.
+    /// neither says it, and the model stops, and where a hole does.
     pub(super) fn pool_on_the_gpu(&mut self, pool: usize) -> Option<bool> {
         if self.sides_of_pools.is_none() {
             // A `for-each` that gives nothing gives no pool.
@@ -608,7 +658,10 @@ impl Checker<'_, '_> {
             self.leave_open_at(pool, DOMAINS);
             return None;
         }
-        Some(side == Some(Kinds::GPU_POOL))
+        match side {
+            Some(Kinds::EITHER_POOL) => None,
+            side => Some(side == Some(Kinds::GPU_POOL)),
+        }
     }
 
     /// Whether all pools that the program makes lie on the GPU. Where they lie apart, the model stops at this node.
@@ -634,35 +687,65 @@ impl Checker<'_, '_> {
     }
 
     /// The length of each collection that is fixed before the program runs (COLL-66 to COLL-68).
-    /// Where nobody knows what an expression gives, this is one.
-    pub(super) fn lengths(&self, unknown: Option<u64>) -> Vec<Option<u64>> {
+    /// Where nobody knows what an expression gives, this is one, and `lone` is that of a list of one hole.
+    pub(super) fn lengths(&self, unknown: Option<u64>, lone: u64) -> Vec<Option<u64>> {
         let scoped = self.scoped;
+        let length = |id: usize, of: &[Option<u64>]| match &scoped.roles[id] {
+            _ if scoped.is_known_by_nobody(self.tree, id) => unknown,
+            Role::List(items) => Some(match items[..] {
+                [only] if self.tree.is_blank(only) => lone,
+                _ => items.len() as u64,
+            }),
+            Role::Empty(_) => Some(0),
+            Role::Operation {
+                of: Operation::Range,
+                args,
+                options,
+            } if options.is_empty() => match args[..] {
+                [only] if self.tree.is_blank(only) => unknown,
+                [only] => self.tree.leaf(only).and_then(whole),
+                _ => None,
+            },
+            Role::ForEach { pairs, wrap, .. } if self.gives_a_collection(id) => {
+                let all: Option<Vec<u64>> = pairs.iter().map(|&(_, k)| of[k]).collect();
+                all.map(|all| match *wrap && !all.contains(&0) {
+                    true => all[0],
+                    false => all.into_iter().min().expect("it has a collection"),
+                })
+            }
+            Role::Name(used) if !self.is_a_path(id) => {
+                of[scoped.bindings[scoped.uses[*used].binding].expression]
+            }
+            _ => None,
+        };
         let mut of = vec![None; scoped.roles.len()];
         for &id in &scoped.order {
-            of[id] = match &scoped.roles[id] {
-                _ if scoped.is_known_by_nobody(self.tree, id) => unknown,
-                Role::List(items) => Some(items.len() as u64),
-                Role::Empty(_) => Some(0),
-                Role::Operation {
-                    of: Operation::Range,
-                    args,
-                    options,
-                } if options.is_empty() => match args[..] {
-                    [only] => self.tree.leaf(only).and_then(whole),
-                    _ => None,
-                },
-                Role::ForEach { pairs, wrap, .. } if self.gives_a_collection(id) => {
-                    let all: Option<Vec<u64>> = pairs.iter().map(|&(_, k)| of[k]).collect();
-                    all.map(|all| match *wrap && !all.contains(&0) {
-                        true => all[0],
-                        false => all.into_iter().min().expect("it has a collection"),
-                    })
+            of[id] = length(id, &of);
+        }
+        // The text says it of a name also where its binding comes later (LET-03), and then of what stands before that.
+        if scoped.uses.iter().any(|used| used.forward) {
+            let mut readers: HashMap<usize, Vec<usize>> = HashMap::new();
+            for &id in &scoped.order {
+                let read = match &scoped.roles[id] {
+                    Role::ForEach { pairs, .. } => pairs.iter().map(|&(_, k)| k).collect(),
+                    Role::Name(used) => {
+                        vec![scoped.bindings[scoped.uses[*used].binding].expression]
+                    }
+                    _ => continue,
+                };
+                for of in read {
+                    readers.entry(of).or_default().push(id);
                 }
-                Role::Name(used) if !self.is_a_path(id) => {
-                    of[scoped.bindings[scoped.uses[*used].binding].expression]
+            }
+            let mut todo: Vec<usize> = readers.keys().copied().collect();
+            while let Some(read) = todo.pop() {
+                for &id in readers.get(&read).into_iter().flatten() {
+                    if of[read].is_some() && of[id].is_none() {
+                        of[id] = length(id, &of);
+                        todo.extend(of[id].map(|_| id));
+                    }
                 }
-                _ => None,
-            };
+            }
         }
         // A name that a `prev` looks back at may be bound behind it.
         for role in &scoped.roles {

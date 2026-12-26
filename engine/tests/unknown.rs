@@ -3,7 +3,7 @@
 //! other one. What such a program gives is not stated here; the comparison with the model judges
 //! that. Each relation asks for an error on both sides, so it fails where both stop.
 
-use fugator::{Finding, Outcome, Program, Recording, run};
+use fugator::{Finding, Outcome, Program, Recording, Tick, run};
 
 /// Parts nobody knows, one of each kind, some with an error in them.
 const UNKNOWN: &[&str] = &[
@@ -31,6 +31,15 @@ const WRONG: &[&str] = &[
 
 fn outcome(text: &str) -> Outcome {
     run(&Program::new(text), &Recording::ticks(3))
+}
+
+/// The ticks of a program that runs.
+fn ticks(text: &str) -> Vec<Tick> {
+    let outcome = outcome(text);
+    let Outcome::Values { ticks, .. } = outcome else {
+        panic!("no values for {text}: {outcome:?}");
+    };
+    ticks
 }
 
 /// The findings of a program with an error.
@@ -360,7 +369,8 @@ fn a_prev_on_an_unknown_part_needs_a_start_value() {
 /// none.
 #[test]
 fn a_program_with_an_unknown_part_has_no_value() {
-    for unknown in UNKNOWN {
+    // A hole is no unknown part any more: the next test asks about it.
+    for unknown in UNKNOWN.iter().filter(|&&unknown| unknown != "_") {
         for around in [
             "?",
             "(+ ? 1)",
@@ -375,6 +385,21 @@ fn a_program_with_an_unknown_part_has_no_value() {
                 "{program}: {outcome:?}"
             );
         }
+    }
+}
+
+/// HOLE-01, FAIL-02, FAIL-17: around a hole the program runs. What needs the hole has no value, and what does not has the one it
+/// has with a number there.
+#[test]
+fn only_what_needs_a_hole_has_no_value() {
+    for around in ["?", "(+ ? 1)"] {
+        let ticks = ticks(&around.replace('?', "_"));
+        let is_missing = |tick: &Tick| tick.lack.as_ref().is_some_and(|of| of.unfinished);
+        assert!(ticks.iter().all(is_missing), "{around}");
+    }
+    for around in ["(let [a ?] 1)", "(if true 1 ?)", "(prev ? 0)"] {
+        let [hole, number] = ["_", "0"].map(|part| ticks(&around.replace('?', part)));
+        assert_eq!(hole, number, "{around}");
     }
 }
 
@@ -403,6 +428,58 @@ fn a_hole_where_something_is_written_is_no_error() {
             let of = |call: &str| format!("(let [now-day 2026-05-07 a {call}]\n {wrong})");
             same(&of(call), &of("1"));
         }
+    }
+}
+
+/// FIND-17: what one content of a hole heals is no error beside the hole.
+#[test]
+fn what_a_hole_may_heal_is_no_error() {
+    for (around, healed) in [
+        ("? (port main p :init 0)", "(send 1 -> p)"),
+        (
+            "(let [p (append (pool Int :capacity 2 :domain ?) [1])] (count p))",
+            ":cpu",
+        ),
+        (
+            "(let [p (append (pool ? :capacity 2) [1])] (count p))",
+            "Int",
+        ),
+        (
+            "(let [xs [1.0 2.0]] (generate (pixels 2 1) (fn [p] (sum ?))))",
+            "(bounded xs 2)",
+        ),
+        (
+            "(defenum Z (A) (B)) (states (A) ((A) (to (B) :when true)) (? (to (A) :when true)))",
+            "(B)",
+        ),
+        (
+            "(Timeline t (Track a ? (Key 0.5 2.0))) (track t.a (seconds 0.1))",
+            "(Key 0 1.0)",
+        ),
+        (
+            "(defop halb [(x Float)] -> Float (* x ?))
+             (Control h :default (halb 1.0) :range [0.0 1.0]) (control h)",
+            "0.5",
+        ),
+        ("(Control h :default 0.5 :range [? 1.0]) (control h)", "0.0"),
+        (
+            "(let [r (generate ? (fn [p] 1.0)) q (generate (pixels 2 1) (fn [p] 2.0))] (sum (+ r q)))",
+            "(pixels 2 1)",
+        ),
+        ("(let [n (+ (prev n 0) 1)] (prev n ?))", "0"),
+        ("(let [f (fn [x] (? x))] (+ 1 (f 2)))", "-"),
+        ("(let [a (? 1.5)] (+ a 1))", "int"),
+        (
+            "(for-each [x [1 2] :key ?] (let [n (+ (prev n 0) x)] n))",
+            "x",
+        ),
+    ] {
+        ticks(&around.replace('?', healed));
+        let beside = outcome(&around.replace('?', "_"));
+        assert!(
+            !matches!(beside, Outcome::Error { .. }),
+            "{around}: {beside:?}"
+        );
     }
 }
 

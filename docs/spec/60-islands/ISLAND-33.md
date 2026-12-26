@@ -58,13 +58,41 @@ Mit `:offset 0` an einem Eingang im Kopf ([[PORT-20]]) kommt jedes Event mit dem
 (port klang m)
 ```
 
+Was eine Island vor einem Swap schon gelesen hat, sagt das `:offset`, das dort stand; den Rest liest sie nach dem neuen Text, frühestens im ersten Tick nach dem Swap ([[ISLAND-03]]). Mit `:offset 16` gehen die Events von 16,7 und 33,3 ms an Samples ab 50 ms. Die hat die alte Fassung nicht mehr gerechnet, und der erste Tick der neuen liest beide:
+
+```fuga clean value=0,0,0,1,3,4,5
+(defisland s :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(defisland k :tick 480 :block 4 :in [(e (Events Int) :from s :offset 16)] :out [(m Int :init 0)]
+  (let [c (+ (prev c 0) (count e))] (send c -> m)))
+(port k m)
+;; === swap 3
+(defisland s :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(defisland k :tick 60 :in [(e (Events Int) :from s)] :out [(m Int :init 0)]
+  (let [c (+ (prev c 0) (count e))] (send c -> m)))
+(port k m)
+```
+
+Mit `:offset 0` hat die alte Fassung sie schon gelesen, und die neue liest sie nicht noch einmal:
+
+```fuga clean value=0,1,2,3,3,3,4,5
+(defisland s :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(defisland k :tick 480 :block 4 :in [(e (Events Int) :from s :offset 0)] :out [(m Int :init 0)]
+  (let [c (+ (prev c 0) (count e))] (send c -> m)))
+(port k m)
+;; === swap 3
+(defisland s :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(defisland k :tick 480 :block 4 :in [(e (Events Int) :from s :offset 16)] :out [(m Int :init 0)]
+  (let [c (+ (prev c 0) (count e))] (send c -> m)))
+(port k m)
+```
+
 ## Modell
 
 ```python
 def offset_of(head, written):
-    """How many samples later events go to the island with this head: on the sample clock what :offset says, without it
-    one block; elsewhere none."""
+    """How many samples later events go to the island with this head: on the sample clock what is written behind :offset,
+    without it one block; elsewhere none."""
     if head is None or head.get(':block') is None:
         return 0
-    return integer(written.text) if written is not None else integer(head.get(':block').text)
+    return integer(written or head.get(':block').text)
 ```

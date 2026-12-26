@@ -579,7 +579,9 @@ impl<'v> Found<'v> {
         let found = self.spot(spot, of)?;
         let there = found.map_or(&[][..], |spot| new.binders(spot, of));
         let nests_the_same = |found| old.held(spot, of) == new.held(found, of);
-        if !there.is_empty() && !found.is_none_or(nests_the_same) {
+        let is_elsewhere =
+            || there.is_empty() && is_of_a_hold(name) && new.holds_elsewhere(name, of);
+        if !there.is_empty() && !found.is_none_or(nests_the_same) || is_elsewhere() {
             return Err(NESTED_HOLDS);
         }
         if let ([_], &[there]) = (old.binders(spot, of), there) {

@@ -8,9 +8,11 @@ use std::rc::Rc;
 
 use super::Checker;
 use super::types::{Name, Type};
+use crate::calls;
 use crate::hints::hints;
+use crate::meant::Meant;
 use crate::part::FAULT;
-use crate::scope::{Common, Declared, Role, Scoped};
+use crate::scope::{Common, Declared, Role, Scoped, circles};
 
 /// How many calls the engine follows to find the types that they give, before it stops.
 const MOST_FOLLOWED: usize = 1 << 16;
@@ -31,7 +33,11 @@ pub(crate) struct Way {
 struct Use {
     /// The methods that it can mean.
     forms: Vec<usize>,
+    /// Those that it can mean by the type at its own place alone, whatever the calls around it give.
+    by_its_place: Vec<usize>,
     ways: Vec<Way>,
+    /// The same as far as the types say it, also where only one method has the name.
+    by_types: Vec<Way>,
     /// A hole leaves open which instance it is: then it leads to none (HOLE-03).
     is_open: bool,
     /// It is a form with which the library mixes: no instance has to compute there.
@@ -45,6 +51,27 @@ struct Use {
 pub(crate) struct Ways {
     /// By the call, or by the bare name.
     uses: HashMap<usize, Use>,
+}
+
+/// Which operators count towards the depth of a recursion (PURE-31).
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Counted {
+    /// For each `defop` and each method, whether it lies in a circle of calls.
+    of: Vec<bool>,
+    /// The circles are others where the calls around the name of a method say which one it means: the model asks only
+    /// the type at the place of the name, the rules do not say it.
+    is_unsaid: bool,
+}
+
+impl Counted {
+    /// Whether this `defop` or method lies in a circle of calls.
+    pub(crate) fn holds(&self, defop: usize) -> bool {
+        self.of[defop]
+    }
+
+    pub(crate) fn is_unsaid(&self) -> bool {
+        self.is_unsaid
+    }
 }
 
 /// Each once.
@@ -94,6 +121,36 @@ impl Ways {
         self.all(scoped, node).concat()
     }
 
+    /// The operators and methods to which the name leads where the operator around it was reached through these calls, from
+    /// the inside out. None where no type says which instance it takes.
+    pub(super) fn leads_from(&self, scoped: &Scoped, node: usize, calls: &[usize]) -> Vec<usize> {
+        if let Some(operator) = Ways::of_an_operator(scoped, node) {
+            return vec![operator];
+        }
+        let of = self.uses.get(&node);
+        let ways = of.into_iter().flat_map(|of| match of.mixes {
+            true => &of.ways,
+            false => &of.by_types,
+        });
+        let ways = ways.filter(|way| calls.starts_with(&way.calls));
+        let mut forms: Vec<usize> = ways.flat_map(|way| way.forms.iter().copied()).collect();
+        forms.sort_unstable();
+        forms.dedup();
+        forms
+    }
+
+    /// The operators to which it may lead by the type at its own place alone, whatever calls the operator around it: where
+    /// that is a type variable or a hole, each that it may mean.
+    pub(super) fn leads_by_its_place(&self, scoped: &Scoped, node: usize) -> Vec<usize> {
+        match Ways::of_an_operator(scoped, node) {
+            Some(operator) => vec![operator],
+            None => {
+                let of = self.uses.get(&node);
+                of.map_or_else(Vec::new, |of| of.by_its_place.clone())
+            }
+        }
+    }
+
     /// The same where only the calls inside of some places say the types.
     pub(crate) fn leads_within(&self, scoped: &Scoped, node: usize, inside: &[bool]) -> Vec<usize> {
         let of = self.uses.get(&node).filter(|of| !of.ways.is_empty());
@@ -113,10 +170,25 @@ impl Ways {
         by_texel: Option<bool>,
     ) -> Option<Vec<usize>> {
         let mut ways = self.known(scoped, node, by_texel);
-        (ways.len() < 2).then(|| ways.pop().unwrap_or_default())
+        // Of several a hole may still say another one, whatever the calls say (FIND-17).
+        let of = self.uses.get(&node);
+        let is_sure = of.is_none_or(|of| !of.is_open || !of.mixes && of.forms.len() < 2);
+        let found = |ways: &mut Vec<Vec<usize>>| ways.pop().filter(|_| is_sure);
+        (ways.len() < 2).then(|| found(&mut ways).unwrap_or_default())
     }
 
-    /// Whether the model goes to another instance too at one of these places.
+    /// The methods of which a hole leaves open whether a call computes them.
+    pub(crate) fn left_open(&self) -> impl Iterator<Item = usize> + '_ {
+        let open = self.uses.values().filter(|of| of.is_open);
+        open.flat_map(|of| of.forms.iter().copied())
+    }
+
+    /// Whether the model goes to another instance too at this place.
+    pub(super) fn leads_elsewhere(&self, node: usize) -> bool {
+        self.uses.get(&node).is_some_and(|of| of.is_led_elsewhere)
+    }
+
+    /// The same at one of these places.
     pub(super) fn lead_elsewhere(&self) -> bool {
         self.uses.values().any(|of| of.is_led_elsewhere)
     }
@@ -192,6 +264,7 @@ impl Checker<'_, '_> {
                 _ if is_left_open(node) => {
                     of.mixes = true;
                     of.forms = methods.iter().filter(is_of_lerp).copied().collect();
+                    of.by_its_place = of.forms.clone();
                     uses.insert(node, of);
                     continue;
                 }
@@ -244,28 +317,34 @@ impl Checker<'_, '_> {
                     if of.forms.iter().any(|&form| met.contains(&instance(form))) {
                         of.forms.retain(|&form| met.contains(&instance(form)));
                     }
-                    if let &[only] = &of.forms[..] {
-                        of.ways.push(Way {
-                            forms: vec![only],
-                            calls: Vec::new(),
-                            by_texel: false,
-                        });
-                    } else {
-                        for (typ, calls) in types {
-                            let forms = taken(self, typ);
-                            if !forms.is_empty() {
-                                of.ways.push(Way {
-                                    forms,
-                                    calls,
-                                    by_texel: false,
-                                });
-                            }
+                    of.by_its_place = of.forms.clone();
+                    let way = |forms: Vec<usize>, calls: Vec<usize>| Way {
+                        forms,
+                        calls,
+                        by_texel: false,
+                    };
+                    for (typ, calls) in types {
+                        let forms = taken(self, typ);
+                        if !forms.is_empty() {
+                            of.by_types.push(way(forms, calls));
                         }
                     }
+                    of.ways = match of.forms[..] {
+                        [only] => vec![way(vec![only], Vec::new())],
+                        _ => of.by_types.clone(),
+                    };
                 }
                 None => {
                     of.mixes = true;
                     of.forms = methods.iter().filter(is_of_lerp).copied().collect();
+                    of.by_its_place = of.forms.clone();
+                    let is_said =
+                        |typ: &Type| !self.types.has_variable(*typ) && !self.types.holds_any(*typ);
+                    if let Some(typ) = typ.filter(is_said) {
+                        let taken = self.instances_at(typ, &instances);
+                        of.by_its_place
+                            .retain(|&form| taken.contains(&instance(form)));
+                    }
                     // A call with too many or too few arguments mixes nothing.
                     if types.is_empty() && !matches!(role, Role::Fade { .. }) {
                         of.ways.push(Way {
@@ -278,15 +357,7 @@ impl Checker<'_, '_> {
                         if self.types.has_variable(typ) {
                             continue; // what the calls give for them comes beside
                         }
-                        let by_texel = match self.over_raster(typ) {
-                            true => {
-                                let written = self.types.written(typ);
-                                !instances.iter().any(|of| {
-                                    of.interface == "Lerp" && Some(&of.of) == written.as_ref()
-                                })
-                            }
-                            false => self.is_lifted(node),
-                        };
+                        let by_texel = self.mixes_by_texel(typ, node, &instances);
                         let taken = self.instances_at(typ, &instances);
                         let mut forms = of.forms.clone();
                         forms.retain(|&form| taken.contains(&instance(form)));
@@ -303,9 +374,119 @@ impl Checker<'_, '_> {
         self.ways = Rc::new(Ways { uses });
     }
 
-    /// For each call of a method those that it may run: that of the instance for its type, or where the type is a type
-    /// variable, that of each instance (IFACE-42).
-    fn method_calls(&self) -> HashMap<usize, Vec<usize>> {
+    /// Which operators count towards the depth of a recursion (PURE-31).
+    pub(super) fn counted(&self) -> Counted {
+        let (tree, scoped) = (self.tree, self.scoped);
+        if scoped.defops.iter().all(|defop| !defop.free) {
+            return Counted {
+                of: scoped.defops.iter().map(|defop| defop.is_counted).collect(),
+                is_unsaid: false,
+            };
+        }
+        let index = scoped.defops.iter().enumerate();
+        let index: HashMap<usize, usize> = index.map(|(k, defop)| (defop.node, k)).collect();
+        let (mut by_its_place, mut by_the_calls) = (Vec::new(), Vec::new());
+        for defop in &scoped.defops {
+            let inside = defop.node..scoped.ends[defop.node];
+            let names = inside.filter(|&node| {
+                let is_a_name = matches!(scoped.roles[node], Role::Call { .. } | Role::Bare { .. });
+                is_a_name || scoped.mixes(tree, node)
+            });
+            let (mut here, mut there) = (Vec::new(), Vec::new());
+            for node in names {
+                let of = self.ways.leads_by_its_place(scoped, node);
+                here.extend(of.iter().map(|form| index[form]));
+                let of = self.ways.leads(scoped, node);
+                there.extend(of.iter().map(|form| index[form]));
+            }
+            by_its_place.push(here);
+            by_the_calls.push(there);
+        }
+        let of = |edges: &[Vec<usize>]| {
+            let circles = circles(edges).into_iter();
+            circles.map(|circle| circle.is_some()).collect::<Vec<_>>()
+        };
+        let (here, there) = (of(&by_its_place), of(&by_the_calls));
+        Counted {
+            is_unsaid: here != there,
+            of: here,
+        }
+    }
+
+    /// The operator or the methods to which the name at this node leads where the type variables around it are worth that
+    /// (IFACE-11), and the methods with which the library mixes there (IFACE-28); or only of what it mixes texel by texel.
+    pub(super) fn leads_where(
+        &mut self,
+        node: usize,
+        worth: &HashMap<usize, Type>,
+        by_texel: bool,
+    ) -> Vec<usize> {
+        let (tree, scoped) = (self.tree, self.scoped);
+        if let Some(operator) = Ways::of_an_operator(scoped, node) {
+            return vec![operator];
+        }
+        let ways = self.ways.clone();
+        let Some(of) = ways.uses.get(&node) else {
+            return Vec::new();
+        };
+        if !of.mixes && of.forms.len() < 2 {
+            return of.forms.clone();
+        }
+        let interface = match scoped.roles[node] {
+            Role::Call { defop, .. } | Role::Bare { defop, .. } => {
+                let of = &scoped.defops[defop];
+                of.method
+                    .map(|(interface, _)| (interface, of.variables.start))
+            }
+            _ => None,
+        };
+        let typ = match interface {
+            Some((_, variable)) => {
+                let fresh = self.instantiated.get(&node);
+                fresh.and_then(|fresh| fresh.get(&variable)).copied()
+            }
+            None => self.mixed.get(&node).copied(),
+        };
+        let Some(typ) = typ.filter(|_| !of.is_open) else {
+            return Vec::new();
+        };
+        let typ = self.types.substituted(typ, worth);
+        let taken = match interface {
+            Some((interface, _)) => {
+                let written = self.types.written(self.types.off_the_gpu(typ));
+                let forms = scoped.interfaces[interface].forms.iter();
+                let forms = forms.filter(|&(of, _)| Some(of) == written.as_ref());
+                forms.map(|(_, &form)| form).collect()
+            }
+            None => {
+                let instances = self.instances_written();
+                if by_texel && !self.mixes_by_texel(typ, node, &instances)
+                    || self.types.has_variable(typ)
+                {
+                    return Vec::new();
+                }
+                self.instances_at(typ, &instances)
+            }
+        };
+        let forms = of.forms.iter().copied();
+        let forms = forms.filter(|&form| tree.parent(form).is_some_and(|of| taken.contains(&of)));
+        forms.collect()
+    }
+
+    /// Whether the library mixes values of this type texel by texel there: those of a raster without an instance of its
+    /// own, or in a call that is lifted (FADE-52).
+    fn mixes_by_texel(&self, typ: Type, node: usize, instances: &[Instance]) -> bool {
+        if !self.over_raster(typ) {
+            return self.is_lifted(node);
+        }
+        let written = self.types.written(typ);
+        let mut instances = instances.iter();
+        !instances.any(|of| of.interface == "Lerp" && Some(&of.of) == written.as_ref())
+    }
+
+    /// For each call of a method and for each bare name of one those that it may run: that of the instance for its type,
+    /// or where the type is a type variable, that of each instance (IFACE-42).
+    pub(super) fn method_calls(&self) -> HashMap<usize, Vec<usize>> {
         let (tree, scoped) = (self.tree, self.scoped);
         let name = |form: usize, part: usize| {
             let part = tree.children(form).get(part);
@@ -313,7 +494,9 @@ impl Checker<'_, '_> {
         };
         let calls = scoped.roles.iter().enumerate();
         let calls = calls.filter_map(|(node, role)| match *role {
-            Role::Call { defop, .. } => Some((node, defop, scoped.defops[defop].method?.0)),
+            Role::Call { defop, .. } | Role::Bare { defop, .. } => {
+                Some((node, defop, scoped.defops[defop].method?.0))
+            }
             _ => None,
         });
         let calls: Vec<(usize, usize, usize)> = calls.collect();
@@ -343,13 +526,27 @@ impl Checker<'_, '_> {
         run.collect()
     }
 
-    /// The hints on a function that reads something where it stands and is called elsewhere (`W-HINWEIS-03`).
+    /// Finds which functions each call runs.
+    pub(super) fn find_meant(&mut self) {
+        self.meant = Rc::new(Meant::new(self.tree, self.scoped, &self.method_calls()));
+    }
+
+    /// The hints on a function that reads something where it stands and is called elsewhere (`W-HINWEIS-03`), and those on
+    /// a cue where a body reaches into calls (`W-HINWEIS-13`, `W-HINWEIS-14`).
     pub(super) fn functions_elsewhere(&mut self) {
-        match hints(self.tree, self.scoped, &self.method_calls()) {
+        match hints(self.tree, self.scoped, &self.meant) {
             Some(lines) => lines
                 .into_iter()
                 .for_each(|line| self.found_there("W-HINWEIS-03", line)),
             None => _ = self.unstated.get_or_insert(FAULT),
+        }
+        let cues = calls::hints(self.tree, self.scoped, self.meant.clone());
+        for (code, line) in cues.found {
+            self.found_there(code, line);
+        }
+        self.unstated = self.unstated.or(cues.unstated);
+        if let Some(reason) = cues.open {
+            self.leave_open(reason);
         }
     }
 

@@ -312,9 +312,19 @@ impl Ways {
                     };
                 }
                 _ => {
+                    let Some(size) = version.side.scoped.picture_read(version.side.tree, node)
+                    else {
+                        return Sized {
+                            code: self.traced(codes, version, of).code,
+                            sides: None,
+                        };
+                    };
+                    // No text of a program has a space before it.
+                    let code = size.map(|side| codes.word(&format!(" {side}")));
+                    let sides = size.map(|side| i32::try_from(side).ok().map(Number::Int));
                     return Sized {
-                        code: self.traced(codes, version, of).code,
-                        sides: None,
+                        code: codes.bracket(Bracket::Square, code.to_vec()),
+                        sides: sides.into_iter().collect(),
                     };
                 }
             }
@@ -338,6 +348,8 @@ impl Ways {
             let head = version.origins.built_in(node);
             changes |= head.is_some_and(|head| CHANGING.contains(&head));
             let from: Option<Vec<In>> = match scoped.roles[node] {
+                // A hole gives no pool (HOLE-01).
+                _ if scoped.blanks.contains(&node) => Some(Vec::new()),
                 _ if tree.name(node).is_some() => {
                     self.given(&version.origins, of).map(|given| vec![given])
                 }

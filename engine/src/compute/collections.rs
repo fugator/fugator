@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use super::cells::Key;
 use super::each::Each;
+use super::lacking::Lacks;
 use super::lists::Asking;
 use super::long::Long;
 use super::mixing::Mixing;
@@ -21,10 +22,11 @@ use crate::arithmetic;
 use crate::check::NON_FINITE;
 use crate::collection::{Operation, PoolKind};
 use crate::column::{
-    Column, Data, Function, Lists, Mask, Piece, Place, Pools, one_after_the_other,
+    Column, Data, Function, Lists, Mask, Of, Piece, Place, Pools, one_after_the_other,
 };
 use crate::effect::SIGNATURES;
 use crate::library::Vector;
+use crate::part::HOLES;
 use crate::port::Position;
 use crate::row::Row;
 
@@ -87,6 +89,31 @@ pub(super) enum Loop {
     States(Box<Turning>),
     /// A `lerp`, a `mix`, an `xfade` or a `smooth` in which methods of the program have a part.
     Mixing(Box<Mixing>),
+}
+
+impl Loop {
+    /// Where all lanes call at once and without state: for each call the lane that it is of. None for any other
+    /// loop.
+    pub(super) fn lanes_of_the_calls(&self) -> Option<Vec<usize>> {
+        let of_lists = |active: &[bool], lists: &Lists| {
+            let on = (0..active.len()).filter(|&lane| active[lane]);
+            on.flat_map(|lane| vec![lane; lists.length(lane)]).collect()
+        };
+        match self {
+            Loop::Filter { calls: 0, .. }
+            | Loop::Retain { calls: 0, .. }
+            | Loop::Pool { calls: 0, .. } => None,
+            Loop::Filter { active, lists, .. } | Loop::Retain { active, lists, .. } => {
+                Some(of_lists(active, lists))
+            }
+            Loop::Pool { lengths, .. } => {
+                let lanes = lengths.iter().enumerate();
+                Some(lanes.flat_map(|(lane, &n)| vec![lane; n]).collect())
+            }
+            Loop::Asking(asking) => asking.lanes_of_the_calls(),
+            _ => None,
+        }
+    }
 }
 
 /// A `fold` or a form of `iterate`.
@@ -511,7 +538,7 @@ impl Walk<'_, '_, '_> {
             return Ok(());
         };
         let needed = self.needs_of_the_applied(at, &steps.running);
-        if needed.iter().any(|task| !self.has(task.at, &task.active)) {
+        if !self.are_there(&needed) {
             return Ok(());
         }
         let Some(Loop::Steps(mut steps)) = self.loops.remove(&at) else {
@@ -556,6 +583,29 @@ impl Walk<'_, '_, '_> {
         let steps = self.next_step(at, steps)?;
         self.loops.insert(at, Loop::Steps(steps));
         Ok(())
+    }
+
+    /// Why the call that a loop computes gives no value in each lane, where it gives none. Those lanes make no
+    /// more steps.
+    pub(super) fn lacks_in_the_steps(&mut self, at: Key) -> Lacks {
+        let Some(Loop::Steps(steps)) = self.loops.get(&at) else {
+            unreachable!("it makes steps")
+        };
+        if steps.call.is_none() {
+            return vec![None; steps.running.len()];
+        }
+        let why = self.lacks_of_the_applied(at, &steps.running);
+        let Some(Loop::Steps(steps)) = self.loops.get_mut(&at) else {
+            unreachable!("it is there")
+        };
+        for (running, why) in steps.running.iter_mut().zip(&why) {
+            *running &= why.is_none();
+        }
+        if !steps.running.contains(&true) {
+            steps.call = None;
+            self.leave(at);
+        }
+        why
     }
 
     /// Makes the next call of a loop, if a lane still makes one.
@@ -729,7 +779,6 @@ impl Walk<'_, '_, '_> {
             }
             _ => {
                 let lists = self.elements_in(first);
-                let float = self.typed.floats[id];
                 let is_over_nothing = |lane: usize| active[lane] && lists.length(lane) == 0;
                 if self.typed.sums_of_anything.contains(&id)
                     && (0..active.len()).any(is_over_nothing)
@@ -740,12 +789,7 @@ impl Walk<'_, '_, '_> {
                     let on = (0..active.len()).filter(|&lane| active[lane]);
                     self.more_steps(on.map(|lane| lists.length(lane)).sum())?;
                 }
-                let data = match self.typed.vectors.get(&id) {
-                    Some(&vector) => {
-                        aggregate_of_vectors(of, (&lists.spans, &lists.of), &active, vector)?
-                    }
-                    None => aggregate(of, (&lists.spans, &lists.of), &active, float),
-                };
+                let data = self.aggregate(id, of, (&lists.spans, &lists.of), &active)?;
                 match option {
                     None => Column::new(data, active),
                     // The value of `:else` where the collection is empty (COLL-49).
@@ -931,9 +975,37 @@ pub(super) fn begun(pools: &Pools, start: &Pools, active: &[bool]) -> Pools {
     pools_of(lengths, places, values, pools.kinds.clone())
 }
 
+impl Walk<'_, '_, '_> {
+    /// An aggregate over the list of each lane, as [`aggregate`] and [`aggregate_of_vectors`] give it.
+    pub(super) fn aggregate(
+        &self,
+        id: usize,
+        of: Operation,
+        over: (&[(usize, usize)], &Data),
+        active: &[bool],
+    ) -> Result<Data, &'static str> {
+        let mut float = self.typed.floats[id];
+        let mut vector = self.typed.vectors.get(&id).copied();
+        if self.typed.open_aggregates.contains(&id) {
+            match over.1.here() {
+                Data::Float(_) => float = true,
+                Data::Record(of) if of.names().of == Of::Vector => {
+                    vector = Vector::named(&of.names().name);
+                }
+                Data::Int(_) => {}
+                _ => return Err(HOLES),
+            }
+        }
+        match vector {
+            Some(vector) => aggregate_of_vectors(of, over, active, vector),
+            None => Ok(aggregate(of, over, active, float)),
+        }
+    }
+}
+
 /// `sum` or `mean` over vectors: for each component by itself (COLL-71), over an empty list 0 in each
 /// (COLL-72).
-pub(super) fn aggregate_of_vectors(
+fn aggregate_of_vectors(
     of: Operation,
     (spans, elements): (&[(usize, usize)], &Data),
     active: &[bool],
@@ -955,7 +1027,7 @@ pub(super) fn aggregate_of_vectors(
 /// An aggregate over the list of each lane, which lies there among these elements (COLL-46). Over an
 /// empty list `sum` and `count` give 0, `any` false and `all` true (COLL-50); what the others give there
 /// has no meaning.
-pub(super) fn aggregate(
+fn aggregate(
     of: Operation,
     (spans, elements): (&[(usize, usize)], &Data),
     active: &[bool],

@@ -66,6 +66,9 @@ def scan_text(node, scope, owner, facts):
     """Read like a call but for what stands behind :font; who names a font reads (PURE-21)."""
     if ':font' in (call_parts(node) or ((), ()))[1]:
         facts.note('fonts', node)
+    for hole in filter(is_blank, behind_font(node)):      # it names a Font once it is filled (FIND-17)
+        facts.note('holes', hole)
+        leave_open(facts, 'library', f'{text_of(node)} in Zeile {node.line}')
     for item in node.items[1:]:
         if item not in behind_font(node):
             scan(item, scope, owner, facts)
@@ -130,6 +133,8 @@ LOOPS.extend(('layout', 'draw-text', 'text', 'hud'))
 ![[LETTER-29]]
 
 ![[LETTER-63]]
+
+![[NR-227]]
 
 ## Zeichnen
 

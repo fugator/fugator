@@ -207,6 +207,11 @@ impl Dated {
         })
     }
 
+    /// Whether it reads a time from a text (TIME-42).
+    pub(crate) fn reads_a_text(self) -> bool {
+        matches!(self, Dated::Parse(_))
+    }
+
     /// The type of each argument.
     pub(crate) fn takes(self) -> Vec<Declared> {
         let (date, time) = (Civil::Date, Civil::TimeOfDay);

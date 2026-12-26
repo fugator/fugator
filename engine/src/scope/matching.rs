@@ -4,7 +4,6 @@
 use std::collections::HashSet;
 
 use super::{Context, Frame, Hole, NON_FINITE, Role, Step, Walk};
-use crate::civil;
 use crate::leaf::{self, Kind};
 use crate::library::Generic;
 use crate::module;
@@ -129,10 +128,12 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// The enum that has a case of this name, and the number of the case.
     fn case_named(&self, name: &str) -> Option<(usize, usize)> {
-        let of_an_option = || Some((self.out.option, Generic::of(name)?.case()?));
-        let of_a_weekday = || Some((self.out.weekday, civil::weekday(name)?));
+        let of_the_built_in = || {
+            let (of, case) = Generic::of(name)?.case()?;
+            Some((self.out.built_in(of), case))
+        };
         let known = self.definitions.cases.get(name).copied();
-        known.or_else(of_an_option).or_else(of_a_weekday)
+        (known.or_else(of_the_built_in)).or_else(|| self.case_of_the_library(name))
     }
 
     /// `(xfade gewichte :time t :inactive :freeze (muster ausdruck) …)` (FADE-22, FADE-23).

@@ -2,6 +2,7 @@
 //! which outputs a program has, who reads them, and what the checker finds on that without types.
 
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use super::defop::{Declared, Reading};
 use super::device::is_a_declaration;
@@ -88,6 +89,7 @@ impl<'a> Walk<'_, 'a> {
             let output = Output {
                 events: entry.events,
                 is_unread: entry.is_unread,
+                is_of_a_hole: self.tree.is_blank(entry.of),
                 init: entry.init,
                 ..Output::new(owner, &entry.word)
             };
@@ -135,6 +137,41 @@ impl<'a> Walk<'_, 'a> {
                     };
                     outside.add("main", output);
                 }
+            }
+        }
+        self.outputs_to_come();
+    }
+
+    /// The outputs of `main` that something reads and no `send` brings, where one that comes into a hole there may
+    /// (FIND-17).
+    fn outputs_to_come(&mut self) {
+        let tree = self.tree;
+        let mut main = self.out.main(tree).into_iter();
+        if !main.any(|main| (main..tree.end(main)).any(|node| self.is_a_hole(node))) {
+            return;
+        }
+        let read = (0..tree.nodes().len()).filter_map(|node| match *tree.children(node) {
+            [head, main, name, ..] if tree.leaf(head) == Some("port") => {
+                tree.name(name).filter(|_| tree.leaf(main) == Some("main"))
+            }
+            _ => None,
+        });
+        let mut read: Vec<&str> = read.collect();
+        for entry in self.out.outside.islands.iter().flat_map(|of| &of.inputs) {
+            let is_of_main = entry.from.and_then(|from| tree.leaf(from)) == Some("main");
+            read.extend(tree.name(entry.name).filter(|_| is_of_main));
+        }
+        let outside = &mut self.out.outside;
+        for name in read {
+            let is_taken = BUILT_IN.contains(&name)
+                || outside.declared.contains_key(name)
+                || outside.written.contains(name);
+            if !is_taken && outside.of_main(name).is_none() {
+                let output = Output {
+                    may_come: true,
+                    ..Output::new(Owner::Main, name)
+                };
+                outside.add("main", output);
             }
         }
     }
@@ -201,6 +238,17 @@ impl<'a> Walk<'_, 'a> {
             }
         }
         self.out.outside.islands = islands;
+        // A `Folder` delivers the name of each file that is written, or why it is not (FILE-89).
+        let result = [Declared::String, Declared::Named(self.out.error)];
+        let result = Declared::Result(Rc::new(result));
+        let outside = &mut self.out.outside;
+        for device in &outside.sources.devices {
+            if let Ports::Files(port) = device.kind.ports
+                && let Some(output) = device.output(port)
+            {
+                outside.outputs[output].declared = Some(result.clone());
+            }
+        }
     }
 
     /// Whether an input reads events of a pen and names them as the pen does, or a port that the device does not have:
@@ -312,6 +360,7 @@ impl<'a> Walk<'_, 'a> {
             to: first(":to"),
             at: first(":at"),
             count: first(":count"),
+            fallback: first(":fallback"),
             options,
         })
     }
@@ -440,20 +489,28 @@ impl<'a> Walk<'_, 'a> {
             self.beside_a_show(node, port);
         }
         let reads_all = options.how == How::All;
+        // A hole behind `:read` may still be `:all`, and one for the type of the port one with Events (FIND-17).
+        let reads_somehow = options.no_word.is_some_and(|word| self.is_a_hole(word));
         let mut events = reads_all;
         if let Some(output) = output {
             let of = &self.out.outside.outputs[output];
             // What `show` sends to an input has the type of the input itself (SRC-08), also where an island before it
             // has the same names (E-NAME-02).
             let own = input.filter(|entry| entry.from.is_none());
+            let is_of_a_hole = own.map_or(of.is_of_a_hole, |own| self.tree.is_blank(own.of));
             let of = own.map_or((of.events, of.init), |own| (own.events, own.options.init));
             events |= of.0;
             let begins = of.1.is_some() || self.out.outside.outputs[output].before.is_some();
+            let is_unneeded = events || reads_somehow || is_of_a_hole;
             let has_no_start = options.init.is_none() && !begins;
             // PORT-21: at an input that names events its head is not written as one.
             let is_too_much = of.0 && !is_input && (options.read || options.init.is_some());
             let is_a_control = self.out.outside.sources.control(output).is_some();
-            if !events && has_no_start {
+            let may_come = self.out.outside.outputs[output].may_come;
+            if may_come {
+                let reader = (line, !is_unneeded && has_no_start);
+                self.out.effects.to_come.push(reader);
+            } else if !is_unneeded && has_no_start {
                 self.found("E-PORT-02", line);
                 if is_a_control {
                     self.out.outside.sources.without_start.insert(output);
@@ -467,14 +524,6 @@ impl<'a> Walk<'_, 'a> {
                 self.open_at(node, SIGNATURES);
             }
         }
-        // What a `Folder` says of each file, whether it was written, is a `Result` (FILE-89).
-        let devices = &self.out.outside.sources.devices;
-        let is_a_result = devices.iter().any(|of| {
-            matches!(of.kind.ports, Ports::Files(name) if name == port) && of.name == source
-        });
-        if is_a_result && output.is_some() {
-            self.open_at(node, part::FAILURE);
-        }
         self.out.roles[node] = Role::Read(self.out.outside.reads.len());
         self.reads_from(Read {
             node,
@@ -483,13 +532,29 @@ impl<'a> Walk<'_, 'a> {
             seen: events && output.is_some(),
             init: options.init,
             offset: options.offset,
+            no_word: options.no_word,
             is_input,
         });
+    }
+
+    /// Whether something stands in the place of a name, and just the same in the declaration of a source: the model
+    /// compares the texts.
+    fn is_declared_as_no_name(&self, named: usize) -> bool {
+        let tree = self.tree;
+        let is_the_same = |&top: &usize| {
+            let declared = tree.children(top).get(1);
+            let declared = declared.filter(|_| tree.head(top) != Some("defisland"));
+            declared.is_some_and(|&of| self.leaf(of).is_none() && tree.text(of) == tree.text(named))
+        };
+        self.leaf(named).is_none() && tree.tops().iter().any(is_the_same)
     }
 
     /// What the checker finds at the name of what is read and at the output it is read from: each rule for itself, so
     /// that a name which two things have can give two findings.
     fn of_a_source(&mut self, at: usize, (named, called): (usize, usize), is_input: bool) {
+        if self.is_declared_as_no_name(named) {
+            return self.open_at(at, FAULT);
+        }
         let [source, port] = [named, called].map(|node| self.leaf(node).unwrap_or_default());
         let outside = &self.out.outside;
         let mut devices = outside.sources.devices.iter();
@@ -520,8 +585,13 @@ impl<'a> Walk<'_, 'a> {
             // PORT-44.
             !is_known && !self.may_be_brought(named),
         ];
+        let mut devices = outside.sources.devices.iter();
+        let is_unsaid = has_none && devices.any(|of| of.name == source && of.entries.is_none());
         if source == "system" {
             self.open_at(at, TARGETS);
+        } else if is_unsaid {
+            // What it brings a hole leaves open, and the model fails there.
+            self.open_at(at, FAULT);
         } else if declared == Some(false) {
             // The model stops at a declaration that it does not know, but not at the name of a `Venue`.
             self.open_at(at, FAULT);

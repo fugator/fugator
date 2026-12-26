@@ -88,9 +88,9 @@ impl Opening {
         Opening { hear, _asks: asks }
     }
 
-    /// The port, or why it cannot be opened yet, if there is something new; waits so long for that.
-    pub(crate) fn hears(&self, patience: Duration) -> Option<io::Result<Port>> {
-        self.hear.recv_timeout(patience).ok()
+    /// The port, or why it cannot be opened yet, if there is something new.
+    pub(crate) fn hears(&self) -> Option<io::Result<Port>> {
+        self.hear.try_recv().ok()
     }
 }
 

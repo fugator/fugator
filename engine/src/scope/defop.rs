@@ -17,8 +17,9 @@ use super::{CORE_FORMS, Context, Frame, Geometry, Hole, KERN_FORMS, Role, Step, 
 use crate::check::LARGE_TYPES;
 use crate::civil::Civil;
 use crate::leaf::{self, Kind};
-use crate::library::{self, Vector};
+use crate::library::{Input, SOME, Vector};
 use crate::module;
+use crate::native::{self, DEFNATIVE, Native};
 use crate::op::Op;
 use crate::part;
 use crate::read::Tree;
@@ -35,6 +36,8 @@ pub(crate) enum Declared {
     List(Rc<Declared>),
     /// `(Option A)`: the type of what is in a `Some` (LIB-44).
     Option(Rc<Declared>),
+    /// `(Result T E)`: the types of what is in an `Ok` and in an `Err` (FAIL-27).
+    Result(Rc<[Declared; 2]>),
     /// `(Pair A B)`: the types of its parts (DATA-01).
     Pair(Rc<[Declared; 2]>),
     /// `(Map K V)`: the types of its keys and of its values (DATA-08).
@@ -117,9 +120,19 @@ impl Declared {
             | Declared::Events(of)
             | Declared::Raster(_, of)
             | Declared::Geometry(_, of) => slice::from_ref(of),
-            Declared::Pair(of) | Declared::Map(of) => &of[..],
+            Declared::Result(of) | Declared::Pair(of) | Declared::Map(of) => &of[..],
             _ => &[],
         }
+    }
+
+    /// What a case of an enum that the language has holds where this is its type: `Some`, `None`, `Ok` or `Err`.
+    pub(crate) fn held_in(&self, case: usize) -> Option<&[Declared]> {
+        Some(match (self, case) {
+            (Declared::Option(of), SOME) => slice::from_ref(of),
+            (Declared::Option(_), _) => &[],
+            (Declared::Result(of), _) => slice::from_ref(&of[case]),
+            _ => return None,
+        })
     }
 
     /// The type with what this gives for each of them.
@@ -132,6 +145,7 @@ impl Declared {
             Declared::Events(of) => Declared::Events(one(of)),
             Declared::Raster(raster, of) => Declared::Raster(*raster, one(of)),
             Declared::Geometry(kind, of) => Declared::Geometry(*kind, one(of)),
+            Declared::Result(of) => Declared::Result(two(of)),
             Declared::Pair(of) => Declared::Pair(two(of)),
             Declared::Map(of) => Declared::Map(two(of)),
             other => other.clone(),
@@ -151,8 +165,6 @@ const DEFAULTS: &str = "default that is no literal";
 /// that is written with so many types. None for a name that nobody knows.
 fn lacking_type(name: &str, count: usize) -> Option<&'static str> {
     Some(match (name, count) {
-        ("Result", 1 | 2) | ("Error", 0) => part::FAILURE,
-        ("NoteEvent" | "ControlChange" | "TouchPoint", 0) => part::DEVICES,
         ("Layout", 0) => part::LETTERING,
         ("Stereo", 0) => part::STEREO,
         _ => return None,
@@ -326,9 +338,28 @@ impl Defop {
         let named = self.named.iter().position(|name| name == word)?;
         Some(self.positional() + named)
     }
+
+    /// The number of the parameter that the argument with this number among those of a call goes to, also where they do
+    /// not fit the parameters: then there may be none.
+    pub(crate) fn takes(&self, tree: &Tree<'_>, args: &[usize], arg: usize) -> Option<usize> {
+        match arg.checked_sub(self.positional()) {
+            None => Some(arg),
+            Some(named) if named % 2 == 1 => self.number_of(tree.keyword(args[arg - 1])?),
+            Some(_) => None,
+        }
+    }
 }
 
+/// The types that belong to no library (`54-types`).
+const OF_THE_CORE: [&str; 7] = ["Int", "Float", "Bool", "String", "Keyword", "Unit", "Id"];
+
 impl Tree<'_> {
+    /// Whether a `_` stands at this node.
+    pub(crate) fn is_blank(&self, node: usize) -> bool {
+        let text = self.leaf(node);
+        text.is_some_and(|text| leaf::kind(text) == Kind::Blank)
+    }
+
     /// Whether a leaf may be the name of a definition or of a parameter, which `_` stands for too.
     pub(crate) fn is_name_or_blank(&self, node: usize) -> bool {
         self.leaf(node)
@@ -685,6 +716,15 @@ impl<'t, 'a> Walk<'t, 'a> {
             Some(("Events", &[of])) if !self.definitions.types.contains_key("Events") => {
                 Declared::Events(Rc::new(self.declared(of, depth + 1, reading)))
             }
+            Some(("Result", args @ ([_] | [_, _])))
+                if !self.definitions.types.contains_key("Result") =>
+            {
+                // `(Result T)` means `(Result T Error)` (FAIL-27).
+                let error = Declared::Named(self.out.error);
+                let mut parts = args.iter().map(|&of| self.declared(of, depth + 1, reading));
+                let value = parts.next().expect("one at least");
+                Declared::Result(Rc::new([value, parts.next().unwrap_or(error)]))
+            }
             Some((head @ ("Pair" | "Map"), &[first, second]))
                 if !self.definitions.types.contains_key(head) =>
             {
@@ -764,11 +804,17 @@ impl<'t, 'a> Walk<'t, 'a> {
         if name == "Weekday" {
             return Declared::Named(self.out.weekday);
         }
+        if name == "Error" {
+            return Declared::Named(self.out.error);
+        }
         if let Some(of) = Declared::of_the_library(name) {
             return of;
         }
         if let Some(of) = self.record_of_the_library(name) {
             return Declared::Named(of);
+        }
+        if let Some(of) = Input::named(name) {
+            return Declared::Named(self.out.input(of));
         }
         if let Some(geometry) = Geometry::of(name) {
             reading.bare.push((geometry, node));
@@ -793,13 +839,15 @@ impl<'t, 'a> Walk<'t, 'a> {
         args: usize,
         reading: &mut Reading<'a>,
     ) -> bool {
-        let is_defined =
-            self.definitions.types.contains_key(head) || head == "Weekday" || head == library::BODY;
+        let is_defined = self.definitions.types.contains_key(head)
+            || ["Weekday", "Error"].contains(&head)
+            || Input::named(head).is_some();
         if is_defined || ["Op", "Seq", "Fn", "List"].contains(&head) || Declared::of(head).is_some()
         {
             return false;
         }
-        if head == "Result" && lacking_type(head, args).is_none() {
+        // FAIL-28.
+        if head == "Result" {
             return false;
         }
         if let Some(part) = lacking_type(head, args)
@@ -816,7 +864,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// The lines of the findings on a `defop` that is not written as one (DEFOP-01, DEFOP-21, IFACE-06,
-    /// IFACE-17); none where it is. What stands wrong in its options is found at the option.
+    /// IFACE-17, NATIVE-22); none where it is. What stands wrong in its options is found at the option.
     pub(super) fn wrong_lines(&self, node: usize, children: &[usize]) -> Vec<u32> {
         let form = vec![self.line(node)];
         if !self.tree.is_a_defop(children) {
@@ -828,6 +876,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         let Some(parameters) = self.tree.parameters(children[2]) else {
             return form;
         };
+        if let Some(options) = native::options(self.tree, children)
+            && let Err(wrong) = Native::read(self.tree, options)
+        {
+            return vec![wrong.map_or(form[0], |option| self.line(option))];
+        }
         let Some(bounds) = self.options(children).bounds else {
             return Vec::new();
         };
@@ -940,17 +993,32 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
+    /// Whether this is the bare name of a type or of what builds a value, which nothing around it binds.
+    pub(super) fn is_a_bare_builder(&self, node: usize) -> bool {
+        let name = self
+            .leaf(node)
+            .filter(|name| leaf::kind(name) == Kind::Name);
+        let Some(name) = name.filter(|name| self.sight.get(name).is_none_or(Vec::is_empty)) else {
+            return false;
+        };
+        match self.definitions.meanings.get(name) {
+            Some(meaning) => matches!(meaning, Meaning::Builder(_) | Meaning::Unbuilt),
+            None => super::is_built_by_the_library(name) || OF_THE_CORE.contains(&name),
+        }
+    }
+
     /// A chain `|>`. One that is written as DEFOP-31 shows it is noted: the calls it stands for take its place before
     /// the walk begins anew. Of any other the value and what the steps hold are read, but nothing in a step that binds
     /// names (FIND-10).
     pub(super) fn chain(&mut self, node: usize, context: Context) {
-        // LET-10, LET-11: a core form is never bound, the head of a rewrite may be.
-        let is_a_form = |head: &str| {
-            let is_bound = || {
-                self.definitions.meanings.contains_key(head)
-                    || self.sight.get(head).is_some_and(|of| !of.is_empty())
-            };
-            KERN_FORMS.contains(&head) && (CORE_FORMS.contains(&head) || !is_bound())
+        let is_bound = |head: &str| {
+            self.definitions.meanings.contains_key(head)
+                || self.sight.get(head).is_some_and(|of| !of.is_empty())
+        };
+        // LET-10, LET-11: a core form is never bound, the head of a rewrite may be. No definition hides `defnative`.
+        let is_a_form = |head: &str| match head {
+            DEFNATIVE => !self.has_a_binding(head),
+            _ => KERN_FORMS.contains(&head) && (CORE_FORMS.contains(&head) || !is_bound(head)),
         };
         if self.tree.is_a_chain(node, is_a_form) {
             self.out.chains.push(node);
@@ -986,6 +1054,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                     parts.push((*condition, context));
                     let each = branches.iter();
                     parts.extend(each.map(|&of| (of, self.branch_of(node, of, context))));
+                }
+                Some((Some(DEFNATIVE), _)) if !self.has_a_binding(DEFNATIVE) => {
+                    self.out.natives.push(node);
                 }
                 Some((Some(_), call)) => parts.extend(call[1..].iter().map(|&of| (of, context))),
                 _ => parts.push((node, context)),

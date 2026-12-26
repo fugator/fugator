@@ -132,7 +132,7 @@ def only_texels(typ, node, t):
     String or a list, lists_as_texels looks at."""
     whole = seen(typ, t)
     part = no_texel_at(whole, node, t)
-    if part is not None and not (node.items[0].text == 'generate' and whole.name in ('String', 'List')):
+    if part is not None and not (built_in(node, t.facts) == 'generate' and whole.name in ('String', 'List')):
         t.report('E-TYP-09', node.line, NO_TEXEL + show_type(part))
 
 

@@ -89,6 +89,12 @@ def failure(e):
     return f'{type(e).__name__} in {names[-1]}: {e}'
 
 
+def is_too_deep(stop):
+    """Did the stack of Python end where the checker computes a number of a Control (SRC-12)? Then an error elsewhere in the
+    program is not all that a rule says of it."""
+    return stop.split(':')[0] == 'depth'
+
+
 class Model:
     """The model of a checkout, loaded once per process, with what its drivers know about programs."""
 
@@ -144,6 +150,8 @@ class Model:
             given = sized(ns['check_text'], size) if example else ()
             findings, undetermined = ns['check_text'](program, *given)
             found = [[f.code, f.line] for f in findings]
+            if any(map(is_too_deep, undetermined)):
+                return ['open', 'depth', found]
             if any(ns['is_error'](f) for f in findings):
                 return ['error', found]
             if undetermined:
@@ -169,6 +177,8 @@ class Model:
         api, ns = self.api, self.ns
         findings, undetermined = api.check_text(text)
         found = [[f.code, f.line] for f in findings]
+        if any(map(is_too_deep, undetermined)):
+            return ['open', 'depth', found]
         if any(api.is_error(f) for f in findings):
             return ['error', found]
         if undetermined:

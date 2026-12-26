@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::operators::{Call, What};
-use super::types::{ANY, FLOAT, INT, Left, Name, Type};
+use super::types::{ANY, FLOAT, INT, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::op::Op;
@@ -17,12 +17,7 @@ use crate::sign::Calls;
 ///
 /// One with a finding of its own stays as it is, so that it has that finding in the tree with the names too.
 pub(crate) fn own_calls(tree: &Tree<'_>, scoped: &Scoped) -> Calls {
-    let mut checker = Checker::typed(tree, scoped, None);
-    let found_in: HashSet<usize> = checker.found_in.values().flatten().copied().collect();
-    checker
-        .own_calls
-        .retain(|(call, _), _| !found_in.contains(call));
-    checker.own_calls
+    Checker::typed(tree, scoped, None).meant()
 }
 
 /// The operator of such a call.
@@ -35,6 +30,16 @@ fn op_of(call: &Call) -> Option<Op> {
 }
 
 impl<'t> Checker<'t, '_> {
+    /// The calls of own signs. One with a finding of its own means none (SIGN-05): it stays as it is, so that it has the
+    /// same finding in the tree that names the others.
+    pub(super) fn meant(&self) -> Calls {
+        let found_in: HashSet<usize> = self.found_in.values().flatten().copied().collect();
+        let calls = self.own_calls.iter().map(|(&call, &top)| (call, top));
+        calls
+            .filter(|&((node, _), _)| !found_in.contains(&node))
+            .collect()
+    }
+
     /// The own signs for this operator with as many parameters as the call has arguments, each with its place
     /// among [`Scoped::defops`].
     fn signs(&self, call: &Call) -> impl Iterator<Item = (usize, &'t Defop)> + use<'t> {
@@ -59,6 +64,14 @@ impl<'t> Checker<'t, '_> {
         self.signs(call).any(|(_, sign)| {
             let result = self.result_of(sign, call.node);
             self.types.fits(result, given)
+        })
+    }
+
+    /// Whether an own sign for such a call gives a function or something that holds one.
+    pub(super) fn a_sign_gives_a_function(&mut self, call: &Call) -> bool {
+        self.signs(call).any(|(_, sign)| {
+            let result = self.declared(&sign.result);
+            self.types.has_function(result)
         })
     }
 
@@ -101,7 +114,7 @@ impl<'t> Checker<'t, '_> {
             return Some(self.no_sign(call));
         }
         self.expect_a_float(call);
-        let out = self.types.left(self.line(call.node), Left::Waits);
+        let out = self.of_what_waits(call);
         self.computed.push((call.clone(), out, true));
         self.soon(Later::Own {
             call: call.clone(),

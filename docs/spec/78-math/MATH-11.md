@@ -5,7 +5,7 @@ title: "`atan2`"
 status: decided
 decisions:
   - "[[ADR-0107]]"
-implementation: "Der Prüfer prüft die Typen; im Lauf gibt das Modell die Werte aus [[MATH-22]] und [[MATH-16]], sonst den genauen Winkel, gerundet ([[NUM-20]])."
+implementation: "Der Prüfer prüft die Typen; im Lauf gibt das Modell die Werte aus [[MATH-22]], [[MATH-16]] und [[MATH-52]], sonst den genauen Winkel, gerundet ([[NUM-20]])."
 ---
 # MATH-11 `atan2`
 
@@ -44,11 +44,11 @@ fixed_name('atan2', (FLOAT, FLOAT), FLOAT)
 
 
 def angle_to(y, x):
-    """(atan2 y x): where MATH-16 or MATH-22 says the angle, that; otherwise the exact one, rounded."""
-    for known in (at_origin, on_negative_axis):
-        if known(y, x) is not None:
-            return known(y, x)
-    return sign_of(y) * exactly_rounded('atan2', lambda one: angle(fixed(abs(y), one), fixed(x, one), one))
+    """(atan2 y x): where MATH-16, MATH-22 or MATH-52 says the angle, that; otherwise the exact one, rounded."""
+    known = first_known(at_origin(y, x), on_negative_axis(y, x), beyond('atan2', (y, x)))
+    if known is not None:
+        return known
+    return sign_of(y) * exactly_rounded(lambda one: angle(fixed(abs(y), one), fixed(x, one), one))
 
 
 @form('atan2')

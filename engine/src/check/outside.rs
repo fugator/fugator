@@ -6,8 +6,8 @@
 use super::timeline::OnTop;
 use super::types::{ANY, FLOAT, Left, Name, Type, Types, UNIT};
 use super::waiting::Later;
-use super::{Checker, MISFIT, SIGNATURES};
-use crate::device::Shows;
+use super::{Checker, Fault, MISFIT, SIGNATURES};
+use crate::device::{self, Shows};
 use crate::effect::Goal;
 use crate::part::FAULT;
 use crate::port::{Entry, How, Output, Owner, Read};
@@ -38,6 +38,13 @@ impl Checker<'_, '_> {
                 let of = self.type_of_a_port(&entry.declared, entry.events, entry.is_unread);
                 self.walk_these([init]);
                 self.start_of_a_port(of, init); // DEVICE-17
+            }
+            for (lamp, value) in device.values_of_chains(self.tree) {
+                self.walk_these([value]);
+                if device::is_a_lamp(self.tree, lamp) {
+                    let of = self.declared(&lamp.declared);
+                    self.expect(of, self.typ(value), value, MISFIT); // FALLBACK-11
+                }
             }
             let otherwise = device.option(":else");
             if let Some(otherwise) = otherwise.filter(|_| device.kind.name == "File") {
@@ -129,7 +136,7 @@ impl Checker<'_, '_> {
     /// its `:range` have, too (SRC-10). Without a `:default` its readers say it, all of them together (SRC-29).
     pub(super) fn type_of_a_control(&mut self, control: usize) -> Type {
         let control = &self.scoped.outside.sources.controls[control];
-        let (literals, names) = (self.literals.len(), self.names.len());
+        let before = self.met_so_far();
         let of = match control.default {
             Some(default) => {
                 self.walk_these([default]);
@@ -141,13 +148,16 @@ impl Checker<'_, '_> {
             self.walk_these([bound]);
             self.expect(of, self.typ(bound), bound, MISFIT);
         }
-        self.meet_since(names);
+        self.meet_since(before.names);
         if self.types.has_function(of) {
             self.leave_open_at(control.node, SIGNATURES);
             return ANY;
         }
-        if control.default.is_some() {
-            self.fixed_alone(of, control.node, literals);
+        if control.has_bounds_to_come {
+            // They may make a `Float` of the number (FIND-17).
+            self.holes.push(of);
+        } else if control.default.is_some() {
+            self.fixed_alone(of, control.node, before);
         }
         of
     }
@@ -192,6 +202,8 @@ impl Checker<'_, '_> {
             self.start_of_a_port(of, init);
         }
         let of = match entry.options.how {
+            // Behind a word that no reader knows it is of any type (PORT-17).
+            _ if self.is_no_way(entry.options.no_word) => ANY,
             How::All if self.types.name(of) != Some(Name::Events) => self.events_of(of),
             _ => of,
         };
@@ -263,22 +275,36 @@ impl Checker<'_, '_> {
     fn of_no_island(&mut self, read: &Read) -> Type {
         let known = self.known.zip(read.output);
         let of = known.and_then(|(known, output)| known.outputs[output].as_ref());
-        let value = of.map_or(ANY, |of| self.declared(of));
+        let is_to_come = |(_, output): (_, usize)| self.scoped.outside.outputs[output].may_come;
+        let value = match of {
+            Some(of) => self.declared(of),
+            // What a hole may bring to `main` begins with what the reader says (PORT-43).
+            None if known.is_some_and(is_to_come) => read.init.map_or(ANY, |init| self.typ(init)),
+            None => ANY,
+        };
         match read.seen {
             true => self.events_of(value),
             false => value,
         }
     }
 
+    /// Whether a word stands behind `:read` that no reader knows (DATA-47).
+    fn is_no_way(&self, word: Option<usize>) -> bool {
+        word.is_some_and(|word| !self.tree.is_blank(word))
+    }
+
     /// `(port q n)` and `(control n)`: the type of the port, or events of it (PORT-17), and its start value has it, too
-    /// (PORT-43). Of two outputs with one name nobody knows which is meant.
+    /// (PORT-43). Of two outputs with one name nobody knows which is meant. A hole behind `:read` says whether it is a
+    /// value or events, and one behind the `:channels` of an `AudioIn` whether it is one sample or two (FIND-17).
     pub(super) fn read(&mut self, read: usize) -> Type {
         let read = &self.scoped.outside.reads[read];
+        let is_to_come = read.no_word.is_some_and(|word| self.tree.is_blank(word));
         let output = read.output.map(|k| &self.scoped.outside.outputs[k]);
         let of = match output.map(|output| (output.owner, &output.declared)) {
             Some((Owner::Show, _)) if !read.events => {
                 match self.type_of_the_control(read.output.expect("it is there")) {
                     Some(of) => of,
+                    None if is_to_come => return self.hole(read.node),
                     None => return self.of_no_island(read),
                 }
             }
@@ -287,14 +313,30 @@ impl Checker<'_, '_> {
             Some((_, Some(declared))) => {
                 let output = output.filter(|output| !output.is_double);
                 let Some(output) = output else {
-                    return self.of_no_island(read);
+                    return match is_to_come {
+                        true => self.hole(read.node),
+                        false => self.of_no_island(read),
+                    };
                 };
                 self.type_of_a_port(declared, output.events, output.is_unread)
             }
+            _ if is_to_come => return self.hole(read.node),
             _ => return self.of_no_island(read),
         };
         if let Some(init) = read.init {
             self.start_of_a_port(of, init);
+        }
+        let is_a_port = output.is_some_and(|output| output.owner != Owner::Show);
+        if is_to_come && is_a_port && self.types.name(of) != Some(Name::Events) {
+            let events = self.events_of(of);
+            return self.one_of(read.node, vec![of, events]);
+        }
+        if output.is_some_and(|output| output.is_mono_or_stereo) {
+            let stereo = self.types.atom(Name::Unbuilt("Stereo"));
+            return self.one_of(read.node, vec![FLOAT, stereo]);
+        }
+        if self.is_no_way(read.no_word) {
+            return ANY;
         }
         match read.events && self.types.name(of) != Some(Name::Events) {
             true if output.is_some_and(|output| output.is_unread) => ANY,
@@ -437,7 +479,7 @@ impl Checker<'_, '_> {
         match self.stored.get(of) {
             Some(&known) => known,
             // In the body of an operator, which comes before the declarations.
-            None if self.is_blind => ANY,
+            None if self.fault == Some(Fault::Blind) => ANY,
             None => self.type_of_a_stored(of),
         }
     }
@@ -459,6 +501,13 @@ impl Checker<'_, '_> {
     /// The type of the start value of a reader, where it shows.
     pub(super) fn type_of_a_start(&self, init: usize) -> Option<Declared> {
         self.types.written(self.of[init]?)
+    }
+
+    /// Whether nobody knows what `main` sends to this output, as it hangs on a hole (TYPE-07).
+    pub(super) fn sends_a_hole(&self, output: usize) -> bool {
+        self.sent
+            .get(&output)
+            .is_some_and(|&of| self.types.is_any(of))
     }
 
     /// For each output the type of its values, where a signature can name it.

@@ -54,17 +54,20 @@ def eval_readback(node, env, run):
     if first[1] is None:
         kept_in(first, tried(evaluate, g, env, run), run)
     kept = (node.path, READBACK)
-    begin = tried(evaluate, start, env, run) if kept not in run.cells else run.cells[kept]
+    begin = tried(lambda: from_cell(refilled(run.cells.get(kept), lambda: evaluate(start, env, run), run)))
     k, scale = delay_of(options), evaluate(options[':scale'], env, run) if ':scale' in options else None
     all_of([begin])
     run.fresh[kept] = begin
     cells = [first] + [(node.path, (READBACK, i)) for i in range(2, k + 1)]
     scales = [(node.path, (READBACK, ':scale', i)) for i in range(1, k + 1)]
-    run.fresh[scales[0]] = scale
+    run.fresh[scales[0]] = scale if scale is None else show_value(scale)     # as text: a number that is not finite does not last (ZS-32)
     for newer, older in list(zip(cells, cells[1:])) + list(zip(scales, scales[1:])):
         if newer in run.cells:
             run.fresh[older] = run.cells[newer]
-    if cells[-1] not in run.cells:
+    if nothing_held(run.cells.get(cells[-1])):
         return begin
-    return back(read_from_cell(node, first, run.cells[cells[-1]], run), node, run.cells.get(scales[-1], scale))
+    held = read_from_cell(node, first, run.cells[cells[-1]], run)
+    held = from_cell(held) if isinstance(held, Raster) and held.size else held
+    shown = run.cells.get(scales[-1], run.fresh[scales[0]])
+    return from_cell(refilled(back(held, node, shown and float(shown)), lambda: begin, run))
 ```
