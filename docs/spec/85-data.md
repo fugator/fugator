@@ -157,11 +157,13 @@ In einem GPU-Körper zählt ein Wert auf der GPU auch als Teil eines Paars wie s
   (hash-float (pair s 1)))
 ```
 
-Ein Wert auf der GPU bleibt auch als Teil eines Paars dort, wenn `main` ihn sendet ([[RASTER-93]]):
+Ein Wert auf der GPU bleibt auch als Teil eines Paars oder einer Map dort, wenn `main` ihn sendet ([[RASTER-93]]):
 
 ```pycon
 >>> [show_effect(e) for e in run_ticks(read('(let [r (generate (vox 2 1 1) (fn [p] 1.0))] (send (pair (sum r) 1) -> p))'), 1)[0][1]]
 ['(pair gpu[2.0] 1)->p']
+>>> [show_effect(e) for e in run_ticks(read('(send {1 (pool Int :capacity 2)} -> p)'), 1)[0][1]]
+['{1 gpu<_|_>}->p']
 ```
 
 ## Maps
