@@ -273,7 +273,7 @@ class Typing:
     main: object = None                                     # the type of the value of main
     given: dict = field(default_factory=dict)               # path -> what a call of a name of the library sees of the type there while it is typed (chapter 86)
     lifts: list = field(default_factory=list)               # (the call, its arguments) for each call that a raster may lift (lifted)
-    sides: list = field(default_factory=list)               # (node, text, code) for each place where a (GpuValue T) met a T (expect); what is wrong with it, chapter 66 says
+    sides: list = field(default_factory=list)               # (node, text, code) for each place where a (GpuValue T) met a T (expect), or a type has what the place needs only in a GPU body (lacking); chapter 66 says what is wrong
     unplaced: list = field(default_factory=list)            # the expressions whose place expects nothing (each_alone, miscalled)
     unseen: list = field(default_factory=list)              # the bindings with a use that is like a hole (of_name)
     holes: list = field(default_factory=list)               # the type of each hole and of what is like one (hole)
@@ -357,11 +357,13 @@ class Typing:
 
     def lacking(self, text, node, inside):
         """A type lacks what this place needs. Has it this inside a GPU body, where a value on the GPU is one of its texel, the
-        place says whether that is a finding (sides)."""
-        if inside:
-            self.sides.append((node, text, 'E-TYP-12'))
-        else:
+        place says whether that is a finding (sides); so it does where only the library knows what holds there (None)."""
+        if inside is False:
             self.report('E-TYP-12', node.line, text)
+            return
+        self.sides.append((node, text, 'E-TYP-12'))
+        if inside is None:
+            self.sides.append((node, text, 'library'))
 
     def one_texel(self, got, node, text):
         """The type of this value where a T stands: of a value on the GPU its T, and that is one of the sides."""
@@ -935,11 +937,10 @@ def equality(typ, node, t):
             t.report('E-FUNKTION-04', node.line, 'Funktionen haben kein =')
             return
         answer = equal(whole)
-        inside = answer or answer is None or equal(in_a_body(whole))
-        if answer is None or inside is None:
+        if answer is None:
             leave_open(t.facts, 'library', f'= an {show_type(whole)} in Zeile {node.line}')
         elif not answer:
-            t.lacking(f'{show_type(whole)} hat kein =', node, inside)
+            t.lacking(f'{show_type(whole)} hat kein =', node, equal(in_a_body(whole)))
 
     def equal(whole):
         return note_yes('Eq', has_equality(whole, node, t), whole, node, t)

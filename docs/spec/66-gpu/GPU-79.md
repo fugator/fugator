@@ -294,6 +294,51 @@ Auch in einer Liste oder einem `Some` ist er dort sein Texel. Verglichen werden 
   (= s s))
 ```
 
+In einer Funktion, die niemand aufruft, steht er nicht auf oberster Ebene; sie hat keinen Befund:
+
+```fuga clean value=1 size=2x1
+(let [s (Some (sum (generate (pixels 2 1) (fn [p] 1.0))))
+      f (fn [x] (= s (Some x)))]
+  1)
+```
+
+Weiß nur die Bibliothek, ob es das `=` im GPU-Körper gibt, hält das Modell dort an; auf oberster Ebene bleibt es ein Fehler:
+
+```fuga open=library size=2x1
+(let [s (sum (generate (pixels 2 1) (fn [p] 1.0)))
+      m (pool Float :capacity 2 :domain :gpu)]
+  (generate (rel 1.0) (fn [p] (if (= (pair s m) (pair s m)) 1.0 0.0))))
+```
+
+```fuga finding=E-TYP-12@3 size=2x1
+(let [s (sum (generate (pixels 2 1) (fn [p] 1.0)))
+      m (pool Float :capacity 2 :domain :cpu)]
+  (= (pair s m) (pair s m)))
+```
+
+Ebenso nimmt ein Aufruf dort die Instanz für das Paar aus den Texeln ([[IFACE-11]]), und die Regeln für den GPU-Körper sehen sie an:
+
+```fuga clean value=2x1[7.0;7.0] size=2x1
+(definterface Hell [t] (heller [(x t)] -> Float))
+(instance Hell (Pair Float Int) (heller [x] 7.0))
+(let [s (sum (generate (pixels 2 1) (fn [p] 1.0)))]
+  (generate (rel 1.0) (fn [p] (heller (pair s 1)))))
+```
+
+```fuga finding=E-GPU-04@5 size=2x1
+(definterface Hell [t] (heller [(x t)] -> Float))
+(instance Hell (Pair Float Int) (heller [x] (if (= "a" "b") 1.0 2.0)))
+(instance Hell (Pair Int Int) (heller [x] 1.0))
+(let [s (sum (generate (pixels 2 1) (fn [p] 1.0)))]
+  (generate (rel 1.0) (fn [p] (heller (pair s 1)))))
+```
+
+```fuga clean value=2x1[7.0;7.0] size=2x1
+(instance Lerp (Option Float) (lerp [a b t] (Some 7.0)))
+(let [s (Some (sum (generate (pixels 2 1) (fn [p] 1.0))))]
+  (generate (rel 1.0) (fn [p] (or-else (mix s s 0.5) 0.0))))
+```
+
 Auf oberster Ebene ist ein `match` über den Wert auf der GPU allein `E-LIFT-01` ([[GPU-30]]), und ein Muster im Payload hat dort einen anderen Typ als er:
 
 ```fuga finding=E-LIFT-01@3 size=2x1
@@ -328,13 +373,19 @@ def run_places(node, t):
 
 
 def two_types(t):
-    """Where a (GpuValue T) met a T on the top level, that is a finding of the place (sides in 54-types)."""
+    """Where a (GpuValue T) met a T on the top level, that is a finding of the place (sides in 54-types). Elsewhere the model
+    stops if only the library knows what holds there."""
     for node, text, code in t.sides:
+        on_the_top = [on_top(node_at(t.facts, place), t.facts) for place in run_places(node, t)]
+        if code == 'library':
+            if not all(on_the_top):
+                leave_open(t.facts, code, f'{text}, im GPU-Körper in Zeile {node.line} vielleicht doch')
+            continue
         given = defop_of_result(node, t.facts) if code == 'E-TYP-09' else None
         if given is not None:
             for call in calls_on_top(given, t.facts):
                 t.report('E-TYP-09', call.line, f'{text}; auf oberster Ebene braucht es dort -> (GpuValue …), oder readback im Körper holt den Wert auf die CPU')
-        elif any(on_top(node_at(t.facts, place), t.facts) for place in run_places(node, t)):
+        elif any(on_the_top):
             node, code = t.blamed(node, code) if code != 'E-TYP-10' else (node, code)
             t.report(code, node.line, f'{text}; ein Wert der GPU kommt nur über readback auf die CPU')
 

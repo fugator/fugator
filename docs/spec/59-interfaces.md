@@ -585,7 +585,7 @@ def where_holds(interface, typ, node, t):
             lacking, inside = f'es gibt keine Instanz ({interface} {show_type(whole)})', has_instance(in_a_body(whole))
             if interface == 'Lerp' and shape(whole):
                 where_holds(interface, whole.args[0], node, t)          # that of the texels is enough (FADE-52)
-            elif not inside and None in (inside, has_instance(whole)):
+            elif not inside and has_instance(whole) is None:
                 leave_open(t.facts, 'library', f'{interface} an {show_type(whole)} in Zeile {node.line}')
             else:
                 t.lacking(lacking, node, inside)
@@ -704,6 +704,12 @@ def instances_in(trees):
     return uses | {call: types for call, types in second.items() if types is not None}, facts.notes.get('instance-of', {}), facts.notes.get('interface-sigs', {}), asks
 
 
+def instance_for(interface, typ, table):
+    """The instance the program writes for this type, or None. In a GPU body a value on the GPU counts as its texel, as a part of
+    another type too (GPU-79); on the top level the checker reports a type that has only that one (where_holds)."""
+    return table.get((interface, show_type(typ)), table.get((interface, show_type(in_a_body(typ)))))
+
+
 def named_there(node):
     """The name at a use: the head of a call, or the name as a value."""
     return node.items[0] if is_call(node) else node
@@ -747,11 +753,10 @@ class Method:
     def at(self, node):
         table, sigs = instances_in(self.trees)[1:3]
         typ = type_at(node.path, sigs[self.interface][0], self.trees)
-        typ = show_type(typ.args[0] if shape(typ) == 'GpuValue' else typ)
-        if ANY in parts_of(type_at(node.path, sigs[self.interface][0], self.trees)):    # which method it is, the hole leaves open (HOLE-03)
+        if ANY in parts_of(typ):                         # which method it is, the hole leaves open (HOLE-03)
             raise Missing(HOLE, node)
-        assert (self.interface, typ) in table, f'{self.name} in Zeile {node.line}: keine Instanz für {typ}; der Prüfer meldet E-TYP-12'
-        inst = table[(self.interface, typ)]
+        inst = instance_for(self.interface, typ, table)
+        assert inst is not None, f'{self.name} in Zeile {node.line}: keine Instanz für {show_type(typ)}; der Prüfer meldet E-TYP-12'
         return Bound(next(m for m, params, body in instance_parts(inst)[2] if m.items[0].text == self.name), self.env, self.trees)
 
 
@@ -795,9 +800,9 @@ def method_calls(facts):
         if node is None or place not in notes.get('instantiated', {}):
             continue
         typ = resolved(notes['instantiated'][place][node.items[2].items[0].text])
-        typ = resolved(typ.args[0]) if shape(typ) == 'GpuValue' else typ
+        taken = instance_for(node.items[1].text, typ, notes['instance-of'])
         found.append((call, [m for inst, own in notes.get('instances-typed', []) if inst.items[1].text == node.items[1].text
-                             and (is_variable(typ) or show_type(own) == show_type(typ))
+                             and (is_variable(typ) or inst is taken)
                              for m, *_ in instance_parts(inst)[2] if m.items[0].text == name.name]))
     return found
 
@@ -815,7 +820,7 @@ def may_mean(use, method, facts):
         return any(lies_in(method.path, inst.path) for typ in wanted for inst in instances_at('Lerp', typ, facts.notes['instance-of'], facts.notes['fields']))
     name, uses, table = use.binding.name, facts.notes.get('instantiated', {}), facts.notes.get('instance-of', {})
     fresh = uses.get(use.path) or uses.get(use.path[:-1]) or {}          # a name as a value, or the head of a call
-    shown = [show_type(resolved(typ)) for typ in fresh.values()]
+    shown = [show_type(as_there) for typ in fresh.values() for as_there in (typ, in_a_body(typ))]
     met = [inst for (interface, typ), inst in table.items() if typ in shown and any(m.items[0].text == name for m, _, _ in instance_parts(inst)[2])]
     return not met or any(lies_in(method.path, inst.path) for inst in met)
 
@@ -828,8 +833,9 @@ def instances_at(interface, typ, table, fields, met=()):
     a pair or a record those of its parts, as Lerp mixes them (IFACE-28, FADE-52). table: the instances by interface and
     type; fields: the types of the fields of each record."""
     typ = resolved(typ)
-    if (interface, show_type(typ)) in table:
-        return [table[(interface, show_type(typ))]]
+    own = instance_for(interface, typ, table)
+    if own is not None:
+        return [own]
     if isinstance(typ, Var) or typ in met:               # a record that holds itself has its finding (TYPE-11)
         return []
     parts = typ.args if shape(typ) or typ.name == 'Pair' else fields.get(typ.name, {}).values()
