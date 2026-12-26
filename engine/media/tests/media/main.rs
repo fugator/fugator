@@ -52,6 +52,7 @@ fn opens(
         fit: Fit::Contain,
         loops: false,
         show: None,
+        is_again: false,
     })
 }
 

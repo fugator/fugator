@@ -138,8 +138,36 @@ fn film_of(files: &Files, source: &str, loops: bool, show: Option<&Show>) -> Arc
         fit: Fit::Contain,
         loops,
         show,
+        is_again: source == AGAIN,
     });
     inside(&film.unwrap())
+}
+
+/// A source whose file comes anew while the program plays.
+const AGAIN: &str = "again";
+
+/// A program can show a film by the clock and at a time that it says, also one after the other. A new file under it goes on
+/// as the one before it went last: elsewhere the program has not shown it, and the picture there would flash up.
+#[test]
+fn a_film_that_comes_anew_goes_on_as_the_one_before_it() {
+    let show = Show::default();
+    show.begins(Instant::now() - Duration::from_millis(1000));
+    let files = Files::default();
+    let by_the_clock = |of: &Arc<dyn Inside>| {
+        let there = (25..40).filter(|&number| of.placed(number, ONTO).is_some());
+        assert!(there.count() > 0);
+    };
+    // The one before is gone, and then it was read by the clock.
+    let first = film_of(&files, AGAIN, false, Some(&show));
+    by_the_clock(&first);
+    let number = || (show.time(Instant::now()).unwrap().as_secs_f64() * 25.0) as usize;
+    soon(|| (seen(&*first, number(), ONTO)? >= 25).then_some(()));
+    let second = film_of(&files, AGAIN, false, Some(&show));
+    by_the_clock(&second);
+    // It was read at another time, and so it stays there.
+    comes(&*second, 5, 5);
+    let third = film_of(&files, AGAIN, false, Some(&show));
+    assert_eq!(stands(&*third, 49, ONTO), Some(5));
 }
 
 /// MEDIA-02: a film that comes into a show that has begun long ago stands in its first tick where the show is, also where

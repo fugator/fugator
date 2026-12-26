@@ -385,7 +385,8 @@ pub trait Inside: Any + Debug + Send + Sync {
     }
 
     /// A tick of `show` begins, whether the program reads something here in it or not. So it can be told how long no one
-    /// has read here: by the clock alone, a slow program would look like one that reads no more.
+    /// has read here: by the clock alone, a slow program would look like one that reads no more. The tick in which a file
+    /// comes in while the program plays does not count: none reads it before the next one (FILE-65).
     fn ticks(&self) {}
 
     /// The picture that stands so on this raster; none where it is not there any more.
