@@ -61,7 +61,14 @@ Ist einer der Pools der Parameter eines `fn`, steht der Fehler am Argument, wie 
   (for-each [p a q b] (+ p q)))
 ```
 
-Kann erst ein Loch einen der Pools bringen, gibt es nur einen der beiden Fehler:
+Kann erst ein Loch einen der Pools bringen, ist auch sein Ort offen. Neben einem Pool auf der GPU bleibt es ein Fehler, was auch in das Loch kommt ([[FIND-18]]), und neben einem auf der CPU gibt es nur einen der beiden:
+
+```fuga finding=E-GPU-10@4 unfinished=2
+(let [g (pool Int :capacity 2)
+      xs _
+      ys (if true xs g)]
+  (for-each [p xs q g] p))
+```
 
 ```fuga finding=E-SAMMLUNG-04@4 unfinished=2
 (let [c (pool Int :capacity 2 :domain :cpu)
@@ -76,7 +83,7 @@ Kann erst ein Loch einen der Pools bringen, gibt es nur einen der beiden Fehler:
 def two_not_on_the_cpu(beside):
     """Are there two pools, and not both on the CPU, where they are E-SAMMLUNG-04? Beside a hole behind :domain too (FIND-18)."""
     pools = [kind for kind in beside if kind]
-    return len(pools) > 1 and {*pools} != {'pool'}
+    return len(pools) > 1 and not {*pools} <= {'pool', 'some-pool'}
 
 
 @rule('GPU-38')
