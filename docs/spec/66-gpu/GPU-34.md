@@ -58,6 +58,40 @@ Kann ein Loch noch einen Pool auf der CPU bringen, gibt es keinen Befund ([[FIND
   (f _))
 ```
 
+Ein Loch, dessen Inhalt hier nicht ankommt, ändert nichts, und was auch immer hineinkommt, der Fehler bleibt ([[FIND-18]]):
+
+```fuga finding=E-GPU-09@2 unfinished=1
+(let [h _
+      f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))]
+  (f (pool Int :capacity 2)))
+```
+
+```fuga finding=E-GPU-09@2 unfinished=1,3,4,4
+(let [h _
+      f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))
+      zahl _]
+  (+ zahl _ (f (append (pool Int :capacity 2) [_]))))
+```
+
+Ruft ein zweiter Aufruf die Funktion mit dem Loch auf, kommt er dort an:
+
+```fuga clean unfinished=1 value=_
+(let [h _
+      f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))]
+  (+ (f (pool Int :capacity 2)) (f h)))
+```
+
+Ebenso durch einen Operator, der sein Argument weitergibt, und aus dem Ergebnis eines Aufrufs:
+
+```fuga clean unfinished=5 value=0
+(let [f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))
+      g (fn [ys] (f ys))
+      h (fn [n] (if n
+        (pool Int :capacity 2)
+        _))]
+  (g (h true)))
+```
+
 ## Modell
 
 ```python

@@ -9,6 +9,7 @@ needs:
   - "[[50-fn]]"
   - "[[52-defop]]"
   - "[[61-ports]]"
+  - "[[63-transitions]]"
 ---
 # Sammlungen und Schleifen
 
@@ -624,17 +625,54 @@ def side_of(node, facts):
     return next(iter(sides), None)
 
 
+def from_a_hole(node, facts):
+    """Can what will stand in a hole of the program arrive here? It goes back from here to each expression that the value
+    may come from, through names, calls and what a form gets, and says yes where a fn goes to a call that nobody follows (lost_fn)."""
+    if not (facts.notes.get('holes') or facts.notes.get('apart')):
+        return False
+    bound, bodies, seen, todo = {u.path: u.binding for u in facts.uses}, operators_written(facts), set(), [node]
+    while todo:
+        n = todo.pop()
+        if n.path in seen:
+            continue
+        seen.add(n.path)
+        if nobody_knows(n, facts):
+            return True
+        if isinstance(n, Atom):
+            b = bound.get(n.path)
+            if b is None:
+                continue
+            binder = node_at(facts, b.place)
+            if names_definition(b, facts):
+                todo += [f.items[-1] for f in bodies if f is binder]
+            elif is_call(binder) and binder.items[0].text == 'fn' and calls_of_fn(binder, facts) is None:
+                return True
+            else:
+                todo += [node_at(facts, q) for q in value_places(b, [()], facts)]
+            continue
+        head = built_in(n, facts)
+        if head == 'let':
+            todo.append(n.items[-1])
+        elif head == 'if':
+            todo += n.items[2:]
+        elif head in ('filter', 'append'):               # the elements say nothing about where the pool lies
+            todo += n.items[1:2]
+        elif head != 'pool':
+            todo += [*n.items, *(f.items[-1] for f in forms_run(n, facts))]
+    return False
+
+
 def pool_kind(node, facts):
     """The kind of the pool here (side_of), also where only its type says that it is one; None for what is none, 'some-pool'
-    where the text does not show the side and a hole of the program may bring a pool of either (FIND-17)."""
+    where the text does not show the side and a hole may bring a pool of either here (FIND-17)."""
     if getattr(final_type(node, typing(facts)), 'name', '') == 'Pool':
-        sides, holes = pool_sides(node, facts), facts.notes.get('holes') or facts.notes.get('apart')
-        return 'some-pool' if not sides or None in sides and holes else side_of(node, facts)
+        sides = pool_sides(node, facts)
+        return 'some-pool' if not sides or None in sides and from_a_hole(node, facts) else side_of(node, facts)
     kind = collection_kind(node, facts)                    # beside an error the type may be missing
     return kind if kind in POOLS else None
 
 
-POOL_KINDS.append(lambda node, t: {'pool': False, 'gpu-pool': True}.get(side_of(node, t.facts)))
+POOL_KINDS.append(lambda node, t: {'pool': False, 'gpu-pool': True}.get(side_of(node, t.facts) if pool_sides(node, t.facts) else None))
 
 
 def on_one_side(original):
@@ -776,7 +814,7 @@ def kind_by_type(collection, node, facts):
         return None
     if typ.name == 'Pool':
         domains = pool_kinds(facts)
-        if 'either-pool' in domains:
+        if 'either-pool' in domains or from_a_hole(collection, facts):
             return 'either-pool'
         if len(domains) != 1:
             not_modelled('pool-domains', f'die Sammlung des for-each in Zeile {node.line} kann ein Pool auf der CPU oder der GPU sein')

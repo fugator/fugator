@@ -70,6 +70,30 @@ Der Typ zeigt einen Pool, aber nicht, wo er liegt. Steckt er in einem anderen We
   (changed? (Some ps)))
 ```
 
+Bekommt ein Loch nur seinen Typ von einem Pool auf der GPU, kann in ihm noch einer auf der CPU stehen, und der Prüfer meldet nichts ([[FIND-17]]):
+
+```fuga clean unfinished=2 value=_
+(let [ps (pool Float :capacity 2 :init (fn [i] 0.5))
+      qs _
+      eines (if true qs ps)]
+  (changed? qs))
+```
+
+```fuga clean unfinished=2 value=_
+(let [ps (pool Float :capacity 2 :init (fn [i] 0.5))
+      qs _
+      eines (if true qs ps)]
+  (changed? (Some qs)))
+```
+
+Ein Loch, das hier nicht ankommt, ändert nichts ([[FIND-18]]):
+
+```fuga finding=E-LIFT-02@3 unfinished=2,3
+(let [ps (pool Float :capacity 2 :init (fn [i] 0.5))
+      qs _]
+  (debounce (Some ps) _))
+```
+
 Wo der Typ nicht feststeht oder sich selbst enthält, gibt es nur den Fehler, der das sagt ([[TYPE-01]], [[TYPE-11]]):
 
 ```fuga finding=E-TYP-01@1
@@ -106,7 +130,7 @@ def state_over_gpu(facts):
     t = typing(facts)
     for node, x in over(facts, 'changed?', 'debounce'):
         whole = seen(t.types.get(x.path, ANY), t)
-        if not shape(whole) and (pool_on_gpu(x, t) if getattr(whole, 'name', '') == 'Pool' else gpu_inside(whole, node, t)):
+        if not shape(whole) and (pool_on_gpu(x, t) if getattr(whole, 'name', '') == 'Pool' else gpu_inside(whole, x, t)):
             yield Finding('E-LIFT-02', node.line, f'{node.items[0].text} über {show_type(whole)}: darin steckt ein Wert der GPU; erst ein readback')
 
 
@@ -118,6 +142,8 @@ def gpu_inside(typ, node, t, met=()):
         return False
     if typ.name == 'Pool':
         domains = pool_kinds(t.facts)
+        if domains and from_a_hole(node, t.facts):
+            return False
         if len(domains) > 1 and 'either-pool' not in domains:
             leave_open(t.facts, 'pool-domains', f'der Pool in dem Wert in Zeile {node.line} kann auf der CPU oder der GPU liegen')
         return domains == {'gpu-pool'}
