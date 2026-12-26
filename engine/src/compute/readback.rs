@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use super::cells::Key;
 use super::{Task, Walk};
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Mask};
 use crate::scope::Target;
 
 /// As how many elements of lists a tick counts each value that a `readback` holds: it is a column of
@@ -47,10 +47,10 @@ impl Written {
                 *lane &= !gone;
             }
         };
-        off(&mut self.start.active);
+        off(self.start.lanes_mut());
         for (_, lanes, goes) in &mut self.older {
             off(lanes);
-            goes.iter_mut().for_each(|goes| off(&mut goes.active));
+            goes.iter_mut().for_each(|goes| off(goes.lanes_mut()));
         }
         self.start.active.contains(&true)
     }
@@ -74,7 +74,8 @@ impl Held {
                 self.older.resize_with(place + 1, || None);
             }
             let held = &mut self.older[place];
-            for (active, &goes) in held.iter_mut().flat_map(|of| &mut of.active).zip(&lanes) {
+            let held_lanes = held.iter_mut().flat_map(Column::lanes_mut);
+            for (active, &goes) in held_lanes.zip(&lanes) {
                 *active &= !goes;
             }
             if let Some(new) = new {
@@ -94,7 +95,7 @@ impl Walk<'_, '_, '_> {
         at: Key,
         target: Target,
         start: Option<usize>,
-        active: &[bool],
+        active: &Mask,
     ) -> Vec<Task> {
         let (instance, _) = at;
         let mut needs = match target {
@@ -127,9 +128,8 @@ impl Walk<'_, '_, '_> {
         let read = match target {
             Target::Name(used) => self.held_by_name(instance, used, active)?,
             Target::Expression(k) | Target::Unsaid(k) => {
-                let written = self.computed((instance, k)).clone();
-                self.written.push((at, written));
-                self.cells.values.get(&at).cloned()
+                self.write_the_value(at, (instance, k));
+                self.cells.values.get(&at).map(|cell| Column::clone(cell))
             }
         };
         let start = start.expect("the checker passes no readback without a start value");
@@ -166,7 +166,7 @@ impl Walk<'_, '_, '_> {
             let comes = held.and_then(|held| held.older.get(place)?.as_ref());
             given = first(comes, &lanes, &given);
             let goes = read.clone().map(|mut read| {
-                read.active = only(&read.active, &lanes);
+                read.active = only(&read.active, &lanes).into();
                 read
             });
             older.push((place, lanes, goes));

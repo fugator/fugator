@@ -2,7 +2,7 @@
 
 use super::cells::Key;
 use super::{Task, Walk};
-use crate::column::Column;
+use crate::column::{Column, Mask};
 use crate::effect::Goal;
 
 impl Walk<'_, '_, '_> {
@@ -43,7 +43,7 @@ impl Walk<'_, '_, '_> {
         (0, of.start.expect("the checker saw its `:else`"))
     }
 
-    pub(super) fn compute_content(&self, at: Key, of: Option<usize>, active: Vec<bool>) -> Column {
+    pub(super) fn compute_content(&self, at: Key, of: Option<usize>, active: Mask) -> Column {
         match &self.read[&at] {
             Some(content) => content.clone(),
             None => {
@@ -61,7 +61,7 @@ impl Walk<'_, '_, '_> {
         at: Key,
         of: Option<usize>,
         value: usize,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let goal = Goal::Stored(of.expect("the checker saw the Stored"));
         self.compute_send(at, value, goal, active)

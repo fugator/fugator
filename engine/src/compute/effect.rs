@@ -15,7 +15,7 @@ use super::collections::Loop;
 use super::each::Each;
 use super::reading::on_the_gpu;
 use crate::check::LARGE_TYPES;
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Mask};
 use crate::device::Shows;
 use crate::effect::{Goal, target_of};
 use crate::port::{MANY_LETTERS, MOST_IN_LETTERS};
@@ -142,7 +142,7 @@ impl Walk<'_, '_, '_> {
         }
     }
 
-    pub(super) fn compute_nothing(&self, active: Vec<bool>) -> Column {
+    pub(super) fn compute_nothing(&self, active: Mask) -> Column {
         Column::new(Data::Unit(vec![(); active.len()]), active)
     }
 
@@ -152,7 +152,7 @@ impl Walk<'_, '_, '_> {
         at: Key,
         value: usize,
         goal: Goal,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let (instance, id) = at;
         let from_the_gpu = match self.typed.on_the_gpu.get(&value) {
