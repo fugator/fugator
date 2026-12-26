@@ -216,7 +216,8 @@ class Window:
     def runs(self):
         """Whether something moves where the picture is."""
         left, top, width, height = desktop.inside(self.window)
-        area = left + width // 4, top + height // 3, width // 4, height // 4
+        # In the upper part of the right half; the graph fills the left one.
+        area = left + width * 5 // 8, top + height // 5, width // 4, height // 4
         last, changes = desktop.Shot(*area), 0
 
         def moves():
@@ -264,7 +265,8 @@ class Window:
         def line_of_a_fader():
             lines = self.recorded()
             return next((line for line in lines if line.startswith(';; @') and len(line.split()) == 5), None)
-        for down in range(30, height // 2, 9):
+        # Below the picture, whose area ends at three fifths, and below the tabs there.
+        for down in range(height * 3 // 5 + 30, height - 40, 9):
             desktop.drag(left + width - 240, top + down, left + width - 110, top + down)
             if self.soon(line_of_a_fader):
                 break

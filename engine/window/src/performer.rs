@@ -49,8 +49,8 @@ pub struct Parts {
 /// What the performance tells the window, in its order. The ticks stand in [`Latest`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum News {
-    /// A performance begins, of a program with this text. What the engine finds in it comes behind it.
-    Begins(String),
+    /// A performance of this program begins. What the engine finds in it comes behind it.
+    Begins(Project),
     Told(Told),
     /// The performance has ended, by an error or a stop that was told before, or by this problem. The next version of
     /// the program begins anew, and so does [`Performer::again`].
@@ -184,7 +184,7 @@ impl Stage {
             // What was turned while nothing performed was turned at another program.
             self.lines.try_iter().for_each(drop);
             self.begins_anew.store(false, Ordering::Relaxed);
-            self.tell(News::Begins(project.text().to_string()));
+            self.tell(News::Begins(project.clone()));
             // Whatever breaks down in the engine, the window stays, and the program can begin anew.
             let performance = AssertUnwindSafe(|| {
                 // The device of the performance before may be lost, so each one after the first opens its own.
