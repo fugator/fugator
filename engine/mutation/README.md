@@ -37,7 +37,7 @@ A fault is noticed if, with it,
 
 - a test of the workspace fails, or
 - the comparison says something else to one program: another count, another reason to stop, another line of its report, or
-- the tests or the program take much longer or do not end, or the tests use more than 1.5 GB.
+- the tests or the program take much longer or do not end, or the tests use more than 3 GB.
 
 How many only the time gave away is printed apart. A fault that cannot be built is counted, not listed. The second is
 more than the comparison of a pull request asks for: that one lets the engine stop at more programs or at fewer, as
@@ -72,9 +72,9 @@ python engine/mutation/run.py ../verdicts.jsonl --only 'src/read.rs'
 
 `--only` takes a regular expression over the names of the faults, such as a file, a file with a line or the name of a
 function. Without it the run takes every fault: on 2026-12-24 there were 17672, and a quarter of them, `--part 1/4`,
-took three and a quarter hours on 4 cores. The list of a night names what is new since the run before by the file and
-by what the fault does, not by its line; where a file has several alike, the place it names as new can be that of an
-older one.
+took three and a quarter hours on 4 cores; on 2026-12-26 there were 25003. The list of a night names what is new since
+the run before by the file and by what the fault does, not by its line; where a file has several alike, the place it
+names as new can be that of an older one.
 
 `switch/` and `hunt/` are workspaces of their own, which the checks of the engine do not build. For `switch/`: `cargo
 fmt --check` and `cargo clippy --release --locked -- -D warnings` there. `hunt/` builds only in a copy that `switch/`

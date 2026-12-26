@@ -54,6 +54,8 @@ impl<'a> Walk<'_, 'a> {
                         self.outputs_of(island, faulty.contains(&top));
                     }
                 }
+                // Of one that the program gives the name to no rule says what it is, as of a source.
+                Some("Timeline") if !self.has_the_name("Timeline") => self.timeline(top, children),
                 Some(head) if is_source(head) => self.source(top, head, children),
                 _ => {}
             }

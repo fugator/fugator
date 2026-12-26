@@ -19,8 +19,9 @@ use crate::hints;
 use crate::leaf;
 use crate::library::Generic;
 use crate::part::FAULT;
-use crate::read::is_of_a_try;
-use crate::scope::{Given, KERN_FORMS, Role, Target, What};
+use crate::read::{Tree, is_of_a_try};
+use crate::scope::{Given, KERN_FORMS, Role, Scoped, Target, What};
+use crate::timeline::{Timeline, Track};
 
 /// What stays as it was, one bit for each kind: a cell, an effect or a port, and a `send` to a port for events.
 type Stays = u8;
@@ -83,6 +84,8 @@ struct Program<'c, 't, 'a> {
     functions: Vec<Option<usize>>,
     /// The sequence of each of its steps.
     sequences: HashMap<usize, usize>,
+    /// For each track of a `Timeline` the forms that name it (LINE-09).
+    tracks: HashMap<usize, Vec<usize>>,
     /// What stays where an expression has no value, and what stays where a form lacks one of its parts.
     of_a_value: HashMap<usize, Stays>,
     of_a_form: HashMap<usize, Stays>,
@@ -137,6 +140,24 @@ pub(super) fn fails(role: &Role) -> bool {
     *of == Generic::Raise || of.that_fails().is_some()
 }
 
+/// For each track of a `Timeline` the forms that name it, whether or not they can read it.
+fn tracks_read(tree: &Tree<'_>, scoped: &Scoped) -> HashMap<usize, Vec<usize>> {
+    let timelines = &scoped.outside.timelines;
+    let tracks = timelines
+        .iter()
+        .flat_map(|of| of.tracks.iter().map(move |track| (of, track)));
+    let readers = scoped.all(|role| matches!(role, Role::Reads(_)));
+    let readers = readers.into_iter();
+    let readers = readers.filter_map(|node| Some((tree.text(*tree.children(node).get(1)?), node)));
+    let readers: Vec<(String, usize)> = readers.collect();
+    let named = |(of, track): (&Timeline, &Track)| {
+        let name = format!("{}.{}", of.name, track.name);
+        let readers = readers.iter().filter(|(text, _)| *text == name);
+        (track.node, readers.map(|&(_, node)| node).collect())
+    };
+    tracks.map(named).collect()
+}
+
 /// Whether it is a call, of whatever.
 fn is_a_call(role: &Role) -> bool {
     !matches!(
@@ -147,6 +168,8 @@ fn is_a_call(role: &Role) -> bool {
             | Role::Defop(_)
             | Role::Branch { .. }
             | Role::Pattern { .. }
+            | Role::Group { .. }
+            | Role::Line(_)
     )
 }
 
@@ -180,6 +203,7 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
             bound,
             functions,
             sequences: sequences.collect(),
+            tracks: tracks_read(tree, scoped),
             of_a_value: HashMap::new(),
             of_a_form: HashMap::new(),
             staying: Vec::new(),
@@ -337,6 +361,14 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
                     more.extend(names.map(|&name| Place::Name(name)));
                 }
                 return (more, stays);
+            }
+            // It needs only its `start`; without another part its state stays (STATES-31 to STATES-33).
+            Role::States { .. } => {
+                let more = if is_first { on(form) } else { Vec::new() };
+                return (more, stays | of_the_form);
+            }
+            Role::Source(None) if let Some(readers) = self.tracks.get(&node) => {
+                return (readers.iter().copied().map(Place::Node).collect(), stays);
             }
             Role::Catch(_) | Role::Island => return (Vec::new(), stays),
             Role::Body { .. }

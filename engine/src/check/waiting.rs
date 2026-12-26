@@ -62,6 +62,11 @@ pub(super) enum Later<'a> {
         cases: Option<Type>,
         node: usize,
     },
+    /// The states of a `states` with this `start` are values of an enum (STATES-04).
+    States {
+        of: Type,
+        start: usize,
+    },
     /// A word in a pattern is no case of the type (MATCH-05).
     Word {
         of: Type,
@@ -423,6 +428,7 @@ impl Later<'_> {
                 | Later::Kept { .. }
                 | Later::With { .. }
                 | Later::Covered { .. }
+                | Later::States { .. }
                 | Later::Word { .. }
                 | Later::Result { .. }
                 | Later::Key { .. }
@@ -485,6 +491,7 @@ impl<'a> Checker<'_, 'a> {
             | Later::Kept { of, .. }
             | Later::With { of, .. }
             | Later::Covered { of, .. }
+            | Later::States { of, .. }
             | Later::Word { of, .. }
             | Later::Result { out: of, .. }
             | Later::OverEither { first: of, .. }
@@ -855,6 +862,7 @@ impl<'a> Checker<'_, 'a> {
             } => self.needs(interface, of, node),
             Later::With { of, node } => _ = self.with_of(of, node),
             Later::Covered { of, cases, node } => self.covered(node, of, cases),
+            Later::States { of, start } => self.are_states(of, start),
             Later::Word { of, leaf } => self.word(of, leaf),
             Later::Merged { args, node } => self.merged(&args, node),
             Later::Ordering { of, node } => self.ordering(of, node),

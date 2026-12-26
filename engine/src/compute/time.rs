@@ -132,7 +132,10 @@ pub(super) fn apply(timed: Timed, args: &[&Data], active: &[bool]) -> Data {
 }
 
 /// One value for each lane; a lane that does not compute has one of no meaning.
-pub(super) fn each<T: Clone + Default>(active: &[bool], value: impl Fn(usize) -> T) -> Vec<T> {
+pub(super) fn each<T: Clone + Default, V: FromIterator<T>>(
+    active: &[bool],
+    value: impl Fn(usize) -> T,
+) -> V {
     let lanes = active.iter().enumerate();
     let of = |(lane, &active)| if active { value(lane) } else { T::default() };
     lanes.map(of).collect()
