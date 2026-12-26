@@ -506,7 +506,6 @@ PROGRAMS.insert(0, modules_read)      # first: what else the reader does, it doe
 ANEW.append(modules_anew)
 
 
-BESIDE = []               # functions(program) -> the program as the run computes it, where its last tree is one that read_beside read (84-own-signs)
 
 
 def read_beside(modules, tree, place):
@@ -539,7 +538,6 @@ def written_out(text, trees):
 
 
 PROGRAMS.append(written_out)
-BESIDE_TOO = []           # functions(program) -> the program with what the reader writes out after that, also in a line of the script (73-library)
 ```
 
 Hat der Text keine Trennzeile, ist er ein Modul, und der Leser gibt seine Bäume, wie sie sind. Ebenso, wenn der Text kein Block ist: Dann ist `;; ---` ein Kommentar wie jeder andere ([[READ-02]]):

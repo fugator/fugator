@@ -616,7 +616,7 @@ def of_name(node, t):
         return BARE[use.name](node, t)
     if use.binding is None and use.name in GIVEN:
         return fields_of(node, GIVEN[use.name], t)
-    if use.binding is None and is_name(node) and (got := next((g for g in (typed(node, t) for typed in UNBOUND) if g is not None), None)) is not None:
+    if use.binding is None and (got := next((g for g in (typed(node, t) for typed in UNBOUND) if g is not None), None)) is not None:
         return got
     if use.binding is None:
         leave_open(t.facts, 'library', f'Name {use.name} in Zeile {node.line}')    # F4: in every branch

@@ -221,5 +221,5 @@ def hint_for_sites(facts):
         what = site_where_it_stands(part, facts, pure)
         for call in calls_through(at.path, facts) if what is not None else ():
             if call.path not in there:
-                yield hint(call, at, what)
+                yield hint(call, at, what, 'der fn' if at is part else f'der Name {at.name}')
 ```

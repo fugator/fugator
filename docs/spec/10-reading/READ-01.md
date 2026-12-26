@@ -48,8 +48,8 @@ Geschweifte Klammern sind eine Map ([[DATA-09]]); ein Keyword ist kein Schlüsse
 ## Modell
 
 ```python
-def read(text):
-    """Text to a tuple of trees."""
+def read(text, whole=WHOLE):
+    """Text to a tuple of trees; whole is empty where the text is a part of a program."""
     stack, top, line, i = [], [], 1, 0
     while i < len(text):
         c = text[i]
@@ -88,6 +88,8 @@ def read(text):
     know_digits(text, trees)                             # box unicode (READ-13), once the whole text is read
     for program in PROGRAMS:
         trees = program(text, trees)
+    for program in whole:
+        trees = program(trees)
     return trees
 
 

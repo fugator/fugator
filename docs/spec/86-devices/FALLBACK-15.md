@@ -53,17 +53,24 @@ Hat `x` schon einen anderen Fehler oder ein Loch, rechnet der Prüfer es nicht:
 (DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [:hold 2.0 (value (/ 1.0 _))])])
 ```
 
+Hält das Modell beim Rechnen an, sagt auch der Prüfer, dass er es nicht weiß:
+
+```fuga clean open=unicode
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [:hold 2.0 (value (if (= (upper "ɤ") "A") 1.0 0.0))])])
+```
+
 ## Modell
 
 ```python
-def value_of_chain(x, facts):
-    """What x is worth, computed beside the definitions alone; None where the checker does not compute it."""
+def value_of_chain(x, facts, program):
+    """What x is worth, computed beside the definitions alone; None where the checker does not compute it. Where the model
+    stops on the way, the checker says so."""
     if faulty(x.path, facts) or incomplete(x, facts):
         return None
     try:
         value = tried(evaluate, x, defined_env(tuple(facts.top)), Run({}, {}, types=types_of(tuple(facts.top))))
-    except (Unspecified, RecursionError):             # the stack of Python ends before the limit of PURE-59
-        return None
+    except (Unspecified, RecursionError) as stop:         # the stack of Python ends before the limit of PURE-59
+        return leave_open(program, getattr(stop, 'question', 'depth'), f'was {text_of(x)} in Zeile {x.line} wert ist')
     return None if isinstance(value, NoValue) else value
 
 
@@ -75,7 +82,7 @@ def fallback_without_end(facts):
         alone = by_itself([declaration], facts)[1]
         alone.notes['chains-alone'] = True
         for (e, x), (_, by) in zip([v for v in values_of_chains(facts) if lies_in(v[1].path, declaration.path)], values_of_chains(alone)):
-            value = value_of_chain(by, alone)
+            value = value_of_chain(by, alone, facts)
             if value is not None and None in levels_of(value):
                 yield Finding('E-GERAET-02', x.line, f'was {e.name.text} ohne neuen Wert leuchtet, ist nicht endlich: {show_value(value)}')
 ```

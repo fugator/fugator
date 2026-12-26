@@ -10,9 +10,9 @@ implementation: "`fits_nowhere` in [[73-library]]"
 ---
 # LIB-64 Der bloße Name einer Form ist ein Fehler
 
-> Steht der Name einer Form oder eines Worts, das einen Namen nimmt, wie er dasteht, allein als Wert, ist das `E-FORM-03` in seiner Zeile.
+> Steht der Name einer Form, eines Worts, das zu einer gehört, oder eines Worts, das einen Namen nimmt, wie er dasteht, allein als Wert, ist das `E-FORM-03` in seiner Zeile.
 
-Antwort 1 auf [[NR-247]] ([[ADR-0176]]). Der bloße Name eines Operators steht für den `fn`, der ihn aufruft ([[FN-05]]). Zu einer Form gibt es keinen solchen `fn`: `if` rechnet nur einen Zweig, und `port` nimmt einen Namen aus dem Text. Es ist derselbe Fehler wie bei jeder anderen falschen Schreibweise ([[FORM-01]]):
+Antwort 1 auf [[NR-248]] ([[ADR-0176]]). Der bloße Name eines Operators steht für den `fn`, der ihn aufruft ([[FN-05]]). Zu einer Form gibt es keinen solchen `fn`: `if` rechnet nur einen Zweig, `state-time` heißt nur in `states` etwas, und `port` nimmt einen Namen aus dem Text. Es ist derselbe Fehler wie bei jeder anderen falschen Schreibweise ([[FORM-01]]):
 
 ```fuga finding=E-FORM-03@1
 (let [f if] 1)
@@ -26,6 +26,16 @@ Antwort 1 auf [[NR-247]] ([[ADR-0176]]). Der bloße Name eines Operators steht f
 
 ```fuga finding=E-FORM-03@1
 (sort-by [3 1 2] port)
+```
+
+```fuga finding=E-FORM-03@1
+(let [f state-time] 1)
+```
+
+Ein Feld hat er so wenig:
+
+```fuga finding=E-FORM-03@1
+(let [f cond.x] 1)
 ```
 
 Der `fn`, der die Form schreibt, geht:
