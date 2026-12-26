@@ -501,6 +501,8 @@ pub(crate) struct Post {
     pub(crate) stands: RefCell<Stands>,
     /// How the wall clock is set, once something has set it.
     pub(crate) clock: Option<Setting>,
+    /// What an output for values of an island that goes on over a restart has sent last before that (PORT-53).
+    went: HashMap<usize, Value>,
     /// The events that found no place in the program at a swap and may in one to come, as none is lost, by the
     /// names of who sent them and of the output.
     gone: HashMap<(String, String), Gone>,
@@ -537,6 +539,7 @@ impl Post {
             pictures: RefCell::default(),
             stands: RefCell::default(),
             clock: None,
+            went: HashMap::new(),
             gone: HashMap::new(),
             asked: RefCell::default(),
             latest,
@@ -683,9 +686,10 @@ impl Post {
     /// A message keeps the type of its port (box `shapes`).
     pub(crate) fn fits(&self, sides: [Side<'_>; 2]) -> Result<(), &'static str> {
         let [old, new] = sides.map(|side| &side.scoped.outside);
-        for (from, letters) in old.outputs.iter().zip(&self.letters) {
+        for (number, (from, letters)) in old.outputs.iter().zip(&self.letters).enumerate() {
             let to = new.output(old.name_of(from.owner), &from.name);
-            let Some(to) = to.filter(|_| !letters.is_empty()) else {
+            let Some(to) = to.filter(|_| !letters.is_empty() || self.went.contains_key(&number))
+            else {
                 continue;
             };
             let to = &new.outputs[to];
@@ -805,6 +809,12 @@ impl Post {
                 None => {}
             }
         }
+        for (&from, last) in &before.went {
+            let of = &here.outputs[from];
+            if let Some(to) = there.output(here.name_of(of.owner), &of.name) {
+                self.went.insert(to, last.clone());
+            }
+        }
         self.held = self.load();
         Ok(())
     }
@@ -813,6 +823,22 @@ impl Post {
         let gone = self.gone.values().map(|of| &of.letters);
         let letters = self.letters.iter().chain(gone).flatten();
         Load::of(letters.map(|letter| letter.size))
+    }
+
+    /// What went out last at an output for values, also before a restart that its island has gone on over.
+    pub(crate) fn went(&self, output: usize) -> Option<&Value> {
+        self.last(output).or_else(|| self.went.get(&output))
+    }
+
+    /// The outputs of these islands go on over a restart after what has gone out there last (PORT-53); its messages do not
+    /// arrive (STORE-28).
+    pub(crate) fn goes_on(&mut self, before: &Post, outside: &Outside, islands: &[Owner]) {
+        for (output, of) in outside.outputs.iter().enumerate() {
+            let is_one = !of.events && islands.contains(&of.owner);
+            if let Some(last) = before.went(output).filter(|_| is_one) {
+                self.went.insert(output, last.clone());
+            }
+        }
     }
 
     /// The last message that a run holds of an output.

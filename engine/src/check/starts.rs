@@ -1,0 +1,83 @@
+//! A start value that the text gives as a number so large that it is infinite as a `Float` (FINITE-19).
+
+use super::Checker;
+use super::types::FLOAT;
+use crate::leaf::{self, Kind};
+use crate::read::{Bracket, Item};
+use crate::scope::Role;
+
+/// What makes a value of the values that stand in it, beside records and cases.
+const BUILDERS: [&str; 14] = [
+    "list", "vec2", "vec3", "rgb", "rgba", "Some", "Ok", "Err", "pair", "pose", "camera", "curve",
+    "mesh", "anim",
+];
+
+impl Checker<'_, '_> {
+    /// Reports each such number, once the types say which numbers are a `Float`.
+    pub(super) fn endless_starts(&mut self) {
+        let mut todo = match self.written_starts() {
+            Ok(starts) => starts,
+            Err(reason) => {
+                self.unstated.get_or_insert(reason);
+                return;
+            }
+        };
+        let mut found = Vec::new();
+        while let Some(node) = todo.pop() {
+            match &self.tree.nodes()[node].item {
+                Item::Leaf(text) if leaf::kind(text) == Kind::Number => {
+                    let is_endless = text.parse::<f32>().is_ok_and(f32::is_infinite);
+                    if is_endless && self.types.now(self.typ(node)) == FLOAT {
+                        found.push(node);
+                    }
+                }
+                Item::Seq {
+                    bracket: Bracket::Round,
+                    children,
+                } => {
+                    if self.builds_a_value(node) {
+                        todo.extend(children.iter().skip(1));
+                    }
+                }
+                Item::Seq { children, .. } => todo.extend(children),
+                Item::Leaf(_) => {}
+            }
+        }
+        for node in found {
+            self.report("E-ZUSTAND-03", self.line(node));
+        }
+    }
+
+    fn builds_a_value(&self, node: usize) -> bool {
+        let is_named = matches!(
+            self.scoped.roles[node],
+            Role::Record { .. } | Role::Case { .. }
+        );
+        let head = self.scoped.form_at(self.tree, node);
+        is_named || head.is_some_and(|head| BUILDERS.contains(&head))
+    }
+
+    /// The start values of what refuses a number that is not finite: of each `prev` and `readback` but for those that
+    /// only islands with `:nan-guard false` compute (ISLAND-43), and what counts like one (FINITE-18).
+    fn written_starts(&self) -> Result<Vec<usize>, &'static str> {
+        let (scoped, outside) = (self.scoped, &self.scoped.outside);
+        let without = scoped.without_a_guard(self.tree)?;
+        let is_guarded = |node: usize| without.as_ref().is_none_or(|without| !without[node]);
+        let cells = scoped.roles.iter().enumerate();
+        let cells = cells.filter_map(|(node, role)| match role {
+            Role::Prev { start, .. } if is_guarded(node) => *start,
+            _ => None,
+        });
+        let readers = outside.reads.iter().filter(|read| !read.is_input);
+        let entries = outside.islands.iter();
+        let entries = entries.flat_map(|island| island.inputs.iter().chain(&island.outputs));
+        let controls = outside.sources.controls.iter();
+        let stored = outside.stored.all.iter();
+        let starts = cells
+            .chain(readers.filter_map(|read| read.init))
+            .chain(entries.filter_map(|entry| entry.init))
+            .chain(controls.filter_map(|control| control.default))
+            .chain(stored.filter_map(|stored| stored.start));
+        Ok(starts.collect())
+    }
+}

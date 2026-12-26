@@ -111,6 +111,8 @@ pub(crate) struct Roots<'v> {
     /// The `defisland`, whose inputs its body sees; none for `main`.
     pub(crate) head: Option<usize>,
     pub(crate) body: &'v [usize],
+    /// Its cells take no number that is not finite: it is without `:nan-guard false` (ISLAND-43).
+    pub(crate) is_guarded: bool,
 }
 
 /// The two versions, the old one first.
@@ -444,8 +446,13 @@ pub(crate) fn carried(
             return Err(FAULT);
         }
     }
+    let mut cells = swap.to;
+    let [was, is] = roots.map(|of| of.is_guarded);
+    if !was || !from.partly.is_empty() {
+        cells.go_on(sides[NEW].scoped, is && !was);
+    }
     Ok(Carried {
-        cells: swap.to,
+        cells,
         lost: swap.lost,
         untold: swap.untold.then_some(GPU_STATE),
     })

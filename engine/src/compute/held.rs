@@ -948,12 +948,20 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// This start value as the guard has it: the neutral value for each part that is not finite (FINITE-15). On a device the
     /// engine still stops at such a number (#657).
     pub(super) fn as_the_guard_has_it(&mut self, start: &Held) -> Result<Held, &'static str> {
-        if self.for_a_device || !self.walk.is_guarded {
+        match self.walk.is_guarded {
+            true => self.as_a_start(start),
+            false => Ok(start.clone()),
+        }
+    }
+
+    /// The same where the island has no guard, as at a port (FINITE-18).
+    pub(super) fn as_a_start(&mut self, start: &Held) -> Result<Held, &'static str> {
+        if self.for_a_device {
             return Ok(start.clone());
         }
         self.more_parts(1)?;
         let all = |builder: &mut Self, parts: &[Held]| {
-            let parts = parts.iter().map(|part| builder.as_the_guard_has_it(part));
+            let parts = parts.iter().map(|part| builder.as_a_start(part));
             parts.collect::<Result<Vec<_>, _>>()
         };
         let what = match &start.what {

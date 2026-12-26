@@ -335,15 +335,16 @@ impl Session {
     fn restarted(self, version: &Version<'_>) -> Result<Self, &'static str> {
         let now = self.now();
         let mut session = Session::begin(version, self.number + 1, now, true)?;
+        let resumed = |island: &Running| match island.owner {
+            Owner::Island(index) => version.scoped.outside.islands[index].resumes(&version.tree),
+            _ => false,
+        };
+        let go_on = self.running.iter().filter(|island| resumed(island));
+        let go_on: Vec<Owner> = go_on.map(|island| island.owner).collect();
+        (session.post).goes_on(&self.post, &version.scoped.outside, &go_on);
         session.post.store = self.post.store.left()?;
         for (island, before) in session.running.iter_mut().zip(self.running) {
-            let resumes = match island.owner {
-                Owner::Island(index) => {
-                    version.scoped.outside.islands[index].resumes(&version.tree)
-                }
-                _ => false,
-            };
-            if resumes {
+            if go_on.contains(&island.owner) {
                 *island = before;
                 island.resumed = true;
             } else if island.begins() != now {

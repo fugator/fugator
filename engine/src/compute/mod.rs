@@ -159,6 +159,7 @@ use taken::{has_never, lies_never, taken};
 
 pub(crate) use cells::Cells;
 pub(crate) use swap::{Firm, Roots, Side, carried, ended, is_one_open, same_type};
+pub(crate) use taken::a_start_of;
 pub use trace::Traced;
 
 /// Of how many plain values a value may be made before the engine stops: records that hold a value
@@ -428,7 +429,7 @@ pub(crate) fn tick(
         })
     });
     let value = value.transpose()?;
-    let effects = effect::in_order(std::mem::take(&mut walk.acts));
+    let effects = walk.leaving()?;
     walk.end()?;
     Ok((value, effects))
 }

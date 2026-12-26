@@ -5,6 +5,7 @@ use super::held::{Held, What};
 use super::instances::TOP;
 use super::kernel::{At, Builder, NO_KERNEL};
 use super::outside::Type;
+use super::taken::{as_a_start, is_finite};
 use super::{Task, Walk};
 use crate::carried;
 use crate::column::{Column, Data, Mask};
@@ -93,6 +94,14 @@ impl Walk<'_, '_, '_> {
                 };
                 let start = Column { active, ..start };
                 start.bring()?;
+                // FINITE-18.
+                let start = match is_finite(&start.data, &start.active) {
+                    true => start,
+                    false => Column {
+                        data: as_a_start(&start.data),
+                        ..start
+                    },
+                };
                 self.turn.begins_with(self.scoped, read, &start)?;
                 start
             }
@@ -222,12 +231,12 @@ impl Builder<'_, '_, '_, '_> {
     /// message brings: so the kernel stays the same when that comes.
     fn start_of_its_own(&mut self, start: Held) -> Result<Held, &'static str> {
         if self.is_marked(&start) {
-            return Ok(start);
+            return self.as_a_start(&start);
         }
         match self.alike(&start) {
-            Ok(Some(there)) => self.held_outside(&there, 0, Type::Unknown),
+            Ok(Some(there)) => self.held_outside(&as_a_start(&there), 0, Type::Unknown),
             Ok(None) => Ok(What::Unknown.into()),
-            Err(_) => Ok(start),
+            Err(_) => self.as_a_start(&start),
         }
     }
 
@@ -236,7 +245,7 @@ impl Builder<'_, '_, '_, '_> {
         let walk = self.walk;
         let start = read.start(walk.scoped, TOP);
         match walk.column(start).filter(|column| column.active[0]) {
-            Some(there) => self.held_outside(&there.data.clone(), 0, self.type_of(node)),
+            Some(there) => self.held_outside(&as_a_start(&there.data), 0, self.type_of(node)),
             None => {
                 let active = vec![true];
                 let task = Task {

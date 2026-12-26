@@ -64,6 +64,7 @@ mod sequence;
 mod signs;
 mod sizes;
 mod sources;
+mod starts;
 mod state;
 mod stateful;
 mod states;
@@ -651,6 +652,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.of_sequences();
         self.states_without_a_way();
         let is_wrong = !self.found.is_empty();
+        self.endless_starts();
         for &value in self.tree.values() {
             if self.types.has_function(self.typ(value)) {
                 self.report("E-FUNKTION-02", self.line(value));

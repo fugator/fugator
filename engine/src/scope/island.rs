@@ -4,10 +4,13 @@
 //! The model is not determined at a word of the head that another package brings (ISLAND-12) and at
 //! the display clock with `:replicate :exact`.
 
-use super::{Context, Frame, Role, Step, Walk};
+use super::events::Paths;
+use super::{Context, Frame, Role, Scoped, Step, Walk};
+use crate::calls::LARGE;
 use crate::island::{Clock, Island, MAX_DT, SECOND};
 use crate::leaf::{self, Kind};
 use crate::part::ISLAND_RASTERS;
+use crate::read::Tree;
 use crate::time;
 
 /// The box of the model at what several machines make of an island.
@@ -225,5 +228,36 @@ impl Walk<'_, '_> {
         for &expression in island.body.iter().rev() {
             self.steps.push(Step::Enter(expression, Context::default()));
         }
+    }
+}
+
+impl Scoped {
+    /// For each node whether islands compute it, but only such with `:nan-guard false` (ISLAND-43); none where the program
+    /// has no such island.
+    pub(crate) fn without_a_guard(
+        &self,
+        tree: &Tree<'_>,
+    ) -> Result<Option<Vec<bool>>, &'static str> {
+        let islands = &self.outside.islands;
+        if !islands.iter().any(|island| island.takes_everything(tree)) {
+            return Ok(None);
+        }
+        let mut paths = Paths::new(self);
+        let [mut without, guarded] = [true, false].map(|is_without| {
+            let islands = islands.iter();
+            let islands = islands.filter(|island| island.takes_everything(tree) == is_without);
+            let mut places: Vec<usize> = islands.flat_map(|island| &island.body).copied().collect();
+            if !is_without {
+                places.extend(self.main(tree));
+            }
+            paths.reached(&places)
+        });
+        if paths.is_large() {
+            return Err(LARGE);
+        }
+        for (without, guarded) in without.iter_mut().zip(guarded) {
+            *without &= !guarded;
+        }
+        Ok(Some(without))
     }
 }

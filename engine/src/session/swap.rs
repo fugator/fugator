@@ -34,6 +34,14 @@ impl<'v> Version<'v> {
         }
     }
 
+    /// Whether the cells of this island take no number that is not finite (ISLAND-43).
+    fn is_guarded(&self, owner: Owner) -> bool {
+        match owner {
+            Owner::Island(k) => !self.scoped.outside.islands[k].takes_everything(&self.tree),
+            _ => true,
+        }
+    }
+
     /// Whether an island beside `main` may read what was sent.
     fn reads_messages(&self) -> bool {
         let (scoped, main) = (&self.scoped, self.scoped.main(&self.tree));
@@ -91,9 +99,11 @@ impl Session {
             }
             let bodies = [from.body(before.owner), to.body(island.owner)];
             let heads = [from.head(before.owner), to.head(island.owner)];
+            let is_guarded = [from.is_guarded(before.owner), to.is_guarded(island.owner)];
             let roots = [0, 1].map(|k| Roots {
                 head: heads[k],
                 body: &bodies[k],
+                is_guarded: is_guarded[k],
             });
             let of_island = carried(sides, roots, &before.cells, before.exact)?;
             // Only `main` has state on the GPU, and to it the model comes first.

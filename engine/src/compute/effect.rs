@@ -13,14 +13,17 @@ use super::Walk;
 use super::cells::Key;
 use super::collections::Loop;
 use super::each::Each;
+use super::instances::TOP;
 use super::reading::on_the_gpu;
+use super::taken::sent;
 use crate::check::LARGE_TYPES;
 use crate::column::{Column, Data, Mask};
 use crate::device::Shows;
 use crate::effect::{Goal, target_of};
+use crate::finite::is_finite;
 use crate::part::FAULT;
 use crate::port::{MANY_LETTERS, MOST_IN_LETTERS};
-use crate::{Effect, Step};
+use crate::{Effect, Step, Value};
 
 /// Where an effect of a tick comes from: each call, `for-each` and `sequence` around its `send` with its
 /// end, its node and the number of the element or of the step, and so the `send`.
@@ -43,13 +46,60 @@ pub(super) struct Act {
     effect: Effect,
 }
 
-/// The effects of a tick, in their order.
-pub(super) fn in_order(mut acts: Vec<Act>) -> Vec<(Goal, Effect)> {
-    acts.sort_by(|a, b| a.place.cmp(&b.place));
-    acts.into_iter().map(|act| (act.goal, act.effect)).collect()
-}
-
 impl Walk<'_, '_, '_> {
+    /// The effects of the tick, in their order. An output takes of a value that is not finite what a cell with a guard
+    /// would (PORT-53, PORT-54); an event with such a number is not sent (PORT-55), and a `Save` of one does not happen
+    /// (STORE-32).
+    pub(super) fn leaving(&mut self) -> Result<Vec<(Goal, Effect)>, &'static str> {
+        let mut acts = std::mem::take(&mut self.acts);
+        acts.sort_by(|a, b| a.place.cmp(&b.place));
+        let mut out: Vec<(Goal, Effect)> = Vec::with_capacity(acts.len());
+        for Act {
+            goal, mut effect, ..
+        } in acts
+        {
+            if !is_finite(&effect.value) {
+                match goal {
+                    Goal::Main(output) | Goal::Own(output) => {
+                        if self.scoped.outside.outputs[output].events {
+                            continue;
+                        }
+                        let before = out.iter().rev().find(|(to, _)| *to == goal);
+                        let before = before.map(|(_, effect)| &effect.value);
+                        match self.sent_to(output, &effect.value, before)? {
+                            Some(value) => effect.value = value,
+                            None => continue,
+                        }
+                    }
+                    Goal::Stored(_) => continue,
+                    Goal::Shown(_) | Goal::Told(_) | Goal::None => {}
+                }
+            }
+            out.push((goal, effect));
+        }
+        Ok(out)
+    }
+
+    /// What goes out where this is sent to this output, which has sent the other value before in this tick.
+    fn sent_to(
+        &mut self,
+        output: usize,
+        value: &Value,
+        before: Option<&Value>,
+    ) -> Result<Option<Value>, &'static str> {
+        let start = match self.scoped.outside.outputs[output].init {
+            Some(init) => {
+                self.walk(&[init])?;
+                let start = self.computed((TOP, init));
+                start.bring()?;
+                Some(start.data.clone())
+            }
+            None => None,
+        };
+        let last = before.or_else(|| self.turn.post.went(output));
+        Ok(sent(value, last, start.as_ref(), &self.scoped.types))
+    }
+
     /// The place of the effect of this node in each lane.
     fn places(&self, (instance, id): Key, lanes: usize) -> Vec<Place> {
         let step = |node: usize, element: usize| (self.scoped.ends[node], Reverse(node), element);

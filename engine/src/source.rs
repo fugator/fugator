@@ -526,7 +526,10 @@ impl Show {
                 let of = &scoped.outside.outputs[output];
                 match &of.before {
                     Some(before) => Ok((output, before.clone())),
-                    None => Ok((output, computed(of.init.ok_or(FAULT)?)?)),
+                    None => {
+                        let start = computed(of.init.ok_or(FAULT)?)?;
+                        Ok((output, finite::as_a_start(start, &scoped.types)))
+                    }
                 }
             });
             devices.push(Delivering {
@@ -543,7 +546,7 @@ impl Show {
         for control in &scoped.outside.sources.controls {
             // FINITE-18.
             let start = control.default.map(&mut computed).transpose()?;
-            let start = start.map(finite::as_a_start);
+            let start = start.map(|start| finite::as_a_start(start, &scoped.types));
             let bounds = match control.bounds {
                 Some([lo, hi]) => Some([computed(lo)?, computed(hi)?]),
                 None => None,

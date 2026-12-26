@@ -1,6 +1,7 @@
 //! Values that are not finite outside of the walk (`98-finite`): what a script sends and what a Control starts with.
 
-use crate::{Texels, Value};
+use crate::scope::Defined;
+use crate::{Texels, Value, compute};
 
 /// Whether every number in this value is finite. What has none counts as finite, and so does what a host or a network
 /// gets as a whole.
@@ -51,16 +52,34 @@ fn are_finite(texels: &Texels) -> bool {
     }
 }
 
-/// A number, a vector or a colour as a start value: the neutral one where it is not finite (FINITE-13 to FINITE-15).
-pub(crate) fn as_a_start(value: Value) -> Value {
-    if is_finite(&value) {
-        return value;
-    }
+/// Whether a part of this value is finite, if it has one: a number, a vector or a colour counts as a whole, as in a cell
+/// (FINITE-06).
+pub(crate) fn has_a_finite_part(value: &Value) -> bool {
     match value {
-        Value::Float(_) => Value::Float(0.0),
-        Value::Vector(components) => {
-            Value::Vector(components.iter().map(|_| Value::Float(0.0)).collect())
+        Value::List(values)
+        | Value::Curve(values)
+        | Value::Mesh(values)
+        | Value::Anim(values)
+        | Value::Case {
+            payload: values, ..
+        } => values.iter().any(has_a_finite_part),
+        Value::Pair(parts) => parts.iter().any(has_a_finite_part),
+        Value::Map(entries) => entries.iter().any(|(_, value)| has_a_finite_part(value)),
+        Value::Pool { places, .. } => places.iter().flatten().any(has_a_finite_part),
+        Value::Record { fields, .. } | Value::Layers(fields) => {
+            fields.iter().any(|(_, value)| has_a_finite_part(value))
         }
-        other => other,
+        Value::Raster { texels, .. } => {
+            (0..texels.len()).any(|texel| has_a_finite_part(&texels.value(texel)))
+        }
+        _ => is_finite(value),
+    }
+}
+
+/// This value as a start value beside a guard: the neutral value for each part that is not finite (FINITE-15).
+pub(crate) fn as_a_start(value: Value, types: &[Defined]) -> Value {
+    match is_finite(&value) {
+        true => value,
+        false => compute::a_start_of(&value, types),
     }
 }

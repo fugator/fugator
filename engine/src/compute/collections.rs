@@ -987,13 +987,15 @@ pub(super) fn aggregate(
         ),
         Operation::Any => Data::Bool(lanes.map(|lane| bools(lane).contains(&true)).collect()),
         Operation::All => Data::Bool(lanes.map(|lane| !bools(lane).contains(&false)).collect()),
-        // The first of those that are equal.
+        // The first of those that are equal, and not NaN beside a number (COLL-77).
         Operation::MinOf if float => {
-            let least = |lane| tree(floats(lane), |a, b| if b < a { b } else { a });
+            let less = |a: f32, b: f32| if b < a || a.is_nan() { b } else { a };
+            let least = |lane| tree(floats(lane), less);
             Data::Float(lanes.map(|lane| least(lane).unwrap_or(0.0)).collect())
         }
         Operation::MaxOf if float => {
-            let most = |lane| tree(floats(lane), |a, b| if b > a { b } else { a });
+            let more = |a: f32, b: f32| if b > a || a.is_nan() { b } else { a };
+            let most = |lane| tree(floats(lane), more);
             Data::Float(lanes.map(|lane| most(lane).unwrap_or(0.0)).collect())
         }
         Operation::MinOf => {

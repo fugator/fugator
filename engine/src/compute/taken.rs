@@ -10,10 +10,14 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::Walk;
-use super::cells::Key;
+use super::cells::{Cells, Key};
 use super::resized::in_size;
 use crate::column::{Cases, Column, Data, Lists, Of, Pools, Raster, covered};
+use crate::finite::{self, has_a_finite_part};
 use crate::row::Row;
+use crate::scope::{Defined, Role, Scoped};
+use crate::stateful::Stateful;
+use crate::{Value, carried};
 
 /// The bits of a number in a cell that was never finite there.
 const NEVER: u32 = 0x7FED_5EAF;
@@ -580,6 +584,39 @@ pub(super) fn as_a_start(start: &Data) -> Data {
     settled(as_the_first(start.clone()))
 }
 
+/// The same for a value outside of the walk.
+pub(crate) fn a_start_of(value: &Value, types: &[Defined]) -> Value {
+    as_a_start(&Data::of(value, 1, types)).value(0)
+}
+
+/// What goes out where this is sent to an output that has sent the other value last, if it has sent one: the part of
+/// that where one is not finite, else that of the `:init` at the output, else the neutral value (PORT-53, PORT-54). None
+/// where that is nothing new and no part is finite.
+pub(super) fn sent(
+    new: &Value,
+    last: Option<&Value>,
+    start: Option<&Data>,
+    types: &[Defined],
+) -> Option<Value> {
+    let data = |value: &Value| Data::of(value, 1, types);
+    let start = start.map(as_a_start);
+    let last = last.map(data);
+    let beside = |how: How, data: &Data, other: Option<&Data>| {
+        let pairs = match other {
+            Some(_) => Pairs::AsTheyLie(1),
+            None => Pairs::Alone(1),
+        };
+        parted(how, data, other, &pairs)
+    };
+    let taken = beside(How::Taken, &data(new), last.as_ref());
+    let goes = settled(beside(How::Filled, &taken, start.as_ref()));
+    let is_nothing_new = match last.as_ref().or(start.as_ref()) {
+        Some(known) => carried::same(&goes.value(0), &known.value(0)),
+        None => holds_nothing(&taken, 0),
+    };
+    (!is_nothing_new || has_a_finite_part(new)).then(|| goes.value(0))
+}
+
 /// What a cell holds, with the neutral value for each part that was never finite (FINITE-14).
 pub(super) fn settled(held: Data) -> Data {
     match has_one(How::Settled, &held, None) {
@@ -588,6 +625,74 @@ pub(super) fn settled(held: Data) -> Data {
             parted(How::Settled, &held, None, &pairs)
         }
         false => held,
+    }
+}
+
+/// After a swap.
+impl Cells {
+    /// Finds out in which of the cells a part lies that was never finite. Where the version before had no guard and this
+    /// one has, nothing counts as taken that is not finite (SWAP-68); a state has the neutral value there (FINITE-28), and an
+    /// event that waits for one is gone (FINITE-27).
+    pub(super) fn go_on(&mut self, scoped: &Scoped, is_new: bool) {
+        self.partly.clear();
+        let partly = &mut self.partly;
+        let mut looks_at = |at: Key, data: &mut Data| {
+            if is_new && has_one(How::Taken, data, None) {
+                *data = as_the_first(data.clone());
+            }
+            if lies_never(data) {
+                partly.insert(at);
+            }
+        };
+        for (&at, column) in &mut self.values {
+            // What is only compared stays as it is (STATE-43).
+            match scoped.roles[at.1] {
+                Role::Stateful {
+                    of: Stateful::Changed,
+                    ..
+                } => {}
+                Role::Stateful {
+                    of: Stateful::Debounce,
+                    ..
+                } => {
+                    let column = Rc::make_mut(column);
+                    let Data::Record(of) = &column.data else {
+                        continue;
+                    };
+                    let (names, mut fields) = (Rc::clone(of.names()), of.fields().to_vec());
+                    if let Some(result) = fields.last_mut() {
+                        looks_at(at, result);
+                    }
+                    column.data = Data::record(&names, fields, column.active.len());
+                }
+                _ => {
+                    if has_one(How::Taken, &column.data, None) {
+                        looks_at(at, &mut Rc::make_mut(column).data);
+                    }
+                }
+            }
+        }
+        for (&at, held) in &mut self.readbacks {
+            held.columns()
+                .for_each(|column| looks_at(at, &mut column.data));
+        }
+        for (&at, held) in &mut self.fades {
+            for fading in held {
+                looks_at(at, &mut fading.value.data);
+            }
+        }
+        for (&at, held) in &mut self.retained {
+            looks_at(at, &mut held.values.data);
+        }
+        for held in self.automata.values_mut().filter(|_| is_new) {
+            held.state.data = as_a_start(&held.state.data);
+            for (state, _) in held.past.iter_mut().flatten() {
+                *state = as_a_start(state);
+            }
+            for waiting in &mut held.waiting {
+                waiting.retain(finite::is_finite);
+            }
+        }
     }
 }
 
