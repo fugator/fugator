@@ -600,7 +600,7 @@ def pool_sides(node, facts, seen=()):
     elif head in ('let', *LAST):
         parts = node.items[-1:]
     elif head == 'match':
-        parts = [e.items[1] for e in node.items[2:] if isinstance(e, Seq) and len(e.items) == 2]
+        parts = [branch.items[1] for branch in node.items[2:]]
     elif head == 'for-each':
         parts = [each_parts(node)[0][0][1]]
     elif head in ('if', 'filter', 'append'):

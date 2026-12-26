@@ -67,6 +67,15 @@ Zeigt er es nicht, hält das Modell an (Kasten `pool-domains` in [[64-collection
   (for-each [p (f (pool Int :capacity 2 :domain :cpu))] (send p -> q)))
 ```
 
+Ebenso, wo die Zweige eines `match` auf verschiedenen Seiten liegen:
+
+```fuga clean open=pool-domains ticks=2
+(let [t (+ (prev t 0) 1)
+      o (if (< t 2) (Some t) (None))
+      ps (match o ((Some n) (pool Int :capacity 2)) (_ (pool Int :capacity 3 :domain :cpu)))]
+  (for-each [p ps] (send p -> q)))
+```
+
 Beim Senden ebenso. Hier kann das Loch ein Pool auf der CPU werden, und dann ist es kein Fehler ([[FIND-17]]):
 
 ```fuga clean unfinished=2 value=_
