@@ -12,7 +12,7 @@ use std::sync::Arc;
 use crate::carried;
 use crate::check::{Checked, NON_FINITE};
 use crate::civil::Setting;
-use crate::device::{self, Declaration, HELD, RELEASED, SAMPLES};
+use crate::device::{self, Declaration, HELD, NOTES, RELEASED, SAMPLES};
 use crate::effect::SIGNATURES;
 use crate::island::Clock;
 use crate::late::Late;
@@ -469,7 +469,8 @@ struct Delivering {
     has_delivered: bool,
     /// Its pictures are unpacked while the program plays. Which of them are there in time, no one else says then.
     is_unpacked: bool,
-    /// What it delivered last at [`HELD`], where the kind brings that output.
+    /// What it lets go when it goes (DEVICE-42): what it delivered last at [`HELD`], or a list of what ends each of its
+    /// notes.
     held: Option<Value>,
     /// The file of the source is not read anew (FILE-66).
     is_read_once: bool,
@@ -702,6 +703,8 @@ impl Show {
             Says::Delivers(output) => {
                 if declared.brings(HELD) == Some(output) {
                     device.held = Some(value.clone());
+                } else if declared.brings(NOTES) == Some(output) {
+                    sounds_on(&mut device.held, &value);
                 }
                 let is_an_event = Value::Bool(outside.outputs[output].events);
                 send(Sends::To(output, value));
@@ -718,7 +721,7 @@ impl Show {
         if !is_back && device.is_there && device.has_delivered {
             let last = device.last.clone();
             // DEVICE-42.
-            let released = declared.brings(RELEASED);
+            let released = declared.brings(RELEASED).or(declared.brings(NOTES));
             for value in device.held.take().map_or(Vec::new(), let_go) {
                 send(Sends::To(released.expect("what is held is let go"), value));
             }
@@ -946,7 +949,27 @@ impl Fader {
     }
 }
 
-/// What a device delivers at [`RELEASED`] when it goes and holds this: each thing of a list, or that something was
+/// Notes which notes of an instrument sound after this one, each by what ends it: it sounds or not, however often its key
+/// went down.
+fn sounds_on(held: &mut Option<Value>, note: &Value) {
+    let Value::Case { name, payload } = note else {
+        unreachable!("a note is a case")
+    };
+    let ends = Value::Case {
+        name: "NoteOff".to_string(),
+        payload: payload[..1].to_vec(),
+    };
+    let held = held.get_or_insert_with(|| Value::List(Vec::new()));
+    let Value::List(notes) = held else {
+        unreachable!("the notes that sound are a list")
+    };
+    notes.retain(|of| *of != ends);
+    if name == "NoteOn" {
+        notes.push(ends);
+    }
+}
+
+/// What a device delivers at [`RELEASED`] or [`NOTES`] when it goes and holds this: each thing of a list, or that something was
 /// held.
 fn let_go(held: Value) -> Vec<Value> {
     match held {

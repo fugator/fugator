@@ -10,6 +10,7 @@ use crate::compute::Side;
 use crate::fallback::{self, Of, Shown};
 use crate::leaf::string_of;
 use crate::leaf::{self, Kind as Leaf};
+use crate::library::Input;
 use crate::port::{Entry, Outside, Owner};
 use crate::read::Tree;
 use crate::scope::Declared;
@@ -28,6 +29,8 @@ const FALLING: [&str; 4] = [HELD, "level", SAMPLES, "bodies"];
 /// What is held at a device, and what it delivers for each of it that it lets go (DEVICE-42).
 pub(crate) const HELD: &str = "held";
 pub(crate) const RELEASED: &str = "released";
+/// The output that brings the notes of an instrument, of which it lets go, too (DEVICE-42).
+pub(crate) const NOTES: &str = "notes";
 /// The output of a microphone that brings its samples (DEVICE-20).
 pub(crate) const SAMPLES: &str = "audio";
 
@@ -75,8 +78,10 @@ enum Carries {
     Samples,
     String,
     Strings,
-    /// The persons that a tracker sees (TRACK-01).
-    Bodies,
+    /// A value of the module `input`.
+    One(Input),
+    /// A list of them.
+    Each(Input),
 }
 
 const fn events(name: &'static str, carries: Carries) -> Brought {
@@ -101,9 +106,14 @@ impl Brought {
         self.carries == Carries::Strokes
     }
 
-    /// The type of its values, at a device with these options; none where the engine does not know it. `body` is the
-    /// number of the type of a person.
-    pub(crate) fn declared(&self, channels: Option<f64>, body: usize) -> Option<Declared> {
+    /// The type of its values, at a device with these options; none where the engine does not know it. `number` says
+    /// which one a type of the module `input` is.
+    pub(crate) fn declared(
+        &self,
+        channels: Option<f64>,
+        number: impl Fn(Input) -> usize,
+    ) -> Option<Declared> {
+        let named = |of: Input| Declared::Named(number(of));
         Some(match self.carries {
             Carries::Strokes => return None,
             Carries::Unit => Declared::Unit,
@@ -113,7 +123,8 @@ impl Brought {
             Carries::Level | Carries::Samples => Declared::Float,
             Carries::String => Declared::String,
             Carries::Strings => Declared::List(Rc::new(Declared::String)),
-            Carries::Bodies => Declared::List(Rc::new(Declared::Named(body))),
+            Carries::One(of) => named(of),
+            Carries::Each(of) => Declared::List(Rc::new(named(of))),
         })
     }
 
@@ -122,8 +133,8 @@ impl Brought {
         let start = match self.carries {
             Carries::Bool => Value::Bool(false),
             Carries::Level | Carries::Samples => Value::Float(0.0),
-            Carries::Strings | Carries::Bodies => Value::List(Vec::new()),
-            Carries::Strokes | Carries::Unit | Carries::String => return None,
+            Carries::Strings | Carries::Each(_) => Value::List(Vec::new()),
+            Carries::Strokes | Carries::Unit | Carries::String | Carries::One(_) => return None,
         };
         (!self.events).then_some(start)
     }
@@ -152,6 +163,8 @@ pub(crate) enum Ports {
     Files(&'static str),
     /// It takes messages for the network (DEVICE-90).
     Osc,
+    /// It takes notes and controllers (DEVICE-92).
+    Midi,
 }
 
 impl Ports {
@@ -169,12 +182,12 @@ impl Ports {
     pub(crate) fn takes_messages(self) -> bool {
         matches!(
             self,
-            Ports::Words | Ports::Lines | Ports::Files(_) | Ports::Osc
+            Ports::Words | Ports::Lines | Ports::Files(_) | Ports::Osc | Ports::Midi
         )
     }
 }
 
-static KINDS: [Kind; 17] = [
+static KINDS: [Kind; 20] = [
     Kind {
         name: "Pen",
         options: &[":device", ":api", ":filter", ":fit", ":timeout"],
@@ -211,6 +224,17 @@ static KINDS: [Kind; 17] = [
         ]),
     },
     Kind {
+        name: "MidiIn",
+        options: &[":device", ":channel", ":timeout"],
+        needed: &[],
+        known_by: &[":device", ":channel"],
+        left_out: &[],
+        ports: Ports::Brings(&[
+            events(NOTES, Carries::One(Input::NoteEvent)),
+            events("controls", Carries::One(Input::ControlChange)),
+        ]),
+    },
+    Kind {
         name: "Gpio",
         options: &[":pin", ":invert", ":timeout"],
         needed: &[":pin"],
@@ -236,12 +260,24 @@ static KINDS: [Kind; 17] = [
         ]),
     },
     Kind {
+        name: "Touch",
+        options: &[":device", ":output", ":timeout"],
+        needed: &[],
+        known_by: &[":device"],
+        left_out: &[],
+        ports: Ports::Brings(&[
+            events("pressed", Carries::One(Input::TouchPoint)),
+            events(RELEASED, Carries::One(Input::TouchPoint)),
+            values(HELD, Carries::Each(Input::TouchPoint)),
+        ]),
+    },
+    Kind {
         name: "Tracker",
         options: &[":api", ":device", ":filter", ":timeout"],
         needed: &[],
         known_by: &[":api", ":device"],
         left_out: &[],
-        ports: Ports::Brings(&[values("bodies", Carries::Bodies)]),
+        ports: Ports::Brings(&[values("bodies", Carries::Each(Input::Body))]),
     },
     Kind {
         name: "DmxOut",
@@ -266,6 +302,14 @@ static KINDS: [Kind; 17] = [
         known_by: &[":address", ":port"],
         left_out: &[],
         ports: Ports::Osc,
+    },
+    Kind {
+        name: "MidiOut",
+        options: &[":device", ":channel"],
+        needed: &[":device"],
+        known_by: &[":device", ":channel"],
+        left_out: &[(":channel", "1")],
+        ports: Ports::Midi,
     },
     Kind::of_a_file(
         "Image",
@@ -329,7 +373,7 @@ impl Kind {
     pub(crate) fn delivers(&self) -> bool {
         !matches!(
             self.ports,
-            Ports::Lamps | Ports::Sound | Ports::Lines | Ports::Osc
+            Ports::Lamps | Ports::Sound | Ports::Lines | Ports::Osc | Ports::Midi
         )
     }
 
@@ -424,17 +468,17 @@ impl Declaration {
         entries.find(|entry| entry.word == name)
     }
 
-    /// The type of what the kind brings at the output of this name, where the record `Body` of the library has this
-    /// number.
+    /// The type of what the kind brings at the output of this name; `number` says which one a type of the module `input`
+    /// is.
     pub(crate) fn type_brought(
         &self,
         tree: &Tree<'_>,
         name: &str,
-        body: usize,
+        number: impl Fn(Input) -> usize,
     ) -> Option<Declared> {
         let mut brought = self.kind.brings().iter();
         let brought = brought.find(|output| output.name == name)?;
-        brought.declared(self.channels(tree), body)
+        brought.declared(self.channels(tree), number)
     }
 
     /// What it delivers last when it goes (DEVICE-43): the outputs that its kind brings and that then have their start
@@ -509,14 +553,15 @@ impl Declaration {
         self.kind.ports == Ports::Content
     }
 
-    /// What the host tells it apart by from the others of its kind; without a `:device` it is that of the
-    /// computer (DEVICE-59).
+    /// What the host tells it apart by from the others of its kind; an option left out counts as what holds
+    /// without it (DEVICE-59).
     pub(crate) fn identity(&self, tree: &Tree<'_>) -> Vec<Option<String>> {
         let words = self.kind.known_by.iter();
         let identity = words.map(|&word| {
             let mut options = self.options.iter().rev();
             let written = options.find(|of| of.0 == word).map(|of| tree.text(of.1));
-            let left_out = (word == ":device").then(|| ":default".to_string());
+            let mut left_out = [(":device", ":default")].iter().chain(self.kind.left_out);
+            let left_out = left_out.find(|of| of.0 == word).map(|of| of.1.to_string());
             written.or(left_out)
         });
         identity.collect()

@@ -99,7 +99,7 @@ use crate::column::Names;
 use crate::effect::Goal;
 use crate::identity::Maker;
 use crate::leaf::{self, Kind};
-use crate::library::{BODY, Generic, Noise, Vector};
+use crate::library::{Generic, Input, Noise, Vector, case_of_a_note};
 use crate::medium::Look;
 use crate::module::{self, Modules};
 use crate::op::Op;
@@ -1396,7 +1396,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             "format" => self.format_form(node, children, context),
             "format-time" => self.format_time_form(node, children, context),
-            _ if civil::weekday(head).is_some() => self.weekday(node, head, children, context),
+            _ if let Some((of, case)) = self.case_of_the_library(head) => {
+                let case = Some(case);
+                self.build(node, Builder { of, case }, &children[1..], context);
+            }
             _ if self.is_timed(node, head)
                 || self.is_dated(node, head)
                 || self.is_made(node, head)
@@ -1420,13 +1423,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// A call of a day of the week, a case of the library (TIME-26).
-    fn weekday(&mut self, node: usize, head: &str, children: &[usize], context: Context) {
-        let of = Builder {
-            of: self.out.weekday,
-            case: civil::weekday(head),
-        };
-        self.build(node, of, &children[1..], context);
+    /// The enum of the library that has a case of this name, and the number of the case: a day of the week (TIME-26) or
+    /// what a key of a piano does (DEVICE-38).
+    fn case_of_the_library(&self, name: &str) -> Option<(usize, usize)> {
+        let of_a_weekday = civil::weekday(name).map(|case| (self.out.weekday, case));
+        of_a_weekday.or_else(|| Some((self.out.input(Input::NoteEvent), case_of_a_note(name)?)))
     }
 
     fn children(&mut self, node: usize, children: &[usize], context: Context) {
@@ -1470,9 +1471,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         match self.definitions.meanings.get(name) {
             Some(&meaning) => self.meant(node, meaning, &[], context),
             None if module::is_prefixed(name) => self.apart(node, &[], context),
-            // REC-16 for the cases that are built in, too, and for the records `Error` and `Body`.
-            None if ["Error", BODY].contains(&name)
+            // REC-16 for the cases and the records of the library that it has as a program would, too.
+            None if name == "Error"
                 || civil::weekday(name).is_some()
+                || case_of_a_note(name).is_some()
+                || Input::record(name).is_some()
                 || Generic::of(name).is_some_and(|of| of.case().is_some()) =>
             {
                 self.out.roles[node] = Role::BareBuilder;

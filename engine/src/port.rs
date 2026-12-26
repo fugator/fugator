@@ -892,8 +892,8 @@ fn kept(
             }
             // The kind brings it, with a type of the library, whose number is another one in each version.
             None => {
-                let [was, is] =
-                    [(was, old), (is, new)].map(|(of, side)| of.type_brought(side.tree, name, 0));
+                let [was, is] = [(was, old), (is, new)]
+                    .map(|(of, side)| of.type_brought(side.tree, name, |of| of as usize));
                 was == is
             }
         };

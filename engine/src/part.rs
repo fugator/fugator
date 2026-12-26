@@ -56,7 +56,7 @@ pub(crate) const FAULT: &str = "fault of the model";
 /// The part that a declaration with this head needs and the engine lacks.
 pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
     Some(match head {
-        "MidiIn" | "Touch" | "Camera" | "MidiOut" => DEVICES,
+        "Camera" => DEVICES,
         "Timeline" => TIMELINE,
         "Font" => LETTERING,
         _ => return None,
@@ -73,7 +73,6 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         "Layout" | "layout" | "text" | "extent" | "draw-text" | "hud" => LETTERING,
         "Stereo" | "stereo" | "pan" => STEREO,
         "Moved" | "Keep" => HINTS,
-        "NoteOn" | "NoteOff" | "ControlChange" | "TouchPoint" => DEVICES,
         ">" | ">=" | "<=" | "not=" | "and" | "or" | "abs" | "min" | "max" | "clamp" | "fract"
         | "round" | "ceil" | "floor" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
         | "mix" | "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "exp"
@@ -81,15 +80,14 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "dot" | "cross" | "length" | "distance" | "normalize" | "angle-of" | "limit-length"
         | "unit-circle" | "rgb" | "rgba" | "luma" | "fade" | "shift-hue" | "gradient-map"
         | "paper-grain" | "project" | "pose" | "compose" | "invert" | "rotate" | "place"
-        | "turn" | "Pose" | "Quat" | "Hit" | "Body" | "Some" | "None" | "or-else" | "is"
-        | "first" | "last" | "find" | "find-last" | "take" | "take-last" | "drop-last"
-        | "remove-where" | "update-where" | "flatten" | "merge" | "event-id" | "random2"
-        | "random3" | "pair" | "get" | "entries" | "keys" | "values" | "put" | "remove"
-        | "from-entries" | "group-by" | "sort-by" | "sort" | "reverse" | "drop" | "set-at"
-        | "contains?" | "distinct" | "points" | "length-of" | "is-none" | "at" | "at!"
-        | "raise" | "Ok" | "Err" | "Error" | "oks" | "and-then" | "first!" | "last!" | "get!" => {
-            LIBRARY
-        }
+        | "turn" | "Pose" | "Quat" | "Hit" | "Body" | "NoteOn" | "NoteOff" | "ControlChange"
+        | "TouchPoint" | "Some" | "None" | "or-else" | "is" | "first" | "last" | "find"
+        | "find-last" | "take" | "take-last" | "drop-last" | "remove-where" | "update-where"
+        | "flatten" | "merge" | "event-id" | "random2" | "random3" | "pair" | "get" | "entries"
+        | "keys" | "values" | "put" | "remove" | "from-entries" | "group-by" | "sort-by"
+        | "sort" | "reverse" | "drop" | "set-at" | "contains?" | "distinct" | "points"
+        | "length-of" | "is-none" | "at" | "at!" | "raise" | "Ok" | "Err" | "Error" | "oks"
+        | "and-then" | "first!" | "last!" | "get!" => LIBRARY,
         // The model takes each on the top level for a declaration, which gives no value (TICK-01, TICK-05).
         "WriteText" | "WriteImage" => FAULT,
         _ => UNKNOWN,

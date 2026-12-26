@@ -14,7 +14,7 @@ use crate::check::LARGE_TYPES;
 use crate::civil::WEEKDAYS;
 use crate::column::{Names, Of};
 use crate::leaf::{self, Initial};
-use crate::library::{self, BuiltIn, Spatial, Vector};
+use crate::library::{self, BuiltIn, Input, Spatial, Vector};
 use crate::module::{self, Modules};
 use crate::part::FAULT;
 use crate::read::Tree;
@@ -63,12 +63,12 @@ impl Scoped {
 
     /// Whether the type of this number is one of those.
     pub(crate) fn is_spatial(&self, of: usize) -> bool {
-        of > self.error && of != self.body()
+        (self.spatial(Spatial::ALL[0])..self.input(Input::ALL[0])).contains(&of)
     }
 
-    /// The number of `Body` (TRACK-02), which the library has as if a program had written it.
-    pub(crate) fn body(&self) -> usize {
-        self.error + 1 + Spatial::ALL.len()
+    /// The number of this type of the module `input`.
+    pub(crate) fn input(&self, of: Input) -> usize {
+        self.error + 1 + Spatial::ALL.len() + of as usize
     }
 
     /// Finds out which types have `=`, once every `derive` is read: an enum where every part of
@@ -131,9 +131,10 @@ impl Defined {
         matches!(self.parts, Parts::Enum(_))
     }
 
-    /// Whether the model reads its definition as that of a program: the library has `Body` so, too (TRACK-02).
+    /// Whether the model reads its definition as that of a program, also where the library has it: only the records of
+    /// `79-poses` it has otherwise.
     pub(crate) fn is_as_written(&self) -> bool {
-        self.node.is_some() || self.names.name == library::BODY
+        self.node.is_some() || Spatial::named(&self.names.name).is_none()
     }
 
     /// Whether every part of every payload is a key (EACH-21); one that holds itself does not count against
@@ -479,11 +480,26 @@ impl<'t, 'a> Walk<'t, 'a> {
             let of = of_the_library(of.names(), Parts::Record(fields));
             self.out.types.push(of);
         }
-        let mut fields = vec![Declared::Vector(Vector::VEC3); 5];
-        fields[0] = Declared::Int;
-        let names = Rc::new(library::names_of_a_body());
-        let body = of_the_library(names, Parts::Record(fields));
-        self.out.types.push(body);
+        for of in Input::ALL {
+            let parts = match of {
+                Input::NoteEvent => Parts::Enum(vec![
+                    vec![Declared::Int, Declared::Float],
+                    vec![Declared::Int],
+                ]),
+                Input::ControlChange => Parts::Record(vec![Declared::Int, Declared::Float]),
+                Input::TouchPoint => {
+                    Parts::Record(vec![Declared::Int, Declared::Vector(Vector::VEC2)])
+                }
+                Input::Body => {
+                    let mut fields = vec![Declared::Vector(Vector::VEC3); 5];
+                    fields[0] = Declared::Int;
+                    Parts::Record(fields)
+                }
+            };
+            self.out
+                .types
+                .push(of_the_library(Rc::new(of.names()), parts));
+        }
         self.depth_of_types();
     }
 
@@ -702,10 +718,8 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// The number of the record of the library that has this name.
     pub(super) fn record_of_the_library(&self, name: &str) -> Option<usize> {
-        match name {
-            library::BODY => Some(self.out.body()),
-            _ => Spatial::named(name).map(|of| self.out.spatial(of)),
-        }
+        let of_input = Input::record(name).map(|of| self.out.input(of));
+        of_input.or_else(|| Some(self.out.spatial(Spatial::named(name)?)))
     }
 
     /// A call whose head is the name of a record that is built in or of the library, built as one of the program's own

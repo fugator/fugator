@@ -216,15 +216,19 @@ impl<'a> Walk<'_, 'a> {
 
     /// The types of what the kinds of the devices bring.
     pub(super) fn types_of_what_is_brought(&mut self) {
-        let body = self.out.body();
-        let outside = &mut self.out.outside;
-        for of in &outside.sources.devices {
+        let mut types = Vec::new();
+        for of in &self.out.outside.sources.devices {
             for brought in of.kind.brings() {
-                let output = of
-                    .output(brought.name)
-                    .expect("a device has what it brings");
-                outside.outputs[output].declared = of.type_brought(self.tree, brought.name, body);
+                let output = of.output(brought.name);
+                let number = |of| self.out.input(of);
+                types.push((
+                    output.expect("a device has what it brings"),
+                    of.type_brought(self.tree, brought.name, number),
+                ));
             }
+        }
+        for (output, of) in types {
+            self.out.outside.outputs[output].declared = of;
         }
     }
 
