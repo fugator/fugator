@@ -2,15 +2,16 @@
 type: rule
 id: RAND-11
 title: "Der bloße Name eines Operators zählt wie sein Aufruf"
-status: interpretation
-source: "Auslegung von Satz N46 (ADR-0092) mit FN-16 (ADR-0024): N46 sagt nicht, ob ein bloßer Name unter den Aufrufen derselben Art mitzählt"
+status: decided
+decisions:
+  - "[[ADR-0176]]"
 implementation: "`sites_in` in [[RAND-02]]"
 ---
 # RAND-11 Der bloße Name eines Operators zählt wie sein Aufruf
 
 > Für die Aufrufstelle zählt der bloße Name eines Operators wie ein Aufruf dieses Operators an seinem Ort.
 
-Der bloße Name steht für den `fn`, der den Operator an diesem Ort aufruft ([[FN-05]], [[FN-16]]). Der ausgeschriebene `fn` enthält den Aufruf, und der zählt unter den Aufrufen derselben Art ([[RAND-02]]); der Name zählt ebenso, damit beide Fassungen dieselben Zahlen geben. Ob der `fn` je aufgerufen wird, spielt keine Rolle, denn die Nummer folgt dem Text:
+Satz aus [[ADR-0176]], so wie er bis dahin als Auslegung von Satz N46 ([[ADR-0092]]) mit [[FN-16]] stand: N46 sagt nicht, ob ein bloßer Name unter den Aufrufen derselben Art mitzählt. Der bloße Name steht für den `fn`, der den Operator an diesem Ort aufruft ([[FN-05]], [[FN-16]]). Der ausgeschriebene `fn` enthält den Aufruf, und der zählt unter den Aufrufen derselben Art ([[RAND-02]]); der Name zählt ebenso, damit beide Fassungen dieselben Zahlen geben. Ob der `fn` je aufgerufen wird, spielt keine Rolle, denn die Nummer folgt dem Text:
 
 ```pycon
 >>> site_texts('(let [f random] (f))')
