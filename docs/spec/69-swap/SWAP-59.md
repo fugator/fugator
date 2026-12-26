@@ -447,6 +447,18 @@ Ein Name in einem Muster von `match` steht für das, was `match` zerlegt; hier g
   n)
 ```
 
+Der Name eines `let` steht für das, woran es ihn bindet, auch wo das `let` in einem Zweig steht; auch hier läuft ohne `confirm` Fassung A weiter:
+
+```fuga clean value=0.0,2.0,5.0,9.0
+(let [s (+ (prev s (fill (pixels 1 1) 0.0)) 1.0)
+      n (+ (prev n 0.0) (if true (let [b (+ s 1.0)] (readback (sum b) 0.0)) 0.0))]
+  n)
+;; === swap 2
+(let [s (fill (pixels 1 1) 9.0)
+      n (+ (prev n 0.0) (if true (let [b (+ s 1.0)] (readback (sum b) 0.0)) 0.0))]
+  n)
+```
+
 Wird das Bild im Zustand nur weitergereicht, ist es kein Weg:
 
 ```fuga clean value=1x1[1.0],1x1[2.0],1x1[3.0],1x1[9.0]
