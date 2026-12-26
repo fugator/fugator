@@ -10,7 +10,7 @@ use super::raster::ByRaster;
 use super::types::{Shape, Type, Types, UNIT};
 use super::{Checker, MISFIT};
 use crate::library::Generic;
-use crate::scope::{Common, Dimensions, Geometry, Limited};
+use crate::scope::{Common, Dimensions, Geometry, Limited, Says};
 
 /// A check that may have to wait for a type.
 #[derive(Clone)]
@@ -303,6 +303,27 @@ pub(super) enum Later<'a> {
         node: usize,
         wants: [Type; 2],
     },
+    /// What `draw-text` draws one by one.
+    Texts {
+        got: Type,
+        item: usize,
+        out: Type,
+    },
+    /// A value or a function in a slot of a text, the fields of its element, and its place.
+    Slot {
+        says: Says,
+        got: Type,
+        element: Type,
+        node: usize,
+    },
+    Lettered {
+        element: Type,
+        node: usize,
+    },
+    At {
+        got: Type,
+        node: usize,
+    },
     /// A target from `:into`, and a new one for such a value.
     Target {
         got: Type,
@@ -448,6 +469,10 @@ impl Later<'_> {
                 | Later::Vertex { .. }
                 | Later::Instance { .. }
                 | Later::Stroke { .. }
+                | Later::Texts { .. }
+                | Later::Slot { .. }
+                | Later::Lettered { .. }
+                | Later::At { .. }
                 | Later::Target { .. }
                 | Later::Drawn { .. }
                 | Later::OverEither { .. }
@@ -511,6 +536,10 @@ impl<'a> Checker<'_, 'a> {
             | Later::Vertex { of, .. }
             | Later::Instance { got: of, .. }
             | Later::Stroke { element: of, .. }
+            | Later::Texts { got: of, .. }
+            | Later::Slot { got: of, .. }
+            | Later::Lettered { element: of, .. }
+            | Later::At { got: of, .. }
             | Later::Target { got: of, .. }
             | Later::Drawn { value: of, .. } => root(&mut self.types, *of),
             // In an `Option` or a `Result` also what stands in it.
@@ -1015,6 +1044,15 @@ impl<'a> Checker<'_, 'a> {
                 node,
                 wants,
             } => self.stroke(element, node, wants),
+            Later::Texts { got, item, out } => self.text_or_texts(got, item, out),
+            Later::Slot {
+                says,
+                got,
+                element,
+                node,
+            } => self.slot_of_a_text(says, got, element, node),
+            Later::Lettered { element, node } => self.fields_of_a_text(element, node),
+            Later::At { got, node } => self.place_of_a_text(got, node),
             Later::Target {
                 got,
                 item,

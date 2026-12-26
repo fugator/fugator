@@ -40,6 +40,8 @@ pub(super) enum Name {
     Duration,
     /// Sound that is played as a whole (FILE-19).
     Audio,
+    /// A text that is set (LETTER-08).
+    Layout,
     /// What a `Folder` takes (FILE-88): with a picture a `WriteImage`, else a `WriteText`.
     ToWrite {
         is_a_picture: bool,
@@ -111,6 +113,7 @@ impl Name {
             Name::ShowTime => "ShowTime",
             Name::Duration => "Duration",
             Name::Audio => "Audio",
+            Name::Layout => "Layout",
             Name::ToWrite { is_a_picture: true } => "WriteImage",
             Name::ToWrite {
                 is_a_picture: false,
@@ -169,9 +172,10 @@ pub(super) const WALL_TIME: Type = Type::Con(10);
 pub(super) const DATE: Type = Type::Con(11);
 pub(super) const TIME_OF_DAY: Type = Type::Con(12);
 pub(super) const AUDIO: Type = Type::Con(13);
+pub(super) const LAYOUT: Type = Type::Con(14);
 
 /// Their names, in the order of their numbers.
-const FIRST: [Name; 14] = [
+const FIRST: [Name; 15] = [
     Name::Any,
     Name::Int,
     Name::Float,
@@ -186,6 +190,7 @@ const FIRST: [Name; 14] = [
     Name::Civil(Civil::Date),
     Name::Civil(Civil::TimeOfDay),
     Name::Audio,
+    Name::Layout,
 ];
 
 /// A type of civil time.
@@ -1024,6 +1029,7 @@ impl Types {
             Name::ShowTime => Declared::ShowTime,
             Name::Duration => Declared::Duration,
             Name::Audio => Declared::Audio,
+            Name::Layout => Declared::Layout,
             Name::ToWrite { is_a_picture } => Declared::ToWrite { is_a_picture },
             Name::OscMessage => Declared::OscMessage,
             Name::Civil(of) => Declared::Civil(of),

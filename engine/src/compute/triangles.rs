@@ -67,6 +67,13 @@ impl Triangles {
         self.vertices.pick(&vertices.collect::<Vec<_>>())
     }
 
+    /// Draws nothing, as the order has no value: it is there before the first instance is drawn (DRAW-27).
+    pub(super) fn ends_before(&mut self, says: Says) {
+        assert_eq!(says, Says::Order, "no other slot is on the CPU");
+        self.instances = self.instances.part(0..0);
+        self.count = 0;
+    }
+
     /// Goes on with what a slot gives, or without it.
     pub(super) fn answered(&mut self, says: Says, answer: Option<Data>) {
         match (says, answer) {

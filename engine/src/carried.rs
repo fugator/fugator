@@ -90,6 +90,7 @@ impl Declared {
             | (Declared::ShowTime, Value::ShowTime(_))
             | (Declared::Duration, Value::Duration(_))
             | (Declared::Audio, Value::Audio(_))
+            | (Declared::Layout, Value::Layout(_))
             | (Declared::OscMessage, Value::OscMessage { .. })
             | (Declared::Id, Value::Id(_)) => true,
             (Declared::ToWrite { is_a_picture }, Value::ToWrite { content, .. }) => {
@@ -214,6 +215,7 @@ pub(crate) fn same(a: &Value, b: &Value) -> bool {
                 && a.factor.to_bits() == b.factor.to_bits()
                 && all(&a.call, &b.call, is_one)
         }),
+        (Value::Layout(a), Value::Layout(b)) => a.is_the_same(b),
         (
             Value::ToWrite { name, content },
             Value::ToWrite {
@@ -258,6 +260,7 @@ pub(crate) fn same(a: &Value, b: &Value) -> bool {
             | Value::Case { .. }
             | Value::Raster { .. }
             | Value::Audio(_)
+            | Value::Layout(_)
             | Value::ToWrite { .. }
             | Value::OscMessage { .. },
             _,
@@ -323,7 +326,7 @@ fn each_part<'v>(value: &'v Value, see: &mut dyn FnMut(&'v Value)) {
         }),
         Value::ToWrite { content, .. } => see(content),
         // What they hold cannot hold one of them.
-        Value::Raster { .. } | Value::Audio(_) => {}
+        Value::Raster { .. } | Value::Audio(_) | Value::Layout(_) => {}
         Value::Int(_)
         | Value::Float(_)
         | Value::Bool(_)
@@ -378,6 +381,7 @@ pub(crate) fn size(value: &Value) -> usize {
         Value::Record { fields, .. } => 1 + fields.iter().map(|(_, of)| size(of)).sum::<usize>(),
         Value::Events(events) => 1 + events.values.iter().map(size).sum::<usize>(),
         Value::Audio(voices) => 1 + voices.len(),
+        Value::Layout(text) => 1 + text.signs.len(),
         Value::ToWrite { name, content } => 1 + name.len() + size(content),
         Value::Raster { size, .. } => size.iter().map(|&side| side as usize).product(),
         Value::OscMessage { address, arguments } => {

@@ -58,6 +58,7 @@ It computes on the CPU, and it has no window: `--pictures` writes what the progr
 | `Image`, `Images` | PNG, JPEG and WebP | everything else, such as HEIC of a telephone, TIFF, GIF |
 | `Video` | MP4 and MOV with H.264 (4:2:0 and 4:2:2, 8 and 10 bits), MOV with HAP, HAP Alpha, HAP Q or HAP Q Alpha | HEVC, AV1, ProRes, DNxHD, HAP R, H.264 in 4:4:4 or with HDR (PQ, HLG), fragmented files, films put together from several parts by their list of edits |
 | `Sound`, and beside a film | WAV, FLAC, MP3, Ogg with Vorbis, AAC in MP4, M4A and ADTS; one or two channels | Opus, AC-3, ALAC, more than two channels |
+| `Font` | TrueType and OpenType, one font in each file, as far as to know that it is one | collections (`.ttc`), WOFF |
 
 What is not read counts as a file that no one can read, and `play` says why. A film whose sound is not read is
 shown without it, and `play` says so. Where a picture in the middle of a film or a stretch of a sound is broken,

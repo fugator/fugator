@@ -245,9 +245,14 @@ impl Checker<'_, '_> {
         while let Some(of) = todo.pop() {
             match self.types.name(of) {
                 Some(Name::Geometry(Geometry::Anim)) => held[1] = true,
-                Some(Name::List | Name::Map | Name::Pool | Name::Events | Name::Geometry(_)) => {
-                    held[0] = true;
-                }
+                Some(
+                    Name::List
+                    | Name::Map
+                    | Name::Pool
+                    | Name::Events
+                    | Name::Geometry(_)
+                    | Name::Layout,
+                ) => held[0] = true,
                 Some(Name::Function | Name::Raster(_)) => {}
                 Some(Name::Defined(number)) if !met.insert(number) => {}
                 Some(Name::Defined(_)) => todo.extend(self.parts_of(of).unwrap_or_default()),

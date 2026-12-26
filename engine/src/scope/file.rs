@@ -148,7 +148,7 @@ impl<'a> Walk<'_, 'a> {
     }
 
     /// A read of what gives nothing of that kind (FILE-76), unless nobody knows what the declaration brings.
-    fn is_no_source(&mut self, node: usize, name: usize, source: &str) {
+    pub(super) fn is_no_source(&mut self, node: usize, name: usize, source: &str) {
         let is_known = self.out.outside.declared.get(source).copied();
         if is_known == Some(false) {
             // The model fails at the name of a `Venue`.
@@ -205,6 +205,11 @@ impl<'a> Walk<'_, 'a> {
             let path = of.path(tree);
             if path.as_deref().is_some_and(device::leaves_the_project) {
                 found.push(("E-DATEI-02", of.node));
+            }
+            // LETTER-07.
+            let is_of_a_font = |path: &str| path.ends_with(".ttf") || path.ends_with(".otf");
+            if is_a("Font") && path.as_deref().is_some_and(|path| !is_of_a_font(path)) {
+                found.push(("E-DATEI-01", of.node));
             }
             // FILE-68.
             if (is_a("File") || is_a("Images")) && of.option(":watch").is_none() {

@@ -1,4 +1,4 @@
-//! What stands in a picture, a film, a sound or a folder of pictures (`87-files`), as far as a tick computes
+//! What stands in a picture, a film, a sound, a font or a folder of pictures (`87-files`), as far as a tick computes
 //! with it: how large it is, how long it lasts, which of its pictures stands at a time, and where a picture
 //! lies on a raster of another size.
 //!
@@ -641,6 +641,11 @@ impl Medium {
         }
     }
 
+    /// A font. The engine sets a text with its own one still (LETTER-24), so that nobody asks what stands in it.
+    pub fn font() -> Medium {
+        Medium::new("Font")
+    }
+
     /// A picture that a camera has delivered, on a raster as large as the program says (DEVICE-36). It takes the place
     /// of a raster with the same texels, and half of its room.
     pub(crate) fn seen(picture: Arc<Placed>) -> Medium {
@@ -713,7 +718,7 @@ impl Medium {
                 in_decimals([seconds as i64, digits as i64])
             );
         }
-        if self.kind != "Sound" {
+        if !matches!(self.kind, "Sound" | "Font") {
             let [width, height] = self.size;
             line += &format!(" :size {width} {height}");
         }
@@ -805,6 +810,7 @@ impl Medium {
             "Image" => has == [true, false, false, false],
             "Images" => has == [true, false, false, true],
             "Video" => has == [true, true, true, false],
+            "Font" => has == [false; 4],
             _ => has == [false, false, true, false],
         };
         if !is_whole {
@@ -829,6 +835,7 @@ impl Medium {
                 let rate = (rate * 1000.0).round() / 1000.0;
                 format!("{width} x {height}, {rate} pictures a second, {seconds:.2} s")
             }
+            "Font" => "a font".to_string(),
             _ => format!("{seconds:.2} s"),
         }
     }

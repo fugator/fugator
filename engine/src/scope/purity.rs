@@ -460,6 +460,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         let role = &self.out.roles[node];
         matches!(role, Role::Moment(_) | Role::Look { .. } | Role::Read(_))
             || matches!(role, Role::Reads(of) if of.by.is_like_a_source())
+            // PURE-21: whoever names a font.
+            || self.out.fonts.contains_key(&node)
             || self.is_a_form_of(node, &READERS)
     }
 

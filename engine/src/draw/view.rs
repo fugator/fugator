@@ -155,6 +155,10 @@ impl Rays {
         }
     }
 
+    pub(crate) fn aspect(&self) -> f32 {
+        self.aspect
+    }
+
     /// Where a probe of a texel, given by its column and row, lies.
     pub(super) fn place(&self, [column, row]: [usize; 2], probe: usize) -> [f32; 2] {
         let (a, b) = in_texel(probe);

@@ -436,14 +436,14 @@ impl<'t, 'a> Checker<'t, 'a> {
         true
     }
 
-    /// E-GPU-03 where a body reads a curve or a mesh by a name that is bound outside of it (GPU-24), and E-GPU-04 where
-    /// it is an animation, which counts as a list there (ANIM-24).
+    /// E-GPU-03 where a body reads a curve, a mesh or a text that is set by a name that is bound outside of it (GPU-24,
+    /// LETTER-08), and E-GPU-04 where it is an animation, which counts as a list there (ANIM-24).
     fn geometry_there(&mut self, typed: &[usize]) {
         let (mut drawn, mut anims) = (Vec::new(), Vec::new());
         for &id in typed.iter().filter(|&&id| !self.is_a_path(id)) {
             match self.types.name(self.typ(id)) {
                 Some(Name::Geometry(Geometry::Anim)) => anims.push(id),
-                Some(Name::Geometry(_)) => drawn.push(id),
+                Some(Name::Geometry(_) | Name::Layout) => drawn.push(id),
                 _ => {}
             }
         }

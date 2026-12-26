@@ -928,7 +928,7 @@ impl Scoped {
             (_, Declared::Pair(of)) => of.iter().all(|part| self.has(common, part)),
             (Common::Eq, Declared::Id | Declared::StrokeId) => true,
             // Whoever asks looks for them, too ([`Self::asks_the_library`]).
-            (Common::Eq, Declared::Geometry(..)) => true,
+            (Common::Eq, Declared::Geometry(..) | Declared::Layout) => true,
             (
                 Common::Eq | Common::Hash,
                 Declared::Bool | Declared::Keyword | Declared::Vector(_),
@@ -951,13 +951,13 @@ impl Scoped {
             || !self.maybe_given.is_empty() && self.is_maybe_given(common.name(), &self.written(of))
     }
 
-    /// Whether a curve, a mesh or a record of the library lies in it, also in a list or in an enum: whether two of them
-    /// compare, only the library says. A record has its own `derive`, and the question is asked there.
+    /// Whether a curve, a mesh, a text that is set or a record of the library lies in it, also in a list or in an enum:
+    /// whether two of them compare, only the library says. A record has its own `derive`, and the question is asked there.
     pub(crate) fn asks_the_library(&self, of: &Declared) -> bool {
         let (mut todo, mut met) = (vec![of], HashSet::new());
         while let Some(of) = todo.pop() {
             match of {
-                Declared::Geometry(..) => return true,
+                Declared::Geometry(..) | Declared::Layout => return true,
                 Declared::Named(of) if self.is_spatial(*of) => return true,
                 Declared::List(_)
                 | Declared::Option(_)

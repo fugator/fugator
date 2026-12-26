@@ -428,6 +428,13 @@ impl<'t, 'a> Meanings<'t, 'a> {
                 self.words(&children[1..], 1);
             }
             "port" => self.words(&children[1..], 2),
+            "layout" | "text" => {
+                // LETTER-06: `:font name`.
+                let font = children
+                    .iter()
+                    .position(|&k| tree.keyword(k) == Some(":font"));
+                self.words(&children[font.unwrap_or(children.len())..], 2);
+            }
             "output" if children.len() > 2 => self.words(&children[1..], 1),
             "send" => {
                 // PORT-13: `(send value -> target)`.

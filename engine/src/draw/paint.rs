@@ -4,9 +4,11 @@
 
 use std::ops::Range;
 
+use super::edge::Polygon;
+use super::letters::Letters;
 use super::steps::{Steps, V3, Watched};
 use super::stroke::Stroke;
-use super::triangle::Triangle;
+use super::triangle::{Plane, Triangle};
 use super::tube::Tube;
 use super::view::{MIDDLE, PROBES, Rays, View};
 
@@ -22,13 +24,15 @@ pub(crate) enum Shape {
     Triangle(Triangle),
     /// The strokes with the same id (DRAW-58).
     Strokes(Vec<Stroke>),
+    /// A text: a probe that several of its signs cover mixes once, too (LETTER-38).
+    Letters(Letters),
 }
 
 impl Shape {
     /// How much work it is to compute what a slot gets for a hit of this part, in steps of the engine.
     pub(crate) fn work_of_a_hit(&self, part: u32) -> usize {
         match self {
-            Shape::Triangle(_) => 1,
+            Shape::Triangle(_) | Shape::Letters(_) => 1,
             Shape::Strokes(strokes) => STEPS_OF_A_TUBE * strokes[part as usize].tubes.len(),
         }
     }
@@ -65,42 +69,63 @@ impl Band {
     /// Covers the probes of the band by the next shape.
     pub(crate) fn cover(&mut self, rays: &Rays, index: u32, shape: &Shape, steps: &Watched) {
         match shape {
-            Shape::Triangle(triangle) => self.cover_by_triangle(rays, index, triangle, steps),
+            Shape::Triangle(triangle) => {
+                let [columns, rows] = triangle.seen.reach(rays);
+                for row in shared(&rows, &self.rows) {
+                    for column in columns.clone() {
+                        let texel = [column, row];
+                        let probes = covered(&triangle.seen, rays, texel, self.wanted);
+                        self.hit(rays, index, &triangle.plane, texel, probes, steps);
+                    }
+                }
+            }
             Shape::Strokes(strokes) => self.cover_by_strokes(rays, index, strokes, steps),
+            Shape::Letters(letters) => self.cover_by_letters(rays, index, letters, steps),
         }
     }
 
-    fn cover_by_triangle(&mut self, rays: &Rays, shape: u32, triangle: &Triangle, steps: &Watched) {
-        let seen = &triangle.seen;
-        let [columns, rows] = seen.reach(rays);
-        for row in shared(&rows, &self.rows) {
-            for column in columns.clone() {
-                let texel = [column, row];
-                let covers = |probe: &u32| seen.covers(rays.place(texel, *probe as usize));
-                let mut probes = match seen.covers_all(rays.texel(texel)) {
-                    Some(true) => self.wanted,
-                    Some(false) => 0,
-                    None => each(self.wanted)
-                        .filter(covers)
-                        .fold(0, |all, probe| all | 1 << probe),
-                };
-                if self.depths.is_some() {
-                    for probe in each(probes) {
-                        let ray = rays.ray(steps, texel, probe as usize);
-                        if !self.nearer(texel, probe, triangle.depth(&rays.view, ray, steps)) {
-                            probes &= !(1 << probe);
-                        }
-                    }
-                }
-                if probes != 0 {
-                    self.hits.push(Hit {
-                        texel: self.place(texel) as u32,
-                        shape,
-                        part: 0,
-                        probes,
-                    });
+    /// These probes of a texel lie on a shape in this plane: those before which nothing else lies mix.
+    fn hit(
+        &mut self,
+        rays: &Rays,
+        shape: u32,
+        plane: &Plane,
+        texel: [usize; 2],
+        mut probes: u32,
+        steps: &Watched,
+    ) {
+        if self.depths.is_some() {
+            for probe in each(probes) {
+                let ray = rays.ray(steps, texel, probe as usize);
+                if !self.nearer(texel, probe, plane.depth(&rays.view, ray, steps)) {
+                    probes &= !(1 << probe);
                 }
             }
+        }
+        if probes != 0 {
+            self.hits.push(Hit {
+                texel: self.place(texel) as u32,
+                shape,
+                part: 0,
+                probes,
+            });
+        }
+    }
+
+    fn cover_by_letters(&mut self, rays: &Rays, shape: u32, letters: &Letters, steps: &Watched) {
+        let mut there = vec![0; self.rows.len() * self.width];
+        for seen in &letters.seen {
+            let [columns, rows] = seen.reach(rays);
+            for row in shared(&rows, &self.rows) {
+                for column in columns.clone() {
+                    let probes = &mut there[self.place([column, row])];
+                    *probes |= covered(seen, rays, [column, row], self.wanted & !*probes);
+                }
+            }
+        }
+        for (place, probes) in there.into_iter().enumerate().filter(|(_, of)| *of != 0) {
+            let texel = [place % self.width, self.rows.start + place / self.width];
+            self.hit(rays, shape, &letters.plane, texel, probes, steps);
         }
     }
 
@@ -182,16 +207,22 @@ impl Band {
     /// that it can reach ask for.
     pub(crate) fn work(&self, rays: &Rays, shape: &Shape) -> usize {
         let probes = self.wanted.count_ones() as usize;
+        let of_a_polygon = |seen: &Polygon| {
+            let [columns, rows] = seen.reach(rays);
+            let (columns, rows) = (columns.len(), shared(&rows, &self.rows).len());
+            let each_probe = if self.depths.is_some() {
+                columns * rows
+            } else {
+                2 * (columns + rows)
+            };
+            1 + 2 * columns * rows + STEPS_OF_AN_EDGE * probes * each_probe
+        };
         match shape {
-            Shape::Triangle(triangle) => {
-                let [columns, rows] = triangle.seen.reach(rays);
-                let (columns, rows) = (columns.len(), shared(&rows, &self.rows).len());
-                let each_probe = if self.depths.is_some() {
-                    columns * rows
-                } else {
-                    2 * (columns + rows)
-                };
-                1 + 2 * columns * rows + STEPS_OF_AN_EDGE * probes * each_probe
+            Shape::Triangle(triangle) => of_a_polygon(&triangle.seen),
+            Shape::Letters(letters) => {
+                let texels = self.rows.len() * self.width;
+                let work = letters.seen.iter().map(of_a_polygon);
+                work.fold(texels, usize::saturating_add)
             }
             Shape::Strokes(strokes) => {
                 let tubes = strokes.iter().flat_map(|stroke| &stroke.tubes);
@@ -227,6 +258,17 @@ impl Band {
             *of = depth;
         }
         nearer
+    }
+}
+
+/// Which of these probes of a texel lie on what is seen of a shape.
+fn covered(seen: &Polygon, rays: &Rays, texel: [usize; 2], probes: u32) -> u32 {
+    match seen.covers_all(rays.texel(texel)) {
+        Some(true) => probes,
+        Some(false) => 0,
+        None => each(probes)
+            .filter(|&probe| seen.covers(rays.place(texel, probe as usize)))
+            .fold(0, |all, probe| all | 1 << probe),
     }
 }
 

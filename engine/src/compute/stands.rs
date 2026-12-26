@@ -979,6 +979,7 @@ fn is_compared(data: &Data) -> bool {
         | Data::TexelPlace(_)
         | Data::Raster(_)
         | Data::Audio(_)
+        | Data::Layout(_)
         | Data::ToWrite(_)
         | Data::OscMessage(_)
         | Data::Away(_) => false,

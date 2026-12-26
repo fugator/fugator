@@ -118,6 +118,24 @@ impl Strokes {
         }
     }
 
+    /// Draws only the elements before the one for which this slot has no value in this lane: none where the order or an
+    /// `id` has none, as these are there before the first is drawn (DRAW-27, DRAW-58).
+    pub(super) fn ends_before(&mut self, says: Says, lane: usize) {
+        let (count, whole) = match says {
+            Says::Order | Says::Id => (0, 0),
+            Says::Curve | Says::Width | Says::Color => (lane, 0),
+            Says::Grow | Says::Pose => (self.whole[lane], lane),
+            _ => unreachable!("no other slot is on the CPU"),
+        };
+        self.count = count;
+        self.elements = self.elements.part(0..self.count);
+        for group in &mut self.groups {
+            group.retain(|&lane| lane < self.count);
+        }
+        self.whole.truncate(whole);
+        self.points.truncate(whole);
+    }
+
     /// Goes on with what a slot gives, or without it, or gives the reason to stop. A field of the element of
     /// the same name stands where there is no slot (DRAW-55).
     pub(super) fn answered(
@@ -137,7 +155,17 @@ impl Strokes {
                     self.elements = self.elements.pick(&ascending(numbers));
                 }
             }
-            Says::Id => self.groups = groups(or_field("id").as_ref(), self.count),
+            Says::Id => {
+                self.groups = groups(or_field("id").as_ref(), self.count);
+                let order = self.groups.concat();
+                if !order.is_sorted() {
+                    // The strokes of a group are drawn one after the other (DRAW-58).
+                    self.elements = self.elements.pick(&order);
+                    for (number, lane) in self.groups.iter_mut().flatten().enumerate() {
+                        *lane = number;
+                    }
+                }
+            }
             Says::Curve => self.curves = or_field("curve"),
             Says::Width => self.widths = or_field("width"),
             Says::Color => {

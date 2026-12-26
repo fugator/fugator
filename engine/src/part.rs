@@ -29,8 +29,6 @@ pub(crate) const NAMELESS_PATH: &str = "field path without a name";
 pub(crate) const HOLES: &str = "holes";
 /// The foreign code of an operator that a `defnative` declares, which nobody knows (`89-native`).
 pub(crate) const NATIVE: &str = "native operator";
-/// Text in a picture (`96-lettering`).
-pub(crate) const LETTERING: &str = "lettering";
 /// Pictures for two eyes, and `pan` (`97-stereo`).
 pub(crate) const STEREO: &str = "stereo";
 /// What tells a swap what a place of the version before is now (`69-swap`, SWAP-35 on).
@@ -48,19 +46,10 @@ pub(crate) const ISLAND_RASTERS: &str = "island-rasters";
 /// The reason to stop where the model gives something that a rule excludes.
 pub(crate) const FAULT: &str = "fault of the model";
 
-/// The part that a declaration with this head needs and the engine lacks.
-pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
-    Some(match head {
-        "Font" => LETTERING,
-        _ => return None,
-    })
-}
-
 /// The part that a call with this head needs and the engine lacks; [`LIBRARY`] for a name of the library, which the
 /// engine has, and [`UNKNOWN`] for one that names none.
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
-        "Layout" | "layout" | "text" | "extent" | "draw-text" | "hud" => LETTERING,
         "Stereo" | "stereo" | "pan" => STEREO,
         "Moved" | "Keep" => HINTS,
         ">" | ">=" | "<=" | "not=" | "and" | "or" | "abs" | "min" | "max" | "clamp" | "fract"
@@ -77,7 +66,8 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "keys" | "values" | "put" | "remove" | "from-entries" | "group-by" | "sort-by"
         | "sort" | "reverse" | "drop" | "set-at" | "contains?" | "distinct" | "points"
         | "length-of" | "is-none" | "at" | "at!" | "raise" | "Ok" | "Err" | "Error" | "oks"
-        | "and-then" | "first!" | "last!" | "get!" => LIBRARY,
+        | "and-then" | "first!" | "last!" | "get!" | "Layout" | "layout" | "text" | "extent"
+        | "draw-text" | "hud" => LIBRARY,
         // The model takes each on the top level for a declaration, which gives no value (TICK-01, TICK-05).
         "WriteText" | "WriteImage" => FAULT,
         _ => UNKNOWN,

@@ -94,7 +94,7 @@ fn sign(products: &[f64], sum: &mut [f64]) -> Ordering {
 }
 
 /// The rounded sum of two numbers, and what the rounding lost.
-fn exact_sum(a: f64, b: f64) -> (f64, f64) {
+pub(crate) fn exact_sum(a: f64, b: f64) -> (f64, f64) {
     let sum = a + b;
     let of_b = sum - a;
     (sum, (a - (sum - of_b)) + (b - of_b))

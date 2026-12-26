@@ -21,6 +21,7 @@ use crate::column::{Data, Extent, FIELDS_OF_A_PAIR, Lists, Names, Raster};
 use crate::identity::Id;
 use crate::kernel::{Read, Scalar, Step};
 use crate::leaf::{self, Kind};
+use crate::lettering::Layout;
 use crate::library::{BuiltIn, NONE, SOME, Vector};
 use crate::read::Item;
 use crate::reading::Edge;
@@ -604,6 +605,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             // The CPU computes with it; there is no `cycle` over a length of 0.
             Declared::Duration => Data::Duration(vec![1]),
             Declared::Audio => Data::Audio(vec![Rc::new([])]),
+            Declared::Layout => Data::Layout(vec![Rc::new(Layout::empty())]),
             &Declared::ToWrite { is_a_picture } => {
                 let content = match is_a_picture {
                     true => Value::Raster {

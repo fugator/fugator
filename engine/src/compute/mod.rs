@@ -84,6 +84,7 @@ mod identity;
 mod instances;
 mod kernel;
 mod lacking;
+mod lettering;
 mod library;
 mod lifted;
 mod lists;
@@ -119,6 +120,7 @@ mod strokes;
 mod swap;
 mod target;
 mod text;
+mod texts;
 mod time;
 mod timeline;
 mod trace;
@@ -967,6 +969,8 @@ impl<'t> Walk<'t, '_, '_> {
                 needs.unwrap_or_else(|| Task::each(instance, [*size, *delegate], active))
             }
             Role::Draw(drawing) => self.needs_of_draw(at, drawing, active),
+            Role::Layout(of) => Task::each(instance, of.parts(), active),
+            Role::Hud { picture, text } => Task::each(instance, [*picture, *text], active),
             Role::Camera(fields) => {
                 Task::each(instance, fields.iter().map(|&(_, value)| value), active)
             }
@@ -1155,6 +1159,8 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Generate { .. } => self.compute_generate(at, active),
             Role::Fill { size, value } => self.compute_fill(instance, [*size, *value], active)?,
             Role::Draw(_) => self.compute_draw(at, active),
+            Role::Layout(of) => self.compute_layout(at, of, active)?,
+            &Role::Hud { picture, text } => self.compute_hud(instance, [picture, text], active)?,
             Role::Camera(fields) => self.compute_camera(instance, fields, active),
             Role::Geometry { of, list } => self.compute_geometry(*of, (instance, *list), active),
             Role::Fit {
@@ -1377,6 +1383,7 @@ fn asks_once(role: &Role) -> bool {
         | Role::Is { .. }
         | Role::Fill { .. }
         | Role::Camera(_)
+        | Role::Layout(_)
         | Role::Geometry { .. }
         | Role::Fit { .. }
         | Role::AnimAt { .. }

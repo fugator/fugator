@@ -9,7 +9,7 @@ value, no effect and no finding the model does not give. Beside it, [gpu/](gpu/R
 on the GPU what this part already computes on the CPU
 ([ADR-0119](../docs/decisions/ADR-0119.md)): so far the texels of a raster and the elements of a pool.
 [window/](window/README.md) shows a program that performs in a window, with its Controls and triggers
-([ADR-0153](../docs/decisions/ADR-0153.md)). [media/](media/README.md) reads the pictures, films and sounds of a
+([ADR-0153](../docs/decisions/ADR-0153.md)). [media/](media/README.md) reads the pictures, films, sounds and fonts of a
 program that plays, and plays its sound ([ADR-0160](../docs/decisions/ADR-0160.md)).
 [package/](package/README.md) makes a folder of it that starts on Windows with a double click.
 
@@ -21,7 +21,7 @@ to 30, and its work comes as issues of the kind `engine`.
 
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
-- lettering (`96-lettering`; #828) and stereo (`97-stereo`; #829);
+- stereo (`97-stereo`; #829);
 - what a `Moved` or a `Keep` tells a swap (`69-swap`, SWAP-35 to SWAP-52, SWAP-56, SWAP-67; #827).
 
 It checks a program, gives the findings, and computes `main` for each tick (`20-expressions`, "Der
@@ -279,6 +279,15 @@ so one that is too much stops at one of these two limits, with about a million p
 drawing. There is no window and no pen; what a program draws comes out as a value or as a picture in a file,
 below.
 
+**Text in a picture.** `layout` sets a text (`96-lettering`): it cuts it into signs as Unicode does, ends its lines
+at `:width`, orders the signs of each line from left to right (LETTER-25), and gives each its box, with every place
+rounded once from what is exact (LETTER-63). `draw-text`, `text` and `hud` draw such boxes like `draw`, each text in a
+plane of the world of its own, seen by the camera, and a probe that several signs of one text cover mixes once
+(LETTER-38). A `Layout` is a value like others: lists, records, cells and ports hold it, and it is the same as another
+where its bits are (STATE-06). How wide a sign is and what one sees of it only the font says (LETTER-19, LETTER-24), and
+the engine has no real one yet: it sets every text with that of the model, whose signs are filled boxes. A `Font` it
+reads as far as to say whether it is there and whether it is one (LETTER-03), and no text looks different with it.
+
 **Animations.** `anim`, `anim-at` and `fit-anim` (`81-animation`) are curves over the time: a key is mixed from
 four like a vertex, and only how far a time lies between two keys comes from the whole numbers of the times,
 rounded once (ANIM-09). `anim-at` goes over the animations of all lanes at once and looks through the pieces
@@ -510,8 +519,7 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 - `value of a broken operator` (#435): a Control whose numbers call an operator that has a finding, or in
   which something stands that no rule explains; the model computes it all the same;
 - `island-rasters` (#773): a size at the head of an island, in which the model finds errors though it stops there;
-- `lettering` (#828), and `stereo` and `sound-types` (#829): the names of `96-lettering`, a `Stereo` and what else
-  `97-stereo` brings;
+- `stereo` and `sound-types` (#829): a `Stereo` and what else `97-stereo` brings;
 - `hint for a swap` (#827): what a `Moved` or a `Keep` tells a swap (SWAP-35 to SWAP-52, SWAP-56, SWAP-67);
 - `a hold-when at a swap` (#827): a swap that puts one `hold-when` or `try` with `:hold` around another, or takes it
   away (SWAP-53);
@@ -810,6 +818,7 @@ which matches the head or the role of a node and calls into the file of its part
 | interfaces, instances, `derive` | `interface.rs` | `interface.rs` | |
 | rasters, and what is lifted over them | `raster.rs`, `texel.rs` | `raster.rs`, `texels.rs`, `sizes.rs` | `raster.rs`, `lifted.rs`, `reading.rs` |
 | `camera`, `curve`, `mesh`, `fit-curve`, `draw`, `draw-strokes` | `draw.rs` | `draw.rs` | `draw.rs` and the files below |
+| `layout`, `draw-text`, `text`, `hud`, `:font` | `lettering.rs`, `draw.rs` | `lettering.rs`, `draw.rs` | `lettering.rs`, `draw.rs`, `texts.rs` |
 | `anim`, `anim-at`, `fit-anim` | `draw.rs` | `draw.rs` | `vertex.rs`, `animation.rs` |
 | `readback` | `state.rs` | `raster.rs` | `readback.rs` |
 | what computes on the GPU | `gpu.rs` | `places.rs`, `gpu.rs` | `kernel.rs` and the files below |
@@ -840,8 +849,10 @@ Beside them:
   sequence goes on there, in `called.rs` what the body of an `every-when` calls, with `handed.rs` for how the model reads
   that, in `fleeting.rs` what of the state on the GPU may be lost, in `content.rs` where it goes by its content, and in
   `readbacks.rs` what a `readback` waits for.
-- `compute/vertex.rs` makes numbers of vertices, `compute/triangles.rs` and `compute/strokes.rs` what
-  `src/draw/` covers of them, and `compute/target.rs` holds the raster that is painted.
+- `compute/vertex.rs` makes numbers of vertices, `compute/triangles.rs`, `compute/strokes.rs` and `compute/texts.rs`
+  what `src/draw/` covers of them, and `compute/target.rs` holds the raster that is painted.
+- `src/lettering.rs` sets a text without knowing of anything else, with `src/lettering/order.rs` for the order of its
+  signs from left to right.
 - `compute/kernel.rs` builds kernels, with loops and lists in `compute/loops.rs`, what comes from outside in
   `compute/outside.rs`, the elements of a pool and their state in `compute/pooled.rs` and what all texels share
   in `compute/same.rs`, and what orders records and enums in `compute/ordered.rs`; `compute/held.rs` says what a

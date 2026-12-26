@@ -9,6 +9,7 @@ use super::Walk;
 use super::cells::Key;
 use super::lifted::one_of;
 use super::vertex::numbers;
+use crate::Size;
 use crate::check::NON_FINITE;
 use crate::column::{Data, Extent, Names, Of, Raster};
 use crate::draw::{
@@ -17,7 +18,6 @@ use crate::draw::{
 use crate::half::half;
 use crate::library::Vector;
 use crate::scope::{Drawing, OUTPUT_SIZE, Says};
-use crate::{Lack, Size};
 
 /// The field of the depths (DRAW-48), and that of a colour where the target has more fields than one.
 const DEPTH: &str = "depth";
@@ -95,27 +95,6 @@ enum Onto {
 }
 
 impl Walk<'_, '_, '_> {
-    /// Whether a drawing names behind `:blend` in some lane a way to mix that there is not: then it has no value there
-    /// (DRAW-96).
-    pub(super) fn mixes_in_no_way(
-        &mut self,
-        instance: usize,
-        drawing: &Drawing,
-        active: &[bool],
-    ) -> bool {
-        let Some(node) = drawing.option(Says::Blend) else {
-            return false;
-        };
-        let Data::Keyword(words) = &self.computed((instance, node)).data else {
-            unreachable!("the checker gives it the type Keyword")
-        };
-        let fails = active.iter().zip(words);
-        let fails = fails.map(|(&on, word)| on && Blend::of(word).is_none());
-        let fails: Vec<bool> = fails.collect();
-        self.fails(&fails, &Lack::of("blend"));
-        fails.contains(&true)
-    }
-
     /// The target of a drawing in this lane, as it begins.
     pub(super) fn target(
         &mut self,
@@ -228,7 +207,7 @@ impl Target {
     }
 
     /// The target that `:into` names, whose rasters lie in this lane.
-    fn with_the_content(
+    pub(super) fn with_the_content(
         of: &Data,
         lane: usize,
         has_depth: bool,

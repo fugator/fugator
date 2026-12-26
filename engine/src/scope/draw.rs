@@ -1,11 +1,11 @@
 //! What is drawn (`76-camera`, `77-draw`): the forms `camera`, `curve`, `mesh`, `fit-curve`, `draw` and
-//! `draw-strokes`, with `anim`, `anim-at` and `fit-anim` (`81-animation`), whose animations are curves over the
-//! time; and the findings on them that need no types: a size beside a target (DRAW-23), and a
+//! `draw-strokes`, with `draw-text` and `text` (`96-lettering`), and `anim`, `anim-at` and `fit-anim`
+//! (`81-animation`), whose animations are curves over the time; and the findings on them that need no types: a size beside a target (DRAW-23), and a
 //! `random` in `:fragment` that gives each pixel the same number (DRAW-71, `identity.rs`). A target without a
 //! size of reference (DRAW-22) stands with the rasters (`raster.rs`), and what is wrong with their types the
 //! checker finds (`check/draw.rs`).
 
-use super::{Context, Given, Role, Walk};
+use super::{Context, Given, Lettering, Role, Sets, Walk};
 
 /// What is made of the vertices of a list, or of its keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -53,7 +53,35 @@ pub(crate) const FIELDS_OF_A_CAMERA: [&str; 6] = ["eye", "target", "up", "fov", 
 /// How many of them a call must name: `near` and `far` have a value without (CAM-05).
 const NEEDED: usize = 4;
 
-/// What an option of `draw` or `draw-strokes` says.
+/// The slots of a text that compute for each element (LETTER-30, LETTER-33).
+const SLOTS_OF_A_TEXT: [Says; 5] = [Says::Text, Says::At, Says::Color, Says::Pose, Says::Order];
+
+/// What a form that draws goes over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Draws {
+    /// A mesh for each instance: `draw`.
+    Mesh,
+    /// A stroke for each element: `draw-strokes`.
+    Strokes,
+    /// A text that is set for each element: `draw-text` (LETTER-30).
+    Texts,
+    /// One text, which it sets itself: `text` (LETTER-41).
+    Text,
+}
+
+impl Draws {
+    fn of(head: &str) -> Option<Draws> {
+        Some(match head {
+            "draw" => Draws::Mesh,
+            "draw-strokes" => Draws::Strokes,
+            "draw-text" => Draws::Texts,
+            "text" => Draws::Text,
+            _ => return None,
+        })
+    }
+}
+
+/// What an option of a form that draws says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Says {
     Instances,
@@ -72,29 +100,56 @@ pub(crate) enum Says {
     Grow,
     Offset,
     Pose,
+    Text,
+    At,
+    Opacity,
+    /// How `text` sets its text: what `layout` takes, too.
+    Sets(Sets),
 }
 
 impl Says {
-    /// What this word says to `draw` (DRAW-21), or to `draw-strokes` (DRAW-54, POSE-22).
-    fn of(word: &str, over_strokes: bool) -> Option<Says> {
-        Some(match (word, over_strokes) {
-            (":size", _) => Says::Size,
-            (":into", _) => Says::Into,
-            (":blend", _) => Says::Blend,
-            (":order", _) => Says::Order,
-            (":depth", _) => Says::Depth,
-            (":camera", _) => Says::Camera,
-            (":fragment", _) => Says::Fragment,
-            (":instances", false) => Says::Instances,
-            (":vertex", false) => Says::Vertex,
-            (":curve", true) => Says::Curve,
-            (":width", true) => Says::Width,
-            (":color", true) => Says::Color,
-            (":id", true) => Says::Id,
-            (":grow", true) => Says::Grow,
-            (":offset", true) => Says::Offset,
-            (":pose", true) => Says::Pose,
-            _ => return None,
+    /// What this word says to `draw` (DRAW-21), to `draw-strokes` (DRAW-54, POSE-22), to `draw-text` (LETTER-30,
+    /// LETTER-33), or to `text` (LETTER-41, LETTER-42).
+    fn of(word: &str, to: Draws) -> Option<Says> {
+        let of_one = match to {
+            Draws::Mesh => match word {
+                ":instances" => Some(Says::Instances),
+                ":vertex" => Some(Says::Vertex),
+                ":fragment" => Some(Says::Fragment),
+                _ => None,
+            },
+            Draws::Strokes => match word {
+                ":fragment" => Some(Says::Fragment),
+                ":curve" => Some(Says::Curve),
+                ":width" => Some(Says::Width),
+                ":color" => Some(Says::Color),
+                ":id" => Some(Says::Id),
+                ":grow" => Some(Says::Grow),
+                ":offset" => Some(Says::Offset),
+                ":pose" => Some(Says::Pose),
+                _ => None,
+            },
+            Draws::Texts | Draws::Text => match word {
+                ":at" => Some(Says::At),
+                ":color" => Some(Says::Color),
+                ":pose" => Some(Says::Pose),
+                ":text" if to == Draws::Texts => Some(Says::Text),
+                ":opacity" if to == Draws::Text => Some(Says::Opacity),
+                _ if to == Draws::Text => Sets::of(word).map(Says::Sets),
+                _ => None,
+            },
+        };
+        of_one.or_else(|| {
+            Some(match word {
+                ":into" => Says::Into,
+                ":blend" => Says::Blend,
+                ":camera" => Says::Camera,
+                _ if to == Draws::Text => return None,
+                ":size" => Says::Size,
+                ":order" => Says::Order,
+                ":depth" => Says::Depth,
+                _ => return None,
+            })
         })
     }
 
@@ -104,14 +159,13 @@ impl Says {
     }
 }
 
-/// A call of `draw` or `draw-strokes` whose options have each a value and no word twice.
+/// A call of a form that draws whose options have each a value and no word twice.
 #[derive(Clone, Debug)]
 pub(crate) struct Drawing {
-    /// Whether it draws strokes, else triangles.
-    pub(crate) over_strokes: bool,
-    /// The mesh, or the collection of the elements, and what stands beside it.
+    pub(crate) of: Draws,
+    /// The mesh, the collection of the elements or the text, and what stands beside it.
     pub(crate) args: Vec<usize>,
-    /// Each option with its value; none for a word that it does not take.
+    /// Each option with its value; none for a word that it does not take. Behind `:font` stands no value (LETTER-06).
     pub(crate) options: Vec<(Option<Says>, usize)>,
 }
 
@@ -126,6 +180,28 @@ impl Drawing {
         let mut options = self.options.iter();
         let there = options.find(|&&(other, _)| other == Some(says));
         there.map(|&(_, value)| value)
+    }
+
+    /// What stands in the slots of a text, whose functions native code calls for each element (INCR-31).
+    pub(crate) fn called_for_each_text(&self) -> Vec<usize> {
+        let slots = match self.of {
+            Draws::Texts | Draws::Text => &SLOTS_OF_A_TEXT[..],
+            Draws::Mesh | Draws::Strokes => &[],
+        };
+        slots.iter().filter_map(|&says| self.option(says)).collect()
+    }
+
+    /// What a `text` sets, and how (LETTER-41).
+    pub(crate) fn lettering(&self) -> Lettering {
+        let options = self.options.iter();
+        let options = options.filter_map(|&(says, value)| match says {
+            Some(Says::Sets(of)) => Some((of, value)),
+            _ => None,
+        });
+        Lettering {
+            text: self.args[0],
+            options: options.collect(),
+        }
     }
 
     /// What stands in its slots on the GPU.
@@ -200,13 +276,15 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
                 _ => None,
             },
-            ("draw" | "draw-strokes", Some((args, options))) => {
-                let over_strokes = head == "draw-strokes";
-                let words = words(&options);
-                let says = words.iter().map(|word| Says::of(word, over_strokes));
+            (_, Some((args, mut options))) if let Some(of) = Draws::of(head) => {
+                if of == Draws::Text {
+                    self.takes_the_font(node, &mut options);
+                }
+                let words = options.iter().map(|&(word, _)| self.leaf(word));
+                let says = words.map(|word| Says::of(word.expect("a keyword"), of));
                 let values = options.iter().map(|&(_, value)| value);
                 Some(Role::Draw(Drawing {
-                    over_strokes,
+                    of,
                     args,
                     options: says.zip(values).collect(),
                 }))
@@ -214,6 +292,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             _ => None,
         };
         let Some(role) = role else {
+            let given = match head {
+                "text" => &self.without_the_font(given),
+                _ => given,
+            };
             let gives = match head {
                 "camera" => Given::Camera,
                 _ => Given::Hole,

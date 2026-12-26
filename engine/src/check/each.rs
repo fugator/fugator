@@ -542,7 +542,8 @@ impl Checker<'_, '_> {
     }
 
     /// The hints on what stands from tick to tick and what does not: a `:key` where the elements have no state and
-    /// nothing stands for them (COLL-56), and what is not small and runs in every tick (INCR-28).
+    /// nothing stands for them (COLL-56), what is not small and runs in every tick (INCR-28), and what is not small where native
+    /// code calls it for each element (INCR-31).
     pub(super) fn what_stands(&mut self) {
         let (tree, scoped) = (self.tree, self.scoped);
         let side_of_all_pools = self.side_of_all_pools();
@@ -594,6 +595,22 @@ impl Checker<'_, '_> {
                 Err(reason) => open.push(reason),
             }
         }
+        let mut costly = Vec::new();
+        for role in &scoped.roles {
+            let Role::Draw(drawing) = role else {
+                continue;
+            };
+            for slot in drawing.called_for_each_text() {
+                if self.types.name(self.typ(slot)) != Some(Name::Function) {
+                    continue;
+                }
+                match small.costs_each_element(slot) {
+                    Ok(true) => costly.push(self.line(slot)),
+                    Ok(false) => {}
+                    Err(reason) => open.push(reason),
+                }
+            }
+        }
         let every_tick = rates::every_tick(&small);
         if is_unstated || small.follows_one_of_two() {
             self.unstated.get_or_insert(FAULT);
@@ -603,6 +620,9 @@ impl Checker<'_, '_> {
         }
         for line in every_tick.lines {
             self.found_there("W-KOSTEN-02", line);
+        }
+        for line in costly {
+            self.found_there("W-KOSTEN-03", line);
         }
         open.extend(every_tick.open);
         for reason in open {

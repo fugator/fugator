@@ -5,10 +5,31 @@ use super::edge::Polygon;
 use super::steps::{Steps, V3};
 use super::view::{MIDDLE, Rays, View};
 
+/// The plane that a shape lies in.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Plane {
+    /// A point of it.
+    at: V3,
+    normal: V3,
+}
+
+impl Plane {
+    pub(super) fn through([a, b, c]: [V3; 3], steps: &impl Steps) -> Plane {
+        let normal = steps.cross(steps.minus(b, a), steps.minus(c, a));
+        Plane { at: a, normal }
+    }
+
+    /// Where a ray meets it.
+    pub(super) fn depth(&self, view: &View, ray: V3, steps: &impl Steps) -> f32 {
+        let above = steps.dot(self.normal, steps.minus(self.at, view.eye));
+        steps.div(above, steps.dot(self.normal, ray))
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Triangle {
     corners: [V3; 3],
-    normal: V3,
+    pub(super) plane: Plane,
     /// What the camera sees of it.
     pub(super) seen: Polygon,
 }
@@ -16,8 +37,7 @@ pub(crate) struct Triangle {
 impl Triangle {
     pub(crate) fn new(corners: [V3; 3], rays: &Rays, steps: &impl Steps) -> Triangle {
         let view = &rays.view;
-        let [a, b, c] = corners;
-        let normal = steps.cross(steps.minus(b, a), steps.minus(c, a));
+        let plane = Plane::through(corners, steps);
         let left = cut(&corners, view, steps);
         let seen: Vec<_> = left
             .into_iter()
@@ -25,15 +45,9 @@ impl Triangle {
             .collect();
         Triangle {
             corners,
-            normal,
+            plane,
             seen: Polygon::new(&seen),
         }
-    }
-
-    /// Where a ray meets its plane.
-    pub(super) fn depth(&self, view: &View, ray: V3, steps: &impl Steps) -> f32 {
-        let above = steps.dot(self.normal, steps.minus(self.corners[0], view.eye));
-        steps.div(above, steps.dot(self.normal, ray))
     }
 
     /// The share of each corner in the value of a texel, where the ray through its middle meets the plane:
@@ -41,19 +55,20 @@ impl Triangle {
     pub(crate) fn shares(&self, texel: [usize; 2], rays: &Rays, steps: &impl Steps) -> [f32; 3] {
         let view = &rays.view;
         let ray = rays.ray(steps, texel, MIDDLE);
-        let at = view.point(steps, ray, self.depth(view, ray, steps));
-        let whole = steps.dot(self.normal, self.normal);
+        let at = view.point(steps, ray, self.plane.depth(view, ray, steps));
+        let normal = self.plane.normal;
+        let whole = steps.dot(normal, normal);
         let [a, b, c] = self.corners;
         [(b, c), (c, a), (a, b)].map(|(q, r)| {
             let opposite = steps.cross(steps.minus(q, at), steps.minus(r, at));
-            steps.div(steps.dot(self.normal, opposite), whole)
+            steps.div(steps.dot(normal, opposite), whole)
         })
     }
 }
 
-/// What is left of a triangle between `near` and `far`, its corners in their order, each once. An edge
-/// is cut from its corner that stays, so that two triangles that share it cut it at the same point.
-fn cut(corners: &[V3], view: &View, steps: &impl Steps) -> Vec<V3> {
+/// What is left between `near` and `far` of a triangle or of another shape in a plane, its corners in their order, each
+/// once. An edge is cut from its corner that stays, so that two triangles that share it cut it at the same point.
+pub(super) fn cut(corners: &[V3], view: &View, steps: &impl Steps) -> Vec<V3> {
     let mut left = corners.to_vec();
     for (bound, before) in [(view.near, false), (view.far, true)] {
         let stays = |depth: f32| {

@@ -20,7 +20,7 @@ use crate::leaf;
 use crate::library::Generic;
 use crate::part::FAULT;
 use crate::read::{Tree, is_of_a_try};
-use crate::scope::{Given, KERN_FORMS, Role, Scoped, Target, What};
+use crate::scope::{Given, KERN_FORMS, Role, Scoped, Sets, Target, What};
 use crate::timeline::{Timeline, Track};
 
 /// What stays as it was, one bit for each kind: a cell, an effect or a port, and a `send` to a port for events.
@@ -371,6 +371,10 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
                 return (readers.iter().copied().map(Place::Node).collect(), stays);
             }
             Role::Catch(_) | Role::Island => return (Vec::new(), stays),
+            // Without its text it gives the picture (LETTER-45).
+            _ if children.get(2) == Some(&node) && scoped.form_at(tree, form) == Some("hud") => {
+                return (Vec::new(), stays);
+            }
             Role::Body { .. }
             | Role::Fn { .. }
             | Role::ResetWhen { .. }
@@ -657,8 +661,12 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         called.extend(&sizes.by_the_model);
         let comes_back = |part: usize, node: usize| part <= node && node < scoped.ends[part];
         for (node, role) in scoped.roles.iter().enumerate() {
-            let blends = |pair: &[usize]| {
-                tree.leaf(pair[0]) == Some(":blend") && tree.keyword(pair[1]).is_none()
+            // The run sees which keyword comes there (DRAW-96, LETTER-22).
+            let chooses = |pair: &[usize]| {
+                let word = tree.leaf(pair[0]).unwrap_or_default();
+                let is_a_choice =
+                    word == ":blend" || Sets::of(word).is_some_and(|of| of.choice().is_some());
+                is_a_choice && tree.keyword(pair[1]).is_none()
             };
             let lacks = match role {
                 Role::Apart(_) => tree.leaf(node).is_none(),
@@ -674,7 +682,7 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
                 // What is no built-in form can have a keyword of that name for something else.
                 Role::Call { .. } | Role::Record { .. } | Role::Case { .. } => false,
                 Role::List(_) | Role::Map(_) => false,
-                role => fails(role) || tree.children(node).windows(2).any(blends),
+                role => fails(role) || tree.children(node).windows(2).any(chooses),
             };
             if lacks {
                 first.push(node);

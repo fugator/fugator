@@ -233,17 +233,14 @@ impl Walk<'_, '_> {
             {
                 self.nobody_knows(node, part::LIBRARY);
             }
-            _ => match part::of_declaration(head) {
-                Some(part) => self.is_lacking(node, part),
-                None => self.unknown_name(node, head),
-            },
+            _ => self.unknown_name(node, head),
         }
     }
 }
 
 /// Whether the checker looks for holes in a declaration with this head also where it is not written as its chapter says.
 fn is_declared(head: &str) -> bool {
-    super::source::is_source(head) || part::of_declaration(head).is_some()
+    super::source::is_source(head)
 }
 
 /// Whether a form on the top level is a declaration, which is no expression of `main` (TICK-05):

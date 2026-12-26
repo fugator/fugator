@@ -1,4 +1,4 @@
-//! The pictures, films and sounds of a program that plays, and its folders of pictures: read by whoever can
+//! The pictures, films, sounds and fonts of a program that plays, and its folders of pictures: read by whoever can
 //! ([`Media`]), and read anew when they change.
 
 use std::fs::File;
@@ -32,7 +32,7 @@ pub(super) fn is_for_later(of: &Peripheral) -> bool {
 
 /// Whether a source of this kind is read by [`Media`].
 pub(super) fn is_one(kind: &str) -> bool {
-    matches!(kind, "Image" | "Images" | "Video" | "Sound")
+    matches!(kind, "Image" | "Images" | "Video" | "Sound" | "Font")
 }
 
 impl Lies for Place {

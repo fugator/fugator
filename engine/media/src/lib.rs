@@ -9,6 +9,7 @@ mod colours;
 mod container;
 mod device;
 mod film;
+mod font;
 mod h264;
 mod hap;
 mod held;
@@ -44,6 +45,7 @@ It reads
   Video              MP4 and MOV with H.264; MOV with HAP, HAP Alpha, HAP Q or HAP Q Alpha
   Sound              WAV, FLAC, MP3, Ogg with Vorbis, and AAC in MP4, M4A or ADTS, with one or two
                      channels; also beside a film
+  Font               TrueType and OpenType; what is written still has letters of the engine's own
 and play gives the sound of the program to its AudioOut, a device of this computer, and an AudioIn
 hears how loud it is at a microphone. A Camera sees with one of this computer, a MidiIn hears what
 is played on its instruments, and a MidiOut plays on one.";
@@ -59,6 +61,7 @@ impl Media for Files {
             "Images" => self.folders.images(of),
             "Video" => self.films.film(of),
             "Sound" => sound::sound(of),
+            "Font" => font::font(of),
             kind => Err(format!("no {kind} is read")),
         }
     }

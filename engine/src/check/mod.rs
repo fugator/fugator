@@ -57,6 +57,7 @@ mod gpu;
 mod hanging;
 mod holes;
 mod interface;
+mod lettering;
 mod listed;
 mod loose;
 mod matching;
@@ -107,6 +108,7 @@ use types::{ANY, BOOL, FLOAT, INT, KEYWORD, Left, Name, STRING, Type, Types, UNI
 use waiting::{FoundIn, Later, Waiting};
 pub(crate) use ways::{Counted, Ways};
 
+pub(crate) use draw::BLENDS;
 pub(crate) use listed::unfinished;
 pub(crate) use result::{FromOutside, check};
 pub(crate) use signs::own_calls;
@@ -1084,6 +1086,12 @@ impl<'t, 'a> Checker<'t, 'a> {
                 parts.sort_unstable();
                 parts
             }
+            Role::Layout(of) => {
+                let mut parts = of.parts();
+                parts.sort_unstable();
+                parts
+            }
+            Role::Hud { picture, text } => vec![*picture, *text],
             _ => Vec::new(),
         }
     }
@@ -1246,6 +1254,8 @@ impl<'t, 'a> Checker<'t, 'a> {
                 strength,
                 scale,
             } => self.grain(*picture, *strength, *scale),
+            Role::Layout(of) => self.layout(of),
+            Role::Hud { picture, text } => self.hud(*picture, *text),
             Role::Camera(fields) => self.camera(fields),
             Role::Geometry { of, list } => self.geometry(id, *of, *list),
             Role::Fit {
@@ -1323,6 +1333,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Declared::ShowTime => types::SHOW_TIME,
             Declared::Duration => types::DURATION,
             Declared::Audio => types::AUDIO,
+            Declared::Layout => types::LAYOUT,
             Declared::ToWrite { is_a_picture } => {
                 let is_a_picture = *is_a_picture;
                 self.types.atom(Name::ToWrite { is_a_picture })
@@ -1410,6 +1421,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Given::Unit => UNIT,
             Given::Camera => self.type_of_a_camera(),
             Given::Picture => self.type_of_a_picture(),
+            Given::Layout => types::LAYOUT,
             Given::Hole => ANY,
             Given::Of(operation) => self.of_a_wrong_call(*operation),
             Given::State(of) => self.of_a_wrong_stateful(*of),

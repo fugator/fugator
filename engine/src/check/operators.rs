@@ -9,7 +9,7 @@
 //! of the texel of each argument, and what they give for one texel each is lifted ([`super::texels`]).
 
 use super::types::{
-    ANY, BOOL, DURATION, FLOAT, INT, Left, Name, SHOW_TIME, TIME_OF_DAY, Type, WALL_TIME,
+    ANY, BOOL, DURATION, FLOAT, INT, LAYOUT, Left, Name, SHOW_TIME, TIME_OF_DAY, Type, WALL_TIME,
 };
 use super::waiting::Later;
 use super::{Checker, MISFIT};
@@ -89,7 +89,7 @@ impl Checker<'_, '_> {
                     let hit = self.spatial(Spatial::Hit);
                     self.option(hit)
                 }
-                Head::UnitCircle | Head::Rotate => self.of_vectors(Vector::VEC2),
+                Head::UnitCircle | Head::Rotate | Head::Extent => self.of_vectors(Vector::VEC2),
                 _ => ANY,
             },
             _ => ANY,
@@ -219,6 +219,14 @@ impl Checker<'_, '_> {
                 return FLOAT;
             }
             return self.per_texel_of(FLOAT, FLOAT, &whole, id);
+        }
+        // It takes no texel, and so does not go over rasters (LIB-59).
+        if let Op::Library(Head::Extent) = op {
+            match op.takes(whole.len()) {
+                true => self.each_is(LAYOUT, &whole),
+                false => self.miscalled(id, nodes),
+            }
+            return self.always(op, &whole);
         }
         let args = self.seen_as_texels(&whole);
         let of = if !op.takes(args.len()) {
@@ -390,6 +398,7 @@ impl Checker<'_, '_> {
                     | Name::Duration
                     | Name::Civil(_)
                     | Name::Audio
+                    | Name::Layout
                     | Name::Option
             )
         )

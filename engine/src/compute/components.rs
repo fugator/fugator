@@ -47,6 +47,11 @@ pub(super) fn over_all(head: Head, args: &[&Data], lanes: usize) -> Data {
             channels.push(Data::clone(a));
             (Vector::COLOR, channels)
         }
+        // LETTER-15.
+        (Head::Extent, [Data::Layout(texts)]) => {
+            let side = |k: usize| Data::Float(texts.iter().map(|text| text.extent[k]).collect());
+            (Vector::VEC2, vec![side(0), side(1)])
+        }
         // DRAW-05: what lies above, and of what lies below as much as shows through, each step rounded.
         (Head::Over, [below, above]) => {
             let (below, above) = (below.fields(), above.fields());
