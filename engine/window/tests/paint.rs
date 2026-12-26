@@ -55,6 +55,7 @@ fn drawn(
             no_picture: None,
             given: None,
         },
+        sees: of.as_ref().map(Picture::size),
         picture: of,
         late: 0,
     });

@@ -43,15 +43,17 @@ fn the_last_picture_of_a_camera_stands() {
 /// something else than colours.
 #[test]
 fn a_picture_has_the_size_of_its_camera() {
-    for picture in [
-        picture([2, 2], "(rgb 1.0 0.0 0.0)"),
-        picture([2, 3], "(rgb 1.0 0.0 0.0)"),
-        picture([3, 2], "0.5"),
-        "0.5".to_string(),
+    let is_large = "a picture of another size than the camera has";
+    for (picture, says) in [
+        (picture([2, 2], "(rgb 1.0 0.0 0.0)"), is_large),
+        (picture([2, 3], "(rgb 1.0 0.0 0.0)"), is_large),
+        (picture([3, 2], "0.5"), "signatures"),
+        ("0.5".to_string(), "signatures"),
     ] {
         let line = Incoming::Line(format!("k image {picture}"));
         let host = played(&seen(":size [3 2]"), 2, vec![(1, line)]);
         assert_eq!(host.refused.len(), 1, "{picture}");
+        assert_eq!(host.refused[0].1, says, "{picture}");
         assert_eq!(
             format!("{:?}", host.ticks[0].effects),
             format!("{:?}", host.ticks[1].effects)
@@ -59,27 +61,47 @@ fn a_picture_has_the_size_of_its_camera() {
     }
 }
 
+/// DEVICE-35: without a `:size` a picture is 1920 × 1080, and a show takes one of them for each tick of `main`.
+#[test]
+fn the_pictures_of_a_camera_may_be_large() {
+    let shade = |k: u64| picture([1920, 1080], &format!("(rgb 0.{k} 0.0 0.0)"));
+    let lines = (1..5).map(|k| (2 * k, Incoming::Line(format!("k image {}", shade(k)))));
+    let of = seen("");
+    let host = played(&of, 12, lines.collect());
+    assert!(host.refused.is_empty(), "{:?}", host.refused);
+    let again = rehearsed(&of, &host);
+    let shown = |ticks: &[Tick], k: usize| ticks[k].effects[0].value.clone();
+    for k in 2..6 {
+        assert_eq!(shown(&host.ticks, k), shown(&again, k));
+        assert_ne!(shown(&host.ticks, k), shown(&host.ticks, k - 1));
+    }
+}
+
+/// The first program goes on, once it has played three ticks, as the second one does, and a red picture of 2 x 1 comes
+/// before this tick.
+fn swapped(first: &str, second: String, comes: u64) -> Rehearsed {
+    let red = picture([2, 1], "(rgb 1.0 0.0 0.0)");
+    let new = New {
+        text: second,
+        confirm: false,
+    };
+    let mut host = Rehearsed {
+        may_keep: true,
+        ends: 12,
+        incoming: vec![(comes, Incoming::Line(format!("k image {red}")))],
+        versions: vec![(3, new)],
+        ..Rehearsed::default()
+    };
+    let outcome = play(&program(first), None, &mut host);
+    assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+    host
+}
+
 /// DEVICE-35, DEVICE-53, DEVICE-54: the last picture stays over a swap that changes how fast the camera is. One that
 /// changes how large it is comes only as long as there is none.
 #[test]
 fn a_picture_stays_over_a_swap() {
-    let line = Incoming::Line(format!("k image {}", picture([2, 1], "(rgb 1.0 0.0 0.0)")));
-    let host = |options: &str, comes: u64| {
-        let new = New {
-            text: seen(options),
-            confirm: false,
-        };
-        let mut host = Rehearsed {
-            may_keep: true,
-            ends: 12,
-            incoming: vec![(comes, line.clone())],
-            versions: vec![(3, new)],
-            ..Rehearsed::default()
-        };
-        let outcome = play(&program(&seen(":size [2 1]")), None, &mut host);
-        assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
-        host
-    };
+    let host = |options: &str, comes: u64| swapped(&seen(":size [2 1]"), seen(options), comes);
     let after = |host: &Rehearsed| format!("{:?}", host.ticks.last().unwrap().effects);
     let before = |host: &Rehearsed| format!("{:?}", host.ticks[2].effects);
     let faster = host(":size [2 1] :fps 60", 2);
@@ -89,6 +111,22 @@ fn a_picture_stays_over_a_swap() {
     let larger = host(":size [1 1]", 11);
     assert!(larger.taken.contains("swap"));
     assert_ne!(after(&larger), before(&larger));
+}
+
+/// A cell that holds a picture keeps it over a swap after which the camera's are as large as before (DEVICE-35).
+#[test]
+fn a_cell_keeps_a_picture_over_a_swap() {
+    let of = |options: &str| {
+        let camera = format!("(Camera k {options})\n");
+        // Red as long as the cell lasts.
+        camera + "(let [seen (port k image)\n old (prev old seen)] (output main (- seen old)))"
+    };
+    let host = swapped(&of(":size [2 1]"), of(":fps 60 :size [2 1]"), 2);
+    assert!(host.taken.contains("swap"));
+    let effects = host.ticks.iter().map(|tick| format!("{:?}", tick.effects));
+    let effects: Vec<_> = effects.collect();
+    assert_ne!(effects[2], effects[1]);
+    assert_eq!(effects.last(), Some(&effects[2]));
 }
 
 /// A picture larger than the engine takes ends no process.

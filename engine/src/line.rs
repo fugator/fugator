@@ -324,6 +324,7 @@ impl Call {
                 record.hear(&of)?;
             }
             let printed = match (&of, self.json) {
+                (Told::Begins, _) => Ok(()),
                 (_, true) => writeln!(out, "{}", of.json()),
                 (Told::Findings(findings), _) => write!(out, "{}", listed(findings, many)),
                 (Told::Took { .. } | Told::Heard { .. }, _) => Ok(()),

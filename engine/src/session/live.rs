@@ -62,7 +62,7 @@ pub(crate) fn play<'v>(
 ) -> Result<(), Stopped> {
     let session = Session::begin(&version, 0, 0, true);
     let mut session = session.map_err(|reason| version.stopped(reason))?;
-    let falls = session.lights.fall_as(&version);
+    let falls = session.lights.fall_as(&mut version);
     falls.map_err(|reason| version.stopped(reason))?;
     host.loads(&version.sources(None));
     let mut loaded = host.loaded(true).unwrap_or_default();
@@ -116,7 +116,7 @@ pub(crate) fn play<'v>(
             new.loaded = new.loaded.take().or_else(|| host.loaded(false));
             new.loaded.is_some()
         };
-        if let Some(new) = waiting.take_if(|new| is_with_main && is_loaded(new)) {
+        if let Some(mut new) = waiting.take_if(|new| is_with_main && is_loaded(new)) {
             // What still came of the file that a source of this name read before is none of its content, and what still
             // came from a device or that it is gone says nothing of the one that is opened anew in its place
             // (DEVICE-54).
@@ -155,7 +155,7 @@ pub(crate) fn play<'v>(
                 let Some(mut after) = swapped else {
                     return Ok(None);
                 };
-                after.lights.fall_as(&new.version)?;
+                after.lights.fall_as(&mut new.version)?;
                 let judged = take(&mut after, &new.version, &come);
                 let given = after.computed(&new.version, end, by.again())?;
                 Ok(Some((after, judged, given)))

@@ -1015,7 +1015,7 @@ impl Data {
     }
 
     /// The texels of the picture of a camera, one for each lane.
-    fn of_texels(texels: &Texels) -> Data {
+    pub(crate) fn of_texels(texels: &Texels) -> Data {
         match texels {
             Texels::Int(of) => Data::Int(of.clone()),
             Texels::Float(of) => Data::Float(of.clone()),

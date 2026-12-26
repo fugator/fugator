@@ -322,6 +322,29 @@ pub(crate) fn depth(value: &Value) -> usize {
     }
 }
 
+/// How many numbers of a picture take no more room than one value.
+const NUMBERS_IN_A_VALUE: usize = 12;
+const _: () = assert!(NUMBERS_IN_A_VALUE * size_of::<f32>() <= size_of::<Value>());
+
+/// How much a message with this value takes of what a run holds at most: as much as the value holds, and for a picture
+/// as many values as have room where its numbers lie.
+pub(crate) fn load(value: &Value) -> usize {
+    match value {
+        Value::Raster { texels, .. } => 1 + room(texels),
+        _ => size(value),
+    }
+}
+
+fn room(texels: &Texels) -> usize {
+    match texels {
+        Texels::Int(of) => of.len().div_ceil(NUMBERS_IN_A_VALUE),
+        Texels::Float(of) => of.len().div_ceil(NUMBERS_IN_A_VALUE),
+        Texels::Bool(of) => of.len().div_ceil(NUMBERS_IN_A_VALUE),
+        Texels::Vector(parts) => parts.iter().map(room).sum(),
+        Texels::Others(values) => values.iter().map(size).sum(),
+    }
+}
+
 /// How much a value holds: each number, list, record, pair and map counts, and each character of a text.
 pub(crate) fn size(value: &Value) -> usize {
     match value {

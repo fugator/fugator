@@ -371,7 +371,10 @@ impl<'a> Walk<'_, 'a> {
         self.out.outside.sources.declared.push((node, name));
         self.out.roles[node] = Role::Source(None);
         if is_twice || has_faults {
-            self.open_at(node, SIGNATURES);
+            let is_a_camera = of.kind.name == "Camera";
+            // The model reads any digit there, against READ-12.
+            let has_digits = is_a_camera && device::is_in_any_digits(tree, of.option(":size"));
+            self.open_at(node, if has_digits { part::FAULT } else { SIGNATURES });
         }
         if has_more {
             self.open_at(node, FALLBACK);

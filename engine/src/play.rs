@@ -380,7 +380,7 @@ impl Source<'_> {
         let (path, of) = device.path(tree).zip(device.file.as_ref())?;
         let value = value_of(self.version, self.size, (&path, &of.declared), None, bytes);
         Some(value.is_ok_and(|value| {
-            let can_come = Load::can_come(carried::size(&value), source::BESIDE_CONTENT);
+            let can_come = Load::can_come(carried::load(&value), source::BESIDE_CONTENT);
             can_come && message::written_as(&value, &of.declared, self.version, None).is_ok()
         }))
     }
