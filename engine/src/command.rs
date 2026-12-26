@@ -20,7 +20,8 @@ use crate::mode::Mode;
 use crate::osc::Message;
 use crate::picture::{NO_RASTER, NO_VALUE, Picture};
 use crate::play::{
-    self, Change, Computed, Contents, Host, Incoming, New, Peripheral, Sent, Unreadable, begins_at,
+    self, Change, Computed, Contents, Host, Incoming, New, Peripheral, Seen, Sent, Unreadable,
+    begins_at,
 };
 use crate::project::Project;
 use crate::shown::{readable_value, shortened_value, tame};
@@ -444,6 +445,22 @@ pub fn perform(
     keep: Option<Keep<'_>>,
     hear: Hear<'_>,
 ) -> Result<(), String> {
+    perform_and_look(project, performance, device, show, keep, None, hear)
+}
+
+/// Takes what there is to see of the program behind a tick, before that is told.
+pub type Look<'l> = &'l mut dyn FnMut(Seen);
+
+/// [`perform`], and someone looks into the program meanwhile.
+pub fn perform_and_look(
+    project: &Project,
+    performance: &Performance<'_>,
+    device: Option<&mut (dyn Device + 'static)>,
+    show: fn(&Value) -> String,
+    keep: Option<Keep<'_>>,
+    look: Option<Look<'_>>,
+    hear: Hear<'_>,
+) -> Result<(), String> {
     let program = Program {
         text: project.text(),
         size: performance.size,
@@ -453,6 +470,7 @@ pub fn perform(
         performance,
         show,
         keep,
+        look,
         hear,
         begun: None,
         ticks: 0,
@@ -575,11 +593,12 @@ impl WallClock {
 }
 
 /// Where a program performs.
-struct Stage<'s, 'k, 'h> {
+struct Stage<'s, 'k, 'l, 'h> {
     project: &'s Project,
     performance: &'s Performance<'s>,
     show: fn(&Value) -> String,
     keep: Option<Keep<'k>>,
+    look: Option<Look<'l>>,
     hear: Hear<'h>,
     begun: Option<Instant>,
     ticks: usize,
@@ -608,7 +627,7 @@ pub(crate) fn in_part(mut message: String) -> String {
     message
 }
 
-impl Stage<'_, '_, '_> {
+impl Stage<'_, '_, '_, '_> {
     /// How long after its begin tick `k` of `show` is now.
     fn since(&self, k: u64) -> Duration {
         let begun = self.begun.map_or(Duration::ZERO, |begun| begun.elapsed());
@@ -630,7 +649,7 @@ impl Stage<'_, '_, '_> {
     }
 }
 
-impl Stage<'_, '_, '_> {
+impl Stage<'_, '_, '_, '_> {
     fn tell_all(&mut self, all: Vec<Told>) {
         let _ = all.into_iter().try_for_each(|told| self.tell(told));
     }
@@ -676,7 +695,7 @@ impl Stage<'_, '_, '_> {
     }
 }
 
-impl Host for Stage<'_, '_, '_> {
+impl Host for Stage<'_, '_, '_, '_> {
     fn mode(&self) -> Mode {
         self.project.mode()
     }
@@ -855,6 +874,16 @@ impl Host for Stage<'_, '_, '_> {
 
     fn falls_back(&mut self, lamps: Vec<Falls>) {
         self.network.now().falls_back(lamps);
+    }
+
+    fn looks(&self) -> bool {
+        self.look.is_some()
+    }
+
+    fn sees(&mut self, seen: Seen) {
+        if let Some(look) = &mut self.look {
+            look(seen);
+        }
     }
 
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {

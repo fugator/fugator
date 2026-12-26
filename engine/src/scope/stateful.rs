@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 
-use super::{Context, Given, Role, Walk};
+use super::{Context, Given, Role, TimelineRead, Walk};
 use crate::leaf;
 use crate::stateful::Stateful;
 
@@ -143,15 +143,18 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// The model stops where one of these operators stands at several places, one of them in a branch or in a step of
-    /// a `sequence`.
+    /// The model stops where one of these operators, `playhead` or `passed?` stands at several places, one of them in a
+    /// branch or in a step of a `sequence`.
     pub(super) fn stateful_in_branches(&mut self) {
         let calls = self.sites.iter().filter_map(|site| {
-            let of = self.out.roles[site.node].stateful()?;
+            let of = match &self.out.roles[site.node] {
+                Role::Reads(TimelineRead { by, .. }) if by.has_state() => Err(*by as usize),
+                role => Ok(role.stateful()? as usize),
+            };
             Some((of, site.is_in_a_branch))
         });
-        let mut calls: Vec<(Stateful, bool)> = calls.collect();
-        calls.sort_unstable_by_key(|&(of, _)| of as usize);
+        let mut calls: Vec<(Result<usize, usize>, bool)> = calls.collect();
+        calls.sort_unstable_by_key(|&(of, _)| of);
         let mut alike = calls.chunk_by(|a, b| a.0 == b.0);
         if alike
             .any(|calls| calls.len() > 1 && calls.iter().any(|&(_, is_in_a_branch)| is_in_a_branch))

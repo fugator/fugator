@@ -56,8 +56,8 @@ usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictur
   --confirm          lets go what a new program has no place for; without it such a program waits
                      until the line ;; confirm comes in
   --mode MODE        develop, rehearsal, show or installation, else develop; only in develop something
-                     may go out that hangs on a hole _, and in the last two only a file with
-                     :watch true is read anew when it changes
+                     may go out that hangs on a hole _ or on a match or an xfade that lacks a case, and
+                     in the last two only a file with :watch true is read anew when it changes
 
 MEDIA
 

@@ -5,13 +5,9 @@ fault of the model #796
 pools that show the same #642
 what a compared value holds #694
 island-rasters #773
-a raster that gets another size with a swap #847
-a value on the GPU found by its content in another loop #847
 hint for a swap #827
 a hold-when at a swap #827
-states #812
-timeline #813
 lettering #828
 stereo #829
 sound-types #829
-fn-flow #863
+structure #796

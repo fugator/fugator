@@ -213,6 +213,7 @@ impl Walk<'_, '_> {
         match head {
             _ if super::source::is_source(head) => self.source_form(node, children, context),
             "Stored" => self.stored_form(node, children, context),
+            "Timeline" => self.timeline_form(node, context),
             // What it saves there, no rule says (TICK-05), and so neither in which ticks that is another value.
             "Save" if children.len() == 3 => {
                 let inside = children[2]..self.out.ends[children[2]];
@@ -242,7 +243,7 @@ impl Walk<'_, '_> {
 
 /// Whether the checker looks for holes in a declaration with this head also where it is not written as its chapter says.
 fn is_declared(head: &str) -> bool {
-    super::source::is_source(head) || head == "Save" || part::of_declaration(head).is_some()
+    super::source::is_source(head) || part::of_declaration(head).is_some()
 }
 
 /// Whether a form on the top level is a declaration, which is no expression of `main` (TICK-05):

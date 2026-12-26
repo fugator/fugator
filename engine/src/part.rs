@@ -29,10 +29,6 @@ pub(crate) const NAMELESS_PATH: &str = "field path without a name";
 pub(crate) const HOLES: &str = "holes";
 /// The foreign code of an operator that a `defnative` declares, which nobody knows (`89-native`).
 pub(crate) const NATIVE: &str = "native operator";
-/// `states` and `state-time` (`94-states`).
-pub(crate) const STATES: &str = "states";
-/// `Timeline` and what it brings (`95-timeline`).
-pub(crate) const TIMELINE: &str = "timeline";
 /// Text in a picture (`96-lettering`).
 pub(crate) const LETTERING: &str = "lettering";
 /// Pictures for two eyes, and `pan` (`97-stereo`).
@@ -55,7 +51,6 @@ pub(crate) const FAULT: &str = "fault of the model";
 /// The part that a declaration with this head needs and the engine lacks.
 pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
     Some(match head {
-        "Timeline" => TIMELINE,
         "Font" => LETTERING,
         _ => return None,
     })
@@ -65,8 +60,6 @@ pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
 /// engine has, and [`UNKNOWN`] for one that names none.
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
-        "states" | "state-time" => STATES,
-        "track" | "playhead" | "passed?" => TIMELINE,
         "Layout" | "layout" | "text" | "extent" | "draw-text" | "hud" => LETTERING,
         "Stereo" | "stereo" | "pan" => STEREO,
         "Moved" | "Keep" => HINTS,

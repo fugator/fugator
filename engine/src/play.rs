@@ -161,6 +161,36 @@ pub struct Computed {
     pub lacks: Vec<String>,
 }
 
+/// What there is to see of a program while it runs, for a host that looks into it ([`Host::looks`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Seen {
+    pub states: Vec<Held>,
+    pub heads: Vec<Head>,
+}
+
+/// Where a `playhead` stands in one of the contexts in which it runs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Head {
+    /// Where its `Timeline` begins in the text of the program.
+    pub at: usize,
+    /// In seconds from the beginning of that one (LINE-21). It may stand before it (LINE-22).
+    pub time: f64,
+}
+
+/// What a `states` holds in one of the contexts in which it runs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Held {
+    /// Where the form begins in the text of the program.
+    pub at: usize,
+    /// The state: the cases, and the single values in them. Anything else that lies in it is `…`.
+    pub state: Value,
+    /// For how long it holds, as `state-time` says it (STATES-20).
+    pub time: Duration,
+    /// Where the line begins in the text that it took last, and how long ago that was; none where it has taken none yet,
+    /// or none since another version of the program took it over.
+    pub taken: Option<(usize, Duration)>,
+}
+
 /// A device that the program declares.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Peripheral {
@@ -231,6 +261,16 @@ pub trait Host {
     /// The program has taken what stands in the file of a source, or no one can read it, and what the program had of
     /// it still holds. The lines that say so were judged before.
     fn reads(&mut self, _source: &str, _contents: &Contents, _read: Result<(), Unreadable>) {}
+
+    /// Whether someone looks into the program while it runs. If not, nobody gathers for [`Host::sees`] what there is to
+    /// see; what the program gives is the same.
+    fn looks(&self) -> bool {
+        false
+    }
+
+    /// What there is to see behind the ticks that are given next, of what runs in several contexts once for each, in an
+    /// order that stays.
+    fn sees(&mut self, _seen: Seen) {}
 
     /// What `main` gives in a tick, as soon as it is computed. The run ends where the host breaks
     /// off.

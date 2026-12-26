@@ -6,10 +6,13 @@ use std::ops::ControlFlow;
 use super::{Given, Out, Running, Session, Ticked, Told, Version};
 use crate::device::{self, Declaration, Ports, Shows};
 use crate::dmx::Levels;
-use crate::island::Clock;
+use crate::island::{Clock, SECOND};
 use crate::kernel::By;
 use crate::medium::Look;
-use crate::play::{self, Change, Computed, Host, Incoming, Peripheral, Sent, Unreadable};
+use crate::module::as_written;
+use crate::play::{
+    self, Change, Computed, Head, Held, Host, Incoming, Peripheral, Seen, Sent, Unreadable, lasts,
+};
 use crate::scope::{Declared, Role};
 use crate::source::Show;
 use crate::{Finding, Outcome, Stopped};
@@ -188,6 +191,9 @@ pub(crate) fn play<'v>(
                 computed.map_err(|reason| version.stopped(reason))?
             }
         };
+        if !ticks.is_empty() && host.looks() {
+            host.sees(session.seen(&version));
+        }
         let mut ticks = ticks.into_iter();
         if ticks.try_for_each(|tick| host.gives(crate::as_written(tick))) == ControlFlow::Break(())
         {
@@ -243,6 +249,43 @@ pub(crate) fn play<'v>(
         k += 1;
     }
     Ok(())
+}
+
+impl Session {
+    /// What there is to see in the cells of all islands.
+    fn seen(&self, version: &Version<'_>) -> Seen {
+        let place = |node: usize| version.tree.nodes()[node].range().start;
+        let held = self.running.iter().flat_map(|island| {
+            island.cells.states().map(move |mut of| {
+                as_written(&mut of.state);
+                let taken = of.taken.map(|(line, ticks)| {
+                    let since = island.begun.saturating_sub(ticks);
+                    let ago = island.clock.time(island.begun) - island.clock.time(since);
+                    (place(line), lasts(ago))
+                });
+                Held {
+                    at: place(of.node),
+                    state: of.state,
+                    time: lasts(of.time.max(0)),
+                    taken,
+                }
+            })
+        });
+        // Most programs have none, and those cells lie among all others.
+        let timelines = &version.scoped.outside.timelines;
+        let running = self.running.iter().filter(|_| !timelines.is_empty());
+        let heads = running.flat_map(|island| {
+            let heads = island.cells.heads(&version.scoped);
+            heads.map(|(timeline, time)| Head {
+                at: place(timelines[timeline].node),
+                time: time as f64 / SECOND as f64,
+            })
+        });
+        Seen {
+            states: held.collect(),
+            heads: heads.collect(),
+        }
+    }
 }
 
 impl Version<'_> {

@@ -68,8 +68,9 @@ pub(super) enum Side {
 }
 
 /// Whether something has state that a swap may not lose just so, or loses some.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Firm {
+    #[default]
     No,
     /// The rules say something else than the model, or it is not told what they say. With a word that confirms the swap
     /// it makes no difference.
@@ -81,7 +82,7 @@ pub(crate) enum Firm {
 #[derive(Default)]
 pub(super) struct Flow {
     /// What a `readback` may bring there: each expression with the calls around it; first of the forms of which it is
-    /// told where they lie, then as if all others lay on the CPU.
+    /// told where they lie, then as if all others lay on the CPU, and through the names in the patterns of a `states`.
     back: Option<[HashSet<In>; 2]>,
     /// The same, in whatever instance.
     nodes: [HashSet<usize>; 2],
@@ -132,9 +133,11 @@ impl<'v> Swap<'v, '_> {
         };
         match role {
             Some(Role::Prev { delay: Some(_), .. }) => return Side::There,
-            // Of a film the cell is a time, and the weights of an `xfade` and what a `retain` keeps are values of
-            // the CPU.
-            Some(Role::Look { .. } | Role::Fade { .. } | Role::Operation { .. }) => {
+            // Of a film and of a `playhead` or a `passed?` the cell is a time, and the weights of an `xfade` and what a
+            // `retain` keeps are values of the CPU.
+            Some(
+                Role::Look { .. } | Role::Fade { .. } | Role::Operation { .. } | Role::Reads(_),
+            ) => {
                 return Side::Here;
             }
             _ => {}
@@ -158,7 +161,8 @@ impl<'v> Swap<'v, '_> {
         }
     }
 
-    /// The expression that gives a cell its value, or the branch in whose pattern its name stands; none for a parameter.
+    /// The expression that gives a cell its value, or the branch or the group in whose pattern its name stands; none for a
+    /// parameter.
     fn expression_of(&self, of: Of) -> Option<usize> {
         let version = &self.versions[OLD];
         let binding = match of {
@@ -167,7 +171,8 @@ impl<'v> Swap<'v, '_> {
         };
         version.origins.given(binding).or_else(|| {
             let form = version.side.scoped.bindings[binding].form();
-            matches!(version.side.scoped.roles[form], Role::Branch { .. }).then_some(form)
+            let role = &version.side.scoped.roles[form];
+            matches!(role, Role::Branch { .. } | Role::Group { .. }).then_some(form)
         })
     }
 
@@ -261,7 +266,10 @@ impl<'v> Swap<'v, '_> {
 
     fn look_what_comes_back(&mut self) -> Result<(), &'static str> {
         if self.flow.back.is_none() {
-            let is_told = self.versions[OLD].side.checked.lies_there.open.is_empty();
+            let side = self.versions[OLD].side;
+            let mut roles = side.scoped.roles.iter();
+            let is_told = side.checked.lies_there.open.is_empty()
+                && !roles.any(|role| matches!(role, Role::States { .. }));
             let surely = self.what_comes_back(false)?;
             let maybe = match is_told {
                 true => surely.clone(),
@@ -276,15 +284,15 @@ impl<'v> Swap<'v, '_> {
         Ok(())
     }
 
-    /// What a `readback` may bring into the logic, where the forms count of which it is not told where they lie, or
-    /// do not.
+    /// What a `readback` may bring into the logic, where the forms count of which it is not told where they lie, and the
+    /// names in the patterns of a `states`, or do not.
     fn what_comes_back(&mut self, with_the_open: bool) -> Result<HashSet<In>, &'static str> {
         let logic = self.logic(with_the_open)?;
-        let from = self.sources_of(logic)?;
+        let from = self.sources_of(logic, with_the_open)?;
         let roles = &self.versions[OLD].side.scoped.roles;
         let is_a_readback = |node: usize| matches!(roles[node], Role::Prev { delay: Some(_), .. });
         let from = from.into_iter().filter(|&(node, _)| is_a_readback(node));
-        self.sources_of(from.collect())
+        self.sources_of(from.collect(), with_the_open)
     }
 
     /// Each expression of the island that has state on the CPU, sends or saves, with what decides whether it
@@ -381,8 +389,13 @@ impl<'v> Swap<'v, '_> {
         }
     }
 
-    /// Everything that the values of these expressions may come from.
-    fn sources_of(&mut self, from: Vec<In>) -> Result<HashSet<In>, &'static str> {
+    /// Everything that the values of these expressions may come from; also through the names in the patterns of a
+    /// `states`, or without them, as the model does (#907).
+    fn sources_of(
+        &mut self,
+        from: Vec<In>,
+        with_the_states: bool,
+    ) -> Result<HashSet<In>, &'static str> {
         let versions = std::rc::Rc::clone(&self.versions);
         let (version, scoped) = (&versions[OLD], versions[OLD].side.scoped);
         let (mut seen, mut todo) = (HashSet::new(), from);
@@ -418,9 +431,23 @@ impl<'v> Swap<'v, '_> {
             } else if let Role::Branch { value, .. } = scoped.roles[scoped.bindings[binding].form()]
             {
                 todo.push((value, calls));
+            } else if with_the_states {
+                let of = self.states_around(scoped.bindings[binding].form());
+                todo.extend(of.map(|of| (of, calls)));
             }
         }
         Ok(seen)
+    }
+
+    /// The `states` in whose groups and lines this form of the old version binds a name; none for another form.
+    fn states_around(&self, form: usize) -> Option<usize> {
+        let side = self.versions[OLD].side;
+        let role = &side.scoped.roles[form];
+        if !matches!(role, Role::Group { .. } | Role::Line(_)) {
+            return None;
+        }
+        let mut around = std::iter::successors(Some(form), |&node| side.tree.parent(node));
+        around.find(|&node| matches!(side.scoped.roles[node], Role::States { .. }))
     }
 
     /// Whether this form of the old version has state that a swap may not lose just so, or an `(entered?)` (SWAP-34).
@@ -610,8 +637,11 @@ impl<'v> Swap<'v, '_> {
             let steps = cells.steps.range(range.clone());
             let steps = steps.filter(|(_, of)| of.iter().any(|&of| of != Standing::Not));
             let counts = counts.map(|(key, _)| key).chain(fades.map(|(key, _)| key));
+            let automata = cells.automata.range(range.clone());
+            let automata = automata.filter(|(_, of)| of.has_begun());
             let keeps = retained
                 .map(|(key, _)| key)
+                .chain(automata.map(|(key, _)| key))
                 .chain(steps.map(|(key, _)| key));
             for &(_, node) in counts.chain(keeps) {
                 self.loses(lying, Of::Form(node), None)?;
@@ -690,6 +720,7 @@ impl<'v> Swap<'v, '_> {
         };
         let keys = whole.values.keys().chain(whole.counts.keys());
         let keys = keys.chain(whole.retained.keys()).chain(whole.fades.keys());
+        let keys = keys.chain(whole.automata.keys());
         for at in keys.copied().collect::<BTreeSet<Key>>() {
             if is_less(whole.lanes_at(at), left.lanes_at(at)) {
                 let of = match self.named.get(&at.1) {

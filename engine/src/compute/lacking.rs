@@ -261,11 +261,16 @@ impl<'t> Walk<'t, '_, '_> {
                 self.loops.remove(&at);
                 return Ok(true);
             }
-            Some(Loop::Each(_)) => self.lacks_in_each(at, active)?,
+            Some(Loop::Each(_)) => {
+                if self.leaves_the_blocks(at)? {
+                    return Ok(true);
+                }
+                self.lacks_in_each(at, active)?
+            }
             Some(Loop::Steps(_)) => self.lacks_in_the_steps(at),
             Some(Loop::Mixing(_)) => self.lacks_in_the_mixing(at, active.len()),
-            // It stands there and goes on later (STEP-30, STEP-31).
-            Some(Loop::Sequence(_)) => return Ok(false),
+            // It stands there and goes on later (STEP-30, STEP-31, STATES-31 to STATES-33).
+            Some(Loop::Sequence(_) | Loop::States(_)) => return Ok(false),
             Some(of) => match of.lanes_of_the_calls() {
                 None => return Ok(false),
                 Some(around) => {
@@ -415,6 +420,8 @@ impl<'t> Walk<'t, '_, '_> {
                     _ => unreachable!("the checker calls only functions"),
                 })
             }
+            // Each lane reads only the Keys around its place (LINE-09).
+            Role::Reads(reading) => self.reads_there(instance, reading, arg, lane),
             _ => true,
         }
     }

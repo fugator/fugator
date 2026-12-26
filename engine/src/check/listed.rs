@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use super::matching::MOST_LOOKED_AT;
+use super::result::in_bodies;
 use super::types::{Name, Type, Types};
 use super::{Checker, Fault, LARGE_TYPES};
 use crate::leaf::{self, Kind};
@@ -64,7 +65,11 @@ pub(crate) fn unfinished(
         .chain(fields)
         .collect();
     // Where a fault of the model makes a difference to what a place expects, the engine does not say it.
-    for &fault in &checker.felt {
+    let mut felt = checker.felt.clone();
+    if in_bodies(scoped) {
+        felt.insert(Fault::Blind);
+    }
+    for fault in felt {
         let (other, others) = look(Some(fault));
         if other.types.is_large() || others.cases != listed.cases {
             return Err(FAULT);
@@ -111,7 +116,12 @@ impl Checker<'_, '_> {
             of.map_or(Expected::Anything, |&of| self.expected(of))
         };
         if let Some(call) = tree.headed_by(hole) {
-            return Lacking::Operator(expected(call));
+            // The model says that of the calls alone that its checker comes to, not in a method of an interface that it does not
+            // know.
+            return match types.contains_key(&call) {
+                true => Lacking::Operator(expected(call)),
+                false => Lacking::Operator(Expected::Unsaid(FAULT.to_string())),
+            };
         }
         // An argument of a call with a hole at its head may be of any type (HOLE-03). The model says of it what the place of
         // the call expects.
@@ -283,7 +293,12 @@ impl Checker<'_, '_> {
         }
         let met = [met, &[of]].concat();
         let mut found = Vec::new();
+        let names = &self.scoped.types[of].names.parts;
         for (number, payload) in self.payloads(first, of).iter().enumerate() {
+            // One that is defined twice (E-NAME-02) is one case.
+            if names[..number].contains(&names[number]) {
+                continue;
+            }
             let fitting = rows.iter().filter_map(|row| {
                 let mut parts = match row[0] {
                     None => vec![None; payload.len()],
@@ -293,7 +308,7 @@ impl Checker<'_, '_> {
                 Some(parts)
             });
             let types: Vec<Declared> = payload.iter().chain(others).cloned().collect();
-            let name = without_a_number(&self.scoped.types[of].names.parts[number]);
+            let name = without_a_number(&names[number]);
             for row in self.uncovered(fitting.collect(), &types, &met, looked_at)? {
                 let (parts, others) = row.split_at(payload.len());
                 let mut words = vec![name.as_ref()];

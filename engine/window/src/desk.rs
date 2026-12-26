@@ -49,6 +49,8 @@ pub struct Desk {
     size: Size,
     /// Its graph.
     sheet: Sheet,
+    /// How many versions of a program it has heard of.
+    versions: usize,
     faders: Vec<Fader>,
     triggers: Vec<String>,
     /// The lines that are not judged yet, in their order.
@@ -184,6 +186,7 @@ impl Desk {
             name,
             size,
             sheet: Sheet::default(),
+            versions: 0,
             faders: Vec::new(),
             triggers: Vec::new(),
             sent: VecDeque::new(),
@@ -228,6 +231,10 @@ impl Desk {
 
     /// Takes a tick. What is to be seen with it is not its concern, only how large that is.
     pub fn takes(&mut self, latest: &Latest) {
+        // That of a version of which it has not heard yet says nothing of the graph that one sees.
+        if latest.version == self.versions {
+            self.sheet.runs(latest.seen.clone());
+        }
         self.latest = Some(Seen {
             number: latest.number,
             late: latest.late,
@@ -262,6 +269,7 @@ impl Desk {
 
     /// Hears what the performance tells.
     pub fn hears(&mut self, news: News) {
+        self.versions += usize::from(news.is_another_version());
         match news {
             News::Begins(project) => {
                 self.faders.clear();

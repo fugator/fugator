@@ -254,8 +254,8 @@ class Model:
                 pass
             except ns['Unspecified'] as stop:
                 return ['open', stop.question, []]
-        # a type of the program stands there by its name in the program, which bears the number of its module (70-modules)
-        said = [f'{line}: {re.sub(r"{[0-9]+}", "", what)}' for line, what in ns['unfinished_text'](text)]
+        # a type stands there by its name in the program, which bears the number of its module, or none (70-modules)
+        said = [f'{line}: {re.sub(r"{[0-9]*}", "", what)}' for line, what in ns['unfinished_text'](text)]
         return ['values', [], [ns['show_value'](of) for of in said]]
 
     def text(self, node):
