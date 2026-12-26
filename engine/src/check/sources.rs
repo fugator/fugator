@@ -9,7 +9,7 @@ use std::ops::Range;
 
 use super::result::alone;
 use super::types::{FLOAT, INT, Types};
-use super::{Checked, Checker, NON_FINITE};
+use super::{Checked, Checker};
 use crate::Finding;
 use crate::leaf::{self, Kind};
 use crate::module::Modules;
@@ -272,11 +272,7 @@ fn codes_of_numbers(
     };
     let mut computed = HashMap::new();
     for node in control.computed() {
-        let of = value(node).map_err(|reason| match reason {
-            NON_FINITE => Stop::Open(reason),
-            _ => Stop::Unstated(reason),
-        });
-        computed.insert(node, of?);
+        computed.insert(node, value(node).map_err(Stop::Unstated)?);
     }
     let of = |node: usize| &computed[&node];
     let bounds = control

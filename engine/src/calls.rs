@@ -118,6 +118,8 @@ pub(crate) struct Runs<'s, 'a> {
     ways: Rc<Ways>,
     /// The functions that compute on the top level, too, each with the calls that lead there ([`Ways`]).
     on_top: HashSet<Run>,
+    /// The forms of which nobody knows whether they call what they get, and where.
+    not_chosen: HashSet<usize>,
 }
 
 /// A function, with the calls of the operators around the name of a method through which its type comes, from the
@@ -135,8 +137,16 @@ impl<'s, 'a> Runs<'s, 'a> {
         meant: Rc<Meant>,
         ways: Rc<Ways>,
         lifted: HashSet<usize>,
-        written: Vec<bool>,
+        mut written: Vec<bool>,
     ) -> Result<Runs<'s, 'a>, &'static str> {
+        let not_chosen = meant::not_chosen(tree, scoped);
+        // An operator that is not chosen yet may make a GPU body of what it gets (FIND-17).
+        for (node, role) in scoped.roles.iter().enumerate() {
+            let may_be_one = |up: usize| not_chosen.contains(&up);
+            if matches!(role, Role::Fn { .. }) && tree.parent(node).is_some_and(may_be_one) {
+                written[node..scoped.ends[node]].fill(true);
+            }
+        }
         let is_a_function = |node: usize| match scoped.roles[node] {
             Role::Fn { .. } => true,
             Role::Defop(defop) => scoped.defops[defop].method.is_none(),
@@ -158,6 +168,7 @@ impl<'s, 'a> Runs<'s, 'a> {
             around,
             ways,
             on_top: HashSet::new(),
+            not_chosen,
         };
         let functions = (0..scoped.roles.len()).filter(|&node| is_a_function(node));
         let mut found: Vec<Run> = functions.map(|function| (function, Vec::new())).collect();
@@ -272,10 +283,13 @@ impl<'s, 'a> Runs<'s, 'a> {
         places
     }
 
-    /// The calls of the function that this value is, and each place where it goes anywhere else.
+    /// The calls of the function that this value is, and each place where it goes anywhere else, but for one of which
+    /// nobody knows whether it is called there (FIND-17).
     pub(crate) fn goes_to(&mut self, node: usize) -> Vec<usize> {
         let (mut places, others) = self.program.goes_to(node, &mut Vec::new());
-        places.extend(others);
+        let is_open = |place: usize| self.not_chosen.contains(&place);
+        let is_known = |&place: &usize| !(self.program.tree.parent(place).is_some_and(is_open));
+        places.extend(others.into_iter().filter(is_known));
         places
     }
 
@@ -527,10 +541,8 @@ impl<'s, 'a> Program<'s, 'a> {
     fn all_that_reach(&self) -> Vec<usize> {
         let reaches = |&node: &usize| {
             let is_named = |used: usize| !self.named[self.scoped.uses[used].binding].is_empty();
-            matches!(
-                self.scoped.roles[node],
-                Role::Bare { .. }
-            ) || self.applied.contains_key(&node)
+            matches!(self.scoped.roles[node], Role::Bare { .. })
+                || self.applied.contains_key(&node)
                 || !self.meant.by(node).is_empty()
                 || self.used[node].is_some_and(is_named)
         };
@@ -580,10 +592,7 @@ impl<'s, 'a> Program<'s, 'a> {
             Role::Fn { params, .. } => {
                 (params, self.calls.get(&form).map_or(&[][..], Vec::as_slice))
             }
-            Role::Defop(defop) => (
-                &self.scoped.defops[*defop].params,
-                meant.calls_of(form),
-            ),
+            Role::Defop(defop) => (&self.scoped.defops[*defop].params, meant.calls_of(form)),
             Role::ForEach { .. } => return self.scoped.value_of(binding).into_iter().collect(),
             Role::Group { .. } | Role::Line(_) => {
                 self.has_met_a_state = true;
@@ -601,8 +610,7 @@ impl<'s, 'a> Program<'s, 'a> {
                 _ => {
                     let args = &self.tree.children(c)[1..];
                     let mut numbers = 0..args.len();
-                    let number_of =
-                        |arg| meant::number_of(self.tree, self.scoped, args, arg, form);
+                    let number_of = |arg| meant::number_of(self.tree, self.scoped, args, arg, form);
                     let arg = numbers.find(|&arg| number_of(arg) == Some(k));
                     arg.map(|arg| args[arg])
                 }

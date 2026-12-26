@@ -1199,6 +1199,24 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.out.open(reason);
     }
 
+    /// Whether this node stands in what a cell, a port, a Control or a `Stored` begins with (FINITE-18).
+    fn begins_a_cell(&self, node: usize) -> bool {
+        let tree = self.tree;
+        let mut upward = std::iter::successors(Some((node, tree.parent(node))), |&(_, up)| {
+            up.map(|up| (up, tree.parent(up)))
+        });
+        upward.any(|(node, up)| {
+            let Some(up) = up else {
+                return false;
+            };
+            let parts = tree.children(up);
+            let place = parts.iter().position(|&part| part == node);
+            let word = place.and_then(|place| tree.keyword(*parts.get(place.checked_sub(1)?)?));
+            matches!(tree.head(up), Some("prev" | "readback")) && place >= Some(2)
+                || matches!(word, Some(":init" | ":default" | ":else"))
+        })
+    }
+
     /// The same as `unstated`, because of this node.
     fn unstated_at(&mut self, node: usize, reason: &'static str) {
         self.out.stops_at(node, reason);
@@ -1486,7 +1504,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                 return self.apart(node, &[], context);
             }
             kind => {
-                if kind == Kind::Number && leaf::is_beyond_a_float(text) {
+                if leaf::is_beyond_every_float(text) && self.begins_a_cell(node) {
+                    // FINITE-19 has a finding there.
+                    self.unstated_at(node, NON_FINITE);
+                } else if kind == Kind::Number && leaf::is_beyond_a_float(text) {
                     self.open_at(node, NON_FINITE);
                 }
                 self.out.roles[node] = Role::Literal;

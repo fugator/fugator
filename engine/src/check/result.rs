@@ -749,6 +749,7 @@ impl Checker<'_, '_> {
             never_ending: std::mem::take(&mut self.sequences.never_ending),
             staying: std::mem::take(&mut self.sequences.staying),
             with_values: std::mem::take(&mut self.sequences.with_values),
+            meant: self.meant.clone(),
             seen,
         }
     }

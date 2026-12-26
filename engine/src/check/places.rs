@@ -91,7 +91,14 @@ impl Checker<'_, '_> {
             written,
             beside: HashMap::new(),
             there: scoped.inside(&own),
-            runs: match Runs::new(self.tree, scoped, self.meant.clone(), self.ways.clone(), lifted, inside) {
+            runs: match Runs::new(
+                self.tree,
+                scoped,
+                self.meant.clone(),
+                self.ways.clone(),
+                lifted,
+                inside,
+            ) {
                 Ok(runs) => Some(runs),
                 Err(reason) => {
                     self.unstated.get_or_insert(reason);

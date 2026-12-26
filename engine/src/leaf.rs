@@ -104,6 +104,11 @@ pub(crate) fn is_beyond_a_float(text: &str) -> bool {
     text.contains('.') && !text.parse::<f32>().is_ok_and(f32::is_finite)
 }
 
+/// The same of a number without a point, if it is a `Float`.
+pub(crate) fn is_beyond_every_float(text: &str) -> bool {
+    kind(text) == Kind::Number && !text.parse::<f32>().is_ok_and(f32::is_finite)
+}
+
 /// Whether a leaf is a value by itself, whatever stands around it: a number, a truth value, a string
 /// a time of day, a day or a keyword.
 pub(crate) fn is_value(text: &str) -> bool {

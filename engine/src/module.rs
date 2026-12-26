@@ -62,7 +62,7 @@ const OF_THE_LIBRARY: [(&str, &str); 16] = [
          str format upper lower trim join split chars graphemes drop-last-grapheme parse-int \
          parse-float starts-with? pulse-every pulse-rate changed? first? rising falling time-true \
          since-enter added removed history smooth debounce gather ease-in ease-out ease-in-out \
-         and-then delay first! get! last! oks raise",
+         and-then delay first! get! last! oks raise is-nan finite? finite",
     ),
     (
         "input",
@@ -111,7 +111,7 @@ const GIVEN: &str = "module use defop defrecord defenum definterface instance de
      id-of new-id hash hash-float random random2 random3 lerp retain Stored stored Save Keep \
      Moved readback generate fill pixels size-of rel vox select texel sample camera curve over mesh \
      draw draw-strokes fit-curve rgba cond OscIn Serial AudioIn MidiIn Gpio Keyboard Touch \
-     AudioOut DmxOut OscOut MidiOut Venue osc ok? ready? age";
+     AudioOut DmxOut OscOut MidiOut Venue osc ok? ready? age Presets Cues Bindings";
 
 /// The interfaces that decided text gives the library.
 const INTERFACES: &str = "Eq Ord Hash Lerp";

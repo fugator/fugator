@@ -104,8 +104,7 @@ pub(crate) use sizes::shown_behind;
 pub(crate) use swap::{LiesThere, Written};
 pub(crate) use types::LARGE_TYPES;
 
-/// The reason to stop where a number is not finite (box `non-finite` of `20-expressions`).
-pub(crate) const NON_FINITE: &str = "non-finite";
+pub(crate) use crate::part::NON_FINITE;
 
 /// The box of the model where no decided text gives a type (`20-expressions`).
 const SIGNATURES: &str = "signatures";
@@ -142,6 +141,8 @@ pub(crate) struct Checked {
     pub(crate) staying: HashSet<usize>,
     /// The sequences that surely give other values than `()` (STEP-20).
     pub(crate) with_values: HashSet<usize>,
+    /// Which functions its calls run.
+    pub(crate) meant: Rc<Meant>,
     /// The types of the values as far as the rules say them, where the engine knows more.
     pub(crate) seen: Option<HashMap<usize, Written>>,
 }

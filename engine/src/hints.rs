@@ -100,11 +100,7 @@ fn contexts(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Option<usize>> {
 }
 
 impl<'s, 'a> Program<'s, 'a> {
-    fn new(
-        tree: &'s Tree<'a>,
-        scoped: &'s Scoped,
-        meant: &'s Meant,
-    ) -> Program<'s, 'a> {
+    fn new(tree: &'s Tree<'a>, scoped: &'s Scoped, meant: &'s Meant) -> Program<'s, 'a> {
         let mut uses = vec![Vec::new(); scoped.bindings.len()];
         for used in &scoped.uses {
             uses[used.binding].push(used.node);
@@ -452,11 +448,7 @@ fn reads_the_bit(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
 
 /// The lines of the hints on a program in which each call runs these. None where the model finds one that
 /// the engine does not.
-pub(crate) fn hints(
-    tree: &Tree<'_>,
-    scoped: &Scoped,
-    meant: &Meant,
-) -> Option<Vec<u32>> {
+pub(crate) fn hints(tree: &Tree<'_>, scoped: &Scoped, meant: &Meant) -> Option<Vec<u32>> {
     let is_a_function = |role: &Role| matches!(role, Role::Fn { .. } | Role::Bare { .. });
     if !scoped.roles.iter().any(is_a_function) {
         return Some(Vec::new());

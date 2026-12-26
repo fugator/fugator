@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::hints::gives_its_last;
+use crate::hints::{gives_its_last, value_place};
 use crate::leaf::{self, Kind};
 use crate::read::Tree;
 use crate::scope::{Role, Scoped};
@@ -141,4 +141,37 @@ impl Scoped {
         }
         None
     }
+}
+
+/// The forms that may call what they get, or leave it be (FIND-17): one that is written wrong itself (FIND-12), and a
+/// call whose operator is not chosen yet, with a hole at its head, with what is like one, with what such a call gives,
+/// or with a name that a `let` binds to one of them.
+pub(crate) fn not_chosen(tree: &Tree<'_>, scoped: &Scoped) -> HashSet<usize> {
+    let mut uses: HashMap<usize, Vec<usize>> = HashMap::new();
+    for used in &scoped.uses {
+        uses.entry(used.binding).or_default().push(used.node);
+    }
+    let bindings = scoped.bindings.iter().enumerate();
+    let bound = bindings.filter(|(_, of)| scoped.roles[of.form()].is_let());
+    let bound: HashMap<usize, usize> = bound.map(|(k, of)| (of.expression, k)).collect();
+    let is_open = |&node: &usize| {
+        let is_a_form = tree.leaf(node).is_none() && scoped.is_known_by_nobody(tree, node);
+        let is_a_hole = |leaf| leaf::kind(leaf) == Kind::Blank;
+        tree.leaf(node).is_some_and(is_a_hole) || scoped.is_of_a_definition(node) || is_a_form
+    };
+    let mut todo: Vec<usize> = (0..scoped.roles.len()).filter(is_open).collect();
+    let mut found: HashSet<usize> = todo.iter().copied().collect();
+    while let Some(node) = todo.pop() {
+        let named = bound.get(&value_place(tree, scoped, node));
+        let names = named
+            .and_then(|binding| uses.get(binding))
+            .into_iter()
+            .flatten();
+        let call = tree
+            .parent(node)
+            .filter(|&call| tree.children(call)[0] == node);
+        let further = names.copied().chain(call);
+        todo.extend(further.filter(|&node| found.insert(node)));
+    }
+    found
 }

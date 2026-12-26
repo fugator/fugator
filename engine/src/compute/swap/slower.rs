@@ -85,14 +85,19 @@ impl Version<'_> {
         }
     }
 
-    /// What the type variables of the operator that is called there, or of which the name stands there, stand for.
+    /// What the type variables of the operator that is called there, under any name, or of which the name stands there,
+    /// stand for.
     pub(super) fn types_at(&self, call: usize, around: &Types) -> Types {
-        let (Role::Call { defop, .. } | Role::Bare { defop, .. }) = self.side.scoped.roles[call]
-        else {
+        let (tree, scoped) = (self.side.tree, self.side.scoped);
+        let call = match scoped.roles[call] {
+            Role::Apply(used) => scoped.function_behind(tree, used).unwrap_or(call),
+            _ => call,
+        };
+        let (Role::Call { defop, .. } | Role::Bare { defop, .. }) = scoped.roles[call] else {
             return Types::default();
         };
         let fixed = self.side.checked.typed.fixed.get(&call);
-        let variables = &self.side.scoped.defops[defop].variables;
+        let variables = &scoped.defops[defop].variables;
         around.at_a_use(variables, fixed.map_or(&[], |fixed| fixed))
     }
 
