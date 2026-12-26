@@ -299,6 +299,18 @@ Ebenso, wo es das Element nicht mehr gibt. Der erste Swap trägt das `every-when
    (for-each [x [2] :key x] (fill (rel 1.0) 3.0))])
 ```
 
+Und wo die zweite Schleife das Element erst nach dem Swap bekommt:
+
+```fuga finding=W-HINWEIS-01@2,W-KOSTEN-01@2,W-KOSTEN-01@3,W-KOSTEN-01@6,W-HINWEIS-01@7,W-KOSTEN-01@7 value=[[2x1[3.0;3.0]]|[2x1[100.0;100.0]]],[[2x1[3.0;3.0]]|[2x1[100.0;100.0]]],[[2x1[100.0;100.0]]|[2x1[3.0;3.0]]],[[2x1[100.0;100.0]]|[2x1[3.0;3.0]]],[[2x1[100.0;100.0]]|[2x1[3.0;3.0]]] size=2x1
+(let [t (+ (prev t 0) 1)]
+  [(for-each [x (if (< t 3) [2] [4]) :key x] (fill (rel 1.0) 3.0))
+   (for-each [x [4] :key x] (every-when (= t 5) (fill (rel 1.0) (if (entered?) 100.0 2.0))))])
+;; === swap 2 confirm
+(let [t (+ (prev t 0) 1)]
+  [(for-each [x (if (< t 3) [2] [4]) :key x] (every-when (= t 5) (fill (rel 1.0) (if (entered?) 100.0 2.0))))
+   (for-each [x [4] :key x] (fill (rel 1.0) 3.0))])
+```
+
 Kommt es in einen Zweig, der schon einmal eintrat, kommt es darauf an, ob das nach dem letzten Lauf seines Körpers war ([[ENTER-08]]), und das hält das Modell nicht fest. Fragt der Körper danach, hält das Modell an, auch wo erst ein Operator fragt; fragt er nicht, geht das Bild mit:
 
 ```fuga clean open=gpu-state size=2x1 ticks=4
@@ -464,6 +476,18 @@ Ein Kontext ist auch ein Zweig von `match` ([[ENTER-16]]), von `xfade` ([[FADE-2
 ;; === swap 2
 (let [t (+ (prev t 0) 1)]
   (every 2 (let [c (every-when (= t 5) (fill (rel 1.0) (entered?)))] c)))
+```
+
+```fuga finding=W-KOSTEN-01@2,W-KOSTEN-01@3,W-KOSTEN-01@7,W-KOSTEN-01@8 value=[2x1[true;true]],[2x1[true;true]],[2x1[true;true]],[2x1[false;false]] size=2x1
+(for-each [x [4] :key x]
+  (let [t (+ (prev t 0) 1)
+        b (every-when (= t 4) (fill (rel 1.0) (entered?)))]
+    b))
+;; === swap 2
+(for-each [x [4] :key x]
+  (let [t (+ (prev t 0) 1)
+        c (every-when (= t 4) (fill (rel 1.0) (entered?)))]
+    c))
 ```
 
 ```fuga clean value=[2x1[false;false]|2x1[true;true]],[2x1[false;false]|2x1[true;true]],[2x1[true;true]],[2x1[false;false]] size=2x1
