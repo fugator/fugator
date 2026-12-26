@@ -12,11 +12,10 @@ depth #754
 sizes that differ in a tick #754
 island-rasters #773
 native operator #755
-gpu-state #703
 hint for a swap #827
 a hold-when at a swap #827
 timeline #813
 lettering #828
 stereo #829
 sound-types #829
-fn-flow #798
+structure #796

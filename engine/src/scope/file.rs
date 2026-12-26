@@ -418,7 +418,7 @@ impl<'a> Walk<'_, 'a> {
 /// The fields of a record, as they are written, or of one of the library, each of which stands in a file.
 enum Fields {
     Written(Vec<(usize, usize)>),
-    /// `ControlChange`, whose fields stand in cells, or `TouchPoint`, of whose fields one does not.
+    /// `ControlChange`, whose fields stand in cells, or `Body` or `TouchPoint`, of whose fields not each does.
     OfTheLibrary {
         in_cells: bool,
     },
@@ -452,7 +452,7 @@ impl Walk<'_, '_> {
         }
         match name {
             "ControlChange" => Some(Fields::OfTheLibrary { in_cells: true }),
-            "TouchPoint" => Some(Fields::OfTheLibrary { in_cells: false }),
+            "Body" | "TouchPoint" => Some(Fields::OfTheLibrary { in_cells: false }),
             _ => None,
         }
     }

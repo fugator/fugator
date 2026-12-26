@@ -8,12 +8,14 @@
 //! asked more than once in a tick, for each event that waits: it computes in an instance of its own each time, and
 //! nothing in it has state (STATES-25).
 
+use std::rc::Rc;
+
 use super::cells::{Automaton, Key};
 use super::collections::{EXPRESSION, Loop};
 use super::instances::{Callee, Types};
 use super::{Task, Walk, both};
 use crate::Value;
-use crate::column::{Column, Data, Piece};
+use crate::column::{Column, Data, Mask, Piece};
 use crate::part::FAULT;
 use crate::scope::{Line, Role, Timing};
 use crate::time::{self, LONG};
@@ -122,7 +124,7 @@ fn are_alike((a, i): (&Data, usize), (b, j): (&Data, usize)) -> bool {
 
 impl<'t> Walk<'t, '_, '_> {
     /// It begins with its `start` and the events of the tick.
-    pub(super) fn begin_states(&mut self, at: Key, active: &[bool]) -> Result<bool, &'static str> {
+    pub(super) fn begin_states(&mut self, at: Key, active: &Mask) -> Result<bool, &'static str> {
         let (instance, id) = at;
         let (start, events, groups) = self.parts_of_the_states(id);
         let held = self.cells.automata.get(&at);
@@ -131,7 +133,7 @@ impl<'t> Walk<'t, '_, '_> {
         let begins: Vec<bool> = begins.collect();
         let mut needs = Task::each(instance, events, active);
         if begins.contains(&true) {
-            needs.extend(Task::each(instance, [start], &begins));
+            needs.extend(Task::each(instance, [start], &begins.as_slice().into()));
         }
         let (mut by_event, mut others) = (Vec::new(), Vec::new());
         for (group, &node) in groups.iter().enumerate() {
@@ -334,17 +336,19 @@ impl<'t> Walk<'t, '_, '_> {
             }
             let inside = group..self.scoped.ends[group];
             self.cells.begin_anew(instance, inside, &both(&new, anew));
-            let frame = self.frames.get_mut(&instance).expect("it computes");
             for (leaf, data) in caught {
-                let column = Column::new(data, new.clone());
+                let column = Rc::new(Column::new(data, new.clone()));
                 if let Some(name) = self.scoped.cell_of(leaf) {
-                    self.written.push(((instance, name), column.clone()));
+                    self.write((instance, name), Rc::clone(&column));
                 }
+                let frame = self.frames.get_mut(&instance).expect("it computes");
                 frame.set(leaf, column);
             }
+            let frame = self.frames.get_mut(&instance).expect("it computes");
             if let Some(times) = &times {
                 frame.set(group, Column::new(times.clone(), new.clone()));
             }
+            let new = new.into();
             for &line in lines {
                 let Role::Line(line) = self.scoped.roles[line] else {
                     unreachable!("a line")
@@ -434,13 +438,13 @@ impl<'t> Walk<'t, '_, '_> {
             };
             let place = (instance, arrow.node);
             let callee = self.make(place, of, lanes)?;
-            self.called.insert(place, callee);
+            self.calls(place, callee);
             let frame = self.frames.get_mut(&callee).expect("it is made");
             for (leaf, data) in caught {
                 frame.set(leaf, Column::new(data, here.clone()));
             }
             let node = arrow.line.when.unwrap_or(arrow.line.aim);
-            turning.needs = Task::each(callee, [node], &here);
+            turning.needs = Task::each(callee, [node], &here.as_slice().into());
             turning.stage = Stage::Visit(Visit {
                 arrow,
                 callee,
@@ -465,7 +469,8 @@ impl<'t> Walk<'t, '_, '_> {
             let [taken, _] = self.taken((callee, when), &lanes).expect("it is computed");
             lanes = taken;
             if is_any(&lanes) && !arrow.line.goes_back {
-                turning.needs = Task::each(callee, [arrow.line.aim], &lanes);
+                let aim = [arrow.line.aim];
+                turning.needs = Task::each(callee, aim, &lanes.as_slice().into());
                 turning.stage = Stage::Visit(Visit {
                     arrow,
                     callee,
@@ -522,7 +527,8 @@ impl<'t> Walk<'t, '_, '_> {
                 self.go_back(at, turning, arrow, &here)?;
                 continue;
             }
-            turning.needs = Task::each(instance, [arrow.line.aim], &here);
+            let aim = [arrow.line.aim];
+            turning.needs = Task::each(instance, aim, &here.as_slice().into());
             turning.stage = Stage::Aim(number, here);
             return Ok(true);
         }
@@ -658,11 +664,7 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// The state that holds after the tick (STATES-03), which the cell holds from here on.
-    pub(super) fn compute_states(
-        &mut self,
-        at: Key,
-        active: Vec<bool>,
-    ) -> Result<Column, &'static str> {
+    pub(super) fn compute_states(&mut self, at: Key, active: Mask) -> Result<Column, &'static str> {
         let (instance, id) = at;
         let Some(Loop::States(mut turning)) = self.loops.remove(&at) else {
             unreachable!("it has begun")
@@ -733,7 +735,7 @@ impl<'t> Walk<'t, '_, '_> {
         &self,
         instance: usize,
         timing: Timing,
-        active: &[bool],
+        active: &Mask,
     ) -> Vec<Task> {
         match timing {
             Timing::Of(used) => Task::each(instance, [self.expression(used)], active),
@@ -748,7 +750,7 @@ impl<'t> Walk<'t, '_, '_> {
         &self,
         instance: usize,
         timing: Timing,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let node = match timing {
             Timing::Here(group) => group,

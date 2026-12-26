@@ -418,7 +418,7 @@ fn is_a_cell(
 
 /// What this node reads from outside, as one says it at a call: the name of the Control, the port,
 /// the time.
-fn reading(tree: &Tree, meanings: &Meanings, node: usize) -> Option<String> {
+pub(super) fn reading(tree: &Tree, meanings: &Meanings, node: usize) -> Option<String> {
     if let Some(text) = tree.leaf(node) {
         // DEFOP-20: a `prev` on a name that nothing here binds reads it.
         let is_read = match meanings.slot(node) {

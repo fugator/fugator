@@ -114,7 +114,7 @@ impl Sequences {
 
     /// Whether the sequence computes this expression by itself: an action, a step in which it stands, or what it
     /// asks.
-    fn is_computed(&self, node: usize) -> bool {
+    pub(crate) fn is_computed(&self, node: usize) -> bool {
         self.what(node)
             .is_some_and(|what| !matches!(what, What::Together | What::Through))
     }

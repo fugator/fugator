@@ -10,8 +10,8 @@
 //! `|>`, lists, pools on the CPU, the operations over collections and `for-each`, `defrecord`,
 //! `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`,
 //! `send`, `output`, `(nothing)`, `when`, `sequence` and its steps, `defisland`, `port`, `merge`, Controls,
-//! triggers and the devices but for `MidiIn`, `MidiOut`, `Touch` and `Camera`, with `ok?`, `ready?`, `age` and
-//! `osc`, the pictures, films, sounds and files that a program reads and writes, `Stored` and `Save`, the names
+//! triggers and the devices but for `MidiIn`, `MidiOut`, `Touch` and `Camera`, with `Body`, `ok?`, `ready?`, `age`
+//! and `osc`, the pictures, films, sounds and files that a program reads and writes, `Stored` and `Save`, the names
 //! of time, with days and times of day, ids, `hash` and `random`, `Some`, `None`, `or-else`, the functions over
 //! lists from `first` to `find-last` and those of `85-data`, `is-none`, pairs, maps and the functions from `get` to
 //! `group-by`, the operators with state, the functions of `78-math`, `Quat`, `Pose`, `Hit` and those over them, and
@@ -57,7 +57,7 @@ pub(crate) const FAULT: &str = "fault of the model";
 /// The part that a declaration with this head needs and the engine lacks.
 pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
     Some(match head {
-        "MidiIn" | "Touch" | "Camera" | "MidiOut" | "Tracker" => DEVICES,
+        "MidiIn" | "Touch" | "Camera" | "MidiOut" => DEVICES,
         "Timeline" => TIMELINE,
         "Font" => LETTERING,
         _ => return None,
@@ -75,7 +75,7 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         "Layout" | "layout" | "text" | "extent" | "draw-text" | "hud" => LETTERING,
         "Stereo" | "stereo" | "pan" => STEREO,
         "Moved" | "Keep" => HINTS,
-        "NoteOn" | "NoteOff" | "ControlChange" | "TouchPoint" | "Body" => DEVICES,
+        "NoteOn" | "NoteOff" | "ControlChange" | "TouchPoint" => DEVICES,
         ">" | ">=" | "<=" | "not=" | "and" | "or" | "abs" | "min" | "max" | "clamp" | "fract"
         | "round" | "ceil" | "floor" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
         | "mix" | "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "exp"
@@ -83,12 +83,12 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "dot" | "cross" | "length" | "distance" | "normalize" | "angle-of" | "limit-length"
         | "unit-circle" | "rgb" | "rgba" | "luma" | "fade" | "shift-hue" | "gradient-map"
         | "paper-grain" | "project" | "pose" | "compose" | "invert" | "rotate" | "place"
-        | "turn" | "Pose" | "Quat" | "Hit" | "Some" | "None" | "or-else" | "is" | "first"
-        | "last" | "find" | "find-last" | "take" | "take-last" | "drop-last" | "remove-where"
-        | "update-where" | "flatten" | "merge" | "event-id" | "random2" | "random3" | "pair"
-        | "get" | "entries" | "keys" | "values" | "put" | "remove" | "from-entries"
-        | "group-by" | "sort-by" | "sort" | "reverse" | "drop" | "set-at" | "contains?"
-        | "distinct" | "points" | "length-of" | "is-none" | "at" | "at!" => LIBRARY,
+        | "turn" | "Pose" | "Quat" | "Hit" | "Body" | "Some" | "None" | "or-else" | "is"
+        | "first" | "last" | "find" | "find-last" | "take" | "take-last" | "drop-last"
+        | "remove-where" | "update-where" | "flatten" | "merge" | "event-id" | "random2"
+        | "random3" | "pair" | "get" | "entries" | "keys" | "values" | "put" | "remove"
+        | "from-entries" | "group-by" | "sort-by" | "sort" | "reverse" | "drop" | "set-at"
+        | "contains?" | "distinct" | "points" | "length-of" | "is-none" | "at" | "at!" => LIBRARY,
         // The model takes each on the top level for a declaration, which gives no value (TICK-01, TICK-05).
         "WriteText" | "WriteImage" => FAULT,
         _ => UNKNOWN,

@@ -114,6 +114,15 @@ impl<'v> Version<'v> {
         self.origins.first_use(binding).unwrap_or(of.expression)
     }
 
+    /// Whether the pool that this form or another expression gives lies on the GPU: as the text shows it, else as every
+    /// pool that the program makes does.
+    pub(super) fn lies_there(&self, node: usize) -> bool {
+        match self.side.scoped.roles[node] {
+            Role::Pool { kind, .. } => kind.on_the_gpu,
+            _ => self.side.checked.lies_there.all_pools,
+        }
+    }
+
     /// The binding of this name at this form.
     pub(super) fn binding(&self, form: usize, name: &str, by_module: bool) -> Option<usize> {
         let mut of = self.forms.get(&form)?.iter().copied();

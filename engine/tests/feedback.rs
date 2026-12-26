@@ -312,8 +312,7 @@ fn a_gpu_body_knows_how_long_a_list_can_be() {
     }
 }
 
-/// SWAP-02, SWAP-08: a swap to the same text leaves a raster and what is on its way back from the GPU where
-/// it is, as far as the engine follows it there; it never goes on with other values.
+/// SWAP-02, SWAP-08: a swap to the same text leaves a raster and what is on its way back from the GPU where it is.
 #[test]
 fn a_swap_never_loses_what_lies_on_the_gpu() {
     let summed = "(sum (generate (vox 2 1 1) (fn [p] (+ t p.px.x))))";
@@ -325,18 +324,154 @@ fn a_swap_never_loses_what_lies_on_the_gpu() {
         let text = format!("(let [t (+ (prev t 0) 1)] {last})");
         let plain: Vec<String> = values(&text).iter().map(shown).collect();
         for k in [1, 3] {
-            match answer(&format!("{text}\n;; === swap {k}\n{text}")) {
-                Outcome::Stop {
-                    reason, findings, ..
-                } => {
-                    assert_eq!((&reason[..], findings.len()), ("gpu-state", 0), "{text}");
-                }
-                Outcome::Values { ticks, .. } => {
-                    let given = ticks.iter().filter_map(|tick| tick.value.as_ref());
-                    assert_eq!(given.map(shown).collect::<Vec<_>>(), plain, "{text}");
-                }
-                other => panic!("{text}: {other:?}"),
-            }
+            let swapped = values(&format!("{text}\n;; === swap {k}\n{text}"));
+            assert_eq!(swapped.iter().map(shown).collect::<Vec<_>>(), plain);
+        }
+    }
+}
+
+/// SWAP-60: a name says nothing about a raster in a cell, so another one changes nothing, wherever the cell lies; what
+/// waits in a `readback` goes along.
+#[test]
+fn a_new_name_loses_no_raster() {
+    let feedback = "(+ (prev NAME (generate (vox 2 1 1) (fn [p] (float p.px.x)))) t)";
+    let read = "(let [r (generate (vox 2 1 1) (fn [p] (+ t (float p.px.x)))) NAME (* 2.0 (sum r))]
+                  (readback NAME 0.0 :delay 2))";
+    let bound = format!("(let [NAME {feedback}] NAME)");
+    for whole in [
+        bound.clone(),
+        format!("(for-each [i [1 2] :key i] {bound})"),
+        format!("(for-each [i [1 2] :key i] (for-each [k (range i)] {bound}))"),
+        format!("(sequence (stay {bound} :for 10.0) (stay (fill (vox 2 1 1) 0.0)))"),
+        "(let [NAME [(fill (vox 2 1 1) t) (fill (vox 2 1 1) (* t t))]]
+           (prev NAME [(fill (vox 2 1 1) 0.0)]))"
+            .to_string(),
+        read.to_string(),
+    ] {
+        let text = |name: &str| {
+            let whole = whole.replace("NAME", name);
+            format!("(let [t (+ (prev t 0.0) 1.0)] {whole})")
+        };
+        let plain: Vec<String> = values(&text("a")).iter().map(shown).collect();
+        for k in [1, 3] {
+            let swapped = format!("{}\n;; === swap {k}\n{}", text("a"), text("b"));
+            let given: Vec<String> = values(&swapped).iter().map(shown).collect();
+            assert_eq!(given, plain, "{swapped}");
+        }
+    }
+}
+
+/// SWAP-60, STEP-53: each element of a `for-each` goes on for itself: where the swap leads two of them to one place, one
+/// by the name and the other one by what it holds, both go on as they do where each has a place of its own.
+#[test]
+fn an_element_goes_to_another_place_for_itself() {
+    let pictures = "(generate (vox 2 1 1) (fn [p] (+ t (float p.px.x))))";
+    for [form, other] in [
+        [
+            "(+ (prev NAME (fill (vox 2 1 1) 0.0)) t)",
+            "(+ (prev NAME (fill (vox 2 1 1) 0.0)) (* 2.0 t))",
+        ],
+        [
+            "(every-when (= t 2.0) R)",
+            "(every-when (= t 2.0) (* 3.0 R))",
+        ],
+        [
+            "(readback (sum R) 0.0 :delay 2)",
+            "(readback (mean R :else 0.0) 0.0 :delay 2)",
+        ],
+        [
+            "(sequence (repeat (let [NAME (* 2.0 R)] (stay NAME :for 0.1))))",
+            "(sequence (repeat (let [NAME (* 3.0 R)] (stay NAME :for 0.1))))",
+        ],
+    ] {
+        let named = |form: &str, name: &str| {
+            let form = form.replace("NAME", name).replace('R', pictures);
+            format!("(let [{name} {form}] {name})")
+        };
+        let [a, b, a_as_b] = [named(form, "a"), named(other, "b"), named(other, "a")];
+        let swapped = |before: &str, after: &str| {
+            let of = |last: &str| format!("(let [t (+ (prev t 0.0) 1.0)] {last})");
+            values(&format!("{}\n;; === swap 2\n{}", of(before), of(after)))
+        };
+        let together = swapped(
+            &format!("(for-each [x [1 2]] (if (< x 2) {a} {b}))"),
+            &format!("(for-each [x [1 2]] {a_as_b})"),
+        );
+        let apart = swapped(&format!("[{a} {b}]"), &format!("[{a_as_b} {b}]"));
+        let shown = |values: &[Value]| values.iter().map(shown).collect::<Vec<_>>();
+        assert_eq!(shown(&together), shown(&apart), "{form}");
+    }
+}
+
+/// SWAP-64: where a swap gives the start value of a `prev` another size, it reads the raster in its cell in that size
+/// from then on: as a `sample` at the middle of each texel does (RASTER-58), with the filter that `:resize :nearest`
+/// names (RASTER-71), or as the start value after `:resize :reset` (RASTER-72). The same size in other words is none.
+#[test]
+fn a_prev_reads_a_raster_in_its_new_size() {
+    let picture = "(generate (pixels 3 2) (fn [p] (* p.uv.x (+ p.uv.y 0.3))))";
+    let before = format!("(let [s (prev s {picture})] s)");
+    let unswapped = values(&before);
+    let is_as = |after: &str, expected: &[Value]| {
+        let swapped = values(&format!("{before}\n;; === swap 2\n{after}"));
+        for k in 0..TICKS {
+            let expected = if k < 2 { &unswapped } else { expected };
+            assert_eq!(shown(&swapped[k]), shown(&expected[k]), "tick {k}, {after}");
+        }
+    };
+    for size in ["(pixels 5 2)", "(pixels 2 1)", "(pixels 1 4)"] {
+        let begin = format!("(generate {size} (fn [p] (float p.px.x)))");
+        let sampled = |filter: &str| {
+            format!(
+                "(let [r {picture}] (generate {size} (fn [p] (sample r p.uv :edge :clamp{filter}))))"
+            )
+        };
+        for (resize, same) in [
+            ("", sampled("")),
+            (" :resize :nearest", sampled(" :filter :nearest")),
+            (" :resize :reset", begin.clone()),
+        ] {
+            let after = format!("(let [s (prev s {begin}{resize})] s)");
+            is_as(&after, &values(&same));
+        }
+    }
+    let same_size = "(let [s (prev s (fill (pixels (+ 1 2) 2) 9.0) :resize :reset)] s)";
+    is_as(same_size, &unswapped);
+}
+
+/// SWAP-60: a value that its content leads into another loop comes to the element with the same key there, whatever the
+/// order of the two: it goes on as if it had always been there.
+#[test]
+fn a_value_finds_its_element_in_another_loop() {
+    let fed_back =
+        |name: &str, by: &str| format!("{name} (+ (prev {name} (fill (vox 2 1 1) 0.0)) {by})");
+    let program = |one: &str, other: &str| {
+        format!(
+            "(let [t (+ (prev t 0.0) 1.0)
+                   a (for-each [x [3 1 2] :key x] {one})
+                   b (for-each [x [1 2 3] :key x] {other})]
+               [a b])"
+        )
+    };
+    let [one, moved] = ["one", "moved"].map(|name| fed_back(name, "(float x)"));
+    let other = fed_back("other", "(* t (float x))");
+    let before = program(
+        &format!("(let [{one}] one)"),
+        &format!("(let [{other}] other)"),
+    );
+    let after = program(
+        "(fill (vox 2 1 1) (float x))",
+        &format!("(let [{other} {moved}] (- other (* 2.0 moved)))"),
+    );
+    let (unswapped, always) = (values(&before), values(&after));
+    for at in [1, 3] {
+        let swapped = values(&format!("{before}\n;; === swap {at}\n{after}"));
+        for k in 0..TICKS {
+            let expected = if k < at { &unswapped } else { &always };
+            assert_eq!(
+                shown(&swapped[k]),
+                shown(&expected[k]),
+                "swap {at}, tick {k}"
+            );
         }
     }
 }

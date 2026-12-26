@@ -15,7 +15,7 @@ use super::mixing::{Mixer, Way};
 use super::retain::there;
 use super::{Walk, both};
 use crate::check::{LARGE_TYPES, NON_FINITE};
-use crate::column::{Column, Data, Lists, Names, Of, Piece, Raster};
+use crate::column::{Column, Data, Lists, Mask, Names, Of, Piece, Raster};
 use crate::effect::SIGNATURES;
 use crate::exact;
 use crate::scope::{Declared, RASTER_SIGNATURES};
@@ -43,10 +43,13 @@ impl Walk<'_, '_, '_> {
         of: Stateful,
         args: &[usize],
         (branch, reader): (Option<usize>, Option<usize>),
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         if of.compares_lists() {
             return self.compute_compared(at, of);
+        }
+        if self.cells.resized.contains(&at) {
+            self.goes_on_after_a_swap(at, of, args[0], &active)?;
         }
         let (instance, _) = at;
         let given = args.iter().map(|&k| self.computed((instance, k)).clone());
@@ -57,7 +60,7 @@ impl Walk<'_, '_, '_> {
         let before = self.cells.values.get(&at).cloned();
         let ran = |lane: usize| before.as_ref().is_some_and(|cell| cell.active[lane]);
         let ran: Vec<bool> = (0..active.len()).map(ran).collect();
-        let before = before.map(|cell| cell.data);
+        let before = before.map(|cell| cell.data.clone());
         let lanes = || 0..active.len();
         let (data, held) = match of {
             Stateful::Rising | Stateful::Falling | Stateful::Became => {
@@ -132,7 +135,7 @@ impl Walk<'_, '_, '_> {
         };
         // Also what the cell has gathered in the ticks before.
         self.more_elements(held.entries(true))?;
-        self.written.push((at, Column::new(held, active.clone())));
+        self.write(at, Column::new(held, active.clone()));
         Ok(Column::new(data, active))
     }
 
@@ -260,7 +263,7 @@ impl Walk<'_, '_, '_> {
         args: &[usize],
         active: &[bool],
     ) -> Result<Data, &'static str> {
-        let value = self.computed((at.0, args[0])).clone();
+        let mut value = self.computed((at.0, args[0])).clone();
         let mixed = self.all_mixed(at);
         let mixer = self.mixer_at(at);
         let (texel, mixed) = match (mixed, mixer) {
@@ -274,6 +277,14 @@ impl Walk<'_, '_, '_> {
                 (Texel::Smoothed(way), None)
             }
         };
+        // The library gives other rasters also where they have the same texels, an own method those that it was given.
+        let is_from_the_library = matches!(texel, Texel::Smoothed(_));
+        if let Some(others) = is_from_the_library
+            .then(|| value.data.as_others())
+            .flatten()
+        {
+            value.data = others;
+        }
         let Some([before, share]) = self.on_the_way(at, args[1], active)? else {
             return Ok(value.data);
         };
@@ -456,7 +467,10 @@ impl Walk<'_, '_, '_> {
         }
         self.leave(at);
         let mut keys = keys.into_iter();
-        let before = self.cells.retained.remove(&at);
+        let mut before = self.cells.retained.remove(&at);
+        if let Some(before) = before.as_mut().filter(|_| self.cells.resized.contains(&at)) {
+            self.compares_after_a_swap(at, &mut before.values, &lists, &active)?;
+        }
         let values = before.as_ref().map(|before| &before.values);
         let held = lists_in(values.map(|values| &values.data));
         let mut entries: Vec<Vec<Entry>> = Vec::new();
@@ -498,7 +512,8 @@ impl Walk<'_, '_, '_> {
             false => Data::joined(&pieces),
         };
         let given = Lists::of_lengths(lengths, of);
-        let now = Column::new(Data::List(lists), active.clone());
+        let now = Data::List(lists);
+        let now = Column::new(now.laid(self.cells.ticks).unwrap_or(now), active.clone());
         let mut kept = values.cloned();
         Column::keep(&mut kept, now);
         let values = kept.expect("the elements of this tick");
