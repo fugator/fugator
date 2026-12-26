@@ -50,23 +50,36 @@ impl Walk<'_, '_> {
     /// a case, a branch or a pattern, or it stands where a form binds a name.
     fn is_no_declaration_to_the_model(&self, node: usize) -> bool {
         let tree = self.tree;
-        let around: Vec<usize> = std::iter::successors(tree.parent(node), |&of| tree.parent(of))
-            .take(3)
-            .collect();
-        let head = |k: usize| around.get(k).and_then(|&of| tree.head(of));
-        let is_a_parameter = around.first().is_some_and(|&of| tree.square(of).is_some());
-        match [head(0), head(1), head(2)] {
-            [Some("defrecord" | "defenum" | "match" | "xfade"), ..] => true,
-            [Some("definterface" | "instance"), ..] | [_, Some("defenum"), _] => false,
-            // To the model the names of a `defnative` hide nothing in it.
-            [_, Some("defop"), _] if is_a_parameter => {
-                let last = tree.children(around[1]).last();
-                last.and_then(|&body| tree.head(body)) != Some(CODE)
-            }
-            [_, Some("fn" | "let" | "for-each"), _] if is_a_parameter => true,
-            [_, _, Some("definterface" | "instance")] => false,
-            // An entry of an island or of a device.
-            _ => !is_a_parameter,
+        let mut around = std::iter::successors(tree.parent(node), |&of| tree.parent(of));
+        let [Some(form), outer] = [around.next(), around.next()] else {
+            return false;
+        };
+        let holds_branches = |of: usize| matches!(tree.head(of), Some("match" | "xfade"));
+        if holds_branches(form) || matches!(tree.head(form), Some("defrecord" | "defenum")) {
+            return true;
         }
+        if let Some(outer) = outer
+            && tree.square(form).is_some()
+        {
+            return match tree.head(outer) {
+                // To the model the names of a `defnative` hide nothing in it.
+                Some("defop") => {
+                    let last = tree.children(outer).last();
+                    last.and_then(|&body| tree.head(body)) != Some(CODE)
+                }
+                Some("fn" | "let" | "for-each") => true,
+                // An entry of an island or of a device, or a parameter of a method.
+                _ => false,
+            };
+        }
+        // A pattern, with all that lies in it.
+        let mut around = std::iter::successors(Some(node), |&of| tree.parent(of));
+        around.any(|part| {
+            let branch = tree.parent(part);
+            branch.is_some_and(|branch| {
+                tree.children(branch).first() == Some(&part)
+                    && tree.parent(branch).is_some_and(holds_branches)
+            })
+        })
     }
 }

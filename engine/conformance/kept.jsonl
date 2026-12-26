@@ -3139,3 +3139,5 @@
 ["(defnative f [(x Float)] -> (List (List Float)) :crate \"a\" :symbol \"f\" :domain :gpu)\n1", "numbers in lists of lists from the GPU (NATIVE-49, #876)"]
 ["(defisland i :tick 60 :out [(defnative Int :init 0)] (send 1 -> defnative))\n(port i defnative)", "a port of the name defnative (#876)"]
 ["(definterface M [t] (l [(x t)] -> Float))\n(instance M Float (l [x] (first! (for-each [k [1.0 2.0]] (if (< k (if (entered?) 1.0 2.0)) 1.0 2.0)))))\n1", "an (entered?) of an element in a method, which the model finds twice (PURE-22, #876)"]
+["(let [v (for-each [k l] (prev k 0.0)) l [1.0 2.0]] 1)", "the length of a list that a let binds later (COLL-66, LET-03)"]
+["(defnative f [(x (defnative g [(x Float)] -> Float :crate \"a\" :symbol \"f\"))] -> Float :crate \"a\" :symbol \"f\")\n1", "a defnative where a type stands (#876)"]
