@@ -1116,7 +1116,7 @@ def code_at(places, side, read=lambda node, body: node):
                  + [(call.path, place_beside(p, call.path) + (AT,) + defop.path) for call, defop in operator_calls(facts) if lies_in(call.path, written(p))]
                  + [(use.path, place) for use, place in instances_taken(p, side.program) if is_call(use)])
         return [(call, place) for call, place in found if not comes_again(place, side)]
-    return Code(places, lambda p: text_of(read(side.nodes[written(p)], place_beside(p, ()))), calls, side.program, lambda p: beside_calls(p, side))
+    return Code(places, lambda p: as_code(read(side.nodes[written(p)], place_beside(p, ()))), calls, side.program, lambda p: beside_calls(p, side))
 
 
 def changed(cell, there, p):

@@ -28,7 +28,9 @@ Welchen Namen ein Wort meint, hängt an seiner Stelle im Aufruf, und in einer Ke
 
 Nicht umgeschrieben werden die Wörter, die keinen Namen eines Moduls nennen: das Feld eines Records oder eines Payloads, der Name einer Island, eines Ports, eines Controls und einer Deklaration, ein Ziel hinter `->` und alles in `module` und `use`. Ein Wort, das ein `let`, ein Parameter oder ein Muster bindet, schreibt der Leser im ganzen Modul gleich um; so bleibt die Bindung, was sie war ([[LET-08]]).
 
-Ein Wort mit dem Vorsatz eines Moduls der Bibliothek schreibt der Leser auf den Namen der Bibliothek um und merkt es ihm an (`OfLibrary` in [[10-reading]]): `x/pi` wird zu einem `pi`, das kein `let`, kein Parameter und kein `defop` des Programms verdeckt ([[MOD-21]]).
+Ein Wort mit Vorsatz, das einen Namen meint, schreibt der Leser auf ihn um und merkt es ihm an (`Prefixed` in [[10-reading]]): `x/pi` wird zu einem `pi`, das kein `let` und kein Parameter verdeckt ([[MOD-21]]). Welcher Vorsatz es war, sieht danach niemand mehr. Wo ein Swap oder [[PREV-04]] Texte vergleicht, sind `pi` und `x/pi` zwei Texte, denn dort kann `pi` etwas anderes meinen.
+
+Heißt eine Definition wie ein Name der Bibliothek oder einer, den die Sprache gibt, bekommt sie die Nummer auch in einem Programm aus einem Modul: Der eigene `max` heißt im Programm `max{0}`, und so meint `c/max` weiter den `max` der Bibliothek ([[DEFOP-08]], [[MOD-30]]). Der Name einer Kernform bleibt, wie er ist ([[LET-10]]).
 
 ```python
 SEPARATOR = ';; ---'
@@ -161,10 +163,11 @@ def public(module, unique=False):
 
 def in_program(module, name, kind, many):
     """The name of a definition in a program of more than one module: with the number of its module in braces, as
-    well as a type, a case or an interface that has the name of one of the library or of a function, which it hides
-    (MOD-30), or of one of the language, from which the checker tells it by the number (MOD-31). An island and a
-    declaration keep their names (MOD-15), and so does what has the name of a core form (LET-10)."""
-    hides = kind in ('type', 'case', 'interface') and (name in LIBRARY_NAMES or given(name) and not name[:1].isupper())
+    well as one that has the name of one of the library or of a function, which it hides (DEFOP-08, MOD-30) but where
+    a prefix stands before it (MOD-21), or a type, a case or an interface that has one of the language, from which the
+    checker tells it by the number (MOD-31). An island and a declaration keep their names (MOD-15), and so does what
+    has the name of a core form (LET-10)."""
+    hides = name in LIBRARY_NAMES or given(name) and (kind in ('defop', 'method') or not name[:1].isupper())
     return name if kind in UNIQUE or name in CORE_FORMS or not (many or hides) else f'{name}{{{module.index}}}'
 
 
@@ -424,8 +427,7 @@ def in_names(s, m, program, forced):
         new, code = meaning(first, s, m, program, len(program) > 1)
         if code is not None:
             forced.append((code, place, first, m))
-        library = code is None and is_prefixed(first) and first.partition('/')[0] in s.library
-        return (OfLibrary if library else Atom)(new + dot + rest, atom.line)
+        return (Prefixed if code is None and is_prefixed(first) and new != first else Atom)(new + dot + rest, atom.line)
 
     def keep(atom, place, target=False, sure=True):
         """An island or a declaration with a prefix: that of the module :as names (MOD-21), if :only does not leave it
@@ -443,6 +445,13 @@ def in_names(s, m, program, forced):
         return atom
     prefixed = {f'{x}/{n}' for x, u in s.prefixed.items() if u is not None for n in public(u)}
     return rename, keep, {*s.own, *s.brought, *prefixed}
+
+
+def keep_outside(trees, env):
+    env.values[OUTSIDE] = Env(dict(env.values), dict(env.places))
+
+
+DEFINED.append(keep_outside)         # after what the definitions define
 
 
 NAMELESS = []             # functions(defop, owned) -> True for a defop whose name is no name, so that no rule of this chapter holds for it (84-own-signs); owned(word) says whether a word for a type means a record or an enum of the program

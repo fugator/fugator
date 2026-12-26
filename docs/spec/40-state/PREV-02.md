@@ -54,8 +54,8 @@ def cell_of(node, env):
     without a name the cell belongs to the prev itself."""
     target = node.items[1]
     name = target.text.split('.')[0] if is_name(target) or begins_with_name(target) else None
-    if name in env.places and not isinstance(target, OfLibrary):
-        return env.places[name], name
+    if name and bound(target, env):
+        return where_meant(target, env).places[name], name
     return node.path, None
 
 

@@ -90,7 +90,7 @@ True
 ```python
 def same_program(before, after):
     """Did nothing happen between two ticks, or a swap to a version that says the same (ZS-26)?"""
-    return [text_of(t) for t in before.islands.trees] == [text_of(t) for t in after.islands.trees]
+    return [as_code(t) for t in before.islands.trees] == [as_code(t) for t in after.islands.trees]
 
 
 def over_a_swap(runs, voices, kept):

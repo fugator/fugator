@@ -249,7 +249,9 @@ def begins_with_name(node):
 def resolve(atom, scope, owner, in_prev=False):
     """Which binding a name means; the binding forms say how (chapter 30)."""
     name = atom.text.split('.')[0]                   # of a field path, the name before its first point (LET-07)
-    for lookup in () if isinstance(atom, OfLibrary) else LOOKUPS:
+    if isinstance(atom, Prefixed):
+        scope = tuple(frame for frame in scope if not frame.bindings)        # the definitions; nothing that a form binds (MOD-21)
+    for lookup in LOOKUPS:
         found = lookup(name, scope, in_prev)
         if found is not None:
             return Use(name, atom.line, found[0], found[1], in_prev, owner, atom.path)
@@ -299,7 +301,7 @@ def facts_of(trees):
     return gather(trees)
 ```
 
-Ein Name kann gelten, ohne dass das Programm ihn bindet: die eingebauten Operatoren und Werte, die kern 1.3 beim Namen nennt, die Fälle `Ok`, `Err`, `Some` und `None` (kern 2 Nr. 4) und die Namen der Bibliothek. Bindet ein `let` denselben Namen, verdeckt die Bindung ihn im ganzen `let` ([[LET-08]]). Einen Namen, der mit dem Vorsatz eines Moduls der Bibliothek dasteht, verdeckt nichts ([[MOD-21]], [[MOD-24]]); dem Baum sieht man ihn an (`OfLibrary` in [[10-reading]]).
+Ein Name kann gelten, ohne dass das Programm ihn bindet: die eingebauten Operatoren und Werte, die kern 1.3 beim Namen nennt, die Fälle `Ok`, `Err`, `Some` und `None` (kern 2 Nr. 4) und die Namen der Bibliothek. Bindet ein `let` denselben Namen, verdeckt die Bindung ihn im ganzen `let` ([[LET-08]]). Einen Namen mit Vorsatz bindet nichts ([[MOD-24]]), also verdeckt ihn auch nichts, was eine Form bindet ([[MOD-21]]): Der Prüfer (`resolve`) und das Rechnen (`where_meant`) suchen ihn nur unter dem, was die Definitionen geben. Dem Baum sieht man ihn an (`Prefixed` in [[10-reading]]).
 
 Am Kopf eines Aufrufs meint der Name einer der siebzehn Kernformen aus kern 1.1 immer die Form, denn kein Programm darf ihn binden ([[LET-10]]). Das Modell kennt sie alle. Jeder andere Kopf ist ein Name wie jeder andere, auch der Kopf einer Umschreibung wie `every` und ein eingebauter Name wie `entered?`, die das Modell als Form liest: Verdeckt ihn eine Bindung in Sicht, ist der Aufruf der Aufruf ihres Werts ([[LET-08]], [[LET-11]]).
 
@@ -938,9 +940,17 @@ def kept_in(cell, value, run):
     return value if isinstance(value, NoValue) else GUARD['kept'](cell, value, run)
 
 
+OUTSIDE = '{outside}'         # what the definitions give; no word carries a curly bracket (READ-01)
+
+
+def where_meant(atom, env):
+    """The environment that says what this name means: behind a prefix that of the definitions (MOD-21)."""
+    return env.values.get(OUTSIDE, env) if isinstance(atom, Prefixed) else env
+
+
 def bound(atom, env):
-    """Does a binding say what this name means here, of a field path the one before its first point?"""
-    return not isinstance(atom, OfLibrary) and atom.text.split('.')[0] in env.places
+    """Does the program say what this name means here, of a field path the one before its first point?"""
+    return atom.text.split('.')[0] in where_meant(atom, env).places
 
 
 def form_here(node, env):
@@ -1017,8 +1027,9 @@ def value_at(node, env, run):
 def value_of_name(node, env, called, run):
     """The value of a name, or of a field path after it, at the place where it stands."""
     name, *path = node.text.split('.')
-    if name in env.values and not isinstance(node, OfLibrary):
-        value = env.values[name]
+    values = where_meant(node, env).values
+    if name in values:
+        value = values[name]
     else:                                                 # a name the language gives and no let binds
         assert name in NAMES, f'{name} has no value here; the checker must reject this or stop'
         value = NAMES[name](node, run)

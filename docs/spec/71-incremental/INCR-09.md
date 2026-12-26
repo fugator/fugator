@@ -262,6 +262,18 @@ L S L S  (fold 0 [1 2 4] (fn [a x] (+ a x)))
 L S L S  [1 2 4]
 ```
 
+Ebenso ein Name, der danach mit Vorsatz dasteht: `pi` war hier das Element, `x/pi` ist die Zahl der Bibliothek ([[MOD-21]]); der Bericht zeigt den Namen, wie der Leser ihn umgeschrieben hat:
+
+```pycon
+>>> report('''(use core :as x)
+... (for-each [pi [1.0 2.0]] pi)
+... ;; === swap 2
+... (use core :as x)
+... (for-each [pi [1.0 2.0]] x/pi)''')
+L S L S  (for-each [pi [1.0 2.0]] pi)
+L S S S  [1.0 2.0]
+```
+
 Ein Literal ändert sich auch, wo sein Text bleibt: Wird durch den Swap ein `Float` erwartet, ist die `1` 1.0 ([[NUM-08]]), und der `fold` läuft:
 
 ```fuga clean value=3,3,3.0,3.0
@@ -393,8 +405,8 @@ def code_of(trees, path):
 
     def text(p):
         node = node_at(trees, written(p))
-        return (text_of(node), [types.get(n.path) for n in nodes_in(node) if is_number(n)],
-                [text_of(declared[name]) for n in nodes_in(node) for x in names_asked(n, facts) if not bound_here(x, facts)
+        return (as_code(node), [types.get(n.path) for n in nodes_in(node) if is_number(n)],
+                [as_code(declared[name]) for n in nodes_in(node) for x in names_asked(n, facts) if not bound_here(x, facts)
                  for name in [text_of(x).partition('.')[0]] if name in declared])      # of a part of a Timeline, the Timeline
 
     def calls(p):

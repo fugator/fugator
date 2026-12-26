@@ -5,7 +5,7 @@ title: "x/name meint name aus dem Modul mit :as x"
 status: decided
 decisions:
   - "[[ADR-0073]]"
-implementation: "`meaning` in [[70-modules]] schreibt `x/name` auf den Namen von `name` aus dem Modul unter `x` um; ist es eines der Bibliothek, als `OfLibrary` ([[10-reading]]), das nichts verdeckt"
+implementation: "`meaning` in [[70-modules]] schreibt `x/name` auf den Namen von `name` aus dem Modul unter `x` um, als `Prefixed` ([[10-reading]]), das nichts verdeckt, was eine Form bindet"
 ---
 # MOD-21 x/name meint name aus dem Modul mit :as x
 
@@ -68,11 +68,84 @@ Was im Programm `pi` oder `max` heißt, ändert daran nichts. Ein `let` und ein 
 (f 1)
 ```
 
+Ebenso ein Name, den ein Muster oder ein `for-each` bindet:
+
+```fuga clean value=[4.141592979431152|5.141592979431152]
+(use core :as x)
+(match (Some 3)
+  ((Some pi) (for-each [pi [1.0 2.0]] (+ pi x/pi)))
+  (_ [0.0]))
+```
+
+Ebenso ein Fall und ein Record, die ein Modul der Bibliothek gibt:
+
+```fuga clean value=60
+(use input :as in)
+(let [NoteOn 3]
+  (match (in/NoteOn (* 20 NoteOn) 1.0)
+    ((in/NoteOn n s) n)
+    ((in/NoteOff n) 0)))
+```
+
+```fuga clean value=4
+(use input :as in)
+(let [TouchPoint 4
+      p (in/TouchPoint :id TouchPoint :pos (vec2 0.0 0.0))]
+  p.id)
+```
+
+Und ein Name aus einem Modul des Programms:
+
+```fuga clean value=2.0
+(module haupt)
+(use fx :as x)
+(let [glow (fn [a] 5.0)] (x/glow 1.0))
+;; ---
+(module fx)
+(defop glow [(a Float)] -> Float (+ a 1.0))
+```
+
 Auch ein `prev` über einen solchen Namen liest nicht die Zelle des eigenen:
 
 ```fuga clean open=time-values
 (use core :as x)
 (let [pi 5.0] (prev x/pi 1.0))
+```
+
+Steht nach einem Swap `x/pi`, wo vorher das eigene `pi` stand, ist der Text ein anderer. Ein `every-when`-Körper ist damit geändert ([[EVERY-20]]) und läuft in Tick 3, und was stand, wird neu gerechnet ([[INCR-09]]):
+
+```fuga clean value=5.0,5.0,3.1415927410125732,3.1415927410125732
+(use core :as x)
+(let [t (+ (prev t 0) 1) pi 5.0]
+  (every-when (= t 1) pi))
+;; === swap 2
+(use core :as x)
+(let [t (+ (prev t 0) 1) pi 5.0]
+  (every-when (= t 1) x/pi))
+```
+
+Ändert sich der Text nicht, läuft er nicht, auch wenn das eigene `pi` geht:
+
+```fuga clean value=4.141592979431152,4.141592979431152,4.141592979431152,4.141592979431152
+(use core :as x)
+(let [t (+ (prev t 0) 1) pi 5.0]
+  (every-when (= t 1) (+ (float t) x/pi)))
+;; === swap 2
+(use core :as x)
+(let [t (+ (prev t 0) 1)]
+  (every-when (= t 1) (+ (float t) x/pi)))
+```
+
+Ebenso ist die Handlung eines Ablaufs eine neue, und er führt sie aus ([[STEP-55]]):
+
+```fuga clean effects=5.0->p,3.1415927410125732->p,-,2.0->p,-
+(use core :as x)
+(let [pi 5.0]
+  (sequence (send pi -> p) (wait 0.05) (send 2.0 -> p)))
+;; === swap 1
+(use core :as x)
+(let [pi 5.0]
+  (sequence (together (send x/pi -> p) (wait 0.05)) (send 2.0 -> p)))
 ```
 
 Und ein eigener `defop` verdeckt den Namen der Bibliothek, wie er ohne Vorsatz dasteht ([[DEFOP-08]]), nicht den mit Vorsatz, ob das Programm ein Modul hat oder mehrere:

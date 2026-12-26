@@ -51,6 +51,14 @@ Ebenso ein Name aus kern 1.3, den das Modell als Form liest:
 (entered?)
 ```
 
+Auch wo ein benannter Parameter heißt wie der `defop`; im Körper meint der Name dann den Parameter ([[DEFOP-09]]):
+
+```fuga clean value=8
+(defop max [(a Int)] -> Int (+ a 1))
+(defop f [:max (max Int :default 3)] -> Int max)
+(+ (f :max (max 4)) (f))
+```
+
 Mit [[LET-11]] gilt das auch für die Köpfe der Umschreibungen, `try` und `frame`:
 
 ```fuga clean value=3
