@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use crate::library::{ERR, Generic, OK, Vector};
+use crate::library::{ERR, Generic, OK, Spatial, Vector};
 use crate::scope::{Declared, Defined, Parts};
 use crate::{Events, Step, Texels, Value};
 
@@ -65,7 +65,7 @@ impl Declared {
     }
 
     /// Whether this value has the type, and a port of an island carries it where the model looks at it: it does not
-    /// know the types of keywords and ids there, nor the records of the library.
+    /// know the types of keywords and ids there, nor the records of `79-poses`.
     pub(crate) fn is_carried(&self, value: &Value, types: &[Defined]) -> bool {
         self.has_the_value(value, types, true)
     }
@@ -74,7 +74,10 @@ impl Declared {
     fn has_the_value(&self, value: &Value, types: &[Defined], at_a_port: bool) -> bool {
         let is_unknown = match self {
             Declared::Keyword | Declared::Id => true,
-            Declared::Named(k) => types[*k].node.is_none(),
+            Declared::Named(k) => {
+                let of = &types[*k];
+                of.node.is_none() && Spatial::named(&of.names.name).is_some()
+            }
             _ => false,
         };
         if at_a_port && is_unknown {

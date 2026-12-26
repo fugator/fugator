@@ -349,8 +349,10 @@ impl<'t> Walk<'t, '_, '_> {
         // At a call of the value of a name that name comes first, wherever it is bound.
         let is_applied = matches!(self.scoped.roles[at.1], Role::Apply(_));
         let from = usize::from(is_applied).min(needs.len());
-        // A formula says what it reads in the order of the text.
-        if self.known_formula(at.1, active.len()).is_none() {
+        // A formula says what it reads in the order of the text, and so does a function what it uses from outside.
+        let is_in_order = matches!(self.scoped.roles[at.1], Role::Fn { .. })
+            || self.known_formula(at.1, active.len()).is_some();
+        if !is_in_order {
             needs[from..].sort_by_key(|task| task.at.1);
         }
         let mut why = vec![None; active.len()];

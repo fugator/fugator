@@ -766,6 +766,12 @@ impl<'v> Swap<'v, '_> {
                 return Ok(false);
             }
         }
+        // An `every-when` that has no value holds nothing whose type could change (SWAP-11).
+        if let (Of::Form(node), None) = (of, column)
+            && let Role::EveryWhen { .. } = self.versions[OLD].side.scoped.roles[node]
+        {
+            return Ok(true);
+        }
         let same = self.same_type(nodes, pair.varied);
         if let (Err(SHAPES), true) = (same, side != Side::Here) {
             let sides = self.versions.each_ref().map(|of| of.side);
