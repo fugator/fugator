@@ -441,7 +441,8 @@ the devices say themselves which one it is, as `device`. The reasons are:
 - `a hold-when at a swap` (#827): a swap that puts one `hold-when` or `try` with `:hold` around another, or takes it
   away (SWAP-53);
 - `structure` (#874): a swap where a form could go to two places, by whether a literal counts there, which no rule says
-  (SWAP-27): the engine stops also where that form holds no state and nothing asks for its place;
+  (SWAP-27). The model stops there as well, but not where one of the literals stands behind a `:resize`: it gives what
+  stands there no type;
 - `fn-flow` (#863): a function that comes out of a form over a collection;
 - `tick-rate beyond binary32` (#452): the reciprocal of ISLAND-30 is no number a `Float` can hold (NUM-02),
   as at `:tick 165`, and the model gives it in 64 bits;
