@@ -967,7 +967,7 @@ def not_free_of_environment(facts):
         for m, params, body in methods:
             sites = [(line, f'{what} in Zeile {line}') for line, what in cells_in_body(m, facts)]
             sites += [(e.line, f'(entered?) in Zeile {e.line}') for e in facts.notes.get('entered', [])
-                      if lies_in(e.path, m.path) and not branch_between(m, e, facts)]
+                      if lies_in(e.path, m.path) and not branch_between(m, e, facts) and not element_between(m, e)]    # else it is among the cells
             sites += [(line, f'{what} in Zeile {line}') for line, path, what in readings(facts) if lies_in(path, m.path)]
             for use, defop in operator_names(facts):
                 what = way_to_cell(defop, facts) or way_to_read(defop, facts)

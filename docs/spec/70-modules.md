@@ -279,7 +279,18 @@ def no_calls(node, taken=()):
     return {(i, j) for i, j, e in island_entries(node)} if head == 'defisland' or is_declaration(node) else set()
 
 
-NO_CALLS.append(no_calls)
+def in_patterns(node):
+    """The same for each part of the pattern that begins a branch."""
+    branches = no_calls(node) if is_form(node, 'match') or is_form(node, 'xfade') else ()
+    return {(i, 0, *p) for i, in branches for pattern in getattr(node.items[i], 'items', ())[:1] for p in places_under(pattern)}
+
+
+def places_under(node):
+    """The place of a node, counted from it, and of everything in it."""
+    return [(), *((k, *p) for k, item in enumerate(getattr(node, 'items', ())) for p in places_under(item))]
+
+
+NO_CALLS.extend([no_calls, in_patterns])
 
 
 def kept(node, taken):
