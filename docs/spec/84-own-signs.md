@@ -70,9 +70,9 @@ def called(node, steps):
     names = {k: steps.get((node.path, k)) for k in range(first, len(items) + 1)}
     if not any(names.values()):
         return Seq(node.open, items, node.line, node.path)
-    value = items[1]
+    sign, value = items[:2]
     for k, name in names.items():
-        head = items[0] if name is None else Atom(name, items[0].line, items[0].path)
+        head = sign if name is None else Atom(name, sign.line, sign.path)
         value = Seq(node.open, (head, value) + items[2:k][-1:], node.line, node.path)
     return value
 

@@ -167,6 +167,14 @@ Und ein eigener `defop` verdeckt den Namen der Bibliothek, wie er ohne Vorsatz d
 (defop nichts [] -> Int 1)
 ```
 
+Auch der Prüfer hält die beiden auseinander, hier an ihren Parametern:
+
+```fuga clean value=2
+(use core :as c)
+(defop max [(t String)] -> Int 0)
+(+ (max "a") (c/max 1 2))
+```
+
 Ein eigenes Rechenzeichen ist kein Name ([[SIGN-02]]); welches ein Aufruf meint, sagen die Typen seiner Werte ([[SIGN-05]]), auch mit Vorsatz:
 
 ```fuga clean value=1.0

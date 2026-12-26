@@ -249,8 +249,8 @@ def begins_with_name(node):
 def resolve(atom, scope, owner, in_prev=False):
     """Which binding a name means; the binding forms say how (chapter 30)."""
     name = atom.text.split('.')[0]                   # of a field path, the name before its first point (LET-07)
-    if isinstance(atom, Prefixed):
-        scope = tuple(frame for frame in scope if not frame.bindings and (frame.of_types or not isinstance(atom, OfLibrary)))    # no form hides it (MOD-21)
+    if isinstance(atom, OfLibrary):
+        scope = ()                                   # nothing that the program names hides it (MOD-21)
     for lookup in LOOKUPS:
         found = lookup(name, scope, in_prev)
         if found is not None:

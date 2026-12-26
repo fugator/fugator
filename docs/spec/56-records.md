@@ -121,7 +121,6 @@ class TypeNames(Frame):
     """The records and the cases of the program: their names hold in the whole program (N17); no let binds them,
     so lookup_let passes them by, as it passes the defops by (52-defop)."""
     defined: list = field(default_factory=list)
-    of_types = True
 
 
 def type_names(trees):
