@@ -522,6 +522,8 @@ impl<'t> Walk<'t, '_, '_> {
         let mut stands = visit.stays.take().expect("it is known by now");
         let mut ended = visit.lanes.clone();
         off(&mut ended, &stands);
+        // Before a branch that is missing it comes to the value again, and what that does has happened (STEP-30).
+        self.take_back(&visit, &before);
         if ended.contains(&true) {
             let lost = self.take_branches(at, running, visit.node, &ended)?;
             for lane in on(&lost) {
@@ -530,7 +532,6 @@ impl<'t> Walk<'t, '_, '_> {
             }
             off(&mut ended, &lost);
         }
-        self.take_back(&visit, &before);
         let left: Vec<bool> = ended.iter().zip(&before).map(|(&a, &b)| a || b).collect();
         self.leave_behind(place, visit.callee, &left, visit.before);
         for lane in on(&before) {

@@ -6,9 +6,11 @@ use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
 use fugator::shown::readable_value;
+use fugator::unfinished::{Unfinished, unfinished};
 use fugator::{Finding, Outcome, Place, Program, Recording, run};
 
-/// Programs with values and effects, with findings beside values, with errors, and with a stop.
+/// Programs with values and effects, with findings beside values, with errors, with a stop, and with something unfinished
+/// beside each of these.
 const PROGRAMS: &[&str] = &[
     "(let [n (+ (prev n 0) 1)] n)",
     "(send 1.5 -> somewhere)\n(send 2 -> elsewhere)",
@@ -17,6 +19,10 @@ const PROGRAMS: &[&str] = &[
     "(",
     "(foo 1)",
     "",
+    "(let [a _\n b 2]\n (send (+ a 1) -> somewhere) b)",
+    "(defenum Light (On) (Off))\n(match (On) ((On) 1))",
+    "(+ _\n (if 1 _ 2))",
+    "(foo _)",
 ];
 
 fn fugator(args: &[&str], input: &str) -> Output {
@@ -34,13 +40,18 @@ fn fugator(args: &[&str], input: &str) -> Output {
     child.wait_with_output().expect("the command ends")
 }
 
-/// What the engine says to a program, as the command writes it down: a line for each finding, then one
-/// for each tick with its value and its effects in their order, or one for the reason to stop with its place.
+/// What the engine says to a program, as the command writes it down: a line for each finding and for each thing that is
+/// unfinished (HOLE-02), then one for each tick with its value and its effects in their order, or one for the reason to
+/// stop with its place.
 fn lines(program: &str, ticks: usize) -> Vec<String> {
     let outcome = run(&Program::new(program), &Recording::of_block(program, ticks));
     let of = |findings: &[Finding]| -> Vec<String> {
         let line = |f: &Finding| format!("finding  {} line {}", f.code, f.line);
-        findings.iter().map(line).collect()
+        let unfinished = unfinished(&Program::new(program)).unwrap_or_default();
+        let lacks = unfinished
+            .iter()
+            .map(|Unfinished { line, what }| format!("unfinished  line {line}: {what}"));
+        findings.iter().map(line).chain(lacks).collect()
     };
     match outcome {
         Outcome::Error { findings } => of(&findings),
@@ -93,6 +104,12 @@ fn the_programs_have_answers_of_every_sort() {
         |o| matches!(o, Outcome::Values { ticks, .. } if ticks.iter().any(|t| t.effects.len() > 1)),
     );
     any(|o| matches!(o, Outcome::Values { ticks, .. } if ticks.iter().any(|t| t.value.is_none())));
+    let with_holes = PROGRAMS.iter().zip(&outcomes);
+    let with_holes = with_holes.filter(|(p, _)| p.contains('_')).map(|of| of.1);
+    let any = |of: fn(&Outcome) -> bool| assert!(with_holes.clone().any(of), "{outcomes:?}");
+    any(|o| matches!(o, Outcome::Error { .. }));
+    any(|o| matches!(o, Outcome::Stop { .. }));
+    any(|o| matches!(o, Outcome::Values { .. }));
 }
 
 #[test]

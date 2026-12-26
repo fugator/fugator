@@ -24,6 +24,8 @@ pub struct Picture {
 
 /// Why a value is no picture that is no raster, which the value shows by itself.
 pub(crate) const NO_RASTER: &str = "the value is no raster";
+/// The same where there is no value, as the program has none or it is lacking in this tick.
+pub(crate) const NO_VALUE: &str = "the program has no value";
 
 impl Picture {
     /// The picture that a value is, which stays as it is. [`Picture::try_from`] copies nothing.
