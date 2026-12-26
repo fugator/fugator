@@ -802,7 +802,7 @@ def types_of(trees):
     return {place: name for typed in TYPED for place, name in typed(trees).items()}
 ```
 
-Ein Teil des Programms kann an mehreren Stellen rechnen: der Körper eines `defop` an jeder Stelle, die ihn aufruft ([[52-defop]]). Jede solche Instanz liegt an einem eigenen Ort, und ihre Zellen liegen in ihr. Ihr Ort ist der Ort der Stelle, dann `AT`, dann der Ort, an dem der Teil geschrieben steht. Was am geschriebenen Programm hängt und nicht an der Instanz, fragt nach dem geschriebenen Ort ([[FN-06]]).
+Ein Teil des Programms kann an mehreren Stellen rechnen: der Körper eines `defop` an jeder Stelle, die ihn aufruft ([[52-defop]]). Jede solche Instanz liegt an einem eigenen Ort, und ihre Zellen liegen in ihr. Ihr Ort ist der Ort der Stelle, dann `AT`, dann der Ort, an dem der Teil geschrieben steht. Was am geschriebenen Programm hängt und nicht an der Instanz, fragt nach dem geschriebenen Ort ([[FN-06]]). Der Weg zu einer Instanz ist ihr Ort, Aufruf für Aufruf; nur in einer Rekursion ist er länger ([[DEFOP-03]]).
 
 ```python
 AT = 'at'                 # no child has this way: an instance lies at the place of its call, then AT, then its written place
@@ -811,6 +811,22 @@ AT = 'at'                 # no child has this way: an instance lies at the place
 def written(path):
     """The place as it is written: in an instance, what comes after the last AT."""
     return path[len(path) - path[::-1].index(AT):] if AT in path else path
+
+
+class Again(str):
+    """The step AT into an instance. It is the same step to everyone who asks for a place; only it knows the call it comes
+    from, which does not lie in front of it where the instance computes at the place of one around it (DEFOP-03)."""
+
+
+def way_to(path):
+    """The way to this place in the run, from outside in: the place of every call and of every element on it, each in the
+    instance it lies in, and last the place itself."""
+    parts = []
+    while AT in path:
+        parts.append(written(path))
+        step = -len(parts[-1]) - 1
+        path = getattr(path[step], 'call', path[:step])
+    return [path, *reversed(parts)]
 ```
 
 ![[TICK-01]]
