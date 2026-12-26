@@ -491,6 +491,14 @@ def has(interface, whole, node, t):
     return False
 
 
+def again_once_known(check, whole, t):
+    """A pair may have an interface as long as nothing says what a part of it is (DATA-07): the check runs again once
+    something says it."""
+    waits = open_vars(whole)
+    if waits:
+        t.soon(check, lambda: any(not isinstance(seen(v, t), Var) for v in waits))
+
+
 def named_in_where(interface, whole, node, t):
     """Whether the defop the node stands in names the interface for this type variable in its :where, as written."""
     return any(lies_in(node.path, d.path) and any(i.text == interface and v.text == whole.name

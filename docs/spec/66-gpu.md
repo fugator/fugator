@@ -109,7 +109,7 @@ def shown(node, facts):
     typ = final_type(node, typing(facts))
     if shape(typ):
         return dict(zip(RASTERS, (0, 2, 3)))[typ.name]
-    return 'pool' if getattr(typ, 'name', '') == 'Pool' and collection_kind(node, facts) == 'gpu-pool' else None
+    return 'pool' if pool_kind(node, facts) == 'gpu-pool' else None
 
 
 def shows_raster(node, facts):
@@ -745,9 +745,14 @@ def runs_from(function, facts):
     return places
 
 
+def pools_in_each(node, facts):
+    """The kinds of the pools a for-each runs over, None for a collection that is none."""
+    return [pool_kind(c, facts) for name, c in each_parts(node)[0]]
+
+
 def pool_bodies(facts):
     """The body of a for-each over a pool on the GPU is a GPU body (GPU-05)."""
-    return [b for node in facts.notes.get('for-eachs', []) if kinds_in(node, facts)[0] == 'gpu-pool' for b in each_parts(node)[2]]
+    return [b for node in facts.notes.get('for-eachs', []) if pools_in_each(node, facts)[0] == 'gpu-pool' for b in each_parts(node)[2]]
 
 
 GPU_BODIES.append(pool_bodies)
@@ -768,6 +773,8 @@ IN_GPU_BODY.append(lambda node, facts: any(form.items[0].text == 'fn' and not_ch
 ![[GPU-10]]
 
 ![[GPU-11]]
+
+![[GPU-89]]
 
 ![[GPU-12]]
 
