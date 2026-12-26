@@ -124,9 +124,15 @@ def hash_typed(head, node, t, least):
     args = library_types(head, node, t, least, None)
 
     def check(a, item):
-        if not has('Hash', seen(a, t), node, t):
-            t.report('E-TYP-09', t.origin(item).line, f'{head} mit {show_type(seen(a, t))}')
-            t.give_up(a)                                  # TYPE-20
+        whole, inside = seen(a, t), in_a_body(seen(a, t))
+        if not isinstance(inside, Var) and not has('Hash', whole, node, t):
+            text = f'{head} mit {show_type(whole)}'
+            if has('Hash', inside, node, t):
+                t.sides.append((item, text, 'E-TYP-09'))       # only on the top level it is one (GPU-79)
+            else:
+                t.report('E-TYP-09', t.origin(item).line, text)
+                t.give_up(a)                              # TYPE-20
+        again_once_known(lambda: check(a, item), a, t)
     for a, item in zip(args or (), node.items[1:]):
         t.known(a, lambda a=a, item=item: check(a, item))
     return ALWAYS[head]

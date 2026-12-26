@@ -53,6 +53,18 @@ Hat das Raster einen Record als Texel, gilt dessen Instanz, auch eine eigene. Hi
   m.bild.n)
 ```
 
+Ebenso bei einem Texel auf der GPU: Was die eigene Instanz gibt, liegt wieder dort:
+
+```fuga clean value=gpu[(Aus)] size=2x1
+(defenum Schalter (An) (Aus))
+(instance Lerp Schalter (lerp [a b w] (match a ((An) b) ((Aus) a))))
+(defrecord Pult (s (GpuValue Schalter)))
+(derive Lerp Pult)
+(let [p (Pult :s (texel (fill (rel 1.0) (Aus)) (ivec2 0 0)))
+      m (lerp p p 0.5)]
+  m.s)
+```
+
 Eine Instanz für das Raster selbst geht vor, wie in [[FADE-52]]:
 
 ```fuga clean value=2x1[1.0;1.0] size=2x1

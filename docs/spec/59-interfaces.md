@@ -491,6 +491,14 @@ def has(interface, whole, node, t):
     return False
 
 
+def again_once_known(check, whole, t):
+    """A pair may have an interface as long as nothing says what a part of it is (DATA-07): the check runs again once
+    something says it."""
+    waits = open_vars(whole)
+    if waits:
+        t.soon(check, lambda: any(not isinstance(seen(v, t), Var) for v in waits))
+
+
 def named_in_where(interface, whole, node, t):
     """Whether the defop the node stands in names the interface for this type variable in its :where, as written."""
     return any(lies_in(node.path, d.path) and any(i.text == interface and v.text == whole.name
@@ -574,15 +582,13 @@ def where_holds(interface, typ, node, t):
                 if lies_in(node.path, d.path) and not named_in_where(interface, whole, node, t):
                     wants_where(interface, whole, d, t)
         elif not has_instance(whole):
-            lacking = f'es gibt keine Instanz ({interface} {show_type(whole)})'
+            lacking, inside = f'es gibt keine Instanz ({interface} {show_type(whole)})', has_instance(in_a_body(whole))
             if interface == 'Lerp' and shape(whole):
                 where_holds(interface, whole.args[0], node, t)          # that of the texels is enough (FADE-52)
-            elif shape(whole) == 'GpuValue' and has_instance(seen(whole.args[0], t)):
-                t.sides.append((node, lacking, 'E-TYP-12'))              # in a GPU body it is the same type (GPU-79)
-            elif has_instance(whole) is None:
+            elif not inside and has_instance(whole) is None:
                 leave_open(t.facts, 'library', f'{interface} an {show_type(whole)} in Zeile {node.line}')
             else:
-                t.report('E-TYP-12', node.line, lacking)
+                t.lacking(lacking, node, inside)
 
     def has_instance(whole):
         """None where only the library knows."""
@@ -698,6 +704,13 @@ def instances_in(trees):
     return uses | {call: types for call, types in second.items() if types is not None}, facts.notes.get('instance-of', {}), facts.notes.get('interface-sigs', {}), asks
 
 
+def instance_for(interface, typ, table):
+    """The instance the program writes for this type, or None. In a GPU body a value on the GPU counts as its texel, as a part of
+    another type too (GPU-79); on the top level the checker reports a type that has only that one (where_holds), save a raster, which mixes texel by texel
+    (interpolated)."""
+    return table.get((interface, show_type(typ)), table.get((interface, show_type(in_a_body(typ)))))
+
+
 def named_there(node):
     """The name at a use: the head of a call, or the name as a value."""
     return node.items[0] if is_call(node) else node
@@ -715,12 +728,10 @@ def lifted_calls(trees):
 def types_at(path, trees):
     """What the type variables stand for around a place in the run: each call on the way from main to the place fixed
     those of what it calls (Z4), and the type variables of a defop stand for what its call gave."""
-    uses, parts, bindings = instances_in(trees)[0], [[]], {}
-    for k in path:
-        parts[-1:] = [parts[-1], []] if k == AT else [parts[-1] + [k]]
-    for call in parts[:-1]:
-        if tuple(call) in uses:                          # an element of a for-each is no use: there they stand for what they stood for
-            bindings = {n: substituted(typ, bindings) for n, typ in uses[tuple(call)].items()}
+    uses, bindings = instances_in(trees)[0], {}
+    for call in way_to(path)[:-1]:
+        if call in uses:                                 # an element of a for-each is no use: there they stand for what they stood for
+            bindings = {n: substituted(typ, bindings) for n, typ in uses[call].items()}
     return bindings
 
 
@@ -743,11 +754,10 @@ class Method:
     def at(self, node):
         table, sigs = instances_in(self.trees)[1:3]
         typ = type_at(node.path, sigs[self.interface][0], self.trees)
-        typ = show_type(typ.args[0] if shape(typ) == 'GpuValue' else typ)
-        if ANY in parts_of(type_at(node.path, sigs[self.interface][0], self.trees)):    # which method it is, the hole leaves open (HOLE-03)
+        if ANY in parts_of(typ):                         # which method it is, the hole leaves open (HOLE-03)
             raise Missing(HOLE, node)
-        assert (self.interface, typ) in table, f'{self.name} in Zeile {node.line}: keine Instanz für {typ}; der Prüfer meldet E-TYP-12'
-        inst = table[(self.interface, typ)]
+        inst = instance_for(self.interface, typ, table)
+        assert inst is not None, f'{self.name} in Zeile {node.line}: keine Instanz für {show_type(typ)}; der Prüfer meldet E-TYP-12'
         return Bound(next(m for m, params, body in instance_parts(inst)[2] if m.items[0].text == self.name), self.env, self.trees)
 
 
@@ -791,9 +801,9 @@ def method_calls(facts):
         if node is None or place not in notes.get('instantiated', {}):
             continue
         typ = resolved(notes['instantiated'][place][node.items[2].items[0].text])
-        typ = resolved(typ.args[0]) if shape(typ) == 'GpuValue' else typ
+        taken = instance_for(node.items[1].text, typ, notes['instance-of'])
         found.append((call, [m for inst, own in notes.get('instances-typed', []) if inst.items[1].text == node.items[1].text
-                             and (is_variable(typ) or show_type(own) == show_type(typ))
+                             and (is_variable(typ) or inst is taken)
                              for m, *_ in instance_parts(inst)[2] if m.items[0].text == name.name]))
     return found
 
@@ -811,7 +821,7 @@ def may_mean(use, method, facts):
         return any(lies_in(method.path, inst.path) for typ in wanted for inst in instances_at('Lerp', typ, facts.notes['instance-of'], facts.notes['fields']))
     name, uses, table = use.binding.name, facts.notes.get('instantiated', {}), facts.notes.get('instance-of', {})
     fresh = uses.get(use.path) or uses.get(use.path[:-1]) or {}          # a name as a value, or the head of a call
-    shown = [show_type(resolved(typ)) for typ in fresh.values()]
+    shown = [show_type(as_there) for typ in fresh.values() for as_there in (typ, in_a_body(typ))]
     met = [inst for (interface, typ), inst in table.items() if typ in shown and any(m.items[0].text == name for m, _, _ in instance_parts(inst)[2])]
     return not met or any(lies_in(method.path, inst.path) for inst in met)
 
@@ -824,8 +834,9 @@ def instances_at(interface, typ, table, fields, met=()):
     a pair or a record those of its parts, as Lerp mixes them (IFACE-28, FADE-52). table: the instances by interface and
     type; fields: the types of the fields of each record."""
     typ = resolved(typ)
-    if (interface, show_type(typ)) in table:
-        return [table[(interface, show_type(typ))]]
+    own = instance_for(interface, typ, table)
+    if own is not None:
+        return [own]
     if isinstance(typ, Var) or typ in met:               # a record that holds itself has its finding (TYPE-11)
         return []
     parts = typ.args if shape(typ) or typ.name == 'Pair' else fields.get(typ.name, {}).values()
@@ -842,20 +853,37 @@ def instances_taken(path, trees):
             if m.items[0].text == named_there(node).text or named_there(node).text not in sigs[interface][1]]
 
 
+class Called(str):
+    """The step AT from the place of a function into its body, for a call that has the function as a value. It is the same
+    step to everyone who asks for a place; only it knows the place of the function and that of the call."""
+
+
+def into_body(function, call):
+    """The place in the run of the body of the function at this place, at this call."""
+    step = Called(AT)
+    step.function, step.caller = function, call
+    return function + (step,)
+
+
 def place_beside(path, place):
     """The place in the run of what stands at this written place in the body the path lies in: of the program, of a defop or
-    of a method."""
-    return path[:len(path) - len(written(path))] + place
+    of a method; from the body of a fn also what stands around the fn."""
+    around = path[:len(path) - len(written(path))]
+    if around and isinstance(around[-1], Called) and not lies_in(place, written(around[-1].function)):
+        return place_beside(around[-1].function, place)
+    return around + place
 
 
 @dataclass(eq=False)
 class Code:
     """The code that computes at some places of the run: the text(place) of what stands there, and what each call in it
-    leads to, also through that. calls(place) names them: the place where each is written, and the place it leads to."""
+    leads to, also through that. calls(place) names them: the place where each is written, and the place it leads to.
+    apart(place) gives the written place, with what else tells the code there from that of another call."""
     places: list
     text: object
     calls: object
     trees: tuple
+    apart: object = written
 
     def called(self, place):
         """What is called there, in the order in which it is written, beside where in the text the call stands."""
@@ -871,7 +899,7 @@ class Code:
             if [call for call, p in mine] != [call for call, p in theirs]:
                 return False
             for p, q in zip([p for call, p in mine], [q for call, q in theirs]):
-                here = [(written(at), told_apart(types_at(at, side.trees), side.trees)) for at, side in ((p, self), (q, other))]
+                here = [(side.apart(at), told_apart(types_at(at, side.trees), side.trees)) for at, side in ((p, self), (q, other))]
                 if here not in seen:
                     seen.append(here)
                     if self.text(p) != other.text(q):

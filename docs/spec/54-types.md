@@ -191,6 +191,14 @@ def shape(typ):
     return typ.name if typ.name in RASTERS else ''
 
 
+def in_a_body(typ):
+    """The type as a GPU body takes it, where a value on the GPU counts as its texel (GPU-79), as a part of another type too."""
+    whole = resolved(typ)
+    if isinstance(whole, Var):
+        return whole
+    return in_a_body(whole.args[0]) if shape(whole) == 'GpuValue' else replace(whole, args=tuple(in_a_body(a) for a in whole.args))
+
+
 def one_alone(v):
     """May only one value stand for this open type, no raster of them: a number, what sum or mean adds, or a list or events?"""
     return v.number or v.added or v.listed is not None
@@ -256,6 +264,7 @@ class Typing:
     found: dict = field(default_factory=dict)               # (code, line) -> Finding, one per line and code
     trail: list = field(default_factory=Trail)
     exempt: list = field(default_factory=list)              # paths of fn that nobody uses: what they leave open is no error (N1)
+    spoiled: list = field(default_factory=list)             # the types of the names of which a use was wrong: it might have fixed what they leave open
     bound: dict = field(default_factory=dict)               # (place, index) -> the Binding of a name there
     starts: dict = field(default_factory=dict)              # path of a prev -> the type of its start value, as an earlier round found it (typing)
     next: dict = field(default_factory=dict)                # the same as this round finds it
@@ -264,7 +273,7 @@ class Typing:
     main: object = None                                     # the type of the value of main
     given: dict = field(default_factory=dict)               # path -> what a call of a name of the library sees of the type there while it is typed (chapter 86)
     lifts: list = field(default_factory=list)               # (the call, its arguments) for each call that a raster may lift (lifted)
-    sides: list = field(default_factory=list)               # (node, text, code) for each place where a (GpuValue T) met a T (expect); what is wrong with it, chapter 66 says
+    sides: list = field(default_factory=list)               # (node, text, code) for each place where a (GpuValue T) met a T (expect), or a type has what the place needs only in a GPU body (lacking); chapter 66 says what is wrong
     unplaced: list = field(default_factory=list)            # the expressions whose place expects nothing (each_alone, miscalled)
     unseen: list = field(default_factory=list)              # the bindings with a use that is like a hole (of_name)
     holes: list = field(default_factory=list)               # the type of each hole and of what is like one (hole)
@@ -345,6 +354,16 @@ class Typing:
     def sided(self, want, got, node, text, code='E-TYP-09'):
         """A (GpuValue T) met a T at this place (sides)."""
         self.sides.append((node, f'{text}: erwartet {show_type(want)}, ist {show_type(got)}', code))
+
+    def lacking(self, text, node, inside):
+        """A type lacks what this place needs. Has it this inside a GPU body, where a value on the GPU is one of its texel, the
+        place says whether that is a finding (sides); so it does where only the library knows what holds there (None)."""
+        if inside is False:
+            self.report('E-TYP-12', node.line, text)
+            return
+        self.sides.append((node, text, 'E-TYP-12'))
+        if inside is None:
+            self.sides.append((node, text, 'library'))
 
     def one_texel(self, got, node, text):
         """The type of this value where a T stands: of a value on the GPU its T, and that is one of the sides."""
@@ -684,9 +703,12 @@ FIELD_TYPES = [lambda typ, name, node, t: t.var(node.line, left=WAITS) if typ ==
 def field_type_of(got, name, node, t):
     """The field of a value: it waits until the type of the value is known. Of a raster it is the raster of that field of
     its texels (RASTER-08, RASTER-81)."""
-    whose = seen(got, t)
-    while isinstance(whose, Var) and whose.of is not None:
+    way, whose = [], seen(got, t)
+    while isinstance(whose, Var) and whose.of is not None and whose not in way:
+        way.append(whose)
         whose = resolved(whose.of)                        # the type of the name, of which this is a use (copied)
+    if whose in way:                                      # a loop that hands its value on leads back: from here on the way is one type, that of a hole where one lies on it
+        whose = next((h for h in map(resolved, t.holes) if h in way[way.index(whose):]), whose)
     if (whose, name) in t.fields:
         return t.fields[whose, name]
     out = t.var(node.line, left=WAITS)
@@ -837,7 +859,7 @@ def per_texel(result, args, node, t):
     def check():
         if widest() in ('Texture', 'Volume') or not any(seen(a, t) == ANY for a in args):
             t.becomes(Con(widest(), (result,)) if widest() else result, out, node)
-        elif isinstance(resolved(out), Var):              # a hole may be a raster; what is known of the texels stays
+        elif shape(out) is None:                          # a hole may be a raster, but no number; what is known of the texels stays
             bind(resolved(out), 'to', ANY, t.trail)
     t.soon(check, lambda: widest() in ('Texture', 'Volume') or all(shape(a) is not None for a in args))
     return out
@@ -894,8 +916,11 @@ def ordering(typ, node, t):
         whole = seen(typ, t)
         if whole.name == 'Fn':
             t.report('E-FUNKTION-04', node.line, 'Funktionen haben kein <')     # FN-27: functions are not compared
-        elif whole != ANY and not any(answer(whole, node, t) for answer in ORDER):
-            t.report('E-TYP-12', node.line, f'{show_type(whole)} hat kein <')
+        elif whole != ANY and not ordered(whole):
+            t.lacking(f'{show_type(whole)} hat kein <', node, ordered(in_a_body(whole)))
+
+    def ordered(whole):
+        return any(answer(whole, node, t) for answer in ORDER)
     t.soon(check, lambda: compared(seen(typ, t)))
 
 
@@ -911,11 +936,14 @@ def equality(typ, node, t):
         if whole.name == 'Fn':
             t.report('E-FUNKTION-04', node.line, 'Funktionen haben kein =')
             return
-        answer = note_yes('Eq', has_equality(whole, node, t), whole, node, t)
+        answer = equal(whole)
         if answer is None:
             leave_open(t.facts, 'library', f'= an {show_type(whole)} in Zeile {node.line}')
         elif not answer:
-            t.report('E-TYP-12', node.line, f'{show_type(whole)} hat kein =')
+            t.lacking(f'{show_type(whole)} hat kein =', node, equal(in_a_body(whole)))
+
+    def equal(whole):
+        return note_yes('Eq', has_equality(whole, node, t), whole, node, t)
     t.soon(check, lambda: compared(seen(typ, t)))
 ```
 
@@ -942,22 +970,34 @@ GIVEN = {}                # name -> the type of a name the language gives and no
 BARE = {}                 # name -> function(node, typing) typing a name the language gives where it stands alone, such as a case of the library (chapter 73)
 LIBRARY_VALUES.append(BARE)
 AT_LAST = []              # functions(typing) that say what is wrong once all types are known (chapter 66)
+LEFT_OPEN_BY = []         # functions(typing) -> the notes with which one more round knows what this one leaves open; none where none would (chapter 61)
 
 
 def typing(facts):
     """The types of the program, once for all rules: (findings, the number literals that are Float). The start value alone
     types a cell (PREV-07); where it names something, its type is known only at the end of a round, and the next round
-    types the program with it, until none changes. The last round is the one that holds."""
+    types the program with it, until none changes; then the same with what the rounds so far leave open and only one more
+    can tell (LEFT_OPEN_BY). The last round is the one that holds."""
     if 'typing' not in facts.notes:
-        left, notes = len(facts.undetermined), notes_copy(facts.notes)
+        left, notes, more = len(facts.undetermined), notes_copy(facts.notes), True
         t = one_round(facts, {})
-        for _ in t.cells:                               # a round finds the type of one more start value, or none changes
-            if t.next != t.starts:
-                del facts.undetermined[left:]
-                facts.notes = notes_copy(notes)
-                t = one_round(facts, t.next)
+        while more:
+            for _ in t.cells:                           # a round finds the type of one more start value, or none changes
+                if t.next != t.starts:
+                    t = round_after(t, left, notes)
+            more = {key: told for ask in LEFT_OPEN_BY for key, told in ask(t).items()}
+            if more:
+                notes |= more
+                t = round_after(t, left, notes)
         facts.notes['untyped'] = notes                    # for one who types the program anew (HOLE-02)
     return facts.notes['typing']
+
+
+def round_after(t, left, notes):
+    """One more round, with the start values this one found: of its stops and its notes nothing stays."""
+    del t.facts.undetermined[left:]
+    t.facts.notes = notes_copy(notes)
+    return one_round(t.facts, t.next)
 
 
 def notes_copy(notes):
@@ -1142,13 +1182,44 @@ def only_waits(v, t):
     return {o.left for o in t.vars if resolved(o) is v} == {WAITS}
 
 
+def only_unused(t):
+    """Does a name belong to a fn that nobody uses, or that only such a one uses: that of the fn itself, and each in it? The
+    fn is the value of its name; one in the expression of a name, such as the body of a generate, has its caller there."""
+    fns = [(node.path, owner) for node, owner in t.facts.notes.get('fns', []) if gives_a_name(value_place(node.path, t.facts), t.facts)]
+    alone = [path for path, owner in fns if path in t.exempt]
+
+    def idle(uses):
+        return all(any(lies_in(u.path, place) for place in alone) for u in uses)
+    while more := [path for path, owner in fns if owner and path not in alone and idle(u for u in t.facts.uses if u.binding is owner)]:
+        alone += more
+    owners = [owner for path, owner in fns if path in alone]
+    return lambda b: any(b is owner for owner in owners) or any(lies_in(b.place, place) for place in alone)
+
+
+def gives_a_name(path, facts):
+    """Does a let bind what stands at this path to a name or to _?"""
+    return any(path == node.path + (1, 2 * i + 1) for node in facts.notes.get('forms', []) if node.items[0].text == 'let'
+               for i in range(len((let_parts(node) or ((),))[0])))
+
+
 def one_value(t):
-    """What nothing has shown to be a raster is one value of the CPU. In a fn that nobody uses it stays either: no call
-    says what a parameter is, and nothing more follows from it."""
-    for v in [v for b, own in t.own.items() if any(lies_in(b.place, place) for place in t.exempt) for v in open_vars(own) if v.texel]:
+    """What nothing has shown to be a raster is one value of the CPU, first in the names in use: their uses say what they
+    are (TYPE-02). A parameter of a fn that nobody uses stays either: no call says what it is, and nothing more follows from it."""
+    alone, spoiled = only_unused(t), [v for own in t.spoiled for v in open_vars(own)]
+    in_use = [v for b, own in t.own.items() if not alone(b) for v in open_vars(own) if v not in spoiled]
+    settled_as_one(in_use, t)
+    if t.exempt:                                          # what stays open there takes no number from them (NUM-08)
+        numbers_are_int(in_use, t)
+    for v in [v for b, own in t.own.items() if any(lies_in(b.place, place) for place in t.exempt)
+              for v in open_vars(own) if v.texel and (b.place in t.exempt or isinstance(resolved(v.texel), Var))]:
         bind(v, 'to', ANY, t.trail)
     waiting(t)
-    for v in [v for typ in t.types.values() for v in open_vars(typ) if v.texel]:
+    t.give_up(*[v for v in spoiled if shape(v.texel or v) is None])
+    settled_as_one(t.types.values(), t)
+
+
+def settled_as_one(types, t):
+    for v in [v for typ in types for v in open_vars(typ) if v.texel]:
         if resolved(v) is v:
             unify(v, v.texel, t.trail)
             waiting(t)
@@ -1284,13 +1355,15 @@ def meet(b, t):
         elif alone:
             t.report('E-TYP-10', node.line, twice)
             dropped.append(want)
+            t.spoiled.append(own)                         # and what is left open at the end
         else:
             more = t.against(own, want, node)
             held, dropped = held + more[0], dropped + more[1]
         t.give_up(*dropped)
     for pair in held:
         unify(*pair, t.trail)
-    t.give_up(*[v for typ in spoiled for v in open_vars(typ) if v.texel is None])     # a raster or one value: which texel, is not open
+    t.give_up(*[v for typ in spoiled for v in open_vars(typ) if v.texel is None])     # a raster or one value: which of them, a use may still say (one_value)
+    t.spoiled += spoiled
 
 
 IN_GPU_BODY = []          # functions(node, facts) -> does the node stand in a GPU body, as the text writes it? (chapter 66)
@@ -1366,6 +1439,152 @@ Was erst ein `Int` geworden ist, prüft er danach: Ein `Int` hat kein Feld `x` (
 ```fuga finding=E-TYP-11@2
 (let [n 1]
   n.x)
+```
+
+Ein Parameter, dessen Gebrauch in einem GPU-Körper steht, kann ein Raster sein oder ein Wert, bis ein Gebrauch es sagt (`one_or_raster`). Sagt es keiner, ist er ein Wert, zuerst in den Namen, die jemand benutzt (`one_value`). Ein `fn`, den niemand benutzt, nimmt einem anderen darum nichts: `w` reicht nur weiter, was `z` nimmt, und das ist nach `(z e)` ein `Vec2` ([[TYPE-02]]). Der hat kein Feld `xy`:
+
+```fuga finding=E-TYP-11@1
+(let [z (fn [q] q.xy)
+      w (fn [q] (z q))]
+  (for-each [e (append (pool Vec2 :capacity 1 :domain :gpu) [(vec2 1.0 2.0)])] (z e)))
+```
+
+Neben seinem Feld `x` ist die `2` 2.0:
+
+```fuga clean value=gpu<2.0>
+(let [z (fn [q] (max q.x 2))
+      w (fn [q] (z q))]
+  (for-each [e (append (pool Vec2 :capacity 1 :domain :gpu) [(vec2 1.0 2.0)])] (z e)))
+```
+
+Und `sample` nimmt ihn nicht, gleich auf welcher Seite der Pool liegt:
+
+```fuga finding=E-TYP-09@3
+(let [z (fn [q] (sample q (vec2 0.5 0.5)))
+      w (fn [q] (z q))]
+  (for-each [e (append (pool Vec2 :capacity 1) [(vec2 1.0 2.0)])] (z e)))
+```
+
+Unbenutzt ist nur ein `fn`, der selbst der Wert seines Namens ist. Der Körper eines `generate` hat seinen Aufrufer auch dort, wo niemand das Bild benutzt: Was er mit `z` tut, ist ein Gebrauch, auch neben einem unbenutzten `fn`:
+
+```fuga finding=E-TYP-11@1 size=2x1
+(let [z (fn [q] q.xy)
+      a (generate (rel 1.0) (fn [p] (z p.uv)))
+      w (fn [q] (z q))]
+  1)
+```
+
+```fuga finding=E-TYP-11@1 size=2x1
+(let [z (fn [q] q.xy)
+      _ (let [w (fn [q] (z q))] (generate (rel 1.0) (fn [p] (z p.uv))))]
+  1)
+```
+
+Dasselbe gilt für einen `fn` in diesem Körper, den der Körper ruft:
+
+```fuga finding=E-TYP-11@1 size=2x1
+(let [a (generate (rel 1.0) (fn [p] (let [k (fn [q] q.xy)] (k p.uv))))]
+  1)
+```
+
+Nur die Parameter eines unbenutzten `fn` bleiben offen. Ruft er `z` mit einem Wert, dessen Typ feststeht, sagt auch das, was `z` nimmt:
+
+```fuga finding=E-TYP-11@1 size=2x1
+(let [z (fn [q] q.xy)
+      w (fn [u] (generate (rel 1.0) (fn [p] (z p.uv))))]
+  1)
+```
+
+Benutzen einen `fn` nur solche, kann auch sein Parameter noch ein Raster sein oder ein Wert, wenn er von ihren kommt:
+
+```fuga clean value=1
+(let [y (fn [q] (+ q 1.0))
+      z (fn [q] (y q))
+      w (fn [q] (let [k (fn [r] (+ (z r) q))] (k q)))]
+  1)
+```
+
+Offen bleibt auch, was in ihm sonst nichts festlegt, wie ein Element seines Parameters oder einer leeren Liste:
+
+```fuga clean value=1
+(let [z (fn [q] (max q q))
+      w (fn [q] (for-each [e q] (z e)))]
+  1)
+```
+
+```fuga clean value=1
+(let [z (fn [q] (max q q))
+      w (fn [q] (for-each [e []] (z e)))]
+  1)
+```
+
+Trifft sein Ergebnis auf den Typ einer Zahl, ist es kein Raster, und dem Namen der Zahl nimmt er nichts:
+
+```fuga finding=E-TYP-11@3
+(let [n 1
+      w (fn [q] [n (max q q)])]
+  n.x)
+```
+
+```fuga finding=E-TYP-12@1
+(let [z (fn [q] (mix q q 0.5))
+      w (fn [q] (z (max q q)))]
+  (z 1))
+```
+
+Ebenso ein Texel aus einem Raster, das sein Parameter wäre:
+
+```fuga finding=E-TYP-11@1 size=2x1
+(let [z (fn [q] q.x)
+      w (fn [q] (generate (rel 1.0) (fn [p] (z (texel q p.px)))))]
+  (z 1))
+```
+
+Was ein falscher Gebrauch offen lässt, legt auch dann nichts mehr fest, und kein `E-TYP-01` kommt dazu ([[TYPE-20]]):
+
+```fuga finding=E-TYP-09@3
+(let [z (fn [p] (length p))
+      u (fn [q] (+ (z q) (length q)))]
+  (z 1.0))
+```
+
+Ebenso, wo zwei Gebräuche nicht zusammenpassen und der erste im unbenutzten `fn` steht:
+
+```fuga finding=E-TYP-10@3
+(let [z (fn [q] (max q q))
+      w (fn [q] (z (z q)))]
+  (not (z 1.0)))
+```
+
+```fuga finding=E-TYP-10@3 size=2x1
+(let [z (fn [q] (sample q (vec2 0.5 0.5)))
+      w (fn [q] (z (sin q)))]
+  (z (fill (rel 1.0) (vec2 0.5 0.25))))
+```
+
+Das gilt auch für den Parameter des unbenutzten `fn`, der dadurch offen bleibt:
+
+```fuga finding=E-TYP-11@1,E-TYP-10@4
+(let [z (fn [q] q.x)
+      y (fn [q] (z q))
+      w (fn [q] (y [q]))]
+  (y 1))
+```
+
+Was davor feststeht, bleibt falsch. Ein `Float` hat kein Feld `x`, was auch immer der zweite Gebrauch bringt:
+
+```fuga finding=E-TYP-11@1,E-TYP-10@4 size=2x1
+(let [z (fn [q] q.x)
+      a (generate (rel 1.0) (fn [p] (z p.uv.x)))
+      b (generate (rel 1.0) (fn [p]
+          (z p.uv)))]
+  1)
+```
+
+```fuga finding=E-TYP-09@2
+(let [z (fn [q] (sample q (vec2 0.5 0.5)))
+      y (fn [q] (z (z q)))]
+  (for-each [e (append (pool Vec2 :capacity 1 :domain :gpu) [(vec2 1.0 2.0)])] (y e)))
 ```
 
 Die Formen aus [[30-names]] bis [[50-fn]]: `let` und `do` haben den Typ ihres Körpers, `if` den seiner Zweige ([[TYPE-04]]), deren Bedingung ein `Bool` ist ([[IF-04]]), ein `cond` den seiner Fälle, alle zugleich ([[COND-06]]); `prev` den seiner Zelle, die ihr Startwert allein festlegt ([[PREV-07]], [[PREV-08]]); ein `fn` ist eine Funktion; ein `for-each` gibt seinen Namen die Elemente seiner Sammlungen. Steht der Typ seines Körpers erst später fest, wartet die Prüfung seines Ergebnisses darauf, höchstens bis die Gebräuche aller Namen sich getroffen haben: Was dann kein `Unit` ist, ist ein Element. Gibt der Körper nur ein Element einer leeren Liste weiter, wartet sie nicht. Ihr Befund steht an der Stelle, die festgelegt hat, was das Ergebnis sein müsste, wie er dort stünde, wäre der Typ gleich bekannt (`against`).
@@ -1655,7 +1874,8 @@ def type_prev(node, t):
     before = len(t.facts.notes.get('waits', []))
     own = type_of(start, t)
     meet_in(start.path, t)
-    if not any(u.binding is not None and lies_in(u.path, start.path) and not lies_in(u.binding.place, start.path) for u in t.facts.uses):
+    if not (any(u.binding is not None and lies_in(u.path, start.path) and not lies_in(u.binding.place, start.path) for u in t.facts.uses)
+            or any(lies_in(p, start.path) for p in t.facts.notes.get('typed-like-names', []))):
         fixed_alone(own, start.path, f'der Startwert {text_of(start)}', t, before)
     hole = any(v in left_to_holes(start.path, t) for v in open_vars(own))         # an expression there says more of the start value (TYPE-35)
     t.here = node.path                                    # the checks that ran meanwhile have places of their own (waiting)
