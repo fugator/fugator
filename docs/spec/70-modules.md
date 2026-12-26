@@ -435,7 +435,7 @@ def in_names(s, m, program, forced):
             return atom
         if u is not None and name in public(u, True):
             return Atom(name + dot + entry, atom.line)
-        if not sure and alias in s.library and any(n == name and kind in UNIQUE for v in program for n, kind, owner in carried(v)):
+        if not sure and alias in s.library:
             meant = rename(atom, place)                  # the name of the library, not the folder of this name; or one the module does not see
             return meant if is_prefixed(meant.text) else Seq('(', (Atom('do', atom.line), meant), atom.line)
         if sure:

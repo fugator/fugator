@@ -114,7 +114,7 @@ def typed_readers(facts):
         return
     first, heads = typing(facts), island_heads(facts.top)
     second, given = first, {}
-    for _ in range(len(first.facts.notes.get('unseen-reads', ())) + 1):       # what main sends may be what it reads at another port
+    for _ in (first, *first.facts.notes.get('unseen-reads', ())):       # what main sends may be what it reads at another port
         more = types_given(second, heads)
         if more == given:
             found = differs(first, second)
