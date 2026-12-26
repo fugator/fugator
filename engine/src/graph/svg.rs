@@ -2,15 +2,15 @@
 
 use std::fmt::Write;
 
-use super::face::Role;
-use super::layout::{Path, Point};
-use super::{Carries, Entry, Graph, Kind, Layout, Node};
+use super::drawing::{Mark, Piece, Step, Way, Word, drawing};
+use super::layout::{Point, Rect};
+use super::look::{Colour, GROUND, Ink};
+use super::{Graph, Kind, Layout};
 
-/// What everything looks like. The colours are names, so that a page around it can give others.
-const STYLE: &str = include_str!("graph.css");
-
-/// How far a corner of a wire that leads back is rounded.
-const CORNER: f64 = 6.0;
+/// The letters of the picture. In these fonts each is as wide as six tenths of its height, and in none is
+/// it wider.
+const FONT: &str = "ui-monospace,'Cascadia Mono',Consolas,Menlo,'DejaVu Sans Mono',monospace";
+const HIGH: f64 = 1.0 / 0.6;
 
 /// The picture of a graph, which any browser shows.
 pub fn svg(graph: &Graph, layout: &Layout) -> String {
@@ -18,238 +18,125 @@ pub fn svg(graph: &Graph, layout: &Layout) -> String {
     let (width, height) = (layout.width.max(1.0), layout.height.max(1.0));
     let _ = write!(
         out,
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"fuga-graph\" width=\"{0}\" height=\"{1}\" \
-         viewBox=\"0 0 {0} {1}\"><style>{STYLE}</style>",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{0}\" height=\"{1}\" \
+         viewBox=\"0 0 {0} {1}\" style=\"background:{2};white-space:pre\" font-family=\"{FONT}\" \
+         fill=\"none\">",
         round(width),
-        round(height)
+        round(height),
+        code(GROUND),
     );
-    for (node, of) in graph.nodes.iter().enumerate() {
-        if of.parent.is_none() {
-            draw(&mut out, graph, layout, node);
+    for step in drawing(graph, layout) {
+        match step {
+            Step::Into(node) => {
+                let of = &graph.nodes[node];
+                let class = match of.kind {
+                    Kind::Main => "n main",
+                    _ => "n",
+                };
+                let _ = write!(
+                    out,
+                    "<g class=\"{class}\" id=\"n{node}\" data-from=\"{}\" data-to=\"{}\">",
+                    of.range.start, of.range.end,
+                );
+            }
+            Step::Mark(mark) => draw(&mut out, &mark),
+            Step::Out => out.push_str("</g>"),
         }
     }
     out.push_str("</svg>\n");
     out
 }
 
-/// Draws a node, and of a region first what lies in it, so that its words lie over the wires.
-fn draw(out: &mut String, graph: &Graph, layout: &Layout, top: usize) {
-    // The node still to draw, or to close.
-    let mut todo = vec![(top, false)];
-    while let Some((node, is_open)) = todo.pop() {
-        let of = &graph.nodes[node];
-        if is_open {
-            words(out, layout, of, node);
-            out.push_str("</g>");
-            continue;
+fn draw(out: &mut String, mark: &Mark) {
+    let _ = match mark {
+        Mark::Box(at, corner, ink) => {
+            let class = " class=\"box\"";
+            write!(
+                out,
+                "<rect{class}{} rx=\"{corner}\"{}/>",
+                place(at),
+                inked(ink)
+            )
         }
-        let at = layout.boxes[node];
-        let mut class = format!("n {}", word(of.kind));
-        for (is_it, name) in [(of.region, "region"), (of.state, "keeps")] {
-            if is_it {
-                class.push(' ');
-                class.push_str(name);
-            }
+        Mark::Plate(at, corner, ink) => {
+            write!(out, "<rect{} rx=\"{corner}\"{}/>", place(at), inked(ink))
         }
-        let _ = write!(
-            out,
-            "<g class=\"{class}\" id=\"n{node}\" data-from=\"{}\" data-to=\"{}\">\
-             <rect class=\"box\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"7\"/>",
-            of.range.start,
-            of.range.end,
-            round(at.x),
-            round(at.y),
-            round(at.width),
-            round(at.height),
-        );
-        for (k, (wire, path)) in graph.wires.iter().zip(&layout.paths).enumerate() {
-            if graph.region_of(wire) == Some(node) && !path.points.is_empty() {
-                let class = match wire.carries {
-                    Carries::Value => "w",
-                    Carries::Before => "w before",
-                    Carries::Function => "w function",
-                };
-                let _ = write!(
-                    out,
-                    "<path class=\"{class}\" id=\"w{k}\" d=\"{}\"/>",
-                    way(path)
-                );
-            }
+        Mark::Dot(at, radius, ink) => {
+            let (x, y) = (round(at.x), round(at.y));
+            let ink = inked(ink);
+            write!(out, "<circle cx=\"{x}\" cy=\"{y}\" r=\"{radius}\"{ink}/>")
         }
-        todo.push((node, true));
-        todo.extend(of.inner.iter().rev().map(|&inner| (inner, false)));
-    }
-}
-
-/// The words of a node and the points at its edges.
-fn words(out: &mut String, layout: &Layout, of: &Node, node: usize) {
-    let (at, face) = (layout.boxes[node], &layout.faces[node]);
-    if of.region {
-        let _ = write!(
-            out,
-            "<rect class=\"head\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"6\"/>",
-            round(at.x + 1.0),
-            round(at.y + 1.0),
-            round(at.width - 2.0),
-            round(face.height - 2.0),
-        );
-    }
-    for word in &face.words {
-        let (x, y) = (round(at.x + word.x), round(at.y + word.y));
-        let class = match word.role {
-            Role::Point => {
-                let _ = write!(out, "<circle class=\"in\" cx=\"{x}\" cy=\"{y}\" r=\"3\"/>");
-                continue;
-            }
-            Role::Hole => {
-                let _ = write!(
-                    out,
-                    "<circle class=\"hole\" cx=\"{x}\" cy=\"{y}\" r=\"3.5\"/>"
-                );
-                continue;
-            }
-            Role::Head => "t",
-            Role::Name => "name",
-            Role::Value => "v",
-            Role::Caption => "c",
-            Role::Reads => "reads",
-            Role::Line => "l",
-        };
-        let _ = write!(
-            out,
-            "<text class=\"{class}\" x=\"{x}\" y=\"{y}\">{}</text>",
-            escaped(&word.text)
-        );
-    }
-    if let Some(number) = of.effect {
-        let _ = write!(
-            out,
-            "<text class=\"number\" x=\"{}\" y=\"{}\">{number}</text>",
-            round(at.x + at.width - 4.0),
-            round(at.y - 3.0),
-        );
-    }
-    let mut pin = |point: &Point, class: &str| {
-        let _ = write!(
-            out,
-            "<rect class=\"{class}\" x=\"{}\" y=\"{}\" width=\"7\" height=\"4\" rx=\"1\"/>",
-            round(point.x - 3.5),
-            round(point.y - 2.0),
-        );
-    };
-    for (input, point) in of.inputs.iter().zip(&layout.pins[node]) {
-        if let Some(point) = point {
-            let class = match input.of {
-                Entry::Hole => "pin open",
-                Entry::Through => "pin through",
-                _ => "pin",
-            };
-            pin(point, class);
+        Mark::Wire(k, way, ink) => {
+            let ink = inked(ink);
+            write!(
+                out,
+                "<path class=\"w\" id=\"w{k}\" d=\"{}\"{ink}/>",
+                along(way)
+            )
         }
-    }
-    if let Some(point) = &layout.outputs[node] {
-        pin(point, "pin");
-    }
-    if of.region {
-        for (input, point) in of.inputs.iter().zip(&layout.pins[node]) {
-            let is_inside = matches!(input.of, Entry::Named | Entry::Through);
-            if let (true, Some(point)) = (is_inside, point) {
-                let x = round(point.x - 5.0);
-                let y = at.y + face.height;
-                let class = match input.of {
-                    Entry::Through => "c through",
-                    _ => "c given",
-                };
-                let name = input.name.as_deref().unwrap_or_default();
-                let lines = [(name, class, 11.0), (&input.written, "c", 26.0)];
-                for (text, class, down) in lines {
-                    if !text.is_empty() {
-                        let _ = write!(
-                            out,
-                            "<text class=\"{class}\" x=\"{x}\" y=\"{}\">{}</text>",
-                            round(y + down),
-                            escaped(text)
-                        );
-                    }
+        Mark::Word(Word {
+            at,
+            is_the_end,
+            letters,
+            text,
+        }) => {
+            let (x, y) = (round(at.x), round(at.y));
+            let (size, fill) = (round(letters.wide * HIGH), code(letters.colour));
+            let _ = write!(
+                out,
+                "<text x=\"{x}\" y=\"{y}\" font-size=\"{size}\" fill=\"{fill}\""
+            );
+            for (is_so, how) in [
+                (letters.bold, " font-weight=\"600\""),
+                (letters.slanted, " font-style=\"italic\""),
+                (*is_the_end, " text-anchor=\"end\""),
+            ] {
+                if is_so {
+                    out.push_str(how);
                 }
             }
+            write!(out, ">{}</text>", escaped(text))
         }
-    }
+    };
 }
 
-/// What a kind is called in the picture and in the data.
-pub(super) fn word(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Divider => "divider",
-        Kind::Main => "main",
-        Kind::Definition => "definition",
-        Kind::Island => "island",
-        Kind::Card => "card",
-        Kind::Call => "call",
-        Kind::Effect => "effect",
-        Kind::Source => "source",
-        Kind::Value => "value",
-        Kind::Before => "before",
-        Kind::Form => "form",
-        Kind::Branch => "branch",
-        Kind::Function => "function",
-        Kind::Text => "text",
-    }
+fn place(at: &Rect) -> String {
+    let [x, y, width, height] = [at.x, at.y, at.width, at.height].map(round);
+    format!(" x=\"{x}\" y=\"{y}\" width=\"{width}\" height=\"{height}\"")
 }
 
-/// The way of a wire: straight down, and over to the side in a curve; back up with round corners.
-fn way(path: &Path) -> String {
-    let points = &path.points;
-    let mut out = format!("M{} {}", round(points[0].x), round(points[0].y));
-    for (k, pair) in points.windows(2).enumerate() {
-        let (a, b) = (pair[0], pair[1]);
-        if !path.back {
-            let middle = (a.y + b.y) / 2.0;
-            let _ = match (a.x - b.x).abs() < 0.05 {
-                true => write!(out, "V{}", round(b.y)),
-                false => write!(
-                    out,
-                    "C{} {} {} {} {} {}",
-                    round(a.x),
-                    round(middle),
-                    round(b.x),
-                    round(middle),
-                    round(b.x),
-                    round(b.y)
-                ),
-            };
-            continue;
+/// What a shape has of its own: around it all stands that nothing is filled.
+fn inked(ink: &Ink) -> String {
+    let mut out = String::new();
+    if let Some(fill) = ink.fill {
+        let _ = write!(out, " fill=\"{}\"", code(fill));
+    }
+    if let Some(line) = ink.line {
+        let _ = write!(out, " stroke=\"{}\"", code(line.colour));
+        let _ = write!(out, " stroke-width=\"{}\"", line.width);
+        if let Some([long, apart]) = line.dash {
+            let _ = write!(out, " stroke-dasharray=\"{long} {apart}\"");
         }
-        let Some(&next) = points.get(k + 2) else {
-            let _ = write!(out, "L{} {}", round(b.x), round(b.y));
-            continue;
-        };
-        let (from, to) = (toward(b, a), toward(b, next));
-        let _ = write!(
-            out,
-            "L{} {}Q{} {} {} {}",
-            round(from.x),
-            round(from.y),
-            round(b.x),
-            round(b.y),
-            round(to.x),
-            round(to.y)
-        );
     }
     out
 }
 
-/// The place a corner's rounding away from a point, on the way to another; the two lie straight
-/// below or beside one another.
-fn toward(point: Point, other: Point) -> Point {
-    let step = |from: f64, to: f64| {
-        let far = (to - from).abs().min(2.0 * CORNER) / 2.0;
-        if to < from { from - far } else { from + far }
-    };
-    Point {
-        x: step(point.x, other.x),
-        y: step(point.y, other.y),
+/// A colour as SVG and CSS write it.
+pub(super) fn code(Colour(red, green, blue): Colour) -> String {
+    format!("#{red:02x}{green:02x}{blue:02x}")
+}
+
+fn along(way: &Way) -> String {
+    let at = |of: &Point| format!("{} {}", round(of.x), round(of.y));
+    let mut out = format!("M{}", at(&way.from));
+    for piece in &way.pieces {
+        let _ = match piece {
+            Piece::To(to) => write!(out, "L{}", at(to)),
+            Piece::Around(corner, to) => write!(out, "Q{} {}", at(corner), at(to)),
+            Piece::Curve(a, b, to) => write!(out, "C{} {} {}", at(a), at(b), at(to)),
+        };
     }
+    out
 }
 
 /// A number with one digit after its point, and none where that is 0.

@@ -5,7 +5,8 @@
 //!
 //! The mean of the branches of an `xfade` is mixed one branch after another (FADE-17), so the calls for one
 //! begin once those for the branch before have given their values. The texels of a raster come from a kernel where
-//! the blocks compute it, and else in parts, each like the lanes of the node.
+//! the blocks compute it, and else in parts, each like the lanes of the node. The rasters in the fields of a record are
+//! mixed so too, one after another before the rest of it, with or without a method (IFACE-37).
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -22,9 +23,9 @@ use super::{Task, Walk, add, both, operators};
 use crate::check::LARGE_TYPES;
 use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Extent, Raster};
+use crate::half::in_format;
 use crate::library::Head;
 use crate::op::Op;
-use crate::part::FAULT;
 use crate::scope::{Declared, Dimensions, Parts, Role, Scoped};
 
 /// What mixes two values of a type.
@@ -37,6 +38,10 @@ pub(super) enum Way {
     Fields(Rc<[Way]>),
     /// The method whose definition this node is.
     Own(usize),
+    /// The texels of a raster in a field, each like this (IFACE-37).
+    Texels(Rc<Way>),
+    /// The value on the GPU in a field, like this (IFACE-37).
+    OnTheGpu(Rc<Way>),
 }
 
 /// What mixes the values at a place where the program has a part in it.
@@ -93,6 +98,14 @@ pub(super) struct Portions {
     pub(super) of_a_smooth: bool,
 }
 
+/// What is mixed one after another, because rasters lie in it: each of them, and last the whole without them.
+struct Inside {
+    /// The next one last.
+    left: Vec<(Way, Portions)>,
+    /// The rasters that are mixed, in the order of [`Way::rasters`].
+    done: Vec<Data>,
+}
+
 /// A mean that is not computed yet.
 pub(super) struct Mixing {
     way: Way,
@@ -105,6 +118,7 @@ pub(super) struct Mixing {
     now: Option<Portion>,
     /// Whose texels the lanes are, where they are none of the node.
     over: Option<Rasters>,
+    inside: Option<Inside>,
 }
 
 /// Rasters whose texels are mixed in parts.
@@ -126,7 +140,9 @@ impl Way {
     /// The methods that mix two values, each with what it gets of them.
     fn calls<'d>(&self, [a, b]: [&'d Data; 2], found: &mut Vec<(usize, [&'d Data; 2])>) {
         match self {
-            Way::Library => {}
+            // What is there of a raster is mixed.
+            Way::Library | Way::Texels(_) => {}
+            Way::OnTheGpu(way) => way.calls([a, b], found),
             Way::Own(method) => found.push((*method, [a, b])),
             Way::Fields(ways) => {
                 for (way, fields) in ways.iter().zip(a.fields().iter().zip(b.fields())) {
@@ -136,15 +152,38 @@ impl Way {
         }
     }
 
-    /// Whether a method in it takes a whole raster of such a value, and not its texels.
-    fn takes_a_raster(&self, of: &Data) -> bool {
+    /// What mixes the texels of each raster in the fields of such a value, and the raster.
+    fn rasters<'d>(&self, of: &'d Data, found: &mut Vec<(Way, &'d Data)>) {
         match self {
-            Way::Library => false,
-            Way::Own(_) => matches!(of, Data::Raster(_)),
+            Way::Library | Way::Own(_) | Way::OnTheGpu(_) => {}
+            Way::Texels(way) => found.push((Way::clone(way), of)),
             Way::Fields(ways) => {
-                let mut fields = ways.iter().zip(of.fields());
-                fields.any(|(way, field)| way.takes_a_raster(field))
+                for (way, field) in ways.iter().zip(of.fields()) {
+                    way.rasters(field, found);
+                }
             }
+        }
+    }
+
+    /// The value with these rasters in place of those in it, in the same order.
+    fn with_rasters(&self, of: Data, done: &mut impl Iterator<Item = Data>) -> Data {
+        match (self, &of) {
+            (Way::Texels(_), _) => done.next().expect("each is mixed"),
+            (Way::Fields(ways), Data::Record(record)) => {
+                let fields = ways.iter().zip(record.fields());
+                let fields = fields.map(|(way, field)| way.with_rasters(field.clone(), done));
+                Data::record(record.names(), fields.collect(), of.len())
+            }
+            _ => of,
+        }
+    }
+
+    /// Whether a raster lies in a field of what it mixes.
+    fn has_rasters(&self) -> bool {
+        match self {
+            Way::Library | Way::Own(_) | Way::OnTheGpu(_) => false,
+            Way::Texels(_) => true,
+            Way::Fields(ways) => ways.iter().any(Way::has_rasters),
         }
     }
 
@@ -158,6 +197,12 @@ impl Way {
     ) -> Result<Data, &'static str> {
         Ok(match self {
             Way::Own(_) => given.next().expect("each method has given one"),
+            // It is put in once the rest is mixed.
+            Way::Texels(_) => a.clone(),
+            Way::OnTheGpu(way) => {
+                let mixed = way.mixed([a, b], share, given)?;
+                in_format(mixed, &share.active).ok_or(NON_FINITE)?
+            }
             Way::Library => {
                 let values = [a, b].map(|of| Column::new(of.clone(), share.active.clone()));
                 let [a, b] = &values;
@@ -181,6 +226,20 @@ impl Way {
 }
 
 impl Mixing {
+    /// Takes this value into the mean, once the methods have given these.
+    fn come_in(
+        &mut self,
+        now: Portion,
+        given: &mut impl Iterator<Item = Data>,
+    ) -> Result<(), &'static str> {
+        let share = Column::new(now.share.data, now.value.active);
+        let mixed = self
+            .way
+            .mixed([&self.mean, &now.value.data], &share, given)?;
+        self.mean = Data::select(&share.active, &mixed, &self.mean);
+        Ok(())
+    }
+
     /// Lets these values come into the mean, from the first one on.
     fn begin(&mut self, portions: Portions) {
         self.rest = portions.all;
@@ -191,13 +250,42 @@ impl Mixing {
     }
 }
 
+impl Inside {
+    /// The rasters in these values, and the values.
+    fn of(way: &Way, portions: Portions) -> Inside {
+        let mut rasters: Vec<(Way, Vec<Portion>)> = Vec::new();
+        for of in &portions.all {
+            let mut here = Vec::new();
+            way.rasters(&of.value.data, &mut here);
+            for (k, (way, raster)) in here.into_iter().enumerate() {
+                if k == rasters.len() {
+                    rasters.push((way, Vec::new()));
+                }
+                rasters[k].1.push(Portion {
+                    value: Column::new(raster.clone(), of.lanes().to_vec()),
+                    share: of.share.clone(),
+                });
+            }
+        }
+        let rasters = rasters.into_iter().map(|(way, all)| {
+            let of_a_smooth = false;
+            (way, Portions { all, of_a_smooth })
+        });
+        let mut left: Vec<(Way, Portions)> = rasters.collect();
+        left.push((way.clone(), portions));
+        left.reverse();
+        let done = Vec::new();
+        Inside { left, done }
+    }
+}
+
 impl Portions {
     /// The same, where a `smooth` that is there has only the value to which it goes. To see that may take as many
     /// steps as are `left`.
     fn that_move(mut self, left: &mut usize) -> Result<Portions, &'static str> {
         if let ([before, value], true) = (&mut self.all[..], self.of_a_smooth) {
             let there = are_the_same(&before.value, &value.value, left)?;
-            for (lane, there) in before.value.active.iter_mut().zip(there) {
+            for (lane, there) in before.value.lanes_mut().iter_mut().zip(there) {
                 *lane &= !there;
             }
         }
@@ -301,7 +389,15 @@ fn way(scoped: &Scoped, of: &Declared, known: &mut BTreeMap<usize, Way>) -> Way 
 
 /// The same of two values with such fields.
 fn way_of(scoped: &Scoped, fields: &[Declared], known: &mut BTreeMap<usize, Way>) -> Way {
-    let ways = fields.iter().map(|field| way(scoped, field, known));
+    let ways = fields
+        .iter()
+        .map(|field| match (field, scoped.own_lerp(field)) {
+            (Declared::Raster(Dimensions::Zero, texel), None) => {
+                Way::OnTheGpu(Rc::new(way(scoped, texel, known)))
+            }
+            (Declared::Raster(_, texel), None) => Way::Texels(Rc::new(way(scoped, texel, known))),
+            _ => way(scoped, field, known),
+        });
     let ways: Rc<[Way]> = ways.collect();
     match ways.iter().all(|way| matches!(way, Way::Library)) {
         true => Way::Library,
@@ -320,6 +416,7 @@ pub(super) fn methods(scoped: &Scoped, of: &Declared) -> Result<Vec<usize>, &'st
         match way {
             Way::Library => {}
             Way::Own(method) => out.push(method),
+            Way::Texels(way) | Way::OnTheGpu(way) => todo.push(Way::clone(&way)),
             Way::Fields(ways) => {
                 let with_a_part = ways.iter().filter(|way| !matches!(way, Way::Library));
                 todo.extend(with_a_part.rev().cloned());
@@ -392,14 +489,6 @@ impl Walk<'_, '_, '_> {
         let Some(all) = self.portions_of_the_branches(at, active) else {
             return Ok(());
         };
-        let first = &all[0];
-        let are_mixed =
-            (0..active.len()).any(|k| all.iter().filter(|of| of.lanes()[k]).count() > 1);
-        let whole = mixer.of_rasters || !first.is_a_raster();
-        // The model gives such a method the texels here one by one, against RASTER-32.
-        if are_mixed && whole && mixer.way.takes_a_raster(&first.value.data) {
-            return Err(FAULT);
-        }
         let of_a_smooth = false;
         self.begin_a_mean(at, mixer, Portions { all, of_a_smooth })?;
         Ok(())
@@ -454,16 +543,46 @@ impl Walk<'_, '_, '_> {
             rest: Vec::new(),
             now: None,
             over: None,
+            inside: None,
         };
         match over_texels {
-            true => {
-                mixing.over = Some(self.rasters_of(portions, &mixing.way)?);
-                self.go_on_with_the_texels(&mut mixing)?;
+            true => self.begin_with_the_texels(&mut mixing, portions)?,
+            false => {
+                let portions = self.compare(|left| portions.that_move(left))??;
+                match mixing.way.has_rasters() {
+                    true => {
+                        mixing.inside = Some(Inside::of(&mixing.way, portions));
+                        self.go_on_inside(&mut mixing)?;
+                    }
+                    false => mixing.begin(portions),
+                }
             }
-            false => mixing.begin(self.compare(|left| portions.that_move(left))??),
         }
         self.mix_the_next(at, mixing)?;
         Ok(true)
+    }
+
+    fn begin_with_the_texels(
+        &mut self,
+        mixing: &mut Mixing,
+        portions: Portions,
+    ) -> Result<(), &'static str> {
+        mixing.over = Some(self.rasters_of(portions, &mixing.way)?);
+        self.go_on_with_the_texels(mixing)
+    }
+
+    /// Begins with the next of what is mixed one after another.
+    fn go_on_inside(&mut self, mixing: &mut Mixing) -> Result<(), &'static str> {
+        let inside = mixing.inside.as_mut().expect("rasters lie in it");
+        let (way, portions) = inside.left.pop().expect("the whole comes last");
+        mixing.way = way;
+        match inside.left.is_empty() {
+            true => {
+                mixing.begin(portions);
+                Ok(())
+            }
+            false => self.begin_with_the_texels(mixing, portions),
+        }
     }
 
     /// The rasters of the means of these texels, as far as the blocks compute them.
@@ -480,6 +599,10 @@ impl Walk<'_, '_, '_> {
                 }
                 _ => {
                     let (texel, args) = portions.texel(lane, way);
+                    if self.turn.by.is_a_device() || matches!(way, Way::Library) {
+                        done[lane] = self.raster_over(&texel, &args, lane)?;
+                        continue;
+                    }
                     let size = self.common_size(args.iter().copied(), lane)?;
                     self.count(size)?;
                     match self.in_blocks_over(&texel, &args, lane, size)? {
@@ -513,7 +636,10 @@ impl Walk<'_, '_, '_> {
                 if lanes.contains(&true) {
                     let value = Column::new(next.value.data, lanes);
                     let now = Portion { value, ..next };
-                    self.call_the_methods(at, &mixing, &now)?;
+                    if !self.call_the_methods(at, &mixing, &now)? {
+                        mixing.come_in(now, &mut std::iter::empty())?;
+                        continue;
+                    }
                     mixing.now = Some(now);
                     self.loops.insert(at, Loop::Mixing(Box::new(mixing)));
                     return Ok(());
@@ -523,7 +649,20 @@ impl Walk<'_, '_, '_> {
             match &mut mixing.over {
                 Some(over) if !over.left.is_empty() => over.take(texels)?,
                 _ => {
-                    mixing.mean = texels;
+                    mixing.over = None;
+                    let whole = match &mut mixing.inside {
+                        Some(inside) if !inside.left.is_empty() => {
+                            inside.done.push(texels);
+                            self.go_on_inside(&mut mixing)?;
+                            continue;
+                        }
+                        Some(inside) => {
+                            let done = std::mem::take(&mut inside.done);
+                            mixing.way.with_rasters(texels, &mut done.into_iter())
+                        }
+                        None => texels,
+                    };
+                    mixing.mean = whole;
                     break;
                 }
             }
@@ -544,14 +683,14 @@ impl Walk<'_, '_, '_> {
         Ok(())
     }
 
-    /// Begins the calls that mix this value with the mean so far. A method captures nothing, has no state and reads
-    /// no time (IFACE-28, PURE-22).
+    /// Begins the calls that mix this value with the mean so far, if there are any. A method captures nothing, has no
+    /// state and reads no time (IFACE-28, PURE-22).
     fn call_the_methods(
         &mut self,
         at: Key,
         mixing: &Mixing,
         now: &Portion,
-    ) -> Result<(), &'static str> {
+    ) -> Result<bool, &'static str> {
         let (instance, id) = at;
         let lanes = now.lanes();
         let over = mixing.over.as_ref().and_then(|over| over.left.last());
@@ -559,6 +698,9 @@ impl Walk<'_, '_, '_> {
         mixing
             .way
             .calls([&mixing.mean, &now.value.data], &mut calls);
+        if calls.is_empty() {
+            return Ok(false);
+        }
         let mut callees = Vec::new();
         for (method, [a, b]) in calls {
             let callee = Callee {
@@ -584,7 +726,7 @@ impl Walk<'_, '_, '_> {
         if over.is_some() || matches!(on_the_gpu, Some(Declared::Raster(Dimensions::Zero, _))) {
             self.calls_on_the_gpu(at);
         }
-        Ok(())
+        Ok(true)
     }
 
     /// What the methods have to compute; nothing once all is mixed. None where nothing is mixed here.
@@ -607,11 +749,7 @@ impl Walk<'_, '_, '_> {
         };
         let mut mixing = *mixing;
         let now = mixing.now.take().expect("methods compute");
-        let mut given = self.given_in(at).into_iter();
-        let share = Column::new(now.share.data, now.value.active);
-        let values = [&mixing.mean, &now.value.data];
-        let mixed = mixing.way.mixed(values, &share, &mut given)?;
-        mixing.mean = Data::select(&share.active, &mixed, &mixing.mean);
+        mixing.come_in(now, &mut self.given_in(at).into_iter())?;
         self.leave(at);
         self.mix_the_next(at, mixing)
     }
@@ -646,6 +784,11 @@ impl Builder<'_, '_, '_, '_> {
         }
         match way {
             Way::Library => self.operator(LERP, &[a.clone(), b.clone(), share.clone()]),
+            Way::Texels(_) => Err(NO_KERNEL),
+            Way::OnTheGpu(way) => {
+                let mixed = self.mixed_by(way, [a, b], share)?;
+                self.in_format(&mixed)
+            }
             Way::Fields(ways) => {
                 let (What::Record(x), What::Record(y)) = (&a.what, &b.what) else {
                     return Err(NO_KERNEL);

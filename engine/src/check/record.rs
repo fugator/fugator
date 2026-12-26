@@ -114,7 +114,7 @@ impl<'t> Checker<'t, '_> {
         };
         let given: Vec<Type> = values.iter().map(|&(_, value)| self.typ(value)).collect();
         let of = self.one_texel(of, *record);
-        if self.types.is_any(of) {
+        if self.types.is_any(of) || self.types.name(of) == Some(Name::New) {
             self.give_up(&given);
             return got;
         }
@@ -127,7 +127,7 @@ impl<'t> Checker<'t, '_> {
         };
         let Some((number, fields)) = defined else {
             let (line, _) = self.blamed(*record, MISFIT);
-            self.unfit(of, MISFIT, line);
+            self.report(MISFIT, line);
             self.give_up(&[of]);
             return ANY;
         };

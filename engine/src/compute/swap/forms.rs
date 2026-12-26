@@ -14,11 +14,12 @@ use std::rc::Rc;
 use super::alike::{self, Pairs, Unnamed};
 use super::body::{Body, Names, Part, Spot};
 use super::code::{Code, Codes};
+use super::handed::Handed;
 use super::slower::Slower;
 use super::structure::{self, Origins, Sure};
 use super::{NEW, OLD, Side};
 use crate::part::FAULT;
-use crate::read::{apart, is_of_a_hold};
+use crate::read::is_of_a_hold;
 use crate::scope::{Role, Target};
 use crate::stateful::Stateful;
 
@@ -36,9 +37,8 @@ const HOLDING: [&str; 9] = [
     "retain",
 ];
 
-/// The reason to stop where a swap changes how many `hold-when` stand around another at a binding: no rule
-/// says which of them then finds its value again.
-const NESTED_HOLDS: &str = "NR-124";
+/// The reason to stop where a swap changes how many `hold-when` stand around another at a binding (SWAP-53).
+const NESTED_HOLDS: &str = "a hold-when at a swap";
 
 /// The forms with branches: these are also forms of their own where they are the whole value of a
 /// binding.
@@ -52,6 +52,8 @@ pub(super) enum Kind<'v> {
     Let(&'v str, bool),
     /// A form with this head; that of a `when` is the `if` it stands for.
     Form(&'v str),
+    /// A form at whose head stands a name of the program, whatever else has that name.
+    Call(&'v str),
 }
 
 /// The binding in whose expression something stands, as the new version has it.
@@ -91,12 +93,12 @@ pub(super) struct Version<'v> {
     pub(super) stateful: Vec<bool>,
     /// What its `every-when` run.
     pub(super) run: Slower,
+    /// Where its functions go.
+    pub(super) handed: Handed,
     /// Where its names get their values.
     pub(super) origins: Origins<'v>,
     /// Of each node, whether a literal there is of structure; only where it matters.
     pub(super) sure: OnceCell<Vec<Sure>>,
-    /// An `is` is the `match` that it stands for (LIB-56), and a `became?` the `rising` over one (STATE-09).
-    pub(super) is_as_a_match: bool,
 }
 
 impl<'v> Version<'v> {
@@ -109,6 +111,15 @@ impl<'v> Version<'v> {
     pub(super) fn reads(&self, binding: usize) -> usize {
         let of = &self.side.scoped.bindings[binding];
         self.origins.first_use(binding).unwrap_or(of.expression)
+    }
+
+    /// Whether the pool that this form or another expression gives lies on the GPU: as the text shows it, else as every
+    /// pool that the program makes does.
+    pub(super) fn lies_there(&self, node: usize) -> bool {
+        match self.side.scoped.roles[node] {
+            Role::Pool { kind, .. } => kind.on_the_gpu,
+            _ => self.side.checked.lies_there.all_pools,
+        }
     }
 
     /// The binding of this name at this form.
@@ -126,38 +137,32 @@ impl<'v> Version<'v> {
     fn head(&self, node: usize) -> Option<&'v str> {
         match &self.side.scoped.roles[node] {
             Role::Pulse { .. } => Some("pulse-every"),
-            Role::Is { .. } if self.is_as_a_match => Some("match"),
-            Role::Stateful {
-                of: Stateful::Became,
-                ..
-            } if self.is_as_a_match => Some("rising"),
             _ if self.side.is_an_every(node) => Some("every-when"),
             _ => self.side.tree.head(node),
         }
     }
 
-    /// The same, as SWAP-19 tells the forms apart: a `when` is an `if`, a `prev` that reads the cell of a
-    /// name holds nothing of its own, and what has no head goes by its bracket.
-    fn sort(&self, node: usize) -> Option<&'v str> {
+    /// The kind of the form at this node, as SWAP-19 tells the forms apart: a `when` is an `if`, a `prev` that reads
+    /// the cell of a name holds nothing of its own, and what has no head goes by its bracket.
+    fn sort(&self, node: usize) -> Option<Kind<'v>> {
         match self.side.scoped.roles[node] {
             Role::Prev {
                 target: Target::Name(_),
                 delay: None,
                 ..
             } => None,
+            Role::Call { .. } | Role::Apply(_) => self.side.tree.head(node).map(Kind::Call),
             _ => match self.head(node) {
-                Some("when") => Some("if"),
-                Some(head) => Some(head),
-                None => self.side.tree.bracket(node),
+                Some("when") => Some(Kind::Form("if")),
+                Some(head) => Some(Kind::Form(head)),
+                None => self.side.tree.bracket(node).map(Kind::Form),
             },
         }
     }
 
     /// The form at this place whose state a spot may fail to tell.
     fn holds(&self, node: usize) -> bool {
-        // A `became?` is no operator with state itself: the `rising` that it stands for is one.
-        let has_state = |of| of != Stateful::Became;
-        let holds = |head| HOLDING.contains(&head) || Stateful::of(head).is_some_and(has_state);
+        let holds = |head| HOLDING.contains(&head) || Stateful::of(head).is_some();
         self.head(node).is_some_and(holds)
     }
 
@@ -185,7 +190,7 @@ impl<'v> Version<'v> {
             return out;
         }
         match self.sort(place.node) {
-            Some("let") => {
+            Some(Kind::Form("let")) => {
                 let bound = self.forms.get(&place.node).into_iter().flatten();
                 out.extend(bound.filter_map(|&k| {
                     let name = self.side.scoped.bindings[k].name;
@@ -195,10 +200,11 @@ impl<'v> Version<'v> {
             }
             // Also what holds nothing: where the way from a literal leads on, no rule says which form of
             // those that are alike the swap finds, and the model stops there.
-            Some(head) => {
+            Some(kind) => {
                 // SWAP-18 names the cell of the whole value of a binding, but not its branches.
-                if place.part != Part::Value || PARTING.contains(&head) {
-                    out.push(Kind::Form(head));
+                let is_parting = matches!(kind, Kind::Form(head) if PARTING.contains(&head));
+                if place.part != Part::Value || is_parting {
+                    out.push(kind);
                 }
             }
             None => {}
@@ -451,13 +457,6 @@ impl<'v> Found<'v> {
     /// same name where each body binds it once (SWAP-08, SWAP-10). Of the names with a cell alone or of
     /// all.
     fn spot(&self, spot: Spot<'v>, of: Names) -> Result<Option<Spot<'v>>, &'static str> {
-        if [Some(spot.name), spot.outer]
-            .into_iter()
-            .flatten()
-            .any(apart::is_a_pair)
-        {
-            return Err(apart::UNNAMED);
-        }
         let [old, new] = &self.bodies;
         if !new.binders(spot, of).is_empty() {
             return Ok(Some(spot));
@@ -619,7 +618,7 @@ impl<'v> Found<'v> {
             return Err(FAULT);
         };
         let (Part::Value, Some(bound), Some(around)) = (here.part, here.bound, here.around) else {
-            return self.form(place, Kind::Form(sort));
+            return self.form(place, sort);
         };
         let new = &self.bodies[NEW];
         let there = self.binder(versions, around, bound.name, Names::All)?;

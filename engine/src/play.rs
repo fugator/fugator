@@ -80,10 +80,18 @@ pub enum Incoming {
     Line(String),
     /// This message for the device of this name.
     Message(String, Message),
+    /// This line of words for the `Serial` of this name (DEVICE-06).
+    Words(String, String),
+    /// What the device of this name says, as a line of a script has it behind the name.
+    Says(String, String),
+    /// These keys are held at the `Keyboard` of this name (DEVICE-28).
+    Held(String, Vec<String>),
     /// The device of this name has gone (DEVICE-52).
     Gone(String),
     /// It has come back.
     Back(String),
+    /// A line that sets the wall clock as the computer has it.
+    Clock(String),
     /// Something new stands in the file of the `File` of this name.
     File(String, Contents),
     /// This stands from now on in the picture, the film, the sound or the folder of this name; none where no one can
@@ -136,6 +144,8 @@ pub struct Peripheral {
     pub is_set_up: bool,
     /// The names of the fields of the record that a `CsvLog` takes, in their order (FILE-81).
     pub fields: Vec<String>,
+    /// Whether the program reads the film without a time, so that it shows the picture of the time of the show (FILE-02).
+    pub goes_by_the_clock: bool,
 }
 
 /// What stands around a program that plays: it has the clock, and it knows what happens outside.
@@ -162,6 +172,11 @@ pub trait Host {
     /// (FILE-40).
     fn uses(&mut self, _sources: Vec<&str>) {}
 
+    /// A picture was not there yet when a tick read it that begins with tick `k` of `show`, or between that and the next:
+    /// this line says so (MEDIA-05), and which one stood in its place. It is said once for each picture and each such
+    /// `k`, behind those ticks.
+    fn lacks(&mut self, _k: u64, _line: &str) {}
+
     /// What has come in for tick `k` of `show`, in its order, once that tick is to begin (see
     /// [`begins_at`]); none ends the run before that tick.
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>>;
@@ -173,6 +188,10 @@ pub trait Host {
     /// No entry of the device of this name takes a message: none has its address, or its arguments do not fit
     /// (DEVICE-12).
     fn passes_by(&mut self, _device: &str, _message: &Message) {}
+
+    /// The entries of the `Serial` of this name do not take a line: it has more words than there are entries, or
+    /// fewer, or one does not fit (DEVICE-07).
+    fn leaves_out(&mut self, _device: &str, _line: &str) {}
 
     /// The program has taken what stands in the file of a source, or no one can read it, and what the program had of
     /// it still holds. The lines that say so were judged before.
@@ -275,11 +294,14 @@ pub fn play(
             let judged = judged(version, show, k, &line);
             Judged::Lines(vec![(line, judged)])
         };
-        let (name, message) = match incoming {
-            Incoming::Line(line) => return one(line.clone()),
+        let (name, says) = match incoming {
+            Incoming::Line(line) | Incoming::Clock(line) => return one(line.clone()),
+            Incoming::Says(name, says) => return one(format!("{name} {says}")),
+            Incoming::Held(name, keys) => return one(message::held(version, name, keys)),
             Incoming::Gone(name) => return one(format!("{name} :gone")),
             Incoming::Back(name) => return one(format!("{name} :back")),
-            Incoming::Message(name, message) => (name, message),
+            Incoming::Message(name, message) => (name, Ok(message)),
+            Incoming::Words(name, line) => (name, Err(line)),
             Incoming::File(name, contents) => {
                 let judged = stands(version, size, show, k, (name, contents));
                 return judged.unwrap_or(Judged::PassesBy);
@@ -295,8 +317,11 @@ pub fn play(
             return Judged::PassesBy;
         };
         let device = &scoped.outside.sources.devices[number];
-        let zone = show.clock().map(|clock| clock.zone);
-        let heard = message::heard(version, device, message, zone);
+        let zone = show.clock().map(|clock| &clock.zone);
+        let heard = match says {
+            Ok(message) => message::heard(version, device, message, zone),
+            Err(line) => message::read(version, device, line, zone),
+        };
         if heard.is_empty() {
             return Judged::PassesBy;
         }
@@ -309,7 +334,10 @@ pub fn play(
                 });
                 Some((line, judged))
             }
-            Heard::Refused(reason) => Some((format!("{name} {message}"), Err(reason))),
+            Heard::Refused(reason) => {
+                let says = says.map_or_else(|line| line.clone(), |message| message.to_string());
+                Some((format!("{name} {says}"), Err(reason)))
+            }
             Heard::Nothing => None,
         });
         Judged::Lines(lines.collect())
@@ -389,7 +417,7 @@ fn value_of(
     version: &Version<'_>,
     size: Size,
     (path, of): (&str, &Declared),
-    clock: Option<Setting>,
+    clock: Option<&Setting>,
     bytes: &[u8],
 ) -> Result<Value, Fails> {
     let (tree, scoped) = (&version.tree, &version.scoped);
@@ -419,14 +447,15 @@ fn stands(
     let device = &scoped.outside.sources.devices[number];
     let (content, of) = device.content.zip(device.file.as_ref())?;
     let path = device.path(tree)?;
-    let clock = show.clock();
+    let clock = show.clock().cloned();
+    let clock = clock.as_ref();
     let value = |bytes: &[u8]| value_of(version, size, (&path, &of.declared), clock, bytes);
     let mut lines = Vec::new();
     let mut take = |value: Result<Option<Value>, &'static str>| {
         let line = value.and_then(|value| {
             let says = match &value {
                 Some(value) => {
-                    message::written_as(value, &of.declared, version, clock.map(|of| of.zone))?
+                    message::written_as(value, &of.declared, version, clock.map(|of| &of.zone))?
                 }
                 None => ":unreadable".to_string(),
             };

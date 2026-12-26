@@ -13,7 +13,7 @@ use super::time::over_times;
 use super::{Key, Walk};
 use crate::Voice;
 use crate::arithmetic;
-use crate::column::{Column, Data, Names};
+use crate::column::{Column, Data, Mask, Names, finite_in_both};
 use crate::library::Head;
 use crate::op::Op;
 
@@ -23,7 +23,7 @@ impl Walk<'_, '_, '_> {
         at: Key,
         nodes: &[usize],
         op: Op,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let instance = at.0;
         if let Some(mean) = self.all_mixed(at) {
@@ -48,7 +48,7 @@ impl Walk<'_, '_, '_> {
 
 /// An operator over its arguments, lane by lane; a lane that does not compute keeps a value of no
 /// meaning.
-pub(super) fn apply(op: Op, args: &[&Column], active: Vec<bool>) -> Column {
+pub(super) fn apply(op: Op, args: &[&Column], active: Mask) -> Column {
     if let Op::Library(head) = op
         && head.is_composed()
     {
@@ -136,7 +136,7 @@ pub(super) fn apply(op: Op, args: &[&Column], active: Vec<bool>) -> Column {
 }
 
 /// Two sounds at once, or a sound with a factor (FILE-20), from the left.
-fn over_sounds(op: Op, args: &[&Column], active: Vec<bool>) -> Column {
+fn over_sounds(op: Op, args: &[&Column], active: Mask) -> Column {
     let (first, rest) = args
         .split_first()
         .expect("the checker counted the arguments");
@@ -180,10 +180,10 @@ fn over_sounds(op: Op, args: &[&Column], active: Vec<bool>) -> Column {
 fn per_component(
     names: &Rc<Names>,
     args: &[&Column],
-    active: Vec<bool>,
-    of_one: impl Fn(&[&Column], Vec<bool>) -> Column,
+    active: Mask,
+    of_one: impl Fn(&[&Column], Mask) -> Column,
 ) -> Column {
-    let mut finite = vec![true; active.len()];
+    let mut finite = None;
     let components = (0..names.parts.len()).map(|k| {
         let args = args.iter().map(|arg| match &arg.data {
             Data::Record(of) => Column {
@@ -196,7 +196,7 @@ fn per_component(
         let args: Vec<Column> = args.collect();
         let args: Vec<&Column> = args.iter().collect();
         let component = of_one(&args, active.clone());
-        finite = zip(&finite, &component.finite, |a, b| a && b);
+        finite = finite_in_both(finite.as_ref(), component.finite.as_ref());
         component.data
     });
     let components = components.collect();

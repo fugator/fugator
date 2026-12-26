@@ -1,6 +1,6 @@
-//! The graph of a program, made from its text and only to look at: which nodes a text has, what
-//! goes into each, the wires between them and the regions around them, where they lie, and all of
-//! it as a picture, as a page beside the text, and as data.
+//! The graph of a program, made from its text: which nodes a text has, what goes into each, the wires
+//! between them and the regions around them, where they lie, by themselves or where someone has put
+//! them, and all of it as a picture, as a page beside the text, and as data.
 //!
 //! The text is the truth and the graph shows it, so each node and each input knows the bytes of the
 //! text it stands for. Every text that can be read has a graph, also one with errors, with holes and
@@ -16,11 +16,16 @@
 mod build;
 mod command;
 mod data;
+pub mod drawing;
 mod face;
 mod known;
 mod layout;
+pub mod look;
 mod page;
+mod places;
+mod settle;
 mod svg;
+mod ways;
 
 use std::ops::Range;
 
@@ -29,6 +34,7 @@ pub use command::draw;
 pub use data::json;
 pub use layout::{Layout, Point, Rect};
 pub use page::page;
+pub use places::{Places, beside, ground, names};
 pub use svg::svg;
 
 /// The graph of a text.
@@ -73,6 +79,28 @@ pub enum Kind {
     Text,
 }
 
+impl Kind {
+    /// What it is called.
+    pub fn word(self) -> &'static str {
+        match self {
+            Kind::Divider => "divider",
+            Kind::Main => "main",
+            Kind::Definition => "definition",
+            Kind::Island => "island",
+            Kind::Card => "card",
+            Kind::Call => "call",
+            Kind::Effect => "effect",
+            Kind::Source => "source",
+            Kind::Value => "value",
+            Kind::Before => "before",
+            Kind::Form => "form",
+            Kind::Branch => "branch",
+            Kind::Function => "function",
+            Kind::Text => "text",
+        }
+    }
+}
+
 /// A node, or a region with nodes inside.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Node {
@@ -88,6 +116,9 @@ pub struct Node {
     pub title: String,
     /// The names that the text gives its value.
     pub names: Vec<String>,
+    /// The node of its region with which it lies, if it has no name itself: the one in whose text it stands
+    /// (ADR-0158).
+    pub with: Option<usize>,
     /// What goes in, in the order of the text; at last what a region takes from outside.
     pub inputs: Vec<Input>,
     /// What else is said of it, a line each, such as its options.
@@ -175,5 +206,50 @@ impl Graph {
             End::Input(node, _) => self.nodes[node].parent,
             End::Output(node) => Some(node),
         }
+    }
+
+    /// The wires that lead to a node and away from it, by their numbers. One that goes through the edge of
+    /// a region goes on beyond it, and so do these.
+    pub fn wires_of(&self, node: usize) -> Vec<usize> {
+        let goes_on = |end: End| match end {
+            End::Input(node, k) => self.nodes[node].inputs[k].of == Entry::Through,
+            End::Output(_) => false,
+        };
+        let mut out = Vec::new();
+        // The ends from which it goes on, and whether back to where a value comes from.
+        let inputs = 0..self.nodes[node].inputs.len();
+        let mut todo: Vec<(End, bool)> = inputs.map(|k| (End::Input(node, k), true)).collect();
+        todo.push((End::Output(node), false));
+        while let Some((end, is_back)) = todo.pop() {
+            for (k, &Wire { from, to, .. }) in self.wires.iter().enumerate() {
+                let (near, far) = if is_back { (to, from) } else { (from, to) };
+                if near == end {
+                    out.push(k);
+                    todo.extend(goes_on(far).then_some((far, is_back)));
+                }
+            }
+        }
+        out.sort_unstable();
+        // Two inputs may get theirs through one edge.
+        out.dedup();
+        out
+    }
+
+    /// What there is to say about a node besides what it is: the names of its value, and what it keeps, reads
+    /// and does.
+    pub fn says(&self, node: usize) -> Vec<String> {
+        let of = &self.nodes[node];
+        let mut out = Vec::new();
+        if !of.names.is_empty() {
+            out.push(format!("named {}", of.names.join(", ")));
+        }
+        if of.state {
+            out.push("keeps state".to_string());
+        }
+        if !of.reads.is_empty() {
+            out.push(format!("reads {}", of.reads.join(", ")));
+        }
+        out.extend(of.effect.map(|number| format!("effect {number}")));
+        out
     }
 }

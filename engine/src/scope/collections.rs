@@ -5,12 +5,11 @@ use super::defop::Reading;
 use super::{Context, Declared, Given, Role, Scoped, Step, Walk};
 use crate::collection::{Operation, PoolKind};
 use crate::leaf::{self, Kind};
-use crate::part;
 use crate::read::{Bracket, Item, Tree};
 
 /// The heads of the types that are written with others in brackets.
 const TYPE_HEADS: [&str; 15] = [
-    "List", "Fn", "Events", "Op", "Seq", "Texture", "Volume", "GpuValue", "Option", "Curve",
+    "List", "Fn", "Events", "Pool", "Seq", "Texture", "Volume", "GpuValue", "Option", "Curve",
     "Mesh", "Anim", "Pair", "Map", "Result",
 ];
 
@@ -108,9 +107,8 @@ fn find_kinds(
     // An expression comes after what stands in it and after the bindings it can read.
     for &id in &scoped.order {
         of[id] = match &scoped.roles[id] {
-            Role::Apart(_) if tree.leaf(id).is_none() => Kinds::NONE,
-            Role::Prev { start: None, .. } => Kinds::NONE,
-            Role::Prev { .. } if scoped.miswritten.contains(&id) => Kinds::NONE,
+            // Any kind may come there.
+            _ if scoped.is_known_by_nobody(tree, id) => Kinds::NONE,
             Role::List(_) | Role::Empty(_) => Kinds::LIST,
             Role::Pool { kind, .. } if kind.on_the_gpu => Kinds::GPU_POOL,
             Role::Pool { .. } => Kinds::POOL,
@@ -121,6 +119,8 @@ fn find_kinds(
             } => match (head, tree.children(id).get(1)) {
                 (Operation::Range | Operation::Bounded, _) => Kinds::SEQ,
                 (Operation::IterateAll, _) => Kinds::LIST,
+                // To a `Seq` nothing is appended (COLL-65).
+                (Operation::Append, Some(&k)) if of[k] == Kinds::NONE => Kinds::LIST,
                 (Operation::Filter | Operation::Append, Some(&k)) => of[k],
                 _ => Kinds::UNKNOWN,
             },
@@ -294,7 +294,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn is_a_type(&self, node: usize) -> bool {
         match &self.tree.nodes()[node].item {
             Item::Leaf(text) => {
-                text.starts_with(char::is_uppercase)
+                leaf::begins_with_a_capital(text)
                     && leaf::kind(text) == Kind::Name
                     && self.sight.get(text).is_none_or(Vec::is_empty)
                     && self.is_no_value(text)
@@ -304,7 +304,11 @@ impl<'t, 'a> Walk<'t, 'a> {
                 children,
             } => {
                 let head = children.first().and_then(|&k| self.leaf(k));
-                head.is_some_and(|head| TYPE_HEADS.contains(&head))
+                head.is_some_and(|head| {
+                    TYPE_HEADS.contains(&head)
+                        && self.sight.get(head).is_none_or(Vec::is_empty)
+                        && !self.definitions.meanings.contains_key(head)
+                })
             }
             Item::Seq { .. } => false,
         }
@@ -345,6 +349,15 @@ impl<'t, 'a> Walk<'t, 'a> {
             args.len() == 1 && options.iter().all(is_known)
         });
         let words = [option(":domain"), option(":overflow")];
+        let is_a_domain = matches!(domain, None | Some(Some(":cpu" | ":gpu")));
+        let is_an_overflow = matches!(overflow, None | Some(Some(":ring")));
+        let no_words = [
+            words[0].filter(|_| !is_a_domain),
+            words[1].filter(|_| !is_an_overflow),
+        ];
+        for no_word in no_words {
+            self.no_word(no_word);
+        }
         let Some(capacity) = capacity.filter(|_| fits) else {
             let gives = Given::Pool {
                 of: of.unwrap_or(Declared::Untyped),
@@ -369,12 +382,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             .into_iter()
             .chain(words.filter(|&k| self.keyword(k).is_none()))
             .collect();
-        // Which other words there are, the library says.
-        let is_known = matches!(domain, None | Some(Some(":cpu" | ":gpu")))
-            && matches!(overflow, None | Some(Some(":ring")));
-        if !is_known {
-            self.open_at(node, part::LIBRARY);
-        }
         let mut walked: Vec<usize> = [capacity]
             .into_iter()
             .chain(init)
