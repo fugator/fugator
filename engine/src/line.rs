@@ -613,6 +613,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_program_plays_in_a_mode() {
+        let call = |line: &str| {
+            let args: Vec<String> = line.split(' ').map(str::to_string).collect();
+            Call::of(&args)
+        };
+        assert_eq!(call("play a.fuga").unwrap().mode, Mode::Develop);
+        for (word, mode) in Mode::WORDS {
+            let line = format!("play --mode {word} a.fuga");
+            assert_eq!(call(&line).unwrap().mode, mode);
+        }
+        for line in ["play --mode a.fuga", "play a.fuga --mode", "run --mode show a.fuga"] {
+            assert!(call(line).is_err(), "{line}");
+        }
+    }
+
     /// Both leave a raster to the device that was opened, and compute it themselves only without one
     /// (GPU-09).
     #[test]
