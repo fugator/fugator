@@ -200,13 +200,13 @@ def size_shown(node, facts, given=None, seen=(), fields=(), whole=False):
         return first, *((f,) for f in fields), *parts
 
     def one_of(found, otherwise):
-        return otherwise() if unlike(found) else next((f for f in found if f is not None), None)
+        return otherwise() if unlike(found) else functools.reduce(either, found)
     own, reading = of_their_own(facts)
     if is_blank(node) or is_call(node) and is_blank(node.items[0]):
         return None                                       # also of an operator that is not chosen yet, the text says nothing
     if node.path in seen:
         return shown(node.path, *map(value, args))
-    if node.path in own and is_name(node):                # a function by its name
+    if node.path in own and is_name(node):                # an operator by its name
         return shown(place_in(node.path, given))
     if is_name(node) or begins_with_name(node):
         b, e = binding_at(node, facts), bound_expression(node, facts)
@@ -221,7 +221,7 @@ def size_shown(node, facts, given=None, seen=(), fields=(), whole=False):
         if b is not None and not any(b is x for form, x in facts.notes.get('defops', [])):
             what, taken = what_it_names(b, facts)
             return shown(what, value(taken))
-        return shown(node.text if node.text not in READ_NAMES else (node.text,))
+        return shown((node.text,) if node.path in reading else node.text)
     if head in ('let', 'do'):
         return more(args[-1])
     if head in ('if', 'match'):
@@ -239,7 +239,7 @@ def size_shown(node, facts, given=None, seen=(), fields=(), whole=False):
         size, b, back = None if whole else more(args[1]), binding_at(args[0], facts), bound_expression(args[0], facts)
         cell = place_in(node.path, given) if b is None else (*place_in(b.place, given), text_of(args[0]))
         if back is not None and not isinstance(back, Seq) and not is_name(back):
-            cell = text_of(back)                          # it looks back on a number, which stays (RASTER-58)
+            cell = str(cell)                              # it looks back on a number, which stays (settled, RASTER-58)
         return size if not whole and settled(size) else shown(cell, *map(value, args[1:]))
     if not whole:
         if head in ('generate', 'fill') and args:
@@ -269,7 +269,8 @@ def what_it_names(b, facts):
     return (b.place, b.name), (around if built_in(around, facts) == 'xfade' else form).items[1]
 
 def place_in(path, given):
-    """This place, with the places of the calls that lead to it: one place in a function gives two values at two calls."""
+    """This place, with the places of the calls of operators that lead to it: one place in an operator gives two values at
+    two calls; a fn reads where it stands (RAND-02)."""
     return (path, *(call for form, call in given.items() if isinstance(form, tuple) and lies_in(path, form)))
 
 
@@ -287,9 +288,10 @@ def of_their_own(facts):
 
 
 def calls_reaching(places, facts):
-    """These places, and the calls that run a function with one of them in its body; of a fn also each name that stands for it."""
-    while new := {n.path for form in functions(facts) if any(lies_in(p, form.path) for p in places)
-                  for n in calls_into(form, facts) + [u for u in facts.uses if bound_expression(u, facts) is form]} - places:
+    """These places, and each call and each bare name of an operator with one of them in its body; that of a fn stands in the
+    text its name stands for."""
+    while new := {path for form in functions(facts) if form.items[0].text != 'fn' and any(lies_in(p, form.path) for p in places)
+                  for path in [call.path for call in calls_into(form, facts)] + named_at(form, facts)} - places:
         places = places | new
     return places
 
@@ -306,6 +308,11 @@ def may_agree(a, b):
     return isinstance(a, tuple) and isinstance(b, tuple) and len(a) == len(b) and all(map(may_agree, a, b))
 
 
+def either(a, b):
+    """What at least one of these two sizes says, which may be the same (may_agree)."""
+    return a if b is None or a == b else b if a is None else tuple(map(either, a, b))
+
+
 def settled(size):
     """Does the text alone say this size, as size_shown gives it, so that it is the same in every tick, or may it?"""
     return size is None or isinstance(size, tuple) and isinstance(size[0], str) and all(map(settled, size[1:]))
@@ -314,7 +321,8 @@ def settled(size):
 def given_to(call, form, given, facts, seen=()):
     """What a call gives a defop, a fn or a method: {parameter: function(fields, whole) -> what is shown of the argument, its
     place: that of the call, 'known': what names there stand for (size_shown)}."""
-    return {form.path: place_in(call.path, given), 'known': {}} | {
+    own = {} if form.items[0].text == 'fn' else {form.path: place_in(call.path, given)}
+    return own | {'known': {}} | {
         b: functools.cache(lambda fields, whole, a=a: size_shown(a, facts, given, seen, fields, whole))
         for a in call.items[1:] for b in parameters_given(a.path, facts)[1] if b.place == form.path}
 

@@ -94,6 +94,17 @@ Eine Zelle, deren Startwert ihn liest, bekommt seinen Typ wie den eines Namens (
   (+ 0.5 (port main z :init 0)))
 ```
 
+Ist der Typ eines Ausgangs so offen, kommt er vielleicht über mehrere von einem, dessen `send` ihn sagt. Hier ist `b` ein `Float` und darum auch `d`:
+
+```fuga clean value=0.5,0.5 effects=0.0->a;0.5->b;0.0->e,0.5->a;0.5->b;0.0->e ticks=2
+(let [d (prev d (port main e :init 0))
+      c (prev c (port main a :init 0))]
+  (send (port main b :init 0.0) -> a)
+  (send 0.5 -> b)
+  (send c -> e)
+  (+ 0.5 d))
+```
+
 Eine Liste aus dem, was der Ausgang liefert, ist nie vom selben Typ wie dieser:
 
 ```fuga finding=E-TYP-06@1
@@ -166,6 +177,18 @@ Was das Modell an einem Ausgang von `main` nicht prüfen kann, hält es auch hie
 ```fuga clean open=signatures unfinished=1
 (send _ -> p)
 (count (port main p :init [1 2]))
+```
+
+Hinter `:read` lässt ein Loch offen, ob der Leser einen Wert oder die Events liest ([[FIND-17]]); welchen Typ sie haben, sagt der Ausgang trotzdem:
+
+```fuga clean value=_ unfinished=2 effects=0->z ticks=1
+(send (port main z :init 0) -> z)
+(count (port main z :read _ :init 0))
+```
+
+```fuga finding=E-TYP-09@2 unfinished=2
+(send (port main z :init 0) -> z)
+(not (port main z :read _ :init 0))
 ```
 
 Passt alles zusammen, bleibt das Programm ohne Befund:
