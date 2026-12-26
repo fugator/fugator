@@ -838,7 +838,7 @@ def per_texel(result, args, node, t):
     def check():
         if widest() in ('Texture', 'Volume') or not any(seen(a, t) == ANY for a in args):
             t.becomes(Con(widest(), (result,)) if widest() else result, out, node)
-        elif isinstance(resolved(out), Var):              # a hole may be a raster; what is known of the texels stays
+        elif shape(out) is None:                          # a hole may be a raster, but no number; what is known of the texels stays
             bind(resolved(out), 'to', ANY, t.trail)
     t.soon(check, lambda: widest() in ('Texture', 'Volume') or all(shape(a) is not None for a in args))
     return out
@@ -1166,12 +1166,13 @@ def gives_a_name(path, facts):
 def one_value(t):
     """What nothing has shown to be a raster is one value of the CPU, first in the names in use: their uses say what they
     are (TYPE-02). A parameter of a fn that nobody uses stays either: no call says what it is, and nothing more follows from it."""
-    alone = only_unused(t)
-    settled_as_one([own for b, own in t.own.items() if not alone(b)], t)
-    t.give_up(*t.spoiled)
-    for v in [v for b, own in t.own.items() if b.place in t.exempt for v in open_vars(own) if v.texel]:
+    alone, spoiled = only_unused(t), [v for own in t.spoiled for v in open_vars(own)]
+    settled_as_one([v for b, own in t.own.items() if not alone(b) for v in open_vars(own) if v not in spoiled], t)
+    for v in [v for b, own in t.own.items() if any(lies_in(b.place, place) for place in t.exempt)
+              for v in open_vars(own) if v.texel and (b.place in t.exempt or isinstance(resolved(v.texel), Var))]:
         bind(v, 'to', ANY, t.trail)
     waiting(t)
+    t.give_up(*[v for v in spoiled if shape(v.texel or v) is None])
     settled_as_one(t.types.values(), t)
 
 
@@ -1270,7 +1271,7 @@ def meet(b, t):
     makes something wrong at its own place or in the name's own expression fixes nothing after that finding (TYPE-20); one
     that makes something wrong elsewhere, such as at a later use, holds (TYPE-22). A use at a hole or at what only the
     library knows fixes nothing (TYPE-06); it only leaves open what no other use fixes."""
-    own, held, dropped, start = t.own[b], [], [], len(t.trail)
+    own, held, dropped, spoiled, start = t.own[b], [], [], [], len(t.trail)
     uses = sorted(t.wanted.get(b, []), key=lambda use: use[1].path)
     before = findings_now(t)     # what is wrong without this name is no fault of a use
     hint = ', Vorschlag: defop' if b in t.fns else ''
@@ -1291,7 +1292,7 @@ def meet(b, t):
             undo(t.trail, mark)
             dropped.append(want)
             t.give_up(want)
-            t.spoiled.append(own)
+            spoiled = [own]                               # what the other uses leave open in it, this one might have fixed
             continue
         if joins:
             held.append((own, want))
@@ -1312,14 +1313,15 @@ def meet(b, t):
         elif alone:
             t.report('E-TYP-10', node.line, twice)
             dropped.append(want)
+            t.spoiled.append(own)                         # and what is left open at the end
         else:
             more = t.against(own, want, node)
             held, dropped = held + more[0], dropped + more[1]
         t.give_up(*dropped)
     for pair in held:
         unify(*pair, t.trail)
-    if own in t.spoiled:
-        t.give_up(*[v for v in open_vars(own) if v.texel is None])     # a raster or one value: which of them, a use may still say (one_value)
+    t.give_up(*[v for typ in spoiled for v in open_vars(typ) if v.texel is None])     # a raster or one value: which of them, a use may still say (one_value)
+    t.spoiled += spoiled
 
 
 IN_GPU_BODY = []          # functions(node, facts) -> does the node stand in a GPU body, as the text writes it? (chapter 66)
@@ -1460,12 +1462,64 @@ Benutzen einen `fn` nur solche, kann auch sein Parameter noch ein Raster sein od
   1)
 ```
 
+Offen bleibt auch, was in ihm sonst nichts festlegt, wie ein Element seines Parameters oder einer leeren Liste:
+
+```fuga clean value=1
+(let [z (fn [q] (max q q))
+      w (fn [q] (for-each [e q] (z e)))]
+  1)
+```
+
+```fuga clean value=1
+(let [z (fn [q] (max q q))
+      w (fn [q] (for-each [e []] (z e)))]
+  1)
+```
+
+Trifft sein Ergebnis auf den Typ einer Zahl, ist es kein Raster, und dem Namen der Zahl nimmt er nichts:
+
+```fuga finding=E-TYP-11@3
+(let [n 1
+      w (fn [q] [n (max q q)])]
+  n.x)
+```
+
+```fuga finding=E-TYP-12@1
+(let [z (fn [q] (mix q q 0.5))
+      w (fn [q] (z (max q q)))]
+  (z 1))
+```
+
 Was ein falscher Gebrauch offen lässt, legt auch dann nichts mehr fest, und kein `E-TYP-01` kommt dazu ([[TYPE-20]]):
 
 ```fuga finding=E-TYP-09@3
 (let [z (fn [p] (length p))
       u (fn [q] (+ (z q) (length q)))]
   (z 1.0))
+```
+
+Ebenso, wo zwei Gebräuche nicht zusammenpassen und der erste im unbenutzten `fn` steht:
+
+```fuga finding=E-TYP-10@3
+(let [z (fn [q] (max q q))
+      w (fn [q] (z (z q)))]
+  (not (z 1.0)))
+```
+
+```fuga finding=E-TYP-10@3 size=2x1
+(let [z (fn [q] (sample q (vec2 0.5 0.5)))
+      w (fn [q] (z (sin q)))]
+  (z (fill (rel 1.0) (vec2 0.5 0.25))))
+```
+
+Was davor feststeht, bleibt falsch. Ein `Float` hat kein Feld `x`, was auch immer der zweite Gebrauch bringt:
+
+```fuga finding=E-TYP-11@1,E-TYP-10@4 size=2x1
+(let [z (fn [q] q.x)
+      a (generate (rel 1.0) (fn [p] (z p.uv.x)))
+      b (generate (rel 1.0) (fn [p]
+          (z p.uv)))]
+  1)
 ```
 
 ```fuga finding=E-TYP-09@2
