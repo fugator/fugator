@@ -3,6 +3,7 @@
 
 use super::{Running, Session, Version};
 use crate::compute::{Firm, Roots, Side, carried, ended};
+use crate::device;
 use crate::part::FAULT;
 use crate::port::{Owner, Reads};
 use crate::scope::Role;
@@ -119,7 +120,16 @@ impl Session {
         session.post.take_over(&self.post, sides, &islands)?;
         session.show.take_over(&self.show, [from, to])?;
         session.lights = self.lights.clone();
-        session.sounds = self.sounds.of_another_version();
+        session.sounds = match from.says_the_same(to) {
+            true => self.sounds.clone(),
+            false => {
+                let devices = to.scoped.outside.sources.devices.iter();
+                let devices = devices.zip(device::stay(sides)?);
+                let stay = devices.filter(|(of, last)| of.is_a_source() && last.is_some());
+                let stay: Vec<&str> = stay.map(|(of, _)| of.name.as_str()).collect();
+                self.sounds.of_another_version(&stay)
+            }
+        };
         Ok(Some(session))
     }
 }

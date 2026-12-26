@@ -12,7 +12,7 @@ use super::watch::{Look, Place, Reads, Seen, Watch};
 use super::{Loaded, is_now, path_of};
 use crate::Size;
 use crate::command::{State, Told};
-use crate::media::{Lies, Media, Opened, Opening};
+use crate::media::{Lies, Media, Opened, Opening, Show};
 use crate::medium::{Fit, Medium, in_order, is_a_picture};
 use crate::play::{Incoming, Peripheral};
 
@@ -55,12 +55,21 @@ pub(super) struct Reader {
     size: Option<[u32; 2]>,
     fit: Fit,
     loops: bool,
+    /// The name of the source.
+    source: String,
+    /// The clock by which a film goes; none where the program says the time.
+    show: Option<Show>,
     /// Whether it could be read the last time.
     was_read: bool,
 }
 
 impl Reader {
-    pub(super) fn of(of: &Peripheral, place: Place, media: &Arc<dyn Media>, size: Size) -> Reader {
+    pub(super) fn of(
+        of: &Peripheral,
+        place: Place,
+        media: &Arc<dyn Media>,
+        (size, show): (Size, &Show),
+    ) -> Reader {
         let word = |name: &str| of.options.get(name).map(String::as_str);
         Reader {
             media: Arc::clone(media),
@@ -74,6 +83,8 @@ impl Reader {
             },
             fit: word(":fit").and_then(Fit::of).unwrap_or_default(),
             loops: word(":loop") == Some("true"),
+            source: of.name.clone(),
+            show: (of.kind == "Video" && of.goes_by_the_clock).then(|| show.clone()),
             was_read: true,
         }
     }
@@ -105,12 +116,14 @@ impl Reads for Reader {
         let lies: Arc<dyn Lies> = Arc::new(self.place.clone());
         let opening = Opening {
             kind: self.kind,
+            source: &self.source,
             path: &path,
             lies: &lies,
             files: &files,
             size: self.size,
             fit: self.fit,
             loops: self.loops,
+            show: self.show.as_ref(),
         };
         // What decodes a file comes from outside, and a broken file may find a fault in it.
         let read = catch_unwind(AssertUnwindSafe(|| self.media.opens(&opening)));
