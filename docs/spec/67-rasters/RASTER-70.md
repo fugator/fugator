@@ -51,14 +51,30 @@ Ebenso ein Name im Ausdruck hinter `:resize`:
   s)
 ```
 
-Der Prüfer prüft ihn wie jeden anderen. Die Bedingung eines `if` ist auch hier ein `Bool` ([[IF-04]]):
+Den Ausdruck prüft er wie jeden anderen. Die Bedingung eines `if` ist auch hier ein `Bool` ([[IF-04]]):
 
 ```fuga finding=E-TYP-09@1 size=2x1
 (let [s (prev s (generate (rel 1.0) (fn [p] p.uv.x)) :resize (if 1 :nearest :reset))]
   s)
 ```
 
-Seine Literale haben auch für einen Swap ihren Typ. In Fassung B steht die 3 in einer Größe und ist Struktur, die 2 hinter `:resize` ist ein Wert. Beide sind ein `Int`, und welches der beiden `mod` das der alten Fassung ist, weiß das Modell nicht ([[SWAP-27]], [[SWAP-54]]):
+Hinter `:resize` steht ein `Keyword`. Ein Loch dort ist darum eines, und als Bedingung eines `if` passt derselbe Name nicht mehr ([[TYPE-22]], [[TYPE-35]]):
+
+```fuga finding=E-TYP-10@3 unfinished=1 size=2x1
+(let [h _
+      s (prev s (generate (rel 1.0) (fn [p] p.uv.x)) :resize h)]
+  (if h s (+ s 1.0)))
+```
+
+Ein Wert mit einem anderen Typ ist `E-GROESSE-03` ([[RASTER-73]], [[RASTER-78]]), und aus ihm folgt kein zweiter Befund ([[TYPE-20]]), auch nicht, dass den Parameter von `k` nichts festlegt:
+
+```fuga finding=E-GROESSE-03@2 size=2x1
+(let [k (fn [x] x)
+      s (prev s (generate (rel 1.0) (fn [p] p.uv.x)) :resize k)]
+  s)
+```
+
+Literale darin haben auch für einen Swap ihren Typ. In Fassung B steht die 3 in einer Größe und ist Struktur, die 2 hinter `:resize` ist ein Wert. Beide sind ein `Int`, und welches der beiden `mod` das der alten Fassung ist, weiß das Modell nicht ([[SWAP-27]], [[SWAP-54]]):
 
 ```fuga clean open=structure ticks=4
 (let [n (+ (prev n 0) 1)
@@ -95,8 +111,10 @@ def scanning_resize(original):
 def typing_resize(original):
     def type_prev(node, t):
         got = original(without_resize(node), t)
-        if without_resize(node) is not node and not is_keyword(node.items[4]):
-            type_of(node.items[4], t)
+        if without_resize(node) is not node:
+            behind = type_of(node.items[4], t)
+            if not unify(KEYWORD, behind, t.trail):          # that is E-GROESSE-03 already (RASTER-73, RASTER-78)
+                t.give_up(behind)
         return got
     return type_prev
 
