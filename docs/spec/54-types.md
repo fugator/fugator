@@ -1226,7 +1226,7 @@ def on_both_sides(types, t):
         undo(t.trail, start)
     for (node, v), *sides in zip(t.literals, *found):
         if sides in ([INT, INT], [FLOAT, FLOAT]):
-            unify(v, sides[0], t.trail)
+            unify(v, sides.pop(), t.trail)
 
 
 def whatever_there(given_up, t):
