@@ -599,16 +599,28 @@ POOL_KINDS.append(pool_domain)
 
 
 def on_one_side(original):
-    """The type of a prev as before. The model stops where the text shows that its start value lies on one side and that what it
-    writes can lie on the other (NR-247)."""
+    """The type of a prev as before. The model stops where the text shows for its start value and for what it writes that they
+    lie on both sides (NR-247)."""
     def typed(node, t):
-        if len(kinds_of(node.items[2], t.facts)) == 1 and SIDES <= kinds_of(node, t.facts):
+        begins, writes = kinds_of(node.items[2], t.facts), kinds_of(node.items[1], t.facts, (node.path,)) & SIDES
+        if begins and begins <= SIDES and writes and len(begins | writes) == 2:
             leave_open(t.facts, 'NR-247', f'der Pool im prev in Zeile {node.line} wechselt zwischen CPU und GPU')
         return original(node, t)
     return typed
 
 
 TYPERS['prev'] = on_one_side(TYPERS['prev'])
+
+
+def sides_unseen(trees):
+    """The prevs of which the text does not show on which side each pool lies that comes into the cell."""
+    facts = facts_of(trees)
+    nodes = [node_at(facts, p.place) for p in facts.notes.get('prevs', []) if p.head == 'prev' and p.start is not None]
+    return {(SIDE, node.path): True for node in nodes if any(k not in POOLS for part in node.items[1:3] for k in kinds_of(part, facts))}
+
+
+SIDE = 'side'
+TYPED.append(sides_unseen)
 
 
 def contents(value):
@@ -619,11 +631,12 @@ def contents(value):
 
 
 def staying_on_its_side(original):
-    """The value of a prev as before. The model stops where a pool in it lies on another side than in the start value, which the
-    text does not always show (NR-247)."""
+    """The value of a prev as before. Where the text does not show it, the model stops once a pool in the value lies on another
+    side than in the start value (NR-247)."""
     def eval_prev(node, env, run):
         value = original(node, env, run)
-        held, begun = ([v.gpu for v in contents(x) if isinstance(v, Pool)] for x in (value, tried(evaluate, node.items[2], env, run)))
+        held = [v.gpu for v in contents(value) if isinstance(v, Pool)] if (SIDE, written(node.path)) in run.types else []
+        begun = [v.gpu for v in contents(tried(evaluate, node.items[2], env, run)) if isinstance(v, Pool)] if held else []
         if any(a != b for a, b in zip(held, begun)):
             open_question('NR-247', f'der Pool im prev in Zeile {node.line} wechselt zwischen CPU und GPU')
         return value
