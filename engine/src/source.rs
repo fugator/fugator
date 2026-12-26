@@ -24,6 +24,7 @@ use crate::read::{self, Tree, is_space};
 use crate::scope::{Declared, Scoped, declared_name};
 use crate::session::Version;
 use crate::time::LONG;
+use crate::zone::follows;
 use crate::{Input, Recording, Value, compute};
 
 /// The reason to stop at a line that ADR-0091 does not allow in a script.
@@ -177,10 +178,10 @@ impl<'r> Script<'r> {
     /// What the lines let happen, in their order, with the value of what each writes; or the first of them
     /// whose value is none. A value can rest on the time zone, which the last line before it says that sets the
     /// clock, or this is how the clock stands before the first line.
-    pub(crate) fn happens<'s>(
-        &'s self,
+    pub(crate) fn happens<'c>(
+        &'c self,
         version: &Version<'_>,
-        mut clock: Option<&'s Setting>,
+        mut clock: Option<&'c Setting>,
         value: impl Fn(&Written<'_>, Option<&Setting>) -> Result<Value, &'static str>,
     ) -> Result<Vec<Happens>, Halt> {
         let happens = self.lines.iter().enumerate().map(|(number, of)| {
@@ -292,7 +293,7 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -
         })
         .find_map(|(top, head, name)| (name == word).then_some((top, head)));
     let Some((top, kind)) = declared else {
-        if word != "wall-clock" {
+        if word != follows::WORD {
             return None;
         }
         let setting = Setting::written(rest, Clock::SHOW.time(k))?;
@@ -785,7 +786,7 @@ impl Show {
         before: &Show,
         [from, to]: [&Version<'_>; 2],
     ) -> Result<(), &'static str> {
-        self.clock = before.clock.clone();
+        self.clock.clone_from(&before.clock);
         let (new, checked) = (&to.scoped, &to.checked);
         let old = &from.scoped.outside;
         for (of, last) in device::stay([from.side(), to.side()])?

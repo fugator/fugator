@@ -137,7 +137,7 @@ pub(crate) fn play<'v>(
                 | Incoming::Words(name, _)
                 | Incoming::Says(name, _)
                 | Incoming::Held(name, _) => is_opened_anew(name),
-                Incoming::Line(_) => false,
+                Incoming::Line(_) | Incoming::Clock(_) => false,
             };
             let come = incoming
                 .iter()

@@ -740,7 +740,7 @@ impl Post {
         }
         let [here, there] = [old, new].map(|side| &side.scoped.outside);
         self.store = before.store.clone();
-        self.clock = before.clock.clone();
+        self.clock.clone_from(&before.clock);
         self.gone = before.gone.clone();
         for (to, output) in there.outputs.iter().enumerate() {
             let name = (there.name_of(output.owner).to_string(), output.name.clone());

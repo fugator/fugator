@@ -90,6 +90,8 @@ pub enum Incoming {
     Gone(String),
     /// It has come back.
     Back(String),
+    /// A line that sets the wall clock as the computer has it.
+    Clock(String),
     /// Something new stands in the file of the `File` of this name.
     File(String, Contents),
     /// This stands from now on in the picture, the film, the sound or the folder of this name; none where no one can
@@ -293,7 +295,7 @@ pub fn play(
             Judged::Lines(vec![(line, judged)])
         };
         let (name, says) = match incoming {
-            Incoming::Line(line) => return one(line.clone()),
+            Incoming::Line(line) | Incoming::Clock(line) => return one(line.clone()),
             Incoming::Says(name, says) => return one(format!("{name} {says}")),
             Incoming::Held(name, keys) => return one(message::held(version, name, keys)),
             Incoming::Gone(name) => return one(format!("{name} :gone")),
