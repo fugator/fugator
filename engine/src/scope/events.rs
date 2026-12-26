@@ -305,10 +305,10 @@ impl Scoped {
         }
         let shown = shown(tree, scoped, by_type);
         for (node, role) in roles() {
-            if let Role::Prev { target, .. } = role {
-                if shown[scoped.looked_at(*target)] == Shown::Events {
-                    found.push(("E-ZUSTAND-01", node));
-                }
+            if let Role::Prev { target, .. } = role
+                && shown[scoped.looked_at(*target)] == Shown::Events
+            {
+                found.push(("E-ZUSTAND-01", node));
             }
         }
         // A step-wise `let` holds its names over ticks (STEP-46), the answer of a waiting step apart.
