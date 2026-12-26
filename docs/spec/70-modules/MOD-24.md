@@ -48,6 +48,44 @@ Auch einer, der nicht auf oberster Ebene steht, und auch wo etwas anderes ohne V
 (Control f :default 1)
 ```
 
+Auch wo der Vorsatz der eines `use` ist, sei es ein Modul der Bibliothek oder eines des Programms:
+
+```fuga finding=E-NAME-04@2
+(use core :as x)
+(let [x/pi 5] pi)
+```
+
+```fuga finding=E-NAME-04@2
+(use fx :as x)
+(defop f [(x/glow Float)] -> Float 1.0)
+(f 1.5)
+;; ---
+(module fx)
+(defop glow [] -> Float 2.5)
+```
+
+Und ein Muster und ein `for-each`, die ihren Namen ebenso binden wie ein `let`:
+
+```fuga finding=E-NAME-04@2
+(use core :as x)
+(match (Some 5) ((Some x/pi) 1) (_ 0))
+```
+
+```fuga finding=E-NAME-04@2
+(use core :as x)
+(for-each [x/pi [5]] 1)
+```
+
+Nur wo der Name gebunden wird, steht der Befund, nicht wo er steht, um etwas zu nennen:
+
+```fuga clean value=5.0
+(use fx :as x)
+(let [glow 2.5] (+ glow (x/glow)))
+;; ---
+(module fx)
+(defop glow [] -> Float 2.5)
+```
+
 In einer Form, in der der Prüfer nichts prüft ([[FIND-10]]), steht der Befund nicht:
 
 ```fuga finding=E-FORM-03@1
@@ -67,6 +105,6 @@ Ein Name ohne Vorsatz lässt sich binden:
 @rule('MOD-24')
 def prefix_bound(facts):
     for b in facts.bindings:
-        if is_prefixed(b.name) and not unchecked(node_at(facts, b.place), facts, False):
+        if (b.prefixed or is_prefixed(b.name)) and not unchecked(node_at(facts, b.place), facts, False):
             yield Finding('E-NAME-04', b.line, 'einen Namen mit Vorsatz bindet nichts')
 ```

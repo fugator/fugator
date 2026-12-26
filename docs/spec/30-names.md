@@ -46,7 +46,7 @@ def scan_let(node, scope, owner, facts):
         facts.malformed.append((node.line, 'let ist nicht als (let [name ausdruck …] körper) geschrieben'))
         return apart(node, (), scope, owner, facts)
     names, exprs, body = parts
-    frame = Frame([Binding(n.text, n.line, node.path, i) for i, n in enumerate(names) if not is_blank(n)])
+    frame = Frame([bound_as(n, node.path, i) for i, n in enumerate(names) if not is_blank(n)])
     facts.bindings.extend(frame.bindings)
     facts.note('lets', frame)
     inner = scope + (frame,)

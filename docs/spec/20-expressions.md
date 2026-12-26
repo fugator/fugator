@@ -25,6 +25,12 @@ class Binding:
     line: int
     place: tuple          # the path of the form that binds the name
     index: int            # position among the names of that form
+    prefixed: bool = False    # the program writes the name with a prefix (MOD-24)
+
+
+def bound_as(name, place, index):
+    """The binding of a name that stands in the program."""
+    return Binding(name.text, name.line, place, index, isinstance(name, Prefixed))
 
 
 @dataclass(eq=False)

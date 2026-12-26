@@ -102,7 +102,7 @@ def scan_xfade(node, scope, owner, facts):
         names = pattern_names(pattern)
         if is_name(pattern):
             facts.note('xfade-names', pattern)            # E-MUSTER-04 (FADE-49)
-        frame = Frame([Binding(n.text, n.line, pair.path, i) for i, n in enumerate(names)], len(names))
+        frame = Frame([bound_as(n, pair.path, i) for i, n in enumerate(names)], len(names))
         facts.bindings.extend(frame.bindings)
         note_literals(pattern, facts)
         note_twice(names, facts)

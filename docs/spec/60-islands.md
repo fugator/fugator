@@ -169,7 +169,7 @@ def scan_defisland(node, scope, owner, facts):
     if head.get(':size') is not None:
         scan(head.get(':size'), scope, None, facts)
     inputs = entries(head, ':in')
-    frame = Inputs([Binding(e.name.text, e.name.line, node.path, i) for i, e in enumerate(inputs)], len(inputs), head)
+    frame = Inputs([bound_as(e.name, node.path, i) for i, e in enumerate(inputs)], len(inputs), head)
     facts.bindings.extend(frame.bindings)
     for b, e in zip(frame.bindings, inputs):
         facts.note('inputs', (b, e))

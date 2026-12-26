@@ -75,7 +75,7 @@ def scan_match(node, scope, owner, facts):
     for k, (pattern, expression) in enumerate(branches):
         place = branch_place(node, k)
         names = pattern_names(pattern)
-        frame = Frame([Binding(n.text, n.line, place, i) for i, n in enumerate(names)], len(names))
+        frame = Frame([bound_as(n, place, i) for i, n in enumerate(names)], len(names))
         facts.bindings.extend(frame.bindings)
         note_literals(pattern, facts)
         note_twice(names, facts)
