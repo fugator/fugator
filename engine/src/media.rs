@@ -51,6 +51,8 @@ pub struct Opening<'o> {
     pub loops: bool,
     /// The clock by which a film goes that the program reads without a time (FILE-02).
     pub show: Option<&'o Show>,
+    /// Whether the file has come anew while the program shows the one before it.
+    pub is_again: bool,
 }
 
 /// How long the show goes on. All that have it see when it begins.
