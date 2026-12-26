@@ -559,10 +559,11 @@ impl Plan {
                  there, and then lines say what it delivers",
                 device.name
             ))),
-            "Gpio" => Some(Err(format!(
-                "the engine does not open a Gpio itself: the line `{} :back` says that it is there, and then \
+            // For the sensor of a `Tracker` it has nothing yet (TRACK-03 to TRACK-06).
+            "Gpio" | "Tracker" => Some(Err(format!(
+                "the engine does not open a {} itself: the line `{} :back` says that it is there, and then \
                  lines say what it delivers",
-                device.name
+                device.kind, device.name
             ))),
             _ => None,
         }
