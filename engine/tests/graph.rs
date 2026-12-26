@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 
 use fugator::graph::{
-    Carries, End, Entry, Graph, Kind, Layout, Places, Point, Rect, beside, json, of_text, page, svg,
+    Carries, End, Entry, Graph, Inside, Kind, Layout, Opened, Places, Point, Rect, beside, json,
+    of_text, page, svg,
 };
 use fugator::json::Json;
 use fugator::{Outcome, Program, Recording, Value, run};
@@ -52,6 +53,7 @@ const FORMS: &[&str] = &[
     "(match E E ((Some N) E))",
     "(match E [E E] ((Some N) E))",
     "(sequence (wait E) E)",
+    "(states E :events E (_ (to (A) :on (N))) ((A) (to (B N) :when N) (back-to _ :after N)))",
     "(hash E E)",
     "(match E ((Some N) E) ((None) 1) (_ E))",
     "(xfade E :time E ((Some N) E) (_ N))",
@@ -485,7 +487,11 @@ fn everything_has_a_place_of_its_own() {
 /// Someone puts this node somewhere else: the places after that, and the layout they give.
 fn put(graph: &Graph, places: &Places, node: usize, by: Point) -> (Places, Layout) {
     let shown = Layout::with(graph, places).moved(graph, node, by);
-    let places = places.moved(graph, &shown, node);
+    put_as_shown(graph, places, node, &shown)
+}
+
+fn put_as_shown(graph: &Graph, places: &Places, node: usize, shown: &Layout) -> (Places, Layout) {
+    let places = places.moved(graph, shown, node);
     let layout = Layout::with(graph, &places);
     (places, layout)
 }
@@ -516,6 +522,7 @@ fn what_one_puts_somewhere_stays_there() {
     let mut together = 0;
     with_each(|text, graph| {
         let mut places = Places::default();
+        let mut layout = Layout::of(graph);
         let mut put_there: Vec<usize> = Vec::new();
         for _ in 0..4 {
             let node = chance.below(graph.nodes.len().max(1));
@@ -528,9 +535,8 @@ fn what_one_puts_somewhere_stays_there() {
             }
             let by = [0; 2].map(|_| chance.below(600) as f64 - 300.0);
             let by = Point { x: by[0], y: by[1] };
-            let shown = Layout::with(graph, &places).moved(graph, node, by);
-            let layout;
-            (places, layout) = put(graph, &places, node, by);
+            let shown = layout.moved(graph, node, by);
+            (places, layout) = put_as_shown(graph, &places, node, &shown);
             // One that lies with another goes with it.
             put_there.retain(|&k| k != node);
             for &other in &put_there {
@@ -559,6 +565,140 @@ fn what_one_puts_somewhere_stays_there() {
         }
     });
     assert!(together > 100, "{together}");
+}
+
+/// As long as a node is open the others make room: none lies on another, and what lay beside or below another one still
+/// does. The places are those that all have once it is closed, so that nothing is left of it (ADR-0158), and what one puts
+/// somewhere meanwhile lies there. Only for a few there is no place that gives this one while the node is open; those lie
+/// near it.
+#[test]
+fn an_open_node_changes_no_place() {
+    let mut chance = Chance(41);
+    let (mut made, mut there, mut elsewhere) = (0, 0, 0);
+    let mut farthest = 0.0_f64;
+    with_each(|text, graph| {
+        let nodes = &graph.nodes;
+        let mut shut = graph.clone();
+        shut.nodes.iter_mut().for_each(|of| of.is_open = false);
+        if shut == *graph {
+            return;
+        }
+        let mut places = Places::default();
+        let mut put_there: Vec<usize> = Vec::new();
+        let any = |chance: &mut Chance| {
+            let node = chance.below(nodes.len());
+            let by = [0; 2].map(|_| chance.below(500) as f64 - 250.0);
+            let by = Point { x: by[0], y: by[1] };
+            (nodes[node].kind != Kind::Divider).then_some((node, by))
+        };
+        for _ in 0..chance.below(3) {
+            if let Some((node, by)) = any(&mut chance) {
+                (places, _) = put(&shut, &places, node, by);
+                put_there.push(node);
+            }
+        }
+        let mut open = graph.clone();
+        for of in &mut open.nodes {
+            of.is_open &= chance.below(4) > 0;
+        }
+        let closed = Layout::with(&shut, &places);
+        let opened = Opened::of(&open, &places);
+        holds_together(text, &open, &opened.seen, &put_there);
+        assert!(opened.after(&open, &places) == places.after(&shut, &closed));
+        let beside = |k: usize, of: usize| k != of && nodes[k].parent == nodes[of].parent;
+        for a in 0..nodes.len() {
+            for b in (0..a).filter(|&b| beside(a, b)) {
+                let [was, is] = [&closed, &opened.seen].map(|of| {
+                    let (a, b) = (of.boxes[a], of.boxes[b]);
+                    [
+                        a.x + a.width <= b.x + NEAR,
+                        b.x + b.width <= a.x + NEAR,
+                        a.y + a.height <= b.y + NEAR,
+                        b.y + b.height <= a.y + NEAR,
+                    ]
+                });
+                let is_kept = was.iter().zip(is).any(|(was, is)| *was && is);
+                assert!(is_kept || was == [false; 4], "{a} {b} in\n{text}");
+            }
+        }
+        made += usize::from(closed.boxes != opened.seen.boxes);
+        let Some((node, by)) = any(&mut chance) else {
+            return;
+        };
+        let held = opened.seen.moved(&open, node, by);
+        let is_free = |k: usize| apart(&held.boxes[k], &held.boxes[node]);
+        // One that is alone in its region but for what goes with it stays at the edge of that.
+        let goes = |k: usize| std::iter::successors(Some(k), |&k| nodes[k].with).any(|k| k == node);
+        let others = (0..nodes.len()).filter(|&k| beside(k, node) && !goes(k));
+        let others: Vec<usize> = others.collect();
+        if others.is_empty() || !others.into_iter().all(is_free) {
+            return;
+        }
+        let from = |of: &Opened| {
+            let (at, ground) = (of.seen.boxes[node], of.ground(&open, node));
+            [at.x - ground.x, at.y - ground.y]
+        };
+        let mut hand = opened.clone();
+        let after = hand.put(&open, &places, held.clone(), node);
+        assert!(hand.seen.boxes == held.boxes && hand.seen.paths == held.paths);
+        let [lies, now] = [&hand, &Opened::of(&open, &after)].map(from);
+        let is_there = is_as_far(lies, now);
+        farthest = farthest.max((lies[0] - now[0]).abs() + (lies[1] - now[1]).abs());
+        there += usize::from(is_there);
+        elsewhere += usize::from(!is_there);
+    });
+    assert!(
+        made > 100 && there > 100 && elsewhere * 20 < there && farthest < 150.0,
+        "{made} {there} {elsewhere} {farthest}"
+    );
+}
+
+/// A `states` that opens, and two others beside it.
+const OPENS: &str =
+    "(let [lage (states (Aus) ((Aus) (to (An) :after 2.0)) ((An) (to (Aus) :after 1.0)))
+      hell (sin 0.5) dunkel (cos 0.5)]
+  (list lage hell dunkel))";
+
+/// One may put a second node somewhere before the graph is laid out again after the first: both lie there, also while a
+/// node is open.
+#[test]
+fn two_are_put_somewhere_one_after_the_other() {
+    let graph = of_text(OPENS).expect("a text");
+    let mut opened = Opened::of(&graph, &Places::default());
+    let mut places = Places::default();
+    let by = [("hell", [40.0, 120.0]), ("dunkel", [200.0, 60.0])];
+    for (name, [x, y]) in by {
+        let node = named(&graph, name);
+        let held = opened.seen.moved(&graph, node, Point { x, y });
+        places = opened.put(&graph, &places, held, node);
+    }
+    let after = Opened::of(&graph, &places);
+    let [first, second] = by.map(|(name, _)| named(&graph, name));
+    let [were, are] = [&opened.seen, &after.seen].map(|of| away(of, first, second));
+    assert!(is_as_far(were, are), "{were:?} {are:?}");
+}
+
+/// The places in a region are counted from a point that goes with it, so that they stay the same when one puts the region
+/// itself somewhere.
+#[test]
+fn a_region_takes_its_places_with_it() {
+    let graph = of_text(OPENS).expect("a text");
+    let sheet = graph.nodes[named(&graph, "hell")].parent.expect("a region");
+    let mut opened = Opened::of(&graph, &Places::default());
+    let mut puts = |places: &Places, node: usize| {
+        let held = opened.seen.moved(&graph, node, Point { x: 40.0, y: 60.0 });
+        let places = opened.put(&graph, places, held, node);
+        opened = Opened::of(&graph, &places);
+        places
+    };
+    let first = puts(&Places::default(), named(&graph, "hell"));
+    let then = puts(&first, sheet);
+    let text = then.text();
+    let lost = first.text();
+    let lost = lost.lines().filter(|line| line.contains('['));
+    let lost = lost.map(|line| line.trim().trim_end_matches(','));
+    let lost: Vec<&str> = lost.filter(|line| !text.contains(line)).collect();
+    assert!(lost.is_empty() && text != first.text(), "{lost:?}\n{text}");
 }
 
 /// Whether this wire runs through a box. It swings over from each point to the next as it is drawn.
@@ -1290,8 +1430,16 @@ fn nothing_of_a_form_is_lost() {
             let graph = of_text(&text).expect("a text that can be read");
             let is_seen = graph.nodes.iter().any(|node| {
                 let written = node.inputs.iter().map(|input| &input.written);
-                let mut seen = written.chain(&node.lines).chain([&node.title]);
-                seen.any(|text| text.contains("lost"))
+                let machine = node.opens.iter().filter_map(|of| match of {
+                    Inside::States(machine) => Some(machine),
+                    Inside::Timeline(_) => None,
+                });
+                let inside = machine.flat_map(|of| {
+                    let words = of.lines.iter().map(|line| &line.words);
+                    words.chain(of.states.iter().map(|state| &state.title))
+                });
+                let seen = written.chain(&node.lines).chain([&node.title]);
+                seen.chain(inside).any(|text| text.contains("lost"))
             });
             assert!(is_seen, "a value is lost in {text}");
             count += 1;
@@ -1516,6 +1664,42 @@ fn what_gives_nothing_is_an_effect() {
     let value = "(defop + [(x B) (y Int)] -> B x)";
     assert!(gives(&[value]) && gives(&[unit, value]) && gives(&[value, unit]));
     assert!(!gives(&[unit]) && !gives(&[unit, unit]));
+}
+
+/// STATES-05, STEP-04: an operator keeps what a form of the core in it keeps from tick to tick.
+#[test]
+fn an_operator_with_a_machine_keeps_its_state() {
+    for (body, keeps) in [
+        ("(states 1 (_ (to 2 :after 1.0)))", true),
+        ("(sequence 1 (wait 1.0) 2)", true),
+        ("(match 1 (_ 2))", false),
+    ] {
+        let text = format!("(defop f [] -> Int {body})\n(f)");
+        let graph = of_text(&text).expect("a text that can be read");
+        let of = definition(&graph, "f").expect("it is defined");
+        assert_eq!(graph.nodes[of].state, keeps, "{body}");
+    }
+}
+
+/// LINE-09, LINE-21, LINE-26, LINE-38: a head and a marker keep a place from tick to tick and read how long a tick is, a
+/// track reads nothing, and a clip is read by its name.
+#[test]
+fn an_operator_with_a_head_keeps_its_state() {
+    for (result, body, keeps, reads) in [
+        ("Duration", "(playhead t)", true, Some("tick-dt")),
+        ("Bool", "(passed? t.m (seconds 1.0))", true, Some("tick-dt")),
+        ("Float", "(track t.a (seconds 1.0))", false, None),
+        ("Audio", "(audio t.b (seconds 1.0))", false, Some("t.b")),
+        ("Raster", "(texture t.b (seconds 1.0))", false, Some("t.b")),
+    ] {
+        let line = "(Timeline t (Marker m 0:01) (Track a (Key 0:00 1.0)) (Track b (Clip f 0:00)))";
+        let text = format!("{line}\n(defop f [] -> {result} {body})\n(f)");
+        let graph = of_text(&text).expect("a text that can be read");
+        let of = definition(&graph, "f").expect("it is defined");
+        assert_eq!(graph.nodes[of].state, keeps, "{body}");
+        let all: Vec<&str> = graph.nodes[of].reads.iter().map(String::as_str).collect();
+        assert_eq!(all, Vec::from_iter(reads), "{body}");
+    }
 }
 
 /// What stands too deep to be drawn keeps state and does effects as what is drawn.
@@ -1847,6 +2031,11 @@ fn no_depth_aborts() {
         format!("{}a{}", "(fn [a] ".repeat(deep), ")".repeat(deep)),
         format!("(+ {})", "(control a) ".repeat(deep)),
         format!("(|> now {})", "(f 1) ".repeat(deep / 4)),
+        format!(
+            "(states {0}1{1} ({0}_{1} (to {0}2{1} :when {0}3{1})))",
+            "(A ".repeat(deep),
+            ")".repeat(deep)
+        ),
     ];
     for text in texts {
         let graph = of_text(&text).expect("a text that can be read");
@@ -1921,6 +2110,20 @@ fn the_command_writes_the_graph() {
             "{errors}"
         );
     };
+    // A `states` is open there, and what lies beside it makes room.
+    std::fs::write(at("c.fuga"), OPENS).expect("a file");
+    let drawn = of_text(OPENS).expect("a text");
+    let hell = named(&drawn, "hell");
+    let mut opened = Opened::of(&drawn, &Places::default());
+    let held = opened.seen.moved(&drawn, hell, Point { x: 60.0, y: 90.0 });
+    let places = opened.put(&drawn, &Places::default(), held, hell);
+    places
+        .keep(&beside(&folder.join("c.fuga")))
+        .expect("a file");
+    let to_the_output = graph(&[&at("c.fuga")]);
+    let layout = Opened::of(&drawn, &places).seen;
+    assert!(layout.boxes != Layout::with(&drawn, &places).boxes);
+    assert!(to_the_output.stdout == page("c.fuga", OPENS, &drawn, &layout).as_bytes());
     fails(&[&at("b.fuga"), &at("b.html")], "line 2");
     fails(&[&at("a.fuga"), &at("a.txt")], "a.txt");
     fails(&[&at("a.fuga"), &at("a.fuga")], "a.fuga");
@@ -1929,4 +2132,110 @@ fn the_command_writes_the_graph() {
     assert!(!folder.join("b.html").exists() && !folder.join("a.txt").exists());
     let still = std::fs::read_to_string(at("a.fuga")).expect("the program");
     assert_eq!(still, text);
+}
+
+/// What a graph says but for its texts and the prefixes `m/` and `f/` in the titles of its nodes.
+fn without_prefixes(text: &str) -> String {
+    let graph = of_text(text).expect("a text");
+    let nodes = graph.nodes.iter().map(|node| {
+        let title = node.title.replace("m/", "").replace("f/", "");
+        let inputs: Vec<_> = node.inputs.iter().map(|of| (&of.name, of.of)).collect();
+        let opens = node.opens.as_ref().map(|of| match of {
+            Inside::Timeline(of) => format!("{} {:?}", of.tracks.len(), of.others),
+            Inside::States(of) => format!("{}", of.states.len()),
+        });
+        let (kind, inner, state) = (node.kind, &node.inner, node.state);
+        let (reads, effect) = (&node.reads, node.effect);
+        format!("{kind:?} {title} {state} {reads:?} {effect:?} {inner:?} {inputs:?} {opens:?}\n")
+    });
+    nodes.collect::<String>() + &format!("{:?}", graph.wires)
+}
+
+/// A word of the library is the same word behind the prefix that a `use` gives its module (MOD-22), but where that leaves it
+/// out (MOD-53). Its node is called as the text writes it.
+#[test]
+fn a_prefix_changes_no_graph() {
+    let program = |used: &str, [m, f]: [&str; 2]| {
+        format!(
+            "{used}
+({m}Timeline stueck (Track wind (Key 0:00 0.0) (Key 0:10 1.0)) (Marker sturm 0:05))
+({m}Video film :file \"wal.mp4\")
+(defop weich [x] (smooth x 0.5))
+(let [kopf ({m}playhead stueck)
+      bild ({m}texture film)
+      text ({f}draw-text \"wal\")
+      da (states (Aus) ((Aus) (to (An) :when ({m}passed? stueck.sturm kopf))))]
+  (list (weich ({m}track stueck.wind kopf)) bild text da))"
+        )
+    };
+    let both = "(use media :as m) (use text :as f)";
+    let without = without_prefixes(&program(both, ["", ""]));
+    assert_eq!(without_prefixes(&program(both, ["m/", "f/"])), without);
+    for other in [
+        "(use media :as n) (use text :as f)",
+        "(use text :as m) (use text :as f)",
+        "(use technik :as m) (use text :as f)",
+        "(use media :only [Video] :as m) (use text :as f)",
+        "(use media :as) (use text :as f)",
+    ] {
+        assert_ne!(
+            without_prefixes(&program(other, ["m/", "f/"])),
+            without,
+            "{other}"
+        );
+    }
+    let graph = of_text(&program(both, ["m/", "f/"])).expect("a text");
+    for title in ["m/Timeline stueck", "m/playhead", "m/track", "f/draw-text"] {
+        assert!(
+            graph.nodes.iter().any(|node| node.title == title),
+            "{title}"
+        );
+    }
+}
+
+/// Behind a prefix stands no word of the library where a module of the program has the name of that one (MOD-21), nor for
+/// the graph where the text gives the name alone to something else: it says as little of the word then as behind a prefix
+/// that no `use` gives.
+#[test]
+fn a_prefix_stands_for_no_other_word_of_the_same_name() {
+    let is_known = |text: &str| {
+        let without = text.replacen(":as m", ":as n", 1);
+        without_prefixes(text) != without_prefixes(&without)
+    };
+    let film = "(m/texture film)";
+    let tone = "(use core :as m) (m/smooth 1.0 0.5)";
+    let used = "(use media :as m)";
+    // Each version has its own modules.
+    let versions = format!("{used} {film}\n;; === swap 3\n(module a)\n;; ---\n(module media)");
+    for text in [
+        &format!("{used} {film}"),
+        &format!("{used} {film}\n;; ---\n(module technik)"),
+        &versions,
+        &format!("{used} (Control texture 1.0) {film}"),
+        &format!("{used} (list (let [texture 1] texture) {film})"),
+        &format!("(use fx) {tone}\n;; ---\n(module fx) (defop hart [] 1)"),
+    ] {
+        assert!(is_known(text), "{text}");
+    }
+    for text in [
+        &format!("{used} {film}\n;; ---\n(module media)"),
+        &format!("{used} (let [texture 1] (list texture {film}))"),
+        &format!("{used} (for-each [texture [1 2]] {film})"),
+        &format!("{used} (defop texture [x] x) {film}"),
+        &format!("{used} (defenum Art (Video) (Ton)) (m/Video film :file \"a.mp4\")"),
+        &format!("(definterface Weich [t] (smooth [(x t)] -> Float)) {tone}"),
+        &format!("(use fx) {tone}\n;; ---\n(module fx) (defop smooth [x] x)"),
+    ] {
+        assert!(!is_known(text), "{text}");
+    }
+    // What has such a name itself stays apart from the word without it.
+    let bound = "(use core :as m) (let [m/max 1] (max 1 2))";
+    let wires = of_text(bound).expect("a text").wires;
+    assert_eq!(
+        wires.len(),
+        of_text(&bound.replace("m/max", "hoch"))
+            .expect("a text")
+            .wires
+            .len()
+    );
 }

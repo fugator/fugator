@@ -8,6 +8,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::rc::Rc;
 
 use super::Side;
 use crate::leaf::{self, Kind};
@@ -29,6 +30,16 @@ pub(super) enum View {
     /// To the model it looks like the gap of a literal, so that it takes the next literal for the one that stands in its
     /// place, and the type that it leaves open is another one than `Int`.
     Model,
+}
+
+/// A code that outlasts the swap in whose numbers it is written: what it is made of, each part behind its own parts.
+#[derive(Clone, Debug)]
+pub(in crate::compute) struct Lasting(Rc<[Part]>);
+
+#[derive(Clone, Debug)]
+enum Part {
+    Word(String),
+    Bracket(Bracket, Vec<usize>),
 }
 
 /// The code of each node of a version.
@@ -59,6 +70,58 @@ impl Codes {
     pub(super) fn bracket(&mut self, bracket: Bracket, parts: Vec<u32>) -> u32 {
         let next = self.next();
         *self.brackets.entry((bracket, parts)).or_insert(next)
+    }
+
+    /// These codes in a form that needs none of the numbers.
+    pub(super) fn lasting(&self, codes: impl Iterator<Item = u32>) -> HashMap<u32, Lasting> {
+        enum Made<'c> {
+            Word(&'c str),
+            Bracket(Bracket, &'c [u32]),
+        }
+        let words = self.words.iter().map(|(word, &k)| (k, Made::Word(word)));
+        let brackets = self.brackets.iter();
+        let brackets = brackets.map(|((bracket, parts), &k)| (k, Made::Bracket(*bracket, parts)));
+        let made: HashMap<u32, Made<'_>> = words.chain(brackets).collect();
+        let written = codes.map(|code| {
+            let (mut out, mut places) = (Vec::new(), HashMap::new());
+            let mut todo = vec![code];
+            while let Some(&code) = todo.last() {
+                let part = match &made[&code] {
+                    Made::Word(word) => Part::Word(word.to_string()),
+                    Made::Bracket(bracket, parts) => {
+                        let before = todo.len();
+                        let missing = parts.iter().filter(|part| !places.contains_key(*part));
+                        todo.extend(missing);
+                        if todo.len() > before {
+                            continue;
+                        }
+                        Part::Bracket(*bracket, parts.iter().map(|part| places[part]).collect())
+                    }
+                };
+                todo.pop();
+                places.entry(code).or_insert_with(|| {
+                    out.push(part);
+                    out.len() - 1
+                });
+            }
+            (code, Lasting(out.into()))
+        });
+        written.collect()
+    }
+
+    /// The code that this one has here.
+    pub(super) fn of_a_lasting(&mut self, Lasting(parts): &Lasting) -> u32 {
+        let mut codes: Vec<u32> = Vec::with_capacity(parts.len());
+        for part in &parts[..] {
+            let code = match part {
+                Part::Word(word) => self.word(word),
+                Part::Bracket(bracket, parts) => {
+                    self.bracket(*bracket, parts.iter().map(|&part| codes[part]).collect())
+                }
+            };
+            codes.push(code);
+        }
+        *codes.last().expect("it is made of something")
     }
 
     /// The code of a version, with this for each word; a sequence can stand in `steps`.

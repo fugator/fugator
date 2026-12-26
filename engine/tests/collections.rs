@@ -372,9 +372,11 @@ fn a_tick_has_a_limit_of_steps() {
     ] {
         assert_eq!(stop(text), "more steps than the engine counts", "{text}");
     }
+    // A body that gives a text is no kernel, which would compare these once for all elements.
     let text = "a".repeat(20_000);
-    let text =
-        format!("(let [s \"{text}\"] (count (for-each [x (range 1000000)] (= s \"{text}\"))))");
+    let text = format!(
+        "(let [s \"{text}\"] (count (for-each [x (range 1000000)] (if (= s \"{text}\") s \"\"))))"
+    );
     assert_eq!(stop(&text), "more steps than the engine counts");
 }
 

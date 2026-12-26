@@ -178,7 +178,8 @@ impl Walk<'_, '_, '_> {
                 .map(|lane| active[lane] && of[lane] == fading.case)
                 .collect();
             if given.contains(&true) {
-                fading.value.data = Data::select(&given, &value, &fading.value.data);
+                let held = Data::select(&given, &value, &fading.value.data);
+                fading.value.data = held.laid(self.cells.ticks).unwrap_or(held);
             }
         }
         held.retain(|fading| fading.value.active.contains(&true));
@@ -366,5 +367,5 @@ fn mean(portions: &[Portion], parts: &[&Data], lanes: usize) -> Data {
         }
         add(&mut begun, of.lanes());
     }
-    Data::Float(mean)
+    Data::Float(mean.into())
 }

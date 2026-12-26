@@ -70,10 +70,12 @@ mod sizes;
 mod sources;
 mod state;
 mod stateful;
+mod states;
 mod swap;
 mod texels;
 mod text;
 mod time;
+mod timeline;
 mod types;
 mod unfinished;
 mod waiting;
@@ -95,12 +97,14 @@ use crate::sign::Calls;
 use operators::Call;
 use places::Places;
 use sequence::{InSequence, Sequences};
+use states::InStates;
 use types::{ANY, BOOL, FLOAT, INT, KEYWORD, Left, Name, STRING, Type, Types, UNIT};
 use waiting::{FoundIn, Later, Waiting};
 pub(crate) use ways::{Counted, Ways};
 
 pub(crate) use result::{FromOutside, check};
 pub(crate) use signs::own_calls;
+pub(crate) use sizes::shown_behind;
 pub(crate) use swap::{LiesThere, Written};
 pub(crate) use types::LARGE_TYPES;
 
@@ -257,6 +261,7 @@ enum Step {
     Elements(usize),
     /// What is to do in a `sequence`.
     InSequence(InSequence),
+    InStates(InStates),
     /// The size of a `generate` has its type: this expression.
     Sized(usize, usize),
 }
@@ -393,6 +398,8 @@ struct Checker<'t, 'a> {
     cases: HashMap<usize, Type>,
     /// The sequences around, and what their waiting steps give so far.
     sequences: Sequences,
+    /// What is known of each `states` around.
+    states: HashMap<usize, states::Typed>,
     /// The expressions whose place expects nothing (FIND-09, FIND-16).
     unplaced: Vec<usize>,
     /// The bindings with a use that is like a hole (TYPE-23).
@@ -415,6 +422,8 @@ struct Checker<'t, 'a> {
     named_of_main: HashMap<usize, Vec<(Type, usize)>>,
     /// The type of each Control, once it is known (SRC-25).
     controls: Vec<Option<Type>>,
+    /// The type of the Keys of each track of each `Timeline`, once they are read.
+    tracks: Vec<Vec<Option<Type>>>,
     /// The expressions that give something to an output for sound, each with whether that is an `Audio`.
     heard: Vec<(usize, bool)>,
     /// The type of each `Stored`, once its declaration is read; what stands in a definition before that
@@ -541,6 +550,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             ended: HashSet::new(),
             cases: HashMap::new(),
             sequences: Sequences::default(),
+            states: HashMap::new(),
             unplaced: Vec::new(),
             unseen: Vec::new(),
             unread: VecDeque::new(),
@@ -550,6 +560,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             sent: HashMap::new(),
             named_of_main: HashMap::new(),
             controls: Vec::new(),
+            tracks: Vec::new(),
             heard: Vec::new(),
             stored: Vec::new(),
             fault: None,
@@ -697,6 +708,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.find_what_is_unfinished();
         self.two_types();
         self.of_sequences();
+        self.states_without_a_way();
         let is_wrong = !self.found.is_empty();
         for &value in self.tree.values() {
             if self.types.has_function(self.typ(value)) {
@@ -756,13 +768,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             let of = self.declared(of);
             self.key(of, *node);
         }
-        match self.alone {
-            None => self.types_of_controls(),
-            // Beside the definitions alone no other Control says anything of its type.
-            Some(_) => {
-                self.controls = vec![None; self.scoped.outside.sources.controls.len()];
-            }
-        }
+        self.types_on_top();
         // The definitions, those of the operators before those of the instances.
         let defops = 0..self.scoped.defops.len();
         let has_a_body = |&k: &usize| self.scoped.defops[k].method.is_none();
@@ -830,6 +836,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 Step::End(defop) => self.end(defop),
                 Step::Elements(id) => self.elements(id),
                 Step::InSequence(task) => self.in_sequence(task),
+                Step::InStates(task) => self.in_states(task),
                 Step::Sized(id, size) => self.sized(id, size),
             }
         }
@@ -846,7 +853,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             | Step::Elements(id)
             | Step::Sized(id, _) => Some(id),
             Step::Bind(node) | Step::Expect(_, node) => self.tree.parent(node),
-            Step::InSequence(_) => self.here,
+            Step::InSequence(_) | Step::InStates(_) => self.here,
             Step::Begin(_) | Step::End(_) => None,
         }
     }
@@ -903,6 +910,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             } => self.enter_branches(id, *value, *time, branches),
             Role::ForEach { .. } => self.enter_each(id),
             Role::Sequence(steps) => self.enter_sequence(id, steps),
+            Role::States { .. } => self.enter_states(id),
             Role::Generate { size, delegate } => {
                 self.then(id, &[*delegate]);
                 self.steps.push(Step::Sized(id, *size));
@@ -949,6 +957,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             | Role::Text(_)
             | Role::Format(_)
             | Role::Pulse { .. }
+            | Role::StateTime(_)
             | Role::Texel { .. } => self.args(id).to_vec(),
             Role::Call { args, .. } => {
                 let is_written = |&arg: &usize| !self.scoped.is_default(arg);
@@ -973,6 +982,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 scale,
             } => [*picture, *strength].into_iter().chain(*scale).collect(),
             Role::List(items) | Role::Stateful { args: items, .. } => items.clone(),
+            Role::Reads(reading) => reading.args.clone(),
             // First its keys, and then its values.
             Role::Map(items) => {
                 let of = |side: usize| items.iter().copied().skip(side).step_by(2);
@@ -1130,6 +1140,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.look(id, &read)
             }
             Role::Silence => self.sound(id),
+            Role::Reads(reading) => self.reads_a_timeline(id, reading),
             Role::ToWrite { is_a_picture, args } => self.file_to_write(id, *is_a_picture, args),
             Role::Osc(args) => self.osc_message(id, args),
             Role::Fn { params, body, .. } => self.leave_fn(params, body),
@@ -1176,6 +1187,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             } => self.pool(id, of.as_ref(), *capacity, *init, kind.on_the_gpu),
             Role::ForEach { .. } => self.leave_each(id),
             Role::Sequence(_) => self.leave_sequence(id),
+            Role::States { .. } => self.leave_states(id),
+            Role::StateTime(_) => self.time_of_a_state(id),
             role @ (Role::Waits(_) | Role::Repeat { .. } | Role::Together(_)) => {
                 self.step_elsewhere(&self.parts(id, role))
             }

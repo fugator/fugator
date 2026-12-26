@@ -139,7 +139,7 @@ fn a_port_that_is_not_there_is_gone() {
         "/dev/gibt-es-nicht"
     };
     let of = format!("(Serial s :device \"{name}\" :out [])\n1");
-    let told = performed(&of, 90, Vec::new(), |_| {});
+    let told = performed_once_told(&of, 90);
     let [State::Gone(why)] = states(&told)[..] else {
         panic!("{told:?}");
     };
@@ -168,8 +168,9 @@ mod at_a_port {
 
     impl Cable {
         fn new() -> Cable {
+            // Not every `tty` ends its line: the one of Ubuntu 26.04 does not.
             let mut script = Command::new("script")
-                .args(["-qfc", "tty; exec sleep 60", "/dev/null"])
+                .args(["-qfc", "echo \"$(tty)\"; exec sleep 60", "/dev/null"])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .spawn()
