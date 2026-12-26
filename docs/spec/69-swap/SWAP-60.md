@@ -211,7 +211,11 @@ Hat die Zelle in Fassung B schon einen Wert, weil sie zu einer anderen von A geh
 ```python
 def bodies_run(side, island):
     """Each body of an island, as the place of what it is written as, with the calls that lead to it, from outside in."""
-    found = [(n.path, ()) for n in body_of(side.trees, island)]
+    return bodies_from([(n.path, ()) for n in body_of(side.trees, island)], side)
+
+
+def bodies_from(found, side):
+    """These places, each with the calls that lead to it, and the bodies of what is called in them."""
     for root, calls in found:
         found += [(defop.path, calls + (at,)) for at, defop in defops_at(side.facts).items() if lies_in(at, root) and at not in calls]
     return found

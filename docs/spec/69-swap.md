@@ -1214,7 +1214,24 @@ UNDONE = []               # functions({cell of A: the cell of B that takes it ov
 
 
 def swap(s, trees, confirm):
-    """The swap to the program after the tick of main that the line names."""
+    """The swap to the program after the tick of main that the line names. Where the text does not show whether a pool lies on
+    the GPU, it goes through it for both, and stops where that makes a difference (box pool-domains)."""
+    UNSAID[:] = [False]
+    new = version_after(s, trees, confirm)
+    if len(UNSAID) > 1:
+        line, UNSAID[:] = UNSAID[1], [True]
+        other = version_after(s, trees, confirm)
+        if (new and new.cells) != (other and other.cells):
+            raise Unspecified('pool-domains', f'der Pool in Zeile {line} kann auf der CPU oder der GPU liegen')
+    if new is None:
+        return s
+    for told in SWAPPED:
+        told(s, new)
+    return new
+
+
+def version_after(s, trees, confirm):
+    """The session with the program as its new version; None where it loses something without a confirmation (SWAP-34)."""
     a, b, heads = side_of(s.islands.trees), side_of(trees), s.islands.heads
     sent_typed(s, trees)
     now = DISPLAY.begins(s.done['main'])
@@ -1266,11 +1283,7 @@ def swap(s, trees, confirm):
                 new.islands.resized.setdefault(name, {})[there] = waits
                 lost = lost or not confirm and cell not in light and gets_smaller(waits, cell, there, top, bare)
         side_by_side(new.cells[name], b)
-    if lost and not confirm:
-        return s
-    for told in SWAPPED:
-        told(s, new)
-    return new
+    return new if confirm or not lost else None
 
 
 def side_by_side(cells, b):
