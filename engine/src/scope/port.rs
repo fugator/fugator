@@ -165,6 +165,7 @@ impl<'a> Walk<'_, 'a> {
     /// The types that the entries name (PORT-17), those of the inputs too: an input has the type that its entry names
     /// (PORT-42), and gives it to what the show sends to it (SRC-08).
     pub(super) fn types_of_ports(&mut self) {
+        self.types_of_what_is_brought();
         let mut islands = std::mem::take(&mut self.out.outside.islands);
         for (index, island) in islands.iter_mut().enumerate() {
             for entry in &mut island.outputs {

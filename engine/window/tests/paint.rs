@@ -4,6 +4,7 @@
 mod gpus;
 
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use egui::epaint::{ClippedPrimitive, Primitive};
 use egui::{Pos2, RawInput, Rect, Vec2};
@@ -74,7 +75,9 @@ fn drawn(
             size: SIZE,
             pixels_per_point: output.pixels_per_point,
         };
+        assert!(!painter.is_busy(Duration::ZERO));
         painter.paint(target, &primitives);
+        assert!(!painter.is_busy(Duration::from_secs(60)));
         painter.let_go(&mut output.textures_delta);
     }
     gpu.read(&texture)
@@ -250,6 +253,8 @@ fn a_gpu_that_is_gone_stops_nothing() {
                 primitive: Primitive::Mesh(mesh),
             }];
             painter.paint(target, &primitives);
+            // The window does not wait for what never comes.
+            assert!(!painter.is_busy(Duration::from_secs(5)));
         }
     }
 }
