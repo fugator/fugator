@@ -34,34 +34,58 @@ Aus Z1 ([[ADR-0074]], Satz N14). Die Befunde gibt der Prüfer wie jeden anderen 
 (+ (stored f) 1.0)
 ```
 
+Das gilt auch in einem Operator, für das Ergebnis, für ein Loch ([[HOLE-02]]) und für die Fälle eines `match` ([[MATCH-06]]):
+
+```fuga finding=E-TYP-09@2
+(Stored a :type Int :else 1)
+(defop b [] -> Bool (stored a))
+1
+```
+
+```fuga clean value=1 unfinished=2
+(Stored a :type (Option Int) :else (None))
+(defop b [] -> Int (match (stored a) ((Some k) k)))
+1
+```
+
 ## Modell
 
 `declare_stored` liest vor dem Rest des Programms den Typ jedes `Stored` aus seinem `:type`; einen Funktionstyp meldet es nach [[STORE-08]], `Events` und was auf der GPU liegt nach [[STORE-07]], und an beiden Stellen gilt danach jeder Typ, damit kein zweiter Befund folgt.
 
 ```python
 def declare_stored(t):
-    """The type of each Stored is what its :type says; its :else has that type."""
+    """The type of each Stored, for every body that reads it."""
     kinds = t.facts.notes.setdefault('stored-types', {})
     for node in t.facts.notes.get('stored-written', []):
         if node.path in t.facts.notes.get('apart', {}):
             kinds[stored_name(node)] = ANY               # whatever its name means is like a hole (FIND-12)
     for node in t.facts.notes.get('stored', []):
-        pairs, name = read_parts(node, 1)[1], node.items[1].text
-        written = option(pairs, ':type')
-        typ = ANY if written is None else type_from(written, t)
-        if has_function(typ):
-            t.report('E-FUNKTION-02', node.line, f'der Typ des Stored {name} ist ein Funktionstyp')
-            typ = ANY
-        elif not_stored(typ, t):
-            t.report('E-SPEICHER-01', node.line, f'ein Stored hält nur Werte auf der CPU und keine Events, nicht {show_type(not_stored(typ, t))}')
-            typ = ANY
-        kinds.setdefault(name, typ)
-        otherwise = option(pairs, ':else')
+        kinds.setdefault(node.items[1].text, type_said(node, t))
+
+
+def type_said(node, t):
+    """The type of a Stored is what its :type says; any type where that is one no Stored has."""
+    name, written = node.items[1].text, option(read_parts(node, 1)[1], ':type')
+    typ = ANY if written is None else type_from(written, t)
+    if has_function(typ):
+        t.report('E-FUNKTION-02', node.line, f'der Typ des Stored {name} ist ein Funktionstyp')
+    elif not_stored(typ, t):
+        t.report('E-SPEICHER-01', node.line, f'ein Stored hält nur Werte auf der CPU und keine Events, nicht {show_type(not_stored(typ, t))}')
+    else:
+        return typ
+    return ANY
+
+
+def type_first_contents(t):
+    """The :else of a Stored has its type."""
+    for node in t.facts.notes.get('stored', []):
+        otherwise = option(read_parts(node, 1)[1], ':else')
         if otherwise is not None:
-            t.expect(typ, type_of(otherwise, t), otherwise, f':else des Stored {name}')
+            t.expect(type_said(node, t), type_of(otherwise, t), otherwise, f':else des Stored {node.items[1].text}')
 
 
-DEFINE.append(declare_stored)
+DECLARE.append(declare_stored)
+DEFINE.append(type_first_contents)
 
 
 @typer('stored')

@@ -21,6 +21,8 @@ Satz S4b, nach F2 in `ne-abschluss.md` 6.1a: „`check` führt sie als unfertig,
 [(1, '_ am Kopf eines Aufrufs, für den Aufruf erwartet: Int')]
 >>> unfinished_in(read('(+ 1 (_ 2 _))'))
 [(1, '_ am Kopf eines Aufrufs, für den Aufruf erwartet: Int'), (1, '_, erwartet: ein beliebiger Typ')]
+>>> unfinished_in(read('(instance Foo Int (a [n] (_ n)))'))
+[(1, '_ am Kopf eines Aufrufs, für den Aufruf erwartet: was das Modell nicht kennt')]
 ```
 
 Den Typ sagt die Stelle, auch über einen Namen: Hier ist `x` ein `Float`, weil sein Gebrauch einen verlangt. Wo keiner erwartet wird, passt jeder ([[TYPE-35]]):
@@ -30,6 +32,8 @@ Den Typ sagt die Stelle, auch über einen Namen: Hier ist `x` ein `Float`, weil 
 [(1, '_, erwartet: Float')]
 >>> unfinished_in(read('(let [x _] 1)'))
 [(1, '_, erwartet: ein beliebiger Typ')]
+>>> unfinished_in(read('(Stored a :type Int :else 1)\n(defop b [] -> Int (+ (stored a) _))'))
+[(2, '_, erwartet: Int')]
 ```
 
 An einem Port sagt ihn das `:out` der Island, am `:init` und am `send` ([[PORT-17]]); an einem Ausgang von `main` sagen ihn die anderen `send` ([[PORT-35]]):
@@ -41,13 +45,15 @@ An einem Port sagt ihn das `:out` der Island, am `:init` und am `send` ([[PORT-1
 [(1, '_, erwartet: Float')]
 ```
 
-Hinter `:resize` steht `:nearest` oder `:reset` ([[RASTER-78]]), auch durch einen Namen. Was hinter `:port` stehen muss, sagt noch keine Regel; dann kennt das Modell den Typ nicht:
+Hinter `:resize` steht `:nearest` oder `:reset` ([[RASTER-78]]), auch durch einen Namen, und hinter `:size` im Kopf einer Island eine Größe ([[RASTER-67]]). Was hinter `:port` stehen muss, sagt noch keine Regel; dann kennt das Modell den Typ nicht:
 
 ```pycon
 >>> unfinished_in(read('(let [s (prev s (fill (pixels 2 1) 0.0) :resize _)] s)'))
 [(1, '_, erwartet: ein Wort im Text')]
 >>> unfinished_in(read('(let [r _\n      s (prev s (fill (pixels 2 1) 0.0) :resize r)] s)'))
 [(1, '_, erwartet: Keyword')]
+>>> unfinished_in(read('(defisland a :tick 60 :size _ :out [(n Int :init 1)] (send 1 -> n))'))
+[(1, '_, erwartet: eine Größe mit zwei Achsen')]
 >>> unfinished_in(read('(OscIn o :port _ :out [(x Float :init 0.0)])\n(port o x)'))
 [(1, '_, erwartet: was das Modell nicht kennt')]
 >>> unfinished_in(read('(DmxOut b :universe 0 :in [(_ Float :at 1)])'))
@@ -97,12 +103,16 @@ def unfinished_in(trees):
     out, bound = [], {u.path for u in facts.uses if u.binding is not None}
     for node in {n.path: n for n in facts.notes.get('holes', [])}.values():
         call = tree_at(facts, node.path[:-1]) if len(node.path) > 1 else node
-        at_head = node.path[:-1] in facts.notes['expected'] and node is call.items[0]
+        at_head = is_call(call) and node is call.items[0] and (call.path in facts.notes['expected'] or not is_declaration(facts.top[node.path[0]]))
         typ = facts.notes['expected'].get(node.path[:-1] if at_head else node.path)
-        shown = ('was das Modell nicht kennt' if typ is None else 'ein beliebiger Typ' if isinstance(resolved(typ), Var) or resolved(typ) == ANY
-                 else show_type(typ))
         if is_call(call) and is_name(call.items[0]) and call.items[0].path not in bound and node.path in unwritten(call):
             shown = f'{unwritten(call)[node.path]} im Text'
+        elif node in head_sizes(facts):
+            shown = 'eine Größe mit zwei Achsen'
+        elif typ is None:                                 # no type is asked for there, as in a field of a declaration
+            shown = 'was das Modell nicht kennt'
+        else:
+            shown = 'ein beliebiger Typ' if isinstance(resolved(typ), Var) or resolved(typ) == ANY else show_type(typ)
         out.append((node.line, f'_ am Kopf eines Aufrufs, für den Aufruf erwartet: {shown}' if at_head else f'_, erwartet: {shown}'))
     return out + [(node.line, f'einem {text_of(node.items[0])} fehlt {", ".join(cases)}') for node, cases in facts.notes.get('missing-cases', {}).values()]
 ```
