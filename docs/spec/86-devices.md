@@ -579,6 +579,10 @@ def since_heard(turn, device):
 
 ![[DEVICE-59]]
 
+![[PLUG-01]]
+
+![[PLUG-02]]
+
 ![[PLUG-04]]
 
 ![[PLUG-03]]

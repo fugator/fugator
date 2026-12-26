@@ -26,7 +26,7 @@ Gibt es so viele nicht, ist das Gerät nicht da ([[DEVICE-52]]):
 ;; @ 0 cam :gone
 ```
 
-Zwei Nummern sind zwei Geräte, dieselbe zweimal ist `E-GERAET-04` ([[DEVICE-57]]):
+Zwei Nummern sind zwei Geräte, dieselbe zweimal ist `E-GERAET-04` ([[DEVICE-59]]):
 
 ```fuga clean value=true
 (Camera links :device 0)
