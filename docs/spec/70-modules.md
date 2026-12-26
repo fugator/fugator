@@ -26,7 +26,7 @@ Wo ein Wort ohne Vorsatz einen Namen meint, den das Modul nicht sieht, schreibt 
 
 Welchen Namen ein Wort meint, hängt an seiner Stelle im Aufruf, und in einer Kette `|>` steht das erste Wort nicht dort: In `(|> p/hell (control))` nennt `p/hell` eine Deklaration, denn die Kette schreibt `(control p/hell)` aus ([[DEFOP-31]]). Was eine Kette ist, hängt wieder an den Namen, denn eine Bindung kann `|>` verdecken ([[LET-11]]). Deshalb liest der Leser ein Programm mit Ketten mehrmals: Er setzt an die Stelle jeder Kette, die er findet, ihren Aufruf und liest die Module neu, bis er keine mehr findet; in einer Deklaration, die eine Kette ausschreibt, sieht er die nächste erst dann.
 
-Nicht umgeschrieben werden die Wörter, die keinen Namen eines Moduls nennen: das Feld eines Records oder eines Payloads, der Name einer Island, eines Ports, eines Controls und einer Deklaration, ein Ziel hinter `->` und alles in `module` und `use`. Ein Wort, das ein `let`, ein Parameter oder ein Muster bindet, schreibt der Leser im ganzen Modul gleich um; so bleibt die Bindung, was sie war ([[LET-08]]).
+Nicht umgeschrieben werden die Wörter, die keinen Namen eines Moduls nennen: das Feld eines Records oder eines Payloads, der Name einer Island, eines Ports, eines Controls und einer Deklaration, ein Ziel hinter `->` und alles in `module` und `use`. Ein Wort, das ein `let`, ein Parameter, ein Muster oder ein Eingang im Kopf einer Island bindet, schreibt der Leser im ganzen Modul gleich um; so bleibt die Bindung, was sie war ([[LET-08]], [[PORT-20]]). Der Port zu einem Eingang heißt weiter, wie er geschrieben steht (`entry_of` in [[60-islands]]).
 
 ```python
 SEPARATOR = ';; ---'
@@ -284,8 +284,9 @@ NO_CALLS.append(no_calls)
 
 def kept(node, taken):
     """The places under a form, counted from the form, where a word names no definition of a module: the field of a
-    record or of a payload, the name of an island, of its entries and of what stands after :from and :to, what a form
-    reads, a port, a target, and the word that begins a line of a states."""
+    record or of a payload, the name of an island, of its outputs and of what stands after :from and :to, what a form
+    reads, a port, a target, and the word that begins a line of a states. An input binds its name for the body (PORT-20)
+    and is written like every name that is bound."""
     if not is_call(node) or node.items[0].text in taken:
         return set()
     head, items = node.items[0].text, node.items
@@ -294,7 +295,7 @@ def kept(node, taken):
     if head == 'defenum':
         return {(i, j, 0) for i, c in enumerate(items) if is_call(c) for j, p in enumerate(c.items) if payload_part(p) is not p}
     if head == 'defisland':
-        return {(1,)} | {(i, j, 0) for i, j, e in island_entries(node)} | named_after(node, ':from', ':to')
+        return {(1,)} | {(i, j, 0) for i, j, e in island_entries(node) if text_of(node.items[i - 1]) == ':out'} | named_after(node, ':from', ':to')
     if head == 'states':                                 # to and back-to begin a line of a group (94-states)
         return {(i, j, 0) for i, g in enumerate(items) if i > 1 and isinstance(g, Seq) and not is_keyword(items[i - 1])
                 for j, line in enumerate(g.items) if is_form(line, 'to') or is_form(line, 'back-to')}
@@ -355,20 +356,13 @@ def targets(node):
 
 def hiding(node, i, taken):
     """taken and what hides a form of its name in part i of this node: the names that a let, a fn or a defop binds in its
-    vector (LET-08), a pattern for its branch, and the head of an island for its body."""
+    vector (LET-08), and a pattern for its branch."""
     head, vector = node.items[0].text if is_call(node) else None, ()
     if head in ('let', 'fn', 'defop'):
         vector = next((x.items for x in node.items if isinstance(x, Seq) and x.open == '['), ())[::2 if head == 'let' else 1]
     elif head in ('match', 'xfade') and (i,) in no_calls(node, taken) and isinstance(node.items[i], Seq):
         vector = [n for pattern in node.items[i].items[:1] for n in atoms(pattern)]
-    return taken | {text_of(x.items[0] if is_call(x) else x) for x in vector} | inputs_in(node, i)
-
-
-def inputs_in(node, i):
-    """The names of the inputs of an island, for a part i in its body: there they stand for what the inputs read, whatever a
-    module calls so (PORT-20)."""
-    head = island_head(node) if is_form(node, 'defisland') else None
-    return {text_of(e.items[0]) for j, k, e in island_entries(node) if text_of(node.items[j - 1]) == ':in'} if head and i >= len(node.items) - len(head.body) else set()
+    return taken | {text_of(x.items[0] if is_call(x) else x) for x in vector}
 
 
 def renamed(node, place, rename, keep, taken, skip=frozenset(), refs=frozenset(), plain=frozenset()):
@@ -387,14 +381,12 @@ def renamed(node, place, rename, keep, taken, skip=frozenset(), refs=frozenset()
     counts = is_form(node, 'count') and 'count' not in hidden        # maybe the pictures of a folder (FILE-30)
 
     def read(i, item):
-        inputs = inputs_in(node, i)
         here = place + (i,)
         if (i,) in goals and isinstance(item, Atom):
             return keep(item, here, True)
         if counts and i == 1 and isinstance(item, Atom) and is_prefixed(item.text) and (folder := keep(item, here, sure=False)) is not item:
             return folder
-        read_as = (lambda atom, at: atom if atom.text.partition('.')[0] in inputs else rename(atom, at)) if inputs else rename
-        return renamed(item, here, read_as, keep, hiding(node, i, taken), *({p[1:] for p in places if p[:1] == (i,)} for places in (skip, refs, plain)))
+        return renamed(item, here, rename, keep, hiding(node, i, taken), *({p[1:] for p in places if p[:1] == (i,)} for places in (skip, refs, plain)))
     return Seq(node.open, tuple(read(i, item) for i, item in enumerate(node.items)), node.line)
 
 

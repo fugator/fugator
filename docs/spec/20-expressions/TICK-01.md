@@ -47,9 +47,8 @@ def tick(trees, cells, island=None, size=None):
         carried(run)
     for define in DEFINED:
         define(trees, env)
-    island.enter(env, run)                               # the names of its inputs (PORT-20)
     body = expressions(trees) if island.body is None else island.body
-    value = tried(evaluate_body, body, env, run)         # the expressions of main, or the body of an island, are a body (TICK-06)
+    value = tried(evaluate_body, body, island.enter(env, run), run)         # the expressions of main, or the body of an island, are a body (TICK-06)
     island.leave(run)                                    # which cells it computed (SWAP-67)
     for keeping in KEEPING:
         keeping(run)
