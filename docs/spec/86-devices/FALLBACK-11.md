@@ -97,6 +97,6 @@ def fallen_back(islands, sink, seconds):
         return None
     value = tried(evaluate, step.items[1], defined_env(islands.trees), Run({}, {}, types=types_of(islands.trees)))
     if isinstance(value, NoValue):                        # it hangs on a hole (FALLBACK-16)
-        return [0] * LAMP_TYPES.get(text_of(sink.entry.type), 1)
+        return [0] * len(channels_of(sink.entry))
     return levels_of(value)
 ```

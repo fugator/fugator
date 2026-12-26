@@ -52,10 +52,25 @@ Eine Lampe ist kein Bild, und eine Zahl kein Name:
 (count (port tisch held))
 ```
 
-Ein Loch ist noch kein Fehler:
+Ein Loch ist noch kein Fehler, auch nicht dort, wo die `Venue` ihre Ausgänge nennt; es kann `wand` werden:
 
 ```fuga clean open=holes unfinished=1
 (Touch tisch :output _)
+(count (port tisch held))
+```
+
+```fuga clean open=holes unfinished=2
+(Venue Foyer
+  (Output _ :display 1))
+(Touch tisch :output wand)
+(count (port tisch held))
+```
+
+```fuga finding=E-GERAET-02@4 open=holes unfinished=2
+(Venue Foyer
+  (Output _ :display 1))
+(DmxOut licht :universe 1 :in [(front Float :at 1)])
+(Touch tisch :output licht.front)
 (count (port tisch held))
 ```
 
@@ -67,6 +82,7 @@ def no_such_picture(facts):
     for d in facts.notes.get('devices', []):
         where = option(read_parts(d, 1)[1], ':output') if d.items[0].text == 'Touch' else None
         sink = None if where is None else heads_in(facts).sinks.get(text_of(where))
-        if where is not None and not is_blank(where) and (sink is None or sink.what != 'image'):
+        may_come = sink is None and is_name(where) and venue_unfinished(facts)
+        if where is not None and not is_blank(where) and not may_come and (sink is None or sink.what != 'image'):
             yield Finding('E-GERAET-02', where.line, f'{text_of(where)} ist kein Bild-Ausgang des Programms')
 ```

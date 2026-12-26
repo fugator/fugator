@@ -9,7 +9,7 @@ diagnostic: E-GERAET-02
 ---
 # LIGHT-08 Eine Nummer, die es nicht gibt
 
-> Steht hinter `:universe` eine Zahl, die das Protokoll nicht hat, mit sACN 1 bis 63999 und mit Art-Net 0 bis 32767, meldet der Prüfer `E-GERAET-02`.
+> Steht hinter `:universe` mit sACN keine ganze Zahl von 1 bis 63999 oder mit Art-Net keine von 0 bis 32767, meldet der Prüfer `E-GERAET-02`.
 
 Antwort 1 auf [[NR-243]] ([[ADR-0176]]). Ein `DmxOut` ohne `:protocol` sendet sACN ([[LIGHT-01]]), und dort beginnt die Zählung bei 1. Wer `:universe 0` schreibt, meint meist Art-Net; die Lampen blieben sonst dunkel, und niemand sagte warum.
 
@@ -48,7 +48,7 @@ Die Grenzen:
 (['E-GERAET-02'], ['E-GERAET-02'], [], [])
 ```
 
-Auch was keine ganze Zahl ist, gibt es dort nicht. Steht hinter `:protocol` ein falsches Wort oder ein Loch, zählt nur das ([[LIGHT-07]]), denn dann ist offen, welche Zählung gilt:
+Steht hinter `:protocol` ein falsches Wort oder ein Loch, zählt nur das ([[LIGHT-07]]), denn dann ist offen, welche Zählung gilt:
 
 ```fuga finding=E-GERAET-02@1
 (DmxOut licht :universe 0 :protocol :artnet :in [(front Float :at 1)])
@@ -70,5 +70,5 @@ def number_not_there(facts):
             protocol = PROTOCOLS[':sacn' if word is None else text_of(word)]
             there = UNIVERSES[protocol]
             if not is_whole(number) or integer(number.text) not in there:
-                yield Finding('E-GERAET-02', number.line, f'mit {protocol} gibt es {there[0]} bis {there[-1]}, nicht :universe {text_of(number)}')
+                yield Finding('E-GERAET-02', number.line, f'mit {protocol} gibt es {min(there)} bis {max(there)}, nicht :universe {text_of(number)}')
 ```

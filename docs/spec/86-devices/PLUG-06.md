@@ -29,3 +29,5 @@ Zu #912, Punkt 6 ([[ADR-0176]]). Ein `MidiIn` ohne `:device` steht für alle Ins
 ```
 
 Zieht jemand eines der beiden ab, liefert `tasten` für die Note darauf ein `NoteOff` ([[DEVICE-42]]), und die auf dem anderen klingt weiter.
+
+Eine Zeile des Drehbuchs nennt kein Instrument. Für `;; @ 2 tasten :gone` gelten darum alle Noten als die eines einzigen, und dort ist eine Note gehalten oder nicht ([[DEVICE-42]]): Aus zwei `NoteOn 60` wird ein `NoteOff`. Am Rechner kommen von zwei Instrumenten zwei.

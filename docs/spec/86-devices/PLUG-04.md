@@ -18,7 +18,7 @@ Zu #912, Punkt 1 ([[ADR-0176]]). `(Camera cam :device 0)` ist die erste Kamera, 
 (ok? cam)
 ```
 
-Gibt es so viele nicht, ist das Gerät nicht da ([[DEVICE-52]]):
+Gibt es keines mit dieser Nummer, auch bei `-1` oder `0.5`, ist das Gerät nicht da ([[DEVICE-52]]):
 
 ```fuga clean value=false
 (Camera cam :device 7)

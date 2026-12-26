@@ -9,7 +9,7 @@ implementation: "keiner: Ein Lauf des Modells kennt nur eine Show; welche davor 
 ---
 # FALLBACK-17 Eine andere Show auf denselben Lampen
 
-> Beginnt auf demselben Rechner eine andere Show, gelten an Wänden und Lampen bis dahin die Ausgaben der alten mit ihren Ketten, und mit ihrem Beginn gilt [[FALLBACK-05]].
+> Beginnt auf demselben Rechner eine andere Show, gelten an Wänden und Lampen bis dahin die Ausgaben der alten mit ihren Ketten, und mit dem Beginn der neuen gilt für deren Wände und Lampen [[FALLBACK-05]].
 
 Zu #895, Punkt 5 ([[ADR-0176]]). Zwischen zwei Shows wählt jemand das nächste Programm aus, und es lädt noch. In dieser Zeit rechnet keine der beiden. Der Saal bleibt trotzdem hell: Was die alte Show zuletzt gab, bleibt stehen, und ihre Ketten zählen weiter, seit wann nichts Neues kam ([[FALLBACK-04]]). Der Nebel der alten geht also von selbst aus. Beginnt die neue, ist jede ihrer Lampen dunkel und jede Wand schwarz, bis ihr Programm etwas gibt, und ihre Ketten zählen von da an.
 
@@ -25,4 +25,4 @@ Hier geht der Nebel zwei Sekunden nach der letzten Ausgabe aus, gleich ob das Pr
 [0, 0]
 ```
 
-Dieselbe Show in einer neuen Fassung ist ein Swap und keine andere: Dort bleibt, was gleich heißt, wie es ist ([[DEVICE-53]]).
+Lampen, an die nur die alte Show gesendet hat, regelt [[FALLBACK-20]]. Dieselbe Show in einer neuen Fassung ist ein Swap und keine andere: Dort bleibt, was gleich heißt, wie es ist ([[DEVICE-53]]).

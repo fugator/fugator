@@ -65,7 +65,7 @@ Hält das Modell beim Rechnen an, sagt auch der Prüfer, dass er es nicht weiß:
 def value_of_chain(x, facts, program):
     """What x is worth, computed beside the definitions alone; None where the checker does not compute it. Where the model
     stops on the way, the checker says so."""
-    if faulty(x.path, facts) or incomplete(x, facts):
+    if faulty(x.path, facts):
         return None
     try:
         value = tried(evaluate, x, defined_env(tuple(facts.top)), Run({}, {}, types=types_of(tuple(facts.top))))

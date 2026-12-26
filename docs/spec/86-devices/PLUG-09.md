@@ -5,7 +5,7 @@ title: "Welche Wörter einer Zeile Zahlen sind"
 status: proposed
 decisions:
   - "[[ADR-0176]]"
-implementation: "`is_written_number` hier, gelesen von `filled_from_text` in [[DEVICE-06]]"
+implementation: "`written_number` hier, gelesen von `filled_from_text` in [[DEVICE-06]]"
 ---
 # PLUG-09 Welche Wörter einer Zeile Zahlen sind
 
@@ -25,18 +25,34 @@ Zu #823, Punkt 1 ([[ADR-0176]]). [[DEVICE-06]] gibt dem k-ten Eintrag den k-ten 
 [['7'], ['5'], ['-3'], [], []]
 ```
 
+Wie viele Ziffern es sind, spielt keine Rolle; eine Zahl, die zu groß ist, passt an ihren Eintrag nicht ([[DEVICE-07]]):
+
+```pycon
+>>> def zahl(wort, typ='Float'):
+...     werte = line_delivered(read(f'(Serial a :device "COM3" :out [(x {typ} :init 0)])')[0], wort)
+...     return [show_value(v) for name, v in werte]
+>>> zahl('0' * 5000 + '7', 'Int'), zahl('9' * 5000, 'Int'), zahl('9' * 5000), zahl('1e400')
+(['7'], [], [], [])
+```
+
 An einen Eintrag vom Typ `Int` passt also nur ein Wort ohne Punkt und ohne Exponent.
 
 ## Modell
 
 ```python
-def is_written_number(word):
-    """Is this word of a line a number? What Python reads besides, such as 1_0, digits of other scripts and inf, is none."""
+def written_number(word):
+    """The number this word of a line is; None for a word that is none. What Python reads besides, such as 1_0, digits of
+    other scripts and inf, is none."""
     def digits(text):
         return text != '' and set(text) <= set('0123456789')
 
     def unsigned(text):
         return text[1:] if text[:1] in ('+', '-') else text
     number, e, exponent = unsigned(word).replace('E', 'e').partition('e')
-    return digits(number.replace('.', '', 1)) and (not e or digits(unsigned(exponent)))
+    if not digits(number.replace('.', '', 1)) or e and not digits(unsigned(exponent)):
+        return None
+    if e or '.' in number:
+        return float(word)
+    whole = functools.reduce(lambda n, d: 10 * n + int(d), number, 0)       # int stops at 4300 digits
+    return -whole if word[0] == '-' else whole
 ```

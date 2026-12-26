@@ -836,7 +836,7 @@ def fits_nowhere(node, t):
         return ANY
     if numbers_right(name):
         return t.var(node.line)
-    if given(name) and not capital(name):
+    if name in (*KERN_FORMS, 'to', 'back-to') or given(name) and not capital(name):
         t.report('E-FORM-03', node.line, f'{node.text} ist kein Operator und steht nicht allein (LIB-64)')
         return ANY
     return None

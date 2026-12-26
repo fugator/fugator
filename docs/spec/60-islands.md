@@ -520,7 +520,7 @@ Liest ein Tick mehr als eine Nachricht, kommt es auf ihre Reihenfolge an: `:late
 > `:exact` und das Journal (kern 7 Nr. 5 und 6, kern 4.2 Nr. 3): In `:exact`-Islands steht der Tick der Zustellung im Journal, für eine nicht exakte Island als Nummer des sendenden Ticks (NE 8.2), und jede Änderung eines `Stored` ([[STORE-02]]). Der Automat zeigt, welche Ticks möglich sind; welcher es in einem Lauf war, hielte das Journal fest.
 
 > [!missing] overrun
-> Rückstand und Überlast (kern 7 Nr. 5, `brainstorming/ne-abschluss.md` 6.6): `:on-overrun`, `:max-catchup`, ausgelassene Ticks und Hänger. Im Lauf eines Programms rechnet jeder Tick ohne Dauer; im Automaten rechnet jede Island jeden ihrer Ticks, und wie lange ein Tick dauert, lässt er offen.
+> Rückstand und Überlast (kern 7 Nr. 5, `brainstorming/ne-abschluss.md` 6.6): `:on-overrun`, `:max-catchup`, ausgelassene Ticks und Hänger. Im Lauf eines Programms rechnet jeder Tick ohne Dauer; im Automaten rechnet jede Island jeden ihrer Ticks, und wie lange ein Tick dauert, lässt er offen. Dazu gehört, was ein `AudioIn` an `level` liefert, wenn eine Show Sekunden hinterherhinkt ([[DEVICE-19]]).
 
 > [!missing] phase
 > `:phase` an festen Takten, das die Verzögerung zwischen Islands verkleinert (E15).

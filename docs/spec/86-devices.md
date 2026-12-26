@@ -990,6 +990,8 @@ def scan_lamps(node, scope, owner, facts):
 
 ![[FALLBACK-19]]
 
+![[FALLBACK-20]]
+
 ![[FALLBACK-13]]
 
 ![[FALLBACK-18]]
