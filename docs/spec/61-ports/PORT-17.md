@@ -383,7 +383,8 @@ Ein Ausgang von `main` hat keinen Eintrag, der einen Typ nennt; bis der Prüfer 
 
 ```python
 KINDS = {'Int': int, 'Float': float, 'Bool': bool, 'String': str, 'Unit': Unit}    # the values of these types, as the model holds them
-HOLDS = {}                # name of a type of the library -> function(value, arguments, holds): has the value this type (chapters 73, 74)
+HOLDS = {'List': lambda value, args, holds: isinstance(value, Items) and every_of(holds(v, args[0]) for v in value)}
+                          # name of a type of the library -> function(value, arguments, holds): has the value this type (chapters 73, 74)
 
 
 def carried(entry):
@@ -428,10 +429,31 @@ def holds(value, typ, found):
         return payload is not None and len(payload) == len(value.payload) and every_of(holds(v, p, found) for p, v in zip(payload, value.payload))
     if head in KINDS and not args:
         return type(value) is KINDS[head]
-    if head == 'List' and len(args) == 1:
-        return isinstance(value, Items) and every_of(holds(v, args[0], found) for v in value)
     if head in HOLDS:
         return HOLDS[head](value, args, lambda v, a: holds(v, a, found))
+    return None
+
+
+def has_type(value, text, trees):
+    """Has the value the type that is shown so? None where the model does not know the type."""
+    return holds(value, read(text)[0], program_types(trees))
+
+
+def type_of_value(value, trees):
+    """The type a value has, open where it leaves it open, such as that of the elements of an empty list; None where the
+    model does not know it."""
+    def has(part, typ):
+        of_part = type_of_value(part, trees)
+        return of_part is not None and unify(typ, of_part, [])
+    found = program_types(trees)
+    for name in (*KINDS, *LIBRARY_TYPES, *found.records, *found.enums):
+        if holds(value, Atom(name, 0), found):
+            return LIBRARY_TYPES.get(name, Con(name))
+    for heads, n in ((WITH_TWO_TYPES, 2), (WITH_ONE_TYPE, 1)):        # Result stands in both (LEFT_OUT)
+        for head in heads:
+            args = tuple(Var(0, False) for _ in range(n))
+            if head in HOLDS and HOLDS[head](value, args, has):
+                return Con(head, args)
     return None
 
 
