@@ -2,9 +2,9 @@
 //!
 //! Where a texel needs what is not there yet, the raster is computed once more. So one block of each part goes ahead if
 //! the kernel asks for marks: together they find most of what only one region of the raster needs. They
-//! go in groups, each as large as all before it, and the raster is given up after a group behind which something is
-//! missing, if nothing else is or the group found nothing more. No group begins before the last one has ended, so
-//! that which blocks go ahead does not hang on which thread is faster.
+//! go in groups, each as large as all before it. Once something is missing, the raster is given up after a group if
+//! nothing else can be, or if the blocks have found nothing more for long ([`MORE`]). No group begins before the
+//! last one has ended, so that which blocks go ahead does not hang on which thread is faster.
 //!
 //! With loops, what a texel needs takes far longer to say than to compute. There the blocks of a group only say whether
 //! they are sure to have what they need. Behind the group a thread looks at those that are not, one after another,
@@ -13,9 +13,12 @@
 use super::Part;
 use std::cmp::Reverse;
 
-/// So many blocks look for more in any case, unless nothing else can be missing. One thread computes them in less time
-/// than others take to begin.
+/// One thread computes so many blocks in less time than others take to begin.
 const FEW: usize = 4;
+
+/// So many times as many blocks go ahead as it took to find the last mark, or [`FEW`] if it took less. To compute the
+/// raster once more for each region costs more than to look for the next one a little longer.
+const MORE: usize = 4;
 
 /// At most so many go together in a kernel with loops: those behind the first one that lacks something are computed in
 /// vain, and each takes long.
@@ -62,8 +65,9 @@ struct Ahead<'o> {
     begun: Vec<Part<'o>>,
     /// The blocks of the group that are still to look at, the first one last once the group has ended.
     unsure: Vec<Unsure>,
-    /// How many marks were found before the group.
+    /// How many marks were found before the group, and how many blocks had gone ahead when the last one was.
     found: usize,
+    found_by: usize,
     /// How many the kernel asks for.
     marks: usize,
     has_loops: bool,
@@ -78,6 +82,7 @@ impl<'o> Queue<'o> {
             begun: Vec::new(),
             unsure: Vec::new(),
             found: 0,
+            found_by: 0,
             marks,
             has_loops,
         };
@@ -143,7 +148,10 @@ impl<'o> Queue<'o> {
             return;
         }
         let looked = ahead.begun.len();
-        let nothing_more = found == ahead.found && looked >= FEW;
+        if found > ahead.found {
+            ahead.found_by = looked;
+        }
+        let nothing_more = looked >= MORE * ahead.found_by.max(FEW);
         if found > 0 && (nothing_more || found == ahead.marks || ahead.has_loops) {
             self.parts.clear();
             self.ahead = None;
@@ -168,7 +176,7 @@ impl<'o> Queue<'o> {
 
 #[cfg(test)]
 mod tests {
-    use super::{FEW, Part, Queue, SLOW, Turn, Unsure};
+    use super::{FEW, MORE, Part, Queue, SLOW, Turn, Unsure};
 
     /// Which texels need a mark, from the first one up to the second one.
     type Region = [usize; 2];
@@ -240,16 +248,18 @@ mod tests {
         let missing = regions.iter().filter(|[from, to]| from < to);
         let missing: Vec<usize> = missing.map(|&[from, _]| from).collect();
         let found = |ahead: usize| missing.iter().filter(|&&from| from < ahead).count();
-        let (mut before, mut ahead) = (0, 1);
+        let (mut ahead, mut found_by) = (1, 0);
         loop {
-            let (earlier, found) = (found(before), found(ahead));
-            let is_enough = has_loops || found == regions.len();
-            let nothing_more = found == earlier && ahead >= FEW;
-            if ahead == parts || found > 0 && (is_enough || nothing_more) {
+            if found(ahead) > found(found_by) {
+                found_by = ahead;
+            }
+            let is_enough = has_loops || found(ahead) == regions.len();
+            let nothing_more = ahead >= MORE * found_by.max(FEW);
+            if ahead == parts || found(ahead) > 0 && (is_enough || nothing_more) {
                 return ahead;
             }
             let group = if has_loops { ahead.min(SLOW) } else { ahead };
-            (before, ahead) = (ahead, parts.min(ahead + group));
+            ahead = parts.min(ahead + group);
         }
     }
 
@@ -268,6 +278,7 @@ mod tests {
             (113, vec![[0, 113], [0, 60]]),
             (113, vec![[0, 113], [9, 9]]),
             (113, vec![[5, 9], [9, 9]]),
+            (113, vec![[0, 1], [5, 6], [20, 21], [9, 9]]),
             (113, vec![[9, 9], [50, 60]]),
             (113, vec![[34, 60]]),
             (113, vec![[3, 4], [6, 7], [9, 113], [9, 9]]),
