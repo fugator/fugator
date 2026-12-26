@@ -710,11 +710,17 @@ def eval_merge(node, env, run):
 
 Der bloße Name eines Operators steht für den `fn`, der den Operator an diesem Ort aufruft (`nf-abschluss.md` Abschnitt 3 Punkt 2, [[FN-05]], [[FN-16]]). Bei einem Operator der Bibliothek schreibt der Leser diesen `fn` aus, bevor ein Prüfer den Text sieht: Aus `sin` wird `(fn [x] (sin x))`, mit einem Parameternamen, den kein Text schreiben kann. Jede Regel über einen `fn` gilt damit auch für den Namen: wo er stehen darf, dass er keinen Zustand hat ([[FN-15]]), wo er liest und wann `check` darauf hinweist ([[FN-20]]).
 
-Mit wie vielen Argumenten ein Operator aufgerufen werden darf, sagen die Regeln seines Kapitels; der Leser fragt den Prüfer, ob ein Aufruf mit so vielen Namen falsch ist.
+Mit wie vielen Argumenten ein Operator aufgerufen werden darf, sagen die Regeln seines Kapitels; der Leser fragt den Prüfer, ob ein Aufruf mit so vielen Namen falsch ist, und zwar für jede Zahl bis acht. Verlangt der Ort mehr ([[LIB-63]]), fragt er auch danach.
+
+```pycon
+>>> numbers_right('sin'), numbers_right('clamp'), numbers_right('+'), numbers_right('if')
+([1], [3], [2, 3, 4, 5, 6, 7, 8], [])
+```
 
 ```python
-IN_ITS_PLACE = {'E-REIN-01', 'E-REIN-02', 'E-GROESSE-02'}    # what a call has because of where it stands, whatever its arguments
+IN_ITS_PLACE = {'E-REIN-01', 'E-REIN-02', 'E-GROESSE-02', 'E-FORM-03'}    # what a call has because of where it stands or because an argument is a name, whatever the name
 WANTS_WORDS = {'E-AUFRUF-01', 'E-SAMMLUNG-01', 'E-SCHLEIFE-01'}    # another number of arguments, or a word that is missing: :else of min-of, :max of iterate-until
+ASKED = range(9)      # the numbers of arguments the checker is asked about: no operator of the library has to have more than eight
 
 
 @functools.lru_cache(maxsize=None)
@@ -726,20 +732,24 @@ def wrong_with(name, n):
     return None if facts.undetermined else codes
 
 
+def right_with(name, n):
+    """May a call of this name be written with n arguments?"""
+    codes = wrong_with(name, n)
+    return codes is not None and codes <= IN_ITS_PLACE
+
+
 @functools.lru_cache(maxsize=None)
 def numbers_right(name):
     """With how many arguments a call of this operator of the library may be written, up to eight. None of them for a word
     that is no operator: a form, a value, a type, a case, and one that takes a word as it stands, such as port."""
     if not given(name) or name in (*KERN_FORMS, *LAST, *GIVEN) or capital(name):
-        return ()
-    found = {n: wrong_with(name, n) for n in range(9)}
-    right = [n for n, codes in found.items() if codes is not None and codes <= IN_ITS_PLACE]
-    return right or [n for n, codes in found.items() if None not in found.values() and 'E-FORM-03' in codes and codes <= IN_ITS_PLACE | {'E-FORM-03'}]
+        return []
+    return [n for n in ASKED if right_with(name, n)]
 
 
 def wants_a_word(name):
     """Is every call of this operator of the library without a named argument wrong, such as one of mean without :else?"""
-    found = [wrong_with(name, n) for n in range(9)] if given(name) and name not in KERN_FORMS else [None]
+    found = [wrong_with(name, n) for n in ASKED]
     return None not in found and all(codes & WANTS_WORDS and codes <= WANTS_WORDS | IN_ITS_PLACE for codes in found)
 
 
@@ -768,7 +778,7 @@ def in_places(trees, trees_at):
 def calling(name, n, node):
     """The fn that calls the operator with its n arguments, at the place of its bare name. Its parameters have a space in
     their names, so no text writes them (READ-01)."""
-    names = [f'x{k + 1} ' for k in range(n)]
+    names = [f'x{k} ' for k in range(n)]
     return rewriting(node, '(', 'fn', rewriting(node, '[', *names), rewriting(node, '(', name, *names))
 
 
@@ -778,8 +788,9 @@ def operators_called(trees):
         return trees
     facts = scanned(trees)
     bare = {path: (name, node_at(facts, path)) for path, name in bare_names(facts).items()}
-    wanted = numbers_wanted(trees, [path for path, (name, node) in bare.items() if len(numbers_right(name)) > 1])
-    fns = {path: calling(name, next((n for n in numbers_right(name) if n in wanted.get(path, ())), numbers_right(name)[0]), node)
+    several = [node for name, node in bare.values() for first, *more in [numbers_right(name)] if more]
+    wanted = numbers_wanted(trees, several)
+    fns = {path: calling(name, next((n for n in wanted.get(path, ()) if right_with(name, n)), numbers_right(name)[0]), node)
            for path, (name, node) in bare.items() if len(wanted.get(path, ())) < 2}
     return in_places(trees, fns) if fns else trees
 
