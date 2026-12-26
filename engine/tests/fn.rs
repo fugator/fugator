@@ -307,7 +307,9 @@ fn a_vector_that_a_loop_hands_on_has_its_fields() {
         "(fold VECTOR (range 3) (fn [a i] a))",
         "(iterate VECTOR 3 (fn [a i] a))",
         "(let [v (fold VECTOR (range 3) (fn [a i] a))] (iterate v 2 (fn [b i] b)))",
-        "(let [v VECTOR u (iterate v 2 (fn [a i] v))] (fold u (range 2) (fn [b i] v)))",
+        // Several types stand in the circle, and one name goes there by another.
+        "(iterate VECTOR 2 (fn [a i] (let [l a] l)))",
+        "(let [v VECTOR u (iterate v 2 (fn [a i] a)) x u.x] (fold u (range 2) (fn [b i] (if (< x 99.0) b v))))",
     ] {
         let handed_on = handed_on.replace("VECTOR", vector);
         same(&program(&handed_on, "x"), &program(vector, "x"));
