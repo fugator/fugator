@@ -651,14 +651,19 @@ def from_a_hole(node, facts):
                 todo += [node_at(facts, q) for q in value_places(b, [()], facts)]
             continue
         head = built_in(n, facts)
-        if head == 'let':
+        if head in ('let', 'fn', *LAST):
             todo.append(n.items[-1])
         elif head == 'if':
             todo += n.items[2:]
+        elif head == 'match':                            # what stands before the branches comes through the names of a pattern
+            todo += [branch.items[1] for branch in n.items[2:]]
+        elif head == 'for-each':
+            todo += [each_parts(n)[0][0][1], n.items[-1]]
         elif head in ('filter', 'append'):               # the elements say nothing about where the pool lies
-            todo += n.items[1:2]
+            todo.append(n.items[1])
         elif head != 'pool':
-            todo += [*n.items, *(f.items[-1] for f in forms_run(n, facts))]
+            known = is_call(n) and not is_blank(n.items[0]) and bound.get(n.items[0].path) is None      # a form, or a name the language gives
+            todo += [*n.items[known:], *(f.items[-1] for f in forms_run(n, facts))]
     return False
 
 
@@ -848,6 +853,23 @@ Steht hinter `:domain` noch ein Loch, kann es jeder von beiden sein, und der Pr�
 
 ```fuga clean value=_ unfinished=1
 (for-each [p (do (append (pool Int :capacity 2 :domain _) [1 2]))] (entered?))
+```
+
+Ebenso, wo ein Loch selbst der Pool ist oder einen bringen kann (`from_a_hole`). Hier gibt ihm erst das `if` den Typ; wird es ein Pool auf der GPU, ist der Fehler ein anderer (`E-GPU-01`, [[GPU-26]]):
+
+```fuga clean value=_ unfinished=2
+(let [c (pool Int :capacity 2 :domain :cpu)
+      xs _
+      eines (if true xs c)]
+  (count (for-each [x xs :key x] (prev x 0))))
+```
+
+Ein Loch, dessen Inhalt nie dorthin kommt, sagt nichts über den Pool ([[FIND-18]]):
+
+```fuga finding=E-SAMMLUNG-03@3 unfinished=2
+(let [c (pool Int :capacity 2 :domain :cpu)
+      h _]
+  (count (for-each [x (do c) :key x] (prev x 0))))
 ```
 
 Führt der Text zu dem Pool, weiß der Prüfer es auch dann, durch `for-each`, `filter`, `append`, `prev`, `if` und `let`:

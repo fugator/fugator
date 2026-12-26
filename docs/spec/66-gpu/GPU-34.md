@@ -73,6 +73,21 @@ Ein Loch, dessen Inhalt hier nicht ankommt, ändert nichts, und was auch immer h
   (+ zahl _ (f (append (pool Int :capacity 2) [_]))))
 ```
 
+Ein `_`, das ein Muster oder ein Name ist, ist kein Loch:
+
+```fuga finding=E-GPU-09@3 unfinished=1
+(let [h _
+      gib (fn [_] (match (Some (pool Int :capacity 2)) ((Some p) (do p)) (_ (pool Int :capacity 3))))
+      f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))]
+  (f (gib 1)))
+```
+
+```fuga finding=E-GPU-09@2 unfinished=1
+(let [h _
+      f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))]
+  (f (for-each [_ (pool Int :capacity 2)] 1)))
+```
+
 Ruft ein zweiter Aufruf die Funktion mit dem Loch auf, kommt er dort an:
 
 ```fuga clean unfinished=1 value=_
@@ -90,6 +105,34 @@ Ebenso durch einen Operator, der sein Argument weitergibt, und aus dem Ergebnis 
         (pool Int :capacity 2)
         _))]
   (g (h true)))
+```
+
+Auch in einem `defop` steht es, wo es ankommen kann, und hinter einem Operator, der noch fehlt:
+
+```fuga finding=E-GPU-09@4 unfinished=2
+(defop gib [(x t)] -> t x)
+(defop leer [(x t)] -> t _)
+(let [k (leer 1)
+      f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))]
+  (f (gib (pool Int :capacity 2))))
+```
+
+```fuga clean unfinished=1 value=_
+(defop leer [(x t)] -> t _)
+(let [f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))]
+  (f (leer (pool Int :capacity 2))))
+```
+
+```fuga clean unfinished=2 value=_
+(let [f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))]
+  (+ (f (pool Int :capacity 2)) (f (_ 1))))
+```
+
+Geht ein `fn` an einen Operator, der ihn aufruft, verfolgt der Prüfer nicht, was er bekommt, und ein Loch kann es sein:
+
+```fuga clean unfinished=2 value=_
+(let [g (pool Int :capacity 2)]
+  (count (iterate g 2 (fn [s i] (if (= 0 (fold 0 s (fn [a x] (+ a x)))) _ s)))))
 ```
 
 ## Modell
