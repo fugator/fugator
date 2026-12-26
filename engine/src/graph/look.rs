@@ -215,18 +215,17 @@ pub(super) fn of_a_fade() -> Ink {
     Ink::line(QUIET, 1.0, None)
 }
 
-pub(super) fn of_a_way(goes: bool) -> Ink {
-    match goes {
-        true => Ink::line(SOURCE, 1.4, None),
-        false => Ink::line(EDGE, 1.0, None),
-    }
+pub(super) fn of_a_way() -> Ink {
+    Ink::line(SOURCE, 1.4, None)
 }
-
 pub(super) fn of_a_key() -> Ink {
     Ink::fill(INK)
 }
 
 /// The line of a time at the scale, a `Loop` above the tracks, and the line of a `Marker`.
+pub(super) fn of_a_key_without_a_height() -> Ink {
+    Ink::line(SOURCE, 1.4, None)
+}
 pub(super) fn of_a_time() -> Ink {
     Ink::line(FAINT, 0.7, None)
 }

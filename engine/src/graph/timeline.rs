@@ -1,10 +1,11 @@
 //! What the text of a `Timeline` says as a score: its tracks with what lies on them, its loops and its markers, each with
-//! its times in seconds (LINE-01, LINE-03, LINE-05). What is written in another way than the rules say has no place on a
-//! scale of time, and stands beside it as its text.
+//! its times in seconds (LINE-01, LINE-03, LINE-05). What is written in another way than the rules say (LINE-29) stands
+//! beside them as its text.
 
 use std::ops::Range;
 
 use super::face::short;
+use crate::leaf::{self, Kind};
 use crate::read::Tree;
 
 /// How many characters are shown of a value, a source or a name.
@@ -12,6 +13,9 @@ const LONGEST: usize = 24;
 
 /// The latest time that has a place, in seconds.
 const LATEST: f64 = 1e9;
+
+/// Which part of the scale is left at least for a Clip without an end, so that one sees that it goes on.
+const GOES_ON: f64 = 0.15;
 
 /// The score of a `Timeline`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -21,7 +25,9 @@ pub struct Timeline {
     pub markers: Vec<Marker>,
     /// What the text says beside them that is none of these.
     pub others: Vec<String>,
-    /// The latest time that stands in it.
+    /// From where to where its scale goes: from 0, or the first time where that is before, to the last one, and on where
+    /// a Clip has no end.
+    pub begin: f64,
     pub end: f64,
 }
 
@@ -34,14 +40,27 @@ pub struct Track {
     pub range: Range<usize>,
 }
 
+/// How the value of a track comes from one Key to the next (LINE-12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Goes {
+    /// In a line, or with the curve of the Key.
+    Along,
+    /// It stays until the next one.
+    Jumps,
+    /// The text alone does not say it.
+    Unknown,
+}
+
 /// A value at a time.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Key {
     pub at: f64,
     /// As it stands in the text.
     pub value: String,
-    /// The value, where that is a `Float` in the text.
+    /// The value, where that is a number in the text.
     pub number: Option<f64>,
+    /// Whether it is written as a `Float`. One without a point may be one, too (NUM-10).
+    is_a_float: bool,
     /// How the value goes to it from the one before (LINE-13).
     pub ease: Ease,
     pub range: Range<usize>,
@@ -57,11 +76,25 @@ pub enum Ease {
     InOut,
 }
 
+impl Ease {
+    /// As the text calls it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Ease::Straight => "",
+            Ease::In => ":in",
+            Ease::Out => ":out",
+            Ease::InOut => ":in-out",
+        }
+    }
+}
+
 /// A piece of a film, a sound or a picture.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Clip {
     pub source: String,
     pub from: f64,
+    /// The time in the source with which it begins (LINE-16).
+    pub starts: f64,
     /// Where it ends; none for one without an end (LINE-15).
     pub until: Option<f64>,
     /// How long it takes to come and to go (LINE-19).
@@ -131,17 +164,24 @@ impl Timeline {
                 out.others.push(short(&tree.text(part), 2 * LONGEST));
             }
         }
-        for track in &mut out.tracks {
-            track.ends();
-        }
         let keys = out.tracks.iter().flat_map(|track| &track.keys);
         let clips = out.tracks.iter().flat_map(|track| &track.clips);
-        // One without an end goes on for a while.
-        let clips = clips.map(|of| of.until.unwrap_or(of.from + of.fade_in));
-        let times = keys.map(|key| key.at).chain(clips);
-        let times = times.chain(out.loops.iter().map(|of| of.to));
-        let times = times.chain(out.markers.iter().map(|of| of.at));
-        out.end = times.fold(0.0, f64::max);
+        let loops = out.loops.iter().flat_map(|of| [of.from, of.to]);
+        let markers = out.markers.iter().map(|of| of.at);
+        let ends = clips
+            .clone()
+            .map(|of| of.until.unwrap_or(of.from + of.fade_in));
+        let times = keys.map(|key| key.at).chain(loops).chain(markers);
+        let times: Vec<f64> = times
+            .chain(clips.clone().map(|of| of.from))
+            .chain(ends)
+            .collect();
+        out.begin = times.iter().copied().fold(0.0, f64::min);
+        out.end = times.into_iter().fold(0.0, f64::max);
+        for clip in clips.filter(|of| of.until.is_none()) {
+            let there = clip.from + clip.fade_in - out.begin;
+            out.end = out.end.max(out.begin + there / (1.0 - GOES_ON));
+        }
         out
     }
 
@@ -151,30 +191,46 @@ impl Timeline {
         };
         let range = tree.nodes()[part].range();
         let time = |k: usize| time_of(tree.leaf(*rest.get(k)?)?);
-        let name = || Some(short(tree.leaf(*rest.first()?)?, LONGEST));
+        let name = || Some(short(name_of(tree, *rest.first()?)?, LONGEST));
         match (tree.leaf(head)?, rest.len()) {
             ("Loop", 2) => {
                 let (from, to) = (time(0)?, time(1)?);
+                if from >= to {
+                    return None;
+                }
                 self.loops.push(Stretch { from, to, range });
             }
             ("Marker", 2) => {
                 let (name, at) = (name()?, time(1)?);
                 self.markers.push(Marker { name, at, range });
             }
-            ("Track", _) => {
+            ("Track", 2..) => {
                 let mut track = Track {
                     name: name()?,
                     keys: Vec::new(),
                     clips: Vec::new(),
                     range,
                 };
+                let mut wrong = Vec::new();
+                let mut last = part;
                 for &piece in &rest[1..] {
+                    let clips = track.clips.len();
                     if track.takes(tree, piece).is_none() {
-                        let text = tree.text(piece);
-                        let text = format!("{}: {text}", track.name);
-                        self.others.push(short(&text, 2 * LONGEST));
+                        wrong.push(piece);
+                    } else if track.clips.len() > clips {
+                        last = piece;
                     }
                 }
+                track.ends();
+                // LINE-20: one without an end goes out nowhere.
+                let is_wrong = |of: &mut Clip| of.until.is_none() && of.fade_out > 0.0;
+                if track.clips.pop_if(is_wrong).is_some() {
+                    wrong.push(last);
+                }
+                self.others.extend(wrong.into_iter().map(|piece| {
+                    let text = format!("{}: {}", track.name, tree.text(piece));
+                    short(&text, 2 * LONGEST)
+                }));
                 self.tracks.push(track);
             }
             _ => return None,
@@ -190,6 +246,16 @@ impl Track {
         };
         let range = tree.nodes()[piece].range();
         let options = tree.pairs(options)?;
+        let head = tree.leaf(head)?;
+        let known: &[&str] = match head {
+            "Key" => &[":ease"],
+            _ => &[":until", ":from", ":fade-in", ":fade-out"],
+        };
+        for (k, (word, _)) in options.iter().enumerate() {
+            if !known.contains(word) || options[..k].iter().any(|(before, _)| before == word) {
+                return None;
+            }
+        }
         let option = |name: &str| {
             options
                 .iter()
@@ -201,35 +267,39 @@ impl Track {
             Some(of) => Some(Some(time_of(tree.leaf(of)?)?)),
             None => Some(None),
         };
-        match tree.leaf(head)? {
+        // LINE-39: none takes less than no time.
+        let fade = |name: &str| {
+            let of = time(name)?.unwrap_or_default();
+            (of >= 0.0).then_some(of)
+        };
+        match head {
             "Key" => {
                 let ease = match option(":ease") {
                     None => Ease::Straight,
-                    Some(of) => match tree.leaf(of)? {
-                        ":in" => Ease::In,
-                        ":out" => Ease::Out,
-                        ":in-out" => Ease::InOut,
-                        _ => return None,
-                    },
+                    Some(of) => {
+                        let word = tree.leaf(of)?;
+                        let all = [Ease::In, Ease::Out, Ease::InOut];
+                        all.into_iter().find(|of| of.word() == word)?
+                    }
                 };
-                let value = tree.text(b);
+                let number = tree.leaf(b).filter(|of| leaf::kind(of) == Kind::Number);
                 self.keys.push(Key {
                     at: time_of(tree.leaf(a)?)?,
-                    // An `Int` stays what it is until the next one (LINE-12), which only the checker tells apart where
-                    // a `Float` is written like one.
-                    number: value.parse().ok().filter(|_| value.contains('.')),
-                    value: short(&value, LONGEST),
+                    number: number.and_then(|of| of.parse().ok()),
+                    is_a_float: number.is_some_and(|of| of.contains('.')),
+                    value: short(&tree.text(b), LONGEST),
                     ease,
                     range,
                 });
             }
             "Clip" => {
                 self.clips.push(Clip {
-                    source: short(tree.leaf(a)?, LONGEST),
+                    source: short(name_of(tree, a)?, LONGEST),
                     from: time_of(tree.leaf(b)?)?,
+                    starts: time(":from")?.unwrap_or_default(),
                     until: time(":until")?,
-                    fade_in: time(":fade-in")?.unwrap_or_default().max(0.0),
-                    fade_out: time(":fade-out")?.unwrap_or_default().max(0.0),
+                    fade_in: fade(":fade-in")?,
+                    fade_out: fade(":fade-out")?,
                     range,
                 });
             }
@@ -246,4 +316,21 @@ impl Track {
             clip.until.get_or_insert(next);
         }
     }
+
+    /// How its value comes from one Key to the next. All its values are of one type (LINE-07), so that one `Float` among
+    /// them says it for all.
+    pub fn goes(&self) -> Goes {
+        if self.keys.iter().any(|key| key.is_a_float) {
+            Goes::Along
+        } else if self.keys.iter().all(|key| key.number.is_some()) {
+            Goes::Jumps
+        } else {
+            Goes::Unknown
+        }
+    }
+}
+
+/// The name that stands at this node of the tree.
+fn name_of<'t>(tree: &Tree<'t>, node: usize) -> Option<&'t str> {
+    tree.leaf(node).filter(|of| leaf::kind(of) == Kind::Name)
 }

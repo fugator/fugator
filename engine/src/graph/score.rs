@@ -1,20 +1,22 @@
 //! Where everything of a `Timeline` lies in its node: a row for each track, one below the other, over one scale of time
-//! that begins at the left with 0. A Key stands at its time, with the way to the next one; a Clip is a bar. Above the
+//! that begins at the left with 0, or with the first Key where that is before. A Key stands at its time, with the way to the next one; a Clip is a bar. Above the
 //! tracks stand the times, the loops and the names of the markers.
 
 use super::drawing::{Mark, Piece, Way, Word};
-use super::face::{SMALL_LINE, small};
+use super::face::{SMALL_LINE, short, small};
 use super::layout::{Point, Rect};
-use super::look;
-use super::timeline::{Clip, Ease, Key, Timeline, Track};
+use super::look::{self, SMALL};
+use super::timeline::{Clip, Ease, Goes, Timeline, Track};
 
 /// How long the scale is, whatever time it takes.
 const LONG: f64 = 560.0;
 /// From the names of the tracks to the scale, and what is left free behind it.
 const APART: f64 = 10.0;
 const BEHIND: f64 = 16.0;
-/// How high the row of a track is, that of a loop, and how far apart two rows are.
+/// How high the row of a track is, at least, the lane of a Clip where several lie over one another, the row of a loop,
+/// and how far apart two rows are.
 const ROW: f64 = 30.0;
+const LANE: f64 = 15.0;
 const LOOP: f64 = 12.0;
 const BETWEEN: f64 = 5.0;
 /// How far a value stays from the edge of its row.
@@ -42,8 +44,9 @@ pub struct Score {
     pub loops: Vec<Rect>,
     /// For each marker the upper end of its line, which goes down to the last row.
     pub markers: Vec<Point>,
-    /// Where the scale begins and how far a second goes on it.
+    /// Where the scale begins and with which time, and how far a second goes on it.
     from: f64,
+    begin: f64,
     second: f64,
     /// The times that are written at it, and the line on which they stand.
     times: Vec<f64>,
@@ -56,19 +59,22 @@ impl Score {
     pub(super) fn of(timeline: &Timeline) -> Score {
         let names = timeline.tracks.iter().map(|track| small(&track.name));
         let from = names.fold(0.0, f64::max) + APART;
-        let end = if timeline.end > 0.0 {
+        let begin = timeline.begin;
+        let end = if timeline.end > begin {
             timeline.end
         } else {
-            1.0
+            begin + 1.0
         };
-        let second = LONG / end;
+        let second = LONG / (end - begin);
         let step = STEPS.into_iter().find(|step| step * second >= NEAR);
         let step = step.unwrap_or((NEAR / second / 3600.0).ceil() * 3600.0);
+        let first = (begin / step).ceil();
         let times = (0..)
-            .map(|k| k as f64 * step)
+            .map(|k| (first + k as f64) * step)
             .take_while(|time| *time <= end);
         let mut out = Score {
             from,
+            begin,
             second,
             times: times.collect(),
             line: SMALL_LINE - 4.0,
@@ -76,18 +82,27 @@ impl Score {
         };
         let mut y = SMALL_LINE;
         let mut lanes: Vec<f64> = Vec::new();
-        for marker in &timeline.markers {
-            // The names stand in as many lines as they need so as not to lie on one another.
+        out.markers = vec![Point::default(); timeline.markers.len()];
+        let mut order: Vec<usize> = (0..timeline.markers.len()).collect();
+        order.sort_by(|&a, &b| {
+            let [a, b] = [a, b].map(|k| timeline.markers[k].at);
+            a.total_cmp(&b)
+        });
+        for k in order {
+            // The names stand in as many lines as they need so as not to lie on one another, and each below those through
+            // which the line of its marker would go.
+            let marker = &timeline.markers[k];
             let x = out.x_of(marker.at);
-            let lane = lanes.iter().position(|end| *end < x).unwrap_or(lanes.len());
+            let lane = lanes.iter().rposition(|end| *end >= x);
+            let lane = lane.map_or(0, |lane| lane + 1);
             if lane == lanes.len() {
                 lanes.push(0.0);
             }
             lanes[lane] = x + small(&marker.name) + APART;
-            out.markers.push(Point {
+            out.markers[k] = Point {
                 x,
                 y: y + lane as f64 * SMALL_LINE,
-            });
+            };
         }
         y += lanes.len() as f64 * SMALL_LINE;
         for of in &timeline.loops {
@@ -99,30 +114,37 @@ impl Score {
         }
         y += BETWEEN;
         for track in &timeline.tracks {
+            let (lanes, count) = lanes_of(track);
             let row = Rect {
                 x: from,
                 y,
                 width: LONG,
-                height: ROW,
+                height: ROW.max(count as f64 * LANE),
             };
             out.rows.push(row);
-            out.clips.push(out.bars(track, &row, end));
+            let high = row.height / count.max(1) as f64;
+            let bars = track.clips.iter().zip(lanes);
+            let bars = bars.map(|(clip, lane)| out.bar(clip, y + lane as f64 * high, high));
+            out.clips.push(bars.collect());
             out.keys.push(out.points(track, &row));
-            y += ROW + BETWEEN;
+            y += row.height + BETWEEN;
         }
         out.bottom = y;
         y += timeline.others.len() as f64 * SMALL_LINE;
         let beside = timeline.others.iter().map(|of| small(of));
         let names = timeline.markers.iter().zip(&out.markers);
         let names = names.map(|(of, at)| at.x + small(&of.name) + APART);
-        out.width = beside.chain(names).fold(from + LONG + BEHIND, f64::max);
+        let times = out.times.iter();
+        let times = times.map(|&time| out.x_of(time) + 2.0 + small(&told(time)));
+        let ends = beside.chain(names).chain(times);
+        out.width = ends.fold(from + LONG + BEHIND, f64::max);
         out.height = y;
         out
     }
 
     /// Where a time stands on the scale. One from before its beginning stands there, and one from behind its end there.
     pub fn x_of(&self, time: f64) -> f64 {
-        self.from + (time * self.second).clamp(0.0, LONG)
+        self.from + ((time - self.begin) * self.second).clamp(0.0, LONG)
     }
 
     fn stretch(&self, from: f64, to: f64, y: f64, height: f64) -> Rect {
@@ -135,35 +157,17 @@ impl Score {
         }
     }
 
-    /// The bars of the Clips of a track. Those that lie over each other in time share the height of the row, the later
-    /// one below.
-    fn bars(&self, track: &Track, row: &Rect, end: f64) -> Vec<Rect> {
-        let until = |clip: &Clip| clip.until.unwrap_or(f64::INFINITY);
-        let mut lanes: Vec<f64> = Vec::new();
-        let mut places = Vec::new();
-        for clip in &track.clips {
-            let lane = lanes.iter().position(|end| *end <= clip.from);
-            let lane = lane.unwrap_or(lanes.len());
-            if lane == lanes.len() {
-                lanes.push(0.0);
-            }
-            lanes[lane] = until(clip);
-            places.push(lane);
+    /// The bar of a Clip. One without an end reaches beyond the scale.
+    fn bar(&self, clip: &Clip, y: f64, height: f64) -> Rect {
+        let mut bar = self.stretch(clip.from, clip.until.unwrap_or(clip.from), y, height);
+        if clip.until.is_none() {
+            bar.width = self.from + LONG + BEHIND - bar.x;
         }
-        let high = row.height / lanes.len().max(1) as f64;
-        let bars = track.clips.iter().zip(places).map(|(clip, lane)| {
-            let y = row.y + lane as f64 * high;
-            // One without an end reaches as far as the scale and beyond.
-            let mut bar = self.stretch(clip.from, until(clip).min(end), y, high);
-            if clip.until.is_none() {
-                bar.width = row.x + row.width + BEHIND - bar.x;
-            }
-            bar
-        });
-        bars.collect()
+        bar
     }
 
-    /// The points of the Keys of a track: a number stands the higher the larger it is.
+    /// The points of the Keys of a track: a number stands the higher the larger it is. What is none has no height, and
+    /// takes the whole one of the row.
     fn points(&self, track: &Track, row: &Rect) -> Vec<Point> {
         let numbers = track.keys.iter().filter_map(|key| key.number);
         let least = numbers.clone().fold(f64::INFINITY, f64::min);
@@ -228,10 +232,14 @@ impl Score {
                 look::of_a_condition(),
                 track.name.clone(),
             ));
-            for (clip, bar) in track.clips.iter().zip(bars) {
-                self.draws_a_clip(&mut out, clip, bar);
+            for (k, (clip, bar)) in track.clips.iter().zip(bars).enumerate() {
+                let nexts = bars[k + 1..].iter().filter(|next| next.y == bar.y);
+                let end = nexts
+                    .map(|next| next.x)
+                    .fold(self.from + LONG + BEHIND, f64::min);
+                self.draws_a_clip(&mut out, clip, bar, end);
             }
-            draws_the_keys(&mut out, &track.keys, points, row);
+            draws_the_keys(&mut out, track, points, row);
         }
         for (marker, at) in timeline.markers.iter().zip(&self.markers) {
             out.push(Mark::Line(down(at.x, at.y, bottom), look::of_a_marker()));
@@ -246,96 +254,161 @@ impl Score {
         out
     }
 
-    /// The bar of a Clip with its name, and a slope where it comes and where it goes.
-    fn draws_a_clip(&self, out: &mut Vec<Mark>, clip: &Clip, bar: &Rect) {
+    /// The bar of a Clip with its name, and a slope where it comes and where it goes. The next bar beside it begins at
+    /// `end`: until there a name may go on that has no room in a short one, or as much of it as fits.
+    fn draws_a_clip(&self, out: &mut Vec<Mark>, clip: &Clip, bar: &Rect, end: f64) {
         out.push(Mark::Plate(*bar, 3.0, look::of_a_clip()));
-        let (top, bottom) = (bar.y, bar.y + bar.height);
-        let slope = |from: (f64, f64), to: (f64, f64)| {
-            let [from, to] = [from, to].map(|(x, y)| Point { x, y });
+        let (left, right, bottom) = (bar.x, bar.x + bar.width, bar.y + bar.height);
+        // At this place it is there with this share (LINE-19, LINE-34).
+        let share = |x: f64, share: f64| Point {
+            x,
+            y: bottom - share * bar.height,
+        };
+        let slope = |from: Point, to: Point| {
             let pieces = vec![Piece::To(to)];
             Mark::Line(Way { from, pieces }, look::of_a_fade())
         };
-        let right = bar.x + bar.width;
+        // One that takes longer than the Clip never comes to its end.
+        let takes = clip.until.map_or(f64::INFINITY, |until| until - clip.from);
+        let done = |fade: f64| (takes / fade).clamp(0.0, 1.0);
         if clip.fade_in > 0.0 {
-            let there = (bar.x + clip.fade_in * self.second).min(right);
-            out.push(slope((bar.x, bottom), (there, top)));
+            let there = (left + clip.fade_in * self.second).min(right);
+            out.push(slope(share(left, 0.0), share(there, done(clip.fade_in))));
         }
-        if clip.fade_out > 0.0 && clip.until.is_some() {
-            let there = (right - clip.fade_out * self.second).max(bar.x);
-            out.push(slope((there, top), (right, bottom)));
+        if clip.fade_out > 0.0 {
+            let there = (right - clip.fade_out * self.second).max(left);
+            out.push(slope(share(there, done(clip.fade_out)), share(right, 0.0)));
         }
-        let x = bar.x + 4.0;
-        let room = right - x;
-        if small(&clip.source) < room {
-            out.push(Mark::Word(Word {
-                at: Point {
-                    x,
-                    y: (top + bottom) / 2.0 + 4.0,
-                },
-                is_the_end: false,
-                letters: look::of_a_condition(),
-                text: clip.source.clone(),
-            }));
-        }
+        let x = left + 4.0;
+        let whole = match clip.starts {
+            0.0 => clip.source.clone(),
+            starts => format!("{} :from {}", clip.source, told(starts)),
+        };
+        let fits = [(&whole, right), (&whole, end), (&clip.source, end)];
+        let fits = fits.into_iter().find(|(text, end)| x + small(text) < *end);
+        let text = match fits {
+            Some((text, _)) => text.clone(),
+            None => {
+                let letters = ((end - x) / SMALL).floor();
+                if letters < 2.0 {
+                    return;
+                }
+                short(&clip.source, letters as usize)
+            }
+        };
+        out.push(Mark::Word(Word {
+            at: Point {
+                x,
+                y: bar.y + bar.height / 2.0 + 4.0,
+            },
+            is_the_end: false,
+            letters: look::of_a_condition(),
+            text,
+        }));
     }
 }
 
+/// For each Clip of a track the lane it lies in, and how many there are. Those that lie over each other in time lie in
+/// several, the later one below.
+fn lanes_of(track: &Track) -> (Vec<usize>, usize) {
+    let mut lanes: Vec<f64> = Vec::new();
+    let mut places = Vec::new();
+    for clip in &track.clips {
+        let lane = lanes.iter().position(|end| *end <= clip.from);
+        let lane = lane.unwrap_or(lanes.len());
+        if lane == lanes.len() {
+            lanes.push(0.0);
+        }
+        lanes[lane] = clip.until.unwrap_or(f64::INFINITY);
+        places.push(lane);
+    }
+    (places, lanes.len())
+}
+
 /// The Keys of a track: the way of the value from the left end of the row to its right one (LINE-11 to LINE-14), a
-/// point for each, and beside it its value where there is room.
-fn draws_the_keys(out: &mut Vec<Mark>, keys: &[Key], points: &[Point], row: &Rect) {
+/// point for each, and beside it its value where there is room. Where the text says no number there is no way, and a
+/// line over the row says when that value comes.
+fn draws_the_keys(out: &mut Vec<Mark>, track: &Track, points: &[Point], row: &Rect) {
+    let keys = &track.keys;
     let (Some(first), Some(last)) = (points.first(), points.last()) else {
         return;
     };
-    let goes = keys.iter().all(|key| key.number.is_some());
-    let ink = look::of_a_way(goes);
-    let mut pieces = vec![Piece::To(*first)];
-    for (key, pair) in keys[1..].iter().zip(points.windows(2)) {
+    let goes = track.goes();
+    let ink = look::of_a_way();
+    let mut draws = |from: Point, pieces: Vec<Piece>| {
+        out.push(Mark::Line(Way { from, pieces }, ink.clone()));
+    };
+    let has_a_height = |k: usize| keys[k].number.is_some();
+    if has_a_height(0) {
+        draws(Point { x: row.x, ..*first }, vec![Piece::To(*first)]);
+    }
+    for (k, pair) in points.windows(2).enumerate() {
+        if goes == Goes::Unknown || !has_a_height(k) || !has_a_height(k + 1) {
+            continue;
+        }
         let (a, b) = (pair[0], pair[1]);
         let between = |x: f64, y: f64| Point {
             x: a.x + x * (b.x - a.x),
             y: a.y + y * (b.y - a.y),
         };
         // These curves are squares (STATE-36 to STATE-39), and so is a curve around a corner.
-        match key.ease {
-            Ease::Straight => pieces.push(Piece::To(b)),
-            Ease::In => pieces.push(Piece::Around(between(0.5, 0.0), b)),
-            Ease::Out => pieces.push(Piece::Around(between(0.5, 1.0), b)),
-            Ease::InOut => pieces.extend([
+        let pieces = match keys[k + 1].ease {
+            _ if goes == Goes::Jumps => vec![Piece::To(between(1.0, 0.0)), Piece::To(b)],
+            Ease::Straight => vec![Piece::To(b)],
+            Ease::In => vec![Piece::Around(between(0.5, 0.0), b)],
+            Ease::Out => vec![Piece::Around(between(0.5, 1.0), b)],
+            Ease::InOut => vec![
                 Piece::Around(between(0.25, 0.0), between(0.5, 0.5)),
                 Piece::Around(between(0.75, 1.0), b),
-            ]),
-        }
+            ],
+        };
+        draws(a, pieces);
     }
-    let to_the_edge = |x: f64, y: f64| Point { x, y };
-    pieces.push(Piece::To(to_the_edge(row.x + row.width, last.y)));
-    let from = to_the_edge(row.x, first.y);
-    out.push(Mark::Line(Way { from, pieces }, ink));
-    let ends = points.iter().skip(1).map(|next| next.x);
-    let ends = ends.chain([row.x + row.width]);
-    let mut before = row.x;
-    for ((key, at), end) in keys.iter().zip(points).zip(ends) {
-        out.push(Mark::Dot(*at, KEY, look::of_a_key()));
+    let right = row.x + row.width;
+    if has_a_height(keys.len() - 1) {
+        draws(*last, vec![Piece::To(Point { x: right, ..*last })]);
+    }
+    // Where a value stands already.
+    let mut words: Vec<[f64; 2]> = Vec::new();
+    for (key, at) in keys.iter().zip(points) {
+        out.push(match key.number {
+            Some(_) => Mark::Dot(*at, KEY, look::of_a_key()),
+            None => {
+                let line = down(at.x, row.y + 2.0, row.y + row.height - 2.0);
+                Mark::Line(line, look::of_a_key_without_a_height())
+            }
+        });
         let (wide, apart) = (small(&key.value), KEY + 3.0);
-        let begin = std::mem::replace(&mut before, at.x);
-        // Behind its point, or before it where no other one comes behind.
-        let is_behind = at.x + apart + wide < end - KEY;
-        if is_behind || begin + KEY < at.x - apart - wide {
-            // Above or below it, where the row has more room.
-            let is_high = at.y < row.y + row.height / 2.0;
-            out.push(Mark::Word(Word {
-                at: Point {
-                    x: if is_behind {
-                        at.x + apart
-                    } else {
-                        at.x - apart
-                    },
-                    y: if is_high { at.y + 11.0 } else { at.y - 3.0 },
-                },
-                is_the_end: !is_behind,
-                letters: look::of_a_quiet_word(),
-                text: key.value.clone(),
-            }));
+        let is_free = |from: f64| {
+            let to = from + wide;
+            let is_over = |&[begin, end]: &[f64; 2]| from < end && begin < to;
+            let mut keys = points.iter().map(|of| [of.x - KEY, of.x + KEY]);
+            row.x <= from
+                && to <= right
+                && !keys.any(|of| is_over(&of))
+                && !words.iter().any(is_over)
+        };
+        // Behind its point, or before it.
+        let is_behind = is_free(at.x + apart);
+        if !is_behind && !is_free(at.x - apart - wide) {
+            continue;
         }
+        let x = at.x + if is_behind { apart } else { -apart };
+        let from = if is_behind { x } else { x - wide };
+        words.push([from, from + wide]);
+        // Above or below it, where the row has more room.
+        let is_high = at.y < row.y + row.height / 2.0;
+        let y = match key.number {
+            None => at.y + 4.0,
+            Some(_) if is_high => at.y + 11.0,
+            Some(_) => at.y - 3.0,
+        };
+        out.push(Mark::Word(Word {
+            at: Point { x, y },
+            is_the_end: !is_behind,
+            letters: look::of_a_quiet_word(),
+            text: key.value.clone(),
+        }));
     }
 }
 
@@ -348,12 +421,13 @@ fn down(x: f64, from: f64, to: f64) -> Way {
 
 /// A time as it is written at the scale: `m:ss`, from an hour on `h:mm:ss`, with a part of a second where it has one.
 pub fn told(time: f64) -> String {
-    let tenths = (time * 10.0).round() as i64;
+    let sign = if time < 0.0 { "-" } else { "" };
+    let tenths = (time.abs() * 10.0).round() as i64;
     let (seconds, part) = (tenths / 10, tenths % 10);
     let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
     let mut out = match hours {
-        0 => format!("{minutes}:{seconds:02}"),
-        _ => format!("{hours}:{minutes:02}:{seconds:02}"),
+        0 => format!("{sign}{minutes}:{seconds:02}"),
+        _ => format!("{sign}{hours}:{minutes:02}:{seconds:02}"),
     };
     if part != 0 {
         out += &format!(".{part}");
