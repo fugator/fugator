@@ -76,6 +76,11 @@ def type_read(node, t):
         port = port_type(entry, t)
     elif island == 'show' and not events:
         port = CONTROL_TYPES[0](names[-1].text, t)
+    elif island == 'main' and names[-1].text in t.facts.notes.get('open-outputs', ()):
+        port = output_type(names[-1].text, t.var(node.line), t)
+        t.facts.note('typed-like-names', node.path)       # for a cell that starts with it (PREV-07)
+        if init is None and not events:                   # without an :init the reader has its finding (PORT-07)
+            t.at_end.append(lambda: t.give_up(port))
     if port is None:
         start = ANY if init is None else type_of(init, t)
         return t.hole(node) if open_way else unseen_type((island, names[-1].text), start, events, t)
@@ -104,6 +109,24 @@ def unseen_type(port, start, events, t):
         return SOME_EVENTS if events else ANY
     seen = given[port] or start
     return Con('Events', (seen,)) if events else seen
+
+
+def output_type(name, got, t):
+    """The type of an output of main, the same for whoever sends to it or reads it (PORT-34): the one that comes first in the
+    round says it."""
+    return t.facts.notes.setdefault('main-port-types', {}).setdefault(name, got)
+
+
+def open_outputs(t):
+    """The outputs of main that somebody reads and whose type the sends leave open, for one delivers what main reads of an
+    output, or a hole stands there: in the next round their readers say it too."""
+    known, sent = t.facts.notes.get('open-outputs', set()), t.facts.notes.get('main-port-types', {})
+    found = known | {n.text for n in read_of_main(t.facts.top) if n.text in sent
+                     and any(resolved(part) == ANY for part in parts_of(whole(sent[n.text], t)))}
+    return {'open-outputs': found} if found != known else {}
+
+
+LEFT_OPEN_BY.append(open_outputs)
 
 
 def typed_readers(facts):
