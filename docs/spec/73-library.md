@@ -844,7 +844,8 @@ def fits_nowhere(node, t):
 
 def with_state(use):
     """What to say of a bare name of an operator of the library that wants a word and has state (FN-15)."""
-    return f'der Name {use.name} steht als Funktionswert für einen Operator mit Zustand' if wants_a_word(use.name) and 'E-REIN-01' in wrong_with(use.name, 0) else None
+    if wants_a_word(use.name) and all('E-REIN-01' in wrong_with(use.name, n) for n in ASKED):
+        return f'der Name {use.name} steht als Funktionswert für einen Operator mit Zustand'
 
 
 UNBOUND.append(fits_nowhere)
