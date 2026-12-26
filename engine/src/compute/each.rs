@@ -201,7 +201,13 @@ impl<'t> Walk<'t, '_, '_> {
         let Some(Loop::Each(each)) = self.loops.remove(&at) else {
             unreachable!("it has begun")
         };
-        if self.is_stateless(at, each.pools.as_ref()) {
+        self.leaves_what_nobody_reads(at, each.pools.as_ref());
+    }
+
+    /// Forgets the instance of the elements where nothing asks for it again: without state. What stands in it does not
+    /// need it, only its lanes.
+    fn leaves_what_nobody_reads(&mut self, at: Key, pools: Option<&Pools>) {
+        if self.is_stateless(at, pools) || self.has_no_state(at.1) {
             self.leave(at);
         }
     }
@@ -686,10 +692,7 @@ impl<'t> Walk<'t, '_, '_> {
             of.bring_in(&vec![true; of.len()])?;
         }
         let units = self.typed.units.contains(&id);
-        // Without state nothing asks for this instance again. What stands in it does not need it, only its lanes.
-        if self.is_stateless(at, each.pools.as_ref()) || self.has_no_state(id) {
-            self.leave(at);
-        }
+        self.leaves_what_nobody_reads(at, each.pools.as_ref());
         if events.is_some() {
             // Each event has a copy of its text.
             self.more_elements(of.text())?;
