@@ -11,9 +11,8 @@ use std::ops::Range;
 use super::known::{SIGNS, TIMES, Text, reads_outside, takes_any_number};
 use super::{Carries, End, Entry, Graph, Input, Kind, Node, Wire};
 use crate::block::divides;
-use crate::meaning::{Meaning, Meanings, Slot, before_the_point};
+use crate::meaning::{self, Meaning, Meanings, Slot, before_the_point};
 use crate::read::{self, Failure, Item, Tree};
-use crate::scope::TOP_LEVEL_FORMS;
 
 /// How many expressions may lie around one that is drawn; what stands deeper is shown as text.
 const DEEPEST: usize = 80;
@@ -748,7 +747,7 @@ impl<'t, 'a> Builder<'t, 'a> {
             |k: usize| children.get(k).map(|&k| self.meanings.slot(k)) == Some(Slot::Part);
         match self.meanings.form(node) {
             // A definition that stands where an expression does is nothing that is computed.
-            Some(form) if TOP_LEVEL_FORMS.contains(&form) => self.as_text(node, region),
+            Some(form) if meaning::defines(form) => self.as_text(node, region),
             Some("let") if is_part(1) => self.bindings(children, region),
             Some("do") if children.len() > 1 => {
                 let (&last, effects) = children[1..].split_last().expect("an expression");

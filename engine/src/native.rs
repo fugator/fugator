@@ -20,6 +20,8 @@ pub(crate) struct Native {
     pub(crate) snapshot: bool,
     /// `:deterministic`: the same inputs give the same bits.
     pub(crate) deterministic: bool,
+    /// `:total`: it cannot fail.
+    pub(crate) total: bool,
     /// `:small`: it counts as small.
     pub(crate) small: bool,
     /// `:domain :gpu`: it computes on the GPU.
@@ -68,6 +70,7 @@ impl Native {
             state: says(":state"),
             snapshot: says(":snapshot"),
             deterministic: says(":deterministic"),
+            total: says(":total"),
             small: says(":small"),
             on_the_gpu: says(":domain"),
         })

@@ -1292,6 +1292,11 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.out.roles[node] = Role::Apply(used);
                 return self.children(node, &children[1..], context);
             }
+            // No definition hides `defnative`: it is no name of the library and none that kern 1.3 names (DEFOP-08).
+            if head == "defnative" {
+                self.out.natives.push(node);
+                return self.apart(node, &[], context);
+            }
             // A definition hides what is built in and what the library names (DEFOP-08, MOD-30).
             if let Some(&meaning) = self.definitions.meanings.get(head) {
                 let is_top = tree.tops().binary_search(&node).is_ok();
@@ -1324,10 +1329,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         match head {
             "module" | "use" => self.module_form(node),
             "|>" => self.chain(node, context),
-            "defnative" => {
-                self.out.natives.push(node);
-                self.apart(node, &[], context);
-            }
             CODE => self.native_code(node, children, context),
             "defop" | "defrecord" | "defenum" | "definterface" | "instance" | "derive" => {
                 self.definition(node);

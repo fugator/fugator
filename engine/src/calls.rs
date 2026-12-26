@@ -627,7 +627,8 @@ impl<'s, 'a> Program<'s, 'a> {
                             let binding = &self.scoped.bindings[self.scoped.uses[used].binding];
                             (inside.holds(binding.form()), false)
                         }
-                        Target::Unsaid(_) => (false, false),
+                        // A hole is no name, so the cell lies at the `prev` (PREV-02).
+                        Target::Unsaid(leaf) => (self.tree.name(leaf).is_none(), false),
                         _ => (true, false),
                     },
                     Role::EveryWhen { .. } => (true, false),

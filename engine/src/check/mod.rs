@@ -250,6 +250,10 @@ enum Step {
     Expect(Type, usize),
     /// The pattern of a branch of this form gets the type of the value.
     Pattern(usize, usize),
+    /// The condition of a case of this `cond` has its type.
+    Condition(usize, usize),
+    /// The value of a case of this `cond` has its type.
+    Value(usize, usize),
     /// The parameters of a definition get the types of its signature.
     Begin(usize),
     /// The body of a definition has its type.
@@ -392,6 +396,8 @@ struct Checker<'t, 'a> {
     ended: HashSet<usize>,
     /// The type of the cases that the patterns of an `xfade` name.
     cases: HashMap<usize, Type>,
+    /// The type of the values of a `cond`, and whether all that have theirs by now fit it.
+    conds: HashMap<usize, (Type, bool)>,
     /// The sequences around, and what their waiting steps give so far.
     sequences: Sequences,
     /// The expressions whose place expects nothing (FIND-09, FIND-16).
@@ -541,6 +547,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             begun_with_a_hole: HashSet::new(),
             ended: HashSet::new(),
             cases: HashMap::new(),
+            conds: HashMap::new(),
             sequences: Sequences::default(),
             unplaced: Vec::new(),
             unseen: Vec::new(),
@@ -827,6 +834,8 @@ impl<'t, 'a> Checker<'t, 'a> {
                 }
                 Step::Started(id, before) => self.started(id, before),
                 Step::Pattern(form, branch) => self.pattern_of(form, branch),
+                Step::Condition(_, node) => self.condition(node),
+                Step::Value(form, node) => self.value_of_a_case(form, node),
                 Step::Begin(defop) => self.begin(defop),
                 Step::End(defop) => self.end(defop),
                 Step::Elements(id) => self.elements(id),
@@ -844,6 +853,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             | Step::Named(id, _)
             | Step::Started(id, ..)
             | Step::Pattern(id, _)
+            | Step::Condition(id, _)
+            | Step::Value(id, _)
             | Step::Elements(id)
             | Step::Sized(id, _) => Some(id),
             Step::Bind(node) | Step::Expect(_, node) => self.tree.parent(node),
@@ -910,8 +921,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.steps.push(Step::Enter(*size));
             }
             Role::If { otherwise, .. } if self.tree.goes_on(*otherwise) => {
-                let cases = scoped.cases(self.tree, id);
-                self.then(id, &[cases.conditions, cases.values].concat());
+                self.enter_cases(id, &scoped.cases(self.tree, id));
             }
             role => {
                 let parts = self.parts(id, role);
@@ -1074,9 +1084,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.expect(UNIT, self.typ(*then), *then, MISFIT);
                 UNIT
             }
-            Role::If { otherwise, .. } if self.tree.goes_on(*otherwise) => {
-                self.choice_of_cases(id, &self.scoped.cases(self.tree, id))
-            }
+            Role::If { otherwise, .. } if self.tree.goes_on(*otherwise) => self.choice_of_cases(id),
             Role::If {
                 condition,
                 then,

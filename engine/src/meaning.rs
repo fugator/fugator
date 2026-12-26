@@ -113,6 +113,16 @@ pub(crate) struct Meanings<'t, 'a> {
     given: HashSet<&'a str>,
 }
 
+/// Whether a form with this head defines an operator.
+pub(crate) fn defines_an_operator(head: &str) -> bool {
+    matches!(head, "defop" | "defnative")
+}
+
+/// Whether a form with this head stands on the top level alone (DEFOP-06, NATIVE-22), beside the declarations.
+pub(crate) fn defines(head: &str) -> bool {
+    head == "defnative" || TOP_LEVEL_FORMS.contains(&head)
+}
+
 /// The part of a name before its first point: a field path refers to it (LET-07).
 pub(crate) fn before_the_point(text: &str) -> &str {
     text.split_once('.').map_or(text, |(name, _)| name)
@@ -132,8 +142,9 @@ impl<'t, 'a> Meanings<'t, 'a> {
         };
         for &top in tree.tops() {
             let head = tree.head(top);
-            // DEFOP-07: the name of a `defop` holds in the whole program. DEFOP-37: `_` is none.
-            if head == Some("defop")
+            // DEFOP-07: the name of a `defop` holds in the whole program, and so does that of a `defnative`
+            // (NATIVE-23). DEFOP-37: `_` is none.
+            if head.is_some_and(defines_an_operator)
                 && let Some(&name) = tree.children(top).get(1)
                 && let Some(text) = tree.name(name)
             {
@@ -147,8 +158,7 @@ impl<'t, 'a> Meanings<'t, 'a> {
                 out.given
                     .extend(parts.filter(|_| head != Some("defrecord")));
             }
-            let declares =
-                |head: &str| TOP_LEVEL_FORMS.contains(&head) || leaf::begins_with_a_capital(head);
+            let declares = |head: &str| defines(head) || leaf::begins_with_a_capital(head);
             out.slots[top] = match head.is_some_and(declares) {
                 true => Slot::Form,
                 false => Slot::Top,
@@ -420,7 +430,7 @@ impl<'t, 'a> Meanings<'t, 'a> {
                     .position(|&k| tree.keyword(k) == Some(":step"));
                 self.words(&children[step.unwrap_or(children.len())..], 2);
             }
-            "defop" => self.definition(node, children),
+            "defop" | "defnative" => self.definition(node, children),
             "defisland" => self.island(node, children),
             "instance" => {
                 self.words(&children[1..], 2);
@@ -432,7 +442,7 @@ impl<'t, 'a> Meanings<'t, 'a> {
                     }
                 }
             }
-            _ if self.slots[node] == Slot::Form && TOP_LEVEL_FORMS.contains(&head) => {
+            _ if self.slots[node] == Slot::Form && defines(head) => {
                 self.unread(&children[1..]);
             }
             // The name of a declaration.
@@ -561,7 +571,8 @@ impl<'t, 'a> Meanings<'t, 'a> {
         names
     }
 
-    /// `(defop name [(p T) …] -> T body)` (DEFOP-01).
+    /// `(defop name [(p T) …] -> T body)` (DEFOP-01), or `(defnative name [(p T) …] -> T options)`, which has no body
+    /// (NATIVE-23).
     fn definition(&mut self, node: usize, children: &[usize]) {
         let tree = self.tree;
         if let Some(&name) = children.get(1) {
@@ -576,6 +587,9 @@ impl<'t, 'a> Meanings<'t, 'a> {
         // `:where` with its bounds.
         while let Some(word) = children.get(body).and_then(|&k| tree.keyword(k)) {
             body += 1 + usize::from(word == ":where");
+        }
+        if tree.head(node) == Some("defnative") {
+            body = children.len();
         }
         self.unread(children.get(2..body.min(children.len())).unwrap_or(&[]));
         if let Some(&vector) = children.get(2)

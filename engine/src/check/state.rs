@@ -19,20 +19,34 @@ impl Checker<'_, '_> {
     }
 
     /// A `cond` with several cases: each condition is that of an `if`, and the values get their type together, like the
-    /// branches of a `match` (COND-06). The `if` of a later case has no type of its own.
-    pub(super) fn choice_of_cases(&mut self, id: usize, cases: &Cases) -> Type {
-        for &condition in &cases.conditions {
-            self.condition(condition);
+    /// branches of a `match` (COND-06). The `if` of a later case has no type of its own. Each fits the values before it
+    /// as soon as it has its type: a `prev` in a later one lets the checks run that wait.
+    pub(super) fn enter_cases(&mut self, id: usize, cases: &Cases) {
+        self.steps.push(Step::Leave(id));
+        for &value in cases.values.iter().rev() {
+            self.steps.push(Step::Value(id, value));
+            self.steps.push(Step::Enter(value));
+        }
+        for &condition in cases.conditions.iter().rev() {
+            self.steps.push(Step::Condition(id, condition));
+            self.steps.push(Step::Enter(condition));
         }
         let of = self.types.var(self.line(id));
-        let mut fit = true;
-        for &value in &cases.values {
-            fit &= self.expect(of, self.typ(value), value, MISFIT);
+        self.conds.insert(id, (of, true));
+    }
+
+    pub(super) fn value_of_a_case(&mut self, form: usize, value: usize) {
+        let (of, _) = self.conds[&form];
+        if !self.expect(of, self.typ(value), value, MISFIT) {
+            self.conds.insert(form, (of, false));
         }
+    }
+
+    pub(super) fn choice_of_cases(&mut self, id: usize) -> Type {
         // Where they do not fit, only that is a finding (TYPE-25).
-        match fit {
-            true => self.no_function(of, id),
-            false => ANY,
+        match self.conds.remove(&id).expect("its cases are behind") {
+            (of, true) => self.no_function(of, id),
+            (_, false) => ANY,
         }
     }
 
