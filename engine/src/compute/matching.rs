@@ -3,9 +3,12 @@
 
 use super::cells::Key;
 use super::{Task, Walk, add, both};
+use crate::Lack;
 use crate::column::{Column, Data, Mask};
-use crate::part::HOLES;
 use crate::scope::Role;
+
+/// The lanes in which a pattern fits, and what each of its names gets there.
+type Fitting = (Vec<bool>, Vec<(usize, Data)>);
 
 impl Walk<'_, '_, '_> {
     /// Once the value is computed, each lane takes its branch, and the names of the pattern there
@@ -62,26 +65,9 @@ impl Walk<'_, '_, '_> {
             let Role::Branch { pattern, .. } = self.scoped.roles[branch] else {
                 unreachable!("a branch")
             };
-            let mut lanes = free.clone();
-            let mut caught = Vec::new();
-            let mut todo = vec![(pattern, value)];
-            while let Some((node, of)) = todo.pop() {
-                match &self.scoped.roles[node] {
-                    Role::Caught => caught.push((node, of.clone())),
-                    Role::Pattern { case, parts, .. } => {
-                        let (cases, payload) = of.payload(*case);
-                        for (lane, has) in lanes.iter_mut().zip(cases) {
-                            *lane &= has == case;
-                        }
-                        // No lane has a payload that is not there.
-                        todo.extend(parts.iter().copied().zip(payload));
-                    }
-                    _ => {}
-                }
-            }
-            if !lanes.contains(&true) {
+            let Some((lanes, caught)) = self.fitting(pattern, value, &free) else {
                 continue;
-            }
+            };
             let frame = self.frames.get_mut(&instance).expect("it computes");
             for (leaf, data) in caught {
                 frame.set(leaf, Column::new(data, lanes.clone()));
@@ -92,6 +78,28 @@ impl Walk<'_, '_, '_> {
             taken.push((branch, lanes));
         }
         taken
+    }
+
+    /// Those of these lanes in which the pattern fits the value, if there are any, and what its names get there.
+    pub(super) fn fitting(&self, pattern: usize, value: &Data, lanes: &[bool]) -> Option<Fitting> {
+        let mut lanes = lanes.to_vec();
+        let mut caught = Vec::new();
+        let mut todo = vec![(pattern, value)];
+        while let Some((node, of)) = todo.pop() {
+            match &self.scoped.roles[node] {
+                Role::Caught => caught.push((node, of.clone())),
+                Role::Pattern { case, parts, .. } => {
+                    let (cases, payload) = of.payload(*case);
+                    for (lane, has) in lanes.iter_mut().zip(cases) {
+                        *lane &= has == case;
+                    }
+                    // No lane has a payload that is not there.
+                    todo.extend(parts.iter().copied().zip(payload));
+                }
+                _ => {}
+            }
+        }
+        lanes.contains(&true).then_some((lanes, caught))
     }
 
     pub(super) fn needs_of_match(&self, at: Key, value: usize, active: &Mask) -> Vec<Task> {
@@ -111,15 +119,16 @@ impl Walk<'_, '_, '_> {
     /// The value of the branch that each lane takes. The cell of a name in its pattern runs with
     /// the branch (PREV-03, PREV-04). The reason to stop where no branch takes a value: the checker
     /// computes the numbers of a declaration before the engine stops for that.
-    pub(super) fn compute_match(
-        &mut self,
-        at: Key,
-        active: &[bool],
-    ) -> Result<Column, &'static str> {
+    pub(super) fn compute_match(&mut self, at: Key, active: &[bool]) -> Column {
         let (instance, _) = at;
         let taken = self.taken[&at].iter();
         let taken = taken.map(|(branch, taking)| (*branch, both(taking, active)));
         let taken: Vec<_> = taken.filter(|(_, on)| on.contains(&true)).collect();
+        // No branch takes the value there: a case is missing (MATCH-06).
+        let is_taken = |lane: usize| taken.iter().any(|(_, lanes)| lanes[lane]);
+        let lost = (0..active.len()).map(|lane| active[lane] && !is_taken(lane));
+        let lost: Vec<bool> = lost.collect();
+        let lost = self.fails(&lost, &Lack::hole());
         let mut all: Option<Column> = None;
         for (branch, lanes) in taken.iter().rev() {
             let expression = self.column((instance, self.expression_of(*branch)));
@@ -128,7 +137,7 @@ impl Walk<'_, '_, '_> {
         for (branch, _) in taken {
             self.write_the_names(instance, branch);
         }
-        all.ok_or(HOLES)
+        all.unwrap_or(lost)
     }
 
     /// In each lane whether the value is of this case (LIB-56).

@@ -196,7 +196,7 @@ fn what_is_read_further_inside_counts() {
         (defop same [(x Int)] -> Int x)
         (defop calls [(f (Fn [Int] Int)) (x Int)] -> Int (+ (f x) (sum (for-each [y [x 1]] (f y)))))";
     let names = "n (+ (prev n 0) 1) odd (= (mod n 2) 1) few (min n 2)
-        bad (/ 1.0 (float (if (< n 3) 1 0))) early (if (= n 2) bad 0.0)";
+        zero (float (if (< n 3) 1 0)) bad (/ 1.0 zero) early (if (= n 2) bad 0.0)";
     for body in [
         // Around it a list changes, and then a Control.
         "(sum (for-each [x [few 1]] (+ x (sum (for-each [y [1 2]] (* y (control c)))))))",
@@ -212,10 +212,11 @@ fn what_is_read_further_inside_counts() {
         // What an element looks at is what others need.
         "(for-each [w [(if (< n 5) 0 2) (if (< n 9) 2 3)]]
             (for-each [x [1 2]] (for-each [y (if (= x 2) [x] [(if (< n 5) 0 2)])] (for-each [z [2]] w))))",
-        // Only an element that is gone has asked for the number that is not finite.
+        // Only an element that is gone has asked for the number that is not finite. A function needs its names from outside
+        // in any case (FAIL-02), so there it stands in the function.
         "(+ early (sum (for-each [x [1 (if (< n 2) 2 1)]] (sum (for-each [y [1.0 2.0]] (if (= x 2) (* y bad) y))))))",
         "(+ early (sum (for-each [x (if (< n 2) [2 1] [1])] (sum (for-each [y [1.0 2.0]] (if (= x 2) (* y bad) y))))))",
-        "(+ early (sum (for-each [x [1 (if (< n 2) 2 1)]] (sum (for-each [y [1.0]] (fold y [1.0 (float x)] (fn [a z] (if (= z 2.0) bad a))))))))",
+        "(+ early (sum (for-each [x [1 (if (< n 2) 2 1)]] (sum (for-each [y [1.0]] (fold y [1.0 (float x)] (fn [a z] (if (= z 2.0) (/ 1.0 zero) a))))))))",
     ] {
         for script in [
             "",
@@ -244,4 +245,51 @@ fn what_stands_takes_no_room_in_the_tick() {
     );
     let outcome = both_ways(&text);
     assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+}
+
+/// FAIL-01, FAIL-02: what lacks a value in some ticks, or has something inside that does, gives the same whether things
+/// stand or not, also in the ticks after it, and what stood before does not come in its place.
+#[test]
+fn what_lacks_does_not_stand() {
+    let lacking = [
+        (
+            "late (if (< n 4) 2 4)",
+            "late (if (= n 3) (raise \"late\") (if (< n 5) 2 (if (= n 9) (raise \"later\") 4)))",
+        ),
+        (
+            "xs (if odd [1 2 3] [3 1])",
+            "xs (if (= (mod n 4) 2) (raise \"xs\") [3 1])",
+        ),
+        ("same (min n 1)", "same (at! [1 1 1 0 1 1] (min n 7))"),
+        ("e (if (< n 4) (A late) (B))", "e (if (= n 5) _ (A late))"),
+        (
+            "f (fn [x] (+ x late))",
+            "f (fn [x] (if (= x n) (raise \"f\") (+ x late)))",
+        ),
+    ];
+    let around = [
+        "BODY",
+        "(catch (if (= n 7) (raise \"now\") BODY))",
+        "(let [b (if (= n 6) (raise \"now\") BODY)] [(came (catch b)) (came (catch (count xs)))])",
+        "(for-each [z [1 2 n] :key z] (catch (if (= z 2) (raise \"z\") BODY)))",
+        "(let [b BODY] (if (= n 6) (raise \"now\") b))",
+    ];
+    let came = "(defop came [(r (Result a))] -> Bool (match r ((Ok _) true) ((Err _) false)))";
+    let mut without = Vec::new();
+    for (k, body) in BODIES.iter().enumerate() {
+        for (m, (old, new)) in lacking.into_iter().enumerate() {
+            let names = NAMES.replace(old, new);
+            assert!(names != NAMES, "{old}");
+            let body = around[(k + m) % around.len()].replace("BODY", body);
+            let text = format!("{DEFINED}\n{came}\n(let [{names}] {body}){SCRIPT}");
+            let outcome = both_ways(&text);
+            match outcome {
+                Outcome::Values { .. } => {}
+                // Which function stands for an element, the model leaves open (INCR-18).
+                Outcome::Stop { reason, .. } if reason == "small-instances" => {}
+                _ => without.push((text, outcome)),
+            }
+        }
+    }
+    assert!(without.is_empty(), "{without:#?}");
 }

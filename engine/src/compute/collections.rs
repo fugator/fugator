@@ -5,15 +5,18 @@
 //! step by step, as each step needs the one before it; each step is an instance over all lanes that
 //! make it, which is forgotten once its value is there. The functions have no state (FN-02).
 
+use std::array;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
 use super::cells::Key;
 use super::each::Each;
+use super::lacking::Lacks;
 use super::lists::Asking;
 use super::long::Long;
 use super::mixing::Mixing;
 use super::sequence::Running;
+use super::states::Turning;
 use super::{Task, Walk, port};
 use crate::arithmetic;
 use crate::check::NON_FINITE;
@@ -24,6 +27,7 @@ use crate::column::{
 use crate::effect::SIGNATURES;
 use crate::library::Vector;
 use crate::port::Position;
+use crate::row::Row;
 
 /// How many steps one tick makes before the engine stops, and how many elements its lists have
 /// together. A short program can ask for more than any computer does. To look at an element is a
@@ -80,8 +84,35 @@ pub(super) enum Loop {
     Each(Each),
     /// A `sequence`.
     Sequence(Running),
+    /// A `states`.
+    States(Box<Turning>),
     /// A `lerp`, a `mix`, an `xfade` or a `smooth` in which methods of the program have a part.
     Mixing(Box<Mixing>),
+}
+
+impl Loop {
+    /// Where all lanes call at once and without state: for each call the lane that it is of. None for any other
+    /// loop.
+    pub(super) fn lanes_of_the_calls(&self) -> Option<Vec<usize>> {
+        let of_lists = |active: &[bool], lists: &Lists| {
+            let on = (0..active.len()).filter(|&lane| active[lane]);
+            on.flat_map(|lane| vec![lane; lists.length(lane)]).collect()
+        };
+        match self {
+            Loop::Filter { calls: 0, .. }
+            | Loop::Retain { calls: 0, .. }
+            | Loop::Pool { calls: 0, .. } => None,
+            Loop::Filter { active, lists, .. } | Loop::Retain { active, lists, .. } => {
+                Some(of_lists(active, lists))
+            }
+            Loop::Pool { lengths, .. } => {
+                let lanes = lengths.iter().enumerate();
+                Some(lanes.flat_map(|(lane, &n)| vec![lane; n]).collect())
+            }
+            Loop::Asking(asking) => asking.lanes_of_the_calls(),
+            _ => None,
+        }
+    }
 }
 
 /// A `fold` or a form of `iterate`.
@@ -134,19 +165,34 @@ pub(super) fn count(n: i32) -> usize {
 }
 
 /// Neighbours in pairs, level by level; a last one left over goes up a level unchanged
-/// (COLL-52).
-fn tree<T: Copy>(values: &[T], combine: impl Fn(T, T) -> T) -> Option<T> {
-    let mut level = values.to_vec();
-    while level.len() > 1 {
-        let pairs = level.chunks(2);
-        level = pairs
-            .map(|pair| match *pair {
-                [a, b] => combine(a, b),
-                _ => pair[0],
-            })
-            .collect();
+/// (COLL-52). So what comes of the first ones, as many of them as the largest power of two below all, meets
+/// what comes of the others only at the end, and each of the two can be computed by itself.
+fn tree<T: Copy>(values: &[T], combine: impl Fn(T, T) -> T + Copy) -> Option<T> {
+    match *values {
+        [] => None,
+        [one] => Some(one),
+        _ if values.len() == TOGETHER => {
+            let level = halves::<_, 32>(values, combine);
+            let level = halves::<_, 16>(&level, combine);
+            let level = halves::<_, 8>(&level, combine);
+            let level = halves::<_, 4>(&level, combine);
+            let [a, b] = halves(&level, combine);
+            Some(combine(a, b))
+        }
+        _ => {
+            let (first, others) = values.split_at(values.len().next_power_of_two() / 2);
+            Some(combine(tree(first, combine)?, tree(others, combine)?))
+        }
     }
-    level.first().copied()
+}
+
+/// So many values are combined level by level, so that the compiler makes several at once.
+const TOGETHER: usize = 64;
+
+/// The level above one of twice as many values.
+fn halves<T: Copy, const N: usize>(level: &[T], combine: impl Fn(T, T) -> T) -> [T; N] {
+    let level = &level[..2 * N];
+    array::from_fn(|k| combine(level[2 * k], level[2 * k + 1]))
 }
 
 impl Walk<'_, '_, '_> {
@@ -262,7 +308,9 @@ impl Walk<'_, '_, '_> {
             ) => Vec::new(),
             Some(Loop::Steps(Steps { call: None, .. }) | Loop::Given(_)) => Vec::new(),
             Some(Loop::Long(long)) => long.needs.clone(),
-            Some(Loop::Each(_) | Loop::Sequence(_)) => unreachable!("an operation is neither"),
+            Some(Loop::Each(_) | Loop::Sequence(_) | Loop::States(_)) => {
+                unreachable!("an operation is none of them")
+            }
             Some(Loop::Mixing(_)) => unreachable!("an operation mixes nothing"),
             Some(Loop::Steps(steps)) => self.needs_of_the_applied(at, &steps.running),
             Some(
@@ -489,7 +537,7 @@ impl Walk<'_, '_, '_> {
             return Ok(());
         };
         let needed = self.needs_of_the_applied(at, &steps.running);
-        if needed.iter().any(|task| !self.has(task.at, &task.active)) {
+        if !self.are_there(&needed) {
             return Ok(());
         }
         let Some(Loop::Steps(mut steps)) = self.loops.remove(&at) else {
@@ -536,6 +584,29 @@ impl Walk<'_, '_, '_> {
         Ok(())
     }
 
+    /// Why the call that a loop computes gives no value in each lane, where it gives none. Those lanes make no
+    /// more steps.
+    pub(super) fn lacks_in_the_steps(&mut self, at: Key) -> Lacks {
+        let Some(Loop::Steps(steps)) = self.loops.get(&at) else {
+            unreachable!("it makes steps")
+        };
+        if steps.call.is_none() {
+            return vec![None; steps.running.len()];
+        }
+        let why = self.lacks_of_the_applied(at, &steps.running);
+        let Some(Loop::Steps(steps)) = self.loops.get_mut(&at) else {
+            unreachable!("it is there")
+        };
+        for (running, why) in steps.running.iter_mut().zip(&why) {
+            *running &= why.is_none();
+        }
+        if !steps.running.contains(&true) {
+            steps.call = None;
+            self.leave(at);
+        }
+        why
+    }
+
     /// Makes the next call of a loop, if a lane still makes one.
     fn next_step(&mut self, at: Key, mut steps: Steps) -> Result<Steps, &'static str> {
         let first = match (&steps.done, steps.call) {
@@ -575,7 +646,7 @@ impl Walk<'_, '_, '_> {
             }
             (Call::Step, None) => {
                 let index = i32::try_from(steps.made).expect("far fewer steps");
-                let index = Data::Int(vec![index; running.len()]);
+                let index = Data::Int(Row::all(index, running.len()));
                 (
                     &steps.step,
                     vec![so_far, Column::new(index, running.clone())],
@@ -751,7 +822,7 @@ impl Walk<'_, '_, '_> {
             unreachable!("it has begun")
         };
         let kept = match calls {
-            0 => Vec::new(),
+            0 => Row::default(),
             _ => match self.applied(at, &vec![true; calls]).data {
                 Data::Bool(kept) => kept,
                 _ => unreachable!("the checker gives a Bool"),
@@ -774,11 +845,11 @@ impl Walk<'_, '_, '_> {
         let data = match (pools, events) {
             // Events stay events (COLL-75).
             (_, Some(at)) => {
-                let mut kept = kept.into_iter();
+                let mut kept = kept.iter();
                 let mut stays = |lane: usize, at: Vec<Position>| match active[lane] {
                     true => at
                         .into_iter()
-                        .filter(|_| kept.next().expect("one for each element"))
+                        .filter(|_| *kept.next().expect("one for each element"))
                         .collect(),
                     false => Vec::new(),
                 };
@@ -796,9 +867,9 @@ impl Walk<'_, '_, '_> {
                     }
                 };
                 let lengths = (0..active.len()).map(|lane| on(lane).len()).collect();
-                let mut kept = kept.into_iter();
+                let mut kept = kept.iter();
                 let mut stays = |place: &Place| Place {
-                    filled: place.filled && kept.next().expect("one for each element"),
+                    filled: place.filled && *kept.next().expect("one for each element"),
                     ..*place
                 };
                 let places = (0..active.len()).flat_map(on).map(&mut stays).collect();
@@ -1010,6 +1081,38 @@ pub(super) fn aggregate(
                 }
             };
             Data::Int(lanes.map(value).collect())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The tree as COLL-52 says it: each level from the one below.
+    fn level_by_level(mut level: Vec<u64>, combine: impl Fn(u64, u64) -> u64) -> Option<u64> {
+        while level.len() > 1 {
+            let pairs = level.chunks(2).map(|pair| match *pair {
+                [a, b] => combine(a, b),
+                _ => pair[0],
+            });
+            level = pairs.collect();
+        }
+        level.pop()
+    }
+
+    #[test]
+    fn a_tree_is_the_one_of_its_levels() {
+        // What comes of it says which values met, and in which order.
+        let combine = |a: u64, b: u64| (a.rotate_left(7) ^ b).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let lengths = (0..1100).chain([4095, 4096, 4097, 65_535, 65_537, 100_000]);
+        for length in lengths {
+            let values: Vec<u64> = (1..=length).collect();
+            assert_eq!(
+                tree(&values, combine),
+                level_by_level(values, combine),
+                "{length}"
+            );
         }
     }
 }

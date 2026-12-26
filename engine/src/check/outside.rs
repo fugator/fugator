@@ -3,10 +3,11 @@
 //! its head, and that of a Control its `:default` says; that of an output of `main` the checker of the model does not
 //! know where a reader reads it ([`super::result`]).
 
+use super::timeline::OnTop;
 use super::types::{ANY, FLOAT, Left, Name, Type, Types, UNIT};
 use super::waiting::Later;
-use super::{Checker, MISFIT, SIGNATURES};
-use crate::device::Shows;
+use super::{Checker, Fault, MISFIT, SIGNATURES};
+use crate::device::{self, Shows};
 use crate::effect::Goal;
 use crate::part::FAULT;
 use crate::port::{Entry, How, Output, Owner, Read};
@@ -37,6 +38,13 @@ impl Checker<'_, '_> {
                 let of = self.type_of_a_port(&entry.declared, entry.events, entry.is_unread);
                 self.walk_these([init]);
                 self.start_of_a_port(of, init); // DEVICE-17
+            }
+            for (lamp, value) in device.values_of_chains(self.tree) {
+                self.walk_these([value]);
+                if device::is_a_lamp(self.tree, lamp) {
+                    let of = self.declared(&lamp.declared);
+                    self.expect(of, self.typ(value), value, MISFIT); // FALLBACK-11
+                }
             }
             let otherwise = device.option(":else");
             if let Some(otherwise) = otherwise.filter(|_| device.kind.name == "File") {
@@ -83,23 +91,35 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// The types of the Controls, before anything reads them: a `:default` that reads another Control comes after that
-    /// one, and what reads itself so reads any type (E-FREI-01).
-    pub(super) fn types_of_controls(&mut self) {
-        let controls = &self.scoped.outside.sources.controls;
+    /// The types of the Controls and the tracks, before anything reads them: what reads another one comes after that, and
+    /// what reads itself so reads any type (E-FREI-01).
+    pub(super) fn types_on_top(&mut self) {
+        let controls = 0..self.scoped.outside.sources.controls.len();
         self.controls = vec![None; controls.len()];
-        for first in 0..controls.len() {
-            // Each Control with those that it reads and that nobody has looked at.
-            let mut within = vec![(first, self.controls_read(first))];
-            while let Some((control, reads)) = within.last_mut() {
-                let (control, next) = (*control, reads.pop());
+        let tracks = self.begin_with_the_tracks();
+        // Beside the definitions alone no other Control says anything of its type.
+        let controls = controls.filter(|_| self.alone.is_none());
+        let all: Vec<OnTop> = controls.map(OnTop::Control).chain(tracks).collect();
+        for first in all {
+            // Each with those that it reads and that nobody has looked at.
+            let mut within = vec![(first, self.read_on_top(first))];
+            while let Some((of, reads)) = within.last_mut() {
+                let (of, next) = (*of, reads.pop());
                 match next {
                     Some(read) if within.iter().any(|of| of.0 == read) => {}
-                    Some(read) => within.push((read, self.controls_read(read))),
+                    Some(read) => within.push((read, self.read_on_top(read))),
                     None => {
                         within.pop();
-                        if self.controls[control].is_none() {
-                            self.controls[control] = Some(self.type_of_a_control(control));
+                        if self.type_on_top(of).is_some() {
+                            continue;
+                        }
+                        match of {
+                            OnTop::Control(k) => {
+                                self.controls[k] = Some(self.type_of_a_control(k));
+                            }
+                            OnTop::Track(k, n) => {
+                                self.tracks[k][n] = Some(self.type_of_a_track(k, n));
+                            }
                         }
                     }
                 }
@@ -107,23 +127,7 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// The Controls that this one reads and that have no type yet.
-    fn controls_read(&self, control: usize) -> Vec<usize> {
-        let outside = &self.scoped.outside;
-        let of = &outside.sources.controls[control];
-        if self.controls[control].is_some() {
-            return Vec::new();
-        }
-        let mut reads: Vec<usize> = Vec::new();
-        for read in &outside.reads {
-            let is_there = self.lies_in(read.node, of.node);
-            let output = read.output.filter(|_| is_there);
-            reads.extend(output.and_then(|output| self.control_of(output)));
-        }
-        reads
-    }
-
-    fn control_of(&self, output: usize) -> Option<usize> {
+    pub(super) fn control_of(&self, output: usize) -> Option<usize> {
         let mut controls = self.scoped.outside.sources.controls.iter();
         controls.position(|control| control.output == output)
     }
@@ -132,7 +136,7 @@ impl Checker<'_, '_> {
     /// its `:range` have, too (SRC-10). Without a `:default` its readers say it, all of them together (SRC-29).
     pub(super) fn type_of_a_control(&mut self, control: usize) -> Type {
         let control = &self.scoped.outside.sources.controls[control];
-        let (literals, names) = (self.literals.len(), self.names.len());
+        let before = self.met_so_far();
         let of = match control.default {
             Some(default) => {
                 self.walk_these([default]);
@@ -144,13 +148,13 @@ impl Checker<'_, '_> {
             self.walk_these([bound]);
             self.expect(of, self.typ(bound), bound, MISFIT);
         }
-        self.meet_since(names);
+        self.meet_since(before.names);
         if self.types.has_function(of) {
             self.leave_open_at(control.node, SIGNATURES);
             return ANY;
         }
         if control.default.is_some() {
-            self.fixed_alone(of, control.node, literals);
+            self.fixed_alone(of, control.node, before);
         }
         of
     }
@@ -440,7 +444,7 @@ impl Checker<'_, '_> {
         match self.stored.get(of) {
             Some(&known) => known,
             // In the body of an operator, which comes before the declarations.
-            None if self.is_blind => ANY,
+            None if self.fault == Some(Fault::Blind) => ANY,
             None => self.type_of_a_stored(of),
         }
     }
@@ -462,6 +466,13 @@ impl Checker<'_, '_> {
     /// The type of the start value of a reader, where it shows.
     pub(super) fn type_of_a_start(&self, init: usize) -> Option<Declared> {
         self.types.written(self.of[init]?)
+    }
+
+    /// Whether nobody knows what `main` sends to this output, as it hangs on a hole (TYPE-07).
+    pub(super) fn sends_a_hole(&self, output: usize) -> bool {
+        self.sent
+            .get(&output)
+            .is_some_and(|&of| self.types.is_any(of))
     }
 
     /// For each output the type of its values, where a signature can name it.

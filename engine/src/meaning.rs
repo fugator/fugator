@@ -96,6 +96,8 @@ enum Binds {
     Each,
     /// Names that the whole body sees, and nothing else in the form.
     Body,
+    /// The names of a group of a `states`, which each of its lines sees (STATES-09).
+    Group,
 }
 
 /// What each node of a tree is.
@@ -111,6 +113,16 @@ pub(crate) struct Meanings<'t, 'a> {
     bound: HashSet<&'a str>,
     /// The types of the program, the cases of its enums and the methods of its interfaces.
     given: HashSet<&'a str>,
+}
+
+/// Whether a form with this head defines an operator.
+pub(crate) fn defines_an_operator(head: &str) -> bool {
+    matches!(head, "defop" | "defnative")
+}
+
+/// Whether a form with this head stands on the top level alone (DEFOP-06, NATIVE-22), beside the declarations.
+pub(crate) fn defines(head: &str) -> bool {
+    head == "defnative" || TOP_LEVEL_FORMS.contains(&head)
 }
 
 /// The part of a name before its first point: a field path refers to it (LET-07).
@@ -132,8 +144,9 @@ impl<'t, 'a> Meanings<'t, 'a> {
         };
         for &top in tree.tops() {
             let head = tree.head(top);
-            // DEFOP-07: the name of a `defop` holds in the whole program. DEFOP-37: `_` is none.
-            if head == Some("defop")
+            // DEFOP-07: the name of a `defop` holds in the whole program, and so does that of a `defnative`
+            // (NATIVE-23). DEFOP-37: `_` is none.
+            if head.is_some_and(defines_an_operator)
                 && let Some(&name) = tree.children(top).get(1)
                 && let Some(text) = tree.name(name)
             {
@@ -147,8 +160,7 @@ impl<'t, 'a> Meanings<'t, 'a> {
                 out.given
                     .extend(parts.filter(|_| head != Some("defrecord")));
             }
-            let declares =
-                |head: &str| TOP_LEVEL_FORMS.contains(&head) || leaf::begins_with_a_capital(head);
+            let declares = |head: &str| defines(head) || leaf::begins_with_a_capital(head);
             out.slots[top] = match head.is_some_and(declares) {
                 true => Slot::Form,
                 false => Slot::Top,
@@ -380,6 +392,13 @@ impl<'t, 'a> Meanings<'t, 'a> {
                     k += 1;
                 }
             }
+            "states" => {
+                // STATES-01: behind `:events` stands an expression, everything else is a group.
+                let is_word = |k: usize| tree.keyword(children[k]).is_some();
+                for k in (2..children.len()).filter(|&k| !is_word(k) && !is_word(k - 1)) {
+                    self.group(children[k]);
+                }
+            }
             "fn" => self.parameters(node, children, 1, true),
             "for-each" => {
                 self.body(children, 2);
@@ -405,7 +424,9 @@ impl<'t, 'a> Meanings<'t, 'a> {
             "reset-when" | "every-when" | "when" | "hold-when" | "every" => self.body(children, 2),
             "frame" => self.body(children, 1),
             "control" | "fired?" | "stored" | "Save" | "file" | "audio" | "ended?" | "duration"
-            | "ok?" | "ready?" | "age" => self.words(&children[1..], 1),
+            | "ok?" | "ready?" | "age" | "track" | "playhead" | "passed?" => {
+                self.words(&children[1..], 1);
+            }
             "port" => self.words(&children[1..], 2),
             "output" if children.len() > 2 => self.words(&children[1..], 1),
             "send" => {
@@ -420,7 +441,7 @@ impl<'t, 'a> Meanings<'t, 'a> {
                     .position(|&k| tree.keyword(k) == Some(":step"));
                 self.words(&children[step.unwrap_or(children.len())..], 2);
             }
-            "defop" => self.definition(node, children),
+            "defop" | "defnative" => self.definition(node, children),
             "defisland" => self.island(node, children),
             "instance" => {
                 self.words(&children[1..], 2);
@@ -432,12 +453,66 @@ impl<'t, 'a> Meanings<'t, 'a> {
                     }
                 }
             }
-            _ if self.slots[node] == Slot::Form && TOP_LEVEL_FORMS.contains(&head) => {
+            "Timeline" if self.slots[node] == Slot::Form => self.timeline(children),
+            _ if self.slots[node] == Slot::Form && defines(head) => {
                 self.unread(&children[1..]);
             }
             // The name of a declaration.
             _ if self.slots[node] == Slot::Form => self.words(&children[1..], 1),
             _ => {}
+        }
+    }
+
+    /// A group of a `states`, a pattern with its lines (STATES-02).
+    fn group(&mut self, node: usize) {
+        let tree = self.tree;
+        let Some(&[pattern, ref lines @ ..]) = tree.call_of(node) else {
+            return;
+        };
+        self.slots[node] = Slot::Part;
+        self.slots[pattern] = self.pattern(pattern);
+        self.binds[node] = Binds::Group;
+        self.binders.insert(node, self.of_a_pattern(pattern));
+        for &line in lines {
+            let Some(parts) = tree.call_of(line) else {
+                continue;
+            };
+            self.slots[line] = Slot::Part;
+            self.branches(parts, 1);
+            self.slots[parts[0]] = Slot::Word;
+            // STATES-19: `back-to` has a pattern for its aim. STATES-09: the names of the one behind `:on` hold in
+            // the line.
+            let goes_back = tree.leaf(parts[0]) == Some("back-to");
+            let on = parts.iter().position(|&k| tree.keyword(k) == Some(":on"));
+            let [aim, on] = [goes_back.then_some(1), on.map(|on| on + 1)]
+                .map(|at| at.and_then(|at| parts.get(at).copied()));
+            for pattern in [aim, on].into_iter().flatten() {
+                self.slots[pattern] = self.pattern(pattern);
+            }
+            self.binds[line] = Binds::Body;
+            let binders = on.map_or(Vec::new(), |on| self.of_a_pattern(on));
+            self.binders.insert(line, binders);
+        }
+    }
+
+    /// A `Timeline`, in which only the values of the Keys are expressions (LINE-01, LINE-05).
+    fn timeline(&mut self, children: &[usize]) {
+        let tree = self.tree;
+        self.unread(&children[1..]);
+        let with = |head: &'static str| move |&of: &usize| tree.head(of) == Some(head);
+        for &track in children.iter().skip(2).filter(|of| with("Track")(of)) {
+            self.slots[track] = Slot::Part;
+            for &key in tree
+                .children(track)
+                .iter()
+                .skip(1)
+                .filter(|of| with("Key")(of))
+            {
+                self.slots[key] = Slot::Part;
+                if let Some(&value) = tree.children(key).get(2) {
+                    self.slots[value] = Slot::Fixed;
+                }
+            }
         }
     }
 
@@ -561,7 +636,8 @@ impl<'t, 'a> Meanings<'t, 'a> {
         names
     }
 
-    /// `(defop name [(p T) …] -> T body)` (DEFOP-01).
+    /// `(defop name [(p T) …] -> T body)` (DEFOP-01), or `(defnative name [(p T) …] -> T options)`, which has no body
+    /// (NATIVE-23).
     fn definition(&mut self, node: usize, children: &[usize]) {
         let tree = self.tree;
         if let Some(&name) = children.get(1) {
@@ -576,6 +652,9 @@ impl<'t, 'a> Meanings<'t, 'a> {
         // `:where` with its bounds.
         while let Some(word) = children.get(body).and_then(|&k| tree.keyword(k)) {
             body += 1 + usize::from(word == ":where");
+        }
+        if tree.head(node) == Some("defnative") {
+            body = children.len();
         }
         self.unread(children.get(2..body.min(children.len())).unwrap_or(&[]));
         if let Some(&vector) = children.get(2)
@@ -683,8 +762,12 @@ impl<'t, 'a> Meanings<'t, 'a> {
                     let names = self.innermost_first(items);
                     names.into_iter().find(is_it).filter(|_| sees)
                 }
-                Binds::Body => {
-                    let sees = matches!(self.slots[child], Slot::Body { .. });
+                Binds::Body | Binds::Group => {
+                    let sees = match self.slots[child] {
+                        Slot::Body { .. } => true,
+                        Slot::Part => self.binds[form] == Binds::Group,
+                        _ => false,
+                    };
                     let mut names = self.binders[&form].iter().copied();
                     names.find(is_it).filter(|_| sees)
                 }
@@ -838,6 +921,8 @@ mod tests {
             "(match E ((Some N) E) (_ E))",
             "(match (Some E) ((Some (Some N)) E) (N E))",
             "(xfade (Some E) :time E ((Some N) E) (_ E))",
+            "(states E ((Some N) (to E :after E) (back-to (Some M) :when E)) (N (to E :when E)))",
+            "(states E :events E ((Some N) (to E :on (Some M) :when E)) (_ (back-to N :on M :when E)))",
             "(prev N E)",
             "(+ E E)",
             "(if E E E)",

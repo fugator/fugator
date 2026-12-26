@@ -111,6 +111,12 @@ pub(super) struct Missing {
 }
 
 impl Ready {
+    /// What every texel needs that is not computed yet.
+    pub(super) fn always_missing(&self) -> Vec<Task> {
+        let missing = self.missing.iter().filter(|of| of.always);
+        missing.map(|of| of.task.clone()).collect()
+    }
+
     /// Its rasters, as a kernel takes them.
     pub(super) fn rasters_of_a_kernel(&self) -> Vec<kernel::Raster<'_>> {
         let rasters = self.rasters.iter().map(|of| kernel::Raster {
@@ -263,7 +269,7 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     /// Whether a device computes the kernel.
     pub(super) for_a_device: bool,
     /// Whether it computes what stands in a GPU body, where a colour keeps its `Float` (RASTER-51).
-    is_on_the_gpu: bool,
+    pub(super) is_on_the_gpu: bool,
 }
 
 /// The steps of the kernel that no loop repeats, or those of a round of a loop.
@@ -312,7 +318,8 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         lane: usize,
     ) -> Result<OfATexel, &'static str> {
         self.built(|mut builder| {
-            let args = builder.texels_at(args, lane)?;
+            let args = args.iter().map(|arg| builder.texel_at(arg, lane));
+            let args = args.collect::<Result<Vec<_>, _>>()?;
             let texel = builder.texel(of, &args)?;
             builder.for_a_raster(texel)
         })
@@ -324,7 +331,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         &self,
         at: Key,
         defop: usize,
-        args: &[&Column],
+        args: &[Option<&Column>],
         lane: usize,
     ) -> Result<Built, &'static str> {
         let (base, types) = self.operator_at(at, defop)?;
@@ -339,7 +346,12 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             call: Some(Caller::Outside(at)),
         };
         self.built(|mut builder| {
-            let args = builder.texels_at(args, lane)?;
+            let args = args.iter().map(|arg| match arg {
+                Some(arg) => builder.texel_at(arg, lane),
+                // That of a parameter `_` needs no value.
+                None => Ok(What::Unknown.into()),
+            });
+            let args = args.collect::<Result<Vec<_>, _>>()?;
             builder.one_value(callee.clone(), args)
         })
     }
@@ -489,8 +501,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             true => self.for_a_raster(texel?)?,
             false => self.that_gives(texel?)?,
         };
-        let missing = kernel.ready.missing.iter().filter(|of| of.always);
-        let missing: Vec<Task> = missing.map(|of| of.task.clone()).collect();
+        let missing = kernel.ready.always_missing();
         Ok(match missing.is_empty() {
             true => Built::Kernel(Box::new(kernel)),
             false => Built::Needs(missing),
@@ -582,21 +593,17 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         })
     }
 
-    /// What the columns have in this lane for each texel: a raster its texel at the same place, and
+    /// What the column has in this lane for each texel: a raster its texel at the same place, and
     /// anything else its value.
-    fn texels_at(&mut self, args: &[&Column], lane: usize) -> Result<Vec<Held>, &'static str> {
-        let mut given = Vec::new();
-        for column in args {
-            given.push(match &column.data {
-                Data::Raster(rasters) => {
-                    let image = self.image(rasters[lane].clone())?;
-                    let shape = Rc::clone(&self.images[image].shape);
-                    self.at_the_place(&shape)?
-                }
-                data => self.held_outside(data, lane, Type::Unknown)?,
-            });
+    fn texel_at(&mut self, column: &Column, lane: usize) -> Result<Held, &'static str> {
+        match &column.data {
+            Data::Raster(rasters) => {
+                let image = self.image(rasters[lane].clone())?;
+                let shape = Rc::clone(&self.images[image].shape);
+                self.at_the_place(&shape)
+            }
+            data => self.held_outside(data, lane, Type::Unknown),
         }
-        Ok(given)
     }
 
     /// What this function gives for these values of its parameters.
@@ -1076,6 +1083,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             // Also in a tick that does not read its start value: the kernel should be the same.
             Role::Read(read) => here(self.walk.scoped.outside.reads[*read].init.as_slice()),
             Role::Look { .. } => here(&self.walk.look(node).nodes().collect::<Vec<_>>()),
+            Role::Reads(reading) => here(&reading.args),
             Role::Stateful { args, .. } => here(args),
             Role::EveryWhen {
                 condition,
@@ -1324,7 +1332,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                         }
                     }
                     _ => match of.case() {
-                        Some(case) => self.case_of(walk.scoped.option, case, args)?,
+                        Some((of, case)) => self.case_of(walk.scoped.built_in(of), case, args)?,
                         // The functions over lists and maps.
                         None => return Err(NO_KERNEL),
                     },
@@ -1396,6 +1404,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             }
             Role::Read(read) => self.read_a_port(at, *read)?,
             Role::Look { .. } => self.looked_at(at)?,
+            Role::Reads(reading) => self.reads_a_timeline(at, reading)?,
             Role::Fired(read) => self.fired(at, *read)?,
             Role::Merge(args) => {
                 let args: Vec<Held> = args.iter().map(|&arg| self.given((body, arg))).collect();
@@ -1474,6 +1483,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                     }
                     (Around::Outside(instance, lane), name) => {
                         let at = (instance, name, lane, self.path_behind(used));
+                        // What a swap gives another size, no kernel reads.
+                        if self.walk.waits_in((instance, name), lane, at.3) {
+                            return Err(NO_KERNEL);
+                        }
                         match self.in_the_cell(at, self.type_of(node))? {
                             Some(held) => held,
                             None => self.given((body, *start)),

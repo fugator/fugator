@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+use fugator::unfinished::{Expected, Lacking, Unfinished, unfinished};
 use fugator::{Civil, Events, Outcome, Program, Recording, Texels, Value, Voice, run};
 
 /// Texts to take answers from. Which of them the engine reports an error at and which it stops at does
@@ -869,6 +870,60 @@ fn the_same_values_pass_and_every_other_fails() {
     ran.says(&format!("the engine: says what the model says {count}, stops 0, gives nothing else where the model is not determined 0"));
 }
 
+/// What the engine lists as unfinished in a program, in the words of the model (`model.py`, HOLE-02).
+fn lacking(text: &str) -> Vec<String> {
+    let found = unfinished(&Program::new(text)).unwrap();
+    let said = found.iter().map(|Unfinished { line, what }| match what {
+        Lacking::Expression(Expected::Type(of)) => format!("\"{line}: _, erwartet: {of}\""),
+        Lacking::Branches { form, cases } => {
+            format!("\"{line}: einem {form} fehlt {}\"", cases.join(", "))
+        }
+        other => panic!("another text belongs here: {other}"),
+    });
+    said.collect()
+}
+
+#[test]
+fn the_same_list_of_what_is_unfinished_passes_and_every_other_fails() {
+    let text = "(defenum Light (On) (Off) (Dim))\n(if _ 1 2)\n(not _)\n(match (On) ((On) 1))";
+    let list = lacking(text);
+    assert_eq!(list.len(), 3, "another text belongs here: {list:?}");
+    let line = |shown: &[String]| {
+        let verdict = values(&[], shown, None);
+        format!(
+            "[\"unfinished\", {}, null, 0, null, {verdict}]\n",
+            json(text)
+        )
+    };
+    let ran = compared("unfinished", &line(&list), "", &[]);
+    ran.passed();
+    ran.says("unfinished: the model gives values 1");
+    let changed = |k: usize, of: &str, other: &str| {
+        let mut list = list.clone();
+        assert!(list[k].contains(of), "another text belongs here: {list:?}");
+        list[k] = list[k].replacen(of, other, 1);
+        list
+    };
+    let hole = |of: &String| of.contains("erwartet");
+    let (hole, form) = (
+        list.iter().position(hole),
+        list.iter().position(|of| !hole(of)),
+    );
+    let (hole, form) = (hole.unwrap(), form.unwrap());
+    for (name, other) in [
+        ("another-line", changed(hole, "\"", "\"1")),
+        ("another-type", changed(hole, "erwartet: ", "erwartet: Int")),
+        ("another-case", changed(form, "fehlt ", "fehlt (On), ")),
+        ("one-less", list[1..].to_vec()),
+        ("one-more", [&list[..1], &list].concat()),
+        ("nothing", Vec::new()),
+    ] {
+        let ran = compared(name, &(line(&list) + &line(&other)), "", &[]);
+        ran.failed();
+        ran.says("deviations: 1");
+    }
+}
+
 #[test]
 fn the_report_counts_the_programs_that_a_device_computes() {
     let mut lines = String::new();
@@ -886,11 +941,12 @@ fn the_report_counts_the_programs_that_a_device_computes() {
     ran.says("with a device: 4 programs with a kernel say the same");
 }
 
-/// The program holds a number that is not finite in a branch that no texel takes. A device needs it
+/// The program holds a number that is not finite in a branch that no element takes. A device needs it
 /// before (`../../README.md`), so the engine stops only there, though it says what the model says.
 #[test]
 fn a_stop_that_only_a_device_has_needs_its_line_in_the_list() {
-    let text = "(let [a (/ 1.0 0.0)] (generate (vox 2 1 1) (fn [p] (if (< p.px.x 100) 1.0 a))))";
+    let text = "(let [a (/ 1.0 0.0) xs (pool Float :capacity 2 :init (fn [i] 1.0))]
+        (for-each [x xs] (if (< x 100.0) 1.0 a)))";
     let (found, given) = given(text);
     let texts: Vec<String> = given.iter().map(shown).collect();
     let same = line(text, &values(&found, &texts, None));

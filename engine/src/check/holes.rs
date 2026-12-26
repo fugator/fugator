@@ -6,12 +6,13 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use super::Checker;
 use super::types::{
     ANY, AUDIO, BOOL, DATE, DURATION, FLOAT, ID, INT, KEYWORD, Left, Name, SHOW_TIME, STRING,
     TIME_OF_DAY, Type, UNIT, WALL_TIME,
 };
 use super::waiting::FoundIn;
+use super::{Checker, Fault};
+use crate::leaf::{self, Kind};
 use crate::library::Vector;
 use crate::part::FAULT;
 use crate::scope::{Dimensions, Geometry};
@@ -48,7 +49,16 @@ impl Checker<'_, '_> {
         }
         let given: Vec<Type> = args.iter().map(|&arg| self.typ(arg)).collect();
         self.holes.extend(given);
-        self.hole(id)
+        let of = self.hole(id);
+        let word = self.tree.leaf(id).or_else(|| self.tree.head(id));
+        // A name that nobody knows is no hole of the program: no place says what it is.
+        if let Some(listed) = &mut self.listed
+            && word.is_none_or(|word| leaf::kind(word) == Kind::Blank)
+        {
+            listed.holes.insert(id, of);
+            self.raised.push(of);
+        }
+        of
     }
 
     /// A name whose definition is like a hole: of one that is not written as it must be, any type may be right
@@ -224,7 +234,7 @@ impl Checker<'_, '_> {
             return;
         }
         // What is known by now holds for both, and is asked for once.
-        if !self.tries_first {
+        if self.fault != Some(Fault::TriesFirst) {
             self.run_waiting();
         }
         let [ints, floats] = [INT, FLOAT].map(|number| {
@@ -260,7 +270,7 @@ impl Checker<'_, '_> {
         if open.is_empty() {
             return;
         }
-        if !self.tries_first {
+        if self.fault != Some(Fault::TriesFirst) {
             self.run_waiting();
         }
         let trial = self.try_out();
@@ -367,7 +377,7 @@ impl Checker<'_, '_> {
             let part = self.types.var(line);
             heads.push(self.types.made(name, &[part]));
         }
-        for name in [Name::Pair, Name::Map, Name::Unbuilt("Result")] {
+        for name in [Name::Pair, Name::Map, Name::Result] {
             let parts = [(); 2].map(|()| self.types.var(line));
             heads.push(self.types.made(name, &parts));
         }
@@ -399,7 +409,7 @@ impl Checker<'_, '_> {
         for of in vectors.into_iter().filter_map(Vector::named) {
             atoms.push(self.types.atom(Name::Vector(of)));
         }
-        atoms.push(self.types.atom(Name::Unbuilt("StrokeId")));
+        atoms.push(self.types.atom(Name::StrokeId));
         atoms.extend([SHOW_TIME, DURATION, WALL_TIME, DATE, TIME_OF_DAY]);
         atoms.push(self.types.atom(Name::Camera));
         for name in ["Quat", "Pose", "Hit", "Stereo"] {

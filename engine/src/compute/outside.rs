@@ -12,7 +12,6 @@
 //! from then on (PREV-06). These are two expressions, so such a delegate has two kernels.
 
 use std::rc::Rc;
-use std::slice;
 
 use super::held::{Held, What, number_of};
 use super::kernel::{Builder, NO_KERNEL, STEPS};
@@ -22,7 +21,7 @@ use crate::column::{Data, Extent, FIELDS_OF_A_PAIR, Lists, Names, Raster};
 use crate::identity::Id;
 use crate::kernel::{Read, Scalar, Step};
 use crate::leaf::{self, Kind};
-use crate::library::{NONE, SOME, Vector};
+use crate::library::{BuiltIn, NONE, SOME, Vector};
 use crate::read::Item;
 use crate::reading::Edge;
 use crate::scope::{Declared, Dimensions, Parts, Role};
@@ -264,7 +263,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     true => vec![0],
                     false => places,
                 };
-                Some((self.row(Data::Int(places))?, is_on_the_gpu))
+                Some((self.row(Data::Int(places.into()))?, is_on_the_gpu))
             }
         };
         Ok(loops::list_from_outside(Rc::new(shape), None, pool, length))
@@ -558,7 +557,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
             }),
         };
         let cases: Vec<&[Declared]> = match (of, known.map(|of| &types[of].parts)) {
-            (Type::Of(Declared::Option(held)), _) => vec![slice::from_ref(held), &[]],
+            (Type::Of(of @ (Declared::Option(_) | Declared::Result(_))), _) => {
+                [0, 1].iter().filter_map(|&case| of.held_in(case)).collect()
+            }
             (_, Some(Parts::Enum(cases))) => cases.iter().map(Vec::as_slice).collect(),
             _ => Vec::new(),
         };
@@ -594,9 +595,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
             return Ok(None);
         }
         Ok(Some(match of {
-            Declared::Int => Data::Int(vec![0]),
-            Declared::Float => Data::Float(vec![0.0]),
-            Declared::Bool => Data::Bool(vec![false]),
+            Declared::Int => Data::Int(vec![0].into()),
+            Declared::Float => Data::Float(vec![0.0].into()),
+            Declared::Bool => Data::Bool(vec![false].into()),
             Declared::String => Data::String(vec!["".into()]),
             Declared::Unit => Data::Unit(vec![()]),
             Declared::ShowTime => Data::ShowTime(vec![0]),
@@ -641,6 +642,16 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     Some(held) => Data::case(names, SOME, vec![held], 1),
                     None => Data::case(names, NONE, Vec::new(), 1),
                 }
+            }
+            Declared::Result(held) => {
+                let of = self.walk.scoped.built_in(BuiltIn::Result);
+                for (case, held) in held.iter().enumerate() {
+                    if let Some(held) = self.anything(held, depth + 1)? {
+                        let names = &self.walk.scoped.types[of].names;
+                        return Ok(Some(Data::case(names, case, vec![held], 1)));
+                    }
+                }
+                return Ok(None);
             }
             &Declared::Named(of) => {
                 let of = &self.walk.scoped.types[of];
@@ -721,9 +732,9 @@ impl Builder<'_, '_, '_, '_> {
         self.more_parts(1)?;
         Ok(Some(match &held.what {
             What::Value => match self.zero(held.step.expect("a value has a step")) {
-                Scalar::Int(x) => Data::Int(vec![x]),
-                Scalar::Float(x) => Data::Float(vec![x]),
-                Scalar::Bool(x) => Data::Bool(vec![x]),
+                Scalar::Int(x) => Data::Int(vec![x].into()),
+                Scalar::Float(x) => Data::Float(vec![x].into()),
+                Scalar::Bool(x) => Data::Bool(vec![x].into()),
             },
             What::Keyword => return self.anything(&Declared::Keyword, 0),
             What::Record(of) => match self.all_like(&of.fields)? {
@@ -769,8 +780,8 @@ fn in_a_row(raster: usize, place: usize, row: usize) -> Step {
 
 fn any_vector(of: Vector) -> Data {
     let component = match of.of_int {
-        true => Data::Int(vec![0]),
-        false => Data::Float(vec![0.0]),
+        true => Data::Int(vec![0].into()),
+        false => Data::Float(vec![0.0].into()),
     };
     Data::record(&of.names(), vec![component; of.count], 1)
 }

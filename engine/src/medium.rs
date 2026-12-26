@@ -21,6 +21,7 @@ use crate::library::Vector;
 use crate::message::written;
 use crate::part::FAULT;
 use crate::read::Tree;
+use crate::row::Row;
 use crate::unicode::normal;
 
 /// The reason to stop at a file that is longer or larger than the engine counts.
@@ -197,6 +198,16 @@ impl Placed {
             .map(|channel| from_bits(channel[at]))
     }
 
+    pub(crate) fn size(&self) -> [u32; 2] {
+        self.size
+    }
+
+    /// The reds, the greens, the blues and the opacities, each row by row.
+    pub(crate) fn channels(&self) -> [impl Iterator<Item = f32>; 4] {
+        let channels = self.channels.each_ref();
+        channels.map(|channel| channel.iter().map(|&bits| from_bits(bits)))
+    }
+
     /// The same turned clockwise by so many quarters.
     pub fn turned(self, quarters: u8) -> Placed {
         let quarters = quarters % 4;
@@ -225,13 +236,12 @@ impl Placed {
     }
 
     fn raster(&self) -> Raster {
-        let all = |channel: &Vec<u16>| channel.iter().map(|&bits| from_bits(bits)).collect();
-        raster(self.size, self.channels.each_ref().map(all))
+        raster(self.size, self.channels().map(|channel| channel.collect()))
     }
 }
 
 /// A raster of colours with these channels.
-fn raster(size: [u32; 2], channels: [Vec<f32>; 4]) -> Raster {
+fn raster(size: [u32; 2], channels: [Row<f32>; 4]) -> Raster {
     let [width, height] = size.map(|side| side as usize);
     let channels = channels.map(Data::Float).into();
     let texels = Data::record(&Vector::COLOR.names(), channels, width * height);
@@ -440,7 +450,7 @@ impl OnARaster {
     pub(crate) fn raster(&self) -> Raster {
         let Onto { size: target, fit } = self.onto;
         let [width, height] = target.map(|side| side as usize);
-        let clear = || [(); 4].map(|()| vec![0.0; width * height]);
+        let clear = || [(); 4].map(|()| Row::from(vec![0.0; width * height]));
         let (number, size) = match &self.of {
             None => return raster(target, clear()),
             Some(Shown::Picture(number, inside)) => {
@@ -767,6 +777,16 @@ impl Medium {
             None if self.kind == "Sound" => format!("second {number}"),
             None => format!("picture {number}"),
         }
+    }
+
+    /// The picture of an `Image` on a raster of this size, or else of its own; none where nobody has read the file.
+    pub(crate) fn still(&self, size: Option<[u32; 2]>) -> Option<Arc<Placed>> {
+        let onto = Onto {
+            size: size.unwrap_or(self.size),
+            fit: Fit::Contain,
+        };
+        let inside = self.inside.as_ref()?;
+        inside.placed(inside.stands(0, onto, 1)?, onto)
     }
 
     /// The kind of source in which it stands.

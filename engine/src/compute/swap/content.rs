@@ -6,17 +6,19 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::alike::STRUCTURE;
+use super::code::View;
 use super::fleeting::{Firm, Light, Lying, Of};
 use super::structure::Sure;
 use super::{GPU_STATE, Key, NEW, OLD, Pair, Swap, has_a_cell};
 use crate::compute::cells::Cells;
 use crate::compute::instances::TOP;
+use crate::compute::kernel::NO_KERNEL;
 use crate::part::FAULT;
 use crate::scope::Role;
 
-/// The reason to stop where the content of a cell leads into a `for-each` that the swap has not found for the one around
-/// it.
-pub(super) const ELSEWHERE: &str = "a value on the GPU found by its content in another loop";
+/// Says that the content of a cell leads into a `for-each` that has the same elements in other lanes than the one around
+/// it: then the swap begins again, with all of them in the same lanes. No program stops for it.
+pub(super) const OTHER_LANES: &str = "a value on the GPU found by its content in other lanes";
 
 /// What leads into an instance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,13 +49,14 @@ impl Written {
 }
 
 /// The expression of a cell as its content counts: its code with a gap for each literal and one word for its own name,
-/// and the literals.
-type Seen = (u32, Rc<[usize]>);
+/// by the rules and to the model, and the literals.
+type Seen = ([u32; 2], Rc<[usize]>);
 
 impl Swap<'_, '_> {
     /// The cells that the text of the island holds.
     fn written_cells(&mut self, side: usize) -> Result<Vec<Written>, &'static str> {
         let bodies = self.bodies_run(side)?;
+        let of_holes = self.reading.of_holes;
         let version = &self.versions[side];
         let scoped = version.side.scoped;
         let mut bound: Vec<(usize, usize)> = (version.cells.iter())
@@ -71,7 +74,7 @@ impl Swap<'_, '_> {
                 binding: Some(k),
                 expression: scoped.bindings[k].expression,
             }));
-            let forms = nodes.filter(|&node| has_a_cell(&scoped.roles[node]));
+            let forms = nodes.filter(|&node| has_a_cell(&scoped.roles[node], of_holes));
             out.extend(forms.map(|expression| Written {
                 calls,
                 binding: None,
@@ -91,15 +94,46 @@ impl Swap<'_, '_> {
         (code, literals.collect())
     }
 
+    /// Whether what these cells hold has the same content: their expressions are the same but for literals that only give
+    /// a value (SWAP-61).
+    fn are_alike(&self, sides: [usize; 2], seen: [&Seen; 2]) -> Result<bool, &'static str> {
+        let [(old, xs), (new, ys)] = seen;
+        let literals = || xs.iter().zip(ys.iter()).map(|(&x, &y)| [x, y]);
+        let alike = [View::Rules, View::Model].map(|view| {
+            let mut out = Ok(old[view as usize] == new[view as usize]);
+            if out == Ok(true) {
+                for literals in literals() {
+                    match self.are_one(sides, literals, view) {
+                        // One that differs for sure settles it, before one of which it is not told.
+                        Ok(false) => return Ok(false),
+                        Ok(true) => {}
+                        Err(reason) => out = Err(reason),
+                    }
+                }
+            }
+            out
+        });
+        match alike {
+            [by_the_rules, to_the_model] if by_the_rules == to_the_model => by_the_rules,
+            [_, Err(reason)] => Err(reason),
+            _ => Err(FAULT),
+        }
+    }
+
     /// Whether these literals, at the same place of two expressions, count as one: only one of a value may be another.
-    fn are_one(&self, sides: [usize; 2], literals: [usize; 2]) -> Result<bool, &'static str> {
+    fn are_one(
+        &self,
+        sides: [usize; 2],
+        literals: [usize; 2],
+        view: View,
+    ) -> Result<bool, &'static str> {
         let versions = sides.map(|side| &self.versions[side]);
         let whole = [0, 1].map(|k| versions[k].code.whole[literals[k]]);
         if whole[0] == whole[1] {
             return Ok(true);
         }
         let sure = [0, 1].map(|k| versions[k].structure()[literals[k]]);
-        let types = [0, 1].map(|k| versions[k].side.type_of_a_literal(literals[k]));
+        let types = [0, 1].map(|k| versions[k].side.type_of_a_literal(literals[k], view));
         if sure.contains(&Sure::Structure) || types[0] != types[1] {
             return Ok(false);
         }
@@ -142,28 +176,15 @@ impl Swap<'_, '_> {
             let Some(&here) = cells[OLD].iter().find(is_it) else {
                 continue;
             };
-            let (code, literals) = seen[OLD][&(here.binding, here.expression)].clone();
+            let its = seen[OLD][&(here.binding, here.expression)].clone();
             let mut same = [Vec::new(), Vec::new()];
             for side in [OLD, NEW] {
                 for &of in &cells[side] {
-                    let (other, others) = &seen[side][&(of.binding, of.expression)];
-                    if *other != code || of.binding.is_some() != here.binding.is_some() {
+                    if of.binding.is_some() != here.binding.is_some() {
                         continue;
                     }
-                    let mut pairs = literals.iter().zip(others.iter());
-                    let mut are_one = Ok(true);
-                    // One that differs for sure settles it, before one of which it is not told.
-                    for (&a, &b) in &mut pairs {
-                        match self.are_one([OLD, side], [a, b]) {
-                            Ok(false) => {
-                                are_one = Ok(false);
-                                break;
-                            }
-                            Ok(true) => {}
-                            Err(reason) => are_one = Err(reason),
-                        }
-                    }
-                    if are_one? {
+                    let other = &seen[side][&(of.binding, of.expression)];
+                    if self.are_alike([OLD, side], [&its, other])? {
                         same[side].push(of);
                     }
                 }
@@ -220,7 +241,7 @@ impl Swap<'_, '_> {
                 let at = (from, node);
                 let held = self.held_by(light.lying, at, &taken);
                 if held.lanes_at(at).contains(&true) || self.looking.contains(&at) {
-                    self.takes_a_form(&pair, [node, there.expression], &held, &taken)?;
+                    self.takes_a_form(&pair, [node, there.expression], &held, Some(&taken))?;
                     self.to.join_at(to, &before);
                 }
             }
@@ -300,30 +321,41 @@ impl Swap<'_, '_> {
                 Into::Operator | Into::Step => self.to.instance((instance, node)),
                 Into::Element => {
                     let (old, _, _) = elements.next().expect("as many as there");
-                    match self.to.called_at((instance, node)) {
-                        Some(new) if self.partners.get(&old) == Some(&new) => new,
-                        None if !self.partners.contains_key(&old) => {
-                            self.goes_along(old, (instance, node))?
-                        }
-                        _ => return Err(ELSEWHERE),
-                    }
+                    self.elements_go_along(old, (instance, node))?
                 }
             };
         }
         Ok(Some((instance, is_there)))
     }
 
-    /// The elements of a `for-each` that found no place itself go along with what is in one of them. That they were
-    /// there before does not: an `(entered?)` would ask for it.
-    fn goes_along(&mut self, old: usize, new: Key) -> Result<usize, &'static str> {
-        if self.asks(new.1) {
-            return Err(ELSEWHERE);
-        }
-        let (_, call) = self.way_to(old);
+    /// The elements of a `for-each` go along with what is in one of them, to this one of the new version. Where that has
+    /// one with the same key, it is that one. That they were there before does not go along: an `(entered?)` asks for it.
+    fn elements_go_along(&mut self, old: usize, new: Key) -> Result<usize, &'static str> {
         let instance = self.to.instance(new);
-        self.takes_the_elements([old, instance], [call, new.1])?;
-        self.partners.insert(old, instance);
-        Ok(instance)
+        let from = self.from;
+        let elements = from.elements.get(&old).map_or(&[][..], |of| &of[..]);
+        if self.to.has_elements(instance, elements) {
+            return Ok(instance);
+        }
+        let keys = elements.iter().flatten().map(|element| &element.key);
+        self.keeps_keys(keys)?;
+        let (_, call) = self.way_to(old);
+        let is_untold =
+            from.are_untold(old) && (self.to.has_any(instance) || self.reads_elements(call, new.1));
+        if !self.looks && (is_untold || self.to.are_untold(instance)) {
+            return Err(NO_KERNEL);
+        }
+        match self.to.come_to(instance, elements) {
+            true => Ok(instance),
+            false => Err(OTHER_LANES),
+        }
+    }
+
+    /// The instances of the old version whose lanes are the elements around this one, from inside out, itself included.
+    pub(super) fn loops_around(&mut self, instance: usize) -> Vec<usize> {
+        let way = self.way_from_outside(instance).into_iter().rev();
+        let loops = way.filter(|&(_, _, into)| into == Into::Element);
+        loops.map(|(instance, ..)| instance).collect()
     }
 
     /// The instances of the old version on the way to this one and it itself, from outside in, each with the node that

@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 use super::{CORE_FORMS, Context, Hole, Role, Step, Walk, rates};
-use crate::civil::{self, Dated};
+use crate::civil::Dated;
 use crate::effect::SIGNATURES;
 use crate::leaf::{self, Kind as Leaf};
 use crate::module;
@@ -95,6 +95,9 @@ impl Walk<'_, '_> {
 
     /// A form that the model does not know (ADR-0010).
     pub(super) fn nobody_knows(&mut self, node: usize, reason: &'static str) {
+        if reason != SIGNATURES {
+            self.of_nobody.insert(node);
+        }
         self.open_at(node, reason);
         self.apart(node, &[], Context::default());
     }
@@ -122,21 +125,32 @@ impl Walk<'_, '_> {
         text.is_some_and(|text| leaf::kind(text) == Leaf::Blank)
     }
 
-    /// The holes in the fields, the entries and the lists of a declaration, where no expression stands that the walk
-    /// read. A `_` that binds nothing stands only in a core form.
+    /// The holes in a declaration: those in its expressions that the walk read, and those in its fields, its entries,
+    /// its lists and in calls of what nobody knows. A `_` that binds nothing stands only in a core form.
     pub(super) fn holes_in_declarations(&mut self) {
         let tree = self.tree;
+        for blank in self.out.blanks.clone() {
+            if self.in_a_declaration(blank) {
+                self.open_at(blank, part::HOLES);
+            }
+        }
         for &top in tree.tops() {
-            if !declares(tree, top) || matches!(self.out.roles[top], Role::Apart(_)) {
+            let is_read = !matches!(self.out.roles[top], Role::Apart(_));
+            let is_known = is_read || tree.head(top).is_some_and(is_declared);
+            if !declares(tree, top) || !is_known {
                 continue;
             }
             let mut todo = tree.children(top)[1..].to_vec();
             while let Some(node) = todo.pop() {
-                if !matches!(self.out.roles[node], Role::Other) {
+                let is_read_there = !matches!(self.out.roles[node], Role::Other);
+                if is_read_there && !self.of_nobody.contains(&node) {
                     continue;
                 }
                 if self.is_a_hole(node) {
-                    self.open_at(node, part::HOLES);
+                    self.out.blank_fields.insert(node);
+                    if is_read {
+                        self.open_at(node, part::HOLES);
+                    }
                 }
                 let head = tree
                     .children(node)
@@ -152,6 +166,11 @@ impl Walk<'_, '_> {
     /// A leaf, or a declaration, of which nobody knows what it gives.
     pub(super) fn hole(&mut self, node: usize, reason: &'static str) {
         self.open_at(node, reason);
+        self.no_value(node);
+    }
+
+    /// Nothing gives a value here.
+    pub(super) fn no_value(&mut self, node: usize) {
         self.out.roles[node] = Role::Hole {
             args: Vec::new(),
             of: Hole::Anything,
@@ -194,6 +213,7 @@ impl Walk<'_, '_> {
         match head {
             _ if super::source::is_source(head) => self.source_form(node, children, context),
             "Stored" => self.stored_form(node, children, context),
+            "Timeline" => self.timeline_form(node, context),
             // What it saves there, no rule says (TICK-05), and so neither in which ticks that is another value.
             "Save" if children.len() == 3 => {
                 let inside = children[2]..self.out.ends[children[2]];
@@ -207,8 +227,10 @@ impl Walk<'_, '_> {
             }
             "Save" => self.nobody_knows(node, SIGNATURES),
             // What the declaration of a case means, no rule says (REC-15), nor what that of a record of the library does.
-            "Some" | "None" => self.nobody_knows(node, part::LIBRARY),
-            _ if civil::weekday(head).is_some() || self.record_of_the_library(head).is_some() => {
+            "Some" | "None" | "Ok" | "Err" | "Error" => self.nobody_knows(node, part::LIBRARY),
+            _ if self.case_of_the_library(head).is_some()
+                || self.record_of_the_library(head).is_some() =>
+            {
                 self.nobody_knows(node, part::LIBRARY);
             }
             _ => match part::of_declaration(head) {
@@ -217,6 +239,11 @@ impl Walk<'_, '_> {
             },
         }
     }
+}
+
+/// Whether the checker looks for holes in a declaration with this head also where it is not written as its chapter says.
+fn is_declared(head: &str) -> bool {
+    super::source::is_source(head) || part::of_declaration(head).is_some()
 }
 
 /// Whether a form on the top level is a declaration, which is no expression of `main` (TICK-05):

@@ -8,8 +8,9 @@ use crate::module;
 use crate::read::is_of_a_hold;
 use crate::scope::{Binding, Role};
 
-/// A branch around a place: an argument of an `if` or a `when` by its number, or a case of a `match`
-/// or an `xfade`; where its pattern does not name one case alone, the whole pattern (SWAP-21).
+/// A branch around a place: an argument of an `if` or a `when` by its number, or a case of a `match` or an `xfade`, or a
+/// group of a `states`, which is named like one (STATES-28); where its pattern does not name one case alone, the whole
+/// pattern (SWAP-21).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Branch {
     Argument(usize),
@@ -71,7 +72,8 @@ pub(super) struct Place<'v> {
     pub(super) part: Part,
     /// The place around it, by its number in the body.
     pub(super) around: Option<usize>,
-    /// It stands in a `fn` or behind the `:key` of a `for-each`, where nothing has state (FN-02, COLL-58).
+    /// It stands in a `fn`, in a line of a `states` with `:on` or behind the `:key` of a `for-each`, where nothing has
+    /// state (FN-02, STATES-25, COLL-58).
     pub(super) is_stateless: bool,
     /// It is a step in which a sequence can stand, in what lies between these: a body of its own (STEP-41).
     pub(super) is_a_step: bool,
@@ -234,7 +236,12 @@ impl<'v> Walker<'v, '_> {
         let inside = Place {
             part: Part::Other,
             around: Some(number),
-            is_stateless: place.is_stateless || matches!(role, Role::Fn { .. }),
+            is_stateless: place.is_stateless
+                || match role {
+                    Role::Fn { .. } => true,
+                    Role::Line(line) => line.on.is_some(),
+                    _ => false,
+                },
             ..place
         };
         let head = tree.head(place.node);
@@ -266,6 +273,7 @@ impl<'v> Walker<'v, '_> {
         };
         let first = match role {
             Role::Fade { branches, .. } => children.len() - branches.len(),
+            Role::States { groups, .. } => children.len() - groups.len(),
             _ => 2,
         };
         // The brackets of a `for-each` hold its key.
@@ -277,7 +285,7 @@ impl<'v> Walker<'v, '_> {
         for (k, &node) in read.iter().enumerate() {
             let branch = match head {
                 Some("if" | "when") if k > 1 => Some(Branch::Argument(k)),
-                Some("match" | "xfade") if k >= first => {
+                Some("match" | "xfade" | "states") if k >= first => {
                     Some(Branch::Case(self.case_of(tree.children(node)[0])))
                 }
                 _ => None,

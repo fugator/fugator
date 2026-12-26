@@ -86,11 +86,12 @@ impl Checker<'_, '_> {
         }
         let written = self.types.written(of);
         match (name, written) {
-            // DATA-38, and of an enum that holds one value (LIB-44); a pair has what both of its parts have
-            // (DATA-07).
-            (Some(name @ (Name::List | Name::Option | Name::Map | Name::Pair)), written)
-                if interface == Common::Eq || name == Name::Pair =>
-            {
+            // DATA-38, and of an enum that holds one value (LIB-44) or one of two (FAIL-27); a pair has what both of its
+            // parts have (DATA-07).
+            (
+                Some(name @ (Name::List | Name::Option | Name::Result | Name::Map | Name::Pair)),
+                written,
+            ) if interface == Common::Eq || name == Name::Pair => {
                 let named =
                     written.map_or(interface.name().to_string(), |of| self.scoped.written(&of));
                 let mut parts = match name {
@@ -98,7 +99,7 @@ impl Checker<'_, '_> {
                     _ => self.types.args(of).to_vec(),
                 };
                 // One that nothing has fixed yet counts as having it ([`Checker::parts_of_a_mix`]).
-                if name == Name::Pair {
+                if matches!(name, Name::Pair | Name::Result) {
                     parts.retain(|&part| !self.types.is_open(part));
                 }
                 self.scoped.is_maybe_given(interface.name(), &named)
@@ -271,11 +272,11 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Any other type at `:key` is `E-TYP-02` (EACH-22). An `Option` is a key where what it holds is one
+    /// Any other type at `:key` is `E-TYP-02` (EACH-22). An `Option` or a `Result` is a key where what it holds is one
     /// (EACH-24); of one in another the model does not wait until that is known, and says it is none.
     pub(super) fn key(&mut self, of: Type, node: usize) {
-        let held = self.types.behind_options(of);
-        if !self.is_a_key(held) {
+        let held = self.types.behind_the_built_in(of);
+        if !held.into_iter().all(|of| self.is_a_key(of)) {
             let (line, _) = self.blamed(node, MISFIT);
             self.report("E-TYP-02", line);
             self.give_up(&[of]);

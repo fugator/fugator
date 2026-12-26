@@ -57,6 +57,7 @@ impl<'a> Walk<'_, 'a> {
                 _ => return self.nobody_knows_its_type(node, SIGNATURES),
             }
         }
+        args.get(1).map(|&pattern| self.is_to_come(pattern));
         let string = |of: usize| {
             let text = self.leaf(of);
             let text = text.filter(|text| leaf::kind(text) == Kind::String);
@@ -102,18 +103,21 @@ fn slower(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Option<usize>> {
 pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     // How far an `xfade` goes in a tick rests on the length of that tick, too, and how much of its
     // weight an element of a `retain` loses (FADE-31, FADE-44), what an operator with state counts
-    // (ISLAND-35), and how long a waiting step of a `sequence` waits (STEP-08).
+    // (ISLAND-35), how long a waiting step of a `sequence` waits (STEP-08), for how long a state holds (STATES-15), and how far a
+    // `playhead` goes (LINE-21, LINE-27).
     let rests_on_it = |role: &Role| {
         matches!(
             role,
             Role::Moment(_)
                 | Role::Sequence(_)
+                | Role::States { .. }
                 | Role::Fade { time: Some(_), .. }
                 | Role::Operation {
                     of: Operation::Retain,
                     ..
                 }
         ) || matches!(role, Role::Stateful { of, .. } if of.rests_on_the_tick())
+            || matches!(role, Role::Reads(of) if of.by.has_state())
     };
     if scoped.roles.iter().any(rests_on_it) {
         scoped.slower = slower(tree, scoped);

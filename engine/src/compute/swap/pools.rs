@@ -13,9 +13,12 @@ use super::code::Codes;
 use super::forms::Version;
 use super::structure::{Depends, Origins};
 use super::{GPU_STATE, NEW, OLD};
-use crate::column::{Column, Data, Place, Pools};
+use crate::Size;
+use crate::column::{Column, Data, Extent, Place, Pools};
 use crate::compute::collections::{ELEMENTS, MOST_ELEMENTS, count};
+use crate::compute::literal::literal;
 use crate::compute::operators;
+use crate::compute::raster::size_of;
 use crate::read::Bracket;
 use crate::scope::{Declared, Role, Target};
 use crate::stored::SHAPES;
@@ -117,7 +120,58 @@ struct Traced {
     /// The code of that.
     code: u32,
     /// The number that it gives; none where the way to it leads further.
-    number: Option<i32>,
+    number: Option<Number>,
+}
+
+/// A number that the text shows.
+#[derive(Clone, Copy, Debug)]
+enum Number {
+    Int(i32),
+    Float(f32),
+}
+
+impl Number {
+    fn of(data: &Data) -> Option<Number> {
+        match data {
+            Data::Int(of) => Some(Number::Int(of[0])),
+            Data::Float(of) => Some(Number::Float(of[0])),
+            _ => None,
+        }
+    }
+
+    /// The same as the only one of its kind.
+    fn data(self) -> Data {
+        match self {
+            Number::Int(of) => Data::Int(vec![of].into()),
+            Number::Float(of) => Data::Float(vec![of].into()),
+        }
+    }
+
+    fn whole(self) -> Option<i32> {
+        match self {
+            Number::Int(of) => Some(of),
+            Number::Float(_) => None,
+        }
+    }
+}
+
+/// The size of a raster as a version writes it.
+pub(super) struct Sized {
+    /// The code of the size; where the way to it leads further, that of all it may depend on.
+    pub(super) code: u32,
+    /// Its sides, where the text shows them.
+    sides: Option<Vec<Number>>,
+}
+
+impl Sized {
+    /// How large that is in a run with this size of reference; none where the text does not show it.
+    pub(super) fn measured(&self, reference: Size) -> Result<Option<Extent>, &'static str> {
+        let Some(sides) = &self.sides else {
+            return Ok(None);
+        };
+        let sides: Vec<Data> = sides.iter().map(|side| side.data()).collect();
+        size_of(reference, &sides.iter().collect::<Vec<_>>(), 0).map(Some)
+    }
 }
 
 /// The ways to the pools of one version.
@@ -182,9 +236,8 @@ impl Ways {
         Ok(sources.all(|(node, _)| !version.lies_there(node)))
     }
 
-    /// The code of the size of the raster that this expression gives; where the way to it leads further, that of all
-    /// it may depend on.
-    pub(super) fn size(&mut self, codes: &mut Codes, version: &Version<'_>, mut of: In) -> u32 {
+    /// The size of the raster that this expression gives.
+    pub(super) fn size(&mut self, codes: &mut Codes, version: &Version<'_>, mut of: In) -> Sized {
         loop {
             while version.side.tree.name(of.0).is_some()
                 && let Some(given) = self.given(&version.origins, of)
@@ -196,12 +249,32 @@ impl Ways {
             match version.origins.built_in(node) {
                 Some(head) if SIZED.contains(&head) => of = (parts[1], calls),
                 Some(head) if MEASURES.contains(&head) => {
-                    let mut out = vec![version.code.head(version.side.tree, node)];
-                    let parts = parts[1..].iter();
-                    out.extend(parts.map(|&part| self.traced(codes, version, (part, calls)).code));
-                    return codes.bracket(Bracket::Round, out);
+                    let sides = parts[1..].iter();
+                    let sides = sides.map(|&part| self.traced(codes, version, (part, calls)));
+                    let sides: Vec<Traced> = sides.collect();
+                    let head = version.code.head(version.side.tree, node);
+                    let out = [head].into_iter().chain(sides.iter().map(|side| side.code));
+                    return Sized {
+                        code: codes.bracket(Bracket::Round, out.collect()),
+                        sides: sides.iter().map(|side| side.number).collect(),
+                    };
                 }
-                _ => return self.traced(codes, version, of).code,
+                _ => {
+                    let Some(size) = version.side.scoped.picture_read(version.side.tree, node)
+                    else {
+                        return Sized {
+                            code: self.traced(codes, version, of).code,
+                            sides: None,
+                        };
+                    };
+                    // No text of a program has a space before it. The model does not follow a read to its size, so where
+                    // that changes it does not know how large the picture was.
+                    let code = size.map(|side| codes.word(&format!(" {side}")));
+                    return Sized {
+                        code: codes.bracket(Bracket::Square, code.to_vec()),
+                        sides: None,
+                    };
+                }
             }
         }
     }
@@ -223,6 +296,8 @@ impl Ways {
             let head = version.origins.built_in(node);
             changes |= head.is_some_and(|head| CHANGING.contains(&head));
             let from: Option<Vec<In>> = match scoped.roles[node] {
+                // A hole gives no pool (HOLE-01).
+                _ if scoped.blanks.contains(&node) => Some(Vec::new()),
                 _ if tree.name(node).is_some() => {
                     self.given(&version.origins, of).map(|given| vec![given])
                 }
@@ -282,7 +357,9 @@ impl Ways {
                 (&[given], Some(_)) => given,
                 (_, Some(text)) if side.is_a_literal(node) => Traced {
                     code: version.code.whole[node],
-                    number: text.parse().ok(),
+                    number: Number::of(
+                        &literal(text, side.checked.typed.floats[node], [true].into()).data,
+                    ),
                 },
                 (_, None) if origins.computes(node) => {
                     let head = version.code.head(side.tree, node);
@@ -348,21 +425,17 @@ fn passed_on(version: &Version<'_>, node: usize) -> Option<Vec<usize>> {
     })
 }
 
-/// What an operator gives over these whole numbers; none where it is no whole number.
-fn computed(role: &Role, numbers: Vec<Option<i32>>) -> Option<i32> {
+/// What an operator gives over these numbers; none where it is no number.
+fn computed(role: &Role, numbers: Vec<Option<Number>>) -> Option<Number> {
     let Role::Operator(op) = role else {
         return None;
     };
-    let columns = numbers.into_iter().map(|of| {
-        let of = Data::Int(vec![of?]);
-        Some(Column::new(of, [true]))
-    });
+    let columns = numbers.into_iter();
+    let columns = columns.map(|of| Some(Column::new(of?.data(), [true])));
     let columns: Vec<Column> = columns.collect::<Option<_>>()?;
     let columns: Vec<&Column> = columns.iter().collect();
-    match operators::apply(*op, &columns, [true].into()).data {
-        Data::Int(of) => Some(of[0]),
-        _ => None,
-    }
+    let column = operators::apply(*op, &columns, [true].into());
+    Number::of(&column.data).filter(|_| column.is_finite())
 }
 
 /// What a swap takes over of the pools of a cell.
@@ -560,7 +633,8 @@ impl Refit<'_, '_> {
 
 /// How many places these pools have; none where the way to one leads further.
 fn numbers(of: &[Written]) -> Option<HashSet<usize>> {
-    of.iter().map(|of| of.size.number.map(count)).collect()
+    let numbers = of.iter().map(|of| of.size.number?.whole().map(count));
+    numbers.collect()
 }
 
 /// The pools with these numbers of places: the first of those they had, and behind them ones like this

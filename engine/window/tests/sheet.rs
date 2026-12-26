@@ -9,8 +9,10 @@ use egui::{
     Color32, CursorIcon, Event, Frame, Key, Modifiers, MouseWheelSource, MouseWheelUnit,
     PointerButton, Pos2, RawInput, Rect, Shape, TouchPhase, Vec2,
 };
+use fugator::Value;
 use fugator::graph::Places;
 use fugator::graph::look::{CHOSEN, Colour};
+use fugator::play::{Head, Held, Seen};
 use fugator::project::{File, Project};
 use fugator_window::sheet::Sheet;
 
@@ -754,6 +756,263 @@ fn one_can_think_again_while_one_holds_a_node() {
     table.frame(vec![button(second, false)]);
     table.settles();
     assert!(is_there(table.node("tan"), held) && table.shows("undo"));
+}
+
+/// A click on its sign opens a node, so that one sees the diagram in it, and another one closes it. The others make room
+/// for it and go back, also where one has put one of them somewhere, and the node stays where one has clicked it.
+#[test]
+fn a_node_opens_at_its_sign() {
+    let program = "\
+(let [first (states (Aus) (_ (to (Notfall) :when false)) ((Aus) (to (Standby) :after 2.0)))
+      then (sin 0.5)]
+  (list first (cos then)))";
+    for put in [None, Some("sin"), Some("cos")] {
+        let mut table = Table::new(program);
+        if let Some(put) = put {
+            table.puts(put, Vec2::new(0.0, 30.0));
+        }
+        let titles = ["states", "sin", "cos", "list"];
+        let closed = titles.map(|title| table.node(title));
+        assert!(!table.shows("Standby"));
+        let sign = table.sheet.opener_of("states").expect("a sign");
+        table.frame(vec![Event::PointerMoved(sign)]);
+        table.frame(Vec::new());
+        assert_eq!(table.cursor, CursorIcon::PointingHand);
+        table.clicks(sign);
+        let open = table.node("states");
+        assert!(open.height() > closed[0].height() + 40.0 && open.contains(sign));
+        for word in ["Aus", "Standby", "Notfall", "after 2.0", "when false"] {
+            assert!(open.contains_rect(table.word(word)), "{word}");
+        }
+        assert!(table.node("list").top() > open.bottom());
+        table.clicks(table.sheet.opener_of("states").expect("a sign"));
+        assert!(!table.shows("Standby"));
+        let again = titles.map(|title| table.node(title));
+        let shift = again[0].min - closed[0].min;
+        for (title, (was, is)) in titles.into_iter().zip(closed.into_iter().zip(again)) {
+            assert!(
+                is_there(is, was.translate(shift)),
+                "{title}, {put:?}: {was:?} {is:?}"
+            );
+        }
+        assert_eq!(table.shows("undo"), put.is_some());
+    }
+}
+
+/// What the program holds is seen in its node, closed or open, and goes with it in the hand. With the next version it is
+/// gone until that says what it holds.
+#[test]
+fn the_state_that_holds_is_seen() {
+    let program = "\
+(let [first (states (Aus) ((Aus) (to (Standby) :after 2.0)))
+      then (sin 0.5)]
+  (list first then))";
+    let mut table = Table::new(program);
+    let case = |name: &str| Value::Case {
+        name: name.to_string(),
+        payload: Vec::new(),
+    };
+    let held = |name: &str| Seen {
+        states: vec![Held {
+            at: program.find("(states").unwrap(),
+            state: case(name),
+            time: Duration::from_millis(1500),
+            taken: None,
+        }],
+        ..Seen::default()
+    };
+    assert!(!table.shows("1.5 s"));
+    table.sheet.runs(held("Standby"));
+    table.frame(Vec::new());
+    let is_seen = |table: &Table, word: &str| {
+        let mut words = table.words.iter().filter(|(of, _)| of.contains(word));
+        let (Some((_, at)), None) = (words.next(), words.next()) else {
+            panic!("{word} is not there once in {:?}", table.words);
+        };
+        assert!(table.node("states").contains_rect(*at), "{word}");
+        *at
+    };
+    let at = is_seen(&table, "Standby");
+    is_seen(&table, "1.5 s");
+    // In the hand it goes along.
+    let from = table.node("states").left_top() + Vec2::new(12.0, 10.0);
+    table.frame(vec![Event::PointerMoved(from)]);
+    table.frame(vec![button(from, true)]);
+    let by = Vec2::new(60.0, 40.0);
+    table.frame(vec![Event::PointerMoved(from + by)]);
+    table.frame(Vec::new());
+    // The text of the node that one holds stands below the graph and says "Standby" too.
+    let goes_along =
+        |(of, to): &(String, Rect)| of.contains("Standby") && is_there(*to, at.translate(by));
+    assert!(
+        table.words.iter().any(goes_along),
+        "{at:?} {:?}",
+        table.words
+    );
+    table.frame(vec![button(from + by, false)]);
+    table.settles();
+    // Open, the box of the state says it, and that of another one does when that holds.
+    table.clicks(table.sheet.opener_of("states").expect("a sign"));
+    let places = ["Standby", "Aus"].map(|name| {
+        table.sheet.runs(held(name));
+        table.frame(Vec::new());
+        is_seen(&table, "1.5 s")
+    });
+    assert!(places[0].top() > places[1].bottom(), "{places:?}");
+    table.has(&program.replace("2.0", "3.0"));
+    assert!(table.shows("Standby") && !table.shows("1.5 s"));
+}
+
+/// As long as the graph of a new version is not laid out one sees that of the one before, and in that nothing is said of
+/// what the new one holds, though it stands at the same place in the text.
+#[test]
+fn an_old_graph_stays_dark() {
+    let program = |lines: usize| {
+        let more = (0..lines).map(|k| format!("\n      x{k} (sin (* {k}.5 (cos y)))"));
+        let more: String = more.collect();
+        format!(
+            "(let [first (states (Aus) ((Aus) (to (Standby) :after 2.0)))\n      y 0.5{more}]\n  first)"
+        )
+    };
+    let mut table = Table::new(&program(0));
+    let held = Seen {
+        states: vec![Held {
+            at: program(0).find("(states").unwrap(),
+            state: Value::Case {
+                name: "Aus".to_string(),
+                payload: Vec::new(),
+            },
+            time: Duration::from_millis(1500),
+            taken: None,
+        }],
+        ..Seen::default()
+    };
+    table.sheet.runs(held.clone());
+    table.frame(Vec::new());
+    assert!(table.shows("1.5 s"));
+    let project = Project::new(file("a", &program(400)), Vec::new()).unwrap();
+    table.sheet.has(project);
+    table.sheet.runs(held);
+    let mut dark = 0;
+    while !table.sheet.is_ready() {
+        table.frame(Vec::new());
+        if !table.sheet.is_ready() {
+            assert!(!table.shows("1.5 s"));
+            dark += 1;
+        }
+    }
+    assert!(dark > 0);
+    table.settles();
+    assert!(table.shows("1.5 s"));
+}
+
+/// A `Timeline` opens and closes as well, which is its text as long as it is closed.
+#[test]
+fn a_timeline_opens_at_its_sign() {
+    let program = "\
+(Timeline stueck (Track wind (Key 0:00 0.0) (Key 2:00 1.0)) (Marker sturm 1:00))
+(let [first (control level)] (sin first))";
+    let mut table = Table::new(program);
+    let text = "(Timeline stueck (Track wind (Key 0:00 0.0)";
+    assert!(table.shows(text) && !table.shows("1:30"));
+    let sin = table.node("sin");
+    let sign = table.sheet.opener_of("Timeline stueck").expect("a sign");
+    table.clicks(sign);
+    let open = table.node("Timeline stueck");
+    assert!(open.contains(sign) && !table.shows(text));
+    for word in ["wind", "sturm", "0:00", "1:30"] {
+        assert!(open.contains_rect(table.word(word)), "{word}");
+    }
+    assert!(table.node("sin").top() > open.bottom());
+    // Each head is one line more, as long as the node is open.
+    let shapes = table.shapes;
+    let head = |time: f64| Head { at: 0, time };
+    table.sheet.runs(Seen {
+        heads: vec![head(12.5), head(90.0)],
+        ..Seen::default()
+    });
+    table.frame(Vec::new());
+    assert_eq!(table.shapes, shapes + 2);
+    table.clicks(table.sheet.opener_of("Timeline stueck").expect("a sign"));
+    assert!(table.shows(text) && !table.shows("1:30"));
+    let shapes = table.shapes;
+    table.sheet.runs(Seen::default());
+    table.frame(Vec::new());
+    assert_eq!(table.shapes, shapes);
+    assert!(is_there(table.node("sin"), sin));
+}
+
+/// Whatever one does while nodes are open, opening and closing them changes no place that is kept: closed, all lie as if
+/// one had never looked into any, and "undo" takes back no more than one has put somewhere (ADR-0158).
+#[test]
+fn opening_a_node_changes_no_place() {
+    let program = "\
+(let [first (states (Aus) (_ (to (Notfall) :when false)) ((Aus) (to (Standby) :after 2.0)))
+      second (when true (states (Rot) ((Rot) (to (Gruen) :after 2.0)) ((Gruen) (to (Rot) :after 1.0))))
+      then (sin 0.5)]
+  (list first (cos then) (tan 0.5) second))";
+    let titles = ["states", "when", "sin", "cos", "tan", "list"];
+    let folder = folder("open");
+    let mut chance = 11_u64;
+    let mut below = |n: usize| {
+        chance = chance
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        (chance >> 33) as usize % n
+    };
+    let mut there = 0;
+    for round in 0..12 {
+        let file = folder.join(format!("{round}.layout.json"));
+        let mut table = Table::with(&file, program);
+        let mut is_open = false;
+        let mut puts = 0;
+        for _ in 0..8 {
+            let kept = Places::of(&file).expect("places");
+            match below(5) {
+                0 | 1 => {
+                    let sign = table.sheet.opener_of("states").expect("a sign");
+                    table.clicks(sign);
+                    is_open = !is_open;
+                    assert_eq!(table.shows("Standby"), is_open);
+                    let now = table.sheet.opener_of("states").expect("a sign");
+                    assert!((now.y - sign.y).abs() < NEAR, "{sign:?} {now:?}");
+                    assert_eq!(kept, Places::of(&file).expect("places"));
+                }
+                2 if puts > 0 => {
+                    table.presses(Modifiers::COMMAND, Key::Z);
+                    puts -= 1;
+                }
+                _ => {
+                    let title = titles[below(titles.len())];
+                    let by = [0; 2].map(|_| below(300) as f32 - 150.0);
+                    let to = table.node(title).translate(Vec2::from(by));
+                    table.puts(title, Vec2::from(by));
+                    puts += 1;
+                    there += usize::from(is_open && is_there(table.node(title), to));
+                }
+            }
+        }
+        if is_open {
+            table.clicks(table.sheet.opener_of("states").expect("a sign"));
+        }
+        // Another window that begins with what is kept shows the same.
+        let other = Table::with(&file, program);
+        let closed = titles.map(|title| other.node(title));
+        let again = titles.map(|title| table.node(title));
+        let sizes = [&closed, &again].map(|of| of[0].width());
+        let scale = sizes[1] / sizes[0];
+        for (k, title) in titles.into_iter().enumerate() {
+            let from = |of: &[Rect; 6]| of[k].min - of[0].min;
+            let far = from(&again) - scale * from(&closed);
+            assert!(far.length() < 2.0 * NEAR, "{title} in {round}: {far:?}");
+        }
+        for _ in 0..puts {
+            table.presses(Modifiers::COMMAND, Key::Z);
+        }
+        assert!(!table.shows("undo") && !file.exists(), "{round}");
+    }
+    assert!(there > 10, "{there}");
+    std::fs::remove_dir_all(folder).unwrap();
 }
 
 /// Where one has put nodes somewhere, what one looks at stays where one sees it, also when something new comes above.

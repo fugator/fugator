@@ -1,4 +1,5 @@
-//! The types of the operators with state (`83-state-operators`), and what is wrong with one over a raster.
+//! The types of the operators with state (`83-state-operators`) and of `delay` (NATIVE-06), and what is wrong with one over a
+//! raster.
 
 use super::types::{ANY, BOOL, DURATION, FLOAT, INT, Left, Name, Shape, Type, Types};
 use super::waiting::Later;
@@ -30,6 +31,7 @@ impl Checker<'_, '_> {
                 BOOL
             }
             Stateful::Debounce => self.keeps(id, &[FLOAT], &given),
+            Stateful::Delay => self.keeps(id, &[FLOAT, FLOAT], &given),
             Stateful::History => {
                 let kept = self.keeps(id, &[INT], &given);
                 self.types.list(kept)
@@ -60,7 +62,7 @@ impl Checker<'_, '_> {
             | Stateful::First
             | Stateful::PulseRate => BOOL,
             Stateful::TimeTrue | Stateful::SinceEnter => DURATION,
-            Stateful::Smooth | Stateful::Debounce => ANY,
+            Stateful::Smooth | Stateful::Debounce | Stateful::Delay => ANY,
             Stateful::History | Stateful::Gather | Stateful::Added | Stateful::Removed => {
                 self.types.list(ANY)
             }
@@ -87,7 +89,7 @@ impl Checker<'_, '_> {
         self.per_texel(out, given, id)
     }
 
-    /// One that keeps its first value, whatever type that has, but no function (STATE-06, STATE-28); behind it stand
+    /// One that keeps its first value, whatever type that has, but no function (STATE-06, STATE-28, FN-27); behind it stand
     /// values of these types. The type of what it keeps.
     fn keeps(&mut self, id: usize, behind: &[Type], given: &[(Type, usize)]) -> Type {
         let of = self.types.left(self.line(id), Left::Call);

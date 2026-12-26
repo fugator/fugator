@@ -715,6 +715,50 @@ fn the_name_of_a_source_stays() {
     holds(film, table);
 }
 
+/// LINE-01, LINE-05, LINE-09, LINE-30: what a `Timeline`, a track, a marker or a source is called is none of a node, but
+/// the value of a `Key` is an expression.
+#[test]
+fn the_names_on_a_timeline_stay() {
+    let sheet = "\
+(defop licht [] -> Float 0.5)
+(defop bild [] -> Float 1.0)
+(Timeline t
+  (Track licht (Key 0:00 0.0) (Key 0:01 (licht) :ease :in)) ; licht
+  (Track b (Clip bild 0:00 :fade-in 1)) (Marker licht 0:00.05) (Loop 1 2))
+(let [t (playhead t :run (> (licht) 0.0))]
+  (if (passed? t.licht t) (track t.licht t) (bild)))
+";
+    let table = vec![
+        case(
+            "a node gets another name",
+            &[
+                ("(let [t (", "(let [kopf ("),
+                ("t.licht t) (track", "t.licht kopf) (track"),
+                ("(track t.licht t)", "(track t.licht kopf)"),
+            ],
+            vec![named("[«t» (playhead", "kopf")],
+        ),
+        case(
+            "an operator gets another name",
+            &[
+                ("(defop licht", "(defop hell"),
+                ("0:01 (licht)", "0:01 (hell)"),
+                ("(> (licht)", "(> (hell)"),
+            ],
+            vec![named("(defop «licht»", "hell")],
+        ),
+        case(
+            "an operator with the name of a source gets another name",
+            &[
+                ("(defop bild", "(defop eins"),
+                ("t) (bild)))", "t) (eins)))"),
+            ],
+            vec![named("(defop «bild»", "eins")],
+        ),
+    ];
+    holds(sheet, table);
+}
+
 /// The name of a step is none of a node, also where one has the same (STEP-33).
 #[test]
 fn the_name_of_a_step_stays() {
@@ -1000,6 +1044,41 @@ fn marked(text: &str) -> (String, Place) {
 
 /// A gesture on the place that a text marks.
 type On<'g> = &'g dyn Fn(Place) -> Gesture;
+
+/// NATIVE-23: the name of a native operator and those of its parameters are changed where they stand and at each call,
+/// and no other definition takes its name. It has no body that could stand at a call.
+#[test]
+fn a_native_operator_is_named_like_a_defop() {
+    let text = "(defnative rauschen [(x Float) :gain (gain Float :default 1.0)] -> Float
+  :crate \"klang\" :symbol \"rauschen\" :small)   ; aus Rust
+(+ (rauschen 1.0) (rauschen 2.0 :gain 0.5))
+";
+    let name = |marked: &str, name: &str| {
+        let node = at(text, marked);
+        let name = name.into();
+        changed(text, &Gesture::Name { node, name }).text
+    };
+    let other = text
+        .replace("(rauschen", "(wind")
+        .replace("defnative rauschen", "defnative wind");
+    let whole = &text[..text.find("   ;").expect("a comment")];
+    for marked in ["(defnative «rauschen» [", &format!("«{whole}»")] {
+        assert_eq!(name(marked, "wind"), other);
+    }
+    let other = text
+        .replace(":gain", ":mal")
+        .replace("(gain Float", "(mal Float");
+    assert_eq!(name("(«gain» Float", "mal"), other);
+    let twice = Gesture::Declare {
+        text: "(defop rauschen [] -> Int 1)".into(),
+    };
+    assert_eq!(change(text, &twice), Err(Refusal::Taken("rauschen".into())));
+    let call = at(text, "«(rauschen 1.0)»");
+    assert_eq!(
+        change(text, &Gesture::Dissolve { call }),
+        Err(Refusal::Arguments)
+    );
+}
 
 /// Small texts at the edges: what is nested stays, leaves stay apart, and no name means another.
 #[test]
@@ -1734,6 +1813,17 @@ const PAIRS: &str = "\
   (+ (beide paar) (beide (pair v r) :mal 3) (fold 0 laengen (fn [s k] (+ s k))) summe u))
 ";
 
+/// A program along a `Timeline`, with an operator and a name that are called like something on it.
+const SHEET: &str = "\
+(defop spur [(k Duration) (x Float)] -> Float (* x (track t.spur k)))
+(Timeline t (Track spur (Key 0 (hoch 1.0)) (Key 0.05 (hoch 3.0) :ease :in)) (Marker n 0.05) (Loop 0.05 0.08))
+(defop hoch [(x Float)] -> Float (+ x 0.5))
+(let [n (+ (prev n 0) 1)
+      t (playhead t :run (> n 2))
+      m (if (passed? t.n t) 1.0 0.0)]
+  [(spur t (float n)) (track t.spur t) m])
+";
+
 /// What a program gives in its first ticks.
 fn values(text: &str) -> Vec<Option<Value>> {
     match run(&Program::new(text), &Recording::ticks(7)) {
@@ -1748,8 +1838,8 @@ fn values(text: &str) -> Vec<Option<Value>> {
 fn what_only_changes_the_text_changes_no_value() {
     let mut chance = Chance(2);
     let mut written = 0;
-    for k in 0..90 {
-        let program = [COUNTERS, COUNTERS, PAIRS][k % 3];
+    for k in 0..120 {
+        let program = [COUNTERS, COUNTERS, PAIRS, SHEET][k % 4];
         let before = values(program);
         let mut text = program.to_string();
         for _ in 0..60 {
