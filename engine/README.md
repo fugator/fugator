@@ -448,8 +448,10 @@ the devices say themselves which one it is, as `device`. The reasons are:
   `every-when` for one that has nothing left to see where it has seen the last entry of only one of the two, such an
   `if` or what is around the `cond` (COND-07, ENTER-08; all #752). At last it is so at the time of a `states` that a
   `let` in a `sequence` has bound in an earlier step (STATES-21), at a `(state-time x)` where `x` is a name of the
-  library such as `now` (STATES-22), and where an aim calls a binding that has the name of a case (STATES-23; all
-  #817).
+  library such as `now` (STATES-22), where an aim calls a binding that has the name of a case (STATES-23), and where a
+  function lies in a state (FN-27; all #817). The same where events lie in one, of which no rule speaks, and where the
+  hint at a cue or a beat would be another one if a name in a group had its value from the state (STATES-09, RESET-05,
+  EVERY-15; #859).
 
 Some reasons have no line, although beyond the compared programs the engine meets them where the model gives a
 verdict: `no line of a script`, where the model never comes to the script; `unicode`, where a newer Python
