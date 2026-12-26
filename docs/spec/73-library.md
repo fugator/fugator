@@ -672,7 +672,7 @@ Hat ein Argument einen Typ, den nur die Bibliothek kennt, sagt sie, was der Aufr
 
 ## `merge`
 
-`merge` ist eingebaut und in keinem Modul ([[LIB-02]]); was er tut, sagt [[EACH-33]] in [[48-for-each]]. Dazu tragen Events die Position jedes Werts in der Tick-Ordnung ([[ISLAND-08]]): die Nachricht, aus der er kommt ([[PORT-04]]), oder im Ergebnis eines `for-each` die seines Elements ([[EACH-03]]). Der Prüfer prüft nicht, dass die Argumente Events sind, und was `merge` ergibt, hat für ihn jeden Typ (Kasten `signatures` in [[20-expressions]]). Wo der Typ des ersten Arguments dort etwas änderte, hält das Modell an, wie an dem, was `main` sendet ([[61-ports]]). Was er von den Typen der Argumente weiß, muss gleich sein, sonst entscheidet die Signatur von `merge`, und die kennt das Modell nicht. Ob `merge` neben einem `Float` einen erwartet, sagt sie auch nicht: Bleibt ein Literal ohne Punkt dort ein `Int` ([[NUM-08]]), sind es zwei Typen. Ebenso ohne Argument und über anderes als Events. Das Modell ordnet die Werte nach ihrer Position und an derselben Position nach dem Argument; zwei Werte eines Arguments stehen nie an derselben Position, denn jede Nachricht und jedes Element hat seine eigene.
+`merge` ist eingebaut und in keinem Modul ([[LIB-02]]); was er tut, sagt [[EACH-33]] in [[48-for-each]]. Dazu tragen Events die Position jedes Werts in der Tick-Ordnung ([[ISLAND-08]]): die Nachricht, aus der er kommt ([[PORT-04]]), oder im Ergebnis eines `for-each` die seines Elements ([[EACH-03]]). Der Prüfer prüft nicht, dass die Argumente Events sind, und was `merge` ergibt, hat für ihn jeden Typ (Kasten `signatures` in [[20-expressions]]). Wo der Typ des ersten Arguments dort etwas änderte, hält das Modell an, wie an dem, was `main` sendet ([[61-ports]]). Was er von den Typen der Argumente weiß, muss gleich sein, sonst entscheidet die Signatur von `merge`, und die kennt das Modell nicht. Ob `merge` neben einem `Float` einen erwartet, sagt sie auch nicht: Bleibt ein Literal ohne Punkt dort ein `Int` ([[NUM-08]]), sind es zwei Typen, auch wenn ein Loch noch einen `Float` daraus machen kann (`as_it_runs`). Ebenso ohne Argument und über anderes als Events. Das Modell ordnet die Werte nach ihrer Position und an derselben Position nach dem Argument; zwei Werte eines Arguments stehen nie an derselben Position, denn jede Nachricht und jedes Element hat seine eigene.
 
 ```python
 @scanner('merge')
@@ -691,10 +691,25 @@ def type_merge(node, t):
     kinds = [type_of(a, t) for a in node.items[1:]]
 
     def check():
-        if any(not fits(a, b, t.trail) for a in kinds for b in kinds):
-            leave_open(t.facts, 'signatures', f'merge in Zeile {node.line} über ' + ' und '.join(show_type(k) for k in kinds))
+        given = [as_it_runs(k, t) for k in kinds]
+        if any(not fits(a, b, t.trail) for a in given for b in given):
+            leave_open(t.facts, 'signatures', f'merge in Zeile {node.line} über ' + ' und '.join(map(show_type, given)))
     t.soon(check, lambda: not any(open_vars(seen(k, t)) for k in kinds))
     return unseen_type(('merge', node.path), kinds[0], False, t) if kinds else ANY
+
+
+def as_it_runs(typ, t):
+    """The type, but an Int where a hole may still make a Float of a number without a point: the run has an Int (NUM-08)."""
+    if isinstance(resolved(typ), Con) and resolved(typ).args:
+        return Con(resolved(typ).name, tuple(as_it_runs(a, t) for a in resolved(typ).args))
+    return INT if resolved(typ) == ANY and last_open(typ) in [last_open(v) for node, v in t.literals] else typ
+
+
+def last_open(typ):
+    """The last of the open types that stand for this one."""
+    while isinstance(typ, Var) and isinstance(typ.to, Var):
+        typ = typ.to
+    return typ
 
 
 @form('merge')
@@ -711,6 +726,24 @@ def eval_merge(node, env, run):
 (defisland takt :tick 60 :out [(e (Events Float))] (send 0.5 -> e))
 (let [es (port takt e)]
   (merge es (for-each [x es] 1)))
+```
+
+```fuga clean open=signatures ticks=2 unfinished=4
+(defisland takt :tick 60 :out [(e (Events Float))] (send 0.5 -> e))
+(let [es (port takt e)
+      n 1
+      k _]
+  (merge es (for-each [x es] n)))
+```
+
+Das gilt auch in einer Liste:
+
+```fuga clean open=signatures ticks=2 unfinished=4
+(defisland takt :tick 60 :out [(e (Events (List Float)))] (send [0.5] -> e))
+(let [es (port takt e)
+      n 1
+      k _]
+  (merge es (for-each [x es] [n])))
 ```
 
 Sagt ein anderer Gebrauch, dass es ein `Float` ist, sind es Events von einem Typ:
