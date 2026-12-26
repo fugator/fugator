@@ -64,6 +64,14 @@ Auch wo der Vorsatz der eines `use` ist, sei es ein Modul der Bibliothek oder ei
 (defop glow [] -> Float 2.5)
 ```
 
+Ein Parameter mit Namen schreibt den Vorsatz auch in sein Schlüsselwort:
+
+```fuga finding=E-NAME-04@2
+(use core :as x)
+(defop f [:x/pi (x/pi Int :default 3)] -> Int 1)
+(f)
+```
+
 Und ein Muster und ein `for-each`, die ihren Namen ebenso binden wie ein `let`:
 
 ```fuga finding=E-NAME-04@2
@@ -74,6 +82,43 @@ Und ein Muster und ein `for-each`, die ihren Namen ebenso binden wie ein `let`:
 ```fuga finding=E-NAME-04@2
 (use core :as x)
 (for-each [x/pi [5]] 1)
+```
+
+```fuga finding=E-NAME-04@2
+(use core :as x)
+(xfade (Some 1.0) :time 1.0 :inactive :freeze ((Some x/pi) 1.0) (_ 0.5))
+```
+
+Auch in einem `fn` und in der Methode einer Instanz:
+
+```fuga finding=E-NAME-04@2
+(use core :as x)
+(let [f (fn [x/pi] 1)] (f 5))
+```
+
+```fuga finding=E-NAME-04@3
+(use core :as x)
+(definterface Glatt [t] (glatt [(a t)] -> t))
+(instance Glatt Float (glatt [x/pi] 7.0))
+(glatt 2.0)
+```
+
+Gebunden ist damit nichts: `pi` meint weiter den Wert der Bibliothek, und dass daneben eine Bindung `pi` heißt, ist kein zweiter Befund:
+
+```fuga finding=E-NAME-04@2
+(use core :as x)
+(let [a (+ pi 1.0) x/pi "s"] a)
+```
+
+```fuga finding=E-NAME-04@2
+(use core :as x)
+(let [f (fn [x/pi pi] pi)] (f 5 6))
+```
+
+```fuga finding=E-NAME-04@2
+(use core :as x)
+(defop f [(x/pi Int) (pi Int)] -> Int pi)
+(f 1 2)
 ```
 
 Nur wo der Name gebunden wird, steht der Befund, nicht wo er steht, um etwas zu nennen:
@@ -105,6 +150,6 @@ Ein Name ohne Vorsatz lässt sich binden:
 @rule('MOD-24')
 def prefix_bound(facts):
     for b in facts.bindings:
-        if (b.prefixed or is_prefixed(b.name)) and not unchecked(node_at(facts, b.place), facts, False):
+        if (is_prefixed(b.name) or b.name.startswith(';')) and not unchecked(node_at(facts, b.place), facts, False):
             yield Finding('E-NAME-04', b.line, 'einen Namen mit Vorsatz bindet nichts')
 ```

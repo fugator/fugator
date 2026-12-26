@@ -59,7 +59,7 @@ def leaves_in(pattern):
 def note_twice(names, facts):
     """Note each name that stands in its pattern before: E-NAME-02 at each (MATCH-10)."""
     for i, n in enumerate(names):
-        if any(o.text == n.text for o in names[:i]):
+        if any(as_code(o) == as_code(n) for o in names[:i]):
             facts.note('pattern-twice', n)
 
 
