@@ -52,9 +52,9 @@ Neben einem Pool steht keine zweite Sammlung ([[COLL-20]], [[COLL-21]]); dort gi
 def lengths_differ(facts):
     for node in facts.notes.get('for-eachs', []):
         pairs, options, body = each_parts(node)
-        if len(pairs) < 2 or ':wrap' in options or {'pool', 'gpu-pool'} & set(kinds_in(node, facts)):
+        if len(pairs) < 2 or ':wrap' in options or POOLS & set(kinds_in(node, facts)):
             continue
-        lengths = {fixed_length(c, facts) for name, c in pairs} - {None}
-        if len(lengths) > 1:
-            yield Finding('W-HINWEIS-05', node.line, f'die Sammlungen haben die Längen {sorted(lengths)}; ohne :wrap läuft der for-each bis zur kürzesten')
+        may_be = [{fixed_length(c, facts, lone=k) for k in (0, 1)} - {None} for name, c in pairs]      # beside a hole (FIND-17)
+        if not set.intersection(*[one for one in may_be if one] or [{None}]):
+            yield Finding('W-HINWEIS-05', node.line, f'die Sammlungen haben die Längen {sorted(map(max, filter(None, may_be)))}; ohne :wrap läuft der for-each bis zur kürzesten')
 ```

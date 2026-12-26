@@ -106,7 +106,7 @@ Ein Loch dort kann noch eines der Wörter werden, auch an `at`. Das Wort steht i
 (count (pool Int :capacity (do (send 1 -> p) 2) :domain :cpu :overflow _))
 ```
 
-```fuga clean open=holes
+```fuga clean value=_ unfinished=2
 (defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
 (port a n :read _)
 ```
@@ -139,10 +139,10 @@ def words_behind(facts):
 @rule('DATA-47')
 def words_of_options(facts):
     for word, given, words in words_behind(facts):
-        if given is not None and no_word_of(words, given, facts):
+        if given is not None and (no_word_of(words, given, facts) or is_blank(given) and given not in facts.notes.get('holes', [])):    # in the head of an island none is a hole (HOLE-01)
             yield Finding('E-TYP-09', given.line, f'{word} {text_of(given)}; dort steht {" oder ".join(words)}')
 
 
 IN_TEXT.setdefault('pool', {}).update({':domain': 'ein Wort', ':overflow': 'ein Wort'})
-IN_TEXT |= {'at': {':edge': 'ein Wort'}, 'texel': {':edge': 'ein Wort'}, 'sample': {':edge': 'ein Wort', ':filter': 'ein Wort'}}
+IN_TEXT |= {'port': {':read': 'ein Wort'}, 'control': {':read': 'ein Wort'}, 'at': {':edge': 'ein Wort'}, 'texel': {':edge': 'ein Wort'}, 'sample': {':edge': 'ein Wort', ':filter': 'ein Wort'}}
 ```

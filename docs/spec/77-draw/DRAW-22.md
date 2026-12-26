@@ -151,7 +151,7 @@ Wie [[RASTER-17]] misst die Regel einen `defop` an der Island, die ihn aufruft (
 ```python
 @rule('DRAW-22')
 def target_without_size(facts):
-    if facts.size == () or facts.size is None and not facts.notes.get('outputs'):
+    if size_lacks(facts):
         for node, options in with_target(facts):
             if ':size' in options or ':into' in options or not measured_at_main(node, facts):
                 continue

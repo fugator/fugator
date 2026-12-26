@@ -54,3 +54,11 @@ Der Prüfer kennt drei Urteile: Befund, kein Befund und „nicht bestimmt“ ([[
 ## In einem falschen Aufruf
 
 ![[FIND-16]]
+
+## Neben einem Loch
+
+Ein Loch ist kein Fehler ([[HOLE-01]]), und ein Programm, an dem man baut, hat oft eines. Was der Prüfer daneben meldet, sagt der Text der Karte zu [[ADR-0150]] in zwei Sätzen; für die Befunde der Typen steht es genauer in [[TYPE-35]] und [[TYPE-36]].
+
+![[FIND-17]]
+
+![[FIND-18]]

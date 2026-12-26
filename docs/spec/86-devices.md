@@ -54,9 +54,10 @@ def hidden(text):
     return Atom(text, None)
 
 
-IMAGE, SOUND, STEREO = 'Bild{Farbe}', 'Ton{1}', 'Ton{2}'
+IMAGE, SOUND, STEREO, EITHER = 'Bild{Farbe}', 'Ton{1}', 'Ton{2}', 'Ton{_}'
 SAMPLE = Con('Stereo')    # a sample for two loudspeakers (STEREO-56)
-LIBRARY_TYPES.update({IMAGE: Con('Texture', (COLOR,)), SOUND: FLOAT, STEREO: SAMPLE})
+LIBRARY_TYPES.update({IMAGE: Con('Texture', (COLOR,)), SOUND: FLOAT, STEREO: SAMPLE, EITHER: ANY})
+LEFT_OPEN[EITHER] = [FLOAT, SAMPLE]
 
 
 def number_option(tree, word):
@@ -79,7 +80,7 @@ def image_size(tree):
 
 
 def audio_type(tree):
-    return hidden(STEREO if number_option(tree, ':channels') == 2 else SOUND)
+    return hidden(EITHER if is_blank(option(read_parts(tree, 1)[1], ':channels')) else STEREO if number_option(tree, ':channels') == 2 else SOUND)
 
 
 def no_audio(tree):

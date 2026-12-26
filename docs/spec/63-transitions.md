@@ -459,7 +459,7 @@ def state_read(places, inside, facts):
     """Does an expression at these places read state that lies in these parts, itself or through a name (RESET-05)?"""
     within = lambda path: any(lies_in(path, i) for i in inside)
     cells = [q.place for q in facts.notes.get('prevs', [])
-             if q.target is None or q.target.binding is not None and within(q.target.binding.place)]
+             if q.target is None and not is_blank(q.of) or q.target is not None and q.target.binding is not None and within(q.target.binding.place)]
     cells += [n.path for n in facts.notes.get('every-whens', [])] + [n.path for n, what in library_cells(facts)]
     cells += [call.path for call, callee in calls_and_names(facts) if way_to_cell(callee, facts) is not None]
     bits = facts.notes.get('entered', []) + [call for call, callee in calls_and_names(facts) if reads_at_call(callee, facts) is not None]
