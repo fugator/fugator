@@ -131,10 +131,9 @@ impl<'t, 'a> Checker<'t, 'a> {
             return false;
         };
         let target = match &roles[prev] {
-            Role::Prev { target, start, .. } if *start == Some(node) => match *target {
-                Target::Name(used) => self.scoped.uses[used].node,
-                Target::Expression(of) | Target::Unsaid(of) => of,
-            },
+            Role::Prev { target, start, .. } if *start == Some(node) => {
+                self.scoped.looked_at(*target)
+            }
             _ => return false,
         };
         if !(node..self.scoped.ends[node]).any(nobody_knows) {
@@ -763,7 +762,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                     target,
                     delay: Some(_),
                     ..
-                } if self.scoped.scales.contains_key(&id) => self.looked_at(target),
+                } if self.scoped.scales.contains_key(&id) => self.scoped.looked_at(target),
                 _ => continue,
             };
             let texel = self.types.texel_of(self.typ(raster));
@@ -801,14 +800,6 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
     }
 
-    /// What a `prev` or a `readback` looks back at.
-    pub(super) fn looked_at(&self, target: Target) -> usize {
-        match target {
-            Target::Name(used) => self.scoped.uses[used].node,
-            Target::Expression(node) | Target::Unsaid(node) => node,
-        }
-    }
-
     /// What a `readback` is and costs: it has a start value and stands outside every GPU body (GPU-49), and the
     /// number after its `:delay` stands in the text (GPU-56). A texture and a pool cost a hint (GPU-60, GPU-72),
     /// and a volume does not come back (GPU-73).
@@ -829,7 +820,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             if delay == 0 {
                 self.found_there("E-GPU-13", line);
             }
-            let read = self.looked_at(target);
+            let read = self.scoped.looked_at(target);
             match self.over(read) {
                 Some(Dimensions::Two) => self.found_there("W-HINWEIS-11", line),
                 Some(Dimensions::Three) => self.found_there("E-GPU-18", line),

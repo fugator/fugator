@@ -915,7 +915,12 @@ impl Types {
     /// The type as a signature names it, if it can; one that is deeper than any that is written in one
     /// is none.
     pub(super) fn written(&self, t: Type) -> Option<Declared> {
-        self.written_in(t, 0)
+        self.written_in(t, 0, false)
+    }
+
+    /// The type as [`Types::written`] says it, with [`Declared::Untyped`] for what a hole leaves open in it.
+    pub(super) fn written_so_far(&self, t: Type) -> Option<Declared> {
+        self.written_in(t, 0, true)
     }
 
     /// Whether a type is too deep to be written.
@@ -928,12 +933,13 @@ impl Types {
         self.args(t).iter().any(deeper)
     }
 
-    fn written_in(&self, t: Type, depth: usize) -> Option<Declared> {
+    fn written_in(&self, t: Type, depth: usize, so_far: bool) -> Option<Declared> {
         if depth > DEEPEST_WRITTEN {
             return None;
         }
-        let part = |k: usize| self.written_in(self.args(t)[k], depth + 1);
-        Some(match self.name(t)? {
+        let part = |k: usize| self.written_in(self.args(t)[k], depth + 1, so_far);
+        Some(match self.name(t).unwrap_or(Name::Any) {
+            Name::Any | Name::New if so_far => Declared::Untyped,
             Name::Int => Declared::Int,
             Name::Float => Declared::Float,
             Name::Bool => Declared::Bool,

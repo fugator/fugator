@@ -495,7 +495,7 @@ impl Checker<'_, '_> {
         for value in values {
             let of = self.typ(value);
             if self.holds_a_raster(of) {
-                let written = self.types.written(of);
+                let written = self.types.written_so_far(of);
                 // What else no signature names, such as what a `draw` gives, says itself where it lies.
                 if written.is_some() || self.types.is_too_deep(of) {
                     there.insert(value, written);
@@ -514,7 +514,7 @@ impl Checker<'_, '_> {
                 self.types.name(of),
                 Some(Name::Raster(Dimensions::Zero) | Name::Rigid(_))
             );
-            let of = self.types.written(of).filter(|_| can_be_one)?;
+            let of = self.types.written_so_far(of).filter(|_| can_be_one)?;
             Some((id, of))
         });
         values.collect()
@@ -532,7 +532,7 @@ impl Checker<'_, '_> {
         for id in args {
             let of = self.typ(id);
             if self.can_hold_one(of) {
-                let of = self.types.written(of).unwrap_or(Declared::Untyped);
+                let of = self.types.written_so_far(of).unwrap_or(Declared::Untyped);
                 let made_there = self.is_made_there(id, &filled);
                 compared.insert(id, Compared { of, made_there });
             }

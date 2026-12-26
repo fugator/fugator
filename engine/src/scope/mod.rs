@@ -871,6 +871,14 @@ impl Scoped {
         tree.nodes()[form.unwrap_or(node)].line
     }
 
+    /// The node of what a `prev` or a `readback` looks back at.
+    pub(crate) fn looked_at(&self, target: Target) -> usize {
+        match target {
+            Target::Name(used) => self.uses[used].node,
+            Target::Expression(node) | Target::Unsaid(node) => node,
+        }
+    }
+
     /// A finding that needs no types.
     pub(crate) fn found(&mut self, code: &str, line: u32) {
         self.findings.push(finding(code, line));

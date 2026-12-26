@@ -517,6 +517,55 @@ fn a_try_needs_something_that_can_fail() {
     }
 }
 
+/// RASTER-33, RASTER-83: what a texel or an aggregate gives lies on the GPU, also where a hole leaves the type of the texels
+/// open, and it stays there in whatever holds it.
+#[test]
+fn a_hole_beside_a_raster_leaves_its_values_on_the_gpu() {
+    let raster = "(generate (rel 1.0) (fn [p] 1))";
+    let forms = [
+        "(sum r)",
+        "(texel r (ivec2 0 0))",
+        "[(sum r) (texel r (ivec2 1 0))]",
+        "(Some (sum r))",
+        "(let [s (sum r)] (prev s s))",
+        "(first! [(sum r)])",
+        "(send (sum r) -> out)",
+    ];
+    for form in forms {
+        let over = |raster: &str| at(PLACES[0], &format!("(let [r {raster}] {form})"));
+        let alone = ticks(&over(raster));
+        for open in ["(if true R _)", "(try R :else _)", "(try R :hold _)"] {
+            let beside = over(&open.replace('R', raster));
+            assert_eq!(ticks(&beside), alone, "{beside}");
+        }
+    }
+}
+
+/// PREV-13: no cell holds events, and `:hold` has one (FAIL-23). Where only what was tried says that they are events, the
+/// checker does not see it, as behind `:else`.
+#[test]
+fn a_try_holds_no_events() {
+    let send = "(defisland beat :tick 60 :out [(e (Events Int))] (send 1 -> e))\n";
+    let held = |form: &str| answer(&format!("{send}(let [es {form}] (count (prev es _)))"));
+    for form in [
+        "(try (port beat e) :hold (port beat e))",
+        "(try (port beat e) :else (port beat e))",
+        "(try _ :hold (port beat e))",
+        "(try _ :else (port beat e))",
+    ] {
+        let Outcome::Error { findings } = held(form) else {
+            panic!("{form}")
+        };
+        assert!(
+            findings.iter().any(|of| of.code == "E-ZUSTAND-01"),
+            "{form}: {findings:?}"
+        );
+    }
+    let otherwise = held("(try (port beat e) :else _)");
+    assert!(matches!(otherwise, Outcome::Stop { .. }), "{otherwise:?}");
+    assert_eq!(held("(try (port beat e) :hold _)"), otherwise);
+}
+
 /// GPU-20, RASTER-24: a raster lacks as a whole, whether a delegate, a slot or an operator over its texels lacks a value. What
 /// stands in a function that they get as a value stops the engine at most.
 #[test]

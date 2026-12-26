@@ -156,7 +156,7 @@ impl Checker<'_, '_> {
                 continue;
             }
             if self.holds_a_raster(of) {
-                on_the_gpu.insert(node, self.types.written(of));
+                on_the_gpu.insert(node, self.types.written_so_far(of));
             }
             let mut written = Written::default();
             if self.write(of, 0, &mut written).is_some() || written.is_cut {

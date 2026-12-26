@@ -283,7 +283,7 @@ impl Checker<'_, '_> {
         target: Target,
         start: Option<usize>,
     ) -> Type {
-        let read = self.looked_at(target);
+        let read = self.scoped.looked_at(target);
         if let Some(&scale) = self.scoped.scales.get(&id) {
             self.expect(FLOAT, self.typ(scale), scale, MISFIT);
         }

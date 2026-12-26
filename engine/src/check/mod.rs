@@ -90,7 +90,7 @@ use crate::leaf::{self, Kind};
 use crate::library::Vector;
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
-use crate::scope::{Common, Declared, Given, Hole, Kinds, Role, Scoped, Status, Target};
+use crate::scope::{Common, Declared, Given, Hole, Kinds, Role, Scoped, Status};
 use crate::sign::Calls;
 use operators::Call;
 use places::Places;
@@ -621,10 +621,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn functions_in_cells(&mut self) {
         let scoped = self.scoped;
         let cells = scoped.roles.iter().filter_map(|role| match role {
-            Role::Prev { target, .. } => Some(match *target {
-                Target::Name(used) => scoped.uses[used].node,
-                Target::Expression(of) | Target::Unsaid(of) => of,
-            }),
+            Role::Prev { target, .. } => Some(scoped.looked_at(*target)),
             _ => None,
         });
         let mut cells = cells.filter(|&of| self.types.has_function(self.typ(of)));
