@@ -218,6 +218,12 @@ Was ein Ausdruck dort heilt, meldet der Prüfer nicht. Hier fehlte `xs` ein Typ 
   1)
 ```
 
+Ebenso einen Namen aus einem Muster; mit `(= x 1)` im Loch hat er einen Typ:
+
+```fuga clean value=_ unfinished=1
+(match (Ok (raise "r")) ((Ok x) (if _ 1 2)) ((Err _) 3))
+```
+
 Das geht nur, wo der Name im Loch zu sehen ist. In Zeile 2 meint `x` die Liste aus Zeile 1 ([[LET-06]]):
 
 ```fuga clean value=_ unfinished=2

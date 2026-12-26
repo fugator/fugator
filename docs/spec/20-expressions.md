@@ -259,7 +259,8 @@ def resolve(atom, scope, owner, in_prev=False):
 def under_a_hole(hole, scope, facts):
     """An expression in a hole here may fix the type of every name it can use, but not of one in whose value the hole
     stands (TYPE-35)."""
-    facts.notes.setdefault('under-unknown', []).extend(b for b in in_sight(scope) if not lies_in(hole.path, b.place + (1, 2 * b.index + 1)))
+    around = [b for frame in facts.notes.get('lets', []) for b in frame.bindings if lies_in(hole.path, b.place + (1, 2 * b.index + 1))]
+    facts.notes.setdefault('under-unknown', []).extend(b for b in in_sight(scope) if b not in around)
 
 
 def in_sight(scope):
