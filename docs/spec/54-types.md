@@ -1523,6 +1523,15 @@ Ebenso, wo zwei Gebräuche nicht zusammenpassen und der erste im unbenutzten `fn
   (z (fill (rel 1.0) (vec2 0.5 0.25))))
 ```
 
+Das gilt auch für den Parameter des unbenutzten `fn`, der dadurch offen bleibt:
+
+```fuga finding=E-TYP-11@1,E-TYP-10@4
+(let [z (fn [q] q.x)
+      y (fn [q] (z q))
+      w (fn [q] (y [q]))]
+  (y 1))
+```
+
 Was davor feststeht, bleibt falsch. Ein `Float` hat kein Feld `x`, was auch immer der zweite Gebrauch bringt:
 
 ```fuga finding=E-TYP-11@1,E-TYP-10@4 size=2x1
