@@ -178,6 +178,38 @@ Glättet er eine Zahl, liegt sein Zustand auf der CPU, auch wenn sie danach in e
   (fill (rel 1.0) (* 10.0 t)))
 ```
 
+Auch ein `delay` über einen Pool auf der GPU, neben einem Pool der CPU:
+
+```fuga clean value=gpu<1.0|1.0>,gpu<1.0|1.0>,77.0 effects=2->q,2->q,-
+(let [c (pool Int :capacity 2 :domain :cpu :init (fn [i] i))
+      x (pool Float :capacity 2 :init (fn [i] 1.0))]
+  (do (send (count c) -> q) (delay x 0.03)))
+;; === swap 2
+77.0
+```
+
+Kommt der Wert aus einem Operator, der sich selbst aufruft, folgt das Modell nur dem ersten Aufruf. Den Pool auf der CPU verliert der Swap auch dann nicht:
+
+```fuga clean value=<1.0|1.0>,<1.0|1.0>,<1.0|1.0>
+(defop rek [(n Int) (x a)] -> a (if (< n 1) x (rek (- n 1) x)))
+(defop halt [(x a)] -> a (prev x x))
+(halt (rek 2 (pool Float :capacity 2 :domain :cpu :init (fn [i] 1.0))))
+;; === swap 2
+77.0
+```
+
+Und ein Bild geht auch neben einem solchen Aufruf ohne Bestätigung:
+
+```fuga clean value=2x1[1.0;1.0],2x1[2.0;2.0],2x1[30.0;30.0],2x1[40.0;40.0] size=2x1
+(defop rek [(n Int) (x Float)] -> Float (if (< n 1) x (rek (- n 1) x)))
+(defop halt [(x (Texture Float))] -> (Texture Float) (prev x x))
+(let [t (+ (prev t 0.0) (rek 2 1.0))]
+  (if (> t 9.0) (halt (fill (rel 1.0) t)) (fill (rel 1.0) t)))
+;; === swap 2
+(let [t (+ (prev t 0.0) 1.0)]
+  (fill (rel 1.0) (* 10.0 t)))
+```
+
 Hält ein `every-when` ein Bild, gehört alles, was es sich dazu merkt, etwa die Zeit seit dem letzten Lauf, zu dieser Zelle:
 
 ```fuga clean value=2x1[1.0;1.0],2x1[1.0;1.0],2x1[0.5;0.5] size=2x1
@@ -329,7 +361,7 @@ def fleeting(side, island):
              and (gives_gpu(side.nodes[p], calls, side) or within_gpu_body(p, side) or built_in(side.nodes[p], side.facts) == 'readback')]
     kept = read_back(side, island) if there else ()
     cells = [(cell_place(names[p], side.facts), names[p].name) if p in names else (p, None) for p, calls in there]
-    return [(p, calls) for (p, calls), cell in zip(there, cells) if (expression_of(cell, side)[0], calls) not in kept]
+    return [(p, calls) for (p, calls), cell in zip(there, cells) if expression_of(cell, side, calls) not in kept]
 
 
 def transient(state, side, island):
