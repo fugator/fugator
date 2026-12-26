@@ -16,7 +16,7 @@ Das Gerüst, in das die Kapitel der einzelnen Formen sich einhängen: wie der Pr
 Der Prüfer geht einmal durch den Baum und schreibt auf, was die Regeln brauchen: welche Namen gebunden werden und wo ein Name benutzt wird. Jede Regel ist dann eine kleine Funktion über diesen Aufzeichnungen.
 
 ```python
-from dataclasses import field, replace
+from dataclasses import field, is_dataclass, replace
 
 
 @dataclass(eq=False)
@@ -193,8 +193,7 @@ def scan(node, scope, owner, facts):
         for item in node.items[1:]:
             scan(item, scope, owner, facts)
     elif is_number(node):
-        if '.' in node.text:                             # one without a point once its type is known (54-types)
-            literal_finite(node, facts)
+        pass                                             # its type is known later (54-types)
     elif is_blank(node):
         facts.note('holes', node)
         under_a_hole(node, scope, facts)
@@ -332,12 +331,22 @@ def number_of(atom):
     """Without a point an Int (NUM-08), with a point a Float (NUM-09) of the nearest value (NUM-10)."""
     if '.' not in atom.text:
         return integer(atom.text)
-    return rounded(*exact(atom.text), f'Literal {atom.text}')
+    return rounded(*exact(atom.text))
 
 
 def as_float(atom):
     """A literal without a point where a Float is expected: a Float (NUM-08) of the nearest value (NUM-10)."""
-    return rounded(abs(integer(atom.text)), 1, atom.text.startswith('-'), f'Literal {atom.text}')
+    return rounded(abs(integer(atom.text)), 1, atom.text.startswith('-'))
+
+
+def is_nan(value):
+    return isinstance(value, float) and value != value
+
+
+def holds_nan(value):
+    """Does NaN stand anywhere in the value?"""
+    parts = value if isinstance(value, (tuple, list)) else vars(value).values() if is_dataclass(value) else ()
+    return is_nan(value) or any(holds_nan(part) for part in parts)
 
 
 def is_int(value):
@@ -349,7 +358,7 @@ def show_value(value):
         return 'true' if value else 'false'
     if isinstance(value, str):
         return '"' + ''.join(ESCAPED.get(c, c) for c in value) + '"'
-    return str(value)
+    return 'NaN' if value != value else str(value)
 
 
 ESCAPED = {'"': '\\"', '\\': '\\\\', '\n': '\\n', '\r': '\\r', '\t': '\\t'}    # READ-10
@@ -413,15 +422,15 @@ Ein `Int` und ein `Float` mischen sich nie:
 
 ## Operatoren
 
-Die Operatoren gehören der Bibliothek, nicht dem Kern. Damit Beispiele rechnen können, stehen hier acht Operatoren. Sie sind Gerüst und keine Regel; wie sie mit Zahlen rechnen, sagen die Regeln nach den Beispielen, wie viele Argumente sie nehmen, [[LIB-03]] und [[LIB-07]], und was sie über den Typen der Bibliothek rechnen, [[73-library]] und [[74-time]]. Mit zwei `Int` rechnen `+`, `-`, `*` und `/` und laufen um ([[NUM-03]]); `/` rundet dabei zur Null hin ([[NUM-13]]), `mod` gibt den Rest ([[NUM-14]]), und durch null ergeben beide 0 ([[NUM-15]]). Mit zwei `Float` runden `+`, `-`, `*` und `/` ([[NUM-11]]), und `=` und `<` vergleichen nach IEEE 754 ([[NUM-17]], [[NUM-18]]). Begegnen sich ein `Int` und ein `Float`, hält das Modell an ([[NUM-07]]).
+Die Operatoren gehören der Bibliothek, nicht dem Kern. Damit Beispiele rechnen können, stehen hier acht Operatoren. Sie sind Gerüst und keine Regel; wie sie mit Zahlen rechnen, sagen die Regeln nach den Beispielen, wie viele Argumente sie nehmen, [[LIB-03]] und [[LIB-07]], und was sie über den Typen der Bibliothek rechnen, [[73-library]] und [[74-time]]. Mit zwei `Int` rechnen `+`, `-`, `*` und `/` und laufen um ([[NUM-03]]); `/` rundet dabei zur Null hin ([[NUM-13]]), `mod` gibt den Rest ([[NUM-14]]), und durch null ergeben beide 0 ([[NUM-15]]). Mit zwei `Float` runden `+`, `-`, `*` und `/` ([[NUM-11]]), und `=` und `<` vergleichen nach IEEE 754 ([[NUM-17]], [[NUM-18]]), auch mit NaN und Unendlich ([[NUM-22]]). Begegnen sich ein `Int` und ein `Float`, hält das Modell an ([[NUM-07]]).
 
 ```python
-def arithmetic(head, operation):
+def arithmetic(head, operation):                       # head only names the line in OPERATORS
     """+, - and * with two numbers of one type (NUM-05): two Int wrap (NUM-03), two Float round (NUM-11)."""
     def apply(a, b):
         if is_int(a):
             return wrap(operation(a, b))
-        return float_result(operation(a, b), f'{head} mit {a} und {b}')
+        return float_result(operation(a, b))
     return None, apply                                 # how many arguments: chapter 73 (LIB-03, LIB-07)
 
 
@@ -429,9 +438,9 @@ def divide(a, b):
     """/ like the others; for two Int toward zero (NUM-13), by zero 0 (NUM-15)."""
     if is_int(a):
         return 0 if b == 0 else wrap(toward_zero(a, b))
-    if b == 0:
-        not_modelled('non-finite', f'/ mit {a} und {b}')
-    return float_result(a / b, f'/ mit {a} und {b}')
+    if b == 0:                                          # IEEE 754: 0/0 and NaN/0 are NaN, anything else is infinite
+        return math.nan if a == 0 or a != a else math.copysign(math.inf, math.copysign(1.0, a) * math.copysign(1.0, b))
+    return float_result(a / b)
 
 
 def remainder(a, b):
@@ -446,7 +455,7 @@ OPERATORS = {             # head: (number of arguments or None where chapter 73 
     '/': (None, divide),                               # how many arguments: chapter 73 (LIB-03)
     'mod': (2, remainder),
     '<': (2, lambda a, b: a < b),     # for two Float as IEEE 754 says (NUM-17, NUM-18)
-    '=': (2, lambda a, b: a == b),
+    '=': (2, lambda a, b: a == b and not holds_nan(a)),      # Python takes a thing for equal to itself, NaN in a list too
     'not': (1, lambda a: not a),
 }
 
@@ -500,6 +509,12 @@ Wie eine Division mit `Int` rundet, die nicht aufgeht, was `/` und `mod` durch n
 ![[NUM-17]]
 
 ![[NUM-18]]
+
+![[NUM-22]]
+
+![[NUM-23]]
+
+![[NUM-24]]
 
 ![[NR-24]]
 
@@ -733,13 +748,6 @@ def holes_beside(items, read):
 AFTER.append(holes_in_declarations)
 ```
 
-> [!missing] non-finite
-> Unendlich und NaN. Nach `ne-abschluss.md` 6.5 sind sie im Tick gewöhnliche Werte, keine Zelle nimmt sie an, und ein nicht endlicher Startwert als Literal ist bei eingeschaltetem Schutz ein Fehler. Das Modell rechnet nur mit endlichen Zahlen und kennt den Schutz nicht: Ergibt eine Rechnung mit `Float` Unendlich oder NaN oder steht im Text ein Literal, das zu Unendlich gerundet wird, ist das Programm nicht bestimmt.
-
-```fuga clean open=non-finite
-(* 340282346638528859811704183484516925440.0 2.0)
-```
-
 > [!missing] warnings
 > Meldungen zur Laufzeit (`ne-abschluss.md` 9 Nr. 3). Das Modell gibt Werte aus, aber keine Meldungen; die Warnungen nach [[NUM-04]], [[NUM-16]], [[LIB-10]], [[LIB-27]], [[TIME-08]], [[TIME-14]], [[CAM-09]], [[DRAW-11]], [[DRAW-20]], [[POSE-26]], [[ANIM-14]] und [[ANIM-15]] zeigt es nicht.
 
@@ -871,10 +879,45 @@ def all_of(values):
     return values
 
 
+@dataclass(frozen=True)
+class Unheld:
+    """In a cell: a number, a vector or a colour that was never finite there (FINITE-12, FINITE-13); neutral is what stands
+    for it where no start value does (FINITE-14)."""
+    neutral: object
+
+
+GUARD = {}                # what a cell takes where a number is not finite, and what it gives then: name -> function (98-finite)
+KEEPERS = {}              # class of what a form keeps besides values -> (the values in it, itself with what a guarded cell takes of them) (98-finite)
+
+
+def into_cell(new, old, run):
+    """What a cell holds of a new value, with what it held, None for nothing: Unheld where that was never finite."""
+    return GUARD['into'](new, old, run)
+
+
+def nothing_held(held):
+    """Does a cell with this in it hold nothing yet, so that it is still its first time? None is a cell that is empty."""
+    return GUARD['nothing'](held)
+
+
+def refilled(held, start, run):
+    """What a cell holds, with the start value, which start() gives, wherever that was never finite."""
+    return GUARD['refilled'](held, start, run)
+
+
+def from_cell(held):
+    """What a cell gives of what it holds."""
+    return GUARD['from'](held)
+
+
+def as_start(value):
+    """What the start value of a guarded cell gives; an :init, a :default and an :else count like one (FINITE-18)."""
+    return GUARD['start'](value)
+
+
 def kept_in(cell, value, run):
-    """The new value of a cell; where it is missing, the cell keeps the old one (FAIL-07)."""
-    if not isinstance(value, NoValue):
-        run.fresh[cell] = value
+    """The new value of a cell, and what its name gives in this tick; where it is missing, the cell keeps the old one (FAIL-07)."""
+    return value if isinstance(value, NoValue) else GUARD['kept'](cell, value, run)
 
 
 def form_here(head, env):

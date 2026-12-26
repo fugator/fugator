@@ -32,6 +32,14 @@ Ist einem Tick keine Nachricht zugestellt, liest `:latest`, was es zuletzt geles
 (port b n)
 ```
 
+Eine Zahl, die nicht endlich ist, wird nicht gesendet ([[PORT-53]]): `:latest` liest weiter den Wert davor, und bei `:all` fehlt sie.
+
+```fuga clean value=0.0,1.0,1.0,3.0
+(defisland a :tick 60 :out [(p Float :init 0.0)]
+  (let [t (+ (prev t 0) 1)] (send (if (= t 2) (/ 0.0 0.0) (float t)) -> p)))
+(port a p)
+```
+
 Auch über einen Swap, der einer Island einen anderen Takt gibt, zählt die Folge der Sendezeiten ([[ISLAND-06]]). Der Block der alten Fassung hat die Zeiten bis 25 ms schon gerechnet, und die neue Fassung beginnt bei 16,7 ms. Tick 2 von `main` (33,3 ms) sind also die 4, gesendet bei 25 ms, und die 5, gesendet bei 16,7 ms, zugestellt, und er liest die 4:
 
 ```fuga clean value=0,2,4,6,7

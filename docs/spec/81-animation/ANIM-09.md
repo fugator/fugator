@@ -33,5 +33,5 @@ True
 ```python
 def share_in(piece, x):
     a, d = key_time(piece[0]).units, key_time(piece[3]).units
-    return rounded(x.units - a, d - a, False, 'der Anteil u einer Animation')
+    return rounded(x.units - a, d - a, False)
 ```
