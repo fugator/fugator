@@ -244,7 +244,7 @@ fn a_row_says_what_no_box_does() {
     let alike = several(vec![first.clone(); 4]);
     let mixed = several(vec![first.clone(), last, first.clone(), first.clone()]);
     assert!(alike.contains("×4") && !mixed.contains("×4"));
-    assert!(mixed.contains("3 of 4"), "{mixed}");
+    assert!(mixed.contains("3/4"), "{mixed}");
     // However many they are, it stays in its row.
     let many = several(vec![first; 1_234_567]);
     let longest = closed.boxes[0].width / 5.0;

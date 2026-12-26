@@ -98,7 +98,7 @@ long as that is closed and at the box of the state in the open one, or below the
 the arrow of the line that led there is bright for a moment. On an open `Timeline` a line over the tracks stands where
 each `playhead` does. Where such a form runs in several contexts, as in a `for-each`, each of them lights its own box,
 with their number behind the time, and each head has a line; a closed `states` says what the first of them holds and in
-how many it is so, as in `Rot  1.2 s 3 of 4`. What is seen is always that of the version whose graph one sees.
+how many it is so, as in `Rot  1.2 s 3/4`. What is seen is always that of the version whose graph one sees.
 
 One takes a node with the mouse, a region such as a `for-each` or a `defop` by its words above, and puts it somewhere
 else (ADR-0158). A node without a name goes with the one in whose text it stands: whoever moves `licht` moves the

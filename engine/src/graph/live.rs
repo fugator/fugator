@@ -98,7 +98,7 @@ fn in_all(so: usize, all: usize) -> String {
     match all {
         1 => String::new(),
         _ if so == all => format!(" ×{all}"),
-        _ => format!(" {so} of {all}"),
+        _ => format!(" {so}/{all}"),
     }
 }
 
