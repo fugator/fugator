@@ -653,6 +653,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         swap.readbacks()?;
         swap.entries();
         swap.side_by_side()?;
+        swap.loses_bits_in_functions();
         swap.untold = swap.tells_the_sizes(swap.cut);
         Ok(swap)
     }

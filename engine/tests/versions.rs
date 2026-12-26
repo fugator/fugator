@@ -46,6 +46,8 @@ const WITH_STATE: &[&str] = &[
     "(defrecord Meter (wert Int))\n\
      (defop + [(a Meter) (b Meter)] -> Meter (Meter :wert (+ a.wert b.wert)))\n\
      (let [n (+ (prev n (Meter :wert 0)) (Meter :wert 1))] n.wert)",
+    "(let [t (+ (prev t 0) 1) z (every-when (= (mod t 3) 0) (* t 2)) e (every-when (= t 99) z)]\n\
+     \x20 (+ (prev z 1) (* 100 e)))",
 ];
 
 /// The program with a comment and other white space; a line between modules stays as it is.

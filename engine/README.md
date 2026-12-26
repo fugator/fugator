@@ -506,6 +506,10 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 - `island-rasters` (#773): a size at the head of an island, in which the model finds errors though it stops there;
 - `lettering` (#828), and `stereo` and `sound-types` (#829): the names of `96-lettering`, a `Stereo` and what else
   `97-stereo` brings;
+- `non-finite` (#656): every place where a number that is not finite would arise or come in, as at `(/ 1.0 0.0)`, and
+  what asks for one or guards against it: `is-nan`, `finite`, `finite?` and `:nan-guard` (`98-finite`);
+- `cues` (#814): `Presets`, `Cues` and `Bindings`, what reads them, and a line of a script that calls a cue or presses
+  a key (`99-cues`);
 - `hint for a swap` (#827): what a `Moved` or a `Keep` tells a swap (SWAP-35 to SWAP-52, SWAP-56, SWAP-67);
 - `a hold-when at a swap` (#827): a swap that puts one `hold-when` or `try` with `:hold` around another, or takes it
   away (SWAP-53);
@@ -530,7 +534,10 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   hangs on a function whether the body of an `every-when` runs again after a swap, and the model loses that function, as
   in `(id (id f))` or behind a `Some`, or counts one that nobody calls (EVERY-20, EVERY-25, #837;
   `src/compute/swap/called.rs` follows them as the rules say, `handed.rs` as the model does); and in a program of
-  several modules where a port is called `module` or `use`. So it is at a type variable with the name of an own type
+  several modules where a port is called `module` or `use`. So it is where a swap without `confirm` leaves fewer calls,
+  in a `fn`, of an operator with a branch and an `(entered?)`, and where two branches of an `xfade` run together that
+  have no mean and that only a hole beside them keeps from being an error (FN-02, SWAP-34, FADE-20, #940). So it is
+  at a type variable with the name of an own type
   (REC-13, #752); at a name of a module of the library under a `count`, and at a `merge` where a number
   without a point stands beside a `Float` (MOD-23, NUM-08, #786); at a `hash` of a pair of which only a call says the
   type (#727); where one call hands an operator a list without a fixed length that comes into a GPU body, and another
@@ -574,7 +581,7 @@ chapters of `docs/spec/`, or the number of an open question:
 
 | Reason | Chapter |
 | --- | --- |
-| `library`, such as a name of it that stands where a value does, as in `(let [f sin] (f 1.0))`, `signatures`, `holes`, `non-finite` | `20-expressions` |
+| `library`, such as a name of it that stands where a value does, as in `(let [f sin] (f 1.0))`, `signatures`, `holes` | `20-expressions` |
 | `function-inside` | `50-fn` |
 | `options`, `instances` | `52-defop` |
 | `journal`, `overrun`, `phase`, `cluster`, `offline`, `time-values` | `60-islands` |

@@ -113,9 +113,12 @@ impl<'t, 'a> Walk<'t, 'a> {
             [start, options @ ..] if !is_a_word(start) => (Some(*start), options),
             _ => (None, rest),
         };
-        let values = options.iter().copied().filter(|k| !is_a_word(k));
-        let values: Vec<usize> = values.collect();
         let delay = self.delay_of(node, options);
+        // A word behind `:scale` is a value of a wrong type (TYPE-19).
+        let scale = self.out.scales.get(&node).copied();
+        let values = options.iter().copied();
+        let values = values.filter(|&k| self.keyword(k).is_none() || Some(k) == scale);
+        let values: Vec<usize> = values.collect();
         let looked = self.looks_back_at(target, context);
         if self.is_a_hole(target) {
             self.out.unbound.insert(node);

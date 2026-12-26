@@ -276,7 +276,14 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
                 *by_node.entry(node).or_default() |= stays;
             }
         }
-        self.staying = values.into_iter().chain(forms).collect();
+        // The cell of a `readback` lies where it stands (GPU-54), also where it looks back at a name.
+        let of_a_name = scoped.uses.iter().filter(|of| of.in_prev);
+        let of_a_name = of_a_name.filter(|of| {
+            let around = tree.parent(of.node).map(|form| &scoped.roles[form]);
+            matches!(around, Some(Role::Prev { delay: Some(_), .. }))
+        });
+        let of_a_name = of_a_name.map(|of| (of.node, CELL));
+        self.staying = values.into_iter().chain(forms).chain(of_a_name).collect();
         self.staying.sort_unstable();
     }
 

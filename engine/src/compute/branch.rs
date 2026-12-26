@@ -25,7 +25,7 @@ impl Walk<'_, '_, '_> {
             return true;
         }
         let tree = self.tree;
-        let others = Some(others).filter(|_| !tree.goes_on(otherwise));
+        let others = (!tree.goes_on(otherwise)).then_some(others);
         let mut settled = taking.clone();
         if let Some(others) = &others {
             add(&mut settled, others);

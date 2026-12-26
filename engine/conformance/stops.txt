@@ -11,3 +11,5 @@ lettering #828
 stereo #829
 sound-types #829
 structure #796
+non-finite #656
+cues #814
