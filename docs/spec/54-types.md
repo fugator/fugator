@@ -1144,24 +1144,32 @@ def only_waits(v, t):
 
 
 def only_unused(t):
-    """Does a name belong to a fn that nobody uses, or that only such a one uses: that of the fn itself, and each in it?"""
-    alone, fns = list(t.exempt), t.facts.notes.get('fns', [])
+    """Does a name belong to a fn that nobody uses, or that only such a one uses: that of the fn itself, and each in it? The
+    fn is the value of its name; one in the expression of a name, such as the body of a generate, has its caller there."""
+    fns = [(node.path, owner) for node, owner in t.facts.notes.get('fns', []) if gives_a_name(value_place(node.path, t.facts), t.facts)]
+    alone = [path for path, owner in fns if path in t.exempt]
 
     def idle(uses):
         return all(any(lies_in(u.path, place) for place in alone) for u in uses)
-    while more := [node.path for node, owner in fns if owner and node.path not in alone and idle(u for u in t.facts.uses if u.binding is owner)]:
+    while more := [path for path, owner in fns if owner and path not in alone and idle(u for u in t.facts.uses if u.binding is owner)]:
         alone += more
-    owners = [owner for node, owner in fns if node.path in alone]
+    owners = [owner for path, owner in fns if path in alone]
     return lambda b: any(b is owner for owner in owners) or any(lies_in(b.place, place) for place in alone)
+
+
+def gives_a_name(path, facts):
+    """Does a let bind what stands at this path to a name or to _?"""
+    return any(path == node.path + (1, 2 * i + 1) for node in facts.notes.get('forms', []) if node.items[0].text == 'let'
+               for i in range(len((let_parts(node) or ((),))[0])))
 
 
 def one_value(t):
     """What nothing has shown to be a raster is one value of the CPU, first in the names in use: their uses say what they
-    are (TYPE-02). In a fn that nobody uses it stays either: no call says what a parameter is, and nothing more follows from it."""
+    are (TYPE-02). A parameter of a fn that nobody uses stays either: no call says what it is, and nothing more follows from it."""
     alone = only_unused(t)
     settled_as_one([own for b, own in t.own.items() if not alone(b)], t)
     t.give_up(*t.spoiled)
-    for v in [v for b, own in t.own.items() if alone(b) for v in open_vars(own) if v.texel]:
+    for v in [v for b, own in t.own.items() if b.place in t.exempt for v in open_vars(own) if v.texel]:
         bind(v, 'to', ANY, t.trail)
     waiting(t)
     settled_as_one(t.types.values(), t)
@@ -1413,7 +1421,37 @@ Und `sample` nimmt ihn nicht, gleich auf welcher Seite der Pool liegt:
   (for-each [e (append (pool Vec2 :capacity 1) [(vec2 1.0 2.0)])] (z e)))
 ```
 
-Ein `fn`, den nur ein solcher benutzt, hat noch keine Gestalt wie dieser ([[FN-08]]):
+Unbenutzt ist nur ein `fn`, der selbst der Wert seines Namens ist. Der Körper eines `generate` hat seinen Aufrufer auch dort, wo niemand das Bild benutzt: Was er mit `z` tut, ist ein Gebrauch, auch neben einem unbenutzten `fn`:
+
+```fuga finding=E-TYP-11@1 size=2x1
+(let [z (fn [q] q.xy)
+      a (generate (rel 1.0) (fn [p] (z p.uv)))
+      w (fn [q] (z q))]
+  1)
+```
+
+```fuga finding=E-TYP-11@1 size=2x1
+(let [z (fn [q] q.xy)
+      _ (let [w (fn [q] (z q))] (generate (rel 1.0) (fn [p] (z p.uv))))]
+  1)
+```
+
+Dasselbe gilt für einen `fn` in diesem Körper, den der Körper ruft:
+
+```fuga finding=E-TYP-11@1 size=2x1
+(let [a (generate (rel 1.0) (fn [p] (let [k (fn [q] q.xy)] (k p.uv))))]
+  1)
+```
+
+Nur die Parameter eines unbenutzten `fn` bleiben offen. Ruft er `z` mit einem Wert, dessen Typ feststeht, sagt auch das, was `z` nimmt:
+
+```fuga finding=E-TYP-11@1 size=2x1
+(let [z (fn [q] q.xy)
+      w (fn [u] (generate (rel 1.0) (fn [p] (z p.uv))))]
+  1)
+```
+
+Benutzen einen `fn` nur solche, kann auch sein Parameter noch ein Raster sein oder ein Wert, wenn er von ihren kommt:
 
 ```fuga clean value=1
 (let [y (fn [q] (+ q 1.0))
@@ -1428,6 +1466,12 @@ Was ein falscher Gebrauch offen lässt, legt auch dann nichts mehr fest, und kei
 (let [z (fn [p] (length p))
       u (fn [q] (+ (z q) (length q)))]
   (z 1.0))
+```
+
+```fuga finding=E-TYP-09@2
+(let [z (fn [q] (sample q (vec2 0.5 0.5)))
+      y (fn [q] (z (z q)))]
+  (for-each [e (append (pool Vec2 :capacity 1 :domain :gpu) [(vec2 1.0 2.0)])] (y e)))
 ```
 
 Die Formen aus [[30-names]] bis [[50-fn]]: `let` und `do` haben den Typ ihres Körpers, `if` den seiner Zweige ([[TYPE-04]]), deren Bedingung ein `Bool` ist ([[IF-04]]), ein `cond` den seiner Fälle, alle zugleich ([[COND-06]]); `prev` den seiner Zelle, die ihr Startwert allein festlegt ([[PREV-07]], [[PREV-08]]); ein `fn` ist eine Funktion; ein `for-each` gibt seinen Namen die Elemente seiner Sammlungen. Steht der Typ seines Körpers erst später fest, wartet die Prüfung seines Ergebnisses darauf, höchstens bis die Gebräuche aller Namen sich getroffen haben: Was dann kein `Unit` ist, ist ein Element. Gibt der Körper nur ein Element einer leeren Liste weiter, wartet sie nicht. Ihr Befund steht an der Stelle, die festgelegt hat, was das Ergebnis sein müsste, wie er dort stünde, wäre der Typ gleich bekannt (`against`).
