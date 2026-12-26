@@ -12,7 +12,7 @@ use egui::{
 use fugator::Value;
 use fugator::graph::Places;
 use fugator::graph::look::{CHOSEN, Colour};
-use fugator::play::{Held, Seen};
+use fugator::play::{Head, Held, Seen};
 use fugator::project::{File, Project};
 use fugator_window::sheet::Sheet;
 
@@ -841,9 +841,14 @@ fn the_state_that_holds_is_seen() {
     let by = Vec2::new(60.0, 40.0);
     table.frame(vec![Event::PointerMoved(from + by)]);
     table.frame(Vec::new());
-    let moved = table.words.iter().find(|(of, _)| of.contains("Standby"));
-    let (_, moved) = moved.expect("it is still seen");
-    assert!(is_there(*moved, at.translate(by)), "{at:?} {moved:?}");
+    // The text of the node that one holds stands below the graph and says "Standby" too.
+    let goes_along =
+        |(of, to): &(String, Rect)| of.contains("Standby") && is_there(*to, at.translate(by));
+    assert!(
+        table.words.iter().any(goes_along),
+        "{at:?} {:?}",
+        table.words
+    );
     table.frame(vec![button(from + by, false)]);
     table.settles();
     // Open, the box of the state says it, and that of another one does when that holds.
@@ -876,8 +881,21 @@ fn a_timeline_opens_at_its_sign() {
         assert!(open.contains_rect(table.word(word)), "{word}");
     }
     assert!(table.node("sin").top() > open.bottom());
+    // Each head is one line more, as long as the node is open.
+    let shapes = table.shapes;
+    let head = |time: f64| Head { at: 0, time };
+    table.sheet.runs(Seen {
+        heads: vec![head(12.5), head(90.0)],
+        ..Seen::default()
+    });
+    table.frame(Vec::new());
+    assert_eq!(table.shapes, shapes + 2);
     table.clicks(table.sheet.opener_of("Timeline stueck").expect("a sign"));
     assert!(table.shows(text) && !table.shows("1:30"));
+    let shapes = table.shapes;
+    table.sheet.runs(Seen::default());
+    table.frame(Vec::new());
+    assert_eq!(table.shapes, shapes);
     assert!(is_there(table.node("sin"), sin));
 }
 

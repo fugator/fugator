@@ -701,7 +701,7 @@ fn what_holds_lights_in_its_own_version() {
         },
         version,
     };
-    let mut lights = |table: &mut Table, version: usize| {
+    let lights = |table: &mut Table, version: usize| {
         table.desk.takes(&tick(version));
         table.frame(Vec::new());
         table.graph.iter().any(|(word, _)| word.contains("Dort"))
