@@ -12,9 +12,11 @@ use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
 
+use super::each::Arranged;
 use super::instances::Lanes;
 use super::readback::Held;
 use super::renew::OUTERMOST;
+use super::stands::{Restless, Stood};
 use crate::Value;
 use crate::column::{Column, Names};
 use crate::identity::Id;
@@ -242,6 +244,8 @@ pub(crate) struct Cells {
     ways: BTreeMap<Way, usize>,
     /// For the instance of a `for-each`, the element in each of its lanes; none in a free one.
     pub(super) elements: BTreeMap<usize, Vec<Option<Element>>>,
+    /// How these stood when the `for-each` ran last, as long as no lane of it has lost one since.
+    pub(super) arranged: BTreeMap<usize, Arranged>,
     /// The instances of each `for-each` over a pool on the GPU: the state of its elements lies there (SWAP-58).
     pub(super) on_the_gpu: BTreeSet<usize>,
     /// The cells of names, of `prev` and of the operators with state (STATE-02), and the value each `every-when`
@@ -275,6 +279,10 @@ pub(crate) struct Cells {
     pub(super) forced: BTreeMap<Key, Vec<bool>>,
     /// The highest generation of a place of a pool that fell away with a swap (SWAP-31).
     pub(super) dropped: u32,
+    /// What stands (`71-incremental`). It is no state: without it the next tick computes the same anew.
+    pub(super) stood: BTreeMap<Key, Stood>,
+    /// What was found changed each time.
+    pub(super) restless: BTreeMap<Key, Restless>,
 }
 
 /// Whether a context was entered since the body of an `every-when` ran in it, if it did (ENTER-08).
@@ -397,30 +405,44 @@ impl Cells {
     /// in the range, and all state of the instances that are called from there, however deep
     /// (RESET-02, RESET-03).
     pub(super) fn begin_anew(&mut self, instance: usize, range: Range<usize>, lanes: &[bool]) {
+        // Another version may ask which branches ran and which elements were there. That comes back only where all is
+        // computed again, so then nothing stands over a reset.
+        self.take_all_away(instance, range, lanes, self.keeps);
+    }
+
+    /// The same, and whether the lanes themselves end, with what stands in them (INCR-19).
+    fn take_all_away(&mut self, instance: usize, range: Range<usize>, lanes: &[bool], end: bool) {
         if !lanes.contains(&true) {
             return;
         }
-        let mut inside = vec![(instance, range, lanes.to_vec())];
-        while let Some((instance, range, lanes)) = inside.pop() {
+        let mut inside = vec![(instance, range, lanes.to_vec(), end)];
+        while let Some((instance, range, lanes, end)) = inside.pop() {
             let calls = self
                 .ways
                 .range((instance, range.start)..(instance, range.end));
             for (_, &callee) in calls {
-                let there = match self.elements.get_mut(&callee) {
-                    None => lanes.clone(),
+                let (there, end) = match self.elements.get_mut(&callee) {
+                    None => (lanes.clone(), end),
                     // All the elements that these lanes have (EACH-15).
                     Some(elements) => {
+                        self.arranged.remove(&callee);
                         let gone = |of: &mut Option<Element>| {
                             of.take_if(|element| lanes[element.around]).is_some()
                         };
-                        elements.iter_mut().map(gone).collect()
+                        (elements.iter_mut().map(gone).collect(), true)
                     }
                 };
                 if there.contains(&true) {
-                    inside.push((callee, 0..usize::MAX, there));
+                    inside.push((callee, 0..usize::MAX, there, end));
                 }
             }
-            self.take_away((instance, range.start)..(instance, range.end), &lanes);
+            let range = (instance, range.start)..(instance, range.end);
+            self.take_away(range.clone(), &lanes);
+            if end {
+                self.stood
+                    .extract_if(range, |_, stood| stood.ends_in(&lanes))
+                    .for_each(drop);
+            }
         }
     }
 
@@ -484,7 +506,33 @@ impl Cells {
         now: Vec<Element>,
         active: &[bool],
     ) -> (Vec<usize>, Vec<bool>) {
-        let held = self.elements.entry(instance).or_default();
+        self.lanes_of(instance, now, |of| active[of.around], usize::MAX)
+    }
+
+    /// The same where the elements have no state, so that only what stands in them would be lost: each lane has one of
+    /// these, as if nothing stood, and none is free. One that had a lane behind those takes it along to another.
+    pub(super) fn only_elements_of(
+        &mut self,
+        instance: usize,
+        now: Vec<Element>,
+    ) -> (Vec<usize>, Vec<bool>) {
+        let lanes = now.len();
+        self.lanes_of(instance, now, |_| true, lanes)
+    }
+
+    /// The elements of a `for-each`, in at most so many lanes. Those of before for which `ends` holds are gone if they
+    /// are not among them.
+    fn lanes_of(
+        &mut self,
+        instance: usize,
+        now: Vec<Element>,
+        ends: impl Fn(&Element) -> bool,
+        most: usize,
+    ) -> (Vec<usize>, Vec<bool>) {
+        #[cfg(test)]
+        tests::LOOKS.set(tests::LOOKS.get() + 1);
+        self.arranged.remove(&instance);
+        let mut held = self.elements.remove(&instance).unwrap_or_default();
         // Most elements come in the order of their lanes, as in the run before: those need no map.
         let mut lanes: Vec<Option<usize>> = Vec::with_capacity(now.len());
         let mut stays = vec![false; held.len()];
@@ -505,7 +553,7 @@ impl Cells {
             .enumerate()
             .filter(|&(lane, _)| !stays[lane])
         {
-            if let Some(element) = of.take_if(|element| active[element.around]) {
+            if let Some(element) = of.take_if(|element| ends(element)) {
                 before.insert(element, lane);
             }
         }
@@ -520,6 +568,19 @@ impl Cells {
         let mut gone = vec![false; held.len()];
         for &lane in before.values() {
             gone[lane] = true;
+        }
+        self.take_all_away(instance, 0..usize::MAX, &gone, true);
+        if held.len() > most {
+            let mut from: Vec<usize> = (0..most).collect();
+            let mut free = (0..most).filter(|&lane| held[lane].is_none());
+            let free: Vec<usize> = free.by_ref().collect();
+            let behind = lanes.iter_mut().flatten().filter(|lane| **lane >= most);
+            for (lane, free) in behind.zip(free) {
+                held[free] = held[*lane].take();
+                from[free] = std::mem::replace(lane, free);
+            }
+            self.move_lanes(instance, &from, held.len());
+            held.truncate(most);
         }
         let mut free = (0..held.len()).filter(|&lane| held[lane].is_none());
         let free: Vec<usize> = free.by_ref().take(now.len()).collect();
@@ -540,9 +601,39 @@ impl Cells {
                 })
             })
             .collect();
-        self.begin_anew(instance, 0..usize::MAX, &gone);
+        self.elements.insert(instance, held);
         self.grow(instance, new.len());
         (lanes, new)
+    }
+
+    /// Of the lanes of this instance of a `for-each` without state, and of all that is called from there, these stay, in
+    /// this order; there were so many.
+    fn move_lanes(&mut self, instance: usize, from: &[usize], many: usize) {
+        let mut to = vec![0; many];
+        for (lane, &from) in from.iter().enumerate() {
+            to[from] = lane;
+        }
+        let mut inside = vec![instance];
+        while let Some(instance) = inside.pop() {
+            let range = (instance, 0)..=(instance, usize::MAX);
+            for (_, &callee) in self.ways.range(range.clone()) {
+                let Some(elements) = self.elements.get_mut(&callee) else {
+                    inside.push(callee);
+                    continue;
+                };
+                self.arranged.remove(&callee);
+                for element in elements.iter_mut().flatten() {
+                    element.around = to[element.around];
+                }
+            }
+            for (_, stood) in self.stood.range_mut(range.clone()) {
+                stood.move_lanes(from);
+            }
+            for (_, bits) in self.branches.range_mut(range) {
+                let bit = |&lane: &usize| bits.get(lane).copied().unwrap_or_default();
+                *bits = from.iter().map(bit).collect();
+            }
+        }
     }
 
     /// Gives this instance of a `for-each` and all that is called from there this many lanes; the
@@ -648,8 +739,18 @@ impl Cells {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
+    use fugator::kernel::Blocks;
+    use fugator::{Outcome, Program, Recording, run_in_blocks};
+
     use super::*;
     use crate::column::Data;
+
+    thread_local! {
+        /// How often the lanes of elements were looked for on this thread.
+        pub(super) static LOOKS: Cell<usize> = const { Cell::new(0) };
+    }
 
     fn elements(keys: &[i32]) -> Vec<Element> {
         let of = |&key: &i32| Element {
@@ -658,6 +759,39 @@ mod tests {
             rank: 0,
         };
         keys.iter().map(of).collect()
+    }
+
+    /// EACH-21, EACH-26: as long as the keys are the same, the elements are, and nobody looks for their lanes. A
+    /// `reset-when` ends them.
+    #[test]
+    fn elements_that_are_the_same_keep_their_lanes() {
+        let ticks = 6;
+        for (each, looks) in [
+            ("(for-each [x same] (adds x))", 1),
+            ("(for-each [x same :key x] (adds x))", 1),
+            ("(for-each [x same :key (- late x)] (adds x))", 2),
+            // Other values with the same keys.
+            ("(for-each [x moved] (adds x))", 1),
+            ("(for-each [x same y moved :key x] (adds y))", 1),
+            ("(for-each [x moved :key x] (adds x))", ticks),
+            ("(for-each [x (append same moved) :key x] (adds x))", ticks),
+            ("(for-each [x (take same late)] (adds x))", 2),
+            ("(reset-when (= n 3) (for-each [x same] (adds x)))", 2),
+            ("(if (= n 3) [0] (for-each [x same] (adds x)))", 1),
+            // One look for all elements around it.
+            ("(for-each [x same] (sum (for-each [y same] (adds y))))", 2),
+        ] {
+            let text = format!(
+                "(defop adds [(x Int)] -> Int (let [h (+ (prev h 0) x)] h))
+                 (let [n (+ (prev n 0) 1) late (if (< n 4) 2 3) same [1 2 3]
+                       moved (for-each [x same] (+ x (* 10 n)))] {each})"
+            );
+            LOOKS.set(0);
+            let blocks = Blocks::default();
+            let outcome = run_in_blocks(&Program::new(&text), &Recording::ticks(ticks), blocks);
+            assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+            assert_eq!(LOOKS.get(), looks, "{text}");
+        }
     }
 
     /// EACH-16, EACH-18: the state of an element ends with it, and its lane is free for another;
@@ -682,6 +816,23 @@ mod tests {
         for tick in 9..99 {
             let (lanes, _) = cells.elements_of(1, elements(&[tick, tick + 1]), &[true]);
             assert!(lanes.iter().all(|&lane| lane < 3));
+        }
+    }
+
+    /// INCR-19: an element without state keeps what stands in it, and there are never more lanes than elements, so no
+    /// limit of the engine comes earlier.
+    #[test]
+    fn elements_without_state_have_as_many_lanes_as_there_are() {
+        let mut cells = Cells::default();
+        cells.only_elements_of(1, elements(&[1, 2, 3, 4, 5]));
+        for keys in [&[5, 1, 4][..], &[4, 6, 7, 5], &[4], &[], &[4, 5]] {
+            let before = cells.elements[&1].clone();
+            let (lanes, new) = cells.only_elements_of(1, elements(keys));
+            assert_eq!(cells.elements[&1].len(), keys.len());
+            for (element, lane) in elements(keys).into_iter().zip(lanes) {
+                assert_eq!(new[lane], !before.contains(&Some(element.clone())));
+                assert_eq!(cells.elements[&1][lane], Some(element));
+            }
         }
     }
 }

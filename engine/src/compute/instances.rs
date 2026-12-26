@@ -36,6 +36,11 @@ pub(super) const TOP: usize = 0;
 /// The first number of an instance without state.
 const STATELESS: usize = usize::MAX / 2 + 1;
 
+/// Whether an instance has its number for longer than a tick.
+pub(super) fn lasts(instance: usize) -> bool {
+    instance < STATELESS
+}
+
 /// For each lane of an instance, the lane of another one that it reads.
 pub(super) type Lanes = Rc<[usize]>;
 
@@ -64,6 +69,9 @@ pub(super) struct Frame {
     deep: usize,
     /// The first node of its code: the `defop`, the `fn`, the `for-each`, or 0 for the top level.
     base: usize,
+    /// The number of the expression that may stand and of which it computes a part ([`super::stands`]), 0 for
+    /// none.
+    made_for: usize,
     /// How many lanes it has.
     lanes: usize,
     /// Whether no state can arise in it.
@@ -104,6 +112,7 @@ impl Frame {
         Frame {
             deep: 0,
             base: 0,
+            made_for: 0,
             lanes: 1,
             stateless: false,
             on_the_gpu: false,
@@ -146,6 +155,15 @@ impl Frame {
 
     pub(super) fn is_stateless(&self) -> bool {
         self.stateless
+    }
+
+    /// Whether something can stand in it by itself (INCR-19, INCR-21).
+    pub(super) fn lets_stand(&self) -> bool {
+        !self.stateless && self.deep == 0
+    }
+
+    pub(super) fn made_for(&self) -> usize {
+        self.made_for
     }
 
     pub(super) fn branch(&self) -> Option<&Context> {
@@ -197,12 +215,13 @@ impl Frame {
     }
 
     /// The column takes over the lanes in which this one is computed.
-    pub(super) fn set(&mut self, node: usize, column: Column) {
+    pub(super) fn set(&mut self, node: usize, column: impl Into<Rc<Column>>) {
+        let column = column.into();
         match &mut self.columns[node - self.base] {
-            place @ None => *place = Some(Rc::new(column)),
+            place @ None => *place = Some(column),
             place => {
                 let mut old = place.take().map(Rc::unwrap_or_clone);
-                Column::keep(&mut old, column);
+                Column::keep(&mut old, Rc::unwrap_or_clone(column));
                 *place = old.map(Rc::new);
             }
         }
@@ -254,6 +273,12 @@ impl Frames {
 
     pub(super) fn len(&self) -> usize {
         self.len
+    }
+
+    /// Whether this tick has made the instance.
+    pub(super) fn has(&self, instance: usize) -> bool {
+        let (of, k) = Frames::place(instance);
+        self.of[of].get(k).is_some_and(Option::is_some)
     }
 
     pub(super) fn get_mut(&mut self, instance: &usize) -> Option<&mut Frame> {
@@ -410,7 +435,7 @@ impl<'t> Walk<'t, '_, '_> {
         &mut self,
         at: Key,
         of: Callee,
-        given: Vec<Column>,
+        given: Vec<impl Into<Rc<Column>>>,
         active: &[bool],
     ) -> Result<usize, &'static str> {
         let callee = match self.called.get(&at) {
@@ -450,14 +475,15 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// Gives an instance the values of its parameters.
-    pub(super) fn give(&mut self, callee: usize, given: Vec<Column>) {
+    pub(super) fn give(&mut self, callee: usize, given: Vec<impl Into<Rc<Column>>>) {
         let params = self.params(self.frames[&callee].base);
         let frame = self.frames.get_mut(&callee).expect("it computes");
         for (column, param) in given.into_iter().zip(params) {
+            let column: Rc<Column> = column.into();
             // The cell of a parameter belongs to the instance and runs with it (DEFOP-03), that of
             // a binder of a `for-each` to the element (EACH-13).
             if let Some(name) = self.scoped.cell_of(param).filter(|_| !frame.stateless) {
-                self.written.push(((callee, name), column.clone()));
+                self.written.push(((callee, name), Column::clone(&column)));
             }
             frame.set(param, column);
         }
@@ -616,6 +642,7 @@ impl<'t> Walk<'t, '_, '_> {
         let frame = Frame {
             deep,
             base,
+            made_for: self.opens.now(),
             lanes,
             stateless,
             on_the_gpu: self.is_on_the_gpu(at),
