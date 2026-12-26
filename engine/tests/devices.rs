@@ -5,6 +5,10 @@
 
 #[path = "devices/files.rs"]
 mod files;
+#[path = "devices/keys.rs"]
+mod keys;
+#[path = "devices/serial.rs"]
+mod serial;
 
 use std::net::UdpSocket;
 use std::ops::ControlFlow;
@@ -36,6 +40,8 @@ struct Rehearsed {
     refused: Vec<(String, &'static str)>,
     /// The addresses of the messages that no entry took.
     missed: Vec<String>,
+    /// The lines that the entries of a `Serial` did not take.
+    left_out: Vec<String>,
     opened: Vec<Vec<Peripheral>>,
     /// For each tick of `show` where the lamps stand.
     lights: Vec<Vec<(String, Levels)>>,
@@ -66,6 +72,10 @@ impl Host for Rehearsed {
 
     fn passes_by(&mut self, _: &str, message: &Message) {
         self.missed.push(message.address.clone());
+    }
+
+    fn leaves_out(&mut self, _: &str, line: &str) {
+        self.left_out.push(line.to_string());
     }
 
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
@@ -469,6 +479,41 @@ fn days_and_times_come_in() {
     }
 }
 
+/// TIME-34: where a clock is set back it shows an hour twice, and where it is set forward it jumps over one. A line
+/// names each point, also the second of two and where the change lies in the middle of a second.
+#[test]
+fn a_point_beside_a_change_of_the_clocks_comes_in() {
+    for fraction in ["", ".1", ".5"] {
+        let clock = format!(
+            "wall-clock 2026-10-25T00:30+02:00, 2026-10-25T02:00:00{fraction}+01:00, 2027-03-28T03:00:00{fraction}+02:00"
+        );
+        let clock = (0, Incoming::Line(clock));
+        let mut before: Option<Rehearsed> = None;
+        // From an hour before each change to two hours behind it, each to a fraction of a second.
+        let near = |change: f64| (-4..8).map(move |quarter| change + 900.0 * f64::from(quarter));
+        for point in near(1_792_890_000.25).chain(near(1_806_195_600.75)) {
+            let come = vec![
+                clock.clone(),
+                (1, message("/wann", &[Argument::Double(point)])),
+            ];
+            let host = played(TIMES, 4, come);
+            assert!(
+                host.refused.is_empty() && host.taken.lines().count() == 2,
+                "{point}"
+            );
+            assert!(
+                same(&host.ticks, &rehearsed(TIMES, &host)),
+                "{}",
+                host.taken
+            );
+            if let Some(before) = before {
+                assert!(!same(&host.ticks, &before.ticks), "{point}");
+            }
+            before = Some(host);
+        }
+    }
+}
+
 /// TIME-33: only with the time zone of the computer does a program name a point of the wall clock. Where no line has
 /// said it, the program goes on without the message.
 #[test]
@@ -725,33 +770,22 @@ fn a_device_that_goes_is_gone_in_the_recording() {
     assert_ne!(values(2), values(1));
 }
 
-/// NR-218: no text says whether an output falls to its start value where the program itself calls it `level`, `held` or
-/// `audio`, or whether what came in at its `notes` is let go. So the program does not hear that such a device goes, but
-/// for one that has not delivered anything yet.
+/// GONE-01: an output that the program names itself keeps its last value when its device goes, whatever it is called.
 #[test]
-fn a_device_goes_where_the_text_says_what_it_delivers_last() {
-    let refused = |output: &str, incoming: &[(u64, Incoming)]| {
-        let of =
-            format!("(OscIn s :port 9000 :out [(zahl Float :init 0.0) {output}])\n(port s zahl)");
-        let host = played(&of, 5, incoming.to_vec());
-        assert!(same(&host.ticks, &rehearsed(&of, &host)), "{of}");
-        host.refused
-    };
-    let number = |at: &str| (1, message(at, &floats(&[0.5])));
+fn an_output_that_the_program_names_keeps_its_value() {
     let gone = (3, Incoming::Gone("s".into()));
-    for name in ["level", "held", "audio", "notes"] {
-        let output = format!("({name} (Events Float))");
-        let at = format!("/{name}");
-        assert!(
-            refused(&output, std::slice::from_ref(&gone)).is_empty(),
-            "{name}"
-        );
-        let of = refused(&output, &[number(&at), gone.clone()]);
-        assert_eq!(of.len(), 1, "{name}");
-        assert!(of[0].1.contains("NR-218"), "{of:?}");
-        // What came in at `notes` counts, and of the others the name.
-        let of = refused(&output, &[number("/zahl"), gone.clone()]);
-        assert_eq!(of.is_empty(), name == "notes", "{name}");
+    for declared in ["Float :init 0.0", "(Events Float)"] {
+        let ticks = |name: &str| {
+            let of = format!("(OscIn s :port 9000 :out [({name} {declared})])\n(port s {name})");
+            let number = (1, message(&format!("/{name}"), &floats(&[0.5])));
+            let host = played(&of, 5, vec![number, gone.clone()]);
+            assert_eq!(host.refused, [], "{of}");
+            assert!(same(&host.ticks, &rehearsed(&of, &host)), "{of}");
+            host.ticks
+        };
+        for name in ["level", "held", "audio", "notes"] {
+            assert!(same(&ticks(name), &ticks("zahl")), "{name} {declared}");
+        }
     }
 }
 
@@ -1215,6 +1249,16 @@ fn performed(
     text: &str,
     ticks: usize,
     changes: Vec<Changed>,
+    hears: impl FnMut(&Told),
+) -> Vec<Told> {
+    performed_as(&project(text), ticks, changes, hears)
+}
+
+/// Performs a project on the network for so many ticks, and gives what was told.
+fn performed_as(
+    project: &Project,
+    ticks: usize,
+    changes: Vec<Changed>,
     mut hears: impl FnMut(&Told),
 ) -> Vec<Told> {
     let (_send, lines) = channel();
@@ -1233,8 +1277,7 @@ fn performed(
         told.push(of);
         Ok(())
     };
-    let project = project(text);
-    perform(&project, &performance, None, in_short, None, &mut hear).unwrap();
+    perform(project, &performance, None, in_short, None, &mut hear).unwrap();
     told
 }
 
@@ -1353,7 +1396,6 @@ fn a_program_goes_on_without_its_devices() {
         "(DmxOut s :universe 0 :in [])\n1",
         "(DmxOut s :universe 1 :address \"nirgends\" :in [])\n1",
         "(DmxOut s :universe 1 :address 7 :in [])\n1",
-        "(DmxOut s :universe 1 :protocol :dali :in [])\n1",
         "(OscOut s :address \"nirgends\" :port 9000)\n1",
         "(OscOut s :address \"127.0.0.1\" :port 0)\n1",
         "(Serial s :device \"COM3\" :out [])\n1",

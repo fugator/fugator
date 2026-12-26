@@ -16,7 +16,7 @@ use crate::calls::LARGE;
 use crate::device::{
     self, CONTENT, Declaration, FALLBACK, HEARD, Kind, Ports, SAMPLES, Shows, Sink, Sounding, THERE,
 };
-use crate::effect::{BUILT_IN, Goal, SIGNATURES, head_of};
+use crate::effect::{Goal, SIGNATURES, head_of};
 use crate::leaf::{self, Kind as Leaf};
 use crate::library::Vector;
 use crate::medium::Look;
@@ -31,8 +31,6 @@ const FALLBACKS: &str = "fallback";
 pub(crate) const SOUND_TYPES: &str = "sound-types";
 /// The box of the model at whether an output for a picture is there.
 const OUTPUT_STATUS: &str = "output-status";
-/// The question whether a declaration may have a name that the language gives something else.
-const TAKEN_NAMES: &str = "NR-156";
 
 /// The types that one argument of a message fills (DEVICE-08).
 const OF_ONE_ARGUMENT: [&str; 4] = ["Float", "Int", "Bool", "String"];
@@ -92,10 +90,10 @@ impl<'a> Walk<'_, 'a> {
             || part::of_declaration(head).is_some();
         if head == "Venue" {
             let is_known = self.name(name).is_some() && self.names_only_outputs(rest);
-            return self.declare_as(tree.text(name), top, is_known);
+            return self.declare_as(tree.text(name), is_known);
         }
         let is_known = is_known && self.name(name).is_some() && tree.pairs(rest).is_some();
-        self.declare_as(tree.text(name), top, is_known);
+        self.declare_as(tree.text(name), is_known);
     }
 
     /// The same for what a `Venue` names beside its outputs: nobody knows what that is.
@@ -106,15 +104,12 @@ impl<'a> Walk<'_, 'a> {
             if let Some(&name) = tree.children(inner).get(1)
                 && head.is_some_and(is_a_declaration)
             {
-                self.declare_as(tree.text(name), inner, false);
+                self.declare_as(tree.text(name), false);
             }
         }
     }
 
-    fn declare_as(&mut self, name: String, node: usize, is_known: bool) {
-        if name == "main" || BUILT_IN.contains(&name.as_str()) {
-            self.open_at(node, TAKEN_NAMES);
-        }
+    fn declare_as(&mut self, name: String, is_known: bool) {
         let declared = &mut self.out.outside.declared;
         declared.entry(name).or_insert(is_known);
     }
@@ -218,7 +213,7 @@ impl<'a> Walk<'_, 'a> {
     }
 
     /// Notes the outputs for a picture: those that each `Venue` with a name names, without one `main` (DEVICE-72,
-    /// DEVICE-73).
+    /// DEVICE-73). A device of such a name, which it may not have (ISLAND-15), is not meant by it.
     pub(super) fn pictures(&mut self) {
         let tree = self.tree;
         let mut names: Vec<&str> = Vec::new();
@@ -241,11 +236,13 @@ impl<'a> Walk<'_, 'a> {
             names.push("main");
         }
         for name in names {
-            if self.out.outside.sink(name).is_none() {
-                self.out.outside.sinks.push(Sink {
+            let shows = Shows::Picture;
+            match self.out.outside.sink(name) {
+                Some(sink) => self.out.outside.sinks[sink].shows = shows,
+                None => self.out.outside.sinks.push(Sink {
                     name: name.to_string(),
-                    shows: Shows::Picture,
-                });
+                    shows,
+                }),
             }
         }
     }
@@ -456,6 +453,14 @@ impl<'a> Walk<'_, 'a> {
             if channels.is_some_and(|channels| ![1.0, 2.0].contains(&channels)) {
                 found.push(("E-GERAET-02", of.node));
             }
+            // LIGHT-07.
+            let protocol = of.option(":protocol").filter(|_| of.kind.name == "DmxOut");
+            let is_one = |node: usize| matches!(tree.leaf(node), Some("_" | ":sacn" | ":art-net"));
+            found.extend(
+                protocol
+                    .filter(|&node| !is_one(node))
+                    .map(|node| ("E-GERAET-02", node)),
+            );
             self.entries_of_a_device(of, &mut found);
         }
         self.files(&devices, &mut found);
@@ -520,10 +525,9 @@ impl<'a> Walk<'_, 'a> {
             if !self.fits_an_entry_of(of, entry) && !self.holds_a_hole(entry.of) {
                 found.push(("E-GERAET-02", entry.node));
             }
-            if of.kind.ports == Ports::Words {
-                continue;
-            }
-            if self.has_a_list_before_a_field(entry.of, &mut Vec::new()) {
+            if of.kind.ports != Ports::Words
+                && self.has_a_list_before_a_field(entry.of, &mut Vec::new())
+            {
                 found.push(("E-GERAET-02", entry.node));
             }
             // DEVICE-17.
@@ -662,11 +666,12 @@ impl<'a> Walk<'_, 'a> {
         })
     }
 
-    /// The types in the payloads of all the cases of an enum of the program, as they are written.
+    /// The types in the payloads of the cases of an enum of the program, as they are written, in any order.
     fn payloads(&self, name: &str) -> Option<Vec<usize>> {
         self.first_of(name, Sort::Enum, |node| {
             let written = self.tree.enum_parts(self.tree.children(node))?;
-            let parts = written.parts.iter().flat_map(|(_, parts)| parts);
+            let last = self.last_of_each_name(&written);
+            let parts = last.values().flat_map(|&case| &written.parts[case].1);
             Some(parts.map(|&part| self.payload_part(part)).collect())
         })
     }
@@ -882,7 +887,7 @@ impl<'a> Walk<'_, 'a> {
 /// Whether the head of a call is that of a declaration (TICK-05), also behind the prefix of a module.
 pub(super) fn is_a_declaration(head: &str) -> bool {
     let own = head.rsplit('/').next().unwrap_or(head);
-    own.starts_with(char::is_uppercase)
+    leaf::begins_with_a_capital(own)
 }
 
 /// Whether the library gives this name a type that is no record and no enum, beside those of the calendar.

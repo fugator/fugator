@@ -1,5 +1,6 @@
 //! The window itself, as the system gives it: it hands on what happens there to the desk, and draws what the desk shows.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,10 +11,13 @@ use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::keyboard::{Key, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
 use fugator::Size;
 use fugator::files::Record;
+use fugator::graph::beside;
+use fugator::keys::Stroke;
 
 use crate::areas::Areas;
 use crate::desk::{Asked, Desk};
@@ -21,13 +25,16 @@ use crate::kept::{Kept, on_this_computer};
 use crate::paint::{Painter, Target, is_lost};
 use crate::performer::{Call, News, Parts, Performer};
 use crate::start::{Start, is_program};
-use crate::{fonts, report};
+use crate::{fonts, keys, report};
 
 /// How large the window is at first, in points.
 const SIZE: LogicalSize<f64> = LogicalSize::new(1280.0, 720.0);
 
-/// How long it waits before it looks for a GPU again after one went.
+/// How long it waits before it looks for a GPU again after one went, or for the screen after that took no frame.
 const PAUSE: Duration = Duration::from_millis(500);
+
+/// How long it waits for a GPU that still draws the last frame, before it looks what else there is to do.
+const MOMENT: Duration = Duration::from_millis(50);
 
 /// How long the window waits for the GPU that it lost, before it takes any other. A driver that starts anew needs a
 /// moment, and the next one may be made of software, with which the window would stay.
@@ -86,6 +93,8 @@ pub fn show(wish: Wish, parts: Parts) -> Result<(), String> {
         areas: kept.areas(),
         kept,
         dropped: Vec::new(),
+        modifiers: ModifiersState::empty(),
+        held_before: HashSet::new(),
         fonts,
         window: None,
         drawing: None,
@@ -126,6 +135,10 @@ struct Shell {
     kept: Kept,
     /// The files that were dropped on the window just now.
     dropped: Vec<PathBuf>,
+    /// Which of Control, Alt and their like are held.
+    modifiers: ModifiersState,
+    /// The keys that were held already when the window came to the front, and are still.
+    held_before: HashSet<PhysicalKey>,
     fonts: FontDefinitions,
     /// None before the system has given one.
     window: Option<Arc<Window>>,
@@ -313,7 +326,8 @@ impl Shell {
         self.hears();
         let performer = performer?;
         let name = call.program.file_name().unwrap_or_default();
-        let desk = Desk::new(name.to_string_lossy().into_owned(), call.size);
+        let mut desk = Desk::new(name.to_string_lossy().into_owned(), call.size);
+        desk.keeps_places_in(beside(&call.program));
         self.stage = Some(Stage { desk, performer });
         self.start.trouble(None);
         self.is_named();
@@ -354,7 +368,15 @@ impl Shell {
         let Some(drawing) = &mut self.drawing else {
             return;
         };
-        if let Some(Stage { desk, performer }) = &mut self.stage
+        // A GPU that is slow, as one made of software, gets no more to do than it can show. What one does with the mouse
+        // and the keys does not wait for it, so the desk goes on also where it takes no frame yet.
+        let is_busy = drawing.painter.is_busy(MOMENT);
+        let frame = match is_busy {
+            true => None,
+            false => drawing.frame(),
+        };
+        if frame.is_some()
+            && let Some(Stage { desk, performer }) = &mut self.stage
             && let Some(latest) = performer.latest()
         {
             desk.takes(&latest);
@@ -373,7 +395,7 @@ impl Shell {
         // Not only when the window is closed, as it could end otherwise.
         self.kept.keep(&self.areas, &drawing.context);
         let mut leaves = false;
-        if let Some(Stage { desk, performer }) = &mut self.stage {
+        if let Some(Stage { performer, .. }) = &mut self.stage {
             for of in asked {
                 match of {
                     Asked::Line(line) => performer.send(line),
@@ -381,10 +403,6 @@ impl Shell {
                     Asked::Again => performer.again(),
                     Asked::Programs => leaves = true,
                 }
-            }
-            if self.is_alone != desk.is_alone() {
-                self.is_alone = desk.is_alone();
-                window.set_fullscreen(self.is_alone.then_some(Fullscreen::Borderless(None)));
             }
         }
         drawing
@@ -395,7 +413,7 @@ impl Shell {
         let pixels_per_point = output.pixels_per_point;
         let primitives = drawing.context.tessellate(output.shapes, pixels_per_point);
         drawing.painter.take(&mut output.textures_delta);
-        if let Some(frame) = drawing.frame() {
+        if let Some(frame) = frame {
             let view = frame.texture.create_view(&Default::default());
             let target = Target {
                 view: &view,
@@ -405,8 +423,18 @@ impl Shell {
             drawing.painter.paint(target, &primitives);
             window.pre_present_notify();
             drawing.painter.present(frame);
+        } else {
+            let pause = if is_busy { Duration::ZERO } else { PAUSE };
+            self.next = Instant::now().checked_add(pause);
         }
         drawing.painter.let_go(&mut output.textures_delta);
+        // The frame has the size that the window had until now.
+        if let Some(Stage { desk, .. }) = &self.stage
+            && self.is_alone != desk.is_alone()
+        {
+            self.is_alone = desk.is_alone();
+            window.set_fullscreen(self.is_alone.then_some(Fullscreen::Borderless(None)));
+        }
         if leaves {
             self.stage = None;
             self.is_named();
@@ -495,6 +523,57 @@ impl Shell {
         }
     }
 
+    /// Lets the program hear what happens to a key, and says whether that is for the program alone: else a space would
+    /// also press a button that has the focus.
+    fn strikes(&mut self, event: &WindowEvent) -> bool {
+        if let WindowEvent::ModifiersChanged(now) = event {
+            self.modifiers = now.state();
+        }
+        // Here an X server says of the first repeat of such a key that it is pressed.
+        let is_held_before = match event {
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } => match (event.state.is_pressed(), is_synthetic) {
+                (true, true) => {
+                    self.held_before.insert(event.physical_key);
+                    true
+                }
+                (true, false) => self.held_before.contains(&event.physical_key),
+                (false, _) => self.held_before.remove(&event.physical_key),
+            },
+            _ => false,
+        };
+        let Some(Stage { desk, performer }) = &self.stage else {
+            return false;
+        };
+        match event {
+            // What happens to the keys now another window hears.
+            WindowEvent::Focused(false) => {
+                performer.is_struck(Stroke::Away);
+                false
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                let stroke = keys::stroke(event, self.modifiers);
+                if !event.state.is_pressed() {
+                    performer.is_struck(stroke);
+                    return false;
+                }
+                let is_for_the_window = match event.logical_key {
+                    Key::Named(NamedKey::F11) => true,
+                    Key::Named(NamedKey::Escape) => desk.is_alone(),
+                    _ => false,
+                };
+                let drawing = self.drawing.as_ref();
+                let is_typed = drawing.is_some_and(|of| of.context.text_edit_focused());
+                // One that was held before was not pressed for this window.
+                !(is_held_before || is_for_the_window || is_typed) && performer.is_struck(stroke)
+            }
+            _ => false,
+        }
+    }
+
     fn opens_a_gpu(&mut self, window: &Arc<Window>) -> Result<(), String> {
         let lost = self.lost.as_ref();
         let lost = lost.filter(|(_, since)| since.elapsed() < PATIENCE);
@@ -548,6 +627,9 @@ impl ApplicationHandler<()> for Shell {
         let Some(window) = self.window.clone() else {
             return;
         };
+        if self.strikes(&event) {
+            return;
+        }
         let drawing = self.drawing.as_mut();
         let answer = drawing.map(|of| of.input.on_window_event(&window, &event));
         match event {

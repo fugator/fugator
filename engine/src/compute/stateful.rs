@@ -15,16 +15,13 @@ use super::mixing::{Mixer, Way};
 use super::retain::there;
 use super::{Walk, both};
 use crate::check::{LARGE_TYPES, NON_FINITE};
-use crate::column::{Column, Data, Lists, Names, Of, Piece, Raster};
+use crate::column::{Column, Data, Lists, Mask, Names, Of, Piece, Raster};
 use crate::effect::SIGNATURES;
 use crate::exact;
-use crate::part::FAULT;
 use crate::scope::{Declared, RASTER_SIGNATURES};
 use crate::stateful::Stateful;
 use crate::time::{self, LONG};
 
-/// Whether `changed?` and `debounce` go over a value that holds one on the GPU, is an open question.
-const HOLDS_ONE_ON_THE_GPU: &str = "NR-121";
 /// In a body on the GPU the text does not show whether that value comes from outside as one on the GPU, or whether the
 /// body has read it as its number (GPU-79, #694).
 const HELD: &str = "what a compared value holds";
@@ -46,7 +43,7 @@ impl Walk<'_, '_, '_> {
         of: Stateful,
         args: &[usize],
         (branch, reader): (Option<usize>, Option<usize>),
-        active: Vec<bool>,
+        mut active: Mask,
     ) -> Result<Column, &'static str> {
         if of.compares_lists() {
             return self.compute_compared(at, of);
@@ -60,7 +57,7 @@ impl Walk<'_, '_, '_> {
         let before = self.cells.values.get(&at).cloned();
         let ran = |lane: usize| before.as_ref().is_some_and(|cell| cell.active[lane]);
         let ran: Vec<bool> = (0..active.len()).map(ran).collect();
-        let before = before.map(|cell| cell.data);
+        let before = before.map(|cell| cell.data.clone());
         let lanes = || 0..active.len();
         let (data, held) = match of {
             Stateful::Rising | Stateful::Falling | Stateful::Became => {
@@ -115,6 +112,11 @@ impl Walk<'_, '_, '_> {
             }
             Stateful::Smooth => {
                 let value = self.compute_smooth(at, args, &active)?;
+                // Where nothing comes out, its cell stays as it is (FAIL-07).
+                if let Some(failed) = &self.failed {
+                    let there = active.iter().zip(failed);
+                    active = there.map(|(&on, why)| on && why.is_none()).collect();
+                }
                 // The next tick goes on from what this one gives, and so from a value of the GPU in its format.
                 let value = self.in_its_format(at, Column::new(value, active.clone()))?;
                 (value.data.clone(), value.data)
@@ -135,7 +137,7 @@ impl Walk<'_, '_, '_> {
         };
         // Also what the cell has gathered in the ticks before.
         self.more_elements(held.entries(true))?;
-        self.written.push((at, Column::new(held, active.clone())));
+        self.write(at, Column::new(held, active.clone()));
         Ok(Column::new(data, active))
     }
 
@@ -155,18 +157,12 @@ impl Walk<'_, '_, '_> {
             Data::Pool(pools) => lanes.iter().any(|&lane| pools.kinds[lane].on_the_gpu),
             _ => matches!(of, Some(Declared::Raster(..))),
         };
-        // The model does not see the rasters in what a `draw` gives.
-        let is_of_a_draw = |data: &Data, _: &[usize], _: Option<&_>| match data {
-            Data::Record(of) => of.names().of == Of::Rasters,
-            _ => false,
-        };
         let is_a_pool = |data: &Data, _: &[usize], _: Option<&_>| matches!(data, Data::Pool(_));
         match data {
             Data::Events(_) => Err(SIGNATURES),
             _ if of == Stateful::History => Ok(()),
             Data::Raster(_) => Err(RASTER_SIGNATURES),
-            _ if data.any_within(&lanes, None, types, &is_of_a_draw) => Err(FAULT),
-            _ if data.any_within(&lanes, None, types, &is_there) => Err(HOLDS_ONE_ON_THE_GPU),
+            _ if data.any_within(&lanes, None, types, &is_there) => Err(RASTER_SIGNATURES),
             // A single value on the GPU is known by its type alone.
             _ => match self.typed.compared.get(&id) {
                 _ if lanes.is_empty() => Ok(()),
@@ -182,7 +178,7 @@ impl Walk<'_, '_, '_> {
                     }
                     of if !data.any_within(&lanes, Some(&of), types, &is_there) => Ok(()),
                     _ if on_the_gpu => Err(HELD),
-                    _ => Err(HOLDS_ONE_ON_THE_GPU),
+                    _ => Err(RASTER_SIGNATURES),
                 },
             },
         }
@@ -291,6 +287,7 @@ impl Walk<'_, '_, '_> {
         let data = match &value.data {
             Data::Raster(now) => {
                 let mut rasters: Vec<Raster> = now.clone();
+                let goes = self.of_one_size(&args, &goes);
                 for lane in (0..active.len()).filter(|&lane| goes[lane]) {
                     rasters[lane] = self.raster_over(&texel, &args, lane)?;
                 }

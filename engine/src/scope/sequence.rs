@@ -73,6 +73,8 @@ pub(crate) struct Sequences {
     /// For each `let` and each `match` through which a sequence goes, the names that it holds (STEP-22): the leaf
     /// and the expression of each, which for a name in a pattern is the leaf.
     names: HashMap<usize, Vec<(usize, usize)>>,
+    /// What a sequence asks although nobody knows what it would be as a step.
+    unknown: HashSet<usize>,
 }
 
 /// What a sequence asks when it comes to a form, and the ways on from there, each as its steps (STEP-05).
@@ -112,9 +114,14 @@ impl Sequences {
 
     /// Whether the sequence computes this expression by itself: an action, a step in which it stands, or what it
     /// asks.
-    fn is_computed(&self, node: usize) -> bool {
+    pub(crate) fn is_computed(&self, node: usize) -> bool {
         self.what(node)
             .is_some_and(|what| !matches!(what, What::Together | What::Through))
+    }
+
+    /// Behind this node and before that one, each expression that a sequence computes as a whole.
+    pub(crate) fn computed_in(&self, node: usize, end: usize) -> impl Iterator<Item = usize> {
+        (node + 1..end).filter(|&node| self.is_computed(node))
     }
 
     /// The context in which this node stands: what a sequence comes to is one of its own (STEP-37).
@@ -507,6 +514,9 @@ impl Scoped {
                 }
             }
             let steps = self.steps_in(tree, items, &what);
+            let asked = steps.iter().filter(|(_, of)| *of == What::Asked);
+            let unknown = asked.filter(|(at, _)| what[at] == What::Unknown);
+            out.unknown.extend(unknown.map(|&(at, _)| at));
             out.what.extend(steps.iter().copied());
             out.all.push(Sequence { node, steps });
         }
@@ -675,6 +685,53 @@ impl Scoped {
             }
             What::Through | What::Together => None,
         })
+    }
+
+    /// What can keep a sequence for ever that comes to it, where `never` says it of each step, what is like a hole among
+    /// them (STEP-59): behind a hole it does not go on either (STEP-58).
+    pub(crate) fn staying(&self, never: HashMap<usize, bool>) -> HashSet<usize> {
+        let never = never.into_iter().filter(|&(_, never)| never);
+        let steps = never.map(|(step, _)| step);
+        steps
+            .chain(self.sequences.unknown.iter().copied())
+            .collect()
+    }
+
+    /// Whether a sequence can come to the end of these steps, one after the other, from those among them that it stands
+    /// in (STEP-59); `stays` are those that can keep it for ever.
+    pub(crate) fn may_end(
+        &self,
+        tree: &Tree<'_>,
+        way: &[usize],
+        running: &[usize],
+        stays: &HashSet<usize>,
+    ) -> bool {
+        let is_kept = |steps: &[usize]| steps.iter().any(|step| stays.contains(step));
+        let is_in = |step: usize| running.iter().any(|k| (step..self.ends[step]).contains(k));
+        let mut way = way.to_vec();
+        loop {
+            let at = way.iter().position(|&step| is_in(step));
+            let at = at.expect("it stands in one of them");
+            let step = way[at];
+            if is_kept(&way[at + 1..]) {
+                return false;
+            }
+            if running.contains(&step) {
+                return !stays.contains(&step);
+            }
+            let ways = self.ways(tree, step).expect("a form with ways on");
+            // Also before what lacks its value (STEP-30).
+            if let Some(k) = ways.asked.iter().position(|k| running.contains(k)) {
+                return !is_kept(&ways.asked[k..]) && !ways.on.iter().all(|way| is_kept(way));
+            }
+            if matches!(self.roles[step], Role::Repeat { times: None, .. }) {
+                return false;
+            }
+            let mut on = ways.on.into_iter();
+            way = on
+                .find(|way| way.iter().any(|&step| is_in(step)))
+                .expect("it stands on one of the ways");
+        }
     }
 
     /// Whether a form asks here a waiting step, or a hole, which may become one.

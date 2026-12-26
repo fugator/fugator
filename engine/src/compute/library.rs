@@ -52,22 +52,9 @@ pub(super) fn apply(head: Head, args: &[&Column]) -> Data {
         },
         Head::Mix | Head::Lerp => mixed(args),
         // STATE-36 to STATE-39, each step rounded.
-        Head::EaseIn => Data::Float(floats(args[0], |x| {
-            let x = within_one(x);
-            x * x
-        })),
-        Head::EaseOut => Data::Float(floats(args[0], |x| {
-            let x = within_one(x);
-            x * (2.0 - x)
-        })),
-        Head::EaseInOut => Data::Float(floats(args[0], |x| {
-            let x = within_one(x);
-            let rest = 1.0 - x;
-            match x < 0.5 {
-                true => 2.0 * (x * x),
-                false => 1.0 - 2.0 * (rest * rest),
-            }
-        })),
+        Head::EaseIn => Data::Float(floats(args[0], ease_in)),
+        Head::EaseOut => Data::Float(floats(args[0], ease_out)),
+        Head::EaseInOut => Data::Float(floats(args[0], ease_in_out)),
         // MATH-09 to MATH-19: each rounded exactly (NUM-20).
         Head::Sin => Data::Float(floats(args[0], exact::sin)),
         Head::Cos => Data::Float(floats(args[0], exact::cos)),
@@ -106,6 +93,25 @@ pub(super) fn noises(at: &[&Column], seeds: &Column) -> Vec<f32> {
             .map(|(k, &seed)| noise([x[k], y[k], z[k]], seed))
             .collect(),
         _ => unreachable!("a place has two components or three"),
+    }
+}
+
+pub(super) fn ease_in(x: f32) -> f32 {
+    let x = within_one(x);
+    x * x
+}
+
+pub(super) fn ease_out(x: f32) -> f32 {
+    let x = within_one(x);
+    x * (2.0 - x)
+}
+
+pub(super) fn ease_in_out(x: f32) -> f32 {
+    let x = within_one(x);
+    let rest = 1.0 - x;
+    match x < 0.5 {
+        true => 2.0 * (x * x),
+        false => 1.0 - 2.0 * (rest * rest),
     }
 }
 
@@ -169,12 +175,13 @@ fn floats<R>(arg: &Column, operation: impl Fn(f32) -> R) -> Vec<R> {
 /// `mix` is `lerp` (LIB-29), and that is `(+ (* (- 1.0 w) a) (* w b))`, each step rounded
 /// (FADE-18).
 fn mixed(args: &[&Column]) -> Data {
-    let (Data::Float(a), Data::Float(b), Data::Float(w)) =
-        (&args[0].data, &args[1].data, &args[2].data)
-    else {
-        unreachable!("the checker gives mix three Float")
+    // Of a number whose type a hole leaves open the program makes an `Int` (TYPE-39), but only a `Float` mixes.
+    let numbers = |arg: &Column| match &arg.data {
+        Data::Int(of) => of.iter().map(|&x| x as f32).collect(),
+        _ => floats(arg, |x| x),
     };
-    let first = zip(w, a, |w, a| (1.0 - w) * a);
-    let second = zip(w, b, |w, b| w * b);
+    let [a, b, w] = [args[0], args[1], args[2]].map(numbers);
+    let first = zip(&w, &a, |w, a| (1.0 - w) * a);
+    let second = zip(&w, &b, |w, b| w * b);
     Data::Float(zip(&first, &second, |a, b| a + b))
 }

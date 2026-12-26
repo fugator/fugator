@@ -2,11 +2,12 @@
 //! with cells of its own (DEFOP-03). The call of a method computes the body that the instance for
 //! its type gives it (IFACE-11). A call with a raster lifts it (RASTER-31, `compute/raster.rs`).
 
+use super::Walk;
 use super::cells::Key;
 use super::instances::{Callee, Types};
-use super::{Task, Walk};
-use crate::column::Data;
-use crate::part::FAULT;
+use crate::Lack;
+use crate::column::{Column, Data, Mask};
+use crate::part::{FAULT, HOLES};
 use crate::scope::Declared;
 
 impl<'t> Walk<'t, '_, '_> {
@@ -19,6 +20,19 @@ impl<'t> Walk<'t, '_, '_> {
         defop: usize,
     ) -> Result<(usize, Types), &'static str> {
         self.operator_of(node, defop, |of| self.stands_for(instance, of))
+    }
+
+    /// Whether it is a call of a method, or its bare name, of which no type says yet which instance is meant: a hole
+    /// leaves it open, and it has no value (HOLE-01).
+    pub(super) fn lacks_its_instance(&self, at: Key, defop: usize) -> bool {
+        self.scoped.defops[defop].method.is_some() && self.operator_at(at, defop).is_err()
+    }
+
+    pub(super) fn compute_call(&mut self, at: Key, active: Mask) -> Column {
+        match self.called(at) {
+            Some(_) => self.compute_called(at, active),
+            None => self.fails(&active, &Lack::hole()),
+        }
     }
 
     /// The same where this says what the types stand for that the call fixed.
@@ -37,9 +51,9 @@ impl<'t> Walk<'t, '_, '_> {
         if of.method.is_none() {
             return Ok((of.node, types));
         }
-        // Without an instance the checker has a finding or knows no type.
+        // Without an instance the checker has a finding, or a hole leaves the type open.
         let method = self.scoped.method_at(defop, types.of.first());
-        let method = method.ok_or(FAULT)?;
+        let method = method.ok_or(HOLES)?;
         Ok((self.scoped.defops[method].node, types))
     }
 
@@ -69,18 +83,31 @@ impl<'t> Walk<'t, '_, '_> {
         defop: usize,
         args: &'t [usize],
         (branch, reader): (Option<usize>, Option<usize>),
-        active: &[bool],
+        active: &Mask,
     ) -> Result<bool, &'static str> {
         let (instance, id) = at;
-        let missing = |k: usize| !self.scoped.is_default(k) && !self.has((instance, k), active);
-        if args.iter().any(|&k| missing(k)) {
+        // A default lies in the code of the operator, which another instance may not hold.
+        let missing = |(k, &arg): (usize, &usize)| {
+            !self.scoped.is_default(arg)
+                && match self.lacks_any && !self.reads_the_argument(defop, k, arg) {
+                    true => !self.is_done((instance, arg), active),
+                    false => !self.has((instance, arg), active),
+                }
+        };
+        if args.iter().enumerate().any(missing) {
             return Ok(false);
         }
-        let raster = |k: usize| matches!(self.computed((instance, k)).data, Data::Raster(_));
+        let raster = |k: usize| {
+            let column = self.column((instance, k));
+            column.is_some_and(|column| matches!(column.data, Data::Raster(_)))
+        };
         let mut written = args.iter().filter(|&&k| !self.scoped.is_default(k));
         // One whose parameters take rasters takes them whole (RASTER-31, RASTER-87).
         if self.typed.lifted.contains(&id) && written.any(|&k| raster(k)) {
             return self.begin_lifted(at, defop, args, active);
+        }
+        if self.lacks_its_instance(at, defop) {
+            return Ok(false);
         }
         let (branch, reader) = self.context(instance, branch, reader);
         let (base, types) = self.operator_at(at, defop)?;
@@ -95,24 +122,20 @@ impl<'t> Walk<'t, '_, '_> {
         };
         let given = self.given(instance, args, active);
         self.enter(at, callee, given, active)?;
-        let mut written = args.iter().filter(|&&k| !self.scoped.is_default(k));
-        if self.typed.lifted.contains(&id) && written.any(|k| self.typed.gpu_values.contains_key(k))
-        {
+        let written = args.iter().filter(|&&k| !self.scoped.is_default(k));
+        let on_the_gpu = written.filter(|&k| self.typed.gpu_values.contains_key(k));
+        let on_the_gpu: Vec<usize> = on_the_gpu.copied().collect();
+        if self.typed.lifted.contains(&id) && !on_the_gpu.is_empty() {
+            // Where a parameter `_` gets the only one and that lacks, the model takes the call for one on the CPU.
+            let there: Vec<&Column> = (on_the_gpu.iter())
+                .filter_map(|&k| self.column((instance, k)))
+                .collect();
+            let is_there = |lane: usize| there.iter().any(|column| column.active[lane]);
+            if (0..active.len()).any(|lane| active[lane] && !is_there(lane)) {
+                return Err(FAULT);
+            }
             self.calls_on_the_gpu(at);
         }
         Ok(true)
-    }
-
-    pub(super) fn needs_of_call(&self, at: Key, args: &[usize], active: &[bool]) -> Vec<Task> {
-        let (instance, _) = at;
-        let needs = match self.generated.contains_key(&at) {
-            true => self.needs_of_the_texels(at),
-            false => self.needs_of_the_callee(at, active),
-        };
-        needs.unwrap_or_else(|| {
-            let args = args.iter().copied();
-            let written = args.filter(|&k| !self.scoped.is_default(k));
-            Task::each(instance, written, active)
-        })
     }
 }

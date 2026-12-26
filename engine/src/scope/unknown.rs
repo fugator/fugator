@@ -8,12 +8,15 @@
 //! At a part that Fuga has and the engine lacks, the engine stops (`part.rs`): what the checker says around
 //! it depends on what the part means.
 
+use std::collections::HashSet;
+use std::ops::Range;
+
 use super::{CORE_FORMS, Context, Hole, Role, Step, Walk, rates};
 use crate::civil::{self, Dated};
 use crate::effect::SIGNATURES;
 use crate::leaf::{self, Kind as Leaf};
 use crate::library::Spatial;
-use crate::module::{self, Why};
+use crate::module;
 use crate::part;
 use crate::read::Tree;
 use crate::stateful::Stateful;
@@ -34,33 +37,74 @@ impl Walk<'_, '_> {
         self.apart_in(node, &parts);
     }
 
+    /// A definition of which the checker looks at nothing (FIND-10): what a name in it means that the definition gives
+    /// itself, its own or that of a parameter or of a field, stands nowhere else.
+    pub(super) fn unread_definition(&mut self, node: usize) {
+        let children = self.tree.children(node);
+        let mut own: HashSet<&str> = children
+            .get(1)
+            .and_then(|&name| self.leaf(name))
+            .into_iter()
+            .collect();
+        let is_an_operator = self.tree.head(node) == Some("defop");
+        for &child in children {
+            let entries = match self.square(child) {
+                Some(entries) => entries,
+                None if is_an_operator || self.leaf(child).is_some() => continue,
+                None => &[child][..],
+            };
+            let first = |&entry: &usize| (entry..self.out.ends[entry]).find_map(|k| self.leaf(k));
+            own.extend(entries.iter().filter_map(first));
+        }
+        self.apart_beside(node, &[], &own);
+    }
+
     /// The same with a context for each of the parts.
     pub(super) fn apart_in(&mut self, node: usize, parts: &[(usize, Context)]) {
+        self.apart_beside(node, parts, &HashSet::new());
+    }
+
+    fn apart_beside(&mut self, node: usize, parts: &[(usize, Context)], own: &HashSet<&str>) {
         self.out.roles[node] = Role::Apart(parts.iter().map(|of| of.0).collect());
         let mut at = node;
+        let mut has_a_hole = false;
         for &(part, _) in parts {
-            self.may_be_fixed_in(at..part);
+            has_a_hole |= self.may_be_fixed_in(at..part, own);
             at = self.out.ends[part];
         }
-        self.may_be_fixed_in(at..self.out.ends[node]);
+        has_a_hole |= self.may_be_fixed_in(at..self.out.ends[node], own);
+        if has_a_hole {
+            self.under_a_hole(node);
+        }
         self.steps.push(Step::Leave(node));
         for &(part, context) in parts.iter().rev() {
             self.steps.push(Step::Enter(part, context));
         }
     }
 
-    fn may_be_fixed_in(&mut self, nodes: std::ops::Range<usize>) {
+    /// Notes the names that stand there; whether a `_` does.
+    fn may_be_fixed_in(&mut self, nodes: Range<usize>, own: &HashSet<&str>) -> bool {
+        let mut has_a_hole = false;
         for node in nodes {
             if self.leaf(node).is_some() {
-                self.may_be_fixed(node);
+                self.may_be_fixed(node, own);
+                has_a_hole |= self.is_a_hole(node);
             }
         }
+        has_a_hole
     }
 
     /// A form that the model does not know (ADR-0010).
     pub(super) fn nobody_knows(&mut self, node: usize, reason: &'static str) {
         self.open_at(node, reason);
         self.apart(node, &[], Context::default());
+    }
+
+    /// The same, and a value of any type may come of it. What stands in it says nothing of the type of a name.
+    pub(super) fn nobody_knows_its_type(&mut self, node: usize, reason: &'static str) {
+        self.open_at(node, reason);
+        self.out.roles[node] = Role::Apart(Vec::new());
+        self.out.of_any_type.insert(node);
     }
 
     /// A form of the language that the engine lacks.
@@ -79,10 +123,15 @@ impl Walk<'_, '_> {
         text.is_some_and(|text| leaf::kind(text) == Leaf::Blank)
     }
 
-    /// The holes in the fields, the entries and the lists of a declaration, where no expression stands that the walk
-    /// read. A `_` that binds nothing stands only in a core form.
+    /// The holes in a declaration: those in its expressions that the walk read, and those in its fields, its entries
+    /// and its lists. A `_` that binds nothing stands only in a core form.
     pub(super) fn holes_in_declarations(&mut self) {
         let tree = self.tree;
+        for blank in self.out.blanks.clone() {
+            if self.in_a_declaration(blank) {
+                self.open_at(blank, part::HOLES);
+            }
+        }
         for &top in tree.tops() {
             if !declares(tree, top) || matches!(self.out.roles[top], Role::Apart(_)) {
                 continue;
@@ -109,6 +158,11 @@ impl Walk<'_, '_> {
     /// A leaf, or a declaration, of which nobody knows what it gives.
     pub(super) fn hole(&mut self, node: usize, reason: &'static str) {
         self.open_at(node, reason);
+        self.no_value(node);
+    }
+
+    /// Nothing gives a value here.
+    pub(super) fn no_value(&mut self, node: usize) {
         self.out.roles[node] = Role::Hole {
             args: Vec::new(),
             of: Hole::Anything,
@@ -120,11 +174,6 @@ impl Walk<'_, '_> {
     /// the head of this call.
     pub(super) fn unknown_name(&mut self, node: usize, name: &str) {
         let part = part::of_head(name);
-        let word = self.tree.call_of(node).map_or(node, |call| call[0]);
-        let unseen = self.tree.nodes()[word].unseen();
-        if unseen.is_some_and(|unseen| unseen.why == Why::Head) {
-            self.unstated_at(node, part::FAULT);
-        }
         // The engine has what the library brings. What such a name is as a value or as a declaration, no rule says, as
         // of one that nobody knows.
         if !matches!(part, part::UNKNOWN | part::LIBRARY) {
@@ -169,7 +218,7 @@ impl Walk<'_, '_> {
             }
             "Save" => self.nobody_knows(node, SIGNATURES),
             // What the declaration of a case means, no rule says (REC-15), nor what that of a record of the library does.
-            "Some" | "None" => self.nobody_knows(node, part::LIBRARY),
+            "Some" | "None" | "Ok" | "Err" | "Error" => self.nobody_knows(node, part::LIBRARY),
             _ if civil::weekday(head).is_some() || Spatial::named(head).is_some() => {
                 self.nobody_knows(node, part::LIBRARY);
             }

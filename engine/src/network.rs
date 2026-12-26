@@ -1,5 +1,6 @@
 //! The devices of a program that plays which the engine opens itself: messages of OSC that come in or go out, and
-//! light that goes out as sACN or Art-Net, all over UDP and IPv4. What the others deliver only lines say.
+//! light that goes out as sACN or Art-Net, all over UDP and IPv4; lines of text at a serial port; and the keyboard of a
+//! window. What the others deliver only lines say.
 //!
 //! A device that cannot be opened is gone for the program (DEVICE-52) until a later attempt succeeds, and the
 //! program goes on without it (DEVICE-60). Over a swap one stays open whose declaration opens the same
@@ -14,10 +15,13 @@ use std::time::{Duration, Instant};
 use crate::Value;
 use crate::command::{State, Told, in_part};
 use crate::dmx::{Levels, Protocol, Sender, Universe};
+use crate::keys::{Ears, Held, Keyboard};
 use crate::leaf::string_of;
+use crate::message::written;
 use crate::nodes::{ASKS, Nodes, Ports};
 use crate::osc::{self, Argument, Message};
 use crate::play::{Incoming, Peripheral, Sent};
+use crate::serial::{Opening, Port};
 
 /// How long the engine waits before it tries again to open a device.
 const AGAIN: Duration = Duration::from_secs(1);
@@ -38,9 +42,6 @@ const TOO_LONG: i32 = if cfg!(windows) {
 /// Of how many addresses that no entry takes, or whose messages do not go out, the engine says so.
 const MISSED: usize = 100;
 
-/// The kinds that the engine does not open (#802). A `Pen` is none of them: its lines come from whoever has one.
-const ONLY_LINES: [&str; 4] = ["Serial", "Gpio", "Keyboard", "AudioIn"];
-
 /// The devices of a program that plays.
 pub(crate) struct Network {
     begun: Instant,
@@ -48,6 +49,7 @@ pub(crate) struct Network {
     /// Who takes light as Art-Net, as long as a device of the program goes to whoever does.
     nodes: Option<Nodes>,
     ports: Ports,
+    ears: Ears,
     /// The device and the address of the messages that no entry took or that did not go out; without one, a packet
     /// that was no message.
     missed: HashSet<(String, Option<String>)>,
@@ -60,11 +62,23 @@ struct Open {
     of: Peripheral,
     /// What opens it, or why nothing does.
     plan: Result<Plan, String>,
-    link: Option<UdpSocket>,
+    link: Option<Link>,
     /// When the next attempt is due.
     again: Duration,
     /// Whether the program takes it for open.
     is_there: bool,
+    /// Whether it was told how it is; why it still cannot be opened is not told again.
+    is_told: bool,
+}
+
+/// What a device is open through.
+enum Link {
+    Socket(UdpSocket),
+    Port(Box<Port>),
+    /// Nothing yet: a serial port takes a while to open.
+    Opening(Opening),
+    /// The keys that are held.
+    Keys(Held),
 }
 
 /// How a device is opened.
@@ -75,6 +89,10 @@ enum Plan {
     Messages(SocketAddrV4),
     /// Light goes out to there. The packets are counted on when the device is opened again.
     Light(Box<Universe>, To),
+    /// Lines of text come in and go out at the serial port of this name, so many bits a second.
+    Serial(String, u32),
+    /// What happens to the keys comes in from the window.
+    Keys,
 }
 
 /// To whom light goes.
@@ -140,6 +158,7 @@ impl Default for Network {
                 there: Protocol::ArtNet.port(),
                 only: None,
             },
+            ears: Ears::default(),
             missed: HashSet::new(),
             gone: Vec::new(),
         }
@@ -147,11 +166,20 @@ impl Default for Network {
 }
 
 impl Network {
-    /// Opens the devices of a program, and closes those that it no longer has. Says of each that has changed how it
-    /// is.
-    pub(crate) fn opens(&mut self, devices: &[Peripheral]) -> Vec<Told> {
+    /// The devices of a program that performs in a window with this keyboard, or without one.
+    pub(crate) fn of(keyboard: Option<Keyboard>) -> Network {
+        Network {
+            ears: Ears::of(keyboard),
+            ..Network::default()
+        }
+    }
+
+    /// Opens the devices of a program, and closes those that it no longer has; waits at most so long for those that
+    /// take a while. Says of each that has changed how it is.
+    pub(crate) fn opens(&mut self, devices: &[Peripheral], patience: Duration) -> Vec<Told> {
         // What a program does not say enough of it does not have to read as one that is missing (W-HINWEIS-23).
-        let planned = |of: &Peripheral| Plan::of(of).filter(|_| of.is_set_up);
+        let has_keys = self.ears.are_there();
+        let planned = |of: &Peripheral| Plan::of(of, has_keys).filter(|_| of.is_set_up);
         let mut before = std::mem::take(&mut self.devices);
         let names = before.iter().map(|open| &open.of.name);
         let closed = names.filter(|&name| {
@@ -176,10 +204,16 @@ impl Network {
                 again: Duration::ZERO,
                 // Where the one before went away with this tick, the program has heard that of this one.
                 is_there: !self.gone.contains(&of.name),
+                is_told: false,
             };
             let state = open.opens(self.begun.elapsed(), &mut self.nodes, self.ports);
-            told.push(is_now(&of.name, state));
+            told.extend(state.and_then(|state| open.tells(state)));
             self.devices.push(open);
+        }
+        let until = Instant::now() + patience;
+        for open in self.devices.iter_mut().filter(|open| !open.is_told) {
+            let state = open.is_opened(until.saturating_duration_since(Instant::now()));
+            told.extend(state.and_then(|state| open.tells(state)));
         }
         if !self.devices.iter().any(Open::asks) {
             self.nodes = None;
@@ -199,6 +233,9 @@ impl Network {
         if lost.is_some() {
             self.nodes = None;
         }
+        let mut links = self.devices.iter().map(|open| &open.link);
+        let has_a_keyboard = links.any(|link| matches!(link, Some(Link::Keys(_))));
+        let strokes = self.ears.hear(has_a_keyboard);
         for open in &mut self.devices {
             if open.link.is_some() && open.asks() {
                 let state = match (&lost, &self.nodes) {
@@ -212,44 +249,54 @@ impl Network {
                 };
                 told.extend(state.map(|state| is_now(&open.of.name, state)));
             }
+            while let Some(state) = open.is_opened(Duration::ZERO) {
+                told.extend(open.tells(state));
+            }
+            // What came in while it was opened stands behind that it is there.
+            incoming.extend(open.turns(&mut self.gone));
             let name = &open.of.name;
-            if let (Some(socket), Ok(Plan::Osc(_))) = (&open.link, &open.plan) {
-                match packets(socket) {
-                    Ok(_) if !open.is_there => {}
-                    Ok((messages, others)) => {
+            let came = match (&mut open.link, &open.plan) {
+                (Some(Link::Port(port)), _) => Some(port.lines().map(|(lines, reason)| {
+                    let lines = lines.into_iter();
+                    let lines = lines.map(|line| Incoming::Words(name.clone(), line));
+                    (lines.collect(), reason.map(|reason| ("a line", reason)))
+                })),
+                (Some(Link::Socket(socket)), Ok(Plan::Osc(_))) => {
+                    Some(packets(socket).map(|(messages, others)| {
                         let messages = messages.into_iter();
-                        incoming.extend(messages.map(|of| Incoming::Message(name.clone(), of)));
-                        if others > 0 && self.missed.insert((name.clone(), None)) {
-                            told.push(Told::Missed {
-                                device: name.clone(),
-                                message: "a packet".to_string(),
-                                reason: "it is no message of OSC".to_string(),
-                            });
-                        }
-                    }
-                    Err(problem) => {
-                        told.push(is_now(name, State::Gone(problem.to_string())));
-                        open.closes(now);
-                    }
+                        let messages = messages.map(|of| Incoming::Message(name.clone(), of));
+                        let other = ("a packet", "it is no message of OSC");
+                        (messages.collect::<Vec<_>>(), (others > 0).then_some(other))
+                    }))
                 }
-            } else if open.link.is_none() && now >= open.again && open.plan.is_ok() {
-                // Why it cannot be opened was told when it was tried first.
-                let state = open.opens(now, &mut self.nodes, self.ports);
-                if matches!(state, State::Open(_)) {
-                    told.push(is_now(&open.of.name, state));
+                (Some(Link::Keys(held)), _) => {
+                    let come = strokes.iter().flat_map(|stroke| held.hears(name, stroke));
+                    Some(Ok((come.collect(), None)))
                 }
+                _ => None,
+            };
+            match came {
+                Some(Ok((come, other))) => {
+                    incoming.extend(come);
+                    let is_new = other.is_some() && self.missed.insert((name.clone(), None));
+                    let missed = other.filter(|_| is_new);
+                    told.extend(missed.map(|(message, reason)| Told::Missed {
+                        device: name.clone(),
+                        message: message.to_string(),
+                        reason: reason.to_string(),
+                    }));
+                }
+                Some(Err(problem)) => {
+                    told.push(is_now(name, State::Gone(problem.to_string())));
+                    open.closes(now);
+                }
+                None if open.link.is_none() && now >= open.again && open.plan.is_ok() => {
+                    let state = open.opens(now, &mut self.nodes, self.ports);
+                    told.extend(state.and_then(|state| open.tells(state)));
+                }
+                None => {}
             }
-            if open.link.is_some() != open.is_there {
-                open.is_there = !open.is_there;
-                let name = open.of.name.clone();
-                incoming.push(match open.is_there {
-                    true => Incoming::Back(name),
-                    false => {
-                        self.gone.push(name.clone());
-                        Incoming::Gone(name)
-                    }
-                });
-            }
+            incoming.extend(open.turns(&mut self.gone));
         }
         (incoming, told)
     }
@@ -259,7 +306,9 @@ impl Network {
         let now = self.begun.elapsed();
         let mut told = Vec::new();
         for open in &mut self.devices {
-            let (Some(socket), Ok(Plan::Light(universe, to))) = (&open.link, &mut open.plan) else {
+            let (Some(Link::Socket(socket)), Ok(Plan::Light(universe, to))) =
+                (&open.link, &mut open.plan)
+            else {
                 continue;
             };
             let mut lights = lights.iter();
@@ -290,8 +339,9 @@ impl Network {
         told
     }
 
-    /// Sends the messages of OSC, each in a packet of its own (DEVICE-90); says of a device that it cannot be sent
-    /// to, and of a message that it does not go out. What is for a device that is not there is lost (DEVICE-75).
+    /// Sends the messages of OSC, each in a packet of its own (DEVICE-90), and the lines for a serial port
+    /// (DEVICE-94); says of a device that it cannot be sent to, and of a message that it does not go out. What is for a
+    /// device that is not there is lost (DEVICE-75).
     pub(crate) fn sends(&mut self, sent: &[Sent]) -> Vec<Told> {
         let now = self.begun.elapsed();
         let mut told = Vec::new();
@@ -300,28 +350,32 @@ impl Network {
             let Some(open) = devices.find(|open| open.of.name == of.device) else {
                 continue;
             };
-            let (Some(socket), Ok(Plan::Messages(to)), Some(message)) =
-                (&open.link, &open.plan, message_of(&of.message))
-            else {
-                continue;
-            };
-            let reason = match message.packet().map(|packet| socket.send_to(&packet, to)) {
-                Ok(Ok(_)) => continue,
-                Ok(Err(problem)) if problem.kind() == ErrorKind::WouldBlock => {
-                    "the network takes no more now"
+            let message = message_of(&of.message);
+            let result = match (&mut open.link, &open.plan, &message, &of.message) {
+                (Some(Link::Port(port)), _, _, Value::String(line)) => port.sends(line),
+                (Some(Link::Socket(socket)), Ok(Plan::Messages(to)), Some(message), _) => {
+                    sends_a_message(socket, *to, message)
                 }
-                Ok(Err(problem)) if problem.raw_os_error() == Some(TOO_LONG) => osc::TOO_LONG,
-                Ok(Err(problem)) => {
+                _ => continue,
+            };
+            let reason = match result {
+                Ok(None) => continue,
+                Ok(Some(reason)) => reason,
+                Err(problem) => {
                     told.push(is_now(&of.device, State::Gone(problem.to_string())));
                     open.closes(now);
                     continue;
                 }
-                Err(reason) => reason,
             };
-            if self.misses(&of.device, &message.address) {
+            // A line has no address: there it is told once for each reason.
+            let (address, message) = match message {
+                Some(message) => (message.address.clone(), message.to_string()),
+                None => (reason.to_string(), written(&of.message)),
+            };
+            if self.misses(&of.device, &address) {
                 told.push(Told::Missed {
                     device: of.device.clone(),
-                    message: in_part(message.to_string()),
+                    message: in_part(message),
                     reason: reason.to_string(),
                 });
             }
@@ -361,23 +415,69 @@ fn is_now(device: &str, state: State) -> Told {
 }
 
 impl Open {
-    /// Tries to open it, and says how it is then.
-    fn opens(&mut self, now: Duration, nodes: &mut Option<Nodes>, ports: Ports) -> State {
+    /// Tries to open it, and says how it is then, unless that takes a while.
+    fn opens(&mut self, now: Duration, nodes: &mut Option<Nodes>, ports: Ports) -> Option<State> {
         let plan = match &self.plan {
             Ok(plan) => plan,
-            Err(reason) => return State::Gone(reason.clone()),
+            Err(reason) => return Some(State::Gone(reason.clone())),
         };
         let says = plan.says();
         match plan.link(now, nodes, ports) {
             Ok(link) => {
                 self.link = Some(link);
-                State::Open(says)
+                self.is_open().then_some(State::Open(says))
             }
             Err(problem) => {
                 self.closes(now);
-                State::Gone(format!("{says}: {problem}"))
+                Some(State::Gone(format!("{says}: {problem}")))
             }
         }
+    }
+
+    fn is_open(&self) -> bool {
+        matches!(
+            self.link,
+            Some(Link::Socket(_) | Link::Port(_) | Link::Keys(_))
+        )
+    }
+
+    /// What the program hears if it was opened or closed since it heard that last; `gone` gets its name if it was closed.
+    fn turns(&mut self, gone: &mut Vec<String>) -> Option<Incoming> {
+        if self.is_open() == self.is_there {
+            return None;
+        }
+        self.is_there = !self.is_there;
+        let name = self.of.name.clone();
+        Some(match self.is_there {
+            true => Incoming::Back(name),
+            false => {
+                gone.push(name.clone());
+                Incoming::Gone(name)
+            }
+        })
+    }
+
+    /// How it is now, if it is one that takes a while to open and there is something new; waits so long for that.
+    fn is_opened(&mut self, patience: Duration) -> Option<State> {
+        let Some(Link::Opening(opening)) = &self.link else {
+            return None;
+        };
+        let opened = opening.hears(patience)?;
+        let says = self.plan.as_ref().map(Plan::says).unwrap_or_default();
+        Some(match opened {
+            Ok(port) => {
+                self.link = Some(Link::Port(Box::new(port)));
+                State::Open(says)
+            }
+            Err(problem) => State::Gone(format!("{says}: {problem}")),
+        })
+    }
+
+    /// What there is to tell now that it is so: that it is open always, why it cannot be opened once.
+    fn tells(&mut self, state: State) -> Option<Told> {
+        let was_told = std::mem::replace(&mut self.is_told, true);
+        let is_new = !was_told || matches!(state, State::Open(_));
+        is_new.then(|| is_now(&self.of.name, state))
     }
 
     /// Whether it sends to whoever answers.
@@ -405,7 +505,9 @@ impl Open {
         if let Ok(Plan::Light(_, to @ To::Answering(..))) = &mut self.plan {
             *to = To::Answering(None, BTreeMap::new());
         }
-        self.link = None;
+        if let Some(Link::Port(port)) = self.link.take() {
+            port.closes();
+        }
         self.again = now + AGAIN;
     }
 }
@@ -413,7 +515,12 @@ impl Open {
 /// Who waits for light hears that no more comes.
 impl Drop for Open {
     fn drop(&mut self) {
-        if let (Some(socket), Ok(Plan::Light(universe, to))) = (&self.link, &mut self.plan) {
+        if let Some(Link::Port(port)) = self.link.take_if(|link| matches!(link, Link::Port(_))) {
+            port.closes();
+        }
+        if let (Some(Link::Socket(socket)), Ok(Plan::Light(universe, to))) =
+            (&self.link, &mut self.plan)
+        {
             for packet in universe.ends() {
                 for &address in to.all() {
                     // Nobody is left to hear that it did not get there.
@@ -426,7 +533,7 @@ impl Drop for Open {
 
 impl Plan {
     /// How the engine opens a device, or why it cannot; none where it opens no device of the kind.
-    fn of(device: &Peripheral) -> Option<Result<Plan, String>> {
+    fn of(device: &Peripheral, has_keys: bool) -> Option<Result<Plan, String>> {
         let option = |word: &str| device.options.get(word).map(String::as_str);
         let number = |word: &str, from: u16, to: u16| {
             let text = option(word).unwrap_or_default();
@@ -440,8 +547,20 @@ impl Plan {
                 Ok(Plan::Messages(SocketAddrV4::new(to, port)))
             })),
             "DmxOut" => Some(Plan::light(option, number)),
-            kind if ONLY_LINES.contains(&kind) => Some(Err(format!(
-                "the engine does not open a {kind} itself: the line `{} :back` says that it is there, and then \
+            "Serial" => Some(Plan::serial(option)),
+            "Keyboard" if has_keys => Some(match option(":device") {
+                None | Some(":default") => Ok(Plan::Keys),
+                Some(other) => Err(format!(
+                    ":device {other}: the window does not tell one keyboard from another"
+                )),
+            }),
+            "Keyboard" => Some(Err(format!(
+                "a Keyboard is there where the program performs in a window; here the line `{} :back` says that it is \
+                 there, and then lines say what it delivers",
+                device.name
+            ))),
+            "Gpio" => Some(Err(format!(
+                "the engine does not open a Gpio itself: the line `{} :back` says that it is there, and then \
                  lines say what it delivers",
                 device.name
             ))),
@@ -475,25 +594,33 @@ impl Plan {
         Ok(Plan::Light(Box::new(universe), to))
     }
 
+    fn serial<'o>(option: impl Fn(&str) -> Option<&'o str>) -> Result<Plan, String> {
+        let written = option(":device").unwrap_or_default();
+        if !written.starts_with('"') {
+            return Err(format!(":device {written} is no name of a serial port"));
+        }
+        let baud = option(":baud").unwrap_or_default();
+        let rate = baud.parse().ok().filter(|&baud| baud > 0);
+        let rate = rate.ok_or_else(|| format!(":baud {baud} is no number of bits a second"))?;
+        Ok(Plan::Serial(string_of(written), rate))
+    }
+
     /// What it is open through. The devices that send to whoever answers share one, on which the answers come in.
-    fn link(
-        &self,
-        now: Duration,
-        nodes: &mut Option<Nodes>,
-        ports: Ports,
-    ) -> io::Result<UdpSocket> {
-        match self {
+    fn link(&self, now: Duration, nodes: &mut Option<Nodes>, ports: Ports) -> io::Result<Link> {
+        Ok(Link::Socket(match self {
             Plan::Osc(port) => {
                 let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, *port))?;
                 socket.set_nonblocking(true)?;
-                Ok(socket)
+                socket
             }
+            Plan::Serial(name, baud) => return Ok(Link::Opening(Opening::begin(name, *baud))),
+            Plan::Keys => return Ok(Link::Keys(Held::default())),
             Plan::Light(_, To::Answering(..)) => {
                 let nodes = match nodes {
                     Some(nodes) => nodes,
                     None => nodes.insert(Nodes::begin(ports, now)?),
                 };
-                nodes.socket()
+                nodes.socket()?
             }
             Plan::Messages(to) | Plan::Light(_, To::This(to)) => {
                 // Whether there is a way to it shows a socket that is bound to it. The one that sends is not, as it
@@ -504,15 +631,17 @@ impl Plan {
                 let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
                 socket.set_broadcast(true)?;
                 socket.set_nonblocking(true)?;
-                Ok(socket)
+                socket
             }
-        }
+        }))
     }
 
     fn says(&self) -> String {
         match self {
             Plan::Osc(port) => format!("OSC on port {port}"),
             Plan::Messages(to) => format!("OSC to {to}"),
+            Plan::Keys => "the keyboard of the window".to_string(),
+            Plan::Serial(name, baud) => format!("the serial port {name} at {baud} baud"),
             Plan::Light(universe, To::This(to)) => format!("{universe} to {}", to.ip()),
             Plan::Light(universe, To::Answering(to, problems)) => match to.as_deref() {
                 None => format!("{universe} to the devices that answer"),
@@ -561,6 +690,26 @@ fn packets(socket: &UdpSocket) -> io::Result<(Vec<Message>, usize)> {
     Ok((messages, others))
 }
 
+/// Sends a message of OSC in a packet of its own, or says why that does not go out.
+fn sends_a_message(
+    socket: &UdpSocket,
+    to: SocketAddrV4,
+    message: &Message,
+) -> io::Result<Option<&'static str>> {
+    let packet = match message.packet() {
+        Ok(packet) => packet,
+        Err(reason) => return Ok(Some(reason)),
+    };
+    match socket.send_to(&packet, to) {
+        Ok(_) => Ok(None),
+        Err(problem) if problem.kind() == ErrorKind::WouldBlock => {
+            Ok(Some("the network takes no more now"))
+        }
+        Err(problem) if problem.raw_os_error() == Some(TOO_LONG) => Ok(Some(osc::TOO_LONG)),
+        Err(problem) => Err(problem),
+    }
+}
+
 /// Sends a packet. Where there is no room for it now, it is lost like one on its way; the next one comes soon.
 fn sent(socket: &UdpSocket, to: SocketAddrV4, packet: &[u8]) -> io::Result<()> {
     match socket.send_to(packet, to) {
@@ -584,6 +733,7 @@ mod tests {
                 .collect(),
             is_set_up: true,
             fields: Vec::new(),
+            goes_by_the_clock: false,
         }
     }
 
@@ -609,12 +759,13 @@ mod tests {
                 .into(),
             is_set_up: true,
             fields: Vec::new(),
+            goes_by_the_clock: false,
         };
         let mut network = Network::default();
-        network.opens(&[device("a")]);
+        network.opens(&[device("a")], Duration::ZERO);
         assert!(matches!(network.comes_in().0[..], [Incoming::Gone(_)]));
         drop(taken);
-        network.opens(&[device("b")]);
+        network.opens(&[device("b")], Duration::ZERO);
         assert!(matches!(network.comes_in().0[..], [Incoming::Back(_)]));
         assert!(network.comes_in().0.is_empty());
     }
@@ -623,9 +774,9 @@ mod tests {
     /// than one.
     #[test]
     fn light_says_how_it_goes_out_and_to_whom() {
-        let plan = |more: &[(&str, &str)]| match Plan::of(&light(more)).unwrap() {
+        let plan = |more: &[(&str, &str)]| match Plan::of(&light(more), false).unwrap() {
             Ok(Plan::Light(universe, to)) => Ok((universe.to_string(), to)),
-            Ok(Plan::Osc(_) | Plan::Messages(_)) => panic!("light is no OSC"),
+            Ok(_) => panic!("light goes out as light"),
             Err(why) => Err(why),
         };
         let art_net = (":protocol", ":art-net");
@@ -640,7 +791,7 @@ mod tests {
             assert!(matches!(to, To::This(to) if to.ip().to_string() == "10.0.0.7"));
         }
         let open = plan(&[(":protocol", ":dali"), address]);
-        assert!(open.is_err(), "NR-220 asks what this is");
+        assert!(open.is_err(), "LIGHT-07 knows two words");
     }
 
     /// LIGHT-06: Art-Net without an address goes to a device once it has answered that it takes the universe.
@@ -659,7 +810,7 @@ mod tests {
             ..Network::default()
         };
         let art_net = light(&[(":protocol", ":art-net")]);
-        let told = network.opens(std::slice::from_ref(&art_net));
+        let told = network.opens(std::slice::from_ref(&art_net), Duration::ZERO);
         assert!(matches!(
             &told[..],
             [Told::Device {
@@ -708,7 +859,7 @@ mod tests {
         assert_eq!(packet[18..530], [2; 512]);
 
         // Without the device nobody asks any more, and the port is free.
-        network.opens(&[]);
+        network.opens(&[], Duration::ZERO);
         assert!(network.nodes.is_none());
         UdpSocket::bind(asker).unwrap();
     }

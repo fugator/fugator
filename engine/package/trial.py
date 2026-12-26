@@ -6,9 +6,9 @@
 unpacks it into a new folder with a space and an umlaut in its name and looks at five things: whether a licence stands
 there for each crate; whether each program asks only for libraries that a bare Windows has; whether both commands
 compute every program of the folder; whether the window opens as at a double click, shows a program, takes a fader, a
-saved file, F11 and a closed window, and shows a film; and whether one is told where there is no such file, and where
-there is no window. With --pictures it writes what the screen showed. With --defects it builds defects
-into the folder and fails unless each is noticed. The last line is `Result: ok` or `Result: failed`.
+node of the graph, a saved file, F11 and a closed window, and shows a film; and whether one is told where there is no
+such file, and where there is no window. With --pictures it writes what the screen showed. With --defects it builds
+defects into the folder and fails unless each is noticed. The last line is `Result: ok` or `Result: failed`.
 
 It takes the mouse and the screen for a minute, so it is made for a computer that nobody uses, such as those of GitHub.
 Python 3.11 or newer, standard library only.
@@ -165,8 +165,9 @@ class Window:
 
     def steps(self):
         return [('double click', self.opens), ('a program of the first page', self.chooses), ('close', self.closes),
-                ('a program that is given to it', self.is_given), ('a fader', self.moves), ('a saved file', self.saves),
-                ('F11', self.fills), ('close with a recording', self.closes), ('a film', self.plays),
+                ('a program that is given to it', self.is_given), ('a fader', self.moves),
+                ('a node of the graph', self.puts), ('a saved file', self.saves), ('F11', self.fills),
+                ('close with a recording', self.closes), ('a film', self.plays),
                 ('a file that is not there', self.says), ('no window', self.fails)]
 
     def starts(self, *parameters):
@@ -216,7 +217,8 @@ class Window:
     def runs(self):
         """Whether something moves where the picture is."""
         left, top, width, height = desktop.inside(self.window)
-        area = left + width // 4, top + height // 3, width // 4, height // 4
+        # In the upper part of the right half; the graph fills the left one.
+        area = left + width * 5 // 8, top + height // 5, width // 4, height // 4
         last, changes = desktop.Shot(*area), 0
 
         def moves():
@@ -264,13 +266,28 @@ class Window:
         def line_of_a_fader():
             lines = self.recorded()
             return next((line for line in lines if line.startswith(';; @') and len(line.split()) == 5), None)
-        for down in range(30, height // 2, 9):
+        # Below the picture, whose area ends at three fifths, and below the tabs there.
+        for down in range(height * 3 // 5 + 30, height - 40, 9):
             desktop.drag(left + width - 240, top + down, left + width - 110, top + down)
             if self.soon(line_of_a_fader):
                 break
         line = self.waits(line_of_a_fader, 'no line of a fader comes', 5)
         self.shot('3-fader')
         return f'it writes {line!r}'
+
+    def puts(self):
+        """Where one puts a node stands in a file beside the program."""
+        left, top, width, height = desktop.inside(self.window)
+        places = self.program.with_suffix('.layout.json')
+        # The graph fills the left half, below its tab. Beside a node the mouse drags all of it, and it goes on.
+        for down in range(60, height * 3 // 4, 14):
+            desktop.drag(left + width // 4, top + down, left + width // 4 + 70, top + down + 20)
+            if self.soon(places.exists):
+                break
+        self.waits(places.exists, 'no file with places comes', 5)
+        moved = self.waits(lambda: moved_in(places), 'no node has a place in it', 5)
+        self.shot('3-node')
+        return f'{places.name} keeps the place of {moved!r}'
 
     def recorded(self):
         text = self.record.read_text(encoding='utf-8') if self.record.exists() else ''
@@ -349,6 +366,14 @@ class Window:
         if self.process is not None:
             desktop.end(self.process)
             self.process = None
+
+
+def moved_in(places):
+    """The first node that someone has moved, as the file calls it; none while another file takes its place."""
+    try:
+        return next(iter(json.loads(places.read_text(encoding='utf-8'))['moved']), None)
+    except (OSError, ValueError):
+        return None
 
 
 def defects(folder):

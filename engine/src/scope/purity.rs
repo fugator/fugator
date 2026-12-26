@@ -13,6 +13,7 @@ use super::effect::Place;
 use super::names::circles;
 use super::{Context, Defop, Role, Scoped, Target, Walk};
 use crate::civil::ReadBy;
+use crate::read::Tree;
 
 /// The reason to stop where there would be more findings than the engine counts: each place has its own
 /// (PURE-09), so their number can grow with the square of the depth.
@@ -553,6 +554,17 @@ impl<'t, 'a> Walk<'t, 'a> {
 }
 
 impl Scoped {
+    /// Whether the node is a `send`, an `output`, an `emit` or a `Save`, also one that is not written as it must be.
+    pub(crate) fn acts_at(&self, tree: &Tree<'_>, node: usize) -> bool {
+        let head = self.form_at(tree, node);
+        head.is_some_and(|head| ACTS.contains(&head))
+    }
+
+    /// Each of them that is written so.
+    pub(crate) fn acts(&self) -> impl Iterator<Item = usize> {
+        self.effects.acts.iter().map(|place| place.node)
+    }
+
     /// Each `defop` in whose body something of this kind stands, or in that of one that it calls or names, also
     /// through others.
     pub(crate) fn reaching(&self, is_it: impl Fn(usize, &Role) -> bool) -> Vec<bool> {
