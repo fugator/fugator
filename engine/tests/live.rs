@@ -183,6 +183,74 @@ fn an_open_one_lights_the_box_of_its_state() {
     );
 }
 
+/// Where a form runs in several contexts, its row says of how many of these what it says is true, and what no box of the
+/// diagram stands for is said in the row of the open one, too.
+#[test]
+fn a_row_says_what_no_box_does() {
+    // A goal that is computed has no box.
+    let text = TEXT.replace(
+        "(to (Rot) :after 0.05)",
+        "(to (if true (Teil (Zurueck)) (Rot)) :after 0.05)",
+    );
+    let text = text.replace(
+        "((Teil _) (to (Teil (Zurueck)) :after 0.02) (back-to (Aus) :after 0.1))",
+        "",
+    );
+    let (shut, _) = graph(&text, false);
+    let (open, node) = graph(&text, true);
+    let [closed, layout] = [&shut, &open].map(Layout::of);
+    let others = words(&open, &layout);
+    let (at, _) = layout.diagram(node).expect("it is open");
+    let all = plays(&text);
+    let row = |graph: &Graph, layout: &Layout, held: &Seen| {
+        let marks = live(graph, layout, held).into_iter();
+        let words = marks.filter_map(|mark| match mark {
+            Mark::Word(word) if !word.is_the_end => Some(word),
+            _ => None,
+        });
+        let words: Vec<Word> = words.collect();
+        assert!(words.len() < 2, "{words:?}");
+        words.into_iter().next()
+    };
+    let (mut said, mut boxed) = (0, 0);
+    for (held, value) in &all {
+        let says = row(&shut, &closed, held).expect("closed it says it");
+        assert!(says.text.contains(case(value)) && says.text.contains(" s"));
+        let boxes = live(&open, &layout, held).into_iter();
+        let is_lit = boxes.filter(|mark| matches!(mark, Mark::Plate(..))).count() == 1;
+        let word = row(&open, &layout, held);
+        assert!(is_lit != word.is_some(), "{word:?} {value:?}");
+        boxed += usize::from(is_lit);
+        if let Some(word) = word {
+            assert!(word.text.contains(case(value)) && word.text.contains(" s"));
+            let place = place(&word);
+            assert!(is_in(&place, &layout.boxes[node]) && place.y > at.y);
+            assert!(!others.iter().any(|(other, _)| lie_on(&place, other)));
+            said += 1;
+        }
+    }
+    assert!(said > 0 && boxed > 0, "{said} {boxed}");
+    // Three of them hold what the first does, and one something else.
+    let of = |k: usize| all[k].0.states[0].clone();
+    let (first, last) = (of(0), of(all.len() - 1));
+    assert_ne!(first.state, last.state);
+    let several = |states: Vec<fugator::play::Held>| {
+        let seen = Seen {
+            states,
+            ..Seen::default()
+        };
+        row(&shut, &closed, &seen).expect("it says it").text
+    };
+    let alike = several(vec![first.clone(); 4]);
+    let mixed = several(vec![first.clone(), last, first.clone(), first.clone()]);
+    assert!(alike.contains("×4") && !mixed.contains("×4"));
+    assert!(mixed.contains("3 of 4"), "{mixed}");
+    // However many they are, it stays in its row.
+    let many = several(vec![first; 1_234_567]);
+    let longest = closed.boxes[0].width / 5.0;
+    assert!((many.chars().count() as f64) < longest, "{many}");
+}
+
 /// Each head is a line over all tracks of its own `Timeline`, at the time where it stands, and one that stands behind the
 /// scale lies at its edge. A `Timeline` that is closed shows none.
 #[test]

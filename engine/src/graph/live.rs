@@ -1,7 +1,7 @@
 //! What one sees in the graph of a program while it runs: which state each `states` holds and for how long, the arrow of
 //! the line that it took last, and where on its `Timeline` each `playhead` stands. The engine says it ([`Seen`]), and here
-//! are the marks for it, which lie over those of the drawing. A `states` that is closed says its state in the row that its
-//! face keeps free for it.
+//! are the marks for it, which lie over those of the drawing. A `states` says its state in the row that its face keeps free
+//! for it, but not where a box of its diagram does.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -34,23 +34,37 @@ pub fn live(graph: &Graph, layout: &Layout, seen: &Seen) -> Vec<Mark> {
         else {
             continue;
         };
-        if let Some((place, Shown::States(diagram))) = layout.shown(k) {
-            let marks = lights(machine, diagram, held).into_iter();
-            out.extend(marks.map(|mark| mark.moved(place)));
-        } else if let Some((at, longest)) = layout.row_for_a_state(k) {
+        let held = match layout.shown(k) {
+            Some((place, Shown::States(diagram))) => {
+                let (marks, others) = lights(machine, diagram, held);
+                out.extend(marks.into_iter().map(|mark| mark.moved(place)));
+                others
+            }
+            _ => held.clone(),
+        };
+        if let (Some(first), Some((at, longest))) = (held.first(), layout.row_for_a_state(k)) {
+            // It says what the first context holds, and in how many the state is the same.
+            let alike = held.iter().filter(|of| of.state == first.state).count();
+            let contexts = in_all(alike, held.len());
+            let (state, time) = (title_of(&first.state), spoken(first.time));
             out.push(Mark::Word(Word {
                 at,
                 is_the_end: false,
                 letters: look::of_what_holds(),
-                text: in_its_row(&title_of(&held[0].state), &since(held), longest),
+                text: in_its_row(&state, &time, &contexts, longest),
             }));
         }
     }
     out
 }
 
-/// The boxes of the states that hold, each with its time, and the arrows of the lines that were taken a moment ago.
-fn lights(machine: &Machine, diagram: &Diagram, held: &[&Held]) -> Vec<Mark> {
+/// The boxes of the states that hold, each with its time, and the arrows of the lines that were taken a moment ago; and what
+/// else is held, for which the text says no box.
+fn lights<'h>(
+    machine: &Machine,
+    diagram: &Diagram,
+    held: &[&'h Held],
+) -> (Vec<Mark>, Vec<&'h Held>) {
     let mut out = Vec::new();
     for (line, way) in machine.lines.iter().zip(&diagram.arrows) {
         let taken = held.iter().filter_map(|of| of.taken);
@@ -62,23 +76,29 @@ fn lights(machine: &Machine, diagram: &Diagram, held: &[&Held]) -> Vec<Mark> {
         out.extend(ink.map(|ink| Mark::Line(way.clone(), ink)));
     }
     let mut lit: BTreeMap<usize, Vec<&Held>> = BTreeMap::new();
-    for of in held {
-        for state in machine.holding(&of.state) {
+    let mut others = Vec::new();
+    for &of in held {
+        let states = machine.holding(&of.state);
+        if states.is_empty() {
+            others.push(of);
+        }
+        for state in states {
             lit.entry(state).or_default().push(of);
         }
     }
     for (state, held) in lit {
-        out.extend(diagram.lit(state, since(&held)));
+        let time = spoken(held[0].time) + &in_all(held.len(), held.len());
+        out.extend(diagram.lit(state, &time));
     }
-    out
+    (out, others)
 }
 
-/// For how long the first of them holds, and how many there are, where the form runs in several contexts.
-fn since(held: &[&Held]) -> String {
-    let time = spoken(held[0].time);
-    match held.len() {
-        1 => time,
-        several => format!("{time} ×{several}"),
+/// In how many contexts something is so, of all in which the form runs; nothing where that is one.
+fn in_all(so: usize, all: usize) -> String {
+    match all {
+        1 => String::new(),
+        _ if so == all => format!(" ×{all}"),
+        _ => format!(" {so} of {all}"),
     }
 }
 

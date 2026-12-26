@@ -2,6 +2,7 @@
 //! comes back. What a program gives is not stated here (AGENTS.md rule 30).
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
@@ -64,7 +65,7 @@ impl Table {
             },
             picture: Some(picture),
             late: 0,
-            seen: Seen::default(),
+            seen: Arc::default(),
             version: 1,
         });
         let mut table = Table {
@@ -687,7 +688,7 @@ fn what_holds_lights_in_its_own_version() {
         },
         picture: None,
         late: 0,
-        seen: Seen {
+        seen: Arc::new(Seen {
             states: vec![Held {
                 at: 0,
                 state: Value::Case {
@@ -698,7 +699,7 @@ fn what_holds_lights_in_its_own_version() {
                 taken: None,
             }],
             ..Seen::default()
-        },
+        }),
         version,
     };
     let lights = |table: &mut Table, version: usize| {

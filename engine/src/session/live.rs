@@ -8,6 +8,7 @@ use crate::device::{self, Declaration, Ports, Shows};
 use crate::dmx::Levels;
 use crate::island::{Clock, SECOND};
 use crate::kernel::By;
+use crate::module::as_written;
 use crate::play::{
     self, Change, Head, Held, Host, Incoming, Peripheral, Seen, Sent, Unreadable, lasts,
 };
@@ -232,7 +233,8 @@ impl Session {
     fn seen(&self, version: &Version<'_>) -> Seen {
         let place = |node: usize| version.tree.nodes()[node].range().start;
         let held = self.running.iter().flat_map(|island| {
-            island.cells.states().map(move |of| {
+            island.cells.states().map(move |mut of| {
+                as_written(&mut of.state);
                 let taken = of.taken.map(|(line, ticks)| {
                     let since = island.begun.saturating_sub(ticks);
                     let ago = island.clock.time(island.begun) - island.clock.time(since);

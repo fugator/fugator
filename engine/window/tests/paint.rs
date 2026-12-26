@@ -57,7 +57,7 @@ fn drawn(
         },
         picture: of,
         late: 0,
-        seen: Seen::default(),
+        seen: Seen::default().into(),
         version: 1,
     });
     let texture = target(gpu);

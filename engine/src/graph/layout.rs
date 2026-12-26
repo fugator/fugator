@@ -427,7 +427,7 @@ impl Layout {
         Some((Point { x, y }, shown))
     }
 
-    /// The row in which a `states` that is closed says what it holds, and how many characters that has.
+    /// The row in which a `states` says what it holds, and how many characters that has.
     pub(super) fn row_for_a_state(&self, node: usize) -> Option<(Point, usize)> {
         let (Point { x, y }, longest) = self.faces[node].row_for_a_state()?;
         let at = self.boxes[node];

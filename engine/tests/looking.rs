@@ -134,11 +134,7 @@ fn the_line_that_was_taken_leads_to_the_state() {
                 continue;
             };
             assert!((held.at..held.at + machine.len()).contains(&at));
-            let Value::Case { name, .. } = &held.state else {
-                panic!("{held:?}");
-            };
-            let goal = ["to", "back-to"].map(|to| format!("({to} ({name}"));
-            assert!(goal.iter().any(|goal| text[at..].starts_with(goal)));
+            assert!(leads_there(&text, at, held), "{held:?} in {text}");
             assert!(!changed || ago.is_zero(), "{held:?} in {text}");
             // A line waits on the clock and not on a tick, so its state may begin up to one later than it is taken; one that
             // leads back finds its state with the time that it had.
@@ -147,6 +143,111 @@ fn the_line_that_was_taken_leads_to_the_state() {
         }
     }
     assert!(taken > 20, "{taken}");
+}
+
+/// Whether this line, which a `states` took, leads to the state that it holds.
+fn leads_there(text: &str, line: usize, held: &Held) -> bool {
+    let Value::Case { name, .. } = &held.state else {
+        panic!("{held:?}");
+    };
+    let mut goals = ["to", "back-to"]
+        .map(|to| format!("({to} ({name}"))
+        .into_iter();
+    goals.any(|goal| text[line..].starts_with(&goal))
+}
+
+/// One that begins anew has taken no line yet (STATES-05), and its place in a list that grows and shrinks holds nothing
+/// that was there before.
+#[test]
+fn what_is_gone_is_not_seen() {
+    let mut forgot = 0;
+    for machine in MACHINES {
+        let text = program(&format!("(reset-when (= (mod t 7) 0) {machine})"));
+        let mut had = false;
+        for held in plays(&text, true).held.iter().flatten() {
+            let is_right = held
+                .taken
+                .is_none_or(|(at, _)| leads_there(&text, at, held));
+            assert!(is_right, "{held:?} in {text}");
+            forgot += usize::from(had && held.taken.is_none());
+            had = held.taken.is_some();
+        }
+        let text = program(&format!("(for-each [k (range (mod t 4))] {machine})"));
+        let seen = plays(&text, true);
+        for (held, tick) in seen.held.iter().zip(&seen.ticks) {
+            let held = held.iter().map(|of| of.state.clone()).collect();
+            assert_eq!(Some(Value::List(held)), tick.value, "{text}");
+        }
+    }
+    assert!(forgot > MACHINES.len(), "{forgot}");
+    let text = "(Timeline s (Marker m 0:01))
+(let [t (+ (prev t 0) 1)] (for-each [k (range (mod t 4))] (seconds (playhead s))))";
+    let seen = plays(text, true);
+    for (heads, tick) in seen.heads.iter().zip(&seen.ticks) {
+        assert!(matches!(&tick.value, Some(Value::List(all)) if all.len() == heads.len()));
+    }
+}
+
+/// An island of another rate shows what it holds, on its own clock.
+#[test]
+fn what_an_island_holds_is_seen() {
+    let machine =
+        "(states (Hier) ((Hier) (to (Dort) :after 0.05)) ((Dort) (to (Hier) :after 0.03)))";
+    for (rate, last) in [(240, 1.0 / 240.0), (60, 1.0 / 60.0), (20, 1.0 / 20.0)] {
+        let text = format!(
+            "{TYPES}(Timeline s (Marker m 0:09))
+(defisland schnell :tick {rate} :out [(weg Weg :init (Hier)) (zeit Float :init 0.0)]
+  (let [weg {machine}] (do (send weg -> weg) (send (seconds (playhead s)) -> zeit))))
+(let [weg (port schnell weg) zeit (port schnell zeit)] zeit)"
+        );
+        let seen = plays(&text, true);
+        let mut taken = 0;
+        for ((held, heads), tick) in seen.held.iter().zip(&seen.heads).zip(&seen.ticks) {
+            let ([held], [head]) = (&held[..], &heads[..]) else {
+                panic!("{held:?} {heads:?} in {text}");
+            };
+            assert!(
+                text[held.at..].starts_with(machine) && text[head.at..].starts_with("(Timeline")
+            );
+            if let Some((at, ago)) = held.taken {
+                assert!(leads_there(&text, at, held), "{held:?} in {text}");
+                let apart = ago.as_secs_f64() - held.time.as_secs_f64();
+                assert!(apart.abs() <= last + 1e-6, "{held:?} in {text}");
+                taken += 1;
+            }
+            let Some(Value::Float(zeit)) = tick.value else {
+                panic!("{tick:?}");
+            };
+            // What crosses to `main` may be older by a tick of either.
+            let apart = head.time - f64::from(zeit);
+            assert!(
+                (-1e-5..=last + 1.0 / 60.0 + 1e-5).contains(&apart),
+                "{head:?} {zeit} {text}"
+            );
+        }
+        assert!(taken > 5, "{taken}");
+    }
+}
+
+/// In a program of several modules a state is called as the text calls it, not as the engine tells those of two modules
+/// apart.
+#[test]
+fn a_state_is_called_as_the_text_calls_it() {
+    let machine =
+        "(states (Aus) ((Aus) (to (An 1) :after 0.05)) ((An _) (to (Fertig (Dort)) :after 0.05)))";
+    let text = format!(
+        "(module haupt)
+(use technik)
+{TYPES}(defenum Lage (Aus) (An Int) (Fertig Weg))
+{machine}
+;; ---
+(module technik)
+(defenum Stand (Aus) (An))"
+    );
+    let seen = plays(&text, true);
+    for (held, tick) in seen.held.iter().zip(&seen.ticks) {
+        assert_eq!(Some(&held[0].state), tick.value.as_ref(), "{text}");
+    }
 }
 
 /// A `playhead` is seen where it says it stands (LINE-21 to LINE-24), at the `Timeline` that it reads, and one in a

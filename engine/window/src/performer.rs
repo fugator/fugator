@@ -77,7 +77,7 @@ pub struct Latest {
     pub late: usize,
     /// What there is to see behind it, and of which version of a program: that of so many as were told to begin or to
     /// take the place of another one.
-    pub seen: Seen,
+    pub seen: Arc<Seen>,
     pub version: usize,
 }
 
@@ -239,8 +239,8 @@ impl Stage {
             taken.replace(Some(picture));
             Ok(None)
         };
-        let looked = RefCell::new(Seen::default());
-        let mut look = |seen| drop(looked.replace(seen));
+        let looked = RefCell::new(Arc::default());
+        let mut look = |seen| drop(looked.replace(Arc::new(seen)));
         let mut lateness = 0;
         let mut hear = |of: Told| {
             if let Some(record) = &mut record {

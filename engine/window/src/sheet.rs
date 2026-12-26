@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
@@ -61,7 +62,7 @@ pub struct Sheet {
     project: Option<Project>,
     version: usize,
     /// What there is to see of it.
-    seen: Seen,
+    seen: Arc<Seen>,
     /// The graph of the last program that was laid out, or why it has none.
     drawn: Option<Result<Drawn, &'static str>>,
     /// Where the graph of the program comes from that performs now, as long as that is not laid out.
@@ -347,13 +348,13 @@ impl Sheet {
     pub fn has(&mut self, project: Project) {
         self.project = Some(project);
         self.version += 1;
-        self.seen = Seen::default();
+        self.seen = Arc::default();
         self.lays_out();
     }
 
     /// This is to be seen now of the program that performs.
-    pub fn runs(&mut self, seen: Seen) {
-        self.seen = seen;
+    pub fn runs(&mut self, seen: impl Into<Arc<Seen>>) {
+        self.seen = seen.into();
     }
 
     fn lays_out(&mut self) {

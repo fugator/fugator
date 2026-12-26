@@ -5,9 +5,9 @@
 //! goal the text does not say ends beside the boxes.
 
 use super::drawing::{Mark, Piece, Way, Word};
-use super::face::{LINE, SMALL_LINE, headline, small};
+use super::face::{LINE, SMALL_LINE, headline, short, small};
 use super::layout::{Point, Rect};
-use super::look;
+use super::look::{self, SMALL};
 use super::machine::Machine;
 
 /// From the edge of a box to its words, and from one box to the next.
@@ -262,7 +262,7 @@ impl Diagram {
 
 impl Diagram {
     /// What lies over the box of a state while that holds, with how long it does.
-    pub(super) fn lit(&self, state: usize, time: String) -> [Mark; 2] {
+    pub(super) fn lit(&self, state: usize, time: &str) -> [Mark; 2] {
         let at = self.boxes[state];
         let word = Word {
             at: Point {
@@ -271,7 +271,7 @@ impl Diagram {
             },
             is_the_end: true,
             letters: look::of_what_holds(),
-            text: time,
+            text: short(time, (TIME / SMALL) as usize),
         };
         let edge = Mark::Plate(at, BOX, look::of_a_state_that_holds());
         [edge, Mark::Word(word)]

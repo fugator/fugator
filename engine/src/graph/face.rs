@@ -32,9 +32,9 @@ const POINT: f64 = 14.0;
 /// How many characters are shown of a value, of a line and of a head.
 const LONGEST_VALUE: usize = 28;
 const LONGEST_LINE: usize = 64;
-/// How many characters there is room for in a node that is closed: of a state that holds, and of for how long it does.
+/// How many characters there is room for in the row of a `states`: of a state that holds, and of for how long it does.
 const LONGEST_STATE: usize = 24;
-const LONGEST_TIME: usize = 8;
+const LONGEST_TIME: usize = 9;
 
 /// What a word on a node is, so that it looks like it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,7 +76,7 @@ pub(super) struct Face {
     pub pinned: f64,
     /// What is seen in it, if it is open, with its place.
     pub shown: Option<(Point, Shown)>,
-    /// The row in which a `states` that is closed says what it holds.
+    /// The row in which a `states` says what it holds, below everything else of its node.
     pub state: Option<Point>,
 }
 
@@ -261,11 +261,9 @@ pub(super) fn of(node: &Node) -> Face {
     {
         let longest = machine.longest_state().min(LONGEST_STATE) + LONGEST_TIME;
         right = right.max(EDGE + longest as f64 * SMALL);
-        if !node.is_open {
-            y += SMALL_LINE;
-            let x = EDGE;
-            face.state = Some(Point { x, y: y - 4.0 });
-        }
+        y += SMALL_LINE;
+        let x = EDGE;
+        face.state = Some(Point { x, y: y - 4.0 });
     }
     if node.opens.is_some() {
         right += OPENER;
@@ -275,10 +273,12 @@ pub(super) fn of(node: &Node) -> Face {
     face
 }
 
-/// A state and for how long it holds, no longer than the row for that.
-pub(super) fn in_its_row(state: &str, time: &str, longest: usize) -> String {
+/// A state, for how long it holds, and in how many contexts, no longer than the row for that: the time has its room first,
+/// then the state.
+pub(super) fn in_its_row(state: &str, time: &str, contexts: &str, longest: usize) -> String {
     let left = longest.saturating_sub(columns(time) + 2).max(1);
-    format!("{}  {time}", short(state, left))
+    let row = format!("{}  {time}{contexts}", short(state, left));
+    cut(&row, longest)
 }
 
 impl Face {
