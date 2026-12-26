@@ -19,6 +19,7 @@ use std::rc::Rc;
 use crate::check::Ways;
 use crate::collection::Operation;
 use crate::hints::value_place;
+use crate::meant::{self, Meant};
 use crate::part::FAULT;
 use crate::read::Tree;
 use crate::scope::{Given, Role, Scoped, Target};
@@ -35,6 +36,8 @@ const FN_FLOW: &str = "fn-flow";
 struct Program<'s, 'a> {
     tree: &'s Tree<'a>,
     scoped: &'s Scoped,
+    /// Which functions each call runs.
+    meant: Rc<Meant>,
     /// For each leaf that binds a name, and for each expression that a `let` binds to one, the binding.
     bound: Vec<Option<usize>>,
     /// For each leaf that is a use, that use.
@@ -47,9 +50,7 @@ struct Program<'s, 'a> {
     calls: HashMap<usize, Vec<usize>>,
     /// For each binding of a `let`, the `fn` that stand in its expression.
     named: Vec<Vec<usize>>,
-    /// For each `defop` of [`Scoped::defops`], the calls of it.
-    called: Vec<Vec<usize>>,
-    /// The same with its bare names.
+    /// For each `defop` of [`Scoped::defops`], the calls by its own name and its bare names.
     met: Vec<Vec<usize>>,
     /// The nodes that bring something from elsewhere, once the calls of each `fn` are known.
     reaches: Vec<usize>,
@@ -131,6 +132,7 @@ impl<'s, 'a> Runs<'s, 'a> {
     pub(crate) fn new(
         tree: &'s Tree<'a>,
         scoped: &'s Scoped,
+        meant: Rc<Meant>,
         ways: Rc<Ways>,
         lifted: HashSet<usize>,
         written: Vec<bool>,
@@ -150,7 +152,7 @@ impl<'s, 'a> Runs<'s, 'a> {
             }));
         }
         let mut runs = Runs {
-            program: Program::new(tree, scoped),
+            program: Program::new(tree, scoped, meant),
             lifted,
             written,
             around,
@@ -238,10 +240,20 @@ impl<'s, 'a> Runs<'s, 'a> {
             Role::Defop(defop) if scoped.defops[defop].free => {
                 let mut ways = self.ways.to(function);
                 ways.retain(|(at, _)| !self.lifted.contains(at));
-                return ways
-                    .into_iter()
-                    .map(|(at, calls)| Place { at, by: at, calls })
-                    .collect();
+                let mut places = Vec::new();
+                for (value, calls) in ways {
+                    // The bare name goes to its calls, as any other value that stands for a function.
+                    let at = match scoped.roles[value] {
+                        Role::Bare { .. } => self.goes_to(value),
+                        _ => vec![value],
+                    };
+                    places.extend(at.into_iter().map(|at| Place {
+                        at,
+                        by: value,
+                        calls: calls.clone(),
+                    }));
+                }
+                return places;
             }
             Role::Defop(defop) => {
                 let met = self.program.met[defop].clone().into_iter();
@@ -310,18 +322,18 @@ fn is_a_retain(role: &Role) -> bool {
 }
 
 impl<'s, 'a> Program<'s, 'a> {
-    fn new(tree: &'s Tree<'a>, scoped: &'s Scoped) -> Program<'s, 'a> {
+    fn new(tree: &'s Tree<'a>, scoped: &'s Scoped, meant: Rc<Meant>) -> Program<'s, 'a> {
         let count = scoped.roles.len();
         let mut program = Program {
             tree,
             scoped,
+            meant,
             bound: vec![None; count],
             used: vec![None; count],
             uses: vec![Vec::new(); scoped.bindings.len()],
             applied: HashMap::new(),
             calls: HashMap::new(),
             named: vec![Vec::new(); scoped.bindings.len()],
-            called: vec![Vec::new(); scoped.defops.len()],
             met: vec![Vec::new(); scoped.defops.len()],
             reaches: Vec::new(),
             parts: Vec::new(),
@@ -330,13 +342,8 @@ impl<'s, 'a> Program<'s, 'a> {
             visited: 0,
         };
         for (node, role) in scoped.roles.iter().enumerate() {
-            match *role {
-                Role::Call { defop, .. } => {
-                    program.called[defop].push(node);
-                    program.met[defop].push(node);
-                }
-                Role::Bare { defop, .. } => program.met[defop].push(node),
-                _ => {}
+            if let Role::Call { defop, .. } | Role::Bare { defop, .. } = *role {
+                program.met[defop].push(node);
             }
         }
         for (binding, of) in scoped.bindings.iter().enumerate() {
@@ -353,31 +360,27 @@ impl<'s, 'a> Program<'s, 'a> {
         self.visited > MOST_VISITED
     }
 
-    /// Whether it is one of an interface: which instance a call of it takes, nobody follows here.
-    fn is_a_method(&self, defop: usize) -> bool {
-        let defop = &self.scoped.defops[defop];
-        defop.method.is_some() || defop.free
+    /// The bindings that the value at `node` is given to: the name of a `let`, or the parameter whose argument it is,
+    /// one for each method that the call may run.
+    fn holders(&self, node: usize) -> Vec<usize> {
+        if let Some(binding) = self.bound[node] {
+            return vec![binding];
+        }
+        let Some(call) = self.tree.parent(node) else {
+            return Vec::new();
+        };
+        let given = self.meant.given_to(self.tree, self.scoped, call, node);
+        let params = given.into_iter().filter_map(|(function, number)| {
+            let leaf = *self.scoped.params_of(function).get(number)?;
+            self.bound[leaf]
+        });
+        params.collect()
     }
 
-    /// The binding that the value at `node` is given to: the name of a `let`, or the parameter whose argument it is.
-    fn holder(&self, node: usize) -> Option<usize> {
-        if self.bound[node].is_some() {
-            return self.bound[node];
-        }
-        let call = self.tree.parent(node)?;
-        let (params, args) = match &self.scoped.roles[call] {
-            Role::Call { defop, args, .. } => (&self.scoped.defops[*defop].params, &args[..]),
-            Role::Apply(used) => {
-                let binding = &self.scoped.bindings[self.scoped.uses[*used].binding];
-                match &self.scoped.roles[binding.expression] {
-                    Role::Fn { params, .. } => (params, &self.tree.children(call)[1..]),
-                    _ => return None,
-                }
-            }
-            _ => return None,
-        };
-        let k = args.iter().position(|&arg| arg == node)?;
-        self.bound[*params.get(k)?]
+    /// The uses of these names.
+    fn uses_of(&self, bindings: &[usize]) -> Vec<usize> {
+        let uses = bindings.iter().flat_map(|&binding| &self.uses[binding]);
+        uses.copied().collect()
     }
 
     /// The calls of the `fn` at `node`: through the names a `let` binds to it, the parameters it is
@@ -410,8 +413,9 @@ impl<'s, 'a> Program<'s, 'a> {
                 _ => {}
             }
             let is_last = children.last() == Some(&at);
-            let further = if let Some(binding) = self.holder(at) {
-                self.uses[binding].clone()
+            let holders = self.holders(at);
+            let further = if !holders.is_empty() {
+                self.uses_of(&holders)
             } else if value_place(self.tree, self.scoped, at) != at {
                 vec![value_place(self.tree, self.scoped, at)]
             } else {
@@ -421,9 +425,7 @@ impl<'s, 'a> Program<'s, 'a> {
                         Some(None) => return Ok(None),
                         None => return Err(up),
                     },
-                    Role::Defop(defop) if is_last && !self.is_a_method(*defop) => {
-                        self.called[*defop].clone()
-                    }
+                    Role::Defop(_) if is_last => self.meant.calls_of(up).to_vec(),
                     _ => return Ok(None),
                 }
             };
@@ -458,8 +460,9 @@ impl<'s, 'a> Program<'s, 'a> {
                     continue;
                 }
                 role => {
-                    if let Some(binding) = self.holder(at) {
-                        self.uses[binding].clone()
+                    let holders = self.holders(at);
+                    if !holders.is_empty() {
+                        self.uses_of(&holders)
                     } else if value_place(self.tree, self.scoped, at) != at {
                         vec![value_place(self.tree, self.scoped, at)]
                     } else {
@@ -471,9 +474,7 @@ impl<'s, 'a> Program<'s, 'a> {
                                 others.extend(lost);
                                 given
                             }
-                            Role::Defop(defop) if is_last && !self.is_a_method(*defop) => {
-                                self.called[*defop].clone()
-                            }
+                            Role::Defop(_) if is_last => self.meant.calls_of(up).to_vec(),
                             _ => {
                                 others.push(at);
                                 continue;
@@ -507,10 +508,11 @@ impl<'s, 'a> Program<'s, 'a> {
                     continue;
                 }
                 match self.scoped.roles[node] {
-                    Role::Call { defop, .. } | Role::Bare { defop, .. } => {
-                        todo.push(self.scoped.defops[defop].node);
+                    Role::Bare { defop, .. } => todo.push(self.scoped.defops[defop].node),
+                    _ => {
+                        todo.extend(self.applied.get(&node).into_iter().flatten());
+                        todo.extend(self.meant.by(node));
                     }
-                    _ => todo.extend(self.applied.get(&node).into_iter().flatten()),
                 }
                 if let Some(used) = self.used[node] {
                     todo.extend(&self.named[self.scoped.uses[used].binding]);
@@ -527,8 +529,9 @@ impl<'s, 'a> Program<'s, 'a> {
             let is_named = |used: usize| !self.named[self.scoped.uses[used].binding].is_empty();
             matches!(
                 self.scoped.roles[node],
-                Role::Call { .. } | Role::Bare { .. }
+                Role::Bare { .. }
             ) || self.applied.contains_key(&node)
+                || !self.meant.by(node).is_empty()
                 || self.used[node].is_some_and(is_named)
         };
         (0..self.scoped.roles.len()).filter(reaches).collect()
@@ -570,11 +573,17 @@ impl<'s, 'a> Program<'s, 'a> {
     /// Where the value of a name bound inside comes from: its expression, for a name in a pattern
     /// the value that is matched, or for a parameter the arguments of the calls inside.
     fn values_of(&mut self, binding: usize, inside: &Inside) -> Vec<usize> {
+        let meant = self.meant.clone();
         let of = &self.scoped.bindings[binding];
         let (form, leaf) = (of.form(), of.reads);
         let (params, calls) = match &self.scoped.roles[form] {
-            Role::Fn { params, .. } => (params, self.calls.get(&form)),
-            Role::Defop(defop) => (&self.scoped.defops[*defop].params, self.called.get(*defop)),
+            Role::Fn { params, .. } => {
+                (params, self.calls.get(&form).map_or(&[][..], Vec::as_slice))
+            }
+            Role::Defop(defop) => (
+                &self.scoped.defops[*defop].params,
+                meant.calls_of(form),
+            ),
             Role::ForEach { .. } => return self.scoped.value_of(binding).into_iter().collect(),
             Role::Group { .. } | Role::Line(_) => {
                 self.has_met_a_state = true;
@@ -585,11 +594,18 @@ impl<'s, 'a> Program<'s, 'a> {
         let Some(k) = params.iter().position(|&p| p == leaf) else {
             return Vec::new();
         };
-        let calls = calls.into_iter().flatten().filter(|&&c| inside.holds(c));
+        let calls = calls.iter().filter(|&&c| inside.holds(c));
         let args: Vec<usize> = calls
             .filter_map(|&c| match &self.scoped.roles[c] {
-                Role::Call { args, .. } | Role::Operation { args, .. } => args.get(k).copied(),
-                _ => self.tree.children(c).get(k + 1).copied(),
+                Role::Operation { args, .. } => args.get(k).copied(),
+                _ => {
+                    let args = &self.tree.children(c)[1..];
+                    let mut numbers = 0..args.len();
+                    let number_of =
+                        |arg| meant::number_of(self.tree, self.scoped, args, arg, form);
+                    let arg = numbers.find(|&arg| number_of(arg) == Some(k));
+                    arg.map(|arg| args[arg])
+                }
             })
             .collect();
         self.visited += args.len();
@@ -759,8 +775,19 @@ impl<'s, 'a> Program<'s, 'a> {
     }
 }
 
-/// Adds the two hints to the findings of a program.
-pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
+/// The two hints of a program.
+#[derive(Default)]
+pub(crate) struct Hints {
+    /// Each with its line.
+    pub(crate) found: HashSet<(&'static str, u32)>,
+    /// The box of the model at a function that nobody follows.
+    pub(crate) open: Option<&'static str>,
+    /// Why the engine stops.
+    pub(crate) unstated: Option<&'static str>,
+}
+
+/// Finds them, once it is known which functions each call runs.
+pub(crate) fn hints(tree: &Tree<'_>, scoped: &Scoped, meant: Rc<Meant>) -> Hints {
     let nodes = tree.nodes();
     let line = |node: usize| nodes[node].line;
     let resets = scoped.all(|role| matches!(role, Role::ResetWhen { .. }));
@@ -786,11 +813,14 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
         }
     }
     if renewed.is_empty() || everies.is_empty() {
-        return;
+        return Hints::default();
     }
-    let mut program = Program::new(tree, scoped);
+    let mut program = Program::new(tree, scoped, meant);
     if !program.follow_all() {
-        return scoped.open(FN_FLOW);
+        return Hints {
+            open: Some(FN_FLOW),
+            ..Hints::default()
+        };
     }
     // Each has its hints once in a line (FIND-06).
     let mut found = HashSet::new();
@@ -888,13 +918,13 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
             }
         }
     }
-    if program.is_large() {
-        scoped.unstated.get_or_insert(LARGE);
-    }
-    if is_misread {
-        scoped.unstated.get_or_insert(FAULT);
-    }
-    for (code, line) in found {
-        scoped.found(code, line);
+    let unstated = match program.is_large() {
+        true => Some(LARGE),
+        false => is_misread.then_some(FAULT),
+    };
+    Hints {
+        found,
+        open: None,
+        unstated,
     }
 }

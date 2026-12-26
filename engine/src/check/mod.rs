@@ -85,6 +85,7 @@ use crate::civil::ZoneReads;
 use crate::draw::FieldDrawn;
 use crate::leaf::{self, Kind};
 use crate::library::Vector;
+use crate::meant::Meant;
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
 use crate::scope::{Common, Declared, Given, Hole, Kinds, Role, Scoped, Status, Stays};
@@ -403,6 +404,8 @@ struct Checker<'t, 'a> {
     lifts: HashSet<usize>,
     /// Where the names of methods lead, once the types are known.
     ways: Rc<Ways>,
+    /// Which functions each call runs, once the types are known.
+    meant: Rc<Meant>,
     /// For each `defop` its calls and its bare names, once something asks for them.
     calls_of: Option<HashMap<usize, Vec<usize>>>,
     /// How many calls were followed for the types that they give.
@@ -520,6 +523,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             of_unread_signs: HashSet::new(),
             lifts: HashSet::new(),
             ways: Rc::default(),
+            meant: Rc::default(),
             calls_of: None,
             followed: 0,
             drawn: Vec::new(),
@@ -649,6 +653,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// What is found by the types once no round changes them any more.
     fn at_last(&mut self) {
         self.find_ways();
+        self.find_meant();
         self.find_places();
         self.two_types();
         self.of_sequences();

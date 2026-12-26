@@ -1,0 +1,144 @@
+//! Which functions a call runs, under whichever name (FN-05): a `defop`, the `fn` to which a `let` binds the name at
+//! the head of the call, or the methods of the instances for the type there (IFACE-42). A second name, which a `let`
+//! binds to the first one, also through a `let` or a `do` that gives it, means the same.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::hints::gives_its_last;
+use crate::leaf::{self, Kind};
+use crate::read::Tree;
+use crate::scope::{Role, Scoped};
+
+/// The functions of a program and their calls.
+#[derive(Default)]
+pub(crate) struct Meant {
+    /// For each call the functions that it may run, by their forms.
+    runs: HashMap<usize, Vec<usize>>,
+    /// For each function its calls, in reading order.
+    calls: HashMap<usize, Vec<usize>>,
+}
+
+impl Meant {
+    /// Of the methods, which only the types tell apart, these are those that a call or a bare name may mean.
+    pub(crate) fn new(
+        tree: &Tree<'_>,
+        scoped: &Scoped,
+        methods: &HashMap<usize, Vec<usize>>,
+    ) -> Meant {
+        let mut meant = Meant {
+            runs: HashMap::new(),
+            calls: HashMap::new(),
+        };
+        let of_the_name = |defop: usize, at: usize| match scoped.defops[defop].method {
+            Some(_) => methods.get(&at).cloned().unwrap_or_default(),
+            None => vec![scoped.defops[defop].node],
+        };
+        for (call, role) in scoped.roles.iter().enumerate() {
+            let runs = match *role {
+                Role::Call { defop, .. } => of_the_name(defop, call),
+                Role::Apply(used) => match scoped.function_behind(tree, used) {
+                    Some(function) => match scoped.roles[function] {
+                        Role::Bare { defop, .. } => of_the_name(defop, function),
+                        _ => vec![function],
+                    },
+                    None => Vec::new(),
+                },
+                _ => continue,
+            };
+            for &function in &runs {
+                meant.calls.entry(function).or_default().push(call);
+            }
+            if !runs.is_empty() {
+                meant.runs.insert(call, runs);
+            }
+        }
+        meant
+    }
+
+    /// The functions that this call may run; none where the text does not say.
+    pub(crate) fn by(&self, call: usize) -> &[usize] {
+        self.runs.get(&call).map_or(&[], Vec::as_slice)
+    }
+
+    /// The calls that run this function.
+    pub(crate) fn calls_of(&self, function: usize) -> &[usize] {
+        self.calls.get(&function).map_or(&[], Vec::as_slice)
+    }
+
+    /// The parameters to which this argument of a call goes, each as its function and its number.
+    pub(crate) fn given_to(
+        &self,
+        tree: &Tree<'_>,
+        scoped: &Scoped,
+        call: usize,
+        arg: usize,
+    ) -> Vec<(usize, usize)> {
+        let args = &tree.children(call)[1..];
+        // The parts of a form stand in the order of their nodes.
+        let Ok(arg) = args.binary_search(&arg) else {
+            return Vec::new();
+        };
+        let functions = self.by(call).iter();
+        let of = functions.filter_map(|&of| Some((of, number_of(tree, scoped, args, arg, of)?)));
+        of.collect()
+    }
+}
+
+/// The number of the parameter that this argument of a call goes to, also where the arguments do not fit the
+/// parameters: then there may be none.
+pub(crate) fn number_of(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    args: &[usize],
+    arg: usize,
+    function: usize,
+) -> Option<usize> {
+    let Role::Defop(defop) = scoped.roles[function] else {
+        return Some(arg);
+    };
+    let defop = &scoped.defops[defop];
+    if defop.free {
+        return Some(arg);
+    }
+    match arg.checked_sub(defop.positional()) {
+        None => Some(arg),
+        Some(named) if named % 2 == 1 => defop.number_of(tree.keyword(args[arg - 1])?),
+        Some(_) => None,
+    }
+}
+
+impl Scoped {
+    /// The leaves of the parameters of a `fn`, of a `defop` or of a method.
+    pub(crate) fn params_of(&self, function: usize) -> &[usize] {
+        match &self.roles[function] {
+            Role::Fn { params, .. } => params,
+            Role::Defop(defop) => &self.defops[*defop].params,
+            _ => &[],
+        }
+    }
+
+    /// The `fn` or the bare name of an operator for which the name of this use stands (FN-05), also through further
+    /// names and through what stands last in a `let` or a `do`.
+    pub(crate) fn function_behind(&self, tree: &Tree<'_>, used: usize) -> Option<usize> {
+        let mut seen = HashSet::new();
+        let mut binding = self.uses[used].binding;
+        while seen.insert(binding) {
+            let of = &self.bindings[binding];
+            if !self.roles[of.form()].is_let() {
+                return None;
+            }
+            let mut place = of.expression;
+            while gives_its_last(tree, self, place) {
+                place = *tree.children(place).last().expect("the head");
+            }
+            match self.roles[place] {
+                Role::Fn { .. } | Role::Bare { .. } => return Some(place),
+                Role::Name(used) if leaf::kind(tree.leaf(place)?) == Kind::Name => {
+                    binding = self.uses[used].binding;
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+}

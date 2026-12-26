@@ -93,7 +93,6 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
-use crate::calls;
 use crate::check::NON_FINITE;
 use crate::civil::{self, Dated, Language, ZoneReads};
 use crate::collection::{Operation, PoolKind};
@@ -1717,7 +1716,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.of_modules();
         self.effects();
         let mut out = self.out;
-        calls::add(tree, &mut out);
         time::add(tree, &mut out);
         identity::add(tree, modules, &mut out);
         messages::add(tree, &mut out);

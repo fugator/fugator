@@ -8,7 +8,9 @@ use std::rc::Rc;
 
 use super::Checker;
 use super::types::{Name, Type};
+use crate::calls;
 use crate::hints::hints;
+use crate::meant::Meant;
 use crate::part::FAULT;
 use crate::scope::{Common, Declared, Role, Scoped};
 
@@ -303,8 +305,8 @@ impl Checker<'_, '_> {
         self.ways = Rc::new(Ways { uses });
     }
 
-    /// For each call of a method those that it may run: that of the instance for its type, or where the type is a type
-    /// variable, that of each instance (IFACE-42).
+    /// For each call of a method and for each bare name of one those that it may run: that of the instance for its type,
+    /// or where the type is a type variable, that of each instance (IFACE-42).
     fn method_calls(&self) -> HashMap<usize, Vec<usize>> {
         let (tree, scoped) = (self.tree, self.scoped);
         let name = |form: usize, part: usize| {
@@ -313,7 +315,9 @@ impl Checker<'_, '_> {
         };
         let calls = scoped.roles.iter().enumerate();
         let calls = calls.filter_map(|(node, role)| match *role {
-            Role::Call { defop, .. } => Some((node, defop, scoped.defops[defop].method?.0)),
+            Role::Call { defop, .. } | Role::Bare { defop, .. } => {
+                Some((node, defop, scoped.defops[defop].method?.0))
+            }
             _ => None,
         });
         let calls: Vec<(usize, usize, usize)> = calls.collect();
@@ -343,13 +347,27 @@ impl Checker<'_, '_> {
         run.collect()
     }
 
-    /// The hints on a function that reads something where it stands and is called elsewhere (`W-HINWEIS-03`).
+    /// Finds which functions each call runs.
+    pub(super) fn find_meant(&mut self) {
+        self.meant = Rc::new(Meant::new(self.tree, self.scoped, &self.method_calls()));
+    }
+
+    /// The hints on a function that reads something where it stands and is called elsewhere (`W-HINWEIS-03`), and those on
+    /// a cue where a body reaches into calls (`W-HINWEIS-13`, `W-HINWEIS-14`).
     pub(super) fn functions_elsewhere(&mut self) {
-        match hints(self.tree, self.scoped, &self.method_calls()) {
+        match hints(self.tree, self.scoped, &self.meant) {
             Some(lines) => lines
                 .into_iter()
                 .for_each(|line| self.found_there("W-HINWEIS-03", line)),
             None => _ = self.unstated.get_or_insert(FAULT),
+        }
+        let cues = calls::hints(self.tree, self.scoped, self.meant.clone());
+        for (code, line) in cues.found {
+            self.found_there(code, line);
+        }
+        self.unstated = self.unstated.or(cues.unstated);
+        if let Some(reason) = cues.open {
+            self.leave_open(reason);
         }
     }
 
