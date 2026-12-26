@@ -315,8 +315,8 @@ impl<'t, 'a> Checker<'t, 'a> {
         match self.loose_lines(&loose, of, node) {
             Some(lines) => !lines.is_empty(),
             None => {
-                // There the model stops as a whole and does not say what else it found (FIND-02).
-                self.unstated.get_or_insert(FLOW);
+                // Only this `generate` is left open; the next one is looked at (GPU-84).
+                self.leave_open(FLOW);
                 true
             }
         }
