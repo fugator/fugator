@@ -600,6 +600,7 @@ fn a_file_that_no_one_can_read_is_told() {
 fn a_picture_that_changes_is_read_anew() {
     let folder = Folder::new("changes");
     folder.write("a.png", "Image 4 2");
+    // Each is of another length than the one before it: two that are written within a few milliseconds may bear one time.
     let text = "(Image x :file \"a.png\" :size :original)\n\
                 (if (ok? x) [(texture x)] [(texture x) (texture x)])";
     let mut stage = 0;
@@ -611,7 +612,7 @@ fn a_picture_that_changes_is_read_anew() {
         let heard = told.iter().filter(|of| matches!(of, Told::Heard { .. }));
         let heard = heard.count();
         match (stage, states.last()) {
-            (0, Some(State::Open(_))) => folder.write("a.png", "Image 2 1"),
+            (0, Some(State::Open(_))) => folder.write("a.png", "Image 20 10"),
             (1, Some(State::Open(_))) if heard == 2 => folder.write("a.png", "nothing"),
             (2, Some(State::Gone(_))) => folder.write("a.png", "Image 1 1"),
             (3, Some(State::Open(_))) => fs::remove_file(folder.path.join("a.png")).unwrap(),
@@ -859,7 +860,7 @@ fn a_film_counts_the_ticks_in_which_it_can_be_read() {
     let folder = Folder::new("counts");
     const FILMS: usize = 16;
     // One that is written anew again and again, and some that are read on use and take differently long.
-    folder.write("a.mp4", "Video 2 2 25 100");
+    folder.write("a.mp4", "Video 2 2 25 99");
     let of = |k: usize| {
         (
             format!("(Video x{k} :file \"{k}.mp4\" :preload :on-use)"),

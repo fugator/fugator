@@ -98,7 +98,7 @@ use crate::column::Names;
 use crate::effect::Goal;
 use crate::identity::Maker;
 use crate::leaf::{self, Kind};
-use crate::library::{Generic, Noise, Spatial, Vector};
+use crate::library::{BODY, Generic, Noise, Vector};
 use crate::medium::Look;
 use crate::module::{self, Modules};
 use crate::op::Op;
@@ -1318,7 +1318,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             _ if let Some(of) = Noise::of(head) => self.noise_call(node, of, children, context),
             "pose" | "project" => self.pose_call(node, head, children, context),
-            _ if let Some(of) = Spatial::named(head) => {
+            _ if let Some(of) = self.record_of_the_library(head) => {
                 self.library_record(node, of, children, context);
             }
             "paper-grain" => self.grain_call(node, children, context),
@@ -1437,8 +1437,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         match self.definitions.meanings.get(name) {
             Some(&meaning) => self.meant(node, meaning, &[], context),
             None if module::is_prefixed(name) => self.apart(node, &[], context),
-            // REC-16 for the cases of the library, too.
+            // REC-16 for the cases of the library, too, and for its `Body`.
             None if civil::weekday(name).is_some()
+                || name == BODY
                 || Generic::of(name).is_some_and(|of| of.case().is_some()) =>
             {
                 self.out.roles[node] = Role::BareBuilder;
