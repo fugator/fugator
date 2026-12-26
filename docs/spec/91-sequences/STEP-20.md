@@ -92,8 +92,8 @@ An der Stelle eines Lochs könnte ebenfalls einer stehen, aber nur auf dem Weg, 
 (sequence (stay 1 :for 0.05) _)
 ```
 
-```fuga finding=E-ABLAUF-03@1
-(sequence (stay 1 :for 0.02) (if true (stay 2 :for 0.02) _)) unfinished=1
+```fuga finding=E-ABLAUF-03@1 unfinished=1
+(sequence (stay 1 :for 0.02) (if true (stay 2 :for 0.02) _))
 ```
 
 Ist das Loch der Wert, sagt, wer ihn nimmt, ob `()` daraus werden darf ([[TYPE-35]]):
@@ -102,12 +102,12 @@ Ist das Loch der Wert, sagt, wer ihn nimmt, ob `()` daraus werden darf ([[TYPE-3
 (sequence (stay _ :for 0.02))
 ```
 
-```fuga finding=E-ABLAUF-03@1
-(+ 1 (sequence (stay _ :for 0.02))) unfinished=1
+```fuga finding=E-ABLAUF-03@1 unfinished=1
+(+ 1 (sequence (stay _ :for 0.02)))
 ```
 
-```fuga finding=E-ABLAUF-03@1
-(count (sequence (stay _ :for 0.02))) unfinished=1
+```fuga finding=E-ABLAUF-03@1 unfinished=1
+(count (sequence (stay _ :for 0.02)))
 ```
 
 Ist die Zahl hinter `:times` ein Loch, weiß der Ablauf nicht, ob er weitergehen soll, und bleibt vor dem `repeat` ([[STEP-58]]):
