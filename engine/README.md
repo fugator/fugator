@@ -240,9 +240,9 @@ where a tick has two reasons to stop, the engine can so name the other one.
 each field of a record. The system gives memory page by page, each of them cleared, and with long lists and
 pictures that took up to 40 % of a tick. So the memory of a row of 1024 values or more stays when the row goes, for
 the next one of about this length. After eight ticks of `main` in which none takes it, it goes back, and what the
-system has to give anew sends as much of the same kind of number back at once: the rows of `Int`, those of `Float` and
-those of `Bool`, each with what is left of them, hold no more than such rows once held together. A sum combines first
-what lies close together, in the order of its tree (COLL-52), and makes no row for each level of it.
+system has to give anew sends as much back at once: all rows, with what is left of them, hold no more than rows once
+held together. A sum combines first what lies close together, in the order of its tree (COLL-52), and makes no row for
+each level of it.
 
 **What stands.** What has not changed the engine does not compute again (`71-incremental`, `src/compute/stands.rs`). While
 it computes an expression that is not small, it writes down what that reads outside of itself: names, cells,

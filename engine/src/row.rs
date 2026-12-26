@@ -52,22 +52,21 @@ fn memory<T: InRows>(many: usize) -> Vec<T> {
 
 #[cold]
 fn memory_of_a_long_row<T: InRows>(many: usize) -> Vec<T> {
-    // A list that grows by a few elements in each tick finds memory, too.
-    let new = many + many / 16;
     // While the thread ends, nothing is left.
     let left = T::left().try_with(|left| {
         let mut left = left.borrow_mut();
         // One that holds far more stays for a longer row.
         let of = left.range(many..=many + many / 4).next();
         let of = of.map(|(&many, _)| many);
-        let found = of.and_then(|of| take(&mut left, of));
-        if found.is_none() {
-            make_room(&mut left, new);
-        }
-        found
+        of.and_then(|of| take(&mut left, of))
     });
     let left = left.ok().flatten();
-    left.unwrap_or_else(|| Vec::with_capacity(new))
+    left.unwrap_or_else(|| {
+        // A list that grows by a few elements in each tick finds memory, too.
+        let new = many + many / 16;
+        make_room::<T>(new);
+        Vec::with_capacity(new)
+    })
 }
 
 /// Memory for exactly so many. Of several the one that came last is still close to the processor.
@@ -80,20 +79,34 @@ fn take<T>(left: &mut Left<T>, many: usize) -> Option<Vec<T>> {
     last.map(|(memory, _)| memory)
 }
 
-/// The system gives memory for so many values, so as much of what is left goes back. In this way the rows of one
-/// kind of number, with what is left of them, hold no more than such rows once held together: each round of a loop
-/// may make a list that is a little longer. Of the other kinds nothing goes back, for most ticks need all of them.
-fn make_room<T>(left: &mut Left<T>, many: usize) {
-    let mut room = 0;
-    while room < many {
-        // That of the last round is among those that are somewhat shorter.
-        let shorter = left.range(..many).next_back();
-        let Some((&of, _)) = shorter.or_else(|| left.range(many..).next()) else {
-            return;
-        };
-        take(left, of);
-        room += of;
+/// The system gives memory for so many values, so as much of what is left goes back, first of the same kind of
+/// number. In this way rows, with what is left of them, hold no more than they once held together: each round of a
+/// loop may make a list that is a little longer.
+fn make_room<T: InRows>(many: usize) {
+    let mut bytes = give_back::<T>(many * size_of::<T>());
+    for give_back in [give_back::<i32>, give_back::<f32>, give_back::<bool>] {
+        bytes = give_back(bytes);
     }
+}
+
+/// Gives back what is left of this kind until it is so many bytes: how many are missing.
+fn give_back<T: InRows>(bytes: usize) -> usize {
+    let many = bytes.div_ceil(size_of::<T>());
+    let given = T::left().try_with(|left| {
+        let mut left = left.borrow_mut();
+        let mut room = 0;
+        while room < many {
+            // That of the last round is among those that are somewhat shorter.
+            let shorter = left.range(..many).next_back();
+            let Some((&of, _)) = shorter.or_else(|| left.range(many..).next()) else {
+                break;
+            };
+            take(&mut left, of);
+            room += of;
+        }
+        room * size_of::<T>()
+    });
+    bytes.saturating_sub(given.unwrap_or(0))
 }
 
 impl<T: InRows> Row<T> {
@@ -220,8 +233,7 @@ impl<T: InRows> FromIterator<T> for Row<T> {
 /// The system gave this memory to no row, so there is less room for what is left.
 #[cold]
 fn comes_from_elsewhere<T: InRows>(values: &Vec<T>) {
-    let make_room = |left: &RefCell<_>| make_room(&mut left.borrow_mut(), values.capacity());
-    let _ = T::left().try_with(make_room);
+    make_room::<T>(values.capacity());
 }
 
 impl<T: InRows> From<&[T]> for Row<T> {
@@ -337,6 +349,29 @@ mod tests {
             assert_eq!(last.len(), many);
         }
         assert!(last.iter().all(|&x| x == 1));
+    }
+
+    #[test]
+    fn one_kind_makes_room_for_another() {
+        fn left<T: InRows>() -> usize {
+            T::left().with_borrow(|left| left.iter().map(|(many, of)| many * of.len()).sum())
+        }
+        i32::left().take();
+        f32::left().take();
+        drop(Row::all(1.0f32, 4 * LONG));
+        let floats = left::<f32>();
+        assert!(floats >= 4 * LONG);
+        let first = Row::all(1, 4 * LONG);
+        assert_eq!(left::<f32>(), 0);
+
+        // What is left of the same kind goes back first, and of the others only as much as is missing.
+        drop(Row::all(1.0f32, 4 * LONG));
+        drop(first);
+        let bits = Row::all(true, 4 * LONG);
+        assert_eq!((left::<i32>(), left::<f32>()), (0, floats));
+        drop(bits);
+        let _longer = Row::all(true, 32 * LONG);
+        assert_eq!((left::<bool>(), left::<f32>()), (0, 0));
     }
 
     #[test]
