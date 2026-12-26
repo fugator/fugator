@@ -80,10 +80,18 @@ pub enum Incoming {
     Line(String),
     /// This message for the device of this name.
     Message(String, Message),
+    /// This line of words for the `Serial` of this name (DEVICE-06).
+    Words(String, String),
+    /// What the device of this name says, as a line of a script has it behind the name.
+    Says(String, String),
+    /// These keys are held at the `Keyboard` of this name (DEVICE-28).
+    Held(String, Vec<String>),
     /// The device of this name has gone (DEVICE-52).
     Gone(String),
     /// It has come back.
     Back(String),
+    /// A line that sets the wall clock as the computer has it.
+    Clock(String),
     /// Something new stands in the file of the `File` of this name.
     File(String, Contents),
     /// This stands from now on in the picture, the film, the sound or the folder of this name; none where no one can
@@ -180,6 +188,10 @@ pub trait Host {
     /// No entry of the device of this name takes a message: none has its address, or its arguments do not fit
     /// (DEVICE-12).
     fn passes_by(&mut self, _device: &str, _message: &Message) {}
+
+    /// The entries of the `Serial` of this name do not take a line: it has more words than there are entries, or
+    /// fewer, or one does not fit (DEVICE-07).
+    fn leaves_out(&mut self, _device: &str, _line: &str) {}
 
     /// The program has taken what stands in the file of a source, or no one can read it, and what the program had of
     /// it still holds. The lines that say so were judged before.
@@ -282,11 +294,14 @@ pub fn play(
             let judged = judged(version, show, k, &line);
             Judged::Lines(vec![(line, judged)])
         };
-        let (name, message) = match incoming {
-            Incoming::Line(line) => return one(line.clone()),
+        let (name, says) = match incoming {
+            Incoming::Line(line) | Incoming::Clock(line) => return one(line.clone()),
+            Incoming::Says(name, says) => return one(format!("{name} {says}")),
+            Incoming::Held(name, keys) => return one(message::held(version, name, keys)),
             Incoming::Gone(name) => return one(format!("{name} :gone")),
             Incoming::Back(name) => return one(format!("{name} :back")),
-            Incoming::Message(name, message) => (name, message),
+            Incoming::Message(name, message) => (name, Ok(message)),
+            Incoming::Words(name, line) => (name, Err(line)),
             Incoming::File(name, contents) => {
                 let judged = stands(version, size, show, k, (name, contents));
                 return judged.unwrap_or(Judged::PassesBy);
@@ -303,7 +318,10 @@ pub fn play(
         };
         let device = &scoped.outside.sources.devices[number];
         let zone = show.clock().map(|clock| &clock.zone);
-        let heard = message::heard(version, device, message, zone);
+        let heard = match says {
+            Ok(message) => message::heard(version, device, message, zone),
+            Err(line) => message::read(version, device, line, zone),
+        };
         if heard.is_empty() {
             return Judged::PassesBy;
         }
@@ -316,7 +334,10 @@ pub fn play(
                 });
                 Some((line, judged))
             }
-            Heard::Refused(reason) => Some((format!("{name} {message}"), Err(reason))),
+            Heard::Refused(reason) => {
+                let says = says.map_or_else(|line| line.clone(), |message| message.to_string());
+                Some((format!("{name} {says}"), Err(reason)))
+            }
             Heard::Nothing => None,
         });
         Judged::Lines(lines.collect())

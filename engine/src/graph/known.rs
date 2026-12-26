@@ -51,8 +51,8 @@ const OF_ANY_NUMBER: [&str; 14] = [
 ];
 
 /// The forms and the operators of the library at which a cell arises wherever they stand (PURE-01 to
-/// PURE-03, PURE-13, STEP-04, FADE-43).
-const KEEPERS: [&str; 8] = [
+/// PURE-03, PURE-13, STATES-05, STEP-04, FADE-43).
+const KEEPERS: [&str; 9] = [
     "readback",
     "every-when",
     "every",
@@ -61,6 +61,7 @@ const KEEPERS: [&str; 8] = [
     "retain",
     "sequence",
     "smooth",
+    "states",
 ];
 
 /// Whether a call with this head reads something from outside or of its place. A `texture` with a name that
@@ -417,7 +418,7 @@ fn is_a_cell(
 
 /// What this node reads from outside, as one says it at a call: the name of the Control, the port,
 /// the time.
-fn reading(tree: &Tree, meanings: &Meanings, node: usize) -> Option<String> {
+pub(super) fn reading(tree: &Tree, meanings: &Meanings, node: usize) -> Option<String> {
     if let Some(text) = tree.leaf(node) {
         // DEFOP-20: a `prev` on a name that nothing here binds reads it.
         let is_read = match meanings.slot(node) {

@@ -27,9 +27,7 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
 - the operators of another language, `delay` among them (`89-native`; #755);
 - the machines of `states` (`94-states`; #812), a `Timeline` (`95-timeline`; #813), lettering (`96-lettering`; #828)
   and stereo (`97-stereo`; #829);
-- what a `Moved` or a `Keep` tells a swap (`69-swap`, SWAP-35 to SWAP-52, SWAP-56, SWAP-67; #827);
-- the clock of the computer and the time zone in which it stands (`74-time`, TIME-22, TIME-23; #733): what
-  `wall-clock` shows, only a line of a script or one that comes in while a program plays says so far.
+- what a `Moved` or a `Keep` tells a swap (`69-swap`, SWAP-35 to SWAP-52, SWAP-56, SWAP-67; #827).
 
 It checks a program, gives the findings, and computes `main` for each tick (`20-expressions`, "Der
 Tick"); where `main` has no expression, a tick has no value (TICK-04). It computes a binding only where
@@ -152,15 +150,16 @@ TIME-12). A call site (RAND-02) is found before the run, the way of calls to it 
 (TIME-21), and `src/civil.rs` counts them as the Gregorian calendar does. A line `;; @ k wall-clock t` sets
 the clock at tick `k` of `show`; from there it goes on with the show, and the zone of the line is that of the
 computer (`74-time`). Behind commas it may name the points at which clocks are changed, each with the zone from then on
-(TIME-34). What reads the clock or its zone where no line has set them stops for
-`wall-clock`, but only where it is computed. Which nodes read the zone, only their types say, as at `t.date`
-and at the text of a `WallTime` (TIME-23, TIME-43); so the names of a program with such a node are looked
-through twice.
+(TIME-34, `src/zone.rs`). `fugator play` takes both from the computer, below. What reads the clock or its zone where no
+line has set them stops for `wall-clock`, but only where it is computed. Which nodes read the zone, only their types
+say, as at `t.date` and at the text of a `WallTime` (TIME-23, TIME-43); so the names of a program with such a node are
+looked through twice.
 
 **Devices.** The engine has every kind of device but `MidiIn`, `MidiOut`, `Touch` and `Camera` (#801), with `ok?`,
 `ready?` and `age` (`86-devices`). What a device delivers, and that it goes or comes back, happens at `show` like
 the move of a fader, so a recording holds it (ZS-10). What `output` or `:to` gives to a lamp or to an output for a
-picture is an effect of the tick. Only `fugator play` opens a device, below.
+picture is an effect of the tick. Only `fugator play` opens a device, below. The `Body` that a `Tracker` delivers is a
+record as a program writes one, unlike a `Pose`: two of them compare only with a `derive` (TRACK-02).
 
 **Files.** `Image`, `Images`, `Video`, `Sound` and `File` are devices whose hidden output is what stands in the
 file (`src/medium.rs`, `src/scope/file.rs`): it comes in at `show` like a message, so a recording holds it
@@ -440,10 +439,9 @@ the devices say themselves which one it is, as `device`. The reasons are:
 - `hint for a swap` (#827): what a `Moved` or a `Keep` tells a swap (SWAP-35 to SWAP-52, SWAP-56, SWAP-67);
 - `a hold-when at a swap` (#827): a swap that puts one `hold-when` or `try` with `:hold` around another, or takes it
   away (SWAP-53);
-- `structure` (#874): a swap where a form could go to two places, by whether a literal counts there, which no rule says
+- `structure` (#796): a swap where a form could go to two places, by whether a literal counts there, which no rule says
   (SWAP-27). The model stops there as well, but not where one of the literals stands behind a `:resize`: it gives what
   stands there no type;
-- `fn-flow` (#863): a function that comes out of a form over a collection;
 - `tick-rate beyond binary32` (#452): the reciprocal of ISLAND-30 is no number a `Float` can hold (NUM-02),
   as at `:tick 165`, and the model gives it in 64 bits;
 - `fault of the model` (#796): the model says something else than a rule. The issue names the faults, each with the
@@ -466,7 +464,9 @@ the devices say themselves which one it is, as `device`. The reasons are:
   several modules where a port is called `module` or `use`. So it is at a type variable with the name of an own type
   (REC-13, #752); at a name of a module of the library under a `count`, and at a `merge` where a number
   without a point stands beside a `Float` (MOD-23, NUM-08, #786); at a `hash` of a pair of which only a call says the
-  type (#727); and at two holes of which nothing fixes the type, in a program without a name (TYPE-35, #837). It is so
+  type (#727); where one call hands an operator a list without a fixed length that comes into a GPU body, and another
+  one a list from a method, as what the model says hangs on the order of the two (GPU-41, #882); and at two holes of
+  which nothing fixes the type, in a program without a name (TYPE-35, #837). It is so
   at a method with a further type variable that stands for the type of another instance, which the model takes, too
   (IFACE-11, #784); at a `defop` that calls itself and has a `random` or a `new-id`, or an instance to choose that is
   another one deeper down, as the model computes each call where the outermost one stands (RAND-02, IFACE-11, #794);
@@ -613,6 +613,8 @@ src/stateful.rs       the operators with state of the library and what each take
 src/island.rs         the clocks of the islands
 src/civil.rs          days, times of day and the points of the wall clock: how they are counted, what a
                       text says of them, and the patterns of format-time
+src/zone.rs           a time zone with the changes of its clocks, and the line of a script that names it; in zone/
+                      the one of the computer, and how a program that plays follows its clock
 src/session/          the run of all islands beside each other, its restarts and its swaps, also one that plays
 src/stored.rs         what a program declares as Stored, and what each holds in a run
 src/port.rs           the outputs, their messages and what a tick reads of them
@@ -620,10 +622,12 @@ src/carried.rs        which values a port carries
 src/source.rs         Controls, triggers, devices and the script: what `show` sends
 src/device.rs         the kinds of device, what a declaration of one says, and what `output` gives something to
 src/osc.rs            messages of OSC, out of a packet and into one
-src/message.rs        a message as the line of a script that delivers it
+src/message.rs        a message, or a line of words, as the lines of a script that deliver it
 src/dmx.rs            light as sACN and as Art-Net, and when a packet of it is due
 src/light.rs          where the lamps of a program stand, at each time of `show`
-src/network.rs        the devices that a program opens on the network while it plays
+src/network.rs        the devices that a program opens on the network and at a serial port while it plays
+src/serial/           a serial port: lines of text come in and go out; how each system opens one
+src/keys.rs           what a `Keyboard` hears of the keys of a window
 src/nodes.rs          who in the network answers that it takes light as Art-Net
 src/effect.rs, src/time.rs, src/identity.rs
                       what the three folders share of effects, of times and of ids and `random`
@@ -641,14 +645,14 @@ src/medium.rs         what stands in a picture, a film or a sound, and how a pic
 src/late.rs           which pictures were not there yet when a tick read them, and what stood instead
 src/sound.rs          the voices that a program gives to its outputs, from tick to tick
 src/media.rs          what the engine asks for a file and for an output for sound: `media/` answers
-src/speakers.rs       the outputs for sound of a program that plays
-src/zone.rs           the time zone of the computer
+src/audio.rs          the outputs for sound and the microphones of a program that plays
+src/level.rs          how loud it is at a microphone in each tick of `show`
 src/mcp.rs, src/mcp/  the commands for a client of MCP
 src/meaning.rs        what each node of a text is and what each name in it means, also of a program
                       with errors, for the tools that show or change a text
 src/edit/             writes a gesture of the graph into the text, below
-src/graph/            the graph of a text, only to look at: its nodes and wires, where they lie, and
-                      the page, the picture and the data of it, below
+src/graph/            the graph of a text: its nodes and wires, where they lie by themselves or where one
+                      has put them, and the page, the picture and the data of it, below
 src/line.rs           the command line, for every program that is the engine
 src/main.rs           the command fugator, below
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30); in
@@ -841,9 +845,8 @@ goes on: `fugator-gpu` at a body that has no kernel yet and at a raster that is 
 `fugator play show.fuga lib/ --size 64x36 --record evening.fuga` lets the program run on in time, until
 the line `;; end` comes in, or for as many ticks as `--ticks` says. The files, `--size`, `--pictures` and `--json`
 are those of `run`. What happens outside comes in on standard input, one line each: what a line `;; @` of
-a script says behind its tick (ADR-0091), so `speed 1.5` for a Control, `flash` for a trigger, `world
-cmd 7` for an input without `:from`, and `wall-clock 2026-12-24T18:29:50+01:00` for the clock, which the
-engine does not yet take from the computer itself (#733).
+a script says behind its tick (ADR-0091), so `speed 1.5` for a Control, `flash` for a trigger, and `world
+cmd 7` for an input without `:from`.
 
 - A tick of `main` begins every sixtieth of a second and one of `show` every 120th (ISLAND-23, PORT-27),
   and none of them begins before its time; the ticks of a faster island are computed together, with the
@@ -869,6 +872,15 @@ engine does not yet take from the computer itself (#733).
   gives the same run again, to the bit (ZS-10); what `fugator-gpu` has recorded, `fugator-gpu` gives again
   on the same GPU. In this way a film of an evening can be computed the day
   after with `--pictures`.
+- A program in which `wall-clock`, `wall-time`, `parse-wall-time` or `WallTime` stands gets the clock of the computer
+  and the time zone that it is set to (TIME-22, TIME-23): a line `wall-clock 2026-12-24T18:29:50+01:00, …` with the
+  first tick, and again once the two clocks lie more than 20 milliseconds apart, because someone has set that of the
+  computer, or the computer is in another zone. The recording holds these lines, so `run` gives the same (ZS-10).
+  Behind the comma stands every change of the clocks from 1970 to 2099, as far as the computer knows it, so the first
+  line is long. Whoever types such a line sets the clock, and from then on it goes on from there, for a rehearsal of
+  New Year's Eve in October. The zone is that of the variable `TZ` or of the file `/etc/localtime`, and on Windows that
+  of the settings. Where the computer names none, the command says so once, and the program has no wall clock: it stops
+  where it reads the clock, unless a line has set it before.
 - The lines `;; @` of the file itself are the comments that they are for Fuga: they belong to a
   rehearsal. A file of several versions, with lines `;; ===`, is only rehearsed.
 - No tick is left out. One that was done only after the next was to begin says how `late` it was, and
@@ -879,12 +891,14 @@ engine does not yet take from the computer itself (#733).
 
 #### Messages in and out, and light
 
-The engine opens each `OscIn`, each `OscOut` and each `DmxOut` that a program declares (chapter `86-devices`):
+The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` that a program declares (chapter
+`86-devices`):
 
 ```
 (OscIn sensor :port 9000 :timeout 2.0 :out [(abstand Float :init 3.0) (schritt (Events Unit))])
 (OscOut qlab :address "10.0.0.5" :port 53000)
 (DmxOut boden :universe 1 :in [(kreis Float :at 1 :count 12)])
+(Serial arduino :device "/dev/ttyACM0" :baud 115200 :out [(wert Float :init 0.0) (taste Bool :init false)])
 ```
 
 - `OscIn` listens on its port on every network of the computer, for messages and bundles of OSC 1.0 over UDP.
@@ -903,9 +917,8 @@ The engine opens each `OscIn`, each `OscOut` and each `DmxOut` that a program de
   `(module …)` (#804).
 - An entry takes a `Date` and a `TimeOfDay` from a text, and a `WallTime` also from a number, but not from one of
   32 bits (TIME-40, TIME-41, DEVICE-96). A program names such a point only by what the clock of the computer shows
-  at it (TIME-33), and so does the line that delivers it, `sensor seit (wall-time 2026-12-24 18:29:50)`. The engine
-  has to know the time zone for that: until a line `wall-clock` says it (#733), a message with a `WallTime` is lost,
-  and the command says why.
+  at it (TIME-33), and so does the line that delivers it, `sensor seit (wall-time 2026-12-24 18:29:50)`, with
+  `(+ … (seconds 3600.0))` around it for the second of two (TIME-34).
 - `OscOut` sends each message in a packet of its own over UDP, in the order in which the program sends them and
   after the tick of `show` with which it does (DEVICE-90). An `Int` goes out as `i`, a `Float` as `f`, a `String`
   as `s` and a `Bool` as `T` or `F`. The address is one of IPv4, as the engine asks no server for a name. What is
@@ -937,10 +950,27 @@ The engine opens each `OscIn`, each `OscOut` and each `DmxOut` that a program de
   program: `ok?` is false (DEVICE-52). Once a second the engine tries again. A device that lacks its `:port` or
   its `:universe` is not opened (W-HINWEIS-23). A swap opens one again only where something else than its
   entries or its `:timeout` has changed (DEVICE-54).
+- `Serial` reads and writes lines of UTF-8 at a serial port, as an Arduino has one (DEVICE-06, DEVICE-94), with 8 bits,
+  no parity and one stop bit. A line ends with LF or CR LF when it comes in, and with LF when it goes out. On Linux and
+  macOS the engine opens the port as a file, such as `"/dev/ttyACM0"` or `"/dev/cu.usbmodem101"`, and has the command
+  `stty` set it; on Windows a process of PowerShell holds it, such as `"COM3"`. That takes a while: a program that begins
+  waits for it at most five seconds, a swap does not wait. On Windows only one program at a time has a port, elsewhere only
+  one of those that lock it, as the engine does.
+
+  A line whose words do not fit the entries does nothing (DEVICE-07), and the command says so once for each number of
+  words. The first line does not count either if it comes within 50 milliseconds after the port is open: it may have begun
+  before, and `0.25` without its beginning is `25`. So a board that says once how it is, and then only what changes, waits
+  that long before it does. Whether that is right, and which words are numbers, such as `1e5`, asks #823. What the port
+  does not take at once waits, up to 4 KB; a line for which there is no room, or a text with a line break, which is more
+  than one line, does not go out, and the command says so once.
 - What a `Pen` does the engine does not see; it comes in as lines.
-- A `Serial`, a `Gpio`, a `Keyboard` and an `AudioIn` the engine does not open itself (#802), so each is gone in the
-  beginning, and the command says so. The line `knopf :back` says that it is there, and then lines say what it
-  delivers, such as `knopf pressed`. What the program sends to a `Serial` goes nowhere.
+- A `Keyboard` is there where the program performs in a window, such as that of [`window/`](window/README.md): whoever has
+  one says what happens to its keys (`src/keys.rs`). A command has none.
+- An `AudioIn` is there where the command knows the devices for sound of the computer, as `fugator-media` does (see
+  "Pictures, films and sound").
+- A `Gpio` the engine does not open itself (#802), nor the sensor of a `Tracker` (TRACK-03 to TRACK-06), so each is gone
+  in the beginning, as is a `Keyboard` without a window or an `AudioIn` at a command that knows no sound, and the command
+  says so. The line `knopf :back` says that it is there, and then lines say what it delivers, such as `knopf pressed`.
 - `run` opens nothing. What `main` gives a lamp stands among the effects of its ticks, as in the model; what
   another island gives one `run` does not say.
 
@@ -995,8 +1025,8 @@ The paths of a program count from the folder in which its file lies (FILE-74):
 #### Pictures, films and sound
 
 `fugator` itself reads no picture, no film and no sound: `play` says so of each source, and the program goes on as
-without the file. `fugator-media`, built in [media/](media/README.md), takes the same commands and reads them, and
-plays what the program gives to an `AudioOut`. What the engine does with them is the same for whoever reads them:
+without the file. `fugator-media`, built in [media/](media/README.md), takes the same commands and reads them,
+plays what the program gives to an `AudioOut` and hears what an `AudioIn` does. What the engine does with them is the same for whoever reads them:
 
 - `Image`, `Images`, `Video` and `Sound` are read before the first tick, those with `:preload :on-use` or `:on-cue`
   as soon as the program reads them (FILE-40), and again when they change, like a `File` above. A line of a script
@@ -1027,8 +1057,14 @@ plays what the program gives to an `AudioOut`. What the engine does with them is
   time on the CPU: `(sample (texture film t) p.uv)` in a `generate` of that size takes some 50 ms, three ticks. A
   `sample` at one place takes no time to speak of. A program that is too slow loses no tick but falls behind, and its
   sound goes back to where it is, again and again.
+- An `AudioIn` says in each tick of `show` how loud it was since the one before, at its loudest channel (DEVICE-18,
+  DEVICE-19). A device hands on many samples at once, some every ten milliseconds, and so the engine keeps as many
+  back: `level` comes some 10 to 20 milliseconds later by that, but in every tick, also in one that is late. Only where a
+  program stays behind for more than four seconds does one tick take all that is left over, so that `level` is of now
+  again. The recording holds each `level`, 120 lines in a second (ZS-10). The output
+  `audio` is for an island in the clock of samples (DEVICE-21) and silent as yet.
 - `play` says of each source whether it is open, how large and how long it is, or why it cannot be read, and of
-  each output for sound, at which device it plays and how.
+  each output for sound and each microphone, which device it is and how it goes.
 
 #### Changing it while it plays
 
@@ -1066,10 +1102,10 @@ its name: the first piece can be a version by itself, and with `--confirm` it le
 needs.
 
 `--record` writes each version behind a line `;; === swap k`, with `confirm` where a loss was let go. If
-nothing came in meanwhile, `run` computes the recording again. With lines `;; @` as well it does not yet, as
-ADR-0091 refuses a script beside several versions; the recording holds both all the same. While it plays,
-the recording is none of the modules in a folder that was named, but the next time it is one like any other
-`*.fuga`, so it belongs in another folder.
+nothing came in meanwhile, `run` computes the recording again. With lines `;; @` as well, also those that set the
+wall clock, it does not yet, as ADR-0091 refuses a script beside several versions (#810); the recording holds both
+all the same. While it plays, the recording is none of the modules in a folder that was named, but the next time it
+is one like any other `*.fuga`, so it belongs in another folder.
 
 #### What is told
 
@@ -1091,8 +1127,9 @@ With `--json` each thing that is told is one line of data, in the order it happe
 `findings` stands first and once; where one is an error, nothing follows. `at` is the tick of `show`, 120 in
 a second, and `after` the number of the last tick of `main` before it, 0 before the first. `device` is the
 name of one, with what it is `open` as, why it is `gone`, or that the program no longer has it, `closed`.
-`heard` is a line that came from a device, or one that says that a picture was not there in time, as `took` is one that
-was typed, and `missed` a message that nothing was taken of. `tick` is the number of the tick of `main`, counted from 1, 60 in a second, and `late`
+`heard` is a line that came from a device or from the clock of the computer, or one that says that a picture was not there
+in time, as `took` is one that was typed, and `missed` a message that nothing was taken of. `tick` is the number of the
+tick of `main`, counted from 1, 60 in a second, and `late`
 stands there in milliseconds, only where the tick was late. `swapped` is the number of the first tick of a new version and `kept` the reason
 why the old one plays on; the findings beside them are those of the new one, and `where` is a place in it.
 Without `--json` the ticks are the lines that `run` prints, and what was refused, missed, swapped, kept or
@@ -1147,15 +1184,37 @@ lights its place in the text and the wires at it, and a click in the text the no
 The ending of the file says what it gets: `.html` the page, `.svg` the picture alone, `.json` the nodes,
 wires and places as data. Without it the page goes to standard output.
 
-- It shows what is written and changes nothing: the text is the truth, no place of a node is kept, and
-  the same text gives the same graph. A program with errors, holes and unknown names has one too, as
-  long as it can be read.
+- It shows what is written and changes nothing: the text is the truth, and the same text gives the same
+  graph. A program with errors, holes and unknown names has one too, as long as it can be read.
+- Nodes that one has moved in the window (`window/README.md`) lie where one has put them. Their places
+  stand in a file beside the program, `show.layout.json` for `show.fuga` (ADR-0158, `src/graph/places.rs`),
+  each by the name of its node: `bild`, `defop weich > t` for one in a definition, `licht (weich)` for a call
+  without a name that stands in the text of `licht`. As soon as one node of a region has been moved, all in
+  that region have a place. Those one has moved stay, a new one comes beside what it belongs to, and the
+  others make room only where they must. A line that goes and comes back finds its nodes where they lay,
+  or near there where something else lies there by now, and so does anything else that gets the name. The
+  file says nothing of the program, and where it is missing or broken the graph lays itself out.
 - A call is a node, what it computes leaves it at the bottom, and values that stand in the text stand in
   the node. A name in a `let` is written under its node. A form with a body, such as `for-each`, `fn` or
   `match`, is a frame around the nodes in it, and what it takes from outside comes in at its upper edge.
   An `if` or a `cond` whose values are all names or stand in the text is a single node.
   A `prev` gets the value of the tick before by a dashed wire, which leads back up where it closes a
   circle.
+- A `states` has its diagram in it, made from its text alone (`src/graph/machine.rs`, `src/graph/diagram.rs`): a
+  box for each state, and for each line an arrow from the state of its group to its goal, whose words stand in
+  the box it leads away from. One pattern that stands for others is the box around them, as `(Show _)` around
+  `(Show (Intro))`, so its lines are one arrow each and not one for each state; where two patterns overlap,
+  what both stand for lies in one of them. A line for every state leads away from the diagram itself, and one
+  with `back-to` is dashed. Where a goal is computed, as in `(Stufe (+ n 1))`, the line says it in words, and
+  one whose goal only shows while the program runs ends beside the boxes. Long words end with `…`.
+- A `Timeline` has its score in it (`src/graph/timeline.rs`, `src/graph/score.rs`): a row for each track over
+  one scale of time, which begins with 0 or with the first time of all before that, the loops as stretches above
+  and a line for each marker. Each Key whose value is a number in the text has a point at its height, and the
+  value goes from one to the next as it does in the program, in a line, with a curve or in steps; one whose value
+  is computed or is no number has a line over the whole row and no height. A value stands beside its Key, and a
+  Clip is a bar with its name; where there is not enough room for them they end with `…`. A Clip that ends before
+  its fade is done shows as much of that as there is. What is written in another way than the rules say stands
+  below as its text, as does a Clip among Keys or one from before the Clip that the text has before it.
 - A call of an operator says whether state is kept in it (DEFOP-19) and what it reads from outside
   (PURE-51), and each effect has its number in the order of its definition or island (EFFECT-14). Of an
   operator that is called by a name from a `let` or a parameter it says none of this.

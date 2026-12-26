@@ -74,6 +74,9 @@ fn draw(out: &mut String, mark: &Mark) {
                 along(way)
             )
         }
+        // In a picture nothing opens.
+        Mark::Opener(..) => Ok(()),
+        Mark::Line(way, ink) => write!(out, "<path d=\"{}\"{}/>", along(way), inked(ink)),
         Mark::Word(Word {
             at,
             is_the_end,

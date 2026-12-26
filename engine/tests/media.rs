@@ -1,5 +1,5 @@
 //! The pictures, films and sounds of a program that plays (`87-files`), read by one who knows only files of a line, and
-//! an output for sound that writes down what it gets. What a program gives is not stated here (AGENTS.md rule 30): it is
+//! an output for sound that writes down what it gets, and a microphone at which it hums. What a program gives is not stated here (AGENTS.md rule 30): it is
 //! held against a rehearsal of the recording (ZS-10), or against one in which a line of a script says what stands in the
 //! file. A picture here is the grey that such a line stands for.
 
@@ -15,7 +15,9 @@ use fugator::Size;
 use fugator::command::{
     Changed, END, Performance, Rehearsal, State, Told, in_short, perform, rehearse,
 };
-use fugator::media::{Does, Lies, Media, Opened, Opening, Output, Played, Speaker};
+use fugator::media::{
+    Does, Input, Lies, Media, Microphone, Opened, Opening, Output, Played, Speaker,
+};
 use fugator::medium::{Inside, Medium, Onto, Picture, Placed};
 use fugator::play::script_line;
 use fugator::project::{File, Project};
@@ -34,13 +36,15 @@ struct Lines {
     lies: Mutex<Vec<Arc<dyn Lies>>>,
     /// While this is set, nothing comes to an end.
     holds: AtomicBool,
-    /// No output for sound can be opened, and how often that was tried.
+    /// No output for sound and no microphone can be opened, and how often the former was tried.
     is_mute: AtomicBool,
     tried: AtomicUsize,
     /// The outputs that were opened, and for each a word when it is closed.
     outputs: Arc<Mutex<Vec<String>>>,
     played: Arc<Mutex<Vec<Played>>>,
     problem: Arc<Mutex<Option<String>>>,
+    /// How loud it hums at every microphone, in billionths.
+    hums: Arc<AtomicUsize>,
 }
 
 /// The greys of a file, whose sizes stand here, and whether of three only the first comes in time, and none of the first
@@ -212,6 +216,57 @@ impl Media for Lines {
             problem: Arc::clone(&self.problem),
         }))
     }
+
+    fn listens(&self, of: &Input<'_>) -> Result<Box<dyn Microphone>, String> {
+        if self.is_mute.load(Ordering::Relaxed) {
+            return Err("no such microphone".to_string());
+        }
+        Ok(Box::new(Hums {
+            says: format!("{} {} {}", of.device.unwrap_or("-"), of.channels, of.rate),
+            rate: of.rate,
+            loud: Arc::clone(&self.hums),
+            begun: Instant::now(),
+            given: 0,
+            problem: Arc::clone(&self.problem),
+        }))
+    }
+}
+
+/// A microphone at which it hums: each sample is as loud as this number of billionths, and 480 of them come at once.
+struct Hums {
+    says: String,
+    rate: u32,
+    loud: Arc<AtomicUsize>,
+    begun: Instant,
+    given: usize,
+    problem: Arc<Mutex<Option<String>>>,
+}
+
+impl Microphone for Hums {
+    fn says(&self) -> String {
+        self.says.clone()
+    }
+
+    fn rate(&self) -> u32 {
+        self.rate
+    }
+
+    fn at_once(&self) -> usize {
+        480
+    }
+
+    fn hears(&mut self) -> Vec<[f32; 2]> {
+        let count = self.begun.elapsed().as_secs_f64() * f64::from(self.rate);
+        let count = count as usize / 480 * 480;
+        let loud = self.loud.load(Ordering::Relaxed) as f32 / 1e9;
+        let new = vec![[loud, -loud]; count - self.given];
+        self.given = count;
+        new
+    }
+
+    fn problem(&mut self) -> Option<String> {
+        self.problem.lock().unwrap().take()
+    }
 }
 
 /// An output that writes down what it gets.
@@ -337,6 +392,8 @@ impl Drop for Folder {
 }
 
 const SIZE: Size = Size::Of(4, 2);
+/// Half as loud as can be, for a microphone at which it hums.
+const HALF: usize = 500_000_000;
 /// For a test that waits for something: it does not come for ever.
 const LONG: usize = 60 * 20;
 
@@ -543,6 +600,7 @@ fn a_file_that_no_one_can_read_is_told() {
 fn a_picture_that_changes_is_read_anew() {
     let folder = Folder::new("changes");
     folder.write("a.png", "Image 4 2");
+    // Each is of another length than the one before it: two that are written within a few milliseconds may bear one time.
     let text = "(Image x :file \"a.png\" :size :original)\n\
                 (if (ok? x) [(texture x)] [(texture x) (texture x)])";
     let mut stage = 0;
@@ -554,7 +612,7 @@ fn a_picture_that_changes_is_read_anew() {
         let heard = told.iter().filter(|of| matches!(of, Told::Heard { .. }));
         let heard = heard.count();
         match (stage, states.last()) {
-            (0, Some(State::Open(_))) => folder.write("a.png", "Image 2 1"),
+            (0, Some(State::Open(_))) => folder.write("a.png", "Image 20 10"),
             (1, Some(State::Open(_))) if heard == 2 => folder.write("a.png", "nothing"),
             (2, Some(State::Gone(_))) => folder.write("a.png", "Image 1 1"),
             (3, Some(State::Open(_))) => fs::remove_file(folder.path.join("a.png")).unwrap(),
@@ -802,7 +860,7 @@ fn a_film_counts_the_ticks_in_which_it_can_be_read() {
     let folder = Folder::new("counts");
     const FILMS: usize = 16;
     // One that is written anew again and again, and some that are read on use and take differently long.
-    folder.write("a.mp4", "Video 2 2 25 100");
+    folder.write("a.mp4", "Video 2 2 25 99");
     let of = |k: usize| {
         (
             format!("(Video x{k} :file \"{k}.mp4\" :preload :on-use)"),
@@ -975,7 +1033,7 @@ fn an_output_that_is_gone_is_opened_again() {
     let mut stage = 0;
     let told = folder.performed_with(text, LONG, |told, lines, _| {
         let states = states(told, "boxen").len();
-        if !matches!(told.last(), Some(Told::Tick { .. })) || states != stage + 1 {
+        if !matches!(told.last(), Some(Told::Tick { .. })) || states <= stage {
             return;
         }
         match stage {
@@ -1012,6 +1070,105 @@ fn an_output_that_no_one_wants_is_not_tried_again() {
     let tried = folder.media.tried.load(Ordering::Relaxed);
     std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(folder.media.tried.load(Ordering::Relaxed), tried);
+}
+
+/// DEVICE-18, DEVICE-19: once a microphone has begun, each tick of `show` has a level, and the recording has them too
+/// (ZS-10).
+#[test]
+fn a_microphone_says_how_loud_it_is_in_each_tick() {
+    let folder = Folder::new("hums");
+    folder.media.hums.store(HALF, Ordering::Relaxed);
+    let text = "(AudioIn mic :device \"Pult\" :channels 2 :rate 44100)\n(port mic level)";
+    let told = folder.performed_with(text, LONG, |told, lines, _| match values(told).len() {
+        60 => folder.media.hums.store(HALF / 2, Ordering::Relaxed),
+        120 => drop(lines.send(Ok(END.to_string()))),
+        _ => {}
+    });
+    assert!(matches!(states(&told, "mic")[..], [State::Open(says)] if says == "Pult 2 44100"));
+    let levels = told.iter().filter_map(|of| match of {
+        Told::Heard { at, line, .. } => Some((*at, line.strip_prefix("mic level ")?)),
+        _ => None,
+    });
+    let levels: Vec<(u64, f32)> = levels
+        .map(|(at, level)| (at, level.parse().unwrap()))
+        .collect();
+    assert!(levels.windows(2).all(|two| two[1].0 == two[0].0 + 1));
+    // As loud as it hums, and in the tick in which that changes something in between.
+    assert_eq!([levels[0].1, levels.last().unwrap().1], [0.5, 0.25]);
+    assert!(levels.windows(2).all(|two| two[1].1 <= two[0].1));
+    let between = levels.iter().filter(|of| ![0.5, 0.25].contains(&of.1));
+    assert!(between.count() <= 2, "{levels:?}");
+    is_as_recorded(text, &told);
+}
+
+/// DEVICE-18: also what is hardly to be heard has a level, and the recording has it.
+#[test]
+fn a_microphone_hears_what_is_quiet() {
+    let folder = Folder::new("quiet");
+    folder.media.hums.store(5_000, Ordering::Relaxed);
+    let text = "(AudioIn mic)\n(port mic level)";
+    let told = folder.performed(text, 30);
+    assert_ne!(values(&told).first(), values(&told).last());
+    assert_eq!(useless(&told), 0, "{told:?}");
+    is_as_recorded(text, &told);
+}
+
+/// DEVICE-54: what the microphone of the version before still heard is not for the new one. Where a line says that one
+/// is gone that hears on, the command says once that its levels are of no use, and not in each tick.
+#[test]
+fn a_level_is_for_the_microphone_that_heard_it() {
+    let folder = Folder::new("swapped");
+    let text = "(AudioIn mic)\n(port mic level)";
+    let told = folder.performed_with(text, 40, |told, _, changes| {
+        if let (10, Some(Told::Tick { .. })) = (values(told).len(), told.last()) {
+            let version = folder.version(&text.replace("mic", "ohr"));
+            changes.send(version).unwrap();
+        }
+    });
+    assert!(matches!(states(&told, "ohr")[..], [State::Open(_)]));
+    assert_eq!(useless(&told), 0, "{told:?}");
+
+    let told = folder.performed_with(text, 40, |told, lines, _| {
+        if let (10, Some(Told::Tick { .. })) = (values(told).len(), told.last()) {
+            lines.send(Ok("mic :gone".to_string())).unwrap();
+        }
+    });
+    assert_eq!(useless(&told), 1, "{told:?}");
+}
+
+/// How often the command says that something that has come in is of no use.
+fn useless(told: &[Told]) -> usize {
+    let useless = |of: &&Told| matches!(of, Told::Missed { .. } | Told::Refused { .. });
+    told.iter().filter(useless).count()
+}
+
+/// DEVICE-43, DEVICE-52: at a microphone that is gone it is as loud as before the first level.
+#[test]
+fn a_microphone_that_is_gone_is_silent() {
+    let folder = Folder::new("silent");
+    folder.media.hums.store(HALF, Ordering::Relaxed);
+    let text = "(AudioIn mic)\n[(port mic level) (if (ok? mic) 1.0 0.0)]";
+    let told = folder.performed_with(text, LONG, |told, lines, _| {
+        let is_gone = told
+            .iter()
+            .any(|of| matches!(of, Told::Heard { line, .. } if line == "mic :gone"));
+        match (values(told).len(), is_gone) {
+            (30, false) => {
+                folder.media.is_mute.store(true, Ordering::Relaxed);
+                *folder.media.problem.lock().unwrap() = Some("pulled out".to_string());
+            }
+            (45, true) => drop(lines.send(Ok(END.to_string()))),
+            _ => {}
+        }
+    });
+    assert!(matches!(
+        states(&told, "mic")[..],
+        [State::Open(_), State::Gone(then), State::Gone(still)]
+            if then == "pulled out" && still == "no such microphone"
+    ));
+    let untouched = rehearsed(&format!("{text}\n;; @ 0 mic :gone"), 1);
+    assert_eq!(values(&told).last(), Some(&untouched[0].as_str()));
+    is_as_recorded(text, &told);
 }
 
 /// What takes long to open holds up no tick.

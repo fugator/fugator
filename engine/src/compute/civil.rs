@@ -11,10 +11,11 @@ use super::cells::Key;
 use super::kernel::fields_of;
 use super::text::strings;
 use super::time::{each, over_times};
-use crate::civil::{self, Civil, Dated, Field, Language, NO_CLOCK, Part, Zone};
+use crate::civil::{self, Civil, Dated, Field, Language, NO_CLOCK, Part};
 use crate::column::{Column, Data, Mask};
 use crate::op::Op;
 use crate::time::LONG;
+use crate::zone::{self, Zone};
 
 /// The time on this path of fields, where one lies there, and the fields behind it.
 pub(super) fn civil_on<'d, 'n>(
@@ -37,11 +38,11 @@ pub(super) fn civil_on<'d, 'n>(
 
 impl Walk<'_, '_, '_> {
     /// The time zone of the computer in this tick, which matters only where a lane computes with it.
-    pub(super) fn zone(&self, active: &[bool]) -> Result<Zone, &'static str> {
+    pub(super) fn zone(&self, active: &[bool]) -> Result<&Zone, &'static str> {
         match &self.turn.post.clock {
-            Some(clock) => Ok(clock.zone.clone()),
+            Some(clock) => Ok(&clock.zone),
             None if active.contains(&true) => Err(NO_CLOCK),
-            None => Ok(Zone::utc()),
+            None => Ok(&zone::UTC),
         }
     }
 
@@ -141,9 +142,9 @@ impl Walk<'_, '_, '_> {
                 };
                 let zone = match of {
                     Civil::WallTime => self.zone(&active)?,
-                    _ => Zone::utc(),
+                    _ => &zone::UTC,
                 };
-                let values = each(&active, |lane| civil::parsed(of, &texts[lane], &zone));
+                let values = each(&active, |lane| civil::parsed(of, &texts[lane], zone));
                 return Ok(self.numbers(&values, |values| Data::Civil(of, values), active));
             }
         };
@@ -166,14 +167,14 @@ impl Walk<'_, '_, '_> {
         };
         let zone = match of {
             Civil::WallTime => self.zone(&active)?,
-            _ => Zone::utc(),
+            _ => &zone::UTC,
         };
         let data = strings(&active, |lane| {
             Ok(civil::formatted(
                 (*of, values[lane]),
                 pattern,
                 language,
-                &zone,
+                zone,
             ))
         })?;
         Ok(Column::new(data, active))

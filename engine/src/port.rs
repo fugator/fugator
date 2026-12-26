@@ -740,7 +740,7 @@ impl Post {
         }
         let [here, there] = [old, new].map(|side| &side.scoped.outside);
         self.store = before.store.clone();
-        self.clock = before.clock.clone();
+        self.clock.clone_from(&before.clock);
         self.gone = before.gone.clone();
         for (to, output) in there.outputs.iter().enumerate() {
             let name = (there.name_of(output.owner).to_string(), output.name.clone());
@@ -873,10 +873,10 @@ fn kept(
             Some((a, b)) => {
                 a.events == b.events && old.spelled_at(a.of).is(&new.spelled_at(b.of))?
             }
-            // The kind brings it, with a type of the library.
+            // The kind brings it, with a type of the library, whose number is another one in each version.
             None => {
-                let [was, is] = [(old, from), (new, *to)]
-                    .map(|(of, output)| &of.scoped.outside.outputs[output].declared);
+                let [was, is] =
+                    [(was, old), (is, new)].map(|(of, side)| of.type_brought(side.tree, name, 0));
                 was == is
             }
         };

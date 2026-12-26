@@ -100,6 +100,9 @@ pub(crate) fn play<'v>(
                     (Judged::PassesBy, Incoming::Message(device, message)) => {
                         host.passes_by(device, message);
                     }
+                    (Judged::PassesBy, Incoming::Words(device, line)) => {
+                        host.leaves_out(device, line);
+                    }
                     (Judged::PassesBy, _) => {}
                 }
             }
@@ -111,8 +114,9 @@ pub(crate) fn play<'v>(
             new.loaded.is_some()
         };
         if let Some(new) = waiting.take_if(|new| is_with_main && is_loaded(new)) {
-            // What still came of the file that a source of this name read before is none of its content, and that a
-            // device is gone says nothing of the one that is opened anew in its place.
+            // What still came of the file that a source of this name read before is none of its content, and what still
+            // came from a device or that it is gone says nothing of the one that is opened anew in its place
+            // (DEVICE-54).
             let is_read_anew = |name: &str| new.sources.iter().any(|source| source.name == name);
             let is_opened_anew = |name: &str| {
                 let [old, now] = [&version, &new.version].map(|version| {
@@ -129,7 +133,11 @@ pub(crate) fn play<'v>(
                 Incoming::Gone(name) | Incoming::Back(name) => {
                     is_read_anew(name) || is_opened_anew(name)
                 }
-                _ => false,
+                Incoming::Message(name, _)
+                | Incoming::Words(name, _)
+                | Incoming::Says(name, _)
+                | Incoming::Held(name, _) => is_opened_anew(name),
+                Incoming::Line(_) | Incoming::Clock(_) => false,
             };
             let come = incoming
                 .iter()

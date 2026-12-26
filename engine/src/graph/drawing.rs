@@ -34,6 +34,10 @@ pub enum Mark {
     Dot(Point, f64, Ink),
     /// A wire, with its number.
     Wire(usize, Way, Ink),
+    /// Any other line.
+    Line(Way, Ink),
+    /// The sign at which one opens a node or closes it, for whoever draws it so that one can.
+    Opener(Way, Ink),
     Word(Word),
 }
 
@@ -63,6 +67,47 @@ pub struct Word {
     pub is_the_end: bool,
     pub letters: Letters,
     pub text: String,
+}
+
+impl Mark {
+    /// The same, so far to the right and down.
+    fn moved(self, by: Point) -> Mark {
+        let go = |at: Point| Point {
+            x: at.x + by.x,
+            y: at.y + by.y,
+        };
+        let shifted = |at: Rect| Rect {
+            x: at.x + by.x,
+            y: at.y + by.y,
+            ..at
+        };
+        match self {
+            Mark::Box(at, corner, ink) => Mark::Box(shifted(at), corner, ink),
+            Mark::Plate(at, corner, ink) => Mark::Plate(shifted(at), corner, ink),
+            Mark::Dot(at, radius, ink) => Mark::Dot(go(at), radius, ink),
+            Mark::Wire(k, way, ink) => Mark::Wire(k, way.moved(go), ink),
+            Mark::Line(way, ink) => Mark::Line(way.moved(go), ink),
+            Mark::Opener(way, ink) => Mark::Opener(way.moved(go), ink),
+            Mark::Word(word) => Mark::Word(Word {
+                at: go(word.at),
+                ..word
+            }),
+        }
+    }
+}
+
+impl Way {
+    fn moved(self, go: impl Fn(Point) -> Point) -> Way {
+        let pieces = self.pieces.into_iter().map(|piece| match piece {
+            Piece::To(to) => Piece::To(go(to)),
+            Piece::Around(corner, to) => Piece::Around(go(corner), go(to)),
+            Piece::Curve(a, b, to) => Piece::Curve(go(a), go(b), go(to)),
+        });
+        Way {
+            from: go(self.from),
+            pieces: pieces.collect(),
+        }
+    }
 }
 
 /// What is to be drawn of a graph.
@@ -131,6 +176,13 @@ fn over(out: &mut Vec<Step>, graph: &Graph, layout: &Layout, node: usize) {
             }),
         });
     }
+    if let (Some((place, shown)), Some(inside)) = (layout.shown(node), &of.opens) {
+        let marks = shown.marks(inside).into_iter();
+        marks.for_each(|mark| put(mark.moved(place)));
+    }
+    if let Some(at) = layout.opener(graph, node) {
+        put(Mark::Opener(opener(&at, of.is_open), look::of_an_opener()));
+    }
     if let Some(number) = of.effect {
         put(Mark::Word(Word {
             at: Point {
@@ -179,6 +231,23 @@ fn over(out: &mut Vec<Step>, graph: &Graph, layout: &Layout, node: usize) {
                 }));
             }
         }
+    }
+}
+
+/// The sign that a node opens, which points to the right, or down where it is open.
+fn opener(at: &Rect, is_open: bool) -> Way {
+    let (x, y) = (at.x + at.width / 2.0, at.y + at.height / 2.0);
+    let corners = match is_open {
+        true => [(-4.0, -2.0), (0.0, 2.0), (4.0, -2.0)],
+        false => [(-2.0, -4.0), (2.0, 0.0), (-2.0, 4.0)],
+    };
+    let [from, middle, to] = corners.map(|(right, down)| Point {
+        x: x + right,
+        y: y + down,
+    });
+    Way {
+        from,
+        pieces: vec![Piece::To(middle), Piece::To(to)],
     }
 }
 
