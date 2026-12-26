@@ -20,13 +20,14 @@ use crate::civil::Setting;
 use crate::column::{Column, Data};
 use crate::compute::{self, Side};
 use crate::device::{self, CONTENT, Declaration, Sink, Sounding};
+use crate::earlier::{self, Before, Mail, Offsets, Reader, Reads, Times};
 use crate::effect::Goal;
 use crate::island::{Clock, Island};
 use crate::kernel::{Blocks, By};
 use crate::late::Stands;
 use crate::medium::{Medium, Pictures};
 use crate::part::FAULT;
-use crate::read::{Item, Tree};
+use crate::read::Tree;
 use crate::scope::{Declared, Scoped, Spelled, Status};
 use crate::source::Sources;
 use crate::stored::{Declarations, SHAPES, Store};
@@ -34,8 +35,6 @@ use crate::time;
 use crate::timeline::Timeline;
 use crate::{Events, Value};
 
-/// The reason to stop at an `:offset` of more samples than the engine counts.
-const FAR: &str = "later events than the engine counts";
 /// The reason to stop where more messages are on their way than [`Load`] allows.
 pub(crate) const MANY_LETTERS: &str = "more messages than the engine keeps";
 /// The reason not to go over to a version in which a tick may read a message that a program that plays
@@ -460,10 +459,14 @@ struct Letter {
 }
 
 impl Letter {
-    /// When it was sent, and when it left.
-    fn times(&self) -> (i128, i128) {
+    fn times(&self) -> Times {
         (self.sent, self.leaves)
     }
+}
+
+/// Whether one of them was sent earlier than another one and left later.
+fn is_mixed(letters: &VecDeque<Letter>) -> bool {
+    !letters.iter().map(|letter| letter.leaves).is_sorted()
 }
 
 /// What an output has sent that the program has no more.
@@ -489,8 +492,13 @@ struct Opened {
 /// they were sent; what it knows of the devices, and what the `Stored` hold.
 pub(crate) struct Post {
     letters: Vec<VecDeque<Letter>>,
-    /// How many were sent.
+    /// The outputs with a message that was sent earlier than another one and left later: a swap has shortened the block
+    /// of their island.
+    mixed: HashSet<usize>,
+    /// How many were sent in this tick.
     sent: u64,
+    /// The reads of events that have run on the sample clock, each with who computed it.
+    heard: RefCell<HashSet<(Owner, usize)>>,
     /// The devices, as [`Sources::devices`] has them.
     opened: Vec<Opened>,
     /// What the `Stored` hold.
@@ -531,7 +539,9 @@ impl Post {
         });
         Ok(Post {
             letters: vec![VecDeque::new(); scoped.outside.outputs.len()],
+            mixed: HashSet::new(),
             sent: 0,
+            heard: RefCell::default(),
             opened: opened.collect(),
             store: Store::default(),
             pictures: RefCell::default(),
@@ -546,6 +556,11 @@ impl Post {
         })
     }
 
+    /// A tick of an island begins: it counts what it sends (ISLAND-08).
+    pub(crate) fn next_tick(&mut self) {
+        self.sent = 0;
+    }
+
     /// A message leaves (ISLAND-04).
     pub(crate) fn send(
         &mut self,
@@ -557,13 +572,23 @@ impl Post {
         let size = carried::size(value);
         self.held.take(size)?;
         self.sent += 1;
-        self.letters[output].push_back(Letter {
+        let letter = Letter {
             number: self.sent,
             sent,
             leaves,
             value: value.clone(),
             size,
-        });
+        };
+        let letters = &mut self.letters[output];
+        // They stand in the order in which they were sent, also behind a block that a swap has shortened (PORT-04).
+        match letters.back() {
+            Some(last) if last.sent > sent => {
+                let at = letters.partition_point(|of| of.sent <= sent);
+                letters.insert(at, letter);
+                self.mixed.insert(output);
+            }
+            _ => letters.push_back(letter),
+        }
         Ok(())
     }
 
@@ -588,9 +613,10 @@ impl Post {
         let mut islands = islands();
         let there = islands.len();
         islands.extend(to_come);
+        let has_one_to_come = islands.len() > there;
         self.drop_behind(&islands);
         let has_room = self.held().is_within(SPARE);
-        if to_come.is_some() && !has_room {
+        if has_one_to_come && !has_room {
             self.drop_behind(&islands[..there]);
         }
         let left = self.held();
@@ -601,7 +627,7 @@ impl Post {
             letters: next(left.letters, MOST_LETTERS),
             written: next(left.written, MOST_IN_LETTERS),
         };
-        if to_come.is_some() && has_room {
+        if has_one_to_come && has_room {
             self.full = Load {
                 letters: self.full.letters.min(SPARE.letters + 1),
                 written: self.full.written.min(SPARE.written + 1),
@@ -632,32 +658,23 @@ impl Post {
 
     fn drop_behind(&mut self, islands: &[Reads]) {
         let (latest, last) = (self.latest, &mut self.behind);
-        let mut behind = |sent: i128, leaves: i128| {
-            let is_behind = is_behind((sent, leaves), islands, latest);
+        let mut behind = |times: Times| {
+            let is_behind = is_behind(times, islands, latest);
             if is_behind {
-                is_dropped(last, (sent, leaves));
+                is_dropped(last, times);
             }
             is_behind
         };
         let gone = self.gone.values_mut().map(|of| &mut of.letters);
         for letters in self.letters.iter_mut().chain(gone) {
-            while (letters.get(1)).is_some_and(|letter| behind(letter.sent, letter.leaves)) {
-                letters.pop_front();
-            }
+            let read = read_by_all(letters.len(), |k| letters[k].times(), &mut behind);
+            letters.drain(..read);
         }
         self.store.forget(behind);
+        let letters = &self.letters;
+        self.mixed.retain(|&output| is_mixed(&letters[output]));
         self.held = self.load();
     }
-}
-
-/// An island as far as it says which messages it may still read.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Reads {
-    pub(crate) clock: Clock,
-    /// It computes on the sample clock: only there events have an `:offset` (PORT-23).
-    pub(crate) samples: bool,
-    /// How many of its ticks have begun.
-    pub(crate) begun: u64,
 }
 
 /// Remembers that a message with these times is no longer there, beside the latest times of those before.
@@ -668,14 +685,24 @@ fn is_dropped(last: &mut Option<(i128, i128)>, (sent, leaves): (i128, i128)) {
 
 /// Whether a message with these times reaches a tick of each of the islands that has begun, under every
 /// `:offset` up to this one.
-fn is_behind((sent, leaves): (i128, i128), islands: &[Reads], latest: u64) -> bool {
-    islands.iter().all(|of| {
-        let offset = match of.samples {
-            true => latest.max(of.clock.block()),
-            false => 0,
-        };
-        of.clock.arrival(sent, leaves, offset) < of.begun
-    })
+fn is_behind(times: Times, islands: &[Reads], latest: u64) -> bool {
+    islands.iter().all(|of| of.has_behind(times, latest))
+}
+
+/// How many of these messages, from the first on, no tick reads again: those with a later one, sent and gone no earlier,
+/// that everybody has `behind`. After a swap that shortens a block one can leave later that was sent earlier.
+pub(crate) fn read_by_all(
+    count: usize,
+    times: impl Fn(usize) -> Times,
+    mut behind: impl FnMut(Times) -> bool,
+) -> usize {
+    let covers = |k: usize| {
+        let (sent, leaves) = times(k);
+        let mut later = (k + 1..count).map(&times);
+        later.find(|of| of.0 >= sent && of.1 >= leaves)
+    };
+    let read = (0..count).take_while(|&k| covers(k).is_some_and(&mut behind));
+    read.count()
 }
 
 /// What a swap does with what goes in and out (`69-swap`).
@@ -805,6 +832,8 @@ impl Post {
                 None => {}
             }
         }
+        let outputs = 0..self.letters.len();
+        self.mixed = outputs.filter(|&k| is_mixed(&self.letters[k])).collect();
         self.held = self.load();
         Ok(())
     }
@@ -813,6 +842,38 @@ impl Post {
         let gone = self.gone.values().map(|of| &of.letters);
         let letters = self.letters.iter().chain(gone).flatten();
         Load::of(letters.map(|letter| letter.size))
+    }
+
+    /// Whether of each output at most one message is left that left before this time, and this island has read it.
+    pub(crate) fn has_read_all_before(&self, time: i128, island: &Reads) -> bool {
+        let gone = self.gone.values().map(|of| &of.letters);
+        self.letters.iter().chain(gone).all(|letters| {
+            let mut before = letters.iter().filter(|letter| letter.leaves < time);
+            let is_read = |letter: &Letter| island.has_behind(letter.times(), self.latest);
+            before.next().is_none_or(is_read) && before.next().is_none()
+        })
+    }
+
+    /// What stands behind the `:offset` of the reads of events that have run in an island, by whom they read.
+    pub(crate) fn offsets(&self, tree: &Tree<'_>, outside: &Outside, by: Owner) -> Offsets {
+        let mut out = Offsets::new();
+        let heard = self.heard.borrow();
+        for read in &outside.reads {
+            if let Some(output) = read.output
+                && heard.contains(&(by, read.node))
+            {
+                let of = &outside.outputs[output];
+                let key = (outside.name_of(of.owner).to_string(), of.name.clone());
+                let offset = read.offset_written(tree).to_string();
+                out.entry(key).or_default().insert(offset);
+            }
+        }
+        out
+    }
+
+    /// The latest `:offset` of the program.
+    pub(crate) fn latest(&self) -> u64 {
+        self.latest
     }
 
     /// The last message that a run holds of an output.
@@ -891,17 +952,18 @@ fn kept(
 }
 
 impl Read {
+    /// What stands behind its `:offset`: nothing where it has none.
+    fn offset_written<'a>(&self, tree: &Tree<'a>) -> &'a str {
+        let offset = self.offset.and_then(|offset| tree.leaf(offset));
+        offset.unwrap_or("")
+    }
+
     /// How many samples later the events come, as `:offset` says.
     fn samples(&self, tree: &Tree<'_>) -> Result<Option<u64>, &'static str> {
-        let Some(offset) = self.offset else {
-            return Ok(None);
-        };
-        let Item::Leaf(text) = tree.nodes()[offset].item else {
-            return Ok(None);
-        };
-        // -0 is 0.
-        let digits = text.trim_start_matches('-');
-        digits.parse().map(Some).map_err(|_| FAR)
+        match self.offset_written(tree) {
+            "" => Ok(None),
+            text => earlier::samples(text).map(Some),
+        }
     }
 
     /// Where its start value stands: at the reader, seen from its instance, or at the port, which
@@ -931,6 +993,8 @@ pub(crate) struct Turn<'r> {
     pub(crate) clock: Clock,
     /// It computes on the sample clock.
     pub(crate) samples: bool,
+    /// What the island was before the last swap.
+    pub(crate) before: &'r Before,
     /// The longest its `tick-dt` can be, if there is one (ISLAND-28).
     pub(crate) longest: Option<i128>,
     /// For each output of the program the type of its values; none where the engine sends none of it.
@@ -950,6 +1014,7 @@ impl<'r> Turn<'r> {
             run: 0,
             clock: Clock::SHOW,
             samples: false,
+            before: &Before::Nothing,
             longest: None,
             elements: &[],
             post,
@@ -964,6 +1029,63 @@ impl Turn<'_> {
         self.clock.tick_dt(self.k, self.longest)
     }
 
+    /// The island as it reads.
+    pub(crate) fn reader(&self) -> Reader<'_> {
+        Reader {
+            clock: self.clock,
+            samples: self.samples,
+            before: self.before,
+        }
+    }
+
+    /// The last tick up to this one that messages of an output come to, and each of those, the last one last; none where
+    /// none has come yet.
+    fn come(
+        &self,
+        output: usize,
+        mail: &Mail<'_>,
+    ) -> Result<Option<(i128, Vec<usize>)>, &'static str> {
+        let (letters, reader) = (&self.post.letters[output], self.reader());
+        let now = i128::from(self.k);
+        let is_of_one_version = letters
+            .front()
+            .is_none_or(|letter| !reader.was_before(letter.times()));
+        if is_of_one_version && !self.post.mixed.contains(&output) {
+            // Then no later one comes to an earlier tick.
+            let (clock, offset) = reader.counts(mail)?;
+            let tick = |letter: &Letter| clock.arrival(letter.sent, letter.leaves, offset);
+            let end = letters.partition_point(|letter| tick(letter) <= self.k);
+            let Some(last) = end.checked_sub(1).map(|last| tick(&letters[last])) else {
+                return Ok(None);
+            };
+            let begin = letters.partition_point(|letter| tick(letter) < last);
+            return Ok(Some((last.into(), (begin..end).collect())));
+        }
+        let mut found: Option<(i128, Vec<usize>)> = None;
+        let mut past: Option<i128> = None;
+        for (k, letter) in letters.iter().enumerate().rev() {
+            // One leaves when it was sent, or before (ISLAND-22): so what was sent before the time at which one left that
+            // an earlier tick has read left before it, too, and came no later.
+            if past.is_some_and(|left| letter.sent <= left) {
+                break;
+            }
+            let tick = reader.arrival(mail, letter.times())?;
+            if tick < now {
+                past = past.or(Some(letter.leaves));
+            }
+            match &mut found {
+                _ if tick > now => {}
+                Some((last, _)) if *last > tick => {}
+                Some((last, all)) if *last == tick => all.push(k),
+                _ => found = Some((tick, vec![k])),
+            }
+        }
+        if let Some((_, all)) = &mut found {
+            all.reverse();
+        }
+        Ok(found)
+    }
+
     /// What the tick reads from a port, none where that is the start value (PORT-04, PORT-05).
     pub(crate) fn read(
         &self,
@@ -975,21 +1097,20 @@ impl Turn<'_> {
         let output = read.output.expect("the checker saw the output");
         let of = &scoped.outside.outputs[output];
         let letters = &self.post.letters[output];
-        // What an island sent itself it reads as with blocks of one sample (ISLAND-36).
-        let is_own = of.owner == self.owner;
-        let clock = match is_own {
-            true => Clock {
-                block: 1,
-                ..self.clock
-            },
-            false => self.clock,
+        let mail = Mail {
+            sender: scoped.outside.name_of(of.owner),
+            port: &of.name,
+            is_own: of.owner == self.owner,
+            offset: of.events.then(|| read.offset_written(tree)),
         };
-        // A later message never arrives at an earlier tick.
-        let arrived = |by: u64, offset: u64| {
-            letters.partition_point(|l| clock.arrival(l.sent, l.leaves, offset) <= by)
-        };
+        if of.events && self.samples {
+            let mut heard = self.post.heard.borrow_mut();
+            heard.insert((self.owner, read.node));
+        }
+        let come = self.come(output, &mail)?;
         if !read.events {
-            let last = arrived(self.k, 0).checked_sub(1);
+            // Of those of one tick the last one (PORT-04).
+            let last = come.and_then(|(_, all)| all.last().copied());
             let value = match (last, of.owner) {
                 (Some(last), _) => &letters[last].value,
                 (None, Owner::Device(device)) if of.name == CONTENT => {
@@ -1016,14 +1137,9 @@ impl Turn<'_> {
                 false => Err(TYPE_AT_A_PORT),
             };
         }
-        // ISLAND-33: on the sample clock the events of a port come a block later, or as many
-        // samples as `:offset` says.
-        let offset = match of.events && self.samples {
-            true => read.samples(tree)?.unwrap_or(clock.block()),
-            false => 0,
-        };
-        let before = self.k.checked_sub(1).map_or(0, |k| arrived(k, offset));
-        let here = letters.range(before..arrived(self.k, offset));
+        let here = come.filter(|&(tick, _)| tick == self.k.into());
+        let here: Vec<usize> = here.map_or(Vec::new(), |(_, all)| all);
+        let here = here.iter().map(|&k| &letters[k]);
         if here.len() > 0 && self.elements[output].is_none() {
             return Err(TYPE_AT_A_PORT);
         }
@@ -1098,12 +1214,16 @@ impl Turn<'_> {
             ref loaded,
         } = self.post.opened[device];
         let last = |output: usize| {
+            // Nothing stands behind an `:offset` here, so it does not stop.
+            let is_event =
+                |letter: &Letter| output == of.heard && matches!(letter.value, Value::Bool(true));
             let arrived = |letter: &&Letter| {
-                let offset = match letter.value {
-                    Value::Bool(true) if self.samples && output == of.heard => self.clock.block(),
-                    _ => 0,
+                let mail = Mail {
+                    offset: is_event(letter).then_some(""),
+                    ..Mail::VALUES
                 };
-                self.clock.arrival(letter.sent, letter.leaves, offset) <= self.k
+                let tick = self.reader().arrival(&mail, letter.times());
+                tick.is_ok_and(|tick| tick <= self.k.into())
             };
             self.post.letters[output].iter().rev().find(arrived)
         };
@@ -1131,7 +1251,11 @@ impl Turn<'_> {
     pub(crate) fn content(&self, scoped: &Scoped, device: usize) -> Option<Arc<Medium>> {
         let of = &scoped.outside.sources.devices[device];
         let letters = &self.post.letters[of.content.expect("a source has a content")];
-        let arrived = |l: &Letter| self.clock.arrival(l.sent, l.leaves, 0) <= self.k;
+        let reader = self.reader();
+        let arrived = |letter: &Letter| {
+            let tick = reader.arrival(&Mail::VALUES, letter.times());
+            tick.is_ok_and(|tick| tick <= self.k.into())
+        };
         let content = match letters.partition_point(arrived).checked_sub(1) {
             Some(last) => Some(&letters[last].value),
             None => self.post.opened[device].loaded.as_ref(),
@@ -1157,7 +1281,9 @@ impl Turn<'_> {
 fn a_message_for_a_version_to_come_takes_no_room() {
     let mut post = Post {
         letters: vec![VecDeque::new(); 2],
+        mixed: HashSet::new(),
         sent: 0,
+        heard: RefCell::default(),
         opened: Vec::new(),
         store: Store::default(),
         pictures: RefCell::default(),
@@ -1173,6 +1299,7 @@ fn a_message_for_a_version_to_come_takes_no_room() {
     let reads = |clock: Clock, begun: u64| Reads {
         clock,
         samples: false,
+        before: Before::Nothing,
         begun,
     };
     let to_come = Clock::raster(1);

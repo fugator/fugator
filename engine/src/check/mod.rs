@@ -394,6 +394,8 @@ struct Checker<'t, 'a> {
     /// it is one of an own sign.
     computed: Vec<(Call, Type, bool)>,
     own_calls: Calls,
+    /// For each expression at which a type is expected, the code of its place (TYPE-24).
+    codes: Vec<&'static str>,
     /// The calls of a sign with a value of the program's own types, where a sign of this name is not written as its
     /// chapter says: each is like a hole (FIND-12).
     of_unread_signs: HashSet<usize>,
@@ -514,6 +516,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             instantiated: HashMap::new(),
             computed: Vec::new(),
             own_calls: Calls::new(),
+            codes: vec![MISFIT; nodes],
             of_unread_signs: HashSet::new(),
             lifts: HashSet::new(),
             ways: Rc::default(),
@@ -1348,6 +1351,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         code: &'static str,
         having: Option<&HashMap<u32, (usize, bool)>>,
     ) -> bool {
+        self.codes[node] = code;
         let (mark, met) = (self.types.mark(), self.types.met());
         let given: HashSet<u32> = self.types.open(got).into_iter().collect();
         let wanted = self.types.open(want);
@@ -1549,7 +1553,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 todo.extend(parts);
                 continue;
             }
-            let (code, place) = by.map_or((MISFIT, node), |by| (by.code, by.node));
+            let (code, place) = by.map_or((self.codes[node], node), |by| (by.code, by.node));
             let is_whole = by.is_none_or(|by| by.whole);
             let (now, before) = (self.types.now(own), self.types.now(want));
             let (wanted, is) = match by {
@@ -1668,8 +1672,10 @@ impl<'t, 'a> Checker<'t, 'a> {
         let free: Vec<Type> = under.iter().copied().chain(unplaced).collect();
         self.whatever_there(&free);
         let beside_a_hole = self.cells_beside(&under);
+        self.never_fit(&under);
         self.either_number(&free);
         self.give_up_with_calls(free);
+        self.give_up_beside_any();
         self.one_value();
         self.numbers_beside_signs();
         let literals = std::mem::take(&mut self.literals);
@@ -1715,6 +1721,37 @@ impl<'t, 'a> Checker<'t, 'a> {
             }
         }
         known
+    }
+
+    /// What a `prev` beside a hole writes into its cell and does not fit there now, nothing in the hole makes fit
+    /// (TYPE-35).
+    fn never_fit(&mut self, types: &[Type]) {
+        let open = self.open_in(types);
+        for k in 0..self.cells.len() {
+            let Cell {
+                own,
+                written,
+                target,
+                ..
+            } = self.cells[k];
+            let is_beside = self.types.open(own).iter().any(|v| open.contains(v));
+            if is_beside && !self.types.fits(own, written) {
+                self.fits_cell(own, written, target);
+            }
+        }
+    }
+
+    /// What is still open in a call of the library that waits, where another type of the call is any by now: a finding or
+    /// what only the library knows took the type that would fix it (TYPE-20, FIND-04). A number stays one.
+    fn give_up_beside_any(&mut self) {
+        let mut open = Vec::new();
+        for (call, out, is_own) in &self.computed {
+            let types = call.args.iter().map(|&(of, _)| of).chain([*out]);
+            if !is_own && types.clone().any(|of| self.types.is_any(of)) {
+                open.extend(types.filter(|&of| self.types.is_plain(of)));
+            }
+        }
+        self.give_up(&open);
     }
 
     /// The cells whose start value names something from outside.
@@ -1764,11 +1801,12 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// `E-TYP-01` for what is open in this type (TYPE-29): at the first empty value of the type that is
     /// open, else at the first call, else at the first parameter. What only waits for another type is no
-    /// finding of its own, unless it is `whole`, the type of a start value.
+    /// finding of its own, nor what has another finding at a name, unless it is `whole`, the type of a start value.
     fn left_in(&mut self, of: Type, left: &HashMap<u32, (Left, u32)>, whole: bool) {
         for v in self.types.open(of) {
             match left.get(&v) {
                 Some(&(Left::Waits, _)) if !whole => {}
+                _ if !whole && self.types.is_of_any_name(v) => {}
                 Some(&(what, line)) if what != Left::Waits => self.report("E-TYP-01", line),
                 _ => self.report("E-TYP-01", self.types.line(v)),
             }

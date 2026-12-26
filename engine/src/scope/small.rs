@@ -217,7 +217,14 @@ fn is_over_a_collection(head: &str) -> bool {
     is_of_collections(head)
         || matches!(
             head,
-            "merge" | "curve" | "fit-curve" | "mesh" | "draw" | "draw-strokes"
+            "merge"
+                | "curve"
+                | "fit-curve"
+                | "mesh"
+                | "draw"
+                | "draw-strokes"
+                | "anim"
+                | "fit-anim"
         )
         || Generic::of(head).is_some_and(Generic::goes_over_a_collection)
         || Stateful::of(head).is_some_and(Stateful::compares_lists)
@@ -718,10 +725,8 @@ impl<'x, 'a> Small<'x, 'a> {
     pub(super) fn is_a_loop(&self, id: usize) -> bool {
         let role = &self.out.roles[id];
         role.is_over_a_collection()
-            || matches!(
-                role,
-                Role::Generate { .. } | Role::Text(_) | Role::Format(_)
-            )
+            || role.is_over_a_text()
+            || matches!(role, Role::Generate { .. })
             || matches!(role, Role::Look { look, .. } if *look == Look::Count)
             || role.stateful().is_some_and(Stateful::is_over_a_collection)
             || matches!(role, Role::Miscalled { .. })
@@ -732,7 +737,8 @@ impl<'x, 'a> Small<'x, 'a> {
     /// `for-each`, whose body is none, a `generate`, or one over a text. One that draws runs its slots.
     pub(super) fn runs_a_function(&self, id: usize) -> bool {
         let is_one = match &self.out.roles[id] {
-            Role::ForEach { .. } | Role::Generate { .. } | Role::Text(_) | Role::Format(_) => false,
+            Role::ForEach { .. } | Role::Generate { .. } => false,
+            role if role.is_over_a_text() => false,
             Role::Miscalled { .. } => self.tree.head(id).is_some_and(is_over_a_collection),
             role => match role.stateful() {
                 Some(of) => of.compares_lists(),

@@ -1,12 +1,14 @@
 //! A swap in a run (`69-swap`): the islands of the new version go on where those of the old one
 //! were.
 
+use std::rc::Rc;
+
 use super::{Running, Session, Version};
 use crate::compute::{Firm, Roots, Side, carried, ended};
 use crate::device;
+use crate::earlier::{Before, Earlier, Reads};
 use crate::part::FAULT;
-use crate::port::{Owner, Reads};
-use crate::scope::{Reader, Role, TimelineRead};
+use crate::port::Owner;
 
 impl<'v> Version<'v> {
     pub(crate) fn side(&'v self) -> Side<'v> {
@@ -33,33 +35,33 @@ impl<'v> Version<'v> {
             _ => None,
         }
     }
-
-    /// Whether an island beside `main` may read what was sent.
-    fn reads_messages(&self) -> bool {
-        let (scoped, main) = (&self.scoped, self.scoped.main(&self.tree));
-        let in_main = |node: usize| {
-            main.iter()
-                .any(|&root| (root..scoped.ends[root]).contains(&node))
-        };
-        let mut roles = scoped.roles.iter().enumerate();
-        roles.any(|(node, role)| {
-            matches!(
-                role,
-                Role::Read(_)
-                    | Role::Content { .. }
-                    | Role::Fired(_)
-                    | Role::Status { .. }
-                    | Role::Look { .. }
-                    | Role::Reads(TimelineRead {
-                        by: Reader::Texture | Reader::Audio,
-                        ..
-                    })
-            ) && !in_main(node)
-        }) || (scoped.outside.islands.iter()).any(|island| !island.inputs.is_empty())
-    }
 }
 
 impl Session {
+    /// What an island was before this swap, over which it goes on as the second one.
+    fn before(&self, version: &Version<'_>, was: &Running, is: &Running) -> Before {
+        // With one clock and without an `:offset` each tick reads what it would have read without the swap.
+        if was.clock == is.clock && !was.samples && !is.samples {
+            return was.before.clone();
+        }
+        let before = match &was.before {
+            Before::Swap(of) if self.post.has_read_all_before(of.at, &was.reads()) => {
+                Before::Read(of.at)
+            }
+            before => before.clone(),
+        };
+        Before::Swap(Rc::new(Earlier {
+            clock: was.clock,
+            samples: was.samples,
+            before,
+            next: was.begun,
+            first: is.begun,
+            at: self.now(),
+            offsets: (self.post).offsets(&version.tree, &version.scoped.outside, was.owner),
+            latest: self.post.latest(),
+        }))
+    }
+
     /// The run after a swap before the next tick of `main`: the new version, the second one, begins then,
     /// with the messages on their way, what the `Stored` hold, and in each island what the swap finds a
     /// place for (SWAP-03, SWAP-13). Where it finds none for a cell, the swap needs a word that confirms
@@ -101,22 +103,8 @@ impl Session {
                 return Err(reason);
             }
             (island.cells, island.ticks) = (of_island.cells, before.ticks);
+            island.before = self.before(from, before, island);
             lost = lost.max(of_island.lost);
-        }
-        // The model remembers in which tick of its old clock a message reaches an island.
-        session.read_by.clone_from(&self.read_by);
-        if from.reads_messages() {
-            for before in &self.running {
-                let by = session.read_by.entry(before.name.clone());
-                by.or_insert(before.clock);
-            }
-        }
-        let by_another = |island: &Running| {
-            let by = session.read_by.get(&island.name);
-            by.is_some_and(|&clock| clock != island.clock)
-        };
-        if to.reads_messages() && session.running.iter().any(by_another) {
-            return Err(FAULT);
         }
         match lost {
             _ if confirm => {}

@@ -678,10 +678,19 @@ impl Role {
             | Role::Pool { .. }
             | Role::ForEach { .. }
             | Role::Merge(_)
+            | Role::Geometry { .. }
+            | Role::Fit { .. }
             | Role::Draw(_) => true,
-            // The model takes what makes an animation for small, against INCR-17 (#762).
-            Role::Geometry { of, .. } | Role::Fit { of, .. } => *of != Geometry::Anim,
             Role::Generic { of, .. } => of.goes_over_a_collection(),
+            _ => false,
+        }
+    }
+
+    /// Whether it makes a text or reads one, also of a time: none of these is small (`82-text`).
+    fn is_over_a_text(&self) -> bool {
+        match self {
+            Role::Text(_) | Role::Format(_) | Role::FormatTime { .. } => true,
+            Role::Dated(of) => of.reads_a_text(),
             _ => false,
         }
     }
