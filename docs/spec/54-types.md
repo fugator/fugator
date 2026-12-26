@@ -1217,16 +1217,20 @@ def either_number(types, t):
 
 def on_both_sides(types, t):
     """What the checker does not know there may say of these values on which side they lie, but not what type their texel
-    has, where a use in a GPU body has said it (on_either_side). A literal that is a number of one type on both sides is that."""
+    has, where a use in a GPU body has said it (on_either_side). A type that is the same on both sides, such as that of a
+    number beside them or of a field, does not hang on it."""
     either, start, found = [v for typ in types for v in open_vars(typ) if v.near], len(t.trail), []
-    for side in (lambda texel: texel, lambda texel: Con('GpuValue', (texel,))) if either else ():
+    every = list(dict.fromkeys(v for typ in t.types.values() for v in open_vars(typ)))
+    if not either:
+        return
+    for side in (lambda texel: texel, lambda texel: Con('GpuValue', (texel,))):
         for v in either:
             unify(v, side(v.texel), t.trail)
-        findings_now(t, lambda: found.append([resolved(v) for node, v in t.literals]))
+        findings_now(t, lambda: found.append([copied(v, {}) for v in every]))
         undo(t.trail, start)
-    for (node, v), *sides in zip(t.literals, *found):
-        if sides in ([INT, INT], [FLOAT, FLOAT]):
-            unify(v, sides.pop(), t.trail)
+    for v, here, there in zip(every, *found):
+        if here == there and '?' not in show_type(here):
+            unify(v, here, t.trail)
 
 
 def whatever_there(given_up, t):

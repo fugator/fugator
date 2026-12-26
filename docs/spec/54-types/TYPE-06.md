@@ -50,12 +50,37 @@ Sonst wäre `(/ 1 2)` hier eine Rechnung mit `Int` und gäbe 0:
   (generate (rel 1.0) (fn [p] (z p.uv))))
 ```
 
-Ist der Typ des Texels `Int`, bleibt die `2` einer:
+Hier ist `q.x` ein `Int`, also bleibt es die `2` auch, und eine zu große Zahl ist ein Fehler ([[NUM-19]]):
 
 ```fuga clean value=2x1[2;2] unfinished=2 size=2x1
 (let [z (fn [q] (max q.x 2))
       w (z _)]
   (generate (rel 1.0) (fn [p] (z p.px))))
+```
+
+```fuga finding=E-TYP-09@1 unfinished=2 size=2x1
+(let [z (fn [q] (max q.x 3000000000))
+      w (z _)]
+  (generate (rel 1.0) (fn [p] (z p.px))))
+```
+
+Ebenso behält, was von `q` kommt, seinen Typ, und mit ihm die Instanz, die ein Aufruf nimmt ([[IFACE-11]]):
+
+```fuga clean value=2x1[5.25;5.75] unfinished=4 size=2x1
+(definterface Hell [t] (heller [(x t)] -> t))
+(instance Hell Float (heller [x] (+ x 5.0)))
+(let [z (fn [q] (heller q.x))
+      w (z _)]
+  (generate (rel 1.0) (fn [p] (z p.uv))))
+```
+
+```fuga clean value=gpu<7.0> unfinished=5
+(defrecord B (n Float))
+(defrecord R (b B))
+(instance Lerp B (lerp [a b t] (B :n 7.0)))
+(let [z (fn [q] (let [c (mix q.b q.b 0.5)] c.n))
+      w (z _)]
+  (for-each [e (append (pool R :capacity 1 :domain :gpu) [(R :b (B :n 1.0))])] (z e)))
 ```
 
 Was `z` am Loch gibt, bleibt offen und kann auf der GPU liegen:
