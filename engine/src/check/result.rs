@@ -309,7 +309,7 @@ impl Change {
 }
 
 /// Whether an operator reads or saves a `Stored`, or reads a track with a Key that does.
-fn in_bodies(scoped: &Scoped) -> bool {
+pub(super) fn in_bodies(scoped: &Scoped) -> bool {
     let is_stored =
         |id: usize| matches!(scoped.roles[id], Role::Content { .. } | Role::Save { .. });
     let within = |id: usize| {

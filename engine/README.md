@@ -571,7 +571,9 @@ In the list of what is unfinished the engine stops for these reasons only at wha
 part has no list, and one with a fault of the model at a hole says that at this hole. So it is at a hole behind the
 `:resize` of a `prev` and behind the `:size` of an island (RASTER-67, RASTER-70), and at one in a call that has another
 one at its head (HOLE-03): of the first two the model says that they may be of any type, of the last what the place of the
-call expects (all #876).
+call expects. The same at a hole in a `defop` whose type hangs on that of a `Stored`, which the model does not know
+there, and at one at the head of a call in a method of an interface that nobody knows; and where a `match` or an
+`xfade` in a `defop` is over the value of a `Stored`, there is no list (all #876).
 
 Some reasons have no line, although beyond the compared programs the engine meets them where the model gives a
 verdict: `no line of a script`, where the model never comes to the script; `unicode`, where a newer Python
@@ -1195,9 +1197,11 @@ plays what the program gives to an `AudioOut` and hears what an `AudioIn` does. 
   lacks a case (MATCH-08). Elsewhere such a program does not begin, and such a version does not take the place of the one
   that plays: `what goes out hangs on something unfinished`, with the word and the line of the first. The text alone
   decides that, before the first tick and whichever branch a tick takes (`src/check/hanging.rs`): from what a value is
-  computed that goes to an output, a device, a port or a `Stored`, and what decides whether it goes there. What stands
-  under a name that nobody reads or in an operator that nothing calls may be unfinished in every mode, and so may the
-  value of `main`, which goes to no output by itself.
+  computed that goes to an output, a device, a port or a `Stored`, and what decides whether it goes there. In a
+  `sequence` that is all that it must get past before, also in the forms that it goes through step by step (STEP-05,
+  STEP-30, STEP-31, STEP-57). What stands under a name that nobody reads or in an operator that nothing calls may be
+  unfinished in every mode, and so may the value of `main`: it is only a look at the program (TICK-01, FAIL-37), also
+  where a program without an output shows it on the wall or writes it with `--pictures`.
 - In `show` and `installation` a file or a folder is read anew only with `:watch true`, elsewhere unless `:watch false`
   stands there (FILE-66, FILE-67).
 - In `develop` a picture stays on the wall until another one comes. Elsewhere it goes to what stands behind its

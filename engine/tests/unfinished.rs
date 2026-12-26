@@ -322,6 +322,112 @@ fn elsewhere_than_in_develop_no_output_hangs_on_something_unfinished() {
 }
 
 #[test]
+fn a_sequence_comes_to_what_goes_out_only_past_what_stands_before() {
+    // MATCH-08 with STEP-05, STEP-30, STEP-31 and STEP-57: also through the forms that it goes through step by step.
+    let all = [
+        ("(sequence (do\n (wait _)\n (send 1 -> p)))", 3),
+        ("(sequence (let [x 1]\n (wait _)\n (send x -> p)))", 3),
+        ("(sequence (let [y\n _]\n (wait 0.0)\n (send 1 -> p)))", 3),
+        ("(sequence (let [a\n (wait-for _)]\n (send 1 -> p)))", 3),
+        (
+            "(sequence\n (if true (do (wait\n _) (send 1 -> p)) (nothing)))",
+            4,
+        ),
+        ("(sequence (when\n _ (do (wait 0.0) (send 1 -> p))))", 3),
+        ("(sequence (|>\n (wait _) (do (send 1 -> p))))", 3),
+        (
+            "(sequence (repeat (send 1 -> p) (wait 0.0) (when\n _ (wait 0.0))))",
+            3,
+        ),
+        (
+            "(sequence (together (wait\n _) (wait 0.0)) (send 1 -> p))",
+            3,
+        ),
+        (
+            "(sequence (do\n (match (Wild) ((Calm) (wait 0.0))) (send 1 -> p)))",
+            3,
+        ),
+        (
+            "(sequence\n (match (Calm) ((Calm) (do (wait 0.0) (send 1 -> p)))))",
+            3,
+        ),
+        // What it computes as a whole, it computes only once nothing in it lacks.
+        ("(sequence (do (send 1 -> p)\n _))", 3),
+        ("(sequence (do (when\n _ (nothing)) (send 1 -> p)))", 3),
+        (
+            "(sequence (let [y (do (when\n _ (nothing)) 2)] (wait 0.0) (send y -> p)))",
+            3,
+        ),
+        (
+            "(sequence (if (do (send 1 -> p)\n _) (wait 0.0) (nothing)))",
+            3,
+        ),
+        // What lasts, it stands in until the end.
+        ("(sequence (sequence (wait\n _)) (send 1 -> p))", 3),
+        (
+            "(sequence (reset-when\n _ (sequence (wait 0.0))) (send 1 -> p))",
+            3,
+        ),
+        (
+            "(defop s [] -> Unit (sequence (wait\n _)))\n(sequence (s) (send 1 -> p))",
+            3,
+        ),
+        (
+            "(defop s [(t Float)] -> Unit (sequence (wait t)))\n(sequence (s\n _) (send 1 -> p))",
+            4,
+        ),
+        // What stands in a waiting step goes out until this ends.
+        ("(sequence (stay (send 1 -> p) :for\n _))", 3),
+        ("(sequence (stay (send 1 -> p) :until\n _))", 3),
+        ("(sequence (wait (do (send 1 -> p)\n _)))", 3),
+        ("(sequence (wait-for (do (send 1 -> p)\n _)))", 3),
+        // The value of one is that of the step in which it stands.
+        ("(send (sequence (do (stay 1 :for\n _) (stay 5))) -> p)", 3),
+        ("(send (sequence (stay 1 :for 0.0) (stay\n _)) -> p)", 3),
+    ];
+    for (text, line) in all {
+        elsewhere(&format!("{TYPES}\n{text}"), Err(line));
+    }
+}
+
+#[test]
+fn what_keeps_a_value_runs_until_it_has_one() {
+    // MATCH-08 with FAIL-13: without a value to hold an `every-when` runs its body in each tick.
+    for text in [
+        "(every-when false (send 1 -> p)\n _)",
+        "(every 2 (send 1 -> p)\n _)",
+        "(every-when false (send 1 -> p)\n (match (Wild) ((Calm) 1)))",
+        "(Stored a :type Int :else 0) (every-when false (Save a (+ (stored a) 1))\n _)",
+    ] {
+        elsewhere(&format!("{TYPES}\n{text}"), Err(3));
+    }
+}
+
+#[test]
+fn the_state_of_a_machine_decides_which_of_its_lines_asks() {
+    // MATCH-08 with STATES-06, STATES-17 and STATES-31.
+    let machine = |when: &str, after: &str| {
+        format!(
+            "{TYPES}\n(states (Calm)\n ((Calm) (to (Wild) :when (do (send 1 -> p) {when})))\n \
+             ((Wild) (to (Calm) :after {after})))"
+        )
+    };
+    elsewhere(&machine("_", "0.1"), Err(3));
+    elsewhere(&machine("true", "_"), Err(4));
+    let whole = machine("true", "0.1");
+    assert_eq!(listed(&whole), []);
+    assert_eq!(performs(&whole, Mode::Show), Ok(()));
+}
+
+#[test]
+fn the_first_line_is_named_also_beside_a_form_that_lacks_a_case() {
+    // MATCH-08: the hole in line 2 gives what the form in line 3 lets go out.
+    let text =
+        "(let [h\n _]\n (let [y (match (Calm) ((Calm) (do (send 1 -> p) h)))] (send y -> q)))";
+    elsewhere(&format!("{TYPES} {text}"), Err(2));
+}
+
+#[test]
 fn what_nothing_hangs_on_may_be_unfinished_everywhere() {
     // MATCH-08: it says it of outputs alone. The value of `main` goes nowhere.
     let all = [
@@ -333,6 +439,13 @@ fn what_nothing_hangs_on_may_be_unfinished_everywhere() {
         "(do (send 1 -> p) _)",
         "(let [m (match (Calm) ((Calm) 1))] (send 2 -> p))",
         "(sequence (send 1 -> p) (wait _))",
+        "(sequence (send 1 -> p) (stay (nothing) :for _))",
+        "(sequence (stay _ :for 0.0) (send 1 -> p))",
+        "(sequence (together (wait _) (do (wait 0.0) (send 1 -> p))))",
+        "(sequence (if (< 1 2) (do (wait 0.0) (send 1 -> p)) (wait _)))",
+        "(sequence (let [y _] (send 1 -> p)))",
+        "(sequence (repeat :times 1 (sequence (stay (when _ (nothing)) :for 0.0))) (send 1 -> p))",
+        "(if (do (send 1 -> p) _) 1 2)",
         "(defisland a :tick 60 :out [(n Int :init 0)] (let [x _] (send 1 -> n)))\n(port a n)",
     ];
     for text in all {

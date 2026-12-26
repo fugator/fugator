@@ -243,7 +243,7 @@ impl Walk<'_, '_> {
 
 /// Whether the checker looks for holes in a declaration with this head also where it is not written as its chapter says.
 fn is_declared(head: &str) -> bool {
-    super::source::is_source(head) || head == "Save" || part::of_declaration(head).is_some()
+    super::source::is_source(head) || part::of_declaration(head).is_some()
 }
 
 /// Whether a form on the top level is a declaration, which is no expression of `main` (TICK-05):

@@ -3,24 +3,36 @@
 //!
 //! The text alone says it, before the first tick: what goes out hangs on all that its value is computed from, whichever
 //! branch holds in a tick, and on what decides whether it goes out at all. What stands under a name that nobody reads, and
-//! what stands in an operator that nothing calls, is unfinished too, but nothing hangs on it. The value of `main` goes to
-//! no output by itself.
+//! what stands in an operator that nothing calls, is unfinished too, but nothing hangs on it. The value of `main` is only a
+//! look at the program (FAIL-37), also where a program without an output shows it.
 
 use std::collections::HashMap;
 
 use super::Checker;
-use crate::scope::{Given, Role, Target, top_of};
+use super::types::UNIT;
+use crate::scope::{Given, Role, Target, What, top_of};
+
+/// What the walk asks of a node: on what this hangs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ask {
+    /// Its value.
+    Value,
+    /// That what is computed in it, and whose value nobody takes, does not lack because of a hole (STEP-31).
+    Inside,
+    /// That a sequence gets past it: past a step, past what it asks, or past the end of a sequence (STEP-28).
+    Past,
+    /// That it is computed: it gives something to the outside, or something in it or behind its call does.
+    Runs,
+}
 
 /// What goes out, and what it hangs on, as far as the walk has come.
 struct Walk<'c, 'a, 's> {
     checker: &'c Checker<'a, 's>,
-    /// The nodes from which a value is computed that goes out, and those among them whose parts have not been looked at.
-    needed: Vec<bool>,
-    values: Vec<usize>,
-    /// The nodes that give something to the outside or call what does, and those among them of which nobody has looked yet
-    /// what decides on them.
-    acting: Vec<bool>,
-    acts: Vec<usize>,
+    /// What has been asked of each node, by the places of [`Ask`], and what of it has not been looked at.
+    asked: Vec<[bool; 4]>,
+    open: Vec<(usize, Ask)>,
+    /// Whether the cases that lack in a form decide on what goes out in the others.
+    decides: Vec<bool>,
     /// For each operator the calls that run and lead to it.
     calls: HashMap<usize, Vec<usize>>,
 }
@@ -62,10 +74,9 @@ impl Checker<'_, '_> {
         );
         let mut walk = Walk {
             checker: self,
-            needed: vec![false; scoped.roles.len()],
-            values: Vec::new(),
-            acting: vec![false; scoped.roles.len()],
-            acts: Vec::new(),
+            asked: vec![[false; 4]; scoped.roles.len()],
+            open: Vec::new(),
+            decides: vec![false; scoped.roles.len()],
             calls: HashMap::new(),
         };
         for (node, role) in scoped
@@ -85,7 +96,7 @@ impl Checker<'_, '_> {
                     }
             );
             if goes_out {
-                walk.act(node);
+                walk.ask(node, Ask::Runs);
             }
             if matches!(role, Role::Call { .. }) {
                 for operator in self.ways.leads(scoped, node) {
@@ -94,63 +105,78 @@ impl Checker<'_, '_> {
             }
         }
         walk.goes_on();
-        let needed = unfinished.iter().copied().filter(|&of| walk.needed[of]);
+        let needed = unfinished.iter().copied();
+        let needed = needed.filter(|&of| walk.has(of, Ask::Value) || walk.decides[of]);
         needed.chain(declared).min()
     }
 }
 
 impl Walk<'_, '_, '_> {
-    /// Something that goes out is computed from this node.
-    fn need(&mut self, node: usize) {
-        if !std::mem::replace(&mut self.needed[node], true) {
-            self.values.push(node);
+    /// What goes out hangs on this.
+    fn ask(&mut self, node: usize, ask: Ask) {
+        if !std::mem::replace(&mut self.asked[node][ask as usize], true) {
+            self.open.push((node, ask));
         }
     }
 
-    fn need_all(&mut self, nodes: &[usize]) {
-        nodes.iter().for_each(|&node| self.need(node));
+    fn ask_all(&mut self, nodes: impl IntoIterator<Item = usize>, ask: Ask) {
+        nodes.into_iter().for_each(|node| self.ask(node, ask));
     }
 
-    /// This node gives something to the outside.
-    fn act(&mut self, node: usize) {
-        if !std::mem::replace(&mut self.acting[node], true) {
-            self.acts.push(node);
-        }
+    fn has(&self, node: usize, ask: Ask) -> bool {
+        self.asked[node][ask as usize]
+    }
+
+    fn need(&mut self, nodes: &[usize]) {
+        self.ask_all(nodes.iter().copied(), Ask::Value);
     }
 
     fn goes_on(&mut self) {
-        loop {
-            if let Some(node) = self.acts.pop() {
-                self.decided(node);
-            } else if let Some(node) = self.values.pop() {
-                self.computed(node);
-            } else {
-                return;
+        while let Some((node, ask)) = self.open.pop() {
+            match ask {
+                Ask::Value => self.computed(node),
+                Ask::Inside => self.computed_inside(node),
+                Ask::Past => self.passed(node),
+                Ask::Runs => self.decided(node),
             }
         }
     }
 
-    /// The parts from which this node is computed.
+    /// The parts from which the value of this node is computed.
     fn computed(&mut self, node: usize) {
         let Checker { tree, scoped, .. } = *self.checker;
         match &scoped.roles[node] {
             // The other bindings and expressions give it nothing: those that it reads it names.
-            Role::Body { body, .. } | Role::Fn { body, .. } => self.need_all(last(body)),
+            Role::Body { body, .. } | Role::Fn { body, .. } => self.need(last(body)),
             Role::EveryWhen {
                 condition, body, ..
             }
             | Role::ResetWhen { condition, body } => {
-                self.need(*condition);
-                self.need_all(last(body));
+                self.need(&[*condition]);
+                self.need(last(body));
             }
             Role::ForEach {
                 pairs, key, body, ..
             } => {
-                pairs.iter().for_each(|&(_, of)| self.need(of));
-                self.need_all(key.as_slice());
-                self.need_all(last(body));
+                self.ask_all(pairs.iter().map(|&(_, of)| of), Ask::Value);
+                self.need(key.as_slice());
+                self.need(last(body));
             }
-            &Role::Defop(defop) => self.need_all(last(&scoped.defops[defop].body)),
+            &Role::Defop(defop) => self.need(last(&scoped.defops[defop].body)),
+            // One that gives `Unit` has its value in every tick (STEP-30), any other that of the step in which it stands.
+            Role::Sequence(steps) => {
+                let checker = self.checker;
+                if checker.types.now(checker.typ(node)) == UNIT {
+                    return;
+                }
+                self.ask_all(steps.iter().copied(), Ask::Past);
+                let of = &scoped.sequences.all[scoped.sequences.number(node)];
+                for &(step, _) in &of.steps {
+                    if let Role::Waits(waiting) = scoped.roles[step] {
+                        self.need(waiting.value.as_slice());
+                    }
+                }
+            }
             role => {
                 match role {
                     Role::Name(used) | Role::Apply(used) => self.name(*used),
@@ -159,11 +185,11 @@ impl Walk<'_, '_, '_> {
                         ..
                     } => self.name(*used),
                     // Also what stands for an argument that is missing (DEFOP-30).
-                    Role::Call { args, .. } => self.need_all(args),
+                    Role::Call { args, .. } => self.need(args),
                     _ => {}
                 }
-                self.need_all(tree.children(node));
-                self.need_all(&self.checker.ways.leads(scoped, node));
+                self.need(tree.children(node));
+                self.need(&self.checker.ways.leads(scoped, node));
             }
         }
     }
@@ -172,76 +198,169 @@ impl Walk<'_, '_, '_> {
     fn name(&mut self, used: usize) {
         let scoped = self.checker.scoped;
         let binding = &scoped.bindings[scoped.uses[used].binding];
-        self.need(binding.reads);
+        self.need(&[binding.reads]);
         if let (Role::Element, Role::ForEach { pairs, .. }) =
             (&scoped.roles[binding.reads], &scoped.roles[binding.form()])
         {
-            pairs.iter().for_each(|&(_, of)| self.need(of));
+            self.ask_all(pairs.iter().map(|&(_, of)| of), Ask::Value);
         }
     }
 
-    /// What decides whether something goes out here: the arguments with which it is called, and the forms around it.
+    /// The expressions computed in this one whose value nobody takes. In a `fn` stands none (FN-02, EFFECT-18).
+    fn computed_inside(&mut self, node: usize) {
+        let Checker { tree, scoped, .. } = *self.checker;
+        let body = match &scoped.roles[node] {
+            Role::Fn { .. } => return,
+            Role::Body { body, .. }
+            | Role::EveryWhen { body, .. }
+            | Role::ResetWhen { body, .. }
+            | Role::ForEach { body, .. } => body,
+            &Role::Defop(defop) => &scoped.defops[defop].body,
+            _ => &Vec::new(),
+        };
+        self.need(&body[..body.len().saturating_sub(1)]);
+        let inside = match scoped.roles[node] {
+            Role::Defop(_) => body,
+            _ => tree.children(node),
+        };
+        self.ask_all(inside.iter().copied(), Ask::Inside);
+        self.ask_all(self.checker.ways.leads(scoped, node), Ask::Inside);
+    }
+
+    /// What a sequence must have to go on behind this step, or behind what it asks.
+    fn passed(&mut self, node: usize) {
+        let Checker { tree, scoped, .. } = *self.checker;
+        let what = scoped.sequences.what(node);
+        match &scoped.roles[node] {
+            // It ends by its time or by what it waits for, whatever its value is (STEP-15, STEP-57).
+            Role::Waits(waiting) => {
+                self.need(waiting.limit.as_slice());
+                self.need(waiting.until.as_slice());
+            }
+            Role::Together(parts) => self.ask_all(parts.iter().copied(), Ask::Past),
+            _ if what == Some(What::Through) => {
+                let ways = scoped.ways(tree, node).into_iter();
+                for part in ways.flat_map(|of| of.asked.into_iter().chain(of.on.concat())) {
+                    self.ask(part, Ask::Past);
+                }
+                self.decides[node] = true;
+            }
+            // Where it stays before what it computes as a whole (STEP-30, STEP-31).
+            _ if matches!(what, Some(What::Acts | What::Asked | What::Unknown)) => {
+                self.ask(node, Ask::Value);
+                self.ask(node, Ask::Inside);
+            }
+            // What lasts ends with the sequence with which it ends (STEP-27, STEP-28).
+            Role::Sequence(steps) => self.ask_all(steps.iter().copied(), Ask::Past),
+            Role::Body { body, .. } => self.ask_all(last(body).iter().copied(), Ask::Past),
+            Role::ResetWhen { condition, body } => {
+                self.need(&[*condition]);
+                self.ask_all(last(body).iter().copied(), Ask::Past);
+            }
+            Role::Call { args, .. } => {
+                self.need(args);
+                self.need(tree.children(node));
+                for operator in self.checker.ways.leads(scoped, node) {
+                    if let Role::Defop(defop) = scoped.roles[operator] {
+                        let body = last(&scoped.defops[defop].body);
+                        self.ask_all(body.iter().copied(), Ask::Past);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// What decides whether something goes out here: the arguments with which it is called, and the forms around it. What
+    /// stands in the question of a form goes out whatever the answer is.
     fn decided(&mut self, node: usize) {
         let Checker { tree, scoped, .. } = *self.checker;
         match &scoped.roles[node] {
             Role::Send { .. } | Role::Save { .. } | Role::Act | Role::Miscalled { .. } => {
-                self.need_all(tree.children(node));
+                self.need(tree.children(node));
             }
             Role::Call { args, .. } => {
-                self.need_all(args);
-                self.need_all(tree.children(node));
+                self.need(args);
+                self.need(tree.children(node));
             }
             Role::Defop(_) => {
                 let calls = self.calls.remove(&node).unwrap_or_default();
-                return calls.into_iter().for_each(|call| self.act(call));
+                return self.ask_all(calls, Ask::Runs);
             }
             Role::Island => return,
             _ => {}
         }
-        let Some(around) = tree.parent(node) else {
+        // Nothing of what a sequence computes as a whole goes out where that lacks something (STEP-31), and what stands in
+        // a waiting step goes out until it ends (STEP-16).
+        if let Some(What::Acts | What::Asked | What::Unknown | What::Waits) =
+            scoped.sequences.what(node)
+        {
+            self.ask(node, Ask::Past);
+        }
+        // Brackets decide nothing.
+        let mut forms = std::iter::successors(tree.parent(node), |&form| tree.parent(form));
+        let Some(around) = forms.find(|&form| !matches!(scoped.roles[form], Role::Other)) else {
             return;
         };
         // Nothing in a call runs that lacks something in its text (HOLE-05, GPU-46).
         if self.checker.unfinished.calls.contains(&around) {
-            self.need(around);
+            self.need(&[around]);
         }
+        // Where a sequence goes through a form step by step, it comes to its parts one after another (STEP-05).
+        let is_a_way = scoped.sequences.what(around) == Some(What::Through);
+        let ask = match is_a_way {
+            true => Ask::Past,
+            false => Ask::Value,
+        };
         match &scoped.roles[around] {
-            Role::If { condition, .. } => self.need(*condition),
-            Role::EveryWhen { condition, .. } | Role::ResetWhen { condition, .. } => {
-                self.need(*condition);
+            &Role::If { condition, .. } if condition != node => self.ask(condition, ask),
+            // It runs again until it has something to hold (FAIL-13).
+            Role::EveryWhen {
+                condition, body, ..
+            } if *condition != node => {
+                self.need(&[*condition]);
+                self.need(last(body));
             }
-            Role::Match { value, .. } => self.need_with(around, *value),
-            Role::Fade { value, time, .. } => {
-                self.need_with(around, *value);
-                self.need_all(time.as_slice());
+            Role::ResetWhen { condition, .. } if *condition != node => self.need(&[*condition]),
+            // A branch of it runs by its value. Where it lacks a case, that decides on the others too.
+            &Role::Match { value, .. } if value != node => {
+                self.ask(value, ask);
+                self.decides[around] = true;
             }
-            Role::ForEach { pairs, key, .. } => {
-                pairs.iter().for_each(|&(_, of)| self.need(of));
-                self.need_all(key.as_slice());
+            &Role::Fade { value, time, .. } if value != node && time != Some(node) => {
+                self.need(&[value]);
+                self.need(time.as_slice());
+                self.decides[around] = true;
             }
+            Role::ForEach { pairs, key, .. } if pairs.iter().all(|&(_, of)| of != node) => {
+                self.ask_all(pairs.iter().map(|&(_, of)| of), Ask::Value);
+                self.need(key.as_slice());
+            }
+            // The state says which of its lines are asked (STATES-17), and all of them lead to it.
+            Role::States { groups, .. } if groups.contains(&node) => self.need(&[around]),
             // A step comes after those before it, and in a `repeat` after all of them.
-            Role::Sequence(steps) => {
-                let before = steps.iter().rev().skip_while(|&&step| step != node).skip(1);
-                for &step in before {
-                    if self.needed[step] {
-                        break;
-                    }
-                    self.need(step);
-                }
+            Role::Body { bound, body } if is_a_way => {
+                self.before(node, body);
+                self.before(node, bound);
             }
-            Role::Repeat { times, steps } => {
-                self.need_all(times.as_slice());
-                self.need_all(steps);
+            Role::Sequence(steps) => self.before(node, steps),
+            Role::Repeat { times, steps } if *times != Some(node) => {
+                self.ask_all(times.iter().chain(steps).copied(), Ask::Past);
             }
             _ => {}
         }
-        self.act(around);
+        self.ask(around, Ask::Runs);
     }
 
-    /// A branch of this form runs by this value. Where it lacks a case, that decides on what goes out in the others too.
-    fn need_with(&mut self, form: usize, value: usize) {
-        self.need(value);
-        self.needed[form] |= self.checker.lacking.contains_key(&form);
+    /// A sequence has gone past those of these parts that stand before this one.
+    fn before(&mut self, node: usize, parts: &[usize]) {
+        for &part in parts.iter().rev().filter(|&&part| part < node) {
+            // Then it has been asked of those before it, too.
+            if self.has(part, Ask::Past) {
+                return;
+            }
+            self.ask(part, Ask::Past);
+        }
     }
 }
 
