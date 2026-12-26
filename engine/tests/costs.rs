@@ -193,3 +193,19 @@ fn a_drawing_runs_its_slots() {
         assert_ne!(of_the_form(name), steady, "{name}");
     }
 }
+
+/// Beside a hole it matters through which functions a call goes (FIND-17), and those ways may double with each call:
+/// the engine comes to an end all the same.
+#[test]
+fn ways_that_double_with_each_call_come_to_an_end() {
+    let mut text = "(defop c0 [(x Int)] -> Int (sum [x (int (seconds now))]))\n".to_string();
+    let last = 40;
+    for k in 1..=last {
+        let called = format!("(c{} x)", k - 1);
+        text += &format!("(defop a{k} [(x Int)] -> Int (+ _ {called}))\n");
+        text += &format!("(defop b{k} [(x Int)] -> Int (+ _ {called}))\n");
+        text += &format!("(defop c{k} [(x Int)] -> Int (+ (a{k} x) (b{k} x)))\n");
+    }
+    text += &format!("(c{last} 1)");
+    assert_eq!(hints(&text), hints(&text));
+}

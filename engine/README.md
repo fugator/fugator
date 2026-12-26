@@ -96,6 +96,8 @@ state of each kind with its time (`src/compute/states.rs`). In each tick it comp
 lines, and at last what stands behind those of a state that begins (STATES-18). The lanes go through that together:
 each step computes for all of them that need it, so the elements of a `for-each` may be in different states. A condition
 beside `:on` is computed once for each event that is asked, in an instance of its own, as it has no state (STATES-25).
+It needs only its start: until that has a value it does not begin (STATES-33). A line without its time, condition or aim
+does not count in that tick (STATES-31), and without what stands behind `:events` none comes (STATES-32).
 What stands in a group keeps its cells under the place of that group, as a branch of a `match` does under its case,
 and a swap finds them by the pattern of the group (STATES-28). A raster in a state keeps its size over a swap: what
 SWAP-64 says of another size in the start value, it says of what a `prev` reads.
@@ -229,7 +231,7 @@ its factor (FILE-07, FILE-20); each keeps the way that leads to its `audio`, ove
 **Timeline.** What a `Timeline` says is read from its text once (`src/timeline.rs`), its times exact and not as a
 `Float` (LINE-35). A `track` finds the Keys around its place in each lane, and only their values are computed, once for
 all lanes (LINE-11 to LINE-14); between two of them it is the `lerp` of these values, with a share that is rounded once
-(LINE-33). `texture` lays the pictures of the clips over each other and `audio` gives a voice for each (LINE-17, LINE-18,
+(LINE-33). A Key that has no value lacks only in the lanes whose places need it (LINE-09, FAIL-02). `texture` lays the pictures of the clips over each other and `audio` gives a voice for each (LINE-17, LINE-18,
 LINE-36). A `playhead` keeps the place where it stands and whether its `:leave` was true since it is in its `Loop`
 (LINE-24), a `passed?` the place of the tick before (LINE-26). In a body on the GPU what a `track` or a `texture` of a
 `Timeline` gives comes into the kernel from outside, where its place is the same in all texels or one of some that
@@ -325,7 +327,8 @@ with its state ("On the GPU" says how the kernel holds that), a block for 256 el
 It does so where a `for-each` has 1024 elements or more for each lane around it, its body has a kernel, and the
 kernel is worth it for so many elements (`src/compute/habit.rs`); with state, where it is computed in four lanes at
 most, since each has a kernel of its own. A body that acts, that gives a text or a list, or that holds a `for-each`
-with state has none, and over events the walk computes it. While another version of the program may come, as in
+with state has none, and over events the walk computes it. So it does in a tick in which a value from outside lacks that
+the kernel reads: only some elements may need it (FAIL-02). While another version of the program may come, as in
 `play`, what holds for state holds without it, too: the next version may bring some. The state goes back to where
 the walk keeps it, so each tick can take the other way than the one before.
 
@@ -600,7 +603,7 @@ chapters of `docs/spec/`, or the number of an open question:
 | `fn-flow`, `show-engine` | `63-transitions` |
 | `pool-domains` | `64-collections` |
 | `island-rasters`, `raster-signatures`, `output-size` | `67-rasters` |
-| `gpu-state`, `structure`, `shapes` | `69-swap` |
+| `gpu-state`, `structure`, `shapes`, `offsets` | `69-swap` |
 | `small-instances`, `gpu-work`, `rates` | `71-incremental` |
 | `wall-clock` | `74-time` |
 | `unicode` | `10-reading`, `74-time`, `82-text` |
@@ -635,7 +638,7 @@ A short program can ask for more than any computer does, so there are limits (AD
 | `larger types than the engine counts` | types that hold one another more than 64 deep, one that the text writes in a signature, a field or a case more than 8 deep, or the type of a cell that a swap compares more than 16 deep or of more than 256 parts; one of more than 16 deep where a value is shown, sent or compared that holds one of the GPU; more steps through the types of a program than 16 777 216 |
 | `more findings than the engine counts` | more than 10 000 findings on state (PURE-09) or bodies that the GPU bodies reach (GPU-25), more than 65 536 calls to follow to the types with which methods are called (IFACE-11), or more than 200 methods each in the body of the one before (INCR-18) |
 | `rewrites that write too much` | what `prev … :reset` and `hold-when` stand for has 1 048 576 nodes more than the text, as a start value stands twice behind `:reset`, and doubles with each one in the start value of another |
-| `more calls than the hints follow` | the hints of `reset-when` and `every-when` go through more than 67 108 864 nodes, or an island leads to a native operator on more than 65 536 ways (NATIVE-33) |
+| `more calls than the hints follow` | the hints of `reset-when` and `every-when` go through more than 67 108 864 nodes, or an island leads to a native operator on more than 65 536 ways (NATIVE-33); what computes for each element has more than 4 194 304 expressions to look at; the sizes of rasters that are lifted together have more than 262 144 parts, with what the calls give in place of each parameter; or, beside a hole, more than 65 536 ways of calls lead to functions, or the start values of `prev` have more than 4 194 304 parts to compare |
 | `a function that is handed on further than the engine follows` | a swap with an `every-when` in a program whose functions go to forms and operators that call them: more than 200 operators that hand one on, more than 4096 expressions to look at for one, or 4 194 304 for all of them (EVERY-25) |
 | `a Seq that a function passes on` | following the values of a program to where a `Seq` arrives (COLL-69) takes too long |
 | `more ways to compare two versions than the engine tries`, `more ways to a pool than the engine follows` | a swap between two versions with too many ways to pair them |

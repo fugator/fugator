@@ -1,6 +1,6 @@
 //! The steps of the drawing: each is one of `Float`, rounded to binary32, in the order in which the
 //! rules write it (DRAW-52, ADR-0094 P22). What leaves the numbers, by a result beyond the largest
-//! `Float` or by a division by 0, is not determined (box `non-finite`), and nothing may hide it: a
+//! `Float` or by a division by 0, stops the engine (`non-finite`, #656), and nothing may hide it: a
 //! limit or a comparison further on can turn an infinity into an ordinary number.
 
 use std::cell::Cell;

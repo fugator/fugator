@@ -9,7 +9,7 @@ use crate::calls;
 use crate::scope::{Hole, Role};
 
 /// How many expressions the comparison looks at before it takes sizes for different.
-const MOST_LOOKED_AT: usize = 1 << 16;
+const MOST_LOOKED_AT: usize = 1 << 18;
 
 /// The size of a raster, or a size, as the text shows it: two that are equal here are equal in every tick.
 #[derive(Clone, PartialEq, Eq)]
@@ -58,6 +58,15 @@ impl Shown {
         }
     }
 
+    /// Of how many parts it consists.
+    fn count(&self) -> usize {
+        1 + match self {
+            Shown::Name(_, of) | Shown::Field(_, of) => of.count(),
+            Shown::Form(_, parts) => parts.iter().map(Shown::count).sum(),
+            _ => 0,
+        }
+    }
+
     /// Whether the two are the same, or may be once the holes are filled (FIND-17).
     fn may_agree(&self, other: &Shown) -> bool {
         match (self, other) {
@@ -88,10 +97,11 @@ fn are_unlike(sizes: &[Shown]) -> bool {
     each.any(|(k, a)| sizes[k + 1..].iter().any(|b| !a.may_agree(b)))
 }
 
-/// What the calls on the way to a place give the parameters: the size of the argument for the binding of each.
+/// What the calls on the way to a place give the parameters: the size of the argument for the binding of each, with
+/// the count of its parts.
 #[derive(Default)]
 struct Given {
-    args: HashMap<usize, Shown>,
+    args: HashMap<usize, (Rc<Shown>, usize)>,
     /// The calls that lead there, from the outside in.
     calls: Vec<usize>,
 }
@@ -291,7 +301,8 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
                 let param = scoped.params_of(function).get(number);
                 if let Some(&binding) = param.and_then(|param| self.bindings.get(param)) {
                     let size = self.shown(arg, outer, seen);
-                    args.insert(binding, size);
+                    let count = size.count();
+                    args.insert(binding, (Rc::new(size), count));
                 }
             }
         }
@@ -334,7 +345,14 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
             }
             let of = &scoped.bindings[binding];
             let value = match given.args.get(&binding) {
-                Some(size) => size.clone(),
+                // It stands at each use as a whole, and those may be many (MOST_LOOKED_AT).
+                Some((size, count)) => {
+                    self.looked_at += count;
+                    if self.looked_at > MOST_LOOKED_AT {
+                        return self.only_there(node, given);
+                    }
+                    Shown::clone(size)
+                }
                 None if scoped.roles[of.form()].is_let() => self.shown(of.expression, given, seen),
                 None => Shown::Bound(binding),
             };

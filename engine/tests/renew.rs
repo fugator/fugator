@@ -287,6 +287,19 @@ fn expression(chance: &mut Chance, depth: usize) -> String {
     format!("({head}{space}{})", args.join(space))
 }
 
+/// ZS-10: the same run gives the same answer, also where one hint stands in two lines (RESET-05).
+#[test]
+fn hints_in_two_lines_come_in_every_run() {
+    let text = "(reset-when
+        (reset-when a (prev (entered? 1) (prev 1 a)))
+        (every 2
+        (reset-when (+ 0.5 a) (every-when (pulse-every 2) 1))))";
+    let first = answer(text, 3);
+    for _ in 0..20 {
+        assert_eq!(answer(text, 3), first);
+    }
+}
+
 /// ZS-10: the same run gives the same answer; TICK-02: a longer run begins as the shorter one;
 /// ADR-0054: values come without an error and an error without values.
 #[test]

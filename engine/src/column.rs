@@ -9,7 +9,7 @@
 //!   not compute keeps what its cells hold (IF-02, PREV-03). In the column of a cell, it is the
 //!   lanes that hold a value.
 //! - `finite`: which lanes hold a finite number (NUM-02). The engine stops at an active lane that
-//!   does not, because no rule says what such a program gives (box `non-finite` of `20-expressions`).
+//!   does not: what the rules say of such a value (`98-finite`) it does not compute yet (#656).
 //!
 //! There is no mask `valid`: no value among these parts can be missing. A hole comes with the box
 //! `holes` and would bring it.
@@ -2432,8 +2432,8 @@ pub(crate) struct Column {
     /// does not run has no effect on the run (IF-02).
     pub(crate) active: Mask,
     /// The lanes whose value is finite. Only a `Float` can lack it (NUM-02); the engine stops at an
-    /// active lane without it, since no rule says what a program with infinity or NaN gives (box
-    /// `non-finite` of `20-expressions`). None where each value is.
+    /// active lane without it, as it does not compute yet what `98-finite` says of infinity and NaN
+    /// (#656). None where each value is.
     pub(crate) finite: Option<Mask>,
 }
 
