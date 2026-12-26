@@ -169,39 +169,31 @@ fn many_elements_take_the_way_that_is_worth_it() {
     }
 }
 
-/// FINITE-05: what lies beside a cell does not hide that it would get a number that is not finite.
+/// FINITE-05: what is written down together with a cell does not hide that it would get a number that is not finite.
 #[test]
 fn a_cell_beside_others_takes_no_number_that_is_not_finite() {
-    let program = |body: &str| {
+    let program = |caught: &str, body: &str| {
         format!(
-            "(defenum Mark (Kept (at Float)) (Two (a Float) (b Float)) (Bare))
+            "(defenum Lamp (On (a Float) (b Float)) (Off))
              (let [n (+ (prev n 0) 1) odd (if (= n 3) (/ 1.0 0.0) 1.0)]
-               (for-each [i (range 5)] (let [x (float i)] {body})))"
+               (for-each [i (range 5)]
+                 (let [x (float i) l (if (< (mod (+ i n) 4) 2) (On {caught}) (Off))]
+                   {body})))"
         )
     };
-    let cell = "v (+ (prev v 1.0) (* odd x))";
+    let read = "((On a b) (vec2 (prev a 1.0) (prev b 2.0))) (_ (vec2 x x))";
     for body in [
-        format!(
-            "(let [m (match (prev m (Bare)) ((Kept y) (Kept (+ y 1.0))) (_ (Kept x))) {cell}] v)"
-        ),
-        format!(
-            "(let [m (match (prev m (Bare)) ((Two a b) (Two b (+ a 1.0))) (_ (Two x 2.0))) {cell}] v)"
-        ),
-        format!("(if (< (mod (+ i n) 3) 2) (let [m (+ (prev m 0) i) {cell}] (+ v (float m))) x)"),
-        format!(
-            "(let [m (if (= (mod (+ i n) 2) 0) (let [k (+ (prev k 0) 1)] k) 0) {cell}] (+ v (float m)))"
-        ),
-        format!(
-            "(every-when (= (mod (+ i n) 2) 0) (let [m (+ (prev m 0) i) {cell}] (+ v (float m))))"
-        ),
-        format!(
-            "(let [m (every-when (= (mod (+ i n) 2) 0) (let [k (+ (prev k 0) 1)] k)) {cell}] (+ v (float m)))"
-        ),
+        format!("(match l {read})"),
+        format!("(xfade l :time 0.05 {read})"),
+        format!("(xfade l :time 0.05 :inactive :reset {read})"),
+        "(xfade l :time 0.05 ((On a b) (vec2 a b)) (_ (vec2 x x)))".into(),
     ] {
-        let outcome = every_way(&program(&body), 6);
-        assert!(
-            matches!(outcome, Outcome::Values { .. }),
-            "{body} {outcome:?}"
-        );
+        for caught in ["(* odd x) x", "x (* odd x)"] {
+            let outcome = every_way(&program(caught, &body), 8);
+            assert!(
+                matches!(outcome, Outcome::Values { .. }),
+                "{caught} {body} {outcome:?}"
+            );
+        }
     }
 }

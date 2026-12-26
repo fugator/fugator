@@ -371,3 +371,29 @@ pub(super) fn texels(least: f64, greatest: f64, side: usize) -> Range<usize> {
     let end = (greatest * side as f64).floor() + 2.0;
     (first as usize).min(side)..(end as usize).min(side)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::roots;
+
+    /// How often p·t² + 2q·t + r is 0, and that it is 0 there.
+    fn zeros([p, q, r]: [f32; 3]) -> usize {
+        let found: Vec<f32> = roots(p, q, r).into_iter().flatten().collect();
+        for &t in &found {
+            let rest = p * t * t + 2.0 * q * t + r;
+            assert!(rest.abs() < 1e-3, "{rest} at {t} of {p} {q} {r}");
+        }
+        assert!(found.first() != found.get(1), "{found:?} of {p} {q} {r}");
+        found.len()
+    }
+
+    #[test]
+    fn a_root_is_where_it_is_0() {
+        let two = [[1.0, 2.0, 3.0], [-0.5, 3.0, 2.0], [2.0, 0.0, -8.0]];
+        let one = [[0.0, 2.0, 3.0], [0.0, -0.25, 1.0]];
+        let none = [[1.0, 1.0, 3.0], [0.0, 0.0, 1.0]];
+        assert_eq!(two.map(zeros), [2; 3]);
+        assert_eq!(one.map(zeros), [1; 2]);
+        assert_eq!(none.map(zeros), [0; 2]);
+    }
+}
