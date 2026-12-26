@@ -680,6 +680,18 @@ Ein Operator darf sie auch an sich selbst weitergeben:
   (every-when (= t 1) (spaeter summe 2)))
 ```
 
+Kommt in jeder Runde derselbe Code und bleibt er gleich, bleibt auch das Ergebnis stehen:
+
+```fuga clean value=4,4,14,14
+(defop f [(n Int)] -> Int
+  (let [g (fn [x] (if (< x 1) 0 (+ 1 (f (- x 1)))))] (g n)))
+(let [t (+ (prev t 0) 1)] (+ 0 (every-when (= t 1) (+ t (f 3)))))
+;; === swap 2
+(defop f [(n Int)] -> Int
+  (let [g (fn [x] (if (< x 1) 0 (+ 1 (f (- x 1)))))] (g n)))
+(let [t (+ (prev t 0) 1)] (+ 10 (every-when (= t 1) (+ t (f 3)))))
+```
+
 Auch ein `fn` kann sie geben. Es zählt nur der Aufruf, der sie gibt: Der Swap ändert `laut`, und nur der zweite Körper läuft noch einmal:
 
 ```fuga clean value=[4|4],[4|4],[4|4],[4|1],[4|1]
