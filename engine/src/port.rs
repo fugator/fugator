@@ -504,6 +504,9 @@ struct Opened {
     loaded: Option<Value>,
 }
 
+/// When a message was sent, and which one of its tick it is.
+type Sent = (i128, u64);
+
 /// What a run keeps of the ports: the messages of each output that may still be read, in the order
 /// they were sent; what it knows of the devices, and what the `Stored` hold.
 pub(crate) struct Post {
@@ -523,9 +526,9 @@ pub(crate) struct Post {
     pub(crate) pictures: RefCell<Pictures>,
     /// Which of them were not there in this tick of `show`.
     pub(crate) stands: RefCell<Stands>,
-    /// For each output of a camera the texels of the last picture that a tick has read there, with when its message was
-    /// sent and which one of that tick it is: a tick after it reads them where they lie.
-    texels: RefCell<HashMap<usize, ((i128, u64), Rc<Data>)>>,
+    /// For each output of a camera the texels of the last picture that a tick has read there, with its message: a tick
+    /// after it reads them where they lie.
+    texels: RefCell<HashMap<usize, (Sent, Rc<Data>)>>,
     /// How the wall clock is set, once something has set it.
     pub(crate) clock: Option<Setting>,
     /// The events that found no place in the program at a swap and may in one to come, as none is lost, by the
