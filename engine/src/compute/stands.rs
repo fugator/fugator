@@ -30,7 +30,7 @@ use super::cells::Key;
 use super::collections::EXPRESSION;
 use super::instances::{Lanes, TOP, lasts};
 use super::{Task, Walk, both, within};
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Mask};
 use crate::scope::{Role, Stay};
 use crate::time::Moment;
 
@@ -478,12 +478,12 @@ impl Walk<'_, '_, '_> {
             let value = Rc::clone(&stood.value);
             self.weigh(at, &value)?;
             let frame = self.frames.get_mut(&instance).expect("it computes");
-            if frame.column(id).is_none() && value.active == stands {
+            if frame.column(id).is_none() && value.active[..] == *stands {
                 frame.share(id, value);
             } else {
                 let mut value = Column::clone(&value);
                 value.grow(stands.len());
-                value.active = stands.to_vec();
+                value.active = stands.into();
                 frame.set(id, value);
             }
         }
@@ -596,7 +596,7 @@ impl Walk<'_, '_, '_> {
 
     /// Notes what a node needs before it does anything, while the walk computes a part of what may stand: where that
     /// is there already, no one asks for it any more.
-    pub(super) fn note_what_it_begins_with(&self, at: Key, active: &[bool]) {
+    pub(super) fn note_what_it_begins_with(&self, at: Key, active: &Mask) {
         let (instance, id) = at;
         if self.opens.now() == 0 {
             return;
@@ -605,7 +605,11 @@ impl Walk<'_, '_, '_> {
             self.note_what_moves(id, self.slower(instance, id).is_some());
             return;
         }
-        let mut needs = self.needs(at, active);
+        for node in self.looks_back(id, active.len()) {
+            self.note_what_moves(node, false);
+        }
+        let mut needs = Vec::new();
+        self.needs(at, active, &mut needs);
         if let Role::If { condition, .. } = self.scoped.roles[id] {
             needs.splice(..0, Task::each(instance, [condition], active));
         }
@@ -854,7 +858,7 @@ impl Stood {
                 let mut value = Some(Column::clone(&before.value));
                 let mut now = Column::clone(&self.value);
                 // Where it stood before and has no value now, that is what stood.
-                now.active = of_both(&now.active, &stands);
+                now.active = of_both(&now.active, &stands).into();
                 Column::keep(&mut value, now);
                 Rc::new(value.expect("it holds what was put there"))
             }

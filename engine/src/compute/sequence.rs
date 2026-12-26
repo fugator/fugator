@@ -8,6 +8,7 @@
 //! each other: the one that stands first in the text comes next, and so most lanes compute together.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use super::cells::{Key, Standing};
 use super::collections::{EXPRESSION, Loop};
@@ -154,10 +155,10 @@ impl<'t> Walk<'t, '_, '_> {
                 let Some(cell) = self.cells.values.get(&(instance, leaf)) else {
                     continue;
                 };
-                let active = both(&cell.active, active);
+                let active = both(&cell.active, active).into();
                 let held = Column {
                     active,
-                    ..cell.clone()
+                    ..Column::clone(cell)
                 };
                 let frame = self.frames.get_mut(&instance).expect("it computes");
                 frame.set(expression, held);
@@ -239,10 +240,10 @@ impl<'t> Walk<'t, '_, '_> {
         for (leaf, (expression, lanes)) in running.names {
             if lanes.contains(&true) {
                 let of = Column {
-                    active: lanes,
+                    active: lanes.into(),
                     ..self.computed((instance, expression)).clone()
                 };
-                self.written.push(((instance, leaf), of));
+                self.write((instance, leaf), of);
             }
         }
         if let Some(lasting) = self.lasting.get_mut(&at) {
@@ -264,14 +265,15 @@ impl<'t> Walk<'t, '_, '_> {
     /// What is to compute for a visit. A `stay` is computed last, and only where the sequence stands in it
     /// (STEP-16).
     fn needs_of_a_visit(&self, visit: &Visit) -> Vec<Task> {
+        let lanes = visit.lanes.as_slice().into();
         let Some(waiting) = self.waiting(visit.node) else {
-            return Task::each(visit.callee, [visit.node], &visit.lanes);
+            return Task::each(visit.callee, [visit.node], &lanes);
         };
         match &visit.stays {
-            Some(stays) => Task::each(visit.callee, waiting.value, stays),
+            Some(stays) => Task::each(visit.callee, waiting.value, &stays.as_slice().into()),
             None => {
                 let first = waiting.until.into_iter().chain(waiting.limit);
-                Task::each(visit.callee, first, &visit.lanes)
+                Task::each(visit.callee, first, &lanes)
             }
         }
     }
@@ -292,7 +294,7 @@ impl<'t> Walk<'t, '_, '_> {
             self.cells.begin_anew(instance, range, &arriving);
         }
         // Where a function that it gave still stands in one.
-        if self.called.contains_key(&place) {
+        if self.called(place).is_some() {
             return Err(INSTANCES);
         }
         let frame = &self.frames[&instance];
@@ -307,7 +309,7 @@ impl<'t> Walk<'t, '_, '_> {
             slower: frame.slower().cloned(),
         };
         let callee = self.make(place, of, lanes.len())?;
-        self.called.insert(place, callee);
+        self.calls(place, callee);
         let frame = self.frames.get_mut(&callee).expect("it is made");
         frame.is_a_step(id, running.visits);
         running.visits += 1;
@@ -518,7 +520,7 @@ impl<'t> Walk<'t, '_, '_> {
                 .into_iter()
                 .filter_map(|((instance, place), mut column)| {
                     if let Some(gone) = gone.get(&instance) {
-                        off(&mut column.active, gone);
+                        off(Rc::make_mut(&mut column).lanes_mut(), gone);
                     }
                     let is_any = column.active.contains(&true);
                     is_any.then_some(((instance, place), column))
@@ -628,7 +630,7 @@ impl<'t> Walk<'t, '_, '_> {
             Column::new(units, without)
         });
         let value = value.filter(|_| worth_it.contains(&true)).map(|of| Column {
-            active: worth_it,
+            active: worth_it.into(),
             ..of
         });
         for column in value.into_iter().chain(nothing) {
@@ -957,7 +959,7 @@ impl<'t> Walk<'t, '_, '_> {
                 held[lane] = false;
             }
             if let Some(cell) = self.cells.values.get_mut(&(instance, leaf)) {
-                cell.active[lane] = false;
+                Rc::make_mut(cell).lanes_mut()[lane] = false;
             }
         }
         thread.levels.pop();

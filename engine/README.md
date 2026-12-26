@@ -248,6 +248,15 @@ where the kernel would take longer than the rounds: where the delegate is too la
 name that is not computed yet. What the paragraph before says of the bits, of what no round needs and of the
 engine's stops holds here, too.
 
+**Little beside the arithmetic.** Under few lanes most of the time goes into what lies around a value, not into the
+value. So the walk computes operators over single numbers that lie in one another, such as `(mod (+ n by) 1000)`, in
+one go under up to 64 lanes, with the names and the cells of a `prev` that they read (`src/compute/formula.rs`); where
+a value is no single number, it computes them node by node, with the same bits. A literal it reads from the text once.
+A name, a cell and an argument give their column on without a copy, and nodes under the same lanes share these. What
+an instance computed in serves the next tick as memory (`Frames` in `src/compute/instances.rs`). For the limits a
+tick costs at most what it costs node by node. All that such a formula reads is computed before its first operator:
+where a tick has two reasons to stop, the engine can so name the other one.
+
 **What stands.** What has not changed the engine does not compute again (`71-incremental`, `src/compute/stands.rs`). While
 it computes an expression that is not small, it writes down what that reads outside of itself: names, cells,
 ports, also in the functions that it calls. In the next tick it looks at these in the same order, and if each is
@@ -689,6 +698,7 @@ Beside them:
   INCR-21), and `scope/rates.rs` how often what an expression reads may change (INCR-13, INCR-28).
 - `check/types.rs` holds the types, `check/waiting.rs` the checks that wait for a type, `check/swap.rs` the
   types that a swap compares, and `check/result.rs` what the engine takes from all this.
+- `compute/formula.rs` computes operators in one another in one go, and `compute/mod.rs` each by itself.
 - `compute/instances.rs` holds the instances of the calls and of the steps of a `sequence`, `compute/cells.rs`
   the state between two ticks, and `compute/swap/` what another version takes over of it, in `steps.rs` where a
   sequence goes on there, and in `called.rs` what the body of an `every-when` calls, with `handed.rs` for how the model
