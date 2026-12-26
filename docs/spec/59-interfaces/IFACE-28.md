@@ -110,7 +110,8 @@ def interpolated(typ, a, b, w, node, env, run):
     """(lerp a b w) at a type: as an instance the program writes computes it; a record with (derive Lerp …) field by
     field, a pair part by part (DATA-07), a raster in a field texel by texel; anything else as the library mixes it (FADE-18)."""
     trees = env.values[PROGRAM]
-    inst = instance_for('Lerp', typ, instances_in(trees)[1])
+    table = instances_in(trees)[1]
+    inst = table.get(('Lerp', show_type(typ))) if shape(typ) else instance_for('Lerp', typ, table)    # one for the raster itself, or below for its texels
     if inst is not None:
         own = Env({}, {})
         for define in DEFINED:

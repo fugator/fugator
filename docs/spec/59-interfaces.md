@@ -706,7 +706,8 @@ def instances_in(trees):
 
 def instance_for(interface, typ, table):
     """The instance the program writes for this type, or None. In a GPU body a value on the GPU counts as its texel, as a part of
-    another type too (GPU-79); on the top level the checker reports a type that has only that one (where_holds)."""
+    another type too (GPU-79); on the top level the checker reports a type that has only that one (where_holds), save a raster, which mixes texel by texel
+    (interpolated)."""
     return table.get((interface, show_type(typ)), table.get((interface, show_type(in_a_body(typ)))))
 
 
