@@ -250,7 +250,7 @@ def resolve(atom, scope, owner, in_prev=False):
     """Which binding a name means; the binding forms say how (chapter 30)."""
     name = atom.text.split('.')[0]                   # of a field path, the name before its first point (LET-07)
     if isinstance(atom, Prefixed):
-        scope = tuple(frame for frame in scope if not frame.bindings)        # the definitions; nothing that a form binds (MOD-21)
+        scope = tuple(frame for frame in scope if not frame.bindings and (frame.of_types or not isinstance(atom, OfLibrary)))    # no form hides it (MOD-21)
     for lookup in LOOKUPS:
         found = lookup(name, scope, in_prev)
         if found is not None:
@@ -940,16 +940,17 @@ def kept_in(cell, value, run):
     return value if isinstance(value, NoValue) else GUARD['kept'](cell, value, run)
 
 
-OUTSIDE = '{outside}'         # what the definitions give; no word carries a curly bracket (READ-01)
+OUTSIDE, TYPES = '{outside}', '{types}'      # what the definitions give, and those of records and enums; no word carries a curly bracket (READ-01)
 
 
 def where_meant(atom, env):
-    """The environment that says what this name means: behind a prefix that of the definitions (MOD-21)."""
-    return env.values.get(OUTSIDE, env) if isinstance(atom, Prefixed) else env
+    """The environment that says what this name means: behind a prefix that of the definitions, and where the module is one
+    of the library that of the records and enums, among which those of the library stand (MOD-21)."""
+    return env.values.get(TYPES if isinstance(atom, OfLibrary) else OUTSIDE, env) if isinstance(atom, Prefixed) else env
 
 
 def is_bound(atom, env):
-    """Does the program say what this name means here, of a field path the one before its first point?"""
+    """Is this name, or of a field path the one before its first point, one that a form or a definition gives here?"""
     return atom.text.split('.')[0] in where_meant(atom, env).places
 
 

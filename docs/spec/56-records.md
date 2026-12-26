@@ -121,6 +121,7 @@ class TypeNames(Frame):
     """The records and the cases of the program: their names hold in the whole program (N17); no let binds them,
     so lookup_let passes them by, as it passes the defops by (52-defop)."""
     defined: list = field(default_factory=list)
+    of_types = True
 
 
 def type_names(trees):
@@ -555,11 +556,6 @@ def written_name(name):
     return first + ''.join(part.partition('}')[2] for part in rest)
 
 
-def text_shown(node):
-    """The text of a tree with the names as the program writes them; a String keeps its brackets."""
-    return text_of(node, lambda atom: atom.text if atom.text.startswith('"') else written_name(atom.text))
-
-
 @dataclass
 class Builder:
     """What the name of a record or a case means in a call: it builds the value."""
@@ -574,11 +570,13 @@ class Builder:
 
 
 def define_types(trees, env):
-    found = defined(trees)
+    found, types = defined(trees), Env({}, {})
     for name, (node, fields) in found.records.items():
-        env.values[name], env.places[name] = Builder(name, tuple(f.text for f, typ, options in fields)), node.path
+        types.values[name], types.places[name] = Builder(name, tuple(f.text for f, typ, options in fields)), node.path
     for case, enum in found.cases.items():
-        env.values[case], env.places[case] = Builder(case, None), found.enums[enum][0].path
+        types.values[case], types.places[case] = Builder(case, None), found.enums[enum][0].path
+    env.values.update({**types.values, TYPES: types})
+    env.places.update(types.places)
 
 
 DEFINED.append(define_types)

@@ -139,7 +139,7 @@ def steps_at(place, side):
 
 def before_it(whole, step):
     """What stands before the step in this sequence: each bracket and leaf with its place in it, in the order of the text."""
-    return [(n.path[len(whole.path):], n.open if isinstance(n, Seq) else n.text) for n in nodes_in(whole) if n.path < step.path]
+    return [(n.path[len(whole.path):], n.open if isinstance(n, Seq) else as_code(n)) for n in nodes_in(whole) if n.path < step.path]
 
 
 def keys_of_steps(place, side, read=lambda node: node):
@@ -148,7 +148,7 @@ def keys_of_steps(place, side, read=lambda node: node):
     whole, found = read(side.nodes[place]), {}
     for what, node in steps_at(place, side):
         q = node.path
-        found.setdefault(q, (what == 'waits' and step_name(node) or None, (what, text_of(read(side.nodes[q]))), (what, before_it(whole, side.nodes[q]))))
+        found.setdefault(q, (what == 'waits' and step_name(node) or None, (what, as_code(read(side.nodes[q]))), (what, before_it(whole, side.nodes[q]))))
     return found
 
 

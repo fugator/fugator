@@ -37,6 +37,7 @@ Für jedes `let` hält der Prüfer fest, welche Namen es bindet und bis zu welch
 class Frame:
     bindings: list
     ready: int = 0        # the names before this position already have their value
+    of_types = False      # of records and cases, those of the library too (MOD-21)
 
 
 @scanner('let')

@@ -163,11 +163,10 @@ def public(module, unique=False):
 
 def in_program(module, name, kind, many):
     """The name of a definition in a program of more than one module: with the number of its module in braces, as
-    well as one that has the name of one of the library or of a function, which it hides (DEFOP-08, MOD-30) but where
-    a prefix stands before it (MOD-21), or a type, a case or an interface that has one of the language, from which the
-    checker tells it by the number (MOD-31). An island and a declaration keep their names (MOD-15), and so does what
-    has the name of a core form (LET-10) or one that a defop or a method cannot have (DEFOP-12)."""
-    hides = (name in LIBRARY_NAMES or given(name) and not name[:1].isupper()) and (small(name) or kind in ('type', 'case', 'interface'))
+    well as a type, a case or an interface that has the name of one of the library or of a function, which it hides
+    (MOD-30), or of one of the language, from which the checker tells it by the number (MOD-31). An island and a
+    declaration keep their names (MOD-15), and so does what has the name of a core form (LET-10)."""
+    hides = kind in ('type', 'case', 'interface') and (name in LIBRARY_NAMES or given(name) and not name[:1].isupper())
     return name if kind in UNIQUE or name in CORE_FORMS or not (many or hides) else f'{name}{{{module.index}}}'
 
 
@@ -427,7 +426,9 @@ def in_names(s, m, program, forced):
         new, code = meaning(first, s, m, program, len(program) > 1)
         if code is not None:
             forced.append((code, place, first, m))
-        return (Prefixed if code is None and is_prefixed(first) and new != first else Atom)(new + dot + rest, atom.line)
+        if code is not None or new == first or not is_prefixed(first):
+            return Atom(new + dot + rest, atom.line)
+        return (OfLibrary if first.partition('/')[0] in s.library else Prefixed)(new + dot + rest, atom.line)
 
     def keep(atom, place, target=False, sure=True):
         """An island or a declaration with a prefix: that of the module :as names (MOD-21), if :only does not leave it

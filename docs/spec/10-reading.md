@@ -30,6 +30,10 @@ class Prefixed(Atom):
     """A name that stood behind the prefix of a module (MOD-21): what a form binds does not hide it (chapter 70)."""
 
 
+class OfLibrary(Prefixed):
+    """One of a module of the library: a defop or a method of the program does not hide it either."""
+
+
 @dataclass(frozen=True)
 class Seq:
     open: str           # '(' or '[' or '{'
