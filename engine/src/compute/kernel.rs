@@ -32,6 +32,7 @@ use super::outside::{Image, Shape, Type};
 use super::pooled::{Elements, State};
 use super::port::{Reader, shows_events};
 use super::{Task, Walk, collections, operators, time};
+use crate::check::NON_FINITE;
 use crate::collection::Operation;
 use crate::column::{Column, Data, Function, Names, Raster};
 use crate::kernel::{self, Kernel, Note, Read, Scalar, Step};
@@ -1115,6 +1116,15 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         cell.filter(|cell| cell.active.get(lane) == Some(&true))
     }
 
+    /// The reason not to go on at a number that is not finite in a cell: no kernel computes with it, and a device stops the
+    /// engine there (#657).
+    pub(super) fn stops_at_other_numbers(&self) -> &'static str {
+        match self.for_a_device {
+            true => NON_FINITE,
+            false => NO_KERNEL,
+        }
+    }
+
     /// What such a cell holds, or the field that this path reads of it, of this type; none where it
     /// holds nothing.
     fn in_the_cell(
@@ -1128,6 +1138,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         let Some(cell) = self.cell(instance, name, lane) else {
             return Ok(None);
         };
+        // A part that was never finite comes from the start value, which the walk computes.
+        if self.walk.waits_for_parts((instance, name), &cell.data) {
+            return Err(self.stops_at_other_numbers());
+        }
         let (data, lane) = self.walk.in_a_lane(&cell.data, lane, path)?;
         // It is there for every round that reads it later.
         let round = std::mem::take(&mut self.round);
@@ -1466,7 +1480,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                         }
                         match self.in_the_cell(at, self.type_of(node))? {
                             Some(held) => held,
-                            None => self.given((body, *start)),
+                            None => {
+                                let start = self.given((body, *start));
+                                self.as_the_guard_has_it(&start)?
+                            }
                         }
                     }
                 },

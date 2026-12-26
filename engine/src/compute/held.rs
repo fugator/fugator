@@ -5,13 +5,15 @@
 
 use std::rc::Rc;
 
+use super::composed::Steps;
 use super::kernel::{Builder, Callee, NO_KERNEL};
 use super::loops::List;
 use super::outside::Type;
+use super::taken::is_finite;
 use super::{DEEPEST_VALUE, LARGE_VALUES, MOST_IN_A_VALUE, Walk};
-use crate::column::{Data, Names};
+use crate::column::{Data, Names, Of};
 use crate::kernel::{Field, Scalar, Step};
-use crate::library::Vector;
+use crate::library::{Head, Vector};
 use crate::op::Op;
 
 /// Between how many rasters, or values that no kernel computes with, a loop chooses at most: each is read
@@ -941,6 +943,73 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Some(all) => Ok(all),
             None => self.push(Step::Literal(Scalar::Bool(true))),
         }
+    }
+
+    /// This start value as the guard has it: the neutral value for each part that is not finite (FINITE-15). On a device the
+    /// engine still stops at such a number (#657).
+    pub(super) fn as_the_guard_has_it(&mut self, start: &Held) -> Result<Held, &'static str> {
+        if self.for_a_device || !self.walk.is_guarded {
+            return Ok(start.clone());
+        }
+        self.more_parts(1)?;
+        let all = |builder: &mut Self, parts: &[Held]| {
+            let parts = parts.iter().map(|part| builder.as_the_guard_has_it(part));
+            parts.collect::<Result<Vec<_>, _>>()
+        };
+        let what = match &start.what {
+            What::Value => return Ok(self.whole_or_none(&[start])?.remove(0)),
+            What::Record(of) => What::Record(Rc::new(Record {
+                names: Rc::clone(&of.names),
+                fields: match of.names.of {
+                    Of::Vector => self.whole_or_none(&of.fields.iter().collect::<Vec<_>>())?,
+                    _ => all(self, &of.fields)?,
+                },
+                extent: of.extent,
+            })),
+            What::Case(of) => {
+                let mut payloads = Vec::new();
+                for (case, payload) in &of.payloads {
+                    payloads.push((*case, all(self, payload)?));
+                }
+                What::Case(Rc::new(Case {
+                    names: Rc::clone(&of.names),
+                    case: of.case,
+                    payloads,
+                    extent: of.extent,
+                }))
+            }
+            What::Keyword | What::Place(_) | What::Unknown => return Ok(start.clone()),
+            What::Same(of) if is_finite(of, &[true]) => return Ok(start.clone()),
+            _ => return Err(NO_KERNEL),
+        };
+        Ok(Held {
+            what,
+            step: start.step,
+        })
+    }
+
+    /// These numbers, which count as a whole, and zeros where one of them is not finite.
+    fn whole_or_none(&mut self, parts: &[&Held]) -> Result<Vec<Held>, &'static str> {
+        let parts: Vec<Held> = parts.iter().map(|&part| part.clone()).collect();
+        let mut finite = Vec::new();
+        for part in &parts {
+            let step = part.step.expect("a value has a step");
+            let is_known = match self.steps[step] {
+                Step::Literal(Scalar::Float(x)) => x.is_finite(),
+                _ => !matches!(self.zero(step), Scalar::Float(_)),
+            };
+            if !is_known {
+                let is_finite = self.name(Head::IsFinite, &[part])?;
+                finite.push(self.number(&is_finite)?);
+            }
+        }
+        if finite.is_empty() {
+            return Ok(parts);
+        }
+        let is_finite = self.all(finite)?;
+        let none = self.float(0.0)?;
+        let parts = parts.iter().map(|part| self.either(is_finite, part, &none));
+        parts.collect()
     }
 
     /// What stands for a value that is not there yet, where whoever needs that needs this mark. On the CPU each

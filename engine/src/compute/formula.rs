@@ -10,6 +10,7 @@ use std::rc::Rc;
 use super::cells::Key;
 use super::collections::EXPRESSION;
 use super::literal::literal;
+use super::taken::holds_nothing;
 use super::{Task, Walk};
 use crate::arithmetic;
 use crate::column::{Column, Data, Mask};
@@ -156,7 +157,10 @@ impl Walk<'_, '_, '_> {
         let (place, lanes) = self.cell_of_name(instance, used);
         let cell = self.cells.values.get(&place)?;
         let lane = lanes.map_or(lane, |lanes| lanes[lane]);
-        number(&cell.data, lane).filter(|_| cell.active[lane])
+        // Where it was never finite the start value counts, which the walk computes.
+        let is_held = cell.active[lane]
+            && !(self.cells.partly.contains(&place) && holds_nothing(&cell.data, lane));
+        number(&cell.data, lane).filter(|_| is_held)
     }
 
     /// The operator at this node, if it can be one of a formula: neither over rasters nor in the format of a value on
@@ -270,7 +274,6 @@ impl Walk<'_, '_, '_> {
         Ok(Some(Column {
             data,
             active: Rc::clone(active),
-            // It stops at any other number.
         }))
     }
 

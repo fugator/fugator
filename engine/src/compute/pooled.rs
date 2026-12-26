@@ -36,6 +36,7 @@ use super::lifted::Texel;
 use super::outside::Type;
 use super::raster::InBlocks;
 use super::stateful::covered;
+use super::taken::is_finite;
 use super::{Task, Walk, both, raster};
 use crate::column::{Column, Data, Extent};
 use crate::kernel::{Note, Scalar, Step};
@@ -62,6 +63,48 @@ struct OfElements {
     after: Vec<After>,
     /// For each body that is written out in it the call that calls it; none for that of the `for-each`.
     calls: Vec<Option<At>>,
+}
+
+impl OfElements {
+    /// Whether a cell of one of the elements would get a number that is not finite.
+    fn leaves_the_finite(&self, texels: &[Rc<Data>]) -> bool {
+        let holds = |k: usize| match &*texels[k] {
+            Data::Bool(holds) => &holds[..],
+            _ => unreachable!("a condition is a Bool"),
+        };
+        // Of each note where it says for which elements it holds, and where what comes next lies.
+        let (_, notes) = self.ready.kernel.gives();
+        let mut begin = self.texels;
+        let notes = notes.iter().map(|note| {
+            let needed = begin;
+            begin += 1 + note.gives.len();
+            (needed, needed + 1)
+        });
+        let mut notes: Vec<_> = notes.collect();
+        for After {
+            note, under, what, ..
+        } in &self.after
+        {
+            let (needed, next) = &mut notes[*note];
+            let mut ran = holds(*needed).to_vec();
+            if *under {
+                ran = both(&ran, holds(*next));
+                *next += 1;
+            }
+            let (parts, is_a_cell) = match what {
+                Wrote::Cell(_, parts) => (*parts, true),
+                Wrote::Cases(of) => (of.iter().map(|(_, parts)| 2 + parts).sum(), true),
+                Wrote::Branch | Wrote::Every(..) => (1, false),
+                _ => (0, false),
+            };
+            let given = &texels[*next..*next + parts];
+            *next += parts;
+            if is_a_cell && given.iter().any(|of| !is_finite(of, &ran)) {
+                return true;
+            }
+        }
+        false
+    }
 }
 
 /// What the CPU writes down once the kernel has given it, as if it had computed the node itself. Several
@@ -330,6 +373,15 @@ impl Walk<'_, '_, '_> {
                 }
             }
             device.done += 1;
+        }
+        let mut given = blocked.given.iter().flatten();
+        let leaves = self.is_guarded && given.any(|(of, texels)| of.leaves_the_finite(texels));
+        if leaves {
+            // What a cell takes of that, and what its name shows then, the walk knows.
+            let (_, id) = at;
+            self.without_a_kernel.insert(id, lanes.len() as u128);
+            self.came_as_a_kernel(at, false);
+            return Ok(Some(blocked.otherwise));
         }
         self.came_as_a_kernel(at, true);
         let in_order = blocked.otherwise.is_in_order();
@@ -931,6 +983,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let cell = state
             .instance
             .and_then(|of| walk.cells.values.get(&(of, node)));
+        // What of it was never finite the walk takes from the start value.
+        let instance = state.instance.unwrap_or_default();
+        if cell.is_some_and(|cell| walk.waits_for_parts((instance, node), &cell.data)) {
+            return Err(self.stops_at_other_numbers());
+        }
         let lanes = elements.lanes;
         // It is there for every round that reads it later.
         let round = std::mem::take(&mut self.round);
@@ -974,7 +1031,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
             return Ok(What::Unknown.into());
         }
         let (held, value) = self.cell_of_each(at, path, start)?;
-        self.either(held, &value, start)
+        let start = self.as_the_guard_has_it(start)?;
+        self.either(held, &value, &start)
     }
 
     /// An `every-when` over this condition, whose body gives this where it runs: where the condition

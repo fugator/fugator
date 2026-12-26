@@ -633,10 +633,15 @@ impl Walk<'_, '_, '_> {
         Ok(parted(How::Filled, held, Some(value), &Pairs::Of(&pairs)))
     }
 
+    /// Whether a part lies in what this cell holds that was never finite.
+    pub(super) fn waits_for_parts(&self, place: Key, held: &Data) -> bool {
+        self.cells.partly.contains(&place) && lies_never(held)
+    }
+
     /// What the cell at this place gives where it has no start value: the neutral value for each part that was never finite
     /// (FINITE-14).
     pub(super) fn of_a_cell(&self, place: Key, held: &Rc<Column>) -> Rc<Column> {
-        match self.cells.partly.contains(&place) && lies_never(&held.data) {
+        match self.waits_for_parts(place, &held.data) {
             true => Rc::new(Column {
                 data: settled(held.data.clone()),
                 active: Rc::clone(&held.active),
