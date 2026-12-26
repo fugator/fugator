@@ -133,6 +133,13 @@ Ebenso, wo der Text beide Seiten zeigt:
   (append [1] (if true auf-cpu auf-gpu)))
 ```
 
+In einer Funktion, die niemand ruft, ist es derselbe Fehler:
+
+```fuga finding=E-GPU-19@1
+(defop f [(n Int)] -> (List Int) (append [n] (pool Int :capacity 2)))
+1
+```
+
 ## Im GPU-Körper
 
 In einem GPU-Körper legt `append` etwas an, und das ist dort schon ein Fehler ([[GPU-29]]); `readback` hülfe da nicht:
