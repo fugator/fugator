@@ -41,8 +41,9 @@ impl Walk<'_, '_> {
         };
         if self.out.roles.iter().any(is_there) {
             // Before the types are known, each `for-each` counts as if its body gave a value.
-            let kinds = super::kinds(self.tree, &self.out, |_| true);
-            self.out.may_be_on_the_gpu = self.out.inside(&self.out.written_bodies(&kinds));
+            let sides = super::sides_of_pools(self.tree, &self.out, None);
+            let is_there = |pool: usize| sides[pool].only() == Some(Kinds::GPU_POOL);
+            self.out.may_be_on_the_gpu = self.out.inside(&self.out.written_bodies(is_there));
         }
         // An operator that is not chosen yet may make a GPU body of what it gets (FIND-17).
         let not_chosen = not_chosen(self.tree, &self.out);
@@ -89,23 +90,24 @@ pub(crate) fn makes_a_collection(role: &Role) -> bool {
 impl Scoped {
     /// The bodies on the GPU as the text writes them (GPU-05): what stands as the delegate of a `generate`, and
     /// what the body of a `for-each` over a pool there computes, and what stands in the slots of a drawing that
-    /// compute for each vertex and each pixel (DRAW-31, DRAW-32, DRAW-59). Of each collection these are the kinds.
-    pub(crate) fn written_bodies(&self, kinds: &[Kinds]) -> Vec<usize> {
-        let written = self.written_kernels(kinds).into_iter();
+    /// compute for each vertex and each pixel (DRAW-31, DRAW-32, DRAW-59). Which collections are pools there says `is_there`.
+    pub(crate) fn written_bodies(&self, is_there: impl Fn(usize) -> bool) -> Vec<usize> {
+        let written = self.written_kernels(is_there).into_iter();
         written.map(|(_, body)| body).collect()
     }
 
     /// The same, each behind the call that it belongs to.
-    pub(crate) fn written_kernels(&self, kinds: &[Kinds]) -> Vec<(usize, usize)> {
+    pub(crate) fn written_kernels(
+        &self,
+        is_there: impl Fn(usize) -> bool,
+    ) -> Vec<(usize, usize)> {
         let mut written = Vec::new();
         for (call, role) in self.roles.iter().enumerate() {
             let mut has = |body: usize| written.push((call, body));
             match role {
                 Role::Generate { delegate, .. } => has(*delegate),
                 Role::Draw(drawing) => drawing.bodies().for_each(has),
-                Role::ForEach { pairs, body, .. }
-                    if kinds[pairs[0].1].only() == Some(Kinds::GPU_POOL) =>
-                {
+                Role::ForEach { pairs, body, .. } if is_there(pairs[0].1) => {
                     body.iter().copied().for_each(has);
                 }
                 _ => {}

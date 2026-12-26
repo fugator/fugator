@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::Checker;
+use super::each::SidesOfPools;
 use super::types::{Name, Type};
 use crate::port::Owner;
 use crate::scope::{Declared, Kinds, Role, Scoped, Target};
@@ -225,7 +226,7 @@ impl Checker<'_, '_> {
         if self.kinds.is_empty() {
             self.find_kinds();
         }
-        let of_all = self.side_of_all_pools();
+        let (sides, of_all) = (self.sides_of_pools(), self.side_of_all_pools());
         let mut out = LiesThere {
             all_pools: of_all == Some(Kinds::GPU_POOL),
             on_both_sides: of_all.is_none() && self.makes_a_pool(),
@@ -243,32 +244,32 @@ impl Checker<'_, '_> {
             }
             let is_a_form = matches!(role, Role::Prev { .. } | Role::EveryWhen { .. });
             if is_a_form || role.cells() > 0 {
-                self.place(node, self.typ(node), of_all, &mut out);
+                self.place(node, self.typ(node), &sides, &mut out);
             }
         }
         for (binding, own) in self.scoped.bindings.iter().zip(&self.own) {
             if let Some(own) = own {
-                self.place(binding.expression, *own, of_all, &mut out);
+                self.place(binding.expression, *own, &sides, &mut out);
             }
         }
         out
     }
 
     /// Notes where the value of this type lies that this node gives.
-    fn place(&self, node: usize, of: Type, of_all: Option<Kinds>, out: &mut LiesThere) {
+    fn place(&self, node: usize, of: Type, sides: &SidesOfPools, out: &mut LiesThere) {
         match self.types.name(of) {
             Some(Name::Raster(_)) => {
                 out.rasters.insert(node);
             }
-            Some(Name::Pool) => match self.kinds[node].only() {
-                Some(Kinds::GPU_POOL) => {
+            Some(Name::Pool) => match sides.at(node) {
+                Kinds::GPU_POOL => {
                     out.pools.insert(node);
                 }
-                // Where only the other pools of the program say it, the model asks the text alone.
-                None if self.side_of(node, of_all) != Some(Kinds::POOL) => {
+                Kinds::POOL => {}
+                // The text does not say it, and the pools of the program lie apart, or a hole says it of one.
+                _ => {
                     out.open.insert(node);
                 }
-                _ => {}
             },
             _ => {
                 if let Some(Declared::Variable(variable)) = self.types.written(of) {

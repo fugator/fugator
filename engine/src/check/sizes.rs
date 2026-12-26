@@ -181,9 +181,8 @@ impl Checker<'_, '_> {
     }
 
     /// Whether the text and the types show a value of the GPU here, or a pool there.
-    fn lies_on_the_gpu(&self, node: usize) -> bool {
-        let is_a_pool = self.types.name(self.typ(node)) == Some(Name::Pool);
-        self.over(node).is_some() || is_a_pool && self.kinds[node].only() == Some(Kinds::GPU_POOL)
+    fn lies_on_the_gpu(&mut self, node: usize) -> bool {
+        self.over(node).is_some() || self.kind_of_the_pool(node) == Some(Kinds::GPU_POOL)
     }
 
     /// E-GROESSE-03 where the text does not show that `:nearest` or `:reset` stands behind a `:resize` (RASTER-73,
@@ -327,7 +326,7 @@ impl Checker<'_, '_> {
         let islands = scoped.outside.islands.iter();
         let sizes: Vec<usize> = islands.filter_map(|island| island.size).collect();
         let of_a_size = scoped.inside(&sizes);
-        let is_there = |id: usize| {
+        let mut is_there = |id: usize| {
             matches!(scoped.form_at(self.tree, id), Some("rel" | "readback"))
                 || self.tree.head(id).is_some()
                     && (self.lies_on_the_gpu(id) || self.types.layers(self.typ(id)).is_some())

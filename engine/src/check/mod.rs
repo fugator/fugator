@@ -88,6 +88,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
 
+use self::each::SidesOfPools;
 use crate::Finding;
 use crate::civil::ZoneReads;
 use crate::draw::FieldDrawn;
@@ -260,6 +261,8 @@ enum Step {
     Started(usize, Before),
     /// The leaf of a name that a `prev` looks back at gets its type: this use.
     Named(usize, usize),
+    /// What stands behind a `:resize` has its type (RASTER-70).
+    Resized(usize),
     /// The expression has its type, and its place expects this one.
     Expect(Type, usize),
     /// The pattern of a branch of this form gets the type of the value.
@@ -459,7 +462,8 @@ struct Checker<'t, 'a> {
     /// For each expression the kinds of its collection, once the types are known; and before that, once
     /// something asks where a pool lies.
     kinds: Vec<Kinds>,
-    sides_of_pools: Option<Vec<Kinds>>,
+    /// The sides on which the pools of the program can lie, once something asks for them.
+    sides_of_pools: Option<Rc<SidesOfPools>>,
     /// For each call and bare name of an operator with type variables, what stands for each.
     instantiated: HashMap<usize, HashMap<usize, Type>>,
     /// The calls that waited for the types of their arguments, each with what stands for its type and whether
@@ -862,6 +866,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                     self.expect(want, self.typ(node), node, MISFIT);
                 }
                 Step::Started(id, before) => self.started(id, before),
+                Step::Resized(how) => self.resized(how),
                 Step::Pattern(form, branch) => self.pattern_of(form, branch),
                 Step::Condition(_, node) => self.condition(node),
                 Step::Value(form, node) => self.value_of_a_case(form, node),
@@ -887,7 +892,9 @@ impl<'t, 'a> Checker<'t, 'a> {
             | Step::Value(id, _)
             | Step::Elements(id)
             | Step::Sized(id, _) => Some(id),
-            Step::Bind(node) | Step::Expect(_, node) => self.tree.parent(node),
+            Step::Bind(node) | Step::Expect(_, node) | Step::Resized(node) => {
+                self.tree.parent(node)
+            }
             Step::InSequence(_) | Step::InStates(_) => self.here,
             Step::Begin(_) | Step::End(_) => None,
         }

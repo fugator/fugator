@@ -120,7 +120,7 @@ use effect::Effects;
 use purity::Site;
 use record::Builder;
 
-pub(crate) use collections::{Kinds, kinds};
+pub(crate) use collections::{Kinds, kinds, sides_of_pools};
 pub(crate) use cond::Cases;
 pub(crate) use defop::{Declared, Defop};
 pub(crate) use device::{SOUND_TYPES, Status};
@@ -1086,6 +1086,16 @@ impl Scoped {
         let text = tree.leaf(node).or_else(|| tree.head(node));
         matches!(self.roles[node], Role::Hole { .. })
             && text.is_some_and(|text| leaf::kind(text) == Kind::Blank)
+    }
+
+    /// Whether a hole stands here, or a form that is not written as it must be, which is like one (FIND-12, PREV-16).
+    pub(crate) fn is_unfinished(&self, tree: &Tree<'_>, node: usize) -> bool {
+        match self.roles[node] {
+            Role::Apart(_) => tree.leaf(node).is_none(),
+            Role::Hole { .. } => self.is_a_written_hole(tree, node),
+            Role::Prev { start: None, .. } => tree.head(node) == Some("prev"),
+            _ => self.miswritten.contains(&node),
+        }
     }
 
     /// Whether the node stands under `:init` in the head of an island.

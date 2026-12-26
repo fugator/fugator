@@ -785,6 +785,21 @@ impl Types {
         }
     }
 
+    /// The same of a type with others in it: each value on the GPU in it counts as its texel.
+    pub(super) fn in_a_gpu_body(&mut self, t: Type) -> Type {
+        let whole = self.off_the_gpu(t);
+        let Type::Con(of) = whole else {
+            return whole;
+        };
+        let name = self.cons[of as usize].name;
+        let args = self.args(whole).to_vec();
+        let inside: Vec<Type> = args.iter().map(|&of| self.in_a_gpu_body(of)).collect();
+        match inside == args {
+            true => whole,
+            false => self.made(name, &inside),
+        }
+    }
+
     /// How often a `(GpuValue T)` has met a `T`: another number after a step in which one did.
     pub(super) fn met(&self) -> u32 {
         self.met

@@ -77,7 +77,8 @@ impl Checker<'_, '_> {
         let calls: Vec<(usize, Vec<usize>)> = calls.collect();
         let [unfinished, given] = [unfinished, given].map(|of| with_all_that_call(of, &calls));
         let can_get_one = !failing.is_empty() || unfinished.iter().any(is_a_function);
-        let written = scoped.written_kernels(&self.kinds).into_iter();
+        let pools = self.loops_over_pools_there();
+        let written = scoped.written_kernels(|pool| pools.contains(&pool)).into_iter();
         let mut kernels: Vec<(usize, Vec<usize>)> = written
             .map(|(call, body)| (call, vec![scoped.behind_names(body)]))
             .collect();

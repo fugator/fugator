@@ -12,12 +12,78 @@ use crate::collection::Operation;
 use crate::effect::SIGNATURES;
 use crate::leaf;
 use crate::part::FAULT;
-use crate::scope::{self, Declared, Elsewhere, Given, Kinds, Role, Shown, Small, Target, rates};
+use crate::read::Tree;
+use crate::scope::{
+    self, Declared, Elsewhere, Given, Kinds, Role, Scoped, Shown, Small, Target, rates,
+};
 use crate::stateful::Stateful;
 
 /// The reason to stop where a pool may lie on the CPU or on the GPU (box `pool-domains` of
 /// `64-collections`).
 pub(crate) const DOMAINS: &str = "pool-domains";
+
+/// On which sides the pools of a program can lie.
+pub(super) struct SidesOfPools {
+    /// For each expression, as far as the text shows it ([`scope::sides_of_pools`]).
+    shown: Vec<Kinds>,
+    /// Those of all pools that the program makes.
+    all: Kinds,
+    /// Whether a hole of the program, or what is like one, may make another.
+    may_be_more: bool,
+}
+
+impl SidesOfPools {
+    fn new(tree: &Tree<'_>, scoped: &Scoped) -> SidesOfPools {
+        let made = scoped.roles.iter().filter_map(|role| match role {
+            Role::Pool { side, .. } => Some(side),
+            Role::Miscalled {
+                gives:
+                    Given::Pool {
+                        side,
+                        is_read: true,
+                        ..
+                    },
+                ..
+            } => Some(side),
+            _ => None,
+        });
+        let mut nodes = 0..scoped.roles.len();
+        SidesOfPools {
+            shown: scope::sides_of_pools(tree, scoped, None),
+            all: made.fold(Kinds::NONE, |all, &side| all.or(side)),
+            may_be_more: !scoped.blanks.is_empty()
+                || nodes.any(|node| scoped.is_unfinished(tree, node)),
+        }
+    }
+
+    /// What the text shows of the pool here.
+    pub(super) fn shown(&self, pool: usize) -> Kinds {
+        self.shown[pool]
+    }
+
+    /// Whether no hole of the program can bring a pool of either side here (FIND-17).
+    pub(super) fn is_told(&self, pool: usize) -> bool {
+        let shown = self.shown[pool];
+        shown != Kinds::NONE && !(shown.holds(Kinds::UNKNOWN) && self.may_be_more)
+    }
+
+    /// The sides on which the pool here can lie. Where the text does not show them all, all pools of the program count.
+    pub(super) fn at(&self, pool: usize) -> Kinds {
+        let shown = self.shown[pool];
+        match shown == Kinds::NONE || shown.holds(Kinds::UNKNOWN) {
+            true => shown.without(Kinds::UNKNOWN).or(self.all),
+            false => shown,
+        }
+    }
+}
+
+/// The one side that these are; either where a hole says it of one, and none where they are two.
+fn one_side(sides: Kinds) -> Option<Kinds> {
+    match sides.holds(Kinds::EITHER_POOL) {
+        true => Some(Kinds::EITHER_POOL),
+        false => sides.only(),
+    }
+}
 
 impl Checker<'_, '_> {
     pub(super) fn enter_each(&mut self, id: usize) {
@@ -245,14 +311,13 @@ impl Checker<'_, '_> {
                 && pairs.iter().zip(&known).any(|(&(_, k), of)| {
                     of.is_none() && self.types.name(self.typ(k)) == Some(Name::Pool)
                 });
+            let pools_here = self.kinds_of_the_pools(pairs);
             if key.is_some() {
-                match known[0] {
-                    Some(Kinds::POOL) => self.found_there("E-SAMMLUNG-03", line),
-                    // GPU-26 asks what the text shows.
-                    Some(Kinds::GPU_POOL | Kinds::EITHER_POOL) if shown[0].is_some() => {
-                        self.found_there("E-GPU-01", line);
-                    }
-                    _ => {}
+                if known[0] == Some(Kinds::POOL) {
+                    self.found_there("E-SAMMLUNG-03", line);
+                }
+                if let Some(Kinds::GPU_POOL | Kinds::EITHER_POOL) = pools_here[0] {
+                    self.found_there("E-GPU-01", line);
                 }
             }
             let count = |of: &[Option<Kinds>], kind: Kinds| {
@@ -264,13 +329,14 @@ impl Checker<'_, '_> {
             {
                 self.found_there("E-SAMMLUNG-04", line);
             }
-            // GPU-38 asks what the text shows; on whichever side a pool lies, there is a finding.
-            let pools = |of: &[Option<Kinds>]| {
-                let of = of.iter().flatten();
-                of.filter(|kind| kind.is_a_pool()).count()
+            // Two pools, and not both on the CPU (GPU-38); on whichever side one lies that a hole says, there is a finding.
+            let two_not_on_the_cpu = |of: &[Option<Kinds>]| {
+                let mut there = of.iter().flatten();
+                of.iter().flatten().count() > 1
+                    && there.any(|kind| [Kinds::GPU_POOL, Kinds::EITHER_POOL].contains(kind))
             };
-            let shown_pools = pools(&shown);
-            if shown_pools > 1 && shown_pools > count(&shown, Kinds::POOL) {
+            if let Some(line) = self.line_beside(id, &collections, &pools_here, two_not_on_the_cpu)
+            {
                 self.found_there("E-GPU-10", line);
             }
             // Events stand alone (COLL-21), and beside a pool stands no list.
@@ -279,15 +345,16 @@ impl Checker<'_, '_> {
                 .map(|&k| events[k] == Some(true))
                 .collect();
             let beside_events = |of: &[bool]| of.len() > 1 && of.contains(&true);
+            let is_a_pool = |of: &Option<Kinds>| of.is_some_and(Kinds::is_a_pool);
             let beside_a_pool = |of: &[Option<Kinds>]| {
-                pools(of) > 0 && count(of, Kinds::LIST) + count(of, Kinds::SEQ) > 0
+                of.iter().any(is_a_pool) && count(of, Kinds::LIST) + count(of, Kinds::SEQ) > 0
             };
             let apart = self.line_beside(id, &collections, &of_events, beside_events);
             let apart = apart.or_else(|| self.line_beside(id, &collections, &known, beside_a_pool));
             if !is_unsure && let Some(line) = apart {
                 self.found_there("E-SAMMLUNG-05", line);
             }
-            if pairs.len() > 1 && !wrap && shown_pools == 0 {
+            if pairs.len() > 1 && !wrap && !shown.iter().any(is_a_pool) {
                 let mut may_be = pairs.iter().map(|&(_, k)| [0, 1].map(|of| lengths[of][k]));
                 let may_be = may_be.by_ref().filter(|of| of.iter().any(Option::is_some));
                 let may_be: Vec<[Option<u64>; 2]> = may_be.collect();
@@ -622,46 +689,56 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Where every pool that the program makes lies; on either side where a hole says it of one.
-    pub(super) fn side_of_all_pools(&self) -> Option<Kinds> {
-        let mut sides = self.scoped.roles.iter().filter_map(|role| match role {
-            Role::Pool { side, .. } => Some(*side),
-            Role::Miscalled {
-                gives:
-                    Given::Pool {
-                        side,
-                        is_read: true,
-                        ..
-                    },
-                ..
-            } => Some(*side),
-            _ => None,
-        });
-        let first = sides.next()?;
-        let sides: Vec<Kinds> = sides.collect();
-        if first == Kinds::EITHER_POOL || sides.contains(&Kinds::EITHER_POOL) {
-            return Some(Kinds::EITHER_POOL);
-        }
-        sides.iter().all(|&side| side == first).then_some(first)
+    /// The sides of the pools here, which the text shows without the types.
+    pub(super) fn sides_of_pools(&mut self) -> Rc<SidesOfPools> {
+        let (tree, scoped) = (self.tree, self.scoped);
+        let made = self
+            .sides_of_pools
+            .get_or_insert_with(|| Rc::new(SidesOfPools::new(tree, scoped)));
+        Rc::clone(made)
     }
 
-    /// Whether the pool here lies on the GPU, as the text shows it or as all pools of the program do; none where
-    /// neither says it, and the model stops, and where a hole does.
-    pub(super) fn pool_on_the_gpu(&mut self, pool: usize) -> Option<bool> {
-        if self.sides_of_pools.is_none() {
-            // A `for-each` that gives nothing gives no pool.
-            self.sides_of_pools = Some(scope::kinds(self.tree, self.scoped, |_| true));
-        }
-        let shown = self.sides_of_pools.as_ref().expect("just made")[pool].only();
-        let side = shown.or_else(|| self.side_of_all_pools());
-        if side.is_none() && self.makes_a_pool() {
+    /// Where every pool that the program makes lies; on either side where a hole says it of one, and none where they lie
+    /// apart.
+    pub(super) fn side_of_all_pools(&mut self) -> Option<Kinds> {
+        one_side(self.sides_of_pools().all)
+    }
+
+    /// Where the pool here lies: as the text shows it, or else as all pools of the program do. None where these lie apart,
+    /// and there the model stops, and where the program makes none.
+    fn side_of_the_pool(&mut self, pool: usize) -> Option<Kinds> {
+        let sides = self.sides_of_pools().at(pool);
+        let side = one_side(sides);
+        if side.is_none() && sides != Kinds::NONE {
             self.leave_open_at(pool, DOMAINS);
-            return None;
         }
-        match side {
-            Some(Kinds::EITHER_POOL) => None,
-            side => Some(side == Some(Kinds::GPU_POOL)),
+        side
+    }
+
+    /// Whether the pool here lies on the GPU; none where nobody knows it.
+    pub(super) fn pool_on_the_gpu(&mut self, pool: usize) -> Option<bool> {
+        self.side_of_the_pool(pool)?.lies_there()
+    }
+
+    /// The kind of the pool here, also where only its type says that it is one; none for what is none, and
+    /// [`Kinds::UNKNOWN`] where the text does not show the side and a hole of the program may bring a pool of either
+    /// (FIND-17).
+    pub(super) fn kind_of_the_pool(&mut self, node: usize) -> Option<Kinds> {
+        if self.types.name(self.typ(node)) != Some(Name::Pool) {
+            // Beside an error the type may be missing.
+            return self.kinds[node].only().filter(|kind| kind.is_a_pool());
         }
+        let sides = self.sides_of_pools();
+        match sides.is_told(node) {
+            true => self.side_of_the_pool(node),
+            false => Some(Kinds::UNKNOWN),
+        }
+    }
+
+    /// The kinds of the pools that a `for-each` runs over, none for a collection that is none.
+    pub(super) fn kinds_of_the_pools(&mut self, pairs: &[(usize, usize)]) -> Vec<Option<Kinds>> {
+        let all = pairs.iter();
+        all.map(|&(_, of)| self.kind_of_the_pool(of)).collect()
     }
 
     /// Whether all pools that the program makes lie on the GPU. Where they lie apart, the model stops at this node.
@@ -677,13 +754,8 @@ impl Checker<'_, '_> {
         self.pool_on_the_gpu(pool) == Some(true)
     }
 
-    pub(super) fn makes_a_pool(&self) -> bool {
-        let is_one = |role: &Role| {
-            let is_a_wrong_one = |of: &Given| matches!(of, Given::Pool { is_read: true, .. });
-            matches!(role, Role::Pool { .. })
-                || matches!(role, Role::Miscalled { gives, .. } if is_a_wrong_one(gives))
-        };
-        self.scoped.roles.iter().any(is_one)
+    pub(super) fn makes_a_pool(&mut self) -> bool {
+        self.sides_of_pools().all != Kinds::NONE
     }
 
     /// The length of each collection that is fixed before the program runs (COLL-66 to COLL-68).

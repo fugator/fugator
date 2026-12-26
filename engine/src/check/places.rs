@@ -8,7 +8,7 @@ use super::types::{Shape, Type, UNIT};
 use super::{Checker, MISFIT, raster};
 use crate::calls::{LARGE, Runs};
 use crate::part::FAULT;
-use crate::scope::{self, Dimensions, GpuBody, MANY_FINDINGS, Role, Scoped};
+use crate::scope::{self, Dimensions, GpuBody, Kinds, MANY_FINDINGS, Role, Scoped};
 
 /// The box of the model where only the type at a call says which instance computes there (`59-interfaces`).
 const SIGNATURES: &str = "signatures";
@@ -71,6 +71,19 @@ impl Checker<'_, '_> {
         self.kinds = scope::kinds(self.tree, self.scoped, of);
     }
 
+    /// The pools on the GPU over which a `for-each` runs first: its body computes there (GPU-05).
+    pub(super) fn loops_over_pools_there(&mut self) -> HashSet<usize> {
+        let mut out = HashSet::new();
+        for role in &self.scoped.roles {
+            if let Role::ForEach { pairs, .. } = role
+                && self.kinds_of_the_pools(pairs)[0] == Some(Kinds::GPU_POOL)
+            {
+                out.insert(pairs[0].1);
+            }
+        }
+        out
+    }
+
     /// Finds where the parts of the program compute, unless it has nothing on the GPU.
     pub(super) fn find_places(&mut self) {
         if self.sides.is_empty() && !raster::computes_on_the_gpu(self.scoped) {
@@ -84,8 +97,9 @@ impl Checker<'_, '_> {
         let mut lifted: Vec<usize> = self.lifts.iter().copied().collect();
         lifted.retain(|&call| self.is_lifted(call));
         lifted.sort_unstable();
+        let pools = self.loops_over_pools_there();
         let written = Written {
-            bodies: scoped.written_bodies(&self.kinds),
+            bodies: scoped.written_bodies(|pool| pools.contains(&pool)),
             lifted,
         };
         let (bodies, calls) = self.gpu_bodies(&written, None);

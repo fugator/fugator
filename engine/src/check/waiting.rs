@@ -179,9 +179,10 @@ pub(super) enum Later<'a> {
         node: usize,
         call: usize,
     },
-    /// The parts of a pair that is mixed, or a part of an `Id`, of which some were not known then.
-    PartsOfAMix {
-        of: Type,
+    /// The same check again, once something says what one of these open types is.
+    Again {
+        open: Vec<u32>,
+        asks: Box<Later<'a>>,
     },
     /// The value is an argument of `str` or `format`, which gives its text (TEXT-07).
     Shown {
@@ -575,8 +576,16 @@ impl<'a> Checker<'_, 'a> {
                 args.flat_map(|&of| self.types.open_but_numbers(of))
                     .collect()
             }
-            // One that is a number has `Hash`, whichever it is.
-            Later::PartsOfAMix { of } => self.types.open_but_numbers(*of),
+            Later::Again { open, .. } => {
+                let still = open.iter().filter(|&&v| self.types.is_plain(Type::Var(v)));
+                match still.count() == open.len() {
+                    true => open
+                        .iter()
+                        .flat_map(|&v| root(&mut self.types, Type::Var(v)))
+                        .collect(),
+                    false => Vec::new(),
+                }
+            }
             // What of its parts is open is a number at most (IFACE-15, DATA-38), and of a function nothing counts.
             Later::Ordering { of, .. } | Later::Equality { of, .. } => {
                 match self.types.is_open(*of) || self.types.is_function(*of) {
@@ -919,7 +928,7 @@ impl<'a> Checker<'_, 'a> {
                 on_the_gpu,
             } => self.fixed_size(of, node, on_the_gpu),
             Later::Mixed { of, node, call } => self.mixes(of, node, call),
-            Later::PartsOfAMix { of } => self.parts_of_a_mix(of),
+            Later::Again { asks, .. } => self.soon(*asks),
             Later::Presented { of, node } => self.is_shown(of, node),
             Later::Shown { of, node } => self.has_a_text(of, node),
             Later::Place { of, node } => self.is_a_place(of, node),

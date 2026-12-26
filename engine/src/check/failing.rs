@@ -657,16 +657,13 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
                 tree.leaf(pair[0]) == Some(":blend") && tree.keyword(pair[1]).is_none()
             };
             let lacks = match role {
-                Role::Apart(_) => tree.leaf(node).is_none(),
-                Role::Hole { .. } => scoped.is_a_written_hole(tree, node),
+                _ if scoped.is_unfinished(tree, node) => true,
+                Role::Apart(_) | Role::Hole { .. } | Role::Prev { start: None, .. } => false,
                 // What a parameter calls, only its call says.
                 Role::Apply(used) => {
                     let form = scoped.bindings[scoped.uses[*used].binding].form();
                     !scoped.roles[form].is_let()
                 }
-                // Written wrong it is like a hole (FIND-12, PREV-16).
-                Role::Prev { start: None, .. } => tree.head(node) == Some("prev"),
-                _ if scoped.miswritten.contains(&node) => true,
                 // What is no built-in form can have a keyword of that name for something else.
                 Role::Call { .. } | Role::Record { .. } | Role::Case { .. } => false,
                 Role::List(_) | Role::Map(_) => false,
