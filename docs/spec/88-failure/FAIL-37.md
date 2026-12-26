@@ -809,6 +809,36 @@ Wie die Hinweise nennen, was stehen bliebe:
 ['der Ausgang f']
 ```
 
+Nennt keine Zelle, keine Wirkung, kein Ausgang und kein Port den Wert, der fehlt, bleibt nichts stehen. Der Zustand eines `xfade` ist die Zeit seiner Blende, und die hängt an keinem Zweig, was vor den Zweigen auch steht; und ein `prev` über einem Eingang blickt auf das zurück, was von außen kommt, nicht auf einen Ausdruck im Text:
+
+```fuga clean value=1.0
+(defenum S (A) (B))
+(xfade (A) :time 0.1 :inactive :reset ((A) (first! [1.0])) ((B) 0.0))
+```
+
+```fuga clean value=_ effects=1->n ticks=1
+(defisland i :tick 60 :in [(z Int :init 0)] :out [(o Int :init 0)] (send (prev z 0) -> o))
+(do (send 1 -> n) (at! [1] 1))
+```
+
+Ein `readback` über einem Namen hält dessen Wert wie ein `prev` ([[GPU-54]]), auch wo der Name schon den Aufruf verdeckt, der scheitern kann:
+
+```fuga finding=W-HINWEIS-30@1 value=0.0,1.0
+(let [s (first! [(mean (fill (pixels 2 1) 1.0) :else 0.0)])] (readback s 0.0))
+```
+
+Was eine Methode tut, zählt wie der Körper eines `defop`, auch wo die Bibliothek mit ihr mischt ([[IFACE-28]]):
+
+```fuga finding=W-HINWEIS-30@2 value=() effects=1->p
+(instance Lerp Int (lerp [a b t] (first! [a])))
+(send (lerp 1 2 0.5) -> p)
+```
+
+```fuga finding=W-HINWEIS-30@2 value=0,1
+(instance Lerp Int (lerp [a b t] (first! [a])))
+(let [s (smooth (count [1]) 0.1)] (prev s 0))
+```
+
 ## Modell
 
 ```python

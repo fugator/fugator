@@ -81,6 +81,14 @@ Einen Körper haben auch ein `defop`, ein `fn`, ein `for-each` und die Formen mi
      5)])
 ```
 
+Auch im Körper der Methode einer Instanz:
+
+```fuga finding=W-HINWEIS-34@2 value=1
+(definterface Zeig [t] (zeig [(a t)] -> Int))
+(instance Zeig Int (zeig [a] (raise "x") a))
+(zeig 1)
+```
+
 ## Modell
 
 ```python
@@ -92,7 +100,8 @@ def before_the_last(path, facts):
     head = built_in(up, facts)
     if head == 'if' and path != up.items[1].path or head == 'when' and path == up.items[-1].path:
         return before_the_last(up.path, facts)
-    body = [e.path for e in island_head(up).body] if head == 'defisland' else [e.path for e in up.items[BODY_FROM.get(head, len(up.items)):]]
+    first = 2 if any(up is m for inst in facts.notes.get('instance-forms', []) for m in inst.items[3:]) else BODY_FROM.get(head, len(up.items))
+    body = [e.path for e in island_head(up).body] if head == 'defisland' else [e.path for e in up.items[first:]]
     return path in body[:-1]
 
 

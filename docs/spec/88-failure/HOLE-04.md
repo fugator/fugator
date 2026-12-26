@@ -23,6 +23,12 @@ Ohne Namen darunter gäbe es den Hinweis `W-ZUSTAND-03` ([[PREV-05]]). Das Loch 
 (prev (+ 1 1) 7)
 ```
 
+Wo ein Wert fehlt, bleibt darum an ihm auch nichts stehen ([[FAIL-37]]):
+
+```fuga clean value=_ unfinished=1
+(if (raise "c") (prev _ 0) 1)
+```
+
 Weil keine Zelle entsteht, ist es auch in einem Startwert und in einem `fn` erlaubt, wo ein anderes `prev` ein Fehler ist ([[PREV-06]], [[FN-02]]):
 
 ```fuga clean value=0,1,1 unfinished=1

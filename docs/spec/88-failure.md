@@ -166,7 +166,7 @@ def failing(facts):
     """Where a call can fail (FAIL-34): {its place: (the call, what fails in it)}."""
     found = {n.path: (n, f'{n.items[0].text} in Zeile {n.line}') for n in facts.notes.get('forms', [])
              if n.items[0].text == 'raise' or n.items[0].text.endswith('!')}
-    heads = {u.path[:-1]: u for u in facts.notes.get('called', [])}
+    heads = {u.path[:-1]: u for u in facts.notes.get('called', []) + mixes(facts)}
     calls = [n for n in [call for call, head in facts.notes.get('calls', [])] + facts.notes.get('forms', []) if n.items[0].text not in KERN_FORMS]
     more = bool(found)
     while more:
@@ -383,7 +383,7 @@ def way_on(q, facts, outward, into):
         return [], [], []
     if head == 'prev':
         return [up.path] if k > 1 else [], [], []
-    if head == 'xfade' and not is_keyword(up.items[k - 1]):
+    if head == 'xfade' and any(q == pair.path for pair in xfade_parts(up)[2]):
         return [up.path], [], []
     if head == 'fn':
         calls, elsewhere = goes_to(up, facts)
@@ -416,10 +416,12 @@ Was dann stehen bleibt oder nicht geschieht, nennt `STAYS` ([[40-state]]): eine 
 def cells_kept(facts):
     out = []
     for p in facts.notes.get('prevs', []):
-        b = p.target and p.target.binding
-        if p.target is None:
+        b = binding_at(p.of, facts)
+        if is_blank(p.of):
+            continue                                      # over a hole there is none (HOLE-04)
+        if p.target is None and b is None:
             out.append(Stays(p.of.path, f'die Zelle des {p.head} in Zeile {p.line}', 'cell'))
-        elif b is not None and built_in(form := tree_at(facts, b.place), facts) != 'defop':
+        elif b is not None and built_in(form := tree_at(facts, b.place), facts) not in ('defop', 'defisland'):     # what an input reads comes from elsewhere
             pairs = built_in(form, facts) in ('let', 'for-each')
             source = b.place + (1, 2 * b.index + 1) if pairs else b.place[:-1] + (1,)      # of a branch what its match looks at
             hidden = b.name.partition(' von ')[2]
