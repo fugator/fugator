@@ -79,6 +79,7 @@ def type_read(node, t):
         port = CONTROL_TYPES[0](names[-1].text, t)
     elif island == 'main' and names[-1].text in t.facts.notes.get('open-outputs', ()):
         port = output_type(names[-1].text, t.var(node.line), t)
+        unify(port, t.facts.notes.get('given-types', {}).get((island, names[-1].text), port), t.trail)    # fits_main (69-swap)
         t.facts.note('typed-like-names', node.path)       # for a cell that starts with it (PREV-07)
         if init is None and not events:                   # without an :init the reader has its finding (PORT-07)
             t.at_end.append(lambda: t.give_up(port))
@@ -97,13 +98,13 @@ def type_read(node, t):
 LEFT_OPEN = {}            # the type of an output that a hole in its declaration leaves open -> the types it may become (FIND-17)
 ```
 
-Ein Programm, das mit `port` von `main` oder von einem Trigger liest, liest der Prüfer ein zweites Mal mit dem Typ, den die `send` von `main` liefern ([[PORT-34]]) und den ein Trigger hat ([[SRC-19]]). Er meldet damit noch nichts; kommt dabei ein Befund oder ein Halt dazu, fällt ein Befund weg oder hat eine Zahl ohne Punkt einen anderen Typ, hält das Modell am Kasten `signatures` an ([[20-expressions]]).
+Ein Programm, das mit `port` von `main` oder von einem Trigger liest, liest der Prüfer ein zweites Mal mit dem Typ, den die `send` von `main` liefern ([[PORT-34]]) und den ein Trigger hat ([[SRC-19]]). Er meldet damit noch nichts; kommt dabei ein Befund oder ein Halt dazu, fällt ein Befund weg oder hat eine Zahl ohne Punkt einen anderen Typ, hält das Modell am Kasten `signatures` an ([[20-expressions]]). Dann fragt er auch die Regeln noch einmal mit diesen Typen (`said_with_types`, [[90-program]]): Sagt eine etwas anderes, hält er ebenso an, und ein Befund, den es mit ihnen nicht gibt, gilt nicht.
 
 ```python
 def unseen_type(port, start, events, t):
     """The type of what a reader reads of main or a trigger, or of a device where the checker does not know it (UNTYPED),
     port being (island, name): any type, or events of any type; in a further typing (typed_readers) the type given there, or start where none is: for merge
-    (73-library) that of its first argument."""
+    (73-library) that of an argument."""
     t.facts.notes.setdefault('unseen-reads', set()).add(port)
     given = t.facts.notes.get('given-types', {})
     if port not in given:
@@ -132,27 +133,66 @@ LEFT_OPEN_BY.append(open_outputs)
 
 def typed_readers(facts):
     """Does what the checker says depend on the type of what main sends, a trigger fires or merge gives? It types the
-    program again with these types: a finding more or less, a stop more, a number literal of another type or another
-    case a match lacks, and the model stops."""
+    program again with these types: a finding more or less, a number literal of another type or another case a match lacks,
+    and the model stops."""
+    if 'given-types' in facts.notes:                      # they are given already (said_with_types)
+        return
     first, heads = typing(facts), island_heads(facts.top)
-    reads = first.facts.notes.get('unseen-reads', set())
-    sent = first.facts.notes.get('main-port-types', {})
-    given = {(island, name): whole(sent[name], first) if island == 'main' else UNIT_TYPE for island, name in reads
+    second, given = first, {}
+    while (more := types_given(second, heads)) != given:  # what main sends may be what it reads at another port
+        second, given = typed_again(first, {'given-types': more}), more
+    if found := differs(first, second):
+        leave_open(facts, 'signatures', HANGS + min(found))
+    if given:
+        facts.notes['other-types'] = given
+
+
+def types_given(t, heads):
+    """The type of each port that a reader reads without knowing it, as this typing has it: what main sends, and Unit for a
+    trigger; None for merge and for what the checker finds at an island that is not there."""
+    reads, sent = (t.facts.notes.get(name, ()) for name in ('unseen-reads', 'main-port-types'))
+    given = {(island, name): whole(sent[name], t) if island == 'main' else UNIT_TYPE for island, name in reads
              if name in {'main': sent, 'show': heads.triggers}.get(island, ())}
-    given |= {port: None for port in reads if port[0] == 'merge' or port[0] == 'main' and port not in given and output_there(heads, *port, facts)}
-    found = differs(first, typed_again(first, {'given-types': given})) if given else []
-    if found:
-        leave_open(facts, 'signatures', f'an dem Typ dessen, was main sendet, ein Trigger auslöst oder merge gibt, hängt: {min(found)}')
+    return given | {port: None for port in reads if port[0] == 'merge' or port[0] == 'main' and port not in given and output_there(heads, *port, t.facts)}
+
+
+HANGS = 'an dem Typ dessen, was main sendet, ein Trigger auslöst oder merge gibt, hängt: '
+
+
+def said_by_rules(trees, size=None, notes=()):
+    """What is gathered of the program, with these notes, and the findings of all rules."""
+    facts = gather(trees, notes)
+    facts.size = size
+    return facts, [finding for fn in RULES.values() for finding in fn(facts)]
+
+
+def said_with_types(facts, said, again):
+    """The findings of the rules, said, but for one that hangs on the type of what main sends, a trigger fires or merge
+    gives: again are the facts of the program with these types, and what the rules find there. Where they say otherwise,
+    the model stops."""
+    other, found = again
+    first, second = ({(f.code, f.line) for f in fs} for fs in (said, found))
+    apart = [f'{code} in Zeile {line}' for code, line in first ^ second] + [stop for stop in other.undetermined if stop not in facts.undetermined]
+    if apart and not any(stop.startswith(f'signatures: {HANGS}') for stop in facts.undetermined):
+        leave_open(facts, 'signatures', HANGS + min(apart))
+    return [f for f in said if (f.code, f.line) in second]
 
 
 def differs(first, second):
-    """What the checker says otherwise in the second typing."""
+    """What the checker says otherwise in the second typing, but for its stops (said_with_types)."""
     def kind(v):
         return INT if resolved(v) == ANY else resolved(v)     # what nothing fixes is an Int in the run (NUM-08)
     kinds = {n.path: kind(v) for n, v in second.literals}
     return ([f'{code} in Zeile {line}' for code, line in first.found.keys() ^ second.found.keys()]
             + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if kind(v) != kinds[n.path]]
-            + cases_apart(first, second) + [stop for stop in second.facts.undetermined if stop not in first.facts.undetermined])
+            + [f'der for-each in Zeile {n.line}' for n in first.facts.notes.get('for-eachs', []) if unit_in_one(n, first, second)]
+            + cases_apart(first, second))
+
+
+def unit_in_one(node, first, second):
+    """Has this expression the type Unit, as a for-each over effects has (EFFECT-05), in only one of the two typings?"""
+    one, other = (resolved(t.types.get(node.path, ANY)) for t in (first, second))
+    return one != other and UNIT_TYPE in (one, other)
 
 
 def cases_apart(first, second):
@@ -186,6 +226,98 @@ Mit `:read :all` hat jedes Event diesen Typ, und ein Event eines Triggers ist `(
 ```fuga clean open=signatures
 (Trigger los)
 (for-each [e (port show los)] (+ e 1))
+```
+
+Gibt der Körper das Event weiter, hat er den Typ `Unit`, und der `for-each` hat ihn auch ([[EFFECT-05]]). Das sieht der Prüfer ohne den Typ des Events nicht; mit `1` ändert der Typ nichts:
+
+```fuga clean open=signatures
+(Trigger los)
+(for-each [e (port show los)] e)
+```
+
+```fuga clean value=[],[1]
+(Trigger los)
+(for-each [e (port show los)] 1)
+;; @ 1 los
+```
+
+Auch eine Regel, die nach dem Typ fragt, hört von ihm erst so. Den Typ von `merge` kennt der Prüfer nicht, und der Typ eines `for-each` darüber sagt `List`; mit dem Typ seiner Argumente sind es Events, und neben denen steht keine zweite Sammlung ([[COLL-21]]) und kein Zustand ([[EACH-31]]), auch wenn erst ein `filter` oder ein Aufruf sie weiterreicht:
+
+```fuga clean open=signatures
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(for-each [x (merge (port takt e)) y [1 2]] (+ x y))
+```
+
+```fuga clean open=signatures
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(for-each [x (filter (merge (port takt e)) (fn [x] true)) y [1 2]] (+ x y))
+```
+
+```fuga clean open=signatures
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(let [f (fn [] (for-each [y (merge (port takt e))] 1))]
+  (for-each [x (f) :key x] (prev x 0)))
+```
+
+In einem GPU-Körper hat ein Event, das ein `String` ist, keinen Platz ([[GPU-41]]). Events, die nur Zahlen tragen, sind dort keine Liste wechselnder Länge, und der Befund, den es ohne ihren Typ gäbe, gilt nicht:
+
+```fuga clean open=signatures size=2x1
+(send "a" -> m)
+(generate (rel 1.0) (fn [p] (count (for-each [x (port main m :read :all)] x))))
+```
+
+```fuga clean open=signatures size=2x1
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(let [xs (for-each [x (merge (port takt e))] x)]
+  (generate (rel 1.0) (fn [p] (count xs))))
+```
+
+Was `main` sendet, kann es selbst an einem anderen Port gelesen haben. Der Prüfer fragt so oft, bis sich kein Typ mehr ändert. Lässt ein `send` den Typ so offen, sagen ihn alle Leser und alle `send` zusammen ([[PORT-34]]), und was danach kein Typ ist, meldet er gleich: hier einen `String` im GPU-Körper und einen Typ, der mit jedem Mal wüchse:
+
+```fuga finding=E-GPU-04@3 size=2x1
+(send "a" -> m)
+(send (port main m :init "") -> k)
+(generate (rel 1.0) (fn [p] (count (for-each [x (port main k :read :all)] x))))
+```
+
+```fuga finding=E-TYP-09@1
+(send (Some (port main m :init 0)) -> m)
+```
+
+```fuga clean value=0,0,1,1 effects=1->m;0->k,1->m;1->k,1->m;1->k,1->m;1->k ticks=4
+(send 1 -> m)
+(send (port main m :init 0) -> k)
+(port main k :init 0)
+```
+
+Was ein Trigger auslöst, sagt ihm erst die nächste Runde:
+
+```fuga clean open=signatures
+(Trigger los)
+(for-each [e (port show los)] (send e -> k))
+(for-each [e (port main k :read :all)] e)
+```
+
+Auch ein Halt, den erst die Typen zeigen, zählt. `merge` hat hier Events von `Float` und von `Int` ([[73-library]]), und was `hell` gibt, ist erst eine Liste, wenn `x` eine ist ([[GPU-41]]):
+
+```fuga clean open=signatures ticks=2
+(defisland takt :tick 60 :out [(e (Events Float))] (send 0.5 -> e))
+(for-each [x (port takt e)] (send x -> k))
+(merge (port main k :read :all) (for-each [x (port takt e)] 1))
+```
+
+```fuga finding=W-KOSTEN-01@5 open=signatures
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell (List Int) (hell [x] x))
+(send [1] -> k)
+(for-each [x (port main k :read :all)]
+  (let [xs (hell x) bild (generate (vox 2 1 1) (fn [p] (sum xs)))] 1))
+```
+
+Ein Loch sagt nicht, was dort steht, und daran hängt kein Halt ([[TYPE-35]]):
+
+```fuga clean value=_ unfinished=1
+(for-each [x _] (for-each [z x y [1 2]] z))
 ```
 
 Ein Eingang nennt den Typ selbst ([[PORT-42]]), und ein Control hat ihn ([[SRC-25]]); neben ihnen ist nichts offen:
@@ -1027,7 +1159,7 @@ def events_in_every_when(facts):
             leave_open(facts, 'signatures', f'ob der Körper des every-when in Zeile {w.line} Events liest')
 ```
 
-Über Events ist jeder solche Zustand ein Fehler ([[EACH-31]], [[EACH-32]]), auch mit `:key`. Ob eine Sammlung Events sind, sagt der Text, wo der Prüfer ihm folgen kann: an einem Leser, am Namen eines Eingangs oder eines `let`, an den Zweigen eines `if` oder `match`, am letzten Ausdruck eines `let` und an der Sammlung eines `for-each` ([[EACH-03]]). An allem anderen, auch an einem Feld, sagt es der Typ ([[54-types]]), und wo der Prüfer ihn nicht kennt, hält das Modell an (Kasten `signatures` in [[20-expressions]]). Eine falsch geschriebene Form sagt es nicht und gibt keinen Befund ([[FIND-12]]). Eine Lücke bleibt: Den Typ von `merge` kennt der Prüfer nicht, und der Typ eines `for-each` darüber sagt `List`. Reicht erst ein Aufruf solche Events weiter, wie `(f)` mit `(fn [] (for-each [y (merge (port takt e) (port takt e))] 1))` hinter `f`, rechnet das Modell den Zustand, statt ihn zu melden. Mehrere Zustände in einer Zeile sind für jede der zwei Regeln ein Befund.
+Über Events ist jeder solche Zustand ein Fehler ([[EACH-31]], [[EACH-32]]), auch mit `:key`. Ob eine Sammlung Events sind, sagt der Text, wo der Prüfer ihm folgen kann: an einem Leser, am Namen eines Eingangs oder eines `let`, an den Zweigen eines `if` oder `match`, am letzten Ausdruck eines `let` und an der Sammlung eines `for-each` ([[EACH-03]]). An allem anderen, auch an einem Feld, sagt es der Typ ([[54-types]]), und wo der Prüfer ihn nicht kennt, hält das Modell an (Kasten `signatures` in [[20-expressions]]). Eine falsch geschriebene Form sagt es nicht und gibt keinen Befund ([[FIND-12]]). Mehrere Zustände in einer Zeile sind für jede der zwei Regeln ein Befund.
 
 ```python
 def shows_events(node, facts, seen=()):
@@ -1157,6 +1289,15 @@ Ein Leser, der nicht so geschrieben ist, wie das Kapitel ihn liest, gilt wie ein
   (let [s (+ (prev s 0) 1)] s))
 ```
 
+Ebenso über einen Namen, den ein `let` an ihn bindet:
+
+```fuga clean open=signatures
+(Pen stift)
+(let [es (port stift pen pen)
+      s (+ (prev s 0) (count es))]
+  s)
+```
+
 ## Zustand aus Nachrichten von außen
 
 Logik mit Zustand über Nachrichten von außen steht auf oberster Ebene einer Island auf dem Raster (kern 7 Nr. 11); in einem Zweig oder im Bildtakt gibt `check` einen Hinweis ([[ISLAND-37]] bis [[ISLAND-39]] in [[60-islands]]). Von außen kommen die Events eines Geräts ([[72-sources]]); eine Island des Programms, `main` und `show` mit ihren Controls und Triggern sind keine Quelle von außen. Andere Deklarationen wie `WebSocket` oder `Tracker` kennt das Modell nicht und hält vorher an (Kasten `library`).
@@ -1172,6 +1313,8 @@ def sent_from_outside(sender, heads):
 
 def outside_events(node, facts, heads, seen=()):
     """True if the value of this expression is events from outside, False if not, None if the model does not see it."""
+    if unchecked(node, facts):
+        return False                                     # like a hole (FIND-03, FIND-12)
     head = node.items[0].text if is_call(node) else None
     if head == 'port':
         return events_read(node, heads) and sent_from_outside(read_parts(node, 2)[0][0].text, heads)
@@ -1365,7 +1508,7 @@ class Islands:
         return offset if offset in there else min(there)
 ```
 
-Ein Tick einer Island ist für `tick` ([[TICK-01]]) ein `Turn`: welche Island ihn rechnet, ihre Uhr, `tick-dt` in diesem Tick und was sie liest. Zu Beginn gibt er dem Körper die Namen der Eingänge ([[PORT-20]]), und am Ende schreibt er zu jeder Zelle, die er gerechnet hat, auf, dass er es war; das braucht nur der Swap ([[SWAP-67]]). Rechnet `main` allein, wie die Treiber es tun, hat sie keinen Eingang und bekommt keine Nachricht; ihre Ticks zählt dann niemand, und ihr `tick-dt` ist in jedem Tick die Periode der Anzeige ([[ISLAND-23]]).
+Ein Tick einer Island ist für `tick` ([[TICK-01]]) ein `Turn`: welche Island ihn rechnet, ihre Uhr, `tick-dt` in diesem Tick und was sie liest. Zu Beginn gibt er dem Körper die Namen der Eingänge ([[PORT-20]]), und am Ende schreibt er zu jeder Zelle, die er gerechnet hat, auf, dass er es war, und streicht, was der Swap sich über die Bilder in einer Zelle gemerkt hat, die neu begonnen hat; beides braucht nur der Swap ([[SWAP-67]], [[SWAP-64]]). Rechnet `main` allein, wie die Treiber es tun, hat sie keinen Eingang und bekommt keine Nachricht; ihre Ticks zählt dann niemand, und ihr `tick-dt` ist in jedem Tick die Periode der Anzeige ([[ISLAND-23]]).
 
 ```python
 @dataclass
@@ -1388,6 +1531,9 @@ class Turn:
         if self.islands:                                  # a tick of main that runs alone keeps nothing for a swap
             tick = self.clock.begins(self.k), self.k      # the ticks of a block begin together
             self.islands.computed.setdefault(self.name, {}).update(dict.fromkeys(run.fresh, tick))
+            waits = self.islands.resized.get(self.name, {})
+            for cell in [c for c in waits if any(lies_in(c[0], part) for part in run.anew)]:
+                del waits[cell]                           # it begins anew, and what lay there at the swap is gone (SWAP-64)
 
 
 ALONE.append(Turn('main', None, DISPLAY, DISPLAY.time(1)))
@@ -1414,22 +1560,28 @@ def turn_of(islands, name, k, body):
     return Turn(name, k, clock, tick_dt_of(clock, k, head), body, head, islands)
 
 
+def input_of(islands, port):
+    """The input of an island where show writes (island, input) as the port; None for any other port of show."""
+    head = islands.heads.get(port[0]) if isinstance(port, tuple) else None
+    return next((e for e in entries(head, ':in') if e.name.text == port[1]), None) if head else None
+
+
 def compute(islands, name, k, cells, size=None):
     """Tick k of the island: its value, its cells afterwards and its effects; what it sends to its outputs leaves now."""
-    clock = islands.clock(name)
+    clock, turn = islands.clock(name), turn_of(islands, name, k, None)
     if name == 'show':
         value, effects, sent = None, [], [(port, v, None) for port, v in SHOW_SENDS[0](islands, k)]
     else:
-        head, turn = islands.heads.get(name), turn_of(islands, name, k, None)
+        head = islands.heads.get(name)
         value, cells, sent = tick(islands.trees, cells, replace(turn, body=head.body if head else None), size)
         outputs, effects = {e.name.text: e for e in entries(head, ':out')} if head else islands.heads.main, []
     numbers = itertools.count()
     for port, v, line in sent:
+        out = input_of(islands, port) if name == 'show' else not isinstance(port, Shown) and outputs.get(port)
+        v = GUARD['sent'](turn, port, out, v) if out else v
+        if v is None:                                     # nothing of it goes out (PORT-53, PORT-55)
+            continue
         if name != 'show':
-            out = not isinstance(port, Shown) and outputs.get(port)
-            v = GUARD['sent'](turn, out, v) if out else v
-            if v is None:                                 # nothing of it goes out (PORT-53, PORT-55)
-                continue
             effects.append((port, v, line))
         if name == 'show' or out:
             islands.post(Letter(Message(name, k, next(numbers), clock.time(k)), port, v, clock.begins(k)))
