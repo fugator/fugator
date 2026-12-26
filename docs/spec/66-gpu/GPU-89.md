@@ -188,9 +188,9 @@ Das gilt auch für ein Loch, dem erst eine andere Stelle den Typ eines Pools gib
   (append [1] alt))
 ```
 
-Kann ein Loch dem Programm noch einen Pool auf der CPU geben, sind nicht sicher alle auf der GPU:
+Kann ein Loch dem Programm noch einen Pool auf der CPU geben, sind nicht sicher alle auf der GPU, und wo der Text die Seite nicht zeigt, meldet der Prüfer nichts:
 
-```fuga clean open=pool-domains unfinished=3
+```fuga clean unfinished=3 value=[1|5|5]
 (let [funken (pool Int :capacity 2 :init (fn [i] 5))
       f (fn [x] x)
       andere _]
@@ -210,11 +210,12 @@ Ob das Ziel oder die Sammlung dahinter ein Pool ist, sagt der Typ. Auf welcher S
 
 ```python
 def may_lie(node, facts):
-    """The kinds the pool here may have (pool_sides); where the text does not show them, those of the pools the program makes,
-    and both where a hole may bring one."""
+    """The kinds the pool here may have (pool_sides); where the text does not show them all, with those of the pools the program
+    makes, and 'either-pool' where a hole may bring one (FIND-17)."""
     sides = pool_sides(node, facts)
-    unseen = SIDES if facts.notes.get('holes') or facts.notes.get('apart') else pool_kinds(facts)
-    return sides - {None} | unseen if None in sides else sides
+    if not sides or None in sides and (facts.notes.get('holes') or facts.notes.get('apart')):
+        return {'either-pool'}
+    return sides - {None} | pool_kinds(facts) if None in sides else sides
 
 
 @rule('GPU-89')
