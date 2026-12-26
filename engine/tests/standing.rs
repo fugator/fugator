@@ -1,0 +1,247 @@
+//! What stands from tick to tick (`71-incremental`, `Blocks::stands`): a program gives what it gives where
+//! everything is computed in every tick. What that is, is not stated here (AGENTS.md rule 30).
+
+use fugator::kernel::Blocks;
+use fugator::{Outcome, Program, Recording, Size, run_in_blocks};
+
+/// So many that something is watched no more and then again.
+const TICKS: usize = 14;
+
+/// Operators without state, with it and with a call of itself, and what asks whether its context was entered.
+const DEFINED: &str =
+    "(defenum E (A Int) (B)) (defrecord R (x Int) (xs (List Int))) (Control c :default 2)
+    (defop sum-to [(k Int)] -> Int (fold 0 (range k) (fn [a i] (+ a i))))
+    (defop adds [(x Int)] -> Int (let [h (+ (prev h 0) (count (range x)))] h))
+    (defop deep [(k Int)] -> Int (if (< k 1) 0 (+ (count (range k)) (deep (- k 1)))))
+    (defop calls [(f (Fn [Int] Int)) (x Int)] -> Int (+ (f x) (sum (for-each [y [x 1]] (f y)))))
+    (defop new [(x Int)] -> Int (if (entered?) (+ x 100) x))";
+
+/// Names of which some are another value in every tick, some now and then and some never, although each is computed.
+const NAMES: &str = "n (+ (prev n 0) 1) late (if (< n 4) 2 4) same (min n 1) odd (= (mod n 2) 1)
+    xs (if odd [1 2 3] [3 1]) ys (range late) f (fn [x] (+ x late)) g (fn [x] (if odd (f x) (* x same)))
+    e (if (< n 4) (A late) (B)) r (R :x same :xs ys)
+    image (generate (vox 3 2 1) (fn [p] (* p.uvw.x (float late))))";
+
+/// What reads them.
+const BODIES: &[&str] = &[
+    "(+ (sum ys) (fold same xs (fn [a x] (+ (* a 2) x))))",
+    "(for-each [x xs] (sum (for-each [y ys] (* x y))))",
+    "(for-each [x xs :key x] (sum (for-each [y ys] (* x y))))",
+    "(for-each [x xs :key x] (let [h (+ (prev h x) (sum-to late))] (+ h (sum-to x))))",
+    "(for-each [x xs :key (- late x) :index i] (+ (* 10 i) (adds x)))",
+    "(for-each [x xs :key x] (for-each [y (append xs [(+ x 5)]) :key y] (+ (adds y) (sum-to late))))",
+    "(if odd (sum ys) (if (= n 6) 0 (sum-to late)))",
+    "(if (= n 5) 0 (let [h (+ (prev h 0) (sum ys))] (+ h (sum (range (+ late 1))))))",
+    "(+ (calls f same) (calls (fn [x] (sum-to (+ x late))) 2))",
+    "(for-each [x (append xs ys)] (g x))",
+    "(+ (deep late) (deep 3))",
+    "(reset-when (= n 5) (+ (adds late) (sum-to 3)))",
+    "(reset-when odd (sum (for-each [x xs :key x] (new (sum-to x)))))",
+    "(every-when odd (+ (sum ys) (sum (for-each [x xs] (int (* 1000.0 (seconds tick-dt)))))))",
+    "(match e ((A x) (+ (sum-to x) (sum xs))) ((B) (sum ys)))",
+    "(int (xfade e :time 0.03 ((A x) (float (sum-to x))) ((B) (float (sum xs)))))",
+    "(let [q (with r :x (sum xs))] (+ q.x (sum q.xs)))",
+    "(let [m {1 (sum ys) 2 same}] (or-else (get m (count xs)) 0))",
+    "(let [kept (append (take (prev kept [0]) 3) [(sum ys)])] (sum (for-each [x kept] (* x x))))",
+    "(sum (for-each [x xs] (* x (control c))))",
+    "(+ (count (filter xs (fn [x] (< x (control c))))) (count (for-each [x ys] (= now now))))",
+    "(let [q (first (for-each [x xs] (let [a (sum-to x)] (if (< x late) a (deep x)))))] (or-else q 9))",
+    "(fold 0 xs (fn [a x] (+ a (calls f x))))",
+    "(for-each [x xs] (= (id-of (sum-to x)) (new-id late)))",
+    "(format \"{} {}\" (sum ys) (format \"{}\" (count xs)))",
+    "(for-each [x (append xs ys)] (osc \"/x\" x same))",
+    "(let [o [(osc \"/a\" late) (osc \"/b\" same)]] (+ (count o) (sum (for-each [x xs] (count (append o o))))))",
+    "[(WriteText \"a\" (format \"{}\" same)) (WriteText (format \"{}\" (sum ys)) \"b\")]",
+    "[(silence) (* (float same) (silence))]",
+    "(generate (vox 3 2 1) (fn [p] (+ (texel image p.px) (float (* same p.px.y)))))",
+    "(for-each [x xs :key x] (generate (vox 3 2 1) (fn [p] (+ (texel image p.px) (float (* x same))))))",
+    "(generate (vox 3 2 1) (fn [p] (* p.uvw.x (float (control c)))))",
+    "(readback (sum (generate (vox 3 2 1) (fn [p] (float (+ late p.px.x))))) 0.0)",
+    "(draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 (- (float late)))]) :fragment (fn [s i] (rgba 1.0 0.5 0.0 0.5)))",
+];
+
+/// A Control is set twice to the same value, and then to another.
+const SCRIPT: &str = "\n;; @ 2 c 3\n;; @ 4 c 3\n;; @ 6 c 1";
+
+fn both_ways(text: &str) -> Outcome {
+    let program = Program {
+        text,
+        size: Size::Of(4, 3),
+    };
+    let recording = Recording::of_block(text, TICKS);
+    let anew = run_in_blocks(&program, &recording, Blocks::NONE);
+    // Also where the CPU computes rasters and long loops as kernels: what a kernel reads is an input, too.
+    let as_kernels = Blocks {
+        from: 1,
+        threads: 1,
+        for_a_part: 0,
+        rounds: 0,
+        stands: true,
+    };
+    let as_ever = Blocks {
+        stands: true,
+        ..Blocks::NONE
+    };
+    for stands in [as_ever, as_kernels] {
+        let stands = run_in_blocks(&program, &recording, stands);
+        assert_eq!(format!("{stands:?}"), format!("{anew:?}"), "{text}");
+    }
+    anew
+}
+
+/// INCR-06: what stands is the value that the expression would give again.
+#[test]
+fn what_stands_is_what_would_be_computed() {
+    let mut without = Vec::new();
+    for body in BODIES {
+        let outcome = both_ways(&format!("{DEFINED}\n(let [{NAMES}] {body}){SCRIPT}"));
+        if !matches!(outcome, Outcome::Values { .. }) {
+            without.push((body, outcome));
+        }
+    }
+    assert!(without.is_empty(), "{without:#?}");
+}
+
+/// SWAP-01: another version of the program computes with what it says itself, also where most of it is the same.
+#[test]
+fn another_version_gives_what_it_says() {
+    let changes = [
+        ("late (if (< n 4) 2 4)", "late (if (< n 7) 3 1)"),
+        ("(+ a i)", "(+ a (* 2 i))"),
+        ("same (min n 1)", "same (min n 2)"),
+        ("(fn [x] (+ x late))", "(fn [x] (+ late x x))"),
+    ];
+    for (k, body) in BODIES.iter().enumerate() {
+        let before = format!("{DEFINED}\n(let [{NAMES}] {body})");
+        let (old, new) = changes[k % changes.len()];
+        assert!(before.contains(old), "{before}");
+        let after = before.replace(old, new);
+        for text in [
+            format!("{before}\n;; === swap 3\n{after}"),
+            format!("{before}\n;; === swap 3\n{after}\n;; === swap 5\n{before}"),
+            format!("{before}\n;; === restart 4\n{before}"),
+        ] {
+            both_ways(&text);
+        }
+    }
+}
+
+/// ENTER-04, SWAP-01: what stood over a reset has forgotten nothing that another version asks for: which branch was
+/// active and which elements there were.
+#[test]
+fn another_version_that_asks_for_state_finds_it() {
+    let names = "n (+ (prev n 0) 1) same (min n 1) e (if (= n 2) (B) (A 1))";
+    let asks = |x: &str| format!("(if (entered?) (+ {x} 100) (+ {x} 1))");
+    let counts = |x: &str| format!("(let [h (+ (prev h 0) 1)] (+ {x} h))");
+    for around in [
+        "(reset-when (= n 2) BODY)",
+        "(reset-when (= n 3) (+ same BODY))",
+        "(int (xfade e :inactive :reset ((A x) (float BODY)) ((B) 1.0)))",
+        "(for-each [z [1 2] :key z] (reset-when (= n (+ z 1)) BODY))",
+    ] {
+        for body in [
+            "(sum (for-each [x [1 2]] ASKS))",
+            "(sum (for-each [x [2 same] :key x] (count (range ASKS))))",
+            "(sum (range (if (< same 9) (let [x 1] ASKS) 2)))",
+            "(sum (range (match e ((A x) ASKS) ((B) 2))))",
+        ] {
+            let of = |asks: &str| {
+                let main = around.replace("BODY", &body.replace("ASKS", asks));
+                format!("{DEFINED}\n(let [{names}] {main})")
+            };
+            for (asks, k) in [(asks("x"), 3), (counts("x"), 3), (asks("x"), 5)] {
+                let text = format!("{}\n;; === swap {k}\n{}", of("(+ x 1)"), of(&asks));
+                let outcome = both_ways(&text);
+                assert!(
+                    matches!(outcome, Outcome::Values { .. }),
+                    "{text}: {outcome:?}"
+                );
+            }
+        }
+    }
+}
+
+/// IF-02: a number that is not finite stops the engine where it is needed, and only there, also where the
+/// expression with it stood before.
+#[test]
+fn it_stops_where_it_would_have_stopped() {
+    for body in [
+        "(sum (for-each [x [1.0 2.0]] (/ x (float (- 4 n)))))",
+        "(if (< n 4) 1.0 (sum (for-each [x [1.0 2.0]] (/ x (float (- 4 late))))))",
+        "(let [bad (for-each [x [1.0 2.0]] (/ x (float (- 4 late))))] (if (< n 6) (float n) (sum bad)))",
+        "(let [bad (for-each [x [1.0 2.0]] (/ x (float (- 4 late))))] (if (< n 4) (sum bad) 1.0))",
+    ] {
+        both_ways(&format!("{DEFINED}\n(let [{NAMES}] {body})"));
+    }
+}
+
+/// DRAW-50: a drawing that some elements of a loop read before others do is drawn for each of them.
+#[test]
+fn a_drawing_that_others_need_later() {
+    let corner = "(mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])";
+    let ground = "(generate (rel 1.0) (fn [p] (rgba 0.5 (* 0.25 (float e)) 0.0 1.0)))";
+    let first =
+        format!("(draw {corner} :into {ground} :fragment (fn [f i] (rgba 1.0 0.5 0.25 0.5)))");
+    let second = format!("(draw {corner} :into d :fragment (fn [f i] (rgba 0.0 0.0 1.0 0.5)))");
+    let text = format!("(for-each [e [0 1 2]] (let [d {first}] (if (= e 1) {second} d)))");
+    let outcome = both_ways(&text);
+    assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+}
+
+/// INCR-09: also what stands inside an expression says what it hangs on, and a lane that a tick has not come to has not
+/// seen what is new. A value that only another element asked for is not computed.
+#[test]
+fn what_is_read_further_inside_counts() {
+    let defined = "(Control c :default 2)
+        (defop same [(x Int)] -> Int x)
+        (defop calls [(f (Fn [Int] Int)) (x Int)] -> Int (+ (f x) (sum (for-each [y [x 1]] (f y)))))";
+    let names = "n (+ (prev n 0) 1) odd (= (mod n 2) 1) few (min n 2)
+        bad (/ 1.0 (float (if (< n 3) 1 0))) early (if (= n 2) bad 0.0)";
+    for body in [
+        // Around it a list changes, and then a Control.
+        "(sum (for-each [x [few 1]] (+ x (sum (for-each [y [1 2]] (* y (control c)))))))",
+        "(sum (for-each [x [few 1]] (+ x (calls (fn [y] (sum (for-each [z [y 2]] (* z (control c))))) 3))))",
+        "(sum (for-each [x [few 1]] (+ x (sum (for-each [y [1 2]] (int (* 1000.0 (seconds tick-dt))))))))",
+        // The elements compute in turns.
+        "(for-each [x [0 1]] (if (= (mod n 2) x) (same (sum (for-each [y [1 2]] (* y (control c))))) 0))",
+        "(for-each [x [0 1 2]] (if (= (mod n 3) x) (sum (for-each [y [1 x]] (+ y (count (range (control c)))))) 0))",
+        "(if odd (sum (for-each [y [1 2]] (* y (control c)))) (sum (for-each [y [3 2]] (* y (control c)))))",
+        // Some elements see one of the values around them, and the others another one.
+        "(for-each [w (if (< n 4) [3] (if (= n 6) [1 1] [1 3]))]
+            (sum (for-each [x (append [0] (range (if (= n 6) 1 3)))] (count (filter [1] (fn [q] (< q w)))))))",
+        // What an element looks at is what others need.
+        "(for-each [w [(if (< n 5) 0 2) (if (< n 9) 2 3)]]
+            (for-each [x [1 2]] (for-each [y (if (= x 2) [x] [(if (< n 5) 0 2)])] (for-each [z [2]] w))))",
+        // Only an element that is gone has asked for the number that is not finite.
+        "(+ early (sum (for-each [x [1 (if (< n 2) 2 1)]] (sum (for-each [y [1.0 2.0]] (if (= x 2) (* y bad) y))))))",
+        "(+ early (sum (for-each [x (if (< n 2) [2 1] [1])] (sum (for-each [y [1.0 2.0]] (if (= x 2) (* y bad) y))))))",
+        "(+ early (sum (for-each [x [1 (if (< n 2) 2 1)]] (sum (for-each [y [1.0]] (fold y [1.0 (float x)] (fn [a z] (if (= z 2.0) bad a))))))))",
+    ] {
+        for script in [
+            "",
+            ";; @ 2 c 3",
+            ";; @ 4 c 3\n;; @ 5 c 2",
+            ";; @ 7 c 1\n;; @ 13 c 5",
+        ] {
+            let text = format!("{defined}\n(let [{names}] {body})\n{script}");
+            let outcome = both_ways(&text);
+            assert!(
+                matches!(outcome, Outcome::Values { .. }),
+                "{text}: {outcome:?}"
+            );
+        }
+    }
+}
+
+/// A limit of the engine comes no earlier because something stands: 2050 calls whose elements each hold what can.
+#[test]
+fn what_stands_takes_no_room_in_the_tick() {
+    let calls: Vec<String> = (0..2050).map(|k| format!("(f {k})")).collect();
+    let text = format!(
+        "(defop f [(x Int)] -> Int (sum (for-each [y [1 2]] (count (range (mod (+ x y) 3))))))
+         (sum [{}])",
+        calls.join(" ")
+    );
+    let outcome = both_ways(&text);
+    assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+}

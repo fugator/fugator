@@ -4,12 +4,14 @@
 mod gpus;
 
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use egui::epaint::{ClippedPrimitive, Primitive};
 use egui::{Pos2, RawInput, Rect, Vec2};
 use fugator::Size;
 use fugator::command::{Shown, Told};
 use fugator::picture::Picture;
+use fugator::project::{File, Project};
 use fugator::{Texels, Value};
 use fugator_window::areas::Areas;
 use fugator_window::desk::Desk;
@@ -73,7 +75,9 @@ fn drawn(
             size: SIZE,
             pixels_per_point: output.pixels_per_point,
         };
+        assert!(!painter.is_busy(Duration::ZERO));
         painter.paint(target, &primitives);
+        assert!(!painter.is_busy(Duration::from_secs(60)));
         painter.let_go(&mut output.textures_delta);
     }
     gpu.read(&texture)
@@ -163,7 +167,11 @@ fn the_desk_stands_beside_the_picture() {
         let mut painter = painter(&gpu);
         let mut desk = Desk::new("a.fuga".to_string(), Size::Unknown);
         let program = "(Control speed :default 1.0 :range [0 4])\n(control speed)";
-        desk.hears(News::Begins(program.to_string()));
+        let file = File {
+            name: "a.fuga".to_string(),
+            text: program.to_string(),
+        };
+        desk.hears(News::Begins(Project::new(file, Vec::new()).unwrap()));
         desk.hears(News::Told(Told::Findings(Vec::new())));
         let of = picture([200, SIZE[1]]);
         let window = drawn(&mut painter, &gpu, &mut desk, Some(of.clone()), 1.0);
@@ -245,6 +253,8 @@ fn a_gpu_that_is_gone_stops_nothing() {
                 primitive: Primitive::Mesh(mesh),
             }];
             painter.paint(target, &primitives);
+            // The window does not wait for what never comes.
+            assert!(!painter.is_busy(Duration::from_secs(5)));
         }
     }
 }

@@ -3,7 +3,6 @@
 
 use std::collections::HashSet;
 
-use super::definitions::Sort;
 use super::{Context, Frame, Hole, NON_FINITE, Role, Step, Walk};
 use crate::civil;
 use crate::leaf::{self, Kind};
@@ -93,7 +92,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             // What stands first is the value, but for a name that may be the case.
             let first = children.get(1).filter(|&&first| {
                 let name = self.name(first);
-                !name.is_some_and(|name| name.starts_with(char::is_uppercase))
+                !name.is_some_and(leaf::begins_with_a_capital)
             });
             let parts: Vec<usize> = first.copied().into_iter().collect();
             return self.broken(node, "E-FORM-03", &parts, context);
@@ -122,13 +121,10 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.steps.push(Step::Enter(value, context));
     }
 
-    /// Nobody knows the case that stands here: how many parts one of the library has, the engine does not know
-    /// (MATCH-04).
-    fn unknown_case(&mut self, node: usize, case: &str) {
-        match part::of_head(case) {
-            lacking @ (part::DEVICES | part::FAILURE) => self.unstated_at(node, lacking),
-            _ => self.open_at(node, part::LIBRARY),
-        }
+    /// Nobody knows the case that stands here ([`Walk::what_is_no_case`]).
+    fn unknown_case(&mut self, node: usize, case: &'a str) {
+        self.unknown_cases.push((node, case));
+        self.opened += 1;
     }
 
     /// The enum that has a case of this name, and the number of the case.
@@ -202,12 +198,25 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.steps.push(Step::Enter(expression, context));
     }
 
-    /// Reads the pattern of a branch and binds its names (MATCH-02), each once (MATCH-10).
-    fn pattern(&mut self, branch: usize, pattern: usize, value: usize, frame: usize) -> Vec<usize> {
+    /// Reads the pattern of a branch, or one in a `states`, and binds its names (MATCH-02), each once (MATCH-10).
+    pub(super) fn pattern(
+        &mut self,
+        branch: usize,
+        pattern: usize,
+        value: usize,
+        frame: usize,
+    ) -> Vec<usize> {
         let leaves = (pattern..self.tree.end(pattern)).filter_map(|k| Some((k, self.leaf(k)?)));
         let leaves: Vec<_> = leaves.collect();
         for (node, text) in leaves {
             self.leaf_of_a_pattern(node, text);
+        }
+        // The model takes such a branch for the definition whose word is its name.
+        if matches!(self.leaf(pattern), Some("defrecord" | "defenum"))
+            && let Some(node) = (self.tree.end(pattern)..self.tree.end(branch))
+                .find(|&node| self.leaf(node).map(module::without_fields) == self.leaf(pattern))
+        {
+            self.unstated_at(node, part::FAULT);
         }
         let mut names = Vec::new();
         let mut before = HashSet::new();
@@ -237,7 +246,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.found("E-MUSTER-01", self.line(node));
                 continue;
             };
-            if Sort::of(case).is_some() || self.is_for_an_instance(node) {
+            if super::definitions::Sort::of(case).is_some() || self.is_for_an_instance(node) {
                 self.definitions.in_patterns.insert(node);
             }
             self.out.roles[node] = match self.case_named(case) {
@@ -263,7 +272,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// What stands in a pattern and is none may be no number either (READ-20), or one that no `Float` holds.
     fn leaf_of_a_pattern(&mut self, node: usize, text: &str) {
         match leaf::kind(text) {
-            Kind::NoNumber if self.in_a_declaration(node) => self.open_at(node, part::LIBRARY),
+            Kind::NoNumber if self.may_read_a_leaf(node) => self.open_at(node, part::LIBRARY),
             Kind::NoNumber => self.found("E-BLATT-01", self.line(node)),
             Kind::Number if leaf::is_beyond_a_float(text) => self.open_at(node, NON_FINITE),
             _ => {}

@@ -8,21 +8,28 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::rc::Rc;
 
 use super::Side;
 use crate::leaf::{self, Kind};
 use crate::read::{Bracket, Item, Tree};
 use crate::scope::Role;
-use crate::stateful::Stateful;
 
 /// The numbers of the codes of both versions.
 #[derive(Default)]
 pub(super) struct Codes {
     words: HashMap<String, u32>,
     brackets: HashMap<(Bracket, Vec<u32>), u32>,
-    /// An `is` and the `match` that it stands for have one code (LIB-56), and so do a `became?` and the
-    /// `rising` over them (STATE-09).
-    is_as_a_match: bool,
+}
+
+/// A code that outlasts the swap in whose numbers it is written: what it is made of, each part behind its own parts.
+#[derive(Clone, Debug)]
+pub(in crate::compute) struct Lasting(Rc<[Part]>);
+
+#[derive(Clone, Debug)]
+enum Part {
+    Word(String),
+    Bracket(Bracket, Vec<usize>),
 }
 
 /// The code of each node of a version.
@@ -37,31 +44,7 @@ pub(super) struct Code {
     signs: HashMap<usize, u32>,
 }
 
-/// What an `is` asks, or a `match` that differs from the one it stands for at most in its literals (LIB-56).
-pub(super) struct Asked {
-    value: usize,
-    case: usize,
-    /// How many parts the payload of the case has.
-    parts: usize,
-    /// What it gives where the value is of the case, and where not.
-    pub(super) gives: [bool; 2],
-}
-
-impl Asked {
-    /// Whether it is an `is` or the `match` that one stands for.
-    pub(super) fn is_an_is(&self) -> bool {
-        self.gives == [true, false]
-    }
-}
-
 impl Codes {
-    pub(super) fn new(is_as_a_match: bool) -> Codes {
-        Codes {
-            is_as_a_match,
-            ..Codes::default()
-        }
-    }
-
     fn next(&self) -> u32 {
         (self.words.len() + self.brackets.len()) as u32
     }
@@ -77,6 +60,58 @@ impl Codes {
     pub(super) fn bracket(&mut self, bracket: Bracket, parts: Vec<u32>) -> u32 {
         let next = self.next();
         *self.brackets.entry((bracket, parts)).or_insert(next)
+    }
+
+    /// These codes in a form that needs none of the numbers.
+    pub(super) fn lasting(&self, codes: impl Iterator<Item = u32>) -> HashMap<u32, Lasting> {
+        enum Made<'c> {
+            Word(&'c str),
+            Bracket(Bracket, &'c [u32]),
+        }
+        let words = self.words.iter().map(|(word, &k)| (k, Made::Word(word)));
+        let brackets = self.brackets.iter();
+        let brackets = brackets.map(|((bracket, parts), &k)| (k, Made::Bracket(*bracket, parts)));
+        let made: HashMap<u32, Made<'_>> = words.chain(brackets).collect();
+        let written = codes.map(|code| {
+            let (mut out, mut places) = (Vec::new(), HashMap::new());
+            let mut todo = vec![code];
+            while let Some(&code) = todo.last() {
+                let part = match &made[&code] {
+                    Made::Word(word) => Part::Word(word.to_string()),
+                    Made::Bracket(bracket, parts) => {
+                        let before = todo.len();
+                        let missing = parts.iter().filter(|part| !places.contains_key(*part));
+                        todo.extend(missing);
+                        if todo.len() > before {
+                            continue;
+                        }
+                        Part::Bracket(*bracket, parts.iter().map(|part| places[part]).collect())
+                    }
+                };
+                todo.pop();
+                places.entry(code).or_insert_with(|| {
+                    out.push(part);
+                    out.len() - 1
+                });
+            }
+            (code, Lasting(out.into()))
+        });
+        written.collect()
+    }
+
+    /// The code that this one has here.
+    pub(super) fn of_a_lasting(&mut self, Lasting(parts): &Lasting) -> u32 {
+        let mut codes: Vec<u32> = Vec::with_capacity(parts.len());
+        for part in &parts[..] {
+            let code = match part {
+                Part::Word(word) => self.word(word),
+                Part::Bracket(bracket, parts) => {
+                    self.bracket(*bracket, parts.iter().map(|&part| codes[part]).collect())
+                }
+            };
+            codes.push(code);
+        }
+        *codes.last().expect("it is made of something")
     }
 
     /// The code of a version, with this for each word; a sequence can stand in `steps`.
@@ -142,20 +177,6 @@ impl Codes {
                 out[id - first] = code;
                 continue;
             }
-            if self.is_as_a_match
-                && let Some(asked) = side.asked(id).filter(Asked::is_an_is)
-            {
-                out[id - first] = self.of_an_is(&asked, |node| out[node - first]);
-                continue;
-            }
-            if self.is_as_a_match
-                && let Some(is) = side.is_of_an_edge(id)
-            {
-                let is = self.of_a_form(side, is, |node| out[node - first]);
-                let rising = self.word("rising");
-                out[id - first] = self.bracket(*bracket, vec![rising, is]);
-                continue;
-            }
             let mut parts: Vec<u32> = children.iter().map(|&child| out[child - first]).collect();
             if let Some(&sign) = signs.get(&id) {
                 parts[0] = sign;
@@ -175,28 +196,41 @@ impl Codes {
         self.bracket(Bracket::Round, vec![pulse, number])
     }
 
-    /// The code of an `is` that is the `match` it stands for, by the codes of its nodes: a case that gets more
-    /// parts changes the `match`, and so the text of the `is`.
-    pub(super) fn of_an_is(&mut self, asked: &Asked, code: impl Fn(usize) -> u32) -> u32 {
-        let gap = self.word("_");
-        let mut parts = vec![self.word("is"), code(asked.value), code(asked.case)];
-        parts.resize(parts.len() + asked.parts, gap);
-        self.bracket(Bracket::Round, parts)
-    }
-
     /// The code of a form that has a cell or a branch at this node, by those of the nodes: at the `n` of an
-    /// `every` stands its `pulse-every`, and at the case of a `became?` its `is`.
+    /// `every` stands its `pulse-every`.
     pub(super) fn of_a_form(
         &mut self,
         side: Side<'_>,
         node: usize,
         code: impl Fn(usize) -> u32,
     ) -> u32 {
-        match side.is_in_an_edge(node).then(|| side.asked(node)).flatten() {
-            Some(asked) if self.is_as_a_match => self.of_an_is(&asked, code),
-            _ if side.is_a_beat(node) => self.beat(code(node)),
-            _ => code(node),
+        match side.is_a_beat(node) {
+            true => self.beat(code(node)),
+            false => code(node),
         }
+    }
+
+    /// The code of the expression of a cell, with a gap for each literal and one word for each of its `own` uses, whatever
+    /// field path stands behind it (SWAP-60, SWAP-61).
+    pub(super) fn of_content(
+        &mut self,
+        side: Side<'_>,
+        code: &Code,
+        node: usize,
+        own: &HashSet<usize>,
+    ) -> u32 {
+        let nodes = node..side.scoped.ends[node];
+        // No text of a program has a space before it.
+        let words = own.iter().filter(|used| nodes.contains(used));
+        let words: HashMap<usize, u32> = words
+            .map(|&used| {
+                let word = format!(" own.{}", side.tree.fields(used));
+                (used, self.word(&word))
+            })
+            .collect();
+        let leaf = |id: usize| words.get(&id).copied().unwrap_or(code.masked[id]);
+        let of = self.within(side, &code.signs, nodes.clone(), leaf, |_| None);
+        self.of_a_form(side, node, |id| of[id - nodes.start])
     }
 
     /// The codes of these forms, in their order, with this for each literal in them; what stands in `steps` counts as
@@ -217,7 +251,7 @@ impl Codes {
         for k in order {
             let form = forms[k];
             if form >= nodes.end {
-                nodes = side.nodes_of(form);
+                nodes = form..ends[form];
                 let leaf = |id: usize| match side.is_a_literal(id) {
                     true => literal(id),
                     false => code.whole[id],
@@ -253,87 +287,15 @@ impl<'v> Side<'v> {
         matches!(self.scoped.roles[node], Role::Pulse { .. }) && self.tree.leaf(node).is_some()
     }
 
-    /// The `is` of the `became?` at this node, which lies at its case.
-    pub(super) fn is_of_an_edge(&self, node: usize) -> Option<usize> {
-        match &self.scoped.roles[node] {
-            Role::Stateful {
-                of: Stateful::Became,
-                args,
-                ..
-            } => args.first().copied(),
-            _ => None,
-        }
-    }
-
-    /// Whether the `is` of a `became?` lies at this node.
-    pub(super) fn is_in_an_edge(&self, node: usize) -> bool {
-        matches!(self.scoped.roles[node], Role::Is { .. }) && self.tree.leaf(node).is_some()
-    }
-
-    /// The value that the `match` asks which this node is, or which the `rising` here is over.
-    pub(super) fn looked(&self, node: usize) -> usize {
-        let is = match self.is_of_an_edge(node) {
-            Some(is) => is,
-            None if self.tree.head(node) == Some("rising") => self.tree.children(node)[1],
-            None => node,
-        };
-        self.asked(is).expect("what asks for a case").value
-    }
-
-    /// The nodes of an `is` that stand for the branches of its `match`, `((F _ …) true)` and `(_ false)`: its
-    /// case and its head, and in a `became?` the head of that for both.
-    pub(super) fn branches_of_an_is(&self, is: usize) -> [usize; 2] {
-        match *self.tree.children(is) {
-            [head, _, case] => [case, head],
-            _ => {
-                let edge = self.tree.parent(is).expect("a `became?`");
-                [self.tree.children(edge)[0]; 2]
-            }
-        }
-    }
-
-    /// The nodes that hold all of the form at this node.
-    pub(super) fn nodes_of(&self, node: usize) -> Range<usize> {
-        match self.scoped.roles[node] {
-            Role::Is { value, .. } if self.is_in_an_edge(node) => value..node + 1,
-            _ => node..self.scoped.ends[node],
-        }
-    }
-
-    /// What the `is` at this node asks, or the `match` of the same shape.
-    pub(super) fn asked(&self, node: usize) -> Option<Asked> {
-        let tree = self.tree;
-        match &self.scoped.roles[node] {
-            Role::Is { value, case } => Some(Asked {
-                value: *value,
-                case: tree.children(node).get(2).map_or(node, |&case| case),
-                parts: case.map_or(0, |(of, case)| self.scoped.types[of].parts_of(case)),
-                gives: [true, false],
-            }),
-            Role::Match { value, branches } => {
-                let [yes, no] = branches[..] else {
-                    return None;
-                };
-                let (&[pattern, yes], &[other, no]) = (tree.children(yes), tree.children(no))
-                else {
-                    return None;
-                };
-                let (&case, parts) = tree.children(pattern).split_first()?;
-                let is_a_gap = |&node: &usize| tree.leaf(node) == Some("_");
-                let gives = |node: usize| match tree.leaf(node) {
-                    Some("true") => Some(true),
-                    Some("false") => Some(false),
-                    _ => None,
-                };
-                let asked = Asked {
-                    value: *value,
-                    case,
-                    parts: parts.len(),
-                    gives: [gives(yes)?, gives(no)?],
-                };
-                (is_a_gap(&other) && parts.iter().all(is_a_gap)).then_some(asked)
-            }
-            _ => None,
+    /// The type of the literal at this node.
+    pub(super) fn type_of_a_literal(&self, node: usize) -> &'static str {
+        let text = self.tree.leaf(node).expect("a literal");
+        // No text of a program has a space before it.
+        match leaf::kind(text) {
+            Kind::Number if self.checked.typed.floats[node] => " Float",
+            Kind::Number => " Int",
+            Kind::String => " String",
+            _ => " Bool",
         }
     }
 
