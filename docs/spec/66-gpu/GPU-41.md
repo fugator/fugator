@@ -665,6 +665,28 @@ Ebenso die Liste, die eine Funktion gibt, die der Operator bekommt:
 1
 ```
 
+Ruft eine Funktion nur sich selbst auf, ruft sie niemand auf, und ein `fn`, den ein Operator gibt, ist damit nicht aufgerufen:
+
+```fuga finding=E-GPU-04@3
+(defop flaeche [(xs (List Int)) (n Int)] -> (Volume Int)
+  (if (= n 0)
+    (generate (vox 2 1 1) (fn [p] (sum (if true xs (range 2)))))
+    (flaeche xs (- n 1))))
+1
+```
+
+```fuga finding=E-GPU-04@1
+(defop mach [(n Int)] -> (Fn [(List Int)] (Volume Int)) (fn [q] (generate (vox n 1 1) (fn [p] (sum (if true q (range 2)))))))
+(let [g (mach 2)] 1)
+```
+
+Passt der Aufruf nicht zu den Parametern, bleibt es bei dem einen Fehler ([[FIND-16]]):
+
+```fuga finding=E-AUFRUF-01@2
+(defop flaeche [(xs (List Int)) (n Int)] -> (Volume Int) (generate (vox n 1 1) (fn [p] (sum xs))))
+(flaeche (range 2))
+```
+
 Ruft das Programm die Funktion auf, zählt nur, was die Aufrufe übergeben, auch bei einem `fn` in einem Operator oder in dem, was ein Operator gibt:
 
 ```fuga clean value=2x1x1[1;1]
@@ -700,6 +722,32 @@ Geht die Funktion an eine Methode, kann diese sie aufrufen. Womit, verfolgt der 
 (instance Wende Int (wende [x f] (f (range 3))))
 (let [f (fn [xs] (generate (vox 2 1 1) (fn [p] (sum (if true xs (range 2))))))]
   (wende 1 f))
+```
+
+Daran ändert ein Aufruf nichts, dem der Prüfer folgt:
+
+```fuga clean open=fn-flow
+(definterface Wende [t] (wende [(x t) (f (Fn [(List Int)] (Volume Int)))] -> (Volume Int)))
+(instance Wende Int (wende [x f] (f [1 2])))
+(let [f (fn [xs] (generate (vox 2 1 1) (fn [p] (sum xs))))]
+  [(f (range 2)) (wende 1 f)])
+```
+
+Ebenso, wenn ein Operator sich mit einer neuen Funktion um die alte selbst aufruft:
+
+```fuga clean open=fn-flow
+(defop kette [(g (Fn [(List Int)] (Volume Int))) (xs (List Int)) (n Int)] -> (Volume Int)
+  (if (= n 0) (g xs) (kette (fn [ys] (g ys)) (append [1] [2]) (- n 1))))
+(kette (fn [q] (generate (vox 2 1 1) (fn [p] (sum q)))) (range 2) 1)
+```
+
+Und was neben dem Parameter eine Methode gibt, weiß er auch dort nicht, wo ein Loch der Aufruf werden kann:
+
+```fuga clean unfinished=4 open=fn-flow
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell (List Int) (hell [x] x))
+(defop f [(xs (List Int))] -> (Volume Int) (let [ys (if true xs (hell [1]))] (generate (vox 2 1 1) (fn [p] (sum ys)))))
+(count [_])
 ```
 
 Was eine Methode gibt, sieht der Prüfer nicht. Ist es eine Liste, hält das Modell an (Kasten `fn-flow` in [[63-transitions]]), denn ihre Länge kann feststehen, wie hier. Dass die Methode die Liste im GPU-Körper anlegt, ist daneben der Fehler aus [[GPU-29]]:
@@ -814,10 +862,12 @@ def lines_unbounded(node, facts, unknown):
         kinds = ways[way].kinds
         if False not in kinds:                           # else a list arrives in one branch that is none for sure
             part = Shape(of_parameters(kinds) or kinds)  # nor is a parameter one that no call gives anything
-            if found.lost(node, part):
+            may_come = part.kinds == of_parameters(kinds) and any(    # nothing calls the function here yet, and what comes into a hole may (FIND-17)
+                may_call(hole) for form in functions_around((*way, node.path)[0], facts) for hole in naming_holes(form, facts))
+            if found.lost(node, ways[way] if may_come else part):
                 not_modelled('fn-flow', f'ob in Zeile {node.line} eine Seq ankommt')
-            if part.kinds == of_parameters(kinds) and any(may_call(hole) for form in functions_around((*way, node.path)[0], facts) for hole in naming_holes(form, facts)):
-                return True                              # nothing calls the function here yet, and what comes into a hole may (FIND-17)
+            if may_come:
+                return True
         return kinds == {True} or UNHEARD.kinds <= kinds
 
     def unbounded(some):
@@ -892,10 +942,15 @@ def loose_lists(facts, unknown):
     return loose
 
 
-def lines_open(node, loose, facts, seen=()):
+def lines_open(node, loose, facts):
     """The lines at which what this node gives on is reported, if a list arrives there of which the checker does not know it."""
-    parts = [e for e in gives_on(node, facts) if e.path not in seen and asked(loose, [e])[1]]
-    return {e.line for e in parts}.union(*(lines_open(e, loose, facts, (*seen, e.path)) for e in parts))
+    found, todo = {}, [node]
+    while todo:
+        for e in gives_on(todo.pop(), facts):
+            if e.path not in found and asked(loose, [e])[1]:
+                found[e.path] = e.line
+                todo.append(e)
+    return set(found.values())
 
 
 def not_of_a_part(lines, node, loose, facts):
