@@ -256,6 +256,15 @@ Ebenso zwei Zellen, die jede für sich zählen, zwei `(entered?)`, die in versch
 (send (+ (z) (z)) -> p)
 ```
 
+```fuga finding=W-HINWEIS-30@6 effects=-,-,2x1[2.0;2.0]->p
+(let [t (+ (prev t 0) 1)
+      k 2
+      r (fill (pixels (prev k 1) 1) 1.0)]
+  (when (> t 1)
+    (let [j 2]
+      (send (+ r (fill (pixels (prev j 1) 1) 1.0)) -> p))))
+```
+
 Das gilt auch, wo der Blick auf das Element eines `for-each` oder auf einen Parameter geht:
 
 ```fuga finding=W-KOSTEN-01@2 ticks=1
@@ -269,13 +278,31 @@ Das gilt auch, wo der Blick auf das Element eines `for-each` oder auf einen Para
 (send (u 2) -> p)
 ```
 
-Auch hinter dem Namen einer Funktion, die ein anderer Operator aufruft:
+Ein `fn` liest dort, wo er steht ([[RAND-02]]): Zwei Aufrufe desselben `fn` geben dieselbe Zahl, zwei `fn` mit demselben Text nicht.
 
-```fuga finding=W-HINWEIS-30@4,W-KOSTEN-02@2,W-KOSTEN-02@3 ticks=1
+```fuga finding=W-HINWEIS-03@2,W-HINWEIS-03@2 ticks=1
+(let [g (fn [x] (fill (pixels (+ x (floor-int (* 3.0 (random 1)))) 1) 1.0))]
+  (send (+ (g 1) (g 1)) -> p))
+```
+
+```fuga finding=W-KOSTEN-02@2,W-KOSTEN-02@3 ticks=1
 (let [g (fn [s x] (+ x (floor-int (* 3.0 (random 1)))))
       r (fill (pixels (fold 0 [1 2] g) 1) 1.0)
       s (fill (pixels (fold 0 [1 2] g) 1) 1.0)]
   (send (+ r s) -> p))
+```
+
+```fuga finding=W-KOSTEN-02@3,W-KOSTEN-02@4,W-HINWEIS-30@5 ticks=1
+(let [g (fn [s x] (+ x (floor-int (* 3.0 (random 1)))))
+      h (fn [s x] (+ x (floor-int (* 3.0 (random 1)))))
+      r (fill (pixels (fold 0 [1 2] g) 1) 1.0)
+      s (fill (pixels (fold 0 [1 2] h) 1) 1.0)]
+  (send (+ r s) -> p))
+```
+
+```fuga finding=W-HINWEIS-03@1,W-HINWEIS-30@2 ticks=1
+(defop h [] -> Int (let [g (fn [x] (+ x (floor-int (* 3.0 (random 1)))))] (g 1)))
+(send (+ (fill (pixels (h) 1) 1.0) (fill (pixels (h) 1) 1.0)) -> p)
 ```
 
 ```fuga clean ticks=1
@@ -454,6 +481,13 @@ Das gilt auch hinter einem Aufruf und hinter einem Blick zurück:
   s)
 ```
 
+```fuga finding=W-KOSTEN-02@2,W-HINWEIS-30@3 value=2x1[2.0;2.0],_
+(defop g [(s Int) (x Int)] -> Int (+ x (floor-int (* 60.0 (seconds now)))))
+(let [a (fill (pixels (fold 0 [1 2] g) 1) 1.0)
+      s (+ (prev s a) a)]
+  s)
+```
+
 Ein Bild von außen und eine Kamera behalten ihre Größe, und eine Rückkopplung darüber ist kein Grund für einen Hinweis; zwei Bilder können verschieden groß sein:
 
 ```fuga clean ticks=1
@@ -589,6 +623,12 @@ Steht ein Loch in der Größe oder statt des Operators, der sie rechnet, zeigt d
 ```fuga finding=W-HINWEIS-30@3 value=_ unfinished=2
 (let [r (fill (pixels 1 1) 1.0)
       s (if (> 1 2) _ (fill (pixels 2 1) 1.0))]
+  (send (+ r s) -> p))
+```
+
+```fuga finding=W-HINWEIS-30@3 value=_ unfinished=2
+(let [r (fill (pixels 1 1) 1.0)
+      s (if (> 1 2) (fill (pixels _ 1) 1.0) (fill (pixels 2 1) 1.0))]
   (send (+ r s) -> p))
 ```
 
