@@ -327,8 +327,8 @@ pub enum Told {
     Refused { line: String, reason: String },
     /// How it is with a device from now on.
     Device { name: String, state: State },
-    /// What a device delivered in this tick of `show`, or that it went or came back, or how the clock of the computer
-    /// stood, as [`Told::Took`] says it of a line.
+    /// What a device delivered in this tick of `show`, that it went or came back, how the clock of the computer stood, or
+    /// that a picture was not there yet when a tick read it, as [`Told::Took`] says it of a line.
     Heard { at: u64, after: usize, line: String },
     /// The program takes nothing of a message for a device, for this reason. Of each address this is told once.
     Missed {
@@ -585,6 +585,12 @@ impl Stage<'_, '_, '_> {
         });
     }
 
+    fn begins_now(&mut self) {
+        let now = Instant::now();
+        self.begun = Some(now);
+        self.disk.show.begins(now);
+    }
+
     /// The lines that have come in until this moment; none after a problem, or behind the last one.
     fn lines_until(&mut self, begins: Instant) -> Option<Vec<Incoming>> {
         let left = || begins.saturating_duration_since(Instant::now());
@@ -632,7 +638,7 @@ impl Host for Stage<'_, '_, '_> {
         self.tell_all(told);
         if is_first {
             // To open them takes a while, and the first tick is not to be late for that.
-            self.begun = Some(Instant::now());
+            self.begins_now();
         }
         self.screen.is_of_a_version_before = true;
     }
@@ -645,7 +651,7 @@ impl Host for Stage<'_, '_, '_> {
         let loaded = self.disk.loaded(waits)?;
         if waits {
             // The show begins once everything is there.
-            self.begun = Some(Instant::now());
+            self.begins_now();
         }
         Some(loaded)
     }
@@ -717,6 +723,11 @@ impl Host for Stage<'_, '_, '_> {
                 reason: reason.to_string(),
             },
         });
+    }
+
+    fn lacks(&mut self, k: u64, line: &str) {
+        let (at, after, line) = (k, self.ticks, line.to_string());
+        let _ = self.tell(Told::Heard { at, after, line });
     }
 
     fn passes_by(&mut self, device: &str, message: &Message) {
