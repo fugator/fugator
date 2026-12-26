@@ -140,7 +140,7 @@ Sagt erst der Aufruf eines `fn`, was in dem Paar steht, fragt der Prüfer noch e
 (let [f (fn [x] (hash (pair x 1)))] (= (f 2) (hash 2 1)))
 ```
 
-In einem GPU-Körper zählt ein Wert auf der GPU auch als Teil eines Paars wie sein Texel ([[GPU-79]]), ausgeschrieben und hinter einem `fn`; auf der obersten Ebene nicht:
+In einem GPU-Körper zählt ein Wert auf der GPU auch als Teil eines Paars wie sein Texel ([[GPU-79]]), ausgeschrieben, hinter einem `fn` und auch, wenn das ganze Paar von außen kommt; auf der obersten Ebene nicht:
 
 ```fuga clean value=2x1[0.9058013558387756;0.9058013558387756] size=2x1
 (let [s (sum (generate (pixels 2 1) (fn [p] 1.0)))]
@@ -152,9 +152,24 @@ In einem GPU-Körper zählt ein Wert auf der GPU auch als Teil eines Paars wie s
   (f (sum (generate (pixels 2 1) (fn [p] 1.0)))))
 ```
 
+```fuga clean value=2x1[0.9058013558387756;0.9058013558387756] size=2x1
+(let [q (pair (sum (generate (pixels 2 1) (fn [p] 1.0))) 1)]
+  (generate (rel 1.0) (fn [p] (hash-float q))))
+```
+
+```fuga clean value=2x1[0.9058013558387756;0.9058013558387756] size=2x1
+(let [f (fn [q] (generate (rel 1.0) (fn [p] (hash-float q.second))))]
+  (f (pair 2 (pair (sum (generate (pixels 2 1) (fn [p] 1.0))) 1))))
+```
+
 ```fuga finding=E-TYP-09@2 size=2x1
 (let [s (sum (generate (pixels 2 1) (fn [p] 1.0)))]
   (hash-float (pair s 1)))
+```
+
+```fuga finding=E-TYP-09@2 size=2x1
+(let [f (fn [q] (hash-float q))]
+  (f (pair (sum (generate (pixels 2 1) (fn [p] 1.0))) 1)))
 ```
 
 Ein Wert auf der GPU bleibt auch als Teil eines Paars oder einer Map dort, wenn `main` ihn sendet ([[RASTER-93]]):

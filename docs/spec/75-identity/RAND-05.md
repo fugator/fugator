@@ -136,7 +136,7 @@ def hash_typed(head, node, t, least):
         if not isinstance(inside, Var) and not has('Hash', whole, node, t):
             text = f'{head} mit {show_type(whole)}'
             if has('Hash', inside, node, t):
-                t.sides.append((t.origin(item), text, 'E-TYP-09'))       # only on the top level it is one (GPU-79)
+                t.sides.append((item, text, 'E-TYP-09'))       # only on the top level it is one (GPU-79)
             else:
                 t.report('E-TYP-09', t.origin(item).line, text)
                 t.give_up(a)                              # TYPE-20
