@@ -140,6 +140,13 @@ def types_given(t, heads):
 HANGS = 'an dem Typ dessen, was main sendet, ein Trigger auslöst oder merge gibt, hängt: '
 
 
+def said_by_rules(trees, size=None, notes=()):
+    """What is gathered of the program, with these notes, and the findings of all rules."""
+    facts = gather(trees, notes)
+    facts.size = size
+    return facts, [finding for fn in RULES.values() for finding in fn(facts)]
+
+
 def said_with_types(facts, said, again):
     """The findings of the rules, said, but for one that hangs on the type of what main sends, a trigger fires or merge
     gives: again are the facts of the program with these types, and what the rules find there. Where they say otherwise,

@@ -35,12 +35,6 @@ def check(trees, size=None):
     return sorted(once_a_line(findings), key=lambda f: (f.line, f.code)), list(facts.undetermined)
 
 
-def said_by_rules(trees, size, notes=()):
-    facts = gather(trees, notes)
-    facts.size = size
-    return facts, [finding for fn in RULES.values() for finding in fn(facts)]
-
-
 def check_text(text, size=None):
     if len(versions(text)) > 1:
         written_script(text, ())                          # a script stands in no block with lines ;; === (72-sources)

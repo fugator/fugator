@@ -1226,13 +1226,15 @@ def fits_main(typ, port, old, trees):
     what it says without (typed_readers in 61-ports); and the definitions it names stay."""
     if typ is None or named_definitions(old, show_type(typ)) != named_definitions(trees, show_type(typ)):
         return False
-    facts = facts_of(trees)
+    facts, found = said_by_rules(trees)
     t, reads = typing(facts), facts.notes.get('port-reads', [])
     said = [facts.notes.get('main-port-types', {}).get(port, ANY)]
     for form, line, q, n in sources_named(facts):
         if (q, n) == ('main', port):
             said += [t.types[b.path] for a, b in zip(form.items, form.items[1:]) if text_of(a) == ':init'] if form in reads else [facts.notes['port-types'][form.path, n]]
-    return all(fits(typ, other, t.trail) for other in said) and not differs(t, typed_again(t, {'given-types': {('main', port): whole(typ, t)}}))
+    with_it, found_then = said_by_rules(trees, notes={'given-types': {('main', port): whole(typ, t)}})
+    return (all(fits(typ, other, t.trail) for other in said) and not differs(t, typing(with_it))
+            and {(f.code, f.line) for f in found} == {(f.code, f.line) for f in found_then} and set(with_it.undetermined) <= set(facts.undetermined))
 
 
 SWAPPED = []              # functions(session before, session after) told of a swap that is done (86-devices)
@@ -1445,6 +1447,29 @@ Lässt ein Loch ihn offen, sagt jede Nachricht, die noch wartet, ihren Typ durch
   (send (fold 0 (port main p :read :all) (fn [s x] (if x 10 20))) -> n))
 (send _ -> p)
 (port a n)
+```
+
+Zu dem, was sie mit ihm tun, gehört auch, was erst eine Regel sagt, hier zu einer Liste im GPU-Körper ([[GPU-41]]), und ein Halt, den erst der Typ zeigt:
+
+```fuga finding=W-KOSTEN-01@5 unfinished=4 open=shapes ticks=4
+(send [1] -> p)
+(count (port main p :read :all))
+;; === swap 2
+(send _ -> p)
+(count (for-each [e (port main p :read :all)] (generate (vox 2 1 1) (fn [q] (count e)))))
+```
+
+```fuga finding=W-KOSTEN-01@10 unfinished=8 open=shapes ticks=4
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell (List Int) (hell [x] x))
+(send [1] -> p)
+(count (port main p :read :all))
+;; === swap 2
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell (List Int) (hell [x] x))
+(send _ -> p)
+(count (for-each [x (port main p :read :all)]
+  (let [xs (hell x) bild (generate (vox 2 1 1) (fn [q] (sum xs)))] 1)))
 ```
 
 Ebenso, wo der Typ nur in einem Teil offen ist; hier sind die Elemente der Liste von Typ `Int`:
