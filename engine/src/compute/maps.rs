@@ -8,7 +8,7 @@ use super::Walk;
 use super::cells::Key;
 use super::collections::Loop;
 use super::lists::Asking;
-use crate::column::{Column, Data, Lists, Piece};
+use crate::column::{Column, Data, Lists, Mask, Piece};
 use crate::library::Generic;
 
 impl Walk<'_, '_, '_> {
@@ -17,7 +17,7 @@ impl Walk<'_, '_, '_> {
         &mut self,
         instance: usize,
         items: &[usize],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         self.more_elements(lanes_of(&active).count() * items.len())?;
         for &item in items {
@@ -39,18 +39,15 @@ impl Walk<'_, '_, '_> {
         self.maps_of(lengths, sides, active)
     }
 
-    /// What a call gives that has its arguments, none of which is an event.
+    /// What a call gives that has its arguments, of which only one that is taken for a list may be events.
     pub(super) fn compute_of_pairs(
         &mut self,
         at: Key,
         of: Generic,
         args: &[usize],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let (instance, _) = at;
-        for &arg in args {
-            self.no_events((instance, arg))?;
-        }
         let data = |arg: usize| self.computed((instance, arg)).data.clone();
         match (of, args) {
             (Generic::Pair, &[a, b]) => {
@@ -86,7 +83,7 @@ impl Walk<'_, '_, '_> {
         of: Generic,
         entries: Lists,
         rest: &[Data],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let one_side = |side: usize| match sides_of(&entries) {
             Some(sides) => Lists {
@@ -100,7 +97,10 @@ impl Walk<'_, '_, '_> {
             (Generic::Keys, _) => one_side(0),
             (Generic::Values, _) => one_side(1),
             (_, [key, values @ ..]) => {
-                let there = self.places_of(&entries, key, &active)?;
+                let there = match sides_of(&entries) {
+                    Some([keys, _]) => self.places_of(&entries, keys, key, &active)?,
+                    None => vec![None; active.len()],
+                };
                 if of == Generic::Get {
                     let nothing = Data::joined(&[]);
                     let values = sides_of(&entries).map_or(&nothing, |[_, values]| values);
@@ -120,51 +120,49 @@ impl Walk<'_, '_, '_> {
         Ok(Column::new(Data::List(lists), active))
     }
 
-    /// For each lane where the entry of its map with this key stands among those of all maps, if it has one
-    /// (DATA-12).
-    fn places_of(
+    /// For each lane where the first value that equals this one stands among those of all lists, if its list has one:
+    /// for a map the lists are its entries, and the values their keys (DATA-12, DATA-34).
+    pub(super) fn places_of(
         &mut self,
-        entries: &Lists,
-        keys: &Data,
+        lists: &Lists,
+        held: &Data,
+        wanted: &Data,
         active: &[bool],
     ) -> Result<Vec<Option<usize>>, &'static str> {
         let mut places = vec![None; active.len()];
-        let Some([held, _]) = sides_of(entries) else {
-            return Ok(places);
-        };
-        // Many lanes can have the same map: its keys are looked at once.
+        // Many lanes can have the same list: its values are looked at once.
         let mut numbers = HashMap::new();
-        let mut maps = Vec::new();
+        let mut spans = Vec::new();
         for lane in lanes_of(active) {
-            let span = entries.spans[lane];
+            let span = lists.spans[lane];
             numbers.entry(span).or_insert_with(|| {
-                maps.push(span);
-                maps.len() - 1
+                spans.push(span);
+                spans.len() - 1
             });
         }
         let on = lanes_of(active).count();
-        let count = maps
+        let count = spans
             .iter()
             .fold(on, |all, &(_, length)| all.saturating_add(length));
         self.more_elements(count)?;
-        let pieces = maps.iter().map(|&(begin, length)| (held, begin, length));
-        let pieces = pieces.chain(lanes_of(active).map(|lane| (keys, lane, 1)));
+        let pieces = spans.iter().map(|&(begin, length)| (held, begin, length));
+        let pieces = pieces.chain(lanes_of(active).map(|lane| (wanted, lane, 1)));
         let equal = self.first_equals(&Data::joined(&pieces.collect::<Vec<_>>()))?;
         let mut equal = equal.into_iter();
         let mut met = HashMap::new();
-        for (number, &(begin, length)) in maps.iter().enumerate() {
-            for (place, key) in (begin..begin + length).zip(equal.by_ref()) {
-                met.insert((number, key), place);
+        for (number, &(begin, length)) in spans.iter().enumerate() {
+            for (place, value) in (begin..begin + length).zip(equal.by_ref()) {
+                met.entry((number, value)).or_insert(place);
             }
         }
-        for (lane, key) in lanes_of(active).zip(equal) {
-            places[lane] = met.get(&(numbers[&entries.spans[lane]], key)).copied();
+        for (lane, value) in lanes_of(active).zip(equal) {
+            places[lane] = met.get(&(numbers[&lists.spans[lane]], value)).copied();
         }
         Ok(places)
     }
 
     /// `(from-entries ps)` (DATA-43).
-    fn map_from(&mut self, pairs: &Lists, active: Vec<bool>) -> Result<Column, &'static str> {
+    fn map_from(&mut self, pairs: &Lists, active: Mask) -> Result<Column, &'static str> {
         let length = |(lane, &on): (usize, &bool)| if on { pairs.length(lane) } else { 0 };
         let lengths: Vec<usize> = active.iter().enumerate().map(length).collect();
         let count = lengths.iter().fold(0usize, |all, &n| all.saturating_add(n));
@@ -231,7 +229,7 @@ impl Walk<'_, '_, '_> {
         &mut self,
         mut lengths: Vec<usize>,
         [keys, values]: [Data; 2],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let count: usize = lengths.iter().sum();
         if count == 0 {
@@ -263,14 +261,14 @@ impl Walk<'_, '_, '_> {
     }
 
     /// For each of these keys the first one that equals it.
-    fn first_equals(&mut self, keys: &Data) -> Result<Vec<usize>, &'static str> {
+    pub(super) fn first_equals(&mut self, keys: &Data) -> Result<Vec<usize>, &'static str> {
         self.more_steps(keys.text())?;
         Ok(keys.first_equals())
     }
 }
 
 /// The lanes that compute.
-fn lanes_of(active: &[bool]) -> impl Iterator<Item = usize> + Clone {
+pub(super) fn lanes_of(active: &[bool]) -> impl Iterator<Item = usize> + Clone {
     (0..active.len()).filter(|&lane| active[lane])
 }
 

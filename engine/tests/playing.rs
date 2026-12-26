@@ -657,6 +657,108 @@ fn the_command_records_a_performance() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
+/// ZS-10: a program that reads the wall clock has the one of the computer, in its time zone. That is a line of the
+/// recording, which gives the same run again. `TZ` says the zone to a system that is no Windows.
+#[cfg(unix)]
+#[test]
+fn the_command_sets_the_wall_clock_as_the_computer_has_it() {
+    let folder = folder("clock");
+    let show = folder.join("show.fuga");
+    std::fs::write(
+        &show,
+        "(let [t wall-clock] (send t.date -> day) (send t.time.hour -> hour) t)",
+    )
+    .unwrap();
+    let performed = |name: &str, zone: &str, lines: &str| {
+        let record = folder.join(name);
+        let [show, record] = [&show, &record].map(|path| path.to_str().unwrap());
+        let mut command = Command::new(env!("CARGO_BIN_EXE_fugator"));
+        let command = command.args(["play", show, "--ticks", "6", "--record", record]);
+        let command = command.env("TZ", zone).stdin(Stdio::piped());
+        let mut child = command.stdout(Stdio::piped()).spawn().unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(lines.as_bytes()).unwrap();
+        drop(stdin);
+        let played = child.wait_with_output().unwrap();
+        assert!(played.status.success(), "{zone}: {played:?}");
+        let run = fugator(&["run", record, "--ticks", "6"], "");
+        assert_eq!(text(&run.stdout), text(&played.stdout), "{zone}");
+        assert_eq!(text(&run.stdout).lines().count(), 6);
+        std::fs::read_to_string(record).unwrap()
+    };
+    for (k, (zone, ahead, changes)) in [
+        ("UTC0", "+00:00", false),
+        ("", "+00:00", false),
+        ("<+0530>-5:30", "+05:30", false),
+        ("<-03>3<-02>,M3.5.0/-2,M10.5.0/-1", "", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let recording = performed(&format!("{k}.fuga"), zone, "");
+        let mut lines = recording.lines().filter(|line| line.starts_with(";; @ "));
+        let first = lines.next().unwrap();
+        assert!(first.starts_with(";; @ 0 wall-clock 2"), "{recording}");
+        assert!(changes || first.ends_with(ahead), "{recording}");
+        assert_eq!(first.contains(", "), changes, "{recording}");
+    }
+    // Whoever sets the clock has it from then on.
+    let own = "wall-clock 2001-02-03T04:05:06+07:00";
+    let recording = performed("own.fuga", "UTC0", own);
+    assert!(recording.trim_end().ends_with(own), "{recording}");
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// A program that has no wall clock, or means something else by its name, is told nothing of it.
+#[test]
+fn only_a_program_that_reads_the_wall_clock_has_it() {
+    for (text, lines) in [
+        (COUNTS, 0),
+        ("(Control wall-clock :default 0.5)\n(control wall-clock)", 0),
+        ("(Control start :default 0.5)\nwall-clock.date", 1),
+        ("(defop second [(t WallTime)] -> Int 7)\n1", 1),
+    ] {
+        let (told, result) = performed(text, 3, &[], |_| Ok(()));
+        assert_eq!(result, Ok(()));
+        let heard = |(of, _): &&(Told, Duration)| matches!(of, Told::Heard { at: 0, after: 0, line } if line.starts_with("wall-clock "));
+        assert_eq!(told.iter().filter(heard).count(), lines, "{text}: {told:?}");
+        let is_refused = |(of, _): &(Told, Duration)| matches!(of, Told::Refused { .. });
+        assert!(!told.iter().any(is_refused), "{text}: {told:?}");
+    }
+}
+
+/// A line that someone types calls what a module defines by the name of that module, whichever is the last one, and
+/// the recording gives the same again (ZS-10).
+#[test]
+fn the_command_reads_a_line_with_the_names_of_the_modules() {
+    let folder = folder("modules");
+    let write = |name: &str, text: &str| {
+        let path = folder.join(name);
+        std::fs::write(&path, text).unwrap();
+        path.to_str().unwrap().to_string()
+    };
+    let show = write(
+        "show.fuga",
+        "(module show)\n(use b c)\n(Control k :default 0.0)\n(defop halb [] -> Float 0.5)\n(+ (control k) (viertel))",
+    );
+    let b = write("b.fuga", "(module b)\n(defop viertel [] -> Float 0.25)");
+    let c = write("c.fuga", "(module c)");
+    let record = folder.join("recording.fuga");
+    let record = record.to_str().unwrap();
+    let args = ["play", &show, &b, &c, "--ticks", "10", "--record", record];
+    let played = fugator(
+        &args,
+        "k (b/viertel)\nk (viertel)\nk (+ (show/halb) (b/viertel))\n",
+    );
+    assert!(played.status.success(), "{played:?}");
+    let told = text(&played.stderr);
+    let refused = told.lines().filter(|line| line.starts_with("refused"));
+    assert_eq!(refused.count(), 1, "{told}");
+    let run = fugator(&["run", record, "--ticks", "10"], "");
+    assert_eq!(text(&run.stdout), text(&played.stdout));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
 /// As data, one line for each thing that is told.
 #[test]
 fn the_command_tells_a_performance_as_data() {

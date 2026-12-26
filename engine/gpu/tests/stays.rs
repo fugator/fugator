@@ -35,7 +35,9 @@ const STAY: &[&str] = &[
     "(let [s (every-when (= (mod t 3) 1) (+ r 1.0))] (- r s))",
     "(let [s (reset-when (= (mod t 3) 0) (let [u (+ (prev u r) 1.0)] u))] (- s r))",
     // In records and lists, whose fields are of more than one kind.
-    "(let [s (prev n (Two :a r :b (+ r 1.0))) n (Two :a (* 0.5 s.b) :b (+ s.a r))] (- n.a n.b))",
+    "(let [s (prev n (Two :a r :b (+ r 1.0)))
+           n (Two :a (* 0.5 s.b) :b (generate (vox 4 3 1) (fn [p] (+ (texel s.a p.px) (texel r p.px)))))]
+       (generate (vox 4 3 1) (fn [p] (- (texel n.a p.px) (texel n.b p.px)))))",
     "(let [v (generate (vox 4 3 1) (fn [p] (vec3 p.uvw.x h (texel r p.px)))) w (prev v v)] (+ v.z w.y))",
     "(let [v (generate (vox 4 3 1) (fn [p] (Of :n (+ p.px.x t) :b (< p.uvw.x 0.5) :x (texel r p.px))))
            w (prev v v)]
@@ -69,8 +71,7 @@ const STAY: &[&str] = &[
     "(* r (/ 1.0 (- h 3.0)))",
 ];
 
-/// Two bodies, the second one swapped in for two ticks (kern.md section 8). A cell with a raster would stop
-/// the swap (`gpu-state`).
+/// Two bodies, the second one swapped in for two ticks (kern.md section 8).
 const SWAPPED: &[[&str; 2]] = &[
     ["(+ r 1.0)", "(- r 1.0)"],
     [
@@ -85,6 +86,23 @@ const SWAPPED: &[[&str; 2]] = &[
     [
         "(for-each [i (range 5)] (+ r (float i)))",
         "(for-each [i (range 2)] (- r (float i)))",
+    ],
+    // A raster in a cell goes along, by its name or by its content (SWAP-60), and into other kernels.
+    [
+        "(let [s (+ (* 0.5 (prev s r)) r)] s)",
+        "(let [s (+ (* 0.5 (prev s r)) r)] (* 3.0 s))",
+    ],
+    [
+        "(let [s (+ (* 0.5 (prev s r)) r)] s)",
+        "(let [u (+ (* 0.5 (prev u r)) r)] (+ u (sum u)))",
+    ],
+    [
+        "(for-each [i (range 3)] (let [s (+ (prev s r) (float i))] s))",
+        "(for-each [i (range 4)] (let [u (+ (prev u r) (float i))] (- u r)))",
+    ],
+    [
+        "(let [m (readback (mean r :else 0.0) 1.0 :delay 3)] (+ r m))",
+        "(let [m (readback (mean r :else 0.0) 1.0 :delay 2)] (* r m))",
     ],
 ];
 

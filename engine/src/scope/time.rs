@@ -6,7 +6,6 @@ use crate::civil::{self, Dated, Language};
 use crate::collection::Operation;
 use crate::effect::SIGNATURES;
 use crate::leaf::{self, Kind};
-use crate::part;
 use crate::read::Tree;
 use crate::time::{Moment, Timed};
 
@@ -49,16 +48,13 @@ impl<'a> Walk<'_, 'a> {
     /// names mean, which goes well only where they have none.
     pub(super) fn format_time_form(&mut self, node: usize, children: &[usize], context: Context) {
         let Some((args, options)) = self.tree.options_apart(&children[1..]) else {
-            return self.nobody_knows(node, SIGNATURES);
+            return self.nobody_knows_its_type(node, SIGNATURES);
         };
         let mut lang = None;
         for (word, value) in options {
             match self.leaf(word) {
                 Some(":lang") => lang = Some(value),
-                _ if (args.iter()).all(|&arg| self.leaf(arg).is_some_and(leaf::is_value)) => {
-                    self.open_at(node, SIGNATURES);
-                }
-                _ => return self.is_lacking(node, part::FAULT),
+                _ => return self.nobody_knows_its_type(node, SIGNATURES),
             }
         }
         let string = |of: usize| {

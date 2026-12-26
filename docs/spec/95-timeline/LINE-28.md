@@ -175,12 +175,19 @@ def named_part(node, facts):
     return len(node.items) > 1 and text_of(node.items[1]) in readable(node.items[0].text, facts)
 
 
+def still_named(node, facts):
+    """May a hole in the Timeline this form names become the part it reads: a whole entry, or the name of one (FIND-17)?"""
+    name, part = named_in(node)
+    tree = timeline_named(name, facts.top) if part else None
+    return tree is not None and (any(map(is_blank, tree.items[2:])) or f'{name}._' in readable(node.items[0].text, facts))
+
+
 @rule('LINE-28')
 def no_part_to_read(facts):
     for node in facts.notes.get('timeline-reads', []):
         head, said = node.items[0].text, text_of(node.items[1]) if len(node.items) > 1 else 'nichts'
-        if said != '_' and not named_part(node, facts) and not from_outside(node, said, facts):
-            there = ', '.join(readable(head, facts))
+        if said != '_' and not named_part(node, facts) and not still_named(node, facts) and not from_outside(node, said, facts):
+            there = ', '.join(name for name in readable(head, facts) if not name.endswith('._'))
             yield Finding('E-TIMELINE-02', node.line, f'{said} ist kein Teil, den {head} lesen kann' + (f'; das geht mit {there}' if there else ''))
 
 

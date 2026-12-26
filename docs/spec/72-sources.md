@@ -15,7 +15,7 @@ needs:
 
 Was ein Programm von außen liest: die Ausgänge eines Geräts, die Controls und Trigger der Island `show` und was die Show mit `Send` an einen Eingang ohne `:from` schickt. Die Sätze stehen in [[ADR-0090]]; wie ein Beispiel die Außenwelt schreibt, sagt [[ADR-0091]].
 
-Im Modell geschieht außerhalb der Islands nur, was das Drehbuch eines Beispiels schreibt: was ein Gerät liefert, wohin ein Fader geht, was `show` an einen Eingang schickt und wann ein Trigger auslöst. Was es nicht schreibt, geschieht nicht ([[ADR-0090]], F5). Cues, Presets und Bindings rechnet das Modell nicht; ein Drehbuch schreibt, was ein Cue tut, als Zeile für einen Fader oder einen Eingang.
+Im Modell geschieht außerhalb der Islands nur, was das Drehbuch eines Beispiels schreibt: was ein Gerät liefert, wohin ein Fader geht, was `show` an einen Eingang schickt und wann ein Trigger auslöst. Was es nicht schreibt, geschieht nicht ([[ADR-0090]], F5). Was Presets, Cue-Listen und die Belegung des Pults daraus machen, rechnet [[99-cues]]; das Drehbuch schreibt dann nur noch, wann jemand drückt oder dreht.
 
 ## Geräte
 
@@ -411,6 +411,43 @@ Was sie aufruft, rechnet das Modell mit:
 
 ![[SRC-13]]
 
+![[SRC-34]]
+
+Was ein Startwert ist, der endlich sein muss, und welche Literale darin stehen, sagt [[FINITE-19]]; die Funktionen stehen hier, weil sie Köpfe, Leser und Controls lesen:
+
+```python
+BUILDERS = {'list', 'vec2', 'vec3', 'rgb', 'rgba', 'Some', 'Ok', 'Err', 'pair', 'pose', 'camera', 'curve', 'mesh', 'anim'}    # what makes a value of the values one writes in it, beside records and enums
+
+
+def written_starts(facts):
+    """The start values a program writes for what refuses a number that is not finite: of a prev and a readback, except in
+    what only islands with :nan-guard false compute (ISLAND-43), and what counts like one (FINITE-18)."""
+    heads = island_heads(facts.top)
+    off = {name for name, head in heads.items() if takes_everything(head)}
+    places = {name: reached(paths, facts) for name, paths in island_bodies(facts.top, facts).items()} if off else {}
+
+    def without_guard(place):
+        users = {name for name, inside in places.items() if any(lies_in(place, p) for p in inside)}
+        return bool(users) and users <= off
+    return ([p.start for p in facts.notes.get('prevs', []) if p.start is not None and not without_guard(p.place)]
+            + reader_inits(facts)
+            + [e.get(':init') for head in heads.values() for side in (':in', ':out') for e in entries(head, side) if e.get(':init')]
+            + [value for kind, word in (('controls', ':default'), ('stored', ':else')) for node in facts.notes.get(kind, [])
+               if (value := option(read_parts(node, 1)[1], word)) is not None])
+
+
+def endless_in(node, facts):
+    """The literals that round to infinity in a start value: itself, or a component, a field or an element of what it builds."""
+    if is_number(node):
+        if math.isinf(as_float(node) if '.' not in node.text else number_of(node)) and final_type(node, typing(facts)) == FLOAT:
+            yield node
+    elif isinstance(node, Seq):
+        head = node.items[0].text if is_call(node) else None
+        if node.open in '[{' or built_in(node, facts) in BUILDERS | set(LIBRARY_RECORDS) or head in defined_in(facts).records or head in defined_in(facts).cases:
+            for item in node.items[node.open == '(':]:
+                yield from endless_in(item, facts)
+```
+
 ![[SRC-14]]
 
 ![[SRC-15]]
@@ -443,7 +480,7 @@ def control_value(islands, declared, k):
     name, pairs = declared.items[1].text, read_parts(declared, 1)[1]
     default, bounds, slew = (option(pairs, word) for word in OPTIONS[:3])
     turn = turn_of(islands, 'show', k, ())
-    start = None if default is None else tried(once, islands, default, turn)
+    start = None if default is None else tried(lambda: as_start(once(islands, default, turn)))
     f = fader_of(islands, name, k, start)
     if f is None:
         return None
@@ -461,11 +498,24 @@ def control_value(islands, declared, k):
     return slewed(slew_from(islands, name, start), f, step_of(lo, hi, once(islands, slew, turn)))
 
 
+def lines_sent(islands, k):
+    """What the lines of the script for tick k let show send, in their order (SRC-08, SRC-19)."""
+    return [sent for line in islands.script if line.k == k for sent in line_sent(line)]
+
+
+def line_sent(line):
+    """(port, value) for a line that sends an event of a trigger or a value for an input without :from."""
+    return [(line.port, UNIT if line.kind == 'trigger' else line.value)] if line.kind in ('trigger', 'island') else []
+
+
+LINES_SENT = [lines_sent]  # the function(islands, k) that gives what show sends in tick k beside its controls, asked first (99-cues)
+
+
 def show_sends(islands, k):
     """What show sends in tick k (PORT-24): each control whose value changes, in the order of the declarations; then
     what the script lets it send in this tick, in the order of its lines: an event of a trigger (SRC-19), a value for
     an input without :from (SRC-08)."""
-    sent = []
+    more, sent = LINES_SENT[0](islands, k), []
     for declared in islands.controls:
         name = declared.items[1].text
         value = tried(control_value, islands, declared, k)
@@ -474,10 +524,7 @@ def show_sends(islands, k):
         if not same_value(islands.shown.get(name), value):
             sent.append((name, value))
         islands.shown[name] = value
-    for line in islands.script:
-        if line.k == k and line.kind in ('trigger', 'island'):
-            sent.append((line.port, UNIT if line.kind == 'trigger' else line.value))
-    return sent
+    return sent + more
 
 
 def same_value(before, value):
@@ -567,9 +614,11 @@ Wie ein Beispiel ein Drehbuch schreibt, sagt [[ADR-0091]] (T1); für Fuga ist je
 | `;; @ k i p v` | `show` schickt `v` an den Eingang `p` der Island `i`, der kein `:from` hat |
 | `;; @ k c v` | der Fader des Controls `c` steht ab Tick `k` auf `v` |
 | `;; @ k t` | der Trigger `t` löst in Tick `k` aus |
+| `;; @ k (Go l)`, `;; @ k (Go l :cue c)`, `;; @ k (Panic)` | jemand löst in Tick `k` diese Aktion aus ([[99-cues]]) |
+| `;; @ k b (key :space)`, `;; @ k b (midi-cc 1) v` | an der Belegung `b` drückt jemand diese Taste, oder dieser Regler geht auf `v` zwischen 0 und 1 ([[99-cues]]) |
 | `;; @ k wall-clock z` | die Wanduhr steht in Tick `k` auf `z`; hinter Kommas folgen die Umstellungen ihrer Zone ([[74-time]]) |
 
-`v` ist ein Ausdruck in Fuga, umgebungsfrei wie ein `:init` ([[PORT-22]]), mit den Definitionen des Programms; das Modell rechnet ihn, wenn der Lauf beginnt. Zeilen mit demselben `k` gelten in der Folge, in der sie stehen. Eine Zeile, die mit `;; @` beginnt und nicht so geschrieben ist, ein Wort, das kein Gerät, keine Island, kein Control und kein Trigger des Programms ist, ein Ausgang, den das Gerät nicht hat, ein Eingang, den die Island nicht hat, ein Wert, der nicht genau ein Ausdruck ist, und ein Drehbuch in einem Block mit Trennzeilen ([[ADR-0076]]) lehnt das Werkzeug ab, wie die Trennzeilen eine falsch geschriebene ablehnen. Was die Show mit `Send` an einen Eingang mit `:from` schickt, prüft das Paket der Show-Engine (P2 in [[ADR-0090]]); dort hält der Lauf am Kasten `show-engine` in [[63-transitions]] an.
+`v` ist ein Ausdruck in Fuga, umgebungsfrei wie ein `:init` ([[PORT-22]]), mit den Definitionen des Programms; das Modell rechnet ihn, wenn der Lauf beginnt. Zeilen mit demselben `k` gelten in der Folge, in der sie stehen. Eine Zeile, die mit `;; @` beginnt und nicht so geschrieben ist, ein Wort, das kein Gerät, keine Island, kein Control, kein Trigger und keine Belegung des Programms ist, ein Ausgang, den das Gerät nicht hat, ein Eingang, den die Island nicht hat, ein Wert, der nicht genau ein Ausdruck ist, und ein Drehbuch in einem Block mit Trennzeilen ([[ADR-0076]]) lehnt das Werkzeug ab, wie die Trennzeilen eine falsch geschriebene ablehnen. An einem Eingang mit `:from` ist `Send` ein Fehler ([[CUE-38]]); eine Zeile für ihn hält den Lauf am Kasten `show-engine` in [[63-transitions]] an.
 
 ```python
 SCRIPT = ';; @'
@@ -586,12 +635,16 @@ class ScriptLine:
     value: object = None  # what the run computed of it
 
 
+SCRIPT_KINDS = {}         # head of a declaration -> function(its tree, the rest of a line that names it) -> the value of the line; ValueError where it is not written so (99-cues)
+
+
 def script_words(trees):
     """What a word of a line names: each device, island, control and trigger of the program by its name."""
     words = {}
     for t in trees:
         if is_call(t) and len(t.items) > 1 and is_name(t.items[1]):
-            kind = 'device' if t.items[0].text in DEVICES else {'defisland': 'island', 'Control': 'control', 'Trigger': 'trigger'}.get(t.items[0].text)
+            head = t.items[0].text
+            kind = 'device' if head in DEVICES else head if head in SCRIPT_KINDS else {'defisland': 'island', 'Control': 'control', 'Trigger': 'trigger'}.get(head)
             if kind is not None:
                 words.setdefault(t.items[1].text, (kind, t))
     return words
@@ -626,6 +679,11 @@ def script_line(n, line, words, before):
         if rest.strip():
             raise wrong
         return ScriptLine(k, n, kind, word, word, None)
+    if kind in SCRIPT_KINDS:
+        try:
+            return ScriptLine(k, n, kind, word, word, None, SCRIPT_KINDS[kind](tree, rest.strip()))
+        except ValueError as why:
+            raise ValueError(f'Zeile {n}: {why}') from None
     port = None
     if kind in ('device', 'island'):
         port, _, rest = rest.strip().partition(' ')
@@ -763,7 +821,7 @@ def begin_script(islands, text):
     own = set(checked(tuple(islands.trees) + (behind(islands.trees, read('0')[0]),))[0].undetermined) if script else set()
     for line in script:
         if line.kind == 'control' and float_at(islands, line.word, line.written):
-            line.value = as_float(line.written)
+            line.value = finite_in_script(line, as_float(line.written))
         elif line.written is not None:
             line.value = script_value(islands, line, own)
         if line.kind in SCRIPT_WORDS:
@@ -887,7 +945,14 @@ def script_value(islands, line, own):
     said_now = tried(evaluate, trees[-1].items[1], defined_env(islands.trees), Run({}, {}, types=types_of(trees), island=turn_of(islands, 'show', line.k, ())))
     if isinstance(said_now, NoValue):
         raise ValueError(f'{said} hat keinen Wert und ist kein Wert des Drehbuchs')
-    return said_now
+    return finite_in_script(line, said_now)
+
+
+def finite_in_script(line, value):
+    """A value of the script, which the tool refuses where a number in it is not finite (SRC-33)."""
+    if not GUARD['finite'](value):
+        raise ValueError(f'Zeile {line.line}: {text_of(line.written)} ist nicht endlich und kein Wert des Drehbuchs')
+    return value
 
 
 def behind(trees, value):
@@ -1057,18 +1122,20 @@ Was der Prüfer im Programm selbst offen lässt, hält an keinem Wert des Drehbu
 [0.0, 0.5]
 ```
 
-Einen Wert, der nicht endlich ist, gibt das Drehbuch nicht (Z7 in [[ADR-0090]]): Wo ein Literal zu Unendlich gerundet wird ([[NUM-10]]) oder eine Rechnung keinen endlichen Wert gibt, hält das Modell an (Kasten `non-finite` in [[20-expressions]]):
+Einen Wert, der nicht endlich ist, gibt das Drehbuch nicht (Z7 in [[ADR-0090]], [[SRC-33]]), gleich ob ein Literal zu Unendlich gerundet wird ([[NUM-10]]) oder eine Rechnung keinen endlichen Wert gibt:
 
 ```pycon
 >>> island_values('(Control c :default 0.0)\n(control c)\n;; @ 1 c 340282356779733661637539395458142568448.0', 'main', 2)
 Traceback (most recent call last):
     ...
-NotModelled: non-finite: das Literal 340282356779733661637539395458142568448.0 wird zu Unendlich gerundet
+ValueError: Zeile 3: 340282356779733661637539395458142568448.0 ist nicht endlich und kein Wert des Drehbuchs
 >>> island_values('(Control c :default 0.0)\n(control c)\n;; @ 1 c (/ 1.0 0.0)', 'main', 2)
 Traceback (most recent call last):
     ...
-NotModelled: non-finite: / mit 1.0 und 0.0
+ValueError: Zeile 3: (/ 1.0 0.0) ist nicht endlich und kein Wert des Drehbuchs
 ```
+
+![[SRC-33]]
 
 Ein Fader, der einen Wert eines anderen Typs hat als der `:default`, hält an, auch wo sich der Typ erst in einem `Option` unterscheidet:
 
@@ -1092,7 +1159,7 @@ Wo das Modell die Werte eines Typs nicht kennt ([[PORT-17]]), hier `Keyword`, z�
 ;; @ 2 c :blau
 ```
 
-Ein Eingang mit `:from` bekommt nichts aus dem Drehbuch:
+Ein Eingang mit `:from` bekommt nichts aus dem Drehbuch; was dort eine Zeile hieße, sagt kein Satz:
 
 ```fuga open=show-engine
 (defisland a :tick 60 :out [(x Int :init 0)] (send 1 -> x))

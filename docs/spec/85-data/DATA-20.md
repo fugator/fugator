@@ -45,7 +45,7 @@ def sorted_by(xs, keys):
     out = []
     for x, k in zip(xs, keys):
         place = len(out)
-        while place and is_less(k, out[place - 1][1]):
+        while place and before(k, out[place - 1][1]):
             place -= 1
         out.insert(place, (x, k))
     return Items(x for x, k in out)

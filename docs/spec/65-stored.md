@@ -198,6 +198,8 @@ Den Namen einer Deklaration, der eine Angabe fehlt, nennt `(stored x)` trotzdem;
 
 ![[STORE-20]]
 
+![[STORE-32]]
+
 ## Ein `:else`, das umgebungsfrei ist
 
 Den Ausdruck hinter `:else` rechnet das Modell, wenn ein Lauf beginnt und nichts vorhanden ist ([[STORE-16]]). Er muss umgebungsfrei sein ([[PURE-21]]): Er liest nichts, auch kein anderes `Stored`, und hat keinen Zustand (P14 im Dokument des Pakets, [[ADR-0074]]). Die Orte, die das verletzen, kennt `environment_places` ([[61-ports]]); `stored` zählt dort zu dem, was liest ([[PORT-22]]).
@@ -329,6 +331,7 @@ def restart(s, trees, confirm):
     again.size = s.size
     again.islands.computed = s.islands.computed
     again.islands.forced = s.islands.forced              # what waits runs on; in an island that begins anew every body runs first anyway
+    again.islands.went = {port: value for port, value in s.islands.went.items() if port[0] in carried}
     for note in RESUMED:
         note(s.islands, again.islands, carried)
     for n, k in again.done.items():

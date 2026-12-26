@@ -456,6 +456,46 @@ def passed(call, defop):
 METHOD_CALLS = []         # functions(facts) -> [(call, the methods it may run)] for the calls of methods (59-interfaces)
 
 
+def uses_behind(head, facts):
+    """The use of a name at the head of a call and, where a let binds that name to another one, the use of that one, and so on."""
+    if 'standing' not in facts.notes:
+        facts.notes['standing'] = {value_place(u.path, facts): u for u in facts.uses}       # the name that gives a place its value
+    standing, uses = facts.notes['standing'], [head]
+    for use in uses:
+        bound = [b.place + (1, 2 * b.index + 1) for frame in facts.notes.get('lets', []) for b in frame.bindings if b is use.binding]
+        uses += [standing[place] for place in bound if place in standing and standing[place] not in uses]
+    return uses
+
+
+def meant_by(head, facts):
+    """The defop or the fn that the name at the head of a call stands for, also a second name; None where it is something else."""
+    last = uses_behind(head, facts)[-1].binding
+    fns = [fn for fn, owner in facts.notes.get('fns', []) if last is not None and let_binding(value_place(fn.path, facts), facts) is last]
+    return fns[0] if fns else meant_operators(facts).get(id(last))
+
+
+def named_calls(facts):
+    """The calls of a defop under any name: (call, the defop)."""
+    return [(call, form) for call, head in facts.notes.get('calls', []) for form in [meant_by(head, facts)] if form is not None and form.items[0].text == 'defop']
+
+
+def operators_written(facts):
+    """The defops and the methods of the instances, each as its form."""
+    return [node for node, b in facts.notes.get('defops', [])] + [m for node in facts.notes.get('instance-forms', []) for m in node.items[3:]]
+
+
+def forms_run(call, facts):
+    """The defop, the fn or the methods whose body this call may run, under any name; none where it calls anything else."""
+    form = next((meant_by(head, facts) for c, head in facts.notes.get('calls', []) if c is call), None)
+    return [form] if form is not None else [m for find in METHOD_CALLS for c, methods in find(facts) if c is call for m in methods]
+
+
+def calls_into(form, facts):
+    """The calls that run the body of this defop, this fn or this method, under any name."""
+    return ([call for call, head in facts.notes.get('calls', []) if meant_by(head, facts) is form]
+            + [call for find in METHOD_CALLS for call, methods in find(facts) if any(form is m for m in methods)])
+
+
 def parameters_given(path, facts):
     """The call that gets the expression at this path as an argument, and the parameter it goes to, where the call is one
     of a defop or of a fn a let binds, or one for each method that the call of a method may run (IFACE-42)."""
@@ -463,13 +503,12 @@ def parameters_given(path, facts):
                            for k, e in enumerate(call.items[1:]) if e.path == path), (None, None, None))
     if call is None:
         return None, []
-    for node, own in facts.notes.get('defops', []):
-        if head.binding is own and param_parts(defop_parts(node)[1]) is not None:
-            name = next((p for p, a in passed(call, node) if a.path == path), None)
-            return call, [b for b in facts.bindings if b.place == node.path and b.name == name and b.index is not None]
-    for node, owner in facts.notes.get('fns', []):
-        if head.binding is not None and let_binding(node.path, facts) is head.binding:
-            return call, [b for b in facts.bindings if b.place == node.path and b.index == at]
+    node = meant_by(head, facts)
+    if node is not None and node.items[0].text == 'defop':
+        name = next((p for p, a in passed(call, node) if a.path == path), None)
+        return call, [b for b in facts.bindings if b.place == node.path and b.name == name and b.index is not None]
+    if node is not None:
+        return call, [b for b in facts.bindings if b.place == node.path and b.index == at]
     forms = [m for find in METHOD_CALLS for c, methods in find(facts) if c.path == call.path for m in methods]
     return call if forms else None, [b for m in forms for b in facts.bindings if b.place == m.path and b.index == at]
 
@@ -493,6 +532,40 @@ def gives_back(path, facts):
 GIVES_BACK.append(gives_back)
 
 
+def not_chosen(path, facts):
+    """May this form call what it gets, or leave it be (FIND-17)? One that is written wrong itself (FIND-12), and a call whose
+    operator is not chosen yet: with a hole at its head, with what is like one, with what such a call gives, or with a name
+    there that a let binds to one of them."""
+    apart = facts.notes.get('apart', {})
+    wrong = [use.path for use in facts.uses if use.name in facts.notes.get('like-holes', ()) and getattr(use.binding, 'index', None) is None]
+    places = [*(hole.path for hole in facts.notes.get('holes', [])), *apart, *wrong]
+    for place in places:
+        named = let_binding(value_place(place, facts), facts)
+        places += [use.path for use in facts.uses if use.binding is named is not None and use.path not in places]
+        if place[1:] and place[-1] == 0 and is_call(node_at(facts, place[:-1])):
+            places.append(place[:-1])                     # nor is what it gives
+    return path in places
+
+
+def functions_around(path, facts):
+    """The fns and the defops that this place stands in."""
+    return [form for form in (node_at(facts, path[:i]) for i in range(1, len(path))) if is_call(form) and form.items[0].text in ('fn', 'defop')]
+
+
+def naming_holes(function, facts):
+    """The holes whose content may name this function: a defop or a method from anywhere, a fn by the name that a let binds to it,
+    in that let."""
+    place = function.path
+    scope = () if function.items[0].text != 'fn' else place[:-2] if let_binding(place, facts) is not None else None
+    return [hole for hole in facts.notes.get('holes', []) if scope is not None and lies_in(hole.path, scope)]
+
+
+def calling_holes(function, facts, through=()):
+    """The holes whose content may call this function (FIND-17) from outside. A hole in one of the functions through which that
+    call would go on calls none of them first."""
+    return [hole for hole in naming_holes(function, facts) if not any(lies_in(hole.path, p) for p in (function.path, *through))]
+
+
 def called_elsewhere(param, facts, between, away, seen=()):
     """The way on which this parameter is called in another context than the body it belongs to, through the names a let
     binds to it and the defops and the fns it is passed on to, as a text; None if there is none. An operator of the
@@ -506,7 +579,7 @@ def called_elsewhere(param, facts, between, away, seen=()):
     calls = {id(head): call for call, head in facts.notes.get('calls', [])}
     for use in uses_of([param], facts):
         for place in way_of(use.path, facts):
-            if let_binding(place, facts) is not None or place == body_end(param, facts):
+            if let_binding(place, facts) is not None or place == body_end(param, facts) or not_chosen(place[:-1], facts):
                 continue
             to, its = parameters_given(place, facts)
             if to is not None and not its:                # a parameter _, or one of a defop whose body the checker does not read
@@ -529,7 +602,7 @@ def hints_at_passing(facts, reads, between):
     names the way."""
     parts = [(fn, fn) for fn, owner in facts.notes.get('fns', [])] + bare_operator_names(facts)
     parts = [(at, what, arrivals(at.path, facts)) for at, part in parts for what in [reads(part)] if what is not None]
-    for call in [call for find in [operator_calls, *METHOD_CALLS] for call, _ in find(facts)] if parts else ():
+    for call in [call for find in [named_calls, *METHOD_CALLS] for call, _ in find(facts)] if parts else ():
         for arg in call.items[1:]:
             params = parameters_given(arg.path, facts)[1]
             ways = [(at, what, called_elsewhere(param, facts, between, away_from(at, call, facts, between)))

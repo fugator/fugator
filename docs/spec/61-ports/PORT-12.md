@@ -57,3 +57,11 @@ Ein `if` sendet nur einen der beiden Werte (die zweite Zeile von F9):
     (if (< k 1) (send 1.0 -> p) (send 0.0 -> p))))
 (port c p)
 ```
+
+Ist der letzte Wert keine endliche Zahl, bleibt der davor gesendete stehen ([[PORT-53]]):
+
+```fuga clean value=0.0,1.0,1.0
+(defisland a :tick 60 :out [(p Float :init 0.0)]
+  (let [_ (send 1.0 -> p)] (send (/ 0.0 0.0) -> p)))
+(port a p)
+```

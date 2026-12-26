@@ -228,8 +228,9 @@ Zustand im Körper eines `for-each` ist, was [[ADR-0042]] Z1 so nennt ([[64-coll
 
 ```python
 def own_cell(p, node):
-    """A prev over an expression without a name, or on a name bound in this node, makes a cell of its own, as in a fn (FN-02)."""
-    return p.target is None or (p.target.binding is not None and lies_in(p.target.binding.place, node.path))
+    """A prev over an expression without a name, or on a name bound in this node, makes a cell of its own, as in a fn
+    (FN-02); one over a hole makes none (HOLE-04)."""
+    return p.target is None and not is_blank(p.of) or p.target is not None and (p.target.binding is not None and lies_in(p.target.binding.place, node.path))
 
 
 def state_in(node, facts):

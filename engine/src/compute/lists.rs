@@ -1,4 +1,4 @@
-//! The functions over lists that the library gives (`73-library`, LIB-46 to LIB-55).
+//! The functions over lists that the library gives (`73-library`, LIB-46 to LIB-55), and `sort-by` (`85-data`).
 //!
 //! Those that take a function call it for all elements of all their lists at once, as a `filter` does; an
 //! `update-where` then calls its other one for those where the first holds.
@@ -6,12 +6,12 @@
 use super::Walk;
 use super::cells::Key;
 use super::collections::{Loop, count, empty_lists};
-use crate::column::{Column, Data, Function, Lists, Piece};
+use crate::column::{Column, Data, Function, Lists, Mask, Piece};
 use crate::library::{Generic, NONE, SOME};
 
 /// One of them that calls a function, begun and not computed yet.
 pub(super) struct Asking {
-    pub(super) active: Vec<bool>,
+    pub(super) active: Mask,
     pub(super) lists: Lists,
     /// The functions of an `update-where` that give the new elements, until they are called.
     change: Option<Vec<Function>>,
@@ -26,15 +26,11 @@ impl Walk<'_, '_, '_> {
     pub(super) fn begin_asking(
         &mut self,
         (instance, id): Key,
-        of: Generic,
         args: &[usize],
         active: &[bool],
     ) -> Result<bool, &'static str> {
         if args.iter().any(|&arg| !self.has((instance, arg), active)) {
             return Ok(false);
-        }
-        if of.is_of_pairs() {
-            self.no_events((instance, args[0]))?;
         }
         let lists = self.elements_in((instance, args[0]));
         let calls = self.call_with_each((instance, id), &lists, (instance, args[1]), active)?;
@@ -42,7 +38,7 @@ impl Walk<'_, '_, '_> {
             .get(2)
             .map(|&change| self.functions((instance, change)));
         let asking = Asking {
-            active: active.to_vec(),
+            active: active.into(),
             lists,
             change,
             holds: Vec::new(),
@@ -103,7 +99,7 @@ impl Walk<'_, '_, '_> {
         at: Key,
         of: Generic,
         args: &[usize],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let (instance, _) = at;
         if of.has_delegate() {
@@ -114,6 +110,9 @@ impl Walk<'_, '_, '_> {
         }
         if of == Generic::Flatten {
             return self.compute_flatten(instance, args[0], active);
+        }
+        if let Some(data) = self.compute_of_elements(instance, of, args, &active)? {
+            return Ok(Column::new(data, active));
         }
         let mut lists = self.elements_in((instance, args[0]));
         if matches!(of, Generic::First | Generic::Last) {
@@ -142,6 +141,9 @@ impl Walk<'_, '_, '_> {
         if of == Generic::UpdateWhere {
             return Ok(self.updated(at, asking));
         }
+        if of == Generic::SortBy {
+            return self.sorted_by(at, asking);
+        }
         asking.holds = self.answers(at, asking.calls);
         let chosen = asking.chosen(of != Generic::RemoveWhere);
         let Asking { active, lists, .. } = &asking;
@@ -161,6 +163,24 @@ impl Walk<'_, '_, '_> {
             }
         }
         Ok(self.options(&lists.of, found, active.clone()))
+    }
+
+    /// The lists in the order of the keys that the function has given (DATA-20).
+    fn sorted_by(&mut self, at: Key, asking: Asking) -> Result<Column, &'static str> {
+        let Asking {
+            active,
+            lists,
+            calls,
+            ..
+        } = asking;
+        let keys = match calls {
+            0 => Data::joined(&[]),
+            _ => self.applied(at, &vec![true; calls]).data,
+        };
+        self.leave(at);
+        let (lengths, elements) = self.elements_of(&lists, &active)?;
+        let sorted = self.sorted(lengths, &keys, &elements, &lists)?;
+        Ok(Column::new(sorted, active))
     }
 
     /// The lists with the new elements in the places of those that the first function holds for (LIB-48).
@@ -198,13 +218,13 @@ impl Walk<'_, '_, '_> {
         &self,
         elements: &Data,
         mut one: Vec<Option<usize>>,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Column {
         // What a lane has that gets nothing, or does not compute, has no meaning.
         let on = || (0..active.len()).filter(|&lane| active[lane]);
         let any = on().find_map(|lane| one[lane]);
         let has_none = on().any(|lane| one[lane].is_none());
-        for (one, _) in one.iter_mut().zip(&active).filter(|(_, on)| !**on) {
+        for (one, _) in one.iter_mut().zip(&*active).filter(|(_, on)| !**on) {
             *one = any;
         }
         let case = one
@@ -228,7 +248,7 @@ impl Walk<'_, '_, '_> {
         &mut self,
         instance: usize,
         lists: usize,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let outer = self.elements_in((instance, lists));
         // Where no lane has a list in its own, nothing says of what they are.

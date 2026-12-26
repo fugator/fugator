@@ -57,8 +57,16 @@ impl<'a> Walk<'_, 'a> {
         context: Context,
     ) -> Option<()> {
         let look = Look::of(head)?;
-        let written = self.look_parts(&children[1..]);
         let name = children.get(1).copied();
+        let is_a_path = |of: &str| leaf::kind(of) == leaf::Kind::FieldPath;
+        if matches!(look, Look::Texture | Look::Audio)
+            && name.is_some_and(|name| self.leaf(name).is_some_and(is_a_path))
+        {
+            // A track of a `Timeline` is meant (LINE-28).
+            self.is_lacking(node, part::TIMELINE);
+            return Some(());
+        }
+        let written = self.look_parts(&children[1..]);
         let source = name.and_then(|name| self.name(name));
         let devices = &self.out.outside.sources.devices;
         let device = source.and_then(|name| devices.iter().position(|of| of.name == name));
@@ -66,7 +74,7 @@ impl<'a> Walk<'_, 'a> {
         let is_bound = source.is_none_or(|name| self.has_a_binding(name));
         match look {
             Look::Texture if is_bound => {
-                self.nobody_knows(node, part::LIBRARY);
+                self.nobody_knows_its_type(node, part::LIBRARY);
                 return Some(());
             }
             Look::Count if is_bound || kind.is_none() => return None,
@@ -77,7 +85,7 @@ impl<'a> Walk<'_, 'a> {
         });
         let Some((args, options)) = written else {
             if look != Look::Count {
-                self.nobody_knows(node, SIGNATURES);
+                self.nobody_knows_its_type(node, SIGNATURES);
                 return Some(());
             }
             // It takes one argument, as with a list (DEFOP-34).
@@ -187,7 +195,7 @@ impl<'a> Walk<'_, 'a> {
                 let text = tree.leaf(node);
                 text.is_some_and(|text| leaf::kind(text) == Leaf::String)
             };
-            let wrong = paths.filter(|&path| !is_a_string(path));
+            let wrong = paths.filter(|&path| !is_a_string(path) && !self.holds_a_hole(path));
             found.extend(wrong.map(|_| ("E-FORM-03", of.node)));
             // FILE-74.
             let path = of.path(tree);
@@ -216,11 +224,12 @@ impl<'a> Walk<'_, 'a> {
             }
             if let Some(typ) = typ.filter(|_| is_a_log) {
                 // FILE-80.
-                if self.fits_a_log(typ) == Some(false) {
+                if self.fits_a_log(typ) == Some(false) && !self.holds_a_hole(typ) {
                     found.push(("E-DATEI-01", of.node));
                 }
                 // FILE-79.
-                if self.has_a_second_time(typ) && !of.says(tree, ":time", "false") {
+                let says = |word: &str| of.says(tree, ":time", word);
+                if self.has_a_second_time(typ) && !says("false") && !says("_") {
                     found.push(("E-DATEI-01", of.node));
                 }
             }
@@ -246,7 +255,7 @@ impl<'a> Walk<'_, 'a> {
         found: &mut Found,
     ) {
         let fits = self.fits_a_file(typ, false, &mut Vec::new());
-        if fits == Some(false) {
+        if fits == Some(false) && !self.holds_a_hole(typ) {
             found.push(("E-DATEI-01", of.node));
         }
         let Some(path) = path.filter(|_| fits == Some(true)) else {
@@ -307,6 +316,13 @@ impl<'a> Walk<'_, 'a> {
             return Some(true);
         }
         let args = call.map_or(&[][..], |call| &call[1..]);
+        // What is wrong with a file is an `Error`.
+        if let ("Result", &[value, error]) = (head, args) {
+            return match self.leaf(error) {
+                Some("Error") => self.fits_a_file(value, in_a_cell, inside),
+                _ => Some(false),
+            };
+        }
         if let Some((_, count)) = HOLDERS.iter().find(|holder| holder.0 == head) {
             if args.len() != *count {
                 return None;
@@ -332,6 +348,7 @@ impl<'a> Walk<'_, 'a> {
     fn fits_a_table(&self, of: usize) -> Option<bool> {
         let held = |of: usize, head: &str| match *self.tree.call_of(of)? {
             [first, one] if self.leaf(first) == Some(head) => Some(one),
+            [first, one, _] if [head, self.leaf(first)?] == ["Result"; 2] => Some(one),
             _ => None,
         };
         let Some(row) = held(of, "List") else {
@@ -379,7 +396,8 @@ impl<'a> Walk<'_, 'a> {
     /// checker reads that of the first.
     pub(super) fn type_of_a_file(&mut self, of: &mut Declaration) {
         if let Some(entry) = &mut of.file
-            && self.fits_a_file(entry.of, false, &mut Vec::new()) != Some(false)
+            && (self.fits_a_file(entry.of, false, &mut Vec::new()) != Some(false)
+                || self.holds_a_hole(entry.of))
         {
             entry.declared = self.type_of_a_port(entry);
             let content = of.content.expect("a source has a content");
@@ -400,7 +418,7 @@ impl<'a> Walk<'_, 'a> {
 /// The fields of a record, as they are written, or of one of the library, each of which stands in a file.
 enum Fields {
     Written(Vec<(usize, usize)>),
-    /// `ControlChange`, whose fields stand in cells, or `TouchPoint`, of whose fields one does not.
+    /// `ControlChange`, whose fields stand in cells, or `Body` or `TouchPoint`, of whose fields not each does.
     OfTheLibrary {
         in_cells: bool,
     },
@@ -434,7 +452,7 @@ impl Walk<'_, '_> {
         }
         match name {
             "ControlChange" => Some(Fields::OfTheLibrary { in_cells: true }),
-            "TouchPoint" => Some(Fields::OfTheLibrary { in_cells: false }),
+            "Body" | "TouchPoint" => Some(Fields::OfTheLibrary { in_cells: false }),
             _ => None,
         }
     }

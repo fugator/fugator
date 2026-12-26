@@ -16,7 +16,7 @@ use super::lifted::{one_of, texels_of};
 use super::{Task, Walk, blocks, port};
 use crate::Size;
 use crate::check::NON_FINITE;
-use crate::column::{Away, Column, Data, Extent, LOST, Raster, TexelPlace};
+use crate::column::{Away, Column, Data, Extent, LOST, Mask, Raster, TexelPlace};
 use crate::kernel::{By, Computed, Field, Kept, Outside, Refusal};
 use crate::library::Vector;
 use crate::scope::OUTPUT_SIZE;
@@ -34,7 +34,7 @@ impl Walk<'_, '_, '_> {
         &self,
         instance: usize,
         sides: &[usize],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let columns = sides.iter().map(|&side| self.computed((instance, side)));
         let columns: Vec<&Data> = columns.map(|column| &column.data).collect();
@@ -179,7 +179,6 @@ impl<'t> Walk<'t, '_, '_> {
         args: &'t [usize],
         active: &[bool],
     ) -> Result<bool, &'static str> {
-        self.cells.lifted.insert(at);
         let mut generated = self.generated.remove(&at).unwrap_or_default();
         generated.rasters.resize(active.len(), None);
         let of = Texelwise::Lifted { defop, args };
@@ -213,7 +212,9 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Result<bool, &'static str> {
         if let Some(mut current) = generated.current.take() {
             if current.lanes > 0 {
-                let part = self.compute_called(at, vec![true; current.lanes]).data;
+                let part = self
+                    .compute_called(at, vec![true; current.lanes].into())
+                    .data;
                 self.elements -= self.leave(at);
                 self.more_texels(part.size(), current.lanes)?;
                 current.parts.push(part);
@@ -467,11 +468,11 @@ impl<'t> Walk<'t, '_, '_> {
         of: &OfATexel,
         size: Extent,
     ) -> Result<InBlocks, &'static str> {
-        let counted = self.texels;
+        let counted = self.texels.get();
         self.more_texels(of.value.size(), size.texels() as usize)?;
         let given = self.texels_in_blocks(of, size, true);
         if !matches!(given, InBlocks::Computed(_)) {
-            self.texels = counted;
+            self.texels.set(counted);
         }
         Ok(given)
     }
@@ -500,23 +501,24 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// Counts the texels of a raster that is computed next.
-    pub(super) fn count(&mut self, size: Extent) -> Result<(), &'static str> {
+    pub(super) fn count(&self, size: Extent) -> Result<(), &'static str> {
         let texels = size.texels();
         if texels > MOST_TEXELS as u128 {
             return Err(LARGE);
         }
-        self.texels += texels as usize;
-        if self.texels > MOST_IN_A_TICK {
+        self.texels.set(self.texels.get() + texels as usize);
+        if self.texels.get() > MOST_IN_A_TICK {
             return Err(LARGE);
         }
         Ok(())
     }
 
     /// Counts what so many texels, each of so many plain values, hold beyond the four numbers of a colour.
-    pub(super) fn more_texels(&mut self, size: usize, texels: usize) -> Result<(), &'static str> {
+    pub(super) fn more_texels(&self, size: usize, texels: usize) -> Result<(), &'static str> {
         let beyond = size.saturating_sub(2) / 4;
-        self.texels = self.texels.saturating_add(beyond.saturating_mul(texels));
-        match self.texels > MOST_IN_A_TICK {
+        let beyond = beyond.saturating_mul(texels);
+        self.texels.set(self.texels.get().saturating_add(beyond));
+        match self.texels.get() > MOST_IN_A_TICK {
             true => Err(LARGE),
             false => Ok(()),
         }
@@ -529,7 +531,7 @@ impl<'t> Walk<'t, '_, '_> {
             unreachable!("the checker gives a generate its size")
         };
         let lanes = sizes.iter().zip(active).filter(|&(_, &active)| active);
-        let texels = lanes.fold(self.texels as u128, |sum, (size, _)| {
+        let texels = lanes.fold(self.texels.get() as u128, |sum, (size, _)| {
             sum.saturating_add(size.texels())
         });
         if texels > MOST_IN_A_TICK as u128 {
@@ -620,10 +622,10 @@ impl<'t> Walk<'t, '_, '_> {
             return Some(generated.outside.clone());
         }
         let current = generated.current.as_ref()?;
-        Some(self.tasks_of(self.called[&at], &vec![true; current.lanes]))
+        Some(self.tasks_of(self.inner(at), &vec![true; current.lanes].into()))
     }
 
-    pub(super) fn compute_generate(&self, at: Key, active: Vec<bool>) -> Column {
+    pub(super) fn compute_generate(&self, at: Key, active: Mask) -> Column {
         let rasters = self.generated[&at].rasters.iter().cloned();
         let rasters = rasters
             .map(|raster| raster.unwrap_or_else(Raster::none))
@@ -636,7 +638,7 @@ impl<'t> Walk<'t, '_, '_> {
         &mut self,
         instance: usize,
         [size, value]: [usize; 2],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         self.enough_memory((instance, size), &active)?;
         let Data::Size(sizes) = self.computed((instance, size)).data.clone() else {
@@ -657,7 +659,7 @@ impl<'t> Walk<'t, '_, '_> {
         Ok(Column::new(Data::Raster(rasters), active))
     }
 
-    pub(super) fn compute_size_of(&self, raster: Key, active: Vec<bool>) -> Column {
+    pub(super) fn compute_size_of(&self, raster: Key, active: Mask) -> Column {
         let Data::Raster(rasters) = &self.computed(raster).data else {
             unreachable!("the checker gives size-of a raster")
         };

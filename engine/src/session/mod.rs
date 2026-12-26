@@ -14,12 +14,13 @@
 mod live;
 mod swap;
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::ops::ControlFlow;
 
 use crate::block::{Kind, Stage};
 use crate::check::Checked;
 use crate::compute::{self, Cells};
+use crate::device::Shows;
 use crate::effect::Goal;
 use crate::island::{Clock, MAX_DT};
 use crate::kernel::By;
@@ -57,6 +58,15 @@ impl Version<'_> {
             .map(|node| &node.item)
             .eq(those.map(|node| &node.item))
     }
+
+    /// Whether it says the same, also where one of the two writes a chain with `|>`: a swap from one to the other
+    /// changes nothing (ZS-26), and each node has the same number in both.
+    fn says_the_same(&self, other: &Version<'_>) -> bool {
+        let (these, those) = (self.tree.nodes().iter(), other.tree.nodes().iter());
+        these
+            .map(|node| &node.item)
+            .eq(those.map(|node| &node.item))
+    }
 }
 
 /// One island in a run, `main` among them; `show` is a [`Show`].
@@ -72,8 +82,8 @@ struct Running {
     roots: Vec<usize>,
     /// How many ticks have begun.
     begun: u64,
-    /// The number of its first tick in this run (RAND-03).
-    first: Option<u64>,
+    /// How many ticks it has computed in this run, over every swap (RAND-03).
+    ticks: u64,
     /// It has gone on over a restart (STORE-23).
     resumed: bool,
     cells: Cells,
@@ -125,9 +135,9 @@ struct Session {
     show: Show,
     post: Post,
     lights: Lights,
+    /// The clock by which the island of each name has read what was sent, in one of the versions so far.
+    read_by: HashMap<String, Clock>,
     sounds: Sounds,
-    /// The names of the islands that ended with a swap.
-    gone: HashSet<String>,
 }
 
 /// Computes programs without an error for each tick of the recording: the first, and then as the
@@ -209,7 +219,7 @@ impl Session {
             longest: Some(MAX_DT),
             roots: scoped.main(tree),
             begun: Clock::DISPLAY.first_from(now),
-            first: None,
+            ticks: 0,
             resumed: false,
             cells: Cells::new(keeps),
         };
@@ -225,7 +235,7 @@ impl Session {
                 longest: island.longest(),
                 roots: inputs.chain(island.body.iter().copied()).collect(),
                 begun: island.clock.first_from(now),
-                first: None,
+                ticks: 0,
                 resumed: false,
                 cells: Cells::new(keeps),
             });
@@ -237,8 +247,8 @@ impl Session {
             show: Show::begin(tree, scoped, checked, now)?,
             post: Post::new(tree, scoped, now)?,
             lights: Lights::default(),
+            read_by: HashMap::new(),
             sounds: Sounds::default(),
-            gone: HashSet::new(),
         })
     }
 
@@ -283,7 +293,7 @@ impl Session {
             ..
         } = self;
         if show.begins() == now {
-            show.turn(post)?;
+            show.turn(post, &version.scoped, &version.checked)?;
         }
         for island in running {
             while island.begins() == now {
@@ -295,7 +305,7 @@ impl Session {
                 }
             }
         }
-        post.pictures.forget(now);
+        post.pictures.get_mut().forget(now);
         Ok(())
     }
 
@@ -361,7 +371,7 @@ fn turn(
         owner: island.owner,
         name: &island.name,
         k,
-        since: k - *island.first.get_or_insert(k),
+        since: island.ticks,
         run,
         clock: island.clock,
         samples: island.samples,
@@ -370,6 +380,7 @@ fn turn(
         post,
         by,
     };
+    island.ticks += 1;
     let cells = &mut island.cells;
     let typed = &checked.typed;
     let (value, sent) = compute::tick(tree, scoped, typed, &island.roots, cells, &mut turn)?;
@@ -380,26 +391,28 @@ fn turn(
     let mut effects = Vec::new();
     for (goal, effect) in sent {
         let (sent, leaves) = (island.clock.time(k), island.clock.begins(k));
-        match goal {
+        let sink = match goal {
             Goal::Main(output) | Goal::Own(output) => {
                 post.send(output, sent, leaves, &effect.value)?;
-                // PORT-45.
-                if let Some(sink) = outside.outputs[output].to {
-                    lights.give((sent, leaves), outside, sink, &effect.value);
-                }
+                outside.outputs[output].to // PORT-45
             }
-            Goal::Shown(sink) => lights.give((sent, leaves), outside, sink, &effect.value),
+            Goal::Shown(sink) | Goal::Told(sink) => Some(sink),
             Goal::Stored(stored) => {
                 let stored = &outside.stored.all[stored];
                 let store = &mut post.store;
                 store.save(stored, &island.name, (sent, leaves), &effect.value)?;
+                None
             }
-            Goal::Told(sink) => {
+            Goal::None => None,
+        };
+        match sink {
+            Some(sink) if matches!(outside.sinks[sink].shows, Shows::Messages(_)) => {
                 if let Some((_, out)) = &mut out {
                     out.told.push((sink, leaves, effect.value.clone()));
                 }
             }
-            Goal::None => {}
+            Some(sink) => lights.give((sent, leaves), outside, sink, &effect.value),
+            None => {}
         }
         effects.push(effect);
     }

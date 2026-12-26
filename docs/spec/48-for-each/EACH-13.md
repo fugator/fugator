@@ -39,6 +39,14 @@ Ein Name von außerhalb ist für alle Elemente derselbe:
   (for-each [x [1 2]] a))
 ```
 
+Eine Zahl, die nicht endlich ist, nimmt nur die Zelle ihres Elements nicht an ([[FINITE-05]]); die andere läuft weiter:
+
+```fuga clean value=[0.0|0.0],[1.0|2.0],[1.0|4.0],[3.0|6.0]
+(let [t (+ (prev t 0) 1)]
+  (for-each [i [1 2]]
+    (let [x (if (and (= t 2) (= i 1)) (/ 0.0 0.0) (float (* i t)))] (prev x 0.0))))
+```
+
 ## Modell
 
 Jeder Binder ist für sein Element eine Zelle am Ort des Elements: Sie hält, was er in diesem Lauf bindet, und ein `prev` auf ihn liest, was sie vom vorigen Lauf hält. Ein Swap übernimmt sie nur, wenn ein `prev` den Binder liest ([[SWAP-12]]). Der Index ist die Position in der ersten Sammlung ([[EACH-08]], [[EACH-09]]). Den Ausdruck hinter `:key` rechnet der Prüfer mit denselben Namen, aber ohne Ort ([[EACH-26]]).
@@ -50,9 +58,9 @@ def bound(node, row, env, place, run):
     inner = Env(dict(env.values), dict(env.places))
     for n, v in zip(binders(pairs, options), [v for i, v in row] + [row[0][0]]):
         if not is_blank(n):                              # _ binds nothing (LET-15)
-            inner.values[n.text] = v
             if place is not None:
                 inner.places[n.text] = place
-                run.fresh[(place, n.text)] = v
+                v = kept_in((place, n.text), v, run)
+            inner.values[n.text] = v
     return inner
 ```

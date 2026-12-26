@@ -1,7 +1,7 @@
 # engine/media
 
-The part of the engine that reads the pictures, films and sounds of a program that plays, and that plays its
-sound (`87-files`). It is the only one that depends on the crates image, moxcms, rust_h264, symphonia and cpal
+The part of the engine that reads the pictures, films and sounds of a program that plays, that plays its sound
+(`87-files`) and that listens at a microphone (`86-devices`). It is the only one that depends on the crates image, moxcms, rust_h264, symphonia and cpal
 ([ADR-0160](../../docs/decisions/ADR-0160.md)), and a workspace of its own with its own `Cargo.lock`, so the
 engine in the folder above builds and runs without a crate from outside.
 
@@ -11,7 +11,7 @@ picture of a film stands until the next one is unpacked (FILE-06).
 
 ```
 Cargo.toml          the five crates; no other one without a decision (ADR-0059 sentence 2)
-src/lib.rs          Files: what the engine is given, and what is done where a crate breaks off
+src/lib.rs          Files: what the engine and the window are given, and what is done where a crate breaks off
 src/main.rs         the command fugator-media
 src/still.rs        a picture out of a file, upright (FILE-39)
 src/colours.rs      its colours as light with the primaries of sRGB (FILE-38), also those of a film
@@ -24,7 +24,9 @@ src/hap.rs          the pictures of HAP, HAP Alpha, HAP Q and HAP Q Alpha
 src/sound.rs        a Sound, and the sound of a film: samples in blocks, a little ahead of what is heard
 src/resample.rs     samples between the samples of a file
 src/mixer.rs        voices as samples for a device
-src/speaker.rs      the outputs for sound of this computer
+src/device.rs       the devices for sound of this computer
+src/speaker.rs      its outputs
+src/microphone.rs   its microphones, and what else gives sound to it
 tests/media/        what it reads, as the engine asks for it; tests/files/ holds small files, and says how
                     they were made
 ../deny.toml        the licences a crate may carry (ADR-0083)
@@ -42,7 +44,7 @@ cargo run --release --locked -- play ../show.fuga --size 1280x720
 
 builds and starts it. On Linux that needs the library ALSA of the system (`libasound2-dev` on Debian and Ubuntu).
 It computes on the CPU, and it has no window: `--pictures` writes what the program shows, so far only rasters of
-`Float`. No program has a window or the GPU and this part together yet.
+`Float`. [../window/](../window/README.md) has this part, too, and the GPU beside it.
 
 ## What it reads
 
@@ -68,8 +70,8 @@ the one before it stands or it is silent there, and `play` says that once.
   with them. One whose pictures last differently long, as those of telephones do, says a rate of 240 in a second,
   and each of its pictures stands from the nearest of these times on, up to 2.1 milliseconds before its own.
   An MP3 without a note on its length is counted through once.
-- **Again.** When the file of a film is replaced, the new one goes on where the old one stands. A folder of
-  pictures that changes keeps the pictures that are the same.
+- **Again.** When the file of a film is replaced, the new one goes on where the old one stands: with the clock of the
+  show, or at the time that the program read last. A folder of pictures that changes keeps the pictures that are the same.
 - **At the next start.** Of a picture, a film or a sound no copy is kept, as it is of a `File`: one that cannot be
   read when the program begins is not there (MEDIA-04).
 
@@ -112,6 +114,9 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
 - An `AudioOut` opens the device with the name behind `:device`, or the one of the system. Where it cannot have the
   `:rate`, it plays at its own. The program hears of a device that is not there or goes as of every other one
   (DEVICE-52), and it is tried again every second.
+- An `AudioIn` opens the device with the name behind `:device`, or the one of the system, in the same way. With
+  `:channels 1` it hears the first channel of a device that has more, with `:channels 2` the first two. One from which
+  nothing has come for three seconds, not even silence, is gone, also where the system does not say so (#823).
 - What an island in the clock of samples gives to an `AudioOut`, no one plays yet: only voices of `audio`.
 
 ## What is checked

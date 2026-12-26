@@ -51,7 +51,9 @@ reject the copy.
 - No rule bounds how large a size may be, and damage can make one very large. A copy that keeps the
   model busy for more than ten seconds, or for which it runs out of memory, is left out, and the
   comparison counts it as `left out`. Today these are some copies
-  of one large scenario of the corpus.
+  of one large scenario of the corpus. So is any program at which the stack of Python ends before the thousand calls
+  inside one another that PURE-59 allows (box `depth` in `53-purity`): what it gives is determined, the model
+  does not get there, and how far it gets hangs on which Python runs it.
 
 ## What stands in files
 
@@ -63,13 +65,15 @@ kind of damage. The engine reads the same bytes in a program that plays, and mus
 same line. What the message says beside the line is not compared. A copy with a power of four digits or more is left
 out, as the model writes such a number out.
 
-## What the host does with a voice
+## What the host does with voices, late pictures and a new version
 
 That a voice waits, goes on or jumps in a tick, and where in its sound (FILE-08 to FILE-12, FILE-96), no value of a
 program shows. So the source `voices` compares it by itself: `voices.py` draws sixty programs with several voices whose
-times go on, stand still and jump, and which come and go. `model.py` asks `voices_played` for each tick, and the engine
-plays the same program while the lines of its script come in. What is heard of it, no one compares: how a voice fades,
-the model does not compute (FILE-09).
+times go on, stand still and jump, and which come and go. Most of them another version replaces while they play, also
+one that has other files under the same names (MEDIA-01, MEDIA-02), and lines of the script say that pictures of a film
+and of a folder were not there in time (MEDIA-05). `model.py` asks `voices_played` for each tick, and beside the voices
+for the value of `main`; the engine plays the same program while the lines of its script come in. What is heard of it, no
+one compares: how a voice fades, the model does not compute (FILE-09).
 
 To hunt with other copies, and more of them:
 
@@ -120,7 +124,7 @@ One JSON array per program, `[source, case, program, ticks, size, verdict]`:
 | `["error", findings]` | reports an error; for `files` the finding `E-UNREADABLE`, a code of no rule, stands for a content that cannot be read, with its line |
 | `["open", question, findings]` | is not determined: it stops at a box or an open question, maybe after findings |
 | `["crash", text]` | failed itself; the text begins with the error and the function it came from, such as `KeyError in id_on_the_gpu: …` |
-| `["left out", why]` | came to no end with a damaged copy, as said above; nothing is compared |
+| `["left out", why]` | came to no end with it, as said above; nothing is compared |
 
 The lines `;; @` of a program (ADR-0091) come into the engine as they do into the model: as the
 script of the block, through the recording of the run (`Recording::of_block`).
@@ -147,7 +151,7 @@ Where `main` has no expression, a tick of the model has no value, and it shows t
 | gives values or reports an error | stops, with only findings the model gives | a stop: it holds only if its reason stands in `stops.txt` (sentence 6) |
 | anything | anything else, or a finding the model does not give, an error without a finding that is an error, or a panic | a deviation |
 | fails itself | anything | a deviation: the comparison cannot judge the program; at a broken program allowed if the failure stands in `crashes.txt` and the engine does not panic |
-| came to no end with a damaged copy | is not asked | allowed and counted |
+| came to no end with a damaged copy, or is deeper than the stack of Python | is not asked | allowed and counted |
 
 The engine computes a large raster in blocks and a small one without them, a long loop as a kernel and a
 short one round by round, and the programs here have small and short ones. So it answers each program twice:

@@ -40,7 +40,7 @@ def stroke_points(curve, width, color):
 def grown(points, g):
     """From the start to the share g of the length, with an end point between two points; where the share ends at a
     point, that point is the end; with g = 0 the end is the start, a piece of length 0."""
-    g = 0.0 if g < 0.0 else 1.0 if g > 1.0 else g
+    g = SCALAR['min'](SCALAR['max'](g, 0.0), 1.0)      # NaN is 0 (LIB-62)
     c = f_mul(g, points[-1][3])
     out = [points[0]]
     for p, q in zip(points, points[1:]):

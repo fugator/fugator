@@ -7,10 +7,11 @@ use super::held::Held;
 use super::kernel::{Around, At, Builder, Caller, NO_KERNEL};
 use super::lifted::Texel;
 use crate::Value;
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Mask};
 use crate::identity::{Hash, Id, Made, Maker};
 use crate::kernel::{Scalar, Step};
 use crate::library::Vector;
+use crate::part::FAULT;
 use crate::scope::Role;
 
 /// The box of the model where an operator is called as the value of a name, or in a method: the way
@@ -28,20 +29,27 @@ impl Walk<'_, '_, '_> {
     /// The text of the place of this call.
     fn site(&self, id: usize) -> Result<&str, &'static str> {
         let site = self.scoped.sites.get(&id).ok_or(CALL_SITES)?;
-        site.as_deref().map_err(|&reason| reason)
+        Ok(site)
     }
 
     /// The call site whose last parts are these, from the inside out, behind those of the calls that
-    /// lead to this instance.
+    /// lead to this instance. In a recursion the model takes the way to the outermost call for that to each (#794).
     fn site_behind<'s>(
         &'s self,
         mut instance: usize,
         mut parts: Vec<&'s str>,
     ) -> Result<String, &'static str> {
+        let mut recursive = Vec::new();
         loop {
             let frame = &self.frames[&instance];
             instance = match (frame.call(), frame.around()) {
                 (Some((caller, call)), _) => {
+                    if self.is_recursive(frame.base()) {
+                        if recursive.contains(&frame.base()) {
+                            return Err(FAULT);
+                        }
+                        recursive.push(frame.base());
+                    }
                     parts.push(self.site(call)?);
                     caller
                 }
@@ -119,7 +127,7 @@ impl Walk<'_, '_, '_> {
         &mut self,
         at: Key,
         maker: Maker,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let (instance, id) = at;
         let nodes = self.arguments(id);
@@ -147,7 +155,7 @@ impl Walk<'_, '_, '_> {
         at: Key,
         maker: Maker,
         args: &[&Column],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let values = |lane: usize| -> Vec<Value> { args.iter().map(|of| of.value(lane)).collect() };
         let mixed = |mut hash: Hash, lane: usize| {

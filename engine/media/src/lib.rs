@@ -1,13 +1,15 @@
-//! What reads the pictures, films and sounds of a program that plays, and what plays its sound (`87-files`): the part of
-//! the engine that rests on the crates of ADR-0160.
+//! What reads the pictures, films and sounds of a program that plays, what plays its sound (`87-files`) and what listens
+//! for it (`86-devices`): the part of the engine that rests on the crates of ADR-0160.
 //!
 //! [`Files`] is given to the engine as its [`Media`]. `README.md` says which files it reads.
 
 mod colours;
 mod container;
+mod device;
 mod film;
 mod h264;
 mod hap;
+mod microphone;
 mod mixer;
 mod pictures;
 mod plan;
@@ -20,9 +22,9 @@ use std::num::NonZero;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use fugator::media::{Media, Opened, Opening, Output, Speaker};
+use fugator::media::{Input, Media, Microphone, Opened, Opening, Output, Speaker};
 
-/// Reads files, and opens the outputs for sound of this computer.
+/// Reads files, and opens the outputs for sound and the microphones of this computer.
 #[derive(Debug, Default)]
 pub struct Files {
     folders: pictures::Folders,
@@ -36,7 +38,8 @@ It reads
   Video              MP4 and MOV with H.264; MOV with HAP, HAP Alpha, HAP Q or HAP Q Alpha
   Sound              WAV, FLAC, MP3, Ogg with Vorbis, and AAC in MP4, M4A or ADTS, with one or two
                      channels; also beside a film
-and play gives the sound of the program to its AudioOut, a device of this computer.";
+and play gives the sound of the program to its AudioOut, a device of this computer, and an AudioIn
+hears how loud it is at a microphone.";
 
 impl Media for Files {
     fn about(&self) -> &'static str {
@@ -55,6 +58,10 @@ impl Media for Files {
 
     fn speaks(&self, of: &Output<'_>) -> Result<Box<dyn Speaker>, String> {
         speaker::speaks(of)
+    }
+
+    fn listens(&self, of: &Input<'_>) -> Result<Box<dyn Microphone>, String> {
+        microphone::listens(of)
     }
 }
 

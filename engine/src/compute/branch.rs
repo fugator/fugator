@@ -4,14 +4,14 @@
 
 use super::cells::{Branch, Key};
 use super::{Task, Walk, add};
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Mask};
 
 impl Walk<'_, '_, '_> {
     /// Once the condition is computed, the bits of the branches are set, and which lanes enter
-    /// one (ENTER-01, ENTER-04).
+    /// one (ENTER-01, ENTER-04). A later case of a `cond` is no branch, but an `if` with some of its own.
     pub(super) fn begin_if(
         &mut self,
-        (instance, _): Key,
+        (instance, node): Key,
         condition: usize,
         branches: [usize; 2],
         active: &[bool],
@@ -23,8 +23,34 @@ impl Walk<'_, '_, '_> {
         if self.frames[&instance].is_stateless() {
             return true;
         }
-        for (branch, taking) in branches.into_iter().zip(taken) {
-            self.enter_a_branch((instance, branch), &taking, active);
+        let [then, otherwise] = branches;
+        let [taking, others] = taken;
+        // The cases of a `cond` lie side by side (COND-03): this one is not run in the lanes that took one before it.
+        let is_later = self.tree.goes_on(node);
+        let served = is_later.then(|| self.served.remove(&(instance, node)));
+        let all = served.flatten().map(|mut lanes| {
+            add(&mut lanes, active);
+            lanes
+        });
+        let all = all.as_deref().unwrap_or(active);
+        self.enter_a_branch((instance, then), &taking, all);
+        if !self.tree.goes_on(otherwise) {
+            self.enter_a_branch((instance, otherwise), &others, all);
+            return true;
+        }
+        let served = all.iter().zip(&others);
+        let served: Vec<bool> = served.map(|(&all, &other)| all && !other).collect();
+        if others.contains(&true) {
+            add(
+                self.served.entry((instance, otherwise)).or_default(),
+                &served,
+            );
+            return true;
+        }
+        // Nobody comes to the later cases.
+        let none = vec![false; served.len()];
+        for later in self.scoped.cases(self.tree, otherwise).values {
+            self.enter_a_branch((instance, later), &none, &served);
         }
         true
     }
@@ -37,6 +63,7 @@ impl Walk<'_, '_, '_> {
         taking: &[bool],
         active: &[bool],
     ) -> Vec<bool> {
+        let now = self.cells.ticks + 1;
         let bits = self.cells.branches.entry(branch);
         let bits = bits.or_insert_with(|| vec![Branch::default(); active.len()]);
         let entering: Vec<bool> = bits
@@ -47,7 +74,9 @@ impl Walk<'_, '_, '_> {
                 if active[lane] {
                     (bit.was, bit.known) = (taking[lane], true);
                 }
-                bit.entries += u64::from(entering);
+                if entering {
+                    bit.entered = now;
+                }
                 entering
             })
             .collect();
@@ -60,7 +89,7 @@ impl Walk<'_, '_, '_> {
         (instance, _): Key,
         condition: usize,
         branches: [usize; 2],
-        active: &[bool],
+        active: &Mask,
     ) -> Vec<Task> {
         let Some(taken) = self.taken((instance, condition), active) else {
             return Task::each(instance, [condition], active);

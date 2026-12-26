@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use super::types::{ANY, Name, STRING, Shape, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
-use crate::part::FAULT;
+
 use crate::scope::{Dimensions, Holder, Role};
 
 /// How deep a type may be of which one use in a GPU body takes each part from either side.
@@ -93,13 +93,6 @@ impl Checker<'_, '_> {
         for &(of, node) in args {
             if is_beside_another && matches!(self.types.shape(of), Shape::Raster(_)) {
                 self.report(MISFIT, self.line(node));
-                if args
-                    .iter()
-                    .any(|&(_, arg)| self.tree.keyword(arg).is_some())
-                {
-                    // The model takes the keyword for the name of an argument and does not find the raster.
-                    self.unstated.get_or_insert(FAULT);
-                }
             }
         }
     }
@@ -117,7 +110,9 @@ impl Checker<'_, '_> {
     /// Whether this holds values of the type.
     pub(super) fn is_held(&self, by: Holder, of: Type) -> bool {
         let written = self.types.written(of);
-        self.types.is_any(of) || written.is_some_and(|of| self.scoped.is_held(by, &of))
+        // A type that the program does not name yet may be held everywhere (TYPE-35).
+        let is_open = self.types.is_any(of) || self.types.name(of) == Some(Name::New);
+        is_open || written.is_some_and(|of| self.scoped.is_held(by, &of))
     }
 
     /// What stands as the texels of a raster at this node has a texel type (GPU-84). What the delegate of a
@@ -126,31 +121,34 @@ impl Checker<'_, '_> {
         let waits = matches!(self.scoped.roles[node], Role::Generate { .. })
             && (self.types.now(of) == STRING || self.types.name(of) == Some(Name::List));
         if !waits && !self.is_a_texel_type(of) {
-            self.unfit(of, MISFIT, self.line(node));
+            self.report(MISFIT, self.line(node));
         }
     }
 
     /// The type a use in a GPU body wants of a name: there a `T` is a `(GpuValue T)` too, and what another use
-    /// on the top level may still fix is which of the two it is (GPU-79). Where the type of the use is open, it
-    /// is not known yet whether it is a texture or a volume, which the name then takes as it is.
+    /// on the top level or a call may still fix is which of the two it is (GPU-79). Where the type of the use is
+    /// open, it is not known yet whether it is a texture or a volume, which the name then takes as it is.
     pub(super) fn on_either_side(&mut self, want: Type, node: usize) -> Type {
         self.on_either_side_in(want, node, 0)
     }
 
-    fn on_either_side_in(&mut self, want: Type, node: usize, depth: usize) -> Type {
-        let (want, line) = (self.types.now(want), self.line(node));
+    fn on_either_side_in(&mut self, of: Type, node: usize, depth: usize) -> Type {
+        let (want, line) = (self.types.now(of), self.line(node));
         let args = self.types.args(want).to_vec();
         match (want, self.types.shape(want)) {
-            (_, Shape::Raster(of)) if of.has_sides() => want,
+            _ if want == ANY => of,
+            (_, Shape::Raster(over)) if over.has_sides() => of,
             (_, Shape::Raster(_)) => self.types.one_or_raster(line, args[0], true),
-            (Type::Var(_), Shape::One) => want,
+            (Type::Var(_), Shape::One) => of,
             (Type::Var(_), _) => {
                 let texel = self.types.texel_view(want);
                 let either = self.types.one_or_raster(line, texel, false);
                 self.soon(Later::Images { want, either, node });
+                self.at_end.push(Later::AsTheName { want, either, node });
                 either
             }
-            _ if args.is_empty() => self.types.one_or_raster(line, want, true),
+            // The place that fixed it stays known.
+            _ if args.is_empty() => self.types.one_or_raster(line, of, true),
             _ if depth > DEEPEST => want,
             _ => {
                 let args: Vec<Type> = args
@@ -164,7 +162,7 @@ impl Checker<'_, '_> {
     }
 
     pub(super) fn is_an_image(&mut self, want: Type, either: Type, node: usize) {
-        if self.has_an_image(&[want, either]) {
+        if self.types.is_any(either) || self.has_an_image(&[want, either]) {
             self.expect(either, want, node, MISFIT);
         }
     }
@@ -175,31 +173,34 @@ impl Checker<'_, '_> {
         if !self.types.has_texels() {
             return;
         }
+        // Of what a name that nobody uses is, the second look knows what may run.
+        let never_run = self
+            .keeps_what_is_shared
+            .then(|| self.in_unused_functions());
+        let (mut unused, mut used) = (Vec::new(), HashSet::new());
         for binding in 0..self.own.len() {
             let Some(own) = self.own[binding] else {
                 continue;
             };
+            let open = self.types.open_rasters(own);
             let form = self.scoped.bindings[binding].form();
-            for v in self.types.open_rasters(own) {
-                if self.is_unused(form) {
-                    self.types.bind(v, ANY);
-                }
+            let is_unused = match &never_run {
+                Some(never_run) => never_run[form],
+                None => self.is_unused(form),
+            };
+            match is_unused {
+                true => unused.extend(open),
+                false => used.extend(open),
             }
+        }
+        self.shares_an_open_type |= unused.iter().any(|v| used.contains(v));
+        if self.keeps_what_is_shared {
+            unused.retain(|v| !used.contains(v));
+        }
+        for v in unused {
+            self.types.bind(v, ANY);
         }
         self.run_waiting();
-        // What a check that waits is about to say comes last, where the types of a tick are looked for.
-        let mut before = Vec::new();
-        while self.meets_again {
-            let given: HashSet<u32> = self.given_later();
-            let mut open = self.open_rasters_seen();
-            open.retain(|v| !given.contains(v));
-            if open.is_empty() || open == before {
-                break;
-            }
-            self.are_values(&open);
-            self.meet_again();
-            before = open;
-        }
         let open = self.open_rasters_seen();
         self.are_values(&open);
     }

@@ -34,13 +34,17 @@ impl Checker<'_, '_> {
             true => self.seen_as_texels(&whole),
             false => whole.clone(),
         };
-        let on_a_hole = self.has_a_hole(&args);
+        let mut is_known = true;
         if !maker.takes(nodes.len()) {
             self.miscalled(id, nodes);
+            is_known = !self.has_a_hole(&args);
         } else if maker == Maker::EventId {
             // Nor does it say what is none.
             self.leave_open_at(id, EVENT_IDS);
-        } else if !on_a_hole {
+            is_known = !self.unknown(&args);
+        } else if self.unknown(&args) {
+            is_known = false;
+        } else {
             for (of, node) in args {
                 self.soon(match is_lifted {
                     true => Later::Mixed { of, node, call: id },
@@ -50,8 +54,8 @@ impl Checker<'_, '_> {
         }
         match is_lifted {
             true => self.of_the_library_per_texel(gives, &whole, id),
-            false if on_a_hole => ANY,
-            false => gives,
+            false if is_known => gives,
+            false => ANY,
         }
     }
 

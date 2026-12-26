@@ -10,11 +10,7 @@ use std::slice::Chunks;
 
 use super::write::Part;
 use super::{Bracket, Item, Tree};
-use crate::part;
-
-/// The reason to stop where the name of a pair that is taken apart counts, which no rule gives: in a call site
-/// (RAND-02) and in the place of a cell that a swap looks for (SWAP-08).
-pub(crate) const UNNAMED: &str = "NR-120";
+use crate::scope::CORE_FORMS;
 
 /// The names of the fields of each pair that a program takes apart, by the vector that does. The pair is called as
 /// the vector is written, which no leaf of a text is (READ-01), and a second one alike in the same form with a `#`
@@ -53,6 +49,15 @@ impl Names {
     }
 }
 
+/// A name without what tells two pairs apart that are taken apart alike: a call site names both as the vector is written
+/// (DATA-45).
+pub(crate) fn as_written(name: &str) -> &str {
+    match name.rfind(']') {
+        Some(end) if is_a_pair(name) => &name[..=end],
+        _ => name,
+    }
+}
+
 /// Whether this is the name of a pair that is taken apart.
 pub(crate) fn is_a_pair(name: &str) -> bool {
     name.starts_with('[')
@@ -80,14 +85,11 @@ impl Tree<'_> {
         Some(self.square(vector)?.chunks(step))
     }
 
-    /// Whether this is a `for-each` in a chain that puts its value before other binders that take a pair apart, or
-    /// before an expression of `:key` with one of the names of such a pair. The model takes the pairs apart before it
-    /// writes the chain out, and so misses them there; by DEFOP-31 the chain says the same as the call.
-    fn is_misread(&self, form: usize) -> bool {
-        let is_a_stage = self.head(form) == Some("for-each")
-            && self.bound_in(form).is_some()
-            && (self.parent(form)).is_some_and(|chain| self.head(chain) == Some("|>"));
-        if !is_a_stage {
+    /// Whether this stage of a chain is a `for-each` that puts the value before other binders that take a pair apart, or
+    /// before a `:key` that shows whether it sees the names of such a pair. The model takes the pairs apart before it
+    /// writes the chain out, and so misses them there; by DEFOP-31 the chain says the same as the call (#727).
+    pub(crate) fn is_misread(&self, form: usize) -> bool {
+        if self.head(form) != Some("for-each") || self.bound_in(form).is_none() {
             return false;
         }
         let vector = self.children(form)[1];
@@ -98,15 +100,25 @@ impl Tree<'_> {
         if behind.iter().any(|&binder| self.takes_apart(binder)) {
             return true;
         }
-        let vectors = before.iter().step_by(2);
-        let vectors = vectors.filter(|&&binder| self.takes_apart(binder));
-        let names: HashSet<&str> = vectors
-            .flat_map(|&vector| self.children(vector))
-            .filter_map(|&name| self.name(name))
+        let vectors = before.iter().step_by(2).copied();
+        let pairs: Vec<Vec<&str>> = vectors
+            .filter(|&binder| self.takes_apart(binder))
+            .map(|vector| {
+                let leaves = self.children(vector).iter();
+                let names = leaves.filter_map(|&name| self.leaf(name));
+                names.filter(|&name| name != "_").collect()
+            })
             .collect();
         let mut words = behind.iter();
         if words.all(|&word| self.leaf(word) != Some(":key")) {
             return false;
+        }
+        // There it also misses what is wrong with the names themselves (LET-02, LET-10, MOD-24).
+        let is_wrong = |name: &str| CORE_FORMS.contains(&name) || name.contains('/');
+        let is_twice = |names: &Vec<&str>| matches!(names[..], [a, b] if a == b);
+        let names: HashSet<&str> = pairs.iter().flatten().copied().collect();
+        if names.iter().any(|name| is_wrong(name)) || pairs.iter().any(is_twice) {
+            return true;
         }
         let mut todo: Vec<usize> = words.copied().collect();
         while let Some(node) = todo.pop() {
@@ -151,23 +163,20 @@ impl Tree<'_> {
 }
 
 impl<'a> Tree<'a> {
-    /// The tree with each pair that is taken apart written out; or the reason to stop.
-    pub(crate) fn with_pairs_apart<'b>(self, names: &'b Names) -> Result<Tree<'b>, &'static str>
+    /// The tree with each pair that is taken apart written out.
+    pub(crate) fn with_pairs_apart<'b>(self, names: &'b Names) -> Tree<'b>
     where
         'a: 'b,
     {
         if names.0.is_empty() {
-            return Ok(self);
+            return self;
         }
-        if (0..self.nodes.len()).any(|form| self.is_misread(form)) {
-            return Err(part::FAULT);
-        }
-        Ok(self.written_out((), |form, ()| {
+        self.written_out((), |form, ()| {
             let bound = self.bound_in(form)?;
             let mut vectors = bound.clone();
             let is_one = vectors.any(|of| names.at(of[0]).is_some());
             is_one.then(|| (self.written_apart(form, bound, names), ()))
-        }))
+        })
     }
 
     /// A form with one name for each pair that it takes apart, and the names in the vectors as names for the fields:
@@ -213,7 +222,7 @@ impl<'a> Tree<'a> {
             within.push(name(of[0]));
             let behind = olds(&of[1..]);
             match self.leaf(of[0]) {
-                Some(":key") if !has_a_key => {
+                Some(":key") if !has_a_key && !behind.is_empty() => {
                     has_a_key = true;
                     within.extend(under_let(behind));
                 }

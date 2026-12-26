@@ -1,13 +1,9 @@
 //! A swap in a run (`69-swap`): the islands of the new version go on where those of the old one
 //! were.
-//!
-//! The model keeps what ends with a swap and gives it to a later version in which it comes back:
-//! the messages of a port, and the number of the first tick of an island. No
-//! rule says that, and so the engine stops there ([`FAULT`]), as it does where an island gets
-//! another clock and reads what was sent before.
 
 use super::{Running, Session, Version};
-use crate::compute::{Carried, IS_AS_A_MATCH, Roots, Side, carried, ended};
+use crate::compute::{Firm, Roots, Side, carried, ended};
+use crate::device;
 use crate::part::FAULT;
 use crate::port::{Owner, Reads};
 use crate::scope::Role;
@@ -38,29 +34,24 @@ impl<'v> Version<'v> {
         }
     }
 
-    /// Whether an island beside `main` may read what was sent, or anything makes a value of the
-    /// number of its tick.
-    fn counts_ticks(&self) -> bool {
+    /// Whether an island beside `main` may read what was sent.
+    fn reads_messages(&self) -> bool {
         let (scoped, main) = (&self.scoped, self.scoped.main(&self.tree));
         let in_main = |node: usize| {
             main.iter()
                 .any(|&root| (root..scoped.ends[root]).contains(&node))
         };
-        let roles = scoped.roles.iter().enumerate();
-        let mut others = roles.filter(|&(node, _)| !in_main(node));
-        let made = |role: &Role| matches!(role, Role::Make(of) if of.reads_its_place());
-        scoped.roles.iter().any(made)
-            || others.any(|(_, role)| {
-                matches!(
-                    role,
-                    Role::Read(_)
-                        | Role::Content { .. }
-                        | Role::Fired(_)
-                        | Role::Status { .. }
-                        | Role::Look { .. }
-                )
-            })
-            || !(scoped.outside.islands.iter()).all(|island| island.inputs.is_empty())
+        let mut roles = scoped.roles.iter().enumerate();
+        roles.any(|(node, role)| {
+            matches!(
+                role,
+                Role::Read(_)
+                    | Role::Content { .. }
+                    | Role::Fired(_)
+                    | Role::Status { .. }
+                    | Role::Look { .. }
+            ) && !in_main(node)
+        }) || (scoped.outside.islands.iter()).any(|island| !island.inputs.is_empty())
     }
 }
 
@@ -77,9 +68,7 @@ impl Session {
         let sides = [from.side(), to.side()];
         self.post.fits(sides)?;
         let mut session = Session::begin(to, self.number, self.now(), true)?;
-        let (mut lost, mut doubtful) = (false, false);
-        let (mut lost_as_a_match, mut unlike_a_match) = (false, false);
-        session.gone.clone_from(&self.gone);
+        let mut lost = Firm::No;
         for before in &self.running {
             let mut islands = session.running.iter_mut();
             let Some(island) = islands.find(|island| island.name == before.name) else {
@@ -87,16 +76,13 @@ impl Session {
                     unreachable!("every version has main")
                 };
                 let node = from.scoped.outside.islands[index].node;
-                let is_lost = ended(sides[0], node, &before.cells);
-                lost |= is_lost;
-                lost_as_a_match |= is_lost;
-                session.gone.insert(before.name.clone());
+                if ended(sides[0], node, &before.cells) {
+                    lost = Firm::Yes;
+                }
                 continue;
             };
             // To the model an island that goes on over a restart has computed a tick.
-            let unlike = island.clock != before.clock && to.counts_ticks()
-                || before.resumed && !before.cells.ran();
-            if unlike {
+            if before.resumed && !before.cells.ran() {
                 return Err(FAULT);
             }
             let bodies = [from.body(before.owner), to.body(island.owner)];
@@ -106,35 +92,44 @@ impl Session {
                 body: &bodies[k],
             });
             let of_island = carried(sides, roots, &before.cells, before.exact)?;
-            let Carried { cells, .. } = of_island;
-            (island.cells, island.first) = (cells, before.first);
-            lost |= of_island.lost;
-            doubtful |= of_island.doubtful;
-            lost_as_a_match |= of_island.lost_as_a_match;
-            unlike_a_match |= of_island.unlike_a_match;
+            (island.cells, island.ticks) = (of_island.cells, before.ticks);
+            lost = lost.max(of_island.lost);
         }
-        let is_back = |island: &Running| self.gone.contains(&island.name);
-        if session.running.iter().any(is_back) {
+        // The model remembers in which tick of its old clock a message reaches an island.
+        session.read_by.clone_from(&self.read_by);
+        if from.reads_messages() {
+            for before in &self.running {
+                let by = session.read_by.entry(before.name.clone());
+                by.or_insert(before.clock);
+            }
+        }
+        let by_another = |island: &Running| {
+            let by = session.read_by.get(&island.name);
+            by.is_some_and(|&clock| clock != island.clock)
+        };
+        if to.reads_messages() && session.running.iter().any(by_another) {
             return Err(FAULT);
         }
-        if !confirm && lost != lost_as_a_match {
-            return Err(IS_AS_A_MATCH);
-        }
-        if !confirm && lost {
-            return Ok(None);
-        }
-        if unlike_a_match {
-            return Err(IS_AS_A_MATCH);
-        }
-        // The model takes for state what is none, and so it may see a loss.
-        if !confirm && doubtful {
-            return Err(FAULT);
+        match lost {
+            _ if confirm => {}
+            Firm::Yes => return Ok(None),
+            Firm::Disputed => return Err(FAULT),
+            Firm::No => {}
         }
         let islands: Vec<Reads> = session.running.iter().map(Running::reads).collect();
         session.post.take_over(&self.post, sides, &islands)?;
         session.show.take_over(&self.show, [from, to])?;
         session.lights = self.lights.clone();
-        session.sounds = self.sounds.of_another_version();
+        session.sounds = match from.says_the_same(to) {
+            true => self.sounds.clone(),
+            false => {
+                let devices = to.scoped.outside.sources.devices.iter();
+                let devices = devices.zip(device::stay(sides)?);
+                let stay = devices.filter(|(of, last)| of.is_a_source() && last.is_some());
+                let stay: Vec<&str> = stay.map(|(of, _)| of.name.as_str()).collect();
+                self.sounds.of_another_version(&stay)
+            }
+        };
         Ok(Some(session))
     }
 }

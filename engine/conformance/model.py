@@ -28,7 +28,7 @@ and the size of its program, a kept program those of an example that names none.
     ["open", question, findings]             the model is not determined: it stops at a box or an open question
     ["crash", text]                          the model itself failed on the program; the text begins with the
                                              error and the function it came from, "KeyError in f: ..."
-    ["left out", why]                        a damaged copy the model comes to no end with, below
+    ["left out", why]                        nothing is compared, below
 
 findings is a list of [code, line], values a list of what the model shows of the value of each tick, effects a
 list per tick of what it shows of each effect. Values and effects are shown as the model shows them (show_value,
@@ -38,6 +38,9 @@ voice at the output: its name, what the host does with it, and at which place in
 
 A damaged copy can make a size so large that the model does not come to an end; no rule bounds sizes. A copy the
 model needs more than LIMIT seconds for, or more memory than there is, is left out, and the comparison counts it.
+So is a program of any source at which the stack of Python ends before the 1000 calls inside one another that PURE-59
+allows (box `depth` in 53-purity): what it gives is determined, but the model does not get there, and one Python gets
+further than another.
 
 Nothing here judges: the script only asks the model, the way spec.py verdicts and the drivers do, and keeps the
 line of each finding, which spec.py verdicts leaves out. A file of the corpus is asked as the program its block
@@ -119,7 +122,8 @@ class Model:
                 return self.judge_file(*text)
             if source == 'voices':
                 return self.judge_voices(text, ticks)
-            return self.judge_small(text) if source == 'small' else self.judge_block(text, ticks, size)
+            said = self.judge_small(text) if source == 'small' else self.judge_block(text, ticks, size)
+            return ['left out', 'deeper than the stack of Python'] if said[:2] == ['open', 'depth'] else said
         except TooLong:
             return ['left out', f'more than {LIMIT} seconds']
         except Exception as e:                         # noqa: BLE001 (the model failed; the comparison says so)
@@ -144,12 +148,15 @@ class Model:
                 return ['error', found]
             if undetermined:
                 return ['open', undetermined[0].split(':')[0], found]
-            if not example:                            # as korpus.py runs a file: values only
-                seen = [(v, []) for v in ns['run_program'](ns['read'](program), ticks)]
-            else:                                      # as spec.py verdicts runs an example
-                session = ns.get('run_session')
-                seen = (session(program, ticks, *sized(session, size)) if session else
-                        ns['run_ticks'](ns['read'](program), ticks, *sized(ns['run_ticks'], size)))
+            try:
+                if not example:                        # as korpus.py runs a file: values only
+                    seen = [(v, []) for v in ns['run_program'](ns['read'](program), ticks)]
+                else:                                  # as spec.py verdicts runs an example
+                    session = ns.get('run_session')
+                    seen = (session(program, ticks, *sized(session, size)) if session else
+                            ns['run_ticks'](ns['read'](program), ticks, *sized(ns['run_ticks'], size)))
+            except RecursionError:                     # as run_text says it in chapter 90-program
+                return ['open', 'depth', found]
             out = ['values', found, [ns['show_value'](v) for v, _ in seen]]
             if example:
                 out.append([[ns['show_effect'](e) for e in effects] for _, effects in seen])
@@ -176,6 +183,8 @@ class Model:
             return ['values', found, [ns['show_value'](v) for v in values]]
         except api.Unspecified as stop:
             return ['open', stop.question, found]
+        except RecursionError:
+            return ['open', 'depth', found]
 
     def judge_file(self, program, content):
         """What a program gives whose value is what its File reads, while these bytes stand in the file, each a character
@@ -196,28 +205,35 @@ class Model:
 
     def judge_voices(self, text, ticks):
         """What the host does with the voices of a program in each tick, as voices_played says it, and in which place of
-        its sound the tick finds each: that is what followed, which it asks for each of them, says beside it."""
+        its sound the tick finds each: that is what followed, which it asks for each of them, says beside it. Behind that
+        stands what the program shows."""
         ns, places = self.ns, []
+        text, swaps = voices.versions(text)
         found = [[f.code, f.line] for f in self.api.check_text(text)[0]]
         if any(code.startswith('E-') for code, _ in found):
             return ['error', found]
-        played = ns['voices_played']
+        played, shown = ns['voices_played'], []
         names = played.__globals__                     # a chapter about swaps has another followed
-        followed = names['followed']
+        followed, next_instant = names['followed'], names['next_instant']
 
         def heard(*asked):
             done = followed(*asked)
             places.append(done[-1][1])
             return done
 
-        names['followed'] = heard
+        def seen(*asked):
+            given = next_instant(*asked)
+            shown.extend(ns['show_value'](value) for name, value, _ in given if name == 'main')
+            return given
+
+        names['followed'], names['next_instant'] = heard, seen
         try:
-            played = played(text, voices.OUTPUT, ticks)
+            played = played(text, voices.OUTPUT, ticks, swaps)
         finally:
-            names['followed'] = followed
+            names['followed'], names['next_instant'] = followed, next_instant
         places = iter(places)
         said = [', '.join(voice if voice.endswith(' endet') else f'{voice} {next(places)}' for voice in tick) for tick in played]
-        return ['values', found, [ns['show_value'](tick) for tick in said]]
+        return ['values', found, [ns['show_value'](' | '.join(tick)) for tick in zip(said, shown, strict=True)]]
 
     def text(self, node):
         """A type as it is written."""

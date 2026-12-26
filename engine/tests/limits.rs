@@ -193,6 +193,31 @@ fn a_value_that_deepens_reaches_a_limit() {
     }
 }
 
+/// So can one that comes back through a port, as what an island hears lies in what it sends (PORT-17), also where `main`
+/// compares it.
+#[test]
+fn what_deepens_in_events_reaches_a_limit() {
+    let types = "(defenum T (A (Events (List T))) (B (List T)) (C Int))";
+    let ports = ":out [(n (Events (List T))) (m T :init (C 1))]";
+    let heard = "[(A (port i n))]";
+    let many = "(fold [(A (port i n))] (range 40) (fn [a q] [(B a)]))";
+    for (sent, ticks) in [(heard, [100, 700]), (many, [5, 40])] {
+        for read in [
+            "(count (port i n))",
+            "(port i n)",
+            "(port i m)",
+            "(changed? (port i m))",
+        ] {
+            let text = format!(
+                "{types}\n(defisland i :tick 60 {ports}\n  \
+                 (let [n (send {sent} -> n)] (send (A (port i n)) -> m)))\n{read}"
+            );
+            assert_eq!(stop(&text, ticks[0]), None, "{text}");
+            assert_eq!(stop(&text, ticks[1]).as_deref(), Some(VALUES), "{text}");
+        }
+    }
+}
+
 /// Lanes share what a value holds, but in the value of `main` it is written out for each.
 #[test]
 fn what_lanes_share_counts_for_each_in_the_value() {
@@ -279,5 +304,30 @@ fn what_lies_in_a_message_counts() {
             assert_eq!(stop(&slow, 1), None, "{slow}");
             assert_eq!(stop(&slow, 8).as_deref(), Some(kept), "{slow}");
         }
+    }
+}
+
+/// TYPE-20, TYPE-22: what is wrong beside the uses of a name, or at one of them, is wrong however many uses there are. The
+/// time that the check takes for each of them does not grow with their number; each one that is wrong takes the time for
+/// all of them once more.
+#[test]
+fn a_name_may_have_many_uses() {
+    let findings = |bindings: &str, first: &str, one: &str, uses: usize| {
+        let text = format!("(let [{bindings}]\n(+ {first}{}))", one.repeat(uses));
+        match run(&Program::new(&text), &Recording::ticks(1)) {
+            Outcome::Error { findings } => findings,
+            other => panic!("{text}: {other:?}"),
+        }
+    };
+    let wrong = "(or-else (Some 1) true)";
+    for (bindings, first, one) in [
+        ("xs []", "", " (sum xs)"),
+        (&format!("f (fn [x] (+ x 1)) y {wrong}"), "", " (f 1)"),
+        ("f (fn [x] (+ x 1))", wrong, " (f 1)"),
+        ("f (fn [x] (+ x 1))", "(f 1) (f true)", " (f 1)"),
+        (&format!("y {wrong} xs []"), "", " (sum xs)"),
+    ] {
+        let few = findings(bindings, first, one, 3);
+        assert_eq!(findings(bindings, first, one, 4_000), few, "{bindings}");
     }
 }

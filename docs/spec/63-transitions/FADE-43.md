@@ -72,11 +72,29 @@ Ein Wert auf der GPU ist keine Liste und kein Wert der CPU ([[GPU-82]]):
 (retain [1 2] :key (fn [x] x) :for (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
 ```
 
+Sein letzter Wert ist der letzte endliche ([[STATE-45]]). In Tick 2 steht der Gast bei NaN, danach ist er weg:
+
+```fuga clean value=[1.0],[NaN],[1.0],[1.0]
+(defrecord Gast (nr Int) (x Float))
+(let [t (+ (prev t 0) 1)
+      gaeste (if (< t 3) [(Gast :nr 7 :x (if (= t 2) (/ 0.0 0.0) 1.0))] (list Gast))]
+  (for-each [r (retain gaeste :key (fn [g] g.nr) :for 0.06666667)] r.value.x))
+```
+
 ## Modell
 
 `retain` hält am Ort seines Aufrufs je fehlendes Element seinen Schlüssel mit Rang, seinen letzten Wert, wie lange es fehlt (in Einheiten der Zeit der Show) und sein Gewicht ([[FADE-44]]). Wann es wegfällt, sagt allein die Zeit ([[FADE-50]]), und ein Gewicht rechnet es nur für ein Element, das bleibt; darum teilt es nie durch null, auch wenn t höchstens 0 ist.
 
 ```python
+def time_over(units, t):
+    """Are so many units at least t seconds? Exactly, with the Float t as it is. NaN counts as 0.0 (STATE-42), and an
+    infinite time is never over."""
+    if not math.isfinite(t):
+        return t != math.inf
+    num, den = t.as_integer_ratio()
+    return units * den >= num * SECOND
+
+
 @form('retain')
 def eval_retain(node, env, run):
     xs = [x for _, x in members(evaluate(node.items[1], env, run), node)]
@@ -84,15 +102,17 @@ def eval_retain(node, env, run):
     f, t = evaluate(named[':key'], env, run), evaluate(named[':for'], env, run)
     keys = [f([x], run, node) for x in xs]
     idents = list(zip(keys, ranked(keys)))                                         # FADE-47
-    dt, (num, den) = tick_dt(node.path, run), t.as_integer_ratio()
-    kept = [(ident, x, 0, 1.0) for ident, x in zip(idents, xs)]
-    gone = []
-    for ident, x, missing, w in run.cells.get((node.path, 'retain'), ()):
+    dt = tick_dt(node.path, run)
+    before, gone = run.cells.get((node.path, 'retain'), ()), []
+    old = {ident: x for ident, x, missing, w in before}
+    kept = [(ident, into_cell(x, old.get(ident), run), 0, 1.0) for ident, x in zip(idents, xs)]     # STATE-45
+    for ident, x, missing, w in before:
         missing += dt
-        if ident not in idents and missing * den < num * SECOND:                   # the time alone decides (FADE-50): t is above 0 here
+        if ident not in idents and not time_over(missing, t):                        # the time alone decides (FADE-50): t is above 0 here
             w = apply_operator('-', [w, apply_operator('/', [seconds(dt), t])])     # FADE-44
             gone.append((ident, x, missing, max(w, 0.0)))                           # FADE-51
     entries = kept + sorted(gone, key=lambda e: -e[2])                              # FADE-45
     run.fresh[(node.path, 'retain')] = tuple(entries)
-    return Items([Record('Retained', (('value', x), ('alive', missing == 0), ('weight', w))) for ident, x, missing, w in entries])
+    values = xs + [from_cell(x) for ident, x, missing, w in entries[len(xs):]]
+    return Items([Record('Retained', (('value', x), ('alive', missing == 0), ('weight', w))) for x, (ident, _, missing, w) in zip(values, entries)])
 ```

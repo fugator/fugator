@@ -370,7 +370,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
         self.row(of)
     }
 
-    /// One more raster from outside whose texels a kernel reads part by part, and its number.
+    /// One more raster from outside whose texels a kernel reads part by part, and its number. The same one has another
+    /// number wherever it is read again, so that the kernel stays the same when two of them become one.
     pub(super) fn image(&mut self, raster: Raster) -> Result<usize, &'static str> {
         let shape = Rc::new(self.shape_of_a_raster(&raster)?);
         self.images.push(Image { raster, shape });
@@ -612,8 +613,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 };
                 Data::ToWrite(vec![Rc::new((String::new(), content))])
             }
+            Declared::OscMessage => Data::OscMessage(vec![Rc::new((String::new(), Vec::new()))]),
             Declared::Civil(of) => Data::Civil(*of, vec![0]),
-            Declared::Id => Data::Id(vec![Id::new(None, Vec::new())]),
+            Declared::Id | Declared::StrokeId => Data::Id(vec![Id::new(None, Vec::new())]),
             Declared::Keyword => {
                 let word = self.keywords().next().map(|(_, word)| word.into());
                 match word.or_else(|| self.walk.strangers.borrow().first().cloned()) {

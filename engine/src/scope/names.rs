@@ -3,9 +3,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{Binding, CORE_FORMS, Context, Frame, Role, Scoped, Step, Unseen, Use, Walk};
+use super::{Binding, CORE_FORMS, Context, Frame, Role, Scoped, Step, Use, Walk};
 use crate::leaf::{self, Kind};
 use crate::read::Tree;
+use crate::{module, part};
 
 /// The pairs of name and expression of a `let`, and its body.
 struct Parts {
@@ -58,7 +59,7 @@ impl Scoped {
 
     /// The expression that a use of a name stands for, also through further names: the name itself where no `let`
     /// binds it.
-    pub(super) fn behind_a_use(&self, used: usize) -> usize {
+    pub(crate) fn behind_a_use(&self, used: usize) -> usize {
         let used = &self.uses[used];
         let binding = &self.bindings[used.binding];
         match self.roles[binding.form].is_let() {
@@ -86,13 +87,13 @@ impl<'t, 'a> Walk<'t, 'a> {
         context: Context,
         in_prev: bool,
     ) -> Option<usize> {
-        if self.definitions.holes.contains(name) {
-            self.out.holes.insert(node);
+        if self.is_taken_for_a_local_name(node, name, in_prev) {
+            self.unstated(part::FAULT);
         }
         let Some(meant) = self.binding_of(name, in_prev) else {
             self.is_unbound(node);
-            if self.is_of_the_unmet(name) {
-                self.definitions.of_the_unmet.push(node);
+            if self.definitions.holes.contains_key(name) {
+                self.out.holes.insert(node);
             }
             return None;
         };
@@ -110,6 +111,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         if ambiguous {
             self.found("E-NAME-03", self.line(node));
         }
+        if self.is_like_a_type(form) {
+            self.unstated(part::FAULT);
+        }
         self.out.uses.push(Use {
             node,
             binding,
@@ -119,6 +123,35 @@ impl<'t, 'a> Walk<'t, 'a> {
             owner: context.owner,
         });
         Some(self.out.uses.len() - 1)
+    }
+
+    /// Whether the word has a prefix and the model takes it for what a `let`, a parameter or a pattern binds under the
+    /// same name without one: by MOD-21 it means the definition of the module, which no local name hides.
+    fn is_taken_for_a_local_name(&self, node: usize, name: &str, in_prev: bool) -> bool {
+        let written = self.tree.nodes()[node].written();
+        if !module::is_prefixed(written) || module::is_prefixed(name) {
+            return false;
+        }
+        self.binding_of(name, in_prev).is_some()
+    }
+
+    /// Whether this is a method that is called `defenum` or `defrecord`, in an instance of an interface that has it or
+    /// is not written as it must be. The model takes a parameter of it for the name of a case or a record (REC-16,
+    /// ENUM-05).
+    fn is_like_a_type(&self, form: usize) -> bool {
+        let tree = self.tree;
+        let head = tree.head(form);
+        let head = head.filter(|head| matches!(*head, "defenum" | "defrecord"));
+        let Some((method, instance)) = head.zip(tree.parent(form)) else {
+            return false;
+        };
+        let name = tree.children(instance).get(1);
+        name.and_then(|&name| tree.leaf(name)).is_some_and(|name| {
+            let interface = self.definitions.interfaces.get(name);
+            let interface = interface.map(|&of| &self.out.interfaces[of]);
+            interface.is_some_and(|of| of.has(tree, method))
+                || self.definitions.holes.contains_key(name)
+        })
     }
 
     /// Whether a name means a binding here.
@@ -156,21 +189,32 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// Notes what a name means in a form where the checker does not look: its type may be fixed there
-    /// (FIND-04, FIND-14).
-    pub(super) fn may_be_fixed(&mut self, leaf: usize) {
+    /// (FIND-04, FIND-14), unless the form gives itself one of these names.
+    pub(super) fn may_be_fixed(&mut self, leaf: usize, own: &HashSet<&str>) {
         let text = self.leaf(leaf).expect("a leaf");
         let name = match leaf::kind(text) {
             Kind::Name => text,
             Kind::FieldPath => text.split('.').next().unwrap_or(""),
             _ => return,
         };
-        if let Some(meant) = self.binding_of(name, false) {
-            self.out.under_unknown.push(Unseen {
-                leaf,
-                binding: meant.binding,
-                is_in_a_definition: false,
-            });
+        if let Some(meant) = self.binding_of(name, false).filter(|_| !own.contains(name)) {
+            self.out.under_unknown.push(meant.binding);
         }
+    }
+
+    /// An expression in a hole here may fix the type of every name that it can use, but not of one in whose value the
+    /// hole stands (TYPE-35).
+    pub(super) fn under_a_hole(&mut self, node: usize) {
+        let in_sight = self.sight.keys();
+        let meant = in_sight.filter_map(|name| self.binding_of(name, false));
+        let mut bindings: Vec<usize> = meant.map(|meant| meant.binding).collect();
+        bindings.retain(|&binding| {
+            let of = &self.out.bindings[binding];
+            let value = of.expression..self.out.ends[of.expression];
+            !(self.out.roles[of.form].is_let() && value.contains(&node))
+        });
+        bindings.sort_unstable();
+        self.out.under_unknown.extend(bindings);
     }
 
     /// The pairs and the body of a `let` that is written as one (LET-01, LET-13).
@@ -211,6 +255,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             let text = self.leaf(name).expect("a name or _");
             // _ binds nothing (LET-09), and its expression belongs to no binding.
             if leaf::kind(text) == Kind::Blank {
+                contexts[pair].is_for_nobody = true;
                 continue;
             }
             let binding = self.out.bindings.len();
@@ -293,6 +338,14 @@ impl<'t, 'a> Walk<'t, 'a> {
         let lines: Vec<u32> = early.map(|used| self.line(used.node)).collect();
         for line in lines {
             self.found("E-NAME-01", line);
+        }
+        // A name that is read too early has its finding already (TYPE-36).
+        let uses = self.out.uses.iter().filter(|used| used.forward);
+        let early: HashSet<usize> = uses.map(|used| used.node).collect();
+        for node in std::mem::take(&mut self.no_words) {
+            if !early.contains(&node) {
+                self.found("E-TYP-09", self.line(node));
+            }
         }
     }
 

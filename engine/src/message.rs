@@ -1,9 +1,9 @@
-//! What a device of the kind `OscIn` delivers of a message (`86-devices`, DEVICE-02 to DEVICE-15): the value that
-//! an entry gets, and the line of a script that says the same. The run goes on with the value, and the recording
-//! holds the line, so that a rehearsal of it gives the same (ZS-10).
+//! What a device of the kind `OscIn` delivers of a message (`86-devices`, DEVICE-02 to DEVICE-15), and a `Serial` of a
+//! line of words (DEVICE-06, DEVICE-07): the value that an entry gets, and the line of a script that says the same. The
+//! run goes on with the value, and the recording holds the line, so that a rehearsal of it gives the same (ZS-10).
 
 use crate::Value;
-use crate::civil::{self, Civil, Told, Zone};
+use crate::civil::{self, Civil, Told};
 use crate::device::{Declaration, Ports};
 use crate::leaf::string_of;
 use crate::module::{self, Modules};
@@ -13,6 +13,7 @@ use crate::scope::{Declared, Defined, Parts, Scoped};
 use crate::session::Version;
 use crate::shown::shown_value;
 use crate::unicode::normal;
+use crate::zone::{self, Zone};
 
 /// The names of the library that a line writes a value with, beside those of the days of the week.
 pub(crate) const WORDS: [&str; 9] = [
@@ -28,9 +29,11 @@ pub(crate) const WORDS: [&str; 9] = [
 ];
 /// Why there is no line where the program calls something of its own by such a name.
 const HIDDEN: &str = "the program defines a name of the library that the value is written with";
-/// Why there is no line for a value with a record or a case that the last module of the block does not see: in its
-/// text the line stands (MOD-01).
-const UNSEEN: &str = "the last module, which reads the lines, does not see a type of the value";
+/// Why there is no line for a value with a record or a case that the last module of the text does not see: in its
+/// text the line stands (MOD-01). What performs has one that sees all that a module does not keep to itself, if it has a
+/// name ([`crate::project::Project::performing`]).
+const UNSEEN: &str =
+    "no line can name a type of the value, as its module keeps it :private or has no name";
 /// Why the engine does nothing with a message for an entry with a type such as `TouchPoint`.
 const UNKNOWN_TYPE: &str = "the engine lacks the type of the entry";
 
@@ -45,7 +48,7 @@ const DEEPEST: usize = 64;
 /// Why there is no value for one that lies deeper.
 const TOO_DEEP: &str = "values deeper in one another than the engine reads them";
 
-/// What an entry of a device makes of a message.
+/// What an entry of a device makes of a message, or of a word.
 pub(crate) enum Heard<'d> {
     /// The entry of this name delivers this value, and the line of a script says so behind its tick.
     Value {
@@ -65,7 +68,7 @@ pub(crate) fn heard<'d>(
     version: &Version<'_>,
     device: &'d Declaration,
     message: &Message,
-    zone: Option<Zone>,
+    zone: Option<&Zone>,
 ) -> Vec<Heard<'d>> {
     let (tree, scoped) = (&version.tree, &version.scoped);
     let has_outputs = device.kind.ports == Ports::Outputs;
@@ -76,13 +79,7 @@ pub(crate) fn heard<'d>(
             None => format!("/{}", entry.word),
         };
         let behind = message.address.strip_prefix(&own)?;
-        let mut arguments = Arguments {
-            scoped,
-            has_a_zone: zone.is_some(),
-            needs_a_zone: false,
-            zone: zone.unwrap_or(Zone::UTC),
-            left: &message.arguments,
-        };
+        let mut arguments = Arguments::of(scoped, zone, &message.arguments);
         let value = match cases(scoped, entry) {
             Some((names, payloads)) => {
                 let case = behind.strip_prefix('/')?;
@@ -105,23 +102,114 @@ pub(crate) fn heard<'d>(
             Err(Left::Unfit) => return None,
             Err(Left::Refused(reason)) => return Some(Heard::Refused(reason)),
         };
-        let mut line = format!("{} {}", device.name, entry.word);
-        if entry.declared != Declared::Unit {
-            line.push(' ');
-            let mut text = Text {
-                scoped,
-                zone,
-                modules: version.modules,
-                out: &mut line,
-            };
-            if let Err(reason) = text.write(&value, &entry.declared) {
-                return Some(Heard::Refused(reason));
-            }
-        }
-        let entry = entry.word.as_str();
-        Some(Heard::Value { entry, value, line })
+        Some(match told(version, device, entry, &value, zone) {
+            Ok(line) => Heard::Value {
+                entry: &entry.word,
+                value,
+                line,
+            },
+            Err(reason) => Heard::Refused(reason),
+        })
     });
     heard.collect()
+}
+
+/// The line of a script that says behind its tick what an entry of a device delivers, or why there is none.
+fn told(
+    version: &Version<'_>,
+    device: &Declaration,
+    entry: &Entry,
+    value: &Value,
+    zone: Option<&Zone>,
+) -> Result<String, &'static str> {
+    let line = format!("{} {}", device.name, entry.word);
+    if entry.declared == Declared::Unit {
+        return Ok(line);
+    }
+    let value = written_as(value, &entry.declared, version, zone)?;
+    Ok(format!("{line} {value}"))
+}
+
+/// The line of a script that says which keys are held at the `Keyboard` of this name (DEVICE-28).
+pub(crate) fn held(version: &Version<'_>, device: &str, keys: &[String]) -> String {
+    let hides = |name: &str| version.modules.hides.contains(name);
+    let keys: Vec<String> = keys
+        .iter()
+        .map(|key| shown_value(&Value::String(key.clone())))
+        .collect();
+    // Of `[]` alone a script does not know what it is a list of.
+    let keys = match keys.is_empty() {
+        false => format!("[{}]", keys.join(" ")),
+        true if hides("list") || hides("String") => r#"(if true [] [""])"#.to_string(),
+        true => "(list String)".to_string(),
+    };
+    format!("{device} held {keys}")
+}
+
+/// The words of a line from a serial port (DEVICE-06).
+pub(crate) fn words(line: &str) -> impl Iterator<Item = &str> {
+    line.split([',', ';', '\t', ' '])
+        .filter(|word| !word.is_empty())
+}
+
+/// What the entries of a `Serial` make of a line: each takes the word at its place, or none does (DEVICE-06, DEVICE-07).
+/// The computer is in this time zone, as far as that is known.
+pub(crate) fn read<'d>(
+    version: &Version<'_>,
+    device: &'d Declaration,
+    line: &str,
+    zone: Option<&Zone>,
+) -> Vec<Heard<'d>> {
+    let is_serial = device.kind.ports == Ports::Words;
+    let entries = device.entries.iter().flatten().filter(|_| is_serial);
+    let entries: Vec<&Entry> = entries.collect();
+    if entries.len() != words(line).count() {
+        return Vec::new();
+    }
+    let mut heard = Vec::new();
+    for (entry, word) in entries.into_iter().zip(words(line)) {
+        let argument = match entry.declared {
+            Declared::String | Declared::Civil(_) => Some(Argument::Text(word.to_string())),
+            _ => number_in(word),
+        };
+        let argument = argument.as_slice();
+        let mut arguments = Arguments::of(&version.scoped, zone, argument);
+        let value = arguments.one(&entry.declared);
+        let told = match value {
+            Err(Left::Unfit | Left::NoEvent) => return Vec::new(),
+            Err(Left::Refused(reason)) => Err(reason),
+            Ok(_) if arguments.needs_a_zone => Err(NO_ZONE),
+            Ok(value) => {
+                let line = told(version, device, entry, &value, zone);
+                line.map(|line| (value, line))
+            }
+        };
+        heard.push(match told {
+            Ok((value, line)) => Heard::Value {
+                entry: &entry.word,
+                value,
+                line,
+            },
+            // The line delivers all of it or nothing.
+            Err(reason) => return vec![Heard::Refused(reason)],
+        });
+    }
+    heard
+}
+
+/// The number that a word is: a whole one without a point and without an exponent.
+fn number_in(word: &str) -> Option<Argument> {
+    if word.contains(['.', 'e', 'E']) {
+        return word.parse().ok().map(Argument::Double);
+    }
+    let whole = word.parse().ok().map(Argument::Whole);
+    whole.or_else(|| {
+        // One that is too large for that is still one for a Float (DEVICE-13).
+        let digits = word.strip_prefix(['+', '-']).unwrap_or(word);
+        let is_whole = !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit());
+        let number = word.parse().ok().filter(|_| is_whole);
+        number.map(Argument::Double)
+    })
 }
 
 /// A value of this type as a program writes it, or why the program cannot. The computer is in this time zone, as far as
@@ -130,7 +218,7 @@ pub(crate) fn written_as(
     value: &Value,
     of: &Declared,
     version: &Version<'_>,
-    zone: Option<Zone>,
+    zone: Option<&Zone>,
 ) -> Result<String, &'static str> {
     let mut line = String::new();
     let mut text = Text {
@@ -170,7 +258,7 @@ enum Left {
 struct Arguments<'a> {
     scoped: &'a Scoped,
     /// The one of the computer, where a line has said it.
-    zone: Zone,
+    zone: &'a Zone,
     has_a_zone: bool,
     /// One of them names a point of the wall clock that nobody knows without it.
     needs_a_zone: bool,
@@ -178,7 +266,17 @@ struct Arguments<'a> {
     left: &'a [Argument],
 }
 
-impl Arguments<'_> {
+impl<'a> Arguments<'a> {
+    fn of(scoped: &'a Scoped, zone: Option<&'a Zone>, left: &'a [Argument]) -> Arguments<'a> {
+        Arguments {
+            scoped,
+            has_a_zone: zone.is_some(),
+            needs_a_zone: false,
+            zone: zone.unwrap_or(&zone::UTC),
+            left,
+        }
+    }
+
     /// An event without a value takes any message but the 0 of a button (DEVICE-14, DEVICE-15).
     fn happens(&mut self) -> Result<(), Left> {
         let is_the_0_of_a_button = match self.left {
@@ -271,7 +369,7 @@ impl Arguments<'_> {
                 let count = match of {
                     Civil::WallTime => self.point(argument),
                     Civil::Date | Civil::TimeOfDay => match argument {
-                        Argument::Text(text) => civil::parsed(*of, text, Zone::UTC),
+                        Argument::Text(text) => civil::parsed(*of, text, &zone::UTC),
                         _ => None,
                     },
                 };
@@ -301,7 +399,7 @@ impl Arguments<'_> {
 /// A value as a program writes it, on its way into a line.
 struct Text<'t> {
     scoped: &'t Scoped,
-    zone: Option<Zone>,
+    zone: Option<&'t Zone>,
     /// They say what a name means where the line is read.
     modules: &'t Modules,
     out: &'t mut String,
@@ -411,15 +509,14 @@ impl Text<'_> {
         }
     }
 
-    /// The name of a type, or of one of its cases, as the line writes it, if it means that type there.
-    fn defined<'n>(&self, of: &Defined, name: &'n str) -> Result<&'n str, &'static str> {
-        let written = module::written(name);
-        match of.node {
-            None => self.of_the_library(name)?,
-            Some(_) if self.modules.lacks.contains(written) => return Err(UNSEEN),
-            Some(_) => {}
+    /// The word for a type, or for one of its cases, that means it where the line is read.
+    fn defined<'n>(&'n self, of: &Defined, name: &'n str) -> Result<&'n str, &'static str> {
+        if of.node.is_none() {
+            self.of_the_library(name)?;
+            return Ok(name);
         }
-        Ok(written)
+        let word = self.modules.types.get(name).map(String::as_str);
+        word.ok_or(UNSEEN)
     }
 
     /// The name of a type that a message can have.

@@ -92,10 +92,11 @@ def behind_when(node, states):
 
 
 def still_states(node, facts):
-    """May this still be the name of a states: a form that counts as a hole (FIND-12) stands here, or a let binds the name to one?"""
+    """May this still become the states whose time is meant: a hole (FIND-17) or a form that counts as one (FIND-12), here
+    or where a let binds this name?"""
     b = next((u.binding for u in facts.uses if u.path == node.path), None)
     said = [node, let_value(b, facts) if b is not None else None]
-    return any(x is not None and unchecked(x, facts) for x in said)
+    return any(x is not None and (is_blank(x) or unchecked(x, facts)) for x in said)
 
 
 @rule('STATES-22')

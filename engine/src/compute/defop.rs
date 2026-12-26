@@ -2,10 +2,10 @@
 //! with cells of its own (DEFOP-03). The call of a method computes the body that the instance for
 //! its type gives it (IFACE-11). A call with a raster lifts it (RASTER-31, `compute/raster.rs`).
 
+use super::Walk;
 use super::cells::Key;
 use super::instances::{Callee, Types};
-use super::{Task, Walk};
-use crate::column::Data;
+use crate::column::{Data, Mask};
 use crate::part::FAULT;
 use crate::scope::Declared;
 
@@ -34,18 +34,11 @@ impl<'t> Walk<'t, '_, '_> {
             first: of.variables.start,
             of: fixed.map(stands_for).collect(),
         };
-        let Some((interface, number)) = of.method else {
+        if of.method.is_none() {
             return Ok((of.node, types));
-        };
+        }
         // Without an instance the checker has a finding or knows no type.
-        let instances = &self.scoped.interfaces[interface].instances;
-        let methods = types.of.first().and_then(|of| {
-            // For a value on the GPU that of its texel (GPU-79).
-            instances
-                .get(of)
-                .or_else(|| instances.get(of.off_the_gpu()))
-        });
-        let method = methods.and_then(|methods| methods[number]);
+        let method = self.scoped.method_at(defop, types.of.first());
         let method = method.ok_or(FAULT)?;
         Ok((self.scoped.defops[method].node, types))
     }
@@ -76,7 +69,7 @@ impl<'t> Walk<'t, '_, '_> {
         defop: usize,
         args: &'t [usize],
         (branch, reader): (Option<usize>, Option<usize>),
-        active: &[bool],
+        active: &Mask,
     ) -> Result<bool, &'static str> {
         let (instance, id) = at;
         let missing = |k: usize| !self.scoped.is_default(k) && !self.has((instance, k), active);
@@ -108,18 +101,5 @@ impl<'t> Walk<'t, '_, '_> {
             self.calls_on_the_gpu(at);
         }
         Ok(true)
-    }
-
-    pub(super) fn needs_of_call(&self, at: Key, args: &[usize], active: &[bool]) -> Vec<Task> {
-        let (instance, _) = at;
-        let needs = match self.generated.contains_key(&at) {
-            true => self.needs_of_the_texels(at),
-            false => self.needs_of_the_callee(at, active),
-        };
-        needs.unwrap_or_else(|| {
-            let args = args.iter().copied();
-            let written = args.filter(|&k| !self.scoped.is_default(k));
-            Task::each(instance, written, active)
-        })
     }
 }

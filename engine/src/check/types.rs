@@ -7,7 +7,7 @@
 //! are deeper than its stack, and types that share their parts are exponentially large written out,
 //! so the walks are counted ([`Types::is_large`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::civil::Civil;
@@ -33,6 +33,8 @@ pub(super) enum Name {
     Keyword,
     Unit,
     Id,
+    /// `StrokeId` (LIB-58).
+    StrokeId,
     /// A point of show time, and a span of it (TIME-02).
     ShowTime,
     Duration,
@@ -42,6 +44,8 @@ pub(super) enum Name {
     ToWrite {
         is_a_picture: bool,
     },
+    /// What an `OscOut` takes (DEVICE-90).
+    OscMessage,
     /// A point of the wall clock, a day or a time of day (TIME-21).
     Civil(Civil),
     /// A vector (LIB-30) or a colour (LIB-43).
@@ -80,6 +84,12 @@ pub(super) enum Name {
     /// A record of rasters, which has no name (DRAW-48): the names of its fields are these of
     /// [`Types::layers`], and it is made of the type of each.
     Layers(usize),
+    /// Between two rounds a number of which nothing says yet whether it is an `Int` or a `Float`.
+    SomeNumber,
+    /// A type that the program does not name yet: it may have any field (TYPE-35).
+    New,
+    /// A type of the library that the engine does not know, for what a hole may be.
+    Unbuilt(&'static str),
 }
 
 /// A type with a name.
@@ -170,10 +180,14 @@ struct Variable {
     texel: Option<Type>,
     /// With `texel`: it is a value of the CPU or one on the GPU, but no texture and no volume.
     near: bool,
+    /// Only a list or events may stand for it, of elements of this type (COLL-74).
+    listed: Option<Type>,
     /// The type it stands for, once that is known.
     to: Option<Type>,
     /// The place that fixed it, or fixed that it is a number: this one of [`Types::places`].
     by: Option<u32>,
+    /// At a use of a name the type in that of the name of which this one is a copy ([`Types::copied`]).
+    of: Option<u32>,
     left: Option<Left>,
     skip: Option<Skip>,
 }
@@ -182,10 +196,36 @@ struct Variable {
 #[derive(Clone, Copy)]
 struct Skip {
     to: u32,
-    /// The last place on the way there, without that of the variable at its end.
-    by: Option<u32>,
+    /// What the way there says of the places, without the variable at its end.
+    by: Fixed,
     /// It holds as long as this is [`Types::skips`].
     of: u32,
+}
+
+/// What a part of the way from a type to what it stands for says of the place that fixed it.
+#[derive(Clone, Copy, Default)]
+struct Fixed {
+    /// The first place that gave the type itself.
+    itself: Option<u32>,
+    /// The place where the first of what stands for the type learned something. What it knew from the start, no place
+    /// gave it.
+    first: Option<u32>,
+    /// Whether one of them has learned something, or knew it from the start.
+    is_known: bool,
+}
+
+impl Fixed {
+    fn then(self, next: Fixed) -> Fixed {
+        Fixed {
+            itself: self.itself.or(next.itself),
+            first: if self.is_known {
+                self.first
+            } else {
+                next.first
+            },
+            is_known: self.is_known || next.is_known,
+        }
+    }
 }
 
 /// A place that fixed a type.
@@ -197,6 +237,22 @@ pub(super) struct Place {
     pub(super) node: usize,
     /// Whether the type is that of the expression, else the one that is expected of it.
     pub(super) given: bool,
+    /// Whether it is the whole of that type, not a part of it (TYPE-38).
+    pub(super) whole: bool,
+    /// Whether the place gave the type itself, not only that it is like another one.
+    itself: bool,
+}
+
+impl Place {
+    pub(super) fn new(code: &'static str, node: usize, given: bool, whole: bool) -> Place {
+        Place {
+            code,
+            node,
+            given,
+            whole,
+            itself: false,
+        }
+    }
 }
 
 /// What a step fixed, with what was there before.
@@ -207,6 +263,7 @@ enum Step {
     Number(u32, bool),
     Added(u32, bool),
     Texel(u32, Option<Type>),
+    Listed(u32),
     Near(u32, bool),
     /// A `(GpuValue T)` met a `T`: [`Types::met`] before that.
     Met(u32),
@@ -221,6 +278,7 @@ impl Step {
             | Step::Number(v, _)
             | Step::Added(v, _)
             | Step::Texel(v, _)
+            | Step::Listed(v)
             | Step::Near(v, _) => Some(v),
             Step::Met(_) => None,
         }
@@ -233,6 +291,8 @@ enum Join {
     Both(Type, Type, Option<u32>),
     /// This variable stands for this type, which the texels of the two already have.
     Bind(u32, Type, Option<u32>),
+    /// This variable for a list or events becomes this type.
+    Elements(u32, Type, Option<u32>),
 }
 
 /// How many types the walks visit for one program before the engine stops.
@@ -319,8 +379,10 @@ impl Types {
             added: false,
             texel: None,
             near: false,
+            listed: None,
             to: None,
             by: None,
+            of: None,
             left: None,
             skip: None,
         });
@@ -338,6 +400,13 @@ impl Types {
     pub(super) fn added(&mut self, line: u32) -> Type {
         let of = self.var(line);
         self.vars.last_mut().expect("just made").added = true;
+        of
+    }
+
+    /// One for which only a list of these elements or events may stand (COLL-74).
+    pub(super) fn listed(&mut self, line: u32, element: Type) -> Type {
+        let of = self.var(line);
+        self.vars.last_mut().expect("just made").listed = Some(element);
         of
     }
 
@@ -464,11 +533,12 @@ impl Types {
         let Some(to) = way.pop().filter(|_| way.len() > 1) else {
             return;
         };
-        let mut by = None;
+        let mut by = Fixed::default();
         for v in way.into_iter().rev() {
-            by = by.or(self
+            by = self
                 .skip(v)
-                .map_or(self.vars[v as usize].by, |skip| skip.by));
+                .map_or(self.fixed_there(v), |skip| skip.by)
+                .then(by);
             let of = self.skips;
             self.vars[v as usize].skip = Some(Skip { to, by, of });
         }
@@ -491,23 +561,55 @@ impl Types {
         }
     }
 
-    /// The place that fixed a type, where one did: the last on the way to what it stands for, or to its texels.
+    /// What this variable alone says of the place that fixed it.
+    fn fixed_there(&self, v: u32) -> Fixed {
+        let of = &self.vars[v as usize];
+        Fixed {
+            itself: of.by.filter(|&by| self.places[by as usize].itself),
+            first: of.by,
+            is_known: of.by.is_some() || self.is_one(v) || of.texel.is_some(),
+        }
+    }
+
+    /// The place that fixed a type, where one did: the one that gave the type itself, else the one where the first of
+    /// what stands for it, or for its texels, learned something.
     fn fixed_at(&self, t: Type) -> Option<u32> {
-        let (mut at, mut by) = (t, None);
-        while let Type::Var(v) = at {
+        let (mut at, mut by) = (t, Fixed::default());
+        while let Type::Var(v) = at
+            && by.itself.is_none()
+        {
             if let Some(skip) = self.skip(v) {
-                by = skip.by.or(by);
+                by = by.then(skip.by);
                 at = Type::Var(skip.to);
                 continue;
             }
+            by = by.then(self.fixed_there(v));
             let of = &self.vars[v as usize];
-            by = of.by.or(by);
             match of.to.or(of.texel) {
                 Some(next) => at = next,
                 None => break,
             }
         }
-        by
+        by.itself.or(by.first)
+    }
+
+    /// What the type of a use stands for in the end in that of the name (TYPE-02).
+    pub(super) fn of_the_name(&self, t: Type) -> Type {
+        let mut at = self.now(t);
+        while let Type::Var(v) = at
+            && let Some(of) = self.vars[v as usize].of
+        {
+            at = self.now(Type::Var(of));
+        }
+        at
+    }
+
+    /// Whether a type says anything yet: of one that does not, a place knows only which other type it is (TYPE-32).
+    pub(super) fn is_known(&self, t: Type) -> bool {
+        match self.now(t) {
+            Type::Con(_) => true,
+            Type::Var(v) => self.is_one(v) || self.vars[v as usize].texel.is_some(),
+        }
     }
 
     pub(super) fn fixed_by(&self, t: Type) -> Option<Place> {
@@ -559,10 +661,10 @@ impl Types {
         }
     }
 
-    /// Whether only a value of the CPU may stand for it.
+    /// Whether only one value may stand for it, no raster of them: a number, what is added, a list or events.
     fn is_one(&self, v: u32) -> bool {
         let of = &self.vars[v as usize];
-        of.number || of.added
+        of.number || of.added || of.listed.is_some()
     }
 
     /// Whether it is a texture or a volume.
@@ -584,6 +686,14 @@ impl Types {
         }
     }
 
+    /// Where only a list or events may stand for an open type, the type of their elements.
+    pub(super) fn open_elements(&self, t: Type) -> Option<Type> {
+        match self.now(t) {
+            Type::Var(v) => self.vars[v as usize].listed,
+            Type::Con(_) => None,
+        }
+    }
+
     /// The type that something sees of a value which computes over texels as over values: of a raster that of
     /// its texels, of any other value its own (RASTER-30). Where the type is open, it may still be either.
     pub(super) fn texel_view(&mut self, t: Type) -> Type {
@@ -592,6 +702,7 @@ impl Types {
                 Some(texel) => texel,
                 None => {
                     let texel = self.var(self.vars[v as usize].line);
+                    self.vars.last_mut().expect("just made").of = self.vars[v as usize].of;
                     self.vars[v as usize].texel = Some(texel);
                     self.step(Step::Texel(v, None));
                     texel
@@ -653,10 +764,14 @@ impl Types {
     /// The same or events, also where it is open and its texels are one, or a place may take a raster of them.
     pub(super) fn is_many(&self, t: Type) -> bool {
         let mut at = t;
-        while let Some(texel) = self.open_texel(at) {
+        while self.open_elements(at).is_none()
+            && let Some(texel) = self.open_texel(at)
+        {
             at = texel;
         }
-        self.is_collection(at) || self.name(at) == Some(Name::Events)
+        self.open_elements(at).is_some()
+            || self.is_collection(at)
+            || self.name(at) == Some(Name::Events)
     }
 
     /// Whether what is made of others here may stand where only what may be added does (COLL-71).
@@ -668,7 +783,8 @@ impl Types {
     }
 
     /// Goes over a type and what it is made of, from the left, until this says that it is found. What the texels
-    /// are of one that may be a raster counts as a part of it.
+    /// are of one that may be a raster counts as a part of it, and what the elements are of one that may be a list or
+    /// events.
     fn find(&mut self, t: Type, mut found: impl FnMut(&Types, Type) -> bool) -> bool {
         let mut todo = vec![t];
         while let Some(t) = todo.pop() {
@@ -676,11 +792,13 @@ impl Types {
             if self.is_large() {
                 return false;
             }
+            self.shorten(t);
             let t = self.now(t);
             if found(self, t) {
                 return true;
             }
             todo.extend(self.args(t).iter().rev());
+            todo.extend(self.open_elements(t));
             todo.extend(self.open_texel(t));
         }
         false
@@ -747,6 +865,21 @@ impl Types {
         false
     }
 
+    /// Whether a type variable of a signature lies in it (TYPE-08).
+    pub(super) fn has_variable(&mut self, t: Type) -> bool {
+        self.find(t, |types, t| matches!(types.name(t), Some(Name::Rigid(_))))
+    }
+
+    /// Whether events are the type or stand in it.
+    pub(super) fn has_events(&mut self, t: Type) -> bool {
+        self.find(t, |types, t| types.name(t) == Some(Name::Events))
+    }
+
+    /// Whether a hole lies in it.
+    pub(super) fn has_any(&mut self, t: Type) -> bool {
+        self.find(t, |types, t| types.is_any(t))
+    }
+
     /// Whether a hole lies in it, or something of which nothing is known.
     pub(super) fn has_hole(&mut self, t: Type) -> bool {
         self.find(t, |types, t| {
@@ -783,10 +916,12 @@ impl Types {
             Name::Keyword => Declared::Keyword,
             Name::Unit => Declared::Unit,
             Name::Id => Declared::Id,
+            Name::StrokeId => Declared::StrokeId,
             Name::ShowTime => Declared::ShowTime,
             Name::Duration => Declared::Duration,
             Name::Audio => Declared::Audio,
             Name::ToWrite { is_a_picture } => Declared::ToWrite { is_a_picture },
+            Name::OscMessage => Declared::OscMessage,
             Name::Civil(of) => Declared::Civil(of),
             Name::Vector(of) => Declared::Vector(of),
             Name::Events => Declared::Events(Rc::new(part(0)?)),
@@ -814,9 +949,11 @@ impl Types {
 
     fn step(&mut self, step: Step) {
         match step {
-            Step::To(v, _) | Step::Number(v, false) | Step::Added(v, false) | Step::Texel(v, _) => {
-                self.fixed.push(v);
-            }
+            Step::To(v, _)
+            | Step::Number(v, false)
+            | Step::Added(v, false)
+            | Step::Texel(v, _)
+            | Step::Listed(v) => self.fixed.push(v),
             Step::By(..) | Step::Number(..) | Step::Added(..) | Step::Near(..) | Step::Met(_) => {}
         }
         self.trail.push(step);
@@ -845,7 +982,8 @@ impl Types {
             if let Step::To(v, _)
             | Step::Number(v, false)
             | Step::Added(v, false)
-            | Step::Texel(v, _) = step
+            | Step::Texel(v, _)
+            | Step::Listed(v) = step
                 && self.fixed.last() == Some(&v)
             {
                 self.fixed.pop();
@@ -856,6 +994,7 @@ impl Types {
                 Step::Number(v, before) => self.vars[v as usize].number = before,
                 Step::Added(v, before) => self.vars[v as usize].added = before,
                 Step::Texel(v, before) => self.vars[v as usize].texel = before,
+                Step::Listed(v) => self.vars[v as usize].listed = None,
                 Step::Near(v, before) => self.vars[v as usize].near = before,
                 Step::Met(before) => self.met = before,
             }
@@ -903,6 +1042,7 @@ impl Types {
                     self.join(a, b, by, holes, &mut todo)
                 }
                 Join::Bind(v, to, by) => self.stands_for(v, to, by),
+                Join::Elements(v, to, by) => self.join_elements(v, to, by, &mut todo),
             };
             if !fits {
                 self.undo(mark);
@@ -921,7 +1061,8 @@ impl Types {
         holes: bool,
         todo: &mut Vec<Join>,
     ) -> bool {
-        let by = self.fixed_at(a).or(self.fixed_at(b)).or(by);
+        let mut of_them = [a, b].into_iter().filter(|&of| self.is_known(of));
+        let by = of_them.find_map(|of| self.fixed_at(of)).or(by);
         let (mut a, mut b) = (self.now(a), self.now(b));
         if a == b || !holes && (a == ANY || b == ANY) {
             return true;
@@ -978,6 +1119,9 @@ impl Types {
             }
         }
         todo.push(Join::Bind(v, b, by));
+        if self.vars[v as usize].listed.is_some() {
+            todo.push(Join::Elements(v, b, by));
+        }
         match self.vars[v as usize].texel {
             Some(texel) if self.now(texel) != b => self.join_texels(v, texel, b, by, todo),
             _ => true,
@@ -1019,6 +1163,33 @@ impl Types {
         true
     }
 
+    /// A variable for a list or events becomes this type: their elements have one type (COLL-74).
+    fn join_elements(&mut self, v: u32, to: Type, by: Option<u32>, todo: &mut Vec<Join>) -> bool {
+        let of = &self.vars[v as usize];
+        let (element, added) = (of.listed.expect("it has some"), of.added);
+        let other = match to {
+            Type::Var(w) => {
+                let other = self.vars[w as usize].listed;
+                let Some(other) = other else {
+                    let fits = !added && !self.is_one(w) && !self.occurs(to, element);
+                    if fits {
+                        self.vars[w as usize].listed = Some(element);
+                        self.step(Step::Listed(w));
+                    }
+                    return fits;
+                };
+                other
+            }
+            ANY => return true,
+            _ => match self.name(to) {
+                Some(Name::List | Name::Events) => self.args(to)[0],
+                _ => return false,
+            },
+        };
+        todo.push(Join::Both(element, other, by));
+        true
+    }
+
     /// Lets a variable stand for another type, if one like that may.
     fn stands_for(&mut self, v: u32, to: Type, by: Option<u32>) -> bool {
         let of = self.vars[v as usize];
@@ -1046,24 +1217,26 @@ impl Types {
         true
     }
 
-    /// Says of every variable that the steps since then fixed that this place did. Those that were in the
-    /// type of the expression there are `given`.
+    /// Says of every variable that learned something in the steps since then that it did here, in an expression as
+    /// `place` says it. One of these, which `knew` as much, learned nothing where it is only like another one now.
     pub(super) fn fixed_here(
         &mut self,
         mark: usize,
-        code: &'static str,
-        node: usize,
-        given: &[u32],
+        knew: &HashSet<u32>,
+        place: impl Fn(u32) -> Place,
     ) {
         self.end_skips(mark);
         for k in mark..self.trail.len() {
             let Some(v) = self.trail[k].variable() else {
                 continue;
             };
+            let to = self.vars[v as usize].to;
+            if knew.contains(&v) && matches!(to, Some(Type::Var(_))) {
+                continue;
+            }
             self.places.push(Place {
-                code,
-                node,
-                given: given.contains(&v),
+                itself: matches!(to, Some(Type::Con(_))),
+                ..place(v)
             });
             self.vars[v as usize].by = Some(self.places.len() as u32 - 1);
         }
@@ -1107,10 +1280,18 @@ impl Types {
                 let copy = self.var(of.line);
                 let new = self.vars.last_mut().expect("just made");
                 (new.number, new.added, new.near) = (of.number, of.added, of.near);
+                new.of = Some(v);
                 copies.insert(v, copy);
-                if let (Some(texel), Type::Var(new)) = (of.texel, copy) {
+                let Type::Var(new) = copy else {
+                    unreachable!("just made")
+                };
+                if let Some(texel) = of.texel {
                     let texel = self.copied_in(texel, copies, depth + 1);
                     self.vars[new as usize].texel = Some(texel);
+                }
+                if let Some(element) = of.listed {
+                    let element = self.copied_in(element, copies, depth + 1);
+                    self.vars[new as usize].listed = Some(element);
                 }
                 copy
             }
@@ -1144,9 +1325,17 @@ impl Types {
         }
     }
 
-    /// The type for another round, with a hole for what is open in it.
+    /// The type for another round, with a hole for what is open in it, and [`Name::SomeNumber`] for an open number.
     pub(super) fn closed(&mut self, t: Type) -> Type {
         self.closed_in(t, 0)
+    }
+
+    /// What an earlier round found, with an open number for each that was one ([`Types::closed`]).
+    pub(super) fn reopened(&mut self, t: Type, line: u32) -> Type {
+        match self.name(t) {
+            Some(Name::SomeNumber) => self.number(line),
+            _ => self.with_args(t, |types, arg| types.reopened(arg, line)),
+        }
     }
 
     fn closed_in(&mut self, t: Type, depth: usize) -> Type {
@@ -1154,9 +1343,23 @@ impl Types {
         self.deep |= depth > DEEPEST;
         match self.now(t) {
             _ if self.is_large() => ANY,
+            of @ Type::Var(_) if self.is_number(of) => self.atom(Name::SomeNumber),
             Type::Var(_) => ANY,
             t => self.with_args(t, |types, arg| types.closed_in(arg, depth + 1)),
         }
+    }
+
+    /// Whether a hole lies in it.
+    pub(super) fn holds_any(&mut self, t: Type) -> bool {
+        let mut todo = vec![t];
+        while let Some(t) = todo.pop() {
+            self.visited += 1;
+            if self.is_large() || self.is_any(t) {
+                return !self.is_large();
+            }
+            todo.extend(self.args(t));
+        }
+        false
     }
 
     /// Whether two types without anything open in them are the same.

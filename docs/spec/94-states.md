@@ -247,6 +247,13 @@ class Holds:
     waiting: tuple = ()
     past: tuple = ()
 
+    def settled(self, taken, lasts):
+        """The same, with each state as taken gives it and only the events that last."""
+        return Holds(taken(self.state), self.time, tuple(filter(lasts, self.waiting)), tuple((taken(s), t) for s, t in self.past))
+
+
+KEEPERS[Holds] = lambda held: (held.state, held.waiting, held.past), Holds.settled
+
 
 def brings_events(value):
     """Is the value events, or does it hold some?"""
@@ -283,7 +290,9 @@ class Tick:
         else:                                             # the first tick: the events in it are used up (STATES-05)
             now = Holds(*all_of([self.compute(self.start, self.env, run)]), 0)    # STATES-33
             self.ask(now)
-        run.fresh[cell] = replace(now, past=((now.state, now.time), *[p for p in now.past if not alike(p[0], now.state)]))
+        state = from_cell(into_cell(now.state, run.cells[cell].state if cell in run.cells else None, run))    # FINITE-28
+        run.fresh[cell] = Holds(state, now.time, tuple(e for e in now.waiting if GUARD['lasts'](e, run)),     # FINITE-27
+                                ((state, now.time), *[p for p in now.past if not alike(p[0], state)]))
         run.effects[effects:] = [effect for place, said in sorted(self.said, key=lambda s: s[0]) for effect in said]
         return now.state
 

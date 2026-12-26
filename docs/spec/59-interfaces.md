@@ -693,7 +693,9 @@ def instances_in(trees):
     facts = typing(gather(trees)).facts
     defops = {use.path for use, defop in operator_names(facts)}
     asks = [ask for ask in facts.notes.get('asks', []) if named_there(ask[0]).path not in defops]
-    return facts.notes.get('instantiated', {}), facts.notes.get('instance-of', {}), facts.notes.get('interface-sigs', {}), asks
+    uses = facts.notes.get('instantiated', {})
+    second = {call.path: uses.get(uses_behind(head, facts)[-1].path) for call, head in facts.notes.get('calls', [])}     # a call under a second name
+    return uses | {call: types for call, types in second.items() if types is not None}, facts.notes.get('instance-of', {}), facts.notes.get('interface-sigs', {}), asks
 
 
 def named_there(node):
@@ -783,14 +785,16 @@ def method_calls(facts):
     found, notes = [], typing(facts).facts.notes
     homes = {node.path: node for node in facts.notes.get('interfaces', [])}
     for call, head in facts.notes.get('calls', []):
-        node = homes.get(head.binding.place) if head.binding is not None else None
-        if node is None or call.path not in notes.get('instantiated', {}):
+        name = uses_behind(head, facts)[-1]
+        node = homes.get(name.binding.place) if name.binding is not None else None
+        place = call.path if name is head else name.path
+        if node is None or place not in notes.get('instantiated', {}):
             continue
-        typ = resolved(notes['instantiated'][call.path][node.items[2].items[0].text])
+        typ = resolved(notes['instantiated'][place][node.items[2].items[0].text])
         typ = resolved(typ.args[0]) if shape(typ) == 'GpuValue' else typ
         found.append((call, [m for inst, own in notes.get('instances-typed', []) if inst.items[1].text == node.items[1].text
                              and (is_variable(typ) or show_type(own) == show_type(typ))
-                             for m, *_ in instance_parts(inst)[2] if m.items[0].text == head.name]))
+                             for m, *_ in instance_parts(inst)[2] if m.items[0].text == name.name]))
     return found
 
 

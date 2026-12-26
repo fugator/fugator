@@ -54,6 +54,6 @@ def two_parts_of_one_name(facts):
     for tree in facts.notes.get('timelines', []):
         named = sorted(named_parts(tree, 'Track') + named_parts(tree, 'Marker'), key=lambda p: p.path)
         for k, p in enumerate(named):
-            if any(text_of(q.items[1]) == text_of(p.items[1]) for q in named[:k]):
+            if not is_blank(p.items[1]) and any(text_of(q.items[1]) == text_of(p.items[1]) for q in named[:k]):
                 yield Finding('E-NAME-02', p.line, f'{text_of(tree.items[1])} hat schon einen Teil {text_of(p.items[1])}')
 ```

@@ -62,11 +62,11 @@ Eine Funktion steht in keiner Zelle ([[FN-27]]):
 (let [b (changed? 2)] b)
 ```
 
-NaN rechnet das Modell nicht (Kasten `non-finite` in [[20-expressions]]). Nach dem Satz gibt ein `x`, das 1.0, NaN, NaN, 2.0 ist, falsch, wahr, falsch, wahr: `changed?` behält den Wert, den `x` wirklich hatte. Mit einem `prev` geschrieben wäre es falsch, wahr, wahr, wahr, denn eine Zelle nimmt kein NaN an (kern 4.1 Nr. 8).
+Auch NaN zählt als Wert, mit immer denselben Bits ([[NUM-24]]): `changed?` behält, was `x` wirklich hatte, nicht was eine Zelle annähme ([[FINITE-05]]):
 
-```fuga clean open=non-finite ticks=2
+```fuga clean value=false,true,false,true
 (let [t (+ (prev t 0) 1)]
-  (changed? (if (< t 2) 1.0 (/ 0.0 0.0))))
+  (changed? (if (= t 1) 1.0 (if (< t 4) (/ 0.0 0.0) 2.0))))
 ```
 
 ## Modell

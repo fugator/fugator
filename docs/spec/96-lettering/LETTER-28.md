@@ -26,3 +26,10 @@ Satz N28 zu P3 ([[ADR-0161]]). So wächst ein Titel aus dem Nichts:
 >>> picture('(text "a" :size 0.0)', 4, 2)
 '4x2[0.0;0.0;0.0;0.0|0.0;0.0;0.0;0.0]'
 ```
+
+NaN ist nicht größer als 0 ([[NUM-18]]):
+
+```pycon
+>>> picture('(text "a" :size (/ 0.0 0.0))', 4, 2)
+'4x2[0.0;0.0;0.0;0.0|0.0;0.0;0.0;0.0]'
+```
