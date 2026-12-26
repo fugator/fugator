@@ -377,6 +377,16 @@ Bei einem `match` zählen auch die Muster:
   (send (+ r s) -> p))
 ```
 
+Auch `max` und `c/max` sind zwei Texte, denn `max` ist hier ein eigener Operator ([[MOD-21]]). Die Größen sind verschieden, und das Ersatzbild kommt:
+
+```fuga clean value=1x1x1[9.0]
+(use core :as c)
+(defop max [(a Int) (b Int)] -> Int 3)
+(try (+ (generate (vox (max 1 2) 1 1) (fn [p] 1.0))
+        (generate (vox (c/max 1 2) 1 1) (fn [p] 2.0)))
+  :else (generate (vox 1 1 1) (fn [p] 9.0)))
+```
+
 Ein Name in einem Muster steht für den Teil des Werts, den das `match` ansieht, nicht für eine Größe:
 
 ```fuga clean ticks=1
