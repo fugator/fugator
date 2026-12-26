@@ -269,6 +269,7 @@ class Typing:
     unseen: list = field(default_factory=list)              # the bindings with a use that is like a hole (of_name)
     holes: list = field(default_factory=list)               # the type of each hole and of what is like one (hole)
     ways: dict = field(default_factory=dict)                # path of what is like a hole -> the only types it may get (hole)
+    fields: dict = field(default_factory=dict)              # (the type of a hole, field) -> the type of that field (field_type_of)
     here: tuple = NOWHERE                                   # path of the expression whose type it learns now, also in a check that waited (soon)
     places: dict = field(default_factory=dict)              # (code, line) -> path of the form whose parts do not fit there (report)
     codes: dict = field(default_factory=dict)               # path of an expression -> the code of its place (expect)
@@ -683,8 +684,19 @@ FIELD_TYPES = [lambda typ, name, node, t: t.var(node.line, left=WAITS) if typ ==
 def field_type_of(got, name, node, t):
     """The field of a value: it waits until the type of the value is known. Of a raster it is the raster of that field of
     its texels (RASTER-08, RASTER-81)."""
+    way, whose = [], seen(got, t)
+    while isinstance(whose, Var) and whose.of is not None and whose not in way:
+        way.append(whose)
+        whose = resolved(whose.of)                        # the type of the name, of which this is a use (copied)
+    if whose in way:                                      # a loop that hands its value on leads back: from here on the way is one type, that of a hole where one lies on it
+        whose = next((h for h in map(resolved, t.holes) if h in way[way.index(whose):]), whose)
+    if (whose, name) in t.fields:
+        return t.fields[whose, name]
     out = t.var(node.line, left=WAITS)
-    t.facts.notes.setdefault('field-of', []).append((got, out, name, node))
+    t.facts.notes.setdefault('field-of', []).append((got, out))
+    if isinstance(whose, Var) and whose in [resolved(h) for h in t.holes]:    # whatever stands there, its field has one type (TYPE-35)
+        t.fields[whose, name] = out
+        t.holes.append(out)
 
     def check():
         whole = seen(got, t)
@@ -699,16 +711,6 @@ def field_type_of(got, name, node, t):
         t.give_up(out)
     t.soon(check, lambda: not isinstance(seen(got, t), Var) and not (shape(got) and isinstance(seen(resolved(got).args[0], t), Var)))
     return out
-
-
-def fields_meet(t):
-    """Once the uses of all names have met, the same field of one value has one type at each use, also where nothing says which
-    value it is (TYPE-02, TYPE-35). A number has no field, and that alone is wrong with it."""
-    fields = t.facts.notes.get('field-of', [])
-    for got, out, name, node in fields:
-        whole = resolved(got)
-        if isinstance(whole, Var) and not whole.number:
-            t.becomes(next(typ for of, typ, field, _ in fields if field == name and resolved(of) is whole), out, node)
 
 
 def of_call(node, t):
@@ -1042,7 +1044,6 @@ def settle(t):
     for check in t.at_end:
         check()
         waiting(t)
-    fields_meet(t)
     holes = [] if 'expected' in t.facts.notes else [t.own.get(b, ANY) for b in t.facts.notes.get('under-unknown', []) + t.unseen] + t.holes
     under = beside(holes, t)
     alone = [t.types[node.path] for node in t.unplaced if node.path in t.types]
@@ -1085,7 +1086,7 @@ def beside(types, t):
     while more:
         found, there = found + more, {id(v) for typ in found + more for v in open_vars(typ)}
         more = [typ for call in waiting_calls(t) if any(id(v) in there for a in call for v in open_vars(a)) for typ in call if any(id(v) not in there for v in open_vars(typ))]
-        more += [out for got, out, *_ in t.facts.notes.get('field-of', []) if {*map(id, open_vars(got))} & there and {*map(id, open_vars(out))} - there]
+        more += [out for got, out in t.facts.notes.get('field-of', []) if {*map(id, open_vars(got))} & there and {*map(id, open_vars(out))} - there]
     return found
 
 

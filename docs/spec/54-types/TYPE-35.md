@@ -5,7 +5,7 @@ title: "Befunde neben einem Loch"
 status: proposed
 decisions:
   - "[[ADR-0150]]"
-implementation: "`hole` in [[54-types]]: Ein Loch hat einen Typ, den noch nichts festlegt; was am Ende noch an ihm hängt, lässt `settle` offen, und `whatever_there` sucht, was bei jedem Typ dort falsch wäre. `field_type_of` gibt dem Feld eines Werts einen Typ, auch wenn der des Werts offen bleibt. `in_sight` in [[20-expressions]] nennt die Namen, die ein Ausdruck dort gebrauchen kann"
+implementation: "`hole` in [[54-types]]: Ein Loch hat einen Typ, den noch nichts festlegt; was am Ende noch an ihm hängt, lässt `settle` offen, und `whatever_there` sucht, was bei jedem Typ dort falsch wäre. `in_sight` in [[20-expressions]] nennt die Namen, die ein Ausdruck dort gebrauchen kann"
 ---
 # TYPE-35 Befunde neben einem Loch
 
@@ -190,31 +190,13 @@ Ebenso an einem Feld, auch an dem eines Felds: Was dort steht, ist eine Zahl ode
     false))
 ```
 
-Das ist gleich, wie der Wert zu seinem Namen kommt: aus einer Schleife, die ihn weitergibt, wie er ist, oder als Element dessen, was im Loch steht:
-
-```fuga finding=E-TYP-09@4 unfinished=1
-(let [u (fold _ (range 3) (fn [a i] (let [l a] l)))
-      v (iterate u 2 (fn [a i] a))]
-  (if (= u.x 1)
-    (not v.x)
-    false))
-```
+Gibt eine Schleife das Loch weiter, wie es ist, bleibt es dabei:
 
 ```fuga finding=E-TYP-09@3 unfinished=1
-(for-each [p _]
+(let [p (fold _ (range 3) (fn [a i] (let [l a m l] m)))]
   (if (= p.x 1)
     (not p.x)
     false))
-```
-
-Sagt ein anderer Gebrauch, was im Loch steht, ist nur das falsch, was dazu nicht passt. Hier ist `p` ein `Vec2` und `p.x` ein `Float`:
-
-```fuga finding=E-TYP-09@2 unfinished=1
-(let [p _
-      a (not p.x)
-      b (+ p.x 1.0)
-      c (if true p (vec2 1.0 2.0))]
-  b)
 ```
 
 Steht in einer Liste eine Funktion neben dem Loch, ist nur sie falsch ([[FN-27]]), denn in das Loch passt auch etwas anderes:

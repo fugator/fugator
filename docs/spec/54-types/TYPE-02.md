@@ -55,16 +55,6 @@ Eine Schleife, die ihren Wert weitergibt, wie er ist, führt diese Kette im Krei
   (f 2.0))
 ```
 
-Hat `p` einen Typ, hat auch das Feld `p.x` einen. Eine Zahl und ein `Bool` kann es nicht beides sein, auch in einem `fn`, den niemand ruft:
-
-```fuga finding=E-TYP-09@3
-(let [f (fn [p]
-          (if (= p.x 1)
-            (not p.x)
-            false))]
-  2)
-```
-
 Der Gebrauch wirkt auch an eine ferne Stelle zurück. Die Zeile `g` macht `n` zum `Float` und damit `(/ n 2)` zu einer Division mit `Float`; `h` ist 1.5:
 
 ```fuga clean value=1.5

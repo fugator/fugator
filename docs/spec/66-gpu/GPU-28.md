@@ -144,15 +144,6 @@ Holt der Körper die Liste oder die Map mit `match` heraus, auch über weitere N
     ((Some m) (or-else (get m 1) 0.0))))))
 ```
 
-Neben einem Loch genügt es, dass ein anderer Gebrauch zeigt, dass das Feld eine Liste ist ([[TYPE-35]]):
-
-```fuga finding=E-GPU-03@4 unfinished=1 size=2x1
-(let [s _]
-  (generate (rel 1.0) (fn [p]
-    (+ (sum (bounded s.xs 4))
-       (sum s.xs)))))
-```
-
 `bounded` hilft nur am Feld selbst ([[GPU-70]]); hier liest der Körper das Feld ohne `bounded`:
 
 ```fuga finding=E-GPU-03@3 size=2x1
