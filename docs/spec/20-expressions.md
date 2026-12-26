@@ -27,6 +27,11 @@ class Binding:
     index: int            # position among the names of that form
 
 
+def bound_as(name, place, index):
+    """The binding of a name that stands in the program; one with a prefix is not the name behind it (MOD-24)."""
+    return Binding(as_code(name), name.line, place, index)
+
+
 @dataclass(eq=False)
 class Use:
     name: str
@@ -249,6 +254,8 @@ def begins_with_name(node):
 def resolve(atom, scope, owner, in_prev=False):
     """Which binding a name means; the binding forms say how (chapter 30)."""
     name = atom.text.split('.')[0]                   # of a field path, the name before its first point (LET-07)
+    if isinstance(atom, Prefixed):                   # no form hides it, and one of the library no definition either (MOD-21)
+        scope = () if isinstance(atom, OfLibrary) else tuple(frame for frame in scope if not frame.bindings)
     for lookup in LOOKUPS:
         found = lookup(name, scope, in_prev)
         if found is not None:
@@ -285,8 +292,9 @@ def scanned(trees):
     return facts
 
 
-def gather(trees):
+def gather(trees, notes=()):
     facts = scanned(trees)
+    facts.notes.update(notes)
     for after in AFTER:
         after(facts)
     return facts
@@ -298,7 +306,7 @@ def facts_of(trees):
     return gather(trees)
 ```
 
-Ein Name kann gelten, ohne dass das Programm ihn bindet: die eingebauten Operatoren und Werte, die kern 1.3 beim Namen nennt, die Fälle `Ok`, `Err`, `Some` und `None` (kern 2 Nr. 4) und die Namen der Bibliothek. Bindet ein `let` denselben Namen, verdeckt die Bindung ihn im ganzen `let` ([[LET-08]]).
+Ein Name kann gelten, ohne dass das Programm ihn bindet: die eingebauten Operatoren und Werte, die kern 1.3 beim Namen nennt, die Fälle `Ok`, `Err`, `Some` und `None` (kern 2 Nr. 4) und die Namen der Bibliothek. Bindet ein `let` denselben Namen, verdeckt die Bindung ihn im ganzen `let` ([[LET-08]]). Einen Namen mit Vorsatz bindet nichts ([[MOD-24]]), also verdeckt ihn auch nichts, was eine Form bindet ([[MOD-21]]): Der Prüfer (`resolve`) und das Rechnen (`where_meant`) suchen ihn nur unter dem, was die Definitionen geben. Dem Baum sieht man ihn an (`Prefixed` in [[10-reading]]).
 
 Am Kopf eines Aufrufs meint der Name einer der siebzehn Kernformen aus kern 1.1 immer die Form, denn kein Programm darf ihn binden ([[LET-10]]). Das Modell kennt sie alle. Jeder andere Kopf ist ein Name wie jeder andere, auch der Kopf einer Umschreibung wie `every` und ein eingebauter Name wie `entered?`, die das Modell als Form liest: Verdeckt ihn eine Bindung in Sicht, ist der Aufruf der Aufruf ihres Werts ([[LET-08]], [[LET-11]]).
 
@@ -772,6 +780,7 @@ class Run:
     size: tuple = None                            # the reference size of the island, where the run names one (chapter 67)
     on_gpu: bool = False                          # does a GPU body compute: then a value on the GPU is its texel (chapter 67)
     calls: tuple = ()                             # the places of the instances around this one, the outermost first; more than PURE-30 allows, only those in a circle
+    begun: list = field(default_factory=list)     # (prev, cell, start value) for each prev that read its start value in this tick (chapter 64)
     lost: list = field(default_factory=list)      # the errors of what stands before the last expression of a body (FAIL-04; chapter 91 asks)
 
 
@@ -800,7 +809,7 @@ def types_of(trees):
     return {place: name for typed in TYPED for place, name in typed(trees).items()}
 ```
 
-Ein Teil des Programms kann an mehreren Stellen rechnen: der Körper eines `defop` an jeder Stelle, die ihn aufruft ([[52-defop]]). Jede solche Instanz liegt an einem eigenen Ort, und ihre Zellen liegen in ihr. Ihr Ort ist der Ort der Stelle, dann `AT`, dann der Ort, an dem der Teil geschrieben steht. Was am geschriebenen Programm hängt und nicht an der Instanz, fragt nach dem geschriebenen Ort ([[FN-06]]).
+Ein Teil des Programms kann an mehreren Stellen rechnen: der Körper eines `defop` an jeder Stelle, die ihn aufruft ([[52-defop]]). Jede solche Instanz liegt an einem eigenen Ort, und ihre Zellen liegen in ihr. Ihr Ort ist der Ort der Stelle, dann `AT`, dann der Ort, an dem der Teil geschrieben steht. Was am geschriebenen Programm hängt und nicht an der Instanz, fragt nach dem geschriebenen Ort ([[FN-06]]). Der Weg zu einer Instanz ist ihr Ort, Aufruf für Aufruf; nur in einer Rekursion ist er länger ([[DEFOP-03]]).
 
 ```python
 AT = 'at'                 # no child has this way: an instance lies at the place of its call, then AT, then its written place
@@ -809,6 +818,22 @@ AT = 'at'                 # no child has this way: an instance lies at the place
 def written(path):
     """The place as it is written: in an instance, what comes after the last AT."""
     return path[len(path) - path[::-1].index(AT):] if AT in path else path
+
+
+class Again(str):
+    """The step AT into an instance. It is the same step to everyone who asks for a place; only it knows the call it comes
+    from, which does not lie in front of it where the instance computes at the place of one around it (DEFOP-03)."""
+
+
+def way_to(path):
+    """The way to this place in the run, from outside in: the place of every call and of every element on it, each in the
+    instance it lies in, and last the place itself."""
+    parts = []
+    while AT in path:
+        parts.append(written(path))
+        step = -len(parts[-1]) - 1
+        path = getattr(path[step], 'call', path[:step])
+    return [path, *reversed(parts)]
 ```
 
 ![[TICK-01]]
@@ -920,9 +945,23 @@ def kept_in(cell, value, run):
     return value if isinstance(value, NoValue) else GUARD['kept'](cell, value, run)
 
 
-def form_here(head, env):
-    """Is the head of a call that of a form, which no binding hides?"""
-    return head in FORMS and (head in CORE_FORMS or head not in env.places)
+OUTSIDE, TYPES = '{outside}', '{types}'      # what the definitions give, and those of records and enums; no word carries a curly bracket (READ-01)
+
+
+def where_meant(atom, env):
+    """The environment that says what this name means: behind a prefix that of the definitions, and where the module is one
+    of the library that of the records and enums, among which those of the library stand (MOD-21)."""
+    return env.values.get(TYPES if isinstance(atom, OfLibrary) else OUTSIDE, env) if isinstance(atom, Prefixed) else env
+
+
+def is_bound(atom, env):
+    """Is this name, or of a field path the one before its first point, one that a form or a definition gives here?"""
+    return atom.text.split('.')[0] in where_meant(atom, env).places
+
+
+def form_here(node, env):
+    """Is this the call of a form, which no binding hides?"""
+    return is_call(node) and node.items[0].text in FORMS and (node.items[0].text in CORE_FORMS or not is_bound(node.items[0], env))
 
 
 def unwritten(node):
@@ -950,7 +989,7 @@ def evaluate(node, env, run):
 
 def behind(part, node, env):
     """What stands behind the part of a call that has no value; nothing at a form of which it does not run then."""
-    if not isinstance(node, Seq) or is_call(node) and node.items[0].text in OWN_NEEDS and form_here(node.items[0].text, env):
+    if not isinstance(node, Seq) or is_call(node) and node.items[0].text in OWN_NEEDS and form_here(node, env):
         return ()
     k = next((k for k, item in enumerate(node.items) if item is part), len(node.items))
     return node.items[k + 1:]
@@ -973,13 +1012,13 @@ def value_at(node, env, run):
     if is_blank(node) or is_call(node) and is_blank(node.items[0]):    # never a value (HOLE-01, HOLE-03)
         raise Missing(HOLE, None if is_blank(node) else node.items[0])
     head = node.items[0].text if is_call(node) else ''
-    if head in IN_TEXT and head not in env.places and unwritten(node) or (UNWRITTEN, written(node.path)) in run.types:    # nothing in it runs (HOLE-05)
+    if head in IN_TEXT and not is_bound(node.items[0], env) and unwritten(node) or (UNWRITTEN, written(node.path)) in run.types:    # nothing in it runs (HOLE-05)
         raise Missing(HOLE, node)
     if is_name(node) or begins_with_name(node):
         value = value_of_name(node, env, False, run)
-    elif form_here(head, env):
+    elif form_here(node, env):
         value = FORMS[head](node, env, run)
-    elif head.split('.')[0] in env.places:
+    elif head and is_bound(node.items[0], env):
         called = value_of_name(node.items[0], env, True, run)
         # Python counts a call of an object among its C calls, which 1000 calls inside each other exceed (PURE-59)
         value = called.__call__([tried(evaluate, a, env, run) if k in getattr(called, 'unread', ()) else evaluate(a, env, run)
@@ -994,8 +1033,9 @@ def value_at(node, env, run):
 def value_of_name(node, env, called, run):
     """The value of a name, or of a field path after it, at the place where it stands."""
     name, *path = node.text.split('.')
-    if name in env.values:
-        value = env.values[name]
+    values = where_meant(node, env).values
+    if name in values:
+        value = values[name]
     else:                                                 # a name the language gives and no let binds
         assert name in NAMES, f'{name} has no value here; the checker must reject this or stop'
         value = NAMES[name](node, run)

@@ -46,6 +46,19 @@ S20 des Pakets ([[ADR-0145]], P5). Dort rechnet der Ausdruck einmal für jedes E
 ;; @ 5 pult op (Go)
 ```
 
+Hinter einem `back-to` mit `:on` und ohne `:when` steht nichts, was rein sein müsste; hier fragt das Programm außerdem nach `(entered?)`:
+
+```fuga clean value=1,2,2,1,2
+(defenum Z (A) (B))
+(defenum T (Go))
+(OscIn pult :port 8000 :out [(op (Events T) :at "/op")])
+(match (states (A) :events (port pult op)
+         ((A) (to (B) :when (not (entered?))))
+         ((B) (back-to (A) :on (Go))))
+  ((A) 1) ((B) 2))
+;; @ 5 pult op (Go)
+```
+
 Eine Wirkung ist dort `E-REIN-02`; daran hält das Modell noch an wie in jedem `fn` (Kasten `effect-purity` in [[62-effects]]):
 
 ```fuga clean open=effect-purity
@@ -71,9 +84,9 @@ def pure_parts(facts):
             aim = [line.aim] if line.head == 'to' else []
             if ':on' in line.behind:
                 out.append((line.node, aim + [line.behind[word] for word in line.behind if word == ':when']))
-            elif aim:
+            else:
                 out.append((line.aim, aim))
-    return out
+    return [(at, parts) for at, parts in out if parts]    # a back-to brings none itself
 
 
 @rule('STATES-25')

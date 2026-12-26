@@ -75,6 +75,32 @@ Hier unterscheidet sie mehr, und jeder Aufruf findet seinen, obwohl der Swap auc
 (- (an (fn [x] (+ 10 x))) (an (fn [x] (+ x 0))))
 ```
 
+Auch über einen benannten Parameter, dessen Name außerhalb des Operators etwas anderes meint ([[DEFOP-08]]), mit einem Argument oder mit seinem `:default`, hier in einem Programm aus zwei Modulen:
+
+```fuga clean value=0,0,-1,2,3
+(module haupt)
+(use fx)
+(defrecord Teil (x Int))
+(defop max [(a Int)] -> Int 2)
+(defop teile [:max (max Int :default 2)] -> Int
+  (let [ps (append (prev ps (pool Teil :capacity max :domain :cpu)) [(Teil :x 1)])] (count ps)))
+(- (teile) (teile :max 5))
+;; ---
+(module fx)
+(defop glow [(a Float)] -> Float a)
+;; === swap 3
+(module haupt)
+(use fx)
+(defrecord Teil (x Int))
+(defop max [(a Int)] -> Int 2)
+(defop teile [:max (max Int :default 2)] -> Int
+  (let [ps (append (prev ps (pool Teil :capacity max :domain :cpu)) [(Teil :x 1)])] (count ps)))
+(- (teile :max 5) (teile))
+;; ---
+(module fx)
+(defop glow [(a Float)] -> Float a)
+```
+
 Steht der Operator selbst als Funktion da ([[FN-16]]), verfolgt das Modell seine Parameter nicht, und es ordnet nur zu, wo es darauf nicht ankommt (Kasten `structure` in [[69-swap]]):
 
 ```fuga clean open=structure ticks=4
@@ -102,7 +128,7 @@ def arguments_of(b, side, at=None):
     calls = [side.nodes[c.path].items[1:] for c, d in operator_calls(facts) if d.path == b.place and at in (None, c.path)]
     if b.index < len(first):
         return [items[b.index] for items in calls]
-    default = next(p.items[3:] for w, p in named if w.text == ':' + b.name)
+    default = next(p.items[3:] for w, p in named if w.text == ':' + written_name(b.name))
     return [v for items in calls
-            for v in [v for w, v in zip(items[len(first)::2], items[len(first) + 1::2]) if w.text == ':' + b.name] or default]
+            for v in [v for w, v in zip(items[len(first)::2], items[len(first) + 1::2]) if w.text == ':' + written_name(b.name)] or default]
 ```

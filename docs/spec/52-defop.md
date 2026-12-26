@@ -27,7 +27,7 @@ needs:
 
 ## Was der Prüfer an einem `defop` aufschreibt
 
-Jeder `defop` auf oberster Ebene definiert einen Namen, der im ganzen Programm gilt, auch vor seiner Definition ([[DEFOP-07]]). Der Prüfer legt diese Namen um jede Form der obersten Ebene, auch um die Definitionen selbst; kein `let` bindet sie, deshalb übergeht `lookup_let` sie. Bindet ein `let` oder ein Parameter denselben Namen, verdeckt die Bindung den `defop` ([[DEFOP-09]], [[DEFOP-13]]); deshalb sucht `lookup_defop` erst nach `lookup_let`. Heißt ein `defop` wie ein eingebauter Name, ein Name der Bibliothek oder der Kopf einer Umschreibung, meint der Name überall den `defop` ([[DEFOP-08]]); heißt er wie eine Kernform, ist das ein Fehler ([[LET-10]]). Ein `defop`, der `_` heißt, definiert keinen Namen ([[DEFOP-37]]): Der Prüfer legt ihn auf die oberste Ebene wie jeden anderen, aber `_` ist kein Name ([[READ-08]]), und nichts sucht ihn dort.
+Jeder `defop` auf oberster Ebene definiert einen Namen, der im ganzen Programm gilt, auch vor seiner Definition ([[DEFOP-07]]). Der Prüfer legt diese Namen um jede Form der obersten Ebene, auch um die Definitionen selbst; kein `let` bindet sie, deshalb übergeht `lookup_let` sie. Bindet ein `let` oder ein Parameter denselben Namen, verdeckt die Bindung den `defop` ([[DEFOP-09]], [[DEFOP-13]]); deshalb sucht `lookup_defop` erst nach `lookup_let`. Heißt ein `defop` wie ein eingebauter Name, ein Name der Bibliothek oder der Kopf einer Umschreibung, meint der Name überall den `defop` ([[DEFOP-08]]), mit dem Vorsatz eines Moduls der Bibliothek aber weiter deren Namen ([[MOD-21]]); heißt er wie eine Kernform, ist das ein Fehler ([[LET-10]]). Ein `defop`, der `_` heißt, definiert keinen Namen ([[DEFOP-37]]): Der Prüfer legt ihn auf die oberste Ebene wie jeden anderen, aber `_` ist kein Name ([[READ-08]]), und nichts sucht ihn dort.
 
 ```python
 @dataclass
@@ -127,7 +127,10 @@ def param_parts(params):
             k += 1
             continue
         q = params[k + 1] if is_keyword(p) and k + 1 < len(params) else None
-        if not isinstance(q, Seq) or text_of(q.items[0]) != p.text[1:] or len(q.items) not in (2, 4):
+        if not isinstance(q, Seq):
+            return None
+        word = p.text.partition('/')[2] if isinstance(q.items[0], Prefixed) else p.text[1:]    # MOD-24 reports it
+        if text_of(q.items[0]).partition('{')[0] != word or len(q.items) not in (2, 4):
             return None
         if len(q.items) == 4 and text_of(q.items[2]) != ':default':
             return None
@@ -165,7 +168,7 @@ def scan_defop(node, scope, owner, facts):
     facts.note('defops', (node, binding or Binding(name.text, name.line, node.path, None)))    # a defop named _ too, whose binding no use finds (DEFOP-37)
     if split_options(body) is None:
         return unread(node, scope, facts, 'options', f'defop {name.text} in Zeile {node.line} hat Angaben, die das Modell nicht kennt')
-    frame = Frame([Binding(p.items[0].text, p.items[0].line, node.path, i) for i, p in enumerate(params) if not is_keyword(p)], len(params))
+    frame = Frame([bound_as(p.items[0], node.path, i) for i, p in enumerate(params) if not is_keyword(p)], len(params))
     facts.bindings.extend(frame.bindings)
     facts.note('defop-bodies', node)
     hidden = Frame(frame.bindings)                       # a default does not see the parameters (DEFOP-39)

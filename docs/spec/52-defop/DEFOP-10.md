@@ -56,6 +56,6 @@ def defop_params_twice(facts):
     for node, b in facts.notes.get('defops', []):
         names = [p.items[0] for p in defop_parts(node)[1] if not is_keyword(p)]
         for i, n in enumerate(names):
-            if not is_blank(n) and any(m.text == n.text for m in names[:i]):    # _ is no name (READ-08)
+            if not is_blank(n) and any(as_code(m) == as_code(n) for m in names[:i]):    # _ is no name (READ-08)
                 yield Finding('E-NAME-02', n.line, f"Parameter '{n.text}' steht im selben defop zweimal")
 ```

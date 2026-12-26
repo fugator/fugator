@@ -23,6 +23,7 @@ needs:
   - "[[71-incremental]]"
   - "[[73-library]]"
   - "[[74-time]]"
+  - "[[83-state-operators]]"
   - "[[88-failure]]"
   - "[[91-sequences]]"
 ---
@@ -138,11 +139,26 @@ Ein Muster bindet seine Namen wie das eines `match` ([[MATCH-02]]): das der Grup
 def pattern_frame(place, pattern, facts):
     """The names a pattern binds at this place, noted as the scanner of match notes them."""
     names = pattern_names(pattern)
-    frame = Frame([Binding(n.text, n.line, place, i) for i, n in enumerate(names)], len(names))
+    frame = Frame([bound_as(n, place, i) for i, n in enumerate(names)], len(names))
     facts.bindings.extend(frame.bindings)
     note_literals(pattern, facts)
     note_twice(names, facts)
     return frame
+
+
+def matched_in_states(b, facts):
+    """Where the value comes from that a pattern of a states matches: that of a group from its cell, as with a prev, that
+    behind :on from what stands behind :events (RESET-05, EVERY-15)."""
+    for node in facts.notes.get('states', []):
+        start, events, groups = states_parts(node)
+        if any(b.place == group.node.path for group in groups):
+            return []
+        if any(b.place == line.node.path for group in groups for line in group.lines):
+            return [events.path]
+    return None
+
+
+MATCHED.append(matched_in_states)
 
 
 def as_in_a_match(pattern, got, place, t):
@@ -157,9 +173,19 @@ def as_in_a_match(pattern, got, place, t):
 ```python
 @typer('states')
 def type_states(node, t):
-    """The start and each target have one type, that of the states, and it is an enum (STATES-04)."""
+    """The start and each target have one type, that of the states, and it is an enum (STATES-04) without a function
+    in it, for a cell holds it (FN-27)."""
     start, events, groups = states_parts(node)
     value, sent, fits = type_of(start, t), t.var(node.line), True
+    bringing, perhaps = [], []                            # the states that bring a function, and those whose type is still open
+
+    def look_for_a_function(state, typ):
+        """Before the type of this state meets those of the others; a case without a payload brings nothing."""
+        if has_function(typ):
+            bringing.append(state)
+        elif open_vars(typ) and not (is_call(state) and len(state.items) == 1):
+            perhaps.append(state)
+    look_for_a_function(start, value)
     if events is not None:
         t.expect(Con('Events', (sent,)), type_of(events, t), events, 'was hinter :events steht')
     for group in groups:
@@ -170,7 +196,9 @@ def type_states(node, t):
             if line.head == 'back-to':
                 as_in_a_match(line.aim, value, line.aim.path, t)
             else:
-                fits = t.expect(value, type_of(line.aim, t), line.aim, 'die Zustände des states') and fits
+                aim = type_of(line.aim, t)
+                look_for_a_function(line.aim, aim)
+                fits = t.expect(value, aim, line.aim, 'die Zustände des states') and fits
             if ':after' in line.behind:
                 t.expect(FLOAT, type_of(line.behind[':after'], t), line.behind[':after'], 'die Zeit hinter :after')
             if ':when' in line.behind:
@@ -179,13 +207,23 @@ def type_states(node, t):
     def enum():
         if cases_of(seen(value, t), t) is None and seen(value, t) != ANY:
             t.report('E-TYP-09', start.line, f'die Zustände des states: {show_type(seen(value, t))} ist kein Enum')
+
+    def no_function_held():
+        for state in bringing or perhaps or [start]:
+            t.report('E-FUNKTION-02', t.origin(state).line, f'die Zustände des states: in {show_type(seen(value, t))} steckt eine Funktion')
+        t.give_up(value)
     t.known(value, enum)
+    t.soon(no_function_held, lambda: cases_of(seen(value, t), t) is not None and has_function(value))
     return value if fits else ANY                         # where they do not fit, only that (TYPE-25)
 ```
 
 ![[STATES-03]]
 
 ![[STATES-04]]
+
+![[STATES-35]]
+
+![[NR-245]]
 
 ![[STATES-26]]
 
@@ -217,6 +255,11 @@ class Holds:
 KEEPERS[Holds] = lambda held: (held.state, held.waiting, held.past), Holds.settled
 
 
+def brings_events(value):
+    """Is the value events, or does it hold some?"""
+    return isinstance(value, Events) or any(brings_events(v) for v in values_held(value))
+
+
 def alike(a, b):
     """Does every pattern that fits one of these values fit the other? Then they are the same case, all the way down."""
     return not isinstance(a, Case) or a.name == b.name and all(alike(x, y) for x, y in zip(a.payload, b.payload))
@@ -241,6 +284,8 @@ class Tick:
         new = () if isinstance(came, NoValue) else tuple(came)       # STATES-32
         if cell in run.cells:
             was = run.cells[cell]
+            if brings_events(was.state):                  # where the checker did not see them, as behind a type variable (STATES-35)
+                not_modelled('signatures', f'der Zustand {show_value(was.state)} des states in Zeile {self.node.line} trägt Events aus einem früheren Tick')
             now = self.goes_on(Holds(was.state, was.time + self.dt, was.waiting + new, was.past))
         else:                                             # the first tick: the events in it are used up (STATES-05)
             now = Holds(*all_of([self.compute(self.start, self.env, run)]), 0)    # STATES-33
@@ -425,6 +470,10 @@ READING.append('state-time')                              # what stands does not
 ![[STATES-21]]
 
 ![[STATES-22]]
+
+![[NR-244]]
+
+![[STATES-34]]
 
 ![[STATES-29]]
 
