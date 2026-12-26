@@ -1149,7 +1149,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         match self.stands_for(body, &compared.of) {
             // The body reads it as its number (GPU-79).
             Declared::Raster(Dimensions::Zero, _) if self.is_on_the_gpu => Ok(()),
-            of if of.can_be_sent(&self.walk.scoped.types) => Ok(()),
+            of if of.is_of_plain_parts(&self.walk.scoped.types) => Ok(()),
             _ => Err(NO_KERNEL),
         }
     }

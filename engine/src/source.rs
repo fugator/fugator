@@ -794,7 +794,10 @@ impl Show {
             }
             let value = fader.value(k)?;
             if let Some(value) = &value
-                && fader.shown.as_ref().is_none_or(|shown| !same(shown, value))
+                && fader
+                    .shown
+                    .as_ref()
+                    .is_none_or(|shown| !carried::same(shown, value))
             {
                 // It has the type of its `:default`, whether somebody reads it or not (SRC-25), and without one that which
                 // its readers give it (SRC-29).
@@ -932,14 +935,6 @@ fn is_read_as(
     match is_of_its_type {
         true => Ok(()),
         false => Err(TYPE_AT_A_PORT),
-    }
-}
-
-/// Whether two values show as the same: 0.0 and -0.0 do not.
-fn same(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Float(a), Value::Float(b)) => a.to_bits() == b.to_bits(),
-        _ => a == b,
     }
 }
 
