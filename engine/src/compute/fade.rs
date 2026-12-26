@@ -11,7 +11,6 @@ use super::lifted::Texel;
 use super::mixing::Portion;
 use super::operators::zip;
 use super::{Task, Walk, add, both};
-use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Mask, Raster};
 use crate::part::FAULT;
 use crate::time;
@@ -144,9 +143,6 @@ impl Walk<'_, '_, '_> {
                 true => time::in_seconds(length[lane]) / time[lane],
                 false => 1.0,
             };
-            if !step.is_finite() {
-                return Err(NON_FINITE);
-            }
             for fading in &mut held {
                 let (has, weight) = (
                     &mut fading.value.lanes_mut()[lane],

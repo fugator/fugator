@@ -21,7 +21,6 @@ use super::lifted::{LERP, Texel, like_lanes, one_of, texels_of};
 use super::raster::AT_ONCE;
 use super::{Task, Walk, add, both, operators};
 use crate::check::LARGE_TYPES;
-use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Extent, Raster};
 use crate::half::in_format;
 use crate::library::Head;
@@ -201,16 +200,12 @@ impl Way {
             Way::Texels(_) => a.clone(),
             Way::OnTheGpu(way) => {
                 let mixed = way.mixed([a, b], share, given)?;
-                in_format(mixed, &share.active).ok_or(NON_FINITE)?
+                in_format(mixed, &share.active)
             }
             Way::Library => {
                 let values = [a, b].map(|of| Column::new(of.clone(), share.active.clone()));
                 let [a, b] = &values;
-                let mixed = operators::apply(LERP, &[a, b, share], share.active.clone());
-                if !mixed.is_finite() {
-                    return Err(NON_FINITE);
-                }
-                mixed.data
+                operators::apply(LERP, &[a, b, share], share.active.clone()).data
             }
             Way::Fields(ways) => {
                 let Data::Record(of) = a else {
@@ -336,7 +331,7 @@ impl Rasters {
         self.parts.push(texels);
         if self.texels == size.texels() as usize {
             let texels = one_of(std::mem::take(&mut self.parts));
-            self.done[lane] = Raster::held(size, texels).ok_or(NON_FINITE)?;
+            self.done[lane] = Raster::held(size, texels);
             self.texels = 0;
             self.left.pop();
         }

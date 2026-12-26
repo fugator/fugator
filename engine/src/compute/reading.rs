@@ -5,7 +5,6 @@
 //! What they give is a value on the GPU (RASTER-33). Here it is a value as every other,
 //! and only the value of the program shows where it lies.
 
-use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::slice;
@@ -13,7 +12,6 @@ use std::slice;
 use super::Walk;
 use super::collections::{aggregate, aggregate_of_vectors};
 use super::lifted::Texel;
-use crate::check::NON_FINITE;
 use crate::collection::Operation;
 use crate::column::{Column, Data, Mask, Raster};
 use crate::half::in_format;
@@ -132,32 +130,25 @@ impl Walk<'_, '_, '_> {
             let raster = of_lanes[lane];
             let index = match how.filter {
                 Filter::None => index(raster, place, lane),
-                Filter::Nearest => nearest(raster, place, lane).ok_or(NON_FINITE)?,
+                Filter::Nearest => nearest(raster, place, lane),
                 Filter::Linear => {
-                    corners[lane] = corner(raster, place, lane).ok_or(NON_FINITE)?;
+                    corners[lane] = corner(raster, place, lane);
                     corners[lane].0
                 }
             };
             at[lane] = texel(index, raster.size.sides(), how.edge);
         }
         if how.filter != Filter::Linear {
-            let data = in_format(Data::texels_at(&texels, &at), &active).ok_or(NON_FINITE)?;
+            let data = in_format(Data::texels_at(&texels, &at), &active);
             return Ok(Column::new(data, active));
         }
-        let is_finite = Cell::new(true);
         let mixed = |lane: usize, texels: &[f32]| {
             if !active[lane] {
                 return 0.0;
             }
-            let value = filtered(of_lanes[lane], texels, corners[lane], how.edge);
-            is_finite.set(is_finite.get() && value.is_finite());
-            value
+            filtered(of_lanes[lane], texels, corners[lane], how.edge)
         };
-        let data = each_float(&texels, &at, &mixed);
-        if !is_finite.get() {
-            return Err(NON_FINITE);
-        }
-        let data = in_format(data, &active).ok_or(NON_FINITE)?;
+        let data = in_format(each_float(&texels, &at, &mixed), &active);
         Ok(Column::new(data, active))
     }
 
@@ -201,10 +192,10 @@ impl Walk<'_, '_, '_> {
         texels.bring()?;
         let all = [(0, texels.len())];
         let given = match self.typed.vectors.get(&id) {
-            Some(&vector) => aggregate_of_vectors(of, (&all, texels), &[true], vector)?,
+            Some(&vector) => aggregate_of_vectors(of, (&all, texels), &[true], vector),
             None => aggregate(of, (&all, texels), &[true], self.typed.floats[id]),
         };
-        let given = in_format(given, &[true]).ok_or(NON_FINITE)?;
+        let given = in_format(given, &[true]);
         self.aggregates.borrow_mut().keep(of, raster, given.clone());
         Ok(given)
     }
@@ -280,22 +271,22 @@ fn component(of: &Data, lane: usize) -> f32 {
     }
 }
 
-/// The index of the texel that lies under a place (RASTER-61); none where a step is no finite number.
-fn nearest(raster: &Raster, place: &[Data], lane: usize) -> Option<[i64; 3]> {
+/// The index of the texel that lies under a place (RASTER-61).
+fn nearest(raster: &Raster, place: &[Data], lane: usize) -> [i64; 3] {
     let mut index = [0; 3];
     for ((index, of), &side) in index.iter_mut().zip(place).zip(raster.size.sides()) {
-        *index = under(component(of, lane), side)?;
+        *index = under(component(of, lane), side);
     }
-    Some(index)
+    index
 }
 
-/// The texel before a place in each direction (RASTER-49); none where a step is no finite number.
-fn corner(raster: &Raster, place: &[Data], lane: usize) -> Option<Corner> {
+/// The texel before a place in each direction (RASTER-49).
+fn corner(raster: &Raster, place: &[Data], lane: usize) -> Corner {
     let mut corner = Corner::default();
     for (k, (of, &side)) in place.iter().zip(raster.size.sides()).enumerate() {
-        (corner.0[k], corner.1[k]) = between(component(of, lane), side)?;
+        (corner.0[k], corner.1[k]) = between(component(of, lane), side);
     }
-    Some(corner)
+    corner
 }
 
 /// The nearest texels mixed, first in `x`, then in `y`, then in `z` (RASTER-49).

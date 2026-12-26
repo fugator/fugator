@@ -78,11 +78,8 @@ fn of_reference(reference: Size, k: f32) -> Result<Extent, &'static str> {
         if of > MOST_IN_A_FLOAT {
             return Err(LARGE);
         }
-        let product = of as f32 * k;
-        if !product.is_finite() {
-            return Err(NON_FINITE);
-        }
-        let down = product.floor().max(1.0);
+        // For NaN that is 1 too (RASTER-94).
+        let down = (of as f32 * k).floor().max(1.0);
         if down >= u32::MAX as f32 {
             return Err(LARGE);
         }
@@ -590,7 +587,7 @@ impl<'t> Walk<'t, '_, '_> {
         let lanes = AT_ONCE.min(current.size.texels() as usize - first);
         if lanes == 0 {
             let raster = Raster::held(current.size, one_of(current.parts));
-            generated.rasters[current.lane] = Some(raster.ok_or(NON_FINITE)?);
+            generated.rasters[current.lane] = Some(raster);
             return Ok(None);
         }
         let active = vec![true; lanes];
@@ -676,7 +673,7 @@ impl<'t> Walk<'t, '_, '_> {
                 .computed((instance, value))
                 .data
                 .pick(&vec![lane; texels]);
-            rasters[lane] = Raster::held(sizes[lane], texels).ok_or(NON_FINITE)?;
+            rasters[lane] = Raster::held(sizes[lane], texels);
         }
         Ok(Column::new(Data::Raster(rasters), active))
     }

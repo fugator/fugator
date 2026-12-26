@@ -2,14 +2,12 @@
 //! lane: the top level has one, and what computes for many places at once has a lane for each
 //! (`compute/instances.rs`).
 //!
-//! Every column carries two masks. ADR-0053 leaves open which; this is the proposal, and the merge
-//! of #305 decides it:
+//! Every column carries a mask, `active`: which lanes compute. An `if` and a `for-each` turn lanes off, and a
+//! lane that does not compute keeps what its cells hold (IF-02, PREV-03). In the column of a cell, it is the
+//! lanes that hold a value.
 //!
-//! - `active`: which lanes compute. An `if` and a `for-each` turn lanes off, and a lane that does
-//!   not compute keeps what its cells hold (IF-02, PREV-03). In the column of a cell, it is the
-//!   lanes that hold a value.
-//! - `finite`: which lanes hold a finite number (NUM-02). The engine stops at an active lane that
-//!   does not, because no rule says what such a program gives (box `non-finite` of `20-expressions`).
+//! There is no mask for the numbers that are not finite: in a tick NaN and infinity are values like any other
+//! (NUM-22). Only what a cell takes asks for them (FINITE-05; `compute/taken.rs`).
 //!
 //! There is no mask `valid`: no value among these parts can be missing. A hole comes with the box
 //! `holes` and would bring it.
@@ -26,7 +24,7 @@ use std::slice;
 use crate::civil::Civil;
 use crate::collection::PoolKind;
 use crate::half::in_format;
-use crate::identity::{Hash, Id};
+use crate::identity::{Hash, Id, bits};
 use crate::kernel::{Kind, Slice, There};
 use crate::library::Vector;
 use crate::port::Position;
@@ -1706,7 +1704,7 @@ impl Data {
                 })
             }
             // Two lists are equal where their elements are, one after another (DATA-38). Two that share their elements
-            // count as equal here also with a NaN in them; the engine stops for `non-finite` before one comes here.
+            // count as equal here also with a NaN in them.
             Data::List(of) => {
                 let elements = match of.spans.iter().any(|&(_, length)| length > 0) {
                     true => of.of.first_equals(),
@@ -1851,7 +1849,7 @@ impl Data {
         match (self.here(), other.here()) {
             (Data::Int(a), Data::Int(b)) => return each(a, b, lanes),
             (Data::Float(a), Data::Float(b)) => {
-                let is_same = |&[k, l]: &[usize; 2]| a[k].to_bits() == b[l].to_bits();
+                let is_same = |&[k, l]: &[usize; 2]| bits(a[k]) == bits(b[l]);
                 return lanes.iter().map(is_same).collect();
             }
             (Data::Bool(a), Data::Bool(b)) => return each(a, b, lanes),
@@ -2330,10 +2328,10 @@ impl Raster {
         }
     }
 
-    /// The same with each texel in its format (RASTER-50); None where a channel of a colour is beyond it.
-    pub(crate) fn held(size: Extent, texels: Data) -> Option<Raster> {
-        let texels = in_format(texels, &vec![true; size.texels() as usize])?;
-        Some(Raster::new(size, Rc::new(texels)))
+    /// The same with each texel in its format (RASTER-50).
+    pub(crate) fn held(size: Extent, texels: Data) -> Raster {
+        let texels = in_format(texels, &vec![true; size.texels() as usize]);
+        Raster::new(size, Rc::new(texels))
     }
 
     /// The raster of the field of this number of each texel.
@@ -2379,90 +2377,30 @@ pub(crate) struct Origin {
     pub(crate) slower: Option<(usize, usize)>,
 }
 
-/// The lanes whose value is finite as this says, none where each is.
-fn finite<T>(values: &[T], is_finite: impl Fn(&T) -> bool) -> Option<Mask> {
-    let is_every = values.iter().all(&is_finite);
-    (!is_every).then(|| values.iter().map(is_finite).collect())
-}
-
-/// The lanes whose value is finite in both.
-pub(crate) fn finite_in_both(a: Option<&Mask>, b: Option<&Mask>) -> Option<Mask> {
-    match (a, b) {
-        (Some(a), Some(b)) => Some(a.iter().zip(&**b).map(|(&a, &b)| a && b).collect()),
-        (one, other) => one.or(other).cloned(),
-    }
-}
-
-/// So many lanes, the new ones like this.
-fn resized(lanes: &[bool], many: usize, new: bool) -> Mask {
-    let new = std::iter::repeat_n(new, many.saturating_sub(lanes.len()));
+/// So many lanes, of which the new ones do not compute.
+fn resized(lanes: &[bool], many: usize) -> Mask {
+    let new = std::iter::repeat_n(false, many.saturating_sub(lanes.len()));
     lanes.iter().copied().take(many).chain(new).collect()
 }
 
 /// Lanes, each on or off. Whoever computes under the same lanes shares it.
 pub(crate) type Mask = Rc<[bool]>;
 
-/// A column with its masks.
+/// A column with its mask.
 #[derive(Clone, Debug)]
 pub(crate) struct Column {
     pub(crate) data: Data,
     /// The lanes that compute. An operator leaves the others alone, so that what a branch does that
     /// does not run has no effect on the run (IF-02).
     pub(crate) active: Mask,
-    /// The lanes whose value is finite. Only a `Float` can lack it (NUM-02); the engine stops at an
-    /// active lane without it, since no rule says what a program with infinity or NaN gives (box
-    /// `non-finite` of `20-expressions`). None where each value is.
-    pub(crate) finite: Option<Mask>,
 }
 
 impl Column {
     /// A column over these lanes.
     pub(crate) fn new(data: Data, active: impl Into<Mask>) -> Column {
-        let active = active.into();
-        let finite = match &data {
-            Data::Float(values) => finite(values, |x| x.is_finite()),
-            Data::Audio(values) => finite(values, |voices| {
-                voices.iter().all(|of| of.factor.is_finite())
-            }),
-            // Its components are computed with it (LIB-39).
-            Data::Record(of) if of.names.of == Of::Vector => {
-                let mut finite = vec![true; active.len()];
-                for component in &of.fields {
-                    if let Data::Float(values) = component {
-                        for (finite, x) in finite.iter_mut().zip(values) {
-                            *finite &= x.is_finite();
-                        }
-                    }
-                }
-                finite.contains(&false).then(|| finite.into())
-            }
-            Data::Int(_)
-            | Data::Bool(_)
-            | Data::String(_)
-            | Data::Keyword(_)
-            | Data::Function(_)
-            | Data::Unit(_)
-            | Data::ShowTime(_)
-            | Data::Duration(_)
-            | Data::Civil(..)
-            | Data::Id(_)
-            | Data::Events(_)
-            | Data::Size(_)
-            | Data::TexelPlace(_)
-            // What lies in it was finite where it was computed.
-            | Data::Record(_)
-            | Data::Case(_)
-            | Data::List(_)
-            | Data::Pool(_)
-            | Data::ToWrite(_)
-            | Data::OscMessage(_)
-            | Data::Raster(_)
-            | Data::Away(_) => None,
-        };
         Column {
             data,
-            active,
-            finite,
+            active: active.into(),
         }
     }
 
@@ -2478,7 +2416,6 @@ impl Column {
         Column {
             data: self.data.pick(lanes),
             active: mask(&self.active),
-            finite: self.finite.as_deref().map(mask),
         }
     }
 
@@ -2503,9 +2440,7 @@ impl Column {
     pub(crate) fn grow(&mut self, lanes: usize) {
         self.data.grow(lanes);
         if self.active.len() != lanes {
-            self.active = resized(&self.active, lanes, false);
-            let finite = self.finite.as_deref();
-            self.finite = finite.map(|finite| resized(finite, lanes, true));
+            self.active = resized(&self.active, lanes);
         }
     }
 
@@ -2571,14 +2506,6 @@ impl Column {
         Rc::make_mut(&mut self.active)
     }
 
-    /// Whether every lane that computes holds a finite value.
-    pub(crate) fn is_finite(&self) -> bool {
-        let is_finite = |finite: &Mask| {
-            let mut lanes = self.active.iter().zip(&**finite);
-            lanes.all(|(&active, &finite)| finite || !active)
-        };
-        self.finite.as_ref().is_none_or(is_finite)
-    }
 
     /// How much the value in one lane is once it is written out.
     pub(crate) fn size(&self, lane: usize) -> usize {
@@ -2607,21 +2534,14 @@ impl Column {
 mod tests {
     use super::*;
 
-    /// ADR-0053 sentence 5: a column has its masks over its lanes; NUM-02: only a `Float` can be
-    /// beyond the finite numbers, and a lane that does not compute does not count.
+    /// ADR-0053 sentence 5: a column has its mask over its lanes, and one more lane does not compute.
     #[test]
     fn a_column_has_a_mask_for_each_lane() {
-        let column = Column::new(
-            Data::Float(vec![1.0, f32::INFINITY].into()),
-            vec![true, false],
-        );
-        assert_eq!(column.active.len(), 2);
-        assert_eq!(column.finite.as_deref(), Some(&[true, false][..]));
-        assert!(column.is_finite());
-        let column = Column::new(Data::Float(vec![f32::NAN].into()), vec![true]);
-        assert!(!column.is_finite());
-        let column = Column::new(Data::Int(vec![i32::MIN].into()), vec![true]);
-        assert!(column.is_finite());
+        let values = Data::Float(vec![1.0, f32::INFINITY].into());
+        let mut column = Column::new(values, vec![true, false]);
+        assert_eq!(*column.active, [true, false]);
+        column.grow(3);
+        assert_eq!(*column.active, [true, false, false]);
     }
 
     /// DATA-22: NaN stands behind every other `Float`, also in a part of a key, and two of them stand at one place; so do

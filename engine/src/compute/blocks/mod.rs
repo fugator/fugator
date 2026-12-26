@@ -4,8 +4,7 @@
 //! It gives the bits that [`Kernel::trace`] gives, which computes the same step by step and stays what
 //! this is held against. Where it cannot say what a texel gives, it gives nothing at all, and the walk
 //! through the graph computes the raster and says why the engine stops, if it does: where a texel needs
-//! a number that is not finite, or what a reader without a value gives; and at more steps than a tick
-//! may have. Never does a part of a raster come from here and the rest from there.
+//! what a reader without a value gives; and at more steps than a tick may have. Never does a part of a raster come from here and the rest from there.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -135,8 +134,6 @@ struct Block<'a, const N: usize> {
 /// What the threads have in common.
 struct Shared<'o, 'k> {
     plan: Plan<'k>,
-    /// The steps that give the same in all texels, but no finite number.
-    leaves: Vec<bool>,
     queue: Mutex<Queue<'o>>,
     /// Tells threads that wait for the blocks of others to look at the queue again.
     has_more: Condvar,
@@ -162,7 +159,7 @@ type Needed = Vec<Option<usize>>;
 pub(super) enum Refused {
     /// Some texels surely need these marks ([`Kernel::trace_with`]).
     Needs(Needed),
-    /// A texel surely needs a number that is not finite, or together they make more steps than they may.
+    /// The texels make more steps together than they may, or who computes them here cannot say which of them need a mark.
     Never,
 }
 
@@ -272,10 +269,8 @@ fn in_blocks<const N: usize>(
         first: 0,
         lanes: 0,
     };
-    let mut leaves = vec![false; kernel.steps().len()];
-    for step in (0..leaves.len()).filter(|&step| plan.same[step]) {
+    for step in (0..kernel.steps().len()).filter(|&step| plan.same[step]) {
         registers.compute(&plan, step, &of_all);
-        leaves[step] = plan.rounds[step] && !registers.are_finite(plan.registers[step], &[true; N]);
     }
     let steps = kernel.steps().len();
     let as_long_as = as_long_as(kernel) as u64;
@@ -295,7 +290,6 @@ fn in_blocks<const N: usize>(
     let queue = Queue::of(parts, marks, plan.has_loops);
     let shared = Shared {
         plan,
-        leaves,
         traces_all: how.traces_all,
         queue: Mutex::new(queue),
         has_more: Condvar::new(),
@@ -626,7 +620,7 @@ impl<'a, const N: usize> Block<'a, N> {
         all[..self.lanes].fill(true);
         let mut passes: Vec<Pass<N>> = vec![(all, true); plan.guards.len()];
         let mut loops: Vec<Open<N>> = Vec::new();
-        // Whether no texel can need a number that is not finite, or a mark.
+        // Whether no texel can need a mark.
         let mut is_sure = true;
         let step = N.max(TO_BEGIN) as u64;
         let (mut at, mut before) = (0, 0);
@@ -694,17 +688,13 @@ impl<'a, const N: usize> Block<'a, N> {
                 }
                 _ if !any => {}
                 _ if plan.is_told[at] => {}
-                _ if plan.same[at] => is_sure &= !shared.leaves[at],
+                _ if plan.same[at] => {}
                 _ => {
                     made += match steps[at] {
                         Step::Read(_) => READING * step,
                         _ => step,
                     };
                     registers.compute(plan, at, self);
-                    if plan.shows[at] && is_sure {
-                        let on = loops.last().map_or(*pass, |of| both(&of.running, pass));
-                        is_sure = registers.are_finite(plan.registers[at], &on);
-                    }
                 }
             }
             if plan.takes_a_mark[at] && is_sure {
@@ -736,7 +726,7 @@ impl<'a, const N: usize> Block<'a, N> {
         self.have_what_they_need(plan, registers).map(|()| None)
     }
 
-    /// Says whether each texel has what it needs, numbers that are finite and no mark, by computing them once
+    /// Says whether no texel needs a mark, by computing them once
     /// more, step by step, after the block has made about so many steps.
     fn traced(&self, shared: &Shared<'_, '_>, made: u64) -> Result<(), Refused> {
         let kernel = shared.plan.kernel;
@@ -763,7 +753,7 @@ impl<'a, const N: usize> Block<'a, N> {
         };
         let traced = kernel.trace_with(guesses, self.sides, outside, texels, make);
         let traced = traced.ok_or(Refused::Never)?;
-        self.say(!traced.not_finite.contains(&true), traced.given.needed)
+        self.say(traced.given.needed)
     }
 
     /// The same for a kernel without loops, whose values are all there.
@@ -775,24 +765,17 @@ impl<'a, const N: usize> Block<'a, N> {
         let holds = |of: Register| &registers.bools[of.number];
         let guessed = plan.guessed(holds);
         let needed = plan.needed(self.lanes, &guessed, holds);
-        let mut rounds = (0..needed.len()).filter(|&step| plan.rounds[step]);
-        let are_finite = rounds.all(|step| {
-            let on = without(&needed[step], &guessed[step]);
-            registers.are_finite(plan.registers[step], &on)
-        });
         let marks = plan.kernel.asks().iter();
         let marks = marks.map(|&mark| needed[mark].contains(&true));
-        self.say(are_finite, marks.collect())
+        self.say(marks.collect())
     }
 
-    fn say(&self, are_finite: bool, marks: Vec<bool>) -> Result<(), Refused> {
-        let needs = marks.contains(&true);
-        let marks = marks.into_iter().map(|of| of.then_some(self.first));
-        match are_finite {
-            true if needs => Err(Refused::Needs(marks.collect())),
-            true => Ok(()),
-            false => Err(Refused::Never),
+    fn say(&self, marks: Vec<bool>) -> Result<(), Refused> {
+        if !marks.contains(&true) {
+            return Ok(());
         }
+        let marks = marks.into_iter().map(|of| of.then_some(self.first));
+        Err(Refused::Needs(marks.collect()))
     }
 }
 

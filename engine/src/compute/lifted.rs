@@ -14,7 +14,6 @@ use super::mixing::Way;
 use super::operators;
 use super::raster::{AT_ONCE, InBlocks};
 use super::{Walk, grain, reading};
-use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Extent, Mask, Raster};
 use crate::identity::Maker;
 use crate::kernel::Scalar;
@@ -112,13 +111,10 @@ impl Walk<'_, '_, '_> {
             let args: Vec<Column> = args.collect();
             let texels = part.len();
             let column = self.texel(of, &args.iter().collect::<Vec<_>>(), part)?;
-            if !column.is_finite() {
-                return Err(NON_FINITE);
-            }
             self.more_texels(column.data.size(), texels)?;
             parts.push(column.data);
         }
-        Raster::held(size, one_of(parts)).ok_or(NON_FINITE)
+        Ok(Raster::held(size, one_of(parts)))
     }
 
     /// The same raster from the blocks, where one of its size comes from them and they can compute it.
@@ -249,10 +245,6 @@ pub(super) fn smoothed(args: &[&Column], active: Mask) -> Column {
     let lerped = operators::apply(LERP, args, active);
     Column {
         data: Data::select(&is_there, &args[1].data, &lerped.data),
-        finite: lerped.finite.as_ref().map(|finite| {
-            let lanes = is_there.iter().zip(&**finite);
-            lanes.map(|(&there, &finite)| there || finite).collect()
-        }),
         ..lerped
     }
 }

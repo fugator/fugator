@@ -109,10 +109,24 @@ pub(crate) fn atan2(y: f32, x: f32) -> f32 {
     if y == 0.0 && x <= 0.0 {
         return if x == 0.0 { 0.0 } else { PI as f32 };
     }
+    // At infinity only that direction counts, or both alike (MATH-52).
+    let (y, x) = match y.is_infinite() || x.is_infinite() {
+        true => (at_infinity(y), at_infinity(x)),
+        false => (y, x),
+    };
     odd(y, |y| {
         let found = angle(f64::from(y), f64::from(x));
         rounded(Of::Angle { y, x }, found, DOUBT)
     })
+}
+
+/// 1.0 for infinity and 0.0 for a finite number, with its sign.
+fn at_infinity(x: f32) -> f32 {
+    let size = match x.is_infinite() {
+        true => 1.0,
+        false => x * 0.0,
+    };
+    f32::copysign(size, x)
 }
 
 #[inline(always)]
@@ -125,8 +139,9 @@ pub(crate) fn exp(x: f32) -> f32 {
 /// -oo at 0 (MATH-19) and NaN below (MATH-15).
 #[inline(always)]
 pub(crate) fn log(x: f32) -> f32 {
-    match x > 0.0 {
+    match x > 0.0 && x < f32::INFINITY {
         true => rounded(Of::Log(x), logarithm(f64::from(x)), DOUBT),
+        false if x == f32::INFINITY => x,
         false if x == 0.0 => f32::NEG_INFINITY,
         false => f32::NAN,
     }
@@ -145,6 +160,9 @@ pub(crate) fn pow(x: f32, y: f32) -> f32 {
     if x < 0.0 && y != y.floor() {
         return f32::NAN;
     }
+    if !(x.is_finite() && y.is_finite()) {
+        return power_beyond(x, y);
+    }
     // An odd number of factors keeps the sign.
     let sign = if y % 2.0 == 0.0 || y != y.floor() {
         1.0
@@ -158,6 +176,25 @@ pub(crate) fn pow(x: f32, y: f32) -> f32 {
     let exponent = f64::from(y) * logarithm(f64::from(x));
     let found = power_of_e(exponent.clamp(-200.0, 200.0));
     rounded(Of::Pow(x, y), found, DOUBT_OF_POW) * sign
+}
+
+/// `pow` where one of the two is not finite and no other rule says what comes out (MATH-52).
+#[cold]
+fn power_beyond(x: f32, y: f32) -> f32 {
+    if x == 1.0 || x == -1.0 && y.is_infinite() {
+        return 1.0;
+    }
+    if x.is_nan() || y.is_nan() {
+        return f32::NAN;
+    }
+    // As far out as it goes, or as near to 0.
+    let size = match (x.abs() > 1.0) == (y > 0.0) {
+        true => f32::INFINITY,
+        false => 0.0,
+    };
+    // An odd number of factors keeps the sign; infinity is no odd number.
+    let is_odd = (y % 2.0).abs() == 1.0;
+    if is_odd { size * sign(x) } else { size }
 }
 
 /// The sine and the cosine of a number from 0 on.
@@ -424,5 +461,46 @@ mod tests {
             }
             assert!(seen > 500, "{k}: {seen}");
         }
+    }
+
+    /// MATH-52: at a number that is not finite each gives what IEEE 754 names there, as the standard library does,
+    /// but for the places where another rule says what comes out (MATH-15, MATH-16, MATH-18).
+    #[test]
+    fn beyond_the_finite_numbers_it_is_what_the_norm_names() {
+        let far = [
+            f32::INFINITY,
+            f32::MAX,
+            3.0,
+            2.0,
+            1.5,
+            1.0,
+            0.5,
+            f32::from_bits(1),
+            0.0,
+        ];
+        let all: Vec<f32> = far
+            .iter()
+            .flat_map(|&x| [x, -x])
+            .chain([f32::NAN])
+            .collect();
+        for (k, (function, wide, _)) in FUNCTIONS.into_iter().enumerate() {
+            for (&a, &b) in all.iter().flat_map(|a| all.iter().map(move |b| (a, b))) {
+                let is_named = match k {
+                    // (atan2 -0.0 b) is the half turn, not minus it.
+                    5 => a == 0.0 && b < 0.0,
+                    // A root of a number below 0, and a zero with a sign to a power below 0.
+                    8 => a < 0.0 && b != b.floor() || a == 0.0 && b < 0.0,
+                    _ => false,
+                };
+                if (a.is_finite() && b.is_finite()) || is_named {
+                    continue;
+                }
+                let (given, due) = (function(a, b), wide(f64::from(a), f64::from(b)) as f32);
+                let is_it = given.to_bits() == due.to_bits() || given.is_nan() && due.is_nan();
+                assert!(is_it, "{k} at {a}, {b}: {given}, not {due}");
+            }
+        }
+        assert!(pow(f32::NEG_INFINITY, 0.5).is_nan() && pow(-0.0, -3.0) == f32::INFINITY);
+        assert_eq!(atan2(-0.0, f32::NEG_INFINITY), atan2(0.0, -1.0));
     }
 }

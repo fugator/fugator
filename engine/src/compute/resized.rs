@@ -14,7 +14,6 @@ use super::lifted::one_of;
 use super::raster::AT_ONCE;
 use super::reading::{Corner, each_float, filtered};
 use super::swap::{GPU_STATE, Lasting};
-use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Extent, Identity, Lists, Piece, Raster};
 use crate::part::FAULT;
 use crate::reading::{Edge, between, texel, under};
@@ -396,9 +395,9 @@ impl Walk<'_, '_, '_> {
                 for (d, &side) in sides.iter().enumerate() {
                     let u = middle((k % side as usize) as u32, side);
                     k /= side as usize;
-                    nearest[d] = under(u, raster.size.sides()[d]).ok_or(NON_FINITE)?;
+                    nearest[d] = under(u, raster.size.sides()[d]);
                     (corner.0[d], corner.1[d]) =
-                        between(u, raster.size.sides()[d]).ok_or(NON_FINITE)?;
+                        between(u, raster.size.sides()[d]);
                 }
                 at.push(texel(nearest, raster.size.sides(), Edge::Clamp));
                 corners.push(corner);
@@ -414,6 +413,6 @@ impl Walk<'_, '_, '_> {
                 _ => Data::texels_at(&texels, &at),
             });
         }
-        Raster::held(size, one_of(parts)).ok_or(NON_FINITE)
+        Ok(Raster::held(size, one_of(parts)))
     }
 }

@@ -423,7 +423,7 @@ fn computed(role: &Role, numbers: Vec<Option<Number>>) -> Option<Number> {
     let columns: Vec<Column> = columns.collect::<Option<_>>()?;
     let columns: Vec<&Column> = columns.iter().collect();
     let column = operators::apply(*op, &columns, [true].into());
-    Number::of(&column.data).filter(|_| column.is_finite())
+    Number::of(&column.data)
 }
 
 /// What a swap takes over of the pools of a cell.

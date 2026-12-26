@@ -127,7 +127,7 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
-use crate::check::{LARGE_TYPES, NON_FINITE, Typed};
+use crate::check::{LARGE_TYPES, Typed};
 use crate::column::{Column, Data, Mask, Pools};
 use crate::effect::Goal;
 use crate::half::in_format;
@@ -549,9 +549,6 @@ impl<'t> Walk<'t, '_, '_> {
             let column = self.in_its_format(at, column)?;
             // What it has copied.
             self.more_steps(column.data.entries(false))?;
-            if !column.is_finite() {
-                return Err(NON_FINITE);
-            }
             self.weigh(at, &column)?;
             let (instance, id) = at;
             let frame = self.frames.get_mut(&instance).expect("it computes");
@@ -1034,7 +1031,7 @@ impl<'t> Walk<'t, '_, '_> {
                 match &self.computed((instance, args[0])).data {
                     // What is on the GPU gives a value there (GPU-61), also to a GPU body.
                     Data::Pool(pools) if of.is_aggregate() && is_there(pools) => {
-                        let data = in_format(column.data, &column.active).ok_or(NON_FINITE)?;
+                        let data = in_format(column.data, &column.active);
                         Column::new(data, column.active)
                     }
                     _ => column,
@@ -1128,7 +1125,7 @@ impl<'t> Walk<'t, '_, '_> {
         };
         match self.stands_for(at.0, of) {
             Declared::Raster(Dimensions::Zero, _) => {
-                let data = in_format(column.data, &column.active).ok_or(NON_FINITE)?;
+                let data = in_format(column.data, &column.active);
                 Ok(Column::new(data, column.active))
             }
             _ => Ok(column),

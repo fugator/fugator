@@ -187,7 +187,7 @@ impl Strokes {
             .each_point()
             .map(|(curve, n)| self.points[curve].0[n].place);
         let points = vectors(Vector::VEC3, &points.collect::<Vec<_>>());
-        let mut placed = placed(poses.pick(&of), points, steps).into_iter();
+        let mut placed = placed(poses.pick(&of), points).into_iter();
         for point in self.points.iter_mut().flat_map(|(points, _)| points) {
             point.place = placed.next().expect("one for each point");
         }

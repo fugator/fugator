@@ -250,15 +250,15 @@ impl Walk<'_, '_, '_> {
         let mut lengths = vec![0.0; active.len()];
         for lane in on {
             let (vertices, begin, count) = curves.piece(lane);
-            lengths[lane] = length_of(vertices, begin, count).ok_or(NON_FINITE)?;
+            lengths[lane] = length_of(vertices, begin, count);
         }
         Ok(Column::new(Data::Float(lengths.into()), active))
     }
 }
 
-/// The length of the curve with so many vertices from this one on (DATA-40), or none where it leaves the Float.
+/// The length of the curve with so many vertices from this one on (DATA-40).
 /// What the vertices have beside their places is a number at each point ([`Cuts`]) and says nothing here.
-fn length_of(vertices: &Data, begin: usize, count: usize) -> Option<f32> {
+fn length_of(vertices: &Data, begin: usize, count: usize) -> f32 {
     let (cuts, of) = (Cuts::new(&Unwatched), components(vertices));
     let places = cuts.points(count).map(|(first, weights)| {
         let at = |of: &&[f32]| {
@@ -270,8 +270,7 @@ fn length_of(vertices: &Data, begin: usize, count: usize) -> Option<f32> {
         };
         std::array::from_fn(|n| of.get(n).map_or(0.0, at))
     });
-    let length = draw::length(places, &Unwatched);
-    length.is_finite().then_some(length)
+    draw::length(places, &Unwatched)
 }
 
 /// The names of what `:fragment` of `draw-strokes` gets of a stroke (DRAW-65).

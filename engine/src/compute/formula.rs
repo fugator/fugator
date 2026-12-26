@@ -12,7 +12,6 @@ use super::collections::EXPRESSION;
 use super::literal::literal;
 use super::{Task, Walk};
 use crate::arithmetic;
-use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Mask};
 use crate::exact;
 use crate::kernel::Scalar;
@@ -272,7 +271,6 @@ impl Walk<'_, '_, '_> {
             data,
             active: Rc::clone(active),
             // It stops at any other number.
-            finite: None,
         }))
     }
 
@@ -340,11 +338,6 @@ impl Walk<'_, '_, '_> {
                     let args = numbers.len() - count;
                     let value = of_one(*op, &numbers[args..]);
                     numbers.truncate(args);
-                    if let Some(Scalar::Float(x)) = value
-                        && !x.is_finite()
-                    {
-                        return Err(NON_FINITE);
-                    }
                     value
                 }
             };

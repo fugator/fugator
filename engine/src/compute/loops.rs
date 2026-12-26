@@ -8,7 +8,7 @@
 //! A `fold`, an `iterate`, an `iterate-until` and an aggregate are loops of the kernel. What they keep
 //! from round to round are the states of the loop, one for each number or `Bool` in the value. The CPU
 //! computes a list before it goes over it; here an element that it computes counts as needed in its
-//! round, whether or not anyone reads it, so that both stop at the same numbers (IF-02). A list that
+//! round, whether or not anyone reads it, so that both stop at the same (IF-02). A list that
 //! is handed on where maybe no one goes over it has a loop of its own for that.
 
 use std::rc::Rc;
@@ -17,6 +17,7 @@ use super::held::{Among, Held, What};
 use super::kernel::{At, Builder, Callee, NO_KERNEL, Round};
 use super::outside::Shape;
 use crate::collection::Operation;
+use crate::effect::SIGNATURES;
 use crate::kernel::{Field, Kind, Scalar, Step};
 use crate::library::Head;
 use crate::op::Op;
@@ -36,8 +37,7 @@ pub(super) struct Fact {
     most: Option<i32>,
     /// One that the text alone says, and so holds in every tick.
     ever: Option<i32>,
-    /// Whether something hangs on it who needs it: a number behind it can leave the finite ones, or a
-    /// mark stands there.
+    /// Whether something hangs on it who needs it: a mark stands behind it.
     pub(super) counts: bool,
 }
 
@@ -189,8 +189,7 @@ pub(super) enum OverNothing {
     Zero,
     /// The value after `:else` (COLL-49).
     Else(Held),
-    /// Nothing: the engine stops there, on the CPU for a reason of its own
-    /// ([`crate::check::Typed::sums_of_anything`]). In a kernel a number that is not finite does that.
+    /// Nothing: the engine stops there for a reason of its own ([`crate::check::Typed::sums_of_anything`]).
     Stop,
 }
 
@@ -439,8 +438,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
             .map(Some)
     }
 
-    /// Whether computing the elements of this list can leave the finite numbers, so that it counts
-    /// though no one may go over it.
+    /// Whether the elements of this list are computed, so that it counts though no one may go over it: a mark can
+    /// stand behind one.
     pub(super) fn computes_elements(&self, held: &Held) -> bool {
         let computes = |of: &Move| matches!(of, Move::Each(..) | Move::Filter(_));
         matches!(&held.what, What::List(list) if list.moves.iter().any(computes))
@@ -1020,11 +1019,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Step::State(begin, _) | Step::After(begin, _) => counts(*begin),
             step => step.takes().into_iter().any(|(of, _)| counts(of)),
         };
-        // Whether the value can be no finite number.
-        let rounds = matches!(step, Step::Call(..) | Step::Half(_));
-        let can_leave = rounds && matches!(fact.zero, Scalar::Float(_));
         Fact {
-            counts: behind || can_leave || matches!(step, Step::Mark),
+            counts: behind || matches!(step, Step::Mark),
             ..fact
         }
     }
@@ -1326,20 +1322,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
             OverNothing::Zero => self.nothing_like(&value)?,
             OverNothing::Else(otherwise) => otherwise,
             OverNothing::Stop => {
-                let stop = self.not_finite()?;
-                match (&value.what, value.step, stop.step) {
-                    // Both branches have one type, and this one still comes from what is not finite.
-                    (What::Value, Some(of), Some(stop))
-                        if matches!(self.zero(of), Scalar::Int(_)) =>
-                    {
-                        self.value(Step::Call(Op::Library(Head::Int), vec![stop]))?
-                    }
-                    (What::Record(_), ..) => {
-                        let nothing = self.nothing_like(&value)?;
-                        self.with(nothing, stop.step)?
-                    }
-                    _ => stop,
-                }
+                let nothing = self.nothing_like(&value)?;
+                self.stops(&nothing, SIGNATURES)?
             }
         };
         self.either(any, &value, &otherwise)

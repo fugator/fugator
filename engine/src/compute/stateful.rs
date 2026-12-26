@@ -14,7 +14,7 @@ use super::lifted::{Texel, like_lanes, smoothed};
 use super::mixing::{Mixer, Way};
 use super::retain::there;
 use super::{Walk, both};
-use crate::check::{LARGE_TYPES, NON_FINITE};
+use crate::check::LARGE_TYPES;
 use crate::column::{Column, Data, Lists, Mask, Names, Of, Piece, Raster};
 use crate::effect::SIGNATURES;
 use crate::exact;
@@ -250,7 +250,7 @@ impl Walk<'_, '_, '_> {
         let length = self.length(instance, id);
         let mut share = vec![1.0; active.len()];
         for lane in (0..active.len()).filter(|&lane| goes[lane]) {
-            share[lane] = covered(length[lane], time[lane]).ok_or(NON_FINITE)?;
+            share[lane] = covered(length[lane], time[lane]);
         }
         let share = Column::new(Data::Float(share.into()), goes.clone());
         Ok(Some([Column::new(before.data.clone(), goes), share]))
@@ -300,9 +300,6 @@ impl Walk<'_, '_, '_> {
             }
             now => {
                 let smoothed = smoothed(&args, goes.clone());
-                if !smoothed.is_finite() {
-                    return Err(NON_FINITE);
-                }
                 Data::select(&goes, &smoothed.data, now)
             }
         };
@@ -524,11 +521,9 @@ impl Walk<'_, '_, '_> {
     }
 }
 
-/// How much of the way a `smooth` that takes this many seconds goes in a tick of this length (STATE-24); none where a
-/// number on the way is not finite.
-pub(super) fn covered(length: i128, time: f32) -> Option<f32> {
-    let exponent = -time::in_seconds(length) / time;
-    exponent.is_finite().then(|| 1.0 - exact::exp(exponent))
+/// How much of the way a `smooth` that takes this many seconds goes in a tick of this length (STATE-24).
+pub(super) fn covered(length: i128, time: f32) -> f32 {
+    1.0 - exact::exp(-time::in_seconds(length) / time)
 }
 
 /// How deep a `history` is: the number stands in the text, from 1 on (STATE-31).

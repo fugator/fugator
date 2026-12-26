@@ -204,13 +204,22 @@ impl Builder<'_, '_, '_, '_> {
         // nobody knows that at the reader.
         let any = self.any_at(node, of)?.ok_or(NO_KERNEL)?;
         let held = self.held_outside(&any, 0, self.type_of(node))?;
+        self.stops(&held, reason)
+    }
+
+    /// What stands where nothing has a value: a texel that needs it stops the engine for this reason.
+    pub(super) fn stops(
+        &mut self,
+        any: &Held,
+        reason: &'static str,
+    ) -> Result<Held, &'static str> {
         let mark = self.mark()?;
         self.readers.push(Reader {
             reason,
             mark,
             always: false,
         });
-        self.with_its_mark(&held, mark)
+        self.with_its_mark(any, mark)
     }
 
     /// A start value that stands at the reader. One that all texels have alike comes from outside, as what a

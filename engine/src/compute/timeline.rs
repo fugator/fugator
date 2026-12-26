@@ -14,6 +14,7 @@ use super::vertex::numbers;
 use super::{Task, Walk};
 use crate::column::{Column, Data, Extent, Mask, Piece, Raster};
 use crate::half::half;
+use crate::identity::bits;
 use crate::library::{Head as Name, Vector};
 use crate::op::Op;
 use crate::part::FAULT;
@@ -56,7 +57,7 @@ fn over_each_other(
             }
         }
     }
-    let of_a_raster = |&x: &f32| half(x).is_some_and(|held| held.to_bits() == x.to_bits());
+    let of_a_raster = |&x: &f32| bits(half(x)) == bits(x);
     if !below.iter().flat_map(|of| of.iter()).all(of_a_raster) {
         return Err(FAULT);
     }
@@ -402,9 +403,6 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 }
             }
             let value = walk.track_at(track, &[place], [true].into());
-            if !value.is_finite() {
-                return Err(NO_KERNEL);
-            }
             builder.held_outside(&value.data, 0, of)
         })
     }

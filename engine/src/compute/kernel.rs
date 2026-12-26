@@ -32,7 +32,6 @@ use super::outside::{Image, Shape, Type};
 use super::pooled::{Elements, State};
 use super::port::{Reader, shows_events};
 use super::{Task, Walk, collections, operators, time};
-use crate::check::NON_FINITE;
 use crate::collection::Operation;
 use crate::column::{Column, Data, Function, Names, Raster};
 use crate::kernel::{self, Kernel, Note, Read, Scalar, Step};
@@ -850,30 +849,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     ) -> Result<Held, &'static str> {
         let value = self.over_a_raster(raster, &mut |builder, image| {
             let raster = &builder.images[image].raster;
-            let value = builder.walk.aggregate_of_texels(node, of, raster);
-            match value.map(|value| Column::new(value, vec![true])) {
-                Ok(value) if value.is_finite() => {
-                    builder.held_outside(&value.data, 0, Type::Unknown)
-                }
-                Err(reason) if reason != NON_FINITE => Err(reason),
-                // It stops the engine only where a texel needs it.
-                _ => match builder.walk.typed.vectors.get(&node) {
-                    Some(of) => {
-                        let components = (0..of.count).map(|_| builder.not_finite());
-                        let components = components.collect::<Result<_, _>>()?;
-                        builder.record(of.names(), components)
-                    }
-                    None => builder.not_finite(),
-                },
-            }
+            let value = builder.walk.aggregate_of_texels(node, of, raster)?;
+            builder.held_outside(&value, 0, Type::Unknown)
         })?;
         self.with(value, raster.step)
-    }
-
-    /// A step that leaves the finite numbers: it stops the engine where a texel needs it.
-    pub(super) fn not_finite(&mut self) -> Result<Held, &'static str> {
-        let [one, zero] = [1.0, 0.0].map(|x| self.push(Step::Literal(Scalar::Float(x))));
-        self.value(Step::Call(Op::Divide, vec![one?, zero?]))
     }
 
     /// The branches of a `match` over this value that a texel can take, in their order, and what the

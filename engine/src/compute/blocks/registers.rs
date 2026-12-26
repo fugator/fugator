@@ -6,7 +6,7 @@ use super::{Block, Here, Lanes, middle};
 use crate::arithmetic;
 use crate::exact;
 use crate::half::half;
-use crate::identity::Hash;
+use crate::identity::{Hash, bits, word_of};
 use crate::kernel::{Field, Kind, Read, Scalar, Step};
 use crate::library::Head;
 use crate::noise::noise;
@@ -64,12 +64,6 @@ impl<const N: usize> Registers<N> {
             Taken::Float(values) => put(&mut self.floats[to.number], values, on),
             Taken::Bool(values) => put(&mut self.bools[to.number], values, on),
         }
-    }
-
-    /// Whether these lanes of a register of `Float` hold only finite numbers.
-    pub(super) fn are_finite(&self, of: Register, on: &Lanes<bool, N>) -> bool {
-        let values = self.floats[of.number].iter().zip(on);
-        values.fold(true, |all, (x, &on)| all & (!on | x.is_finite()))
     }
 
     /// Computes a step that has a register of its own.
@@ -144,10 +138,7 @@ impl<const N: usize> Registers<N> {
                 let value = plan.registers[*value];
                 let words: Lanes<u32, N> = match value.kind {
                     Kind::Int => self.ints[value.number].map(|x| x as u32),
-                    // 0.0 and -0.0 are equal and mix alike (RAND-05).
-                    Kind::Float => {
-                        self.floats[value.number].map(|x| if x == 0.0 { 0 } else { x.to_bits() })
-                    }
+                    Kind::Float => self.floats[value.number].map(word_of),
                     Kind::Bool => self.bools[value.number].map(u32::from),
                 };
                 let (all, to) = split(&mut self.ints, to.number);
@@ -167,7 +158,7 @@ impl<const N: usize> Registers<N> {
                     Kind::Float => {
                         let [a, b] = [a, b].map(|of| &self.floats[of.number]);
                         let to = &mut self.bools[to.number];
-                        both(to, a, b, |a, b| a.to_bits() == b.to_bits());
+                        both(to, a, b, |a, b| bits(a) == bits(b));
                     }
                     Kind::Bool => {
                         let (all, to) = split(&mut self.bools, to.number);
@@ -194,7 +185,7 @@ impl<const N: usize> Registers<N> {
             }
             Step::Half(value) => {
                 let (all, to) = split(&mut self.floats, to.number);
-                each(to, &all[of(*value)], |x| half(x).unwrap_or(f32::INFINITY));
+                each(to, &all[of(*value)], half);
             }
             Step::Call(op, args) => {
                 let mut registers = [to; MOST_ARGS];
@@ -353,7 +344,7 @@ impl<const N: usize> Registers<N> {
                     match kind {
                         Kind::Int => each(&mut index, &self.ints[from.number], |x| texel(x.into())),
                         _ => each(&mut index, &self.floats[from.number], |x| {
-                            texel(reading::index(x, side))
+                            texel(reading::index(x))
                         }),
                     }
                 }

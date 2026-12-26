@@ -13,7 +13,6 @@ use super::held::Held;
 use super::kernel::Builder;
 use super::lifted::Texel;
 use super::outside::Shape;
-use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Extent, Raster};
 use crate::kernel::{Field, Read, Scalar, Step};
 use crate::noise::noise;
@@ -41,16 +40,15 @@ impl Walk<'_, '_, '_> {
         let mut rasters = vec![Raster::none(); active.len()];
         for lane in (0..active.len()).filter(|&lane| active[lane]) {
             let size = self.common_size([&args[0]].into_iter(), lane)?;
-            let places = places(size, scales[lane]).ok_or(NON_FINITE)?;
+            let places = places(size, scales[lane]);
             rasters[lane] = self.raster_over(&Texel::Grain(places), &[&args[0], &args[1]], lane)?;
         }
         Ok(Column::new(Data::Raster(rasters), active.to_vec()))
     }
 }
 
-/// Where the noise lies in each column and in each row of a picture of this size (MATH-51); none where a
-/// place is no finite number.
-fn places(size: Extent, scale: f32) -> Option<[Raster; 2]> {
+/// Where the noise lies in each column and in each row of a picture of this size (MATH-51).
+fn places(size: Extent, scale: f32) -> [Raster; 2] {
     let &[wide, high] = size.sides() else {
         unreachable!("a picture has two sides")
     };
@@ -62,10 +60,9 @@ fn places(size: Extent, scale: f32) -> Option<[Raster; 2]> {
             (twice / (2.0 * f64::from(high))) as f32
         };
         let places: Row<f32> = (0..side).map(place).collect();
-        let is_finite = places.iter().all(|place| place.is_finite());
-        is_finite.then(|| Raster::new(Extent::of(&[side, 1]), Rc::new(Data::Float(places))))
+        Raster::new(Extent::of(&[side, 1]), Rc::new(Data::Float(places)))
     };
-    Some([of(wide)?, of(high)?])
+    [of(wide), of(high)]
 }
 
 /// The noise of these texels of the picture.

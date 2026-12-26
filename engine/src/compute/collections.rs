@@ -18,7 +18,6 @@ use super::sequence::Running;
 use super::states::Turning;
 use super::{Task, Walk, port};
 use crate::arithmetic;
-use crate::check::NON_FINITE;
 use crate::collection::{Operation, PoolKind};
 use crate::column::{
     Column, Data, Function, Lists, Mask, Piece, Place, Pools, one_after_the_other,
@@ -742,7 +741,7 @@ impl Walk<'_, '_, '_> {
                 }
                 let data = match self.typed.vectors.get(&id) {
                     Some(&vector) => {
-                        aggregate_of_vectors(of, (&lists.spans, &lists.of), &active, vector)?
+                        aggregate_of_vectors(of, (&lists.spans, &lists.of), &active, vector)
                     }
                     None => aggregate(of, (&lists.spans, &lists.of), &active, float),
                 };
@@ -938,18 +937,15 @@ pub(super) fn aggregate_of_vectors(
     (spans, elements): (&[(usize, usize)], &Data),
     active: &[bool],
     vector: Vector,
-) -> Result<Data, &'static str> {
+) -> Data {
     let components = (0..vector.count).map(|k| {
         let elements = match elements {
             Data::Record(_) => &elements.fields()[k],
             nothing => nothing,
         };
-        let sums = aggregate(of, (spans, elements), active, !vector.of_int);
-        let column = Column::new(sums, active.to_vec());
-        column.is_finite().then_some(column.data).ok_or(NON_FINITE)
+        aggregate(of, (spans, elements), active, !vector.of_int)
     });
-    let components = components.collect::<Result<_, _>>()?;
-    Ok(Data::record(&vector.names(), components, active.len()))
+    Data::record(&vector.names(), components.collect(), active.len())
 }
 
 /// An aggregate over the list of each lane, which lies there among these elements (COLL-46). Over an

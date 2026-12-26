@@ -10,7 +10,6 @@ use super::cells::Key;
 use super::lifted::one_of;
 use super::vertex::numbers;
 use crate::Size;
-use crate::check::NON_FINITE;
 use crate::column::{Data, Extent, Names, Of, Raster};
 use crate::draw::{
     self, Band, Blend, FAR, FieldDrawn, Hit, Kind, MANY, MIDDLE, ONE, PROBES, Rays, Watched,
@@ -429,7 +428,7 @@ impl Target {
                     if field.kind == Kind::Vector(Vector::COLOR) {
                         // RASTER-50.
                         for mean in &mut means {
-                            *mean = half(*mean).ok_or(NON_FINITE)?;
+                            *mean = half(*mean);
                         }
                     }
                     let component =

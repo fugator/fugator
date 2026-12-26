@@ -1107,7 +1107,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let mut covers = |_: &mut Self, times: &[&Data]| match times {
             [Data::Duration(length), Data::Float(time)] => {
                 let share = match time[0] > 0.0 {
-                    true => covered(length[0].into(), time[0]).ok_or(NO_KERNEL)?,
+                    true => covered(length[0].into(), time[0]),
                     false => 1.0,
                 };
                 Ok(Data::Float(vec![share].into()))
