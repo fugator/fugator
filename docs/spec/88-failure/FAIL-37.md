@@ -238,6 +238,13 @@ Ebenso zwei Zellen, die jede für sich zählen, zwei `(entered?)`, die in versch
   (send (+ r s) -> p))
 ```
 
+```fuga finding=W-HINWEIS-02@2,W-HINWEIS-02@3,W-HINWEIS-30@4 value=_,() effects=-,1x1[2.0]->p
+(let [t (+ (prev t 0) 1)
+      r (fill (pixels (prev t 1) 1) 1.0)
+      s (fill (pixels (prev t 2) 1) 1.0)]
+  (send (+ r s) -> p))
+```
+
 ```fuga finding=W-HINWEIS-30@2 ticks=2
 (defop z [] -> Int (if (entered?) 1 2))
 (send (+ (fill (pixels (z) 1) 1.0) (fill (pixels (z) 1) 1.0)) -> p)
@@ -303,6 +310,23 @@ Ein Operator gibt für andere Argumente eine andere Größe, für dieselben dies
 (send (+ (f (A 2)) (f (A 2))) -> p)
 ```
 
+Bei einem `match` zählen auch die Muster:
+
+```fuga finding=W-HINWEIS-30@5 value=_ effects=-
+(defenum E (A) (B) (C))
+(let [e (A)
+      r (match e ((A) (fill (pixels 1 1) 1.0)) (_ (fill (pixels 2 1) 1.0)))
+      s (match e ((B) (fill (pixels 1 1) 1.0)) (_ (fill (pixels 2 1) 1.0)))]
+  (send (+ r s) -> p))
+```
+
+`size-of` ist die Größe des Rasters:
+
+```fuga clean ticks=1
+(let [r (fill (pixels 2 1) 1.0)]
+  (send (+ r (fill (size-of r) 2.0)) -> p))
+```
+
 Ein Raster in einer Zelle behält die Größe vom Anfang. Steht sie im Text, ist sie in jedem Tick dieselbe; liest der Text etwas, das im nächsten Tick anders sein kann, zeigt er das nicht:
 
 ```fuga finding=W-HINWEIS-30@2 value=1x1[2.0],_
@@ -333,6 +357,13 @@ Ein Raster in einer Zelle behält die Größe vom Anfang. Steht sie im Text, ist
 
 ```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0]
 (let [a (fill (pixels (count [1 2]) 1) 1.0)
+      s (+ (prev s a) a)]
+  s)
+```
+
+```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0]
+(let [xs [1 2]
+      a (fill (pixels (count xs) 1) 1.0)
       s (+ (prev s a) a)]
   s)
 ```
@@ -385,6 +416,41 @@ Das Feld eines Records ist so groß, wie es dort steht, wo der Record geschriebe
 (defop g [(p P)] -> (Texture Float)
   (let [q (with p :n 2) s (+ (prev s p.r) q.r)] s))
 (g (P :n 1 :r (fill (pixels 1 1) (seconds now))))
+```
+
+```fuga clean ticks=2
+(defrecord P (r (Texture Float)))
+(defrecord O (p P))
+(let [a (O :p (P :r (fill (pixels 1 1) (seconds now))))
+      s (+ (prev s a.p.r) a.p.r)]
+  s)
+```
+
+```fuga finding=W-HINWEIS-30@5 value=1x1[2.0],_
+(defrecord P (r (Texture Float)))
+(defop baut [(n Int) (r (Texture Float))] -> P (P :r r))
+(let [t (+ (prev t 0) 1)
+      a (baut 1 (fill (pixels t 1) 1.0))
+      s (+ (prev s a.r) a.r)]
+  s)
+```
+
+Steht ein Loch in der Größe oder statt des Operators, der sie rechnet, zeigt der Text nichts, was dagegen spricht, und es gibt keinen Hinweis ([[FIND-17]]); ein Zweig ohne Loch genügt dafür:
+
+```fuga clean value=_ unfinished=2
+(let [r (fill (pixels 1 1) 1.0)]
+  (send (+ r (fill (pixels _ 1) 1.0)) -> p))
+```
+
+```fuga clean value=_ unfinished=2
+(let [r (fill (pixels 1 1) 1.0)]
+  (send (+ r (fill (pixels (_ 2) 1) 1.0)) -> p))
+```
+
+```fuga finding=W-HINWEIS-30@3 value=_ unfinished=2
+(let [r (fill (pixels 1 1) 1.0)
+      s (if (> 1 2) _ (fill (pixels 2 1) 1.0))]
+  (send (+ r s) -> p))
 ```
 
 Auch in einem `fn` kann es an der Größe scheitern, und dann fehlt der Wert dem, der ihn aufruft:
