@@ -733,6 +733,26 @@ Daran ändert ein Aufruf nichts, dem der Prüfer folgt:
   [(f (range 2)) (wende 1 f)])
 ```
 
+Auch wenn nur eine andere an die Methode geht, die sie weitergibt. Hier bekommt `f` so eine Liste ohne feste Länge:
+
+```fuga clean open=fn-flow
+(definterface Wende [t] (wende [(x t) (g (Fn [(Fn [(Fn [(List Int)] (Volume Int))] (Volume Int))] (Volume Int)))] -> (Volume Int)))
+(instance Wende Int (wende [x g] (g (fn [k] (k (append [1] [2]))))))
+(let [f (fn [xs] (generate (vox 2 1 1) (fn [p] (sum xs))))
+      g (fn [h] (h f))]
+  [(f (range 2)) (wende 1 g)])
+```
+
+Eine Zahl, die an eine Methode geht, bringt keine Liste irgendwohin, auch nicht als Element einer `Seq`:
+
+```fuga finding=E-GPU-04@4
+(definterface Nimm [t] (nimm [(x t)] -> t))
+(instance Nimm Int (nimm [x] x))
+(defop f [(xs (List Int))] -> (Volume Int) (let [ys (if true xs (range 2))]
+  (generate (vox 2 1 1) (fn [p] (sum ys)))))
+(count (for-each [x (range 3)] (nimm x)))
+```
+
 Ebenso, wenn ein Operator sich mit einer neuen Funktion um die alte selbst aufruft:
 
 ```fuga clean open=fn-flow
@@ -793,6 +813,18 @@ Stehen die Zweige in eigenen Zeilen, sagt erst `m`, wo der Fehler steht: Gibt `h
   (generate (vox 2 1 1) (fn [p] (sum (if true
     m
     k)))))
+```
+
+Ebenso, wenn `m` nur ein zweiter Name im GPU-Körper ist:
+
+```fuga clean open=fn-flow
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell (List Int) (hell [x] x))
+(let [k [1 2] h (hell [1])]
+  (generate (vox 2 1 1) (fn [p]
+    (let [m
+            h]
+      (sum (if true m k))))))
 ```
 
 Ebenso neben einem Loch. Was in ihm stehen wird, kann eine Liste fester Länge sein; das `if` darum hat auch dann keine ([[COLL-68]]):

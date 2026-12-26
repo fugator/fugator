@@ -1179,7 +1179,6 @@ class Following:
                 if path is not None and path not in self.away:
                     self.away.add(path)
                     self.hand_away(self.around[around].values())
-            self.hand_away([s.inside] if s.inside is not None else [])
 
     def each(self, nodes, names, way):
         return [self.follow(n, names, way) for n in nodes]
@@ -1202,7 +1201,7 @@ class Following:
         if known == 'fn' and fn_parts(node) is not None:
             self.each(fn_parts(node)[1], names, way)
             return self.fn(node.path, names)
-        if known == 'defop' and node.path in self.defops:    # what it gives, it gives to its calls
+        if node.path in self.defops:                     # what it gives, it gives to its calls
             self.each([*parameter_places(node)[1].values(), *split_options(defop_parts(node)[3])[1]], names, way)
             return PLAIN
         if known == 'for-each' and each_parts(node) is not None:
