@@ -274,3 +274,24 @@ fn the_code_of_another_language_does_not_run() {
         }
     }
 }
+
+/// LET-08, NATIVE-23: the word is no core form. Where a program names something else with it, a part of a case, a field, a
+/// port, a parameter or what a `let` binds, it says what it says with any other word.
+#[test]
+fn its_word_names_something_else_like_any_other() {
+    for text in [
+        "(defenum E (A) (B (WORD Int)))\n(match (B 1) ((A) 0) ((B WORD) (+ WORD 1)))",
+        "(defrecord R (WORD Int))\n(let [r (R :WORD 1)] (+ r.WORD 1))",
+        "(defisland i :tick 60 :out [(x Int :init 0) (WORD Int :init 0)] (send 1 -> x))\n(port i x)",
+        "(defop f [(WORD Float)] -> Float (+ WORD 1.0))\n(f 2.0)",
+        "(let [WORD (fn [x] (+ x 1))] (WORD 2))",
+        "(let [[WORD n] (pair 1 2)] (+ WORD n))",
+        "(for-each [WORD [1 2]] (+ WORD 1))",
+        "(definterface I [t] (m [(x t)] -> Int))\n(instance I Int (m [WORD] (+ WORD 1)))\n(m 2)",
+        "(defop f [(x (WORD))] -> Float 1.0)\n1",
+        "(let [WORD] (WORD))",
+    ] {
+        let of = |word: &str| answer(&text.replace("WORD", word));
+        assert_eq!(of("defnative"), of("wort"), "{text}");
+    }
+}

@@ -67,9 +67,13 @@ checker says what is wrong with it and where none of its kind may be reached: in
 island, beside a `:resume` (E-FORM-03, E-NATIV-02, E-REIN-06, E-GPU-07, E-EXAKT-01, E-EXAKT-02, W-NATIV-01;
 `src/check/native.rs`, `src/check/gpu.rs`). The code itself it neither has nor runs. By NATIVE-37 and NATIVE-38
 each such operator would then be an `E-NATIV-01`; the model leaves that open, so the engine stops for `native
-operator` instead, after all other findings. Three times it stops for `fault of the model` (#876): where only a function
-in the signature takes or gives a raster (NATIVE-48), where a type lies in one of its own name and holds a number of the
-CPU (NATIVE-49), and where `defnative` is the name of a port, a method or the like.
+operator` instead, after all other findings. Where the model is wrong about one, the engine stops for `fault of the
+model` (#876): where only a function in the signature takes or gives a raster (NATIVE-48), where a type lies in one of its
+own name and holds a number of the CPU (NATIVE-49), and where a `defnative` in a chain that is written wrong has a finding
+of the operator around it (DEFOP-32). The model also looks for the word in the text alone, and so it takes some brackets
+for declarations that are none, such as a port or a method of that name, or a call of what a `for-each` binds
+(`natives_to_the_model` in `src/module.rs`). There the engine checks the program both ways, and stops only where the two
+differ.
 
 **Values that are missing.** In a tick an expression has a value or none (FAIL-01), and what needs one that lacks has
 none either (FAIL-02). Beside the column of a node its instance keeps in which lanes it is computed and has no value,

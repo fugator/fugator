@@ -413,7 +413,7 @@ impl<'x, 'a> Small<'x, 'a> {
                     continue;
                 }
             };
-            if self.is_a_miswritten_chain_with_a_vector(id) {
+            if self.is_a_miswritten_chain_with_work(id) {
                 return Err(part::FAULT);
             }
             match self.size_of(id)? {
@@ -437,11 +437,13 @@ impl<'x, 'a> Small<'x, 'a> {
         Ok(false)
     }
 
-    /// Whether this is a chain that has no form (DEFOP-01), and a list or a map is written out in it. The model takes
-    /// that one for small in the body of an operator, which INCR-17 does not say.
-    fn is_a_miswritten_chain_with_a_vector(&self, id: usize) -> bool {
+    /// Whether this is a chain that has no form (DEFOP-01), and a list or a map is written out in it, or something runs
+    /// over a collection. The model takes these for small in the body of an operator, which INCR-17 does not say.
+    fn is_a_miswritten_chain_with_work(&self, id: usize) -> bool {
+        let runs =
+            |part| self.is_a_loop(part) && !matches!(self.size_of(part), Ok(Size::OfThese(_)));
         self.tree.head(id) == Some("|>")
-            && (id..self.out.ends[id]).any(|part| self.is_a_vector(part))
+            && (id..self.out.ends[id]).any(|part| self.is_a_vector(part) || runs(part))
     }
 
     /// Whether a list or a map is written out here.

@@ -49,6 +49,8 @@ pub(super) struct Site {
     is_in_a_fn: bool,
     /// Whether a branch or a step of a `sequence` is around.
     pub(super) is_in_a_branch: bool,
+    /// The same, but for the later cases of a `cond`: each is no branch of the `if` before it (COND-03).
+    is_in_an_own_branch: bool,
 }
 
 /// How many of the start values, or of the `fn` and the `:key`, around a place hold what arises there.
@@ -108,6 +110,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             },
             is_in_a_fn: self.fns.len() > self.keys,
             is_in_a_branch: context.is_in_a_branch,
+            is_in_an_own_branch: context.is_in_an_own_branch,
         });
     }
 
@@ -361,13 +364,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// Whether an `(entered?)` in a method reads the bit of an element. It is one finding (PURE-22), and the model gives two
-    /// (#876).
+    /// Whether an `(entered?)` in a method reads the bit of an element, and no branch is around it there. It is one finding
+    /// (PURE-22), and the model gives two (#876).
     fn has_a_bit_twice(&self) -> bool {
         let of_elements = self.sites.iter().filter(|site| {
-            let around = site.through.and_then(|place| self.tree.parent(place));
-            let is_of_an_element = around.is_some_and(|of| self.tree.head(of) == Some("for-each"));
-            is_of_an_element && matches!(self.out.roles[site.node], Role::Entered { .. })
+            !site.is_in_an_own_branch && matches!(self.out.roles[site.node], Role::Entered { .. })
         });
         let mut defops =
             of_elements.filter_map(|site| Some((site, self.out.defop_around(site.node)?)));

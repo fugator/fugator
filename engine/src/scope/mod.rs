@@ -1067,6 +1067,8 @@ struct Context {
     rests: bool,
     /// Whether one is around that may rest, or one in which state begins anew: a step, or a branch in one.
     is_in_a_branch: bool,
+    /// The same, but for the later cases of a `cond`, which are none (COND-03).
+    is_in_an_own_branch: bool,
 }
 
 enum Step {
@@ -1686,7 +1688,6 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn after(mut self) -> Scoped {
         let (tree, modules) = (self.tree, self.modules);
         self.names_of_definitions();
-        self.natives_that_are_none();
         self.types_of_texels();
         self.circles();
         self.purity();
