@@ -110,7 +110,7 @@ Zeigt der Text, dass sie gleich groß sind, auch durch Namen hindurch, gibt es k
   z)
 ```
 
-Ebenso durch eine Methode; kommen mehrere Instanzen in Frage, müssen alle dieselbe Größe zeigen:
+Ebenso durch eine Methode und durch einen `fn`; kommen mehrere Instanzen in Frage, müssen alle dieselbe Größe zeigen:
 
 ```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0]
 (definterface Plus [t] (plus [(a t) (b t)] -> t))
@@ -127,6 +127,47 @@ Ebenso durch eine Methode; kommen mehrere Instanzen in Frage, müssen alle diese
 (let [r (fill (pixels 2 1) 1.0)
       z (+ (prev z r) (reicht 1 r))]
   z)
+```
+
+```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0]
+(let [r (fill (pixels 2 1) 1.0)
+      f (fn [a b] (+ a b))
+      g (fn [a] (f a r))
+      z (g (prev z r))]
+  z)
+```
+
+```fuga finding=W-HINWEIS-30@2 value=_,_
+(let [r (fill (pixels 2 1) 1.0)
+      f (fn [a b] (+ a b))
+      z (f (prev z r) (fill (pixels 1 1) 1.0))]
+  z)
+```
+
+Auch wenn der `fn` sein eigenes Ergebnis bekommt:
+
+```fuga clean value=2x1[0.5;0.5],2x1[0.375;0.375]
+(let [r (fill (pixels 2 1) 1.0)
+      f (fn [a] (* 0.5 a))
+      z (+ (f (f (prev z r))) (f (f r)))]
+  z)
+```
+
+```fuga finding=W-HINWEIS-30@3 value=_,_
+(let [r (fill (pixels 2 1) 1.0)
+      f (fn [a] (* 0.5 a))
+      z (+ (f (f (prev z r))) (f (f (fill (pixels 1 1) 1.0))))]
+  z)
+```
+
+Geht ein `fn` auch dorthin, wo der Text seine Argumente nicht zeigt, zählt nicht nur der Aufruf mit seinem Namen:
+
+```fuga finding=W-HINWEIS-30@2 value=_ effects=-
+(let [r (fill (pixels 2 1) 1.0)
+      f (fn [a b] (+ a b))
+      g (fn [h] (h r (fill (pixels 1 1) 1.0)))
+      s (f r r)]
+  (send (g f) -> p))
 ```
 
 ```fuga finding=W-HINWEIS-30@5 value=2x1[2.0;2.0],2x1[2.0;2.0]

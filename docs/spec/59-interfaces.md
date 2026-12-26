@@ -693,7 +693,9 @@ def instances_in(trees):
     facts = typing(gather(trees)).facts
     defops = {use.path for use, defop in operator_names(facts)}
     asks = [ask for ask in facts.notes.get('asks', []) if named_there(ask[0]).path not in defops]
-    return facts.notes.get('instantiated', {}), facts.notes.get('instance-of', {}), facts.notes.get('interface-sigs', {}), asks
+    uses = facts.notes.get('instantiated', {})
+    second = {call.path: uses.get(uses_behind(head, facts)[-1].path) for call, head in facts.notes.get('calls', [])}     # a call under a second name
+    return uses | {call: types for call, types in second.items() if types is not None}, facts.notes.get('instance-of', {}), facts.notes.get('interface-sigs', {}), asks
 
 
 def named_there(node):
