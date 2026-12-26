@@ -22,13 +22,12 @@ impl Checker<'_, '_> {
                 return;
             }
         };
-        let mut found = Vec::new();
         while let Some(node) = todo.pop() {
             match &self.tree.nodes()[node].item {
                 Item::Leaf(text) if leaf::kind(text) == Kind::Number => {
                     let is_endless = text.parse::<f32>().is_ok_and(f32::is_infinite);
                     if is_endless && self.types.now(self.typ(node)) == FLOAT {
-                        found.push(node);
+                        self.found_there("E-ZUSTAND-03", self.line(node));
                     }
                 }
                 Item::Seq {
@@ -42,9 +41,6 @@ impl Checker<'_, '_> {
                 Item::Seq { children, .. } => todo.extend(children),
                 Item::Leaf(_) => {}
             }
-        }
-        for node in found {
-            self.report("E-ZUSTAND-03", self.line(node));
         }
     }
 

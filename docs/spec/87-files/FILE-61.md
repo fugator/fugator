@@ -123,7 +123,7 @@ def whole_in(part, args, r):
 
 def float_in(part, args, r):
     found = number_in(part, r.separator != ',')
-    return None if found is None or nearest(*found[:2]) == INFINITY else rounded(*found, part.value)
+    return None if found is None or nearest(*found[:2]) == INFINITY else rounded(*found)
 
 
 TRUE_OR_FALSE = {'true': True, 'wahr': True, '1': True, 'false': False, 'falsch': False, '0': False}

@@ -224,7 +224,7 @@ impl<'r, 'v> Runs<'r, 'v> {
     }
 
     fn shape(&self, binding: usize) -> Shape {
-        let leaf = self.version.side.scoped.bindings[binding].expression;
+        let leaf = self.version.side.scoped.bindings[binding].name;
         match self.version.side.checked.held.get(&leaf) {
             None => Shape::Unknown,
             Some(of) if of.is_open => Shape::Unknown,

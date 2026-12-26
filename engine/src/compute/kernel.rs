@@ -1568,10 +1568,14 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.counted(events.clone()).map(Some)
             }
             (of, [raster, ..]) if of.is_aggregate() => {
-                let float = self.walk.typed.floats[node];
                 if !matches!(raster.what, What::List(_)) {
                     return self.aggregate(node, of, raster).map(Some);
                 }
+                // The first value of its loop has the type of the elements.
+                if self.walk.typed.open_aggregates.contains(&node) {
+                    return Err(NO_KERNEL);
+                }
+                let float = self.walk.typed.floats[node];
                 if of == Operation::Count
                     && let Some(length) = self.count_of(raster)?
                 {

@@ -21,6 +21,7 @@
 //! - [`text`]: the functions over text and `format` (`82-text`);
 //! - [`raster`]: the forms of rasters and what comes back from the GPU (`66-gpu`, `67-rasters`);
 //!   [`texels`]: what computes over texels as over values; [`places`]: which bodies compute on the GPU;
+//!   [`elements`]: what computes per element there, once for each way in which it is called;
 //!   [`gpu`] and [`sizes`]: what is wrong there, and with a raster;
 //! - [`failing`]: what can fail, and the hints on it (`88-failure`); [`loose`]: the rasters whose sizes only the run
 //!   tells;
@@ -47,6 +48,7 @@ mod civil;
 mod collections;
 mod draw;
 mod each;
+mod elements;
 mod failing;
 mod following;
 mod function;
@@ -92,6 +94,7 @@ use crate::civil::ZoneReads;
 use crate::draw::FieldDrawn;
 use crate::leaf::{self, Kind};
 use crate::library::Vector;
+use crate::meant::Meant;
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
 use crate::scope::{Common, Declared, Given, Hole, Kinds, Role, Scoped, Status, Stays};
@@ -147,8 +150,12 @@ pub(crate) struct Checked {
     pub(crate) never_ending: HashSet<usize>,
     /// What can keep one of its sequences for ever that comes to it, what is like a hole among them (STEP-59).
     pub(crate) staying: HashSet<usize>,
+    /// The holes whose type stays open.
+    pub(crate) open_blanks: HashSet<usize>,
     /// The sequences that surely give other values than `()` (STEP-20).
     pub(crate) with_values: HashSet<usize>,
+    /// Which functions its calls run.
+    pub(crate) meant: Rc<Meant>,
     /// The number literals of which a hole leaves open whether they are an `Int` (TYPE-39), where the program is a
     /// version among others.
     pub(crate) open_numbers: HashSet<usize>,
@@ -177,6 +184,9 @@ pub(crate) struct Typed {
     /// The sums over elements of a type that the first view of the checker does not know, such as the values
     /// of a Control: which zero one of nothing is, no rule says.
     pub(crate) sums_of_anything: HashSet<usize>,
+    /// The aggregates that give numbers or vectors, but of which nobody knows which, for a hole leaves the type of their
+    /// elements open.
+    pub(crate) open_aggregates: HashSet<usize>,
     /// For each call and each bare name of an operator whose signature has type variables, what
     /// they stand for there: in a body, maybe a variable of the operator around it.
     pub(crate) fixed: HashMap<usize, Vec<Declared>>,
@@ -421,9 +431,13 @@ struct Checker<'t, 'a> {
     /// expression there may fix (TYPE-35). And the types of the fields of such a type.
     holes: Vec<Type>,
     fields_of_holes: HashMap<(Type, &'a str), Type>,
+    /// For an expression in which a hole stands for a word the only types that it may get (TYPE-35).
+    choices: HashMap<usize, Vec<Type>>,
     /// For each `or-else` the types of its arguments and its own: which signature it has shows the first one, so what a
     /// hole leaves open there is open in all of them.
     followers: Vec<Vec<Type>>,
+    /// The types of which a field is read, each with that of the field.
+    fields: Vec<(Type, Type)>,
     /// The type of each output of `main`: that of the first send to it (PORT-34).
     sent: HashMap<usize, Type>,
     /// For each output of `main` to which nothing was sent yet, the types that the inputs name which read it, each
@@ -454,6 +468,8 @@ struct Checker<'t, 'a> {
     /// it is one of an own sign.
     computed: Vec<(Call, Type, bool)>,
     own_calls: Calls,
+    /// For each expression at which a type is expected, the code of its place (TYPE-24).
+    codes: Vec<&'static str>,
     /// The type of each `raise`.
     raised: Vec<Type>,
     /// The calls of a sign with a value of the program's own types, where a sign of this name is not written as its
@@ -463,6 +479,8 @@ struct Checker<'t, 'a> {
     lifts: HashSet<usize>,
     /// Where the names of methods lead, once the types are known.
     ways: Rc<Ways>,
+    /// Which functions each call runs, once the types are known.
+    meant: Rc<Meant>,
     /// For each `defop` its calls and its bare names, once something asks for them.
     calls_of: Option<HashMap<usize, Vec<usize>>>,
     /// How many calls were followed for the types that they give.
@@ -566,7 +584,9 @@ impl<'t, 'a> Checker<'t, 'a> {
             unread: VecDeque::new(),
             holes: Vec::new(),
             fields_of_holes: HashMap::new(),
+            choices: HashMap::new(),
             followers: Vec::new(),
+            fields: Vec::new(),
             sent: HashMap::new(),
             named_of_main: HashMap::new(),
             controls: Vec::new(),
@@ -581,10 +601,12 @@ impl<'t, 'a> Checker<'t, 'a> {
             instantiated: HashMap::new(),
             computed: Vec::new(),
             own_calls: Calls::new(),
+            codes: vec![MISFIT; nodes],
             raised: Vec::new(),
             of_unread_signs: HashSet::new(),
             lifts: HashSet::new(),
             ways: Rc::default(),
+            meant: Rc::default(),
             calls_of: None,
             followed: 0,
             drawn: Vec::new(),
@@ -714,6 +736,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// What is found by the types once no round changes them any more.
     fn at_last(&mut self) {
         self.find_ways();
+        self.find_meant();
         self.find_places();
         self.find_what_is_unfinished();
         self.two_types();
@@ -1196,9 +1219,9 @@ impl<'t, 'a> Checker<'t, 'a> {
                 of,
                 capacity,
                 init,
-                kind,
+                side,
                 ..
-            } => self.pool(id, of.as_ref(), *capacity, *init, kind.on_the_gpu),
+            } => self.pool(id, of.as_ref(), *capacity, *init, side.lies_there()),
             Role::ForEach { .. } => self.leave_each(id),
             Role::Sequence(_) => self.leave_sequence(id),
             Role::States { .. } => self.leave_states(id),
@@ -1403,17 +1426,14 @@ impl<'t, 'a> Checker<'t, 'a> {
             Given::Of(operation) => self.of_a_wrong_call(*operation),
             Given::State(of) => self.of_a_wrong_stateful(*of),
             Given::Pool {
-                of,
-                written,
-                on_the_gpu,
-                ..
+                of, written, side, ..
             } => {
                 let element = self.declared(of);
                 if let Some(node) = *written {
                     self.soon(Later::FixedSize {
                         of: element,
                         node,
-                        on_the_gpu: Some(*on_the_gpu),
+                        on_the_gpu: side.lies_there(),
                     });
                 }
                 self.types.made(Name::Pool, &[element])
@@ -1442,6 +1462,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         code: &'static str,
         having: Option<&HashMap<u32, (usize, bool)>>,
     ) -> bool {
+        self.codes[node] = code;
         let (mark, met) = (self.types.mark(), self.types.met());
         let given: HashSet<u32> = self.types.open(got).into_iter().collect();
         let wanted = self.types.open(want);
@@ -1643,7 +1664,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 todo.extend(parts);
                 continue;
             }
-            let (code, place) = by.map_or((MISFIT, node), |by| (by.code, by.node));
+            let (code, place) = by.map_or((self.codes[node], node), |by| (by.code, by.node));
             let is_whole = by.is_none_or(|by| by.whole);
             let (now, before) = (self.types.now(own), self.types.now(want));
             let (wanted, is) = match by {
@@ -1764,6 +1785,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         let free: Vec<Type> = under.iter().copied().chain(unplaced).collect();
         self.whatever_there(&free);
         let beside_a_hole = self.cells_beside(&under);
+        self.never_fit(&under);
         self.either_number(&free);
         let numbers = self.literals.iter().map(|&(_, of)| self.types.root(of));
         let numbers: Vec<Option<u32>> = numbers.collect();
@@ -1773,6 +1795,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.raised_beside(0, &HashSet::new());
         let known: Vec<Type> = self.of.iter().chain(&self.own).copied().flatten().collect();
         self.errors_left_open(known, &HashSet::new());
+        self.give_up_beside_any();
         self.one_value();
         self.numbers_beside_signs();
         let literals = std::mem::take(&mut self.literals);
@@ -1847,6 +1870,37 @@ impl<'t, 'a> Checker<'t, 'a> {
         known
     }
 
+    /// What a `prev` beside a hole writes into its cell and does not fit there now, nothing in the hole makes fit
+    /// (TYPE-35).
+    fn never_fit(&mut self, types: &[Type]) {
+        let open = self.open_in(types);
+        for k in 0..self.cells.len() {
+            let Cell {
+                own,
+                written,
+                target,
+                ..
+            } = self.cells[k];
+            let is_beside = self.types.open(own).iter().any(|v| open.contains(v));
+            if is_beside && !self.types.fits(own, written) {
+                self.fits_cell(own, written, target);
+            }
+        }
+    }
+
+    /// What is still open in a call of the library that waits, where another type of the call is any by now: a finding or
+    /// what only the library knows took the type that would fix it (TYPE-20, FIND-04). A number stays one.
+    fn give_up_beside_any(&mut self) {
+        let mut open = Vec::new();
+        for (call, out, is_own) in &self.computed {
+            let types = call.args.iter().map(|&(of, _)| of).chain([*out]);
+            if !is_own && types.clone().any(|of| self.types.is_any(of)) {
+                open.extend(types.filter(|&of| self.types.is_plain(of)));
+            }
+        }
+        self.give_up(&open);
+    }
+
     /// The cells whose start value names something from outside.
     fn settle_cells(&mut self) {
         let mut cells = std::mem::take(&mut self.cells);
@@ -1894,11 +1948,12 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// `E-TYP-01` for what is open in this type (TYPE-29): at the first empty value of the type that is
     /// open, else at the first call, else at the first parameter. What only waits for another type is no
-    /// finding of its own, unless it is `whole`, the type of a start value.
+    /// finding of its own, nor what has another finding at a name, unless it is `whole`, the type of a start value.
     fn left_in(&mut self, of: Type, left: &HashMap<u32, (Left, u32)>, whole: bool) {
         for v in self.types.open(of) {
             match left.get(&v) {
                 Some(&(Left::Waits, _)) if !whole => {}
+                _ if !whole && self.types.is_of_any_name(v) => {}
                 Some(&(what, line)) if what != Left::Waits => self.report("E-TYP-01", line),
                 _ => self.report("E-TYP-01", self.types.line(v)),
             }
@@ -1976,7 +2031,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             all_join: true,
             before: FoundIn::new(),
         };
-        let is_there = |&(_, node): &(Type, usize)| self.scoped.is_in_a_written_body(node);
+        let is_there = |&(_, node): &(Type, usize)| self.scoped.may_be_in_a_gpu_body(node);
         let may_be_either = self.types.has_open(own) && uses.iter().any(is_there);
         let meet_at_once = meeting.is_one_of_many && !may_be_either;
         // Where nothing is wrong, all of them meet at once.
@@ -2075,7 +2130,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// One use of a name meets its type.
     fn meet_one(&mut self, meeting: &mut Meeting, want: Type, node: usize) {
         let own = meeting.own;
-        let may_be_either = self.scoped.is_in_a_written_body(node) && self.types.has_open(own);
+        let may_be_either = self.scoped.may_be_in_a_gpu_body(node) && self.types.has_open(own);
         let want = match may_be_either {
             true => self.on_either_side(want, node),
             false => want,

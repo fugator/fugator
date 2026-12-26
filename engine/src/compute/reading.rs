@@ -9,7 +9,6 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::Walk;
-use super::collections::{aggregate, aggregate_of_vectors};
 use super::lifted::Texel;
 use crate::collection::Operation;
 use crate::column::{Column, Data, Mask, Raster};
@@ -190,10 +189,7 @@ impl Walk<'_, '_, '_> {
         let texels = raster.texels();
         texels.bring()?;
         let all = [(0, texels.len())];
-        let given = match self.typed.vectors.get(&id) {
-            Some(&vector) => aggregate_of_vectors(of, (&all, texels), &[true], vector),
-            None => aggregate(of, (&all, texels), &[true], self.typed.floats[id]),
-        };
+        let given = self.aggregate(id, of, (&all, texels), &[true])?;
         let given = in_format(given, &[true]);
         self.aggregates.borrow_mut().keep(of, raster, given.clone());
         Ok(given)

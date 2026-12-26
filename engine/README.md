@@ -524,6 +524,8 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 - `island-rasters` (#773): a size at the head of an island, in which the model finds errors though it stops there;
 - `lettering` (#828), and `stereo` and `sound-types` (#829): the names of `96-lettering`, a `Stereo` and what else
   `97-stereo` brings;
+- `cues` (#814): `Presets`, `Cues` and `Bindings`, what reads them, and a line of a script that calls a cue or presses
+  a key (`99-cues`);
 - `hint for a swap` (#827): what a `Moved` or a `Keep` tells a swap (SWAP-35 to SWAP-52, SWAP-56, SWAP-67);
 - `a hold-when at a swap` (#827): a swap that puts one `hold-when` or `try` with `:hold` around another, or takes it
   away (SWAP-53);
@@ -532,10 +534,9 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   stands there no type;
 - `fault of the model` (#796): the model says something else than a rule. The issue names the faults, each with the
   issue that says at which programs, and the comments in the code name each place; the largest groups are in
-  `src/compute/swap/mod.rs`, `src/session/swap.rs` and `src/module.rs`. So it is, for one, where a swap changes the
-  clock of an island and an island reads (#735), brings back a port that was gone, gives a module another place in the
-  program or another name, or takes over the cell of an operator whose type variable stands for another type now
-  (SWAP-11, #837), or for a raster, which the model takes for state of the logic (SWAP-58, SWAP-59, #848); where a
+  `src/compute/swap/mod.rs`, `src/session/swap.rs` and `src/module.rs`. So it is, for one, where a swap brings back
+  a port that was gone, gives a module another place in the program or another name, or takes over the cell of an operator
+  whose type variable stands for another type now (SWAP-11, #837), or for a raster, which the model takes for state of the logic (SWAP-58, SWAP-59, #848); where a
   `readback` reads a name after a swap and its own expression before it, or the other way round, and what it read before
   comes back, where a cell in the value of a `fill`, or a `prev` that a parameter or a name in a pattern of a `states`
   leads to the logic, goes away without the word `confirm` (SWAP-58, SWAP-59, SWAP-63, #907), where a `prev` reads one
@@ -547,7 +548,10 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   hangs on a function whether the body of an `every-when` runs again after a swap, and the model loses that function, as
   in `(id (id f))` or behind a `Some`, or counts one that nobody calls (EVERY-20, EVERY-25, #837;
   `src/compute/swap/called.rs` follows them as the rules say, `handed.rs` as the model does); and in a program of
-  several modules where a port is called `module` or `use`. So it is at a type variable with the name of an own type
+  several modules where a port is called `module` or `use`. So it is where a swap without `confirm` leaves fewer calls,
+  in a `fn`, of an operator with a branch and an `(entered?)`, and where two branches of an `xfade` run together that
+  have no mean and that only a hole beside them keeps from being an error (FN-02, SWAP-34, FADE-20, #940). So it is
+  at a type variable with the name of an own type
   (REC-13, #752); at a name of a module of the library under a `count`, and at a `merge` where a number
   without a point stands beside a `Float` (MOD-23, NUM-08, #786); at a `hash` of a pair of which only a call says the
   type (#727); where one call hands an operator a list without a fixed length that comes into a GPU body, and another
@@ -628,7 +632,7 @@ A short program can ask for more than any computer does, so there are limits (AD
 | `more elements than the engine counts` | the lists and pools of a tick get more than 16 777 216 elements together, or the value of `main` holds as many once it is written out, texts counted by their bytes; what `str`, `format`, `split` and the others that make a text read counts as well, an `Int` as 12 bytes and a `Float` as 49, and so do the texts that an `Id` or an event holds |
 | `larger values than the engine counts` | a value made of more than 65 536 plain ones, or with values in one another more than 512 deep; a tick that makes or compares values of more than 4 194 304 parts together |
 | `more steps than the engine counts` | more than 4 294 967 296 steps in a tick |
-| `larger sizes than the engine counts` | a side beyond what 32 bits hold, a raster of more than 33 554 432 texels, or rasters of more than 134 217 728 in a tick, where one with more than the four numbers of a colour counts for as many as they fill |
+| `larger sizes than the engine counts` | a size of reference with a side beyond 2^24, times a `Float`, a raster of more than 33 554 432 texels, or rasters of more than 134 217 728 in a tick, where one with more than the four numbers of a colour counts for as many as they fill |
 | `more messages than the engine keeps` | more than 1 048 576 messages on their way, or messages that hold more than 4 194 304 plain values together; twelve numbers of a picture count as one |
 | `more events than an Int counts`, `later events than the engine counts`, `longer times than the engine counts`, `faster clocks than the engine counts` | numbers of events, offsets, times and clocks beyond what the engine holds |
 | `larger types than the engine counts` | types that hold one another more than 64 deep, one that the text writes in a signature, a field or a case more than 8 deep, or the type of a cell that a swap compares more than 16 deep or of more than 256 parts; one of more than 16 deep where a value is shown, sent or compared that holds one of the GPU; more steps through the types of a program than 16 777 216 |

@@ -824,6 +824,7 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Vec<Task> {
         match timing {
             Timing::Of(used) => Task::each(instance, [self.expression(used)], active),
+            Timing::Open(name) => Task::each(instance, [name], active),
             _ => Vec::new(),
         }
     }
@@ -832,7 +833,7 @@ impl<'t> Walk<'t, '_, '_> {
     /// tick (STATES-21). What a step of a `sequence` has bound goes on without its `states` (STEP-22): no rule says the
     /// time then.
     pub(super) fn compute_state_time(
-        &self,
+        &mut self,
         instance: usize,
         timing: Timing,
         active: Mask,
@@ -840,6 +841,8 @@ impl<'t> Walk<'t, '_, '_> {
         let node = match timing {
             Timing::Here(group) => group,
             Timing::Of(used) => self.head_of(self.expression(used)),
+            // No lane has a value of the hole.
+            Timing::Open(_) => return Ok(self.fails_so(vec![None; active.len()])),
             Timing::Nothing => unreachable!("the checker finds it"),
         };
         let (owner, lanes) = self.owner(instance, node);

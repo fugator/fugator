@@ -660,6 +660,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         swap.readbacks()?;
         swap.entries();
         swap.side_by_side()?;
+        swap.loses_bits_in_functions();
         swap.untold = swap.tells_the_sizes(swap.cut);
         Ok(swap)
     }
@@ -854,8 +855,8 @@ impl<'v, 'c> Swap<'v, 'c> {
             &old.side.scoped.bindings[name],
             &new.side.scoped.bindings[other],
         ];
-        let nodes = bindings.map(|of| of.expression);
-        let [leaf, at] = bindings.map(|of| of.name);
+        let nodes = bindings.map(|of| of.name);
+        let [leaf, at] = nodes;
         let column = &cells.values[&(from, leaf)];
         if !self.goes_on(pair, Of::Name(name), nodes, first[NEW], Some(column))? {
             return Ok(false);

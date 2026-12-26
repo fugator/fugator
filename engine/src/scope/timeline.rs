@@ -94,11 +94,7 @@ impl Walk<'_, '_> {
             self.found("E-TIMELINE-01", self.line(fault));
         }
         for part in twice {
-            match self.is_a_hole(self.tree.children(part)[1]) {
-                // A hole is no name (HOLE-02), and the model compares it with another one.
-                true => self.unstated_at(part, part::FAULT),
-                false => self.found("E-NAME-02", self.line(part)),
-            }
+            self.found("E-NAME-02", self.line(part));
         }
         if is_beyond {
             self.unstated_at(node, LONG);
@@ -161,7 +157,8 @@ impl Walk<'_, '_> {
         }
         let of = name.and_then(|name| self.read_by(by, &self.tree.text(name)));
         // LINE-28.
-        if of.is_none() && !is_a_hole && !self.may_be_brought(name.unwrap_or(node)) {
+        let may_come = || name.is_some_and(|name| self.may_come(by, &self.tree.text(name)));
+        if of.is_none() && !is_a_hole && !may_come() && !self.may_be_brought(name.unwrap_or(node)) {
             self.found("E-TIMELINE-02", self.line(node));
         }
         // LINE-10.
@@ -236,6 +233,20 @@ impl Walk<'_, '_> {
             };
             Some((k, part?))
         })
+    }
+
+    /// Whether a hole in the `Timeline` of this name may become the part that this form reads: a whole entry, or the name
+    /// of one (FIND-17).
+    fn may_come(&self, by: Reader, text: &str) -> bool {
+        let Some((name, part)) = text.split_once('.') else {
+            return false;
+        };
+        let mut timelines = self.out.outside.timelines.iter();
+        let of = timelines.find(|of| of.name == name);
+        let entries = of.map(|of| &self.tree.children(of.node)[2..]);
+        let mut entries = entries.filter(|_| !part.is_empty()).into_iter().flatten();
+        entries.any(|&entry| self.is_a_hole(entry))
+            || of.is_some() && self.read_by(by, &format!("{name}._")).is_some()
     }
 
     /// Whether a form reads such a track: `track` one of Keys, `texture` one of pictures and `audio` one of sounds.

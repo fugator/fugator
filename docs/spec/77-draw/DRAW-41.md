@@ -84,7 +84,7 @@ def triangle_part(vertices, i, view, canvas, options, run, node):
     the value of DRAW-34."""
     corners = [position(v) for v in vertices]
     normal = v_cross(v_sub(corners[1], corners[0]), v_sub(corners[2], corners[0]))
-    polygon = oriented([project(view, q, canvas.aspect)[:2] for q in cut(view, corners)])
+    polygon = oriented([project(view, q, canvas.aspect)[:2] for q in cut(view, corners)] if all_finite(corners) else [])     # FINITE-20
     return Part(lambda x, y, e: inside_polygon(polygon, x, y), lambda e: plane_depth(view, corners, normal, e),
                 triangle_value(vertices, corners, normal, i, view, canvas, options, run, node))
 
@@ -121,8 +121,9 @@ def scaled(*xs):
 
 
 def oriented(polygon):
-    """The polygon so that its inside has positive edge functions; [] where it has no area. Exact, as the edge functions."""
-    if len(polygon) < 3:
+    """The polygon so that its inside has positive edge functions; [] where it has no area or a corner that is not finite.
+    Exact, as the edge functions."""
+    if len(polygon) < 3 or not all_finite(polygon):
         return []
     c = scaled(*[v for p in polygon for v in p])
     corners = list(zip(c[0::2], c[1::2]))

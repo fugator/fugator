@@ -35,6 +35,8 @@ pub(crate) const LETTERING: &str = "lettering";
 pub(crate) const STEREO: &str = "stereo";
 /// What tells a swap what a place of the version before is now (`69-swap`, SWAP-35 on).
 pub(crate) const HINTS: &str = "hint for a swap";
+/// Cues, presets, the keys at the desk and Panic (`99-cues`).
+pub(crate) const CUES: &str = "cues";
 /// What a name of the library is where no rule says it, though the engine has the name: one that stands where a
 /// value does, a declaration of it, or what an operator does at values that are no numbers.
 pub(crate) const LIBRARY: &str = "library";
@@ -52,6 +54,7 @@ pub(crate) const FAULT: &str = "fault of the model";
 pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
     Some(match head {
         "Font" => LETTERING,
+        "Cues" | "Presets" | "Bindings" => CUES,
         _ => return None,
     })
 }
@@ -63,6 +66,7 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         "Layout" | "layout" | "text" | "extent" | "draw-text" | "hud" => LETTERING,
         "Stereo" | "stereo" | "pan" => STEREO,
         "Moved" | "Keep" => HINTS,
+        "Cue" | "Preset" | "Bind" | "Panic" => CUES,
         ">" | ">=" | "<=" | "not=" | "and" | "or" | "abs" | "min" | "max" | "clamp" | "fract"
         | "round" | "ceil" | "floor" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
         | "mix" | "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "exp"

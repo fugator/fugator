@@ -2,6 +2,8 @@
 //! raster and the place, and which texels they read. The CPU computes with these; the part for the
 //! GPU writes the same as a shader.
 
+use crate::arithmetic;
+
 /// What a reading gives outside the raster (RASTER-42).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edge {
@@ -93,9 +95,9 @@ pub(crate) fn texel(
     Some(texel)
 }
 
-/// The index of this whole number: outside of `Int` the bound on its side, and 0 for NaN (RASTER-94).
+/// The index that this whole number says: beyond the range of an `Int` its nearer end, and 0 for NaN (RASTER-94).
 pub(crate) fn index(whole: f32) -> i64 {
-    i64::from(whole as i32)
+    i64::from(arithmetic::whole(whole))
 }
 
 /// In one direction the texel before the place `u` and how far it is on the way to the next one:

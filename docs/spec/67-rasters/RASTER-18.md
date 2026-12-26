@@ -46,5 +46,5 @@ def eval_rel(node, env, run):
 
 def scaled_size(size, k):
     """This size times k in each direction, computed in binary32 and rounded down, at least 1; also under :scale (RASTER-80)."""
-    return tuple(max(1, math.floor(float_result(n * k, f'(rel {k}) bei {n}'))) for n in size)
+    return tuple(max(1, place_of(float_result(n * k))) for n in size)
 ```

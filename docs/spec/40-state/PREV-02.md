@@ -74,7 +74,6 @@ def eval_prev(node, env, run):
     cell = cell_of(node, env)
     if cell[1] is None:                                   # no name: this prev keeps the value itself
         kept_in(cell, tried(evaluate, target, env, run), run)
-    if cell not in run.cells:
-        return evaluate(start, env, run)
-    return read_from_cell(node, cell, run.cells[cell], run)
+    held = read_from_cell(node, cell, run.cells[cell], run) if cell in run.cells else None
+    return from_cell(refilled(held, lambda: evaluate(start, env, run), run))
 ```

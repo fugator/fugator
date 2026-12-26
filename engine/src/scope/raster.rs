@@ -168,7 +168,8 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Each `(rel k)`, and each target that takes the size of reference: where there is none, those that `main` measures
     /// have a finding, which the types say ([`Scoped::unmeasured`]). An output gives `main` the size of its device
-    /// (RASTER-16), and where nobody says that one, a run stops at the first of them ([`OUTPUT_SIZE`]).
+    /// (RASTER-16), also one that may still come into a hole (FIND-17), and where nobody says that one, a run stops at the
+    /// first of them ([`OUTPUT_SIZE`]).
     fn without_a_size(&mut self) {
         let (is_without, is_unsaid) = match self.out.size {
             Size::Of(..) => (false, false),
@@ -189,9 +190,10 @@ impl<'t, 'a> Walk<'t, 'a> {
         let Some(&first) = each.first() else {
             return;
         };
-        if is_unsaid {
+        if is_unsaid || self.out.size == Size::Unknown {
             self.out.stops_at(first, OUTPUT_SIZE);
         }
+        self.out.lacks_an_output = self.out.size == Size::Unknown && !is_unsaid;
         if is_without {
             self.out.unmeasured = each;
         }

@@ -30,18 +30,39 @@ impl Kinds {
     pub(crate) const POOL: Kinds = Kinds(4);
     /// A pool on the GPU (GPU-03).
     pub(crate) const GPU_POOL: Kinds = Kinds(8);
+    /// A pool on either side: a hole stands behind its `:domain` (FIND-17).
+    pub(crate) const EITHER_POOL: Kinds = Kinds(16);
     /// The text does not show one.
-    pub(crate) const UNKNOWN: Kinds = Kinds(16);
+    pub(crate) const UNKNOWN: Kinds = Kinds(32);
     /// It is like a hole (FIND-12), and so none that counts beside another.
     pub(crate) const NONE: Kinds = Kinds(0);
     /// How many there are.
-    const COUNT: usize = 5;
+    const COUNT: usize = 6;
 
     /// The one kind it has, where the text shows it.
     pub(crate) fn only(self) -> Option<Kinds> {
-        [Kinds::LIST, Kinds::SEQ, Kinds::POOL, Kinds::GPU_POOL]
-            .into_iter()
-            .find(|&kind| kind == self)
+        let known = [
+            Kinds::LIST,
+            Kinds::SEQ,
+            Kinds::POOL,
+            Kinds::GPU_POOL,
+            Kinds::EITHER_POOL,
+        ];
+        known.into_iter().find(|&kind| kind == self)
+    }
+
+    /// Whether it is a pool, on whichever side.
+    pub(crate) fn is_a_pool(self) -> bool {
+        [Kinds::POOL, Kinds::GPU_POOL, Kinds::EITHER_POOL].contains(&self)
+    }
+
+    /// Whether it lies on the GPU, where the text says it.
+    pub(crate) fn lies_there(self) -> Option<bool> {
+        match self {
+            Kinds::POOL => Some(false),
+            Kinds::GPU_POOL => Some(true),
+            _ => None,
+        }
     }
 
     pub(crate) fn holds(self, kind: Kinds) -> bool {
@@ -110,8 +131,7 @@ fn find_kinds(
             // Any kind may come there.
             _ if scoped.is_known_by_nobody(tree, id) => Kinds::NONE,
             Role::List(_) | Role::Empty(_) => Kinds::LIST,
-            Role::Pool { kind, .. } if kind.on_the_gpu => Kinds::GPU_POOL,
-            Role::Pool { .. } => Kinds::POOL,
+            Role::Pool { side, .. } => *side,
             Role::Operation { of: head, .. }
             | Role::Miscalled {
                 gives: Given::Of(head),
@@ -126,12 +146,9 @@ fn find_kinds(
             },
             // It lies on the GPU as far as its options are read (GPU-03).
             Role::Miscalled {
-                gives: Given::Pool { on_the_gpu, .. },
+                gives: Given::Pool { side, .. },
                 ..
-            } => match on_the_gpu {
-                true => Kinds::GPU_POOL,
-                false => Kinds::POOL,
-            },
+            } => *side,
             Role::Name(used) if is_plain(tree, id) => {
                 of[scoped.bindings[scoped.uses[*used].binding].expression]
             }
@@ -342,7 +359,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         let (capacity, init) = (option(":capacity"), option(":init"));
         // A pool lies on the GPU unless it says otherwise (GPU-03, GPU-04).
         let domain = option(":domain").map(|k| self.leaf(k));
-        let on_the_gpu = domain != Some(Some(":cpu"));
+        let side = match domain {
+            Some(Some("_")) => Kinds::EITHER_POOL,
+            Some(Some(":cpu")) => Kinds::POOL,
+            _ => Kinds::GPU_POOL,
+        };
         let overflow = option(":overflow").map(|k| self.leaf(k));
         let fits = parts.as_ref().is_some_and(|(args, options)| {
             let is_known = |&(word, _): &(usize, usize)| {
@@ -365,7 +386,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             let gives = Given::Pool {
                 of: of.unwrap_or(Declared::Untyped),
                 written,
-                on_the_gpu,
+                side,
                 is_read: parts.is_some(),
             };
             let rest = given.iter().copied();
@@ -398,8 +419,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             beside,
             kind: PoolKind {
                 ring: overflow.is_some(),
-                on_the_gpu,
+                on_the_gpu: side == Kinds::GPU_POOL,
             },
+            side,
         };
         self.children_with(node, &walked, init, context);
     }

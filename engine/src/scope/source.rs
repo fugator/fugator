@@ -101,6 +101,7 @@ impl<'a> Walk<'_, 'a> {
             default,
             has_range: range.is_some(),
             bounds,
+            has_bounds_to_come: range.is_some_and(|range| self.tree.is_blank(range)),
             slew: first(":slew"),
             known: is_known
                 && (range.is_none() || bounds.is_some() && default.is_some())
@@ -188,7 +189,6 @@ impl<'a> Walk<'_, 'a> {
             How::All => self.open_at(node, SIGNATURES),
             How::Else(reason) => self.open_at(node, reason),
         }
-        self.way_to_come(node, &options);
         self.beside_a_show(node, name);
         let line = self.line(node);
         let outside = &self.out.outside;
@@ -217,6 +217,7 @@ impl<'a> Walk<'_, 'a> {
             seen: false,
             init: options.init,
             offset: None,
+            no_word: None,
             is_input: false,
         });
         self.steps.push(Step::Leave(node));
@@ -268,6 +269,7 @@ impl<'a> Walk<'_, 'a> {
             seen: true,
             init: None,
             offset: None,
+            no_word: None,
             is_input: false,
         });
         self.out.order.push(node);

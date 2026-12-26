@@ -343,7 +343,7 @@ impl Checker<'_, '_> {
         if self.wrong_ones(&call) {
             return self.refused(&call);
         }
-        let out = self.types.left(self.line(call.node), Left::Waits);
+        let out = self.of_what_waits(&call);
         self.computed.push((call.clone(), out, false));
         self.soon(Later::Computed {
             call: call.clone(),
@@ -351,6 +351,15 @@ impl Checker<'_, '_> {
         });
         self.soon(Later::Result { call, out });
         out
+    }
+
+    /// The type of a call that waits: no function, unless a sign of the program gives one (SIGN-05).
+    pub(super) fn of_what_waits(&mut self, call: &Call) -> Type {
+        let line = self.line(call.node);
+        match self.a_sign_gives_a_function(call) {
+            true => self.types.left(line, Left::Waits),
+            false => self.types.valued(line),
+        }
     }
 
     /// The arguments of the call are known, or one is there that it may not have.
@@ -707,7 +716,7 @@ impl Checker<'_, '_> {
         if !self.may_become_a_vector(&call) {
             return self.typed_call(&call);
         }
-        let out = self.types.left(self.line(call.node), Left::Waits);
+        let out = self.types.valued(self.line(call.node));
         self.computed.push((call.clone(), out, false));
         self.soon(Later::NumberOrVector { call, out });
         out
@@ -747,7 +756,10 @@ impl Checker<'_, '_> {
             // One that has become any type by now makes no difference to the others, unlike one that had it before.
             self.in_bounds(&call)
         };
-        self.becomes(of, out, node);
+        // Else its place has a finding, and what is wrong with the arguments is one of its own (TYPE-25).
+        if !self.types.is_any(out) {
+            self.becomes(of, out, node);
+        }
     }
 
     /// The type of such a call; `(clamp x lo hi)` is `(min (max x lo) hi)` (LIB-16).
@@ -786,7 +798,11 @@ impl Checker<'_, '_> {
             };
         }
         self.soon(Later::Ordering { of: a.0, node: id });
-        a.0
+        // Of two functions, which have their finding, neither is smaller (TYPE-30).
+        match self.types.is_function(a.0) {
+            true => ANY,
+            false => a.0,
+        }
     }
 
     /// A name over one number, or per component over a vector (LIB-17 to LIB-28, LIB-33).

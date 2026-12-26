@@ -19,7 +19,7 @@ use crate::island::Clock;
 use crate::late::Late;
 use crate::leaf::{self, Kind};
 use crate::medium::{Look, Medium};
-use crate::part::FAULT;
+use crate::part::{CUES, FAULT};
 use crate::port::{Load, Post, TYPE_AT_A_PORT, to_input};
 use crate::read::{self, Tree, is_space};
 use crate::scope::{Declared, Scoped, declared_name};
@@ -91,6 +91,8 @@ pub(crate) struct Control {
     pub(crate) has_range: bool,
     /// The bounds of `:range [lo hi]`.
     pub(crate) bounds: Option<[usize; 2]>,
+    /// A hole stands for them.
+    pub(crate) has_bounds_to_come: bool,
     pub(crate) slew: Option<usize>,
     /// The model computes its numbers: it is determined in the declaration, and what stands there is free of
     /// its surroundings.
@@ -178,7 +180,11 @@ impl<'r> Script<'r> {
                 reason,
                 line: Some(lines.len()),
             };
-            let line = line_of(tree, scoped, line, *module).ok_or_else(|| halt(NO_LINE))?;
+            // An action of the cues, `(Go l)` or `(Panic)`, begins with a round bracket.
+            let mut words = line.split_ascii_whitespace().skip(3);
+            let is_an_action = words.next().is_some_and(|word| word.starts_with('('));
+            let reason = if is_an_action { CUES } else { NO_LINE };
+            let line = line_of(tree, scoped, line, *module).ok_or_else(|| halt(reason))?;
             if lines.last().is_some_and(|before| before.k > line.k) {
                 return Err(halt(NO_LINE));
             }

@@ -56,7 +56,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             Target::Unsaid(_) => {}
         }
         if let Target::Unsaid(leaf) = looked
-            && self.leaf(leaf).and_then(name_before).is_some()
+            && (self.is_a_hole(leaf) || self.leaf(leaf).and_then(name_before).is_some())
         {
             self.out.unbound.insert(node);
         }
@@ -118,10 +118,16 @@ impl<'t, 'a> Walk<'t, 'a> {
             [start, options @ ..] if !is_a_word(start) => (Some(*start), options),
             _ => (None, rest),
         };
-        let values = options.iter().copied().filter(|k| !is_a_word(k));
-        let values: Vec<usize> = values.collect();
         let delay = self.delay_of(node, options);
+        // A word behind `:scale` is a value of a wrong type (TYPE-19).
+        let scale = self.out.scales.get(&node).copied();
+        let values = options.iter().copied();
+        let values = values.filter(|&k| self.keyword(k).is_none() || Some(k) == scale);
+        let values: Vec<usize> = values.collect();
         let looked = self.looks_back_at(target, context);
+        if self.is_a_hole(target) {
+            self.out.unbound.insert(node);
+        }
         self.out.roles[node] = Role::Prev {
             target: looked,
             start,
@@ -146,9 +152,10 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// W-HINWEIS-02 at each `prev` whose start value is written in another way than that of the first one that
-    /// looks back at the same name (PREV-04, PREV-14), which may be that of a definition.
+    /// looks back at the same name (PREV-04, PREV-14), which may be that of a definition. Beside a hole two may still
+    /// become the same; then the later one counts like the first, which is one of the two at most (FIND-17).
     pub(super) fn start_values(&mut self) {
-        let mut first: HashMap<Named<'a>, usize> = HashMap::new();
+        let mut same: HashMap<Named<'a>, Vec<usize>> = HashMap::new();
         for node in 0..self.out.roles.len() {
             let Role::Prev {
                 target,
@@ -161,9 +168,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             let Some(named) = self.named(target) else {
                 continue;
             };
-            let earlier = *first.entry(named).or_insert(start);
-            if !self.is_written_alike(earlier, start) {
-                self.found("W-HINWEIS-02", self.line(node));
+            let earlier = same.entry(named).or_default();
+            match earlier.iter().all(|&of| self.may_be_alike(of, start)) {
+                true => earlier.push(start),
+                false => self.found("W-HINWEIS-02", self.line(node)),
             }
         }
     }
@@ -208,7 +216,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// Whether the second is the first but for names `x` for which it has `(prev x s)`, at least one, each with an
-    /// `s` that is not `x`.
+    /// `s` that is neither `x` nor a hole (FIND-17).
     fn looks_back(&self, one: usize, other: usize) -> bool {
         let (mut now, mut then) = (one, other);
         let mut is_back = false;
@@ -222,7 +230,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 };
                 let is_of_it = self.tree.head(then) == Some("prev")
                     && self.leaf(target) == Some(name)
-                    && self.leaf(start) != Some(name);
+                    && self.leaf(start) != Some(name)
+                    && !self.is_a_hole(start);
                 if !is_of_it {
                     return false;
                 }
@@ -251,11 +260,21 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// Whether two expressions are the same but for blanks, line breaks and comments.
-    fn is_written_alike(&self, one: usize, other: usize) -> bool {
-        let nodes = |of: usize| of..self.out.ends[of];
-        let (one, other) = (nodes(one), nodes(other));
-        one.len() == other.len() && one.zip(other).all(|(a, b)| self.is_alike_there(a, b))
+    /// Whether two expressions are the same but for blanks, line breaks and comments, or may be once the holes in them
+    /// are filled.
+    fn may_be_alike(&self, one: usize, other: usize) -> bool {
+        let ends = &self.out.ends;
+        let (mut here, mut there) = (one, other);
+        while here < ends[one] && there < ends[other] {
+            if self.is_a_hole(here) || self.is_a_hole(there) {
+                (here, there) = (ends[here], ends[there]);
+            } else if self.is_alike_there(here, there) {
+                (here, there) = (here + 1, there + 1);
+            } else {
+                return false;
+            }
+        }
+        true
     }
 
     /// Whether two nodes are the same leaf, or the same bracket around as many parts.

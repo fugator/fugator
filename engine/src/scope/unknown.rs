@@ -14,7 +14,6 @@ use std::ops::Range;
 use super::{CORE_FORMS, Context, Hole, Role, Step, Walk, rates};
 use crate::civil::Dated;
 use crate::effect::SIGNATURES;
-use crate::leaf::{self, Kind as Leaf};
 use crate::module;
 use crate::part;
 use crate::read::Tree;
@@ -112,14 +111,60 @@ impl Walk<'_, '_> {
         self.apart(node, &[], Context::default());
     }
 
-    /// Whether a `_` stands anywhere in this part of the program.
+    /// Whether a hole stands in this part of a declaration, as [`Walk::holes_in_declarations`] finds it: then nothing in
+    /// it is wrong yet.
     pub(super) fn holds_a_hole(&self, node: usize) -> bool {
-        (node..self.tree.end(node)).any(|k| self.is_a_hole(k))
+        self.is_a_hole(node) || self.holes_beside(vec![node]).next().is_some()
+    }
+
+    /// The holes among these parts of a declaration and in the parts of these. A `_` that binds nothing stands only in a
+    /// core form.
+    fn holes_beside(&self, mut todo: Vec<usize>) -> impl Iterator<Item = usize> {
+        std::iter::from_fn(move || {
+            while let Some(node) = todo.pop() {
+                let parts = self.tree.children(node);
+                let head = parts.first().and_then(|&head| self.leaf(head));
+                if !head.is_some_and(|head| CORE_FORMS.contains(&head)) {
+                    todo.extend(parts);
+                }
+                if self.is_a_hole(node) {
+                    return Some(node);
+                }
+            }
+            None
+        })
     }
 
     pub(super) fn is_a_hole(&self, node: usize) -> bool {
-        let text = self.leaf(node);
-        text.is_some_and(|text| leaf::kind(text) == Leaf::Blank)
+        self.tree.is_blank(node)
+    }
+
+    /// Whether this hole stands where a call wants something written in the text, a number, a string, a type or a word
+    /// (HOLE-05): what comes there is no effect (FIND-17).
+    pub(super) fn is_unwritten(&self, hole: usize) -> bool {
+        let Some(call) = self.tree.parent(hole) else {
+            return false;
+        };
+        let parts = self.tree.children(call);
+        let at = parts.iter().position(|&part| part == hole);
+        let at = at.expect("it stands in its form");
+        let is_behind = |word: &str| at > 0 && self.leaf(parts[at - 1]) == Some(word);
+        match self.tree.head(call) {
+            Some("pool") => at == 1 || is_behind(":domain") || is_behind(":overflow"),
+            Some("format" | "every") => at == 1,
+            Some("pulse-every") => at == 1 || is_behind(":phase"),
+            Some("format-time") => at == 2,
+            Some("readback") => is_behind(":delay"),
+            Some("history") => is_behind(":depth"),
+            Some("port" | "control") => is_behind(":read"),
+            Some("at" | "texel") => is_behind(":edge"),
+            Some("sample") => is_behind(":edge") || is_behind(":filter"),
+            Some("delay") => {
+                let is_most = |&part: &usize| self.leaf(part) == Some(":max");
+                is_behind(":max") || at == 2 && !parts.iter().any(is_most)
+            }
+            _ => false,
+        }
     }
 
     /// The holes in a declaration: those in its expressions that the walk read, and those in its fields, its entries
@@ -136,6 +181,15 @@ impl Walk<'_, '_> {
                 continue;
             }
             let mut todo = tree.children(top)[1..].to_vec();
+            // An entry is no expression, also where its name is that of a form.
+            let mut devices = self.out.outside.sources.devices.iter();
+            let device = devices.find(|of| of.node == top);
+            let entries = device.and_then(|of| of.entries.as_ref()).into_iter();
+            todo.extend(
+                entries
+                    .flatten()
+                    .flat_map(|of| &tree.children(of.node)[1..]),
+            );
             while let Some(node) = todo.pop() {
                 if !matches!(self.out.roles[node], Role::Other) {
                     continue;

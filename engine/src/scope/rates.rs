@@ -238,6 +238,49 @@ impl<'x, 'a> Program<'x, 'a> {
         runs
     }
 
+    /// The same for one function where holes stand that may call another one (FIND-17): one that nothing calls computes as
+    /// it is written only where no hole outside of it and of those it was reached through may call it.
+    fn runs_beside_holes(&self, function: usize) -> Runs {
+        let out = self.small.out;
+        let holds_one = |of: usize| out.blanks.range(of..out.ends[of]).next().is_some();
+        let with = |through: &[usize], of: usize| {
+            let mut through = through.to_vec();
+            if holds_one(of) && !through.contains(&of) {
+                through.push(of);
+                through.sort_unstable();
+            }
+            through
+        };
+        let mut todo: Vec<(usize, Vec<usize>)> = vec![(function, Vec::new())];
+        let mut seen: HashSet<(usize, Vec<usize>)> = todo.iter().cloned().collect();
+        let mut here = 0;
+        while let Some((of, through)) = todo.pop() {
+            let places = self.small.named(of);
+            if places.is_empty() && self.small.calling_holes(of, &through).is_empty() {
+                here |= OUT;
+            }
+            for &place in places {
+                match self.calling(place).map(|(call, _)| self.around[call]) {
+                    Some(Around::Runs(runs)) => here |= runs,
+                    Some(Around::Function(caller)) => {
+                        let next = (caller, with(&through, of));
+                        if seen.insert(next.clone()) {
+                            todo.push(next);
+                        }
+                    }
+                    None => here |= VALUE,
+                }
+            }
+        }
+        here
+    }
+
+    /// Whether a hole may call one of the `fn`s or the `defop`s around this node.
+    fn may_be_called_by_a_hole(&self, node: usize) -> bool {
+        let mut functions = self.small.out.functions_around(self.small.tree, node);
+        functions.any(|of| !self.small.calling_holes(of, &[]).is_empty())
+    }
+
     /// The rates of the nodes. `joined`, a parameter has those that its arguments have at any call; else it has
     /// none, nor has what only a call decides. `is_misread`, the bit of a context hangs on what the model takes for that
     /// ([`Program::deciding_in_the_model`]).
@@ -632,6 +675,11 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> EveryTick {
     let runs = program.runs();
     let runs_of = |node: usize| match program.around[node] {
         Around::Runs(runs) => runs,
+        Around::Function(of) if !out.blanks.is_empty() => match program.runs_beside_holes(of) {
+            0 if program.may_be_called_by_a_hole(node) => IN,
+            0 => OUT,
+            runs => runs,
+        },
         Around::Function(of) => match runs.get(&of) {
             // One that only calls itself.
             None | Some(0) => OUT,

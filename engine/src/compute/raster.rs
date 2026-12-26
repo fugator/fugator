@@ -15,6 +15,7 @@ use super::kernel::{Built, NO_KERNEL, OfATexel, Ready};
 use super::lifted::{common_size, one_of, texels_of};
 use super::{Task, Walk, blocks, port};
 use crate::Size;
+use crate::arithmetic::whole;
 use crate::check::NON_FINITE;
 use crate::column::{Away, Column, Data, Extent, LOST, Mask, Raster, TexelPlace};
 use crate::kernel::{By, Computed, Field, Kept, Outside, Refusal};
@@ -79,12 +80,8 @@ fn of_reference(reference: Size, k: f32) -> Result<Extent, &'static str> {
         if of > MOST_IN_A_FLOAT {
             return Err(LARGE);
         }
-        // For NaN that is 1 too (RASTER-94).
-        let down = (of as f32 * k).floor().max(1.0);
-        if down >= u32::MAX as f32 {
-            return Err(LARGE);
-        }
-        *side = down as u32;
+        // At most the largest `Int`, and for NaN 1 too (RASTER-94).
+        *side = whole((of as f32 * k).floor()).max(1).cast_unsigned();
     }
     Ok(Extent::of(&sides))
 }

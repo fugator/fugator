@@ -304,6 +304,10 @@ impl Walk<'_, '_, '_> {
             None if portions.iter().any(Portion::is_a_raster) => {
                 self.mean_of_rasters(at, &portions, &active)?
             }
+            // Beside a hole the type of the branches may be one that does not fade (FADE-20, FIND-17).
+            None if !portions.iter().all(|of| fades(&of.value.data)) => {
+                return alone(&portions, &active);
+            }
             None => {
                 let parts: Vec<&Data> = portions.iter().map(|of| &of.value.data).collect();
                 mean(&portions, &parts, lanes)
@@ -365,6 +369,38 @@ impl Walk<'_, '_, '_> {
         }
         Ok(Data::Raster(rasters))
     }
+}
+
+/// Whether a value like this has a mean with another one (LIB-40, IFACE-28).
+fn fades(data: &Data) -> bool {
+    match data {
+        Data::Record(of) => of.fields().iter().all(fades),
+        data => matches!(data, Data::Float(_)),
+    }
+}
+
+/// The value of the one branch that runs in each lane, as it is (FADE-17). The model takes a mean of any numbers (#940).
+fn alone(portions: &[Portion], active: &[bool]) -> Result<Column, &'static str> {
+    let mut all: Option<Column> = None;
+    let mut taken = vec![false; active.len()];
+    for of in portions {
+        if of
+            .lanes()
+            .iter()
+            .zip(&taken)
+            .any(|(&on, &before)| on && before)
+        {
+            return Err(FAULT);
+        }
+        add(&mut taken, of.lanes());
+        all = Some(Column::select(
+            of.lanes(),
+            Some(&of.value),
+            all.as_ref(),
+            active,
+        ));
+    }
+    Ok(all.expect("a branch runs"))
 }
 
 /// The mean of these parts of what the branches give, for each `Float` in them by itself (LIB-40, IFACE-28).

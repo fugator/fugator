@@ -120,7 +120,7 @@ buffer as a word all the same, like every number.
 A `sample` is written out step by step, as the CPU computes it, and does not use the filter that a
 graphics card has: that mixes with fewer bits (RASTER-49 says binary32), and no two cards alike. Where a
 place is so far outside that no `Int` holds the index, WGSL leaves open what `i32(…)` gives, so the
-shader takes another index that the rule at the edge reads alike (`near` and `rest` in `src/wgsl.rs`).
+shader says itself that it is the nearer end (RASTER-94, `whole` in `src/wgsl.rs`).
 Of the names of the library it says itself what WGSL leaves open: the sign of a zero that `floor`,
 `ceil` or `round` gives, the root of a negative number, and a `Float` beyond the range of an `Int`. It
 turns the sign of a `Float` in its bits, since the compiler of Windows gives up at `round(-1.0)`.

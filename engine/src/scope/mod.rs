@@ -95,7 +95,6 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
-use crate::calls;
 use crate::civil::{self, Dated, Language, ZoneReads};
 use crate::collection::{Operation, PoolKind};
 use crate::column::Names;
@@ -486,13 +485,15 @@ pub(crate) enum Role {
         options: Vec<(usize, usize)>,
     },
     /// A pool (COLL-14): the type of its values, none where no type stands there, how many places it has and
-    /// the function that fills them; and what else stands in it and is no word of the call.
+    /// the function that fills them; what else stands in it and is no word of the call; and on which side it lies, or
+    /// that a hole says it.
     Pool {
         of: Option<Declared>,
         capacity: usize,
         init: Option<usize>,
         beside: Vec<usize>,
         kind: PoolKind,
+        side: Kinds,
     },
     /// `(rel k)`: the size of reference times `k` (RASTER-18).
     Rel(usize),
@@ -592,12 +593,12 @@ pub(crate) enum Given {
     Of(Operation),
     /// The same for this operator with state.
     State(Stateful),
-    /// A pool of this type, which is written there. Where its options cannot be told apart, one may say that
-    /// it lies on the CPU.
+    /// A pool of this type, which is written there, and the side where it lies. Where its options cannot be told apart, one
+    /// may say that this is the CPU.
     Pool {
         of: Declared,
         written: Option<usize>,
-        on_the_gpu: bool,
+        side: Kinds,
         is_read: bool,
     },
     /// What this name of the library gives, and nobody knows of what.
@@ -686,10 +687,19 @@ impl Role {
             | Role::Pool { .. }
             | Role::ForEach { .. }
             | Role::Merge(_)
+            | Role::Geometry { .. }
+            | Role::Fit { .. }
             | Role::Draw(_) => true,
-            // The model takes what makes an animation for small, against INCR-17 (#762).
-            Role::Geometry { of, .. } | Role::Fit { of, .. } => *of != Geometry::Anim,
             Role::Generic { of, .. } => of.goes_over_a_collection(),
+            _ => false,
+        }
+    }
+
+    /// Whether it makes a text or reads one, also of a time: none of these is small (`82-text`).
+    fn is_over_a_text(&self) -> bool {
+        match self {
+            Role::Text(_) | Role::Format(_) | Role::FormatTime { .. } => true,
+            Role::Dated(of) => of.reads_a_text(),
             _ => false,
         }
     }
@@ -774,8 +784,11 @@ pub(crate) struct Scoped {
     pub(crate) on_circle: Vec<bool>,
     /// The findings that need no types.
     pub(crate) findings: Vec<Finding>,
-    /// The forms that take a size of reference where nobody says one.
+    /// The forms that take a size of reference where nobody says one, and whether an output of `main` would.
     pub(crate) unmeasured: Vec<usize>,
+    pub(crate) lacks_an_output: bool,
+    /// The holes that may become an effect (FIND-17).
+    pub(crate) may_act: Vec<usize>,
     /// The findings that come from the types that the definitions name, each with its line.
     pub(crate) of_types: Vec<(&'static str, u32)>,
     /// For the expression of a binding, whether it is computed with its `let` although no one may
@@ -867,11 +880,11 @@ pub(crate) struct Scoped {
     pub(crate) size: Size,
     /// What each `generate` computes with, behind the names that stand for it.
     pub(crate) delegates: HashSet<usize>,
-    /// For each node whether it stands in a body that is written to compute on the GPU; empty where there is
+    /// For each node whether it stands in a body that is written to compute on the GPU, or may; empty where there is
     /// none.
-    in_written_bodies: Vec<bool>,
-    /// Each `prev` that looks back at a name that no form of the program binds: its cell belongs to nothing
-    /// here.
+    may_be_on_the_gpu: Vec<bool>,
+    /// Each `prev` that looks back at a name that no form of the program binds, whose cell belongs to nothing here, or at a
+    /// hole: it has no cell and gives its first value (HOLE-04).
     pub(crate) unbound: HashSet<usize>,
     /// For each `readback` with a `:scale`, the number behind it.
     pub(crate) scales: HashMap<usize, usize>,
@@ -908,6 +921,36 @@ impl Scoped {
         let is_a_beat = matches!(self.roles[node], Role::Pulse { .. }) && tree.leaf(node).is_some();
         let form = tree.parent(node).filter(|_| is_a_beat);
         tree.nodes()[form.unwrap_or(node)].line
+    }
+
+    /// The holes whose content may name this function (FIND-17): a `defop` or a method from anywhere, a `fn` by the name
+    /// that a `let` binds to it, in that `let`.
+    pub(crate) fn naming_holes(&self, function: usize) -> impl Iterator<Item = usize> {
+        let scope = match self.roles[function] {
+            Role::Fn { .. } => {
+                let mut bindings = self.bindings.iter();
+                let bound =
+                    bindings.find(|of| of.expression == function && self.roles[of.form].is_let());
+                bound.map(|of| of.form..self.ends[of.form])
+            }
+            _ => Some(0..self.roles.len()),
+        };
+        let holes = scope.map(|scope| self.blanks.range(scope).copied());
+        holes.into_iter().flatten()
+    }
+
+    /// The `fn`s and the `defop`s around a node.
+    pub(crate) fn functions_around(
+        &self,
+        tree: &Tree<'_>,
+        node: usize,
+    ) -> impl Iterator<Item = usize> {
+        let around = std::iter::successors(tree.parent(node), |&k| tree.parent(k));
+        around.filter(|&k| match self.roles[k] {
+            Role::Fn { .. } => true,
+            Role::Defop(_) => tree.head(k) == Some("defop"),
+            _ => false,
+        })
     }
 
     /// The node of what a `prev` or a `readback` looks back at.
@@ -1330,9 +1373,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             Kind::Name => {}
             // A field path at the head is no name that a `let` binds (20-expressions).
             Kind::FieldPath => return self.nobody_knows(node, part::UNKNOWN),
-            // What stands behind a hole is read for itself (HOLE-03).
+            // What stands behind a hole is read for itself (HOLE-03). The bare name of a type or of a case is no fault
+            // there: a name such as `list` may still come at the head, which takes it as it stands (FIND-17).
             Kind::Blank => {
-                let args = children[1..].to_vec();
+                let args = children[1..].iter().copied();
+                let args: Vec<usize> = args.filter(|&k| !self.is_a_bare_builder(k)).collect();
                 self.out.blanks.insert(children[0]);
                 self.under_a_hole(node);
                 self.children(node, &args, context);
@@ -1525,6 +1570,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             },
             Kind::Blank => {
                 self.out.blanks.insert(node);
+                let place = self.place(node);
+                self.out.effects.holes.push(place);
                 self.under_a_hole(node);
                 return self.no_value(node);
             }
@@ -1547,12 +1594,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             Some(&meaning) => self.meant(node, meaning, &[], context),
             None if module::is_prefixed(name) => self.apart(node, &[], context),
             // REC-16 for the cases and the records of the library that it has as a program would, too.
-            None if name == "Error"
-                || civil::weekday(name).is_some()
-                || case_of_a_note(name).is_some()
-                || Input::record(name).is_some()
-                || Generic::of(name).is_some_and(|of| of.case().is_some()) =>
-            {
+            None if is_built_by_the_library(name) => {
                 self.out.roles[node] = Role::BareBuilder;
                 self.out.order.push(node);
             }
@@ -1560,6 +1602,15 @@ impl<'t, 'a> Walk<'t, 'a> {
             None => self.given_name(node, name),
         }
     }
+}
+
+/// Whether the library has a record or a case with this name.
+fn is_built_by_the_library(name: &str) -> bool {
+    name == "Error"
+        || civil::weekday(name).is_some()
+        || case_of_a_note(name).is_some()
+        || Input::record(name).is_some()
+        || Generic::of(name).is_some_and(|of| of.case().is_some())
 }
 
 /// The name before the first point of a field path (LET-07); none where no name stands there.
@@ -1648,6 +1699,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 on_circle: Vec::new(),
                 findings: Vec::new(),
                 unmeasured: Vec::new(),
+                lacks_an_output: false,
+                may_act: Vec::new(),
                 of_types: Vec::new(),
                 texels: Vec::new(),
                 vertices: Vec::new(),
@@ -1690,7 +1743,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 defaults: HashSet::new(),
                 size,
                 delegates: HashSet::new(),
-                in_written_bodies: Vec::new(),
+                may_be_on_the_gpu: Vec::new(),
                 scales: HashMap::new(),
                 resizes: HashMap::new(),
                 blanks: BTreeSet::new(),
@@ -1772,7 +1825,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.of_modules();
         self.effects();
         let mut out = self.out;
-        calls::add(tree, &mut out);
         time::add(tree, &mut out);
         identity::add(tree, modules, &mut out);
         messages::add(tree, &mut out);
