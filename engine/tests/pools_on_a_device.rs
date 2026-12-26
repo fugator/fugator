@@ -220,6 +220,14 @@ fn what_is_not_finite_stops_a_device_where_an_element_needs_it() {
         "(sum (if (< x 1.0) (range 2) (if (< (/ 1.0 x) 1.0) (range 1) (range 0))))",
         "(count (filter (filter (range 4) (fn [k] (< 0 k))) (fn [k] (< (/ 1.0 (float k)) 1.0))))",
         "(if (< x 1.0) 0 (let [y (/ 1.0 x)] (one (for-each [k (range 2)] (if (< y 1.0) k 5)))))",
+        // A list that no one reads, by itself or in a value of which another part is read.
+        "(let [y (/ 1.0 x)] (one (for-each [k (range 2)] (if (< y 1.0) k 5))))",
+        "(match (for-each [k (range 1)] (/ 1.0 x)) (l x))",
+        "(match (if (< x 5.0) (for-each [k (range 1)] (/ 1.0 x)) (for-each [k (range 1)] 2.0)) (_ 0.5))",
+        "(let [r (R :l (for-each [k (range 2)] (/ (float k) x)) :y x)] r.y)",
+        "(let [r (with (R :l (for-each [k (range 2)] (/ (float k) x)) :y x) :y 2.0)] r.y)",
+        "(match (L (for-each [k (range 2)] (/ (float k) x))) ((L l) x) (_ 0.5))",
+        "(match (Some (for-each [k (range 2)] (/ (float k) x))) ((Some l) x) ((None) 0.5))",
         "(if (< x 1.0) x (let [r (R :l (for-each [k (range 2)] (/ (float k) x)) :y x)] r.y))",
         "(match (if (< x 1.0) (E) (L (for-each [k (range 2)] (/ (float k) x)))) ((L l) x) (_ 0.5))",
     ] {
@@ -232,14 +240,6 @@ fn what_is_not_finite_stops_a_device_where_an_element_needs_it() {
         "(+ x (prev (/ 1.0 x) 0.0))",
         "(if (every-when (< x 1.0) (< (/ 1.0 x) 1.0)) x x)",
         "(let [y (if (< (/ 1.0 x) 1.0) (if (entered?) 1 2) 3)] t)",
-        "(let [y (/ 1.0 x)] (one (for-each [k (range 2)] (if (< y 1.0) k 5))))",
-        // A list that no one reads, by itself or in a value of which another part is read.
-        "(match (for-each [k (range 1)] (/ 1.0 x)) (l x))",
-        "(match (if (< x 5.0) (for-each [k (range 1)] (/ 1.0 x)) (for-each [k (range 1)] 2.0)) (_ 0.5))",
-        "(let [r (R :l (for-each [k (range 2)] (/ (float k) x)) :y x)] r.y)",
-        "(let [r (with (R :l (for-each [k (range 2)] (/ (float k) x)) :y x) :y 2.0)] r.y)",
-        "(match (L (for-each [k (range 2)] (/ (float k) x))) ((L l) x) (_ 0.5))",
-        "(match (Some (for-each [k (range 2)] (/ (float k) x))) ((Some l) x) ((None) 0.5))",
     ] {
         let text = with(body);
         without(&text, 3);

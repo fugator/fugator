@@ -217,8 +217,8 @@ fn a_start_value_is_known_after_a_kernel() {
 }
 
 /// IF-02: a reader that no texel and no element needs has read nothing, wherever it stands in a GPU
-/// body: a start value that the engine does not compute does not stop it there. Where one needs it, it
-/// does (PORT-40).
+/// body: what a device cannot compute yet of its start value (#657) does not stop it there. Where one needs that, it
+/// does (PORT-40), unless it is the start value of another reader: that one the CPU computes.
 #[test]
 fn what_no_texel_needs_is_not_read() {
     let defined = "(defenum E (A) (B)) (defop g [(k Int)] -> Int k) (Control c)
@@ -232,25 +232,21 @@ fn what_no_texel_needs_is_not_read() {
         "(f (generate (vox 2 1 1) (fn [p] p.px.x)))",
         "(for-each [x (pool Int :capacity 2 :init (fn [k] k))] (g (if (< x BELOW) x READER)))",
     ] {
-        let outcome = |needed: bool| {
+        for needed in [false, true] {
             let (below, rounds) = if needed { ("0", "2") } else { ("9", "0") };
             let text = format!("{defined}\n{body}").replace("BELOW", below);
-            let text = text.replace("READER", "(g (control c :init (count (range 2000000000))))");
+            let text = text.replace("READER", "(floor-int (/ 1.0 (float (control c :init 0))))");
             let text = text.replace("ROUNDS", rounds);
             let (program, recording) = (Program::new(&text), Recording::of_block(&text, 4));
             let mut device = StepByStep::default();
             let with = run_on(&program, &recording, &mut device);
             assert!(!device.kernels.is_empty(), "{text}");
-            assert_eq!(shown(&with), shown(&run(&program, &recording)), "{text}");
-            with
-        };
-        let of_none = outcome(false);
-        assert!(
-            matches!(of_none, Outcome::Values { .. }),
-            "{body}: {of_none:?}"
-        );
-        let of_all = outcome(true);
-        assert!(matches!(of_all, Outcome::Stop { .. }), "{body}: {of_all:?}");
+            let without = run(&program, &recording);
+            assert!(matches!(without, Outcome::Values { .. }), "{text}");
+            let stops = needed && !body.contains(":init READER");
+            assert_eq!(stops_there(&with), stops, "{text}");
+            assert!(stops || shown(&with) == shown(&without), "{text}");
+        }
     }
 }
 

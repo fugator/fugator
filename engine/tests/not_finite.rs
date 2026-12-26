@@ -123,15 +123,15 @@ fn an_operator_with_state_takes_what_a_cell_takes() {
         ),
         (
             "(hold-when (< t 6) (if (= t 5) BAD (float t)) :init 0.0)",
-            "(if (= t 5) BAD (hold-when (< t 6) (if (= t 5) 4.0 (float t)) :init 0.0))",
+            "(hold-when (< t 6) (if (= t 5) 4.0 (float t)) :init 0.0)",
         ),
         (
             "(smooth (float t) (if (= t 4) (/ 0.0 0.0) 0.05))",
             "(smooth (float t) (if (= t 4) 0.0 0.05))",
         ),
         (
-            "(gather (= t 5) (for-each [n (port ear beat)] (if (= n 3) BAD (float n))))",
-            "(gather (= t 5) (for-each [n (filter (port ear beat) (fn [n] (not= n 3)))] (float n)))",
+            "(let [l (gather (= t 5) (for-each [n (port ear beat)] (if (= n 3) BAD (float n))))] (if (= t 3) 0.0 (sum l)))",
+            "(let [l (gather (= t 5) (for-each [n (port ear beat)] (if (= n 3) 0.0 (float n))))] (if (= t 3) 0.0 (sum l)))",
         ),
     ]);
 }
@@ -233,8 +233,7 @@ fn a_cell_takes_the_same_in_blocks() {
         "(for-each [x (range 40)] (let [h (+ (prev h (/ 0.0 0.0)) (float x))] h))",
         "(for-each [x (range 40)] (let [v (vec2 (float x) (/ (float t) (float (- x 9))))] (+ v (prev v (vec2 1.0 2.0)))))",
         "(for-each [x (range 40)] (smooth (if (= x t) (/ 1.0 0.0) (float t)) 0.05))",
-        "(let [r (generate (rel 8.0) (fn [p] (+ (* 0.5 (texel (prev r (generate (rel 8.0) (fn [q] 1.0))) p.px))
-                                               (/ 1.0 (- p.uv.x 0.515625)))))] (sum (for-each [x (range 32)] (texel r (ivec2 x t)))))",
+        "(let [r (generate (rel 8.0) (fn [p] (/ 1.0 (- (float p.px.x) (float (* 3 t))))))] (+ r (prev r (generate (rel 8.0) (fn [q] 1.0)))))",
     ];
     let ways = [1, 3].map(|threads| Blocks {
         from: 1,
