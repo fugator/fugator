@@ -13,7 +13,7 @@ use crate::leaf::{self, Kind as Leaf};
 use crate::library::{Input, Vector};
 use crate::port::{Entry, Outside, Owner};
 use crate::read::Tree;
-use crate::scope::{Declared, Dimensions};
+use crate::scope::{Declared, Dimensions, Role, Scoped};
 use crate::time;
 
 /// The outputs of a device that no program reads by name, as it holds no colon: whether it is there
@@ -173,6 +173,19 @@ pub(crate) fn size_of_the_picture(tree: &Tree<'_>, written: Option<usize>) -> Op
         [width, height] => Some([side(width)?, side(height)?]),
         _ => None,
     }
+}
+
+/// Whether width and height stand there in digits, but not only in those of a number.
+pub(crate) fn is_in_any_digits(tree: &Tree<'_>, written: Option<usize>) -> bool {
+    let sides = written.and_then(|written| tree.square(written));
+    let is_a_digit = |node: &usize| {
+        let text = tree.leaf(*node);
+        text.is_some_and(|text| text.chars().all(char::is_numeric))
+    };
+    sides.is_some_and(|sides| {
+        let is_plain = |&side: &usize| tree.text(side).is_ascii();
+        sides.iter().all(is_a_digit) && !sides.iter().all(is_plain)
+    })
 }
 
 /// What goes in or out of a device.
@@ -727,6 +740,19 @@ pub(crate) fn stay([old, new]: [Side<'_>; 2]) -> Result<Vec<Option<usize>>, &'st
         Ok(is_one.then_some(place))
     });
     last.collect()
+}
+
+impl Scoped {
+    /// How large the picture of the camera is that this place reads (DEVICE-35), if it reads one.
+    pub(crate) fn picture_read(&self, node: usize) -> Option<[u32; 2]> {
+        let Role::Read(read) = self.roles[node] else {
+            return None;
+        };
+        match self.outside.outputs[self.outside.reads[read].output?].before {
+            Some(Before::NoPicture(size)) => Some(size),
+            _ => None,
+        }
+    }
 }
 
 impl Outside {
