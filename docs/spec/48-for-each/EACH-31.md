@@ -205,6 +205,25 @@ Ebenso über einem Wert, der erst aus dem Loch kommt, wie hier das Element `x`:
   (for-each [x _] (for-each [z x :key z] (prev z n))))
 ```
 
+Auch durch eine Funktion, die ihr Argument gibt; was sie daneben noch nimmt, zählt nicht:
+
+```fuga clean value=_,_ unfinished=2
+(let [id (fn [a] a)]
+  (for-each [x _] (for-each [z (id x) :key z] (prev z 0))))
+```
+
+```fuga clean value=_,_ unfinished=3
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(let [erstes (fn [a b] a)]
+  (for-each [x (erstes _ (port takt e)) :key x] (prev x 0)))
+```
+
+```fuga finding=E-ZUSTAND-01@3 unfinished=3
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(let [zweites (fn [a b] b)]
+  (for-each [x (zweites _ (port takt e)) :key x] (prev x 0)))
+```
+
 Steht das Loch woanders, sagt es über die Sammlung nichts, und das Modell hält an wie ohne es:
 
 ```fuga clean open=signatures unfinished=2

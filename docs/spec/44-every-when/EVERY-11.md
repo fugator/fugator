@@ -84,10 +84,10 @@ Wohl aber sagt es der Text daneben: Was `(or-else r es)` gibt, hat den Typ von `
 
 Und `:read :all` gibt Events, auch wo ein Loch ihren Typ offen lässt ([[FIND-18]]):
 
-```fuga finding=E-TAKT-01@3,E-TYP-07@3 open=holes unfinished=1
+```fuga finding=E-TAKT-01@3 open=holes unfinished=1
 (AudioIn mic :channels _)
 (defisland k :tick 48000 :block 256 :out [(l Int :init 0)]
-  (let [s (port mic audio :read :all)] (send (every-when true (count s)) -> l)))
+  (let [s (port mic audio :read :all)] (send (every-when true (let [q s] 1)) -> l)))
 (port k l)
 ```
 
