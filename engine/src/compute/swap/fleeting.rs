@@ -687,7 +687,7 @@ impl<'v> Swap<'v, '_> {
                     None => Of::Form(at.1),
                 };
                 let lying = self.lying(at.0);
-                self.loses(lying, of, whole.values.get(&at))?;
+                self.loses(lying, of, whole.values.get(&at).map(|cell| &**cell))?;
             }
         }
         for (&(instance, node), held) in &whole.readbacks {

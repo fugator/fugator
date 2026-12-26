@@ -355,11 +355,11 @@ fn computed(role: &Role, numbers: Vec<Option<i32>>) -> Option<i32> {
     };
     let columns = numbers.into_iter().map(|of| {
         let of = Data::Int(vec![of?]);
-        Some(Column::new(of, vec![true]))
+        Some(Column::new(of, [true]))
     });
     let columns: Vec<Column> = columns.collect::<Option<_>>()?;
     let columns: Vec<&Column> = columns.iter().collect();
-    match operators::apply(*op, &columns, vec![true]).data {
+    match operators::apply(*op, &columns, [true].into()).data {
         Data::Int(of) => Some(of[0]),
         _ => None,
     }

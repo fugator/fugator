@@ -803,7 +803,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         for lane in active(&column) {
             went[lane] = true;
         }
-        self.to.values.insert(at, column);
+        self.to.values.insert(at, column.into());
         Ok(true)
     }
 
@@ -851,7 +851,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         let mut out = Vec::new();
         for (&(_, node), column) in cells.values.range(range.clone()) {
             if column.active.contains(&true) && !self.named.contains_key(&node) {
-                out.push((node, Some(column)));
+                out.push((node, Some(&**column)));
             }
         }
         // One whose value a `reset-when` took still knows what it has seen of its context (ENTER-08, ENTER-13).
@@ -889,7 +889,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         // Of a film or a sound the time since the last event (FILE-17), and nothing of what it shows.
         if let (Role::Look { .. }, Some(column)) = (&here.roles[node], column) {
             let at = self.moved(key, at);
-            self.to.values.insert(at, column.clone());
+            self.to.values.insert(at, Rc::clone(column));
             return Ok(true);
         }
         if let Role::Fade { value: old, .. } = here.roles[node] {
@@ -911,6 +911,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             self.to.fades.insert(at, entries);
             return Ok(true);
         }
+        let column = column.map(|cell| &**cell);
         if !self.goes_on(pair, of, nodes, other, column)? {
             return Ok(false);
         }
@@ -930,7 +931,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             };
             let column = self.refitted(pair, of, nodes, cell, column, anew.as_deref())?;
             let at = self.moved(key, at);
-            self.to.values.insert(at, column);
+            self.to.values.insert(at, column.into());
             if let Some(anew) = anew {
                 self.moved(key, at);
                 self.to.forced.insert(at, anew);
