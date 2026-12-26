@@ -184,8 +184,7 @@ impl Tube {
     pub(super) fn depth(&self, view: &View, ray: V3) -> Option<f32> {
         let gap = self.fixed.gap(ray);
         let least = self.piece.least(&gap, view, ray);
-        // A gap that is NaN is none that a ray meets, too.
-        if !(least.gap <= 0.0) {
+        if least.gap.is_nan() || least.gap > 0.0 {
             return None;
         }
         let begins = |s| self.piece.at(view, ray, s, view.near) <= 0.0;
@@ -274,9 +273,11 @@ fn is_certain(piece: &Piece, rays: &Rays) -> bool {
     let view = &rays.view;
     let [a, b] = piece.ends;
     let mut places = a.iter().chain(&b).chain(&view.eye).chain(&piece.widths);
+    let slopes = slopes(rays);
     if !places.all(|x| x.abs() <= PLACES)
         || ![view.near, view.far].iter().all(|x| x.abs() <= DEPTHS)
-        || !(slopes(rays) <= SLOPES)
+        || slopes.is_nan()
+        || slopes > SLOPES
         || dual(view).is_none()
     {
         return false;

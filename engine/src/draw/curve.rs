@@ -108,7 +108,8 @@ pub(crate) fn grown(points: &[Point], share: f32) -> Vec<Point> {
         return Vec::new();
     };
     // NaN is 0 here (LIB-62).
-    let ends = share.max(0.0).min(1.0) * last.length;
+    let share = if share.is_nan() { 0.0 } else { share };
+    let ends = share.clamp(0.0, 1.0) * last.length;
     let mut out = vec![first];
     for pair in points.windows(2) {
         let [p, q] = pair else {

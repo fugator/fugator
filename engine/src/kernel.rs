@@ -559,8 +559,8 @@ pub enum Computed {
 /// Why there are no texels.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// A number that some texel needs left the finite ones (box `non-finite` of `20-expressions`). For
-    /// each mark that the kernel asks for whether any texel needs it, as [`Given::needed`].
+    /// A number that some texel needs left the finite ones (`98-finite`), with which this device does not compute (#657).
+    /// For each mark that the kernel asks for whether any texel needs it, as [`Given::needed`].
     NotFinite(Vec<bool>),
     /// The raster is larger than what computes it takes.
     TooLarge,

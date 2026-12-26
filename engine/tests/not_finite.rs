@@ -100,7 +100,10 @@ fn what_was_never_finite_comes_from_the_start_value() {
             "(let [x (if (< t 3) BAD (float t))] (prev x 5.0))",
             "(if (< t 4) 5.0 (float (- t 1)))",
         ),
-        ("(prev (if (< t 3) 1.0 2.0) BAD)", "(prev (if (< t 3) 1.0 2.0) 0.0)"),
+        (
+            "(prev (if (< t 3) 1.0 2.0) BAD)",
+            "(prev (if (< t 3) 1.0 2.0) 0.0)",
+        ),
         (
             "(let [l [(float t) (if (< t 3) BAD 1.0)]] (prev l [7.0 8.0]))",
             "(let [l [(float t) (if (< t 3) 8.0 1.0)]] (prev l [7.0 8.0]))",
@@ -152,9 +155,17 @@ fn a_swap_that_brings_the_guard_leaves_nothing_behind() {
         let sums = format!("(+ (prev x 0.0) (if (< t 3) {bad} 1.0))");
         // Nothing takes the number out of the cell again.
         let stays = ticks(&island(none, &sums));
-        assert_eq!(stays, ticks(&island(none, "(if (= t 0) 1.0 (/ 0.0 0.0))")), "{bad}");
+        assert_eq!(
+            stays,
+            ticks(&island(none, "(if (= t 0) 1.0 (/ 0.0 0.0))")),
+            "{bad}"
+        );
         // From the swap on it is as if the cell began there.
-        let swapped = format!("{}\n;; === swap 4\n{}", island(none, &sums), island("", &sums));
+        let swapped = format!(
+            "{}\n;; === swap 4\n{}",
+            island(none, &sums),
+            island("", &sums)
+        );
         let begins = "(if (< t 5) (/ 0.0 0.0) (float (- t 4)))";
         assert_eq!(ticks(&swapped), ticks(&island(none, begins)), "{bad}");
     }
@@ -173,7 +184,10 @@ fn nothing_goes_out_that_is_not_finite() {
             "(send [(float t) (if (= t 3) BAD (float t))] -> p)",
             "(send [(float t) (if (= t 3) 2.0 (float t))] -> p)",
         ),
-        ("(send [1.0 BAD] -> p)", "(if (= t 1) (send [1.0 0.0] -> p) (send [1.0 0.0] -> p))"),
+        (
+            "(send [1.0 BAD] -> p)",
+            "(if (= t 1) (send [1.0 0.0] -> p) (send [1.0 0.0] -> p))",
+        ),
     ]);
     for bad in NOT_FINITE {
         let events = |value: &str, when: &str| {

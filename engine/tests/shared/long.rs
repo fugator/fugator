@@ -59,10 +59,14 @@ const LOOPS: &[&str] = &[
     "(for-each [k (range 3)] (if (= k 1) h (fold h xs (fn [a x] (- (* a (float k)) x)))))",
     "(generate (vox 3 2 1) (fn [p] (iterate p.uvw.x (+ p.px.x p.px.y) (fn [a i] (+ (* a h) p.uvw.y)) :max 3)))",
     "(generate (vox 3 2 1) (fn [p] (let [q (fold p.uvw (range 3) (fn [v i] (vec3 v.y v.z p.uvw.x)))] q.y)))",
+    // A number is not finite.
+    "(iterate h 4 (fn [a i] (/ a zero)))",
+    "(iterate h 4 (fn [a i] (if (< i 2) a bad)))",
+    "(for-each [k (range 3)] (fold h (range k) (fn [a i] (/ a (float (- 1 i))))))",
 ];
 
 /// Loops that none computes, or not all of them: they make no round, or what they keep, or what is in their
-/// rounds, only the walk knows, or a number is not finite.
+/// rounds, only the walk knows.
 const OTHERS: &[&str] = &[
     "(iterate h 0 (fn [a i] bad))",
     "(iterate h (- 0 count) (fn [a i] bad))",
@@ -80,9 +84,6 @@ const OTHERS: &[&str] = &[
     "(iterate h 4 (fn [a i] (sum (for-each [x xs] (* x a)))))",
     "(match (iterate t 3 (fn [a i] (Node [a t]))) ((Leaf x) x) ((Node m) (sum (for-each [q m] h))))",
     "(iterate-all h 4 (fn [a i] (* a 0.5)))",
-    "(iterate h 4 (fn [a i] (/ a zero)))",
-    "(iterate h 4 (fn [a i] (if (< i 2) a bad)))",
-    "(for-each [k (range 3)] (fold h (range k) (fn [a i] (/ a (float (- 1 i))))))",
 ];
 
 fn of(loops: &'static [&'static str]) -> impl Iterator<Item = String> {

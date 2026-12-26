@@ -24,7 +24,6 @@ mod rasters;
 struct Compared {
     computed: usize,
     needed: usize,
-    refused: usize,
 }
 
 impl Compared {
@@ -58,14 +57,14 @@ impl Compared {
     }
 }
 
-/// How many kernels it computes, how many need something, and how many it refuses, over these programs with
-/// everything in blocks that can be.
-fn compared(programs: impl Iterator<Item = String>) -> [usize; 3] {
+/// How many kernels it computes, and how many need something, over these programs with everything in blocks that can
+/// be.
+fn compared(programs: impl Iterator<Item = String>) -> [usize; 2] {
     compared_for(3, programs)
 }
 
 /// The same for so many ticks.
-fn compared_for(ticks: usize, programs: impl Iterator<Item = String>) -> [usize; 3] {
+fn compared_for(ticks: usize, programs: impl Iterator<Item = String>) -> [usize; 2] {
     COMPARED.set(Some(Compared::default()));
     let blocks = Blocks {
         from: 1,
@@ -79,7 +78,7 @@ fn compared_for(ticks: usize, programs: impl Iterator<Item = String>) -> [usize;
         run_in_blocks(&rasters::program(&text), &recording, blocks);
     }
     let of = COMPARED.take().expect("it is there");
-    [of.computed, of.needed, of.refused]
+    [of.computed, of.needed]
 }
 
 /// So that every thread has work.
@@ -157,13 +156,7 @@ impl Compared {
                     assert!(has_loops || marks == *surely, "{kernel:?}");
                     self.needed += 1;
                 }
-                Err(Refused::Never) => {
-                    let (_, notes) = kernel.gives();
-                    let always = kernel.always_needed(outside.values);
-                    let some_only = notes.iter().any(|note| !always[note.mark]);
-                    assert!(has_loops && some_only, "nothing refuses it: {kernel:?}");
-                    self.refused += 1;
-                }
+                Err(Refused::Never) => panic!("nothing refuses it: {kernel:?}"),
             }
             says.push(left);
         }
@@ -191,8 +184,8 @@ fn blocks_round_a_colour_as_the_steps_do() {
 #[test]
 fn a_loop_is_a_kernel_of_one_value() {
     for text in long::programs() {
-        let [computed, needed, refused] = compared([text.clone()].into_iter());
-        assert!(computed + needed + refused > 0, "{text}");
+        let [computed, needed] = compared([text.clone()].into_iter());
+        assert!(computed + needed > 0, "{text}");
     }
     let of = compared(long::programs().chain(long::others()));
     assert!(!of.contains(&0), "{of:?}");

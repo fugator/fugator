@@ -4,7 +4,8 @@
 //! It gives the bits that [`Kernel::trace`] gives, which computes the same step by step and stays what
 //! this is held against. Where it cannot say what a texel gives, it gives nothing at all, and the walk
 //! through the graph computes the raster and says why the engine stops, if it does: where a texel needs
-//! what a reader without a value gives; and at more steps than a tick may have. Never does a part of a raster come from here and the rest from there.
+//! what a reader without a value gives; and at more steps than a tick may have. Never does a part of a
+//! raster come from here and the rest from there.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -726,8 +727,8 @@ impl<'a, const N: usize> Block<'a, N> {
         self.have_what_they_need(plan, registers).map(|()| None)
     }
 
-    /// Says whether no texel needs a mark, by computing them once
-    /// more, step by step, after the block has made about so many steps.
+    /// Says whether no texel needs a mark, by computing them once more, step by step, after the block has made
+    /// about so many steps.
     fn traced(&self, shared: &Shared<'_, '_>, made: u64) -> Result<(), Refused> {
         let kernel = shared.plan.kernel;
         let texels = self.first..self.first + self.lanes;

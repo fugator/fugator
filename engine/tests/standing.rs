@@ -161,17 +161,34 @@ fn another_version_that_asks_for_state_finds_it() {
     }
 }
 
-/// IF-02: a number that is not finite stops the engine where it is needed, and only there, also where the
-/// expression with it stood before.
+/// IF-02: more elements than the engine counts stop it where they are needed, and only there, also where the expression
+/// with them stood before; and a number that is not finite is the same there.
 #[test]
 fn it_stops_where_it_would_have_stopped() {
-    for body in [
-        "(sum (for-each [x [1.0 2.0]] (/ x (float (- 4 n)))))",
-        "(if (< n 4) 1.0 (sum (for-each [x [1.0 2.0]] (/ x (float (- 4 late))))))",
-        "(let [bad (for-each [x [1.0 2.0]] (/ x (float (- 4 late))))] (if (< n 6) (float n) (sum bad)))",
-        "(let [bad (for-each [x [1.0 2.0]] (/ x (float (- 4 late))))] (if (< n 4) (sum bad) 1.0))",
+    for (body, needed) in [
+        ("(sum (for-each [x [1 2]] BAD n))", true),
+        ("(if (< n 4) 1.0 (sum (for-each [x [1 2]] BAD late)))", true),
+        (
+            "(let [bad (for-each [x [1 2]] BAD late)] (if (< n 6) (float n) (sum bad)))",
+            true,
+        ),
+        (
+            "(let [bad (for-each [x [1 2]] BAD late)] (if (< n 4) (sum bad) 1.0))",
+            false,
+        ),
     ] {
-        both_ways(&format!("{DEFINED}\n(let [{NAMES}] {body})"));
+        let of = |bad: &str| {
+            let (before, name) = body.split_once("BAD ").unwrap();
+            let end = name.find(')').unwrap();
+            let bad = bad.replace("AT", &name[..end]);
+            format!("{DEFINED}\n(let [{NAMES}] {before}{bad}{})", &name[end..])
+        };
+        let stops = both_ways(&of(
+            "(float (count (flatten [(range (if (< AT 4) x 2000000000))])))",
+        ));
+        assert_eq!(matches!(stops, Outcome::Stop { .. }), needed, "{stops:?}");
+        let values = both_ways(&of("(/ (float x) (float (- 4 AT)))"));
+        assert!(matches!(values, Outcome::Values { .. }), "{values:?}");
     }
 }
 
@@ -196,7 +213,7 @@ fn what_is_read_further_inside_counts() {
         (defop same [(x Int)] -> Int x)
         (defop calls [(f (Fn [Int] Int)) (x Int)] -> Int (+ (f x) (sum (for-each [y [x 1]] (f y)))))";
     let names = "n (+ (prev n 0) 1) odd (= (mod n 2) 1) few (min n 2)
-        bad (/ 1.0 (float (if (< n 3) 1 0))) early (if (= n 2) bad 0.0)";
+        bad (float (count (range (if (< n 3) 1 2000000000)))) early (if (= n 2) bad 0.0)";
     for body in [
         // Around it a list changes, and then a Control.
         "(sum (for-each [x [few 1]] (+ x (sum (for-each [y [1 2]] (* y (control c)))))))",
@@ -212,7 +229,7 @@ fn what_is_read_further_inside_counts() {
         // What an element looks at is what others need.
         "(for-each [w [(if (< n 5) 0 2) (if (< n 9) 2 3)]]
             (for-each [x [1 2]] (for-each [y (if (= x 2) [x] [(if (< n 5) 0 2)])] (for-each [z [2]] w))))",
-        // Only an element that is gone has asked for the number that is not finite.
+        // Only an element that is gone has asked for more elements than the engine counts.
         "(+ early (sum (for-each [x [1 (if (< n 2) 2 1)]] (sum (for-each [y [1.0 2.0]] (if (= x 2) (* y bad) y))))))",
         "(+ early (sum (for-each [x (if (< n 2) [2 1] [1])] (sum (for-each [y [1.0 2.0]] (if (= x 2) (* y bad) y))))))",
         "(+ early (sum (for-each [x [1 (if (< n 2) 2 1)]] (sum (for-each [y [1.0]] (fold y [1.0 (float x)] (fn [a z] (if (= z 2.0) bad a))))))))",

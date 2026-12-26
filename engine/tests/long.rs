@@ -36,8 +36,7 @@ fn both_ways(text: &str, ticks: usize, rounds: usize) -> Outcome {
     without
 }
 
-/// COLL-30 to COLL-45: the value of a loop is the same, and the engine stops at the same programs for the same
-/// reason, such as a number that is not finite where a round needs it (IF-02).
+/// COLL-30 to COLL-45: the value of a loop is the same, also where a number in it is not finite.
 #[test]
 fn kernels_give_what_the_rounds_give() {
     for text in long::programs().chain(long::others()) {

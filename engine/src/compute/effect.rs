@@ -262,11 +262,7 @@ impl Walk<'_, '_, '_> {
     /// The value of this node with what lies on the GPU as that.
     fn as_it_lies(&self, node: usize, value: Value) -> Result<Value, &'static str> {
         Ok(match self.typed.on_the_gpu.get(&node) {
-            Some(of) => on_the_gpu(
-                value,
-                of.as_ref().ok_or(LARGE_TYPES)?,
-                &self.scoped.types,
-            ),
+            Some(of) => on_the_gpu(value, of.as_ref().ok_or(LARGE_TYPES)?, &self.scoped.types),
             None => value,
         })
     }

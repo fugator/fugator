@@ -4,6 +4,7 @@
 //! Each step is one of the rules, rounded to binary32. At a finite place none of them leaves the finite
 //! numbers; at any other the sum is NaN, and the bounds of MATH-37 give the lower one for it (LIB-16).
 
+use crate::arithmetic::{larger, smaller};
 use crate::identity::Hash;
 
 /// The value at this place, with this seed.
@@ -42,12 +43,11 @@ pub(crate) fn noise<const N: usize>(place: [f32; N], seed: i32) -> f32 {
             values[pair] = (1.0 - weight) * a + weight * b;
         }
     }
-    match N {
+    let value = match N {
         3 => values[0] / 1.5,
         _ => values[0],
-    }
-    .max(-1.0)
-    .min(1.0)
+    };
+    smaller(larger(value, -1.0), 1.0)
 }
 
 /// How much the upper corner counts at this place between the two.

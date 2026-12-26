@@ -59,6 +59,20 @@ in the first tick in which it is computed, where its condition holds, and in the
 `(every n k)` is that with `(pulse-every n)` as its condition (EVERY-14, REWRITE-02), and `:phase` moves the
 beat of a `pulse-every` (EVERY-23).
 
+**Numbers that are not finite.** NaN and the infinities are values like others within a tick (`98-finite`), and `is-nan`,
+`finite?` and `finite` ask for them (FINITE-01 to FINITE-03). Only what is kept for the next tick does not take them: a
+cell keeps there what it held, each part of a list, a record, a map or a raster for itself and a vector or a colour as a
+whole (FINITE-05 to FINITE-11), and its name gives in the same tick what it keeps (FINITE-16). A value port sends what a
+cell would hold (PORT-53), and a message of an event port or a `Save` with such a number does not happen (PORT-55,
+STORE-32). `src/compute/taken.rs` says all of that in one place, for the cells, the operators with state, the ports and
+the swaps. A part that was never finite lies in the cell as a NaN with bits of its own, and who reads the cell puts
+there what the start value has at that place, or the neutral value (FINITE-13, FINITE-14); a cell knows whether it can
+hold such a part, so that it is looked for only there. In an island with `:nan-guard false` a cell takes everything
+(ISLAND-43), and once a swap brings the guard, what is not finite there counts as never taken (SWAP-68). A kernel on the
+CPU computes with these numbers like the walk, but knows nothing of what a cell takes: where one would get such a number
+or holds a part that was never finite, the walk computes the raster, the elements or the loop. A device computes with
+none of them yet (#657).
+
 **Several cases.** The reader writes a `cond` out as the `if` in each other that it stands for (COND-04, COND-07), and
 notes at each but the first that the `cond` goes on there (`Tree::goes_on`). Only what sees the cases side by side asks
 for that: such an `if` is no context, so an `(entered?)` in its condition reads the one around the `cond`, and each case
@@ -224,7 +238,8 @@ one (GPU-53, GPU-59). The engine has each of them when its tick comes, so no dea
 A raster holds each channel of a `Color` in binary16 (RASTER-50), so the engine rounds colours where they
 come into a raster and where a value on the GPU arises, also those in the fields of a record
 (`src/half.rs`); the body of a delegate computes with what it reads in `Float` (RASTER-51). A colour with a
-channel beyond binary16 stops for `non-finite`. A kernel rounds with a step of its own (`Step::Half`): each
+channel beyond binary16 has infinity there, which no cell takes (FINITE-08). A kernel rounds with a step of its own
+(`Step::Half`): each
 channel of the colour that a texel becomes, of the one that a `sample` in the body mixes, and of the one
 that an aggregate over a pool on the GPU gives, for both are values on the GPU too (GPU-61). An aggregate
 over a pool on the CPU keeps its `Float`. So a raster of colours stays on a device like any other, and
@@ -255,8 +270,9 @@ of each from the front, because the first one that holds the time is the one (AN
 texels are a block, each step goes over a whole block at once, and the blocks go to as many threads as the
 computer computes at a time (`src/compute/blocks/`, `Blocks` in `src/kernel.rs`). A small raster it computes
 without one, node by node like everything else. So it does wherever a delegate has no kernel, or one that
-takes longer to make than the raster is worth, and where a texel needs a number that is not finite: then
-that way says why the engine stops. Both ways give the same bits, on one thread and on many. Neither computes
+takes longer to make than the raster is worth, and where a cell in the body would get a number that is not finite:
+then that way says what the cell keeps ("Numbers that are not finite"). Both ways give the same bits, on one thread
+and on many. Neither computes
 outside the delegate what no texel needs (IF-02). The kernel is made with any value for a name that is not
 computed yet, and says of it whether a texel needs it, whatever stands for the other ones (`Missing` in
 `src/compute/kernel.rs`); only then the CPU computes it and begins the raster again. So that this shows
@@ -358,7 +374,7 @@ another by where it lies. The CPU asks for the texels once it reads one of them,
 and only once: for the value of `main`, for what is sent or an event carries, at a `texel`, a `sample` or an
 aggregate outside a GPU body, so also for a `readback` of one, and in the body of a `for-each` for each
 element that it computes itself. What nobody reads stays there and is gone with its last reader. Whether a
-number is not finite the kernel says at once, so that stops the program in the same tick as without a device.
+number is not finite the kernel says at once, so that stops the program in the tick in which it arises.
 What the body of a `for-each` over a pool gives comes back at once, since the CPU keeps the elements.
 
 The elements of a pool are the texels of a raster of one row, one for each filled place, and what the
@@ -369,7 +385,7 @@ the CPU writes down for it, such as what the cells hold from then on, where a `r
 away, which branches ran and where an `every-when` was due. The CPU writes that down only where it
 computes the form for the element, which it does not in a branch that the element does not take or for a
 name that nothing reads, and in a `fn` it writes nothing down (FN-02). The kernel computes everything,
-and knows of each step whether the element needs it, since only what is needed stops the engine where it
+and knows of each step whether the element needs it, since only what is needed stops a device where it
 is not finite; so it says that of each such form as well (`Note` in `src/kernel.rs`). So an element that
 comes or goes makes no other kernel, a swap finds the state as on the CPU, and the device keeps nothing
 between two ticks. `:init`, `append`, `filter` and the aggregates over a pool are no GPU bodies
@@ -405,14 +421,16 @@ needs it:
   68 719 476 736 of these steps. That is more than a tick has on the CPU, which therefore stops at
   programs that a device computes, also for `more elements than the engine counts`; what compares them
   is the same kernel over fewer texels;
-- for `non-finite` in place of `signatures` at a `sum` over nothing of which no one knows whether it is `0` or
-  `0.0`: a kernel says there what it says of a number that is not finite;
+- for `non-finite` (#657) where a texel, a round or an element needs a number that is not finite: a device computes
+  with finite numbers only, and with a cell that holds another one in no lane. So it does in place of `signatures` at
+  a `sum` over nothing of which no one knows whether it is `0` or `0.0`, because a kernel says there what it says of
+  a number that is not finite;
 - for `larger sizes than the engine counts` also at a raster that the device does not take, and where
   it takes each raster that one kernel gets, but not all of them in one buffer (`gpu/README.md`);
 - for `lost GPU` where the device goes while it computes or before the CPU has the texels that it needs, as
   after a crash of its driver, or where it has no memory left: nothing moves to the CPU in its place
   (GPU-09);
-- for any reason to stop, such as `non-finite` or `depth`, in what a name from outside or the `:init` of
+- for any reason to stop, such as `signatures` or `depth`, in what a name from outside or the `:init` of
   a port in the head of an island stands for that only a branch reads which no texel and no element
   takes, or the body of a loop over nothing: nobody knows that before the kernel has run. So also where the
   call site of a `random` in such a branch has no name that is known, for `call-sites`.
@@ -488,8 +506,6 @@ the devices say themselves which one it is, as `device`. The reasons are:
 - `structure` (#796): a swap where a form could go to two places, by whether a literal counts there, which no rule says
   (SWAP-27). The model stops there as well, but not where one of the literals stands behind a `:resize`: it gives what
   stands there no type;
-- `tick-rate beyond binary32` (#452): the reciprocal of ISLAND-30 is no number a `Float` can hold (NUM-02),
-  as at `:tick 165`, and the model gives it in 64 bits;
 - `fault of the model` (#796): the model says something else than a rule. The issue names the faults, each with the
   issue that says at which programs, and the comments in the code name each place; the largest groups are in
   `src/compute/swap/mod.rs`, `src/session/swap.rs` and `src/module.rs`. So it is, for one, where a swap changes the
@@ -550,7 +566,7 @@ chapters of `docs/spec/`, or the number of an open question:
 
 | Reason | Chapter |
 | --- | --- |
-| `library`, such as a name of it that stands where a value does, as in `(let [f sin] (f 1.0))`, `signatures`, `holes`, `non-finite` | `20-expressions` |
+| `library`, such as a name of it that stands where a value does, as in `(let [f sin] (f 1.0))`, `signatures`, `holes` | `20-expressions` |
 | `function-inside` | `50-fn` |
 | `options`, `instances` | `52-defop` |
 | `journal`, `overrun`, `phase`, `cluster`, `offline`, `time-values` | `60-islands` |
@@ -652,6 +668,7 @@ src/check/            the checker of types, and all findings together
 src/exact.rs          sin, exp, pow and their like, rounded exactly
 src/noise.rs          the noise at a place
 src/half.rs           a number in binary16, and the colours of a raster in it
+src/finite.rs         whether a value from a script or of a Control has a number that is not finite, or only such ones
 src/column.rs         columns of values with their masks
 src/row.rs            the numbers and bits of a column, in memory that a later one takes over
 src/compute/          one tick: a column for each expression, the instances of the calls and their
@@ -783,8 +800,9 @@ Beside them:
 - `check/types.rs` holds the types, `check/waiting.rs` the checks that wait for a type, `check/swap.rs` the
   types that a swap compares, and `check/result.rs` what the engine takes from all this.
 - `compute/formula.rs` computes operators in one another in one go, and `compute/mod.rs` each by itself.
+- `check/starts.rs` finds a start value that the text gives as an infinite number (FINITE-19).
 - `compute/instances.rs` holds the instances of the calls and of the steps of a `sequence`, `compute/cells.rs`
-  the state between two ticks, and `compute/swap/` what another version takes over of it, in `steps.rs` where a
+  the state between two ticks, `compute/taken.rs` what a cell takes of a value that is not finite, and `compute/swap/` what another version takes over of it, in `steps.rs` where a
   sequence goes on there, in `called.rs` what the body of an `every-when` calls, with `handed.rs` for how the model reads
   that, in `fleeting.rs` what of the state on the GPU may be lost, in `content.rs` where it goes by its content, and in
   `readbacks.rs` what a `readback` waits for.
@@ -846,8 +864,9 @@ the names that the model uses over MCP (`model/mcp_server.py`):
   run. `where` names the word and the line that gives the reason, if it is one place that the engine knows: a
   name that nobody knows, a type, the head of a form, a line of the script or one between two versions. As
   text that is one line, such as `stops    unknown name: hel, line 2`. A stop that only a tick brings, such
-  as `non-finite`, has no place, unless it is a line of the script that stops it or an edge rule or a filter
-  that no text names, and as text `run` says behind which tick it came: `stops    non-finite, after tick 2`.
+  as `more elements than the engine counts`, has no place, unless it is a line of the script that stops it or an edge
+  rule or a filter that no text names, and as text `run` says behind which tick it came: `stops    more elements than
+  the engine counts, after tick 2`.
   The lines of those ticks it leaves out then, but for the ones with a picture.
 - A value is written as the model shows it, but for an exponent, `1e20` where the model writes `1e+20`, and a
   raster of more than 64 texels, of which only the size stands there, as in `640x360[…]`. As text a `Float` is
@@ -981,9 +1000,8 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   after the tick of `show` with which it does (DEVICE-90). An `Int` goes out as `i`, a `Float` as `f`, a `String`
   as `s` and a `Bool` as `T` or `F`. The address is one of IPv4, as the engine asks no server for a name. What is
   no message of OSC does not go out: one with an address without a `/` in front, with a zero in a text, or longer
-  than the network takes, which is 65 507 bytes at most. The command says so once for each address. A number that
-  is not finite does not go out either (DEVICE-99), as the engine stops before that where the program computes one
-  (`non-finite`). Nobody answers a packet of UDP, so that one went out does not say that someone took it.
+  than the network takes, which is 65 507 bytes at most. The command says so once for each address. A message with a
+  number that is not finite does not go out either (DEVICE-99). Nobody answers a packet of UDP, so that one went out does not say that someone took it.
 - No sender brings a show to its end: of what a slow island has still to read, half of the room is for what
   comes from outside, and a message that does not fit in there is lost like one that no entry takes.
 - `DmxOut` sends its universe as sACN (ANSI E1.31), at most 44 times a second while something moves and once a

@@ -340,6 +340,14 @@ mod tests {
         assert_eq!(colour([0.0; 4]), [0; 4]);
         assert_eq!(colour([0.5, -1.0, 2.0, 3.0]), [188, 0, 255, 255]);
         assert_eq!(colour([0.5, 0.5, 0.5, -1.0]), [0; 4]);
+        // FILE-92, DEVICE-97: it is what a screen shows.
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            for channel in 0..4 {
+                let mut channels = [0.5; 4];
+                channels[channel] = bad;
+                assert_eq!(colour(channels), on_screen(channels));
+            }
+        }
         let places = Texels::Vector(vec![Texels::Float(vec![0.5]); 3]);
         assert!(Picture::of(&raster(&[1, 1], places)).is_err());
         let numbers = Texels::Vector(vec![Texels::Int(vec![1]); 4]);

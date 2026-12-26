@@ -14,7 +14,7 @@
 //!
 //! What stands outside the delegate is computed on the CPU before (GPU-11, GPU-13), also a name
 //! that is read only in a branch of an `if` that no texel takes, since only the kernel finds out
-//! which one that is. So whatever stops the engine there, such as a number that is not finite, stops
+//! which one that is. So whatever stops the engine there, such as more elements than it counts, stops
 //! the program, although the CPU alone would not have computed it.
 
 use std::collections::BTreeMap;

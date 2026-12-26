@@ -104,7 +104,8 @@ pub(crate) use sizes::shown_behind;
 pub(crate) use swap::{LiesThere, Written};
 pub(crate) use types::LARGE_TYPES;
 
-/// The reason to stop where a number is not finite (box `non-finite` of `20-expressions`).
+/// The reason to stop where a device would have to compute with a number that is not finite (`98-finite`), which none does
+/// yet (#657).
 pub(crate) const NON_FINITE: &str = "non-finite";
 
 /// The box of the model where no decided text gives a type (`20-expressions`).

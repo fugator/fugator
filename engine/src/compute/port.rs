@@ -94,8 +94,7 @@ impl Walk<'_, '_, '_> {
                 };
                 let start = Column { active, ..start };
                 start.bring()?;
-                let stays =
-                    is_finite(&start.data, &start.active) || !read.has_a_guard(self.scoped);
+                let stays = is_finite(&start.data, &start.active) || !read.has_a_guard(self.scoped);
                 let start = match stays {
                     true => start,
                     false => Column {
