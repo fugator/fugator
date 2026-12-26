@@ -254,7 +254,8 @@ class Together:
                                     stdout=subprocess.PIPE, check=True).stdout
             for line in listed.splitlines():
                 if line.endswith(': test'):
-                    name, file = line.removesuffix(': test'), pathlib.Path(tempfile.mkstemp(dir=self.out)[1])
+                    name, file = line.removesuffix(': test'), pathlib.Path(self.out, f'reached-{len(tests)}')
+                    file.touch()
                     tests.append((program, name, file))
                     # To write down what it reaches takes a test longer than a fault does.
                     runs += [(program, name, {'REACHED': str(file)}), (program, name, {'FAULT': str(SILENT)})]
