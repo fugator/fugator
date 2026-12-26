@@ -4,6 +4,9 @@
 use crate::leaf::{self, Kind};
 use crate::read::Tree;
 
+/// The head of a declaration.
+pub(crate) const DEFNATIVE: &str = "defnative";
+
 /// The head of the body that the `defop` has as which the reader writes a `defnative` out: no leaf of a text holds a
 /// bracket (READ-01).
 pub(crate) const CODE: &str = "(code)";

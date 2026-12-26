@@ -2,7 +2,7 @@
 //! what it gives (EACH-03), and what is found by the kind and the length of its collections (COLL-13,
 //! COLL-19 to COLL-21, COLL-54, COLL-57, COLL-64, EACH-31, EACH-32).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::types::{INT, Left, Name, Type, Types, UNIT};
@@ -674,32 +674,58 @@ impl Checker<'_, '_> {
     /// Where nobody knows what an expression gives, this is one.
     pub(super) fn lengths(&self, unknown: Option<u64>) -> Vec<Option<u64>> {
         let scoped = self.scoped;
+        let length = |id: usize, of: &[Option<u64>]| match &scoped.roles[id] {
+            _ if scoped.is_known_by_nobody(self.tree, id) => unknown,
+            Role::List(items) => Some(items.len() as u64),
+            Role::Empty(_) => Some(0),
+            Role::Operation {
+                of: Operation::Range,
+                args,
+                options,
+            } if options.is_empty() => match args[..] {
+                [only] => self.tree.leaf(only).and_then(whole),
+                _ => None,
+            },
+            Role::ForEach { pairs, wrap, .. } if self.gives_a_collection(id) => {
+                let all: Option<Vec<u64>> = pairs.iter().map(|&(_, k)| of[k]).collect();
+                all.map(|all| match *wrap && !all.contains(&0) {
+                    true => all[0],
+                    false => all.into_iter().min().expect("it has a collection"),
+                })
+            }
+            Role::Name(used) if !self.is_a_path(id) => {
+                of[scoped.bindings[scoped.uses[*used].binding].expression]
+            }
+            _ => None,
+        };
         let mut of = vec![None; scoped.roles.len()];
         for &id in &scoped.order {
-            of[id] = match &scoped.roles[id] {
-                _ if scoped.is_known_by_nobody(self.tree, id) => unknown,
-                Role::List(items) => Some(items.len() as u64),
-                Role::Empty(_) => Some(0),
-                Role::Operation {
-                    of: Operation::Range,
-                    args,
-                    options,
-                } if options.is_empty() => match args[..] {
-                    [only] => self.tree.leaf(only).and_then(whole),
-                    _ => None,
-                },
-                Role::ForEach { pairs, wrap, .. } if self.gives_a_collection(id) => {
-                    let all: Option<Vec<u64>> = pairs.iter().map(|&(_, k)| of[k]).collect();
-                    all.map(|all| match *wrap && !all.contains(&0) {
-                        true => all[0],
-                        false => all.into_iter().min().expect("it has a collection"),
-                    })
+            of[id] = length(id, &of);
+        }
+        // The text says it of a name also where its binding comes later (LET-03), and then of what stands before that.
+        if scoped.uses.iter().any(|used| used.forward) {
+            let mut readers: HashMap<usize, Vec<usize>> = HashMap::new();
+            for &id in &scoped.order {
+                let read = match &scoped.roles[id] {
+                    Role::ForEach { pairs, .. } => pairs.iter().map(|&(_, k)| k).collect(),
+                    Role::Name(used) => {
+                        vec![scoped.bindings[scoped.uses[*used].binding].expression]
+                    }
+                    _ => continue,
+                };
+                for of in read {
+                    readers.entry(of).or_default().push(id);
                 }
-                Role::Name(used) if !self.is_a_path(id) => {
-                    of[scoped.bindings[scoped.uses[*used].binding].expression]
+            }
+            let mut todo: Vec<usize> = readers.keys().copied().collect();
+            while let Some(read) = todo.pop() {
+                for &id in readers.get(&read).into_iter().flatten() {
+                    if of[read].is_some() && of[id].is_none() {
+                        of[id] = length(id, &of);
+                        todo.extend(of[id].map(|_| id));
+                    }
                 }
-                _ => None,
-            };
+            }
         }
         // A name that a `prev` looks back at may be bound behind it.
         for role in &scoped.roles {

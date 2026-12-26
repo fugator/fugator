@@ -128,6 +128,16 @@ fn a_delay_goes_on_with_what_it_holds() {
     }
 }
 
+/// NATIVE-06: it may stand in every element of a long list; each holds only its own.
+#[test]
+fn each_of_many_elements_has_its_own() {
+    let listed = |element: &str| {
+        let of = format!("(for-each [k (range 6000)] {element})");
+        values(&over_ticks(&format!("(last {of})")))
+    };
+    assert_eq!(listed("(delay k 0.05)"), listed("k"));
+}
+
 /// What a signature says beside the name: the parameters, the type that it gives, and how a call may be wrong or right.
 const SIGNATURES: &[(&str, &[&str])] = &[
     (
@@ -201,6 +211,34 @@ fn it_is_called_like_a_defop() {
     }
 }
 
+/// DEFOP-32, NATIVE-23: a `defnative` is a step of a chain as little as a `defop` is, whatever stands in it.
+#[test]
+fn it_is_no_step_of_a_chain() {
+    for form in [
+        "",
+        "f [(x Float)] -> Float",
+        "f [(x Float)] -> Float :crate \"a\" :symbol \"f\"",
+        "f [(x Float)] -> Float :crate \"a\" :symbol",
+    ] {
+        for place in [
+            "(|> 1.0 STEP)",
+            "(let [y 2.0] (|> y STEP (+ 1.0)))",
+            "(let [f (fn [x] (|> x STEP))] (f 1.0))",
+        ] {
+            let with = |form: &str| found(&place.replace("STEP", form));
+            let defop = match form {
+                "" => "(defop)",
+                _ => "(defop f [(x Float)] -> Float x)",
+            };
+            assert_eq!(
+                with(&format!("(defnative {form})")),
+                with(defop),
+                "{place}: {form}"
+            );
+        }
+    }
+}
+
 /// NATIVE-37, ADR-0010: a program with one has no value, also where nothing calls it; and no options, however
 /// they are written, end the engine.
 #[test]
@@ -234,5 +272,26 @@ fn the_code_of_another_language_does_not_run() {
                 }
             }
         }
+    }
+}
+
+/// LET-08, NATIVE-23: the word is no core form. Where a program names something else with it, a part of a case, a field, a
+/// port, a parameter or what a `let` binds, it says what it says with any other word.
+#[test]
+fn its_word_names_something_else_like_any_other() {
+    for text in [
+        "(defenum E (A) (B (WORD Int)))\n(match (B 1) ((A) 0) ((B WORD) (+ WORD 1)))",
+        "(defrecord R (WORD Int))\n(let [r (R :WORD 1)] (+ r.WORD 1))",
+        "(defisland i :tick 60 :out [(x Int :init 0) (WORD Int :init 0)] (send 1 -> x))\n(port i x)",
+        "(defop f [(WORD Float)] -> Float (+ WORD 1.0))\n(f 2.0)",
+        "(let [WORD (fn [x] (+ x 1))] (WORD 2))",
+        "(let [[WORD n] (pair 1 2)] (+ WORD n))",
+        "(for-each [WORD [1 2]] (+ WORD 1))",
+        "(definterface I [t] (m [(x t)] -> Int))\n(instance I Int (m [WORD] (+ WORD 1)))\n(m 2)",
+        "(defop f [(x (WORD))] -> Float 1.0)\n1",
+        "(let [WORD] (WORD))",
+    ] {
+        let of = |word: &str| answer(&text.replace("WORD", word));
+        assert_eq!(of("defnative"), of("wort"), "{text}");
     }
 }

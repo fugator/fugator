@@ -103,7 +103,7 @@ use crate::leaf::{self, Kind};
 use crate::library::{Generic, Input, Noise, Vector, case_of_a_note};
 use crate::medium::Look;
 use crate::module::{self, Modules};
-use crate::native::{CODE, Native};
+use crate::native::{CODE, DEFNATIVE, Native};
 use crate::op::Op;
 use crate::part;
 use crate::port::Outside;
@@ -1070,6 +1070,8 @@ struct Context {
     rests: bool,
     /// Whether one is around that may rest, or one in which state begins anew: a step, or a branch in one.
     is_in_a_branch: bool,
+    /// The same, but for the later cases of a `cond`, which are none (COND-03).
+    is_in_an_own_branch: bool,
 }
 
 enum Step {
@@ -1298,7 +1300,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 return self.children(node, &children[1..], context);
             }
             // No definition hides `defnative`: it is no name of the library and none that kern 1.3 names (DEFOP-08).
-            if head == "defnative" {
+            if head == DEFNATIVE {
                 self.out.natives.push(node);
                 return self.apart(node, &[], context);
             }

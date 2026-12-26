@@ -109,6 +109,7 @@ use civil::Setting;
 use column::Names;
 use kernel::{Blocks, By};
 use medium::Medium;
+use native::DEFNATIVE;
 use port::{Position, Post};
 use read::{Item, Tree, apart};
 use session::Version;
@@ -754,6 +755,20 @@ fn read_as_far(text: &str) -> Result<Result<read::Tree<'_>, Finding>, &'static s
     }
 }
 
+/// The tree of a program with its rewrites written out, what its names mean and what is found in it, or the reason to
+/// stop. It may be a version among others.
+fn checked<'a>(
+    tree: read::Tree<'a>,
+    modules: &'a module::Modules,
+    size: Size,
+    are_many: bool,
+) -> Result<(read::Tree<'a>, scope::Scoped, check::Checked), &'static str> {
+    let (tree, mut scoped) = resolved(tree, modules, size)?;
+    scoped.versions = are_many;
+    let (scoped, checked) = check::check(&tree, modules, scoped);
+    Ok((tree, scoped, checked))
+}
+
 /// A program resolved and checked, or the reason to stop. Where it is a version among others, `names`
 /// holds the names of the types of those before it, as values go from one to the next.
 fn version<'b>(
@@ -764,22 +779,29 @@ fn version<'b>(
     names: Option<&mut Vec<Rc<Names>>>,
 ) -> Result<Version<'b>, Stopped> {
     let written = program.tree(read);
-    let checked = |tree| -> Result<_, &'static str> {
-        let (tree, mut scoped) = resolved(tree, &program.modules, size)?;
-        scoped.versions = names.is_some();
-        let (scoped, checked) = check::check(&tree, &program.modules, scoped);
-        Ok((tree, scoped, checked))
-    };
-    let (tree, mut scoped, mut found) = checked(program.tree(read))?;
-    if let (Some(node), None) = (found.misread, found.unstated) {
+    let are_many = names.is_some();
+    let of_the_program = program.tree(read);
+    let (tree, mut scoped, mut found) = checked(of_the_program, &program.modules, size, are_many)?;
+    let natives = module::natives_to_the_model(read);
+    if found.unstated.is_none() && (found.misread.is_some() || !natives.is_empty()) {
         // It matters only where the model finds something else.
-        let (.., misread) = checked(program.tree(read).misread())?;
-        if misread.unstated.is_some() || misread.findings != found.findings {
-            scoped.stops_at(node, part::FAULT);
-            found.unstated = Some(part::FAULT);
-        } else if misread.typed != found.typed {
-            scoped.stops_at(node, part::FAULT);
-            found.open.get_or_insert(part::FAULT);
+        let as_the_model = read.natives_written_out(&natives);
+        let program = module::read(text, &as_the_model, None)?;
+        let of_the_program = program.tree(&as_the_model).misread();
+        let (.., misread) = checked(of_the_program, &program.modules, size, are_many)?;
+        let differs = misread.unstated.is_some() || misread.findings != found.findings;
+        if differs || misread.typed != found.typed {
+            let lines: HashSet<u32> = natives.iter().map(|&of| read.nodes()[of].line).collect();
+            let is_one = |&node: &usize| {
+                tree.head(node) == Some(DEFNATIVE) && lines.contains(&tree.nodes()[node].line)
+            };
+            let node = found.misread.or_else(|| (0..tree.size()).find(is_one));
+            node.into_iter()
+                .for_each(|node| scoped.stops_at(node, part::FAULT));
+            match differs {
+                true => found.unstated = Some(part::FAULT),
+                false => _ = found.open.get_or_insert(part::FAULT),
+            }
         }
     }
     let checked = found;

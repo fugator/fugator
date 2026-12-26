@@ -1,6 +1,6 @@
 //! Native operators (`89-native`): the foreign code of one that a `defnative` declares.
 
-use super::{Context, Role, Walk};
+use super::{Context, Hole, Role, Walk};
 use crate::native::Native;
 use crate::part;
 
@@ -10,7 +10,12 @@ impl Walk<'_, '_> {
     /// stops at the name of the operator.
     pub(super) fn native_code(&mut self, node: usize, children: &[usize], context: Context) {
         let Ok(of) = Native::read(self.tree, &children[1..]) else {
-            unreachable!("a definition that is not written as one is not read")
+            // A definition that is not written as one is not read. This one stands in a chain that is wrong (DEFOP-32).
+            self.out.roles[node] = Role::Hole {
+                args: Vec::new(),
+                of: Hole::Anything,
+            };
+            return self.children(node, &[], context);
         };
         self.out.roles[node] = Role::Native(of);
         if of.state {

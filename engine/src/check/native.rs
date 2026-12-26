@@ -5,12 +5,12 @@
 use std::collections::{HashSet, VecDeque};
 
 use super::Checker;
-use super::types::{Name, Type};
+use super::types::{Name, Type, Types};
 use crate::calls::LARGE;
 use crate::island::Island;
 use crate::native::Native;
 use crate::part::FAULT;
-use crate::scope::{Role, Scoped};
+use crate::scope::{Defop, Role, Scoped};
 
 /// How many operators the engine enters on its way to native code before it stops.
 const MOST_ENTERED: usize = 1 << 16;
@@ -70,24 +70,57 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// Whether the code here is that of this operator. A native operator in a chain that is written wrong declares nothing
+    /// (DEFOP-32), but in the body of an operator the model takes its code for that of this one (#876).
+    fn is_the_code_of(&self, code: usize, defop: usize) -> bool {
+        self.tree.parent(code) == Some(self.scoped.defops[defop].node)
+    }
+
     /// E-NATIV-02 at the definition where the signature names a raster and the code computes on the CPU (NATIVE-48), or
     /// where it computes on the GPU and something that it gives lies on the CPU (NATIVE-49).
     fn signature_of_a_native(&mut self, code: usize, of: Native) {
         let scoped = self.scoped;
-        let defop = scoped.defop_around(code).expect("it is the body of one");
-        let defop = &scoped.defops[defop];
-        let result = self.declared(&defop.result);
-        let is_wrong = match of.on_the_gpu {
-            true => self.lies_on_the_cpu(result),
-            false => {
-                let types = defop.types.iter().map(|of| self.declared(of));
-                let types: Vec<Type> = types.chain([result]).collect();
-                types.into_iter().any(|of| self.holds_a_raster(of))
-            }
-        };
-        if is_wrong {
-            self.found_there("E-NATIV-02", self.line(defop.node));
+        let defops = scoped.defops.iter().enumerate().filter(|(_, defop)| {
+            let is_around = (defop.node..scoped.ends[defop.node]).contains(&code);
+            is_around && self.tree.head(defop.node) == Some("defop")
+        });
+        let (mut by_the_rules, mut by_the_model) = (0, 0);
+        for (number, defop) in defops.collect::<Vec<_>>() {
+            let [is_wrong, to_the_model] = match self.is_a_wrong_signature(defop, of) {
+                Ok(is_wrong) => is_wrong,
+                Err(reason) => {
+                    self.unstated.get_or_insert(reason);
+                    return;
+                }
+            };
+            by_the_rules += usize::from(is_wrong && self.is_the_code_of(code, number));
+            by_the_model += usize::from(to_the_model);
         }
+        if by_the_rules != by_the_model {
+            self.unstated.get_or_insert(FAULT);
+        } else if by_the_rules > 0 {
+            self.found_there("E-NATIV-02", self.line(code));
+        }
+    }
+
+    /// Whether this is no signature of an operator with such code, by the rules and to the model.
+    fn is_a_wrong_signature(
+        &mut self,
+        defop: &Defop,
+        of: Native,
+    ) -> Result<[bool; 2], &'static str> {
+        let result = self.declared(&defop.result);
+        if of.on_the_gpu {
+            let lies = self.lies_on_the_cpu(result);
+            return Ok([lies, lies && self.seems_to_lie_on_the_cpu(result)?]);
+        }
+        let types = defop.types.iter().map(|of| self.declared(of));
+        let types: Vec<Type> = types.chain([result]).collect();
+        let is_a_raster = |types: &Types, of: Type| matches!(types.name(of), Some(Name::Raster(_)));
+        // The model does not see one that a function in it takes or gives (#876).
+        let each = types.into_iter();
+        let each = each.map(|of| [self.holds_a_raster(of), self.carries(of, is_a_raster)]);
+        Ok(each.fold([false; 2], |all, of| [all[0] || of[0], all[1] || of[1]]))
     }
 
     /// Whether something that a value of this type holds lies on the CPU: the value itself where it has no parts, or one of
@@ -95,18 +128,47 @@ impl Checker<'_, '_> {
     fn lies_on_the_cpu(&mut self, of: Type) -> bool {
         let (mut todo, mut met) = (vec![of], HashSet::new());
         while let Some(of) = todo.pop() {
-            let parts = match self.types.name(of) {
-                None | Some(Name::Any | Name::Rigid(_) | Name::Raster(_) | Name::Pool) => continue,
-                Some(Name::Defined(number)) if !met.insert(number) => continue,
-                Some(Name::Defined(_)) => self.parts_of(of).unwrap_or_default(),
-                Some(_) => self.types.args(of).to_vec(),
-            };
-            if parts.is_empty() {
-                return true;
+            match self.types.name(of) {
+                Some(Name::Defined(number)) if !met.insert(number) => {}
+                Some(_) => match self.parts_on_a_side(of) {
+                    Some(parts) if parts.is_empty() => return true,
+                    parts => todo.extend(parts.unwrap_or_default()),
+                },
+                None => {}
             }
-            todo.extend(parts);
         }
         false
+    }
+
+    /// Whether the model finds one, too. It does not look into a type that lies in one of the same name, such as a list of
+    /// lists (#876). Or the reason to stop: more ways into the type than the engine follows.
+    fn seems_to_lie_on_the_cpu(&mut self, of: Type) -> Result<bool, &'static str> {
+        let mut todo = VecDeque::from([(of, Vec::new())]);
+        let mut left = MOST_ENTERED;
+        while let Some((of, around)) = todo.pop_front() {
+            left = left.checked_sub(1).ok_or(LARGE)?;
+            let Some(name) = self.types.name(of).filter(|name| !around.contains(name)) else {
+                continue;
+            };
+            let Some(parts) = self.parts_on_a_side(of) else {
+                continue;
+            };
+            if parts.is_empty() {
+                return Ok(true);
+            }
+            let around: Vec<Name> = around.into_iter().chain([name]).collect();
+            todo.extend(parts.into_iter().map(|of| (of, around.clone())));
+        }
+        Ok(false)
+    }
+
+    /// The types of the parts of such a value; none where nothing of it lies on the CPU for sure.
+    fn parts_on_a_side(&mut self, of: Type) -> Option<Vec<Type>> {
+        match self.types.name(of)? {
+            Name::Any | Name::Rigid(_) | Name::Raster(_) | Name::Pool => None,
+            Name::Defined(_) => Some(self.parts_of(of).unwrap_or_default()),
+            _ => Some(self.types.args(of).to_vec()),
+        }
     }
 
     /// The findings in an island: one for each call and each bare name in it that leads to a native operator that is as one
@@ -115,21 +177,31 @@ impl Checker<'_, '_> {
         let scoped = self.scoped;
         for Asked { code, is_wrong } in asked {
             let wrong = natives.iter().filter(|(_, of)| is_wrong(*of));
-            let wrong: Vec<usize> = wrong
-                .map(|&(node, _)| self.tree.parent(node).expect("the body of an operator"))
-                .collect();
-            if wrong.is_empty() {
+            let around = wrong.filter_map(|&(node, _)| Some((node, scoped.defop_around(node)?)));
+            let node_of = |(_, of): (usize, usize)| scoped.defops[of].node;
+            let (wrong, no_code): (Vec<_>, Vec<_>) =
+                around.partition(|&(node, of)| self.is_the_code_of(node, of));
+            let [wrong, no_code] =
+                [wrong, no_code].map(|of| -> Vec<usize> { of.into_iter().map(node_of).collect() });
+            if wrong.is_empty() && no_code.is_empty() {
                 continue;
             }
             for node in island.node..scoped.ends[island.node] {
-                match self.leads_to_one(node, &wrong) {
-                    Ok(true) => self.found_there(code, self.line(node)),
-                    Ok(false) => {}
-                    Err(reason) => {
-                        self.unstated.get_or_insert(reason);
-                        return;
+                let reason = match self.leads_to_one(node, &wrong) {
+                    Ok(true) => {
+                        self.found_there(code, self.line(node));
+                        continue;
                     }
-                }
+                    Ok(false) if no_code.is_empty() => continue,
+                    Ok(false) => match self.leads_to_one(node, &no_code) {
+                        Ok(false) => continue,
+                        Ok(true) => FAULT,
+                        Err(reason) => reason,
+                    },
+                    Err(reason) => reason,
+                };
+                self.unstated.get_or_insert(reason);
+                return;
             }
         }
     }
