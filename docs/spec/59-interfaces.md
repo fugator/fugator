@@ -844,13 +844,13 @@ def instances_taken(path, trees):
 
 class Called(str):
     """The step AT from the place of a function into its body, for a call that has the function as a value. It is the same
-    step to everyone who asks for a place; only it knows the place of that call."""
+    step to everyone who asks for a place; only it knows the place of the function and that of the call."""
 
 
 def into_body(function, call):
     """The place in the run of the body of the function at this place, at this call."""
     step = Called(AT)
-    step.call = call
+    step.function, step.call = function, call
     return function + (step,)
 
 
@@ -858,8 +858,8 @@ def place_beside(path, place):
     """The place in the run of what stands at this written place in the body the path lies in: of the program, of a defop or
     of a method; from the body of a fn also what stands around the fn."""
     around = path[:len(path) - len(written(path))]
-    if around and isinstance(around[-1], Called) and not lies_in(place, written(around[:-1])):
-        return place_beside(around[:-1], place)
+    if around and isinstance(around[-1], Called) and not lies_in(place, written(around[-1].function)):
+        return place_beside(around[-1].function, place)
     return around + place
 
 

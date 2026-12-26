@@ -1063,7 +1063,7 @@ def call_around(p, form):
     """The call through which this place of the run lies in the body of this defop, this method or this fn; nothing for main."""
     around = p[:len(p) - len(written(p))]
     if around and isinstance(around[-1], Called):
-        return around[-1].call if written(around[:-1]) == form else call_around(around[:-1], form)
+        return around[-1].call if written(around[-1].function) == form else call_around(around[-1].function, form)
     return around[:-1]
 
 
