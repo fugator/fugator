@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use super::collections::is_of_collections;
 use super::matching::{branches_of_a_match, fading_of};
 use super::names::circles;
+use super::rates::something_ticks;
 use super::{GpuBody, Hole, MANY_FINDINGS, Role, Scoped, TOP_LEVEL_FORMS};
 use crate::check::Ways;
 use crate::civil;
@@ -677,23 +678,19 @@ impl<'x, 'a> Small<'x, 'a> {
 
     /// Whether it matters that the model follows a name that two definitions define to the first `defop` of that name, or
     /// to the methods of that name in all instances: no rule says to which one it leads (TYPE-33). So it does where a
-    /// GPU body may run it, and where a call of it is not small.
+    /// GPU body may run it, and where a call of it is not small and something asks that: what runs in every tick
+    /// (INCR-28), or what stands for an element (COLL-56).
     pub(crate) fn follows_one_of_two(&self) -> bool {
-        let is_met = |node: usize| {
-            let word = self.tree.children(node).first().copied().unwrap_or(node);
-            let name = self.tree.leaf(word).map(module::without_fields);
-            let forms = self.out.defops.iter().map(|of| of.node);
-            let mut forms = forms.filter(|&form| {
-                let word = self
-                    .tree
-                    .children(form)
-                    .get(usize::from(self.tree.head(form) == Some("defop")));
-                word.and_then(|&word| self.tree.leaf(word)) == name
-            });
-            forms.any(|form| !self.bodies.is_empty() || self.is_large(form) != Ok(false))
+        let is_keyed = |role: &Role| matches!(role, Role::ForEach { key: Some(_), .. });
+        let asks = something_ticks(self) || self.out.roles.iter().any(is_keyed);
+        let is_met = |of: usize| {
+            let form = self.out.defops[of].node;
+            !self.bodies.is_empty() || asks && self.is_large(form) != Ok(false)
         };
-        let two = self.out.of_holes.iter().filter(|&(_, &has_two)| has_two);
-        two.into_iter().any(|(&node, _)| is_met(node))
+        let nodes = 0..self.out.roles.len();
+        nodes
+            .flat_map(|node| self.out.followed_by_the_model(node))
+            .any(|&of| is_met(of))
     }
 
     /// Whether a call of this operator or method is not small.

@@ -1784,6 +1784,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         let numbers: Vec<Option<u32>> = numbers.collect();
         let cells: Vec<Type> = self.cells.iter().map(|of| of.own).collect();
         let cells: Vec<Type> = cells.into_iter().map(|of| self.types.closed(of)).collect();
+        let mixed = self.open_where_it_mixes();
         self.give_up_with_calls(free);
         self.raised_beside(0, &HashSet::new());
         let known: Vec<Type> = self.of.iter().chain(&self.own).copied().flatten().collect();
@@ -1817,6 +1818,10 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
         if has_two {
             self.unstated.get_or_insert(FAULT);
+        }
+        // An `Int` has no `Lerp`, but the model mixes one all the same, and a `Float` comes of it.
+        if open[0].iter().flatten().any(|of| mixed.contains(of)) {
+            self.leave_open(FAULT);
         }
         self.literals = literals;
         self.next.extend(beside_a_hole);

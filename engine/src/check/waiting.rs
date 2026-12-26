@@ -2,7 +2,7 @@
 //! once something has fixed a type, those that wait for it run in the order in which they came.
 
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::operators::Call;
@@ -10,7 +10,7 @@ use super::raster::ByRaster;
 use super::types::{Shape, Type, Types, UNIT};
 use super::{Checker, MISFIT};
 use crate::library::Generic;
-use crate::scope::{Dimensions, Geometry, Limited};
+use crate::scope::{Common, Dimensions, Geometry, Limited};
 
 /// A check that may have to wait for a type.
 #[derive(Clone)]
@@ -723,6 +723,22 @@ impl<'a> Checker<'_, 'a> {
                 tried.mixed.push(node);
             }
         }
+    }
+
+    /// What is open in the types of the values that are mixed, also of those that wait until theirs is known.
+    pub(super) fn open_where_it_mixes(&mut self) -> HashSet<u32> {
+        let lerp = self.scoped.common(Common::Lerp);
+        let waiting = self
+            .waiting
+            .checks
+            .values()
+            .filter_map(|(check, _)| match check {
+                Later::Needs { interface, of, .. } if *interface == lerp => Some(*of),
+                _ => None,
+            });
+        let mixed: Vec<Type> = self.mixed.values().copied().chain(waiting).collect();
+        let open = mixed.into_iter().flat_map(|of| self.types.open(of));
+        open.collect()
     }
 
     /// This step of a call is one of the own sign that is this form on the top level.

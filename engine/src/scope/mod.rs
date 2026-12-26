@@ -807,6 +807,8 @@ pub(crate) struct Scoped {
     /// The nodes where a definition that is like a hole is meant, and the calls of one, each with whether another
     /// definition has the name too (TYPE-33).
     of_holes: HashMap<usize, bool>,
+    /// For such a node the operators or methods to which the model follows it, where there is one.
+    followed: HashMap<usize, Vec<usize>>,
     /// Each form that stands for another tree: `cond`, `hold-when`, and `prev` with `:reset`. As long as there is one,
     /// nothing else here says anything ([`Tree::rewritten`]).
     pub(crate) rewrites: HashSet<usize>,
@@ -1039,6 +1041,17 @@ impl Scoped {
     /// Whether two definitions have the name of it (TYPE-33).
     pub(crate) fn has_two_definitions(&self, node: usize) -> bool {
         self.of_holes.get(&node) == Some(&true)
+    }
+
+    /// The operators or methods, by their number, to which the model follows the name of a definition that is like a hole
+    /// here; none where it follows it to none. No rule says that it leads there (TYPE-33, FIND-12).
+    pub(crate) fn followed_by_the_model(&self, node: usize) -> &[usize] {
+        self.followed.get(&node).map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether the model follows such a name anywhere.
+    pub(crate) fn is_one_followed_by_the_model(&self) -> bool {
+        !self.followed.is_empty()
     }
 
     /// Whether a `_` stands here that is a hole, or a call with one at its head (HOLE-01, HOLE-03).
@@ -1667,6 +1680,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 of_any_type: HashSet::new(),
                 holes: HashSet::new(),
                 of_holes: HashMap::new(),
+                followed: HashMap::new(),
                 rewrites: HashSet::new(),
                 misread: None,
                 chains: Vec::new(),
@@ -1752,6 +1766,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn after(mut self) -> Scoped {
         let (tree, modules) = (self.tree, self.modules);
         self.names_of_definitions();
+        self.what_the_model_follows();
         self.types_of_texels();
         self.circles();
         self.purity();

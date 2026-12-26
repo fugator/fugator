@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::Checker;
-use crate::scope::{Hole, Role};
+use crate::scope::Role;
 
 /// How many expressions the comparison looks at before it takes sizes for different.
 const MOST_LOOKED_AT: usize = 1 << 16;
@@ -70,6 +70,8 @@ struct Sizes<'c, 't, 'a> {
     used: HashMap<usize, usize>,
     /// For each operator the calls of it.
     calls: Vec<Vec<usize>>,
+    /// Where the name of a definition of the program is a value or the head of a call.
+    defined: HashSet<usize>,
     /// Whether what an operator gives may be something else at each of its calls.
     differing: Vec<bool>,
     looked_at: usize,
@@ -146,8 +148,6 @@ fn builds_a_value(role: &Role) -> bool {
             | Role::Case { .. }
             | Role::BareBuilder
             | Role::Is { case: Some(_), .. }
-            // Of one that is written wrong the text names it all the same.
-            | Role::Hole { of: Hole::Builder, .. }
     )
 }
 
@@ -172,6 +172,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
             bindings: bindings.map(|(k, binding)| (binding.name, k)).collect(),
             used: scoped.uses.iter().map(|of| (of.node, of.binding)).collect(),
             calls: calls_of(checker),
+            defined: scoped.defined.iter().copied().collect(),
             differing: scoped.reaching(|_, role| differs_by_its_place(role)),
             looked_at: 0,
         }
@@ -326,10 +327,15 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
                                 names.push(self.shown(k, given, seen));
                             }
                         } else if self.as_the_model {
-                            // What it gives is what is written, whatever that reads.
+                            // What it gives is what is written, whatever that reads, but not what a definition of the
+                            // program gives.
+                            names.extend(self.defined.contains(&k).then_some(Shown::Unsaid));
                         } else if is_unsaid(role) {
                             names.push(Shown::Unsaid);
-                        } else if builds_a_value(role) {
+                        } else if builds_a_value(role)
+                            // Of a definition that is written wrong the text names it all the same.
+                            || matches!(role, Role::Hole { .. }) && self.defined.contains(&k)
+                        {
                             names.push(Shown::Made);
                         }
                     }

@@ -602,6 +602,11 @@ fn ticks(small: &Small<'_, '_>, node: usize) -> bool {
     }
 }
 
+/// Whether anything in the program has another value in every tick.
+pub(super) fn something_ticks(small: &Small<'_, '_>) -> bool {
+    (0..small.out.roles.len()).any(|node| ticks(small, node))
+}
+
 /// What is not small and runs in every tick.
 #[derive(Default)]
 pub(crate) struct EveryTick {
@@ -617,7 +622,7 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> EveryTick {
     let mut found = EveryTick::default();
     let ticks = |node: usize| ticks(small, node);
     let mut nodes = 0..out.roles.len();
-    if !nodes.clone().any(ticks) {
+    if !something_ticks(small) {
         return found;
     }
     let program = Program::new(small);
