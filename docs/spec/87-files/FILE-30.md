@@ -60,7 +60,7 @@ TYPERS['count'] = typed_read(lambda node, t: INT, TYPERS['count'])
 def eval_count_of(before):
     """count: the pictures of a folder where its name stands there, else what it counted before (COLL-18)."""
     def evaluate_count(node, env, run):
-        if not is_name(node.items[1]) or node.items[1].text in env.values:
+        if not is_name(node.items[1]) or isinstance(node.items[1], OfLibrary) or node.items[1].text in env.values:
             return before(node, env, run)
         content = content_of(run.island, node.items[1].text)
         return 0 if content is None else len(pictures_in(content))

@@ -26,6 +26,10 @@ class Atom:
     path: tuple = ()
 
 
+class OfLibrary(Atom):
+    """A name that stood behind the prefix of a module of the library (MOD-21): no binding and no definition hides it (chapter 70)."""
+
+
 @dataclass(frozen=True)
 class Seq:
     open: str           # '(' or '[' or '{'

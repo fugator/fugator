@@ -5,7 +5,7 @@ title: "x/name meint name aus dem Modul mit :as x"
 status: decided
 decisions:
   - "[[ADR-0073]]"
-implementation: "`meaning` in [[70-modules]] schreibt `x/name` auf den Namen von `name` aus dem Modul unter `x` um"
+implementation: "`meaning` in [[70-modules]] schreibt `x/name` auf den Namen von `name` aus dem Modul unter `x` um; ist es eines der Bibliothek, als `OfLibrary` ([[10-reading]]), das nichts verdeckt"
 ---
 # MOD-21 x/name meint name aus dem Modul mit :as x
 
@@ -48,6 +48,68 @@ Nennt `:as` ein Modul der Bibliothek ([[LIB-01]]), meint `c/max` den Namen `max`
 (module haupt)
 (use core :as c)
 (c/glow 1.0)
+```
+
+Was im Programm `pi` oder `max` heißt, ändert daran nichts. Ein `let` und ein Parameter binden einen Namen ohne Vorsatz ([[MOD-24]]):
+
+```fuga clean value=3.1415927410125732
+(use core :as x)
+(let [pi 5] x/pi)
+```
+
+```fuga clean value=9
+(use core :as x)
+(let [max (fn [a b] 7)] (+ (max 1 2) (x/max 1 2)))
+```
+
+```fuga clean value=4.141592979431152
+(use core :as x)
+(defop f [(pi Int)] -> Float (+ x/pi (float pi)))
+(f 1)
+```
+
+Auch ein `prev` über einen solchen Namen liest nicht die Zelle des eigenen:
+
+```fuga clean open=time-values
+(use core :as x)
+(let [pi 5.0] (prev x/pi 1.0))
+```
+
+Und ein eigener `defop` verdeckt den Namen der Bibliothek, wie er ohne Vorsatz dasteht ([[DEFOP-08]]), nicht den mit Vorsatz, ob das Programm ein Modul hat oder mehrere:
+
+```fuga clean value=9
+(use core :as c)
+(defop max [(a Int) (b Int)] -> Int 7)
+(+ (max 1 2) (c/max 1 2))
+```
+
+```fuga clean value=9
+(module haupt)
+(use leer)
+(use core :as c)
+(defop max [(a Int) (b Int)] -> Int 7)
+(+ (max 1 2) (c/max 1 2))
+;; ---
+(module leer)
+(defop nichts [] -> Int 1)
+```
+
+Ein eigenes Rechenzeichen ist kein Name ([[SIGN-02]]); welches ein Aufruf meint, sagen die Typen seiner Werte ([[SIGN-05]]), auch mit Vorsatz:
+
+```fuga clean value=1.0
+(use core :as c)
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter)] -> Meter (Meter :wert 1.0))
+(let [m (Meter :wert 2.0) n (c/+ m m)] n.wert)
+```
+
+Eine eigene Methode verdeckt ihn so wenig wie ein `defop`:
+
+```fuga clean value=[7.0|2.0]
+(use core :as c)
+(definterface Glatt [t] (smooth [(x t) (d Float)] -> t))
+(instance Glatt Float (smooth [x d] 7.0))
+[(smooth 2.0 0.5) (c/smooth 2.0 0.5)]
 ```
 
 Auch eine Island, nach `port` und nach `:from` ([[MOD-14]]):

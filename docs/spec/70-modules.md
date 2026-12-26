@@ -28,6 +28,8 @@ Welchen Namen ein Wort meint, hängt an seiner Stelle im Aufruf, und in einer Ke
 
 Nicht umgeschrieben werden die Wörter, die keinen Namen eines Moduls nennen: das Feld eines Records oder eines Payloads, der Name einer Island, eines Ports, eines Controls und einer Deklaration, ein Ziel hinter `->` und alles in `module` und `use`. Ein Wort, das ein `let`, ein Parameter oder ein Muster bindet, schreibt der Leser im ganzen Modul gleich um; so bleibt die Bindung, was sie war ([[LET-08]]).
 
+Ein Wort mit dem Vorsatz eines Moduls der Bibliothek schreibt der Leser auf den Namen der Bibliothek um und merkt es ihm an (`OfLibrary` in [[10-reading]]): `x/pi` wird zu einem `pi`, das kein `let`, kein Parameter und kein `defop` des Programms verdeckt ([[MOD-21]]).
+
 ```python
 SEPARATOR = ';; ---'
 
@@ -422,7 +424,8 @@ def in_names(s, m, program, forced):
         new, code = meaning(first, s, m, program, len(program) > 1)
         if code is not None:
             forced.append((code, place, first, m))
-        return Atom(new + dot + rest, atom.line)
+        library = code is None and is_prefixed(first) and first.partition('/')[0] in s.library
+        return (OfLibrary if library else Atom)(new + dot + rest, atom.line)
 
     def keep(atom, place, target=False, sure=True):
         """An island or a declaration with a prefix: that of the module :as names (MOD-21), if :only does not leave it
@@ -435,9 +438,6 @@ def in_names(s, m, program, forced):
             return atom
         if u is not None and name in public(u, True):
             return Atom(name + dot + entry, atom.line)
-        if not sure and alias in s.library:
-            meant = rename(atom, place)                  # the name of the library, not the folder of this name; or one the module does not see
-            return meant if is_prefixed(meant.text) else Seq('(', (Atom('do', atom.line), meant), atom.line)
         if sure:
             forced.append(('E-NAME-07', place, atom.text, m))
         return atom

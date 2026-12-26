@@ -215,7 +215,7 @@ def reading_a_source(before):
     def scan_read_of_a_source(node, scope, owner, facts):
         head, (args, options) = node.items[0].text, call_parts(node) or (node.items[1:], None)
         named = bool(args) and is_name(args[0])
-        kind = kind_of(args[0].text, facts) if named else None
+        kind = kind_of(args[0].text, facts) if named and not isinstance(args[0], OfLibrary) else None
         well = named and options is not None and reads_well(head, kind, args, options)
         if before is not None and (not named or resolve(args[0], scope, owner).binding is not None
                                    or head == 'count' and kind is None):

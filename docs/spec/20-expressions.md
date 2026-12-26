@@ -249,7 +249,7 @@ def begins_with_name(node):
 def resolve(atom, scope, owner, in_prev=False):
     """Which binding a name means; the binding forms say how (chapter 30)."""
     name = atom.text.split('.')[0]                   # of a field path, the name before its first point (LET-07)
-    for lookup in LOOKUPS:
+    for lookup in () if isinstance(atom, OfLibrary) else LOOKUPS:
         found = lookup(name, scope, in_prev)
         if found is not None:
             return Use(name, atom.line, found[0], found[1], in_prev, owner, atom.path)
@@ -299,7 +299,7 @@ def facts_of(trees):
     return gather(trees)
 ```
 
-Ein Name kann gelten, ohne dass das Programm ihn bindet: die eingebauten Operatoren und Werte, die kern 1.3 beim Namen nennt, die Fälle `Ok`, `Err`, `Some` und `None` (kern 2 Nr. 4) und die Namen der Bibliothek. Bindet ein `let` denselben Namen, verdeckt die Bindung ihn im ganzen `let` ([[LET-08]]).
+Ein Name kann gelten, ohne dass das Programm ihn bindet: die eingebauten Operatoren und Werte, die kern 1.3 beim Namen nennt, die Fälle `Ok`, `Err`, `Some` und `None` (kern 2 Nr. 4) und die Namen der Bibliothek. Bindet ein `let` denselben Namen, verdeckt die Bindung ihn im ganzen `let` ([[LET-08]]). Einen Namen, der mit dem Vorsatz eines Moduls der Bibliothek dasteht, verdeckt nichts ([[MOD-21]], [[MOD-24]]); dem Baum sieht man ihn an (`OfLibrary` in [[10-reading]]).
 
 Am Kopf eines Aufrufs meint der Name einer der siebzehn Kernformen aus kern 1.1 immer die Form, denn kein Programm darf ihn binden ([[LET-10]]). Das Modell kennt sie alle. Jeder andere Kopf ist ein Name wie jeder andere, auch der Kopf einer Umschreibung wie `every` und ein eingebauter Name wie `entered?`, die das Modell als Form liest: Verdeckt ihn eine Bindung in Sicht, ist der Aufruf der Aufruf ihres Werts ([[LET-08]], [[LET-11]]).
 
@@ -938,9 +938,14 @@ def kept_in(cell, value, run):
     return value if isinstance(value, NoValue) else GUARD['kept'](cell, value, run)
 
 
-def form_here(head, env):
-    """Is the head of a call that of a form, which no binding hides?"""
-    return head in FORMS and (head in CORE_FORMS or head not in env.places)
+def bound(atom, env):
+    """Does a binding say what this name means here, of a field path the one before its first point?"""
+    return not isinstance(atom, OfLibrary) and atom.text.split('.')[0] in env.places
+
+
+def form_here(node, env):
+    """Is this the call of a form, which no binding hides?"""
+    return is_call(node) and node.items[0].text in FORMS and (node.items[0].text in CORE_FORMS or not bound(node.items[0], env))
 
 
 def unwritten(node):
@@ -968,7 +973,7 @@ def evaluate(node, env, run):
 
 def behind(part, node, env):
     """What stands behind the part of a call that has no value; nothing at a form of which it does not run then."""
-    if not isinstance(node, Seq) or is_call(node) and node.items[0].text in OWN_NEEDS and form_here(node.items[0].text, env):
+    if not isinstance(node, Seq) or is_call(node) and node.items[0].text in OWN_NEEDS and form_here(node, env):
         return ()
     k = next((k for k, item in enumerate(node.items) if item is part), len(node.items))
     return node.items[k + 1:]
@@ -991,13 +996,13 @@ def value_at(node, env, run):
     if is_blank(node) or is_call(node) and is_blank(node.items[0]):    # never a value (HOLE-01, HOLE-03)
         raise Missing(HOLE, None if is_blank(node) else node.items[0])
     head = node.items[0].text if is_call(node) else ''
-    if head in IN_TEXT and head not in env.places and unwritten(node) or (UNWRITTEN, written(node.path)) in run.types:    # nothing in it runs (HOLE-05)
+    if head in IN_TEXT and not bound(node.items[0], env) and unwritten(node) or (UNWRITTEN, written(node.path)) in run.types:    # nothing in it runs (HOLE-05)
         raise Missing(HOLE, node)
     if is_name(node) or begins_with_name(node):
         value = value_of_name(node, env, False, run)
-    elif form_here(head, env):
+    elif form_here(node, env):
         value = FORMS[head](node, env, run)
-    elif head.split('.')[0] in env.places:
+    elif head and bound(node.items[0], env):
         called = value_of_name(node.items[0], env, True, run)
         # Python counts a call of an object among its C calls, which 1000 calls inside each other exceed (PURE-59)
         value = called.__call__([tried(evaluate, a, env, run) if k in getattr(called, 'unread', ()) else evaluate(a, env, run)
@@ -1012,7 +1017,7 @@ def value_at(node, env, run):
 def value_of_name(node, env, called, run):
     """The value of a name, or of a field path after it, at the place where it stands."""
     name, *path = node.text.split('.')
-    if name in env.values:
+    if name in env.values and not isinstance(node, OfLibrary):
         value = env.values[name]
     else:                                                 # a name the language gives and no let binds
         assert name in NAMES, f'{name} has no value here; the checker must reject this or stop'
