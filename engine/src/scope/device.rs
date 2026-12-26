@@ -771,7 +771,9 @@ impl<'a> Walk<'_, 'a> {
                 if has_a_start {
                     of.starts.push(k);
                 }
-                let is_given = given.contains(&(index, k)) || entry.fallback.is_some();
+                // What a lamp falls back to has its type (FALLBACK-11).
+                let falls_back = entry.fallback.is_some() && device::is_a_lamp(self.tree, entry);
+                let is_given = given.contains(&(index, k)) || falls_back;
                 let is_used = is_read || has_a_start || is_given;
                 // What the device delivers there has the type, too.
                 let declared = match (is_used, fits[k]) {
