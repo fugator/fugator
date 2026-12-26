@@ -288,8 +288,8 @@ impl Walk<'_, '_, '_> {
                 how: How::Filtered,
             };
             let (values, first, length) = lists.piece(lane);
-            for k in first..first + length {
-                elements[k] = self.after_a_swap((at, lane), "", (values, k), begun)?;
+            for (k, other) in elements.iter_mut().enumerate().skip(first).take(length) {
+                *other = self.after_a_swap((at, lane), "", (values, k), begun)?;
             }
         }
         if elements.iter().any(Option::is_some) {
