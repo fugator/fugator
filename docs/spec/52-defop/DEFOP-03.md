@@ -111,16 +111,19 @@ True
 
 ## Modell
 
-Die Instanz ist der `defop`, an den Ort seines Aufrufs gelegt ([[20-expressions]], `AT`). Jede Zelle in ihrem Körper liegt deshalb in ihr, die eines Parameters an ihrem Ort. Nur ein Aufruf im Körper einer Instanz desselben `defop` rechnet am Ort dieser Instanz weiter: Er ist Rekursion und hält nichts ([[PURE-29]]), und tausend ineinander lägen sonst an einem Ort aus tausend Teilen.
+Die Instanz ist der `defop`, an den Ort seines Aufrufs gelegt ([[20-expressions]], `AT`). Jede Zelle in ihrem Körper liegt deshalb in ihr, die eines Parameters an ihrem Ort. Nur ein Aufruf im Körper einer Instanz desselben `defop` rechnet am Ort dieser Instanz weiter: Er ist Rekursion und hält nichts ([[PURE-29]]), und tausend ineinander lägen sonst an einem Ort aus tausend Teilen. Den Weg dorthin vergisst sie darum nicht: Der Schritt in sie kennt ihren Aufruf (`Again` in [[20-expressions]]), denn nach dem Weg fragen die Aufrufstelle ([[RAND-02]]) und der Typ, der dort für eine Typvariable steht ([[IFACE-11]]).
 
 ```python
 def instance(definition, call):
     """The defop as it computes at one call: the same tree, placed under the call. A call in the body of an instance of the
     same defop is recursion and holds nothing (PURE-29), so it computes at the place of that instance: a way of 1000 calls
-    would be copied 1000 times (PURE-30)."""
-    own, way = (AT,) + definition.path, call.path
+    would be copied 1000 times (PURE-30). The step into it keeps the call, for the way to it is longer than its place."""
+    own, way, step = (AT,) + definition.path, call.path, AT
     outer = next((way[:i] for i in range(len(way)) if way[i:i + len(own)] == own), way)
-    return placed(definition, outer + own)
+    if outer != way:
+        step = Again(AT)
+        step.call = way
+    return placed(definition, outer + (step,) + definition.path)
 
 
 def parameters(inst, args, env, run):
