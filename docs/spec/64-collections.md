@@ -480,7 +480,7 @@ Ein Keyword ist an diesen Angaben ein Wert wie jeder andere ([[TYPE-19]]), ebens
 
 ## Was der Text über eine Sammlung zeigt
 
-Für einige Regeln muss der Prüfer wissen, was für eine Sammlung an einer Stelle steht und wie lang sie ist, bevor das Programm läuft. Er sieht es nur, wo der Text es zeigt: an einer Liste in eckigen Klammern oder aus `list` oder `iterate-all`, an `range` und `bounded`, die eine `Seq` liefern ([[COLL-06]]), an einem Pool, an einem Namen, den ein `let` an so etwas bindet, und an `for-each`, `filter`, `append`, `prev`, `if` und `let`, die die Art weitergeben ([[EACH-03]], [[COLL-08]], [[COLL-09]]). Ein `for-each` gibt die Art seiner ersten Sammlung nur weiter, wo der Prüfer sieht, dass sein Körper nicht den Typ `Unit` hat ([[LET-12]]); sonst ist er keine Sammlung, oder der Prüfer weiß es nicht ([[EFFECT-05]]). Ein `if` kann zwei Arten haben, eine je Zweig; eine Art hat die Sammlung dort nur, wenn beide Zweige dieselbe zeigen. Wo der Text es nicht zeigt, etwa an einem Parameter, nimmt der Prüfer den Typ der Sammlung ([[54-types]]): Ein Pool hat den Typ `Pool`, eine Liste und eine `Seq` haben beide den Typ einer Liste ([[COLL-06]]). Am Typ `Pool` ist es ein Pool, am Typ einer Liste eine Liste; ob dort eine `Seq` ankommt, leitet er aus dem Programm ab ([[COLL-69]], Abschnitt „Wo eine `Seq` ankommt“). Eine Länge kennt der Prüfer, wo der Text sie hinschreibt ([[COLL-66]]), und nach einem `for-each` darüber ([[COLL-67]]).
+Für einige Regeln muss der Prüfer wissen, was für eine Sammlung an einer Stelle steht und wie lang sie ist, bevor das Programm läuft. Er sieht es nur, wo der Text es zeigt: an einer Liste in eckigen Klammern oder aus `list` oder `iterate-all`, an `range` und `bounded`, die eine `Seq` liefern ([[COLL-06]]), an einem Pool, an einem Namen, den ein `let` an so etwas bindet, und an `for-each`, `filter`, `append`, `prev`, `if` und `let`, die die Art weitergeben ([[EACH-03]], [[COLL-08]], [[COLL-09]]). Ein `for-each` gibt die Art seiner ersten Sammlung nur weiter, wo der Prüfer sieht, dass sein Körper nicht den Typ `Unit` hat ([[LET-12]]); sonst ist er keine Sammlung, oder der Prüfer weiß es nicht ([[EFFECT-05]]). Ein `if` kann zwei Arten haben, eine je Zweig; eine Art hat die Sammlung dort nur, wenn beide Zweige dieselbe zeigen. Ein `prev` gibt die Art seines Startwerts; zeigt der Text, dass er einen Pool der anderen Seite schreibt, hält das Modell an ([[NR-247]]), und wo der Text es nicht zeigt, erst in dem Tick, in dem der `prev` ihn liest. Wo der Text es nicht zeigt, etwa an einem Parameter, nimmt der Prüfer den Typ der Sammlung ([[54-types]]): Ein Pool hat den Typ `Pool`, eine Liste und eine `Seq` haben beide den Typ einer Liste ([[COLL-06]]). Am Typ `Pool` ist es ein Pool, am Typ einer Liste eine Liste; ob dort eine `Seq` ankommt, leitet er aus dem Programm ab ([[COLL-69]], Abschnitt „Wo eine `Seq` ankommt“). Eine Länge kennt der Prüfer, wo der Text sie hinschreibt ([[COLL-66]]), und nach einem `for-each` darüber ([[COLL-67]]).
 
 Zeigen beide Zweige eines `if` eine Liste, ist das Ziel eines `append` eine Liste, auch wo das Programm anderswo mit `range` eine `Seq` bildet:
 
@@ -528,17 +528,17 @@ def nobody_knows(node, facts):
 
 
 POOLS = {'pool', 'gpu-pool', 'either-pool'}
+SIDES = {'pool', 'gpu-pool'}
 
 
-def kinds_of(node, facts, seen={}):
+def kinds_of(node, facts, seen=()):
     """The kinds a collection here may have, 'list', 'seq', 'pool', 'gpu-pool' or, beside a hole behind :domain, 'either-pool', as
-    far as the text shows them; None where it does not, and nothing where each may come (nobody_knows). seen gives the
-    kinds of the places that a circle leads back to."""
+    far as the text shows them; None where it does not, and nothing where each may come (nobody_knows)."""
     if node.path in seen:
-        return seen[node.path]
+        return {None}
     if nobody_knows(node, facts):
         return set()
-    seen = {**seen, node.path: {None}}
+    seen += (node.path,)
     if isinstance(node, Seq) and node.open == '[':
         return {'list'}
     if is_name(node):
@@ -563,7 +563,7 @@ def kinds_of(node, facts, seen={}):
         return kinds_of(args[0], facts, seen) or ({'list'} if head == 'append' else set())      # to a Seq nothing is appended (COLL-65)
     if head == 'prev' and len(args) == 2:
         begins = {'list' if k == 'seq' else k for k in kinds_of(args[1], facts, seen)}
-        return begins | (kinds_of(args[0], facts, dict.fromkeys((*seen, node.path), begins)) if begins & POOLS else set())
+        return begins | (kinds_of(args[0], facts, seen) & SIDES if begins & SIDES else set())      # what it writes may lie on the other (NR-247)
     if head == 'if':
         return set().union(*(kinds_of(b, facts, seen) for b in args[1:]))
     if head == 'let':
@@ -599,17 +599,38 @@ POOL_KINDS.append(pool_domain)
 
 
 def on_one_side(original):
-    """The type of a prev as before. The model stops where its start value lies on one side and what it writes can lie on
-    the other (NR-247)."""
+    """The type of a prev as before. The model stops where the text shows that its start value lies on one side and that what it
+    writes can lie on the other (NR-247)."""
     def typed(node, t):
-        begins, kinds = kinds_of(node.items[2], t.facts), kinds_of(node, t.facts)
-        if len(begins) == 1 and {'pool', 'gpu-pool'} <= kinds:
+        if len(kinds_of(node.items[2], t.facts)) == 1 and SIDES <= kinds_of(node, t.facts):
             leave_open(t.facts, 'NR-247', f'der Pool im prev in Zeile {node.line} wechselt zwischen CPU und GPU')
         return original(node, t)
     return typed
 
 
 TYPERS['prev'] = on_one_side(TYPERS['prev'])
+
+
+def contents(value):
+    """A value and everything in it: what stands in a list, what a case carries, what a retain keeps."""
+    yield value
+    for part in value if isinstance(value, tuple) else getattr(value, '__dict__', {}).values():
+        yield from contents(part)
+
+
+def staying_on_its_side(original):
+    """The value of a prev as before. The model stops where a pool in it lies on another side than in the start value, which the
+    text does not always show (NR-247)."""
+    def eval_prev(node, env, run):
+        value = original(node, env, run)
+        held, begun = ([v.gpu for v in contents(x) if isinstance(v, Pool)] for x in (value, tried(evaluate, node.items[2], env, run)))
+        if any(a != b for a, b in zip(held, begun)):
+            open_question('NR-247', f'der Pool im prev in Zeile {node.line} wechselt zwischen CPU und GPU')
+        return value
+    return eval_prev
+
+
+FORMS['prev'] = staying_on_its_side(FORMS['prev'])
 
 
 def fixed_length(node, facts, seen=(), unknown=None, lone=math.inf):

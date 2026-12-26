@@ -344,13 +344,6 @@ Was gilt, wenn ein Pool den Ort wechselt, sagt [[SWAP-65]].
 UNTRACED = '?'                        # begins what traced writes where the model does not follow a value further
 
 
-def contents(value):
-    """A value and everything in it: what stands in a list, what a case carries, what a retain keeps."""
-    yield value
-    for part in value if isinstance(value, tuple) else getattr(value, '__dict__', {}).values():
-        yield from contents(part)
-
-
 def given_in(b, calls, side):
     """What gives a name its value in an instance, and the calls around that: what its let binds it to, or what the
     innermost call hands the parameter; None where the model follows it no further."""
