@@ -882,8 +882,8 @@ pub(crate) struct Scoped {
     /// For each node whether it stands in a body that is written to compute on the GPU, or may; empty where there is
     /// none.
     may_be_on_the_gpu: Vec<bool>,
-    /// Each `prev` that looks back at a name that no form of the program binds: its cell belongs to nothing
-    /// here.
+    /// Each `prev` that looks back at a name that no form of the program binds, whose cell belongs to nothing here, or at a
+    /// hole: it has no cell and gives its first value (HOLE-04).
     pub(crate) unbound: HashSet<usize>,
     /// For each `readback` with a `:scale`, the number behind it.
     pub(crate) scales: HashMap<usize, usize>,

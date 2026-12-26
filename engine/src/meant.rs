@@ -171,10 +171,13 @@ pub(crate) fn not_chosen(tree: &Tree<'_>, scoped: &Scoped) -> HashSet<usize> {
             .into_iter()
             .flatten();
         let call = tree.parent(node).filter(|&call| {
-            matches!(
+            let is_at_the_head = matches!(
                 &tree.nodes()[call].item,
                 Item::Seq { bracket: Bracket::Round, children } if children[0] == node
-            )
+            );
+            // There it is the pattern.
+            is_at_the_head
+                && !matches!(scoped.roles[call], Role::Branch { .. } | Role::Group { .. })
         });
         let further = names.copied().chain(call);
         todo.extend(further.filter(|&node| found.insert(node)));

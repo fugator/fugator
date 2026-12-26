@@ -51,7 +51,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.found("W-ZUSTAND-03", self.line(node));
         }
         if let Target::Unsaid(leaf) = looked
-            && self.leaf(leaf).and_then(name_before).is_some()
+            && (self.is_a_hole(leaf) || self.leaf(leaf).and_then(name_before).is_some())
         {
             self.out.unbound.insert(node);
         }
@@ -117,6 +117,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         let values: Vec<usize> = values.collect();
         let delay = self.delay_of(node, options);
         let looked = self.looks_back_at(target, context);
+        if self.is_a_hole(target) {
+            self.out.unbound.insert(node);
+        }
         self.out.roles[node] = Role::Prev {
             target: looked,
             start,

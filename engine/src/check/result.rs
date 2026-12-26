@@ -11,7 +11,7 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-use super::types::{FLOAT, INT, Name, Type, Types};
+use super::types::{BOOL, FLOAT, INT, Name, Type, Types};
 use super::{Checked, Checker, Compared, Fault, SIGNATURES, Typed, sources};
 use crate::Finding;
 use crate::collection::Operation;
@@ -475,14 +475,18 @@ impl Checker<'_, '_> {
         if let Some(before) = &self.before {
             return before.sums_of_anything();
         }
-        let is_one =
-            |role: &Role| matches!(role, Role::Operation { of, .. } if *of == Operation::Sum);
+        self.aggregates_of_anything(|of| of == Operation::Sum)
+    }
+
+    /// Those of these aggregates that give neither a number nor a vector nor a `Bool`, as far as the types say.
+    fn aggregates_of_anything(&self, is_one: impl Fn(Operation) -> bool) -> HashSet<usize> {
+        let is_one = |role: &Role| matches!(role, Role::Operation { of, .. } if of.is_aggregate() && is_one(*of));
         let is_unknown = |&id: &usize| {
             let of = self.types.off_the_gpu(self.typ(id));
-            of != INT && of != FLOAT && self.types.vector(of).is_none()
+            ![INT, FLOAT, BOOL].contains(&of) && self.types.vector(of).is_none()
         };
-        let sums = self.scoped.all(is_one).into_iter();
-        sums.filter(is_unknown).collect()
+        let aggregates = self.scoped.all(is_one).into_iter();
+        aggregates.filter(is_unknown).collect()
     }
 
     /// For each call and each bare name of an operator with type variables what they stand for.
@@ -738,6 +742,9 @@ impl Checker<'_, '_> {
         let types = &self.scoped.types;
         let element = |of: &Option<Declared>| of.clone().filter(|of| of.can_be_sent(types));
         let stays = self.what_stays();
+        let blanks = self.scoped.blanks.iter().copied();
+        let open_blanks = blanks.filter(|&k| self.types.is_any(self.typ(k)));
+        let open_blanks = open_blanks.collect();
         Checked {
             findings,
             unstated: self.unstated,
@@ -748,6 +755,7 @@ impl Checker<'_, '_> {
                 floats: self.floats(),
                 vectors: self.vectors(),
                 sums_of_anything: self.sums_of_anything(),
+                open_aggregates: self.aggregates_of_anything(|_| true),
                 fixed: self.instances(),
                 valued: std::mem::take(&mut self.sequences.valued),
                 endless: std::mem::take(&mut self.sequences.endless),
@@ -777,6 +785,7 @@ impl Checker<'_, '_> {
             zone_reads: std::mem::take(&mut self.zone_reads),
             never_ending: std::mem::take(&mut self.sequences.never_ending),
             staying: std::mem::take(&mut self.sequences.staying),
+            open_blanks,
             with_values: std::mem::take(&mut self.sequences.with_values),
             meant: self.meant.clone(),
             open_numbers,

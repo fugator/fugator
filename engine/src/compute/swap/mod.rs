@@ -847,8 +847,8 @@ impl<'v, 'c> Swap<'v, 'c> {
             &old.side.scoped.bindings[name],
             &new.side.scoped.bindings[other],
         ];
-        let nodes = bindings.map(|of| of.expression);
-        let [leaf, at] = bindings.map(|of| of.name);
+        let nodes = bindings.map(|of| of.name);
+        let [leaf, at] = nodes;
         let column = &cells.values[&(from, leaf)];
         if !self.goes_on(pair, Of::Name(name), nodes, first[NEW], Some(column))? {
             return Ok(false);

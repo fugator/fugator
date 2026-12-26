@@ -1177,6 +1177,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
         }
         // Behind the states of its value a loop may have some that count elements.
         let parts = leaves.len();
+        // An element of `[]` can have another shape than the value that it would follow: nothing says its type.
+        if self.leaves(&first)?.map(|of| of.len()) != Some(parts) {
+            return Err(NO_KERNEL);
+        }
         for (state, leaf) in leaves.into_iter().enumerate() {
             self.set(&mut making, state + 1, leaf, is_there)?;
         }

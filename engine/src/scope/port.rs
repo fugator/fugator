@@ -497,11 +497,11 @@ impl<'a> Walk<'_, 'a> {
             // What `show` sends to an input has the type of the input itself (SRC-08), also where an island before it
             // has the same names (E-NAME-02).
             let own = input.filter(|entry| entry.from.is_none());
+            let is_of_a_hole = own.map_or(of.is_of_a_hole, |own| self.tree.is_blank(own.of));
             let of = own.map_or((of.events, of.init), |own| (own.events, own.options.init));
             events |= of.0;
             let begins = of.1.is_some() || self.out.outside.outputs[output].before.is_some();
-            let is_unneeded =
-                events || reads_somehow || self.out.outside.outputs[output].is_of_a_hole;
+            let is_unneeded = events || reads_somehow || is_of_a_hole;
             let has_no_start = options.init.is_none() && !begins;
             // PORT-21: at an input that names events its head is not written as one.
             let is_too_much = of.0 && !is_input && (options.read || options.init.is_some());

@@ -480,8 +480,8 @@ impl Checker<'_, '_> {
                 element
             }
             None => {
-                // The type may still come (HOLE-05).
-                if !self.scoped.is_a_written_hole(self.tree, written) {
+                // The type may still come (HOLE-05); a call is none, whatever its head is.
+                if !self.tree.is_blank(written) {
                     self.report("E-TYP-03", self.line(written));
                 }
                 ANY

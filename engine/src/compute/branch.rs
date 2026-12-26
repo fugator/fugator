@@ -8,49 +8,43 @@ use crate::column::{Column, Data, Mask};
 
 impl Walk<'_, '_, '_> {
     /// Once the condition is computed, the bits of the branches are set, and which lanes enter
-    /// one (ENTER-01, ENTER-04). A later case of a `cond` is no branch, but an `if` with some of its own.
+    /// one (ENTER-01, ENTER-04). The cases of a `cond` lie side by side (COND-03): its bits are set where a lane takes one
+    /// of them, and so not where a later condition has no value (FAIL-06).
     pub(super) fn begin_if(
         &mut self,
         (instance, node): Key,
         condition: usize,
-        branches: [usize; 2],
+        [then, otherwise]: [usize; 2],
         active: &[bool],
     ) -> bool {
-        let Some(taken) = self.taken((instance, condition), active) else {
+        let Some([taking, others]) = self.taken((instance, condition), active) else {
             return false;
         };
         // No `(entered?)` reads a branch there.
         if self.frames[&instance].is_stateless() {
             return true;
         }
-        let [then, otherwise] = branches;
-        let [taking, others] = taken;
-        // The cases of a `cond` lie side by side (COND-03): this one is not run in the lanes that took one before it.
-        let is_later = self.tree.goes_on(node);
-        let served = is_later.then(|| self.served.remove(&(instance, node)));
-        let all = served.flatten().map(|mut lanes| {
-            add(&mut lanes, active);
-            lanes
+        let tree = self.tree;
+        let others = Some(others).filter(|_| !tree.goes_on(otherwise));
+        let mut settled = taking.clone();
+        if let Some(others) = &others {
+            add(&mut settled, others);
+        }
+        if !settled.contains(&true) {
+            return true;
+        }
+        let around = std::iter::successors(Some(node), |&later| {
+            tree.around(later).filter(|_| tree.goes_on(later))
         });
-        let all = all.as_deref().unwrap_or(active);
-        self.enter_a_branch((instance, then), &taking, all);
-        if !self.tree.goes_on(otherwise) {
-            self.enter_a_branch((instance, otherwise), &others, all);
-            return true;
-        }
-        let served = all.iter().zip(&others);
-        let served: Vec<bool> = served.map(|(&all, &other)| all && !other).collect();
-        if others.contains(&true) {
-            add(
-                self.served.entry((instance, otherwise)).or_default(),
-                &served,
-            );
-            return true;
-        }
-        // Nobody comes to the later cases.
-        let none = vec![false; served.len()];
-        for later in self.scoped.cases(self.tree, otherwise).values {
-            self.enter_a_branch((instance, later), &none, &served);
+        let whole = around.last().expect("itself");
+        let none = vec![false; settled.len()];
+        for case in self.scoped.cases(tree, whole).values {
+            let taking = match &others {
+                _ if case == then => &taking,
+                Some(others) if case == otherwise => others,
+                _ => &none,
+            };
+            self.enter_a_branch((instance, case), taking, &settled);
         }
         true
     }

@@ -60,7 +60,7 @@ impl Checker<'_, '_> {
             return;
         };
         if of == Civil::WallTime {
-            self.zone_reads.insert((node, ReadBy::Itself));
+            self.reads_the_zone(node, ReadBy::Itself);
         }
         let is_spoken = matches!(lang, Some(Some(_)));
         let fits = |part: &Part| part.is_of(of) && (is_spoken || !part.is_a_name());
@@ -76,16 +76,23 @@ impl Checker<'_, '_> {
     pub(super) fn field_of_a_civil(&mut self, of: Civil, name: &str, node: usize) -> Option<Type> {
         let field = of.field(name)?;
         if field.reads_the_zone() {
-            self.zone_reads.insert((node, ReadBy::Itself));
+            self.reads_the_zone(node, ReadBy::Itself);
         }
         let of = field.declared(self.scoped.weekday);
         Some(self.declared(&of))
     }
 
+    /// This node does, as its types say; not where they are only tried in the place of a hole (FIND-17).
+    fn reads_the_zone(&mut self, node: usize, by: ReadBy) {
+        if !self.is_trying() {
+            self.zone_reads.insert((node, by));
+        }
+    }
+
     /// The text of a `WallTime` rests on the time zone (TIME-43).
     pub(super) fn reads_the_zone_for_a_text(&mut self, of: Type, node: usize) {
         if self.types.name(of) == Some(Name::Civil(Civil::WallTime)) {
-            self.zone_reads.insert((node, ReadBy::ItsText));
+            self.reads_the_zone(node, ReadBy::ItsText);
         }
     }
 

@@ -156,7 +156,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     delay: None,
                     ..
                 } => self.out.bindings[self.out.uses[*used].binding].form() + 1,
-                Role::Prev { .. } if self.out.keeps_nothing(id) => 0,
+                Role::Prev { .. } if self.out.unbound.contains(&id) => 0,
                 Role::Prev { .. } | Role::EveryWhen { .. } | Role::Entered { .. } => usize::MAX,
                 role if role.cells() > 0 => usize::MAX,
                 Role::Call { defop, .. } | Role::Bare { defop, .. } => {
@@ -195,20 +195,6 @@ pub(crate) struct StateAt {
 }
 
 impl Scoped {
-    /// Whether this `prev` has no cell: over a name that no form of the program binds, and over a hole, where it gives its
-    /// first value (HOLE-04).
-    pub(super) fn keeps_nothing(&self, prev: usize) -> bool {
-        let is_over_a_hole = match self.roles[prev] {
-            Role::Prev {
-                target: Target::Expression(of),
-                delay: None,
-                ..
-            } => self.blanks.contains(&of),
-            _ => false,
-        };
-        is_over_a_hole || self.unbound.contains(&prev)
-    }
-
     pub(crate) fn state_at(&self, node: usize) -> StateAt {
         match &self.roles[node] {
             Role::Prev {
@@ -219,7 +205,7 @@ impl Scoped {
                 cell: Some(self.bindings[self.uses[*used].binding].form()),
                 other: false,
             },
-            Role::Prev { .. } if self.keeps_nothing(node) => StateAt::default(),
+            Role::Prev { .. } if self.unbound.contains(&node) => StateAt::default(),
             Role::Prev { .. } => StateAt {
                 cell: Some(node),
                 other: false,

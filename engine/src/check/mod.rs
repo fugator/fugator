@@ -147,6 +147,8 @@ pub(crate) struct Checked {
     pub(crate) never_ending: HashSet<usize>,
     /// What can keep one of its sequences for ever that comes to it, what is like a hole among them (STEP-59).
     pub(crate) staying: HashSet<usize>,
+    /// The holes whose type stays open.
+    pub(crate) open_blanks: HashSet<usize>,
     /// The sequences that surely give other values than `()` (STEP-20).
     pub(crate) with_values: HashSet<usize>,
     /// Which functions its calls run.
@@ -179,6 +181,9 @@ pub(crate) struct Typed {
     /// The sums over elements of a type that the first view of the checker does not know, such as the values
     /// of a Control: which zero one of nothing is, no rule says.
     pub(crate) sums_of_anything: HashSet<usize>,
+    /// The aggregates that give numbers or vectors, but of which nobody knows which, for a hole leaves the type of their
+    /// elements open.
+    pub(crate) open_aggregates: HashSet<usize>,
     /// For each call and each bare name of an operator whose signature has type variables, what
     /// they stand for there: in a body, maybe a variable of the operator around it.
     pub(crate) fixed: HashMap<usize, Vec<Declared>>,

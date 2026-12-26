@@ -312,7 +312,7 @@ fn is_faulty(
         operators: called,
         has_a_hole,
         methods,
-    } = called_by(scoped, control.node);
+    } = called_by(scoped, &checked.open_blanks, control.node);
     // It does not compute what a hole leaves open, also where the hole does not run.
     if has_a_hole {
         return Some(true);
@@ -353,15 +353,15 @@ fn is_faulty(
 /// What a declaration computes.
 #[derive(Default)]
 struct Called {
-    /// The operators that it calls, and those that they call, but for what stands in a `fn`, which may not be used.
+    /// The operators that it names, and those that they name, but for what stands in a `fn`, which may not be used.
     operators: HashSet<usize>,
-    /// A hole stands there.
+    /// A hole stands there whose type nobody knows.
     has_a_hole: bool,
     /// A method is called there.
     methods: bool,
 }
 
-fn called_by(scoped: &Scoped, declaration: usize) -> Called {
+fn called_by(scoped: &Scoped, open: &HashSet<usize>, declaration: usize) -> Called {
     let mut called = Called::default();
     let mut todo = vec![declaration];
     while let Some(form) = todo.pop() {
@@ -372,14 +372,16 @@ fn called_by(scoped: &Scoped, declaration: usize) -> Called {
                     node = scoped.ends[node];
                     continue;
                 }
-                Role::Call { defop, .. } if scoped.defops[defop].method.is_none() => {
+                Role::Call { defop, .. } | Role::Bare { defop, .. }
+                    if scoped.defops[defop].method.is_none() =>
+                {
                     let of = scoped.defops[defop].node;
                     if called.operators.insert(of) {
                         todo.push(of);
                     }
                 }
-                Role::Call { .. } => called.methods = true,
-                _ => called.has_a_hole |= scoped.blanks.contains(&node),
+                Role::Call { .. } | Role::Bare { .. } => called.methods = true,
+                _ => called.has_a_hole |= open.contains(&node),
             }
             node += 1;
         }
