@@ -61,6 +61,15 @@ Ist einer der Pools der Parameter eines `fn`, steht der Fehler am Argument, wie 
   (for-each [p a q b] (+ p q)))
 ```
 
+Kann erst ein Loch einen der Pools bringen, gibt es nur einen der beiden Fehler:
+
+```fuga finding=E-SAMMLUNG-04@4 unfinished=2
+(let [c (pool Int :capacity 2 :domain :cpu)
+      xs _
+      ys (if true xs c)]
+  (for-each [p xs q c] p))
+```
+
 ## Modell
 
 ```python

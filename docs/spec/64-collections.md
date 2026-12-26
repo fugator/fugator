@@ -625,11 +625,11 @@ def side_of(node, facts):
 
 
 def pool_kind(node, facts):
-    """The kind of the pool here (side_of), also where only its type says that it is one; None for what is none. Where the text
-    does not show it, a hole of the program may bring a pool of either side: 'either-pool' (FIND-17)."""
+    """The kind of the pool here (side_of), also where only its type says that it is one; None for what is none, and where the
+    text does not show the side and a hole of the program may bring a pool of either (FIND-17)."""
     if getattr(final_type(node, typing(facts)), 'name', '') == 'Pool':
         sides, holes = pool_sides(node, facts), facts.notes.get('holes') or facts.notes.get('apart')
-        return 'either-pool' if not sides or None in sides and holes else side_of(node, facts)
+        return None if not sides or None in sides and holes else side_of(node, facts)
     kind = collection_kind(node, facts)                    # beside an error the type may be missing
     return kind if kind in POOLS else None
 
