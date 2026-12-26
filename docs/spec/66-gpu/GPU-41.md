@@ -708,6 +708,17 @@ Steht das `if` selbst im GPU-Körper, hängt am Unbekannten nur, ob auch die Ste
   (generate (vox 2 1 1) (fn [p] (sum (if true m k)))))
 ```
 
+Stehen die Zweige in eigenen Zeilen, sagt erst `m`, wo der Fehler steht: Gibt `hell` eine `Seq`, steht er am `if`, gibt es eine Liste ohne feste Länge, an `m`. Dann hält der Prüfer nur an:
+
+```fuga clean open=fn-flow
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell (List Int) (hell [x] x))
+(let [k [1 2] m (hell [1])]
+  (generate (vox 2 1 1) (fn [p] (sum (if true
+    m
+    k)))))
+```
+
 Ebenso neben einem Loch. Was in ihm stehen wird, kann eine Liste fester Länge sein; das `if` darum hat auch dann keine ([[COLL-68]]):
 
 ```fuga finding=E-GPU-04@3 unfinished=3
