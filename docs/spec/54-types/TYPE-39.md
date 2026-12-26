@@ -86,6 +86,14 @@ Die Grenzen selbst sind noch ein `Int`:
   n)
 ```
 
+Ein Befund ist, was mit beiden Typen falsch ist ([[FIND-02]]). Hier ist mit jedem etwas anderes falsch: Ein `Int` ist zu groß, und ein `Float` ist kein Schlüssel ([[DATA-08]]). Darum steht dort keiner:
+
+```fuga clean unfinished=2
+(let [n 3000000000
+      a (+ n _)]
+  {n 1})
+```
+
 An eine Zahl, die kein Loch erreicht, kommt auch kein `Float`; dort bleibt es der Fehler, der es ist:
 
 ```fuga finding=E-TYP-09@2 unfinished=1
