@@ -715,12 +715,10 @@ def lifted_calls(trees):
 def types_at(path, trees):
     """What the type variables stand for around a place in the run: each call on the way from main to the place fixed
     those of what it calls (Z4), and the type variables of a defop stand for what its call gave."""
-    uses, parts, bindings = instances_in(trees)[0], [[]], {}
-    for k in path:
-        parts[-1:] = [parts[-1], []] if k == AT else [parts[-1] + [k]]
-    for call in parts[:-1]:
-        if tuple(call) in uses:                          # an element of a for-each is no use: there they stand for what they stood for
-            bindings = {n: substituted(typ, bindings) for n, typ in uses[tuple(call)].items()}
+    uses, bindings = instances_in(trees)[0], {}
+    for call in way_to(path)[:-1]:
+        if call in uses:                                 # an element of a for-each is no use: there they stand for what they stood for
+            bindings = {n: substituted(typ, bindings) for n, typ in uses[call].items()}
     return bindings
 
 
