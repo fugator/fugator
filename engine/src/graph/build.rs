@@ -32,11 +32,12 @@ const BUILDERS: [&str; 12] = [
 /// graph of each, one after the other, with the lines between them.
 pub fn of_text(text: &str) -> Result<Graph, Failure> {
     let mut graph = Graph::default();
+    let of_the_library = prefixes::of(text);
     let (mut from, mut at, mut number) = (0, 0, 0);
     for line in text.split_inclusive('\n') {
         number += 1;
         if divides(line) {
-            part(text, from..at, &mut graph)?;
+            part(text, from..at, &of_the_library, &mut graph)?;
             from = at + line.len();
             graph.nodes.push(Node {
                 lines: vec![line.trim().to_string()],
@@ -47,17 +48,26 @@ pub fn of_text(text: &str) -> Result<Graph, Failure> {
         }
         at += line.len();
     }
-    part(text, from..at, &mut graph)?;
+    part(text, from..at, &of_the_library, &mut graph)?;
     Ok(graph)
 }
 
-/// Puts the graph of a part of the text behind what is there.
-fn part(text: &str, part: Range<usize>, all: &mut Graph) -> Result<(), Failure> {
-    // Nothing but the ends of its lines is left of what stands before, so that all keeps its place.
+/// A part of the text alone: nothing but the ends of its lines is left of what stands before, so that all keeps its place.
+pub(super) fn alone(text: &str, part: Range<usize>) -> String {
     let before = text[..part.start].bytes();
     let before = before.map(|b| if b == b'\n' { '\n' } else { ' ' });
-    let text = before.collect::<String>() + &text[part];
-    let tree = prefixes::without(&read::read(&text)?);
+    before.collect::<String>() + &text[part]
+}
+
+/// Puts the graph of a part of the text behind what is there; of these places it says what they mean without their prefix.
+fn part(
+    text: &str,
+    part: Range<usize>,
+    of_the_library: &HashSet<usize>,
+    all: &mut Graph,
+) -> Result<(), Failure> {
+    let text = alone(text, part);
+    let tree = prefixes::without(&read::read(&text)?, of_the_library);
     let meanings = Meanings::of(&tree);
     let mut builder = Builder::new(&text, &tree, &meanings);
     builder.sheet();
@@ -475,8 +485,12 @@ impl<'t, 'a> Builder<'t, 'a> {
         card.lines = lines.collect();
         card.gives = false;
         if self.tree.head(top) == Some("Timeline") && self.tree.children(top).len() > 2 {
-            let title = self.tree.text(self.tree.children(top)[1]);
-            card.title = format!("Timeline {title}");
+            let (head, name) = (self.tree.children(top)[0], self.tree.children(top)[1]);
+            card.title = format!(
+                "{} {}",
+                self.tree.nodes()[head].written(),
+                self.tree.text(name)
+            );
             card.opens = Some(Inside::Timeline(Timeline::of(self.tree, top)));
             card.is_open = true;
         }
@@ -1311,7 +1325,11 @@ impl<'t, 'a> Builder<'t, 'a> {
     ) -> Gives {
         let tree = self.tree;
         let head = children[0];
-        let title = tree.leaf(head).unwrap_or("");
+        // The node is called as the text writes it, also with a prefix.
+        let (title, called) = match tree.leaf(head) {
+            Some(word) => (word, self.written(head)),
+            None => ("", ""),
+        };
         let is_free = self.meanings.means(head) == Meaning::Free;
         let known = self.known.operator(self.meanings.means(head)).cloned();
         let kind = match title {
@@ -1321,7 +1339,7 @@ impl<'t, 'a> Builder<'t, 'a> {
             title if reads_outside(tree, self.meanings, node, title) => Kind::Source,
             _ => Kind::Call,
         };
-        let out = self.add(node, kind, title, Some(region));
+        let out = self.add(node, kind, called, Some(region));
         self.graph.nodes[out].region = children[1..].iter().any(|&k| self.is_a_function(k));
         self.graph.nodes[out].gives = kind != Kind::Effect;
         let mut names = Vec::new();

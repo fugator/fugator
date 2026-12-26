@@ -1,69 +1,49 @@
 //! What the text calls by a prefix, as `m/Timeline` behind `(use media :as m)` (MOD-22): the graph knows the words of the
 //! library as they are called without one.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
-use crate::meaning::{Meanings, Slot};
-use crate::module::lies_in_the_library;
-use crate::read::Tree;
+use crate::block::is_stage;
+use crate::meaning::{Meaning, Meanings};
+use crate::module::of_the_library_in;
+use crate::read::{self, Tree};
 
-/// The same tree with the words of the library without their prefix, each at its place in the text. One stays as it is where
-/// the text gives the same name to something of its own, so that nobody takes it for that.
-pub(super) fn without<'t>(tree: &Tree<'t>) -> Tree<'t> {
-    let mut modules: HashMap<&str, (&str, Option<HashSet<&str>>)> = HashMap::new();
-    for &top in tree
-        .tops()
-        .iter()
-        .filter(|&&top| tree.head(top) == Some("use"))
-    {
-        let words = tree.call_of(top).unwrap_or(&[]);
-        let behind = |keyword: &str| {
-            let at = words
-                .iter()
-                .position(|&of| tree.leaf(of) == Some(keyword))?;
-            words.get(at + 1).copied()
-        };
-        let module = words.get(1).and_then(|&of| tree.leaf(of));
-        let prefix = behind(":as").and_then(|of| tree.leaf(of));
-        if let (Some(module), Some(prefix)) = (module, prefix) {
-            // MOD-53: behind `:only` stand all that it brings.
-            let only = behind(":only").map(|of| {
-                let names = tree.children(of).iter();
-                names.filter_map(|&name| tree.leaf(name)).collect()
-            });
-            modules.insert(prefix, (module, only));
+/// Where in a block a word with a prefix means one of the library, in each version for itself.
+pub(super) fn of(text: &str) -> HashSet<usize> {
+    let mut out = HashSet::new();
+    let mut version = |from: usize, to: usize| {
+        let text = super::build::alone(text, from..to);
+        // What cannot be read is no graph either.
+        if let Ok(tree) = read::read(&text) {
+            out.extend(of_the_library_in(&text, &tree));
         }
+    };
+    if !text.contains(":as") {
+        return out;
     }
-    let bare = |node: usize| {
-        let (prefix, name) = tree.leaf(node)?.split_once('/')?;
-        let (module, only) = modules.get(prefix)?;
-        let is_there = only.as_ref().is_none_or(|only| only.contains(name));
-        (is_there && lies_in_the_library(module, name)).then_some(name)
-    };
-    let own = match modules.is_empty() {
-        true => HashSet::new(),
-        false => own(tree),
-    };
-    tree.of_these(tree.tops(), |node| {
-        (bare(node).filter(|name| !own.contains(name)), None)
-    })
+    let (mut from, mut at) = (0, 0);
+    for line in text.split_inclusive('\n') {
+        if is_stage(line) {
+            version(from, at);
+            from = at + line.len();
+        }
+        at += line.len();
+    }
+    version(from, at);
+    out
 }
 
-/// The names that the text gives itself: in a `let`, as a parameter, in a pattern, and in its definitions and declarations
-/// with their cases.
-fn own<'t>(tree: &Tree<'t>) -> HashSet<&'t str> {
+/// The same tree with the words at these places without their prefix. One stays as it is where a `let`, a parameter or a
+/// pattern binds the same name, so that nobody takes it for that.
+pub(super) fn without<'t>(tree: &Tree<'t>, places: &HashSet<usize>) -> Tree<'t> {
     let meanings = Meanings::of(tree);
-    let nodes = 0..tree.nodes().len();
-    let binders = nodes.filter(|&node| meanings.slot(node) == Slot::Binder);
-    let forms = tree.tops().iter();
-    let forms =
-        forms.filter(|&&top| meanings.slot(top) == Slot::Form && tree.head(top) != Some("use"));
-    let named = forms.flat_map(|&top| tree.children(top).get(1..).unwrap_or(&[]));
-    let named = named.filter(|&&of| tree.bracket(of).is_none());
-    let cases = tree.tops().iter();
-    let cases = cases.filter(|&&top| tree.head(top) == Some("defenum"));
-    let cases = cases.flat_map(|&top| tree.children(top));
-    let cases = cases.filter_map(|&case| tree.call_of(case)?.first());
-    let all = binders.chain(named.copied()).chain(cases.copied());
-    all.filter_map(|node| tree.leaf(node)).collect()
+    let bare = |node: usize| {
+        let word = tree.leaf(node)?;
+        let is_one = places.contains(&tree.nodes()[node].range().start);
+        let (_, name) = word.split_once('/').filter(|_| is_one)?;
+        let is_free = meanings.means(node) == Meaning::Free
+            && meanings.seen_from(node, name, false) == Meaning::Free;
+        is_free.then_some(name)
+    };
+    tree.of_these(tree.tops(), |node| (bare(node), None))
 }

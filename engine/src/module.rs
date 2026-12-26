@@ -126,12 +126,6 @@ fn is_of_the_library(name: &str) -> bool {
         || holds(TYPES, name)
 }
 
-/// Whether decided text puts the name into this module of the library (LIB-02).
-pub(crate) fn lies_in_the_library(module: &str, name: &str) -> bool {
-    let mut modules = OF_THE_LIBRARY.iter();
-    modules.any(|(of, names)| *of == module && holds(names, name))
-}
-
 /// Whether every module sees the name without a `use` (MOD-05).
 pub(crate) fn is_given(name: &str) -> bool {
     holds(GIVEN, name) || is_of_the_library(name) || holds(IN_NO_MODULE, name) || is_built_in(name)
@@ -530,6 +524,38 @@ pub(crate) fn named(text: &str) -> Option<Vec<Named>> {
             .collect(),
     });
     Some(named.collect())
+}
+
+/// The places in the text of a program where a word with the prefix of a module of the library means what that one
+/// holds (MOD-21, MOD-23, MOD-53), and the module sees no other thing by the name alone. None where the block does not
+/// say which modules it has.
+pub(crate) fn of_the_library_in(text: &str, tree: &Tree<'_>) -> HashSet<usize> {
+    let view = View { tree };
+    let block = view.pieces(text, tree.tops()).unwrap_or_default();
+    let all: Vec<&Module<'_>> = block.iter().collect();
+    let mut out = HashSet::new();
+    for m in &all {
+        let sight = view.sight(m, &all, all.len() > 1);
+        let holds_it = |prefix: &str, name: &str| {
+            let library = sight.library.get(prefix);
+            library.is_some_and(|&of| holds(OF_THE_LIBRARY[of].1, name))
+                && sight.chooses(prefix, name)
+        };
+        for node in m.forms.iter().flat_map(|&form| form..tree.end(form)) {
+            let word = tree.leaf(node).filter(|word| is_prefixed(word));
+            let Some((word, (prefix, name))) = word.and_then(|w| Some((w, w.split_once('/')?)))
+            else {
+                continue;
+            };
+            let is_another = sight.own.contains_key(word)
+                || sight.own.contains_key(name)
+                || sight.brought.contains_key(name);
+            if holds_it(prefix, name) && !is_another {
+                out.insert(tree.nodes()[node].range().start);
+            }
+        }
+    }
+    out
 }
 
 /// Whether the library has a module of this name (LIB-01).
