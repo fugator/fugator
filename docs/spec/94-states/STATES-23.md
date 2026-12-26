@@ -89,14 +89,18 @@ def written_case(aim, cases, facts):
     return aim.items[0].text if b is None or names_definition(b, facts) else None
 
 
+def states_built(node):
+    """The start and each target of a states: the expressions that build its states."""
+    start, events, groups = states_parts(node)
+    return [start] + [line.aim for group in groups for line in group.lines if line.head == 'to']
+
+
 @rule('STATES-23')
 def states_without_a_way(facts):
     for node in facts.notes.get('states', []):
         t = typing(facts)
-        start, events, groups = states_parts(node)
         cases = cases_of(seen(t.types.get(node.path, ANY), t), t) or {}
-        aims = [start] + [line.aim for group in groups for line in group.lines if line.head == 'to']
-        led_to = [written_case(aim, cases, facts) for aim in aims]
+        led_to = [written_case(aim, cases, facts) for aim in states_built(node)]
         if None not in led_to:
             for case in [case for case in cases if case not in led_to]:
                 at = next((c for d in facts.top if head_of(d) == 'defenum' for c in d.items[2:] if is_call(c) and c.items[0].text == case), node)

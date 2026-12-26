@@ -212,27 +212,16 @@ def type_states(node, t):
         for state in bringing or perhaps or [start]:
             t.report('E-FUNKTION-02', t.origin(state).line, f'die Zustände des states: in {show_type(seen(value, t))} steckt eine Funktion')
         t.give_up(value)
-    t.facts.note('states-typed', (node, value))
     t.known(value, enum)
     t.soon(no_function_held, lambda: cases_of(seen(value, t), t) is not None and has_function(value))
     return value if fits else ANY                         # where they do not fit, only that (TYPE-25)
-
-
-def events_in_a_state(t):
-    """May a state carry events to a later tick in its payload? No text says so (NR-245)."""
-    for node, value in t.facts.notes.get('states-typed', []):
-        if cases_of(seen(value, t), t) is not None and any(part.name == 'Events' for part in types_held(value, t)):
-            leave_open(t.facts, 'NR-245', f'ein Zustand des states in Zeile {node.line} hält Events, {show_type(value)}')
-
-
-AT_LAST.append(events_in_a_state)
 ```
 
 ![[STATES-03]]
 
 ![[STATES-04]]
 
-![[NR-245]]
+![[STATES-35]]
 
 ![[STATES-26]]
 
@@ -286,8 +275,8 @@ class Tick:
         new = () if isinstance(came, NoValue) else tuple(came)       # STATES-32
         if cell in run.cells:
             was = run.cells[cell]
-            if brings_events(was.state):                  # where the checker did not see them, as behind a type variable
-                raise Unspecified('NR-245', f'der Zustand {show_value(was.state)} des states in Zeile {self.node.line} hält Events aus einem früheren Tick')
+            if brings_events(was.state):                  # where the checker did not see them, as behind a type variable (STATES-35)
+                not_modelled('signatures', f'der Zustand {show_value(was.state)} des states in Zeile {self.node.line} trägt Events aus einem früheren Tick')
             now = self.goes_on(Holds(was.state, was.time + self.dt, was.waiting + new, was.past))
         else:                                             # the first tick: the events in it are used up (STATES-05)
             now = Holds(*all_of([self.compute(self.start, self.env, run)]), 0)    # STATES-33

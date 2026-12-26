@@ -86,7 +86,7 @@ eval_source = FORMS['texture']
 def eval_texture_of(node, env, run):
     if ('Timeline', named_in(node)[0]) not in run.types:
         return eval_source(node, env, run)
-    k, below = evaluate(node.items[2], env, run).units, transparent(reference_size(node, run))
+    k, below = evaluate(node.items[2], env, run).units, transparent(size_of_island(node, run))
     for n, source, t, shares in clips_at(track_read(node, run), k):
         picture = picture_of(source, t, node, run, own_size=False)
         below = Raster(below.size, tuple(laid_over(under, blended(texel, shares)) for under, texel in zip(below.texels, picture.texels)))

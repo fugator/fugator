@@ -283,6 +283,19 @@ def timeline_read(node, run):
     return run.types[('Timeline', named_in(node)[0])][0]
 
 
+def tracks_read(places, facts):
+    """The Tracks that a form at one of these places reads; the whole Timeline where it names none that is there."""
+    out = []
+    for node in facts.notes.get('timeline-reads', []):
+        if any(lies_in(node.path, p) for p in places):
+            out += [t.path for t in (tracks_named(node, facts) if named_part(node, facts) else [t for t in facts.top if is_form(t, 'Timeline')])]
+    return out
+
+
+FIXED.append('Timeline')                                  # what the checker computes for a Control may read one (LINE-08, SRC-12)
+READ_THERE.append(tracks_read)
+
+
 def track_read(node, run):
     """The Keys or Clips of the track that a form reads, in the run."""
     return pieces_in(track_of(timeline_read(node, run), named_in(node)[1]), READS_TRACK[node.items[0].text])
