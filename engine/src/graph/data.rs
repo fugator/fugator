@@ -129,7 +129,8 @@ fn states(of: &Machine) -> Json {
     ])
 }
 
-/// The score of a `Timeline`, its times in seconds, and `null` where a Clip has no end.
+/// The score of a `Timeline`, its times in seconds, and `null` where a Clip has no end. `others` is the text of what is
+/// written in another way than the rules say.
 fn score(of: &Timeline) -> Json {
     let time = |of: f64| Json::Number(format!("{of:?}"));
     let track = |track: &Track| {
@@ -141,6 +142,7 @@ fn score(of: &Timeline) -> Json {
                     Json::object([
                         ("at", time(key.at)),
                         ("value", text(&key.value)),
+                        ("ease", text(key.ease.word())),
                         ("from", count(key.range.start)),
                         ("to", count(key.range.end)),
                     ])
@@ -153,6 +155,9 @@ fn score(of: &Timeline) -> Json {
                         ("source", text(&clip.source)),
                         ("at", time(clip.from)),
                         ("until", clip.until.map_or(Json::Null, time)),
+                        ("starts", time(clip.starts)),
+                        ("fadeIn", time(clip.fade_in)),
+                        ("fadeOut", time(clip.fade_out)),
                         ("from", count(clip.range.start)),
                         ("to", count(clip.range.end)),
                     ])
@@ -172,6 +177,7 @@ fn score(of: &Timeline) -> Json {
                 Json::object([("name", text(&of.name)), ("at", time(of.at))])
             }),
         ),
+        ("others", Json::list(&of.others, |of| text(of))),
     ])
 }
 

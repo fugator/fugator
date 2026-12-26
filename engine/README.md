@@ -1133,8 +1133,11 @@ wires and places as data. Without it the page goes to standard output.
   with `back-to` is dashed. Where a goal is computed, as in `(Stufe (+ n 1))`, the line says it in words, and
   one whose goal only shows while the program runs ends beside the boxes. Long words end with `…`.
 - A `Timeline` has its score in it (`src/graph/timeline.rs`, `src/graph/score.rs`): a row for each track over
-  one scale of time, with a point at each Key, the way of a `Float` between them, a bar for each Clip, the
-  loops as stretches above and a line for each marker. What is written in another way than the rules say
+  one scale of time, which begins with 0 or with a Key before that, the loops as stretches above and a line for
+  each marker. Each Key whose value is a number in the text has a point at its height, and the value goes from
+  one to the next as it does in the program, in a line, with a curve or in steps; one whose value is computed or
+  is no number has a line over the whole row and no height. A Clip is a bar with its name, and one that ends
+  before its fade is done shows as much of that as there is. What is written in another way than the rules say
   stands below as its text.
 - A call of an operator says whether state is kept in it (DEFOP-19) and what it reads from outside
   (PURE-51), and each effect has its number in the order of its definition or island (EFFECT-14). Of an

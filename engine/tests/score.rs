@@ -1,8 +1,9 @@
 //! Relations between the text of a `Timeline` and its score, and between the score and its places. Nowhere stands here
 //! what a program gives: a score is what the text says, whether or not it runs.
 
+use fugator::graph::drawing::{Mark, Piece, Step, Way, drawing};
 use fugator::graph::score::{Score, told};
-use fugator::graph::timeline::{Timeline, Track};
+use fugator::graph::timeline::{Goes, Timeline, Track};
 use fugator::graph::{Graph, Inside, Layout, Rect, of_text};
 
 /// How many scores the tests are held against.
@@ -62,8 +63,15 @@ fn timeline(chance: &mut Chance) -> (String, Vec<Written>, Vec<[f64; 2]>, Vec<f6
             for seconds in times {
                 let (at, of) = time(chance, seconds);
                 let value = chance.below(40) as f64 / 8.0 - 1.0;
+                // Beside a `Float` one without a point is one, too (LINE-07).
+                let is_short = value.fract() == 0.0 && chance.below(2) == 0;
+                let written = if is_short {
+                    format!("{value}")
+                } else {
+                    format!("{value:?}")
+                };
                 let ease = ["", " :ease :in", " :ease :out", " :ease :in-out"][chance.below(4)];
-                text += &format!(" (Key {at} {value:?}{ease})");
+                text += &format!(" (Key {at} {written}{ease})");
                 keys.push((of, value));
             }
             tracks.push(Written::Keys(keys));
@@ -272,6 +280,19 @@ fn nothing_is_lost() {
         "(Track licht (Clip film 90:61 lost))",
         "(Track licht lost)",
         "(Track (lost) (Key 0:10 0.0))",
+        "(Track licht (Key 0:10 0.0 :curve lost))",
+        "(Track licht (Key 0:10 0.0 :ease :in :ease :out lost))",
+        "(Track licht (Key 0:10 0.0 :ease :in :ease :lost))",
+        "(Track licht (Clip film 0:10 :volume lost))",
+        "(Track licht (Clip film 0:10 :from lost))",
+        "(Track licht (Clip film 0:10 :until 0:20 :until lost))",
+        "(Track licht (Clip lost 0:10 :until 0:20 :fade-in -1.0))",
+        "(Track licht (Clip lost 0:10 :until 0:20 :fade-out -1.0))",
+        "(Track licht (Clip lost 0:10 :fade-out 1.0))",
+        "(Track licht (Clip \"lost.mp4\" 0:10))",
+        "(Track 7 (Key 0:10 lost))",
+        "(Track lost)",
+        "(Marker 7 lost)",
         "(Loop 0:10 lost)",
         "(Loop lost)",
         "(Marker 0:10 lost)",
@@ -302,6 +323,220 @@ fn nothing_is_lost() {
         let layout = Layout::of(&graph);
         let (_, of) = layout.score(node).expect("it is open");
         assert!(of.width.is_finite() && of.height.is_finite());
+    }
+}
+
+/// The marks of the score that is the first node of this graph, and the places in it as they lie on the sheet.
+fn marks(graph: &Graph) -> (Score, Vec<Mark>) {
+    let layout = Layout::of(graph);
+    let (node, _) = score(graph);
+    let (at, of) = layout.score(node).expect("it is open");
+    let whole = layout.boxes[node];
+    let steps = drawing(graph, &layout).into_iter();
+    let marks = steps.filter_map(|step| match step {
+        Step::Mark(mark) => Some(mark),
+        _ => None,
+    });
+    let is_there = |x: f64, y: f64| {
+        let is_below = at.y <= y && y <= whole.y + whole.height;
+        is_below && whole.x <= x && x <= whole.x + whole.width
+    };
+    let marks = marks.filter(|mark| match mark {
+        Mark::Word(word) => is_there(word.at.x, word.at.y),
+        Mark::Line(way, _) => is_there(way.from.x, way.from.y),
+        _ => false,
+    });
+    let marks = marks.collect();
+    let mut of = of.clone();
+    of.width += at.x;
+    let bars = of.clips.iter_mut().flatten();
+    for of in bars.chain(&mut of.rows).chain(&mut of.loops) {
+        (of.x, of.y) = (of.x + at.x, of.y + at.y);
+    }
+    for of in of.keys.iter_mut().flatten().chain(&mut of.markers) {
+        (of.x, of.y) = (of.x + at.x, of.y + at.y);
+    }
+    (of, marks)
+}
+
+/// The words among them, each with the place it takes.
+fn words(marks: &[Mark]) -> Vec<(Rect, &str)> {
+    let words = marks.iter().filter_map(|mark| match mark {
+        Mark::Word(word) => Some(word),
+        _ => None,
+    });
+    let words = words.map(|word| {
+        let width = word.text.chars().count() as f64 * word.letters.wide;
+        let x = word.at.x - if word.is_the_end { width } else { 0.0 };
+        let (y, height) = (word.at.y - 7.0, 8.0);
+        let at = Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        (at, word.text.as_str())
+    });
+    words.collect()
+}
+
+/// No word lies on another one or goes over the edge, and the line of no marker goes through a name above the tracks. A
+/// Clip has its name, or the beginning of it, where the next one leaves room for that.
+#[test]
+fn each_word_can_be_read() {
+    let mut chance = Chance(29);
+    let (mut named, mut whole) = (0, 0);
+    for _ in 0..SCORES {
+        let (text, ..) = timeline(&mut chance);
+        let graph = of_text(&text).expect("a text");
+        let (_, timeline) = score(&graph);
+        let (of, marks) = marks(&graph);
+        let words = words(&marks);
+        for (k, (at, word)) in words.iter().enumerate() {
+            assert!(at.x + at.width <= of.width + NEAR, "{word} in {text}");
+            let mut others = words[..k].iter();
+            let other = others.find(|(other, _)| lie_on(at, other));
+            assert!(other.is_none(), "{word} on {other:?} in {text}");
+        }
+        let above = of.rows[0].y;
+        for marker in &of.markers {
+            let is_through = |at: &Rect| {
+                let is_below = at.y > marker.y && at.y < above;
+                is_below && at.x + NEAR < marker.x && marker.x + NEAR < at.x + at.width
+            };
+            let through = words.iter().find(|(at, _)| is_through(at));
+            assert!(through.is_none(), "{through:?} in {text}");
+        }
+        for (track, bars) in timeline.tracks.iter().zip(&of.clips) {
+            for (k, (clip, bar)) in track.clips.iter().zip(bars).enumerate() {
+                let nexts = bars[k + 1..].iter().filter(|next| next.y == bar.y);
+                let end = nexts.map(|next| next.x).fold(f64::INFINITY, f64::min);
+                let is_its = |(at, word): &&(Rect, &str)| {
+                    let begin = word.trim_end_matches('…');
+                    let is_there = at.x > bar.x && at.x < bar.x + 5.0;
+                    let is_there = is_there && at.y > bar.y && at.y < bar.y + bar.height;
+                    is_there && clip.source.starts_with(begin) && !begin.is_empty()
+                };
+                let name = words.iter().find(is_its);
+                assert!(name.is_some() || end - bar.x < 20.0, "{clip:?} in {text}");
+                named += usize::from(name.is_some());
+                whole += usize::from(name.is_some_and(|(_, word)| *word == clip.source));
+            }
+        }
+    }
+    assert!(named > SCORES && whole * 10 > named * 9, "{named} {whole}");
+}
+
+/// The lines in the row of a track that are no line of a time or a marker, which go through all rows.
+fn lines<'m>(of: &Score, marks: &'m [Mark], k: usize) -> Vec<&'m Way> {
+    let row = of.rows[k];
+    let is_in = |y: f64| row.y <= y && y <= row.y + row.height;
+    let lines = marks.iter().filter_map(|mark| match mark {
+        Mark::Line(way, _) => Some(way),
+        _ => None,
+    });
+    lines.filter(|way| is_in(way.from.y)).collect()
+}
+
+fn end_of(way: &Way) -> [f64; 2] {
+    let last = way.pieces.last().expect("a piece");
+    let (Piece::To(at) | Piece::Around(_, at) | Piece::Curve(_, _, at)) = last;
+    [at.x, at.y]
+}
+
+/// LINE-07, LINE-12: one `Float` among the numbers of a track says that its value goes in lines, and without one it stays
+/// until the next Key. Where a value is computed or is no number the text says no height, so none is drawn: a line over
+/// the whole row says when it comes.
+#[test]
+fn a_height_is_a_number_of_the_text() {
+    let text = "(Timeline stueck
+        (Track geht (Key 0:00 0.0) (Key 0:10 1) (Key 0:20 0.5))
+        (Track springt (Key 0:00 0) (Key 0:10 2) (Key 0:20 1))
+        (Track rechnet (Key 0:00 0.0) (Key 0:10 (f 2.0)) (Key 0:20 1.0))
+        (Track offen (Key 0:00 0) (Key 0:10 (f 2.0)) (Key 0:20 1) (Key 0:30 2))
+        (Track farbe (Key 0:00 (rgb 0.0 0.0 0.0)) (Key 0:10 (rgb 1.0 1.0 1.0))))";
+    let graph = of_text(text).expect("a text");
+    let (_, timeline) = score(&graph);
+    let goes: Vec<Goes> = timeline.tracks.iter().map(Track::goes).collect();
+    let all = [
+        Goes::Along,
+        Goes::Jumps,
+        Goes::Along,
+        Goes::Unknown,
+        Goes::Unknown,
+    ];
+    assert_eq!(goes, all);
+    let (of, marks) = marks(&graph);
+    // Those from one Key to the next: how many pieces each has.
+    let ways = |k: usize| -> Vec<usize> {
+        let keys = &of.keys[k];
+        let is_between = |way: &&&Way| {
+            let mut pairs = keys.windows(2);
+            pairs.any(|pair| way.from == pair[0] && end_of(way) == [pair[1].x, pair[1].y])
+        };
+        let lines = lines(&of, &marks, k);
+        let ways = lines.iter().filter(is_between);
+        ways.map(|way| way.pieces.len()).collect()
+    };
+    assert_eq!(ways(0), [1, 1]);
+    assert_eq!(ways(1), [2, 2]);
+    assert_eq!([ways(2), ways(3), ways(4)], [[0; 0]; 3]);
+    let over = |k: usize| {
+        let row = of.rows[k];
+        let is_over = |way: &&&Way| {
+            let [x, y] = end_of(way);
+            x == way.from.x && (y - way.from.y) > row.height * 0.8
+        };
+        lines(&of, &marks, k).iter().filter(is_over).count()
+    };
+    assert_eq!([0, 1, 2, 3, 4].map(over), [0, 0, 1, 1, 2]);
+}
+
+/// A Key from before the beginning has its place before 0, so that the way from it goes through 0 where it is there.
+#[test]
+fn the_scale_begins_with_the_first_time() {
+    let text = "(Timeline stueck (Track licht (Key -10 0.0) (Key 10 1.0)) (Marker m 0:00))";
+    let graph = of_text(text).expect("a text");
+    let (_, timeline) = score(&graph);
+    assert!(timeline.begin <= -10.0 && timeline.end >= 10.0);
+    let (of, _) = marks(&graph);
+    let [first, last] = [of.keys[0][0], of.keys[0][1]];
+    assert!(first.x < of.markers[0].x && of.markers[0].x < last.x);
+    assert!((of.markers[0].x - f64::midpoint(first.x, last.x)).abs() < NEAR);
+    assert_eq!(told(-10.0), format!("-{}", told(10.0)));
+}
+
+/// LINE-19, LINE-34: a fade that takes longer than its Clip comes only as far as its share of that.
+#[test]
+fn a_long_fade_does_not_come_to_its_end() {
+    for (takes, option) in [
+        (2.5, ":fade-in"),
+        (10.0, ":fade-in"),
+        (40.0, ":fade-in"),
+        (2.5, ":fade-out"),
+        (40.0, ":fade-out"),
+    ] {
+        let text =
+            format!("(Timeline s (Track b (Clip film 0:10 :until 0:20 {option} {takes:?})))");
+        let graph = of_text(&text).expect("a text");
+        let (of, marks) = marks(&graph);
+        let bar = of.clips[0][0];
+        let lines = lines(&of, &marks, 0);
+        let [slope] = lines[..] else {
+            panic!("{lines:?} in {text}");
+        };
+        let ends = [[slope.from.x, slope.from.y], end_of(slope)];
+        let share = |[_, y]: [f64; 2]| (bar.y + bar.height - y) / bar.height;
+        let most = (10.0_f64 / takes).min(1.0);
+        let wanted = match option {
+            ":fade-in" => [0.0, most],
+            _ => [most, 0.0],
+        };
+        for (is, ought) in ends.map(share).into_iter().zip(wanted) {
+            assert!((is - ought).abs() < NEAR, "{is} {ought} in {text}");
+        }
+        let long = (ends[1][0] - ends[0][0]) / bar.width;
+        assert!((long - (takes / 10.0).min(1.0)).abs() < NEAR, "{text}");
     }
 }
 
