@@ -78,12 +78,13 @@ fn another_version_finds_the_state() {
         ("(entered?)", "(not (entered?))"),
     ];
     let outcomes = elements::programs().enumerate().map(|(k, before)| {
-        let (before, script) = before.split_once(";; @").expect("a Control is set");
-        let changed = changes.iter().filter(|(old, _)| before.contains(old));
-        let (old, new) = changed.last().expect("it changes something");
+        // A script and another version do not go together.
+        let (before, _) = before.split_once(";; @").expect("a Control is set");
+        let mut changed = changes.iter().rev().filter(|(old, _)| before.contains(old));
+        let (old, new) = changed.next().expect("it changes something");
         let after = before.replace(old, new);
         let how = ["swap", "restart"][k % 2];
-        every_way(&format!("{before};; === {how} 4\n{after};; @{script}"), 7)
+        every_way(&format!("{before};; === {how} 4\n{after}"), 7)
     });
     most_give_values(outcomes.collect());
 }

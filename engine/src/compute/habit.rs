@@ -30,8 +30,9 @@ const TO_LOOK: u32 = 2;
 /// as fast as the walk.
 const THAT_STAND: u64 = 2;
 
-/// For so many ticks the blocks compute a body before the walk looks again, and for so many the walk does at most
-/// before the blocks try again.
+/// For so many ticks the blocks compute a body before the walk looks again, and then twice as long each time: a look
+/// takes the time of a walk, and that shall not come in every second. For so many the walk does at most before the
+/// blocks try again.
 const LONG: u64 = 64;
 
 /// What the ticks before have found out of the body of a `for-each`. It is no state: without it a tick only takes
@@ -41,8 +42,9 @@ pub(super) struct Habit {
     /// How many ticks the walk has looked what stands in the elements, and how many steps it took in all of them.
     looked: u32,
     saved: u64,
-    /// Up to this tick the blocks compute the body without another look.
+    /// Up to this tick the blocks compute the body without another look, and how often in a row a look has said so.
     in_blocks: u64,
+    again: u32,
     /// How often in a row the blocks could not compute it, and up to which tick they do not try again.
     refused: u32,
     walks: u64,
@@ -64,6 +66,8 @@ impl Walk<'_, '_, '_> {
             || each.is_over_events()
             || self.typed.units.contains(&id)
             || self.in_blocks == 0
+            // Else the next tick that the walk computes would stop.
+            || !self.has_room_for(id, elements)
             || without.is_some_and(|&without| elements as u128 <= without)
         {
             return false;
@@ -118,6 +122,7 @@ impl Walk<'_, '_, '_> {
             return;
         };
         if !did {
+            habit.again = 0;
             habit.refused = habit.refused.saturating_add(1);
             let more = 1u64.checked_shl(habit.refused).unwrap_or(LONG);
             habit.walks = ticks + more.min(LONG);
@@ -125,7 +130,10 @@ impl Walk<'_, '_, '_> {
         }
         (habit.refused, habit.walks) = (0, 0);
         if ticks >= habit.in_blocks {
-            (habit.looked, habit.in_blocks) = (0, ticks + LONG);
+            habit.looked = 0;
+            habit.in_blocks = ticks + (LONG << habit.again);
+            // Some hours.
+            habit.again = (habit.again + 1).min(16);
         }
     }
 

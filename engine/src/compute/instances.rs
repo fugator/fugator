@@ -749,6 +749,11 @@ impl<'t> Walk<'t, '_, '_> {
         }
     }
 
+    /// Whether one more instance of this code may have so many lanes ([`Walk::make`]).
+    pub(super) fn has_room_for(&self, base: usize, lanes: usize) -> bool {
+        self.places + weight(self.scoped.ends[base] - base, lanes) <= MOST_PLACES
+    }
+
     /// A new instance for the call at this place.
     pub(super) fn make(
         &mut self,

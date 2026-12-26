@@ -248,17 +248,17 @@ where the kernel would take longer than the rounds: where the delegate is too la
 name that is not computed yet. What the paragraph before says of the bits, of what no round needs and of the
 engine's stops holds here, too.
 
-**Many elements in blocks.** The CPU computes the body of a `for-each` as a kernel in the blocks of a raster, too, with
-its state ("On the GPU" says how the kernel holds that), a block for 256 elements (`src/compute/pooled.rs`). It does so
-where a `for-each` has 1024 elements or more for each lane around it, its body has a kernel, and the kernel is worth it
-for so many elements; with state, where it is computed in four lanes at most, since each has a kernel of its own
-(`src/compute/habit.rs`). A body that acts, that gives a text or a list, or that holds a `for-each` with state has none,
-and over events the walk computes it. The state goes back to where the walk keeps it, so each tick can take the other
-way than the one before. In a kernel nothing stands ("What stands", below): where much of a body does, the walk is
-quicker. So the walk looks for two ticks how many steps that saves, and if they are at most half of the kernel's, the
-blocks compute the body for 64 ticks without another look. Where they cannot, or where it is not worth it, they try
-again after 2 ticks, then after 4 and so on up to 64. What the paragraphs before say of the bits, of what no element
-needs and of the engine's stops holds here, too.
+**Many elements in blocks.** The CPU computes the body of a `for-each` as a kernel in the blocks of a raster, too,
+with its state ("On the GPU" says how the kernel holds that), a block for 256 elements (`src/compute/pooled.rs`). It
+does so where a `for-each` has 1024 elements or more for each lane around it, its body has a kernel, and the kernel
+is worth it for so many elements; with state, where it is computed in four lanes at most, since each has a kernel of
+its own (`src/compute/habit.rs`). A body that acts, that gives a text or a list, or that holds a `for-each` with
+state has none, and over events the walk computes it. The state goes back to where the walk keeps it, so each tick
+can take the other way than the one before. In a kernel nothing stands ("What stands", below): where much of a body
+does, the walk is quicker. So the walk looks for two ticks how many steps that saves, and if they are at most half
+of the kernel's, the blocks compute the body for 64 ticks without another look, and then twice as long each time.
+Where they cannot, or where it is not worth it, they try again after 2 ticks, then after 4 and so on up to 64. What
+the paragraphs before say of the bits, of what no element needs and of the engine's stops holds here, too.
 
 **Little beside the arithmetic.** Under few lanes most of the time goes into what lies around a value, not into the
 value. So the walk computes operators over single numbers that lie in one another, such as `(mod (+ n by) 1000)`, in
