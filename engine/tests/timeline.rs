@@ -447,3 +447,51 @@ fn many_keys_and_tracks_go_on() {
         ticks("(range 400)"),
     );
 }
+
+/// LINE-09, FAIL-02: a Key that fails lacks only at the places that need it, for each element of a `for-each` by itself:
+/// between the Key before it and the one behind it.
+#[test]
+fn a_key_that_fails_lacks_only_around_it() {
+    let track = |k: usize, value: &str| {
+        let keys = (0..4).map(|n| match n == k {
+            true => format!("(Key 0:0{} {value})", 2 * n),
+            false => format!("(Key 0:0{} {n}.5)", 2 * n),
+        });
+        format!(
+            "(Timeline t (Track a {}))",
+            keys.collect::<Vec<_>>().join(" ")
+        )
+    };
+    for k in 0..4 {
+        for fails in ["(raise \"x\")", "(first! (range 0))"] {
+            let of = |track: &str, body: &str| {
+                let places = "(for-each [n (range 48)] (let [x (- (* 0.25 (float n)) 1.0)] BODY))";
+                ticks(&format!("{track}\n{}", places.replace("BODY", body)))
+                    .remove(0)
+                    .value
+            };
+            let caught = of(
+                &track(
+                    k,
+                    &format!("(float {fails})").replace("(float (raise \"x\"))", fails),
+                ),
+                "(try (track t.a (seconds x)) :else -1.0)",
+            );
+            // Before the first Key there is only that one, and behind the last one only the last.
+            let from = match k {
+                0 => "true".to_string(),
+                _ => format!("(>= x {}.0)", 2 * (k - 1)),
+            };
+            let until = match k {
+                3 => "true".to_string(),
+                _ => format!("(< x {}.0)", 2 * (k + 1)),
+            };
+            let by_hand = of(
+                &track(k, "0.0"),
+                &format!("(if (and {from} {until}) -1.0 (track t.a (seconds x)))"),
+            );
+            assert!(caught.is_some());
+            assert_eq!(caught, by_hand, "{k} {fails}");
+        }
+    }
+}
