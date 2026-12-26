@@ -39,6 +39,7 @@ impl Walk<'_, '_> {
         let edge = edge.filter(|edge| matches!(edge, Edge::Clamp | Edge::Wrap));
         if edge.is_none() {
             args.extend(rule);
+            self.no_word(rule);
         }
         self.out.roles[node] = Role::Generic {
             of: Generic::At(edge),

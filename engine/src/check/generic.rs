@@ -14,6 +14,8 @@ impl Checker<'_, '_> {
             // Its first argument says over what it goes.
             Generic::OrElse => {
                 let out = self.types.left(self.line(id), Left::Waits);
+                let given = args.iter().map(|&arg| self.typ(arg));
+                self.followers.push(given.chain([out]).collect());
                 self.soon(Later::OrElse {
                     of: self.typ(args[0]),
                     node: id,
@@ -72,8 +74,11 @@ impl Checker<'_, '_> {
         let mut known = [a, b];
         // Behind the place of an `at` may stand an edge rule that is none.
         let given = self.given(&args[..wants.len()]);
-        for k in self.holes_last(&given) {
-            let (want, (got, arg)) = (wants[k], given[k]);
+        for (k, (&want, &(got, arg))) in wants.iter().zip(&given).enumerate() {
+            let want = match self.types.name(want) {
+                Some(Name::List) => self.listed(self.types.args(want)[0], id),
+                _ => want,
+            };
             // An argument that does not fit says nothing of the variables in its type.
             if !self.expect(want, got, arg, MISFIT) {
                 for (known, variable) in known.iter_mut().zip([a, b]) {
@@ -101,8 +106,7 @@ impl Checker<'_, '_> {
             });
         }
         if let (Generic::At(_), &[_, _, rule]) = (of, args) {
-            // DATA-29.
-            self.report(MISFIT, self.line(rule));
+            // Another edge rule, or a hole that may become one (DATA-29).
             self.give_up(&[self.typ(rule)]);
         }
         let gives_what_it_gives = matches!(of, Generic::OrElse | Generic::At(_));
@@ -121,9 +125,10 @@ impl Checker<'_, '_> {
 
     /// What a call gives that has another number of arguments.
     pub(super) fn of_a_wrong_generic(&mut self, of: Generic, args: &[usize]) -> Type {
-        match of == Generic::OrElse || self.has_a_hole(&self.given(args)) {
-            true => ANY,
-            false => self.given_by(of, [ANY; 2]),
+        match of {
+            Generic::OrElse => ANY,
+            _ if self.unknown(&self.given(args)) => ANY,
+            _ => self.given_by(of, [ANY; 2]),
         }
     }
 

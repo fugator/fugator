@@ -1,0 +1,965 @@
+//! The graph of the program that performs, on a sheet that one moves and enlarges with the mouse. What it shows is what
+//! the text says, and how it looks says `fugator::graph::look`. One takes a node by its head and puts it somewhere else;
+//! where it lies a file beside the program keeps (ADR-0158), and the program stays as it is.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::Duration;
+
+use egui::epaint::{CubicBezierShape, QuadraticBezierShape};
+use egui::text::{LayoutJob, TextFormat};
+use egui::{
+    Color32, CornerRadius, CursorIcon, Event, FontFamily, FontId, Frame, Key, Modifiers,
+    MouseWheelUnit, Painter, PointerButton, Pos2, Rect, Response, RichText, Sense, Shape, Stroke,
+    StrokeKind, Ui, Vec2,
+};
+use fugator::graph::drawing::{Mark, Piece, Step, Way, Word, drawing};
+use fugator::graph::look::{CHOSEN, Colour, GROUND, Ink, KEY, Letters, THICK};
+use fugator::graph::{self, Graph, Kind, Layout, Places, Point, of_text};
+use fugator::project::Project;
+
+use crate::fonts::bold_code;
+
+/// How small and how large one makes it with the wheel, and how small it is at first: below that nobody reads its words.
+const LEAST: f32 = 0.05;
+const MOST: f32 = 4.0;
+const READABLE: f32 = 0.5;
+
+/// How small the whole of it can get. Where that is not enough, it is longer than a program can be.
+const TINY: f32 = 1e-4;
+
+/// How much one notch of the wheel enlarges it.
+const NOTCH: f32 = 1.2;
+
+/// How much of it stays in sight at least, in points.
+const IN_SIGHT: f32 = 40.0;
+
+/// How many letters of the text of a node are shown.
+const LONGEST: usize = 200;
+
+/// How wide a letter is at least that is drawn at all, in points.
+const LEGIBLE: f32 = 2.0;
+
+/// How much room the words that say what the colours mean need, in points.
+const ROOM: f32 = 30.0;
+
+/// How often it looks whether a graph has been laid out, while nothing else asks for a frame.
+const PATIENCE: Duration = Duration::from_millis(20);
+
+/// How often one can take back what one has put somewhere.
+const TAKEN_BACK: usize = 100;
+
+/// How long after it could not write the places it tries again, in seconds.
+const AGAIN: f64 = 2.0;
+
+/// The sheet with the graph of a program.
+#[derive(Default)]
+pub struct Sheet {
+    /// The program that performs.
+    project: Option<Project>,
+    /// The graph of the last program that was laid out, or why it has none.
+    drawn: Option<Result<Drawn, &'static str>>,
+    /// Where the graph of the program comes from that performs now, as long as that is not laid out.
+    coming: Option<Receiver<Result<Drawn, &'static str>>>,
+    fits: Fits,
+    /// The view of the last frame; none before the graph is seen for the first time.
+    view: Option<View>,
+    chosen: Option<Chosen>,
+    /// The node that one holds.
+    held: Option<Held>,
+    /// What stays where one sees it when the next graph comes; none where that is what one looks at.
+    stays: Option<Stays>,
+    /// Where the nodes lie that one has put somewhere.
+    places: Places,
+    /// The places before that one can have back, the latest last, each with the name of the node that one has put
+    /// somewhere then; none where it was all of them.
+    before: Vec<(Places, Option<String>)>,
+    kept: Kept,
+    /// Where it stands; none where it is not seen.
+    place: Option<Rect>,
+}
+
+/// The file that keeps the places.
+#[derive(Default)]
+struct Kept {
+    /// None where the program has none.
+    file: Option<PathBuf>,
+    /// What stands in it.
+    places: Places,
+    /// Why nobody can read it, or write it.
+    problem: Option<String>,
+    /// When it is written again, where it could not be; none where it could.
+    again: Option<f64>,
+}
+
+/// What stays where one sees it, by the name of a node.
+enum Stays {
+    /// The node.
+    Node(String),
+    /// The ground on which the node lies, with all there that lies where it lay.
+    Ground(String),
+}
+
+/// How the graph fits into its area.
+#[derive(Clone, Copy, Default)]
+enum Fits {
+    #[default]
+    AsAtFirst,
+    /// All of it is seen, however small it gets.
+    Whole,
+    /// It stands where someone has moved it, however large the graph and the area get.
+    Moved(View),
+}
+
+/// A graph, laid out and ready to be drawn.
+struct Drawn {
+    project: Project,
+    graph: Graph,
+    /// What its nodes are called.
+    names: Vec<String>,
+    layout: Layout,
+    steps: Vec<Step>,
+    /// The places by which it is laid out, those of the nodes among them that had to find one.
+    places: Places,
+}
+
+/// A node that one holds, as it is seen until one lets it go.
+struct Held {
+    node: usize,
+    /// Where on the sheet one has taken it.
+    from: Pos2,
+    /// How far it has gone from there.
+    by: Vec2,
+    layout: Layout,
+    steps: Vec<Step>,
+}
+
+/// A node that stands out, with its wires.
+struct Chosen {
+    node: usize,
+    wires: Vec<usize>,
+}
+
+/// How large the graph is shown, and where its upper left corner stands, from that of the area.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct View {
+    scale: f32,
+    at: Vec2,
+}
+
+/// What one asks for with a button.
+enum Asked {
+    Whole,
+    /// As large as it is meant to be read.
+    OwnSize,
+    /// The graph is to lay itself out, as if nobody had put anything anywhere.
+    ByItself,
+    /// The places are to be as they were before.
+    Before,
+}
+
+impl Drawn {
+    fn of(project: Project, places: &Places) -> Result<Drawn, &'static str> {
+        let none = "The text cannot be read, so it has no graph.";
+        let graph = of_text(project.written()).map_err(|_| none)?;
+        let layout = Layout::with(&graph, places);
+        Ok(Drawn {
+            project,
+            names: graph::names(&graph),
+            steps: drawing(&graph, &layout),
+            places: places.after(&graph, &layout),
+            graph,
+            layout,
+        })
+    }
+
+    fn size(&self) -> Vec2 {
+        // One without a node still has a side to divide by.
+        let sides = [self.layout.width, self.layout.height];
+        Vec2::from(sides.map(|side| (side as f32).max(1.0)))
+    }
+
+    /// The innermost node at this place of the sheet. What lies in a region stands behind it in the list. `main` is
+    /// only where the others stand.
+    fn at(&self, at: Pos2) -> Option<usize> {
+        let is_there = |&node: &usize| on_the_sheet(&self.layout.boxes[node]).contains(at);
+        let is_one = |node: &usize| {
+            let kind = self.graph.nodes[*node].kind;
+            !matches!(kind, Kind::Main | Kind::Divider)
+        };
+        let mut nodes = (0..self.graph.nodes.len()).rev();
+        nodes.find(|node| is_there(node) && is_one(node))
+    }
+
+    /// The node whose head is at this place of the sheet, so that one can take it.
+    fn head_at(&self, at: Pos2) -> Option<usize> {
+        let nodes = &self.graph.nodes;
+        let is_there = |&node: &usize| on_the_sheet(&self.layout.boxes[node]).contains(at);
+        let node = (0..nodes.len()).rev().find(is_there)?;
+        let head = on_the_sheet(&self.layout.head(&self.graph, node));
+        // A line that divides the text is no node, and what lies alone on the sheet has nowhere to go.
+        let is_alone = nodes[node].parent.is_none()
+            && nodes.iter().filter(|of| of.parent.is_none()).count() == 1;
+        let is_one = nodes[node].kind != Kind::Divider && !is_alone;
+        (is_one && head.contains(at)).then_some(node)
+    }
+
+    /// The name of the node in whose middle this place of the sheet nearly is.
+    fn nearest(&self, at: Pos2) -> Option<&String> {
+        let far = |(_, of): &(&String, &graph::Rect)| on_the_sheet(of).center().distance_sq(at);
+        let nodes = self.names.iter().zip(&self.layout.boxes);
+        let nearest = nodes.min_by(|a, b| far(a).total_cmp(&far(b)));
+        nearest.map(|(name, _)| name)
+    }
+
+    /// Where on the sheet it stands.
+    fn stands(&self, of: &Stays) -> Option<Pos2> {
+        let (Stays::Node(name) | Stays::Ground(name)) = of;
+        let node = self.names.iter().position(|of| of == name)?;
+        Some(match of {
+            Stays::Node(_) => on_the_sheet(&self.layout.boxes[node]).min,
+            Stays::Ground(_) => {
+                let Point { x, y } = graph::ground(&self.graph, &self.layout, node);
+                Pos2::new(x as f32, y as f32)
+            }
+        })
+    }
+
+    /// What there is to say about a node: first the line in its file where it begins, and last what stands there.
+    fn says(&self, node: usize) -> String {
+        let of = &self.graph.nodes[node];
+        let (file, line) = self.project.place(of.line);
+        let file = match self.project.files().count() {
+            1 => String::new(),
+            _ => format!("{} ", file.name),
+        };
+        let written = &self.project.written()[of.range.clone()];
+        let mut words: String = written.split_whitespace().collect::<Vec<_>>().join(" ");
+        if let Some((longest, _)) = words.char_indices().nth(LONGEST) {
+            words.truncate(longest);
+            words.push('…');
+        }
+        let says = self.graph.says(node).join(", ");
+        let says = [format!("{file}line {line}:"), says, words];
+        let says = says.into_iter().filter(|says| !says.is_empty());
+        says.collect::<Vec<_>>().join("  ")
+    }
+}
+
+impl View {
+    /// The whole graph in the middle of an area, but no larger than it is.
+    fn whole(graph: Vec2, area: Vec2) -> View {
+        let sides = area / graph;
+        View::in_the_middle(sides.min_elem().clamp(TINY, 1.0), graph, area)
+    }
+
+    /// As one sees it at first: the whole of it, or where its words would be too small, its beginning.
+    fn at_first(graph: Vec2, area: Vec2) -> View {
+        let whole = View::whole(graph, area);
+        if whole.scale >= READABLE {
+            return whole;
+        }
+        let scale = (area.x / graph.x).clamp(READABLE, 1.0);
+        let View { at, .. } = View::in_the_middle(scale, graph, area);
+        View {
+            scale,
+            at: at.max(Vec2::ZERO),
+        }
+    }
+
+    fn in_the_middle(scale: f32, graph: Vec2, area: Vec2) -> View {
+        View {
+            scale,
+            at: (area - scale * graph) / 2.0,
+        }
+    }
+
+    /// Enlarged by this factor; what is at this point of the area stays there.
+    fn enlarged(self, by: f32, around: Vec2) -> View {
+        // The whole of a long program may be smaller than that.
+        let scale = (self.scale * by).clamp(LEAST.min(self.scale), MOST);
+        View {
+            scale,
+            at: around - (around - self.at) * (scale / self.scale),
+        }
+    }
+
+    /// Moved back as far as it needs for a piece of the graph to stay in sight.
+    fn in_sight(self, graph: Vec2, area: Vec2) -> View {
+        let least = Vec2::splat(IN_SIGHT) - self.scale * graph;
+        let most = (area - Vec2::splat(IN_SIGHT)).max(least);
+        View {
+            at: self.at.clamp(least, most),
+            ..self
+        }
+    }
+}
+
+impl Sheet {
+    /// The places of the program that performs from now on are kept in this file.
+    pub fn keeps_in(&mut self, file: PathBuf) {
+        self.kept.file = Some(file);
+    }
+
+    /// This program begins. Its nodes lie where its file says it.
+    pub fn begins(&mut self, project: Project) {
+        let read = self.kept.file.as_deref().map(Places::of);
+        let (places, problem) = match read {
+            Some(Ok(places)) => (places, None),
+            Some(Err(problem)) => (Places::default(), Some(problem)),
+            None => (Places::default(), None),
+        };
+        self.places.clone_from(&places);
+        (self.kept.places, self.kept.problem) = (places, problem);
+        self.before.clear();
+        self.has(project);
+    }
+
+    /// This program performs from now on, another version of the one before. As long as its graph is not laid out, one
+    /// sees the one before.
+    pub fn has(&mut self, project: Project) {
+        self.project = Some(project);
+        self.lays_out();
+    }
+
+    fn lays_out(&mut self) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let places = self.places.clone();
+        let (out, coming) = channel();
+        // That of a long program takes longer than a frame.
+        std::thread::spawn(move || {
+            // Nobody waits for it any more where another program performs meanwhile.
+            let _ = out.send(Drawn::of(project, &places));
+        });
+        self.coming = Some(coming);
+    }
+
+    /// Whether the graph is that of the program that performs.
+    pub fn is_ready(&self) -> bool {
+        self.coming.is_none()
+    }
+
+    /// Nobody sees it, as long as it is not shown again.
+    pub fn hides(&mut self) {
+        self.place = None;
+    }
+
+    /// Where it stands in the window; none where it is not seen.
+    pub fn place(&self) -> Option<Rect> {
+        self.place
+    }
+
+    /// Where the node stands in the window that is the first with this title; none where there is none.
+    pub fn place_of(&self, title: &str) -> Option<Rect> {
+        let Some(Ok(drawn)) = &self.drawn else {
+            return None;
+        };
+        let (view, place) = (self.view?, self.place?);
+        let node = drawn.graph.nodes.iter().position(|of| of.title == title)?;
+        let layout = self.held.as_ref().map_or(&drawn.layout, |of| &of.layout);
+        let at = layout.boxes[node];
+        let corner = Point { x: at.x, y: at.y };
+        let size = view.scale * Vec2::new(at.width as f32, at.height as f32);
+        Some(Rect::from_min_size(view.of(place, corner), size))
+    }
+
+    fn takes(&mut self, ui: &Ui) {
+        let Some(coming) = &self.coming else {
+            return self.keeps_again(ui);
+        };
+        let drawn = match coming.try_recv() {
+            Ok(drawn) => drawn,
+            Err(TryRecvError::Empty) => return ui.ctx().request_repaint_after(PATIENCE),
+            Err(TryRecvError::Disconnected) => Err("The graph of this program cannot be drawn."),
+        };
+        self.coming = None;
+        let before = self.drawn.replace(drawn);
+        let (Some(Ok(before)), Some(Ok(drawn))) = (before, &self.drawn) else {
+            (self.chosen, self.held, self.stays) = (None, None, None);
+            return self.keeps(ui);
+        };
+        // Its nodes have other numbers, but one that is called the same is the same.
+        let numbers = drawn.names.iter().zip(0..);
+        let numbers: HashMap<&String, usize> = numbers.collect();
+        let same = |node: usize| {
+            let now = *numbers.get(&before.names[node])?;
+            let title = |of: &Drawn, node: usize| of.graph.nodes[node].title.clone();
+            (title(&before, node) == title(drawn, now)).then_some(now)
+        };
+        let chosen = self.chosen.take().and_then(|of| same(of.node));
+        self.chosen = chosen.map(|node| drawn.chosen(node));
+        let held = self.held.take();
+        self.held = held.and_then(|of| Some(drawn.held(same(of.node)?, of.from, of.by)));
+        // Where one has put nodes somewhere, what one looks at stays where one sees it.
+        let stays = self.stays.take();
+        let stays = stays.or_else(|| self.in_the_middle(&before));
+        if let Fits::Moved(view) = &mut self.fits
+            && !(before.places.is_empty() && drawn.places.is_empty())
+            && let Some(stays) = stays
+            && let (Some(was), Some(is)) = (before.stands(&stays), drawn.stands(&stays))
+        {
+            view.at -= view.scale * (is - was);
+            if let Some(held) = &mut self.held {
+                held.from += is - was;
+            }
+        }
+        self.keeps(ui);
+    }
+
+    /// Writes the places into their file, if they are others than those that stand in it.
+    fn keeps(&mut self, ui: &Ui) {
+        if let Some(Ok(drawn)) = &self.drawn {
+            self.places.clone_from(&drawn.places);
+        }
+        let Some(file) = &self.kept.file else { return };
+        let is_new = self.kept.again.take().is_none();
+        if self.places == self.kept.places {
+            // They have become those again that it could not replace.
+            if !is_new {
+                self.kept.problem = None;
+            }
+            return;
+        }
+        self.kept.problem = self.places.keep(file).err();
+        if self.kept.problem.is_none() {
+            self.kept.places.clone_from(&self.places);
+            return;
+        }
+        self.kept.again = Some(ui.input(|input| input.time) + AGAIN);
+        if is_new {
+            // The line below the graph is to say this now, and not what there is to say about a node.
+            self.chosen = None;
+        }
+    }
+
+    /// Writes the places when it is time to try that again: another program may have had their file open.
+    fn keeps_again(&mut self, ui: &Ui) {
+        let Some(again) = self.kept.again else { return };
+        let rest = again - ui.input(|input| input.time);
+        if rest <= 0.0 {
+            self.keeps(ui);
+        }
+        if self.kept.again.is_some() {
+            let rest = Duration::from_secs_f64(rest.clamp(0.0, AGAIN));
+            ui.ctx().request_repaint_after(rest);
+        }
+    }
+
+    /// The node that one sees nearest to the middle.
+    fn in_the_middle(&self, drawn: &Drawn) -> Option<Stays> {
+        let (view, place) = (self.view?, self.place?);
+        let middle = (place.size() / 2.0 - view.at) / view.scale;
+        let name = drawn.nearest(middle.to_pos2())?;
+        Some(Stays::Node(name.clone()))
+    }
+
+    /// The nodes lie by these places from now on, and one can have those before back. The name is that of the node that
+    /// one has put somewhere, if it was one.
+    fn puts(&mut self, places: Places, name: Option<String>) {
+        let before = std::mem::replace(&mut self.places, places);
+        self.before.push((before, name.clone()));
+        self.stays = name.map(Stays::Node);
+        if self.before.len() > TAKEN_BACK {
+            self.before.remove(0);
+        }
+        self.lays_out();
+    }
+
+    /// Takes back the last time that one has put a node somewhere.
+    fn takes_back(&mut self) {
+        if let Some((places, name)) = self.before.pop() {
+            // One sees the node go back, and not all others go away from it.
+            self.stays = name.map(Stays::Ground);
+            self.places = places;
+            self.lays_out();
+        }
+    }
+
+    /// Shows it, and below it what there is to say about the node that is chosen, or else what the colours mean.
+    pub fn show(&mut self, ui: &mut Ui) {
+        self.takes(ui);
+        let ground = Frame::NONE.fill(colour(GROUND));
+        let below = egui::Panel::bottom("graph says");
+        let asked = below.show(ui, |ui| self.says(ui)).inner;
+        let central = egui::CentralPanel::default().frame(ground);
+        central.show(ui, |ui| self.shows(ui, asked));
+    }
+
+    /// The line below the graph. It gives the view that one asks for there.
+    fn says(&self, ui: &mut Ui) -> Option<Asked> {
+        let mut asked = None;
+        let Some(Ok(drawn)) = &self.drawn else {
+            return None;
+        };
+        ui.horizontal(|ui| {
+            let right = egui::Layout::right_to_left(egui::Align::Center);
+            ui.with_layout(right, |ui| {
+                if ui.small_button("whole").clicked() {
+                    asked = Some(Asked::Whole);
+                }
+                if ui.small_button("100%").clicked() {
+                    asked = Some(Asked::OwnSize);
+                }
+                if !self.places.is_empty() && ui.small_button("tidy").clicked() {
+                    asked = Some(Asked::ByItself);
+                }
+                if !self.before.is_empty() && ui.small_button("undo").clicked() {
+                    asked = Some(Asked::Before);
+                }
+                let left = egui::Layout::left_to_right(egui::Align::Center);
+                ui.with_layout(left, |ui| match (&self.chosen, &self.kept.problem) {
+                    (Some(of), _) => drop(ui.add(egui::Label::new(drawn.says(of.node)).truncate())),
+                    (None, Some(problem)) => {
+                        let problem = RichText::new(problem).color(ui.visuals().warn_fg_color);
+                        ui.add(egui::Label::new(problem).truncate());
+                    }
+                    (None, None) => {
+                        for (is, what) in KEY {
+                            // Beyond the room there is they would lie over the buttons.
+                            if ui.available_width() > ROOM {
+                                let what = RichText::new(what).small().color(colour(is));
+                                ui.add(egui::Label::new(what).truncate());
+                            }
+                        }
+                    }
+                });
+            });
+        });
+        asked
+    }
+
+    fn shows(&mut self, ui: &mut Ui, asked: Option<Asked>) {
+        let place = ui.available_rect_before_wrap();
+        self.place = Some(place);
+        let hand = ui.allocate_rect(place, Sense::click_and_drag());
+        let drawn = match &self.drawn {
+            Some(Ok(drawn)) => drawn,
+            Some(Err(why)) => {
+                let middle = Rect::from_center_size(place.center(), 0.8 * place.size());
+                ui.put(middle, egui::Label::new(RichText::new(*why).weak()));
+                return;
+            }
+            None => return,
+        };
+        let (graph, area) = (drawn.size(), place.size());
+        if let Some(Asked::Whole) = asked {
+            self.fits = Fits::Whole;
+        }
+        let before = match self.fits {
+            Fits::AsAtFirst => View::at_first(graph, area),
+            Fits::Whole => View::whole(graph, area),
+            Fits::Moved(view) => view.in_sight(graph, area),
+        };
+        let mut view = match asked {
+            Some(Asked::OwnSize) => View::in_the_middle(1.0, graph, area),
+            _ => before,
+        };
+        // Where one has pressed the button, not where the hand is once it counts as one that drags.
+        let pressed = ui.input(|input| input.pointer.press_origin());
+        let on_the_sheet =
+            |view: View, at: Pos2| ((at - place.min - view.at) / view.scale).to_pos2();
+        let is_primary = hand.dragged_by(PointerButton::Primary);
+        if hand.drag_started_by(PointerButton::Primary)
+            && let Some(from) = pressed.map(|at| on_the_sheet(before, at))
+            && let Some(node) = drawn.head_at(from)
+        {
+            self.held = Some(drawn.held(node, from, Vec2::ZERO));
+            self.chosen = Some(drawn.chosen(node));
+            self.fits = Fits::Moved(before);
+        } else if self.held.is_none() && (is_primary || hand.dragged_by(PointerButton::Middle)) {
+            // It begins to be dragged only when the hand has moved some way.
+            view.at += match hand.drag_started() {
+                true => hand.total_drag_delta().unwrap_or_default(),
+                false => hand.drag_delta(),
+            };
+        }
+        if let Some(at) = hand.hover_pos() {
+            view = turned(view, at - place.min, ui);
+        }
+        if view != before || matches!(asked, Some(Asked::OwnSize)) {
+            view = view.in_sight(graph, area);
+            self.fits = Fits::Moved(view);
+        }
+        self.view = Some(view);
+        let at = hand.interact_pointer_pos();
+        if let Some(at) = at.filter(|_| hand.clicked()) {
+            let node = drawn.at(on_the_sheet(view, at));
+            self.chosen = node.map(|node| drawn.chosen(node));
+            if node.is_none() && hand.double_clicked() {
+                self.fits = Fits::Whole;
+                ui.ctx().request_repaint();
+            }
+        }
+        if let (Some(held), Some(at)) = (&mut self.held, at) {
+            held.goes_to(on_the_sheet(view, at), drawn);
+        }
+        let is_over_a_head = |at: Pos2| drawn.head_at(on_the_sheet(view, at)).is_some();
+        if self.held.is_some() {
+            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        } else if hand.hover_pos().is_some_and(is_over_a_head) {
+            ui.ctx().set_cursor_icon(CursorIcon::Grab);
+        }
+        let brush = Brush {
+            painter: ui.painter_at(place),
+            place,
+            view,
+            bold: bold_code(),
+            wide: ui.fonts_mut(|of| of.glyph_width(&FontId::monospace(MEASURE), 'm')) / MEASURE,
+        };
+        brush.draws(drawn, self.held.as_ref(), self.chosen.as_ref());
+        self.lets_go(&hand, ui);
+        match asked {
+            Some(Asked::ByItself) => self.puts(Places::default(), None),
+            Some(Asked::Before) => self.takes_back(),
+            _ => {}
+        }
+    }
+
+    /// Puts the node that one holds where it is when one lets it go, but not with the key that takes it back. With
+    /// another key it takes back what one has put somewhere before.
+    fn lets_go(&mut self, hand: &Response, ui: &Ui) {
+        let is_pressed = |modifiers, key| ui.input_mut(|input| input.consume_key(modifiers, key));
+        if self.held.is_none() {
+            let is_free = ui.memory(|of| of.focused().is_none());
+            if hand.contains_pointer() && is_free && is_pressed(Modifiers::COMMAND, Key::Z) {
+                self.takes_back();
+            }
+            return;
+        }
+        if is_pressed(Modifiers::NONE, Key::Escape) {
+            self.held = None;
+        } else if !hand.dragged()
+            && let Some(held) = self.held.take()
+            && let Some(Ok(drawn)) = &mut self.drawn
+            && held.by != Vec2::ZERO
+        {
+            let places = self.places.moved(&drawn.graph, &held.layout, held.node);
+            // It is seen there already before the others have made room.
+            (drawn.layout, drawn.steps) = (held.layout, held.steps);
+            let name = drawn.names[held.node].clone();
+            self.puts(places, Some(name));
+            ui.ctx().request_repaint();
+        }
+    }
+}
+
+impl Drawn {
+    fn chosen(&self, node: usize) -> Chosen {
+        Chosen {
+            node,
+            wires: self.graph.wires_of(node),
+        }
+    }
+
+    fn held(&self, node: usize, from: Pos2, by: Vec2) -> Held {
+        let (layout, steps) = (self.layout.clone(), self.steps.clone());
+        let mut held = Held {
+            node,
+            from,
+            by: Vec2::ZERO,
+            layout,
+            steps,
+        };
+        held.goes_to(from + by, self);
+        held
+    }
+}
+
+impl Held {
+    /// The hand is at this place of the sheet.
+    fn goes_to(&mut self, at: Pos2, drawn: &Drawn) {
+        let by = at - self.from;
+        if by != self.by {
+            self.by = by;
+            let by = Point {
+                x: by.x.into(),
+                y: by.y.into(),
+            };
+            self.layout = drawn.layout.moved(&drawn.graph, self.node, by);
+            self.steps = drawing(&drawn.graph, &self.layout);
+        }
+    }
+}
+
+/// A rectangle of the graph, on the sheet as egui counts.
+fn on_the_sheet(of: &graph::Rect) -> Rect {
+    Rect::from_min_size(
+        Pos2::new(of.x as f32, of.y as f32),
+        Vec2::new(of.width as f32, of.height as f32),
+    )
+}
+
+/// The size at which it finds out how wide a letter is.
+const MEASURE: f32 = 64.0;
+
+/// The view after what was turned at the wheel or moved on a pad: a wheel enlarges, a pad moves, and enlarges with the
+/// key for that or with two fingers.
+fn turned(mut view: View, at: Vec2, ui: &Ui) -> View {
+    ui.input(|input| {
+        for event in &input.events {
+            match event {
+                Event::MouseWheel {
+                    unit: MouseWheelUnit::Point,
+                    delta,
+                    modifiers,
+                    ..
+                } if !modifiers.command => view.at += *delta,
+                Event::MouseWheel { unit, delta, .. } => {
+                    let notches = match unit {
+                        MouseWheelUnit::Point => delta.y / 50.0,
+                        MouseWheelUnit::Line => delta.y,
+                        MouseWheelUnit::Page => 4.0 * delta.y,
+                    };
+                    view = view.enlarged(NOTCH.powf(notches), at);
+                }
+                Event::Zoom(by) => view = view.enlarged(*by, at),
+                _ => {}
+            }
+        }
+    });
+    view
+}
+
+impl View {
+    /// Where a point of the sheet stands in the window.
+    fn of(self, place: Rect, point: Point) -> Pos2 {
+        place.min + self.at + self.scale * Vec2::new(point.x as f32, point.y as f32)
+    }
+}
+
+fn colour(Colour(red, green, blue): Colour) -> Color32 {
+    Color32::from_rgb(red, green, blue)
+}
+
+/// How a shape is drawn, as large as it is shown.
+struct Inked {
+    fill: Color32,
+    stroke: Stroke,
+    /// How long the dashes of its line are and how far apart, if it has some.
+    dash: Option<[f32; 2]>,
+}
+
+/// What draws the marks of a graph.
+struct Brush {
+    painter: Painter,
+    place: Rect,
+    view: View,
+    /// How wide a letter is of a font of size 1.
+    wide: f32,
+    /// The font of the bold ones.
+    bold: FontFamily,
+}
+
+impl Brush {
+    fn draws(&self, drawn: &Drawn, held: Option<&Held>, chosen: Option<&Chosen>) {
+        let (layout, steps) = match held {
+            Some(held) => (&held.layout, &held.steps),
+            None => (&drawn.layout, &drawn.steps),
+        };
+        // One holds a node also where the regions around it are not in sight.
+        let mut around = Vec::new();
+        let mut parent = held.and_then(|of| drawn.graph.nodes[of.node].parent);
+        while let Some(region) = parent {
+            around.push(region);
+            parent = drawn.graph.nodes[region].parent;
+        }
+        let mut steps = steps.iter();
+        let mut node = None;
+        while let Some(step) = steps.next() {
+            match step {
+                Step::Into(of) => {
+                    node = Some(*of);
+                    let at = &layout.boxes[*of];
+                    // Pins, numbers and thick lines reach over the edge.
+                    let is_seen = self.rect(at).expand(12.0).intersects(self.place);
+                    if !is_seen && !around.contains(of) {
+                        // Nothing of it is in sight, and nothing in it either.
+                        let mut open = 1;
+                        for step in steps.by_ref() {
+                            match step {
+                                Step::Into(_) => open += 1,
+                                Step::Out => open -= 1,
+                                Step::Mark(_) => {}
+                            }
+                            if open == 0 {
+                                break;
+                            }
+                        }
+                    }
+                }
+                Step::Mark(mark) => {
+                    let is_chosen = match mark {
+                        Mark::Box(..) => chosen.is_some_and(|of| Some(of.node) == node),
+                        Mark::Wire(k, ..) => chosen.is_some_and(|of| of.wires.contains(k)),
+                        _ => false,
+                    };
+                    self.draw(mark, is_chosen);
+                }
+                Step::Out => {}
+            }
+        }
+    }
+
+    fn at(&self, point: &Point) -> Pos2 {
+        self.view.of(self.place, *point)
+    }
+
+    fn rect(&self, of: &fugator::graph::Rect) -> Rect {
+        let size = Vec2::new(of.width as f32, of.height as f32);
+        let corner = Point { x: of.x, y: of.y };
+        Rect::from_min_size(self.at(&corner), self.view.scale * size)
+    }
+
+    fn draw(&self, mark: &Mark, is_chosen: bool) {
+        match mark {
+            Mark::Box(at, corner, ink) | Mark::Plate(at, corner, ink) => {
+                let (at, corner) = (self.rect(at), self.view.scale * *corner as f32);
+                let round = CornerRadius::from(corner);
+                let Inked { fill, stroke, dash } = self.inked(ink, is_chosen);
+                let Some(dash) = dash else {
+                    let kind = StrokeKind::Middle;
+                    self.painter.rect(at, round, fill, stroke, kind);
+                    return;
+                };
+                self.painter.rect_filled(at, round, fill);
+                self.dashed(&around(at, corner), stroke, dash);
+            }
+            Mark::Dot(at, radius, ink) => {
+                let radius = self.view.scale * *radius as f32;
+                let Inked { fill, stroke, .. } = self.inked(ink, false);
+                self.painter.circle(self.at(at), radius, fill, stroke);
+            }
+            Mark::Wire(_, way, ink) => {
+                let (points, inked) = (self.along(way), self.inked(ink, is_chosen));
+                match inked.dash {
+                    Some(dash) => self.dashed(&points, inked.stroke, dash),
+                    None => drop(self.painter.add(Shape::line(points, inked.stroke))),
+                }
+            }
+            Mark::Word(word) => self.write(word),
+        }
+    }
+
+    fn inked(&self, ink: &Ink, is_chosen: bool) -> Inked {
+        let fill = ink.fill.map_or(Color32::TRANSPARENT, colour);
+        let Some(line) = ink.line else {
+            let (stroke, dash) = (Stroke::NONE, None);
+            return Inked { fill, stroke, dash };
+        };
+        // Even from far away a line stays a line, and dashes do not run into each other.
+        let scale = self.view.scale;
+        let (width, of) = match is_chosen {
+            true => ((scale * THICK as f32).max(1.5), CHOSEN),
+            false => ((scale * line.width as f32).max(0.7), line.colour),
+        };
+        let dash = line.dash;
+        Inked {
+            fill,
+            stroke: Stroke::new(width, colour(of)),
+            dash: dash.map(|dash| dash.map(|of| scale.max(READABLE) * of as f32)),
+        }
+    }
+
+    fn dashed(&self, points: &[Pos2], stroke: Stroke, [long, apart]: [f32; 2]) {
+        let dashes = Shape::dashed_line(points, stroke, long, apart);
+        let is_seen = |of: &Shape| of.visual_bounding_rect().intersects(self.place);
+        self.painter.extend(dashes.into_iter().filter(is_seen));
+    }
+
+    fn along(&self, way: &Way) -> Vec<Pos2> {
+        let mut points = vec![self.at(&way.from)];
+        for piece in &way.pieces {
+            let from = points[points.len() - 1];
+            let (none, no_line) = (Color32::TRANSPARENT, Stroke::NONE);
+            // Within a third of a point of the true way.
+            let near = Some(0.3);
+            match piece {
+                Piece::To(to) => points.push(self.at(to)),
+                Piece::Around(corner, to) => {
+                    let of = [from, self.at(corner), self.at(to)];
+                    let of = QuadraticBezierShape::from_points_stroke(of, false, none, no_line);
+                    points.extend(of.flatten(near).into_iter().skip(1));
+                }
+                Piece::Curve(a, b, to) => {
+                    let of = [from, self.at(a), self.at(b), self.at(to)];
+                    let of = CubicBezierShape::from_points_stroke(of, false, none, no_line);
+                    points.extend(of.flatten(near).into_iter().skip(1));
+                }
+            }
+        }
+        points
+    }
+
+    fn write(&self, word: &Word) {
+        let Letters {
+            colour: of,
+            wide,
+            bold,
+            slanted,
+        } = word.letters;
+        let wide = self.view.scale * wide as f32;
+        if wide < LEGIBLE {
+            return;
+        }
+        // Each letter is as wide as the graph was laid out for, whatever font it is. A quarter of a point is fine enough,
+        // and each size of the letters takes its place on the GPU.
+        let size = (4.0 * wide / self.wide).round() / 4.0;
+        let at = self.at(&word.at);
+        let line = Rect::from_min_size(
+            at - Vec2::new(0.0, size),
+            Vec2::new(self.place.width(), 2.0 * size),
+        );
+        if !word.is_the_end && !line.intersects(self.place) {
+            return;
+        }
+        let family = if bold {
+            &self.bold
+        } else {
+            &FontFamily::Monospace
+        };
+        let format = TextFormat {
+            font_id: FontId::new(size, family.clone()),
+            color: colour(of),
+            italics: slanted,
+            ..TextFormat::default()
+        };
+        let job = LayoutJob::single_section(word.text.clone(), format);
+        let galley = self.painter.layout_job(job);
+        let Some(glyph) = galley.rows.first().and_then(|row| row.glyphs.first()) else {
+            return;
+        };
+        let left = if word.is_the_end {
+            galley.size().x
+        } else {
+            0.0
+        };
+        let at = at - Vec2::new(left, glyph.pos.y);
+        self.painter.galley(at, galley, Color32::PLACEHOLDER);
+    }
+}
+
+/// The line around a rectangle with round corners, closed.
+fn around(at: Rect, corner: f32) -> Vec<Pos2> {
+    let corner = corner.min(at.size().min_elem() / 2.0);
+    let within = at.shrink(corner);
+    let mut points = Vec::new();
+    let corners = [
+        within.left_top(),
+        within.right_top(),
+        within.right_bottom(),
+        within.left_bottom(),
+    ];
+    for (k, middle) in corners.into_iter().enumerate() {
+        // From the left side over the top, and so on around.
+        for step in 0..=4 {
+            let quarter = std::f32::consts::FRAC_PI_2;
+            let angle = quarter * (2.0 + k as f32 + step as f32 / 4.0);
+            points.push(middle + corner * Vec2::angled(angle));
+        }
+    }
+    points.push(points[0]);
+    points
+}

@@ -1,0 +1,526 @@
+//! What the body of an `every-when` calls, as the rules say it (EVERY-20, EVERY-25): what stands at the head of a call in
+//! it, the function that it hands to a form of the library, which calls it, the methods with which that mixes, and all that
+//! is called in those again.
+//!
+//! No `if` gives a function (E-FUNKTION-01), and no list, record, enum, pair or cell holds one (E-FUNKTION-02,
+//! E-FUNKTION-03). So an expression that gives one gives only one, and the way to it leads over names, the ends of `let`
+//! and `do`, and calls, each with what it hands to its parameters ([`Runs::meant`]). Only a `Some` can hold a function,
+//! and a pattern takes it out again. That way is not followed: where such a function is there, the answer is open, unless
+//! everything is the same that a function could come from. The model loses the function there (#837).
+
+use std::collections::{HashMap, HashSet, VecDeque};
+
+use super::forms::Version;
+use super::handed::{DEEPEST, FOLLOWED, MOST_FOR_ONE, MOST_VISITED};
+use super::slower::told_apart;
+use crate::compute::instances::Types;
+use crate::compute::mixing;
+use crate::library::Generic;
+use crate::scope::Role;
+
+/// The number of [`Runs`] that stands for the top level.
+const TOP: usize = 0;
+
+/// An expression in a run of the code in which it stands.
+type In = (usize, usize);
+
+/// A function: the node of its code, an operator, a method or a `fn`, and where that `fn` stands or the name of the
+/// operator, which says what its type variables stand for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Function {
+    code: usize,
+    at: In,
+}
+
+/// What an expression gives.
+#[derive(Clone, Copy, Debug)]
+enum Meant {
+    Function(Function),
+    /// Something else, which comes from here.
+    Other(In),
+    /// Maybe a function, but nobody knows which.
+    Lost,
+}
+
+/// What the value of a name can be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shape {
+    Function,
+    /// A function that takes or gives another one, a value that holds one, or a type that is too large to say so.
+    More,
+    Other,
+    /// Its type cannot be written.
+    Unknown,
+}
+
+/// The code of a function that runs for a call.
+struct Run {
+    of: Function,
+    /// The call and the run in which that stands. A form of the library that calls the function stands there itself: it
+    /// says nothing of the arguments.
+    call: In,
+    types: Types,
+    /// What tells this run from others of the same code: by which methods the types differ, and which functions its names
+    /// can mean.
+    sort: Option<usize>,
+}
+
+/// What tells one argument from another.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Sort {
+    /// No function.
+    Other,
+    /// This code, and the sort of the run in which it stands.
+    Function(usize, usize, Vec<Vec<usize>>),
+    /// A value from here that holds one.
+    From(usize, usize),
+    Lost,
+}
+
+/// By which methods the types of a run differ, its code, the arguments, and the sort of the run around a `fn`.
+type Sorts = (Vec<Vec<usize>>, usize, Vec<Sort>, usize);
+
+/// What is called at a place in an expression: how far behind its begin, and the code, or none where nobody knows it.
+type Called = (usize, Option<In>);
+
+/// What is asked of an expression.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Asked {
+    /// What it calls.
+    Called,
+    /// Everything that a function that it calls could come from.
+    Reached,
+}
+
+/// The runs of the code of one version.
+struct Runs<'r, 'v> {
+    version: &'r Version<'v>,
+    all: Vec<Run>,
+    numbers: HashMap<(Function, In), usize>,
+    meant: HashMap<In, Meant>,
+    sorts: HashMap<Sorts, usize>,
+    visited: usize,
+}
+
+impl<'r, 'v> Runs<'r, 'v> {
+    /// Those of these calls, the outermost first, and the number of the innermost.
+    fn of(version: &'r Version<'v>, calls: &[usize]) -> (Runs<'r, 'v>, usize) {
+        let top = Run {
+            of: Function {
+                code: 0,
+                at: (0, TOP),
+            },
+            call: (0, TOP),
+            types: Types::default(),
+            sort: Some(0),
+        };
+        let mut out = Runs {
+            version,
+            all: vec![top],
+            numbers: HashMap::new(),
+            meant: HashMap::new(),
+            sorts: HashMap::new(),
+            visited: 0,
+        };
+        let mut by = TOP;
+        for &call in calls {
+            if let Some(function) = out.operator((call, by)) {
+                by = out.run(function, (call, by));
+            }
+        }
+        (out, by)
+    }
+
+    fn visit(&mut self) -> Result<(), &'static str> {
+        self.visited += 1;
+        match self.visited > MOST_VISITED {
+            true => Err(FOLLOWED),
+            false => Ok(()),
+        }
+    }
+
+    /// The operator that is called here or of which the name stands here, of a method that of the instance for the type
+    /// (IFACE-11). Without an instance the checker has a finding.
+    fn operator(&self, at: In) -> Option<Function> {
+        let scoped = self.version.side.scoped;
+        let (Role::Call { defop, .. } | Role::Bare { defop, .. }) = scoped.roles[at.0] else {
+            return None;
+        };
+        let types = self.version.types_at(at.0, &self.all[at.1].types);
+        let code = match scoped.defops[defop].method {
+            Some(_) => scoped.method_at(defop, types.of.first())?,
+            None => defop,
+        };
+        let code = scoped.defops[code].node;
+        Some(Function { code, at })
+    }
+
+    fn run(&mut self, of: Function, call: In) -> usize {
+        if let Some(&number) = self.numbers.get(&(of, call)) {
+            return number;
+        }
+        let around = &self.all[of.at.1].types;
+        let types = match self.version.side.scoped.roles[of.at.0] {
+            Role::Fn { .. } => around.clone(),
+            _ => self.version.types_at(of.at.0, around),
+        };
+        self.all.push(Run {
+            of,
+            call,
+            types,
+            sort: None,
+        });
+        self.numbers.insert((of, call), self.all.len() - 1);
+        self.all.len() - 1
+    }
+
+    fn is_a_fn(&self, node: usize) -> bool {
+        matches!(self.version.side.scoped.roles[node], Role::Fn { .. })
+    }
+
+    /// The run of the code in which a form stands, seen from a run of the same code or of a `fn` in it.
+    fn run_around(&self, form: usize, mut run: usize) -> usize {
+        let ends = &self.version.side.scoped.ends;
+        while run != TOP {
+            let of = self.all[run].of;
+            if (of.code..ends[of.code]).contains(&form) {
+                break;
+            }
+            run = if self.is_a_fn(of.code) { of.at.1 } else { TOP };
+        }
+        run
+    }
+
+    /// What gives a name its value in this run: what its `let` binds to it, or what the call hands to the parameter.
+    fn given(&self, binding: usize, run: usize) -> Option<In> {
+        let (tree, scoped) = (self.version.side.tree, self.version.side.scoped);
+        let of = &scoped.bindings[binding];
+        let run = self.run_around(of.form(), run);
+        if let Some(value) = self.version.origins.bound(binding) {
+            return Some((value, run));
+        }
+        let Run { of: code, call, .. } = self.all.get(run).filter(|_| run != TOP)?;
+        if code.code != of.form() {
+            return None;
+        }
+        let (params, defaults) = match &scoped.roles[code.code] {
+            Role::Fn { params, .. } => (params, None),
+            &Role::Defop(operator) => {
+                let operator = &scoped.defops[operator];
+                (&operator.params, Some(&operator.defaults))
+            }
+            _ => return None,
+        };
+        let k = params.iter().position(|&leaf| leaf == of.expression)?;
+        let arg = match &scoped.roles[call.0] {
+            Role::Call { args, .. } => args.get(k),
+            Role::Apply(_) => tree.children(call.0)[1..].get(k),
+            _ => return None,
+        };
+        match arg {
+            Some(&arg) if !scoped.is_default(arg) => Some((arg, call.1)),
+            _ => Some((defaults?.get(k).copied().flatten()?, run)),
+        }
+    }
+
+    fn shape(&self, binding: usize) -> Shape {
+        let leaf = self.version.side.scoped.bindings[binding].expression;
+        match self.version.side.checked.held.get(&leaf) {
+            None => Shape::Unknown,
+            Some(of) if of.is_open => Shape::Unknown,
+            Some(of) if of.is_cut => Shape::More,
+            Some(of) if !of.function => Shape::Other,
+            Some(of) => match of.text.starts_with("(Fn") && of.text.matches("(Fn").count() == 1 {
+                true => Shape::Function,
+                false => Shape::More,
+            },
+        }
+    }
+
+    /// The function that this expression gives.
+    fn meant(&mut self, from: In, deep: usize) -> Result<Meant, &'static str> {
+        if let Some(&known) = self.meant.get(&from) {
+            return Ok(known);
+        }
+        if deep > DEEPEST {
+            return Err(FOLLOWED);
+        }
+        let (tree, scoped) = (self.version.side.tree, self.version.side.scoped);
+        let mut at = from;
+        let mut steps = 0;
+        let meant = loop {
+            self.visit()?;
+            steps += 1;
+            if steps > MOST_FOR_ONE {
+                return Err(FOLLOWED);
+            }
+            let (node, run) = at;
+            if let Some(binding) = self.version.origins.binding(node) {
+                let shape = self.shape(binding);
+                if shape == Shape::Other || !tree.fields(node).is_empty() {
+                    break Meant::Other(at);
+                }
+                match self.given(binding, run) {
+                    Some(value) => at = value,
+                    None => break Meant::Lost,
+                }
+                continue;
+            }
+            match &scoped.roles[node] {
+                Role::Fn { .. } => {
+                    break Meant::Function(Function { code: node, at });
+                }
+                Role::Bare { .. } => {
+                    break self.operator(at).map_or(Meant::Lost, Meant::Function);
+                }
+                Role::Body { .. } => at.0 = *tree.children(node).last().expect("a body"),
+                Role::Call { .. } => match self.operator(at) {
+                    Some(function) => at = self.end_of(function, at),
+                    None => break Meant::Lost,
+                },
+                Role::Apply(used) => {
+                    let used = &scoped.uses[*used];
+                    match self.meant((used.node, run), deep + 1)? {
+                        Meant::Function(function) => at = self.end_of(function, at),
+                        _ if self.shape(used.binding) == Shape::Function => break Meant::Other(at),
+                        _ => break Meant::Lost,
+                    }
+                }
+                _ => break Meant::Other(at),
+            }
+        };
+        self.meant.insert(from, meant);
+        Ok(meant)
+    }
+
+    /// The last expression of this function, in the run for this call.
+    fn end_of(&mut self, function: Function, call: In) -> In {
+        let run = self.run(function, call);
+        let children = self.version.side.tree.children(function.code);
+        (*children.last().expect("a body"), run)
+    }
+
+    /// Whether a form of the library gets the value of this expression that calls it, if that is a function. A `Some` keeps
+    /// it.
+    fn is_taken(&self, node: usize) -> bool {
+        let Some(up) = self.version.side.tree.parent(node) else {
+            return false;
+        };
+        let role = &self.version.side.scoped.roles[up];
+        let is_another = matches!(
+            role,
+            Role::Call { .. }
+                | Role::Apply(_)
+                | Role::Generic {
+                    of: Generic::Some,
+                    ..
+                }
+        );
+        !is_another && self.version.stays(node)
+    }
+
+    /// What this expression calls, or what a function in it could come from, in the order of the text.
+    fn called(&mut self, from: In, asked: Asked) -> Result<Vec<Called>, &'static str> {
+        let side = self.version.side;
+        let (first, run) = from;
+        let within = first..side.scoped.ends[first];
+        let mut out = Vec::new();
+        let mut next = first;
+        while next < within.end {
+            let node = next;
+            next += 1;
+            self.visit()?;
+            let at = (node, run);
+            let role = &side.scoped.roles[node];
+            let mut push = |of: Option<In>| out.push((node - first, of));
+            match role {
+                // What stands in a `fn` is called where that is.
+                Role::Fn { .. } if asked == Asked::Called && node > first => {
+                    next = side.scoped.ends[node];
+                    if self.is_taken(node) {
+                        let function = Function { code: node, at };
+                        push(Some((node, self.run(function, at))));
+                    }
+                    continue;
+                }
+                Role::Call { .. } => {
+                    if let Some(function) = self.operator(at) {
+                        push(Some((function.code, self.run(function, at))));
+                    }
+                }
+                Role::Bare { .. } if asked == Asked::Reached => {
+                    let function = self.operator(at);
+                    push(function.map(|of| (of.code, self.run(of, at))));
+                }
+                Role::Apply(used) if asked == Asked::Called => {
+                    match self.meant((side.scoped.uses[*used].node, run), 0)? {
+                        Meant::Function(function) => {
+                            push(Some((function.code, self.run(function, at))));
+                        }
+                        _ => push(None),
+                    }
+                }
+                Role::Generic {
+                    of: Generic::Some,
+                    args,
+                } if asked == Asked::Called => {
+                    for &arg in args {
+                        if !matches!(self.meant((arg, run), 0)?, Meant::Other(_)) {
+                            push(None);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if let Some(of) = side.checked.typed.mixed.get(&node) {
+                let of = self.all[run].types.put_in(of);
+                for code in mixing::methods(side.scoped, &of)? {
+                    let method = Function {
+                        code,
+                        at: (node, TOP),
+                    };
+                    push(Some((code, self.run(method, at))));
+                }
+            }
+            let binding = self.version.origins.binding(node);
+            if !self.version.hands_on() {
+                continue;
+            }
+            if asked == Asked::Reached {
+                if let Some(binding) = binding.filter(|&of| self.shape(of) != Shape::Other) {
+                    let bound = &side.scoped.bindings[binding];
+                    let is_caught = matches!(side.scoped.roles[bound.expression], Role::Caught);
+                    match self.given(binding, run) {
+                        Some(value) => push(Some(value)),
+                        // What stands in this text is compared with it.
+                        None if within.contains(&bound.form()) => {}
+                        None if is_caught => push(Some((bound.reads, run))),
+                        None => push(None),
+                    }
+                }
+                continue;
+            }
+            let gives = matches!(
+                role,
+                Role::Bare { .. } | Role::Call { .. } | Role::Apply(_) | Role::Body { .. }
+            );
+            if (gives || binding.is_some()) && self.is_taken(node) {
+                match self.meant(at, 0)? {
+                    Meant::Function(function) => {
+                        push(Some((function.code, self.run(function, at))));
+                    }
+                    Meant::Other(_) => {}
+                    Meant::Lost => push(None),
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// The number of what tells this run from others of the same code. An operator that calls itself with ever larger types
+    /// comes to an end so, for only by their methods does the code differ.
+    fn sort(&mut self, run: usize, deep: usize) -> Result<usize, &'static str> {
+        if let Some(sort) = self.all[run].sort {
+            return Ok(sort);
+        }
+        if deep > DEEPEST {
+            return Err(FOLLOWED);
+        }
+        let scoped = self.version.side.scoped;
+        let of = self.all[run].of;
+        let params = match &scoped.roles[of.code] {
+            Role::Fn { params, .. } => params,
+            &Role::Defop(operator) => &scoped.defops[operator].params,
+            _ => &Vec::new(),
+        };
+        let mut sorts = Vec::new();
+        for param in params {
+            let binding = self.version.binding_of(*param);
+            let binding = binding.filter(|&of| self.shape(of) != Shape::Other);
+            let Some(value) = binding.and_then(|of| Some((of, self.given(of, run)?))) else {
+                sorts.push(Sort::Other);
+                continue;
+            };
+            sorts.push(match self.meant(value.1, deep + 1)? {
+                Meant::Function(Function { code, at }) => {
+                    let types = self.version.types_at(at.0, &self.all[at.1].types);
+                    let around = match self.is_a_fn(code) {
+                        true => self.sort(at.1, deep + 1)?,
+                        false => 0,
+                    };
+                    Sort::Function(code, around, told_apart(scoped, &types)?)
+                }
+                Meant::Other((node, by)) if self.shape(value.0) == Shape::More => {
+                    Sort::From(node, self.sort(by, deep + 1)?)
+                }
+                Meant::Other(_) => Sort::Other,
+                Meant::Lost => Sort::Lost,
+            });
+        }
+        let around = match self.is_a_fn(of.code) {
+            true => self.sort(of.at.1, deep + 1)?,
+            false => 0,
+        };
+        let types = told_apart(scoped, &self.all[run].types)?;
+        let next = self.sorts.len() + 1;
+        let sort = *(self.sorts.entry((types, of.code, sorts, around))).or_insert(next);
+        self.all[run].sort = Some(sort);
+        Ok(sort)
+    }
+}
+
+/// Whether the bodies of these two `every-when` are the same code, each where it runs in these calls, the outermost first:
+/// each has the same text, and call by call the same code is called. None where that is open.
+pub(super) fn are_the_same(
+    versions: &[Version<'_>; 2],
+    everies: [usize; 2],
+    around: &[Vec<usize>; 2],
+) -> Result<Option<bool>, &'static str> {
+    let (old, before) = Runs::of(&versions[0], &around[0]);
+    let (new, after) = Runs::of(&versions[1], &around[1]);
+    let mut runs = [old, new];
+    let [a, b] = [0, 1].map(|side| versions[side].body_of(everies[side]));
+    if a.len() != b.len() {
+        return Ok(Some(false));
+    }
+    let pairs = a.iter().zip(b);
+    let bodies: Vec<[In; 2]> = pairs.map(|(&a, &b)| [(a, before), (b, after)]).collect();
+    let are_same = compare(&mut runs, &bodies, Asked::Called)?;
+    if are_same.is_some() {
+        return Ok(are_same);
+    }
+    let is_all_same = compare(&mut runs, &bodies, Asked::Reached)?;
+    Ok(is_all_same.filter(|&same| same))
+}
+
+fn compare(
+    runs: &mut [Runs<'_, '_>; 2],
+    bodies: &[[In; 2]],
+    asked: Asked,
+) -> Result<Option<bool>, &'static str> {
+    // What is called first comes first: an operator that calls itself may hand on ever another function.
+    let mut todo: VecDeque<[In; 2]> = bodies.iter().copied().collect();
+    let mut seen = HashSet::new();
+    let mut is_open = false;
+    while let Some([a, b]) = todo.pop_front() {
+        let [old, new] = runs;
+        if !seen.insert([(a.0, old.sort(a.1, 0)?), (b.0, new.sort(b.1, 0)?)]) {
+            continue;
+        }
+        if old.version.code.whole[a.0] != new.version.code.whole[b.0] {
+            return Ok(Some(false));
+        }
+        let (called, others) = (old.called(a, asked)?, new.called(b, asked)?);
+        let is_known = !called.iter().chain(&others).any(|of| of.1.is_none());
+        is_open |= !is_known;
+        if !(called.iter().map(|of| of.0)).eq(others.iter().map(|of| of.0)) {
+            if is_known {
+                return Ok(Some(false));
+            }
+            continue;
+        }
+        let both = called.into_iter().zip(others);
+        todo.extend(both.filter_map(|((_, a), (_, b))| Some([a?, b?])));
+    }
+    Ok((!is_open).then_some(true))
+}

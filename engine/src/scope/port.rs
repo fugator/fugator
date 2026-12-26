@@ -163,6 +163,7 @@ impl<'a> Walk<'_, 'a> {
     /// The types that the entries name (PORT-17), those of the inputs too: an input has the type that its entry names
     /// (PORT-42), and gives it to what the show sends to it (SRC-08).
     pub(super) fn types_of_ports(&mut self) {
+        self.types_of_what_is_brought();
         let mut islands = std::mem::take(&mut self.out.outside.islands);
         for (index, island) in islands.iter_mut().enumerate() {
             for entry in &mut island.outputs {
@@ -341,6 +342,7 @@ impl<'a> Walk<'_, 'a> {
         };
         let options = reader_options(self.tree, &pairs, &[":read", ":init", ":offset"]);
         self.open_options(node, &options);
+        self.no_word(options.no_word);
         self.of_a_source(node, (children[1], children[2]), false);
         self.reader(node, node, (source, port), &options, None);
         self.steps.push(Step::Leave(node));
@@ -361,6 +363,7 @@ impl<'a> Walk<'_, 'a> {
         let of = &self.out.outside.islands[island];
         let (name, entry) = (of.name.clone(), of.inputs[k].clone());
         self.open_options(entry.node, &entry.options);
+        self.no_word(entry.options.no_word);
         let source = entry.from.map(|from| self.leaf(from).unwrap_or(""));
         let outside = &self.out.outside;
         let is_a_trigger = |source: &str| outside.sources.triggers.contains_key(source);
@@ -401,6 +404,9 @@ impl<'a> Walk<'_, 'a> {
         for k in 0..self.out.outside.islands[island].outputs.len() {
             let entry = self.out.outside.islands[island].outputs[k].clone();
             self.open_options(entry.node, &entry.options);
+            if entry.options.no_word.is_some() {
+                self.open_at(entry.node, SIGNATURES);
+            }
             if let Some(to) = entry.to {
                 let target = self.tree.text(to);
                 if BUILT_IN.contains(&target.as_str()) {
@@ -447,6 +453,9 @@ impl<'a> Walk<'_, 'a> {
             let is_a_control = self.out.outside.sources.control(output).is_some();
             if !events && has_no_start {
                 self.found("E-PORT-02", line);
+                if is_a_control {
+                    self.out.outside.sources.without_start.insert(output);
+                }
             }
             if is_too_much {
                 self.found("E-FORM-03", line);
@@ -531,9 +540,8 @@ impl<'a> Walk<'_, 'a> {
         self.out.outside.outputs[output].events && samples && !text.contains('.') && !is_negative
     }
 
-    /// What only the whole program shows: an `:offset` in an island that is not on the sample clock (PORT-23),
-    /// an `:init` in the head of an island that is not free of its surroundings (PORT-22), and events where
-    /// none may be read (EVERY-11, PREV-13).
+    /// What only the whole program shows: an `:offset` in an island that is not on the sample clock (PORT-23), and an
+    /// `:init` in the head of an island that is not free of its surroundings (PORT-22).
     pub(super) fn readers(&mut self) {
         let mut paths = Paths::new(&self.out);
         let mut found = self.offsets(&mut paths);
@@ -550,12 +558,8 @@ impl<'a> Walk<'_, 'a> {
                 }
             }
         }
-        let unclear = self.events_elsewhere(&mut paths, &mut found);
         if paths.is_large() {
             self.unstated(LARGE);
-        }
-        if let Some(node) = unclear {
-            self.open_at(node, SIGNATURES);
         }
         for (code, node) in found {
             self.found(code, self.line(node));
@@ -605,10 +609,12 @@ pub(super) fn reader_options(tree: &Tree<'_>, pairs: &[(&str, usize)], known: &[
             ":read" => {
                 out.read = true;
                 out.how = match tree.leaf(value) {
-                    Some(":latest") => How::Latest,
                     Some(":all") => How::All,
                     Some(":interpolated") => How::Else(part::LIBRARY),
-                    _ => How::Else(SIGNATURES),
+                    word => {
+                        out.no_word = (word != Some(":latest")).then_some(value);
+                        How::Latest
+                    }
                 };
             }
             _ => {}

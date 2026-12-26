@@ -1,0 +1,192 @@
+//! What a graph looks like, for the picture and for the window: every colour, line and letter stands here
+//! and nowhere else. How large the nodes are and how far apart they lie stands in `face` and `layout`.
+
+use super::face::Role;
+use super::{Carries, Entry, Kind, Node};
+
+/// A colour of a screen: red, green and blue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Colour(pub u8, pub u8, pub u8);
+
+/// What lies behind the graph.
+pub const GROUND: Colour = Colour(0x17, 0x18, 0x1c);
+/// The node one has chosen, and its wires.
+pub const CHOSEN: Colour = Colour(0x4c, 0x9d, 0xff);
+/// How wide the line around it is, and that of its wires.
+pub const THICK: f64 = 2.5;
+
+const BOX: Colour = Colour(0x2a, 0x2e, 0x36);
+const REGION: Colour = Colour(0x1e, 0x20, 0x25);
+const HEAD: Colour = Colour(0x26, 0x29, 0x30);
+const EDGE: Colour = Colour(0x6d, 0x74, 0x80);
+/// The edge of a form that is no program.
+const FAINT: Colour = Colour(0x42, 0x46, 0x4e);
+const INK: Colour = Colour(0xe8, 0xea, 0xed);
+const QUIET: Colour = Colour(0x9a, 0xa1, 0xac);
+const NAME: Colour = Colour(0xff, 0xb4, 0x5e);
+const WIRE: Colour = Colour(0x8b, 0x92, 0x9e);
+const OPEN: Colour = Colour(0xff, 0x7a, 0x7a);
+const SOURCE: Colour = Colour(0x7f, 0xb2, 0xff);
+const KEEPS: Colour = Colour(0xf0, 0xcf, 0x57);
+const EFFECT: Colour = Colour(0xff, 0x9d, 0x6b);
+const FUNCTION: Colour = Colour(0xb7, 0x9c, 0xf5);
+
+/// What the colours of the edges say.
+pub const KEY: [(Colour, &str); 4] = [
+    (SOURCE, "reads from outside"),
+    (KEEPS, "keeps state"),
+    (EFFECT, "effect"),
+    (FUNCTION, "fn"),
+];
+
+/// The line around a shape, or that of a wire.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Line {
+    pub colour: Colour,
+    pub width: f64,
+    /// How long its dashes are and how far apart; none where it goes through.
+    pub dash: Option<[f64; 2]>,
+}
+
+/// How a shape is filled and what line goes around it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Ink {
+    pub fill: Option<Colour>,
+    pub line: Option<Line>,
+}
+
+/// The letters of a word.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Letters {
+    pub colour: Colour,
+    /// How wide each of them is: a graph is laid out for letters that are all as wide.
+    pub wide: f64,
+    pub bold: bool,
+    pub slanted: bool,
+}
+
+impl Ink {
+    fn fill(colour: Colour) -> Ink {
+        Ink {
+            fill: Some(colour),
+            line: None,
+        }
+    }
+
+    fn line(colour: Colour, width: f64, dash: Option<[f64; 2]>) -> Ink {
+        let line = Line {
+            colour,
+            width,
+            dash,
+        };
+        Ink {
+            fill: None,
+            line: Some(line),
+        }
+    }
+}
+
+/// The box of a node.
+pub(super) fn of_a_box(of: &Node) -> Ink {
+    // Of all that holds, the last counts.
+    let mut edge = EDGE;
+    for (is_it, colour) in [
+        (of.kind == Kind::Card, FAINT),
+        (of.kind == Kind::Source, SOURCE),
+        (of.kind == Kind::Effect, EFFECT),
+        (of.state, KEEPS),
+        (of.kind == Kind::Function, FUNCTION),
+    ] {
+        if is_it {
+            edge = colour;
+        }
+    }
+    let dash = matches!(of.kind, Kind::Branch | Kind::Function).then_some([4.0, 3.0]);
+    let ink = Ink::line(edge, 1.0, dash);
+    match of.kind {
+        Kind::Divider => Ink::default(),
+        Kind::Card => ink,
+        _ => Ink {
+            fill: Some(if of.region { REGION } else { BOX }),
+            ..ink
+        },
+    }
+}
+
+/// What lies behind the words of a region.
+pub(super) fn of_a_head() -> Ink {
+    Ink::fill(HEAD)
+}
+
+pub(super) fn of_a_wire(carries: Carries) -> Ink {
+    let (colour, dash) = match carries {
+        Carries::Value => (WIRE, None),
+        Carries::Before => (KEEPS, Some([5.0, 4.0])),
+        Carries::Function => (FUNCTION, Some([2.0, 3.0])),
+    };
+    Ink::line(colour, 1.5, dash)
+}
+
+/// An end of a wire at the edge of a node; none for the output.
+pub(super) fn of_a_pin(input: Option<Entry>) -> Ink {
+    Ink::fill(match input {
+        Some(Entry::Hole) => OPEN,
+        _ => WIRE,
+    })
+}
+
+/// The point in a node under which a wire comes in, and an open input.
+pub(super) fn of_a_point(is_open: bool) -> Ink {
+    match is_open {
+        true => Ink::line(OPEN, 1.6, None),
+        false => Ink::fill(WIRE),
+    }
+}
+
+/// How wide a letter of the head is, and one of the small words.
+pub(super) const WIDE: f64 = 7.8;
+pub(super) const SMALL: f64 = 6.2;
+
+/// The letters of a word on a node of this kind.
+pub(super) fn of_a_word(role: Role, kind: Kind) -> Letters {
+    let small = |colour| Letters {
+        colour,
+        wide: SMALL,
+        bold: false,
+        slanted: false,
+    };
+    match role {
+        Role::Head | Role::Value => Letters {
+            wide: WIDE,
+            bold: role == Role::Head,
+            ..small(INK)
+        },
+        Role::Name => small(NAME),
+        Role::Reads => small(SOURCE),
+        Role::Line if kind == Kind::Divider => small(INK),
+        Role::Caption | Role::Line | Role::Point | Role::Hole => small(QUIET),
+    }
+}
+
+/// The number of an effect beside its node.
+pub(super) fn of_a_number() -> Letters {
+    Letters {
+        colour: EFFECT,
+        ..of_a_word(Role::Line, Kind::Effect)
+    }
+}
+
+/// The name of an input inside its region: one that has it there, or one that a value from outside takes.
+pub(super) fn of_an_input(input: Entry) -> Letters {
+    let small = of_a_word(Role::Line, Kind::Form);
+    match input {
+        Entry::Through => Letters {
+            slanted: true,
+            ..small
+        },
+        _ => Letters {
+            colour: INK,
+            ..small
+        },
+    }
+}

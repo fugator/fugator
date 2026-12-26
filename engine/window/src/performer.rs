@@ -15,6 +15,7 @@ use fugator::command::{
     Changed, Opened, Opens, Performance, Shown, Told, computes, in_short, perform,
 };
 use fugator::files::{Record, Watched};
+use fugator::keys::{Keyboard, Stroke};
 use fugator::media::Media;
 use fugator::picture::Picture;
 use fugator::project::Project;
@@ -49,8 +50,8 @@ pub struct Parts {
 /// What the performance tells the window, in its order. The ticks stand in [`Latest`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum News {
-    /// A performance begins, of a program with this text. What the engine finds in it comes behind it.
-    Begins(String),
+    /// A performance of this program begins. What the engine finds in it comes behind it.
+    Begins(Project),
     Told(Told),
     /// The performance has ended, by an error or a stop that was told before, or by this problem. The next version of
     /// the program begins anew, and so does [`Performer::again`].
@@ -73,6 +74,7 @@ pub struct Latest {
 pub struct Performer {
     lines: Sender<Result<String, String>>,
     changes: Sender<Changed>,
+    keyboard: Keyboard,
     news: Receiver<News>,
     latest: Arc<Mutex<Option<Latest>>>,
     begins_anew: Arc<AtomicBool>,
@@ -101,11 +103,13 @@ impl Performer {
         let begins_anew = Arc::new(AtomicBool::new(false));
         let is_over = Arc::new(AtomicBool::new(false));
         watched.tells(changes.clone(), call.confirm);
+        let keyboard = Keyboard::default();
         let stage = Stage {
             call: call.clone(),
             parts,
             lines: lines_in,
             changes: changes_in,
+            keyboard: keyboard.clone(),
             news: news_out,
             latest: Arc::clone(&latest),
             begins_anew: Arc::clone(&begins_anew),
@@ -116,6 +120,7 @@ impl Performer {
         Ok(Performer {
             lines,
             changes,
+            keyboard,
             news,
             latest,
             begins_anew,
@@ -128,6 +133,11 @@ impl Performer {
     pub fn send(&self, line: String) {
         // Nobody hears it any more only where the window is about to close.
         let _ = self.lines.send(Ok(line));
+    }
+
+    /// Lets a key do this. Says whether a `Keyboard` of the program hears it.
+    pub fn is_struck(&self, stroke: Stroke) -> bool {
+        self.keyboard.is_struck(stroke)
     }
 
     /// Lets the version come that waits because something would get lost.
@@ -170,6 +180,7 @@ struct Stage {
     parts: Parts,
     lines: Receiver<Result<String, String>>,
     changes: Receiver<Changed>,
+    keyboard: Keyboard,
     news: Sender<News>,
     latest: Arc<Mutex<Option<Latest>>>,
     begins_anew: Arc<AtomicBool>,
@@ -184,7 +195,8 @@ impl Stage {
             // What was turned while nothing performed was turned at another program.
             self.lines.try_iter().for_each(drop);
             self.begins_anew.store(false, Ordering::Relaxed);
-            self.tell(News::Begins(project.text().to_string()));
+            self.tell(News::Begins(project.clone()));
+            project = project.with_keyboard(Some(self.keyboard.clone()));
             // Whatever breaks down in the engine, the window stays, and the program can begin anew.
             let performance = AssertUnwindSafe(|| {
                 // The device of the performance before may be lost, so each one after the first opens its own.
