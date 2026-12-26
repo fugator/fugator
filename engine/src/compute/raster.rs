@@ -184,7 +184,8 @@ impl<'t> Walk<'t, '_, '_> {
             Some(generated) => generated,
             None => {
                 let written = args.iter().filter(|&&k| !self.scoped.is_default(k));
-                let given = written.map(|&k| self.computed((at.0, k)).clone());
+                // The one of a parameter `_` needs no value.
+                let given = written.filter_map(|&k| self.column((at.0, k)).cloned());
                 let given: Vec<Column> = given.collect();
                 if self.of_one_size(&given.iter().collect::<Vec<_>>(), active) != active {
                     return Ok(false);
@@ -275,7 +276,7 @@ impl<'t> Walk<'t, '_, '_> {
             },
             Texelwise::Lifted { args, .. } => {
                 let args = args.iter().filter(|&&k| !self.scoped.is_default(k));
-                let args = args.map(|&k| self.computed((instance, k)));
+                let args = args.filter_map(|&k| self.column((instance, k)));
                 Ok(common_size(&args.collect::<Vec<_>>(), lane))
             }
         }
@@ -330,8 +331,8 @@ impl<'t> Walk<'t, '_, '_> {
                 let defaults: Vec<Option<Column>> = defaults.collect();
                 let given = args.iter().zip(&defaults);
                 let given = given.map(|(&arg, default)| match default {
-                    Some(default) => default,
-                    None => self.computed((at.0, arg)),
+                    Some(default) => Some(default),
+                    None => self.column((at.0, arg)),
                 });
                 self.kernel_of_a_defop(at, defop, &given.collect::<Vec<_>>(), lane)
             }
@@ -604,7 +605,10 @@ impl<'t> Walk<'t, '_, '_> {
                 let texels = first..first + lanes;
                 let given = args.iter().map(|&arg| match self.default(arg, &active) {
                     Some(default) => default,
-                    None => texels_of(self.computed((at.0, arg)), current.lane, texels.clone()),
+                    None => match self.column((at.0, arg)) {
+                        Some(column) => texels_of(column, current.lane, texels.clone()),
+                        None => Column::new(Data::Unit(vec![(); lanes]), active.clone()),
+                    },
                 });
                 let given = given.collect();
                 let (base, types) = self.operator_at(at, defop)?;

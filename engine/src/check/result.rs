@@ -696,6 +696,11 @@ impl Checker<'_, '_> {
                 mixed: self.mixed_types(),
                 units: self.each_of_units(),
                 lifted: self.lifts.clone(),
+                sizing: self
+                    .lifts
+                    .iter()
+                    .flat_map(|&call| self.lifted_there(call))
+                    .collect(),
                 on_the_gpu: self.values_on_the_gpu(),
                 gpu_values: self.gpu_values(),
                 compared: self.all_compared(),

@@ -309,7 +309,8 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         lane: usize,
     ) -> Result<OfATexel, &'static str> {
         self.built(|mut builder| {
-            let args = builder.texels_at(args, lane)?;
+            let args = args.iter().map(|arg| builder.texel_at(arg, lane));
+            let args = args.collect::<Result<Vec<_>, _>>()?;
             let texel = builder.texel(of, &args)?;
             builder.for_a_raster(texel)
         })
@@ -321,7 +322,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         &self,
         at: Key,
         defop: usize,
-        args: &[&Column],
+        args: &[Option<&Column>],
         lane: usize,
     ) -> Result<Built, &'static str> {
         let (base, types) = self.operator_at(at, defop)?;
@@ -336,7 +337,12 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             call: Some(Caller::Outside(at)),
         };
         self.built(|mut builder| {
-            let args = builder.texels_at(args, lane)?;
+            let args = args.iter().map(|arg| match arg {
+                Some(arg) => builder.texel_at(arg, lane),
+                // That of a parameter `_` needs no value.
+                None => Ok(What::Unknown.into()),
+            });
+            let args = args.collect::<Result<Vec<_>, _>>()?;
             builder.one_value(callee.clone(), args)
         })
     }
@@ -560,21 +566,17 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         })
     }
 
-    /// What the columns have in this lane for each texel: a raster its texel at the same place, and
+    /// What the column has in this lane for each texel: a raster its texel at the same place, and
     /// anything else its value.
-    fn texels_at(&mut self, args: &[&Column], lane: usize) -> Result<Vec<Held>, &'static str> {
-        let mut given = Vec::new();
-        for column in args {
-            given.push(match &column.data {
-                Data::Raster(rasters) => {
-                    let image = self.image(rasters[lane].clone())?;
-                    let shape = Rc::clone(&self.images[image].shape);
-                    self.at_the_place(&shape)?
-                }
-                data => self.held_outside(data, lane, Type::Unknown)?,
-            });
+    fn texel_at(&mut self, column: &Column, lane: usize) -> Result<Held, &'static str> {
+        match &column.data {
+            Data::Raster(rasters) => {
+                let image = self.image(rasters[lane].clone())?;
+                let shape = Rc::clone(&self.images[image].shape);
+                self.at_the_place(&shape)
+            }
+            data => self.held_outside(data, lane, Type::Unknown),
         }
-        Ok(given)
     }
 
     /// What this function gives for these values of its parameters.

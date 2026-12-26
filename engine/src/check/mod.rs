@@ -183,6 +183,8 @@ pub(crate) struct Typed {
     pub(crate) units: HashSet<usize>,
     /// The calls that compute texel by texel where an argument is a raster (RASTER-31, LIB-59).
     pub(crate) lifted: HashSet<usize>,
+    /// The arguments of these calls from which they have their size (RASTER-30): the textures and volumes.
+    pub(crate) sizing: HashSet<usize>,
     /// The last expression of `main` and those that are sent, where one on the GPU lies in the value, each
     /// with its type (RASTER-33), none where that is too deep to be written.
     pub(crate) on_the_gpu: HashMap<usize, Option<Declared>>,

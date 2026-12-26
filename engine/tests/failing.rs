@@ -450,6 +450,51 @@ fn a_call_fails_as_its_body_does() {
     }
 }
 
+/// DEFOP-36, FAIL-02, RASTER-30: a parameter `_` needs its argument no more where it lacks than where it does not, but a
+/// raster there says which size the call has.
+#[test]
+fn a_parameter_that_nobody_reads_needs_nothing() {
+    let around = |a: &str, b: &str| {
+        format!(
+            "(defop second [(_ Float) (b Float)] -> Float (* 2.0 b)) \
+             (let [t (+ (prev t 0) 1) r (generate (vox 20 20 1) (fn [p] p.uvw.x))] (second {a} {b}))"
+        )
+    };
+    for b in ["(float t)", "r"] {
+        let without = values(&around("1.0", b));
+        assert!(without.iter().all(Option::is_some), "{b}");
+        for a in [
+            "_",
+            "(raise \"x\")",
+            "(+ 1.0 (first! (list Float)))",
+            "(if (= t 2) (raise \"x\") 1.0)",
+        ] {
+            assert_eq!(values(&around(a, b)), without, "{a} {b}");
+        }
+        let lacks = values(&around("(generate (vox 20 20 1) (fn [p] _))", b));
+        assert!(lacks.iter().all(Option::is_none), "{b}");
+    }
+}
+
+/// HOLE-01: beside a hole that leaves open which instance a method takes, its bare name has no value either.
+#[test]
+fn the_name_of_a_method_lacks_what_its_call_does() {
+    let around = |n: &str, of: &str| {
+        format!(
+            "(definterface Join [t] (join [(a t) (b t)] -> t)) (instance Join Int (join [a b] (+ a b))) \
+             (let [n (if false {n} 1)] {of})"
+        )
+    };
+    for of in [
+        "(join n n)",
+        "(fold 0 [n] join)",
+        "(fold 0 (filter [n] (fn [x] false)) join)",
+    ] {
+        assert!(values(&around("2", of)).iter().all(Option::is_some), "{of}");
+        assert!(values(&around("_", of)).iter().all(Option::is_none), "{of}");
+    }
+}
+
 /// FAIL-38: where nothing can fail there is nothing to catch, however that is written; a hole and a recursion are something.
 #[test]
 fn a_try_needs_something_that_can_fail() {

@@ -7,7 +7,7 @@ use super::instances::{Callee, Types};
 use super::{Task, Walk};
 use crate::Lack;
 use crate::column::{Column, Data};
-use crate::part::HOLES;
+use crate::part::{FAULT, HOLES};
 use crate::scope::Declared;
 
 impl<'t> Walk<'t, '_, '_> {
@@ -22,9 +22,9 @@ impl<'t> Walk<'t, '_, '_> {
         self.operator_of(node, defop, |of| self.stands_for(instance, of))
     }
 
-    /// Whether it is a call of a method of which no type says yet which instance is meant: a hole leaves it open, and
-    /// the call has no value (HOLE-01).
-    fn lacks_its_instance(&self, at: Key, defop: usize) -> bool {
+    /// Whether it is a call of a method, or its bare name, of which no type says yet which instance is meant: a hole
+    /// leaves it open, and it has no value (HOLE-01).
+    pub(super) fn lacks_its_instance(&self, at: Key, defop: usize) -> bool {
         self.scoped.defops[defop].method.is_some() && self.operator_at(at, defop).is_err()
     }
 
@@ -89,7 +89,7 @@ impl<'t> Walk<'t, '_, '_> {
         // A default lies in the code of the operator, which another instance may not hold.
         let missing = |(k, &arg): (usize, &usize)| {
             !self.scoped.is_default(arg)
-                && match self.lacks_any && !self.reads_the_argument(id, defop, k) {
+                && match self.lacks_any && !self.reads_the_argument(defop, k, arg) {
                     true => !self.is_done((instance, arg), active),
                     false => !self.has((instance, arg), active),
                 }
@@ -122,9 +122,18 @@ impl<'t> Walk<'t, '_, '_> {
         };
         let given = self.given(instance, args, active);
         self.enter(at, callee, given, active)?;
-        let mut written = args.iter().filter(|&&k| !self.scoped.is_default(k));
-        if self.typed.lifted.contains(&id) && written.any(|k| self.typed.gpu_values.contains_key(k))
-        {
+        let written = args.iter().filter(|&&k| !self.scoped.is_default(k));
+        let on_the_gpu = written.filter(|&k| self.typed.gpu_values.contains_key(k));
+        let on_the_gpu: Vec<usize> = on_the_gpu.copied().collect();
+        if self.typed.lifted.contains(&id) && !on_the_gpu.is_empty() {
+            // Where a parameter `_` gets the only one and that lacks, the model takes the call for one on the CPU.
+            let there: Vec<&Column> = (on_the_gpu.iter())
+                .filter_map(|&k| self.column((instance, k)))
+                .collect();
+            let is_there = |lane: usize| there.iter().any(|column| column.active[lane]);
+            if (0..active.len()).any(|lane| active[lane] && !is_there(lane)) {
+                return Err(FAULT);
+            }
             self.calls_on_the_gpu(at);
         }
         Ok(true)

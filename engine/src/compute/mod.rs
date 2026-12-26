@@ -884,6 +884,9 @@ impl<'t> Walk<'t, '_, '_> {
                 branch,
                 reader,
             } => self.compute_stateful(at, *of, args, (*branch, *reader), active)?,
+            Role::Bare { defop, .. } if self.lacks_its_instance(at, *defop) => {
+                self.fails(&active, &Lack::hole())
+            }
             Role::Fn { branch, reader, .. } | Role::Bare { branch, reader, .. } => {
                 self.compute_function(at, *branch, *reader, active)
             }

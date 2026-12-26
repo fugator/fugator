@@ -95,7 +95,10 @@ pub fn programs() -> impl Iterator<Item = String> {
     of(LOOPS)
 }
 
-/// Those of the others.
+/// Those of the others, and one in which only a late round needs what a port gives before its first message.
 pub fn others() -> impl Iterator<Item = String> {
-    of(OTHERS)
+    let near = "(defisland near :tick 1 :out [(o Float :init (* 0.5 0.5))] (send 1.0 -> o))";
+    let late = "(fold h (range 5) (fn [a i] (if (< i 3) (+ a 0.5) (* a (port near o)))))";
+    let late = format!("{TYPES}{near} (let [{OUTSIDE}] {late})");
+    of(OTHERS).chain([late])
 }

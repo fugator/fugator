@@ -69,7 +69,10 @@ each with its text (FAIL-14, FAIL-18), and only a program in which something can
 (`src/compute/lacking.rs`). A lane that lacks something goes no further at a node: no branch is taken, no body begins,
 and no cell is written (FAIL-03 to FAIL-07), while the others go on. A `catch` reads the reason as an `Error`, and the
 reader writes a `try` out as what it stands for (FAIL-22, FAIL-23). Which hints a program gets for it (FAIL-37 to
-FAIL-41), `src/check/failing.rs` finds with the types.
+FAIL-41), `src/check/failing.rs` finds with the types. In a kernel nothing lacks alone: one in which a hole stands, or
+which reaches one through what it calls, has no value as a whole (GPU-20, `src/check/unfinished.rs`). Where a kernel
+gets a function as a value that holds a hole or can fail, the model does not see it, and the engine stops for `fault of
+the model`.
 
 **Several cases.** The reader writes a `cond` out as the `if` in each other that it stands for (COND-04, COND-07), and
 notes at each but the first that the `cond` goes on there (`Tree::goes_on`). Only what sees the cases side by side asks
@@ -240,10 +243,11 @@ texels are a block, each step goes over a whole block at once, and the blocks go
 computer computes at a time (`src/compute/blocks/`, `Blocks` in `src/kernel.rs`). A small raster it computes
 without one, node by node like everything else. So it does wherever a delegate has no kernel, or one that
 takes longer to make than the raster is worth, and where a texel needs a number that is not finite: then
-that way says why the engine stops. Both ways give the same bits, on one thread and on many. Neither computes
-outside the delegate what no texel needs (IF-02). The kernel is made with any value for a name that is not
-computed yet, and says of it whether a texel needs it, whatever stands for the other ones (`Missing` in
-`src/compute/kernel.rs`); only then the CPU computes it and begins the raster again.
+that way says why the engine stops. Both ways give the same bits, on one thread and on many. The names from outside
+that a delegate reads are computed before, whether a texel needs them or not (FAIL-02). What a port gives before its
+first message is computed only where a texel needs it (IF-02): the kernel is made with any value for it, and says
+whether one does, whatever stands for the other ones (`Missing` in `src/compute/kernel.rs`); only then the CPU computes
+it and begins the raster again.
 
 **Long loops.** A long loop outside a raster the CPU computes from a kernel, too, also where a device computes
 the texels: a `fold`, an `iterate` or an `iterate-until` that can make 16 rounds or more for each lane it is
@@ -252,8 +256,8 @@ shorter one goes round by round and node by node, and so does one in more lanes,
 by side, and one that has no kernel, such as one that keeps a list, a function or a raster from round to round
 or whose delegate makes a list or a time, or one whose rounds make more than four million steps. It is the same
 where the kernel would take longer than the rounds: where the delegate is too large for so few of them, and an
-`iterate-until`, which can end early, counts for 128 at most; and where a late round is the first to need a
-name that is not computed yet. What the paragraph before says of the bits, of what no round needs and of the
+`iterate-until`, which can end early, counts for 128 at most; and where a late round is the first to need what a
+port gives before its first message. What the paragraph before says of the bits, of what no round needs and of the
 engine's stops holds here, too.
 
 ## On the GPU

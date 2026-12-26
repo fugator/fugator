@@ -398,7 +398,7 @@ impl<'t> Walk<'t, '_, '_> {
         match &self.scoped.roles[node] {
             Role::Call { defop, args, .. } => {
                 let k = args.iter().position(|&of| of == arg);
-                k.is_none_or(|k| self.reads_the_argument(node, *defop, k))
+                k.is_none_or(|k| self.reads_the_argument(*defop, k, arg))
             }
             Role::Apply(used) => {
                 let k = self.arguments(node).iter().position(|&of| of == arg);
@@ -411,10 +411,10 @@ impl<'t> Walk<'t, '_, '_> {
         }
     }
 
-    /// Whether a call at this node of this operator needs the value of its argument with this number. One that
-    /// computes texel by texel takes the size of its raster from it (RASTER-30).
-    pub(super) fn reads_the_argument(&self, node: usize, defop: usize, k: usize) -> bool {
-        self.is_named(self.scoped.defops[defop].params[k]) || self.typed.lifted.contains(&node)
+    /// Whether a call of this operator needs the value of its argument with this number, which stands at the node `arg`.
+    /// One that computes texel by texel takes the size of its raster from a texture or a volume (RASTER-30).
+    pub(super) fn reads_the_argument(&self, defop: usize, k: usize, arg: usize) -> bool {
+        self.is_named(self.scoped.defops[defop].params[k]) || self.typed.sizing.contains(&arg)
     }
 
     /// The same of a function.
