@@ -265,6 +265,21 @@ Zwei Aufrufe sind zwei Instanzen, und nur eine davon hat hier einen Weg in die L
   [0.0 n])
 ```
 
+Fällt dagegen die weg, aus der `n` summiert, läuft ohne `confirm` Fassung A weiter:
+
+```fuga clean value=0.0,1.0,3.0,6.0 size=2x1
+(defop hell [(k Float)] -> (Texture Float)
+  (let [s (+ (prev s (fill (rel 1.0) 0.0)) k)] s))
+(let [b (hell 1.0)
+      n (+ (prev n 0.0) (readback (mean b :else 0.0) 0.0))]
+  n)
+;; === swap 2
+(defop hell [(k Float)] -> (Texture Float) (fill (rel 1.0) k))
+(let [b (hell 1.0)
+      n (+ (prev n 0.0) (readback (mean b :else 0.0) 0.0))]
+  n)
+```
+
 Das gilt auch für den Zweig eines Operators, der in einem der Aufrufe noch nie lief:
 
 ```fuga clean value=2x1[1.0;1.0],2x1[12.0;12.0],2x1[23.0;23.0],2x1[1040.0;1040.0],2x1[1070.0;1070.0] size=2x1

@@ -394,8 +394,8 @@ def passed_on(node, side):
         return [each_parts(node)[0][0][1]]
     if head == 'match':
         return [branch for pattern, branch in match_parts(node)[1]]
-    return {'prev': node.items[1:], 'if': node.items[2:], 'let': node.items[-1:], 'every-when': node.items[-1:],
-            'delay': node.items[1:2]}.get(head)
+    return {'prev': node.items[1:], 'if': node.items[2:], 'let': node.items[-1:], 'do': node.items[-1:],
+            'every-when': node.items[-1:], 'reset-when': node.items[-1:], 'delay': node.items[1:2]}.get(head)
 
 
 def pool_sources(node, calls, side, seen):

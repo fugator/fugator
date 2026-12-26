@@ -188,6 +188,37 @@ Auch ein `delay` über einen Pool auf der GPU, neben einem Pool der CPU:
 77.0
 ```
 
+Ebenso, wo ein `do` oder ein `reset-when` um den Pool steht:
+
+```fuga clean value=gpu<_|_>,gpu<_|_>,77.0 effects=2->q;2->r,2->q;2->r,-
+(let [c (pool Int :capacity 2 :domain :cpu :init (fn [i] i))]
+  (do (send (count c) -> q)
+      (delay (do (send 2 -> r) (reset-when false (pool Float :capacity 2))) 0.03)))
+;; === swap 2
+77.0
+```
+
+Verzögert es den Pool auf der CPU, läuft Fassung A weiter:
+
+```fuga clean value=<0|1>,<0|1>,<0|1>
+(let [c (pool Int :capacity 2 :domain :cpu :init (fn [i] i))
+      x (pool Float :capacity 2)]
+  (delay c 0.03))
+;; === swap 2
+77.0
+```
+
+Zeigt der Text nicht, welchen der beiden es bekommt, weiß das Modell nicht, ob der Swap ihn verlieren darf (Kasten `pool-domains` in [[64-collections]]):
+
+```fuga clean open=pool-domains ticks=3
+(let [c (pool Int :capacity 2 :domain :cpu :init (fn [i] i))
+      x (pool Int :capacity 2)
+      f (fn [p] p)]
+  (do (send (count c) -> q) (delay (f x) 0.03)))
+;; === swap 2
+77.0
+```
+
 Kommt der Wert aus einem Operator, der sich selbst aufruft, folgt das Modell nur dem ersten Aufruf. Den Pool auf der CPU verliert der Swap auch dann nicht:
 
 ```fuga clean value=<1.0|1.0>,<1.0|1.0>,<1.0|1.0>
@@ -323,7 +354,10 @@ def gives_gpu(node, calls, side):
     """Does an expression give a raster, a value or a pool on the GPU, in the operator to which these calls lead?"""
     typ = substituted(final_type(node, typing(side.facts)), types_at(sum((at + (AT,) for at in calls), ()), tuple(side.trees)))
     if getattr(typ, 'name', '') == 'Pool':
-        return not any(written_pool(*x, side).cpu for x in pool_sources(node, calls, side, []))
+        there = [pool_on_gpu(n, typing(side.facts)) for n, _ in pool_sources(node, calls, side, [])]
+        if None in there:
+            raise Unspecified('pool-domains', f'der Pool in Zeile {node.line} kann auf der CPU oder der GPU liegen')
+        return all(there)
     return bool(shape(typ))
 
 
