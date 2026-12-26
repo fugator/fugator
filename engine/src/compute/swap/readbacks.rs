@@ -3,6 +3,7 @@
 //! along; one that has waited longer than the new `:delay` looks back falls away (GPU-57).
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use super::fleeting::{Lying, Of};
 use super::pools::Cell;
@@ -38,6 +39,7 @@ impl Swap<'_, '_> {
         let of = Of::Readback(node);
         // What it read last says for all that it holds where that lies.
         let last = self.whole.values.get(&(pair.instances[OLD], node));
+        let last = last.map(|cell| &**cell);
         let last = last.filter(|column| column.active.contains(&true));
         if !self.goes_on(pair, of, [node, other], other, last)? {
             return self.loses(lying, of, None);
@@ -162,7 +164,7 @@ impl Swap<'_, '_> {
             }
         }
         if let Some(column) = self.to.values.get_mut(&of.to) {
-            cells::off(&mut column.active, &off);
+            cells::off(Rc::make_mut(column).lanes_mut(), &off);
         }
         Ok(())
     }

@@ -346,7 +346,7 @@ impl Ways {
                 (_, Some(text)) if side.is_a_literal(node) => Traced {
                     code: version.code.whole[node],
                     number: Number::of(
-                        &literal(text, side.checked.typed.floats[node], vec![true]).data,
+                        &literal(text, side.checked.typed.floats[node], [true].into()).data,
                     ),
                 },
                 (_, None) if origins.computes(node) => {
@@ -419,10 +419,10 @@ fn computed(role: &Role, numbers: Vec<Option<Number>>) -> Option<Number> {
         return None;
     };
     let columns = numbers.into_iter();
-    let columns = columns.map(|of| Some(Column::new(of?.data(), vec![true])));
+    let columns = columns.map(|of| Some(Column::new(of?.data(), [true])));
     let columns: Vec<Column> = columns.collect::<Option<_>>()?;
     let columns: Vec<&Column> = columns.iter().collect();
-    let column = operators::apply(*op, &columns, vec![true]);
+    let column = operators::apply(*op, &columns, [true].into());
     Number::of(&column.data).filter(|_| column.is_finite())
 }
 

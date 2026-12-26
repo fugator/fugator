@@ -15,8 +15,6 @@
 //! - [`GPU_STATE`]: it is not told on which side the pool of a cell lies in the new version, or to which element a value on
 //!   the GPU belongs that is found by its content, or whether a raster loses something with its new size ([`sizes`], box
 //!   `gpu-state`).
-//! - [`content::ELSEWHERE`]: the content of a value on the GPU leads into a `for-each` that the swap has not found for the one
-//!   around it (SWAP-60).
 //! - Which forms are the same depends on whether a literal is of structure, which no rule says
 //!   ([`alike`]).
 //! - [`NO_KERNEL`]: a kernel computed a `for-each` in the body of another one, and has not told which
@@ -63,6 +61,7 @@ use crate::stored::SHAPES;
 use body::{Body, Branches, Names, Part, Walker};
 use code::Codes;
 pub(super) use code::Lasting;
+use content::OTHER_LANES;
 pub(crate) use fleeting::Firm;
 use fleeting::{Flow, Light, Lying, Of};
 use forms::{Found, Kind, Version};
@@ -215,8 +214,6 @@ struct Swap<'v, 'c> {
     left: Vec<Light>,
     /// The `readback` that found a place.
     waiting: Vec<Waiting>,
-    /// The instance of the new version that takes over each of the old one.
-    partners: HashMap<usize, usize>,
     /// Where each instance of the old version is called; empty until something asks.
     around: HashMap<usize, Key>,
 }
@@ -417,7 +414,14 @@ pub(crate) fn carried(
     from: &Cells,
     exact: bool,
 ) -> Result<Carried, &'static str> {
-    let read = |by_module: bool| Taken::over(sides, roots, from, exact, by_module);
+    let common = OnceCell::new();
+    let read = |by_module: bool| {
+        let taken = |from: &Cells| Taken::over(sides, roots, from, exact, by_module);
+        match taken(from) {
+            Err(OTHER_LANES) => taken(common.get_or_init(|| from.with_common_lanes())),
+            taken => taken,
+        }
+    };
     let swap = read(false)?;
     // The model tells the modules apart by their numbers in the block, and so another one before
     // them, or one in their place, changes to it what a name means.
@@ -569,7 +573,6 @@ impl<'v, 'c> Swap<'v, 'c> {
             flow: Flow::default(),
             left: Vec::new(),
             waiting: Vec::new(),
-            partners: HashMap::new(),
             around: HashMap::new(),
         };
         for sequence in &sides[OLD].scoped.sequences.all {
@@ -590,8 +593,6 @@ impl<'v, 'c> Swap<'v, 'c> {
         }];
         while let Some(pair) = todo.pop() {
             let found = swap.found(pair.codes);
-            swap.partners
-                .insert(pair.instances[OLD], pair.instances[NEW]);
             swap.names(&pair, &found)?;
             swap.values(&pair, &found)?;
             swap.bits(&pair, &found)?;
@@ -827,7 +828,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         for lane in active(&column) {
             went[lane] = true;
         }
-        self.to.values.insert(at, column);
+        self.to.values.insert(at, column.into());
         Ok(true)
     }
 
@@ -875,7 +876,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         let mut out = Vec::new();
         for (&(_, node), column) in cells.values.range(range.clone()) {
             if column.active.contains(&true) && !self.named.contains_key(&node) {
-                out.push((node, Some(column)));
+                out.push((node, Some(&**column)));
             }
         }
         // One whose value a `reset-when` took still knows what it has seen of its context (ENTER-08, ENTER-13).
@@ -913,7 +914,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         // Of a film or a sound the time since the last event (FILE-17), and nothing of what it shows.
         if let (Role::Look { .. }, Some(column)) = (&here.roles[node], column) {
             let at = self.moved(key, at);
-            self.to.values.insert(at, column.clone());
+            self.to.values.insert(at, Rc::clone(column));
             return Ok(true);
         }
         if let Role::Fade { value: old, .. } = here.roles[node] {
@@ -935,6 +936,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             self.to.fades.insert(at, entries);
             return Ok(true);
         }
+        let column = column.map(|cell| &**cell);
         if !self.goes_on(pair, of, nodes, other, column)? {
             return Ok(false);
         }
@@ -954,7 +956,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             };
             let column = self.refitted(pair, of, nodes, cell, column, anew.as_deref())?;
             let at = self.moved(key, at);
-            self.to.values.insert(at, column);
+            self.to.values.insert(at, column.into());
             if let Some(anew) = anew {
                 self.moved(key, at);
                 self.to.forced.insert(at, anew);
@@ -1151,6 +1153,9 @@ impl<'v, 'c> Swap<'v, 'c> {
             return Err(NO_KERNEL);
         }
         self.to.elements.insert(instances[NEW], elements.clone());
+        if let Some(came) = cells.came.get(&instances[OLD]) {
+            self.to.came.insert(instances[NEW], came.clone());
+        }
         Ok(true)
     }
 
@@ -1540,9 +1545,11 @@ impl Cells {
         false
     }
 
-    /// Whether it is an instance of the body of a `for-each` that has elements.
+    /// Whether it is an instance of the body of a `for-each` that has elements, not only such that a swap gave it.
     fn are_elements(&self, instance: usize) -> bool {
-        let elements = self.elements.get(&instance);
-        elements.is_some_and(|of| of.iter().any(Option::is_some))
+        let elements = self.elements.get(&instance).into_iter().flatten();
+        let came = self.came.get(&instance);
+        let came = |lane: usize| came.is_some_and(|of| of.get(lane) == Some(&true));
+        (elements.enumerate()).any(|(lane, of)| of.is_some() && !came(lane))
     }
 }

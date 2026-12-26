@@ -15,7 +15,7 @@ use super::mixing::{Mixer, Way};
 use super::retain::there;
 use super::{Walk, both};
 use crate::check::{LARGE_TYPES, NON_FINITE};
-use crate::column::{Column, Data, Lists, Names, Of, Piece, Raster};
+use crate::column::{Column, Data, Lists, Mask, Names, Of, Piece, Raster};
 use crate::effect::SIGNATURES;
 use crate::exact;
 use crate::scope::{Declared, RASTER_SIGNATURES};
@@ -43,10 +43,13 @@ impl Walk<'_, '_, '_> {
         of: Stateful,
         args: &[usize],
         (branch, reader): (Option<usize>, Option<usize>),
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         if of.compares_lists() {
             return self.compute_compared(at, of);
+        }
+        if self.cells.unread.contains_key(&at) {
+            self.goes_on_after_a_swap(at, of, args[0], &active)?;
         }
         let (instance, _) = at;
         let given = args.iter().map(|&k| self.computed((instance, k)).clone());
@@ -57,7 +60,7 @@ impl Walk<'_, '_, '_> {
         let before = self.cells.values.get(&at).cloned();
         let ran = |lane: usize| before.as_ref().is_some_and(|cell| cell.active[lane]);
         let ran: Vec<bool> = (0..active.len()).map(ran).collect();
-        let before = before.map(|cell| cell.data);
+        let before = before.map(|cell| cell.data.clone());
         let lanes = || 0..active.len();
         let (data, held) = match of {
             Stateful::Rising | Stateful::Falling | Stateful::Became => {
@@ -132,7 +135,7 @@ impl Walk<'_, '_, '_> {
         };
         // Also what the cell has gathered in the ticks before.
         self.more_elements(held.entries(true))?;
-        self.written.push((at, Column::new(held, active.clone())));
+        self.write(at, Column::new(held, active.clone()));
         Ok(Column::new(data, active))
     }
 

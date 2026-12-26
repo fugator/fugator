@@ -27,8 +27,7 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
 - the operators of another language, `delay` among them (`89-native`; #755);
 - the machines of `states` (`94-states`; #812), a `Timeline` (`95-timeline`; #813), lettering (`96-lettering`; #828)
   and stereo (`97-stereo`; #829);
-- a swap that gives a raster in a cell another size (`69-swap`, SWAP-64; #847), and what a `Moved` or a `Keep` tells a
-  swap (SWAP-35 to SWAP-52, SWAP-56, SWAP-67; #827);
+- what a `Moved` or a `Keep` tells a swap (`69-swap`, SWAP-35 to SWAP-52, SWAP-56, SWAP-67; #827);
 - the clock of the computer and the time zone in which it stands (`74-time`, TIME-22, TIME-23; #733): what
   `wall-clock` shows, only a line of a script or one that comes in while a program plays says so far.
 
@@ -251,6 +250,29 @@ where the kernel would take longer than the rounds: where the delegate is too la
 `iterate-until`, which can end early, counts for 128 at most; and where a late round is the first to need a
 name that is not computed yet. What the paragraph before says of the bits, of what no round needs and of the
 engine's stops holds here, too.
+
+**Little beside the arithmetic.** Under few lanes most of the time goes into what lies around a value, not into the
+value. So the walk computes operators over single numbers that lie in one another, such as `(mod (+ n by) 1000)`, in
+one go under up to 64 lanes, with the names and the cells of a `prev` that they read (`src/compute/formula.rs`); where
+a value is no single number, it computes them node by node, with the same bits. A literal it reads from the text once.
+A name, a cell and an argument give their column on without a copy, and nodes under the same lanes share these. What
+an instance computed in serves the next tick as memory (`Frames` in `src/compute/instances.rs`). For the limits a
+tick costs at most what it costs node by node. All that such a formula reads is computed before its first operator:
+where a tick has two reasons to stop, the engine can so name the other one.
+
+**What stands.** What has not changed the engine does not compute again (`71-incremental`, `src/compute/stands.rs`). While
+it computes an expression that is not small, it writes down what that reads outside of itself: names, cells,
+ports, also in the functions that it calls. In the next tick it looks at these in the same order, and if each is
+bit for bit what it was, the old value stands and no part of the expression is visited; a raster stays where it
+lies, on a device, too. Which expressions can stand says the text (`src/scope/stay.rs`): none that has state, acts, or asks
+for the time or a random number. Each call of an operator, each branch and each element of a `for-each` has its
+own (INCR-19), in the rounds of a loop and in the calls that an operator makes of itself there is none (INCR-21).
+What was found changed four times in a row is computed without a look for 4 to 32 ticks, as that costs time,
+too. A `for-each` with state whose keys are those of the tick before does not look for the lanes of its elements
+(`src/compute/each.rs`). A swap begins with nothing that stands: that it stays over one (INCR-40) is not built. While
+another version of the program may come, nothing stands over a `reset-when` either. All of this changes no value, only
+how often the engine computes it, and no limit comes earlier: the elements of a `for-each` without state have as many
+lanes as there are, and what it takes to compare counts for none.
 
 ## On the GPU
 
@@ -510,6 +532,7 @@ A short program can ask for more than any computer does, so there are limits (AD
 | `a function that is handed on further than the engine follows` | a swap with an `every-when` in a program whose functions go to forms and operators that call them: more than 200 operators that hand one on, more than 4096 expressions to look at for one, or 4 194 304 for all of them (EVERY-25) |
 | `a Seq that a function passes on` | following the values of a program to where a `Seq` arrives (COLL-69) takes too long |
 | `more ways to compare two versions than the engine tries`, `more ways to a pool than the engine follows` | a swap between two versions with too many ways to pair them |
+| `a larger film or picture than the engine counts` | a side, a rate, a duration or the number of a picture beyond what the engine holds, also one that a line of a script names |
 | `more lines than the engine counts` | a text with more lines than 32 bits count |
 
 To look at an element or at a byte of a text is a step, and at one of a text whose clusters are counted 16;
@@ -604,6 +627,7 @@ src/files.rs          what the commands read from files, also when they change, 
 src/content/          what stands in the file of a program: text, JSON, tables, and the lines of a `CsvLog`
 src/disk/             the files of a program that plays, on the disk: reads, watches and writes them
 src/medium.rs         what stands in a picture, a film or a sound, and how a picture lies on a raster
+src/late.rs           which pictures were not there yet when a tick read them, and what stood instead
 src/sound.rs          the voices that a program gives to its outputs, from tick to tick
 src/media.rs          what the engine asks for a file and for an output for sound: `media/` answers
 src/speakers.rs       the outputs for sound of a program that plays
@@ -685,6 +709,7 @@ Beside them:
   INCR-21), and `scope/rates.rs` how often what an expression reads may change (INCR-13, INCR-28).
 - `check/types.rs` holds the types, `check/waiting.rs` the checks that wait for a type, `check/swap.rs` the
   types that a swap compares, and `check/result.rs` what the engine takes from all this.
+- `compute/formula.rs` computes operators in one another in one go, and `compute/mod.rs` each by itself.
 - `compute/instances.rs` holds the instances of the calls and of the steps of a `sequence`, `compute/cells.rs`
   the state between two ticks, and `compute/swap/` what another version takes over of it, in `steps.rs` where a
   sequence goes on there, in `called.rs` what the body of an `every-when` calls, with `handed.rs` for how the model reads
@@ -932,8 +957,8 @@ The paths of a program count from the folder in which its file lies (FILE-74):
 - A file with more in it than the engine takes counts as one that cannot be read: values more than 512 deep in one
   another, or more than about a million numbers, letters and rows together. A table with a name of ten letters and
   three numbers in each row can have some 70 000 of them. A file that cannot be opened is tried again each second.
-- The source of a program that a swap brings along is read before the swap; what stands there comes in with its
-  first tick, so the second one is the first to see it (FILE-65). The first one is to see it already (MEDIA-02, #746).
+- The source of a program that a swap brings along is read before the swap, and the first tick sees what stands there,
+  as at the begin of a program (MEDIA-02).
 - A `CsvLog` writes its lines behind those that its file has already, within a quarter of a second (FILE-83). A file with
   other columns, or one that is no table, is renamed to `besuch-1.csv` first (FILE-82, FILE-97). While it cannot
   write, or the disk has not answered for two seconds, `ok?` is false, and it holds the last 10 000 lines and tries
@@ -965,10 +990,14 @@ plays what the program gives to an `AudioOut`. What the engine does with them is
 - `Image`, `Images`, `Video` and `Sound` are read before the first tick, those with `:preload :on-use` or `:on-cue`
   as soon as the program reads them (FILE-40), and again when they change, like a `File` above. A line of a script
   such as `film (Video :size (ivec2 1920 1080) …)` stands for each in the recording (ZS-10), so `run` knows without the
-  files how large and how long they are and which picture belongs to each time. It does not know the texels, nor that a
-  picture was not unpacked yet when a tick asked for it, so that the one before it stood or none (FILE-06, FILE-24):
-  there `run` gives another value than the evening did. That is an input of the tick (MEDIA-05, MEDIA-06), and a
-  recording is to hold it (#746).
+  files how large and how long they are and which picture belongs to each time. It does not know the texels.
+- Where a picture was not unpacked yet when a tick read it, so that the one before it stood or none (FILE-06, FILE-24),
+  the recording holds that as well, as an input of the tick: `film :late 26 :shows 25`, or `fotos :late "a.jpg"` of a
+  folder (MEDIA-05). What stands is found out once in a tick of `show`, for all that read it there (MEDIA-06).
+- A film that comes into a show that has begun long ago, with a swap or because the program reads it only then, is
+  opened where the show is, and follows it until the first tick can read it (MEDIA-02). That holds for one that the
+  program reads without a time; any other comes there as with a jump, and so does one that takes longer to unpack than
+  it lasts.
 - In a window one sees them in colour ([window/](window/README.md)), and there a GPU computes with them. `--pictures`
   writes only rasters of `Float`: a picture in colours it writes through a `generate` that takes a channel of it, as in
   `(let [c (sample a p.uv)] c.g)`.
@@ -979,8 +1008,7 @@ plays what the program gives to an `AudioOut`. What the engine does with them is
   it texel by texel, and a GPU stops (`GPU body without a kernel`, #564), so a program in the window ends there.
 - A voice at an `AudioOut` is what one `audio` of the program gives, the n-th time for the n-th voice (FILE-12,
   FILE-96). Over a swap it goes on where the new version gives the same sound to the same output, each in its order
-  (MEDIA-01). It does so as yet also where the sound has another file under the same name, and there a new one is to
-  begin (#746).
+  (MEDIA-01). Where the name now stands for another file, the voice ends and a new one begins.
 - A film of 1920 x 1080 texels that a program shows as it is keeps its time on four processors, with
   `fugator-media play` as long as nobody asks for the pictures, and in the window but for a tick here and there, not
   counting what it takes to draw there, which was not measured. What computes over all its texels does not keep its
@@ -1008,8 +1036,7 @@ the reason, and the next time a file is saved is the next try:
   `--confirm` says so beforehand for every version of this run. A line that came before the loss was told is
   refused. The agent that changes a program does not decide this for the one who plays it.
 - The engine stops at it, in the swap or in its first tick. It does so where the model that judges it
-  (`spec-commit`) does, and at what its list of reasons names, such as a feedback of a picture that gets another size
-  (#847), and at a program that brings back an island that a swap took away (`fault of the model`, #796).
+  (`spec-commit`) does, and at what its list of reasons names, such as a program that brings back an island that a swap took away (`fault of the model`, #796).
 - It could read messages that the run has dropped, as no island of the old one could read them any more
   (`messages that the engine has dropped`). The run keeps what was sent in the last second at least, as long
   as that is no more than half a million messages; so this takes a longer `:offset`, a slower island, or very
@@ -1051,8 +1078,8 @@ With `--json` each thing that is told is one line of data, in the order it happe
 `findings` stands first and once; where one is an error, nothing follows. `at` is the tick of `show`, 120 in
 a second, and `after` the number of the last tick of `main` before it, 0 before the first. `device` is the
 name of one, with what it is `open` as, why it is `gone`, or that the program no longer has it, `closed`.
-`heard` is a line that came from a device, as `took` is one that was typed, and `missed` a message that
-nothing was taken of. `tick` is the number of the tick of `main`, counted from 1, 60 in a second, and `late`
+`heard` is a line that came from a device, or one that says that a picture was not there in time, as `took` is one that
+was typed, and `missed` a message that nothing was taken of. `tick` is the number of the tick of `main`, counted from 1, 60 in a second, and `late`
 stands there in milliseconds, only where the tick was late. `swapped` is the number of the first tick of a new version and `kept` the reason
 why the old one plays on; the findings beside them are those of the new one, and `where` is a place in it.
 Without `--json` the ticks are the lines that `run` prints, and what was refused, missed, swapped, kept or

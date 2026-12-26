@@ -1,13 +1,15 @@
 //! `prev` (`40-state`): it reads what its cell held when the tick began, and what a tick writes
 //! comes to the cells at its end (TICK-02).
 
+use std::rc::Rc;
+
 use super::cells::Key;
 use super::civil::civil_on;
 use super::collections::{begun, has_room};
 use super::instances::Lanes;
 use super::kernel::fields_of;
 use super::{Task, Walk};
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Mask};
 use crate::effect::SIGNATURES;
 use crate::scope::{Role, Target};
 
@@ -29,7 +31,7 @@ impl Walk<'_, '_, '_> {
     pub(super) fn cell(&self, (place, lanes): &(Key, Option<Lanes>)) -> Option<Column> {
         let cell = self.cells.values.get(place)?;
         Some(match lanes {
-            None => cell.clone(),
+            None => Column::clone(cell),
             Some(lanes) => cell.over(lanes),
         })
     }
@@ -39,7 +41,7 @@ impl Walk<'_, '_, '_> {
         at: Key,
         target: Target,
         start: Option<usize>,
-        active: &[bool],
+        active: &Mask,
     ) -> Vec<Task> {
         let (instance, _) = at;
         let ((place, lanes), mut needs) = match target {
@@ -107,6 +109,26 @@ impl Walk<'_, '_, '_> {
         Ok(Some(held))
     }
 
+    /// The cell itself, where that is the value of a `prev` on the name in just these lanes.
+    pub(super) fn held_as_it_is(
+        &self,
+        (instance, node): Key,
+        used: usize,
+        active: &Mask,
+    ) -> Option<Rc<Column>> {
+        let name = &self.scoped.uses[used];
+        let ((owner, place), None) = self.cell_of_name(instance, used) else {
+            return None;
+        };
+        let cell = self.cells.values.get(&(owner, place))?;
+        let is_one = self.tree.fields(name.node).is_empty() && cell.active == *active;
+        // The places of a pool may wait for their start value, a raster for its size.
+        let is_one = is_one && !matches!(cell.data, Data::Pool(_));
+        let is_one = is_one && !self.cells.unread.contains_key(&(owner, place));
+        let is_one = is_one && !self.typed.gpu_values.contains_key(&node);
+        is_one.then(|| Rc::clone(cell))
+    }
+
     pub(super) fn compute_prev(
         &mut self,
         at: Key,
@@ -124,8 +146,7 @@ impl Walk<'_, '_, '_> {
                 self.held_by_name(instance, used, active)?
             }
             Target::Expression(k) | Target::Unsaid(k) => {
-                let written = self.computed((instance, k)).clone();
-                self.written.push((at, written));
+                self.write_the_value(at, (instance, k));
                 self.cell(&(at, None))
             }
         };
@@ -163,7 +184,7 @@ impl Walk<'_, '_, '_> {
     /// At the start of a tick no cell that a `prev` reads, whether it runs or not, may hold events of an
     /// earlier one (PREV-13), which the types do not show everywhere.
     pub(super) fn no_events_from_before(&self) -> Result<(), &'static str> {
-        let holds = |(&(_, node), cell): (&Key, &Column)| {
+        let holds = |(&(_, node), cell): (&Key, &Rc<Column>)| {
             let is_read = || match self.scoped.roles[node] {
                 Role::Prev { .. } => true,
                 _ => self.scoped.is_read_back(node),

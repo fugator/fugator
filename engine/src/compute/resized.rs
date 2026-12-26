@@ -241,6 +241,7 @@ impl Walk<'_, '_, '_> {
             };
         }
         let cell = self.cells.values.get_mut(&at).expect("it holds one");
+        let cell = Rc::make_mut(cell);
         let lanes = cell.active.len();
         others.resize(lanes, None);
         cell.data = with_these(&held, &others);

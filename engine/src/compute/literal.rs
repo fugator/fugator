@@ -1,11 +1,11 @@
 //! Leaves that are values (NUM-10, READ-05, READ-10, READ-20).
 
 use crate::civil::{self, Civil};
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Mask};
 use crate::leaf::{self, Kind};
 
 /// The column of a leaf that is a value.
-pub(super) fn literal(text: &str, float: bool, active: Vec<bool>) -> Column {
+pub(super) fn literal(text: &str, float: bool, active: Mask) -> Column {
     let lanes = active.len();
     let data = match leaf::kind(text) {
         // binary32, rounded to nearest, ties to even (NUM-10).
