@@ -1107,6 +1107,7 @@ wires and places as data. Without it the page goes to standard output.
 - A call is a node, what it computes leaves it at the bottom, and values that stand in the text stand in
   the node. A name in a `let` is written under its node. A form with a body, such as `for-each`, `fn` or
   `match`, is a frame around the nodes in it, and what it takes from outside comes in at its upper edge.
+  An `if` or a `cond` whose values are all names or stand in the text is a single node.
   A `prev` gets the value of the tick before by a dashed wire, which leads back up where it closes a
   circle.
 - A call of an operator says whether state is kept in it (DEFOP-19) and what it reads from outside
@@ -1115,6 +1116,8 @@ wires and places as data. Without it the page goes to standard output.
 - Of a block with several modules or versions it draws each by itself, one under the other.
 - An expression stands as its text in one node where 80 others lie around it, and so does a definition
   where an expression belongs.
+- Its colours, lines and letters all stand in `src/graph/look.rs`, and `src/graph/drawing.rs` says which marks
+  a graph is made of; the picture, the page and the window (`window/README.md`) draw those.
 
 ## Where a new part of the language goes
 

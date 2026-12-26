@@ -10,24 +10,26 @@ use egui_tiles::{
 /// What stands in an area of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Area {
+    Graph,
     Picture,
     Controls,
 }
 
 impl Area {
-    const ALL: [Area; 2] = [Area::Picture, Area::Controls];
+    pub const ALL: [Area; 3] = [Area::Graph, Area::Picture, Area::Controls];
 
     /// What stands on its tab.
     pub fn title(self) -> &'static str {
         match self {
+            Area::Graph => "graph",
             Area::Picture => "picture",
             Area::Controls => "controls",
         }
     }
 }
 
-/// How wide the Controls are at first, in points, but never more than half of the window.
-const SIDE: f32 = 280.0;
+/// How the picture and the Controls below it share their height at first.
+const ABOVE: [f32; 2] = [0.6, 0.4];
 
 /// Where each area is. That belongs to the window, and not to the program that performs in it.
 #[derive(Default)]
@@ -41,18 +43,24 @@ pub struct Areas {
 }
 
 impl Areas {
-    /// The areas as this text says it, which `text` gave; none where it does not say it of each one.
+    /// The areas as this text says it, which `text` gave; none where it does not say it of each one. Only the graph may
+    /// be missing, which a window before this one did not have: it comes beside the others.
     pub fn read(text: &str) -> Option<Areas> {
         let text = text.replace('(', " ( ").replace(')', " ) ");
         let mut words = text.split_whitespace();
         let mut tiles = Tiles::default();
-        let root = read(&mut tiles, words.next()?, &mut words, 0)?;
+        let mut root = read(&mut tiles, words.next()?, &mut words, 0)?;
+        if words.next().is_some() {
+            return None;
+        }
+        if tiles.find_pane(&Area::Graph).is_none() {
+            root = beside_the_graph(&mut tiles, root);
+        }
         let is_once = |area: &Area| {
             let there = |of: &&Tile<Area>| matches!(of, Tile::Pane(there) if there == area);
             tiles.tiles().filter(there).count() == 1
         };
-        let is_whole = words.next().is_none() && Area::ALL.iter().all(is_once);
-        is_whole.then(|| Areas {
+        Area::ALL.iter().all(is_once).then(|| Areas {
             tree: Some(Tree::new(id(), root, tiles)),
             ..Areas::default()
         })
@@ -78,7 +86,7 @@ impl Areas {
     /// it is not seen, and comes back where it was.
     pub fn show(&mut self, ui: &mut Ui, seen: &[Area], mut shows: impl FnMut(Area, &mut Ui)) {
         if self.tree.is_none() {
-            self.tree = Some(at_first(ui.available_width()));
+            self.tree = Some(at_first());
             self.first = self.said();
         }
         let Some(tree) = &mut self.tree else {
@@ -108,27 +116,37 @@ impl Areas {
                 self.in_front.retain(|of| *of != area);
             }
         }
-        // One alone has no other place to go to, so it needs no tab.
-        let has_tabs = seen.len() > 1;
-        let shows = &mut shows;
-        let mut shown = Shown { shows, has_tabs };
+        let mut shown = Shown { shows: &mut shows };
         tree.ui(&mut shown, ui);
         // Else it tidies up only in the next frame, and until then `text` says what an area leaves behind.
         tree.simplify(&shown.simplification_options());
     }
 }
 
-/// As a window of this width begins: the Controls beside the picture (ADR-0155 sentence 1).
-fn at_first(width: f32) -> Tree<Area> {
+/// As a window begins (ADR-0155 sentence 1): beside the graph, which runs from top to bottom, the picture, and below that
+/// the Controls.
+fn at_first() -> Tree<Area> {
     let mut tiles = Tiles::default();
-    let beside = [Area::Picture, Area::Controls].map(|area| {
-        let area = tiles.insert_pane(area);
-        tiles.insert_tab_tile(vec![area])
-    });
-    let picture = 1.0 - (SIDE / width).min(0.5);
-    let beside = Linear::new_binary(LinearDir::Horizontal, beside, picture);
-    let root = tiles.insert_container(beside);
+    let others = [Area::Picture, Area::Controls].map(|area| alone(&mut tiles, area));
+    let mut others = Linear::new(LinearDir::Vertical, others.to_vec());
+    for (tile, part) in others.children.clone().into_iter().zip(ABOVE) {
+        others.shares.set_share(tile, part);
+    }
+    let others = tiles.insert_container(others);
+    let root = beside_the_graph(&mut tiles, others);
     Tree::new(id(), root, tiles)
+}
+
+/// The graph, and to the right of it, as wide, what is in this tile.
+fn beside_the_graph(tiles: &mut Tiles<Area>, others: TileId) -> TileId {
+    let graph = alone(tiles, Area::Graph);
+    tiles.insert_container(Linear::new(LinearDir::Horizontal, vec![graph, others]))
+}
+
+/// An area under a tab of its own.
+fn alone(tiles: &mut Tiles<Area>, area: Area) -> TileId {
+    let area = tiles.insert_pane(area);
+    tiles.insert_tab_tile(vec![area])
 }
 
 fn id() -> Id {
@@ -244,7 +262,6 @@ fn title(tiles: &Tiles<Area>, tile: TileId) -> String {
 
 struct Shown<'a> {
     shows: &'a mut dyn FnMut(Area, &mut Ui),
-    has_tabs: bool,
 }
 
 impl Behavior<Area> for Shown<'_> {
@@ -259,10 +276,6 @@ impl Behavior<Area> for Shown<'_> {
     fn pane_ui(&mut self, ui: &mut Ui, _: TileId, area: &mut Area) -> UiResponse {
         (self.shows)(*area, ui);
         UiResponse::None
-    }
-
-    fn is_tab_bar_visible(&self, _: TileId, _: &Tabs) -> bool {
-        self.has_tabs
     }
 
     fn simplification_options(&self) -> SimplificationOptions {
