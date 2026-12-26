@@ -580,6 +580,9 @@ impl<'t> Walk<'t, '_, '_> {
                 if may_stand {
                     self.stands_from_now_on(at);
                 }
+                if !self.reaches_the_limit {
+                    todo.pop();
+                }
                 continue;
             }
             let compared = self.compared(at);

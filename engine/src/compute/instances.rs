@@ -661,13 +661,13 @@ impl<'t> Walk<'t, '_, '_> {
     /// Gives an instance the values of its parameters.
     pub(super) fn give(&mut self, callee: usize, given: Vec<impl Into<Rc<Column>>>) {
         let params = self.params(self.frames[&callee].base);
-        // Nobody reads that of a `_`.
-        let is_unread = |param| self.lacks_any && !self.is_named(param);
-        let unread: Vec<bool> = params.iter().map(|&param| is_unread(param)).collect();
-        let frame = self.frames.get_mut(&callee).expect("it computes");
-        let params = params.iter().zip(unread);
-        for (column, (&param, _)) in given.into_iter().zip(params).filter(|(_, of)| !of.1) {
+        for (column, &param) in given.into_iter().zip(params.iter()) {
+            // Nobody reads that of a `_`.
+            if self.lacks_any && !self.is_named(param) {
+                continue;
+            }
             let column: Rc<Column> = column.into();
+            let frame = self.frames.get_mut(&callee).expect("it computes");
             // The cell of a parameter belongs to the instance and runs with it (DEFOP-03), that of
             // a binder of a `for-each` to the element (EACH-13).
             if let Some(name) = self.scoped.cell_of(param).filter(|_| !frame.stateless) {
