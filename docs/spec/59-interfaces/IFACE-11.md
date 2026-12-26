@@ -184,6 +184,57 @@ Legt der Gebrauch `Int` fest, fehlt die Instanz; das ist `E-TYP-12` in der Zeile
 (zweimal mitte 1)
 ```
 
+Hat die Methode weitere Typvariablen, wählen die nicht mit. Hier steht für `x` ein `Int`, für `y` ein `Float`; der Aufruf nimmt die Instanz für `Int`, und was in der für `Float` steht, geht den Körper für die GPU nichts an ([[GPU-04]]):
+
+```fuga clean value=1x1x1[2.0]
+(definterface Hell [x] (hell [(t x) (u y)] -> Float))
+(instance Hell Float (hell [x y] (if (= "a" "b") 1.0 x)))
+(instance Hell Int (hell [x y] 2.0))
+(generate (vox 1 1 1) (fn [p] (hell 1 1.0)))
+```
+
+```fuga finding=E-GPU-04@4
+(definterface Hell [x] (hell [(t x) (u y)] -> Float))
+(instance Hell Float (hell [x y] (if (= "a" "b") 1.0 x)))
+(instance Hell Int (hell [x y] 2.0))
+(generate (vox 1 1 1) (fn [p] (hell 1.0 1)))
+```
+
+Ebenso, wo der Aufruf in einem generischen `defop` steht, und beim Namen der Methode als Funktionswert:
+
+```fuga clean value=1x1x1[2.0]
+(definterface Hell [x] (hell [(t x) (u y)] -> Float))
+(instance Hell Float (hell [x y] (if (= "a" "b") 1.0 x)))
+(instance Hell Int (hell [x y] 2.0))
+(defop ruf [(a t) (b w)] -> Float :where [(Hell t)] (hell a b))
+(generate (vox 1 1 1) (fn [p] (ruf 1 1.0)))
+```
+
+```fuga clean value=1x1x1[2.0]
+(definterface Hell [x] (hell [(t x) (u y)] -> Float))
+(instance Hell Float (hell [x y] (if (= "a" "b") 1.0 x)))
+(instance Hell Int (hell [x y] 2.0))
+(defop an [(f (Fn [Int Float] Float))] -> Float (f 1 1.0))
+(generate (vox 1 1 1) (fn [p] (an hell)))
+```
+
+Steht ein Loch für `x`, bleibt offen, welche Instanz der Aufruf nimmt, was auch für `y` steht; steht es für `y`, ist sie gewählt ([[HOLE-03]]):
+
+```fuga clean unfinished=4
+(definterface Hell [x] (hell [(t x) (u y)] -> Float))
+(instance Hell Float (hell [x y] (if (= "a" "b") 1.0 x)))
+(instance Hell Int (hell [x y] 2.0))
+(generate (vox 1 1 1) (fn [p] (hell _ 1.0)))
+```
+
+```fuga finding=E-GPU-04@5 unfinished=5
+(definterface Hell [x] (hell [(t x) (u y)] -> Float))
+(instance Hell Float (hell [x y] (if (= "a" "b") 1.0 x)))
+(instance Hell Int (hell [x y] 2.0))
+(defop ruf [(a t) (b w)] -> Float :where [(Hell t)] (hell a b))
+(generate (vox 1 1 1) (fn [p] (ruf 1.0 _)))
+```
+
 Auch neben einem Loch, wenn es für keinen Inhalt eine gibt (N10 in [[ADR-0150]], [[TYPE-35]]). Für ein `(Option …)` gibt es kein `Lerp`, was auch darin steht:
 
 ```fuga finding=E-TYP-12@1 unfinished=1

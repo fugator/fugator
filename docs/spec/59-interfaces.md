@@ -799,6 +799,14 @@ def method_calls(facts):
 METHOD_CALLS.append(method_calls)
 
 
+def choosing(use, types, facts):
+    """Of the types that a use fixes for the type variables of what it names, those that choose where it leads: of a method
+    only that of the parameter of its interface (IFACE-11), whatever further type variables it has."""
+    homes = {node.path: node for node in facts.notes.get('interfaces', [])}
+    home = homes.get(use.binding.place) if use.binding is not None else None
+    return types if home is None else {name: typ for name, typ in types.items() if name == home.items[2].items[0].text}
+
+
 def may_mean(use, method, facts):
     """May the name at this use mean this method? Its type there says of which instance it is; where a type variable or a
     hole stands for the type, it may be any. What the library mixes with has no binding, and computes with those of Lerp."""
@@ -809,7 +817,7 @@ def may_mean(use, method, facts):
         return any(lies_in(method.path, inst.path) for typ in wanted for inst in instances_at('Lerp', typ, facts.notes['instance-of'], facts.notes['fields']))
     name, uses, table = use.binding.name, facts.notes.get('instantiated', {}), facts.notes.get('instance-of', {})
     fresh = uses.get(use.path) or uses.get(use.path[:-1]) or {}          # a name as a value, or the head of a call
-    shown = [show_type(resolved(typ)) for typ in fresh.values()]
+    shown = [show_type(resolved(typ)) for typ in choosing(use, fresh, facts).values()]
     met = [inst for (interface, typ), inst in table.items() if typ in shown and any(m.items[0].text == name for m, _, _ in instance_parts(inst)[2])]
     return not met or any(lies_in(method.path, inst.path) for inst in met)
 
