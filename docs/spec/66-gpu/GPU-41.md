@@ -483,6 +483,22 @@ Ebenso der Parameter eines Operators, den der GPU-Körper aufruft; der Fehler st
   (generate (rel 1.0) (fn [p] (summe (bounded quellen 3)))))
 ```
 
+Das gilt auch für den Parameter eines `fn`, den der GPU-Körper an einen Operator gibt; es zählt, womit dieser ihn aufruft, hier über zwei Operatoren:
+
+```fuga clean value=2x1x1[1;1]
+(defop innen [(f (Fn [(List Int)] Int)) (xs (List Int))] -> Int (f xs))
+(defop aussen [(f (Fn [(List Int)] Int)) (xs (List Int))] -> Int (innen f xs))
+(let [w (range 2)]
+  (generate (vox 2 1 1) (fn [p] (aussen (fn [q] (sum q)) w))))
+```
+
+```fuga finding=E-GPU-04@4
+(defop innen [(f (Fn [(List Int)] Int)) (xs (List Int))] -> Int (f xs))
+(defop aussen [(f (Fn [(List Int)] Int)) (xs (List Int))] -> Int (innen f xs))
+(let [w [1 2]]
+  (generate (vox 2 1 1) (fn [p] (aussen (fn [q] (sum q)) w))))
+```
+
 Es zählt jeder Aufruf im GPU-Körper für sich; was ein Aufruf auf der CPU in derselben Zeile übergibt, zählt nicht:
 
 ```fuga clean value=2x1[6.0;6.0] size=2x1
@@ -626,6 +642,38 @@ Ruft sie niemand auf, zeigt der Text nur eine Liste ohne Länge:
 1
 ```
 
+Das gilt auch, wo die Liste erst durch ein `if` geht, dessen anderer Zweig eine `Seq` gibt, und für die Listen in einer Liste:
+
+```fuga finding=E-GPU-04@2
+(defop flaeche [(xs (List Int))] -> (Volume Int) (let [ys (if true xs (range 2))]
+  (generate (vox 2 1 1) (fn [p] (sum ys)))))
+1
+```
+
+```fuga finding=E-GPU-04@3,W-KOSTEN-01@2
+(defop flaechen [(xss (List (List Int)))] -> (List (Volume Int)) (for-each [xs xss]
+  (generate (vox 2 1 1) (fn [p]
+    (sum (if true xs (range 2)))))))
+1
+```
+
+Steht im Programm noch ein Loch, kann aus ihm ein Aufruf werden, der eine `Seq` übergibt ([[FIND-17]]); dann meldet der Prüfer hier noch nichts:
+
+```fuga clean value=_ unfinished=3
+(defop flaeche [(xs (List Int))] -> (Volume Int) (let [ys (if true xs (range 2))]
+  (generate (vox 2 1 1) (fn [p] (sum ys)))))
+(count [_])
+```
+
+Geht die Funktion an eine Methode, kann diese sie aufrufen. Womit, verfolgt der Prüfer nicht, also hält er an:
+
+```fuga clean open=fn-flow
+(definterface Wende [t] (wende [(x t) (f (Fn [(List Int)] (Volume Int)))] -> (Volume Int)))
+(instance Wende Int (wende [x f] (f (range 3))))
+(let [f (fn [xs] (generate (vox 2 1 1) (fn [p] (sum (if true xs (range 2))))))]
+  (wende 1 f))
+```
+
 Was eine Methode gibt, sieht der Prüfer nicht. Ist es eine Liste, hält das Modell an (Kasten `fn-flow` in [[63-transitions]]), denn ihre Länge kann feststehen, wie hier. Dass die Methode die Liste im GPU-Körper anlegt, ist daneben der Fehler aus [[GPU-29]]:
 
 ```fuga finding=E-GPU-04@3 open=fn-flow size=2x1
@@ -649,6 +697,15 @@ Gibt ein anderer Zweig eine Liste ohne feste Länge, ist es ein Fehler, was die 
 (instance Folge Int (folge [n] (bounded [0.5 0.25] 2)))
 (let [ys (if true (folge 3) (append [0.5] [0.25]))]
   (readback (mean (generate (rel 1.0) (fn [p] (sum ys))) :else 0.0) 0.75))
+```
+
+Steht das `if` selbst im GPU-Körper, hängt am Unbekannten nur, ob auch die Stelle, an der es steht, den Fehler hat. Hier hat Zeile 4 ihn sicher, denn der Zweig `k` ist keine `Seq`, und am Zweig `m` hält der Prüfer an:
+
+```fuga finding=E-GPU-04@4 open=fn-flow
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell (List Int) (hell [x] x))
+(let [k [1 2] m (hell [1])]
+  (generate (vox 2 1 1) (fn [p] (sum (if true m k)))))
 ```
 
 Ebenso neben einem Loch. Was in ihm stehen wird, kann eine Liste fester Länge sein; das `if` darum hat auch dann keine ([[COLL-68]]):
@@ -714,18 +771,23 @@ def lines_unbounded(node, facts, unknown):
     def may_call(hole):                                  # what stands in the GPU body calls no function that has one
         return not any(lies_in(hole.path, place) for place in inside)
 
-    def seq(way):                                        # what the way does not tell, each longer one tells
-        longer = [w for w in ways if len(w) == len(way) + 1 and w[1:] == way]
-        if not longer and False not in ways[way].kinds and found.lost(node, ways[way]):
-            not_modelled('fn-flow', f'ob in Zeile {node.line} eine Seq ankommt')
-        if not longer and not ways[way].kinds and any(may_call(hole) for form in functions_around((*way, node.path)[0], facts) for hole in naming_holes(form, facts)):
-            return True                                  # nothing calls the function here yet, and what comes into a hole may (FIND-17)
-        if ways[way].kinds == {True} and not longer or UNHEARD.kinds <= ways[way].kinds:
-            return True
-        said, stops = asked(seq, longer)
+    within = {way[i:] for way in ways for i in range(1, len(way) + 1)}
+
+    def arrives(way):                                    # a Seq, on a way to which none leads from further out
+        kinds = ways[way].kinds
+        if False not in kinds:                           # else a list arrives in one branch that is none for sure
+            part = UNGIVEN if UNGIVEN.kinds <= kinds else ways[way]      # nor is a parameter one that no call gives anything
+            if found.lost(node, part):
+                not_modelled('fn-flow', f'ob in Zeile {node.line} eine Seq ankommt')
+            if part.kinds <= UNGIVEN.kinds and any(may_call(hole) for form in functions_around((*way, node.path)[0], facts) for hole in naming_holes(form, facts)):
+                return True                              # nothing calls the function here yet, and what comes into a hole may (FIND-17)
+        return kinds == {True} or UNHEARD.kinds <= kinds
+
+    def seq(way):                                        # what the way does not tell, those tell that lead to it from furthest out
+        said, stops = asked(arrives, [w for w in ways if w not in within and w[len(w) - len(way):] == way])
         if stops and all(said):                          # a list that is none for sure counts, whatever the others are
             raise stops[0]
-        return said != [] and all(said)
+        return all(said)
 
     def line(way):
         if any(lies_in((*way, node.path)[0], inst.path) for inst in facts.notes.get('instance-forms', [])):
@@ -788,13 +850,22 @@ def loose_lists(facts, unknown):
     return loose
 
 
+def lines_open(node, loose, facts, seen=()):
+    """The lines at which what this node gives on is reported, if a list arrives there of which the checker does not know it."""
+    parts = [e for e in gives_on(node, facts) if e.path not in seen and asked(loose, [e])[1]]
+    return {e.line for e in parts}.union(*(lines_open(e, loose, facts, (*seen, e.path)) for e in parts))
+
+
 def not_of_a_part(lines, node, loose, facts):
     """Those of these lines that this node has itself: what it gives on is reported at that part, in a function for each
     call of its own."""
     parts = gives_on(node, facts)
-    there = set().union(*map(loose, parts))
+    said, stops = asked(loose, parts)
+    there = set().union(*said)
     if any(is_made(e, facts) for e in parts) or there and any(lies_in(node.path, body) for body in bodies_only(facts)):
         return set()
+    if lines_open(node, loose, facts) - {node.line}:
+        raise stops[0]                                   # it stands there or in this line, nobody knows
     return lines - there
 
 

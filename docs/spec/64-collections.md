@@ -1062,13 +1062,13 @@ Ein Port mit Events gibt eine Sammlung, die nur diesen Tick lebt ([[PORT-05]]). 
 
 ![[COLL-70]]
 
-Der Prüfer folgt dazu jedem Wert von dort, wo er entsteht, dorthin, wo er ankommt: durch Namen, Aufrufe und Delegates. Den Körper jedes `fn` und jedes `defop` liest er einmal ohne Aufruf, mit Parametern, von denen er nichts weiß, und einmal für jeden Aufruf. Der Weg zu einem Ausdruck sind die Aufrufe, durch die der Prüfer es erreicht, von außen nach innen; ein `fn`, der im Aufruf seines Operators steht, macht den Weg nicht länger. An einer `Seq` merkt er sich den ersten Aufruf, der sie übergibt; dort steht ein Fehler über ihr. Kommt sie aus diesem Aufruf zurück, übergibt er sie nicht mehr, und was ein `fn` außerhalb seines Aufrufs liest, übergibt sein Aufruf nicht. Ruft ein Operator sich mit denselben Argumenten wieder auf, folgt der Prüfer ihm nicht noch einmal; er liest das Programm so oft, bis sich nicht mehr ändert, was die Funktionen geben. Eine `Seq` geben `range` und `bounded`, dazu `for-each` und `filter` über einer `Seq` ([[COLL-06]], [[COLL-09]]); aus einem `prev`, einem Feld und einem Payload kommt eine Liste ([[COLL-08]]). Ein Element einer Liste wird dort nicht gespeichert und bleibt, was es ist.
+Der Prüfer folgt dazu jedem Wert von dort, wo er entsteht, dorthin, wo er ankommt: durch Namen, Aufrufe und Delegates. Den Körper jedes `fn` und jedes `defop` liest er einmal ohne Aufruf, mit Parametern, von denen er nichts weiß, und einmal für jeden Aufruf. Dass eine Liste aus einem solchen Parameter kommt, merkt er sich auch dort, wo ein `if` oder `match` daneben eine andere gibt: Ruft niemand die Funktion auf, ist sie für den Text eine Liste ohne Länge ([[GPU-41]]); geht die Funktion an eine Methode, hält das Modell dort an. Der Weg zu einem Ausdruck sind die Aufrufe, durch die der Prüfer es erreicht, von außen nach innen; ein `fn`, der im Aufruf seines Operators steht, macht den Weg nicht länger. An einer `Seq` merkt er sich den ersten Aufruf, der sie übergibt; dort steht ein Fehler über ihr. Kommt sie aus diesem Aufruf zurück, übergibt er sie nicht mehr, und was ein `fn` außerhalb seines Aufrufs liest, übergibt sein Aufruf nicht. Ruft ein Operator sich mit denselben Argumenten wieder auf, folgt der Prüfer ihm nicht noch einmal; er liest das Programm so oft, bis sich nicht mehr ändert, was die Funktionen geben. Eine `Seq` geben `range` und `bounded`, dazu `for-each` und `filter` über einer `Seq` ([[COLL-06]], [[COLL-09]]); aus einem `prev`, einem Feld und einem Payload kommt eine Liste ([[COLL-08]]). Ein Element einer Liste wird dort nicht gespeichert und bleibt, was es ist.
 
 ```python
 @dataclass(frozen=True)
 class Shape:
     """What the checker derives of a value (COLL-69): whether it is a Seq, its elements, and the functions it can be."""
-    kinds: frozenset = frozenset([False])    # True: a Seq; False: none; both: a branch decides; empty: not known here; None: what a method gives; '?': what an operator the model does not have gives, or a hole
+    kinds: frozenset = frozenset([False])    # True: a Seq; False: none; both: a branch decides; empty: not known here; None: what a method gives; '?': what an operator the model does not have gives, or a hole; '()': a parameter that no call gives anything here
     inside: object = None                    # the Shape of its elements, where one of them can be a collection or a function
     functions: frozenset = frozenset()       # each the path of a fn or defop, with the number of the names around it (Following.fn)
     passed: frozenset = field(default=frozenset(), compare=False)    # for each Seq the first call that passes it on to
@@ -1076,6 +1076,7 @@ class Shape:
 
 
 PLAIN, UNSEEN = Shape(), Shape(frozenset())
+UNGIVEN = Shape(frozenset(['()']))
 METHOD = Shape(functions=frozenset([(None, None)]))      # which instance it is, the checker does not follow
 LOST = Shape(frozenset([None]))              # what the checker does not follow
 UNHEARD = Shape(frozenset(['?']))            # from an operator the model does not have; there it stops at the box library anyway; or from a hole
@@ -1118,7 +1119,7 @@ def cut(shape, levels=10):
 
 def element_shape(shape):
     """What an element of this collection is."""
-    return Shape(shape.kinds & (PLAIN.kinds | UNHEARD.kinds)) if shape.inside is None else shape.inside
+    return Shape(shape.kinds & (PLAIN.kinds | UNHEARD.kinds | UNGIVEN.kinds)) if shape.inside is None else shape.inside
 
 
 def parameter_places(f):
@@ -1155,7 +1156,7 @@ class Following:
 
     def lost(self, node, shape):
         """Can something arrive at this expression that the checker does not follow?"""
-        return (None in shape.kinds or self.gone and not shape.kinds
+        return (None in shape.kinds or self.gone and shape.kinds <= UNGIVEN.kinds
                 or any(lies_in(node.path, path) for path in self.endless))
 
     def each(self, nodes, names, way):
@@ -1230,7 +1231,7 @@ class Following:
         binder = node_at(self.facts, b.place)
         if is_call(binder) and binder.items[0].text == 'definterface':
             return METHOD
-        return names.get((b.place, b.index), UNSEEN if is_call(binder) else PLAIN)      # a parameter, where no call is followed
+        return names.get((b.place, b.index), UNGIVEN if is_call(binder) else PLAIN)      # a parameter, where no call is followed
 
     def elements(self, node, names, way):
         """A for-each: each name is an element of its collection, and the kind is that of the first (COLL-09)."""
