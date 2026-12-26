@@ -204,6 +204,7 @@ impl Walk<'_, '_> {
         match head {
             _ if super::source::is_source(head) => self.source_form(node, children, context),
             "Stored" => self.stored_form(node, children, context),
+            "Timeline" => self.timeline_form(node, context),
             // What it saves there, no rule says (TICK-05), and so neither in which ticks that is another value.
             "Save" if children.len() == 3 => {
                 let inside = children[2]..self.out.ends[children[2]];

@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use super::definitions::Sort;
 use super::defop::Declared;
 use super::events::Paths;
+use super::timeline::{Reader, TimelineRead};
 use super::{Context, Role, Step, Walk};
 use crate::calls::LARGE;
 use crate::device::{
@@ -92,7 +93,8 @@ impl<'a> Walk<'_, 'a> {
             let is_known = self.name(name).is_some() && self.names_only_outputs(rest);
             return self.declare_as(tree.text(name), is_known);
         }
-        let is_known = is_known && self.name(name).is_some() && tree.pairs(rest).is_some();
+        let is_written = head == "Timeline" || is_known && tree.pairs(rest).is_some();
+        let is_known = is_written && self.name(name).is_some();
         self.declare_as(tree.text(name), is_known);
     }
 
@@ -861,6 +863,10 @@ impl<'a> Walk<'_, 'a> {
                         look: Look::Audio,
                         ..
                     }
+                    | Role::Reads(TimelineRead {
+                        by: Reader::Audio,
+                        ..
+                    })
             )
         });
         let voices: Vec<usize> = voices.map(|(node, _)| node).collect();

@@ -184,7 +184,14 @@ impl Checker<'_, '_> {
         });
         // Where a hole leaves the type of an output open, the start value of a reader says it (SWAP-11).
         let starts = self.starts_at_the_ports();
-        let types: Vec<(usize, Type)> = names.chain(others).chain(too).chain(starts).collect();
+        // The events that wait in a `states` (STATES-13).
+        let waiting = self.scoped.roles.iter().filter_map(|role| match role {
+            Role::States { events, .. } => *events,
+            _ => None,
+        });
+        let waiting = waiting.map(|node| (node, self.typ(node)));
+        let others = others.chain(too).chain(waiting).chain(starts);
+        let types: Vec<(usize, Type)> = names.chain(others).collect();
         let mut out = HashMap::<usize, Written>::new();
         for (node, of) in types {
             if out.get(&node).is_some_and(|before| !before.is_open) {
@@ -334,7 +341,8 @@ impl Checker<'_, '_> {
                 out.raster = true;
                 of.name()
             }
-            // The engine carries no events in a cell.
+            // Only a `states` carries events in a cell.
+            Name::Events => "Events",
             _ => return out.plain(self.scoped, &self.types.written(of)?),
         };
         out.add("(");

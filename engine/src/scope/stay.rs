@@ -36,6 +36,9 @@ pub(crate) struct Stays {
     pub(crate) in_elements: Vec<bool>,
     /// For each `for-each` whether the keys are the same as long as its collections are.
     pub(crate) keys: Vec<bool>,
+    /// For each `for-each` whether one of its elements computes an expression whose value nobody reads, also in what
+    /// the body calls: those before the last one of a body are there for their effects (LET-05).
+    pub(crate) acts: Vec<bool>,
 }
 
 /// What stands. `over_texels` are the calls that give a raster because an argument is one, and `in_a_zone` what reads
@@ -98,7 +101,19 @@ pub(crate) fn stays(
         Role::ForEach { key: None, .. } => true,
         _ => false,
     });
+    let acts = with_the_calls(
+        scoped,
+        scoped
+            .roles
+            .iter()
+            .map(|role| has_more_than_a_value(scoped, role))
+            .collect(),
+    );
+    let nodes = scoped.roles.iter().enumerate();
+    let acts = nodes
+        .map(|(node, role)| matches!(role, Role::ForEach { .. }) && is_in(scoped, &acts, node));
     Stays {
+        acts: acts.collect(),
         in_elements: in_elements.collect(),
         keys: keys.collect(),
         of: stays,
@@ -139,6 +154,20 @@ fn with_the_calls(scoped: &Scoped, mut holds: Vec<bool>) -> Vec<bool> {
         }
     }
     holds
+}
+
+/// Whether it has a body with expressions before the last one.
+fn has_more_than_a_value(scoped: &Scoped, role: &Role) -> bool {
+    let body = match role {
+        Role::Body { body, .. }
+        | Role::ResetWhen { body, .. }
+        | Role::EveryWhen { body, .. }
+        | Role::Fn { body, .. }
+        | Role::ForEach { body, .. } => body,
+        Role::Call { defop, .. } | Role::Bare { defop, .. } => &scoped.defops[*defop].body,
+        _ => return false,
+    };
+    body.len() > 1
 }
 
 /// Whether this node is one of them, or one that lies in it.

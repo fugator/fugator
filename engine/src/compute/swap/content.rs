@@ -12,12 +12,13 @@ use super::structure::Sure;
 use super::{GPU_STATE, Key, NEW, OLD, Pair, Swap, has_a_cell};
 use crate::compute::cells::Cells;
 use crate::compute::instances::TOP;
+use crate::compute::kernel::NO_KERNEL;
 use crate::part::FAULT;
 use crate::scope::Role;
 
-/// The reason to stop where the content of a cell leads into a `for-each` that the swap has not found for the one around
-/// it.
-pub(super) const ELSEWHERE: &str = "a value on the GPU found by its content in another loop";
+/// Says that the content of a cell leads into a `for-each` that has the same elements in other lanes than the one around
+/// it: then the swap begins again, with all of them in the same lanes. No program stops for it.
+pub(super) const OTHER_LANES: &str = "a value on the GPU found by its content in other lanes";
 
 /// What leads into an instance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -240,7 +241,7 @@ impl Swap<'_, '_> {
                 let at = (from, node);
                 let held = self.held_by(light.lying, at, &taken);
                 if held.lanes_at(at).contains(&true) || self.looking.contains(&at) {
-                    self.takes_a_form(&pair, [node, there.expression], &held, &taken)?;
+                    self.takes_a_form(&pair, [node, there.expression], &held, Some(&taken))?;
                     self.to.join_at(to, &before);
                 }
             }
@@ -320,30 +321,41 @@ impl Swap<'_, '_> {
                 Into::Operator | Into::Step => self.to.instance((instance, node)),
                 Into::Element => {
                     let (old, _, _) = elements.next().expect("as many as there");
-                    match self.to.called_at((instance, node)) {
-                        Some(new) if self.partners.get(&old) == Some(&new) => new,
-                        None if !self.partners.contains_key(&old) => {
-                            self.goes_along(old, (instance, node))?
-                        }
-                        _ => return Err(ELSEWHERE),
-                    }
+                    self.elements_go_along(old, (instance, node))?
                 }
             };
         }
         Ok(Some((instance, is_there)))
     }
 
-    /// The elements of a `for-each` that found no place itself go along with what is in one of them. That they were
-    /// there before does not: an `(entered?)` would ask for it.
-    fn goes_along(&mut self, old: usize, new: Key) -> Result<usize, &'static str> {
-        if self.asks(new.1) {
-            return Err(ELSEWHERE);
-        }
-        let (_, call) = self.way_to(old);
+    /// The elements of a `for-each` go along with what is in one of them, to this one of the new version. Where that has
+    /// one with the same key, it is that one. That they were there before does not go along: an `(entered?)` asks for it.
+    fn elements_go_along(&mut self, old: usize, new: Key) -> Result<usize, &'static str> {
         let instance = self.to.instance(new);
-        self.takes_the_elements([old, instance], [call, new.1])?;
-        self.partners.insert(old, instance);
-        Ok(instance)
+        let from = self.from;
+        let elements = from.elements.get(&old).map_or(&[][..], |of| &of[..]);
+        if self.to.has_elements(instance, elements) {
+            return Ok(instance);
+        }
+        let keys = elements.iter().flatten().map(|element| &element.key);
+        self.keeps_keys(keys)?;
+        let (_, call) = self.way_to(old);
+        let is_untold =
+            from.are_untold(old) && (self.to.has_any(instance) || self.reads_elements(call, new.1));
+        if !self.looks && (is_untold || self.to.are_untold(instance)) {
+            return Err(NO_KERNEL);
+        }
+        match self.to.come_to(instance, elements) {
+            true => Ok(instance),
+            false => Err(OTHER_LANES),
+        }
+    }
+
+    /// The instances of the old version whose lanes are the elements around this one, from inside out, itself included.
+    pub(super) fn loops_around(&mut self, instance: usize) -> Vec<usize> {
+        let way = self.way_from_outside(instance).into_iter().rev();
+        let loops = way.filter(|&(_, _, into)| into == Into::Element);
+        loops.map(|(instance, ..)| instance).collect()
     }
 
     /// The instances of the old version on the way to this one and it itself, from outside in, each with the node that

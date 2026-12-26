@@ -173,13 +173,13 @@ impl Walk<'_, '_, '_> {
     /// The value of an empty texel (DRAW-24), in one lane.
     fn empty(&self, kind: Kind) -> Data {
         match kind {
-            Kind::Float => Data::Float(vec![0.0]),
-            Kind::Int => Data::Int(vec![0]),
-            Kind::Bool => Data::Bool(vec![false]),
+            Kind::Float => Data::Float(vec![0.0].into()),
+            Kind::Int => Data::Int(vec![0].into()),
+            Kind::Bool => Data::Bool(vec![false].into()),
             Kind::Vector(of) => {
                 let component = match of.of_int {
-                    true => Data::Int(vec![0]),
-                    false => Data::Float(vec![0.0]),
+                    true => Data::Int(vec![0].into()),
+                    false => Data::Float(vec![0.0].into()),
                 };
                 Data::record(&of.names(), vec![component; of.count], 1)
             }
@@ -221,7 +221,7 @@ impl Target {
             })),
         };
         let depths = far.map(|far| Depths {
-            before: Before::All(Data::Float(vec![far])),
+            before: Before::All(Data::Float(vec![far].into())),
             after: Vec::new(),
         });
         Target::of(size, blend, fields, depths, Vec::new(), gives)
@@ -373,7 +373,7 @@ impl Target {
             let Data::Float(depths) = depths.before.part(texels) else {
                 unreachable!("the checker gives it the type Float (DRAW-51)")
             };
-            depths.into_iter().map(|depth| [depth; PROBES]).collect()
+            depths.iter().map(|&depth| [depth; PROBES]).collect()
         });
         let band = Band {
             width: self.width,
@@ -475,7 +475,7 @@ impl Target {
 
     /// What comes out once all bands are drawn, in one lane.
     pub(super) fn done(self) -> Data {
-        let mut depths = self.depths.map(|depths| Data::Float(depths.after));
+        let mut depths = self.depths.map(|depths| Data::Float(depths.after.into()));
         let size = self.size;
         let mut fields: Vec<(Option<String>, Raster)> = self
             .fields

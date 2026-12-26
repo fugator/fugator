@@ -199,8 +199,14 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.steps.push(Step::Enter(expression, context));
     }
 
-    /// Reads the pattern of a branch and binds its names (MATCH-02), each once (MATCH-10).
-    fn pattern(&mut self, branch: usize, pattern: usize, value: usize, frame: usize) -> Vec<usize> {
+    /// Reads the pattern of a branch, or one in a `states`, and binds its names (MATCH-02), each once (MATCH-10).
+    pub(super) fn pattern(
+        &mut self,
+        branch: usize,
+        pattern: usize,
+        value: usize,
+        frame: usize,
+    ) -> Vec<usize> {
         let leaves = (pattern..self.tree.end(pattern)).filter_map(|k| Some((k, self.leaf(k)?)));
         let leaves: Vec<_> = leaves.collect();
         for (node, text) in leaves {
@@ -267,7 +273,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// What stands in a pattern and is none may be no number either (READ-20), or one that no `Float` holds.
     fn leaf_of_a_pattern(&mut self, node: usize, text: &str) {
         match leaf::kind(text) {
-            Kind::NoNumber if self.in_a_declaration(node) => self.open_at(node, part::LIBRARY),
+            Kind::NoNumber if self.may_read_a_leaf(node) => self.open_at(node, part::LIBRARY),
             Kind::NoNumber => self.found("E-BLATT-01", self.line(node)),
             Kind::Number if leaf::is_beyond_a_float(text) => self.open_at(node, NON_FINITE),
             _ => {}
