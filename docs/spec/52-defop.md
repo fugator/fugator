@@ -441,7 +441,7 @@ def hints_at_names(facts, reads, between):
         what = reads(defop)
         for call in calls_through(use.path, facts) if what is not None else ():
             if away_from(use, call, facts, between):
-                yield call.path, use.path, Finding('W-HINWEIS-03', call.line, f'der Name {use.name} aus Zeile {use.line} liest {what} dort, wo er steht, nicht hier')
+                yield call.path, use.path, hint(call, use, what, f'der Name {use.name}')
 
 
 @rule('FN-16')

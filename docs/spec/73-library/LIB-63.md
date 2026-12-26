@@ -41,10 +41,15 @@ An einem Funktionsparameter sagt es dessen Typ, an einem Namen sein Gebrauch, au
   (f 1 2 3 4 5 6 7 8 9))
 ```
 
-Verlangt der Ort eine Zahl, die der Operator nicht nimmt, passt der Name nicht ([[FN-31]]):
+Verlangt der Ort eine Zahl, die der Operator nicht nimmt, hat der `fn` die kleinste, die er nimmt, und passt dort nicht ([[FN-31]]). An einem Aufruf ist es der Fehler, den jeder Aufruf eines `fn` mit falsch vielen Argumenten hat ([[FN-03]]):
 
 ```fuga finding=E-TYP-09@1
 (sort-by [3 -1 2] *)
+```
+
+```fuga finding=E-AUFRUF-01@2
+(let [f +]
+  (f 1))
 ```
 
 Ein `fn` hat eine Gestalt ([[FN-10]]). Verlangen zwei Gebräuche verschieden viele, bekommt der spätere `E-TYP-10` ([[TYPE-22]]), auch wo den ersten ein Operator mit dem Namen als Delegate stellt oder beide unter einem zweiten Namen stehen:

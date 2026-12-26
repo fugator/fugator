@@ -708,7 +708,16 @@ def eval_merge(node, env, run):
 
 ## Der bloße Name eines Operators
 
-Der bloße Name eines Operators steht für den `fn`, der den Operator an diesem Ort aufruft (`nf-abschluss.md` Abschnitt 3 Punkt 2, [[FN-05]], [[FN-16]]). Bei einem Operator der Bibliothek schreibt der Leser diesen `fn` aus, bevor ein Prüfer den Text sieht: Aus `sin` wird `(fn [x] (sin x))`, mit einem Parameternamen, den kein Text schreiben kann. Jede Regel über einen `fn` gilt damit auch für den Namen: wo er stehen darf, dass er keinen Zustand hat ([[FN-15]]), wo er liest und wann `check` darauf hinweist ([[FN-20]]).
+Der bloße Name eines Operators steht für den `fn`, der den Operator an diesem Ort aufruft (`nf-abschluss.md` Abschnitt 3 Punkt 2, [[FN-05]], [[FN-16]]). Bei einem Operator der Bibliothek schreibt der Leser diesen `fn` aus, bevor ein Prüfer den Text sieht: Aus `sin` wird `(fn [x] (sin x))`, mit einem Parameternamen, den kein Text schreiben kann. Eine Meldung nennt weiter den Namen, der dasteht, und den Parameter nach seinem Platz:
+
+```pycon
+>>> [f.text for f in typing(gather(read('[sin]'))).found.values()]
+['sin gibt eine Funktion']
+>>> [f.text for f in typing(gather(read('(fold [0] [3 1 2] append)'))).found.values()]
+['das Argument 2 von append ist keine Sammlung']
+```
+
+Jede Regel über einen `fn` gilt damit auch für den Namen: wo er stehen darf, dass er keinen Zustand hat ([[FN-15]]), wo er liest und wann `check` darauf hinweist ([[FN-20]]).
 
 Mit wie vielen Argumenten ein Operator aufgerufen werden darf, sagen die Regeln seines Kapitels; der Leser fragt den Prüfer, ob ein Aufruf mit so vielen Namen falsch ist, und zwar für jede Zahl bis acht. Verlangt der Ort mehr ([[LIB-63]]), fragt er auch danach.
 
@@ -717,9 +726,15 @@ Mit wie vielen Argumenten ein Operator aufgerufen werden darf, sagen die Regeln 
 ([1], [3], [2, 3, 4, 5, 6, 7, 8], [])
 ```
 
+Eine Funktion hat kein Feld:
+
+```fuga finding=E-TYP-11@1
+(let [f sin.x] 1)
+```
+
 ```python
-IN_ITS_PLACE = {'E-REIN-01', 'E-REIN-02', 'E-GROESSE-02', 'E-FORM-03'}    # what a call has because of where it stands or because an argument is a name, whatever the name
-WANTS_WORDS = {'E-AUFRUF-01', 'E-SAMMLUNG-01', 'E-SCHLEIFE-01'}    # another number of arguments, or a word that is missing: :else of min-of, :max of iterate-until
+IN_ITS_PLACE = {'E-REIN-01', 'E-REIN-02', 'E-GROESSE-02'}    # what a call has because of where it stands, whatever its arguments
+MISCALLED = {'E-AUFRUF-01', 'E-SAMMLUNG-01', 'E-SCHLEIFE-01'}    # another number of arguments, or a word that is missing: :else of min-of, :max of iterate-until
 ASKED = range(9)      # the numbers of arguments the checker is asked about: no operator of the library has to have more than eight
 
 
@@ -732,10 +747,10 @@ def wrong_with(name, n):
     return None if facts.undetermined else codes
 
 
-def right_with(name, n):
-    """May a call of this name be written with n arguments?"""
-    codes = wrong_with(name, n)
-    return codes is not None and codes <= IN_ITS_PLACE
+def may_have(name, n):
+    """May a call of this name have n arguments, whatever else is wrong with it or stops the model, such as a pattern of
+    format that is no text?"""
+    return not MISCALLED & (wrong_with(name, n) or set())
 
 
 @functools.lru_cache(maxsize=None)
@@ -744,13 +759,14 @@ def numbers_right(name):
     that is no operator: a form, a value, a type, a case, and one that takes a word as it stands, such as port."""
     if not given(name) or name in (*KERN_FORMS, *LAST, *GIVEN) or capital(name):
         return []
-    return [n for n in ASKED if right_with(name, n)]
+    right = [n for n in ASKED if (codes := wrong_with(name, n)) is not None and codes <= IN_ITS_PLACE]
+    some = [n for n in ASKED if may_have(name, n)]
+    return right or (some if len(some) < len(ASKED) else [])
 
 
 def wants_a_word(name):
-    """Is every call of this operator of the library without a named argument wrong, such as one of mean without :else?"""
-    found = [wrong_with(name, n) for n in ASKED]
-    return None not in found and all(codes & WANTS_WORDS and codes <= WANTS_WORDS | IN_ITS_PLACE for codes in found)
+    """Is every call of this operator of the library without a named argument wrong, such as one of history without :max?"""
+    return not any(may_have(name, n) for n in ASKED)
 
 
 def bare_names(facts):
@@ -775,10 +791,22 @@ def in_places(trees, trees_at):
     return written_anew(trees, [over(tree) for tree in trees])
 
 
+PARAMETER = 'das Argument'
+
+
+def name_written(node):
+    """The bare name for which the reader wrote this fn; None for any other tree, and for a fn without parameters."""
+    first = node.items[1].items[0] if len(node.items) == 3 and isinstance(node.items[1], Seq) and node.items[1].items else None
+    return first.text.split(' ')[-1] if isinstance(first, Atom) and first.text.startswith(PARAMETER) else None
+
+
+AS_WRITTEN.append(name_written)
+
+
 def calling(name, n, node):
-    """The fn that calls the operator with its n arguments, at the place of its bare name. Its parameters have a space in
-    their names, so no text writes them (READ-01)."""
-    names = [f'x{k} ' for k in range(n)]
+    """The fn that calls the operator with its n arguments, at the place of its bare name. The names of its parameters say
+    in a message what they are; they have a space in them, so no text writes them (READ-01)."""
+    names = [f'{PARAMETER} {k + 1} von {name}' for k in range(n)]
     return rewriting(node, '(', 'fn', rewriting(node, '[', *names), rewriting(node, '(', name, *names))
 
 
@@ -790,24 +818,25 @@ def operators_called(trees):
     bare = {path: (name, node_at(facts, path)) for path, name in bare_names(facts).items()}
     several = [node for name, node in bare.values() for first, *more in [numbers_right(name)] if more]
     wanted = numbers_wanted(trees, several)
-    fns = {path: calling(name, next((n for n in wanted.get(path, ()) if right_with(name, n)), numbers_right(name)[0]), node)
+    fns = {path: calling(name, next((n for n in wanted.get(path, ()) if may_have(name, n)), numbers_right(name)[0]), node)
            for path, (name, node) in bare.items() if len(wanted.get(path, ())) < 2}
     return in_places(trees, fns) if fns else trees
-
-
-BESIDE_TOO.append(operators_called)
 
 
 def fits_nowhere(node, t):
     """E-TYP-09 at the bare name of an operator of the library that wants a word: like that of a defop with a named
     parameter without a default, it fits no function type (FN-31). One that the reader left as it is may be any function
-    until its uses meet (LIB-63)."""
-    if wants_a_word(node.text):
-        t.report('E-TYP-09', node.line, f'{node.text} passt an keinen Funktionstyp: sein Aufruf braucht ein benanntes Argument')
+    until its uses meet (LIB-63); it has no field (E-TYP-11)."""
+    name, *path = node.text.split('.')
+    if wants_a_word(name):
+        t.report('E-TYP-09', node.line, f'{name} passt an keinen Funktionstyp: sein Aufruf braucht ein benanntes Argument')
         return ANY
-    if numbers_right(node.text):
+    if path and numbers_right(name):
+        t.report('E-TYP-11', node.line, f'{name} ist eine Funktion und hat kein Feld {path[0]}')
+        return ANY
+    if numbers_right(name):
         return t.var(node.line)
-    if given(node.text) and not capital(node.text):
+    if given(name) and not capital(name):
         leave_open(t.facts, 'NR-247', f'{node.text} in Zeile {node.line}')
         return t.hole(node)
     return None
