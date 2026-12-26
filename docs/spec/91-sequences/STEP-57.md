@@ -74,6 +74,20 @@ Ist `c` selbst ein Loch, sagt der Gebrauch der Antwort, ob sie ein `Bool` oder e
       ((None) (send 0 -> p)))))
 ```
 
+Auch `or-else` und `and-then` sagen es: Sie nehmen eine `Option` oder ein `Result` ([[FAIL-31]], [[FAIL-32]]), und ein `Result` ist die Antwort nie ([[STEP-14]]):
+
+```fuga clean effects=-,3->p,- unfinished=2
+(sequence
+  (let [e (wait-for _ :timeout 0.02)]
+    (send (or-else e 3) -> p)))
+```
+
+```fuga clean effects=-,(None)->p,- unfinished=2
+(sequence
+  (let [e (wait-for _ :timeout 0.02)]
+    (send (and-then e (fn [x] (Some 2))) -> p)))
+```
+
 Nimmt niemand die Antwort, ist das ein Fehler, was auch im Loch steht, denn `Unit` ist sie nie ([[TYPE-35]]):
 
 ```fuga finding=E-TYP-08@1 unfinished=1

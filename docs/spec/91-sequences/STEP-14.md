@@ -51,6 +51,23 @@ Ohne Frist gibt es nichts zu fragen:
   (sequence (if (wait-for (= n 6)) (send 1 -> p) (send 0 -> p))))
 ```
 
+Auch wo erst der Gebrauch einer Funktion sagt, was `c` ist:
+
+```fuga finding=E-TYP-09@4
+(let [n (+ (prev n -1) 1)
+      q (fn [w] w)]
+  (sequence
+    (if (wait-for (q (= n 2))) (send 1 -> p) (send 0 -> p))))
+```
+
+```fuga clean effects=-,-,4->p,-
+(let [n (+ (prev n -1) 1)
+      q (fn [w] w)]
+  (sequence
+    (let [x (wait-for (q (if (= n 2) (Some 3) (None))))]
+      (send (+ x 1) -> p))))
+```
+
 Wo `c` ein Loch ist oder der Prüfer es nicht kennt, kann `x` von jedem Typ sein ([[FIND-03]]):
 
 ```fuga clean value=() effects=- unfinished=1
@@ -67,18 +84,16 @@ def answer_type(until, waited, options, t):
     def used():                                          # what uses the answer may say which of the two it is, also beside a hole
         if isinstance(resolved(out), Var) and resolved(out).texel:
             t.types[step] = resolved(out).texel
+        elif any(resolved(out) is resolved(typ) for typ in t.facts.notes.get('taken-apart', [])):
+            t.types[step] = Con(OPTION, (ANY,))            # an Option or a Result, and a Result it is never
 
     def check():
         whole = seen(waited, t)
         some = isinstance(whole, Con) and whole.name == OPTION
         if not some:
             t.expect(BOOL, waited, until, 'worauf ein Schritt wartet')
-        if ':for' in options:                            # STEP-39
-            unify(out, UNIT_TYPE, t.trail)
-        elif ':timeout' in options:
-            unify(out, waited, t.trail)
-        else:
-            unify(out, whole.args[0] if some else ANY if whole == ANY else UNIT_TYPE, t.trail)
+        given = waited if ':timeout' in options else whole.args[0] if some else ANY if whole == ANY else UNIT_TYPE
+        t.becomes(UNIT_TYPE if ':for' in options else given, out, until)      # STEP-39
     t.known(waited, check)
     t.at_end.append(used)
     return out
