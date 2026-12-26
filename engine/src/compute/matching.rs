@@ -1,6 +1,8 @@
 //! `match` (`58-match`): each lane takes the first branch whose pattern fits its value (MATCH-03),
 //! and the names in that pattern get the parts of the value (MATCH-02).
 
+use std::rc::Rc;
+
 use super::cells::Key;
 use super::{Task, Walk, add, both};
 use crate::column::{Column, Data, Mask};
@@ -19,13 +21,13 @@ impl Walk<'_, '_, '_> {
         value: usize,
         branches: &[usize],
         active: &[bool],
-    ) -> bool {
+    ) -> Result<bool, &'static str> {
         let (instance, _) = at;
         if !self.has((instance, value), active) {
-            return false;
+            return Ok(false);
         }
         let value = self.computed((instance, value)).data.clone();
-        let now = self.branches_of(instance, &value, branches, active);
+        let now = self.branches_of(instance, &value, branches, active)?;
         // Each branch is a context for `(entered?)`, whatever its pattern catches (ENTER-16); without state
         // none reads it.
         if !self.frames[&instance].is_stateless() {
@@ -44,7 +46,7 @@ impl Walk<'_, '_, '_> {
             }
         }
         self.taken.insert(at, taken);
-        true
+        Ok(true)
     }
 
     /// The first of these branches whose pattern fits the value in each of these lanes, each with the
@@ -55,7 +57,7 @@ impl Walk<'_, '_, '_> {
         value: &Data,
         branches: &[usize],
         active: &[bool],
-    ) -> Vec<(usize, Vec<bool>)> {
+    ) -> Result<Vec<(usize, Vec<bool>)>, &'static str> {
         let mut free = active.to_vec();
         let mut taken = Vec::new();
         for &branch in branches {
@@ -68,16 +70,18 @@ impl Walk<'_, '_, '_> {
             let Some((lanes, caught)) = self.fitting(pattern, value, &free) else {
                 continue;
             };
-            let frame = self.frames.get_mut(&instance).expect("it computes");
             for (leaf, data) in caught {
-                frame.set(leaf, Column::new(data, lanes.clone()));
+                let column = Rc::new(Column::new(data, lanes.clone()));
+                let column = self.shows((instance, leaf), column)?;
+                let frame = self.frames.get_mut(&instance).expect("it computes");
+                frame.set(leaf, column);
             }
             for (free, &took) in free.iter_mut().zip(&lanes) {
                 *free &= !took;
             }
             taken.push((branch, lanes));
         }
-        taken
+        Ok(taken)
     }
 
     /// Those of these lanes in which the pattern fits the value, if there are any, and what its names get there.

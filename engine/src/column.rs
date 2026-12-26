@@ -351,6 +351,20 @@ impl Lists {
         }
     }
 
+    /// The same without the elements that are off here.
+    pub(crate) fn only(&self, stay: &[bool]) -> Lists {
+        let mut left = Vec::new();
+        let spans = self.spans.iter().map(|&(begin, length)| {
+            let first = left.len();
+            left.extend((begin..begin + length).filter(|&k| stay[k]));
+            (first, left.len() - first)
+        });
+        Lists {
+            spans: spans.collect(),
+            of: Rc::new(self.of.pick(&left)),
+        }
+    }
+
     /// The same as events that stand at these places among the messages: in each lane the values of its list.
     pub(crate) fn as_events(&self, at: Vec<Vec<Position>>) -> Data {
         let of_a_lane = |(&(begin, length), mut at): (&(usize, usize), Vec<Position>)| {

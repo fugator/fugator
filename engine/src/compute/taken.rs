@@ -485,6 +485,22 @@ pub(super) fn lanes_with_never(data: &Data, active: &[bool]) -> Vec<bool> {
         .collect()
 }
 
+/// Which of these events last beyond their tick: not one with a part that is not finite, and without a guard not one
+/// with a part that a cell has never taken (STATE-47, FINITE-27).
+pub(super) fn last(events: &Data, is_guarded: bool) -> Vec<bool> {
+    let how = match is_guarded {
+        true => How::Taken,
+        false => How::Filled,
+    };
+    match has_one(how, events, None) {
+        true => {
+            let each = 0..events.len();
+            each.map(|k| !has_one(how, events, Some(&[k]))).collect()
+        }
+        false => vec![true; events.len()],
+    }
+}
+
 /// In which lanes a cell holds nothing, as before the first time: a single number, a vector or a colour that was never
 /// finite (FINITE-12).
 pub(super) fn holds_nothing(data: &Data, lane: usize) -> bool {
@@ -505,14 +521,28 @@ pub(super) fn taken(new: &Column, old: Option<&Column>) -> Result<Option<Data>, 
     let Some(old) = old else {
         return Ok(Some(as_the_first(new.data.clone())));
     };
-    old.bring()?;
-    let pairs = (0..new.active.len()).map(|lane| {
-        let holds = old.active.get(lane) == Some(&true);
-        (lane, holds.then_some(lane))
-    });
-    let pairs: Vec<_> = pairs.collect();
-    let taken = parted(How::Taken, &new.data, Some(&old.data), &Pairs::Of(&pairs));
-    Ok(Some(taken))
+    let lanes = 0..new.active.len();
+    let places = lanes.map(|lane| (old.active.get(lane) == Some(&true)).then_some(lane));
+    Ok(Some(taken_beside(
+        &new.data,
+        &old.data,
+        &places.collect::<Vec<_>>(),
+    )?))
+}
+
+/// The same for these values, each beside the one that a cell holds in this place, if any.
+pub(super) fn taken_beside(
+    new: &Data,
+    old: &Data,
+    places: &[Option<usize>],
+) -> Result<Data, &'static str> {
+    let mut there = vec![false; old.len()];
+    for &place in places.iter().flatten() {
+        there[place] = true;
+    }
+    old.bring_in(&there)?;
+    let pairs: Vec<_> = places.iter().copied().enumerate().collect();
+    Ok(parted(How::Taken, new, Some(old), &Pairs::Of(&pairs)))
 }
 
 /// What a cell with a guard that holds nothing takes of these values.
@@ -550,14 +580,7 @@ pub(super) fn as_a_start(start: &Data) -> Data {
     settled(as_the_first(start.clone()))
 }
 
-/// What a cell holds, with what the start value has there for each part that was never finite (FINITE-13), as the
-/// guard has it.
-pub(super) fn refilled(held: &Data, start: &Data) -> Data {
-    let pairs = Pairs::AsTheyLie(held.len());
-    settled(parted(How::Filled, held, Some(start), &pairs))
-}
-
-/// The same with the neutral value for each such part (FINITE-14).
+/// What a cell holds, with the neutral value for each part that was never finite (FINITE-14).
 pub(super) fn settled(held: Data) -> Data {
     match has_one(How::Settled, &held, None) {
         true => {
@@ -588,6 +611,26 @@ impl Walk<'_, '_, '_> {
             data: shown(data, &column),
             active: Rc::clone(&column.active),
         }))
+    }
+
+    /// What was held, with what this value has at the same place for each part that was never finite, as a new cell takes
+    /// it: it is the start value (FINITE-13, STATE-44).
+    pub(super) fn filled_in(&self, held: &Data, value: &Column) -> Result<Data, &'static str> {
+        if !lies_never(held) {
+            return Ok(held.clone());
+        }
+        value.bring()?;
+        let first = match self.is_guarded {
+            true => taken(value, None)?,
+            false => None,
+        };
+        let pairs = (0..held.len()).map(|lane| {
+            let is_there = value.active.get(lane) == Some(&true);
+            (lane, is_there.then_some(lane))
+        });
+        let pairs: Vec<_> = pairs.collect();
+        let value = first.as_ref().unwrap_or(&value.data);
+        Ok(parted(How::Filled, held, Some(value), &Pairs::Of(&pairs)))
     }
 
     /// What the cell at this place gives where it has no start value: the neutral value for each part that was never finite

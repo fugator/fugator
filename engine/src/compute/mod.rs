@@ -155,7 +155,7 @@ use raster::Generated;
 use reading::{Aggregates, on_the_gpu};
 use sequence::Lasting;
 use stands::{Next, Opens};
-use taken::{has_never, taken};
+use taken::{has_never, lies_never, taken};
 
 pub(crate) use cells::Cells;
 pub(crate) use swap::{Firm, Roots, Side, carried, ended, is_one_open, same_type};
@@ -732,7 +732,7 @@ impl<'t> Walk<'t, '_, '_> {
                 then,
                 otherwise,
             } => self.begin_if(at, *condition, [*then, *otherwise], active),
-            Role::Match { value, branches } => self.begin_match(at, *value, branches, active),
+            Role::Match { value, branches } => self.begin_match(at, *value, branches, active)?,
             Role::Fade {
                 value,
                 time,
@@ -1207,7 +1207,17 @@ impl<'t> Walk<'t, '_, '_> {
                 Entry::Vacant(cell) => {
                     cell.insert(column);
                 }
-                Entry::Occupied(mut cell) => Column::keep_in(cell.get_mut(), column),
+                Entry::Occupied(mut cell) => {
+                    Column::keep_in(cell.get_mut(), column);
+                    // Also what a `readback` holds in the lines before lies at its place.
+                    if !is_partly
+                        && self.cells.partly.contains(&place)
+                        && !self.cells.readbacks.contains_key(&place)
+                        && !lies_never(&cell.get().data)
+                    {
+                        self.cells.partly.remove(&place);
+                    }
+                }
             }
         }
         self.cells.unread.retain(|_, all| {

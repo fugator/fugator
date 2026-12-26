@@ -9,7 +9,7 @@ use super::civil::civil_on;
 use super::collections::{begun, has_room};
 use super::instances::Lanes;
 use super::kernel::fields_of;
-use super::taken::{has_never, lanes_with_never, refilled};
+use super::taken::{has_never, lanes_with_never, settled};
 use super::{Task, Walk};
 use crate::column::{Column, Data, Mask};
 use crate::effect::SIGNATURES;
@@ -227,10 +227,10 @@ impl Walk<'_, '_, '_> {
             let begun = Data::Pool(begun(pools, first, &new));
             cell.data = Data::select(&new, &begun, &cell.data);
         }
-        let start = start.map(|start| self.as_the_guard_has_it(start));
-        let mut read = Column::select(&cell.active, Some(&cell), start.as_ref(), active);
+        let begun = start.map(|start| self.as_the_guard_has_it(start));
+        let mut read = Column::select(&cell.active, Some(&cell), begun.as_ref(), active);
         if let Some(start) = start.filter(|_| has_never(&read.data, active)) {
-            read.data = refilled(&read.data, &start.data);
+            read.data = settled(self.filled_in(&read.data, start)?);
         }
         Ok(read)
     }

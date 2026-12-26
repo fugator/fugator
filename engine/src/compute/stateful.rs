@@ -12,7 +12,10 @@ use super::collections::Loop;
 use super::each::keys_of;
 use super::lifted::{Texel, like_lanes, smoothed};
 use super::mixing::{Mixer, Way};
-use super::retain::there;
+use super::retain::{held_ones, there};
+use super::taken::{
+    as_the_first, holds_nothing, is_finite, last, lies_never, settled, taken, taken_beside,
+};
 use super::{Walk, both};
 use crate::check::LARGE_TYPES;
 use crate::column::{Column, Data, Lists, Mask, Names, Of, Piece, Raster};
@@ -124,18 +127,35 @@ impl Walk<'_, '_, '_> {
                 let depth = ints(&given[1].data);
                 let depth = lanes().map(|lane| if active[lane] { count(depth[lane]) } else { 0 });
                 let depth: Vec<usize> = depth.collect();
-                self.compute_history(before.as_ref(), &ran, &given[0].data, &depth)?
+                let held = lists_in(before.as_ref());
+                match self.cells.partly.contains(&at)
+                    || self.is_guarded && !is_finite(&given[0].data, &active)
+                {
+                    true => self.compute_history_in_parts(held, &ran, &given[0], &depth)?,
+                    false => self.compute_history(held, &ran, &given[0].data, &depth)?,
+                }
             }
             Stateful::Gather => {
                 let ends = bools(&given[0].data);
                 let events = self.elements_in((instance, args[1]));
-                self.compute_gather(before.as_ref(), &ran, ends, &events, &active)?
+                let held = lists_in(before.as_ref());
+                // What a swap brings into an island with a guard may have come without one.
+                let held = held.map(|held| match self.cells.partly.contains(&at) {
+                    true => held.only(&last(&held.of, self.is_guarded)),
+                    false => held.clone(),
+                });
+                self.compute_gather(held.as_ref(), &ran, ends, &events, &active)?
             }
             Stateful::Added | Stateful::Removed => unreachable!("they compare lists"),
         };
         // Also what the cell has gathered in the ticks before.
         self.more_elements(held.entries(true))?;
-        self.write(at, Column::new(held, active.clone()));
+        let held = Column::new(held, active.clone());
+        match of {
+            Stateful::Smooth => self.write(at, held),
+            // What is only compared it holds as it is (STATE-43), and of the others each takes the parts itself.
+            _ => self.write_as_it_is(at, held),
+        }
         Ok(Column::new(data, active))
     }
 
@@ -229,20 +249,20 @@ impl Walk<'_, '_, '_> {
         Ok(spans)
     }
 
-    /// The value before of a `smooth` that takes the time of this node, in the lanes in which it goes on from there,
-    /// and how much of the way it goes (STATE-24 to STATE-26); none where no lane does.
+    /// The value before of a `smooth` with these arguments, in the lanes in which it goes on from there, and how much of
+    /// the way it goes (STATE-24 to STATE-26); none where no lane does. A time that is NaN counts as none (STATE-42).
     pub(super) fn on_the_way(
         &self,
         at: Key,
-        time: usize,
+        args: &[usize],
         active: &[bool],
     ) -> Result<Option<[Column; 2]>, &'static str> {
         let (instance, id) = at;
-        let time = floats(&self.computed((instance, time)).data);
+        let time = floats(&self.computed((instance, args[1])).data);
         let Some(before) = self.cells.values.get(&at) else {
             return Ok(None);
         };
-        let goes = both(&before.active, active).into_iter().zip(time);
+        let goes = self.cells.holds_a_value(at, active).into_iter().zip(time);
         let goes: Vec<bool> = goes.map(|(ran, &time)| ran && time > 0.0).collect();
         if !goes.contains(&true) {
             return Ok(None);
@@ -253,7 +273,14 @@ impl Walk<'_, '_, '_> {
             share[lane] = covered(length[lane], time[lane]);
         }
         let share = Column::new(Data::Float(share.into()), goes.clone());
-        Ok(Some([Column::new(before.data.clone(), goes), share]))
+        let before = match self.cells.partly.contains(&at) {
+            true => {
+                let start = self.computed((instance, args[0]));
+                settled(self.filled_in(&before.data, start)?)
+            }
+            false => before.data.clone(),
+        };
+        Ok(Some([Column::new(before, goes), share]))
     }
 
     /// `(smooth x t)` (STATE-24 to STATE-27).
@@ -285,7 +312,7 @@ impl Walk<'_, '_, '_> {
         {
             value.data = others;
         }
-        let Some([before, share]) = self.on_the_way(at, args[1], active)? else {
+        let Some([before, share]) = self.on_the_way(at, args, active)? else {
             return Ok(value.data);
         };
         let goes = before.active.clone();
@@ -330,30 +357,47 @@ impl Walk<'_, '_, '_> {
             let length = i64::try_from(length[lane]).map_err(|_| LONG)?;
             spans[lane] = i64::wrapping_add(stood[lane], length);
         }
-        let takes = |lane: usize| !ran[lane] || time::is_at_least(spans[lane], time[lane]);
+        let is_partly = self.cells.partly.contains(&(instance, id));
+        let takes = |lane: usize| {
+            let is_none = !ran[lane] || is_partly && holds_nothing(&result, lane);
+            is_none || time::is_at_least(spans[lane], time[lane])
+        };
         let takes: Vec<bool> = (0..lanes).map(takes).collect();
-        let result = Data::select(&takes, value, &result);
+        let new = Column::new(value.clone(), both(&takes, active));
+        let taken = match self.is_guarded {
+            true => {
+                let result = Column::new(result.clone(), ran.to_vec());
+                taken(&new, Some(&result))?
+            }
+            false => None,
+        };
+        // What a part shows that was never finite comes from the value of now (STATE-44).
+        let result = match is_partly {
+            true => self.filled_in(&result, &given[0])?,
+            false => result,
+        };
+        let shown = Data::select(&takes, value, &settled(result.clone()));
+        let result = Data::select(&takes, taken.as_ref().unwrap_or(value), &result);
         let names = Names {
             name: String::from("Debounced"),
             parts: PARTS.map(String::from).to_vec(),
             of: Of::Named,
         };
-        let fields = vec![value.clone(), Data::Duration(spans), result.clone()];
-        Ok((result, Data::record(&Rc::new(names), fields, lanes)))
+        let fields = vec![value.clone(), Data::Duration(spans), result];
+        Ok((shown, Data::record(&Rc::new(names), fields, lanes)))
     }
 
     /// `(history x :depth n)`: the values, the newest first, and on what is left of the places the oldest (STATE-29,
     /// STATE-30). The cell holds only those that there were.
     fn compute_history(
         &mut self,
-        before: Option<&Data>,
+        held: Option<&Lists>,
         ran: &[bool],
         value: &Data,
         depth: &[usize],
     ) -> Result<(Data, Data), &'static str> {
         let all = depth.iter().fold(0usize, |all, &n| all.saturating_add(n));
         self.more_elements(all)?;
-        let held = lists_in(before);
         let mut pieces: Vec<Piece<'_>> = Vec::new();
         let (mut kept, mut given, mut begin) = (Vec::new(), Vec::new(), 0);
         for (lane, &depth) in depth.iter().enumerate() {
@@ -390,17 +434,82 @@ impl Walk<'_, '_, '_> {
         Ok((lists(given), lists(kept)))
     }
 
+    /// The same where a part of the value or of what the cell holds is not finite. Of what it holds nothing counts that never
+    /// was as a whole (FINITE-12), and for the other parts the value of now is the start value (STATE-44); that itself comes
+    /// beside the newest one of before (STATE-46).
+    fn compute_history_in_parts(
+        &mut self,
+        held: Option<&Lists>,
+        ran: &[bool],
+        value: &Column,
+        depth: &[usize],
+    ) -> Result<(Data, Data), &'static str> {
+        let all = depth.iter().fold(0usize, |all, &n| all.saturating_add(n));
+        self.more_elements(all.saturating_mul(2))?;
+        // Those before, one after the other: which of the held ones each is, and where those of each lane lie.
+        let (mut older, mut spans) = (Vec::new(), Vec::new());
+        for (lane, _) in depth.iter().enumerate().filter(|&(_, &depth)| depth > 0) {
+            let begin = older.len();
+            if let Some(held) = held.filter(|_| ran[lane]) {
+                let (of, first, length) = held.piece(lane);
+                older.extend((first..first + length).filter(|&k| !holds_nothing(of, k)));
+            }
+            spans.push((lane, begin, older.len() - begin));
+        }
+        let of_lanes = spans
+            .iter()
+            .flat_map(|&(lane, _, length)| vec![lane; length]);
+        let of_lanes: Vec<usize> = of_lanes.collect();
+        let older = match held.filter(|_| !older.is_empty()) {
+            Some(held) => self.filled_in(&held.of.pick(&older), &value.over(&of_lanes))?,
+            None => value.data.pick(&[]),
+        };
+        let taken = match self.is_guarded {
+            true => {
+                let mut newest = vec![None; depth.len()];
+                for &(lane, begin, _) in spans.iter().filter(|(_, _, length)| *length > 0) {
+                    newest[lane] = Some(begin);
+                }
+                taken_beside(&value.data, &older, &newest)?
+            }
+            false => value.data.clone(),
+        };
+        let shown = settled(older.clone());
+        let mut lengths = [vec![0; depth.len()], vec![0; depth.len()]];
+        let mut pieces: [Vec<Piece<'_>>; 2] = [Vec::new(), Vec::new()];
+        for &(lane, begin, length) in &spans {
+            let more = length.min(depth[lane] - 1);
+            pieces[0].push((&value.data, lane, 1));
+            pieces[1].push((&taken, lane, 1));
+            let mut oldest = (&value.data, lane, 1);
+            if more > 0 {
+                pieces[0].push((&shown, begin, more));
+                pieces[1].push((&older, begin, more));
+                oldest = (&shown, begin + more - 1, 1);
+            }
+            pieces[0].extend(vec![oldest; depth[lane] - 1 - more]);
+            [lengths[0][lane], lengths[1][lane]] = [depth[lane], 1 + more];
+        }
+        let [given, kept] = [0, 1].map(|k| {
+            let of = match pieces[k].is_empty() {
+                true => value.data.pick(&[]),
+                false => Data::joined(&pieces[k]),
+            };
+            Data::List(Lists::of_lengths(lengths[k].clone(), of))
+        });
+        Ok((given, kept))
+    }
+
     /// `(gather c events)`: the events since the last activation in which `c` held, those of this one included
-    /// (STATE-33).
+    /// (STATE-33). Beyond this tick only those last that a cell takes as they are (STATE-47).
     fn compute_gather(
         &mut self,
-        before: Option<&Data>,
+        held: Option<&Lists>,
         ran: &[bool],
         ends: &[bool],
         events: &Lists,
         active: &[bool],
     ) -> Result<(Data, Data), &'static str> {
-        let held = lists_in(before);
         let mut pieces: Vec<Piece<'_>> = Vec::new();
         let mut lengths = Vec::new();
         for lane in 0..active.len() {
@@ -426,6 +535,12 @@ impl Walk<'_, '_, '_> {
         let mut kept = given.clone();
         for (span, _) in kept.spans.iter_mut().zip(ends).filter(|&(_, &ends)| ends) {
             *span = (0, 0);
+        }
+        if self.is_guarded {
+            let last = last(&kept.of, true);
+            if last.contains(&false) {
+                kept = kept.only(&last);
+            }
         }
         Ok((Data::List(given), Data::List(kept)))
     }
@@ -506,10 +621,43 @@ impl Walk<'_, '_, '_> {
         }
         let of = match pieces.is_empty() {
             true => Data::Unit(Vec::new()),
-            false => Data::joined(&pieces),
+            false => settled(Data::joined(&pieces)),
         };
         let given = Lists::of_lengths(lengths, of);
-        let now = Data::List(lists);
+        let mut now = Data::List(lists);
+        if self.is_guarded && !is_finite(&now, &active) {
+            let Data::List(lists) = &now else {
+                unreachable!("they are a list")
+            };
+            // Each beside the one before with its key (STATE-45), so no two lanes share one any more.
+            let (mut laid, mut places) = (Vec::new(), Vec::new());
+            for lane in (0..active.len()).filter(|&lane| active[lane]) {
+                let (_, first, length) = lists.piece(lane);
+                laid.extend(first..first + length);
+                let was = before.as_ref().zip(held);
+                let was = was.filter(|(before, _)| before.values.active[lane]);
+                places.extend(match was {
+                    Some((before, held)) => {
+                        let (_, first, _) = held.piece(lane);
+                        held_ones(&entries[lane], &before.entries[lane], first)
+                    }
+                    None => vec![None; length],
+                });
+            }
+            let lengths = (0..active.len()).map(|lane| match active[lane] {
+                true => lists.length(lane),
+                false => 0,
+            });
+            let new = lists.of.pick(&laid);
+            let taken = match held {
+                Some(held) => taken_beside(&new, &held.of, &places)?,
+                None => as_the_first(new),
+            };
+            if lies_never(&taken) {
+                self.cells.partly.insert(at);
+            }
+            now = Data::List(Lists::of_lengths(lengths, taken));
+        }
         let now = Column::new(now.laid(self.cells.ticks).unwrap_or(now), active.clone());
         let mut kept = values.cloned();
         Column::keep(&mut kept, now);

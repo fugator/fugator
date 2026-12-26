@@ -503,7 +503,7 @@ impl Walk<'_, '_, '_> {
         if args.iter().any(|&k| !self.has((instance, k), active)) {
             return Ok(false);
         }
-        let Some([before, share]) = self.on_the_way(at, args[1], active)? else {
+        let Some([before, share]) = self.on_the_way(at, args, active)? else {
             return Ok(false);
         };
         let value = self.computed((instance, args[0])).data.clone();

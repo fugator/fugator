@@ -156,9 +156,10 @@ impl<'t> Walk<'t, '_, '_> {
                     continue;
                 };
                 let active = both(&cell.active, active).into();
+                // A part that was never finite is the neutral one from now on (STEP-60).
                 let held = Column {
                     active,
-                    ..Column::clone(cell)
+                    ..Column::clone(&self.of_a_cell((instance, leaf), cell))
                 };
                 let frame = self.frames.get_mut(&instance).expect("it computes");
                 frame.set(expression, held);
@@ -382,7 +383,7 @@ impl<'t> Walk<'t, '_, '_> {
                 };
                 let is_a_stay = waiting.value.is_some() && stands.contains(&true);
                 visit.stays = Some(stands);
-                self.answer(place, &visit, answer);
+                self.answer(place, &visit, answer)?;
                 if is_a_stay {
                     running.visit = Some(visit);
                     return Ok(());
@@ -409,7 +410,7 @@ impl<'t> Walk<'t, '_, '_> {
                 }
                 let value = self.computed((visit.callee, visit.node)).data.clone();
                 visit.stays = Some(stands);
-                self.answer(place, &visit, value);
+                self.answer(place, &visit, value)?;
                 None
             }
         };
@@ -428,7 +429,7 @@ impl<'t> Walk<'t, '_, '_> {
             self.leave(place);
         }
         if ended.contains(&true) {
-            self.take_branches(at, running, visit.node, &ended);
+            self.take_branches(at, running, visit.node, &ended)?;
         }
         self.advance_steps(at, running, &visit.lanes, value, |lane| {
             match stands[lane] {
@@ -493,13 +494,20 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// The answer of what has ended in some lanes: the names of a `let` have it from here on, and a form finds it
     /// there that asks for it.
-    fn answer(&mut self, (instance, node): Key, visit: &Visit, data: Data) {
+    fn answer(
+        &mut self,
+        (instance, node): Key,
+        visit: &Visit,
+        data: Data,
+    ) -> Result<(), &'static str> {
         let mut ended = visit.lanes.clone();
         off(&mut ended, visit.stays.as_deref().unwrap_or(&[]));
         if ended.contains(&true) {
+            let column = self.shows((instance, node), Rc::new(Column::new(data, ended)))?;
             let frame = self.frames.get_mut(&instance).expect("it computes");
-            frame.set(node, Column::new(data, ended));
+            frame.set(node, column);
         }
+        Ok(())
     }
 
     /// The state in what has ended in these lanes ends with it (STEP-18), also what the tick has written there.
@@ -539,25 +547,26 @@ impl<'t> Walk<'t, '_, '_> {
         running: &mut Running,
         node: usize,
         ended: &[bool],
-    ) {
+    ) -> Result<(), &'static str> {
         let first = on(ended).next().expect("a lane");
         let level = running.threads[first]
             .as_ref()
             .and_then(|of| of.levels.last());
         let Some(&Level::Choice(form)) = level else {
-            return;
+            return Ok(());
         };
         let Role::Match { branches, .. } = &self.scoped.roles[form] else {
-            return;
+            return Ok(());
         };
         let value = self.computed((instance, node)).data.clone();
-        for (branch, lanes) in self.branches_of(instance, &value, branches, ended) {
+        for (branch, lanes) in self.branches_of(instance, &value, branches, ended)? {
             let way = branches.iter().position(|&of| of == branch);
             for lane in on(&lanes) {
                 let thread = running.threads[lane].as_mut().expect("it has asked");
                 thread.taken = way.expect("a branch of it");
             }
         }
+        Ok(())
     }
 
     /// Each of these lanes goes on until it comes to an expression, stands, or is at its end. This one is what the

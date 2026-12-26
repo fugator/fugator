@@ -111,9 +111,12 @@ fn parts(of: f32) -> (i128, i32) {
     }
 }
 
-/// Whether a time is shorter than so many seconds, exactly (FADE-43). Neither is below zero, and the
-/// seconds are finite.
+/// Whether a time, which is not below zero, is shorter than so many seconds, exactly (FADE-43): than an infinite time
+/// always, and as little than NaN as than 0 (STATE-42).
 pub(crate) fn is_shorter(units: i128, seconds: f32) -> bool {
+    if seconds.is_nan() || seconds <= 0.0 {
+        return false;
+    }
     let (whole, exponent) = parts(seconds);
     let whole = whole * SECOND;
     match exponent {
@@ -127,14 +130,13 @@ pub(crate) fn is_shorter(units: i128, seconds: f32) -> bool {
     }
 }
 
-/// Whether a time is at least so many seconds, exactly (STATE-28). It is not below zero, and the seconds are
-/// finite.
+/// Whether a time, which is not below zero, is at least so many seconds, exactly (STATE-28).
 pub(crate) fn is_at_least(units: i64, seconds: f32) -> bool {
-    seconds <= 0.0 || !is_shorter(units.into(), seconds)
+    !is_shorter(units.into(), seconds)
 }
 
 /// Whether a time that goes on from `before` to `now` reaches another multiple of one over `rate` seconds, exactly
-/// (STATE-34). The rate is finite and above zero.
+/// (STATE-34). The rate is above zero; an infinite one has a multiple in each unit.
 pub(crate) fn reaches_another(before: i64, now: i64, rate: f32) -> bool {
     let (whole, exponent) = parts(rate);
     let (before, now) = (i128::from(before), i128::from(now));
