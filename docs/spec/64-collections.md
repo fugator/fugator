@@ -625,24 +625,31 @@ def side_of(node, facts):
     return next(iter(sides), None)
 
 
-def from_a_hole(node, facts):
-    """Can what will stand in a hole of the program arrive here? It goes back from here to each expression that the value may
-    come from, through names, calls and what a form gets, and says yes wherever it does not know where a value comes from."""
+def arriving_here(node, facts):
+    """What may arrive here in a program with a hole: 'hole', what will stand in one, 'pool', one that the program makes, and
+    None where nobody knows where a value comes from. It goes back from here to each expression that the value may come from,
+    through names, calls and what a form gets."""
     if not (facts.notes.get('holes') or facts.notes.get('apart')):
-        return False
-    bound, t, seen, todo = {u.path: u.binding for u in facts.uses}, typing(facts), set(), [node]
+        return set()
+    bound, t, seen, todo, found = {u.path: u.binding for u in facts.uses}, typing(facts), set(), [node], set()
     while todo:
         n = todo.pop()
         if n.path in seen or n.path in t.types and final_type(n, t) in (INT, FLOAT, BOOL, STRING):
             continue
         seen.add(n.path)
-        if nobody_knows(n, facts) or built_in(n, facts) == 'port':      # a hole in main may become a send to it
-            return True
+        what = 'hole' if nobody_knows(n, facts) else 'pool' if built_in(n, facts) == 'pool' else None
+        if what or built_in(n, facts) == 'port':         # a hole in main may become a send to it
+            found.add(what)
+            continue
         parts = comes_from(bound.get(n.path), facts) if isinstance(n, Atom) else handed_on(n, bound, facts)
-        if parts is None:
-            return True
-        todo += parts
-    return False
+        found |= {None} if parts is None else set()
+        todo += parts or []
+    return found
+
+
+def from_a_hole(node, facts):
+    """Can what will stand in a hole of the program arrive here? It says yes also wherever it does not know that."""
+    return bool(arriving_here(node, facts) & {'hole', None})
 
 
 def comes_from(b, facts):
@@ -672,12 +679,13 @@ def handed_on(node, bound, facts):
         return node.items[2:]
     if head == 'match':                                  # what it matches comes through the names of a pattern
         return [branch.items[1] for branch in node.items[2:]]
+    pool = getattr(final_type(node, typing(facts)), 'name', '') == 'Pool'      # its elements say nothing about where it lies
     if head == 'for-each':
-        return [each_parts(node)[0][0][1], node.items[-1]]
-    if head in ('filter', 'append') and getattr(final_type(node, typing(facts)), 'name', '') == 'Pool':
-        return node.items[1:2]                           # its elements say nothing about where it lies
+        return [each_parts(node)[0][0][1], node.items[-1]][:2 - pool]
+    if head in ('filter', 'append') and pool:
+        return node.items[1:2]
     known = is_call(node) and not is_blank(node.items[0]) and bound.get(node.items[0].path) is None      # a form, or a name the language gives
-    return () if head == 'pool' else node.items[known:]
+    return node.items[known:]
 
 
 def pool_kind(node, facts):
@@ -690,7 +698,12 @@ def pool_kind(node, facts):
     return kind if kind in POOLS else None
 
 
-POOL_KINDS.append(lambda node, t: {'pool': False, 'gpu-pool': True}.get(side_of(node, t.facts)))
+def lies_on_the_gpu(node, t):
+    """Does the pool here lie on the GPU? None where only a hole can bring it: then nobody knows (FIND-17)."""
+    return None if arriving_here(node, t.facts) == {'hole'} else {'pool': False, 'gpu-pool': True}.get(side_of(node, t.facts))
+
+
+POOL_KINDS.append(lies_on_the_gpu)
 
 
 def on_one_side(original):
@@ -866,6 +879,43 @@ Steht hinter `:domain` noch ein Loch, kann es jeder von beiden sein, und der Pr�
 
 ```fuga clean value=_ unfinished=1
 (for-each [p (do (append (pool Int :capacity 2 :domain _) [1 2]))] (entered?))
+```
+
+Bringt erst ein Loch den Pool, weiß auch niemand, wo er liegt. Über einem auf der GPU gibt `count` einen Wert der GPU ([[GPU-61]]), und der ist in `range` ein Fehler; über einem auf der CPU ist es ein `Int`:
+
+```fuga clean value=_ unfinished=1
+(let [qs _
+      y (if true qs (pool Int :capacity 2))]
+  (range (count qs)))
+```
+
+```fuga clean value=[0|1|2]
+(let [qs (pool Int :capacity 3 :domain :cpu :init (fn [i] i))
+      y (pool Int :capacity 2)]
+  (range (count (if true qs qs))))
+```
+
+Umgekehrt nimmt `readback` nur einen Wert der GPU:
+
+```fuga clean value=0 unfinished=1
+(let [qs _
+      y (if true qs (pool Int :capacity 2 :domain :cpu))]
+  (readback (count qs) 0))
+```
+
+Der Prüfer folgt dem Loch auch durch ein `for-each`, dessen Körper nichts darüber sagt, und durch einen Parameter. Gibt ein anderer Aufruf dort einen Pool des Programms, ist der Fehler sicher ([[FIND-18]]):
+
+```fuga clean value=_ unfinished=1
+(let [qs _
+      y (if true qs (pool Int :capacity 2))
+      f (fn [ps] (range (count (for-each [p ps] (+ p (count [y]))))))]
+  (f qs))
+```
+
+```fuga finding=E-LIFT-01@2 unfinished=1
+(let [qs _
+      f (fn [ps] (if (= 0 (count ps)) 1 2))]
+  (+ (f qs) (f (pool Int :capacity 2))))
 ```
 
 Führt der Text zu dem Pool, weiß der Prüfer es auch dann, durch `for-each`, `filter`, `append`, `prev`, `if` und `let`:
