@@ -259,13 +259,13 @@ def where(report, key):
     for path in [p for p in key[0] if not isinstance(p[-1], tuple)] + [key[1]]:
         for i, step in enumerate(path):
             if step == AT and not isinstance(path[i - 1], tuple):          # an instance; after an element, its body
-                words.append(f'im Aufruf {text_of(node_at(report.trees, written(path[:i])))}'
+                words.append(f'im Aufruf {text_shown(node_at(report.trees, written(path[:i])))}'
                              + (f' zum {often[path[:i]]}. Mal' if often.get(path[:i], 1) > 1 else ''))
             if isinstance(step, tuple) and step[:1] == (EACH,):
                 keyed = ':key' in each_parts(node_at(report.trees, written(path[:i])))[1]
                 words.append(f'beim Schlüssel {show_value(step[1])}' if keyed else f'im Element {step[1]}')
         if path in key[0]:
-            words.append(f'im Aufruf {text_of(node_at(report.trees, written(path)))}')
+            words.append(f'im Aufruf {text_shown(node_at(report.trees, written(path)))}')
     return ', '.join(dict.fromkeys(words))
 
 
@@ -311,7 +311,7 @@ def report(text, ticks=4, size=None):
     watching(r, text, ticks, size)
     for key, s in sorted(r.seen.items(), key=lambda kv: written(kv[1].node.path)):
         where_ = f'  ({s.where})' if s.where else ''
-        print(' '.join(s.letters.get(t, '-') for t in range(1, r.tick + 1)) + '  ' + text_of(s.node) + where_)
+        print(' '.join(s.letters.get(t, '-') for t in range(1, r.tick + 1)) + '  ' + text_shown(s.node) + where_)
 
 
 def both_runs(text, ticks=4, size=None):

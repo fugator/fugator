@@ -166,8 +166,8 @@ def in_program(module, name, kind, many):
     well as one that has the name of one of the library or of a function, which it hides (DEFOP-08, MOD-30) but where
     a prefix stands before it (MOD-21), or a type, a case or an interface that has one of the language, from which the
     checker tells it by the number (MOD-31). An island and a declaration keep their names (MOD-15), and so does what
-    has the name of a core form (LET-10)."""
-    hides = name in LIBRARY_NAMES or given(name) and (kind in ('defop', 'method') or not name[:1].isupper())
+    has the name of a core form (LET-10) or one that a defop or a method cannot have (DEFOP-12)."""
+    hides = (name in LIBRARY_NAMES or given(name) and not name[:1].isupper()) and (small(name) or kind in ('type', 'case', 'interface'))
     return name if kind in UNIQUE or name in CORE_FORMS or not (many or hides) else f'{name}{{{module.index}}}'
 
 

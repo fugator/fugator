@@ -948,14 +948,14 @@ def where_meant(atom, env):
     return env.values.get(OUTSIDE, env) if isinstance(atom, Prefixed) else env
 
 
-def bound(atom, env):
+def is_bound(atom, env):
     """Does the program say what this name means here, of a field path the one before its first point?"""
     return atom.text.split('.')[0] in where_meant(atom, env).places
 
 
 def form_here(node, env):
     """Is this the call of a form, which no binding hides?"""
-    return is_call(node) and node.items[0].text in FORMS and (node.items[0].text in CORE_FORMS or not bound(node.items[0], env))
+    return is_call(node) and node.items[0].text in FORMS and (node.items[0].text in CORE_FORMS or not is_bound(node.items[0], env))
 
 
 def unwritten(node):
@@ -1006,13 +1006,13 @@ def value_at(node, env, run):
     if is_blank(node) or is_call(node) and is_blank(node.items[0]):    # never a value (HOLE-01, HOLE-03)
         raise Missing(HOLE, None if is_blank(node) else node.items[0])
     head = node.items[0].text if is_call(node) else ''
-    if head in IN_TEXT and not bound(node.items[0], env) and unwritten(node) or (UNWRITTEN, written(node.path)) in run.types:    # nothing in it runs (HOLE-05)
+    if head in IN_TEXT and not is_bound(node.items[0], env) and unwritten(node) or (UNWRITTEN, written(node.path)) in run.types:    # nothing in it runs (HOLE-05)
         raise Missing(HOLE, node)
     if is_name(node) or begins_with_name(node):
         value = value_of_name(node, env, False, run)
     elif form_here(node, env):
         value = FORMS[head](node, env, run)
-    elif head and bound(node.items[0], env):
+    elif head and is_bound(node.items[0], env):
         called = value_of_name(node.items[0], env, True, run)
         # Python counts a call of an object among its C calls, which 1000 calls inside each other exceed (PURE-59)
         value = called.__call__([tried(evaluate, a, env, run) if k in getattr(called, 'unread', ()) else evaluate(a, env, run)

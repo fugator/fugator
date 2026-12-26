@@ -555,6 +555,11 @@ def written_name(name):
     return first + ''.join(part.partition('}')[2] for part in rest)
 
 
+def text_shown(node):
+    """The text of a tree with the names as the program writes them; a String keeps its brackets."""
+    return text_of(node, lambda atom: atom.text if atom.text.startswith('"') else written_name(atom.text))
+
+
 @dataclass
 class Builder:
     """What the name of a record or a case means in a call: it builds the value."""
