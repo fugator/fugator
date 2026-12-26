@@ -239,8 +239,8 @@ impl Stage {
             taken.replace(Some(picture));
             Ok(None)
         };
-        let looked = RefCell::new(Arc::default());
-        let mut look = |seen| drop(looked.replace(Arc::new(seen)));
+        let looked = RefCell::new(Arc::<Seen>::default());
+        let mut look = |seen: Seen| drop(looked.replace(Arc::new(seen)));
         let mut lateness = 0;
         let mut hear = |of: Told| {
             if let Some(record) = &mut record {

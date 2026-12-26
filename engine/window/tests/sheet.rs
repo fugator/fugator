@@ -863,6 +863,49 @@ fn the_state_that_holds_is_seen() {
     assert!(table.shows("Standby") && !table.shows("1.5 s"));
 }
 
+/// As long as the graph of a new version is not laid out one sees that of the one before, and in that nothing is said of
+/// what the new one holds, though it stands at the same place in the text.
+#[test]
+fn an_old_graph_stays_dark() {
+    let program = |lines: usize| {
+        let more = (0..lines).map(|k| format!("\n      x{k} (sin (* {k}.5 (cos y)))"));
+        let more: String = more.collect();
+        format!(
+            "(let [first (states (Aus) ((Aus) (to (Standby) :after 2.0)))\n      y 0.5{more}]\n  first)"
+        )
+    };
+    let mut table = Table::new(&program(0));
+    let held = Seen {
+        states: vec![Held {
+            at: program(0).find("(states").unwrap(),
+            state: Value::Case {
+                name: "Aus".to_string(),
+                payload: Vec::new(),
+            },
+            time: Duration::from_millis(1500),
+            taken: None,
+        }],
+        ..Seen::default()
+    };
+    table.sheet.runs(held.clone());
+    table.frame(Vec::new());
+    assert!(table.shows("1.5 s"));
+    let project = Project::new(file("a", &program(400)), Vec::new()).unwrap();
+    table.sheet.has(project);
+    table.sheet.runs(held);
+    let mut dark = 0;
+    while !table.sheet.is_ready() {
+        table.frame(Vec::new());
+        if !table.sheet.is_ready() {
+            assert!(!table.shows("1.5 s"));
+            dark += 1;
+        }
+    }
+    assert!(dark > 0);
+    table.settles();
+    assert!(table.shows("1.5 s"));
+}
+
 /// A `Timeline` opens and closes as well, which is its text as long as it is closed.
 #[test]
 fn a_timeline_opens_at_its_sign() {

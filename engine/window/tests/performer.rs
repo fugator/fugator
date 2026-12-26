@@ -182,28 +182,29 @@ fn a_saved_file_comes_in() {
 #[test]
 fn what_it_holds_comes_with_the_tick() {
     let program = "(defenum Weg (Hier) (Dort))
-(let [weg (states (Hier) ((Hier) (to (Dort) :after 0.05)))] (match weg ((Hier) 0) ((Dort) 1)))";
+(states (Hier) ((Hier) (to (Dort) :after 0.05)) ((Dort) (to (Hier) :after 0.05)))";
     let mut performance = Performance::of("holds", program);
-    let case = |of: &Latest| match &of.seen.states[..] {
-        [held] => match &held.state {
-            Value::Case { name, .. } => (held.at, name.clone()),
-            other => panic!("{other:?}"),
-        },
-        other => panic!("{other:?}"),
-    };
-    let is_in = |latest: Option<&Latest>, name: &str, version: usize| {
-        latest.is_some_and(|of| of.version == version && case(of).1 == name)
-    };
-    let first = performance.until(|_, latest| is_in(latest, "Dort", 1));
-    let place = |text: &str| text.find("(states").unwrap();
-    assert_eq!(case(&first.unwrap()).0, place(program));
-    // The next one takes the state over and stands farther down.
     let next = format!("\n\n{program}");
-    performance.saves(&next);
-    let second = performance
-        .until(|_, latest| is_in(latest, "Dort", 2))
-        .unwrap();
-    assert_eq!(case(&second).0, place(&next));
+    for (version, text) in [(1, program), (2, &next)] {
+        if version > 1 {
+            performance.saves(text);
+        }
+        let mut number = 0;
+        for _ in 0..5 {
+            let is_later = |of: &Latest| of.version == version && of.number > number;
+            let latest = performance.until(|_, latest| latest.is_some_and(is_later));
+            let latest = latest.unwrap();
+            number = latest.number;
+            let [held] = &latest.seen.states[..] else {
+                panic!("{latest:?}");
+            };
+            assert_eq!(Some(held.at), text.find("(states"));
+            let Value::Case { name, .. } = &held.state else {
+                panic!("{held:?}");
+            };
+            assert!(latest.shown.value.unwrap().contains(name));
+        }
+    }
     let versions = performance.news.iter().filter(|of| of.is_another_version());
     assert_eq!(versions.count(), 2);
     performance.closed();
