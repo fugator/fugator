@@ -582,15 +582,13 @@ def where_holds(interface, typ, node, t):
                 if lies_in(node.path, d.path) and not named_in_where(interface, whole, node, t):
                     wants_where(interface, whole, d, t)
         elif not has_instance(whole):
-            lacking = f'es gibt keine Instanz ({interface} {show_type(whole)})'
+            lacking, inside = f'es gibt keine Instanz ({interface} {show_type(whole)})', has_instance(in_a_body(whole))
             if interface == 'Lerp' and shape(whole):
                 where_holds(interface, whole.args[0], node, t)          # that of the texels is enough (FADE-52)
-            elif shape(whole) == 'GpuValue' and has_instance(seen(whole.args[0], t)):
-                t.sides.append((node, lacking, 'E-TYP-12'))              # in a GPU body it is the same type (GPU-79)
-            elif has_instance(whole) is None:
+            elif not inside and None in (inside, has_instance(whole)):
                 leave_open(t.facts, 'library', f'{interface} an {show_type(whole)} in Zeile {node.line}')
             else:
-                t.report('E-TYP-12', node.line, lacking)
+                t.lacking(lacking, node, inside)
 
     def has_instance(whole):
         """None where only the library knows."""

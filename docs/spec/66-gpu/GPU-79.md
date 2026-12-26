@@ -276,6 +276,24 @@ Ein `match` im GPU-Körper fragt den Wert des Texels, auch im Payload eines Fall
   (generate (rel 1.0) (fn [p] (match (texel a p.px) (An 1.0)))))
 ```
 
+Auch in einer Liste oder einem `Some` ist er dort sein Texel. Verglichen werden die Zahlen, hier 2 mit 2 und mit 3, und 2.0 mit 2.0 und mit 1.0:
+
+```fuga clean value=2x1[1.0;0.0] size=2x1
+(let [s  (sum (generate (pixels 2 1) (fn [p] 1)))
+      xs [s]]
+  (generate (rel 1.0) (fn [p] (if (contains? xs (+ p.px.x 2)) 1.0 0.0))))
+```
+
+```fuga clean value=2x1[1.0;0.0] size=2x1
+(let [s (Some (sum (generate (pixels 2 1) (fn [p] 1.0))))]
+  (generate (rel 1.0) (fn [p] (if (= s (Some (if (= p.px.x 0) 2.0 1.0))) 1.0 0.0))))
+```
+
+```fuga finding=E-TYP-12@2 size=2x1
+(let [s (Some (sum (generate (pixels 2 1) (fn [p] 1.0))))]
+  (= s s))
+```
+
 Auf oberster Ebene ist ein `match` über den Wert auf der GPU allein `E-LIFT-01` ([[GPU-30]]), und ein Muster im Payload hat dort einen anderen Typ als er:
 
 ```fuga finding=E-LIFT-01@3 size=2x1
