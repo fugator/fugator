@@ -498,7 +498,7 @@ Es zählt jeder Aufruf im GPU-Körper für sich; was ein Aufruf auf der CPU in d
        (summe a)))))
 ```
 
-Weiß der Prüfer von einem Aufruf nicht, welche Liste er übergibt, bleibt der Fehler eines anderen stehen, gleich in welcher Reihenfolge sie kommen. Hier gibt der innere Aufruf eine Liste ohne feste Länge, und der äußere, was die Methode `hell` gibt:
+Weiß der Prüfer von einem Aufruf nicht, welche Liste er übergibt, bleibt der Fehler eines anderen stehen, gleich in welcher Reihenfolge sie kommen. Hier übergibt der innere Aufruf eine Liste ohne feste Länge und der äußere, was die Methode `hell` gibt:
 
 ```fuga finding=E-GPU-04@3
 (definterface Hell [t] (hell [(x t)] -> t))
@@ -531,7 +531,7 @@ Ist kein Fehler sicher, hält er an:
   (generate (vox 2 1 1) (fn [p] (summe a))))
 ```
 
-Stehen die Aufrufe selbst im GPU-Körper, hat jeder seinen eigenen Fehler. Den in Zeile 7 meldet der Prüfer, und bei dem in Zeile 6 hält er an:
+Stehen die Aufrufe selbst im GPU-Körper, hat jeder seinen eigenen Fehler. Beim Aufruf in Zeile 7 meldet ihn der Prüfer, einmal am Aufruf und einmal in Zeile 8 am Namen `b`, und beim Aufruf in Zeile 6 hält er an:
 
 ```fuga finding=E-GPU-04@7,E-GPU-04@8 open=fn-flow
 (definterface Hell [t] (hell [(x t)] -> t))
@@ -542,6 +542,44 @@ Stehen die Aufrufe selbst im GPU-Körper, hat jeder seinen eigenen Fehler. Den i
   [(generate (vox 2 1 1) (fn [p] (summe a)))
    (generate (vox 2 1 1) (fn [p] (summe
                                    b)))])
+```
+
+Das gilt auch, wenn einer der Aufrufe in einer Methode steht. Was dort ankommt, verfolgt der Prüfer nicht:
+
+```fuga finding=E-GPU-04@4 open=fn-flow
+(definterface Hell [t] (hell [(x t)] -> t))
+(defop summe [(xs (List Int))] -> Int (sum xs))
+(instance Hell Int (hell [x] (summe [x])))
+(let [b [1 2]] (generate (vox 2 1 1) (fn [p] (summe b))))
+```
+
+Und es gilt, wenn eine Funktion ihre Liste erst weitergibt, hier durch ein `if`:
+
+```fuga finding=E-GPU-04@4,E-GPU-04@5
+(let [k [1 2]
+      g (fn [q] (sum (if true q k)))]
+  (generate (vox 2 1 1) (fn [p] (+
+    (g (range 2))
+    (g k)))))
+```
+
+```fuga finding=E-GPU-04@7,E-GPU-04@8 open=fn-flow
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell (List Int) (hell [x] x))
+(let [k [1 2]
+      m (hell [1])
+      g (fn [q] (sum (if true q k)))]
+  (generate (vox 2 1 1) (fn [p] (+
+    (g (range 2))
+    (g m)))))
+```
+
+Kommt eine Liste auf zwei Wegen, muss sie auf beiden eine feste Länge haben:
+
+```fuga finding=E-GPU-04@2
+(defop mk [(xs (List Int))] -> (Volume Int) (let [ys (if true xs (range 2))]
+  (generate (vox 2 1 1) (fn [p] (sum ys)))))
+(mk [5 6])
 ```
 
 Gibt ein Aufruf eine Liste, zeigt der Text ihre Länge nicht, auch wenn die Liste im Text steht:
@@ -656,13 +694,13 @@ def entry(way, facts):
 
 
 def asked(ask, things):
-    """What this says of each of these things, and the stops where the model does not know it."""
+    """What this says of each of these things, and each of which the model does not know it, with its stop."""
     said, stops = [], []
     for thing in things:
         try:
             said.append(ask(thing))
         except Unspecified as stop:
-            stops.append(stop)
+            stops.append((thing, stop))
     return said, stops
 
 
@@ -682,24 +720,23 @@ def lines_unbounded(node, facts):
             not_modelled('fn-flow', f'ob in Zeile {node.line} eine Seq ankommt')
         if not longer and not ways[way].kinds and any(may_call(hole) for form in functions_around((*way, node.path)[0], facts) for hole in naming_holes(form, facts)):
             return True                                  # nothing calls the function here yet, and what comes into a hole may (FIND-17)
-        if ways[way].kinds == {True} or UNHEARD.kinds <= ways[way].kinds:
+        if ways[way].kinds == {True} and not longer or UNHEARD.kinds <= ways[way].kinds:
             return True
         said, stops = asked(seq, longer)
         if stops and all(said):                          # a list that is none for sure counts, whatever the others are
-            raise stops[0]
+            raise stops[0][1]
         return said != [] and all(said)
 
     def line(way):
+        if any(lies_in((*way, node.path)[0], inst.path) for inst in facts.notes.get('instance-forms', [])):
+            not_modelled('fn-flow', f'was in Zeile {node.line} in einer Methode ankommt')
         return None if entry(way, facts) is None or seq(way) else entry(way, facts).line
     if inside:
         return set() if seq(()) else {node.line}
-    if any(lies_in((*way, node.path)[0], inst.path) for way in ways for inst in facts.notes.get('instance-forms', [])):
-        not_modelled('fn-flow', f'was in Zeile {node.line} in einer Methode ankommt')
     said, stops = asked(line, ways)
-    if stops and not set(said) - {None}:
-        raise stops[0]
-    facts.undetermined.extend(map(str, stops))           # of these calls nobody knows it, the others stand (FIND-02)
-    return set(said) - {None}
+    lines = set(said) - {None}
+    facts.undetermined += [str(stop) for way, stop in stops if entry(way, facts) is None or entry(way, facts).line not in lines]    # of these calls nobody knows it, the others stand (FIND-02)
+    return lines
 
 
 def value_matched(node, facts):
@@ -751,6 +788,16 @@ def loose_lists(facts):
     return loose
 
 
+def not_of_a_part(lines, node, loose, facts):
+    """Those of these lines that this node has itself: what it gives on is reported at that part, in a function for each
+    call of its own."""
+    parts = gives_on(node, facts)
+    there = set().union(*map(loose, parts))
+    if any(is_made(e, facts) for e in parts) or there and any(lies_in(node.path, body) for body in bodies_only(facts)):
+        return set()
+    return lines - there
+
+
 @rule('GPU-41')
 def list_on_the_gpu(facts):
     """A list whose length is not fixed, in a GPU body: where it comes into the body or forms there, once. What is made
@@ -760,8 +807,8 @@ def list_on_the_gpu(facts):
     for node in [node_at(facts, path) for path in t.types if any(lies_in(path, place) for place, line in bodies)]:
         with place(facts):
             here = set() if is_blank(node) or is_field_path(node) or is_made(node, facts) else loose(node)
-            if here and not out_of_field(node, facts) and not any(is_made(e, facts) or loose(e) for e in gives_on(node, facts)):
-                lines |= here
+            if here and not out_of_field(node, facts):
+                lines |= not_of_a_part(here, node, loose, facts)
     for line in sorted(lines):
         yield Finding('E-GPU-04', line, 'eine Liste wechselnder Länge im GPU-Körper; (bounded liste n)')
     lines = set(met_on_the_gpu(STRING, facts))
