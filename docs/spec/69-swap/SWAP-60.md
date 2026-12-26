@@ -228,6 +228,22 @@ Ebenso, wo es in eine Schleife kommt, in der es sein Element nicht gibt:
   [a b])
 ```
 
+Was ein `every-when` sich gemerkt hat, geht nur mit seinem Bild mit. Der erste Swap trägt das `every-when` in die zweite Schleife, und dort gibt es das Element 4 nicht. Der zweite trägt es zurück, und dort beginnt es neu, mit `(entered?)` wahr:
+
+```fuga finding=W-KOSTEN-01@2,W-HINWEIS-01@3,W-KOSTEN-01@3,W-HINWEIS-01@6,W-KOSTEN-01@6,W-KOSTEN-01@7,W-KOSTEN-01@10,W-HINWEIS-01@11,W-KOSTEN-01@11 value=[[2x1[100.0;100.0]]|[2x1[3.0;3.0]]],[[2x1[100.0;100.0]]|[2x1[3.0;3.0]]],[[2x1[3.0;3.0]]|[2x1[100.0;100.0]]],[[2x1[100.0;100.0]]|[2x1[3.0;3.0]]] size=2x1
+(let [t (+ (prev t 0) 1)]
+  [(for-each [x [4] :key x] (every-when (= t 1) (fill (rel 1.0) (if (entered?) 100.0 2.0))))
+   (for-each [x [2] :key x] (fill (rel 1.0) 3.0))])
+;; === swap 2 confirm
+(let [t (+ (prev t 0) 1)]
+  [(for-each [x [4] :key x] (fill (rel 1.0) 3.0))
+   (for-each [x [2] :key x] (every-when (= t 1) (fill (rel 1.0) (if (entered?) 100.0 2.0))))])
+;; === swap 3 confirm
+(let [t (+ (prev t 0) 1)]
+  [(for-each [x [4] :key x] (every-when (= t 1) (fill (rel 1.0) (if (entered?) 100.0 2.0))))
+   (for-each [x [2] :key x] (fill (rel 1.0) 3.0))])
+```
+
 Hat die Zelle in Fassung B schon einen Wert, weil sie zu einer anderen von A gehört, bleibt es dabei. Hier heißt `a` weiter `a` und rechnet jetzt, was vorher `b` war; `b` findet keinen Platz:
 
 ```fuga clean value=[2x1[1.0;1.0]|2x1[10.0;10.0]],[2x1[2.0;2.0]|2x1[20.0;20.0]],[2x1[12.0;12.0]] size=2x1
@@ -290,6 +306,8 @@ def by_content(left, taken, state, top, island):
     a, b, out = written_cells(top.a, island), written_cells(top.b, island), {}
     for cell in left:
         own = of_cell(cell, top.a)
+        if own not in state and isinstance(cell[1], tuple) and cell[1][0] == ENTRY:
+            continue                                      # what an every-when noted goes only with its value (SWAP-58)
         here = [x for x in a if (x[0], x[1], x[2]) == (calls_around(own), site(own), own[1])]
         one, there = ([y for x in here for y in cells if same_content(x, y, side, top)] for cells, side in ((a, top.a), (b, top.b)))
         if len(one) != 1 or len(there) != 1:
