@@ -201,7 +201,14 @@ impl Ways {
                     out.extend(parts.map(|&part| self.traced(codes, version, (part, calls)).code));
                     return codes.bracket(Bracket::Round, out);
                 }
-                _ => return self.traced(codes, version, of).code,
+                _ => {
+                    let Some(size) = version.side.scoped.picture_read(node) else {
+                        return self.traced(codes, version, of).code;
+                    };
+                    // No text of a program has a space before it.
+                    let size = size.map(|side| codes.word(&format!(" {side}")));
+                    return codes.bracket(Bracket::Square, size.to_vec());
+                }
             }
         }
     }

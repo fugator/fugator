@@ -37,6 +37,9 @@ const READY: &str = "which of its pictures are late the file says itself";
 /// With what stands in a file go two more messages: that the device delivered, and that this is there.
 pub(crate) const BESIDE_CONTENT: usize = 2;
 
+/// Why no one can type a picture while the program plays that is not as large as those of the camera (DEVICE-35).
+const ANOTHER_SIZE: &str = "a picture of another size than the camera has";
+
 /// The box of the model at what the show sends to an input that reads an output.
 const SHOW_ENGINE: &str = "show-engine";
 
@@ -757,12 +760,17 @@ impl Show {
             Moves::Clock(setting) if !setting.lasts() => return Err(LONG),
             Moves::Device(device, Says::Gone) => {
                 let released = self.devices[device].held.clone().map_or(Vec::new(), let_go);
-                let size = released.iter().map(carried::size).sum();
+                let size = released.iter().map(carried::load).sum();
                 self.room.take_from(released.len(), size)?;
                 return self.place(of, scoped, checked);
             }
             Moves::Device(device, Says::Lacks(_)) if self.devices[device].is_unpacked => {
                 return Err(READY);
+            }
+            Moves::Device(_, Says::Delivers(output))
+                if is_of_another_size(output, &of.value, scoped) =>
+            {
+                return Err(ANOTHER_SIZE);
             }
             Moves::Device(_, Says::Back | Says::Unreadable | Says::Lacks(_)) | Moves::Clock(_) => {
                 return self.place(of, scoped, checked);
@@ -774,7 +782,7 @@ impl Show {
                     _ => 1,
                 };
                 self.room
-                    .take_from(1 + more, carried::size(&of.value) + more)?;
+                    .take_from(1 + more, carried::load(&of.value) + more)?;
                 return self.place(of, scoped, checked);
             }
         };
@@ -1009,15 +1017,17 @@ fn is_delivered(
         // Against PORT-17 the model takes this for silence, too.
         Value::Int(0) if is_a_sound => Err(FAULT),
         Value::Float(sample) if is_a_sound && *sample != 0.0 => Err(SIGNATURES),
-        Value::Raster { size, .. } => {
-            fits(output, value, scoped, checked)?;
-            // The model takes one of another size, too, against DEVICE-35.
-            match &scoped.outside.outputs[output].before {
-                Some(Before::NoPicture(of)) if size[..] != of[..] => Err(FAULT),
-                _ => Ok(()),
-            }
-        }
+        // The model takes a picture of another size, too, against DEVICE-35.
+        _ if is_of_another_size(output, value, scoped) => Err(FAULT),
         _ => fits(output, value, scoped, checked),
+    }
+}
+
+/// Whether it is a picture that is not as large as those of the camera (DEVICE-35).
+fn is_of_another_size(output: usize, value: &Value, scoped: &Scoped) -> bool {
+    match (value, &scoped.outside.outputs[output].before) {
+        (Value::Raster { size, .. }, Some(Before::NoPicture(of))) => size[..] != of[..],
+        _ => false,
     }
 }
 
