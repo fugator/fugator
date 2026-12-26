@@ -17,9 +17,11 @@ use crate::kernel::{Kernel, Kind, Outside, Raster, Scalar, Slice, Step};
 use crate::op::Op;
 use crate::row::Row;
 use plan::{Plan, Register};
+use queue::{Queue, Turn};
 use registers::{Registers, Taken};
 
 mod plan;
+mod queue;
 mod registers;
 #[cfg(test)]
 mod tests;
@@ -136,8 +138,7 @@ struct Shared<'o, 'k> {
     plan: Plan<'k>,
     /// The steps that give the same in all texels, but no finite number.
     leaves: Vec<bool>,
-    /// What is still to compute, the first part last.
-    parts: Mutex<Vec<Part<'o>>>,
+    queue: Mutex<Queue<'o>>,
     /// As in [`How`].
     traces_all: bool,
     /// How many steps may still be made.
@@ -162,6 +163,17 @@ pub(super) enum Refused {
     Needs(Needed),
     /// A texel surely needs a number that is not finite, or together they make more steps than they may.
     Never,
+}
+
+/// Where a thread panics, the others end too: they would wait for its block.
+struct EndOfAll<'a>(&'a AtomicBool);
+
+impl Drop for EndOfAll<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 /// So many texels that one thread takes them at once ([`PART`]).
@@ -267,42 +279,35 @@ fn in_blocks<const N: usize>(
     let as_long_as = as_long_as(kernel) as u64;
     let made = how.made.saturating_mul(as_long_as) / steps as u64;
     let worth = (made.saturating_mul(count as u64) / WORTH_A_THREAD + 1) as usize;
-    // Where a texel needs what is not there yet, the raster is computed once more. So one block of each part
-    // goes ahead: it finds most of what only one region of the raster needs.
-    let ahead = !kernel.asks().is_empty();
     // Several threads shall end at about the same time.
     let part = match worth {
         1 => PART,
         _ => count / worth.saturating_mul(4),
     };
-    let least = if ahead { 8 * MANY } else { MANY };
+    // One block of each goes ahead if the kernel asks for marks.
+    let marks = kernel.asks().len();
+    let least = if marks > 0 { 8 * MANY } else { MANY };
     let part = part.next_multiple_of(MANY).clamp(least, PART);
     let parts = in_parts(&mut given, count, part);
     let threads = how.threads.min(parts.len()).min(worth);
+    let queue = Queue::of(parts, marks, plan.has_loops);
     let shared = Shared {
         plan,
         leaves,
         traces_all: how.traces_all,
-        parts: Mutex::new(parts),
+        queue: Mutex::new(queue),
         left: AtomicU64::new(*left),
         idle: how.idle.map(AtomicU64::new),
         never: AtomicBool::new(false),
-        needed: Mutex::new(vec![None; kernel.asks().len()]),
+        needed: Mutex::new(vec![None; marks]),
     };
-    if ahead {
-        for part in open(&shared.parts).iter_mut().rev() {
-            shared.go(part, 0..1, (sides, outside), &mut registers);
-            if shared.plan.has_loops && shared.needs_something() {
-                break;
-            }
-        }
-    }
-    if !shared.needs_something() {
+    let around = (sides, outside);
+    // Often the first blocks find all that is missing, before another thread would have begun.
+    while open(&shared.queue).has_few_ahead() && shared.turn(around, &mut registers) {}
+    if open(&shared.queue).goes_on() {
         let work = &|mut registers: Registers<N>| {
-            while let Some(mut part) = shared.next() {
-                let blocks = usize::from(ahead)..part.texels.div_ceil(N);
-                shared.go(&mut part, blocks, (sides, outside), &mut registers);
-            }
+            let _all_end = EndOfAll(&shared.never);
+            while shared.turn(around, &mut registers) {}
         };
         std::thread::scope(|scope| {
             for _ in 1..threads {
@@ -352,12 +357,31 @@ fn open<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl<'o> Shared<'o, '_> {
-    /// The next part to compute, if it still matters what its texels give.
-    fn next(&self) -> Option<Part<'o>> {
-        match self.never.load(Ordering::Relaxed) {
-            true => None,
-            false => open(&self.parts).pop(),
+    /// Computes some blocks. Whether there may be more, and whether it still matters what their texels give.
+    fn turn<const N: usize>(
+        &self,
+        around: (&[u32], Around<'_>),
+        registers: &mut Registers<N>,
+    ) -> bool {
+        if self.never.load(Ordering::Relaxed) {
+            return false;
         }
+        let turn = open(&self.queue).next();
+        match turn {
+            Turn::Ahead(mut part) => {
+                self.go(&mut part, 0..1, around, registers);
+                let mut queue = open(&self.queue);
+                let found = open(&self.needed).iter().flatten().count();
+                queue.give_back(part, found);
+            }
+            Turn::Rest(mut part, from) => {
+                let blocks = from..part.texels.div_ceil(N);
+                self.go(&mut part, blocks, around, registers);
+            }
+            Turn::Wait => std::thread::yield_now(),
+            Turn::End => return false,
+        }
+        true
     }
 
     fn needs_something(&self) -> bool {
