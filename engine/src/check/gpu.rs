@@ -240,7 +240,8 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// E-GPU-07 where a native operator computes for each element on the GPU: in a GPU body, or in the delegate of a `filter`
     /// over a pool there, which is none (GPU-05, GPU-35); and where one that the program declares computes for each place of
-    /// such a pool, in the delegate behind its `:init` (GPU-88). Which functions those are says [`super::elements`]. A `delay` there has state, which has a finding (COLL-58).
+    /// such a pool, in the delegate behind its `:init` (GPU-88). Which functions those are says [`super::elements`]. A
+    /// `delay` there has state, which has a finding (COLL-58).
     fn native_operators_there(&mut self) {
         let scoped = self.scoped;
         let roles = scoped.roles.iter().enumerate();

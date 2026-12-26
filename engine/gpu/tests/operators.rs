@@ -5,8 +5,7 @@
 //!
 //! Set aside, and counted, are the lanes that no rule judges:
 //!
-//! - those the engine stops at because a number leaves the finite ones (box `non-finite` of
-//!   `20-expressions`);
+//! - those the engine stops at because a number leaves the finite ones (`non-finite`, #656);
 //! - those in which a subnormal number occurs, also between two steps. WGSL lets a GPU take it as
 //!   zero, and what that means at a comparison is open (NR-100; ADR-0119, "Folgen").
 //!

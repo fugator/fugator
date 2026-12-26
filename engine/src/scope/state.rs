@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use super::{Context, RASTER_SIGNATURES, Role, Step, Target, Walk, name_before};
+use crate::calls::LARGE;
 use crate::leaf::{self, Kind};
 use crate::library::Head;
 use crate::module;
@@ -20,6 +21,18 @@ enum Named<'a> {
     Binding(usize),
     Definition(&'a str),
 }
+
+/// The start values with which several `prev` look back at one name, all of them alike.
+#[derive(Default)]
+struct Starts {
+    /// One without a hole.
+    whole: Option<usize>,
+    /// Those with a hole.
+    with_a_hole: Vec<usize>,
+}
+
+/// How many nodes the comparison of the start values looks at.
+const MOST_LOOKED_AT: usize = 1 << 22;
 
 impl<'t, 'a> Walk<'t, 'a> {
     /// `(prev e start)` (PREV-01), also with a `:resize` (RASTER-70) or a `:reset` (PREV-15) behind it.
@@ -150,7 +163,14 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// looks back at the same name (PREV-04, PREV-14), which may be that of a definition. Beside a hole two may still
     /// become the same; then the later one counts like the first, which is one of the two at most (FIND-17).
     pub(super) fn start_values(&mut self) {
-        let mut same: HashMap<Named<'a>, Vec<usize>> = HashMap::new();
+        let holes = (0..self.out.roles.len()).filter(|&node| self.is_a_hole(node));
+        let holes: Vec<usize> = holes.collect();
+        let has_a_hole = |start: usize, end: usize| {
+            let next = holes.partition_point(|&hole| hole < start);
+            holes.get(next).is_some_and(|&hole| hole < end)
+        };
+        let mut same: HashMap<Named<'a>, Starts> = HashMap::new();
+        let mut looked_at = 0;
         for node in 0..self.out.roles.len() {
             let Role::Prev {
                 target,
@@ -164,9 +184,26 @@ impl<'t, 'a> Walk<'t, 'a> {
                 continue;
             };
             let earlier = same.entry(named).or_default();
-            match earlier.iter().all(|&of| self.may_be_alike(of, start)) {
-                true => earlier.push(start),
+            let end = self.out.ends[start];
+            let has_a_hole = has_a_hole(start, end);
+            let mut may_be_alike = |of: usize| self.may_be_alike(of, start, &mut looked_at);
+            let is_alike = match earlier.whole {
+                // Without a hole two are the same or not, and one that is the same as this one is like all the others.
+                Some(of) if !has_a_hole => {
+                    self.out.ends[of] - of == end - start && may_be_alike(of)
+                }
+                of => of
+                    .iter()
+                    .chain(&earlier.with_a_hole)
+                    .all(|&of| may_be_alike(of)),
+            };
+            match is_alike {
+                true if has_a_hole => earlier.with_a_hole.push(start),
+                true => earlier.whole = Some(start),
                 false => self.found("W-HINWEIS-02", self.line(node)),
+            }
+            if looked_at > MOST_LOOKED_AT {
+                return self.unstated(LARGE);
             }
         }
     }
@@ -256,11 +293,12 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// Whether two expressions are the same but for blanks, line breaks and comments, or may be once the holes in them
-    /// are filled.
-    fn may_be_alike(&self, one: usize, other: usize) -> bool {
+    /// are filled. It counts what it looks at.
+    fn may_be_alike(&self, one: usize, other: usize, looked_at: &mut usize) -> bool {
         let ends = &self.out.ends;
         let (mut here, mut there) = (one, other);
         while here < ends[one] && there < ends[other] {
+            *looked_at += 1;
             if self.is_a_hole(here) || self.is_a_hole(there) {
                 (here, there) = (ends[here], ends[there]);
             } else if self.is_alike_there(here, there) {

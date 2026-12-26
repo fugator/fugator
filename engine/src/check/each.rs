@@ -8,6 +8,7 @@ use std::rc::Rc;
 use super::types::{INT, Left, Name, Type, Types, UNIT};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Step};
+use crate::calls::LARGE;
 use crate::collection::Operation;
 use crate::effect::SIGNATURES;
 use crate::leaf;
@@ -609,6 +610,9 @@ impl Checker<'_, '_> {
         let every_tick = rates::every_tick(&small);
         if is_unstated || small.follows_one_of_two() {
             self.unstated.get_or_insert(FAULT);
+        }
+        if every_tick.is_large {
+            self.unstated.get_or_insert(LARGE);
         }
         for line in without {
             self.found_there("W-HINWEIS-01", line);

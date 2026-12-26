@@ -152,8 +152,10 @@ impl Walk<'_, '_> {
         let name = children.get(1).copied();
         let given = children.get(2..).unwrap_or_default();
         let is_a_hole = name.is_some_and(|name| self.is_a_hole(name));
-        if is_a_hole {
+        if let Some(name) = name.filter(|_| is_a_hole) {
             self.open_at(node, part::LIBRARY);
+            let place = self.place(name);
+            self.out.effects.holes.push(place);
         }
         let of = name.and_then(|name| self.read_by(by, &self.tree.text(name)));
         // LINE-28.

@@ -187,7 +187,7 @@ sends to:
 
 Both have to give the same bits. Two kinds of lanes are counted and set aside:
 
-- a number leaves the finite ones: the engine stops there (box `non-finite` of `20-expressions`);
+- a number leaves the finite ones: the engine stops there (`non-finite`, #656);
 - a subnormal number occurs, also between two steps: WGSL lets a GPU take it as zero, some do, and
   what that means at a comparison is an open question (NR-100).
 
