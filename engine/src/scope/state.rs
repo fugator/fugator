@@ -5,10 +5,9 @@ use std::collections::HashMap;
 
 use super::{Context, RASTER_SIGNATURES, Role, Step, Target, Walk, name_before};
 use crate::leaf::{self, Kind};
-use crate::library::{Head, constant};
+use crate::library::Head;
 use crate::module;
 use crate::op::Op;
-use crate::part;
 use crate::read::Item;
 
 /// The box of the model at a `prev` over a name that the language gives a value: where its cell is, the
@@ -292,13 +291,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         let Some(used) = self.resolve(target, name, context, true) else {
             if !self.definitions.meanings.contains_key(name) && !module::is_prefixed(name) {
-                // Nothing binds `pi` or `tau`, so no rule says which form holds the cell (PREV-06). In a
-                // `for-each` the checker of the model takes it for no state of an element, and its run does.
-                let reason = match constant(name) {
-                    Some(_) => part::FAULT,
-                    None => TIME_VALUES,
-                };
-                self.open_at(target, reason);
+                // The language gives it, and no rule says which form holds the cell (PREV-06).
+                self.open_at(target, TIME_VALUES);
             }
             return Target::Unsaid(target);
         };
@@ -353,13 +347,24 @@ impl<'t, 'a> Walk<'t, 'a> {
             .or_else(|| self.counted(node))
     }
 
-    /// Whether a hole stands where a call wants something written in the text (HOLE-05).
+    /// Whether a hole stands where a call wants something written in the text: then nothing in the call runs (HOLE-05).
     pub(super) fn is_to_come(&mut self, node: usize) -> bool {
         let is_a_hole = self.is_a_hole(node);
         if is_a_hole {
-            self.open_at(node, part::HOLES);
+            self.out.blanks.insert(node);
+            self.out.unfinished.extend(self.tree.parent(node));
         }
         is_a_hole
+    }
+
+    /// What stands behind an option that takes one of a few words, and is none of them (DATA-47). A hole may become one
+    /// (HOLE-05).
+    pub(super) fn no_word(&mut self, value: Option<usize>) {
+        if let Some(value) = value
+            && !self.is_to_come(value)
+        {
+            self.no_words.push(value);
+        }
     }
 
     /// What [`Walk::counted`] gives, where 0 is one too.

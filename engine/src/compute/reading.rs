@@ -8,16 +8,15 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::slice;
 
 use super::Walk;
 use super::collections::{aggregate, aggregate_of_vectors};
 use super::lifted::Texel;
 use crate::check::NON_FINITE;
 use crate::collection::Operation;
-use crate::column::{Column, Data, Raster};
+use crate::column::{Column, Data, Mask, Raster};
 use crate::half::in_format;
-use crate::library::Vector;
+use crate::library::{Generic, Vector};
 use crate::reading::{Edge, Filter, Reading, between, mixed, texel, under};
 use crate::scope::{Declared, Defined, Dimensions, Parts};
 use crate::{Texels, Value};
@@ -87,7 +86,7 @@ impl Walk<'_, '_, '_> {
         instance: usize,
         of: Vector,
         parts: &[usize],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         if let Some(rasters) = self.over_rasters(&Texel::Vector(of), (instance, parts), &active)? {
             return Ok(rasters);
@@ -102,7 +101,7 @@ impl Walk<'_, '_, '_> {
         instance: usize,
         [raster, place]: [usize; 2],
         how: Reading,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let texels = match how.filter {
             Filter::None | Filter::Nearest => 1,
@@ -167,7 +166,7 @@ impl Walk<'_, '_, '_> {
         id: usize,
         of: Operation,
         rasters: &[Raster],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let mut values: Vec<Option<Data>> = vec![None; active.len()];
         for lane in (0..active.len()).filter(|&lane| active[lane]) {
@@ -210,7 +209,7 @@ impl Walk<'_, '_, '_> {
 }
 
 /// The vector of these components, or of this one number for all of them, in each lane.
-pub(super) fn vector(of: Vector, parts: &[&Column], active: Vec<bool>) -> Column {
+pub(super) fn vector(of: Vector, parts: &[&Column], active: Mask) -> Column {
     let components = parts.iter().flat_map(|part| match &part.data {
         Data::Record(_) => part.data.fields().to_vec(),
         number => vec![number.clone()],
@@ -335,10 +334,17 @@ pub(super) fn on_the_gpu(value: Value, of: &Declared, types: &[Defined]) -> Valu
             let values = values.into_iter();
             Value::List(values.map(|value| on_the_gpu(value, of, types)).collect())
         }
-        (Value::Case { name, payload }, Declared::Option(of)) => Value::Case {
-            name,
-            payload: all(payload, slice::from_ref(&**of)),
-        },
+        (Value::Case { name, payload }, of @ (Declared::Option(_) | Declared::Result(_))) => {
+            let case = Generic::of(&name).and_then(Generic::case);
+            let held = case.and_then(|(_, case)| of.held_in(case));
+            Value::Case {
+                payload: all(
+                    payload,
+                    held.expect("the checker gives it one of its cases"),
+                ),
+                name,
+            }
+        }
         (Value::Pair(parts), Declared::Pair(of)) => {
             let [first, second] = *parts;
             let parts = [(first, &of[0]), (second, &of[1])];

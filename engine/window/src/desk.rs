@@ -1,20 +1,23 @@
-//! What stands in the window and what one does there: the picture, beside it the Controls and triggers, or where one has
-//! put them (ADR-0155, ADR-0163), below what the engine has to say. It knows neither the window nor the GPU: it takes
+//! What stands in the window and what one does there: the picture, beside it the graph and the Controls and triggers, or
+//! where one has put them (ADR-0155, ADR-0163), below what the engine has to say. It knows neither the window nor the GPU: it takes
 //! what was told, and gives what was asked for.
 
 use std::collections::VecDeque;
-
 use std::panic::catch_unwind;
+use std::path::PathBuf;
 
 use egui::{Align, Color32, CursorIcon, Event, Frame, Key, Layout, Rect, RichText, Ui, Vec2};
 use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told};
 use fugator::movable::{Control, Movable};
+use fugator::picture::Picture;
+use fugator::project::Project;
 use fugator::shown::shown_value;
 use fugator::{Program, Size, Value};
 
 use crate::areas::{Area, Areas};
 use crate::paint::PICTURE;
 use crate::performer::{Latest, News};
+use crate::sheet::Sheet;
 
 /// The key that makes the picture fill the screen, and brings everything back.
 pub const ALONE: Key = Key::F11;
@@ -40,6 +43,8 @@ pub struct Desk {
     /// What the program is called.
     name: String,
     size: Size,
+    /// Its graph.
+    sheet: Sheet,
     faders: Vec<Fader>,
     triggers: Vec<String>,
     /// The lines that are not judged yet, in their order.
@@ -55,6 +60,8 @@ pub struct Desk {
     devices: Vec<(String, State)>,
     has_ended: bool,
     latest: Option<Seen>,
+    /// How large the picture is that is to be seen, in texels.
+    picture: Option<[u32; 2]>,
     /// Whether nothing is seen but the picture.
     is_alone: bool,
     rate: Rate,
@@ -65,8 +72,6 @@ struct Seen {
     number: usize,
     late: usize,
     shown: Shown,
-    /// How large its picture is, in texels.
-    picture: Option<[u32; 2]>,
 }
 
 /// A Control at the desk. Where its fader stands is not kept here a second time: it is what is on its way to the engine,
@@ -172,6 +177,7 @@ impl Desk {
         Desk {
             name,
             size,
+            sheet: Sheet::default(),
             faders: Vec::new(),
             triggers: Vec::new(),
             sent: VecDeque::new(),
@@ -182,6 +188,7 @@ impl Desk {
             devices: Vec::new(),
             has_ended: false,
             latest: None,
+            picture: None,
             is_alone: false,
             rate: Rate::default(),
         }
@@ -190,6 +197,16 @@ impl Desk {
     /// What the program is called.
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Where one puts the nodes of its graph is kept in this file.
+    pub fn keeps_places_in(&mut self, file: PathBuf) {
+        self.sheet.keeps_in(file);
+    }
+
+    /// Its graph, as it stands there.
+    pub fn sheet(&self) -> &Sheet {
+        &self.sheet
     }
 
     /// Whether nothing is to be seen but the picture, on the whole screen (ADR-0155 sentence 2).
@@ -202,27 +219,33 @@ impl Desk {
         self.problem = Some(problem);
     }
 
-    /// Takes a tick. What its picture shows is not its concern, only how large it is.
+    /// Takes a tick. What is to be seen with it is not its concern, only how large that is.
     pub fn takes(&mut self, latest: &Latest) {
         self.latest = Some(Seen {
             number: latest.number,
             late: latest.late,
             shown: latest.shown.clone(),
-            picture: latest.picture.as_ref().map(|of| of.size().into()),
         });
+        self.picture = latest.sees.map(Into::into);
+    }
+
+    /// The output for the picture shows this, which need not be from the last tick.
+    pub fn shows(&mut self, picture: &Picture) {
+        self.picture = Some(picture.size().into());
     }
 
     /// Hears what the performance tells.
     pub fn hears(&mut self, news: News) {
         match news {
-            News::Begins(text) => {
+            News::Begins(project) => {
                 self.faders.clear();
                 self.sent.clear();
                 self.findings.clear();
                 self.devices.clear();
                 (self.problem, self.kept, self.refused) = (None, None, None);
                 self.has_ended = false;
-                self.has(&text);
+                self.sheet.begins(project.clone());
+                self.has(&project);
             }
             News::Ended(problem) => {
                 // Nobody judges what was still on its way, and no other version plays on.
@@ -252,9 +275,12 @@ impl Desk {
                 self.is_judged(&line);
                 self.refused = Some(format!("refused  {line}: {reason}"));
             }
-            Told::Swapped { findings, text, .. } => {
+            Told::Swapped {
+                findings, project, ..
+            } => {
                 (self.findings, self.kept, self.refused) = (findings, None, None);
-                self.has(&text);
+                self.has(&project);
+                self.sheet.has(project);
             }
             Told::Kept { reason, findings } => {
                 (self.findings, self.kept) = (findings, Some(reason));
@@ -274,7 +300,7 @@ impl Desk {
                 reason,
             } => self.refused = Some(format!("missed   {device} {message}: {reason}")),
             // The ticks come another way, and what a device delivers the program shows.
-            Told::Tick { .. } | Told::Heard { .. } => {}
+            Told::Begins | Told::Tick { .. } | Told::Heard { .. } => {}
         }
     }
 
@@ -284,10 +310,10 @@ impl Desk {
         self.sent.pop_front_if(|sent| sent == line);
     }
 
-    /// The program has this text from now on. Where the engine took a fader to, it stands on, if a Control of its name
+    /// This program performs from now on. Where the engine took a fader to, it stands on, if a Control of its name
     /// is still there (SRC-16, ZS-26), and what is half typed stays, too.
-    fn has(&mut self, text: &str) {
-        let size = self.size;
+    fn has(&mut self, project: &Project) {
+        let (text, size) = (project.text(), self.size);
         // What breaks down in here breaks down in the performance, too, which says so.
         let movable = catch_unwind(|| Movable::of(&Program { text, size }));
         let movable = movable.ok().flatten().unwrap_or_default();
@@ -308,6 +334,7 @@ impl Desk {
         if is_pressed(ALONE, ui) || (self.is_alone && is_pressed(Key::Escape, ui)) {
             self.is_alone = !self.is_alone;
         }
+        self.sheet.hides();
         let mut asked = Vec::new();
         if self.is_alone {
             let central = egui::CentralPanel::default().frame(Frame::NONE);
@@ -319,14 +346,15 @@ impl Desk {
         egui::Panel::bottom("says").show(ui, |ui| self.says(areas, ui, &mut asked));
         let moves_nothing = self.faders.is_empty() && self.triggers.is_empty();
         let seen: &[Area] = if moves_nothing {
-            &[Area::Picture]
+            &[Area::Graph, Area::Picture]
         } else {
-            &[Area::Picture, Area::Controls]
+            &Area::ALL
         };
         let filled = Frame::NONE.fill(ui.visuals().panel_fill);
         let central = egui::CentralPanel::default().frame(filled);
         central.show(ui, |ui| {
             areas.show(ui, seen, |area, ui| match area {
+                Area::Graph => self.sheet.show(ui),
                 Area::Picture => self.sees(ui),
                 Area::Controls => self.moves(ui, &mut asked),
             });
@@ -338,14 +366,11 @@ impl Desk {
     fn sees(&mut self, ui: &mut Ui) {
         let place = ui.available_rect_before_wrap();
         ui.painter().rect_filled(place, 0.0, Color32::BLACK);
-        let Some(latest) = &self.latest else {
-            return;
-        };
-        if let Some(size) = latest.picture {
+        if let Some(size) = self.picture {
             let place = fitted(size, place, ui.pixels_per_point());
             let whole = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
             ui.painter().image(PICTURE, place, whole, Color32::WHITE);
-        } else if let Some(value) = &latest.shown.value {
+        } else if let Some(value) = self.latest.as_ref().and_then(|of| of.shown.value.as_ref()) {
             let value = RichText::new(value).monospace().size(24.0);
             ui.centered_and_justified(|ui| ui.label(value));
         }

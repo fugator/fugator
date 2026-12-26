@@ -14,8 +14,10 @@ use crate::scope::{Defop, Scoped};
 use crate::sign::Calls;
 
 /// The calls of own signs that no node of the tree names yet.
+///
+/// One with a finding of its own stays as it is, so that it has that finding in the tree with the names too.
 pub(crate) fn own_calls(tree: &Tree<'_>, scoped: &Scoped) -> Calls {
-    Checker::typed(tree, scoped, None).own_calls
+    Checker::typed(tree, scoped, None).meant()
 }
 
 /// The operator of such a call.
@@ -28,6 +30,16 @@ fn op_of(call: &Call) -> Option<Op> {
 }
 
 impl<'t> Checker<'t, '_> {
+    /// The calls of own signs. One with a finding of its own means none (SIGN-05): it stays as it is, so that it has the
+    /// same finding in the tree that names the others.
+    pub(super) fn meant(&self) -> Calls {
+        let found_in: HashSet<usize> = self.found_in.values().flatten().copied().collect();
+        let calls = self.own_calls.iter().map(|(&call, &top)| (call, top));
+        calls
+            .filter(|&((node, _), _)| !found_in.contains(&node))
+            .collect()
+    }
+
     /// The own signs for this operator with as many parameters as the call has arguments, each with its place
     /// among [`Scoped::defops`].
     fn signs(&self, call: &Call) -> impl Iterator<Item = (usize, &'t Defop)> + use<'t> {
@@ -87,6 +99,7 @@ impl<'t> Checker<'t, '_> {
             return None;
         }
         if self.scoped.unread_signs.contains(&op) {
+            self.note_unread_sign(call.node);
             return Some(ANY);
         }
         if self.fitting_signs(call).is_empty() {
@@ -125,12 +138,7 @@ impl<'t> Checker<'t, '_> {
                     What::Pair(_, step) => step,
                     _ => 0,
                 };
-                // After a finding at an argument its type says nothing of it: the call stays as it is, so that it has the
-                // same finding in the tree that names the others.
-                let is_given_up = |&(of, _): &(Type, usize)| self.types.is_any(of);
-                if self.found.is_empty() || !call.args.iter().any(is_given_up) {
-                    self.own_calls.insert((call.node, step), top);
-                }
+                self.note_own_call((call.node, step), top);
                 let result = self.result_of(&self.scoped.defops[defop], call.node);
                 return self.becomes(result, out, call.node);
             }

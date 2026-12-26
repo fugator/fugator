@@ -7,10 +7,21 @@ use fugator::picture::{Picture, begins};
 /// What an output shows (DEVICE-68, DEVICE-70), told in the bits of the light: they stand in the order of the light
 /// itself, and no GPU takes a comparison of them for another, as it may with what is no number.
 ///
-/// The four channels are the only buffers of its kind, as not every GPU has room for a fifth. So `begins` has the
-/// light with which each number but the first begins, and behind these how wide the picture is.
+/// No loop is in it and one look into `parts` for each channel, as a GPU made of software takes long for more.
 const SHADER: &str = "
-@group(0) @binding(0) var<uniform> begins: array<vec4u, 64>;
+struct Told {
+    // How many texels a row has, and whether the picture is grey, so that all channels are the same.
+    width: u32,
+    is_grey: u32,
+    // Of all light whose upper 16 bits are `first` and more, by these: the number that the least light of this part
+    // has, above 17 bits that say from which lower 16 bits on it is the next number.
+    first: u32,
+    last: u32,
+    parts: array<vec4u, PARTS>,
+}
+
+// The four channels are the only buffers of their kind, as not every GPU has room for a fifth.
+@group(0) @binding(0) var<uniform> told: Told;
 @group(0) @binding(1) var<storage, read> reds: array<u32>;
 @group(0) @binding(2) var<storage, read> greens: array<u32>;
 @group(0) @binding(3) var<storage, read> blues: array<u32>;
@@ -18,47 +29,51 @@ const SHADER: &str = "
 
 // One triangle over all of the target.
 @vertex
-fn all(@builtin(vertex_index) corner: u32) -> @builtin(position) vec4f {
+fn all_of_it(@builtin(vertex_index) corner: u32) -> @builtin(position) vec4f {
     return vec4f(select(-1.0, 3.0, corner == 1), select(-1.0, 3.0, corner == 2), 0.0, 1.0);
 }
 
-fn is_finite(light: u32) -> bool {
-    return (light & 0x7f800000) != 0x7f800000;
-}
-
-fn begin(k: u32) -> u32 {
-    return begins[k / 4][k % 4];
-}
-
-// How many numbers but the first begin at this light or before; none do below zero.
 fn number(light: u32) -> f32 {
-    var before = 0u;
-    if light < 0x80000000 {
-        for (var step = 128u; step > 0; step /= 2) {
-            before += select(0u, step, begin(before + step - 1) <= light);
-        }
-    }
-    return f32(before) / 255.0;
+    // Below zero it is as dark as at zero.
+    let bits = select(light, 0, light >= 0x80000000);
+    let k = clamp(bits >> 16, told.first, told.last) - told.first;
+    let part = told.parts[k / 4][k % 4];
+    return f32((part >> 17) + select(0u, 1u, (bits & 0xffff) >= (part & 0x1ffff))) / 255.0;
 }
 
 @fragment
 fn shows(@builtin(position) at: vec4f) -> @location(0) vec4f {
-    let k = u32(at.y) * begin(255) + u32(at.x);
-    let light = vec4u(reds[k], greens[k], blues[k], opacities[k]);
-    if !(is_finite(light.r) && is_finite(light.g) && is_finite(light.b) && is_finite(light.a)) {
-        return vec4f(0.0, 0.0, 0.0, 1.0);
+    let k = u32(at.y) * told.width + u32(at.x);
+    let red = reds[k];
+    if told.is_grey != 0 {
+        return vec4f(vec3f(select(0.0, number(red), (red & 0x7f800000) != 0x7f800000)), 1.0);
     }
-    return vec4f(number(light.r), number(light.g), number(light.b), 1.0);
+    let light = vec4u(red, greens[k], blues[k], opacities[k]);
+    let is_finite = all((light & vec4u(0x7f800000)) != vec4u(0x7f800000));
+    let shown = vec3f(number(light.r), number(light.g), number(light.b));
+    return vec4f(select(vec3f(0.0), shown, is_finite), 1.0);
 }
 ";
 
-/// Behind how many bytes of `begins` the width stands.
-const WIDTH: u64 = 4 * 255;
+/// The parts of all light by the upper 16 bits, from that of the first number that is not black up to white, with one
+/// of what is darker before them. None is so wide that two numbers begin in it.
+fn parts() -> (u32, Vec<u32>) {
+    let begins = begins().map(f32::to_bits);
+    let (first, last) = ((begins[0] >> 16) - 1, (begins[begins.len() - 1] >> 16) + 1);
+    let part = |upper: u32| {
+        let number = begins.partition_point(|&begin| begin < upper << 16) as u32;
+        let next = begins.get(number as usize).copied();
+        let next = next.filter(|begin| begin >> 16 == upper);
+        number << 17 | next.map_or(1 << 16, |begin| begin & 0xffff)
+    };
+    (first, (first..=last).map(part).collect())
+}
 
 /// Makes the numbers of a screen out of light.
 pub struct Light {
     pipeline: wgpu::RenderPipeline,
-    begins: wgpu::Buffer,
+    /// What the shader is told.
+    told: wgpu::Buffer,
     /// The channels of the last picture; of one in greys the only one.
     channels: Vec<wgpu::Buffer>,
 }
@@ -69,16 +84,20 @@ impl Light {
 
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Light {
         let label = Some("light");
+        let (first, mut parts) = parts();
+        let last = first + parts.len() as u32 - 1;
+        parts.resize(parts.len().next_multiple_of(4), 0);
+        let shader = SHADER.replace("PARTS", &(parts.len() / 4).to_string());
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label,
-            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+            source: wgpu::ShaderSource::Wgsl(shader.into()),
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label,
             layout: None,
             vertex: wgpu::VertexState {
                 module: &module,
-                entry_point: Some("all"),
+                entry_point: Some("all_of_it"),
                 compilation_options: Default::default(),
                 buffers: &[],
             },
@@ -94,16 +113,12 @@ impl Light {
             multiview_mask: None,
             cache: None,
         });
-        let begins = begins().map(f32::to_le_bytes).concat();
-        let begins = filled(
-            device,
-            queue,
-            &[&begins[..], &[0; 4]].concat(),
-            wgpu::BufferUsages::UNIFORM,
-        );
+        let told = [0, 0, first, last].into_iter().chain(parts);
+        let told: Vec<u8> = told.flat_map(u32::to_le_bytes).collect();
+        let told = filled(device, queue, &told, wgpu::BufferUsages::UNIFORM);
         Light {
             pipeline,
-            begins,
+            told,
             channels: Vec::new(),
         }
     }
@@ -139,10 +154,11 @@ impl Light {
         for (channel, light) in self.channels.iter().zip(light) {
             write(queue, channel, light);
         }
-        queue.write_buffer(&self.begins, WIDTH, &picture.size().0.to_le_bytes());
-        // A grey is as bright in all three, and where it is no number, neither is its opacity.
+        let told = [picture.size().0, u32::from(light.len() == 1)];
+        let told = told.map(u32::to_le_bytes);
+        queue.write_buffer(&self.told, 0, told.as_flattened());
         let channels = self.channels.iter().cycle().take(4);
-        let entries = std::iter::once(&self.begins).chain(channels).enumerate();
+        let entries = std::iter::once(&self.told).chain(channels).enumerate();
         let entries = entries.map(|(binding, buffer)| wgpu::BindGroupEntry {
             binding: binding as u32,
             resource: buffer.as_entire_binding(),

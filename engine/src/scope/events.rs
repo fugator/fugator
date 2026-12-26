@@ -1,7 +1,9 @@
-//! Where a value is events (`61-ports`), as far as the text shows it: through names, `let` and `if`. Events
-//! live one tick: no `prev` carries them (PREV-13), and no body of an `every-when` reads them (EVERY-11).
+//! Where a value is events (`61-ports`): the text shows it through names, `let` and `if`, and of any other call its
+//! type. Events live one tick: no `prev` carries them (PREV-13), and no body of an `every-when` reads them (EVERY-11).
 
-use super::{Role, Scoped, Target, Walk, What};
+use super::{Declared, Role, Scoped, What};
+use crate::calls::LARGE;
+use crate::effect::SIGNATURES;
 use crate::read::Tree;
 use crate::stateful::Stateful;
 
@@ -69,24 +71,24 @@ impl<'s> Paths<'s> {
     }
 }
 
-/// What the text shows of a value.
+/// What shows of a value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Shown {
+pub(crate) enum Shown {
     /// It is no events, or like a hole (FIND-03, FIND-12).
     Nothing,
-    /// The text does not show whether it is events.
+    /// Neither the text nor its type shows whether it is events, or they are a part of it.
     Unsaid,
     Events,
 }
 
-/// For each node what the text shows of its value: that of a name is what is bound to it, that of an `if` or a
-/// `match` is what one of its branches gives, and of any other call the text shows it only where nothing in it
-/// is events, as of a name in a pattern only where the value that is matched is none. A name that comes back
-/// to itself brings nothing but what the rest gives.
-fn shown(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Shown> {
+/// For each node what shows of its value: that of a name is what is bound to it, that of an `if` or a `match` is what
+/// one of its branches gives, and any other call gives none where nothing in it is events, and else its type says it
+/// (`by_type`). Of a name in a pattern it shows only where the value that is matched is none. A name that comes back to
+/// itself brings nothing but what the rest gives.
+fn shown(tree: &Tree<'_>, scoped: &Scoped, mut by_type: impl FnMut(usize) -> Shown) -> Vec<Shown> {
     let count = scoped.roles.len();
     let mut shown = vec![Shown::Nothing; count];
-    // For each node those whose value comes from it, and whether it is that value itself.
+    // For each node those whose value comes from it, and how.
     let mut leads = vec![Vec::new(); count];
     for (node, role) in scoped.roles.iter().enumerate() {
         let children = tree.children(node);
@@ -94,86 +96,204 @@ fn shown(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Shown> {
             Role::Read(read) if scoped.outside.reads[*read].seen => shown[node] = Shown::Events,
             Role::Read(_) | Role::Apart(_) => {}
             Role::BareBuilder => shown[node] = Shown::Unsaid,
-            Role::Bare { defop, .. } if scoped.defops[*defop].method.is_some() => {
-                shown[node] = Shown::Unsaid;
-            }
+            Role::Bare { defop, .. } => shown[node] = scoped.shown_by_its_name(*defop),
             Role::Name(used) if tree.name(node).is_some() => {
                 match scoped.bound_to(scoped.uses[*used].binding) {
-                    Some((value, is_itself)) => leads[value].push((node, is_itself)),
+                    Some((value, way)) => leads[value].push((node, way)),
                     None => shown[node] = Shown::Unsaid,
                 }
             }
             Role::Match { branches, .. } => {
                 for &branch in branches {
                     if let Role::Branch { expression, .. } = scoped.roles[branch] {
-                        leads[expression].push((node, true));
+                        leads[expression].push((node, Way::Itself));
                     }
                 }
             }
             _ => match tree.head(node) {
-                Some("count" | "control" | "gather") | None => {}
+                None => {}
                 Some("if") => {
                     for &branch in children.get(2..).unwrap_or(&[]) {
-                        leads[branch].push((node, true));
+                        leads[branch].push((node, Way::Itself));
                     }
                 }
-                Some("let") => leads[children[children.len() - 1]].push((node, true)),
+                Some("let") => leads[children[children.len() - 1]].push((node, Way::Itself)),
                 Some(_) => {
                     for &arg in &children[1..] {
-                        leads[arg].push((node, false));
+                        leads[arg].push((node, Way::Call));
                     }
                 }
             },
         }
     }
     let is_some = |&node: &usize| shown[node] != Shown::Nothing;
-    let mut todo: Vec<usize> = (0..count).filter(is_some).collect();
+    let first: Vec<usize> = (0..count).filter(is_some).collect();
+    let mut all = shown.clone();
+    spread(&mut all, first.clone(), &leads, &mut by_type, |_, _| true);
+    let round = on_a_circle(&all, &leads);
+    if !round.contains(&true) {
+        return all;
+    }
+    // Inside its own value a name is no events, so there a `prev` of it has only its start value to show.
+    let roles = scoped.roles.iter().zip(round.iter());
+    let of: Vec<Option<usize>> = roles
+        .map(|(role, &round)| match role {
+            Role::Prev { target, .. } if round => Some(scoped.looked_at(*target)),
+            _ => None,
+        })
+        .collect();
+    spread(&mut shown, first, &leads, &mut by_type, |from, to| {
+        of[to] != Some(from)
+    });
+    let mut later = Vec::new();
+    for (node, of) in of.iter().enumerate() {
+        if of.is_some_and(|of| shown[of] != Shown::Nothing) {
+            let value = by_type(node);
+            if value > shown[node] {
+                shown[node] = value;
+                later.push(node);
+            }
+        }
+    }
+    spread(&mut shown, later, &leads, &mut by_type, |_, to| !round[to]);
+    shown
+}
+
+/// Hands what shows of these nodes on to those whose value comes from them, where the last one says that it goes there.
+fn spread(
+    shown: &mut [Shown],
+    mut todo: Vec<usize>,
+    leads: &[Vec<(usize, Way)>],
+    mut by_type: impl FnMut(usize) -> Shown,
+    goes: impl Fn(usize, usize) -> bool,
+) {
     while let Some(node) = todo.pop() {
-        for &(to, is_itself) in &leads[node] {
-            let value = passed_on(shown[node], is_itself);
+        for &(to, way) in leads[node].iter().filter(|&&(to, _)| goes(node, to)) {
+            let value = match way {
+                Way::Call => by_type(to),
+                way => passed_on(shown[node], way),
+            };
             if value > shown[to] {
                 shown[to] = value;
                 todo.push(to);
             }
         }
     }
-    shown
 }
 
-/// What the text shows of a value that is this one, or only comes from it.
-fn passed_on(shown: Shown, is_itself: bool) -> Shown {
-    if is_itself || shown == Shown::Nothing {
-        shown
-    } else {
-        Shown::Unsaid
+/// For each node whether events may come back to it, or whether it lies between two such: what is left once each node
+/// is taken away that no other one leads to, and then each that leads to no other one.
+fn on_a_circle(shown: &[Shown], leads: &[Vec<(usize, Way)>]) -> Vec<bool> {
+    let mut left: Vec<bool> = shown.iter().map(|&of| of != Shown::Nothing).collect();
+    let mut back = vec![Vec::new(); leads.len()];
+    for (from, leads) in leads.iter().enumerate() {
+        for &(to, _) in leads {
+            back[to].push(from);
+        }
+    }
+    let on: Vec<Vec<usize>> = leads
+        .iter()
+        .map(|leads| leads.iter().map(|&(to, _)| to).collect())
+        .collect();
+    for (into, out) in [(&back, &on), (&on, &back)] {
+        let mut waits: Vec<usize> = into
+            .iter()
+            .map(|from| from.iter().filter(|&&from| left[from]).count())
+            .collect();
+        let mut todo: Vec<usize> = (0..left.len())
+            .filter(|&node| left[node] && waits[node] == 0)
+            .collect();
+        while let Some(node) = todo.pop() {
+            left[node] = false;
+            for &to in &out[node] {
+                waits[to] -= 1;
+                if left[to] && waits[to] == 0 {
+                    todo.push(to);
+                }
+            }
+        }
+    }
+    left
+}
+
+/// How a value comes from another one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Way {
+    /// It is that value.
+    Itself,
+    /// It is a part of it, which a pattern catches.
+    Part,
+    /// It is what a call gives of it.
+    Call,
+}
+
+/// What shows of a value that comes from this one by no call.
+fn passed_on(shown: Shown, way: Way) -> Shown {
+    match way {
+        Way::Itself => shown,
+        _ if shown == Shown::Nothing => shown,
+        _ => Shown::Unsaid,
     }
 }
 
 impl Scoped {
-    /// The expression whose value a name has, what a `let` binds to it or what an input reads; or, without being
-    /// that value itself, the one that is matched, for a name in a pattern of a `match`.
-    fn bound_to(&self, binding: usize) -> Option<(usize, bool)> {
+    /// For each node whether it shows that its value is no events; `by_type` is what the type of a call shows of its
+    /// value.
+    pub(crate) fn no_events(
+        &self,
+        tree: &Tree<'_>,
+        by_type: impl FnMut(usize) -> Shown,
+    ) -> Vec<bool> {
+        let shown = shown(tree, self, by_type);
+        shown.into_iter().map(|of| of == Shown::Nothing).collect()
+    }
+
+    /// What the name of an operator shows: what its signature says that it gives; of a method nothing says it.
+    fn shown_by_its_name(&self, defop: usize) -> Shown {
+        let of = &self.defops[defop];
+        match (&of.method, &of.result) {
+            (Some(_), _) => Shown::Unsaid,
+            (None, Declared::Events(_)) => Shown::Events,
+            _ => Shown::Nothing,
+        }
+    }
+
+    /// The expression whose value a name has, what a `let` binds to it or what an input reads; or, for a name in a
+    /// pattern of a `match`, the one that is matched.
+    fn bound_to(&self, binding: usize) -> Option<(usize, Way)> {
         let of = &self.bindings[binding];
         match self.roles[of.form()] {
-            Role::Body { .. } | Role::Island => Some((of.expression, true)),
+            Role::Body { .. } | Role::Island => Some((of.expression, Way::Itself)),
             Role::Branch {
                 value, fade: None, ..
-            } => Some((value, false)),
+            } => Some((value, Way::Part)),
             _ => None,
         }
     }
 }
 
-impl Walk<'_, '_> {
+/// What is wrong with events, and what keeps the engine from saying it.
+#[derive(Default)]
+pub(crate) struct Elsewhere {
+    pub(crate) found: Vec<(&'static str, usize)>,
+    /// Why it is open whether the body at this node reads events.
+    pub(crate) open: Option<(usize, &'static str)>,
+    /// Why more may be wrong.
+    pub(crate) unstated: Option<&'static str>,
+}
+
+impl Scoped {
     /// The findings where events stand and none may: at a `prev` that would carry them into a later tick
     /// (PREV-13), where a sequence would hold them that long (STEP-46), and at an `every-when` in whose body
-    /// the tick reads them (EVERY-11). The first one of which the text leaves open whether its body does, too.
-    pub(super) fn events_elsewhere(
+    /// the tick reads them (EVERY-11). `by_type` is what the type of a call shows of its value.
+    pub(crate) fn events_elsewhere(
         &self,
-        paths: &mut Paths<'_>,
-        found: &mut Vec<(&'static str, usize)>,
-    ) -> Option<usize> {
-        let (tree, scoped) = (self.tree, &self.out);
+        tree: &Tree<'_>,
+        by_type: impl FnMut(usize) -> Shown,
+    ) -> Elsewhere {
+        let scoped = self;
+        let mut out = Elsewhere::default();
+        let found = &mut out.found;
         let roles = || scoped.roles.iter().enumerate();
         // `(fired? t)` reads the events of a trigger (SRC-20).
         let fired: Vec<usize> = roles()
@@ -181,18 +301,14 @@ impl Walk<'_, '_> {
             .map(|(node, _)| node)
             .collect();
         if fired.is_empty() && !scoped.outside.reads.iter().any(|read| read.seen) {
-            return None;
+            return out;
         }
-        let shown = shown(tree, scoped);
+        let shown = shown(tree, scoped, by_type);
         for (node, role) in roles() {
-            if let Role::Prev { target, .. } = role {
-                let of = match *target {
-                    Target::Name(used) => scoped.uses[used].node,
-                    Target::Expression(of) | Target::Unsaid(of) => of,
-                };
-                if shown[of] == Shown::Events {
-                    found.push(("E-ZUSTAND-01", node));
-                }
+            if let Role::Prev { target, .. } = role
+                && shown[scoped.looked_at(*target)] == Shown::Events
+            {
+                found.push(("E-ZUSTAND-01", node));
             }
         }
         // A step-wise `let` holds its names over ticks (STEP-46), the answer of a waiting step apart.
@@ -224,29 +340,26 @@ impl Walk<'_, '_> {
         let names = scoped.uses.iter().filter(|of| tree.name(of.node).is_some());
         let names = names.map(|of| {
             let value = scoped.bound_to(of.binding);
-            let shown = value.map_or(Shown::Unsaid, |(value, is_itself)| {
-                passed_on(shown[value], is_itself)
-            });
+            let shown = value.map_or(Shown::Unsaid, |(value, way)| passed_on(shown[value], way));
             (of.node, shown)
         });
-        // What builds a value, and a method: the text does not show what they give.
-        let others = roles().filter(|(_, role)| match role {
-            Role::BareBuilder => true,
+        // The name of an operator, or of what builds a value.
+        let others = roles().filter_map(|(node, role)| match role {
+            Role::BareBuilder => Some((node, Shown::Unsaid)),
             Role::Call { defop, .. } | Role::Bare { defop, .. } => {
-                scoped.defops[*defop].method.is_some()
+                Some((node, scoped.shown_by_its_name(*defop)))
             }
-            role => role.is_built(),
+            role => role.is_built().then_some((node, Shown::Unsaid)),
         });
-        let others = others.map(|(node, _)| (node, Shown::Unsaid));
         let read = ports.chain(names).chain(others);
         let read = read.filter(|&(_, shown)| shown != Shown::Nothing);
         let read: Vec<(usize, Shown)> = read
             .chain(fired.iter().map(|&node| (node, Shown::Events)))
             .collect();
         if !read.iter().any(|&(_, shown)| shown == Shown::Events) {
-            return None;
+            return out;
         }
-        let mut unclear = None;
+        let mut paths = Paths::new(scoped);
         for (node, role) in roles() {
             let Role::EveryWhen { body, .. } = role else {
                 continue;
@@ -255,10 +368,13 @@ impl Walk<'_, '_> {
             let there = read.iter().filter(|(node, _)| inside[*node]);
             match there.map(|&(_, shown)| shown).max() {
                 Some(Shown::Events) => found.push(("E-TAKT-01", node)),
-                Some(Shown::Unsaid) => _ = unclear.get_or_insert(node),
+                Some(Shown::Unsaid) => _ = out.open.get_or_insert((node, SIGNATURES)),
                 _ => {}
             }
         }
-        unclear
+        if paths.is_large() {
+            out.unstated = Some(LARGE);
+        }
+        out
     }
 }

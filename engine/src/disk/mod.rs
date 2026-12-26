@@ -16,11 +16,14 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::command::{State, Told};
 use crate::content::log::Log;
-use crate::device::{PATHS, plain};
+use crate::device::{PATHS, leaves_the_project, plain};
 use crate::leaf::string_of;
-use crate::media::{Media, Opened};
+use crate::media::{Media, Opened, Show};
+use crate::mode::Mode;
+use crate::picture::Picture;
 use crate::play::{self, Contents, Incoming, Peripheral, Sent, Unreadable};
 use crate::project::Project;
+use crate::shown::shown_value;
 use crate::{Size, Value};
 use media::{Reader, Shown};
 use watch::{Bytes, Look, Place, Reads, Seen, Watch};
@@ -41,9 +44,12 @@ pub(crate) struct Disk {
     is_confined: bool,
     /// Whether anything is written.
     writes: bool,
+    mode: Mode,
     /// What reads pictures, films and sounds, if there is something, and how large the picture of the program is.
     media: Option<Arc<dyn Media>>,
     size: Size,
+    /// The clock of the show.
+    pub(crate) show: Show,
     /// Of each source whose file was looked at how it looked, the types as which it was read, and whether it can be.
     known: HashMap<String, ((Look, String), bool)>,
     /// Whether the program plays already, whose ticks nothing may hold up.
@@ -60,6 +66,8 @@ pub(crate) struct Disk {
     /// Those that the program no longer has, as long as something of what it sent them is still to be written.
     past_logs: Vec<Written<Lines>>,
     past_folders: Vec<Written<Folder>>,
+    /// What the folders deliver of the files that nothing even tries to write (FILE-89).
+    refused: Vec<Incoming>,
     /// Writes down what was read last.
     keeper: Option<Files>,
 }
@@ -182,6 +190,71 @@ fn path_of(of: &Peripheral) -> Option<String> {
     paths.next().map(|text| string_of(text))
 }
 
+/// A file whose picture an output falls back to, where it is read anew when it changes (FILE-66).
+#[derive(Debug)]
+pub(crate) struct Still {
+    size: Size,
+    watch: Option<Watch<Opened>>,
+}
+
+impl Still {
+    /// The picture in a file of the project, all of it on a raster of this size (FALLBACK-02); none where it cannot be
+    /// shown. That is so also where it lies outside of the project (FILE-74).
+    pub(crate) fn of(project: &Project, file: &str, size: Size) -> (Option<Picture>, Still) {
+        let mut still = Still { size, watch: None };
+        if leaves_the_project(file) {
+            return (None, still);
+        }
+        let of = Peripheral {
+            name: file.to_string(),
+            kind: "Image",
+            options: [(
+                ":file".to_string(),
+                shown_value(&Value::String(file.to_string())),
+            )]
+            .into(),
+            is_set_up: true,
+            fields: Vec::new(),
+            goes_by_the_clock: false,
+        };
+        let Ok(reader) = Disk::of(project, size, false).reader(&of) else {
+            return (None, still);
+        };
+        let look = reader.look();
+        let opened = reader.reads().and_then(Result::ok);
+        let picture = opened.and_then(|opened| still.picture(&opened));
+        still.watch = is_watched(&of, project.mode()).then(|| Watch::begins(reader, look));
+        (picture, still)
+    }
+
+    /// Whether its picture may still become another one.
+    pub(crate) fn is_watched(&self) -> bool {
+        self.watch.is_some()
+    }
+
+    /// The picture now, or that it cannot be shown any more, if the file has changed since the last time and rests.
+    pub(crate) fn changes(&self) -> Option<Option<Picture>> {
+        match self.watch.as_ref()?.sees().last()? {
+            Seen::Holds(_, false) => None,
+            Seen::Holds(Ok(opened), true) => Some(self.picture(&opened)),
+            Seen::Holds(Err(_), true) | Seen::Gone => Some(None),
+        }
+    }
+
+    fn picture(&self, opened: &Opened) -> Option<Picture> {
+        let onto = match self.size {
+            Size::Of(width, height) => Some([width, height]),
+            Size::Without | Size::Unknown => None,
+        };
+        opened.medium.still(onto).map(|of| Picture::from(&*of))
+    }
+}
+
+/// Whether the file or the folder of a source is read anew when it changes.
+fn is_watched(of: &Peripheral, mode: Mode) -> bool {
+    mode.reads_anew(of.options.get(":watch").map(String::as_str))
+}
+
 fn is_now(name: &str, state: State) -> Told {
     let name = name.to_string();
     Told::Device { name, state }
@@ -193,8 +266,10 @@ impl Disk {
             folder: project.folder().map(Path::to_path_buf),
             is_confined: project.is_confined(),
             writes,
+            mode: project.mode(),
             media: project.media().cloned(),
             size,
+            show: Show::default(),
             known: HashMap::new(),
             is_playing: false,
             opened: Vec::new(),
@@ -206,6 +281,7 @@ impl Disk {
             folders: Vec::new(),
             past_logs: Vec::new(),
             past_folders: Vec::new(),
+            refused: Vec::new(),
             keeper: None,
         }
     }
@@ -291,7 +367,12 @@ impl Disk {
         let place = self.place(of)?;
         let media = self.media.as_ref();
         let media = media.ok_or("this program reads no pictures, films and sounds")?;
-        Ok(Reader::of(of, place, media, self.size))
+        Ok(Reader::of(
+            of,
+            place,
+            media,
+            (self.size, &self.show, self.mode),
+        ))
     }
 
     /// Where a file of the program lies in which it writes.
@@ -448,7 +529,7 @@ impl Disk {
             let last = before.iter().position(|source| source.of.name == of.name);
             let last = last.map(|last| before.swap_remove(last));
             let loaded = self.has_loaded(&of.name);
-            let is_watched = of.options.get(":watch").is_none_or(|word| word != "false");
+            let is_watched = is_watched(of, self.mode);
             let path = path_of(of).unwrap_or_default();
             let place = self.place(of);
             // One that goes on is as it was, but that its file may be watched from now on or no longer.
@@ -634,7 +715,7 @@ impl Disk {
             if let Some(loaded) = shown.is_loaded() {
                 incoming.extend(loaded.comes_in());
                 if let Read::Medium(read) = loaded.what {
-                    *shown = Shown::of(&loaded.of, read, &mut told);
+                    *shown = Shown::of(&loaded.of, read, &mut told).comes_now();
                 }
             }
             shown.comes_in(&mut incoming, &mut told);
@@ -653,7 +734,14 @@ impl Disk {
         for log in self.logs.iter().chain(&self.past_logs) {
             told.extend(log.lost());
         }
-        for folder in self.folders.iter().chain(&self.past_folders) {
+        incoming.append(&mut self.refused);
+        for folder in &self.folders {
+            for (name, result) in folder.tried() {
+                incoming.push(delivered(&folder.of.name, &name, &result));
+                told.extend(result.err().map(|reason| folder.misses(name, &reason)));
+            }
+        }
+        for folder in &self.past_folders {
             told.extend(folder.not_written());
         }
         let is_left = |log: &Written<Lines>| log.by.iter().any(|lines| !lines.is_done());
@@ -743,15 +831,19 @@ impl Disk {
                     .iter()
                     .for_each(|lines| lines.takes(moment, message.clone()));
             } else if let Some(folder) = self.folders.iter().find(|of| of.of.name == device)
-                && let Ok((folder, files)) = &folder.by
                 && let Value::ToWrite { name, content } = message
-                && let Err(reason) = files.takes(folder, &name, Content::Value(*content))
             {
-                told.push(Told::Missed {
-                    device,
-                    message: name,
-                    reason,
-                });
+                let taken = match &folder.by {
+                    Ok((folder, files)) => files.takes(folder, &name, Content::Value(*content)),
+                    Err(reason) => Err(reason.clone()),
+                };
+                if taken.is_err() {
+                    self.refused.push(delivered(&device, &name, &taken));
+                }
+                // That a folder takes nothing was told once.
+                if let (Err(reason), Ok(_)) = (taken, &folder.by) {
+                    told.push(folder.misses(name, &reason));
+                }
             }
         }
         told
@@ -818,6 +910,16 @@ fn closed<W>(before: &[Written<W>], devices: &[&Peripheral]) -> impl Iterator<It
     closed.map(|last| is_now(&last.of.name, State::Closed))
 }
 
+/// What the `Folder` of this name delivers of a file: whether it is written, or why not (FILE-89).
+fn delivered(device: &str, name: &str, result: &Result<(), String>) -> Incoming {
+    let text = |of: &str| shown_value(&Value::String(of.to_string()));
+    let says = match result {
+        Ok(()) => format!("(Ok {})", text(name)),
+        Err(reason) => format!("(Err (Error :text {} :unfinished false))", text(reason)),
+    };
+    Incoming::Says(device.to_string(), format!("results {says}"))
+}
+
 impl Written<Lines> {
     /// Tells how many lines were lost since the last time.
     fn lost(&self) -> Option<Told> {
@@ -828,9 +930,14 @@ impl Written<Lines> {
 }
 
 impl Written<Folder> {
-    /// Tells which files could not be written, of those that were tried since the last time.
+    /// The names of the files that were tried since the last time, each with what became of it.
+    fn tried(&self) -> impl Iterator<Item = (String, Result<(), String>)> {
+        self.by.iter().flat_map(|(_, files)| files.written())
+    }
+
+    /// Tells which of them could not be written.
     fn not_written(&self) -> impl Iterator<Item = Told> {
-        let tried = self.by.iter().flat_map(|(_, files)| files.written());
+        let tried = self.tried();
         tried.filter_map(|(name, result)| Some(self.misses(name, &result.err()?)))
     }
 }

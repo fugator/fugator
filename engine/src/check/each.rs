@@ -3,6 +3,7 @@
 //! COLL-19 to COLL-21, COLL-54, COLL-57, COLL-64, EACH-31, EACH-32).
 
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use super::types::{INT, Left, Name, Type, Types, UNIT};
 use super::waiting::Later;
@@ -11,14 +12,11 @@ use crate::collection::Operation;
 use crate::effect::SIGNATURES;
 use crate::leaf;
 use crate::part::FAULT;
-use crate::scope::{self, Declared, Given, Kinds, Role, Small, Target, rates};
+use crate::scope::{self, Declared, Elsewhere, Given, Kinds, Role, Shown, Small, Target, rates};
 
 /// The reason to stop where a pool may lie on the CPU or on the GPU (box `pool-domains` of
 /// `64-collections`).
 const DOMAINS: &str = "pool-domains";
-
-/// The question of the model on a `prev` over events that looks back at a name from outside of them.
-const OUTER_CELL: &str = "NR-201";
 
 impl Checker<'_, '_> {
     pub(super) fn enter_each(&mut self, id: usize) {
@@ -87,6 +85,7 @@ impl Checker<'_, '_> {
             got: inner,
             node: last,
             element: Some(element),
+            among: Rc::default(),
         });
         out
     }
@@ -123,7 +122,9 @@ impl Checker<'_, '_> {
 
     /// What a `for-each` gives: `Unit` where its body does (EFFECT-05), else a collection of the kind of
     /// the first one (EACH-03), and over a pool one whose elements are of a fixed size (COLL-15). Over a pool on
-    /// the GPU the body is a GPU body, and a value there is its texel (GPU-79).
+    /// the GPU the body is a GPU body, and a value there is its texel (GPU-79). Where what stands around it takes the
+    /// result for `Unit`, an expression in a hole of the body may be one; and where nobody knows what the first
+    /// collection is, that says its kind (TYPE-35).
     pub(super) fn each(
         &mut self,
         first: Type,
@@ -134,27 +135,34 @@ impl Checker<'_, '_> {
         last: usize,
     ) {
         // What fixed the type of the body did not fix that of the elements.
-        let inner = self.types.now(inner);
+        let mut inner = self.types.now(inner);
+        if self.types.now(out) == UNIT && self.may_be_a_unit(inner, node) {
+            inner = UNIT;
+        }
         let is_unit = inner == UNIT;
-        let kind = self.types.name(first);
+        let kind = match (self.types.name(first), self.types.name(out)) {
+            (Some(Name::Any), wanted @ Some(Name::Pool | Name::Events)) => wanted,
+            (kind, _) => kind,
+        };
         let is_a_pool = kind == Some(Name::Pool) && !is_unit;
-        let on_the_gpu = is_a_pool && self.is_on_the_gpu(self.first_of(node));
-        let inner = match on_the_gpu {
-            true => self.types.texel_view(inner),
-            false => inner,
+        let there = is_a_pool.then(|| self.pool_on_the_gpu(self.first_of(node)));
+        let there = there.flatten();
+        let inner = match there {
+            Some(true) => self.types.texel_view(inner),
+            _ => inner,
         };
         self.types.unify(element, inner);
         if is_unit {
             self.becomes(UNIT, out, node);
             return;
         }
-        // A hole there may still be a Unit.
-        let may_be_unit = self.types.is_any(inner) && self.has_a_blank(last);
-        let of = match kind.filter(|_| !may_be_unit) {
+        let of = match kind {
             Some(Name::Pool) => Some(self.types.made(Name::Pool, &[element])),
             Some(Name::Events) => Some(self.types.made(Name::Events, &[element])),
-            Some(Name::List) => Some(self.types.list(element)),
-            // It has its finding (COLL-61) or is a hole, and the result has no kind (TYPE-30).
+            // Of what nobody knows: a list or events, as its uses say later.
+            Some(Name::Any) if !self.ended.contains(&node) => Some(self.listed(element, node)),
+            Some(Name::List | Name::Any) => Some(self.types.list(element)),
+            // It has its finding (COLL-61), and the result has no kind (TYPE-30).
             _ => None,
         };
         match of {
@@ -165,15 +173,15 @@ impl Checker<'_, '_> {
             self.soon(Later::FixedSize {
                 of: element,
                 node: last,
-                on_the_gpu,
+                on_the_gpu: there,
             });
         }
     }
 
-    /// Whether a `_` stands anywhere in this expression.
-    fn has_a_blank(&self, node: usize) -> bool {
-        let mut within = node..self.scoped.ends[node];
-        within.any(|k| self.tree.leaf(k).map(leaf::kind) == Some(leaf::Kind::Blank))
+    /// Whether what this body gives may still be `Unit`: an expression in a hole says it.
+    fn may_be_a_unit(&mut self, inner: Type, each: usize) -> bool {
+        self.types.is_any(inner)
+            || (self.types.root(inner)).is_some_and(|v| self.left_to_holes(each).contains(&v))
     }
 
     /// The first collection of a `for-each`.
@@ -210,9 +218,8 @@ impl Checker<'_, '_> {
         if !scoped.roles.iter().any(is_one) {
             return;
         }
-        let lengths = self.lengths();
+        let lengths = self.lengths(None);
         let events = self.shown_events();
-        let wrong = self.events_in_a_wrong_form(&events);
         self.state_over_events(&events);
         for (id, role) in scoped.roles.iter().enumerate() {
             let Role::ForEach {
@@ -258,9 +265,6 @@ impl Checker<'_, '_> {
             let shown_there = count(&shown, Kinds::GPU_POOL);
             if shown_there > 0 && shown_there + count(&shown, Kinds::POOL) > 1 {
                 self.found_there("E-GPU-10", line);
-            }
-            if pairs.iter().any(|&(_, k)| wrong[k]) {
-                self.unstated.get_or_insert(FAULT);
             }
             // Events stand alone (COLL-21), and beside a pool stands no list.
             let of_events: Vec<bool> = collections
@@ -321,12 +325,15 @@ impl Checker<'_, '_> {
 
     /// For each expression whether its value is events, as the text or its type shows it; none where
     /// neither does.
-    fn shown_events(&self) -> Vec<Option<bool>> {
+    fn shown_events(&mut self) -> Vec<Option<bool>> {
         let scoped = self.scoped;
         let mut of = vec![Some(false); scoped.roles.len()];
+        let mut no_events: Option<Vec<bool>> = None;
         for &id in &scoped.order {
             of[id] = match &scoped.roles[id] {
                 Role::Read(read) => Some(scoped.outside.reads[*read].seen),
+                // What is not written as its form is like a hole (FIND-03, FIND-12).
+                Role::Apart(_) => Some(false),
                 // What a `when` gives is `Unit` (IF-07).
                 Role::If { .. } if self.tree.head(id) == Some("when") => Some(false),
                 Role::If {
@@ -343,43 +350,48 @@ impl Checker<'_, '_> {
                     of[*body.last().expect("a body has an expression")]
                 }
                 Role::ForEach { pairs, .. } => of[pairs[0].1],
-                role => self.events_by_type(id, role, &of),
+                role => self.events_by_type(id, role, &of).or_else(|| {
+                    let Role::Name(used) = role else {
+                        return None;
+                    };
+                    // A name in a pattern, where the value that is matched is none.
+                    let form = scoped.bindings[scoped.uses[*used].binding].form();
+                    let is_matched = matches!(scoped.roles[form], Role::Branch { .. });
+                    let none = || scoped.no_events(self.tree, |node| self.shown_by_type(node));
+                    (is_matched && no_events.get_or_insert_with(none)[id]).then_some(false)
+                }),
             };
         }
         of
     }
 
-    /// For each expression whether its value would be events if an `if` or a `let` that is not written as one gave what
-    /// stands in it: it is like a hole (FIND-03), but the model reads it all the same.
-    fn events_in_a_wrong_form(&self, events: &[Option<bool>]) -> Vec<bool> {
-        let (tree, scoped) = (self.tree, self.scoped);
-        let mut wrong = vec![false; events.len()];
-        for &id in &scoped.order {
-            wrong[id] = match (&scoped.roles[id], tree.head(id)) {
-                (Role::Apart(_), Some("if")) => {
-                    let mut branches = tree.children(id).iter().skip(2);
-                    branches.any(|&k| events[k] == Some(true) || wrong[k])
-                }
-                // What stands in such a `let` is not read here.
-                (Role::Apart(_), Some("let")) => {
-                    let last = *tree.children(id).last().expect("its head");
-                    (last..scoped.ends[last]).any(|k| tree.head(k) == Some("port"))
-                }
-                (
-                    Role::If {
-                        then, otherwise, ..
-                    },
-                    _,
-                ) => wrong[*then] || wrong[*otherwise],
-                (Role::Body { body, .. }, _) => body.last().is_some_and(|&k| wrong[k]),
-                (Role::ForEach { pairs, .. }, _) => wrong[pairs[0].1],
-                (Role::Name(used), _) => {
-                    wrong[scoped.bindings[scoped.uses[*used].binding].expression]
-                }
-                _ => false,
-            };
+    /// What the type of this node shows of its value.
+    fn shown_by_type(&mut self, node: usize) -> Shown {
+        let of = self.typ(node);
+        match self.types.name(of) {
+            Some(Name::Events) => Shown::Events,
+            Some(name) if name != Name::Any && !self.types.has_events(of) => Shown::Nothing,
+            _ => Shown::Unsaid,
         }
-        wrong
+    }
+
+    /// Events where none may stand (PREV-13, STEP-46, EVERY-11), of which a type may show that they are some.
+    pub(super) fn events_elsewhere(&mut self) {
+        let (tree, scoped) = (self.tree, self.scoped);
+        let Elsewhere {
+            found,
+            open,
+            unstated,
+        } = scoped.events_elsewhere(tree, |node| self.shown_by_type(node));
+        for (code, node) in found {
+            self.found_there(code, self.line(node));
+        }
+        if let Some((node, reason)) = open {
+            self.leave_open_at(node, reason);
+        }
+        if let Some(reason) = unstated {
+            self.unstated.get_or_insert(reason);
+        }
     }
 
     /// The same of a name, and of what only its type shows.
@@ -400,6 +412,10 @@ impl Checker<'_, '_> {
         let typ = self.typ(id);
         if !self.types.is_any(typ) {
             return Some(self.types.name(typ) == Some(Name::Events));
+        }
+        // That a hole does not say it is no fault (TYPE-07).
+        if scoped.blanks.range(id..scoped.ends[id]).next().is_some() {
+            return Some(false);
         }
         match (role, name) {
             (_, Some((Role::Island, value))) => value,
@@ -459,32 +475,13 @@ impl Checker<'_, '_> {
             if state.other && !over_events.is_empty() {
                 lines[1].insert(line);
             }
-            let is_outer = |&(each, _): &(usize, usize)| state.cell.is_some_and(|form| form < each);
-            if over_events.last().is_some_and(is_outer) {
-                self.leave_open_at(node, OUTER_CELL);
-            }
-            if is_own(&unclear) || !unclear.is_empty() && (state.other || state.cell.is_some()) {
+            if is_own(&unclear) || !unclear.is_empty() && state.other {
                 self.leave_open_at(node, SIGNATURES);
-                if self.has_events_in_a_wrong_match() {
-                    self.unstated.get_or_insert(FAULT);
-                }
             }
         }
         for line in lines.into_iter().flatten() {
             self.found_there("E-ZUSTAND-01", line);
         }
-    }
-
-    /// Whether a `match` that is not written as one may give events: it is like a hole (FIND-12), but the model
-    /// reads its branches all the same.
-    fn has_events_in_a_wrong_match(&self) -> bool {
-        let mut roles = self.scoped.roles.iter().enumerate();
-        roles.any(|(id, role)| {
-            let mut inside = id..self.scoped.ends[id];
-            matches!(role, Role::Apart(_))
-                && self.tree.head(id) == Some("match")
-                && inside.any(|node| self.tree.head(node) == Some("port"))
-        })
     }
 
     /// The kind of a collection that the text does not show, as far as its type says it. A `Seq` has the
@@ -555,6 +552,7 @@ impl Checker<'_, '_> {
             &is_from_a_hole,
         );
         let (mut without, mut open) = (Vec::new(), Vec::new());
+        let mut is_unstated = false;
         for (each, role) in scoped.roles.iter().enumerate() {
             let Role::ForEach {
                 key: Some(_), body, ..
@@ -562,18 +560,23 @@ impl Checker<'_, '_> {
             else {
                 continue;
             };
-            let mut inside = each..scoped.ends[each];
-            // What a part that is like a hole holds, the checker does not know (FIND-03).
-            if scoped.state_of_elements[each] || inside.any(|k| scoped.is_like_a_hole(tree, k)) {
+            let may_stand = |as_the_model: bool| {
+                small.may_stand_for_each(body, each, &self.of_unread_signs, as_the_model)
+            };
+            if scoped.state_of_elements[each] || may_stand(false) {
                 continue;
             }
             match small.stands_for_each(body, each) {
                 Ok(true) => {}
+                Ok(false) if may_stand(true) => is_unstated = true,
                 Ok(false) => without.push(self.line(each)),
                 Err(reason) => open.push(reason),
             }
         }
         let every_tick = rates::every_tick(&small);
+        if is_unstated || small.follows_one_of_two() {
+            self.unstated.get_or_insert(FAULT);
+        }
         for line in without {
             self.found_there("W-HINWEIS-01", line);
         }
@@ -587,7 +590,7 @@ impl Checker<'_, '_> {
     }
 
     /// Where every pool that the program makes lies.
-    fn side_of_all_pools(&self) -> Option<Kinds> {
+    pub(super) fn side_of_all_pools(&self) -> Option<Kinds> {
         let mut sides = self.scoped.roles.iter().filter_map(|role| match role {
             Role::Pool { kind, .. } => Some(Self::lies_there(*kind)),
             Role::Miscalled {
@@ -608,9 +611,9 @@ impl Checker<'_, '_> {
         sides.all(|side| side == first).then_some(first)
     }
 
-    /// Whether the pool here lies on the GPU, as the text shows it or as all pools of the program do. Where
-    /// neither says it, the model stops.
-    pub(super) fn is_on_the_gpu(&mut self, pool: usize) -> bool {
+    /// Whether the pool here lies on the GPU, as the text shows it or as all pools of the program do; none where
+    /// neither says it, and the model stops.
+    pub(super) fn pool_on_the_gpu(&mut self, pool: usize) -> Option<bool> {
         if self.sides_of_pools.is_none() {
             // A `for-each` that gives nothing gives no pool.
             self.sides_of_pools = Some(scope::kinds(self.tree, self.scoped, |_| true));
@@ -618,10 +621,23 @@ impl Checker<'_, '_> {
         let shown = self.sides_of_pools.as_ref().expect("just made")[pool].only();
         let side = shown.or_else(|| self.side_of_all_pools());
         if side.is_none() && self.makes_a_pool() {
-            self.is_side_open = true;
             self.leave_open_at(pool, DOMAINS);
+            return None;
+        }
+        Some(side == Some(Kinds::GPU_POOL))
+    }
+
+    /// Whether all pools that the program makes lie on the GPU. Where they lie apart, the model stops at this node.
+    pub(super) fn are_all_pools_on_the_gpu(&mut self, node: usize) -> bool {
+        let side = self.side_of_all_pools();
+        if side.is_none() && self.makes_a_pool() {
+            self.leave_open_at(node, DOMAINS);
         }
         side == Some(Kinds::GPU_POOL)
+    }
+
+    pub(super) fn is_on_the_gpu(&mut self, pool: usize) -> bool {
+        self.pool_on_the_gpu(pool) == Some(true)
     }
 
     fn makes_a_pool(&self) -> bool {
@@ -634,11 +650,13 @@ impl Checker<'_, '_> {
     }
 
     /// The length of each collection that is fixed before the program runs (COLL-66 to COLL-68).
-    pub(super) fn lengths(&self) -> Vec<Option<u64>> {
+    /// Where nobody knows what an expression gives, this is one.
+    pub(super) fn lengths(&self, unknown: Option<u64>) -> Vec<Option<u64>> {
         let scoped = self.scoped;
         let mut of = vec![None; scoped.roles.len()];
         for &id in &scoped.order {
             of[id] = match &scoped.roles[id] {
+                _ if scoped.is_known_by_nobody(self.tree, id) => unknown,
                 Role::List(items) => Some(items.len() as u64),
                 Role::Empty(_) => Some(0),
                 Role::Operation {

@@ -14,8 +14,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::block;
+use crate::keys::Keyboard;
 use crate::leaf::{self, Kind};
+use crate::lighting::Lighting;
 use crate::media::Media;
+use crate::mode::Mode;
 use crate::module::{self, Named};
 use crate::read::{self, is_space};
 
@@ -51,10 +54,15 @@ impl Eq for MediaOf {}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Project {
     text: String,
+    /// How long the part of the text is that its files hold.
+    written: usize,
     /// The folder in which its files lie, if it has one.
     folder: Option<PathBuf>,
     is_confined: bool,
     media: Option<MediaOf>,
+    keyboard: Option<Keyboard>,
+    lighting: Option<Lighting>,
+    mode: Mode,
     /// Each file, the program first, with the line of the block in which it begins.
     files: Vec<(u32, File)>,
 }
@@ -114,9 +122,13 @@ impl Project {
         }
         let mut project = Project {
             text: String::new(),
+            written: 0,
             folder: None,
             is_confined: false,
             media: None,
+            keyboard: None,
+            lighting: None,
+            mode: Mode::default(),
             files: Vec::new(),
         };
         let mut files: Vec<Option<File>> = files.into_iter().map(Some).collect();
@@ -130,6 +142,7 @@ impl Project {
             project.text += &file.text;
             project.files.push((first, file));
         }
+        project.written = project.text.len();
         Ok(project)
     }
 
@@ -203,6 +216,33 @@ impl Project {
         self.media.as_ref().map(|of| &of.0)
     }
 
+    /// The same project, each `Keyboard` of which is the one of a window. Without it, none is there.
+    pub fn with_keyboard(self, keyboard: Option<Keyboard>) -> Project {
+        Project { keyboard, ..self }
+    }
+
+    pub(crate) fn keyboard(&self) -> Option<&Keyboard> {
+        self.keyboard.as_ref()
+    }
+
+    /// The same project, whose light goes on when it has performed. Without it, its lamps hear then that no more comes.
+    pub fn with_lighting(self, lighting: Option<Lighting>) -> Project {
+        Project { lighting, ..self }
+    }
+
+    /// The same project, which performs in this mode.
+    pub fn with_mode(self, mode: Mode) -> Project {
+        Project { mode, ..self }
+    }
+
+    pub(crate) fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    pub(crate) fn lighting(&self) -> Option<&Lighting> {
+        self.lighting.as_ref()
+    }
+
     pub(crate) fn is_confined(&self) -> bool {
         self.is_confined
     }
@@ -215,6 +255,11 @@ impl Project {
     /// The text of the whole program: one block, each file a part of it.
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// The part of that text that stands in the files, without the module of [`Project::performing`].
+    pub fn written(&self) -> &str {
+        &self.text[..self.written]
     }
 
     /// The file that is the program.
