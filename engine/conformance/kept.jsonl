@@ -3303,3 +3303,8 @@
 ["(sequence (reset-when false (when _ (nothing)) (sequence (wait 0.0))) (send 1 -> p))", "nor in what lasts (STEP-27)"]
 ["(sequence (stay (send 1 -> p) :for _))", "a waiting step without a time to end (STEP-57)"]
 ["(let [n (+ (prev n 0) 1)] (every-when false (send n -> p) (if (< n 3) _ n)))", "an `every-when` that a hole keeps from holding a value (FAIL-13)"]
+["(defenum M (Calm) (Wild))\n(sequence (match (do (send 1 -> p) (Wild)) ((Calm) (wait 0.0))))", "what the value of a `match` does whose branch is missing: the sequence comes to it again (STEP-30)"]
+["(defenum M (Calm) (Wild))\n(let [n (+ (prev n 0) 1)]\n  (sequence (match (do (send n -> p) (if (< n 3) (Wild) (Calm))) ((Calm) (wait 0.0))) (send n -> q)))", "until a branch fits"]
+["(defenum M (Calm) (Wild))\n(let [n (+ (prev n 0) 1)]\n  (sequence (match (let [k (+ (prev k 0) 1)] (send k -> p) (if (< n 3) (Wild) (Calm))) ((Calm) (wait 0.0))) (send n -> q)))", "with new state each time (STEP-18)"]
+["(sequence (match (wait-for (do (send 1 -> p) (Some 1)) :timeout 0.02) ((None) (wait 0.0))))", "and where the value waits"]
+["(let [n (+ (prev n 0) 1)]\n  (sequence (match (wait-for (do (send n -> p) (if (= n 2) (Some 1) (None))) :timeout 0.03) ((None) (send n -> q))) (send 7 -> q)))", "and waits for longer than a tick"]

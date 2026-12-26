@@ -381,6 +381,41 @@ fn a_sequence_comes_to_what_goes_out_only_past_what_stands_before() {
         ("(sequence (stay (send 1 -> p) :until\n _))", 3),
         ("(sequence (wait (do (send 1 -> p)\n _)))", 3),
         ("(sequence (wait-for (do (send 1 -> p)\n _)))", 3),
+        // What stands beside the sequence with which a step ends goes out until that ends (STEP-27, STEP-28), and what
+        // stands in it again with each new begin.
+        (
+            "(sequence (reset-when false (send 1 -> p) (sequence (wait\n _))))",
+            3,
+        ),
+        (
+            "(sequence (reset-when (do (send 1 -> p) false) (sequence (wait\n _))))",
+            3,
+        ),
+        (
+            "(sequence (let [x (do (send 1 -> p) 1)] (sequence (stay (when (= x 2) (nothing)) :for\n _))))",
+            3,
+        ),
+        (
+            "(sequence (reset-when (pulse-every 2) (sequence (send 1 -> p) (wait\n _))))",
+            3,
+        ),
+        (
+            "(defop s [] -> Unit (output main (fill (rel 1.0) 0.5)) (sequence (wait\n _)))\n(sequence (s))",
+            3,
+        ),
+        (
+            "(defop s [(x Int)] -> Unit (sequence (wait\n _)))\n(sequence (s (do (send 1 -> p) 1)))",
+            3,
+        ),
+        // Where no branch fits, it comes to the value again in the next tick (STEP-30).
+        (
+            "(sequence\n (match (do (send 1 -> p) (Wild)) ((Calm) (wait 0.0))))",
+            3,
+        ),
+        (
+            "(sequence\n (match (wait-for (do (send 1 -> p) (Some 1)) :timeout 0.02) ((None) (wait 0.0))))",
+            3,
+        ),
         // The value of one is that of the step in which it stands.
         ("(send (sequence (do (stay 1 :for\n _) (stay 5))) -> p)", 3),
         ("(send (sequence (stay 1 :for 0.0) (stay\n _)) -> p)", 3),
@@ -440,6 +475,10 @@ fn what_nothing_hangs_on_may_be_unfinished_everywhere() {
         "(let [m (match (Calm) ((Calm) 1))] (send 2 -> p))",
         "(sequence (send 1 -> p) (wait _))",
         "(sequence (send 1 -> p) (stay (nothing) :for _))",
+        "(sequence (sequence (send 1 -> p) (wait _)))",
+        "(sequence (let [x 1] (sequence (send x -> p) (wait _))))",
+        "(defop s [] -> Unit (nothing) (sequence (send 1 -> p) (wait _)))\n(sequence (s))",
+        "(sequence (send 1 -> p) (match (Calm) ((Calm) (wait 0.0))))",
         "(sequence (stay _ :for 0.0) (send 1 -> p))",
         "(sequence (together (wait _) (do (wait 0.0) (send 1 -> p))))",
         "(sequence (if (< 1 2) (do (wait 0.0) (send 1 -> p)) (wait _)))",
