@@ -151,7 +151,7 @@ Wie [[RASTER-17]] misst die Regel einen `defop` an der Island, die ihn aufruft (
 ```python
 @rule('DRAW-22')
 def target_without_size(facts):
-    if facts.size == () or facts.size is None and not facts.notes.get('outputs'):
+    if size_lacks(facts):
         for node, options in with_target(facts):
             if ':size' in options or ':into' in options or not measured_at_main(node, facts):
                 continue
@@ -226,7 +226,7 @@ def probes_of(v):
 def empty_canvas(size, kinds, depth, far, blend, record):
     """An empty target with the fields of the value of :fragment, a record of this name or None; with :depth true the field
     depth first, and a value without a name in the field color (DRAW-48)."""
-    texels = range(size[0] * size[1])
+    texels = range(texels_in(size))
     if depth:
         kinds = {'color' if name is None else name: kind for name, kind in kinds.items()}
     order = None if list(kinds) == [None] else ('depth',) * depth + tuple(kinds)

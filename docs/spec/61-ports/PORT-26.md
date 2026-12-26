@@ -92,8 +92,8 @@ def read_control(turn, name, init, env, run, reader):
 def control_start(turn, name, init, default, env, run):
     """The start value of a reader of a control: its :init, which has the type of the :default (PORT-43), else that."""
     if init is not None:
-        return evaluate(init, env, run)
-    return None if default is None else once(turn.islands, default, turn)
+        return as_start(evaluate(init, env, run))
+    return None if default is None else as_start(once(turn.islands, default, turn))
 
 
 def once(islands, node, turn):

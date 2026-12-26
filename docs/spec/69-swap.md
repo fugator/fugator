@@ -1034,23 +1034,25 @@ def functions_at(p, side, seen=()):
         return at(place_beside(p, bound_expression(node, facts).path))
     found = [p + (AT,) + defop.path for use, defop in bare_operator_names(facts) if use.path == q]
     found += [body for use, body in instances_taken(p, side.program) if use.path == q and not is_call(use)]
-    for call, defop in operator_calls(facts):
-        if call.path == q:                                         # what the call gives
-            found += at(p + (AT,) + defop.items[-1].path)
-        for b, given in params_given(call, defop, facts) if outer and call.path == written(outer) else ():
-            if any(u.path == q and u.binding is b for u in facts.uses):        # what it gives its parameter
-                found += at(place_beside(p if lies_in(given.path, defop.path) else outer, given.path))
     for call, head in facts.notes.get('calls', []):
-        if call.path == q and head.binding not in [own for d, own in facts.notes.get('defops', [])]:
-            found += [f for fn, owner in facts.notes.get('fns', []) if let_binding(fn.path, facts) is head.binding for f in at(place_beside(p, fn.items[-1].path))]
-            found += [f for e in call.items[1:] for find in GIVES_BACK if find(e.path, facts) is call for f in at(place_beside(p, e.path))]
+        form, name = meant_by(head, facts), uses_behind(head, facts)[-1]
+        its = call.path if name is head else name.path             # where the types of a method are known: at the call, or at its bare name
+        forms = [form] if form is not None else [side.nodes[written(b)] for use, b in instances_taken(place_beside(p, its), side.program) if use.path == its]
+        for form in forms if call.path == q else ():               # what the call gives
+            found += at((place_beside(p, ()) if form.items[0].text == 'fn' else p + (AT,)) + form.items[-1].path)
+        for b, given in [pair for form in forms for pair in params_given(call, form, facts)] if outer and call.path == written(outer) else ():
+            if any(u.path == q and u.binding is b for u in facts.uses):        # what it gives its parameter
+                found += at(place_beside(p if lies_in(given.path, b.place) else outer, given.path))
+        found += [f for e in call.items[1:] if call.path == q for find in GIVES_BACK if find(e.path, facts) is call for f in at(place_beside(p, e.path))]
     return found
 
 
-def params_given(call, defop, facts):
-    """Each parameter of the defop with what the call gives it, or with its default."""
-    given = {p.items[0].text: p.items[3] for word, p in param_parts(defop_parts(defop)[1])[1] if len(p.items) == 4} | dict(passed(call, defop))
-    return [(b, given[b.name]) for b in facts.bindings if b.place == defop.path and b.name in given]
+def params_given(call, form, facts):
+    """Each parameter of the defop or the method with what the call gives it, or with its default."""
+    named = param_parts(defop_parts(form)[1])[1] if form.items[0].text == 'defop' else []
+    given = {p.items[0].text: p.items[3] for word, p in named if len(p.items) == 4}
+    given |= {b.name: a for a in call.items[1:] for b in parameters_given(a.path, facts)[1] if b.place == form.path}
+    return [(b, given[b.name]) for b in facts.bindings if b.place == form.path and b.name in given]
 
 
 def code_at(places, side, read=lambda node, body: node):
@@ -1062,7 +1064,7 @@ def code_at(places, side, read=lambda node, body: node):
     def calls(p):
         here = [place_beside(p, q) for q in side.nodes if lies_in(q, written(p))]
         return ([(written(q), f) for q in here for f in functions_at(q, side) if written(f) != written(q) and is_called(written(q), facts)]
-                + [(call.path, f) for call, defop in operator_calls(facts) if lies_in(call.path, written(p)) for b, e in params_given(call, defop, facts)
+                + [(call.path, f) for call, defop in named_calls(facts) if lies_in(call.path, written(p)) for b, e in params_given(call, defop, facts)
                    if lies_in(e.path, defop.path) and calls_it(b, facts) for f in functions_at(place_beside(p, call.path) + (AT,) + e.path, side)]
                 + [(call.path, place_beside(p, call.path) + (AT,) + defop.path) for call, defop in operator_calls(facts) if lies_in(call.path, written(p))]
                 + [(use.path, place) for use, place in instances_taken(p, side.program) if is_call(use)])
@@ -1215,11 +1217,14 @@ def swap(s, trees, confirm):
     """The swap to the program after the tick of main that the line names."""
     a, b, heads = side_of(s.islands.trees), side_of(trees), s.islands.heads
     sent_typed(s, trees)
-    new = begin(trees, s.islands.kept, DISPLAY.begins(s.done['main']))
+    now = DISPLAY.begins(s.done['main'])
+    new = begin(trees, s.islands.kept, now)
     new.size = s.size
     gone = {port for port, typ in port_types(s.islands.trees).items() if not typ.startswith('(Events')} - port_types(trees).keys()
-    new.islands.letters = {port: letters for port, letters in s.islands.letters.items() if port not in gone}
-    new.islands.arrivals, new.islands.saves = s.islands.arrivals, s.islands.saves
+    new.islands.letters, new.islands.went = [{port: v for port, v in held.items() if port not in gone}
+                                             for held in (s.islands.letters, s.islands.went)]
+    new.islands.saves = s.islands.saves
+    new.islands.earlier = {n: (turn_of(s.islands, n, k, None), new.done[n], now) for n, k in s.done.items() if n in new.done}
     lost, bare = False, Run({}, {}, size=s.size)
     for name, cells in s.cells.items():
         state = {c: v for c, v in cells.items() if not computed_anew(c, a) and not without_state(c, a)}
@@ -1255,7 +1260,7 @@ def swap(s, trees, confirm):
             if out_of_reach(there, b):
                 lost = lost or cell not in light
                 continue
-            new.cells[name][there] = value
+            value = new.cells[name][there] = GUARD['swapped'](there, value, new.islands.heads.get(name), trees)
             waits = sizes_before(value, cell, there, top, s.islands.resized.get(name, {}).get(cell, ()), bare)
             if waits:
                 new.islands.resized.setdefault(name, {})[there] = waits
@@ -1490,6 +1495,32 @@ Ein Name, den kein `prev` und kein `readback` liest, ist keine Zelle ([[SWAP-12]
 (for-each [r [(generate (rel 1.0) (fn [p] 2.0))]] r)
 ```
 
+Liest eine Island dieselben Events an zwei Stellen mit verschiedenem `:offset` und nach dem Swap ohne eines, hält das Modell am Kasten `offsets` an; ändert der Swap daran nichts, liest jede Stelle weiter, was ihr zusteht:
+
+```fuga clean open=offsets ticks=5
+(defisland s :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(defisland k :tick 480 :block 4 :out [(m Int :init 0)]
+  (let [c (+ (prev c 0) (+ (count (port s e :offset 16)) (count (port s e :offset 0))))] (send c -> m)))
+(port k m)
+;; === swap 3
+(defisland s :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(defisland k :tick 60 :out [(m Int :init 0)]
+  (let [c (+ (prev c 0) (+ (count (port s e)) (count (port s e))))] (send c -> m)))
+(port k m)
+```
+
+```fuga clean value=0,1,2,4,6,8
+(defisland s :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(defisland k :tick 480 :block 4 :out [(m Int :init 0)]
+  (let [c (+ (prev c 0) (+ (count (port s e :offset 16)) (count (port s e :offset 0))))] (send c -> m)))
+(port k m)
+;; === swap 3
+(defisland s :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(defisland k :tick 480 :block 4 :out [(m Int :init 0)]
+  (let [c (+ (prev c 0) (+ (count (port s e :offset 16)) (count (port s e :offset 0))))] (send c -> m)))
+(port k m)
+```
+
 ## Was ein Swap ändert
 
 ![[SWAP-15]]
@@ -1497,6 +1528,8 @@ Ein Name, den kein `prev` und kein `readback` liest, ist keine Zelle ([[SWAP-12]
 ![[SWAP-16]]
 
 ![[SWAP-17]]
+
+![[SWAP-68]]
 
 ## Was das Modell weglässt
 
@@ -1511,6 +1544,9 @@ Ein Name, den kein `prev` und kein `readback` liest, ist keine Zelle ([[SWAP-12]
 
 > [!missing] shapes
 > Ein Typ, der sich ändert: was E17 über verträgliche Typen, `Migrate` und Felder mit `:was` sagt, und eine Zelle, deren Typ ein Loch offen lässt; `ne-abschluss.md` 6.1a F4 friert sie ein ([[SWAP-11]]). Das Modell hält an, wo eine Zelle oder der Port einer Nachricht, die schon gesendet ist, auch ein Control, in der neuen Fassung einen anderen Typ hat oder wo die neue Fassung die Definition eines Records oder Enums ändert, den ihr Typ nennt. Ebenso, wo ein Swap die Kapazität oder das `:overflow` eines Pools ändern kann und nicht zu sehen ist, wie: wo er an den `pool` etwas ändert, aus denen der Pool kommen kann, und diese verschiedene Kapazitäten oder verschiedenes `:overflow` haben ([[SWAP-33]]), wo der Weg zu ihr weiter führt, als das Modell ihn verfolgt, und wo er in einer Liste, einer Map, einem Paar oder einem Enum steht oder ein `retain` ihn hält ([[SWAP-28]]). Bekommt ein Pool mit `:init` neue Plätze, hält es auch an, wo kein `prev` die Zelle liest, wo ein Ablauf sie hält, wo ein `prev`, das sie liest, nicht mit einem frischen Pool mit ebenso vielen Plätzen beginnt oder das Modell dem Startwert nicht folgt, wo dasselbe `:init` zweimal dasteht und wo ein zweiter Swap es ändert, bevor jemand die Plätze liest ([[SWAP-32]]).
+
+> [!missing] offsets
+> Welche Stelle der neuen Fassung welche Stelle der alten ist, an der eine Island Events mit `:offset` liest ([[ISLAND-33]]). Hat eine Island der alten Fassung dieselben Events an mehreren Stellen mit verschiedenem `:offset` gelesen und liest die neue sie mit keinem davon, weiß das Modell nicht, welche Events sie schon hat, und hält an.
 
 > [!missing] probation
 > Die Bewährungszeit, das Zurücknehmen eines Swaps, der Rückfall, Nachzügler und die Ablage, aus der ein Zweig zurückkommt (kern 7 Nr. 19, N19, E16 Regel 6). Im Modell gilt ein Swap, sobald er nicht abgelehnt ist, und nichts wird nachgespielt ([[STORE-27]]). Was ein bestätigter Swap verworfen hat, bringt kein späterer zurück, auch keiner zu einem früheren Text: weder eine Zelle noch den Platz eines Pools ([[SWAP-32]]).

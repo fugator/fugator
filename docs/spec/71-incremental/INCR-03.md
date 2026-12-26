@@ -14,17 +14,24 @@ implementation: "kein eigener Code: Ein Aufruf rechnet seine Argumente, bevor di
 
 NE 5.2b Regel 2, wie `kern.md` 7 Nr. 13 ihn nach dem Semikolon zitiert, ohne die Klammer mit der Quelle am Ende, wie bei [[PREV-01]] ([[ADR-0085]], Z1). Die erste Hälfte des Satzes, „Eine Form braucht ihre Bedingung und nur den Zweig oder Körper, der läuft“, trägt [[IF-02]] (Z3).
 
-`eins` liest sein Argument nicht, braucht es aber; dessen Wert ist nicht endlich:
+`eins` liest sein Argument nicht, braucht es aber; scheitert es, läuft er nicht ([[FAIL-03]]):
 
-```fuga clean open=non-finite
+```fuga clean value=_
 (defop eins [(x Float)] -> Int 1)
-(eins (* 340282346638528859811704183484516925440.0 2.0))
+(eins (raise "x"))
 ```
 
 Über einen Namen ebenso: Wer ihn einem Operator gibt, braucht ihn.
 
-```fuga clean open=non-finite
+```fuga clean value=_
 (defop eins [(x Float)] -> Int 1)
-(let [x (* 340282346638528859811704183484516925440.0 2.0)]
+(let [x (raise "x")]
   (eins x))
+```
+
+Unendlich ist ein Wert und kein Scheitern ([[NUM-23]]):
+
+```fuga clean value=1
+(defop eins [(x Float)] -> Int 1)
+(eins (* 340282346638528859811704183484516925440.0 2.0))
 ```

@@ -50,5 +50,5 @@ def else_value(trees, name):
     env = Env({}, {})
     for define in DEFINED:
         define(trees, env)
-    return evaluate(option(read_parts(declarations(trees)[name], 1)[1], ':else'), env, Run({}, {}, types=types_of(trees)))
+    return as_start(evaluate(option(read_parts(declarations(trees)[name], 1)[1], ':else'), env, Run({}, {}, types=types_of(trees))))
 ```

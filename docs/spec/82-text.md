@@ -15,15 +15,25 @@ needs:
 
 Das Kapitel bringt aus dem Paket „Text und Daten“ ([[ADR-0112]]), was aus Werten Text macht (`str`, `format`), was an einem Text rechnet (`upper`, `lower`, `trim`, `join`, `split`, `starts-with?`, `chars`, `graphemes`, `drop-last-grapheme`), was aus einem Text eine Zahl liest (`parse-int`, `parse-float`), und wann zwei Texte gleich sind und welcher vorn steht. Paare, Maps und Listen stehen in [[85-data]]; die ersten fünf Regeln gelten für beide Kapitel.
 
-Ein Name dieses Kapitels ist ein Name wie die aus [[73-library]]: Bindet ein `let` oder ein Parameter ihn, ist der Aufruf der Aufruf ihres Werts ([[LET-08]]); nimmt er eine andere Zahl von Argumenten, als seine Regel sagt, ist es `E-AUFRUF-01` ([[DEFOP-34]]). Einen Text zu bauen oder zu durchsuchen ist nie klein ([[INCR-07]], [[INCR-15]]): Er bleibt stehen, solange seine Eingänge gleich sind.
+Ein Name dieses Kapitels ist ein Name wie die aus [[73-library]]: Bindet ein `let` oder ein Parameter ihn, ist der Aufruf der Aufruf ihres Werts ([[LET-08]]); nimmt er eine andere Zahl von Argumenten, als seine Regel sagt, ist es `E-AUFRUF-01` ([[DEFOP-34]]). Einen Text zu bauen oder zu durchsuchen ist nie klein ([[INCR-07]], [[INCR-15]]): Er bleibt stehen, solange seine Eingänge gleich sind. Das gilt auch für `format-time`, `parse-time`, `parse-date` und `parse-wall-time` ([[TIME-44]], [[TIME-42]]).
 
 ```python
 LOOPS.extend(('str', 'format', 'upper', 'trim', 'join', 'split', 'parse-int', 'parse-float', 'graphemes', 'drop-last-grapheme', 'chars',
-              'starts-with?', 'lower'))
+              'starts-with?', 'lower', 'format-time', 'parse-time', 'parse-date', 'parse-wall-time'))       # the last four: chapter 74
 ```
 
 ```fuga clean value=["ANNA"|"BEN"]
 (for-each [n ["Anna" "Ben"] :key n] (upper n))
+```
+
+```pycon
+>>> report('(let [n (+ (prev n 0) 1) z (if (< n 3) 18:30 18:31)] (format-time z "HH:mm"))')
+L S L S  (format-time z "HH:mm")
+>>> for text in ('(parse-time "18:30")', '(parse-date "2026-12-24")', '(parse-wall-time "2026-12-24T18:30:00Z")'):
+...     report(text + '\n;; @ 0 wall-clock 2026-12-24T18:00:00Z')
+L S S S  (parse-time "18:30")
+L S S S  (parse-date "2026-12-24")
+L S S S  (parse-wall-time "2026-12-24T18:30:00Z")
 ```
 
 ## Was für alle Operatoren gilt

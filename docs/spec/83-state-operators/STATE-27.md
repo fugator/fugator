@@ -56,3 +56,11 @@ Am Ziel wird nicht gemischt, also auch keine Instanz gefragt; diese hier teilte 
 (let [s (smooth (Stufe :n 1.0) 0.1)]
   s.n)
 ```
+
+Auch hier ist das Ergebnis der vorigen Aktivierung das letzte endliche ([[STATE-43]]):
+
+```fuga clean value=0.800000011920929,NaN,0.800000011920929
+(let [t (+ (prev t 0) 1)
+      x (if (= t 2) (/ 0.0 0.0) 0.8)]
+  (smooth x 0.1))
+```

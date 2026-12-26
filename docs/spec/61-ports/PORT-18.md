@@ -83,7 +83,7 @@ def no_such_output(facts):
     heads = island_heads(facts.top)
     for node in facts.notes.get('port-reads', []):
         (q, n), pairs = read_parts(node, 2)
-        if (q.text in heads or q.text in ('main', 'show')) and output_of(heads, q.text, n.text) is None and not from_show_outside(q.text, node, n.text, facts):
+        if (q.text in heads or q.text in ('main', 'show')) and output_there(heads, q.text, n.text, facts) is None and not from_show_outside(q.text, node, n.text, facts):
             yield Finding('E-PORT-03', node.line, f'die Island {q.text} hat keinen Ausgang {n.text}')
     for node in facts.notes.get('control-reads', []):
         (c,), pairs = read_parts(node, 1)

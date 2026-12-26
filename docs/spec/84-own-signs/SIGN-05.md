@@ -411,6 +411,47 @@ Eine `Float` und ein `Meter` zugleich ist es aber nie ([[TYPE-35]]), und ein `=`
     true))
 ```
 
+Was ein eigenes Zeichen gibt, sagt seine Definition, auch bevor der Prüfer die Argumente kennt. Gibt es einen `Meter`, ist das keine Funktion, und falsch ist nur der Zweig daneben ([[TYPE-25]]):
+
+```fuga finding=E-TYP-09@4 unfinished=3
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter)] -> Meter a)
+(if true (+ _ (Meter :wert 1.0))
+  (fn [x] 1))
+```
+
+Gibt es eine Funktion, ist der Aufruf auch dort richtig, wo nur eine Funktion stehen darf, zwischen zwei Werten und vor einem:
+
+```fuga clean
+(defrecord Gerade (steigung Float))
+(defop + [(a Gerade) (b Gerade)] -> (Fn [Float] Float)
+  (fn [x] (* x (+ a.steigung b.steigung))))
+(defop bei-zwei [(f (Fn [Float] Float))] -> Float (f 2.0))
+(let [summe (fn [a b] (bei-zwei (+ a b)))]
+  1)
+```
+
+```fuga clean
+(defrecord Gerade (steigung Float))
+(defop - [(a Gerade)] -> (Fn [Float] Float)
+  (fn [x] (- 0.0 (* x a.steigung))))
+(defop bei-zwei [(f (Fn [Float] Float))] -> Float (f 2.0))
+(let [minus (fn [a] (bei-zwei (- a)))]
+  1)
+```
+
+Ebenso, wenn erst das Loch sagt, welche von zwei Definitionen gemeint ist:
+
+```fuga clean unfinished=7
+(defrecord Gerade (steigung Float))
+(defop + [(a Gerade) (b (List Int))] -> (Fn [Float] Float)
+  (fn [x] x))
+(defop + [(a Gerade) (b (List Bool))] -> (Fn [Float] Float)
+  (fn [x] (- 0.0 x)))
+(defop bei-zwei [(f (Fn [Float] Float))] -> Float (f 2.0))
+(bei-zwei (+ (Gerade :steigung 1.0) [_]))
+```
+
 Mit `:gpu` am Zeichen hält das Modell an, wie an jedem `defop` damit (Kasten `options` in [[52-defop]]), und meldet am Aufruf nichts:
 
 ```fuga clean open=options
@@ -513,6 +554,7 @@ def own_call(head, args, node, t):
         return no_sign(head, args, node, t)
     expect_float(head, args, node, t)
     out = t.var(node.line, left=WAITS)
+    out.valued = not any(has_function(sig.result) for sig in own_signatures(head, len(args), t))
     t.facts.notes.setdefault('own-waits', []).append((args, out))
 
     def check():

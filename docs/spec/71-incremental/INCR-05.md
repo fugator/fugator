@@ -15,14 +15,14 @@ implementation: "kein eigener Code: Es folgt aus [[INCR-01]] und [[INCR-03]]"
 Der letzte Satz von kern 7 Nr. 13, wörtlich ([[ADR-0085]]). Im `let` braucht nur der Zweig, der nicht läuft, `x`:
 
 ```fuga clean value=0.0,0.0,0.0,0.0
-(let [x (* 340282346638528859811704183484516925440.0 2.0)]
+(let [x (raise "x")]
   (if false x 0.0))
 ```
 
-Herausgezogen in einen Operator wird `x` ein Argument, und das Modell rechnet es und hält an:
+Herausgezogen in einen Operator wird `x` ein Argument und immer gerechnet; scheitert es, läuft er nicht ([[FAIL-03]]):
 
-```fuga clean open=non-finite
+```fuga clean value=_
 (defop wahl [(x Float) (c Bool)] -> Float
   (if c x 0.0))
-(wahl (* 340282346638528859811704183484516925440.0 2.0) false)
+(wahl (raise "x") false)
 ```
