@@ -301,14 +301,18 @@ def kept(node, taken):
     return unique_refs(node, taken) | targets(node) | ({(2,)} if head == 'port' else set())
 
 
+OWN_WORDS = {}            # head of a declaration -> function(tree): the places in it of words of its own, and of those that name an island or a declaration (99-cues)
+
+
 def names_itself(tree):
     """The places on the top level where a declaration names itself, its entries, and a Venue or a Timeline what stands in
     it; the words there, such as Output and Key, are its own, whatever the module calls so."""
     if not is_declaration(tree):
         return set()
     parts = [(i, x) for i, x in enumerate(tree.items) if tree.items[0].text in ('Venue', 'Timeline') and is_declaration(x)]
+    own, named = OWN_WORDS.get(tree.items[0].text, lambda tree: (set(), set()))(tree)
     return {(1,)} | {(i, j, 0) for i, j, e in island_entries(tree)} | {(i, k) for i, x in parts for k in (0, 1)} \
-        | {(i, k, 0) for i, x in parts for k, y in enumerate(x.items) if is_declaration(y)}
+        | {(i, k, 0) for i, x in parts for k, y in enumerate(x.items) if is_declaration(y)} | own | named
 
 
 def island_entries(node):
@@ -339,6 +343,8 @@ def unique_refs(node, taken=()):
         return {(i + 1,) for i, (x, y) in enumerate(zip(node.items, node.items[1:])) if text_of(x) == ASKS_BEHIND[head] and is_name(y)}
     if head in ASKS:
         return {(2,) if is_form(node, 'port') and [text_of(x) for x in node.items[1:2]] == ['show'] else (1,)}
+    if is_call(node) and node.items[0].text in OWN_WORDS:
+        return OWN_WORDS[node.items[0].text](node)[1]
     return named_after(node, ':from', ':to') if is_form(node, 'defisland') else set()
 
 
@@ -664,7 +670,7 @@ def names_unique(place, facts):
     a head that something binds there it does not (LET-08), nor in brackets that are no call (no_calls)."""
     if any(n.path + (1,) == place for n in facts.notes.get('file-reads', [])):
         return True
-    above = [(node_at(facts, place[:-d]), place[-d:]) for d in (1, 3) if len(place) > d]
+    above = [(node_at(facts, place[:-d]), place[-d:]) for d in (1, 2, 3, 4) if len(place) > d]
     bound = {u.path[:-1] for u in facts.uses if u.binding is not None and u.path[-1:] == (0,)}
     no_call = lambda path: any(path[-d:] in no_calls(node_at(facts, path[:-d])) for d in (1, 2) if len(path) > d and path[:-d] not in bound)
     return any(p in unique_refs(node) | from_show(node) | targets(node) for node, p in above if node.path not in bound and not no_call(node.path))

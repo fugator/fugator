@@ -64,6 +64,14 @@ Ein `prev` ohne Startwert bleibt Zustand. Dass ein `fn` keinen eigenen haben dar
   (f 1))
 ```
 
+War der Wert davor keine endliche Zahl, liest `prev` den, den die Zelle zuletzt angenommen hat ([[FINITE-05]]). `x` ist hier 1.0, NaN, 3.0, 4.0:
+
+```fuga clean value=0.0,1.0,1.0,3.0
+(let [t (+ (prev t 0) 1)
+      x (if (= t 2) (/ 0.0 0.0) (float t))]
+  (prev x 0.0))
+```
+
 ## Modell
 
 Der Prüfer schreibt zu jedem `prev` auf, worauf es zurückblickt, mit welchem Startwert und wo es steht. Ebenso schreibt er ein `readback` auf, mit seinem Kopf ([[GPU-54]]); ohne Startwert ist es nicht `E-ZUSTAND-02`, sondern `E-GPU-13` ([[GPU-49]]).

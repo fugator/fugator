@@ -201,9 +201,8 @@ def led_to(use, facts):
             if m.items[0].text == b.name and all(may(use, m, facts) for may in TAKES)]
 
 
-def in_circle(env):
+def forms_in_circle(facts):
     """The places of the defops and of the methods that lie in a circle of calls."""
-    facts = gather(env.values[PROGRAM])
     leads = [(use.path, form.path) for use in facts.uses + mixes(facts) for form in led_to(use, facts)]
     circle = set()
     for place in {form for use, form in leads}:
@@ -216,6 +215,11 @@ def in_circle(env):
         if place in seen:
             circle.add(place)
     return circle
+
+
+def in_circle(env):
+    """The same, asked by the run."""
+    return forms_in_circle(gather(env.values[PROGRAM]))
 
 
 def calls_in_circle(calls, env):

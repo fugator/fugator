@@ -27,6 +27,19 @@ Traceback (most recent call last):
 NotModelled: library: readback in Zeile 1 gibt ein Image aus 2x1[0.5;4.5]
 ```
 
+Auch ein `:scale`, das NaN ist, bleibt von einem Tick zum nächsten dasselbe; ein Texel bleibt ([[RASTER-94]]). Das Modell merkt sich nur, wie es aussah, denn eine Zahl, die nicht endlich ist, überdauert keinen Tick ([[ZS-32]]):
+
+```pycon
+>>> trees = read('(readback (generate (rel 1.0) (fn [p] (- (* 8.0 p.uv.x) 1.5))) 0.0 :scale (/ 0.0 0.0))')
+>>> stays = tick(trees, {}, size=(4, 2))[1]
+>>> [v for (place, name), v in stays.items() if name == (READBACK, ':scale', 1)]
+['NaN']
+>>> run_ticks(trees, 2, size=(4, 2))
+Traceback (most recent call last):
+    ...
+NotModelled: library: readback in Zeile 1 gibt ein Image aus 1x1[2.5]
+```
+
 Bei einem Viertel mischt jeder Texel vier von sechzehn, nicht den Mittelwert aller; von den acht Spalten `0.0` bis `7.0` liest er die beiden um seine Mitte:
 
 ```pycon

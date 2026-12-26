@@ -204,7 +204,7 @@ def field_on_the_gpu(facts):
     """A field path in a GPU body whose field holds a collection."""
     t = typing(facts)
     bodies = gpu_bodies(facts)
-    bounded = {n.items[1].path for n in facts.notes.get('operations', []) if n.items[0].text == 'bounded' if len(n.items) == 3}
+    bounded = bounded_lists(facts)
     lines = set()
     for path, typ in t.types.items():
         node = node_at(facts, path)

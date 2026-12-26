@@ -32,4 +32,4 @@ Ein Teiler, der auf null fällt, hält das Programm nicht an. Hier zählt `n` vo
   (/ 12 n))
 ```
 
-Mit zwei `Float` gilt die Regel nicht: `(/ 1.0 0.0)` ergibt Unendlich ([[NUM-11]]), und das kennt das Modell noch nicht (Kasten `non-finite`).
+Mit zwei `Float` gilt die Regel nicht: `(/ 1.0 0.0)` ergibt Unendlich ([[NUM-22]]).

@@ -70,6 +70,13 @@ Die Form braucht ihre Bedingung bei jeder Aktivierung, auch bei der ersten, und 
 (every-when 1 2)
 ```
 
+Gibt der Körper in einem Tick eine Zahl, die nicht endlich ist, zeigt die Form sie in diesem Tick, und danach hält sie den letzten endlichen Wert ([[FINITE-05]]):
+
+```fuga clean value=5.0,NaN,5.0,5.0
+(let [t (+ (prev t 0) 1)]
+  (every-when (= t 2) (if (= t 2) (/ 0.0 0.0) 5.0)))
+```
+
 ## Modell
 
 Die Bedingung rechnet `eval_every_when`, alles Übrige `run_slower`, das auch `(every n k)` rechnet ([[44-every-when]]). Der gehaltene Wert liegt in einer Zelle am Ort der Form; E16 Regel 1 zählt ihn zu den Zellen. Ist die Zelle leer, ist es die erste Aktivierung ([[EVERY-05]]). Löst ein `reset-when` um die Form in diesem Tick aus, fehlt die Zelle ([[RESET-02]]), und der Körper läuft ([[EVERY-06]]). Bevor er läuft, erfahren es die Funktionen in `RUNNING` ([[44-every-when]]). Die Zeit seit dem letzten Lauf hält eine zweite Zelle am selben Ort ([[EVERY-07]]).
@@ -89,16 +96,14 @@ def run_slower(node, c, env, run):
     """The body runs where the condition c is true or the activation is the first; otherwise the cell gives its value."""
     condition, body = every_when_parts(node)
     cell = (node.path, None)
-    due = c or cell not in run.cells
+    due = c or nothing_held(run.cells.get(cell))
     runs = due or any(f(node, run) for f in FORCED)      # once after a swap (EVERY-16)
     waited(node, run, runs, due)                         # what tick-dt is in the body (EVERY-07)
     if not runs:
-        return run.cells[cell]
+        return from_cell(run.cells[cell])
     for note in RUNNING:
         note(node, run)
-    value = evaluate_body(body, env, run)
-    run.fresh[cell] = value
-    return value
+    return kept_in(cell, evaluate_body(body, env, run), run)
 ```
 
 Hat der Körper mehrere Ausdrücke ([[LET-05]]), laufen alle nur, wenn er läuft: Im zweiten Tick sendet er nichts und hält den Wert 1. Die Sitzung rechnet ohne den Prüfer:

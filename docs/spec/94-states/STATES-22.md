@@ -70,6 +70,12 @@ def behind_when(node, states):
                                       for line in group.lines if ':when' in line.behind)
 
 
+def still_states(node, facts):
+    """May a hole still become the states whose time this names: it is one, or a let binds this name to one (FIND-17)?"""
+    b = next((u.binding for u in facts.uses if u.path == node.path), None)
+    return is_blank(node) or b is not None and is_blank(let_value(b, facts))
+
+
 @rule('STATES-22')
 def time_of_no_state(facts):
     around = sorted(facts.notes.get('states', []), key=lambda s: -len(s.path))
@@ -78,6 +84,6 @@ def time_of_no_state(facts):
             continue
         unknown = any(u.path == node.items[-1].path and u.binding is None for u in facts.uses)
         if (not behind_when(node, next((s for s in around if lies_in(node.path, s.path)), None)) if len(node.items) == 1
-                else not unknown and (len(node.items) > 2 or named_states(node, facts) is None)):
+                else not unknown and (len(node.items) > 2 or named_states(node, facts) is None and not still_states(node.items[1], facts))):
             yield Finding('E-AUTOMAT-01', node.line, f'{text_of(node)}: hier gibt es keinen Zustand, dessen Zeit gemeint sein kann')
 ```

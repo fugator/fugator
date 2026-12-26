@@ -155,6 +155,8 @@ def declared_type(node, t):
         if has_function(seen(typ, t)):
             leave_open(t.facts, 'signatures', f'das Control in Zeile {node.line} hat einen Funktionstyp')
             typ = ANY
+        elif is_blank(bounds):
+            t.holes.append(typ)                           # the bounds that come there may make the number a Float (FIND-17)
         elif default is not None:
             fixed_alone(typ, node.path, f'der :default {text_of(default)}', t, before)
         types[node.path] = typ

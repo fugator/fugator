@@ -35,5 +35,6 @@ fixed_name('exp', (FLOAT,), FLOAT)
 @form('exp')
 def eval_exp(node, env, run):
     (x,) = library_values(node, env, run)
-    return exactly_rounded('exp', lambda one: e_to(fixed(x, one), one))
+    known = beyond('exp', (x,))
+    return exactly_rounded(lambda one: e_to(fixed(x, one), one)) if known is None else known
 ```

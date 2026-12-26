@@ -84,6 +84,22 @@ Ebenso über den Parameter einer Funktion, die der Körper aufruft, und über ei
   (every-when (= (mod t 2) 0) (ap (fn [c] (reset-when c t)) (= t 3))))
 ```
 
+Ein zweiter Name für den Operator ändert nichts ([[FN-05]]), und eine Methode zählt wie er:
+
+```fuga finding=W-HINWEIS-14@4 value=1,2,2,4
+(defop ap [(k (Fn [Bool] Int)) (x Bool)] -> Int (k x))
+(let [t (+ (prev t 0) 1)
+      z ap]
+  (every-when (= (mod t 2) 0) (z (fn [c] (reset-when c t)) (= t 3))))
+```
+
+```fuga finding=W-HINWEIS-14@4 value=1,2,2,4
+(definterface Ap [t] (ap [(k (Fn [t] Int)) (x t)] -> Int))
+(instance Ap Bool (ap [k x] (k x)))
+(let [t (+ (prev t 0) 1)]
+  (every-when (= (mod t 2) 0) (ap (fn [c] (reset-when c t)) (= t 3))))
+```
+
 Ebenso über eine Funktion, die einer Funktion übergeben wird:
 
 ```fuga finding=W-HINWEIS-14@2 value=0,1,1,3,3,5,5,7
