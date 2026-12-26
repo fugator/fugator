@@ -498,7 +498,7 @@ Es zählt jeder Aufruf im GPU-Körper für sich; was ein Aufruf auf der CPU in d
        (summe a)))))
 ```
 
-Weiß der Prüfer von einem Aufruf nicht, welche Liste er übergibt, bleibt der Fehler eines anderen stehen, gleich in welcher Reihenfolge sie kommen. Hier übergibt der innere Aufruf eine Liste ohne feste Länge und der äußere, was die Methode `hell` gibt:
+Weiß der Prüfer von einem Aufruf nicht, welche Liste er übergibt, bleibt der Fehler eines anderen stehen, gleich in welcher Reihenfolge sie kommen. Hier übergibt ein Aufruf eine Liste ohne feste Länge und der andere, was die Methode `hell` gibt:
 
 ```fuga finding=E-GPU-04@3
 (definterface Hell [t] (hell [(x t)] -> t))
@@ -574,7 +574,7 @@ Und es gilt, wenn eine Funktion ihre Liste erst weitergibt, hier durch ein `if`:
     (g m)))))
 ```
 
-Kommt eine Liste auf zwei Wegen, muss sie auf beiden eine feste Länge haben:
+Kommt eine Liste auf zwei Wegen, muss auf beiden eine `Seq` ankommen ([[COLL-69]]). Hier ist der eine Weg `[5 6]`, das ein Aufruf übergibt:
 
 ```fuga finding=E-GPU-04@2
 (defop mk [(xs (List Int))] -> (Volume Int) (let [ys (if true xs (range 2))]
@@ -694,20 +694,20 @@ def entry(way, facts):
 
 
 def asked(ask, things):
-    """What this says of each of these things, and each of which the model does not know it, with its stop."""
+    """What this says of each of these things, and the stops at those of which the model does not know it."""
     said, stops = [], []
     for thing in things:
         try:
             said.append(ask(thing))
         except Unspecified as stop:
-            stops.append((thing, stop))
+            stops.append(stop)
     return said, stops
 
 
-def lines_unbounded(node, facts):
+def lines_unbounded(node, facts, unknown):
     """Where a list that need not be a Seq arrives at this expression in a GPU body (COLL-69): its own line in the body itself,
     else the line of each call in a GPU body on a way to it. The model stops where that hangs on what the checker does not
-    follow."""
+    follow; of the calls, unknown takes these stops, and the lines of the others stand (FIND-02)."""
     found, inside = following(facts), [place for place in bodies_only(facts) if lies_in(node.path, place)]
     ways = found.at.get(node.path, {(): UNSEEN})
 
@@ -724,7 +724,7 @@ def lines_unbounded(node, facts):
             return True
         said, stops = asked(seq, longer)
         if stops and all(said):                          # a list that is none for sure counts, whatever the others are
-            raise stops[0][1]
+            raise stops[0]
         return said != [] and all(said)
 
     def line(way):
@@ -734,9 +734,8 @@ def lines_unbounded(node, facts):
     if inside:
         return set() if seq(()) else {node.line}
     said, stops = asked(line, ways)
-    lines = set(said) - {None}
-    facts.undetermined += [str(stop) for way, stop in stops if entry(way, facts) is None or entry(way, facts).line not in lines]    # of these calls nobody knows it, the others stand (FIND-02)
-    return lines
+    unknown += stops
+    return set(said) - {None}
 
 
 def value_matched(node, facts):
@@ -774,9 +773,10 @@ def named_there(name, node, facts):
     return lines_where(lambda typ: getattr(resolved(typ), 'name', '') == name, final_type(node, typing(facts)), node, node, facts)
 
 
-def loose_lists(facts):
+def loose_lists(facts, unknown):
     """The function that gives the lines at which a list of no fixed length stands at a node in a GPU body, however it came
-    there, other than under bounded (COLL-66 to COLL-68)."""
+    there, other than under bounded (COLL-66 to COLL-68). unknown: a list that takes the stops of the calls that the checker
+    does not follow."""
     bodies, t = gpu_bodies(facts), typing(facts)
     bounded = bounded_lists(facts)
 
@@ -784,7 +784,7 @@ def loose_lists(facts):
         kind = collection_kind(node, facts)
         if not named_there('List', node, facts) or node.path in bounded or not kinds_of(node, facts) or fixed_length(node, facts, unknown=math.inf) is not None:
             return set()                                  # also where a hole may be a Seq (TYPE-35)
-        return set(reported(node, bodies)) if kind == 'list' else set() if kind == 'seq' else lines_unbounded(node, facts)
+        return set(reported(node, bodies)) if kind == 'list' else set() if kind == 'seq' else lines_unbounded(node, facts, unknown)
     return loose
 
 
@@ -802,13 +802,15 @@ def not_of_a_part(lines, node, loose, facts):
 def list_on_the_gpu(facts):
     """A list whose length is not fixed, in a GPU body: where it comes into the body or forms there, once. What is made
     there, GPU-29 reports, and a field, GPU-28."""
-    bodies, t, loose = gpu_bodies(facts), typing(facts), loose_lists(facts)
+    bodies, t, unknown = gpu_bodies(facts), typing(facts), []
+    loose = loose_lists(facts, unknown)
     lines = set()
     for node in [node_at(facts, path) for path in t.types if any(lies_in(path, place) for place, line in bodies)]:
         with place(facts):
             here = set() if is_blank(node) or is_field_path(node) or is_made(node, facts) else loose(node)
             if here and not out_of_field(node, facts):
                 lines |= not_of_a_part(here, node, loose, facts)
+    facts.undetermined += dict.fromkeys(map(str, unknown))
     for line in sorted(lines):
         yield Finding('E-GPU-04', line, 'eine Liste wechselnder Länge im GPU-Körper; (bounded liste n)')
     lines = set(met_on_the_gpu(STRING, facts))
