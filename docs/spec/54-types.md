@@ -942,18 +942,22 @@ GIVEN = {}                # name -> the type of a name the language gives and no
 BARE = {}                 # name -> function(node, typing) typing a name the language gives where it stands alone, such as a case of the library (chapter 73)
 LIBRARY_VALUES.append(BARE)
 AT_LAST = []              # functions(typing) that say what is wrong once all types are known (chapter 66)
+LEFT_OPEN_BY = []         # functions(typing) -> the notes with which one more round knows what this one leaves open; none where none would (chapter 61)
 
 
 def typing(facts):
     """The types of the program, once for all rules: (findings, the number literals that are Float). The start value alone
     types a cell (PREV-07); where it names something, its type is known only at the end of a round, and the next round
-    types the program with it, until none changes. The last round is the one that holds."""
+    types the program with it, until none changes; so it is with what a round leaves open that only the next can tell
+    (LEFT_OPEN_BY). The last round is the one that holds."""
     if 'typing' not in facts.notes:
         left, notes = len(facts.undetermined), notes_copy(facts.notes)
         t = one_round(facts, {})
-        for _ in t.cells:                               # a round finds the type of one more start value, or none changes
-            if t.next != t.starts:
+        for _ in [None, *t.cells]:                      # a round finds the types of the outputs or that of one more start value, or none changes
+            more = {} if t.next != t.starts else {key: told for ask in LEFT_OPEN_BY for key, told in ask(t).items()}
+            if t.next != t.starts or more:
                 del facts.undetermined[left:]
+                notes |= more
                 facts.notes = notes_copy(notes)
                 t = one_round(facts, t.next)
         facts.notes['untyped'] = notes                    # for one who types the program anew (HOLE-02)

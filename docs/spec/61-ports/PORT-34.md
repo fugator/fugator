@@ -5,7 +5,7 @@ title: "Der Typ eines Ausgangs von main"
 status: decided
 decisions:
   - "[[ADR-0073]]"
-implementation: "`main_port_type` in [[PORT-35]]: Der Typ eines Ausgangs von `main` ist der des ersten `send` an ihn"
+implementation: "`main_port_type` in [[PORT-35]]: Der Typ eines Ausgangs von `main` ist der des ersten `send` an ihn; `open_outputs` in [[61-ports]] nennt die, deren Typ die `send` allein offen lassen, und `type_read` gibt dort jedem Leser denselben"
 ---
 # PORT-34 Der Typ eines Ausgangs von main
 
@@ -26,6 +26,122 @@ Zwei `send` mit Zahlen, die beide `Float` sein können:
 ```fuga clean value=(),() effects=1.0->p;1.5->p,1.0->p;1.5->p ticks=2
 (send 1 -> p)
 (send 1.5 -> p)
+```
+
+Liefert ein `send` an den Ausgang, was `main` selbst von ihm liest, sagt dieses `send` allein den Typ nicht; er ist dann bei jedem Leser und jedem `send` derselbe, und am `:init` eines Lesers wird er erwartet ([[PORT-43]]). Hier ist er `Int`, und ein `String` passt nicht:
+
+```fuga finding=E-TYP-09@2
+(send (port main z :init 0) -> z)
+(send "a" -> z)
+```
+
+```fuga finding=E-TYP-09@2
+(send (port main z :init 0) -> z)
+(+ "a" (port main z :init 0))
+```
+
+```fuga finding=E-TYP-09@2
+(send (port main z :init 0) -> z)
+(send (port main z :init "a") -> z)
+```
+
+Auch über zwei Ausgänge und durch einen Operator:
+
+```fuga finding=E-TYP-09@2
+(send (port main b :init 0) -> a)
+(send (port main a :init "x") -> b)
+```
+
+```fuga finding=E-TYP-09@3
+(defop f [(x t)] -> t x)
+(send (f (port main p :init 0)) -> p)
+(send (f "a") -> p)
+```
+
+Ein Zahlliteral ohne Punkt ist wie überall ein `Float`, wo der Typ einer ist ([[NUM-08]]), auch am `:init` des Lesers, der sendet:
+
+```fuga clean value=1.0,1.0 effects=0.0->z,0.0->z ticks=2
+(send (port main z :init 0) -> z)
+(+ 1.0 (port main z :init 0))
+```
+
+```fuga clean value=0,0 effects=0->z,0->z ticks=2
+(send (port main z :init 0) -> z)
+(port main z :init 0)
+```
+
+Eine Liste aus dem, was der Ausgang liefert, ist nie vom selben Typ wie dieser:
+
+```fuga finding=E-TYP-06@1
+(send [(port main z :init 0)] -> z)
+```
+
+Fehlt dem Leser sein `:init`, ist das der eine Befund ([[PORT-07]]), auch wenn sonst nichts den Typ festlegt:
+
+```fuga finding=E-PORT-02@1
+(send (port main z) -> z)
+```
+
+Eine leere Liste sagt nur, dass es eine Liste ist. Wovon, legt dann der Leser fest; tut er es auch nicht, fehlt beiden zusammen ein Typ ([[TYPE-13]], [[TYPE-29]]):
+
+```fuga clean open=signatures
+(send [] -> p)
+(port main p :init [2])
+```
+
+```fuga finding=E-TYP-01@1
+(send [] -> p)
+(port main p :init [])
+```
+
+Ein Eingang `:from main` hat denselben Typ:
+
+```fuga finding=E-TYP-09@1
+(defisland a :tick 60 :in [(p Int :from main :init 0)] :out [(n Int :init 0)] (send p -> n))
+(send (port main p :init "a") -> p)
+```
+
+Steht im `send` ein Loch, sagt es den Typ nicht. Dass es einer ist, steht trotzdem fest, und was darum bei keinem Inhalt passt, meldet der Prüfer ([[TYPE-35]]):
+
+```fuga finding=E-TYP-09@3 unfinished=1
+(send _ -> z)
+(let [a (+ 1 (port main z :init 0))]
+  (not (port main z :init 0)))
+```
+
+```fuga finding=E-TYP-06@2,E-TYP-07@2 unfinished=3
+(defisland a :tick 60 :out [(n Int :init 0)]
+  (send (+ (count (port main p :init [2])) (port main p :init 0)) -> n))
+(send _ -> p)
+(port a n)
+```
+
+```fuga finding=E-TYP-07@2 unfinished=3
+(defisland a :tick 60 :out [(n Int :init 0)]
+  (send (+ (fold 0 (port main p :read :all) (fn [s x] (+ s (count x)))) (port main p :init 0)) -> n))
+(send _ -> p)
+(port a n)
+```
+
+```fuga finding=E-TYP-06@1 unfinished=2
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :init [2])) -> n))
+(send (if true 1 _) -> p)
+(port a n)
+```
+
+Ebenso zwei Eingänge, die einen anderen Typ nennen:
+
+```fuga finding=E-TYP-09@2 unfinished=3
+(defisland a :tick 60 :in [(p Int :from main :init 0)] :out [(n Int :init 0)] (send p -> n))
+(defisland b :tick 60 :in [(p String :from main :init "a")] :out [(m String :init "")] (send p -> m))
+(send _ -> p)
+```
+
+Passt alles zusammen, bleibt das Programm ohne Befund:
+
+```fuga clean value=1 ticks=1 unfinished=1
+(send _ -> z)
+(+ 1 (port main z :init 0))
 ```
 
 Senden sie eine Funktion, hält das Modell an wie bei einem Port einer Island mit einem Funktionstyp ([[PORT-17]], Kasten `signatures` in [[20-expressions]]):

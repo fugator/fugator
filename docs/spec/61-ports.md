@@ -76,6 +76,10 @@ def type_read(node, t):
         port = port_type(entry, t)
     elif island == 'show' and not events:
         port = CONTROL_TYPES[0](names[-1].text, t)
+    elif island == 'main' and names[-1].text in t.facts.notes.get('open-outputs', ()):
+        port = output_type(names[-1].text, t.var(node.line), t)
+        if init is None and not events:                   # without an :init the reader has its finding (PORT-07)
+            t.at_end.append(lambda: t.give_up(port))
     if port is None:
         start = ANY if init is None else type_of(init, t)
         return t.hole(node) if open_way else unseen_type((island, names[-1].text), start, events, t)
@@ -106,6 +110,25 @@ def unseen_type(port, start, events, t):
     return Con('Events', (seen,)) if events else seen
 
 
+def output_type(name, got, t):
+    """The type of an output of main, the same for whoever sends to it or reads it (PORT-34): the one that comes first in the
+    round says it."""
+    return t.facts.notes.setdefault('main-port-types', {}).setdefault(name, got)
+
+
+def open_outputs(t):
+    """The outputs of main that somebody reads and whose type the sends leave open, for one delivers what main reads of an
+    output, or a hole stands there: in the next round their readers say it too."""
+    known, sent = t.facts.notes.get('open-outputs', set()), t.facts.notes.get('main-port-types', {})
+    heads = island_heads(t.facts.top)
+    found = known | {n.text for n in read_of_main(t.facts.top) if output_there(heads, 'main', n.text, t.facts)
+                     and any(resolved(part) == ANY for part in parts_of(whole(sent.get(n.text, ANY), t)))}
+    return {'open-outputs': found} if found != known else {}
+
+
+LEFT_OPEN_BY.append(open_outputs)
+
+
 def typed_readers(facts):
     """Does what the checker says depend on the type of what main sends, a trigger fires or merge gives? It types the
     program again with these types: a finding more or less, a stop more, a number literal of another type or another
@@ -115,7 +138,7 @@ def typed_readers(facts):
     sent = first.facts.notes.get('main-port-types', {})
     given = {(island, name): whole(sent[name], first) if island == 'main' else UNIT_TYPE for island, name in reads
              if name in {'main': sent, 'show': heads.triggers}.get(island, ())}
-    given |= {port: None for port in reads if port[0] == 'merge' or port[0] == 'main' and port not in given and output_there(heads, *port, facts)}
+    given |= {port: None for port in reads if port[0] == 'merge'}
     found = differs(first, typed_again(first, {'given-types': given})) if given else []
     if found:
         leave_open(facts, 'signatures', f'an dem Typ dessen, was main sendet, ein Trigger auslöst oder merge gibt, hängt: {min(found)}')
