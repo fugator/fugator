@@ -514,6 +514,23 @@ Weiß der Prüfer von einem Aufruf nicht, welche Liste er übergibt, bleibt der 
 (mk (append [1] [2]) (mk (hell [1]) 1))
 ```
 
+Ist kein Fehler sicher, hält er an:
+
+```fuga clean open=fn-flow
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell (List Int) (hell [x] x))
+(defop mk [(xs (List Int)) (n Int)] -> Int (let [t (generate (vox 2 1 1) (fn [p] (sum xs)))] n))
+(mk (hell [1]) 1)
+```
+
+```fuga clean open=fn-flow
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell (List Int) (hell [x] x))
+(defop summe [(xs (List Int))] -> Int (sum xs))
+(let [a (hell [1])]
+  (generate (vox 2 1 1) (fn [p] (summe a))))
+```
+
 Stehen die Aufrufe selbst im GPU-Körper, hat jeder seinen eigenen Fehler. Den in Zeile 7 meldet der Prüfer, und bei dem in Zeile 6 hält er an:
 
 ```fuga finding=E-GPU-04@7,E-GPU-04@8 open=fn-flow
