@@ -20,10 +20,10 @@ use super::instances::{Callee, Context, Lanes, Types};
 use super::kernel::NO_KERNEL;
 use super::pooled::OnTheDevice;
 use super::{Task, Walk, add, over};
+use crate::Step;
 use crate::column::{Column, Data, Lists, Pools};
 use crate::port::Position;
 use crate::scope::Role;
-use crate::{Events, Step};
 
 /// A `for-each` that has begun and is not computed yet.
 pub(super) struct Each {
@@ -367,6 +367,9 @@ impl<'t> Walk<'t, '_, '_> {
         if self.cells.are_untold(inner) {
             return Err(NO_KERNEL);
         }
+        if on_the_gpu {
+            self.cells.on_the_gpu.insert(inner);
+        }
         let (lanes, new) = self.cells.elements_of(inner, elements_there, active);
         if on_the_device {
             (each.given, each.device) = (given, Some(OnTheDevice::of(new)));
@@ -484,15 +487,7 @@ impl<'t> Walk<'t, '_, '_> {
             _ if units => Data::Unit(vec![(); active.len()]),
             (Some(pools), _) => Data::Pool(Pools { values, ..pools }),
             (_, None) => Data::List(values),
-            (_, Some(at)) => {
-                let of_a_lane = |(lane, mut at): (usize, Vec<Position>)| {
-                    let (of, begin, length) = values.piece(lane);
-                    at.truncate(length);
-                    let values = (begin..begin + length).map(|k| of.value(k)).collect();
-                    Events { values, at }
-                };
-                Data::Events(at.into_iter().enumerate().map(of_a_lane).collect())
-            }
+            (_, Some(at)) => values.as_events(at),
         };
         Ok(Column::new(data, active))
     }

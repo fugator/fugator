@@ -60,7 +60,10 @@ impl<'a> Checker<'_, 'a> {
     /// this use until the uses meet.
     pub(super) fn name(&mut self, id: usize, used: usize) -> Type {
         let of = self.used(id, used);
-        self.fields(id, of)
+        match self.is_like_a_hole(used) {
+            true => of,
+            false => self.fields(id, of),
+        }
     }
 
     /// The type of the name before the fields.
@@ -86,12 +89,22 @@ impl<'a> Checker<'_, 'a> {
         of
     }
 
-    /// The type of the field behind the name, one field after the other.
+    /// The type of the field behind the name, one field after the other. A field of a hole has one type, whatever stands
+    /// there (TYPE-35).
     pub(super) fn fields(&mut self, id: usize, of: Type) -> Type {
         let text = self.tree.leaf(id).expect("a name is a leaf");
         let mut of = of;
         for field in text.split('.').skip(1) {
+            let whose = self.types.of_the_name(of);
+            if let Some(&known) = self.fields_of_holes.get(&(whose, field)) {
+                of = known;
+                continue;
+            }
             let out = self.types.left(self.line(id), Left::Waits);
+            if self.is_a_hole(whose) {
+                self.fields_of_holes.insert((whose, field), out);
+                self.holes.push(out);
+            }
             self.soon(Later::Field {
                 of,
                 field,
@@ -138,6 +151,7 @@ impl<'a> Checker<'_, 'a> {
             Some(Name::Place(over)) => self.field_of_a_place(over, field),
             Some(Name::Civil(of)) => self.field_of_a_civil(of, field, node),
             Some(Name::Camera) => self.field_of_a_camera(field),
+            Some(Name::New) => Some(self.types.left(self.line(node), Left::Waits)),
             Some(Name::StrokePoint) => self.field_of_a_stroke_point(field),
             Some(Name::Layers(_)) => {
                 let mut layers = self.types.layers(of).expect("they are some");
@@ -196,7 +210,7 @@ impl<'a> Checker<'_, 'a> {
 
     /// What the call gives of something that is not known to be a function: it must be one of these
     /// arguments.
-    fn called(&mut self, id: usize, of: Type, given: &[Type]) -> Type {
+    pub(super) fn called(&mut self, id: usize, of: Type, given: &[Type]) -> Type {
         let result = self.types.left(self.line(id), Left::Call);
         let wanted = self.types.function(given, result);
         match self.expect(wanted, of, self.children(id)[0], MISFIT) {

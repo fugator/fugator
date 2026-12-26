@@ -38,17 +38,17 @@ pub(super) fn civil_on<'d, 'n>(
 impl Walk<'_, '_, '_> {
     /// The time zone of the computer in this tick, which matters only where a lane computes with it.
     pub(super) fn zone(&self, active: &[bool]) -> Result<Zone, &'static str> {
-        match self.turn.post.clock {
-            Some(clock) => Ok(clock.zone),
+        match &self.turn.post.clock {
+            Some(clock) => Ok(clock.zone.clone()),
             None if active.contains(&true) => Err(NO_CLOCK),
-            None => Ok(Zone::UTC),
+            None => Ok(Zone::utc()),
         }
     }
 
     /// What the wall clock shows when the tick begins (TIME-22), in each of these lanes, or what the fields on
     /// this path give of it.
     pub(super) fn wall_clock(&self, path: &str, active: &[bool]) -> Result<Data, &'static str> {
-        let shows = match self.turn.post.clock {
+        let shows = match &self.turn.post.clock {
             _ if !active.contains(&true) => 0,
             Some(clock) => clock.shows(self.turn.clock.begins(self.turn.k))?,
             None => return Err(NO_CLOCK),
@@ -141,9 +141,9 @@ impl Walk<'_, '_, '_> {
                 };
                 let zone = match of {
                     Civil::WallTime => self.zone(&active)?,
-                    _ => Zone::UTC,
+                    _ => Zone::utc(),
                 };
-                let values = each(&active, |lane| civil::parsed(of, &texts[lane], zone));
+                let values = each(&active, |lane| civil::parsed(of, &texts[lane], &zone));
                 return Ok(self.numbers(&values, |values| Data::Civil(of, values), active));
             }
         };
@@ -166,14 +166,14 @@ impl Walk<'_, '_, '_> {
         };
         let zone = match of {
             Civil::WallTime => self.zone(&active)?,
-            _ => Zone::UTC,
+            _ => Zone::utc(),
         };
         let data = strings(&active, |lane| {
             Ok(civil::formatted(
                 (*of, values[lane]),
                 pattern,
                 language,
-                zone,
+                &zone,
             ))
         })?;
         Ok(Column::new(data, active))
