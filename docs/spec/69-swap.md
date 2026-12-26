@@ -1175,10 +1175,14 @@ def pure_body(node, side):
 
 
 def main_reads(trees):
-    """The type of the :init of a reader of each output of main that has one."""
-    types = types_of(trees)
-    return {(q, n): next(types[b.path] for a, b in zip(form.items, form.items[1:]) if text_of(a) == ':init')
-            for form, line, q, n in sources_named(gather(trees)) if q == 'main'}
+    """For each output of main that has a reader the type of the :init of one; any type where none has an :init, as with
+    :read :all (PORT-41)."""
+    types, found = types_of(trees), {}
+    for form, line, q, n in sources_named(gather(trees)):
+        given = [types[b.path] for a, b in zip(form.items, form.items[1:]) if text_of(a) == ':init']
+        if q == 'main' and (given or (q, n) not in found):
+            found[q, n] = given[0] if given else ANY.name
+    return found
 
 
 def port_types(trees):
@@ -1361,6 +1365,54 @@ Ein Control hat den Typ seines `:default` ([[SRC-25]]). Ändert ihn der Swap, l�
 ;; === swap 3
 (Control c :default 2)
 (control c)
+```
+
+Was `main` sendet, sagt der Typ des Ausgangs, auch an einem Leser mit `:read :all`, der kein `:init` hat ([[PORT-41]]). Bleibt er, wie er war, läuft die Island weiter:
+
+```fuga clean value=0,0,1,1 effects=1->p,1->p,1->p,1->p ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send 1 -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send 1 -> p)
+(port a n)
+```
+
+Ändert ihn der Swap, liest die Island im Tick danach noch die 1 der alten Fassung. Ebenso, wo ein Loch ihn offen lässt und kein anderer Leser ihn sagt:
+
+```fuga clean open=shapes ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send 1 -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send true -> p)
+(port a n)
+```
+
+```fuga clean unfinished=6 open=shapes ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send 1 -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send _ -> p)
+(port a n)
+```
+
+Sagt ihn das `:init` eines anderen, auch wenn der davor steht, bleibt er:
+
+```fuga clean unfinished=8 value=0,0,2,2 ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)]
+  (send (+ (port main p :init 0) (count (port main p :read :all))) -> n))
+(send 1 -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)]
+  (send (+ (port main p :init 0) (count (port main p :read :all))) -> n))
+(send _ -> p)
+(port a n)
 ```
 
 Eine Definition, die kein Port nennt, darf der Swap ändern:
