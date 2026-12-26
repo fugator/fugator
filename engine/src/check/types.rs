@@ -593,15 +593,37 @@ impl Types {
         by.itself.or(by.first)
     }
 
-    /// What the type of a use stands for in the end in that of the name (TYPE-02).
+    /// What the type of a use stands for in the end in that of the name (TYPE-02). Where uses have met their names again,
+    /// such as behind a `fold` that hands its value on as it is, the oldest type of the circle stands for all of them.
     pub(super) fn of_the_name(&self, t: Type) -> Type {
         let mut at = self.now(t);
-        while let Type::Var(v) = at
-            && let Some(of) = self.vars[v as usize].of
-        {
-            at = self.now(Type::Var(of));
+        let (mut before, mut steps) = (at, 0_usize);
+        while let Some(next) = self.of_its_name(at) {
+            if next == before {
+                let circle = std::iter::successors(Some(next), |&of| {
+                    self.of_its_name(of).filter(|&of| of != before)
+                });
+                let number = |of: &Type| match of {
+                    Type::Var(v) => Some(*v),
+                    _ => None,
+                };
+                return circle.min_by_key(number).unwrap_or(at);
+            }
+            steps += 1;
+            if steps.is_power_of_two() {
+                before = next;
+            }
+            at = next;
         }
         at
+    }
+
+    /// The type of the name whose use this one is.
+    fn of_its_name(&self, t: Type) -> Option<Type> {
+        match t {
+            Type::Var(v) => self.vars[v as usize].of.map(|of| self.now(Type::Var(of))),
+            _ => None,
+        }
     }
 
     /// Whether a type says anything yet: of one that does not, a place knows only which other type it is (TYPE-32).

@@ -20,11 +20,13 @@ src/sheet.rs        the graph of the program, laid on a sheet that one moves and
 src/areas.rs        its areas, and where one has put them
 src/kept.rs         what it still knows of them after a restart
 src/performer.rs    the program that performs, on a thread of its own
+src/keys.rs         what happens to a key, as a `Keyboard` hears it
 src/paint.rs        the piece between egui and wgpu
 src/light.rs        the light of a picture, made into the numbers of a screen by the GPU
 src/fonts.rs        the fonts, which are those of the computer
 src/report.rs       what went wrong, told where nobody reads standard error
 tests/desk.rs       a mouse and keys at the desk, and the lines that come out
+tests/keys.rs       the names of the keys, and what is typed with them
 tests/sheet.rs      a mouse and a trackpad over the graph
 tests/kept.rs       what is kept, and files that nobody can read
 tests/start.rs      the page on which one chooses a program
@@ -85,8 +87,38 @@ pinch where the system tells it from a wheel, as macOS does; with Windows two fi
 "whole", or two clicks beside every node, shows all of it until one moves it again, and "100%" makes it as large as it
 is meant to be read. A click on a node lights it with the wires at it, and below stand its line, with the name of its
 file where there are several, what it keeps, reads and does, and its text. When a file is saved, the graph follows as
-soon as the new version performs; a sheet that was moved stays where it is, but the nodes on it are placed anew. One
-cannot move a node yet, nor change the text there.
+soon as the new version performs, and a sheet that was moved stays where it is. One cannot change the text there yet.
+
+A `states` is a small node with a sign at the right of its head, and a `Timeline` is its text with one. A click there
+opens it, so that one sees the states and the lines between them, or the tracks over their scale of time
+(`../README.md`), and another click closes it. As long as it is open, what lies beside it goes to the right and what
+lies below it goes down. The places that are kept are those with all closed, so nothing is left of that afterwards, in
+the graph or in its file, and one can put nodes somewhere meanwhile. A program begins with all of them closed.
+
+Meanwhile the program shows what it does there. A `states` says which state it holds and for how long, in its node as
+long as that is closed and at the box of the state in the open one, or below the diagram where that has no box for it;
+the arrow of the line that led there is bright for a moment. On an open `Timeline` a line over the tracks stands where
+each `playhead` does. Where such a form runs in several contexts, as in a `for-each`, each of them lights its own box,
+with their number behind the time, and each head has a line; a closed `states` says what the first of them holds and in
+how many it is so, as in `Rot  1.2 s 3/4`. What is seen is always that of the version whose graph one sees.
+
+One takes a node with the mouse, a region such as a `for-each` or a `defop` by its words above, and puts it somewhere
+else (ADR-0158). A node without a name goes with the one in whose text it stands: whoever moves `licht` moves the
+`(weich ziel)` in it, too. Where it is dropped it stays, and what lies under it makes room. Until one has moved the
+first node of a region, all in it are laid out anew with each version of the text; from then on they stay where they
+are, and a new one comes beside what it belongs to. Escape takes a node out of the hand again. The button "undo", or
+Ctrl+Z over the graph, takes back the last move, up to a hundred of them until the program begins anew, and "tidy" lets
+the whole graph lay itself out again, which "undo" takes back, too. A line of the text that goes for a while has its
+nodes where they lay when it comes back, or near there where something else lies there by now. That goes by the name, so
+another thing that gets it lies there, too; "tidy" forgets all names that are gone.
+
+The places stand in a file beside the program, `malen.layout.json` for `malen.fuga` (`../README.md`), which the window
+reads when the program begins and writes when they change; when nothing has a place any more, it removes the file. Who
+copies a program with its order copies both. A file that cannot be read holds nothing up: the line below the graph says
+so, the graph lays itself out, and the file stays as it is until one moves a node. That line says it, too, when the file
+cannot be written, which the window tries again every two seconds. Whoever gives a node another name in an editor finds
+that node placed anew, and the others where they were; only where there is no room for its new name between them, what
+follows goes down or aside.
 
 **The graph, the picture and the Controls** are areas that one moves (ADR-0163). One takes an area by its tab, or all
 that lie over each other by the bar beside their tabs, and lets go at an edge of another area, so that it lies beside
@@ -106,6 +138,14 @@ graph, the graph comes to the left of what it says.
 
 **F11** makes the picture fill the screen on which the window is, without the pointer, and F11 brings everything back to
 where it was; Escape does the latter too.
+
+**The keys of the window** are for the `Keyboard` of the program, if it has one (DEVICE-28 to DEVICE-31), and then do
+nothing else in the window: a space does not press the button that was used last. F11, and Escape while the picture fills
+the screen, stay with the window, and so does everything as long as one types into a field. Whoever goes to another
+window lets go of every key. `pressed` and `released` have the names that the W3C gives the keys, such as `"a"`,
+`"Shift"`, `"ArrowLeft"` or `" "`; `text` has what is typed, but neither Enter nor what is pressed together with Control
+or the key of the system. A key that was down before the window came to the front counts from when it is pressed anew.
+What of this holds asks #823. The window hears all keyboards as one, so a `Keyboard` with a `:device` of its own is gone.
 
 **When a file is saved**, the program goes on as the new one, with what it holds, as `play` does it. Where the new one
 has an error or something would get lost, the one before plays on, and below stands why; for a loss there is a button
@@ -144,6 +184,6 @@ window can only be pasted there.
 
 ## Not there yet
 
-Moving the nodes of the graph and changing the program there, a field for the text, which becomes an area like the
+Changing the program in its graph, a field for the text, which becomes an area like the
 others, painting with mouse or pen, a window of its own for a projector or for an area on a second screen, and a cue
 list.

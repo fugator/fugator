@@ -681,6 +681,11 @@ impl<'t> Walk<'t, '_, '_> {
         }
         let (asked, ways) = match &self.scoped.roles[node] {
             Role::Body { .. } => {
+                // Where it comes to them now, the names begin anew: a swap can have brought something there by its content
+                // (SWAP-60, STEP-18).
+                if thread.ago.is_some() {
+                    self.forget_names(instance, node, lane);
+                }
                 thread.levels.push(Level::Let { node, next: 0 });
                 return Some(Event::Next);
             }
@@ -958,12 +963,19 @@ impl<'t> Walk<'t, '_, '_> {
             if let Some((_, held)) = running.names.get_mut(&leaf) {
                 held[lane] = false;
             }
+        }
+        self.forget_names(instance, node, lane);
+        thread.levels.pop();
+        Event::Past
+    }
+
+    /// The cells of the names that a sequence holds in this form hold nothing.
+    fn forget_names(&mut self, instance: usize, node: usize, lane: usize) {
+        for &(leaf, _) in self.scoped.sequences.names(node) {
             if let Some(cell) = self.cells.values.get_mut(&(instance, leaf)) {
                 Rc::make_mut(cell).lanes_mut()[lane] = false;
             }
         }
-        thread.levels.pop();
-        Event::Past
     }
 
     /// The sequence is at its end, and stands behind its last step from now on (STEP-19).

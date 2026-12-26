@@ -5,6 +5,7 @@
 //! that the chapter does not name ([`SIGNATURES`]), and at a `texture` that names no source (box `library`).
 
 use super::device::{CALENDAR, is_a_type_of_the_library};
+use super::timeline::Reader;
 use super::{Context, Given, Role, Walk};
 use crate::collection::Operation;
 use crate::device::{self, Declaration, PATHS, Ports};
@@ -58,12 +59,15 @@ impl<'a> Walk<'_, 'a> {
     ) -> Option<()> {
         let look = Look::of(head)?;
         let name = children.get(1).copied();
-        let is_a_path = |of: &str| leaf::kind(of) == leaf::Kind::FieldPath;
-        if matches!(look, Look::Texture | Look::Audio)
-            && name.is_some_and(|name| self.leaf(name).is_some_and(is_a_path))
+        let of_a_timeline = match look {
+            Look::Texture => Some(Reader::Texture),
+            Look::Audio => Some(Reader::Audio),
+            _ => None,
+        };
+        if let Some(by) = of_a_timeline
+            && name.is_some_and(|name| self.is_meant_on_a_timeline(name))
         {
-            // A track of a `Timeline` is meant (LINE-28).
-            self.is_lacking(node, part::TIMELINE);
+            self.reads_a_timeline(node, by, children, context);
             return Some(());
         }
         let written = self.look_parts(&children[1..]);
@@ -418,7 +422,7 @@ impl<'a> Walk<'_, 'a> {
 /// The fields of a record, as they are written, or of one of the library, each of which stands in a file.
 enum Fields {
     Written(Vec<(usize, usize)>),
-    /// `ControlChange`, whose fields stand in cells, or `TouchPoint`, of whose fields one does not.
+    /// `ControlChange`, whose fields stand in cells, or `Body` or `TouchPoint`, of whose fields not each does.
     OfTheLibrary {
         in_cells: bool,
     },
@@ -452,7 +456,7 @@ impl Walk<'_, '_> {
         }
         match name {
             "ControlChange" => Some(Fields::OfTheLibrary { in_cells: true }),
-            "TouchPoint" => Some(Fields::OfTheLibrary { in_cells: false }),
+            "Body" | "TouchPoint" => Some(Fields::OfTheLibrary { in_cells: false }),
             _ => None,
         }
     }

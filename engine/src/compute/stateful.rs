@@ -27,7 +27,7 @@ use crate::time::{self, LONG};
 const HELD: &str = "what a compared value holds";
 /// Whether two pools are one value where their places show the same, but were filled in another way, no rule says
 /// (#642).
-const POOLS_THAT_SHOW_THE_SAME: &str = "pools that show the same";
+pub(super) const POOLS_THAT_SHOW_THE_SAME: &str = "pools that show the same";
 
 /// What the cell of a `time-true` holds where its condition did not: it has run, and no time goes on.
 const NONE: i64 = i64::MIN;
@@ -47,6 +47,9 @@ impl Walk<'_, '_, '_> {
     ) -> Result<Column, &'static str> {
         if of.compares_lists() {
             return self.compute_compared(at, of);
+        }
+        if self.cells.resized.contains(&at) {
+            self.goes_on_after_a_swap(at, of, args[0], &active)?;
         }
         let (instance, _) = at;
         let given = args.iter().map(|&k| self.computed((instance, k)).clone());
@@ -260,7 +263,7 @@ impl Walk<'_, '_, '_> {
         args: &[usize],
         active: &[bool],
     ) -> Result<Data, &'static str> {
-        let value = self.computed((at.0, args[0])).clone();
+        let mut value = self.computed((at.0, args[0])).clone();
         let mixed = self.all_mixed(at);
         let mixer = self.mixer_at(at);
         let (texel, mixed) = match (mixed, mixer) {
@@ -274,6 +277,14 @@ impl Walk<'_, '_, '_> {
                 (Texel::Smoothed(way), None)
             }
         };
+        // The library gives other rasters also where they have the same texels, an own method those that it was given.
+        let is_from_the_library = matches!(texel, Texel::Smoothed(_));
+        if let Some(others) = is_from_the_library
+            .then(|| value.data.as_others())
+            .flatten()
+        {
+            value.data = others;
+        }
         let Some([before, share]) = self.on_the_way(at, args[1], active)? else {
             return Ok(value.data);
         };
@@ -456,7 +467,10 @@ impl Walk<'_, '_, '_> {
         }
         self.leave(at);
         let mut keys = keys.into_iter();
-        let before = self.cells.retained.remove(&at);
+        let mut before = self.cells.retained.remove(&at);
+        if let Some(before) = before.as_mut().filter(|_| self.cells.resized.contains(&at)) {
+            self.compares_after_a_swap(at, &mut before.values, &lists, &active)?;
+        }
         let values = before.as_ref().map(|before| &before.values);
         let held = lists_in(values.map(|values| &values.data));
         let mut entries: Vec<Vec<Entry>> = Vec::new();
@@ -498,7 +512,8 @@ impl Walk<'_, '_, '_> {
             false => Data::joined(&pieces),
         };
         let given = Lists::of_lengths(lengths, of);
-        let now = Column::new(Data::List(lists), active.clone());
+        let now = Data::List(lists);
+        let now = Column::new(now.laid(self.cells.ticks).unwrap_or(now), active.clone());
         let mut kept = values.cloned();
         Column::keep(&mut kept, now);
         let values = kept.expect("the elements of this tick");

@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use super::definitions::Sort;
 use super::defop::Declared;
 use super::events::Paths;
+use super::timeline::{Reader, TimelineRead};
 use super::{Context, Role, Step, Walk};
 use crate::calls::LARGE;
 use crate::device::{
@@ -37,7 +38,7 @@ const OF_ONE_ARGUMENT: [&str; 4] = ["Float", "Int", "Bool", "String"];
 /// The types of the calendar, which one argument fills, too, and which stand in a cell of a table.
 pub(super) const CALENDAR: [&str; 3] = ["WallTime", "Date", "TimeOfDay"];
 /// The records of the library that a message fills.
-const RECORDS: [&str; 2] = ["ControlChange", "TouchPoint"];
+const RECORDS: [&str; 3] = ["Body", "ControlChange", "TouchPoint"];
 /// The enums of the library.
 const ENUMS: [&str; 2] = ["NoteEvent", "Weekday"];
 /// The other types with a name of their own, none of which a message fills.
@@ -92,7 +93,8 @@ impl<'a> Walk<'_, 'a> {
             let is_known = self.name(name).is_some() && self.names_only_outputs(rest);
             return self.declare_as(tree.text(name), is_known);
         }
-        let is_known = is_known && self.name(name).is_some() && tree.pairs(rest).is_some();
+        let is_written = head == "Timeline" || is_known && tree.pairs(rest).is_some();
+        let is_known = is_written && self.name(name).is_some();
         self.declare_as(tree.text(name), is_known);
     }
 
@@ -130,7 +132,6 @@ impl<'a> Walk<'_, 'a> {
             Some((word, words)) => first(word).and_then(|vector| self.entries(vector, words)),
             None => Some(Vec::new()),
         };
-        let channels = first(":channels").and_then(|node| self.number(node)?.parse().ok());
         let index = self.out.outside.sources.devices.len();
         let outside = &mut self.out.outside;
         let is_first = outside.sources.device(name).is_none();
@@ -149,7 +150,6 @@ impl<'a> Walk<'_, 'a> {
         for of in kind.brings() {
             add(Output {
                 events: of.events,
-                declared: of.declared(channels),
                 before: of.start(),
                 ..Output::new(owner, of.name)
             });
@@ -210,6 +210,20 @@ impl<'a> Walk<'_, 'a> {
             content,
             file,
         });
+    }
+
+    /// The types of what the kinds of the devices bring.
+    pub(super) fn types_of_what_is_brought(&mut self) {
+        let body = self.out.body();
+        let outside = &mut self.out.outside;
+        for of in &outside.sources.devices {
+            for brought in of.kind.brings() {
+                let output = of
+                    .output(brought.name)
+                    .expect("a device has what it brings");
+                outside.outputs[output].declared = of.type_brought(self.tree, brought.name, body);
+            }
+        }
     }
 
     /// Notes the outputs for a picture: those that each `Venue` with a name names, without one `main` (DEVICE-72,
@@ -525,10 +539,9 @@ impl<'a> Walk<'_, 'a> {
             if !self.fits_an_entry_of(of, entry) && !self.holds_a_hole(entry.of) {
                 found.push(("E-GERAET-02", entry.node));
             }
-            if of.kind.ports == Ports::Words {
-                continue;
-            }
-            if self.has_a_list_before_a_field(entry.of, &mut Vec::new()) {
+            if of.kind.ports != Ports::Words
+                && self.has_a_list_before_a_field(entry.of, &mut Vec::new())
+            {
                 found.push(("E-GERAET-02", entry.node));
             }
             // DEVICE-17.
@@ -667,11 +680,12 @@ impl<'a> Walk<'_, 'a> {
         })
     }
 
-    /// The types in the payloads of all the cases of an enum of the program, as they are written.
+    /// The types in the payloads of the cases of an enum of the program, as they are written, in any order.
     fn payloads(&self, name: &str) -> Option<Vec<usize>> {
         self.first_of(name, Sort::Enum, |node| {
             let written = self.tree.enum_parts(self.tree.children(node))?;
-            let parts = written.parts.iter().flat_map(|(_, parts)| parts);
+            let last = self.last_of_each_name(&written);
+            let parts = last.values().flat_map(|&case| &written.parts[case].1);
             Some(parts.map(|&part| self.payload_part(part)).collect())
         })
     }
@@ -789,6 +803,10 @@ impl<'a> Walk<'_, 'a> {
                         look: Look::Audio,
                         ..
                     }
+                    | Role::Reads(TimelineRead {
+                        by: Reader::Audio,
+                        ..
+                    })
             )
         });
         let voices: Vec<usize> = voices.map(|(node, _)| node).collect();

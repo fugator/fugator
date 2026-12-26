@@ -773,6 +773,19 @@ pub(crate) fn names_of_a_weekday() -> Names {
     }
 }
 
+/// The record in which a tracker tells of one person (TRACK-02).
+pub(crate) const BODY: &str = "Body";
+
+/// The names that its values are held with.
+pub(crate) fn names_of_a_body() -> Names {
+    let fields = ["id", "pos", "head", "hand-left", "hand-right"];
+    Names {
+        name: BODY.to_string(),
+        parts: fields.map(String::from).to_vec(),
+        of: Of::Named,
+    }
+}
+
 /// The names that the values of an `Option` are held with, the cases in the order of their numbers.
 pub(crate) fn names_of_an_option() -> Names {
     Names {

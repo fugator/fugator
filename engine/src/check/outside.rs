@@ -3,6 +3,7 @@
 //! its head, and that of a Control its `:default` says; that of an output of `main` the checker of the model does not
 //! know where a reader reads it ([`super::result`]).
 
+use super::timeline::OnTop;
 use super::types::{ANY, FLOAT, Left, Name, Type, Types, UNIT};
 use super::waiting::Later;
 use super::{Checker, MISFIT, SIGNATURES};
@@ -83,23 +84,35 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// The types of the Controls, before anything reads them: a `:default` that reads another Control comes after that
-    /// one, and what reads itself so reads any type (E-FREI-01).
-    pub(super) fn types_of_controls(&mut self) {
-        let controls = &self.scoped.outside.sources.controls;
+    /// The types of the Controls and the tracks, before anything reads them: what reads another one comes after that, and
+    /// what reads itself so reads any type (E-FREI-01).
+    pub(super) fn types_on_top(&mut self) {
+        let controls = 0..self.scoped.outside.sources.controls.len();
         self.controls = vec![None; controls.len()];
-        for first in 0..controls.len() {
-            // Each Control with those that it reads and that nobody has looked at.
-            let mut within = vec![(first, self.controls_read(first))];
-            while let Some((control, reads)) = within.last_mut() {
-                let (control, next) = (*control, reads.pop());
+        let tracks = self.begin_with_the_tracks();
+        // Beside the definitions alone no other Control says anything of its type.
+        let controls = controls.filter(|_| self.alone.is_none());
+        let all: Vec<OnTop> = controls.map(OnTop::Control).chain(tracks).collect();
+        for first in all {
+            // Each with those that it reads and that nobody has looked at.
+            let mut within = vec![(first, self.read_on_top(first))];
+            while let Some((of, reads)) = within.last_mut() {
+                let (of, next) = (*of, reads.pop());
                 match next {
                     Some(read) if within.iter().any(|of| of.0 == read) => {}
-                    Some(read) => within.push((read, self.controls_read(read))),
+                    Some(read) => within.push((read, self.read_on_top(read))),
                     None => {
                         within.pop();
-                        if self.controls[control].is_none() {
-                            self.controls[control] = Some(self.type_of_a_control(control));
+                        if self.type_on_top(of).is_some() {
+                            continue;
+                        }
+                        match of {
+                            OnTop::Control(k) => {
+                                self.controls[k] = Some(self.type_of_a_control(k));
+                            }
+                            OnTop::Track(k, n) => {
+                                self.tracks[k][n] = Some(self.type_of_a_track(k, n));
+                            }
                         }
                     }
                 }
@@ -107,23 +120,7 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// The Controls that this one reads and that have no type yet.
-    fn controls_read(&self, control: usize) -> Vec<usize> {
-        let outside = &self.scoped.outside;
-        let of = &outside.sources.controls[control];
-        if self.controls[control].is_some() {
-            return Vec::new();
-        }
-        let mut reads: Vec<usize> = Vec::new();
-        for read in &outside.reads {
-            let is_there = self.lies_in(read.node, of.node);
-            let output = read.output.filter(|_| is_there);
-            reads.extend(output.and_then(|output| self.control_of(output)));
-        }
-        reads
-    }
-
-    fn control_of(&self, output: usize) -> Option<usize> {
+    pub(super) fn control_of(&self, output: usize) -> Option<usize> {
         let mut controls = self.scoped.outside.sources.controls.iter();
         controls.position(|control| control.output == output)
     }

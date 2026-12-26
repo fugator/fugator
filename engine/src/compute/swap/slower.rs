@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use super::forms::Version;
 use super::handed::{Frames, NONE};
-use super::{Side, called, has_a_cell};
+use super::{Side, called, has_a_cell, reaching};
 use crate::compute::instances::Types;
 use crate::compute::mixing;
 use crate::part::FAULT;
@@ -18,8 +18,6 @@ use crate::scope::{Declared, Role, Scoped};
 enum Called {
     /// This operator, or the method of an instance.
     Operator(usize),
-    /// The `fn` at this node.
-    Fn(usize),
     /// The methods with which the library mixes two values (IFACE-28).
     Mixed,
 }
@@ -27,7 +25,7 @@ enum Called {
 pub(super) struct Slower {
     /// All that is called by its name, in order.
     called: Vec<(usize, Called)>,
-    /// Of each node, how many before it act or have a cell.
+    /// Of each node, how many before it act or have a cell, also through an operator that they call or name.
     acting: Vec<usize>,
 }
 
@@ -35,19 +33,21 @@ impl Slower {
     pub(super) fn of(side: Side<'_>) -> Slower {
         let scoped = side.scoped;
         let roles = || scoped.roles.iter().enumerate();
+        let acts = |role: &Role| {
+            let sends = matches!(role, Role::Send { .. } | Role::Save { .. } | Role::Act);
+            sends || has_a_cell(role)
+        };
+        let through = reaching(scoped, acts);
         let mut acting = vec![0];
         for (at, role) in roles() {
-            let acts = matches!(role, Role::Send { .. } | Role::Save { .. } | Role::Act);
-            acting.push(acting[at] + usize::from(acts || has_a_cell(role)));
+            let here = match role {
+                Role::Call { defop, .. } | Role::Bare { defop, .. } => through[*defop],
+                role => acts(role),
+            };
+            acting.push(acting[at] + usize::from(here));
         }
         let called = |at: usize, role: &Role| match role {
             Role::Call { defop, .. } => Some(Called::Operator(*defop)),
-            Role::Apply(used) => {
-                let binding = scoped.uses[*used].binding;
-                let expression = scoped.bindings[binding].expression;
-                let is_a_fn = matches!(scoped.roles[expression], Role::Fn { .. });
-                is_a_fn.then_some(Called::Fn(expression))
-            }
             _ => {
                 let mixed = &side.checked.typed.mixed;
                 mixed.contains_key(&at).then_some(Called::Mixed)
@@ -70,28 +70,12 @@ impl Slower {
 }
 
 impl Version<'_> {
-    /// Whether anything in the body of this `every-when` acts or has state, also through what it calls by its name.
+    /// Whether anything in the body of this `every-when` acts or has state, also in an operator that it calls or
+    /// names (EVERY-18). A `fn` that stands outside reads the context there, which is none of the body.
     pub(super) fn acts(&self, every: usize) -> bool {
-        let scoped = self.side.scoped;
-        let (mut todo, mut seen) = (self.body_of(every).to_vec(), HashSet::new());
-        while let Some(node) = todo.pop() {
-            if !seen.insert(node) {
-                continue;
-            }
-            let end = scoped.ends[node];
-            if self.run.acting[node] < self.run.acting[end] {
-                return true;
-            }
-            // A method neither acts nor has state (PURE-22).
-            todo.extend(self.run.within(node, end).filter_map(|(_, of)| match of {
-                Called::Operator(of) if scoped.defops[of].method.is_none() => {
-                    Some(scoped.defops[of].node)
-                }
-                Called::Fn(of) => Some(of),
-                Called::Operator(_) | Called::Mixed => None,
-            }));
-        }
-        false
+        let (acting, ends) = (&self.run.acting, &self.side.scoped.ends);
+        let mut body = self.body_of(every).iter();
+        body.any(|&node| acting[node] < acting[ends[node]])
     }
 
     pub(super) fn body_of(&self, every: usize) -> &[usize] {
@@ -154,8 +138,6 @@ impl Version<'_> {
                     // Without an instance the checker has a finding.
                     out.extend(code.map(|code| (at - node, scoped.defops[code].node, within)));
                 }
-                // It is among the functions that are called by a name.
-                Called::Fn(_) => {}
                 Called::Mixed => {
                     let of = frames.types(calls).put_in(&checked.typed.mixed[&at]);
                     let within = frames.within(self, NONE, at);
