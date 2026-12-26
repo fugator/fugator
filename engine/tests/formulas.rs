@@ -76,9 +76,10 @@ fn it_gives_what_its_nodes_give() {
     }
 }
 
-/// IF-02: a number that is not finite stops the engine in one go as it does node by node.
+/// NUM-22, FINITE-02: a number that is not finite is in one go what it is node by node, also where a cell does not take
+/// it.
 #[test]
-fn it_stops_at_a_number_that_is_not_finite() {
+fn it_goes_on_with_a_number_that_is_not_finite() {
     for body in [
         "(* 0.0 (/ (float x) (float (- n 3))))",
         "(< 1.0 (+ 2.0 (sqrt (float (- 3 n)))))",
@@ -86,7 +87,7 @@ fn it_stops_at_a_number_that_is_not_finite() {
     ] {
         let few = run(body, FEW, Blocks::NONE);
         let many = run(body, MANY, Blocks::NONE);
-        assert!(!matches!(few, Outcome::Values { .. }), "{body}: {few:?}");
+        assert!(matches!(few, Outcome::Values { .. }), "{body}: {few:?}");
         assert_eq!(format!("{few:?}"), format!("{many:?}"), "{body}");
     }
 }

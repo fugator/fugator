@@ -29,11 +29,9 @@ struct Compared {
 
 impl Compared {
     /// Whoever asks briefly learns of something that a texel needs, if one needs any, and of nothing else.
-    fn compare_briefly(&self, whole: (bool, &[bool]), briefly: &Traced, kernel: &Kernel) {
-        let (is_finite, surely) = whole;
+    fn compare_briefly(&self, surely: &[bool], briefly: &Traced, kernel: &Kernel) {
         let some = &briefly.given.needed;
-        let is_fine = !briefly.not_finite.contains(&true) && !some.contains(&true);
-        assert_eq!(is_fine, is_finite && !surely.contains(&true), "{kernel:?}");
+        assert_eq!(some.contains(&true), surely.contains(&true), "{kernel:?}");
         let mut marks = some.iter().zip(surely);
         assert!(marks.all(|(some, surely)| *surely || !some), "{kernel:?}");
     }
@@ -118,7 +116,7 @@ impl Compared {
         let all = sides.iter().map(|&side| side as usize).product();
         let traced = kernel.trace(sides, outside, 0..all);
         let needed = &traced.given.needed;
-        let is_there = !traced.not_finite.contains(&true) && !needed.contains(&true);
+        let is_there = !needed.contains(&true);
         // What stands for a value that is not there yet is a guess.
         let [surely, briefly] = [false, true].map(|briefly| {
             let marks = kernel.asks();
@@ -126,10 +124,9 @@ impl Compared {
             let traced = kernel.trace_with(guesses, sides, outside, 0..all, |_| true);
             traced.expect("nothing ends it before")
         });
-        let is_finite = !surely.not_finite.contains(&true);
         let surely = &surely.given.needed;
-        self.compare_briefly((is_finite, surely), &briefly, kernel);
-        assert_eq!(is_there, is_finite && !surely.contains(&true), "{kernel:?}");
+        self.compare_briefly(surely, &briefly, kernel);
+        assert_eq!(is_there, !surely.contains(&true), "{kernel:?}");
         assert!(
             surely
                 .iter()
@@ -157,26 +154,20 @@ impl Compared {
                     );
                     let is_needed = marks.iter().zip(surely).all(|(met, needed)| needed | !met);
                     assert!(is_needed, "no texel needs a mark: {kernel:?}");
-                    assert!(has_loops || is_finite && marks == *surely, "{kernel:?}");
+                    assert!(has_loops || marks == *surely, "{kernel:?}");
                     self.needed += 1;
                 }
                 Err(Refused::Never) => {
                     let (_, notes) = kernel.gives();
                     let always = kernel.always_needed(outside.values);
                     let some_only = notes.iter().any(|note| !always[note.mark]);
-                    assert!(
-                        !is_finite || has_loops && some_only,
-                        "the numbers that a texel needs are finite: {kernel:?}"
-                    );
+                    assert!(has_loops && some_only, "nothing refuses it: {kernel:?}");
                     self.refused += 1;
                 }
             }
             says.push(left);
         }
-        assert!(
-            !is_finite || says[0] == says[1],
-            "a thread changes the steps: {kernel:?}"
-        );
+        assert_eq!(says[0], says[1], "a thread changes the steps: {kernel:?}");
     }
 }
 
@@ -215,15 +206,16 @@ fn the_body_of_a_for_each_is_a_kernel() {
     assert!(!of.contains(&0), "{of:?}");
 }
 
-/// LIB-21: `floor` in steps is the one of the library, bit for bit, at every exponent and around the whole
-/// numbers.
+/// LIB-21, LIB-60: `floor` in steps is the one of the library, bit for bit, at every exponent, around the whole
+/// numbers and at what is not finite.
 #[test]
 fn floor_is_floor() {
     let whole = (-70_000..70_000).map(|n| n as f32 / 4.0);
     let around = whole.flat_map(|x| [x.next_down(), x, x.next_up()]);
     let anywhere = (0..=u32::MAX).step_by(65_521).map(f32::from_bits);
-    for x in around.chain(anywhere).filter(|x| x.is_finite()) {
-        assert_eq!(floor(x).to_bits(), x.floor().to_bits(), "{x:?}");
+    for x in around.chain(anywhere) {
+        let is_it = floor(x).to_bits() == x.floor().to_bits();
+        assert!(is_it || x.is_nan() && floor(x).is_nan(), "{x:?}");
     }
 }
 

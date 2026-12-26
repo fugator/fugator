@@ -190,7 +190,7 @@ fn a_call_beside_an_unknown_name_has_its_type() {
     }
 }
 
-/// A way between Floats can be none. Of what a vertex has beside its place no number is too large (DRAW-12).
+/// A way between Floats can be infinitely long. Of what a vertex has beside its place no number is too large (DRAW-12).
 #[test]
 fn a_way_can_leave_the_floats() {
     let large = format!("3{}.0", "0".repeat(38));
@@ -198,7 +198,7 @@ fn a_way_can_leave_the_floats() {
         let [one, other] = ["0.0", x].map(|x| format!("(punkt {width} {x} 0.0 0.0 1)"));
         format!("(length-of (curve [{one} {one} {other} {other}]))")
     };
-    assert_eq!(stop(&length("1.0", &large)), "non-finite");
+    alike(&length("1.0", &large), "(/ 1.0 0.0)");
     alike(&length(&large, "1.0"), &length("zeit", "1.0"));
 }
 

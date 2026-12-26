@@ -36,8 +36,8 @@ fn both_ways(program: &Program<'_>, ticks: usize) -> Outcome {
     without
 }
 
-/// RASTER-09: the texels are the same, and the engine stops at the same programs for the same reason,
-/// such as a number that is not finite where a texel needs it (IF-02).
+/// RASTER-09: the texels are the same, and the engine stops at the same programs for the same reason, such as a number
+/// for which it has no room where a texel needs it (IF-02).
 #[test]
 fn blocks_give_what_the_delegate_gives() {
     for text in rasters::all_programs().chain(late::programs()) {
@@ -128,7 +128,7 @@ fn large_rasters_give_the_same() {
     }
 }
 
-/// Numbers around the whole ones, at the ends of what they can be, and both zeros.
+/// Numbers around the whole ones, at the ends of what they can be, both zeros, and what is not finite.
 const FLOATS: &[&str] = &[
     "-300000000000000000000000000000000000000.0",
     "-2147483648.0",
@@ -146,6 +146,9 @@ const FLOATS: &[&str] = &[
     "8388608.0",
     "2147483648.0",
     "300000000000000000000000000000000000000.0",
+    "(/ 1.0 0.0)",
+    "(/ -1.0 0.0)",
+    "(/ 0.0 0.0)",
 ];
 
 const INTS: &[&str] = &[
@@ -184,16 +187,10 @@ fn each_operator_gives_the_same_at_the_edges() {
                 [&one_of("p.px.x"), &one_of("p.px.y")],
             );
             let outcome = both_ways(&Program::new(&all), 1);
-            if matches!(outcome, Outcome::Values { .. }) {
-                continue;
-            }
-            // One of the numbers that it gives is not finite.
-            let pairs = numbers
-                .iter()
-                .flat_map(|x| numbers.iter().map(move |y| [*x, *y]));
-            let outcomes = pairs.map(|pair| both_ways(&Program::new(&text("1 1", pair)), 1));
-            let with_a_value = outcomes.filter(|of| matches!(of, Outcome::Values { .. }));
-            assert!(with_a_value.count() > 0, "{all}: {outcome:?}");
+            assert!(
+                matches!(outcome, Outcome::Values { .. }),
+                "{all}: {outcome:?}"
+            );
         }
     };
     let common = [
@@ -239,13 +236,13 @@ fn each_operator_gives_the_same_at_the_edges() {
 /// needs it, be it a single one, it stops the engine.
 #[test]
 fn what_no_texel_needs_is_not_computed() {
-    let outside = "zero 0.0 t (+ (prev t 0.0) 1.0)
-        number (/ t zero)
-        whole (floor-int (/ t zero))
-        record (vec2 (/ t zero) t)
-        raster (generate (vox 2 2 1) (fn [q] (/ t zero)))
-        lifted (* (generate (vox 40 20 1) (fn [q] t)) (/ t zero))
-        list (for-each [k (range 3)] (/ (float k) zero))";
+    let outside = "t (+ (prev t 0.0) 1.0)
+        whole (count (range 2000000000))
+        number (float whole)
+        record (vec2 number t)
+        raster (generate (vox 2 2 1) (fn [q] number))
+        lifted (* (generate (vox 40 20 1) (fn [q] t)) number)
+        list (for-each [k (range 3)] (+ (float k) number))";
     let port = "(defisland i :tick 60 :out [(n Float)] (let [u (prev u 0.0)] u))";
     for reader in [
         "number",
@@ -254,7 +251,7 @@ fn what_no_texel_needs_is_not_computed() {
         "(texel raster (ivec3 0 0 0))",
         "(texel lifted p.px)",
         "(fold 0.0 list (fn [a x] (+ a x)))",
-        "(port i n :init (/ t zero))",
+        "(port i n :init number)",
         "(let [f (fn [x] (+ x number))] (f 1.0))",
         "(if (< p.uvw.y 2.0) number (texel raster (ivec3 0 0 0)))",
         "(fold 0.0 (range 3) (fn [a k] (if (< a 1.0) (+ a 0.5) number)))",

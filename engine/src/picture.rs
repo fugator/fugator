@@ -159,6 +159,9 @@ pub fn begins() -> [f32; 255] {
     })
 }
 
+/// What stands for a colour that is not finite.
+const BLACK: [u8; 4] = [0, 0, 0, 255];
+
 /// The grey of sRGB for this much light; what is no finite number is black.
 fn grey(light: f32) -> u8 {
     curved(f64::from(light))
@@ -188,8 +191,12 @@ fn colours(channels: Vec<Texels>) -> Option<Vec<Vec<f32>>> {
     }
 }
 
-/// The four numbers of a colour: its light as it is without its opacity, and that as a share of 255.
+/// The four numbers of a colour: its light as it is without its opacity, and that as a share of 255. One that is not finite
+/// is black, as on a screen (FILE-92).
 fn colour(channels: [f32; 4]) -> [u8; 4] {
+    if !channels.iter().all(|of| of.is_finite()) {
+        return BLACK;
+    }
     let [red, green, blue, opacity] = channels.map(f64::from);
     let opacity = opacity.clamp(0.0, 1.0);
     let light = |channel: f64| match opacity > 0.0 {
@@ -208,7 +215,7 @@ fn on_screen(channels: [f32; 4]) -> [u8; 4] {
             let [red, green, blue, _] = channels.map(grey);
             [red, green, blue, 255]
         }
-        false => [0, 0, 0, 255],
+        false => BLACK,
     }
 }
 

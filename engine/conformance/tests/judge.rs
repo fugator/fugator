@@ -886,11 +886,11 @@ fn the_report_counts_the_programs_that_a_device_computes() {
     ran.says("with a device: 4 programs with a kernel say the same");
 }
 
-/// The program holds a number that is not finite in a branch that no texel takes. A device needs it
-/// before (`../../README.md`), so the engine stops only there, though it says what the model says.
+/// No device computes with a number that is not finite (`../../README.md`), so the engine stops only there, though it says
+/// what the model says.
 #[test]
 fn a_stop_that_only_a_device_has_needs_its_line_in_the_list() {
-    let text = "(let [a (/ 1.0 0.0)] (generate (vox 2 1 1) (fn [p] (if (< p.px.x 100) 1.0 a))))";
+    let text = "(generate (vox 2 1 1) (fn [p] (if (< p.px.x 1) 1.0 (/ 1.0 0.0))))";
     let (found, given) = given(text);
     let texts: Vec<String> = given.iter().map(shown).collect();
     let same = line(text, &values(&found, &texts, None));

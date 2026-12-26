@@ -1196,6 +1196,7 @@ fn a_message_for_a_version_to_come_takes_no_room() {
         pictures: RefCell::default(),
         stands: RefCell::default(),
         gone: HashMap::new(),
+        went: HashMap::new(),
         asked: RefCell::default(),
         latest: 0,
         behind: None,

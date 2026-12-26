@@ -289,7 +289,7 @@ pub fn judge(said: &Said, outcome: &Outcome) -> Judgement {
 
 /// Whether the engine shows what the model shows: the same text, except that a number counts by
 /// its value, so that two texts of the same Float are the same and a Float is never an Int. A
-/// Float counts to the bit (ADR-0054 sentence 2), with the sign of zero.
+/// Float counts to the bit (ADR-0054 sentence 2), with the sign of zero; each NaN is one value (NUM-24).
 pub fn same_shown(model: &str, engine: &str) -> bool {
     let (a, b) = (tokens(model), tokens(engine));
     a.len() == b.len()
@@ -349,7 +349,7 @@ fn number(word: &str) -> Option<Token<'_>> {
         return Some(Token::Int(word));
     }
     let numeric =
-        digits.starts_with(|c: char| c.is_ascii_digit()) || matches!(digits, "inf" | "nan");
+        digits.starts_with(|c: char| c.is_ascii_digit()) || matches!(digits, "inf" | "NaN");
     if numeric && let Ok(value) = word.parse::<f64>() {
         return Some(Token::Float(value));
     }
@@ -582,6 +582,18 @@ mod tests {
     }
 
     #[test]
+    fn nan_and_both_infinities_are_three_values() {
+        let largest = f64::from(f32::MAX);
+        let all = [f64::NAN, f64::INFINITY, -f64::INFINITY, largest, 0.0, 1.0];
+        for (k, one) in all.iter().enumerate() {
+            for (l, other) in all.iter().enumerate() {
+                let [one, other] = [one, other].map(|x| format!("[{x:?} 1x1x1[{x:?}]]"));
+                assert_eq!(same_shown(&one, &other), k == l, "{one} against {other}");
+            }
+        }
+    }
+
+    #[test]
     fn a_number_counts_by_its_value_a_float_to_the_bit() {
         for (model, engine) in [
             ("1.0000000200408773e+20", "1.0000000200408773e20"),
@@ -591,6 +603,7 @@ mod tests {
             ("([:a]2.5)", "([:a]2.50)"),
             ("(\"\\\\\" 2.5)", "(\"\\\\\" 2.50)"),
             ("-inf", "-inf"),
+            ("NaN->p", "NaN->p"),
             ("0.25->p", "2.5e-1->p"),
             ("-0.017847061157226562->p", "-0.017847061157226563->p"),
             ("true", "true"),

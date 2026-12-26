@@ -197,7 +197,7 @@ fn broken(source: &str) -> bool {
 mod tests {
     use super::*;
     use crate::lists::list_of;
-    use fugator::run;
+    use fugator::{Tick, Value, run};
 
     #[test]
     fn a_device_may_only_say_the_same_or_stop_for_a_reason_of_its_list() {
@@ -232,6 +232,24 @@ mod tests {
         ] {
             let shown = format!("{with:?}");
             assert!(beside(with, &without, &list).is_err(), "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_device_gives_nan_and_each_infinity_as_the_cpu_does() {
+        let gives = |x: f32| Outcome::Values {
+            findings: Vec::new(),
+            ticks: vec![Tick {
+                value: Some(Value::Float(x)),
+                effects: Vec::new(),
+            }],
+        };
+        let all = [f32::NAN, f32::INFINITY, -f32::INFINITY, f32::MAX];
+        for (k, &with) in all.iter().enumerate() {
+            for (l, &without) in all.iter().enumerate() {
+                let same = beside(Some(gives(with)), &gives(without), &BTreeMap::new());
+                assert_eq!(same.is_ok(), k == l, "{with} against {without}");
+            }
         }
     }
 

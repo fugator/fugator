@@ -190,9 +190,10 @@ fn a_kernel_in_a_function_leaves_nothing() {
     }
 }
 
-/// IF-02: a number that is not finite stops the engine where an element needs it, and only there.
+/// IF-02: a number that is not finite stops a device where an element needs it, and only there. Without a device it stops
+/// nothing.
 #[test]
-fn what_is_not_finite_stops_where_an_element_needs_it() {
+fn what_is_not_finite_stops_a_device_where_an_element_needs_it() {
     let with = |body: &str| {
         format!(
             "(defenum M (N) (U Float))
@@ -241,13 +242,16 @@ fn what_is_not_finite_stops_where_an_element_needs_it() {
         "(match (Some (for-each [k (range 2)] (/ (float k) x))) ((Some l) x) ((None) 0.5))",
     ] {
         let text = with(body);
-        let outcome = run(&Program::new(&text), &Recording::ticks(3));
-        let stops = |reason: &str| reason == "non-finite";
+        without(&text, 3);
+        let outcome = run_on(
+            &Program::new(&text),
+            &Recording::ticks(3),
+            &mut StepByStep::default(),
+        );
         assert!(
-            matches!(&outcome, Outcome::Stop { reason, .. } if stops(reason)),
+            matches!(&outcome, Outcome::Stop { reason, .. } if reason == "non-finite"),
             "{text}: {outcome:?}"
         );
-        assert_eq!(on_a_device(&text, 3).0, shown(&outcome), "{text}");
     }
 }
 

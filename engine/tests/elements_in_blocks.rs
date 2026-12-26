@@ -110,7 +110,7 @@ fn another_version_finds_the_state() {
 }
 
 /// The same where there are so many elements that the engine takes the blocks by itself, and the walk again where
-/// there are fewer, where something in them stands and where a number is not finite. It goes over more ticks than one
+/// there are fewer, where something in them stands and where a cell does not take a number. It goes over more ticks than one
 /// of the two ways is taken without a look.
 #[test]
 fn many_elements_take_the_way_that_is_worth_it() {
@@ -132,10 +132,10 @@ fn many_elements_take_the_way_that_is_worth_it() {
         "(+ (still x) (let [h (mod (+ (prev h x) n) 97)] h))",
         "(+ (still (if on x n)) (int (* 9.0 (cos (* t (cos (float x)))))))",
         "(int (sin (+ (cos t) (/ 1.0 (float (- (+ x n) 2550))))))",
+        "(let [h (+ (* 0.5 (prev h 1.0)) (/ 1.0 (float (- (+ x n) 2550))))] (int (* 1000.0 h)))",
+        "(let [h (+ (* 0.5 (prev h (/ 1.0 0.0))) (float x))] (int h))",
     ] {
         let outcome = every_way(&program(body), 90);
-        let stops = matches!(&outcome, Outcome::Stop { reason, .. } if reason == "non-finite");
-        let gives = matches!(outcome, Outcome::Values { .. });
-        assert!(stops == body.contains('/') && gives != stops, "{outcome:?}");
+        assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
     }
 }

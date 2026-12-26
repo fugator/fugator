@@ -15,7 +15,7 @@ use fugator::shown::{shortened_value, shown_value};
 use fugator::{Outcome, Place, Program, Recording, Size, Texels, Tick, Value, run, run_each};
 
 /// Programs with values and effects, islands, a script and several versions, with records of a
-/// module, with an error, a warning and a stop, and two that stop in a later tick.
+/// module, with an error, a warning and a stop, one that stops in a later tick, and one that leaves the finite numbers.
 const TEXTS: &[&str] = &[
     "",
     "(let [n (+ (prev n 0) 1)] n)",
@@ -30,7 +30,7 @@ const TEXTS: &[&str] = &[
     "(",
     "(Pen)",
     "(defrecord V (pos Vec2) (color Color))\n(draw (mesh [(V :pos (vec2 -1.0 -1.0) :color (rgb 1.0 0.5 0.0)) (V :pos (vec2 1.0 -0.5) :color (rgb 0.0 0.5 1.0)) (V :pos (vec2 0.0 1.0) :color (rgba 0.0 1.0 0.0 0.5))]))",
-    "(let [n (+ (prev n 0) 1)] (sqrt (- 2.0 (float n))))",
+    "(let [n (+ (prev n 0) 1)] (count (range (if (< 2 n) 2000000000 n))))",
     "(let [n (+ (prev n 0) 1)] (/ 1.0 (- 3.0 (float n))))",
 ];
 
@@ -667,8 +667,8 @@ const PLACES: &[(&str, &str, u32)] = &[
 
 /// Programs that stop, but at none of their lines alone: in a tick.
 const NO_PLACES: &[&str] = &[
-    "(sqrt -1.0)",
-    "(let [n (+ (prev n 0) 1)] (sqrt (- 1.0 (float n))))",
+    "(count (range 2000000000))",
+    "(let [n (+ (prev n 0) 1)] (count (range (if (< 1 n) 2000000000 n))))",
 ];
 
 /// Where a stop comes from one place, it says the word and the line there.

@@ -364,19 +364,19 @@ fn a_random_vector_is_a_random_number_for_each_component() {
     }
 }
 
-/// LIB-39: a vector without a length has no direction, as no number is divided by 0.
+/// LIB-39: a vector without a length has no direction: each component is what a number divided by zero gives. Beside it
+/// the others stay as they are (NUM-22).
 #[test]
-fn a_component_that_is_no_number_stops_the_vector() {
-    let of_a_number = answer("(let [z (* 0.0 (random))] (/ z z))");
-    for text in [
-        "(let [z (* 0.0 (random))] (normalize (vec2 z z)))",
-        "(let [z (* 0.0 (random))] (/ (vec3 1.0 z 2.0) (vec3 1.0 z 1.0)))",
+fn a_component_that_is_no_number_leaves_the_others() {
+    for (text, by_hand) in [
+        ("(normalize (vec2 z z))", "(vec2 (/ z z) (/ z z))"),
+        (
+            "(/ (vec3 1.0 z 2.0) (vec3 1.0 z 1.0))",
+            "(vec3 1.0 (/ z z) 2.0)",
+        ),
     ] {
-        assert_eq!(
-            format!("{:?}", answer(text)),
-            format!("{of_a_number:?}"),
-            "{text}"
-        );
+        let of = |body: &str| values(&format!("(let [z (* 0.0 (random))] {body})"));
+        assert_eq!(of(text), of(by_hand), "{text}");
     }
 }
 
