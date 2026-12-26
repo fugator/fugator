@@ -1167,7 +1167,10 @@ def one_value(t):
     """What nothing has shown to be a raster is one value of the CPU, first in the names in use: their uses say what they
     are (TYPE-02). A parameter of a fn that nobody uses stays either: no call says what it is, and nothing more follows from it."""
     alone, spoiled = only_unused(t), [v for own in t.spoiled for v in open_vars(own)]
-    settled_as_one([v for b, own in t.own.items() if not alone(b) for v in open_vars(own) if v not in spoiled], t)
+    in_use = [v for b, own in t.own.items() if not alone(b) for v in open_vars(own) if v not in spoiled]
+    settled_as_one(in_use, t)
+    if t.exempt:                                          # what stays open there takes no number from them (NUM-08)
+        numbers_are_int(in_use, t)
     for v in [v for b, own in t.own.items() if any(lies_in(b.place, place) for place in t.exempt)
               for v in open_vars(own) if v.texel and (b.place in t.exempt or isinstance(resolved(v.texel), Var))]:
         bind(v, 'to', ANY, t.trail)
@@ -1487,6 +1490,14 @@ Trifft sein Ergebnis auf den Typ einer Zahl, ist es kein Raster, und dem Namen d
 ```fuga finding=E-TYP-12@1
 (let [z (fn [q] (mix q q 0.5))
       w (fn [q] (z (max q q)))]
+  (z 1))
+```
+
+Ebenso ein Texel aus einem Raster, das sein Parameter wäre:
+
+```fuga finding=E-TYP-11@1 size=2x1
+(let [z (fn [q] q.x)
+      w (fn [q] (generate (rel 1.0) (fn [p] (z (texel q p.px)))))]
   (z 1))
 ```
 
