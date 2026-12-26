@@ -403,6 +403,52 @@ Blickt es danach auf einen anderen Namen desselben Typs, gibt es gleich, was der
   [(readback v 0.0) (readback w 0.0) n])
 ```
 
+Auch durch den Zustand eines `states` führt ein Weg ([[94-states]]): Hier geht `s` in `Some`, `b` ist das Bild darin, und seine Summe entscheidet, wann `st` wechselt. Ohne `confirm` läuft Fassung A weiter:
+
+```fuga clean value=1x1[1.0],1x1[2.0],1x1[3.0],1x1[4.0]
+(let [s (+ (prev s (fill (pixels 1 1) 0.0)) 1.0)
+      st (states (None)
+           ((None) (to (Some s) :after 0.0))
+           ((Some b) (to (Some s) :when (> (readback (sum b) 0.0) 3.0))))]
+  s)
+;; === swap 3
+(let [s (fill (pixels 1 1) 9.0)
+      st (states (None)
+           ((None) (to (Some s) :after 0.0))
+           ((Some b) (to (Some s) :when (> (readback (sum b) 0.0) 3.0))))]
+  s)
+```
+
+```fuga clean value=1x1[1.0],1x1[2.0],1x1[3.0],1x1[9.0]
+(let [s (+ (prev s (fill (pixels 1 1) 0.0)) 1.0)
+      st (states (None)
+           ((None) (to (Some s) :after 0.0))
+           ((Some b) (to (Some s) :when (> (readback (sum b) 0.0) 3.0))))]
+  s)
+;; === swap 3 confirm
+(let [s (fill (pixels 1 1) 9.0)
+      st (states (None)
+           ((None) (to (Some s) :after 0.0))
+           ((Some b) (to (Some s) :when (> (readback (sum b) 0.0) 3.0))))]
+  s)
+```
+
+Wird das Bild im Zustand nur gezeigt, ist es kein Weg:
+
+```fuga clean value=1x1[1.0],1x1[2.0],1x1[3.0],1x1[9.0]
+(let [s (+ (prev s (fill (pixels 1 1) 0.0)) 1.0)
+      st (states (None)
+           ((None) (to (Some s) :after 0.0))
+           ((Some b) (to (Some b) :after 1.0)))]
+  s)
+;; === swap 3
+(let [s (fill (pixels 1 1) 9.0)
+      st (states (None)
+           ((None) (to (Some s) :after 0.0))
+           ((Some b) (to (Some b) :after 1.0)))]
+  s)
+```
+
 ## Modell
 
 `read_back` sammelt, was über ein `readback` in die Logik fließen kann: Es beginnt bei jeder Zelle auf der CPU, jeder Nachricht und jedem `Save` und geht zurück durch alles, woraus deren Wert im Text kommt (`sources_of`), auch durch die Bedingungen darum. Hinter jedem `readback` auf diesem Weg liegt Zustand auf der GPU, der fest ist, auch der, auf den es selbst wartet. „Fließen kann“ liest das Modell so weit wie möglich: Hinter einem Feldpfad zählt der ganze Record, und `size-of` zählt wie jede andere Rechnung.
@@ -442,6 +488,8 @@ def sources_of(starts, side):
             todo.append((given_by(b, side), calls))
         elif b and head_of(side.nodes.get(b.place[:-1])) in PARTING:     # a name of a pattern
             todo.append((side.nodes[b.place[:-1]].items[1], calls))
+        elif b and head_of(side.nodes.get(b.place[:-1])) == 'states':    # one of a group: what its lines put into the state
+            todo.append((side.nodes[b.place[:-1]], calls))
     return seen
 
 
