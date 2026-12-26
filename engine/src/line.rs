@@ -568,6 +568,7 @@ mod tests {
     use super::{Call, Engine};
     use crate::command::{Opened, Opens};
     use crate::kernel::{Device, Given, Kernel, Outside, Refusal};
+    use crate::mode::Mode;
 
     /// How often [`Refuses`] was asked.
     static ASKED: AtomicUsize = AtomicUsize::new(0);
