@@ -5,26 +5,43 @@
 //! go in groups, each as large as all before it, and the raster is given up after a group behind which something is
 //! missing, if nothing else is or the group found nothing more. No group begins before the last one has ended, so
 //! that which blocks go ahead does not hang on which thread is faster.
+//!
+//! With loops, what a texel needs takes far longer to say than to compute. There the blocks of a group only say whether
+//! they are sure to have what they need. Behind the group a thread looks at those that are not, one after another,
+//! and the raster is given up at the first one that lacks something.
 
 use super::Part;
+use std::cmp::Reverse;
 
 /// So many blocks look for more in any case, unless nothing else can be missing. One thread computes them in less time
 /// than others take to begin.
 const FEW: usize = 4;
 
-/// At most so many go together where to say what a texel needs takes far longer than to compute it: each of them says
-/// so for itself.
+/// At most so many go together in a kernel with loops: those behind the first one that lacks something are computed in
+/// vain, and each takes long.
 const SLOW: usize = 16;
 
 /// What a thread does next.
 pub(super) enum Turn<'o> {
     /// It computes the first block of this part and gives the part back ([`Queue::give_back`]).
     Ahead(Part<'o>),
+    /// It says what this block needs ([`Queue::has_looked`]).
+    Look(Unsure),
     /// It computes what is left of this part, from this block on.
     Rest(Part<'o>, usize),
     /// Other threads are about to end their blocks: it asks again.
     Wait,
     End,
+}
+
+/// A block that is computed, and may have needed what is not there.
+#[derive(Clone, Copy)]
+pub(super) struct Unsure {
+    /// Its first texel, and how many it has.
+    pub(super) first: usize,
+    pub(super) lanes: usize,
+    /// How many steps each of its texels has made.
+    pub(super) made: u64,
 }
 
 /// What is still to compute.
@@ -38,29 +55,31 @@ pub(super) struct Queue<'o> {
 
 /// The first blocks of the parts, as long as they go ahead.
 struct Ahead<'o> {
-    /// How many blocks of the group no thread has taken, and how many are not computed.
+    /// How many blocks of the group no thread has taken, and how many are not computed or are looked at.
     to_take: usize,
     to_end: usize,
     /// The parts whose first block is computed.
     begun: Vec<Part<'o>>,
+    /// The blocks of the group that are still to look at, the first one last once the group has ended.
+    unsure: Vec<Unsure>,
     /// How many marks were found before the group.
     found: usize,
     /// How many the kernel asks for.
     marks: usize,
-    is_slow: bool,
+    has_loops: bool,
 }
 
 impl<'o> Queue<'o> {
-    /// These parts, of which there is one at least, the first one last, for a kernel that asks for so many marks. With
-    /// loops it is slow to say what a texel needs.
-    pub(super) fn of(parts: Vec<Part<'o>>, marks: usize, is_slow: bool) -> Queue<'o> {
+    /// These parts, of which there is one at least, the first one last, for a kernel that asks for so many marks.
+    pub(super) fn of(parts: Vec<Part<'o>>, marks: usize, has_loops: bool) -> Queue<'o> {
         let ahead = Ahead {
             to_take: 1,
             to_end: 1,
             begun: Vec::new(),
+            unsure: Vec::new(),
             found: 0,
             marks,
-            is_slow,
+            has_loops,
         };
         Queue {
             parts,
@@ -86,7 +105,14 @@ impl<'o> Queue<'o> {
     pub(super) fn next(&mut self) -> Turn<'o> {
         if let Some(ahead) = &mut self.ahead {
             if ahead.to_take == 0 {
-                return Turn::Wait;
+                let unsure = match ahead.to_end {
+                    0 => ahead.unsure.pop(),
+                    _ => None,
+                };
+                return unsure.map_or(Turn::Wait, |unsure| {
+                    ahead.to_end = 1;
+                    Turn::Look(unsure)
+                });
             }
             ahead.to_take -= 1;
         }
@@ -98,28 +124,41 @@ impl<'o> Queue<'o> {
     }
 
     /// The first block of this part is computed, and so many marks are found by now.
-    pub(super) fn give_back(&mut self, part: Part<'o>, found: usize) {
+    pub(super) fn give_back(&mut self, part: Part<'o>, unsure: Option<Unsure>, found: usize) {
+        if let Some(ahead) = &mut self.ahead {
+            ahead.begun.push(part);
+            ahead.unsure.extend(unsure);
+            ahead.unsure.sort_unstable_by_key(|of| Reverse(of.first));
+        }
+        self.has_looked(found);
+    }
+
+    /// A thread has ended its block, and so many marks are found by now.
+    pub(super) fn has_looked(&mut self, found: usize) {
         let Some(ahead) = &mut self.ahead else {
             return;
         };
-        ahead.begun.push(part);
         ahead.to_end -= 1;
         if ahead.to_end > 0 {
             return;
         }
         let looked = ahead.begun.len();
         let nothing_more = found == ahead.found && looked >= FEW;
-        if found > 0 && (nothing_more || found == ahead.marks || ahead.is_slow) {
+        if found > 0 && (nothing_more || found == ahead.marks || ahead.has_loops) {
             self.parts.clear();
             self.ahead = None;
             return;
         }
-        let most = if ahead.is_slow { SLOW } else { usize::MAX };
+        if !ahead.unsure.is_empty() {
+            return;
+        }
+        let most = if ahead.has_loops { SLOW } else { usize::MAX };
         let group = looked.min(most).min(self.parts.len());
         (ahead.found, ahead.to_take, ahead.to_end) = (found, group, group);
         if group == 0 && found == 0 {
             // Nothing is missing so far.
             (self.parts, self.from) = (std::mem::take(&mut ahead.begun), 1);
+            self.parts.sort_unstable_by_key(|part| Reverse(part.first));
         }
         if group == 0 {
             self.ahead = None;
@@ -129,57 +168,94 @@ impl<'o> Queue<'o> {
 
 #[cfg(test)]
 mod tests {
-    use super::{FEW, Part, Queue, SLOW, Turn};
+    use super::{FEW, Part, Queue, SLOW, Turn, Unsure};
 
-    /// So many parts, of which those from the first number of each region up to the second need another mark, on so
-    /// many threads that go on in an order that hangs on the seed: the parts that go ahead and the others.
+    /// Which texels need a mark, from the first one up to the second one.
+    type Region = [usize; 2];
+
+    /// So many parts of one texel each, where each region needs a mark of its own, on so many threads that go on in an
+    /// order that hangs on the seed: the parts that go ahead, those that a thread looks at, and the others.
     fn turns(
         parts: usize,
-        regions: &[[usize; 2]],
-        (is_slow, threads): (bool, usize),
+        regions: &[Region],
+        (has_loops, threads): (bool, usize),
         mut seed: usize,
-    ) -> [Vec<usize>; 2] {
+    ) -> [Vec<usize>; 3] {
         let part = |first| Part {
             first,
             texels: 1,
             to: Vec::new(),
         };
         let all = (0..parts).rev().map(part).collect();
-        let mut queue = Queue::of(all, regions.len(), is_slow);
-        let (mut ahead, mut rest) = (Vec::new(), Vec::new());
+        let mut queue = Queue::of(all, regions.len(), has_loops);
+        let (mut ahead, mut looked, mut rest) = (Vec::new(), Vec::new(), Vec::new());
         let mut found = vec![false; regions.len()];
-        let mut threads: Vec<Option<Part<'_>>> = (0..threads).map(|_| None).collect();
+        let mut threads: Vec<Option<Turn<'_>>> = (0..threads).map(|_| None).collect();
         while !threads.is_empty() {
             seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
             let thread = (seed >> 33) % threads.len();
-            if let Some(part) = threads[thread].take() {
+            let mut find = |first: usize| {
                 for (found, [from, to]) in found.iter_mut().zip(regions) {
-                    *found |= (*from..*to).contains(&part.first);
+                    *found |= (*from..*to).contains(&first);
                 }
-                ahead.push(part.first);
-                queue.give_back(part, found.iter().filter(|&&found| found).count());
-                continue;
-            }
-            match queue.next() {
-                Turn::Ahead(part) => threads[thread] = Some(part),
+                found.iter().filter(|&&found| found).count()
+            };
+            match threads[thread].take().unwrap_or_else(|| queue.next()) {
+                turn @ (Turn::Ahead(_) | Turn::Look(_)) if !(seed >> 21).is_multiple_of(3) => {
+                    threads[thread] = Some(turn);
+                }
+                Turn::Ahead(part) => {
+                    let (first, lanes, made) = (part.first, 1, 1);
+                    ahead.push(first);
+                    // Every third block is not sure without a reason.
+                    let lacks = regions
+                        .iter()
+                        .any(|[from, to]| (*from..*to).contains(&first));
+                    let unsure = has_loops && (lacks || first % 3 == 1);
+                    let unsure = unsure.then_some(Unsure { first, lanes, made });
+                    let found = if has_loops { 0 } else { find(first) };
+                    queue.give_back(part, unsure, found);
+                }
+                Turn::Look(unsure) => {
+                    looked.push(unsure.first);
+                    queue.has_looked(find(unsure.first));
+                }
                 Turn::Rest(part, from) => {
                     assert_eq!(from, usize::from(!regions.is_empty()));
                     rest.push(part.first);
                 }
                 Turn::Wait => {}
                 Turn::End => {
+                    assert!(!queue.goes_on(), "it leaves work to the others");
                     threads.remove(thread);
                 }
             }
         }
         ahead.sort_unstable();
-        rest.sort_unstable();
-        [ahead, rest]
+        [ahead, looked, rest]
     }
 
-    /// Which blocks go ahead hangs neither on how many threads there are nor on which is faster. They are the first
-    /// ones, hardly more than twice as many as it takes to find what is missing. Where nothing is, all parts are
-    /// computed, each once.
+    /// How many parts go ahead: after each group, whether that is enough follows from what all up to it lack.
+    fn ahead_of(parts: usize, regions: &[Region], has_loops: bool) -> usize {
+        let missing = regions.iter().filter(|[from, to]| from < to);
+        let missing: Vec<usize> = missing.map(|&[from, _]| from).collect();
+        let found = |ahead: usize| missing.iter().filter(|&&from| from < ahead).count();
+        let (mut before, mut ahead) = (0, 1);
+        loop {
+            let (earlier, found) = (found(before), found(ahead));
+            let is_enough = has_loops || found == regions.len();
+            let nothing_more = found == earlier && ahead >= FEW;
+            if ahead == parts || found > 0 && (is_enough || nothing_more) {
+                return ahead;
+            }
+            let group = if has_loops { ahead.min(SLOW) } else { ahead };
+            (before, ahead) = (ahead, parts.min(ahead + group));
+        }
+    }
+
+    /// Which blocks go ahead hangs neither on how many threads there are nor on which is faster, and none ends while
+    /// there may be more to do. Where nothing is missing, all parts are computed, each once and in their order. With
+    /// loops, a thread looks at the blocks that are not sure one after another, up to the first that lacks something.
     #[test]
     fn what_goes_ahead_hangs_on_no_thread() {
         let all = |parts: usize| (0..parts).collect::<Vec<usize>>();
@@ -188,37 +264,41 @@ mod tests {
             (90, vec![]),
             (1, vec![[0, 1]]),
             (3, vec![[9, 9]]),
+            (3, vec![[1, 2], [9, 9]]),
             (113, vec![[0, 113], [0, 60]]),
             (113, vec![[0, 113], [9, 9]]),
+            (113, vec![[5, 9], [9, 9]]),
             (113, vec![[9, 9], [50, 60]]),
+            (113, vec![[34, 60]]),
             (113, vec![[3, 4], [6, 7], [9, 113], [9, 9]]),
             (113, vec![[0, 1], [70, 113]]),
             (113, vec![[9, 9], [9, 9]]),
         ] {
-            for is_slow in [false, true] {
-                let turns = |threads, seed| turns(parts, &regions, (is_slow, threads), seed);
-                let [ahead, rest] = turns(1, 1);
-                assert_eq!(ahead, all(ahead.len()), "{regions:?}");
+            for has_loops in [false, true] {
+                let named = format!("{parts} parts, {regions:?}, loops: {has_loops}");
+                let turns = |threads, seed| turns(parts, &regions, (has_loops, threads), seed);
+                let [ahead, looked, rest] = turns(1, 1);
                 for seed in 1..40 {
-                    let other = turns(2 + seed % 7, seed);
-                    assert_eq!(other, [ahead.clone(), rest.clone()], "{regions:?}");
+                    let [others, by_others, mut left] = turns(2 + seed % 7, seed);
+                    left.sort_unstable();
+                    assert_eq!([&others, &by_others], [&ahead, &looked], "{named}");
+                    assert_eq!(left, rest, "{named}");
                 }
                 let missing = regions.iter().filter(|[from, to]| from < to);
-                let missing: Vec<usize> = missing.map(|&[from, _]| from).collect();
-                let Some(&first) = missing.iter().min() else {
-                    let has_ahead = !regions.is_empty();
-                    assert_eq!(ahead.len(), if has_ahead { parts } else { 0 });
-                    assert_eq!(rest, all(parts));
-                    continue;
+                let first = missing.map(|&[from, _]| from).min();
+                assert_eq!(
+                    rest,
+                    all(if first.is_none() { parts } else { 0 }),
+                    "{named}"
+                );
+                let expected = match regions.is_empty() {
+                    true => 0,
+                    false => ahead_of(parts, &regions, has_loops),
                 };
-                assert!(rest.is_empty() && ahead.contains(&first), "{regions:?}");
-                let found = missing.iter().filter(|start| ahead.contains(start));
-                let last = found.max().expect("it holds the first one");
-                let most = 4 * (last + 1).max(FEW);
-                assert!(ahead.len() <= most, "{regions:?}: {ahead:?}");
-                if is_slow {
-                    assert!(ahead.len() <= first + SLOW, "{regions:?}: {ahead:?}");
-                }
+                assert_eq!(ahead, all(expected), "{named}");
+                let mut unsure = all(first.map_or(expected, |first| first + 1));
+                unsure.retain(|&at| has_loops && (at % 3 == 1 || Some(at) == first));
+                assert_eq!(looked, unsure, "{named}");
             }
         }
     }
