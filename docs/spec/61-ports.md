@@ -85,7 +85,7 @@ def type_read(node, t):
             t.at_end.append(lambda: t.give_up(port))
     if port is None:
         start = ANY if init is None else type_of(init, t)
-        return t.hole(node) if open_way else unseen_type((island, names[-1].text), start, events, t)
+        return t.hole(node) if open_way else unseen_type((island, names[-1].text), lambda: start, events, t)
     if init is not None:
         init_type(port, init, f'das :init am Leser von {names[-1].text}', t)
     if open_way and (entry is not None or island == 'main') and not of_events(port):
@@ -103,13 +103,13 @@ Ein Programm, das mit `port` von `main` oder von einem Trigger liest, liest der 
 ```python
 def unseen_type(port, start, events, t):
     """The type of what a reader reads of main or a trigger, or of a device where the checker does not know it (UNTYPED),
-    port being (island, name): any type, or events of any type; in a further typing (typed_readers) the type given there, or start where none is: for merge
-    (73-library) that of an argument."""
+    port being (island, name): any type, or events of any type; in a further typing (typed_readers) the type given there, or what start gives where none is: for
+    merge (73-library) that of its arguments."""
     t.facts.notes.setdefault('unseen-reads', set()).add(port)
     given = t.facts.notes.get('given-types', {})
     if port not in given:
         return SOME_EVENTS if events else ANY
-    seen = given[port] or start
+    seen = given[port] or start()
     return Con('Events', (seen,)) if events else seen
 
 

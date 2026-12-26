@@ -696,11 +696,15 @@ def type_merge(node, t):
             leave_open(t.facts, 'signatures', f'merge in Zeile {node.line} über ' + ' und '.join(map(show_type, given)))
     t.soon(check, lambda: not any(open_vars(seen(k, t)) for k in kinds))
     known = sorted(kinds, key=lambda k: ANY.name in show_type(k))         # one whose type is open says nothing
-    if ('merge', node.path) in t.facts.notes.get('given-types', {}):      # with one signature all are of one type
-        for kind in known[1:]:
-            if not unify(known[0], kind, t.trail):
-                t.give_up(*kinds)
-    return unseen_type(('merge', node.path), known[0], False, t) if kinds else ANY
+    return unseen_type(('merge', node.path), lambda: of_one_type(known, t), False, t) if kinds else ANY
+
+
+def of_one_type(kinds, t):
+    """The type of the first of these, all of them being of one type, as with one signature."""
+    for kind in kinds[1:]:
+        if not unify(kinds[0], kind, t.trail):
+            t.give_up(*kinds)
+    return kinds[0]
 
 
 def as_it_runs(typ, t):
