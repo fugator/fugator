@@ -277,21 +277,12 @@ impl<'x, 'a> Small<'x, 'a> {
         self.named.get(&function).map_or(&[], |places| places)
     }
 
-    /// The holes whose content may call this function from outside (FIND-17): a `defop` or a method from anywhere, a `fn`
-    /// by the name that a `let` binds to it, in that `let`. One in a function through which that call would go on calls
-    /// none of them first.
+    /// The holes whose content may call this function from outside (FIND-17). One in a function through which that call
+    /// would go on calls none of them first.
     pub(super) fn calling_holes(&self, function: usize, through: &[usize]) -> Vec<usize> {
         let ends = &self.out.ends;
-        let mut bindings = self.out.bindings.iter();
-        let scope = match self.out.roles[function] {
-            Role::Fn { .. } => bindings
-                .find(|of| of.expression == function && self.out.roles[of.form].is_let())
-                .map(|of| of.form..ends[of.form]),
-            _ => Some(0..self.out.roles.len()),
-        };
         let is_within = |hole: usize, of: usize| (of..ends[of]).contains(&hole);
-        let holes = scope.map(|scope| self.out.blanks.range(scope).copied());
-        let holes = holes.into_iter().flatten();
+        let holes = self.out.naming_holes(function);
         holes
             .filter(|&hole| !is_within(hole, function))
             .filter(|&hole| !through.iter().any(|&of| is_within(hole, of)))

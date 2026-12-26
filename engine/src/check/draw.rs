@@ -699,16 +699,13 @@ impl<'t> Checker<'t, '_> {
             }
         };
         match blend {
-            // LAYER-04.
+            // LAYER-04; a hole may still become `:replace` (FIND-17).
             None => {
                 let blend = drawing.option(Says::Blend).expect("else it is :over");
-                if self.tree.leaf(blend).map(leaf::kind) == Some(leaf::Kind::Blank) {
-                    return;
-                }
                 let shown = shown_behind(self.tree, self.scoped, blend);
                 let mut words = shown.literals.iter().map(|&k| self.tree.keyword(k));
                 let is_another = words.any(|word| word != Some(":replace"));
-                if is_another || shown.is_unseen || shown.has_a_hole {
+                if is_another || shown.is_unseen {
                     self.found_there("E-ZEICHNEN-03", line);
                 }
             }

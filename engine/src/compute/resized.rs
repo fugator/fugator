@@ -245,16 +245,20 @@ impl Walk<'_, '_, '_> {
             others[lane] = match &held {
                 // Each value that it has kept goes on by itself.
                 Data::List(lists) if of == Stateful::History => {
-                    let (values, first, length) = lists.piece(lane);
-                    let anew = (first..first + length)
-                        .map(|k| self.after_a_swap((at, lane), "", (values, k), begun));
-                    let anew: Vec<Option<Data>> = anew.collect::<Result<_, _>>()?;
-                    let pieces = anew.iter().enumerate().map(|(k, of)| match of {
-                        Some(of) => (of, 0, 1),
-                        None => (values, first + k, 1),
-                    });
-                    let values = Data::joined(&pieces.collect::<Vec<_>>());
-                    Some(Data::List(Lists::of_lengths([length], values)))
+                    let values = self.each_after_a_swap((at, lane), lists, begun)?;
+                    Some(Data::List(values))
+                }
+                Data::Record(kept) if of == Stateful::Delay => {
+                    let [Data::List(values), ages] = held.fields() else {
+                        unreachable!("it keeps its values and their ages")
+                    };
+                    let values = self.each_after_a_swap((at, lane), values, begun)?;
+                    let ages = Data::joined(&[(ages, lane, 1)]);
+                    Some(Data::record(
+                        kept.names(),
+                        vec![Data::List(values), ages],
+                        1,
+                    ))
                 }
                 held => self.after_a_swap((at, lane), "", (held, lane), begun)?,
             };
@@ -265,6 +269,25 @@ impl Walk<'_, '_, '_> {
         others.resize(lanes, None);
         cell.data = with_these(&held, &others);
         Ok(())
+    }
+
+    /// The values that an operator with state keeps in this lane, each in the size of what it is given.
+    fn each_after_a_swap(
+        &mut self,
+        (at, lane): (Key, usize),
+        lists: &Lists,
+        begun: Begun<'_>,
+    ) -> Result<Lists, &'static str> {
+        let (values, first, length) = lists.piece(lane);
+        let anew =
+            (first..first + length).map(|k| self.after_a_swap((at, lane), "", (values, k), begun));
+        let anew: Vec<Option<Data>> = anew.collect::<Result<_, _>>()?;
+        let pieces = anew.iter().enumerate().map(|(k, of)| match of {
+            Some(of) => (of, 0, 1),
+            None => (values, first + k, 1),
+        });
+        let values = Data::joined(&pieces.collect::<Vec<_>>());
+        Ok(Lists::of_lengths([length], values))
     }
 
     /// The same for an `added` or a `removed` that compares these elements with those of now.

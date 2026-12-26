@@ -277,13 +277,7 @@ impl<'x, 'a> Program<'x, 'a> {
 
     /// Whether a hole may call one of the `fn`s or the `defop`s around this node.
     fn may_be_called_by_a_hole(&self, node: usize) -> bool {
-        let (tree, out) = (self.small.tree, self.small.out);
-        let around = std::iter::successors(tree.parent(node), |&k| tree.parent(k));
-        let mut functions = around.filter(|&k| match out.roles[k] {
-            Role::Fn { .. } => true,
-            Role::Defop(_) => tree.head(k) == Some("defop"),
-            _ => false,
-        });
+        let mut functions = self.small.out.functions_around(self.small.tree, node);
         functions.any(|of| !self.small.calling_holes(of, &[]).is_empty())
     }
 

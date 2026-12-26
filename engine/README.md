@@ -516,10 +516,9 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   as at `:tick 165`, and the model gives it in 64 bits;
 - `fault of the model` (#796): the model says something else than a rule. The issue names the faults, each with the
   issue that says at which programs, and the comments in the code name each place; the largest groups are in
-  `src/compute/swap/mod.rs`, `src/session/swap.rs` and `src/module.rs`. So it is, for one, where a swap changes the
-  clock of an island and an island reads (#735), brings back a port that was gone, gives a module another place in the
-  program or another name, or takes over the cell of an operator whose type variable stands for another type now
-  (SWAP-11, #837), or for a raster, which the model takes for state of the logic (SWAP-58, SWAP-59, #848); where a
+  `src/compute/swap/mod.rs`, `src/session/swap.rs` and `src/module.rs`. So it is, for one, where a swap brings back
+  a port that was gone, gives a module another place in the program or another name, or takes over the cell of an operator
+  whose type variable stands for another type now (SWAP-11, #837), or for a raster, which the model takes for state of the logic (SWAP-58, SWAP-59, #848); where a
   `readback` reads a name after a swap and its own expression before it, or the other way round, and what it read before
   comes back, where a cell in the value of a `fill`, or a `prev` that a parameter or a name in a pattern of a `states`
   leads to the logic, goes away without the word `confirm` (SWAP-58, SWAP-59, SWAP-63, #907), where a `prev` reads one

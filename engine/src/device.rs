@@ -112,6 +112,11 @@ impl Brought {
         self.carries == Carries::Strokes
     }
 
+    /// Whether it is a sound, with the channels that the device names.
+    pub(crate) fn is_a_sound(&self) -> bool {
+        self.carries == Carries::Samples
+    }
+
     /// The type of its values, at a device with these options; none where the engine does not know it. `number` says
     /// which one a type of the module `input` is.
     pub(crate) fn declared(

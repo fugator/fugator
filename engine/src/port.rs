@@ -173,6 +173,8 @@ pub(crate) struct Output {
     pub(crate) is_unread: bool,
     /// A hole stands for its type, which may still become events (FIND-17).
     pub(crate) is_of_a_hole: bool,
+    /// The sound of an `AudioIn` with a hole behind `:channels`: one sample or two (FIND-17).
+    pub(crate) is_mono_or_stereo: bool,
     /// Its `:init`, at a Control its `:default` (PORT-29).
     pub(crate) init: Option<usize>,
     /// What holds there before the first message, where the kind of a device says it (DEVICE-37).
@@ -196,6 +198,7 @@ impl Output {
             events: false,
             is_unread: false,
             is_of_a_hole: false,
+            is_mono_or_stereo: false,
             init: None,
             before: None,
             first: None,
@@ -218,6 +221,8 @@ pub(crate) struct Read {
     /// Its own `:init` (PORT-09).
     pub(crate) init: Option<usize>,
     pub(crate) offset: Option<usize>,
+    /// [`Options::no_word`].
+    pub(crate) no_word: Option<usize>,
     /// It is an input: its value goes into the cell of its name (PREV-02).
     pub(crate) is_input: bool,
 }
@@ -1254,6 +1259,8 @@ impl Turn<'_> {
         match &self.elements[output] {
             Some(element) if takes(element) => Ok(()),
             None if of.owner == Owner::Show && of.first.is_none() => Ok(()),
+            // Nothing is sent there yet.
+            None if of.may_come => Ok(()),
             _ => Err(TYPE_AT_A_PORT),
         }
     }

@@ -162,6 +162,12 @@ impl<'s, 'a> Program<'s, 'a> {
         matches!(call, Some(Role::Hole { args, of: Hole::Defop }) if args.contains(&place))
     }
 
+    /// Whether nobody knows yet whether the form around this place calls what stands there (FIND-17).
+    fn is_undecided_at(&self, place: usize) -> bool {
+        let up = self.tree.parent(place);
+        up.is_some_and(|up| self.meant.is_not_chosen(up))
+    }
+
     /// The place whose value a call of the function gives.
     fn end_of(&self, function: usize) -> Option<usize> {
         self.tree.children(function).last().copied()
@@ -256,7 +262,7 @@ impl<'s, 'a> Program<'s, 'a> {
 
     /// The parameters that are called, by the functions they belong to or by those that these pass them on to
     /// (FN-24). What else gets one counts as calling it there (FN-23), but what only gives it back does not, nor
-    /// does an operator that gets it as `_` or whose body the checker does not read.
+    /// does an operator that gets it as `_` or whose body the checker does not read, nor one that is not chosen yet.
     fn called(&self, contexts: &[Option<usize>]) -> Called {
         // For each parameter those that are passed on to it, and whether that happens in another context.
         let mut passed_on: HashMap<usize, Vec<(usize, bool)>> = HashMap::new();
@@ -273,6 +279,7 @@ impl<'s, 'a> Program<'s, 'a> {
                     if self.names.contains_key(&place)
                         || self.end_of(function) == Some(place)
                         || self.is_unread_at(place)
+                        || self.is_undecided_at(place)
                     {
                         continue;
                     }

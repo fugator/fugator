@@ -423,9 +423,13 @@ struct Checker<'t, 'a> {
     /// expression there may fix (TYPE-35). And the types of the fields of such a type.
     holes: Vec<Type>,
     fields_of_holes: HashMap<(Type, &'a str), Type>,
+    /// For an expression in which a hole stands for a word the only types that it may get (TYPE-35).
+    choices: HashMap<usize, Vec<Type>>,
     /// For each `or-else` the types of its arguments and its own: which signature it has shows the first one, so what a
     /// hole leaves open there is open in all of them.
     followers: Vec<Vec<Type>>,
+    /// The types of which a field is read, each with that of the field.
+    fields: Vec<(Type, Type)>,
     /// The type of each output of `main`: that of the first send to it (PORT-34).
     sent: HashMap<usize, Type>,
     /// For each output of `main` to which nothing was sent yet, the types that the inputs name which read it, each
@@ -572,7 +576,9 @@ impl<'t, 'a> Checker<'t, 'a> {
             unread: VecDeque::new(),
             holes: Vec::new(),
             fields_of_holes: HashMap::new(),
+            choices: HashMap::new(),
             followers: Vec::new(),
+            fields: Vec::new(),
             sent: HashMap::new(),
             named_of_main: HashMap::new(),
             controls: Vec::new(),
@@ -1204,9 +1210,9 @@ impl<'t, 'a> Checker<'t, 'a> {
                 of,
                 capacity,
                 init,
-                kind,
+                side,
                 ..
-            } => self.pool(id, of.as_ref(), *capacity, *init, kind.on_the_gpu),
+            } => self.pool(id, of.as_ref(), *capacity, *init, side.lies_there()),
             Role::ForEach { .. } => self.leave_each(id),
             Role::Sequence(_) => self.leave_sequence(id),
             Role::States { .. } => self.leave_states(id),
@@ -1411,17 +1417,14 @@ impl<'t, 'a> Checker<'t, 'a> {
             Given::Of(operation) => self.of_a_wrong_call(*operation),
             Given::State(of) => self.of_a_wrong_stateful(*of),
             Given::Pool {
-                of,
-                written,
-                on_the_gpu,
-                ..
+                of, written, side, ..
             } => {
                 let element = self.declared(of);
                 if let Some(node) = *written {
                     self.soon(Later::FixedSize {
                         of: element,
                         node,
-                        on_the_gpu: Some(*on_the_gpu),
+                        on_the_gpu: side.lies_there(),
                     });
                 }
                 self.types.made(Name::Pool, &[element])
@@ -2022,7 +2025,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             all_join: true,
             before: FoundIn::new(),
         };
-        let is_there = |&(_, node): &(Type, usize)| self.scoped.is_in_a_written_body(node);
+        let is_there = |&(_, node): &(Type, usize)| self.scoped.may_be_in_a_gpu_body(node);
         let may_be_either = self.types.has_open(own) && uses.iter().any(is_there);
         let meet_at_once = meeting.is_one_of_many && !may_be_either;
         // Where nothing is wrong, all of them meet at once.
@@ -2121,7 +2124,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// One use of a name meets its type.
     fn meet_one(&mut self, meeting: &mut Meeting, want: Type, node: usize) {
         let own = meeting.own;
-        let may_be_either = self.scoped.is_in_a_written_body(node) && self.types.has_open(own);
+        let may_be_either = self.scoped.may_be_in_a_gpu_body(node) && self.types.has_open(own);
         let want = match may_be_either {
             true => self.on_either_side(want, node),
             false => want,

@@ -149,9 +149,11 @@ impl<'a> Walk<'_, 'a> {
         }
         // Of another `:size` nobody knows what it says.
         let size = device::size_of_the_picture(self.tree, first(":size")).unwrap_or([1, 1]);
+        let is_open = first(":channels").is_some_and(|of| self.tree.is_blank(of));
         for of in kind.brings() {
             add(Output {
                 events: of.events,
+                is_mono_or_stereo: is_open && of.is_a_sound(),
                 before: of.start(size),
                 ..Output::new(owner, of.name)
             });

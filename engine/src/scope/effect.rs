@@ -330,8 +330,11 @@ impl Walk<'_, '_> {
             }
         }
         // What may come into a hole of `main` (FIND-17).
-        let holes = effects.holes.iter().filter(|place| codes(place).is_empty());
-        let mut holes = holes.map(|place| top_of(self.tree, place.node)).peekable();
+        let may_act = effects.holes.iter();
+        let may_act = may_act.filter(|of| codes(of).is_empty() && !self.is_unwritten(of.node));
+        let may_act: Vec<usize> = may_act.map(|place| place.node).collect();
+        let holes = may_act.iter();
+        let mut holes = holes.map(|&hole| top_of(self.tree, hole)).peekable();
         let main = holes.peek().map(|_| self.out.main(self.tree));
         let main = main.unwrap_or_default();
         let is_sent_there = holes.any(|top| main.contains(&top));
@@ -348,6 +351,7 @@ impl Walk<'_, '_> {
                 false => self.found("E-PORT-03", line),
             }
         }
+        self.out.may_act = may_act;
         self.out.effects = effects;
     }
 

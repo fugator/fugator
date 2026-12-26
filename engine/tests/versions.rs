@@ -751,8 +751,8 @@ fn a_line_between_versions_is_written_as_it_should_be() {
     }
 }
 
-/// SWAP-13, ZS-25: an island goes on when a swap gives it another rate, with the cells that it has. What an island
-/// reads then, the model reads by the clock of before (#735), and the engine stops.
+/// SWAP-13, ZS-25: an island goes on when a swap gives it another rate, with the cells that it has, and what it has read
+/// last stays the last (ISLAND-03, PORT-04): of an output that always sends the same it reads the same at any rate.
 #[test]
 fn an_island_goes_on_at_another_rate() {
     let version = |rate: u32, reads: &str| {
@@ -764,16 +764,12 @@ fn an_island_goes_on_at_another_rate() {
     };
     let swapped = |then: u32, reads: &str| {
         let versions = [version(60, reads), version(then, reads)];
-        versions.join("\n;; === swap 4\n")
+        ticks(&versions.join("\n;; === swap 4\n"))
     };
-    let same = ticks(&swapped(60, "0"));
-    for rate in [30, 90, 120] {
-        assert_eq!(ticks(&swapped(rate, "0")), same, "{rate}");
-        let reading = answer(&swapped(rate, "(port b n)"));
-        let Outcome::Stop { reason, .. } = &reading else {
-            panic!("{rate}: {reading:?}");
-        };
-        assert_eq!(reason, "fault of the model", "{rate}");
+    for reads in ["0", "(port b n)"] {
+        let same = swapped(60, reads);
+        for rate in [30, 90, 120] {
+            assert_eq!(swapped(rate, reads), same, "{rate} {reads}");
+        }
     }
-    ticks(&swapped(60, "(port b n)"));
 }

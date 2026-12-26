@@ -532,6 +532,7 @@ impl<'a> Walk<'_, 'a> {
             seen: events && output.is_some(),
             init: options.init,
             offset: options.offset,
+            no_word: options.no_word,
             is_input,
         });
     }

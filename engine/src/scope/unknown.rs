@@ -139,6 +139,34 @@ impl Walk<'_, '_> {
         self.tree.is_blank(node)
     }
 
+    /// Whether this hole stands where a call wants something written in the text, a number, a string, a type or a word
+    /// (HOLE-05): what comes there is no effect (FIND-17).
+    pub(super) fn is_unwritten(&self, hole: usize) -> bool {
+        let Some(call) = self.tree.parent(hole) else {
+            return false;
+        };
+        let parts = self.tree.children(call);
+        let at = parts.iter().position(|&part| part == hole);
+        let at = at.expect("it stands in its form");
+        let is_behind = |word: &str| at > 0 && self.leaf(parts[at - 1]) == Some(word);
+        match self.tree.head(call) {
+            Some("pool") => at == 1 || is_behind(":domain") || is_behind(":overflow"),
+            Some("format" | "every") => at == 1,
+            Some("pulse-every") => at == 1 || is_behind(":phase"),
+            Some("format-time") => at == 2,
+            Some("readback") => is_behind(":delay"),
+            Some("history") => is_behind(":depth"),
+            Some("port" | "control") => is_behind(":read"),
+            Some("at" | "texel") => is_behind(":edge"),
+            Some("sample") => is_behind(":edge") || is_behind(":filter"),
+            Some("delay") => {
+                let is_most = |&part: &usize| self.leaf(part) == Some(":max");
+                is_behind(":max") || at == 2 && !parts.iter().any(is_most)
+            }
+            _ => false,
+        }
+    }
+
     /// The holes in a declaration: those in its expressions that the walk read, and those in its fields, its entries
     /// and its lists. A `_` that binds nothing stands only in a core form.
     pub(super) fn holes_in_declarations(&mut self) {

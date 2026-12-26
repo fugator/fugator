@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::hints::{gives_its_last, value_place};
 use crate::leaf::{self, Kind};
-use crate::read::Tree;
+use crate::read::{Bracket, Item, Tree};
 use crate::scope::{Role, Scoped};
 
 /// The functions of a program and their calls.
@@ -150,7 +150,7 @@ impl Scoped {
 /// The forms that may call what they get, or leave it be (FIND-17): one that is written wrong itself (FIND-12), and a
 /// call whose operator is not chosen yet, with a hole at its head, with what is like one, with what such a call gives,
 /// or with a name that a `let` binds to one of them.
-fn not_chosen(tree: &Tree<'_>, scoped: &Scoped) -> HashSet<usize> {
+pub(crate) fn not_chosen(tree: &Tree<'_>, scoped: &Scoped) -> HashSet<usize> {
     let mut uses: HashMap<usize, Vec<usize>> = HashMap::new();
     for used in &scoped.uses {
         uses.entry(used.binding).or_default().push(used.node);
@@ -170,9 +170,12 @@ fn not_chosen(tree: &Tree<'_>, scoped: &Scoped) -> HashSet<usize> {
             .and_then(|binding| uses.get(binding))
             .into_iter()
             .flatten();
-        let call = tree
-            .parent(node)
-            .filter(|&call| tree.children(call)[0] == node);
+        let call = tree.parent(node).filter(|&call| {
+            matches!(
+                &tree.nodes()[call].item,
+                Item::Seq { bracket: Bracket::Round, children } if children[0] == node
+            )
+        });
         let further = names.copied().chain(call);
         todo.extend(further.filter(|&node| found.insert(node)));
     }

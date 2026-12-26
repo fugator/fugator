@@ -350,6 +350,9 @@ impl Defop {
     }
 }
 
+/// The types that belong to no library (`54-types`).
+const OF_THE_CORE: [&str; 7] = ["Int", "Float", "Bool", "String", "Keyword", "Unit", "Id"];
+
 impl Tree<'_> {
     /// Whether a `_` stands at this node.
     pub(crate) fn is_blank(&self, node: usize) -> bool {
@@ -987,6 +990,20 @@ impl<'t, 'a> Walk<'t, 'a> {
                 };
                 self.out.roles[node] = Role::Hole { args, of };
             }
+        }
+    }
+
+    /// Whether this is the bare name of a type or of what builds a value, which nothing around it binds.
+    pub(super) fn is_a_bare_builder(&self, node: usize) -> bool {
+        let name = self
+            .leaf(node)
+            .filter(|name| leaf::kind(name) == Kind::Name);
+        let Some(name) = name.filter(|name| self.sight.get(name).is_none_or(Vec::is_empty)) else {
+            return false;
+        };
+        match self.definitions.meanings.get(name) {
+            Some(meaning) => matches!(meaning, Meaning::Builder(_) | Meaning::Unbuilt),
+            None => super::is_built_by_the_library(name) || OF_THE_CORE.contains(&name),
         }
     }
 
