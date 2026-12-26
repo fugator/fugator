@@ -178,6 +178,14 @@ Hält ein `every-when` ein Bild, gehört alles, was es sich dazu merkt, etwa die
   (fill (rel 1.0) (if (= t 3) 0.5 0.0)))
 ```
 
+Das gilt auch, solange es noch nie ein Bild hatte, weil seine Bedingung ausfällt:
+
+```fuga finding=W-HINWEIS-30@1 value=_,_,2x1[1.0;1.0] size=2x1
+(every-when (raise "c") (generate (rel 1.0) (fn [p] 1.0)))
+;; === swap 2
+(generate (rel 1.0) (fn [p] 1.0))
+```
+
 Steht der flüchtige Zustand in einem Zweig, darf der Swap auch den löschen: Außer ihm fragt dort niemand, ob der Zweig lief ([[SWAP-34]]). Das gilt für eine Rückkopplung, ein `every-when`, ein `smooth` über ein Bild, ein `readback` und den Zustand eines Elements:
 
 ```fuga clean value=2x1[1.0;1.0],2x1[2.0;2.0],2x1[0.75;0.75] size=2x1
@@ -267,7 +275,7 @@ def on_gpu(cell, state, side):
     own = of_cell(cell, side)
     value = state.get(own)
     return (isinstance(value, Raster) or isinstance(value, Pool) and value.gpu or within_gpu_body(own[0], side)
-            or cell[1] in CELL_TYPES and gives_gpu(side.nodes[site(cell)], side)
+            or (cell[1] in CELL_TYPES or own not in state) and gives_gpu(side.nodes[site(cell)], side)    # it may never have had a value
             or own[1] is None and built_in(side.nodes[site(own)], side.facts) == 'readback')
 
 
