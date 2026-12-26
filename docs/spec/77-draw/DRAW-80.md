@@ -28,11 +28,13 @@ Ohne Eckpunkt dazwischen ist δ 0: Die Farbe geht von Rot nach Blau, an den Grif
 ['(1.0 0.0 0.0 1.0)', '(0.6666666269302368 0.0 0.3333333432674408 1.0)', '(0.3333333134651184 0.0 0.6666666865348816 1.0)', '(0.0 0.0 1.0 1.0)']
 ```
 
-Liegen alle Eckpunkte zwischen den Ankern in `Float` an einem Ende des Wegs, bei u = 0 oder u = 1, hängt die Summe nicht von δ ab, und die Rechnung aus P22 in [[ADR-0094]] teilt 0 durch 0. Hier ist der letzte Weg, 0.0000001, kleiner als die halbe Stelle von 4.0 in binary32; der Weg bis zum mittleren Eckpunkt ist darum der ganze, und sein u ist 1. Das Modell hält an (Kasten `non-finite` in [[20-expressions]]):
+Liegen alle Eckpunkte zwischen den Ankern in `Float` an einem Ende des Wegs, bei u = 0 oder u = 1, hängt die Summe nicht von δ ab, die Rechnung aus P22 in [[ADR-0094]] teilt 0 durch 0, und δ ist 0 ([[FINITE-25]]). Hier ist der letzte Weg, 0.0000001, kleiner als die halbe Stelle von 4.0 in binary32; der Weg bis zum mittleren Eckpunkt ist darum der ganze, und sein u ist 1:
 
-```fuga clean open=non-finite
-(defrecord Breit (pos Vec2) (width Float))
-(fit-curve [(Breit :pos (vec2 0.0 0.0) :width 0.1) (Breit :pos (vec2 4.0 0.0) :width 0.3) (Breit :pos (vec2 4.0 0.0000001) :width 0.1)] :tolerance 0.1)
+```pycon
+>>> k = run_ticks(read('''(defrecord Breit (pos Vec2) (width Float))
+... (fit-curve [(Breit :pos (vec2 0.0 0.0) :width 0.1) (Breit :pos (vec2 4.0 0.0) :width 0.3) (Breit :pos (vec2 4.0 0.0000001) :width 0.1)] :tolerance 0.1)'''), 1, ())[0][0]
+>>> [show_value(dict(v.fields)['width']) for v in k.vertices]
+['0.10000000149011612', '0.10000000149011612', '0.10000000149011612', '0.10000000149011612']
 ```
 
 Das Feld `pos` hat an den Griffen deren Lagen ([[DRAW-76]]), dieselben wie in [[DRAW-73]] ohne Record:
@@ -99,6 +101,8 @@ def handle_numbers(values, us):
         g = f_add(ws[1], ws[2])
         num = f_add(num, f_mul(f_sub(w, weighted(ws, [wa, lb, lc, wd])), g))
         den = f_add(den, f_mul(g, g))
-    delta = f_div(num, den) if len(values) > 2 else 0.0
+    delta = f_div(num, den)
+    if not math.isfinite(delta):
+        delta = 0.0                                      # also without a vertex between (FINITE-25)
     return f_add(lb, delta), f_add(lc, delta)
 ```

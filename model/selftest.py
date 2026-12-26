@@ -866,6 +866,11 @@ def script_word_unknown(root):
     sub(one(root, 'rule', r'^;; @ \d+ \w'), r'^;; @ (\d+) [^ ]+', r';; @ \1 nirgends')
 
 
+def script_source_unknown(root):
+    # a line ;; @ of a script with a source that its Bindings do not have (ADR-0170)
+    sub(one(root, 'rule', r'^;; @ \d+ \w+ \(midi-cc'), r'^(;; @ \d+ \w+) \(midi-cc \d+\)', r'\1 (midi-cc 127)')
+
+
 def versions_run_as_one(root):
     # small.py runs a block with versions as if it were one program (ADR-0076)
     sub(root / 'model' / 'drivers' / 'small.py', r"session = getattr\(api, 'run_session', None\)", 'session = None')
@@ -1173,6 +1178,7 @@ DEFECTS = [
     ('the result of a share of the small programs goes missing', share_lost, ['the verdicts do not add up: of'], 'small.py'),
     ('a line ;; === with a word spec.py does not know', stage_word_unknown, ['CRASH'], False),
     ('a line ;; @ of a script that names nothing of the program', script_word_unknown, ['CRASH'], False),
+    ('a line ;; @ of a script with a source that its Bindings do not have', script_source_unknown, ['CRASH'], False),
     ('small.py runs a block with versions as one program', versions_run_as_one, ['does not hold:'], 'small.py'),
     ('a rule that finds an error in every program', error_everywhere, ['a program of the corpus gets an error'], True),
     ('a rule that gives an error case of the corpus another code', other_code, ['an error case of the corpus expects'], True),

@@ -29,6 +29,6 @@ def on_the_circle(p, shift, parts):
     num, den = p.as_integer_ratio()
 
     def of(k):
-        return exactly_rounded('pan', lambda one: circle((num + shift * den) * pi_at(one) // (parts * den), one)[k])
+        return exactly_rounded(lambda one: circle((num + shift * den) * pi_at(one) // (parts * den), one)[k])
     return of(0), of(1)
 ```

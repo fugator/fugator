@@ -10,7 +10,7 @@ decisions:
 
 > `(sqrt x)` ist die Quadratwurzel der `Float` `x` nach IEEE 754 in binary32, korrekt gerundet.
 
-Satz N20 zu P7 ([[ADR-0088]]). IEEE 754 verlangt die korrekte Rundung für die Wurzel wie für die Grundrechenarten; damit gilt „auf das Bit“ ([[ZS-10]]). Die Wurzel einer negativen Zahl ist NaN, und dort hält das Modell an (Kasten `non-finite` in [[20-expressions]]).
+Satz N20 zu P7 ([[ADR-0088]]). IEEE 754 verlangt die korrekte Rundung für die Wurzel wie für die Grundrechenarten; damit gilt „auf das Bit“ ([[ZS-10]]). Die Wurzel einer negativen Zahl ist NaN, die von Unendlich Unendlich.
 
 ```fuga clean value=1.4142135381698608
 (sqrt 2.0)
@@ -22,8 +22,12 @@ Die 16 ist eine `Float` ([[NUM-08]]):
 (sqrt 16)
 ```
 
-```fuga clean open=non-finite
+```fuga clean value=NaN
 (sqrt -1.0)
+```
+
+```fuga clean value=[inf|NaN|NaN|-0.0]
+[(sqrt (/ 1.0 0.0)) (sqrt (/ -1.0 0.0)) (sqrt (/ 0.0 0.0)) (sqrt -0.0)]
 ```
 
 ```fuga finding=E-TYP-09@1
@@ -50,6 +54,9 @@ Das Ergebnis ist eine `Float`:
 ## Modell
 
 ```python
+import math
+
+
 @typer('sqrt', 'floor', 'ceil', 'round', 'fract')
 def type_float_one(node, t):
     head = node.items[0].text
@@ -66,9 +73,7 @@ def eval_float_one(node, env, run):
 
 
 def square_root(x):
-    if x < 0:
-        not_modelled('non-finite', f'sqrt mit {show_value(x)} ergibt NaN')
-    return float_result(math.sqrt(x), f'sqrt mit {x}')    # binary64 holds the root exactly enough for one rounding to binary32
+    return math.nan if x < 0 else float_result(math.sqrt(x))    # binary64 holds the root exactly enough for one rounding to binary32
 
 
 SCALAR['sqrt'] = square_root

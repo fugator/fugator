@@ -155,10 +155,10 @@ def defaults_run(call, defop):
 
 
 def computed_at(use, facts):
-    """The parts of the defop or of the methods this name leads to that are computed where it is used: a call leaves out the
+    """The parts of the defop or of the methods this name leads to, also a second name, that are computed where it is used: a call leaves out the
     defaults of what it gives."""
     call = next((call for call, head in facts.notes.get('calls', []) if head is use), None)
-    return [e.path for form in led_to(use, facts)
+    return [e.path for form in led_to(uses_behind(use, facts)[-1], facts)
             for e in ([form] if call is None or form.items[0].text != 'defop' else [*form.items[BODY_FROM['defop']:], *defaults_run(call, form)])]
 
 
@@ -180,61 +180,90 @@ def failing(facts):
     return found
 ```
 
-Zwei Raster haben dieselbe Größe, wenn ihre Größen derselbe Ausdruck sind (kern 6 Nr. 4). `size_shown` folgt dafür Namen, dem Körper eines `defop` und den Rastern, aus denen ein Raster entsteht; eine Zelle behält die Größe ihres Startwerts ([[RASTER-76]]). Wo zwei verknüpft werden und der Text nicht zeigt, dass sie gleich groß sind, kann der Ausdruck scheitern ([[RASTER-24]]).
+Zwei Raster haben dieselbe Größe, wenn ihre Größen derselbe Ausdruck sind (kern 6 Nr. 4). `size_shown` folgt dafür Namen, dem Körper eines `defop`, eines `fn` oder einer Methode und den Rastern, aus denen ein Raster entsteht; eine Zelle behält die Größe ihres Startwerts ([[RASTER-76]]). Wo zwei verknüpft werden und der Text nicht zeigt, dass sie gleich groß sind, kann der Ausdruck scheitern ([[RASTER-24]]).
 
 ```python
 def size_shown(node, facts, given=None, seen=()):
-    """The size of a raster, or a size, as the text shows it: equal for two that are equal in every tick."""
+    """The size of a raster, or a size, as the text shows it: equal for two that are equal in every tick; with None where a
+    hole stands for it or for a part of it."""
     given = given or {}
     head, args = built_in(node, facts), getattr(node, 'items', ())[1:]
     more = lambda e, given=given: size_shown(e, facts, given, seen + (node.path,))
     if node.path in seen:
         return node.path
+    if is_blank(node):
+        return None
     if is_name(node):
         b = next((u.binding for u in facts.uses if u.path == node.path), None)
         e = bound_expression(node, facts)
-        return more(*given[b]) if b in given else node.text if b is None else id(b) if e is None else more(e)
+        return given[b] if b in given else node.text if b is None else id(b) if e is None else more(e)
     if head in ('let', 'do'):
         return more(args[-1])
     if head in ('if', 'match'):
-        sizes = {more(e if head == 'if' else e.items[1]) for e in args[1:]}
-        return sizes.pop() if len(sizes) == 1 else node.path
+        sizes = [more(e if head == 'if' else e.items[1]) for e in args[1:]]
+        return node.path if unlike(sizes) else next((size for size in sizes if size is not None), None)
     if head in ('size-of', 'generate', 'fill') and args:
         return more(args[0])
     if head == 'prev' and len(args) > 1:
         size = more(args[1])
         return size if settled(size) else node.path
-    defop = next((defop for call, defop in operator_calls(facts) if call.path == node.path), None)
-    if defop is not None:
-        return more(defop.items[-1], given_to(node, defop, given, facts))
+    sizes = [more(form.items[-1], given | given_to(node, form, given, facts, seen)) for form in forms_run(node, facts)]
+    if sizes:
+        return node.path if unlike(sizes) else next((size for size in sizes if size is not None), None)
     rasters = [a for n, items in typing(facts).lifts if n.path == node.path for a in items if shows_raster(a, facts)]
-    return more(rasters[0]) if rasters else (text_of(node), *(more(n) for n in atoms(node) if is_name(n) and bound_here(n, facts)))
+    if rasters:
+        return more(rasters[0])
+    if is_call(node) and is_blank(node.items[0]):
+        return None                                       # of an operator that is not chosen yet, the text says no size
+
+    def shown(n):
+        if is_blank(n):
+            return None
+        if is_name(n) and bound_here(n, facts):
+            return text_of(n), more(n)
+        return (n.open, *map(shown, n.items)) if isinstance(n, Seq) else (text_of(n),)
+    return shown(node)
+
+
+def unlike(sizes):
+    """Is one of these sizes another than one of the others, whatever comes into the holes in them (FIND-17)?"""
+    return any(not may_agree(a, b) for a in sizes for b in sizes)
+
+
+def may_agree(a, b):
+    """Are these two sizes, as size_shown gives them, the same, or may they be once the holes are filled?"""
+    if None in (a, b) or a == b:
+        return True
+    return isinstance(a, tuple) and isinstance(b, tuple) and len(a) == len(b) and all(map(may_agree, a, b))
 
 
 def settled(size):
-    """Does the text alone say this size, as size_shown gives it, so that it is the same in every tick?"""
-    return isinstance(size, tuple) and isinstance(size[0], str) and all(map(settled, size[1:]))
+    """Does the text alone say this size, as size_shown gives it, so that it is the same in every tick, or may it?"""
+    return size is None or isinstance(size, tuple) and isinstance(size[0], str) and all(map(settled, size[1:]))
 
 
-def given_to(call, defop, given, facts):
-    """What a call gives the parameters of a defop: {binding: (the argument, what is given where the call stands)}."""
-    names = {b.name: b for b in facts.bindings if b.place == defop.path}
-    return {names[p]: (a, given) for p, a in passed(call, defop) if p in names}
+def given_to(call, form, given, facts, seen=()):
+    """What a call gives the parameters of a defop, a fn or a method: {binding: the size of the argument}."""
+    return {b: size_shown(a, facts, given, seen) for a in call.items[1:] for b in parameters_given(a.path, facts)[1] if b.place == form.path}
 
 
 def givens(path, facts, seen=()):
     """What is given at this place, once for each way of calls that leads to it."""
-    defop, calls = facts.top[path[0]], []
-    if defop.path not in seen:
-        calls = [call for call, callee in operator_calls(facts) if callee is defop]
-    return [given_to(call, defop, outer, facts) for call in calls for outer in givens(call.path, facts, seen + (defop.path,))] or [{}]
+    around = [form for form in functions(facts) if lies_in(path, form.path) and path != form.path and form.path not in seen]
+    if not around:
+        return [{}]
+    form = max(around, key=lambda f: len(f.path))
+    calls = calls_into(form, facts)
+    if form.items[0].text == 'fn' and any(c not in [call.path for call in calls] for c, args in calls_of_fn(form, facts) or [(None, [])]):
+        calls = []                                        # it goes to a call that does not say what it gives
+    return [outer | given_to(call, form, outer, facts) for call in calls for outer in givens(call.path, facts, seen + (form.path,))] or givens(form.path, facts, seen)
 
 
 def loose_sizes(facts):
     """The calls that combine two rasters of which only the run says whether they have the same size (RASTER-24)."""
     return [n for n, items in typing(facts).lifts
             for rasters in [[a for a in items if shows_raster(a, facts)]] if len(rasters) > 1
-            and any(len({size_shown(a, facts, given) for a in rasters}) > 1 for given in givens(n.path, facts))
+            and any(unlike([size_shown(a, facts, given) for a in rasters]) for given in givens(n.path, facts))
             and not any(f.line == n.line for f in sizes_differ(facts))]
 ```
 
@@ -261,6 +290,8 @@ def way_on(q, facts, outward, into):
     up = node_at(facts, q[:-1])
     k = next(k for k, e in enumerate(up.items) if e.path == q)
     head, last = built_in(up, facts), q == up.items[-1].path
+    if not_chosen(up.path, facts):
+        return [], [], []                                 # what comes there may need no value from it (FIND-17)
     found = next((way for way in (find(up, k, facts) for find in WAYS) if way is not None), None)
     if found is not None:
         return found
@@ -277,8 +308,8 @@ def way_on(q, facts, outward, into):
     if head == 'fn':
         calls, elsewhere = goes_to(up, facts)
         return [c for c, args in calls] + [e[:-1] for e in elsewhere if outward], [], []
-    if head == 'defop':
-        return [call.path for call, callee in operator_calls(facts) if callee is up and outward and last], [], []
+    if any(up is form for form in operators_written(facts)):
+        return [call.path for call in calls_into(up, facts) if outward and last], [], []
     if up.path in effect_places(facts):
         return [], [up.path], []
     call, given = parameters_given(q, facts)

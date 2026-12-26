@@ -23,13 +23,15 @@ enum Ask {
     Past,
     /// That it is computed: it gives something to the outside, or something in it or behind its call does.
     Runs,
+    /// The same of a sequence that gives it once, however long it runs behind that.
+    Comes,
 }
 
 /// What goes out, and what it hangs on, as far as the walk has come.
 struct Walk<'c, 'a, 's> {
     checker: &'c Checker<'a, 's>,
     /// What has been asked of each node, by the places of [`Ask`], and what of it has not been looked at.
-    asked: Vec<[bool; 4]>,
+    asked: Vec<[bool; 5]>,
     open: Vec<(usize, Ask)>,
     /// Whether the cases that lack in a form decide on what goes out in the others.
     decides: Vec<bool>,
@@ -74,7 +76,7 @@ impl Checker<'_, '_> {
         );
         let mut walk = Walk {
             checker: self,
-            asked: vec![[false; 4]; scoped.roles.len()],
+            asked: vec![[false; 5]; scoped.roles.len()],
             open: Vec::new(),
             decides: vec![false; scoped.roles.len()],
             calls: HashMap::new(),
@@ -137,7 +139,7 @@ impl Walk<'_, '_, '_> {
                 Ask::Value => self.computed(node),
                 Ask::Inside => self.computed_inside(node),
                 Ask::Past => self.passed(node),
-                Ask::Runs => self.decided(node),
+                Ask::Runs | Ask::Comes => self.decided(node, ask),
             }
         }
     }
@@ -273,7 +275,7 @@ impl Walk<'_, '_, '_> {
 
     /// What decides whether something goes out here: the arguments with which it is called, and the forms around it. What
     /// stands in the question of a form goes out whatever the answer is.
-    fn decided(&mut self, node: usize) {
+    fn decided(&mut self, node: usize, runs: Ask) {
         let Checker { tree, scoped, .. } = *self.checker;
         match &scoped.roles[node] {
             Role::Send { .. } | Role::Save { .. } | Role::Act | Role::Miscalled { .. } => {
@@ -284,17 +286,20 @@ impl Walk<'_, '_, '_> {
                 self.need(tree.children(node));
             }
             Role::Defop(_) => {
-                let calls = self.calls.remove(&node).unwrap_or_default();
-                return self.ask_all(calls, Ask::Runs);
+                let calls = self.calls.get(&node).cloned().unwrap_or_default();
+                return self.ask_all(calls, runs);
             }
             Role::Island => return,
             _ => {}
         }
         // Nothing of what a sequence computes as a whole goes out where that lacks something (STEP-31), and what stands in
-        // a waiting step goes out until it ends (STEP-16).
-        if let Some(What::Acts | What::Asked | What::Unknown | What::Waits) =
-            scoped.sequences.what(node)
-        {
+        // a step that waits or lasts goes out until it ends (STEP-16, STEP-28).
+        let ends = match scoped.sequences.what(node) {
+            Some(What::Acts | What::Asked | What::Unknown | What::Waits) => true,
+            Some(What::Lasts(_)) => runs == Ask::Runs,
+            _ => false,
+        };
+        if ends {
             self.ask(node, Ask::Past);
         }
         // Brackets decide nothing.
@@ -322,9 +327,12 @@ impl Walk<'_, '_, '_> {
                 self.need(last(body));
             }
             Role::ResetWhen { condition, .. } if *condition != node => self.need(&[*condition]),
-            // A branch of it runs by its value. Where it lacks a case, that decides on the others too.
-            &Role::Match { value, .. } if value != node => {
-                self.ask(value, ask);
+            // A branch of it runs by its value. Where it lacks a case, that decides on the others too, and in a sequence on
+            // how often it comes to the value (STEP-30).
+            &Role::Match { value, .. } if value != node || is_a_way => {
+                if value != node {
+                    self.ask(value, ask);
+                }
                 self.decides[around] = true;
             }
             &Role::Fade { value, time, .. } if value != node && time != Some(node) => {
@@ -349,7 +357,15 @@ impl Walk<'_, '_, '_> {
             }
             _ => {}
         }
-        self.ask(around, Ask::Runs);
+        // The sequence with which a step ends decides on how long that lasts only behind what it gives before, as long as
+        // nothing begins it anew.
+        let around_runs = match &scoped.roles[around] {
+            Role::Sequence(_) => Ask::Comes,
+            Role::Body { body, .. } if last(body) == [node] => runs,
+            &Role::Defop(defop) if last(&scoped.defops[defop].body) == [node] => runs,
+            _ => Ask::Runs,
+        };
+        self.ask(around, around_runs);
     }
 
     /// A sequence has gone past those of these parts that stand before this one.

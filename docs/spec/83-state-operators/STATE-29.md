@@ -57,14 +57,24 @@ Die Tiefe steht hinter ihrem Wort:
 (history 1)
 ```
 
+Platz 0 zeigt den Wert, wie er ist. In den Verlauf geht statt einer Zahl, die nicht endlich ist, der Eintrag davor ([[STATE-46]]):
+
+```fuga clean value=[1.0|1.0|1.0],[NaN|1.0|1.0],[3.0|1.0|1.0],[4.0|3.0|1.0]
+(let [t (+ (prev t 0) 1)
+      x (if (= t 2) (/ 0.0 0.0) (float t))]
+  (history x :depth 3))
+```
+
 ## Modell
 
 ```python
 @state_operator(Signature('history', [Con('a')], {':depth': (INT, None)}, list_type(Con('a')), {'a': Con('a')}, function='E-FUNKTION-02'),
                 'hält die vorigen Werte')
 def step_history(before, node, run, x, depth):
-    values = ((kept(x, node),) + (before or ()))[:depth]
-    return Items(values + values[-1:] * (depth - len(values))), values       # STATE-30
+    older = tuple(refilled(v, lambda: x, run) for v in before or () if not nothing_held(v))
+    values = ((kept(x, node),) + tuple(from_cell(v) for v in older))[:depth]
+    held = ((into_cell(x, *older[:1] or (None,), run),) + older)[:depth]      # STATE-46
+    return Items(values + values[-1:] * (depth - len(values))), held         # STATE-30
 
 
 @rule('STATE-29')

@@ -19,6 +19,15 @@ Satz K22 ([[ADR-0150]]), zu Issue #456 (Punkt 26). Für einen `defop` sagt es [[
 (z 3 (fn [] (entered?)))
 ```
 
+Ein zweiter Name für die Methode ändert nichts ([[FN-05]]):
+
+```fuga finding=W-HINWEIS-03@4 value=1,3,3,3
+(definterface Z [t] (z [(x t) (g (Fn [] Bool))] -> Int))
+(instance Z Int (z [x g] (if true (if (g) 1 x) 0)))
+(let [y z]
+  (y 3 (fn [] (entered?))))
+```
+
 Ohne Zweig im Körper stehen Aufruf und Funktion im selben Kontext:
 
 ```fuga clean value=1,3,3,3
