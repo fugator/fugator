@@ -112,6 +112,7 @@ use crate::reading::{Edge, Filter};
 use crate::stateful::Stateful;
 use crate::text::{Part, Text};
 use crate::time::{Moment, Timed};
+use crate::unfinished::Written;
 use crate::{Finding, Size};
 use definitions::{Definitions, Meaning};
 use effect::Effects;
@@ -855,6 +856,8 @@ pub(crate) struct Scoped {
     pub(crate) blanks: BTreeSet<usize>,
     /// The calls that lack what they want written in the text: nothing in them runs (HOLE-05).
     pub(crate) unfinished: HashSet<usize>,
+    /// The holes in their texts, each with what such a call wants there.
+    pub(crate) to_come: HashMap<usize, Written>,
     /// Each `prev` with something behind its start value that may not stand there (PREV-16).
     pub(crate) miswritten: HashSet<usize>,
     /// The records and enums, in reading order, and behind them those that are built in and those of the library.
@@ -1633,6 +1636,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 resizes: HashMap::new(),
                 blanks: BTreeSet::new(),
                 unfinished: HashSet::new(),
+                to_come: HashMap::new(),
                 miswritten: HashSet::new(),
                 unbound: HashSet::new(),
                 types: Vec::new(),

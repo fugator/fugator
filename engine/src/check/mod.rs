@@ -24,6 +24,7 @@
 //!   [`gpu`] and [`sizes`]: what is wrong there, and with a raster;
 //! - [`failing`]: what can fail, and the hints on it (`88-failure`); [`loose`]: the rasters whose sizes only the run
 //!   tells;
+//! - [`listed`]: what is unfinished in a program, as `check` lists it;
 //! - [`unfinished`]: what a hole leaves without a value beyond its own place (`88-failure`);
 //! - [`swap`]: the types that a swap compares (`69-swap`);
 //! - [`types`]: the types themselves, and how two become one;
@@ -54,6 +55,7 @@ mod generic;
 mod gpu;
 mod holes;
 mod interface;
+mod listed;
 mod loose;
 mod matching;
 mod medium;
@@ -100,6 +102,7 @@ use types::{ANY, BOOL, FLOAT, INT, KEYWORD, Left, Name, STRING, Type, Types, UNI
 use waiting::{FoundIn, Later, Waiting};
 pub(crate) use ways::{Counted, Ways};
 
+pub(crate) use listed::unfinished;
 pub(crate) use result::{FromOutside, check};
 pub(crate) use signs::own_calls;
 pub(crate) use swap::{LiesThere, Written};
@@ -476,6 +479,8 @@ struct Checker<'t, 'a> {
     shares_an_open_type: bool,
     /// What it gives stays as open as it is there, in a second look at the program ([`Checker::is_unknown_on_the_gpu`]).
     keeps_what_is_shared: bool,
+    /// What is unfinished, where this is a look for the list of it.
+    listed: Option<listed::Listed>,
     /// The first look, in the second one.
     before: Option<Box<Checker<'t, 'a>>>,
     unstated: Option<&'static str>,
@@ -583,6 +588,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             zone_reads: ZoneReads::new(),
             shares_an_open_type: false,
             keeps_what_is_shared: false,
+            listed: None,
             before: None,
             unstated: scoped.unstated,
             open: scoped.open,
@@ -615,9 +621,13 @@ impl<'t, 'a> Checker<'t, 'a> {
                 felt: checker.felt,
                 alone: checker.alone,
                 keeps_what_is_shared: checker.keeps_what_is_shared,
+                listed: checker.listed.map(|_| listed::Listed::default()),
                 ..Checker::new(checker.tree, checker.scoped, checker.known, types, starts)
             };
             checker.round();
+        }
+        if checker.listed.is_some() {
+            return checker;
         }
         if checker.alone.is_none() {
             checker.at_last();
@@ -1743,7 +1753,11 @@ impl<'t, 'a> Checker<'t, 'a> {
         let under = self.scoped.under_unknown.iter().chain(&self.unseen);
         let mut holes: Vec<Type> = under.map(|&k| self.own[k].unwrap_or(ANY)).collect();
         holes.extend(&self.holes);
-        let under = self.under_with_the_missed(holes);
+        let under = match self.listed {
+            // There nothing is left to an expression that is still to come.
+            Some(_) => Vec::new(),
+            None => self.under_with_the_missed(holes),
+        };
         let unplaced = self.unplaced.iter().filter_map(|&k| self.of[k]);
         let free: Vec<Type> = under.iter().copied().chain(unplaced).collect();
         self.whatever_there(&free);

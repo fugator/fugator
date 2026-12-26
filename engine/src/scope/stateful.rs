@@ -5,6 +5,7 @@ use std::cmp::Ordering;
 use super::{Context, Given, Role, Walk};
 use crate::leaf;
 use crate::stateful::Stateful;
+use crate::unfinished::Written;
 
 /// The box of the model where an operator with state stands at several places, one of them in a branch: the warning
 /// of EACH-34 it does not give (`52-defop`).
@@ -73,7 +74,7 @@ impl Walk<'_, '_> {
             Stateful::PulseRate => match given.first() {
                 Some(&rate) => {
                     let is_one = self.leaf(rate).is_some_and(leaf::is_above_zero);
-                    usize::from(!is_one && !self.is_to_come(rate))
+                    usize::from(!is_one && !self.is_to_come(rate, None))
                 }
                 None => 0,
             },
@@ -96,7 +97,7 @@ impl Walk<'_, '_> {
             written.extend(given.get(1));
         }
         for k in written {
-            self.is_to_come(k);
+            self.is_to_come(k, Some(Written::Float));
         }
         let Some((args, options)) = self.tree.options_apart(given) else {
             return false;
@@ -112,7 +113,7 @@ impl Walk<'_, '_> {
             None => (time, Ordering::Equal),
         };
         let side = self.leaf(number).and_then(leaf::side_of_zero);
-        side.is_none_or(|side| side < least) && !self.is_to_come(number)
+        side.is_none_or(|side| side < least) && !self.is_to_come(number, Some(Written::Float))
     }
 
     /// W-HINWEIS-22 at each `history` and each `delay` in the body of an `every-when` over a name that is bound outside

@@ -48,7 +48,12 @@ impl Checker<'_, '_> {
         }
         let given: Vec<Type> = args.iter().map(|&arg| self.typ(arg)).collect();
         self.holes.extend(given);
-        self.hole(id)
+        let of = self.hole(id);
+        if let Some(listed) = &mut self.listed {
+            listed.holes.insert(id, of);
+            self.raised.push(of);
+        }
+        of
     }
 
     /// A name whose definition is like a hole: of one that is not written as it must be, any type may be right

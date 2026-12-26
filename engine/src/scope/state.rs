@@ -9,6 +9,7 @@ use crate::library::Head;
 use crate::module;
 use crate::op::Op;
 use crate::read::Item;
+use crate::unfinished::Written;
 
 /// The box of the model at a `prev` over a name that the language gives a value: where its cell is, the
 /// model does not know (`60-islands`).
@@ -342,16 +343,18 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// The same where such a number may still come: a hole there leaves the call unfinished and is no error (HOLE-05).
     pub(super) fn counted_or_to_come(&mut self, node: usize) -> Option<usize> {
-        self.is_to_come(node)
+        self.is_to_come(node, Some(Written::Int))
             .then_some(1)
             .or_else(|| self.counted(node))
     }
 
     /// Whether a hole stands where a call wants something written in the text: then nothing in the call runs (HOLE-05).
-    pub(super) fn is_to_come(&mut self, node: usize) -> bool {
+    /// Without a word on what it `wants` its type says it.
+    pub(super) fn is_to_come(&mut self, node: usize, wants: Option<Written>) -> bool {
         let is_a_hole = self.is_a_hole(node);
         if is_a_hole {
             self.out.blanks.insert(node);
+            self.out.to_come.extend(wants.map(|wants| (node, wants)));
             self.out.unfinished.extend(self.tree.parent(node));
         }
         is_a_hole
@@ -361,7 +364,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// (HOLE-05).
     pub(super) fn no_word(&mut self, value: Option<usize>) {
         if let Some(value) = value
-            && !self.is_to_come(value)
+            && !self.is_to_come(value, Some(Written::Word))
         {
             self.no_words.push(value);
         }

@@ -8,6 +8,7 @@ use crate::effect::SIGNATURES;
 use crate::leaf::{self, Kind};
 use crate::read::Tree;
 use crate::time::{Moment, Timed};
+use crate::unfinished::Written;
 
 impl<'a> Walk<'_, 'a> {
     /// A name that no binding of the program hides, as a value: one of those the language gives a
@@ -57,7 +58,8 @@ impl<'a> Walk<'_, 'a> {
                 _ => return self.nobody_knows_its_type(node, SIGNATURES),
             }
         }
-        args.get(1).map(|&pattern| self.is_to_come(pattern));
+        args.get(1)
+            .map(|&pattern| self.is_to_come(pattern, Some(Written::String)));
         let string = |of: usize| {
             let text = self.leaf(of);
             let text = text.filter(|text| leaf::kind(text) == Kind::String);

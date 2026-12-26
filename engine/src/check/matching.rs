@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 /// How many patterns the engine looks at to tell whether every value fits a branch.
-const MOST_LOOKED_AT: usize = 1 << 22;
+pub(super) const MOST_LOOKED_AT: usize = 1 << 22;
 
 /// The patterns of the branches, column by column: the parts of a value and the type of each.
 struct Rows {
@@ -244,6 +244,7 @@ impl Checker<'_, '_> {
         match self.every_value_fits(rows) {
             Some(true) => {}
             Some(false) => {
+                self.list_cases(id, &patterns, &of);
                 let of_no_enum = self.of_no_enum(&patterns, &of);
                 self.lacking.insert(id, of_no_enum);
             }
@@ -271,7 +272,7 @@ impl Checker<'_, '_> {
     }
 
     /// What each case of this enum holds, for a value of this type.
-    fn payloads(&self, value: &Declared, of: usize) -> Cow<'_, [Vec<Declared>]> {
+    pub(super) fn payloads(&self, value: &Declared, of: usize) -> Cow<'_, [Vec<Declared>]> {
         match (value.off_the_gpu(), &self.scoped.types[of].parts) {
             (Declared::Option(held), _) => vec![vec![Declared::clone(held)], Vec::new()].into(),
             (Declared::Result(held), _) => held.iter().map(|held| vec![held.clone()]).collect(),
@@ -281,14 +282,33 @@ impl Checker<'_, '_> {
     }
 
     /// The case that stands in a pattern at this place, also one that nobody knows; none for a name or `_`.
-    fn case_at(&self, node: usize) -> Option<usize> {
+    pub(super) fn case_at(&self, node: usize) -> Option<usize> {
         let role = &self.scoped.roles[node];
         matches!(role, Role::Pattern { .. } | Role::Hole { .. }).then_some(node)
     }
 
+    /// The cases in a pattern for this case of this enum with so many parts; none where it is another one.
+    pub(super) fn cases_in(
+        &self,
+        pattern: usize,
+        case: (usize, usize),
+        count: usize,
+    ) -> Option<Vec<Option<usize>>> {
+        match &self.scoped.roles[pattern] {
+            Role::Pattern {
+                of,
+                case: number,
+                parts,
+            } if (*of, *number) == case && parts.len() == count => {
+                Some(parts.iter().map(|&part| self.case_at(part)).collect())
+            }
+            _ => None,
+        }
+    }
+
     /// The type as a signature names it, as far as there may be cases in it: those of a value on the GPU are
     /// those of its texel (GPU-79).
-    fn with_cases(&self, of: Type) -> Declared {
+    pub(super) fn with_cases(&self, of: Type) -> Declared {
         // Each type once all that it holds is known, those of one that several hold together.
         let mut known: HashMap<Type, Declared> = HashMap::new();
         let mut todo = vec![of];
@@ -320,7 +340,7 @@ impl Checker<'_, '_> {
     }
 
     /// The enum that a type is, if it is one.
-    fn enum_of(&self, declared: &Declared) -> Option<usize> {
+    pub(super) fn enum_of(&self, declared: &Declared) -> Option<usize> {
         match declared.off_the_gpu() {
             Declared::Named(of) => self.scoped.types[*of].is_an_enum().then_some(*of),
             Declared::Option(_) => Some(self.scoped.option),
@@ -366,18 +386,7 @@ impl Checker<'_, '_> {
                 let fitting = rows.iter().filter_map(|row| {
                     let mut parts = match row[0] {
                         None => vec![None; payload.len()],
-                        Some(node) => match &self.scoped.roles[node] {
-                            Role::Pattern {
-                                of: enum_of,
-                                case,
-                                parts,
-                            } if (*enum_of, *case) == (of, number)
-                                && parts.len() == payload.len() =>
-                            {
-                                parts.iter().map(|&part| self.case_at(part)).collect()
-                            }
-                            _ => return None,
-                        },
+                        Some(node) => self.cases_in(node, (of, number), payload.len())?,
                     };
                     parts.extend(&row[1..]);
                     Some(parts)
