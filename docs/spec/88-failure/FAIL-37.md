@@ -211,6 +211,182 @@ Ein Zweig, der anders groß ist, genügt, und ebenso ein Raster, dessen Größe 
   z)
 ```
 
+Gleich geschrieben sind zwei Größen nur dann gleich, wenn auch das gleich ist, was im Text steht. Zwei `random` sind zwei Aufrufstellen ([[RAND-02]]), und jede gibt ihre eigene Zahl; derselbe Name dagegen steht für einen Wert:
+
+```fuga finding=W-HINWEIS-30@3 ticks=2
+(let [r (fill (pixels (+ 1 (floor-int (* 3.0 (random 1)))) 1) 1.0)
+      s (fill (pixels (+ 1 (floor-int (* 3.0 (random 1)))) 1) 1.0)]
+  (send (+ r s) -> p))
+```
+
+```fuga clean ticks=1
+(let [r (fill (pixels (+ 1 (floor-int (* 3.0 (random 1)))) 1) 1.0)]
+  (send (+ r r) -> p))
+```
+
+Ebenso zwei Zellen, die jede für sich zählen, zwei `(entered?)`, die in verschiedenen Zweigen stehen können, und zwei Aufrufe eines Operators, in dem so etwas steht. Zwei Blicke auf dieselbe Zelle sind einer:
+
+```fuga finding=W-HINWEIS-30@1 ticks=2
+(send (+ (let [t (+ (prev t 0) 1)] (fill (pixels t 1) 1.0))
+         (let [t (+ (prev t 0) 1)] (fill (pixels t 1) 1.0))) -> p)
+```
+
+```fuga clean ticks=2
+(let [t (+ (prev t 1) 1)
+      r (fill (pixels (prev t 1) 1) 1.0)
+      s (fill (pixels (prev t 1) 1) 1.0)]
+  (send (+ r s) -> p))
+```
+
+```fuga finding=W-HINWEIS-30@2 ticks=2
+(defop z [] -> Int (if (entered?) 1 2))
+(send (+ (fill (pixels (z) 1) 1.0) (fill (pixels (z) 1) 1.0)) -> p)
+```
+
+```fuga finding=W-HINWEIS-30@3 ticks=2
+(defop z [] -> (Texture Float)
+  (fill (pixels (+ 1 (floor-int (* 3.0 (random 1)))) 1) 1.0))
+(send (+ (z) (z)) -> p)
+```
+
+Auch hinter dem Namen einer Funktion, die ein anderer Operator aufruft:
+
+```fuga finding=W-HINWEIS-30@4,W-KOSTEN-02@2,W-KOSTEN-02@3 ticks=1
+(let [g (fn [s x] (+ x (floor-int (* 3.0 (random 1)))))
+      r (fill (pixels (fold 0 [1 2] g) 1) 1.0)
+      s (fill (pixels (fold 0 [1 2] g) 1) 1.0)]
+  (send (+ r s) -> p))
+```
+
+```fuga clean ticks=1
+(let [g (fn [s x] (+ s x))
+      r (fill (pixels (fold 0 [1 2] g) 1) 1.0)
+      s (fill (pixels (fold 0 [1 2] g) 1) 1.0)]
+  (send (+ r s) -> p))
+```
+
+Ein Operator gibt für andere Argumente eine andere Größe, für dieselben dieselbe, auch wenn er sich selbst aufruft:
+
+```fuga finding=W-HINWEIS-30@3 ticks=2
+(defop f [(k Int)] -> (Texture Float)
+  (if (> k 1) (fill (pixels 1 1) 1.0) (fill (pixels 2 1) 1.0)))
+(send (+ (f 1) (f 2)) -> p)
+```
+
+```fuga clean ticks=1
+(defop f [(k Int)] -> (Texture Float)
+  (if (> k 1) (fill (pixels 1 1) 1.0) (fill (pixels 2 1) 1.0)))
+(send (+ (f 1) (f 1)) -> p)
+```
+
+```fuga finding=W-HINWEIS-30@2 ticks=1
+(defop fak [(n Int)] -> Int (if (< n 1) 1 (* n (fak (- n 1)))))
+(send (+ (fill (pixels (fak 2) 1) 1.0) (fill (pixels (fak 3) 1) 1.0)) -> p)
+```
+
+```fuga clean ticks=1
+(defop fak [(n Int)] -> Int (if (< n 1) 1 (* n (fak (- n 1)))))
+(send (+ (fill (pixels (fak 2) 1) 1.0) (fill (pixels (fak 2) 1) 1.0)) -> p)
+```
+
+```fuga finding=W-HINWEIS-30@4 ticks=1
+(defenum E (A (x Int)) (B))
+(defop f [(e E)] -> (Texture Float)
+  (match e ((A x) (fill (pixels x 1) 1.0)) ((B) (fill (pixels 1 1) 1.0))))
+(send (+ (f (A 1)) (f (A 2))) -> p)
+```
+
+```fuga clean ticks=1
+(defenum E (A (x Int)) (B))
+(defop f [(e E)] -> (Texture Float)
+  (match e ((A x) (fill (pixels x 1) 1.0)) ((B) (fill (pixels 1 1) 1.0))))
+(send (+ (f (A 2)) (f (A 2))) -> p)
+```
+
+Ein Raster in einer Zelle behält die Größe vom Anfang. Steht sie im Text, ist sie in jedem Tick dieselbe; liest der Text etwas, das im nächsten Tick anders sein kann, zeigt er das nicht:
+
+```fuga finding=W-HINWEIS-30@2 value=1x1[2.0],_
+(let [a (fill (pixels (if (entered?) 1 2) 1) 1.0)
+      s (+ (prev s a) a)]
+  s)
+```
+
+```fuga finding=W-HINWEIS-30@2 value=1x1[2.0],1x1[3.0]
+(let [a (fill (pixels (+ 1 (floor-int (seconds now))) 1) 1.0)
+      s (+ (prev s a) a)]
+  s)
+```
+
+```fuga finding=W-HINWEIS-30@3 value=1x1[2.0],_
+(defisland i :tick 60 :out [(n Int :init 1)] (send 2 -> n))
+(let [a (fill (pixels (port i n) 1) 1.0)
+      s (+ (prev s a) a)]
+  s)
+```
+
+```fuga finding=W-HINWEIS-30@3 value=1x1[2.0],1x1[3.0]
+(Control c :default 1)
+(let [a (fill (pixels (control c) 1) 1.0)
+      s (+ (prev s a) a)]
+  s)
+```
+
+```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0]
+(let [a (fill (pixels (count [1 2]) 1) 1.0)
+      s (+ (prev s a) a)]
+  s)
+```
+
+```fuga finding=W-HINWEIS-30@3
+(Images bilder :folder "fotos/" :watch true)
+(let [a (fill (pixels (count bilder) 1) 1.0)
+      s (+ (prev s a) a)]
+  s)
+```
+
+In einem Tick liest dagegen derselbe Text dasselbe:
+
+```fuga clean ticks=1
+(send (+ (fill (pixels (floor-int (seconds now)) 1) 1.0)
+         (fill (pixels (floor-int (seconds now)) 1) 1.0)) -> p)
+```
+
+```fuga finding=W-HINWEIS-30@1 ticks=1
+(send (+ (fill (pixels (floor-int (seconds now)) 1) 1.0)
+         (fill (pixels (floor-int (seconds tick-dt)) 1) 1.0)) -> p)
+```
+
+Das Feld eines Records ist so groß, wie es dort steht, wo der Record geschrieben ist, wie auch immer der Name vor dem Punkt heißt:
+
+```fuga finding=W-HINWEIS-30@4 value=_ effects=-
+(defrecord P (r (Texture Float)))
+(let [a (P :r (fill (pixels 1 1) 1.0))
+      b (let [a (P :r (fill (pixels 2 1) 1.0))] a.r)]
+  (send (+ a.r b) -> p))
+```
+
+```fuga finding=W-HINWEIS-30@4 value=1x1[2.0],_
+(defrecord P (r (Texture Float)))
+(let [t (+ (prev t 0) 1)
+      a (P :r (fill (pixels t 1) 1.0))
+      s (+ (prev s a.r) a.r)]
+  s)
+```
+
+```fuga clean ticks=2
+(defrecord P (r (Texture Float)))
+(let [a (P :r (fill (pixels 1 1) (seconds now)))
+      s (+ (prev s a.r) a.r)]
+  s)
+```
+
+```fuga clean ticks=2
+(defrecord P (n Int) (r (Texture Float)))
+(defop g [(p P)] -> (Texture Float)
+  (let [q (with p :n 2) s (+ (prev s p.r) q.r)] s))
+(g (P :n 1 :r (fill (pixels 1 1) (seconds now))))
+```
+
 Auch in einem `fn` kann es an der Größe scheitern, und dann fehlt der Wert dem, der ihn aufruft:
 
 ```fuga finding=W-HINWEIS-30@3

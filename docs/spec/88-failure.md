@@ -180,49 +180,83 @@ def failing(facts):
     return found
 ```
 
-Zwei Raster haben dieselbe Größe, wenn ihre Größen derselbe Ausdruck sind (kern 6 Nr. 4). `size_shown` folgt dafür Namen, dem Körper eines `defop`, eines `fn` oder einer Methode und den Rastern, aus denen ein Raster entsteht; eine Zelle behält die Größe ihres Startwerts ([[RASTER-76]]). Wo zwei verknüpft werden und der Text nicht zeigt, dass sie gleich groß sind, kann der Ausdruck scheitern ([[RASTER-24]]).
+Zwei Raster haben dieselbe Größe, wenn ihre Größen derselbe Ausdruck sind (kern 6 Nr. 4). `size_shown` folgt dafür Namen, dem Körper eines `defop`, eines `fn` oder einer Methode, dem Feld eines Records, der dasteht, und den Rastern, aus denen ein Raster entsteht; eine Zelle behält die Größe ihres Startwerts ([[RASTER-76]]). Derselbe Text ist nur derselbe Ausdruck, wo nichts darin von seinem Ort abhängt: Eine Zelle, `(entered?)` und eine Aufrufstelle ([[RAND-02]]) stehen darum mit ihrem Ort da und mit den Aufrufen, die dorthin führen. Was `READING` in [[INCR-09]] nennt, gibt überall dasselbe, aber im nächsten Tick vielleicht etwas anderes (`settled`). Wo zwei verknüpft werden und der Text nicht zeigt, dass sie gleich groß sind, kann der Ausdruck scheitern ([[RASTER-24]]).
 
 ```python
-def size_shown(node, facts, given=None, seen=()):
-    """The size of a raster, or a size, as the text shows it: equal for two that are equal in every tick; with None where a
-    hole stands for it or for a part of it."""
+def size_shown(node, facts, given=None, seen=(), fields=(), whole=False):
+    """The size of a raster, or of a field of what stands here, as the text shows it: equal for two that are equal in every
+    tick; with None where a hole stands for it or for a part of it. whole: the value itself instead, as the text shows it.
+    given: what the functions around this place get here: a parameter what is shown of it, a function the place of its call."""
     given = given or {}
     head, args = built_in(node, facts), getattr(node, 'items', ())[1:]
-    more = lambda e, given=given: size_shown(e, facts, given, seen + (node.path,))
+
+    def more(e, given=given, fields=fields, whole=whole):
+        return size_shown(e, facts, given, seen + (node.path,), fields, whole)
+
+    def value(e):
+        return more(e, fields=(), whole=True)
+    if is_blank(node) or is_call(node) and is_blank(node.items[0]):
+        return None                                       # also of an operator that is not chosen yet, the text says nothing
     if node.path in seen:
-        return node.path
-    if is_blank(node):
-        return None
-    if is_name(node):
+        return node.path, *map(value, args)
+    if is_name(node) or begins_with_name(node):
         b = next((u.binding for u in facts.uses if u.path == node.path), None)
+        fields = (*node.text.split('.')[1:], *fields)
         e = bound_expression(node, facts)
-        return given[b] if b in given else node.text if b is None else id(b) if e is None else more(e)
+        if b in given:
+            return given[b](fields, whole)
+        if e is not None:
+            return more(e, given | ({e.path: place_in(node.path, given)} if built_in(e, facts) == 'fn' else {}), fields)
+        if b is not None:                                 # a name of a form that takes it from what stands behind its head
+            return b.place, *words([node.text, *fields]), value(node_at(facts, b.place).items[1])
+        return node.text not in READ_NAMES and node.text, *words([node.text, *fields])
     if head in ('let', 'do'):
         return more(args[-1])
     if head in ('if', 'match'):
-        sizes = [more(e if head == 'if' else e.items[1]) for e in args[1:]]
-        return node.path if unlike(sizes) else next((size for size in sizes if size is not None), None)
-    if head in ('size-of', 'generate', 'fill') and args:
+        found = [more(e if head == 'if' else e.items[1]) for e in args[1:]]
+        if not unlike(found):
+            return next((f for f in found if f is not None), None)
+        return head, value(args[0]), *words(text_of(e.items[0]) for e in args[1:] if head == 'match'), *found
+    behind = {text_of(k): e for k, e in zip(args, args[1:])}
+    if fields and ':' + fields[0] in behind:              # of a record that is written out, or of (with …)
+        return more(behind[':' + fields[0]], fields=fields[1:])
+    if head == 'with' and fields:
         return more(args[0])
-    if head == 'prev' and len(args) > 1:
-        size = more(args[1])
-        return size if settled(size) else node.path
-    sizes = [more(form.items[-1], given | given_to(node, form, given, facts, seen)) for form in forms_run(node, facts)]
-    if sizes:
-        return node.path if unlike(sizes) else next((size for size in sizes if size is not None), None)
-    rasters = [a for n, items in typing(facts).lifts if n.path == node.path for a in items if shows_raster(a, facts)]
-    if rasters:
-        return more(rasters[0])
-    if is_call(node) and is_blank(node.items[0]):
-        return None                                       # of an operator that is not chosen yet, the text says no size
+    if head == 'size-of' and args:
+        return more(args[0], fields=(), whole=False)
+    if head == 'prev' and len(args) > 1:                  # the cell keeps the size it began with (RASTER-76)
+        size = None if whole else more(args[1])
+        cell = bound_expression(args[0], facts) or node
+        return size if not whole and settled(size) else (place_in(cell.path, given), *map(value, args[1:]))
+    found = [more(form.items[-1], given | given_to(node, form, given, facts, seen)) for form in forms_run(node, facts)]
+    if found:
+        return place_in(node.path, given) if unlike(found) else next((f for f in found if f is not None), None)
+    if not whole:
+        if head in ('generate', 'fill') and args:
+            return value(args[0])
+        rasters = [a for n, items in typing(facts).lifts if n.path == node.path for a in items if shows_raster(a, facts)]
+        if rasters:
+            return more(rasters[0])
+    if head in RATED or node.path in state_sites(facts) | entry_sites(facts):
+        return place_in(node.path, given), 
+    if isinstance(node, Seq):
+        return not reads(node, facts) and node.open, *words(fields), *map(value, node.items)
+    return text_of(node), 
 
-    def shown(n):
-        if is_blank(n):
-            return None
-        if is_name(n) and bound_here(n, facts):
-            return text_of(n), more(n)
-        return (n.open, *map(shown, n.items)) if isinstance(n, Seq) else (text_of(n),)
-    return shown(node)
+
+def words(texts):
+    """These texts, each as a part of what size_shown gives."""
+    return [(text,) for text in texts]
+
+
+def reads(node, facts):
+    """Does this form read what may be another in the next tick (READING in INCR-09)? count does where it names a folder (FILE-30)."""
+    return built_in(node, facts) in READING and (text_of(node.items[0]) != 'count' or is_name(node.items[-1]) and not bound_here(node.items[-1], facts))
+
+
+def place_in(path, given):
+    """This place, with the places of the calls that lead to it: one place in a function gives two values at two calls."""
+    return (path, *(call for form, call in given.items() if isinstance(form, tuple) and lies_in(path, form)))
 
 
 def unlike(sizes):
@@ -243,8 +277,11 @@ def settled(size):
 
 
 def given_to(call, form, given, facts, seen=()):
-    """What a call gives the parameters of a defop, a fn or a method: {binding: the size of the argument}."""
-    return {b: size_shown(a, facts, given, seen) for a in call.items[1:] for b in parameters_given(a.path, facts)[1] if b.place == form.path}
+    """What a call gives a defop, a fn or a method: {parameter: function(fields, whole) -> what is shown of the argument, its
+    place: that of the call}."""
+    return {form.path: place_in(call.path, given)} | {
+        b: lambda fields, whole, a=a: size_shown(a, facts, given, seen, fields, whole)
+        for a in call.items[1:] for b in parameters_given(a.path, facts)[1] if b.place == form.path}
 
 
 def givens(path, facts, seen=()):
