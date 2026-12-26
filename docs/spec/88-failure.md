@@ -180,14 +180,14 @@ def failing(facts):
     return found
 ```
 
-Zwei Raster haben dieselbe Größe, wenn ihre Größen derselbe Ausdruck sind (kern 6 Nr. 4). `size_shown` folgt dafür Namen, dem Körper eines `defop`, eines `fn` oder einer Methode, dem Feld eines Records, der dasteht, und den Rastern, aus denen ein Raster entsteht; eine Zelle behält die Größe ihres Startwerts ([[RASTER-76]]). Derselbe Text ist nur derselbe Ausdruck, wo nichts darin von seinem Ort abhängt: Eine Zelle, `(entered?)` und eine Aufrufstelle ([[RAND-02]]) stehen darum mit ihrem Ort da und mit den Aufrufen, die dorthin führen. Was `READING` in [[INCR-09]] nennt, gibt überall dasselbe, aber im nächsten Tick vielleicht etwas anderes (`settled`). Wo zwei verknüpft werden und der Text nicht zeigt, dass sie gleich groß sind, kann der Ausdruck scheitern ([[RASTER-24]]).
+Zwei Raster haben dieselbe Größe, wenn ihre Größen derselbe Ausdruck sind (kern 6 Nr. 4). `size_shown` folgt dafür Namen, dem Körper eines `defop`, eines `fn` oder einer Methode, dem Feld eines Records, der dasteht, dem, was ein Muster ansieht, und den Rastern, aus denen ein Raster entsteht; eine Zelle behält die Größe ihres Startwerts ([[RASTER-76]]). Derselbe Text ist nur derselbe Ausdruck, wo nichts darin von seinem Ort abhängt: Eine Zelle, `(entered?)` und eine Aufrufstelle ([[RAND-02]]) stehen darum mit ihrem Ort da und mit den Aufrufen, die dorthin führen. Was `READING` in [[INCR-09]] nennt, gibt überall dasselbe, aber im nächsten Tick vielleicht etwas anderes (`settled`). Nur das Bild einer `texture` und eines Geräts behält seine Größe, und ein Blick zurück auf eine Zahl ändert sich nach seinem ersten Tick nicht mehr; ihn sehen die Beispiele von [[RASTER-58]] nicht als Grund für einen Hinweis. Wo zwei verknüpft werden und der Text nicht zeigt, dass sie gleich groß sind, kann der Ausdruck scheitern ([[RASTER-24]]).
 
 ```python
 def size_shown(node, facts, given=None, seen=(), fields=(), whole=False):
     """The size of a raster, or of a field of what stands here, as the text shows it: equal for two that are equal in every
     tick; with None where a hole stands for it or for a part of it. whole: the value itself instead, as the text shows it.
-    given: what the functions around this place get here: a parameter what is shown of it, a function the place of its call."""
-    given = given or {}
+    given: what the functions around this place get here (given_to)."""
+    given = given or {'known': {}}
     head, args = built_in(node, facts), getattr(node, 'items', ())[1:]
 
     def more(e, given=given, fields=fields, whole=whole):
@@ -195,68 +195,102 @@ def size_shown(node, facts, given=None, seen=(), fields=(), whole=False):
 
     def value(e):
         return more(e, fields=(), whole=True)
+
+    def shown(first, *parts):
+        return first, *((f,) for f in fields), *parts
+
+    def one_of(found, otherwise):
+        return otherwise() if unlike(found) else next((f for f in found if f is not None), None)
+    own, reading = of_their_own(facts)
     if is_blank(node) or is_call(node) and is_blank(node.items[0]):
         return None                                       # also of an operator that is not chosen yet, the text says nothing
     if node.path in seen:
-        return node.path, *map(value, args)
+        return shown(node.path, *map(value, args))
+    if node.path in own and is_name(node):                # a function by its name
+        return shown(place_in(node.path, given))
     if is_name(node) or begins_with_name(node):
-        b = next((u.binding for u in facts.uses if u.path == node.path), None)
+        b, e = binding_at(node, facts), bound_expression(node, facts)
         fields = (*node.text.split('.')[1:], *fields)
-        e = bound_expression(node, facts)
         if b in given:
             return given[b](fields, whole)
         if e is not None:
-            return more(e, given | ({e.path: place_in(node.path, given)} if built_in(e, facts) == 'fn' else {}), fields)
-        if b is not None:                                 # a name of a form that takes it from what stands behind its head
-            return b.place, *words([node.text, *fields]), value(node_at(facts, b.place).items[1])
-        return node.text not in READ_NAMES and node.text, *words([node.text, *fields])
+            known = given['known']                        # what a name stands for is looked at once
+            if (e.path, fields, whole) not in known:
+                known[e.path, fields, whole] = more(e, fields=fields)
+            return known[e.path, fields, whole]
+        if b is not None:
+            what, taken = what_it_names(b, facts)
+            return shown(what, value(taken))
+        return shown(node.text if node.text not in READ_NAMES else (node.text,))
     if head in ('let', 'do'):
         return more(args[-1])
     if head in ('if', 'match'):
         found = [more(e if head == 'if' else e.items[1]) for e in args[1:]]
-        if not unlike(found):
-            return next((f for f in found if f is not None), None)
-        return head, value(args[0]), *words(text_of(e.items[0]) for e in args[1:] if head == 'match'), *found
+        patterns = [(text_of(e.items[0]),) for e in args[1:] if head == 'match']
+        return one_of(found, lambda: (head, value(args[0]), *patterns, *found))
     behind = {text_of(k): e for k, e in zip(args, args[1:])}
-    if fields and ':' + fields[0] in behind:              # of a record that is written out, or of (with …)
+    if fields and ':' + fields[0] in behind and (head == 'with' or text_of(node.items[0]) in typing(facts).facts.notes['fields']):
         return more(behind[':' + fields[0]], fields=fields[1:])
     if head == 'with' and fields:
         return more(args[0])
     if head == 'size-of' and args:
         return more(args[0], fields=(), whole=False)
     if head == 'prev' and len(args) > 1:                  # the cell keeps the size it began with (RASTER-76)
-        size = None if whole else more(args[1])
-        cell = bound_expression(args[0], facts) or node
-        return size if not whole and settled(size) else (place_in(cell.path, given), *map(value, args[1:]))
-    found = [more(form.items[-1], given | given_to(node, form, given, facts, seen)) for form in forms_run(node, facts)]
-    if found:
-        return place_in(node.path, given) if unlike(found) else next((f for f in found if f is not None), None)
+        size, b, back = None if whole else more(args[1]), binding_at(args[0], facts), bound_expression(args[0], facts)
+        cell = place_in(node.path, given) if b is None else (*place_in(b.place, given), text_of(args[0]))
+        if back is not None and not isinstance(back, Seq) and not is_name(back):
+            cell = text_of(back)                          # it looks back on a number, which stays (RASTER-58)
+        return size if not whole and settled(size) else shown(cell, *map(value, args[1:]))
     if not whole:
         if head in ('generate', 'fill') and args:
             return value(args[0])
+        found = [more(form.items[-1], given | given_to(node, form, given, facts, seen)) for form in forms_run(node, facts)]
         rasters = [a for n, items in typing(facts).lifts if n.path == node.path for a in items if shows_raster(a, facts)]
-        if rasters:
-            return more(rasters[0])
-    if head in RATED or node.path in state_sites(facts) | entry_sites(facts):
-        return place_in(node.path, given), 
-    if isinstance(node, Seq):
-        return not reads(node, facts) and node.open, *words(fields), *map(value, node.items)
-    return text_of(node), 
+        if found or rasters:
+            return one_of(found, lambda: shown(place_in(node.path, given))) if found else more(rasters[0])
+    if node.path in own:
+        return shown(place_in(node.path, given))
+    stands = node.path not in reading or not whole and (head == 'texture' or head == 'port' and text_of(args[0]) not in written_islands(facts.top))
+    return shown(node.open if stands else (node.open,), *map(value, node.items)) if isinstance(node, Seq) else shown(text_of(node))
 
 
-def words(texts):
-    """These texts, each as a part of what size_shown gives."""
-    return [(text,) for text in texts]
+def binding_at(node, facts):
+    """What the name at this place means, also one a field path begins with; None for a name the language gives."""
+    return next((u.binding for u in facts.uses if u.path == node.path), None)
 
 
-def reads(node, facts):
-    """Does this form read what may be another in the next tick (READING in INCR-09)? count does where it names a folder (FILE-30)."""
-    return built_in(node, facts) in READING and (text_of(node.items[0]) != 'count' or is_name(node.items[-1]) and not bound_here(node.items[-1], facts))
-
+def what_it_names(b, facts):
+    """(what of it the name stands for, the expression a form other than a let takes its value from): of a match the part its
+    pattern names, equal in two that look at the same; else this name of this form, of what stands behind the head."""
+    around, form = node_at(facts, b.place[:-1]) if len(b.place) > 1 else None, node_at(facts, b.place)
+    if built_in(around, facts) == 'match':
+        return text_of(form.items[0]) + ' ' + b.name, around.items[1]
+    return (b.place, b.name), (around if built_in(around, facts) == 'xfade' else form).items[1]
 
 def place_in(path, given):
     """This place, with the places of the calls that lead to it: one place in a function gives two values at two calls."""
     return (path, *(call for form, call in given.items() if isinstance(form, tuple) and lies_in(path, form)))
+
+
+def of_their_own(facts):
+    """(the places that need not give what the same text gives elsewhere: where state arises, what reads the contexts around
+    it (ENTER-02) or the place of its call (RAND-02); those that read what may be another in the next tick (READING in
+    INCR-09, count only the pictures of a folder)); of both also the calls that run one."""
+    if 'of-their-own' not in facts.notes:
+        nodes = [n for tree in facts.top for n in nodes_in(tree) if built_in(n, facts) in READING]
+        own = state_sites(facts) | entry_sites(facts) | {n.path for n in nodes if built_in(n, facts) in RATED}
+        reading = {n.path for n in nodes if built_in(n, facts) != 'count' or is_name(n.items[-1]) and not bound_here(n.items[-1], facts)}
+        reading |= {u.path for u in facts.uses if u.binding is None and u.name in READ_NAMES}
+        facts.notes['of-their-own'] = calls_reaching(own, facts), calls_reaching(reading, facts)
+    return facts.notes['of-their-own']
+
+
+def calls_reaching(places, facts):
+    """These places, and the calls that run a function with one of them in its body; of a fn also each name that stands for it."""
+    while new := {n.path for form in functions(facts) if any(lies_in(p, form.path) for p in places)
+                  for n in calls_into(form, facts) + [u for u in facts.uses if bound_expression(u, facts) is form]} - places:
+        places = places | new
+    return places
 
 
 def unlike(sizes):
@@ -278,9 +312,9 @@ def settled(size):
 
 def given_to(call, form, given, facts, seen=()):
     """What a call gives a defop, a fn or a method: {parameter: function(fields, whole) -> what is shown of the argument, its
-    place: that of the call}."""
-    return {form.path: place_in(call.path, given)} | {
-        b: lambda fields, whole, a=a: size_shown(a, facts, given, seen, fields, whole)
+    place: that of the call, 'known': what names there stand for (size_shown)}."""
+    return {form.path: place_in(call.path, given), 'known': {}} | {
+        b: functools.cache(lambda fields, whole, a=a: size_shown(a, facts, given, seen, fields, whole))
         for a in call.items[1:] for b in parameters_given(a.path, facts)[1] if b.place == form.path}
 
 
@@ -288,7 +322,7 @@ def givens(path, facts, seen=()):
     """What is given at this place, once for each way of calls that leads to it."""
     around = [form for form in functions(facts) if lies_in(path, form.path) and path != form.path and form.path not in seen]
     if not around:
-        return [{}]
+        return [{'known': {}}]
     form = max(around, key=lambda f: len(f.path))
     calls = calls_into(form, facts)
     if form.items[0].text == 'fn' and any(c not in [call.path for call in calls] for c, args in calls_of_fn(form, facts) or [(None, [])]):

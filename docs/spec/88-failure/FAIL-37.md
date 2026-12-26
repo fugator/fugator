@@ -256,6 +256,19 @@ Ebenso zwei Zellen, die jede für sich zählen, zwei `(entered?)`, die in versch
 (send (+ (z) (z)) -> p)
 ```
 
+Das gilt auch, wo der Blick auf das Element eines `for-each` oder auf einen Parameter geht:
+
+```fuga finding=W-KOSTEN-01@2 ticks=1
+(for-each [x [1 2] :key x]
+  (send (+ (fill (pixels (prev x 1) 1) 1.0) (fill (pixels (prev x 1) 1) 1.0)) -> p))
+```
+
+```fuga clean ticks=1
+(defop u [(k Int)] -> (Texture Float)
+  (+ (fill (pixels (prev k 1) 1) 1.0) (fill (pixels (prev k 1) 1) 1.0)))
+(send (u 2) -> p)
+```
+
 Auch hinter dem Namen einer Funktion, die ein anderer Operator aufruft:
 
 ```fuga finding=W-HINWEIS-30@4,W-KOSTEN-02@2,W-KOSTEN-02@3 ticks=1
@@ -320,6 +333,40 @@ Bei einem `match` zählen auch die Muster:
   (send (+ r s) -> p))
 ```
 
+Ein Name in einem Muster steht für den Teil des Werts, den das `match` ansieht, nicht für eine Größe:
+
+```fuga clean ticks=1
+(match (Some 2)
+  ((Some x) (send (+ (fill (pixels x 1) 1.0) (fill (pixels x 1) 1.0)) -> p))
+  ((None) (nothing)))
+```
+
+```fuga finding=W-HINWEIS-30@3 value=_ effects=-
+(defenum E (A (x Int) (y Int)))
+(match (A 1 2)
+  ((A x y) (send (+ (fill (pixels x 1) 1.0) (fill (pixels y 1) 1.0)) -> p)))
+```
+
+```fuga clean ticks=1
+(let [m (Some 2)
+      a (match m ((Some x) (fill (pixels x 1) 1.0)) ((None) (fill (pixels 1 1) 1.0)))
+      b (match m ((Some x) (fill (pixels x 1) 1.0)) ((None) (fill (pixels 1 1) 1.0)))]
+  (send (+ a b) -> p))
+```
+
+```fuga finding=W-HINWEIS-30@3 value=_ effects=-
+(defenum E (A (x Int)))
+(defop f [(e E)] -> (Texture Float) (match e ((A x) (fill (pixels x 1) 1.0))))
+(send (+ (f (A 1)) (f (A 2))) -> p)
+```
+
+In zwei Läufen eines `for-each` steht der Name für zwei Elemente, in einem für eines:
+
+```fuga finding=W-HINWEIS-01@1,W-KOSTEN-01@2 ticks=1
+(for-each [x [1 2] :key x]
+  (send (+ (fill (pixels x 1) 1.0) (fill (pixels x 1) 1.0)) -> p))
+```
+
 `size-of` ist die Größe des Rasters:
 
 ```fuga clean ticks=1
@@ -373,6 +420,28 @@ Ein Raster in einer Zelle behält die Größe vom Anfang. Steht sie im Text, ist
 (let [a (fill (pixels (count bilder) 1) 1.0)
       s (+ (prev s a) a)]
   s)
+```
+
+Ein Bild von außen und eine Kamera behalten ihre Größe, und eine Rückkopplung darüber ist kein Grund für einen Hinweis; zwei Bilder können verschieden groß sein:
+
+```fuga clean ticks=1
+(Image bild :file "a.png")
+(let [t (texture bild)
+      z (+ (* 0.9 (prev z t)) (* 0.1 t))]
+  (output main z))
+```
+
+```fuga clean ticks=1
+(Camera kamera :size [1 1])
+(let [t (port kamera image)
+      z (+ (* 0.9 (prev z t)) (* 0.1 t))]
+  (output main z))
+```
+
+```fuga finding=W-HINWEIS-30@3 ticks=1
+(Image bild :file "a.png")
+(Image zwei :file "b.png")
+(output main (+ (texture bild) (texture zwei)))
 ```
 
 In einem Tick liest dagegen derselbe Text dasselbe:
@@ -433,6 +502,28 @@ Das Feld eines Records ist so groß, wie es dort steht, wo der Record geschriebe
       a (baut 1 (fill (pixels t 1) 1.0))
       s (+ (prev s a.r) a.r)]
   s)
+```
+
+Zwei Felder sind zwei Werte, auch hinter einer Zelle und hinter einem Aufruf, und das Schlüsselwort eines Aufrufs ist kein Feld:
+
+```fuga finding=W-HINWEIS-30@3 value=_ effects=-
+(defrecord S (a Int) (b Int))
+(let [st (prev st (S :a 1 :b 2))]
+  (send (+ (fill (pixels st.a 1) 1.0) (fill (pixels st.b 1) 1.0)) -> p))
+```
+
+```fuga finding=W-HINWEIS-30@4 value=_ effects=-
+(defrecord S (a Int) (b Int))
+(defop mk [(n Int)] -> S (if (> n 5) (S :a 1 :b 2) (mk (+ n 1))))
+(let [q (mk 1)]
+  (send (+ (fill (pixels q.a 1) 1.0) (fill (pixels q.b 1) 1.0)) -> p))
+```
+
+```fuga finding=W-HINWEIS-30@4 value=_ effects=-
+(defrecord S (r (Texture Float)))
+(defop mk [:r (r (Texture Float))] -> S (S :r (fill (pixels 2 1) 1.0)))
+(let [q (mk :r (fill (pixels 1 1) 1.0))]
+  (send (+ q.r (fill (pixels 1 1) 1.0)) -> p))
 ```
 
 Steht ein Loch in der Größe oder statt des Operators, der sie rechnet, zeigt der Text nichts, was dagegen spricht, und es gibt keinen Hinweis ([[FIND-17]]); ein Zweig ohne Loch genügt dafür:
