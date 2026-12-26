@@ -447,11 +447,11 @@ def type_of_value(value, trees):
         return of_part is not None and unify(typ, of_part, [])
     found = program_types(trees)
     for name in (*KINDS, *LIBRARY_TYPES, *found.records, *found.enums):
-        if holds(value, Atom(name, 0), found):
+        if holds(value, Atom(name, None), found):
             return LIBRARY_TYPES.get(name, Con(name))
     for heads, n in ((WITH_TWO_TYPES, 2), (WITH_ONE_TYPE, 1)):        # Result stands in both (LEFT_OUT)
         for head in heads:
-            args = tuple(Var(0, False) for _ in range(n))
+            args = tuple(Var(None, False) for _ in range(n))
             if head in HOLDS and HOLDS[head](value, args, has):
                 return Con(head, args)
     return None

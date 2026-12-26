@@ -1416,6 +1416,18 @@ Was `main` sendet, sagt der Typ des Ausgangs, auch an einem Leser mit `:read :al
 (port a n)
 ```
 
+Es zählt der Typ, nicht der Wert. Auch eine leere Liste, die in beiden Fassungen dieselbe ist, kommt nicht an, wenn sie erst eine von `Int` und dann eine von `Bool` ist:
+
+```fuga clean open=shapes ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send (if true [] [1]) -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send (if true [] [true]) -> p)
+(port a n)
+```
+
 Lässt ein Loch ihn offen, sagt jede Nachricht, die noch wartet, ihren Typ durch ihren Wert. Passt er zu dem, was `main` jetzt sendet, zu dem, was die Leser nennen, und zu dem, was sie mit ihm tun, kommt sie an:
 
 ```fuga clean unfinished=6 value=0,0,1,1 ticks=4
@@ -1493,6 +1505,18 @@ Ebenso, wo der Typ nur in einem Teil offen ist; hier sind die Elemente der Liste
 (defisland a :tick 60 :out [(n Int :init 0)]
   (send (fold 0 (port main p :read :all) (fn [s x] (if (or-else (at x 0) true) 10 20))) -> n))
 (send [_] -> p)
+(port a n)
+```
+
+Auch das `:init` eines Lesers nennt einen Typ, und zu Listen von `Bool` passt `[1]` nicht:
+
+```fuga clean unfinished=6 open=shapes ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send [1] -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :init [true])) -> n))
+(send _ -> p)
 (port a n)
 ```
 
