@@ -603,6 +603,9 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
                 // Written wrong it is like a hole (FIND-12, PREV-16).
                 Role::Prev { start: None, .. } => tree.head(node) == Some("prev"),
                 _ if scoped.miswritten.contains(&node) => true,
+                // What is no built-in form can have a keyword of that name for something else.
+                Role::Call { .. } | Role::Record { .. } | Role::Case { .. } => false,
+                Role::List(_) | Role::Map(_) => false,
                 role => fails(role) || tree.children(node).windows(2).any(blends),
             };
             if lacks {
