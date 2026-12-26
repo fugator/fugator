@@ -85,6 +85,14 @@ Kein Hinweis, wo nichts ersetzt ist, wo etwas anderes abweicht, und an einem Fel
   (and p.an (not (prev p.an false))))
 ```
 
+Auch hier nicht, denn `pi` ist ein eigener Name und `x/pi` einer der Bibliothek ([[MOD-21]]):
+
+```fuga clean value=false,false,false
+(use core :as x)
+(let [t (+ (prev t 0.0) 1.0) pi (+ t 1.0)]
+  (and (> (* t pi) 3.0) (not (> (* (prev t 0.0) x/pi) 3.0))))
+```
+
 Wo ein `and` oder ein `not` des Programms den Namen trägt, meint er nicht das der Sprache:
 
 ```fuga clean value=false,true

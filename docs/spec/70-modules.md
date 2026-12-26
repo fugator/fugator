@@ -28,9 +28,7 @@ Welchen Namen ein Wort meint, hängt an seiner Stelle im Aufruf, und in einer Ke
 
 Nicht umgeschrieben werden die Wörter, die keinen Namen eines Moduls nennen: das Feld eines Records oder eines Payloads, der Name einer Island, eines Ports, eines Controls und einer Deklaration, ein Ziel hinter `->` und alles in `module` und `use`. Ein Wort, das ein `let`, ein Parameter oder ein Muster bindet, schreibt der Leser im ganzen Modul gleich um; so bleibt die Bindung, was sie war ([[LET-08]]).
 
-Ein Wort mit Vorsatz, das einen Namen meint, schreibt der Leser auf ihn um und merkt es ihm an (`Prefixed` in [[10-reading]]): `x/pi` wird zu einem `pi`, das kein `let` und kein Parameter verdeckt ([[MOD-21]]). Welcher Vorsatz es war, sieht danach niemand mehr. Wo ein Swap oder [[PREV-04]] Texte vergleicht, sind `pi` und `x/pi` zwei Texte, denn dort kann `pi` etwas anderes meinen.
-
-Heißt eine Definition wie ein Name der Bibliothek oder einer, den die Sprache gibt, bekommt sie die Nummer auch in einem Programm aus einem Modul: Der eigene `max` heißt im Programm `max{0}`, und so meint `c/max` weiter den `max` der Bibliothek ([[DEFOP-08]], [[MOD-30]]). Der Name einer Kernform bleibt, wie er ist ([[LET-10]]).
+Ein Wort mit Vorsatz, das einen Namen meint, schreibt der Leser auf ihn um und merkt es ihm an (`Prefixed` in [[10-reading]]): `x/pi` wird zu einem `pi`, das kein `let`, kein Parameter und kein Muster verdeckt ([[MOD-21]]). Nennt der Vorsatz ein Modul der Bibliothek (`OfLibrary`), verdeckt es auch kein eigener `defop` und keine eigene Methode ([[DEFOP-08]]); ein eigener Record oder Fall, der wie einer der Bibliothek heißt, hat im Programm ohnehin eine Nummer ([[MOD-30]]). Welcher Vorsatz es war, sieht danach niemand mehr. Wo die Fassungen eines Swaps, zwei Startwerte ([[PREV-04]]) oder eine Kante von Hand ([[STATE-17]]) nach ihrem Text verglichen werden, sind `pi` und `x/pi` zwei Texte (`as_code`), denn dort kann `pi` etwas anderes meinen.
 
 ```python
 SEPARATOR = ';; ---'

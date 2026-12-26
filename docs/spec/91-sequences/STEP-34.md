@@ -104,6 +104,30 @@ Kommt sein Text zweimal vor, zählt nur die Stelle:
 
 Im letzten Beispiel steht vor ihm nicht mehr dasselbe, und die alte Fassung läuft weiter.
 
+Zum Text gehört auch der Vorsatz eines Namens: `pi` ist hier ein eigener, `x/pi` einer der Bibliothek ([[MOD-21]]). Der laufende Schritt ist nach dem Swap der erste, und nach ihm kommt der mit `x/pi`:
+
+```fuga clean value=3.1415927410125732,3.1415927410125732,3.1415927410125732,5.0,5.0,5.0,3.1415927410125732
+(use core :as x)
+(let [pi 5.0]
+  (sequence (stay x/pi :for 0.05) (stay pi :for 0.05) (stay 0.0)))
+;; === swap 4
+(use core :as x)
+(let [pi 5.0]
+  (sequence (stay pi :for 0.05) (stay x/pi :for 0.05) (stay 0.0)))
+```
+
+Und hier steht vor dem laufenden Schritt nicht mehr dasselbe, und die alte Fassung läuft weiter:
+
+```fuga clean value=5.0,5.0,5.0,1.0,1.0,1.0,2.0,2.0,2.0,1.0,1.0,1.0,5.0
+(use core :as x)
+(let [pi 5.0]
+  (sequence (repeat (stay pi :for 0.05) (stay 1.0 :for 0.05) (stay 2.0 :for 0.05) (stay 1.0 :for 0.05))))
+;; === swap 5
+(use core :as x)
+(let [pi 5.0]
+  (sequence (repeat (stay x/pi :for 0.05) (stay 1.0 :for 0.05) (stay 2.0 :for 0.05) (stay 1.0 :for 0.05))))
+```
+
 Haben zwei Schritte denselben Namen, sind sie ein Paar, auch wenn aus dem Warten auf eine Zeit eines auf eine Bedingung wird:
 
 ```fuga clean effects=-,-,-,-,-,-,-,1->p,-
