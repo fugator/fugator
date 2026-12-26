@@ -340,7 +340,7 @@ def time_where_it_stands(part, facts, pure, seen=()):
     for u in tick_names(facts):
         if lies_in(u.path, part.path) and not bodies_between(part, u, facts):
             return f'{u.name} in Zeile {u.line}'
-    for call, callee in operator_calls(facts):
+    for call, callee in calls_and_names(facts):
         if lies_in(call.path, part.path) and not bodies_between(part, call, facts) and id(call) in pure and id(callee) not in seen:
             rest = time_where_it_stands(callee, facts, pure, seen + (id(callee),))
             if rest is not None:
