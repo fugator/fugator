@@ -129,6 +129,48 @@ fn a_cell_keeps_a_picture_over_a_swap() {
     assert_eq!(effects.last(), Some(&effects[2]));
 }
 
+/// PORT-07, DEVICE-37: a start value that a read names stands there until the first picture comes, with its own size. A
+/// cell that begins with it keeps it over a swap only where that size stays.
+#[test]
+fn a_cell_begins_with_the_start_value_of_a_read() {
+    let of = |size: [u32; 2]| {
+        let read = format!(
+            "(port k image :init {})",
+            picture(size, "(rgb 0.0 p.uv.x 0.0)")
+        );
+        format!(
+            "(Camera k :size [2 1])\n(let [seen {read}\n old (prev old seen)] (output main old))"
+        )
+    };
+    let is_taken = |from, to| swapped(&of(from), of(to), 11).taken.contains("swap");
+    assert!(is_taken([2, 1], [2, 1]));
+    assert!(is_taken([3, 1], [3, 1]));
+    assert!(!is_taken([3, 1], [2, 1]));
+    assert!(!is_taken([2, 1], [3, 1]));
+}
+
+/// DEVICE-34: of all that a line can speak to, only a camera takes a picture.
+#[test]
+fn a_picture_comes_to_nothing_but_a_camera() {
+    let blue = picture([2, 1], "(rgb 0.0 0.0 1.0)");
+    let control = format!("(Control c)\n(output main (control c :init {blue}))");
+    let island = |of: &str| {
+        format!(
+            "(defisland a :tick 60 :in [(seen (Events {of}))] :out [(n Int :init 0)]\n  (send (count seen) -> n))\n\
+             (port a n)"
+        )
+    };
+    for (of, line) in [
+        (control, format!("c {blue}")),
+        (island("(Texture Color)"), format!("a seen {blue}")),
+        (island("(List (Texture Color))"), format!("a seen [{blue}]")),
+    ] {
+        let host = played(&of, 2, vec![(1, Incoming::Line(line))]);
+        assert_eq!(host.refused.len(), 1, "{of}");
+        assert_eq!(host.refused[0].1, "signatures", "{of}");
+    }
+}
+
 /// A picture larger than the engine takes ends no process.
 #[test]
 fn a_picture_beyond_every_size_stops() {

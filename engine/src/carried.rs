@@ -99,7 +99,6 @@ impl Declared {
             (Declared::Vector(of), Value::Vector(components)) => {
                 *of == Vector::of_these(components)
             }
-            // The only raster that comes from outside is the picture of a camera (DEVICE-34).
             (Declared::Raster(Dimensions::Two, of), Value::Raster { size, texels }) => {
                 let Texels::Vector(channels) = texels else {
                     return false;
@@ -282,9 +281,20 @@ fn same_texels(a: &Texels, b: &Texels) -> bool {
 
 /// How deep values lie in one another in it, as [`Data::depth`](crate::column::Data::depth) counts it.
 pub(crate) fn depth(value: &Value) -> usize {
-    fn around<'v>(parts: impl IntoIterator<Item = &'v Value>) -> usize {
-        1 + parts.into_iter().map(depth).max().unwrap_or(0)
-    }
+    let mut most = 0;
+    each_part(value, &mut |part| most = most.max(depth(part)));
+    1 + most
+}
+
+/// Whether it is a raster or one lies in it.
+pub(crate) fn holds_a_raster(value: &Value) -> bool {
+    let mut holds = matches!(value, Value::Raster { .. });
+    each_part(value, &mut |part| holds |= holds_a_raster(part));
+    holds
+}
+
+/// Shows each value that lies in this one, not what lies in those.
+fn each_part<'v>(value: &'v Value, see: &mut dyn FnMut(&'v Value)) {
     match value {
         Value::List(values)
         | Value::Vector(values)
@@ -297,16 +307,19 @@ pub(crate) fn depth(value: &Value) -> usize {
         }
         | Value::Case {
             payload: values, ..
-        } => around(values),
+        } => values.iter().for_each(see),
         Value::Record { fields, .. } | Value::Layers(fields) => {
-            around(fields.iter().map(|(_, value)| value))
+            fields.iter().for_each(|(_, value)| see(value));
         }
-        Value::Pair(parts) => around(&parts[..]),
-        Value::Pool { places, .. } => around(places.iter().flatten()),
-        Value::Map(entries) => around(entries.iter().flat_map(|(key, value)| [key, value])),
-        Value::ToWrite { content, .. } => around([&**content]),
+        Value::Pair(parts) => parts.iter().for_each(see),
+        Value::Pool { places, .. } => places.iter().flatten().for_each(see),
+        Value::Map(entries) => entries.iter().for_each(|(key, value)| {
+            see(key);
+            see(value);
+        }),
+        Value::ToWrite { content, .. } => see(content),
         // What they hold cannot hold one of them.
-        Value::Raster { .. } | Value::Audio(_) => 1,
+        Value::Raster { .. } | Value::Audio(_) => {}
         Value::Int(_)
         | Value::Float(_)
         | Value::Bool(_)
@@ -318,7 +331,7 @@ pub(crate) fn depth(value: &Value) -> usize {
         | Value::Civil(..)
         | Value::Id(_)
         | Value::Size(_)
-        | Value::Medium(_) => 1,
+        | Value::Medium(_) => {}
     }
 }
 

@@ -202,7 +202,8 @@ impl Ways {
                     return codes.bracket(Bracket::Round, out);
                 }
                 _ => {
-                    let Some(size) = version.side.scoped.picture_read(node) else {
+                    let Some(size) = version.side.scoped.picture_read(version.side.tree, node)
+                    else {
                         return self.traced(codes, version, of).code;
                     };
                     // No text of a program has a space before it.
