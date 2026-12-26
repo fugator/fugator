@@ -117,6 +117,85 @@ Hat ein Operator noch eine zweite Definition, geht der Prüfer von einem Gebrauc
 (g 1)
 ```
 
+Wer eine Funktion bekommt, kann sie im GPU-Körper rufen, und dort ist `(count ps)` richtig, wie bei dem `zeichne` in [[GPU-80]]. Ob ein falsch geschriebenes `zeichne` das nach der Reparatur tut, weiß der Prüfer nicht:
+
+```fuga finding=E-FORM-03@1
+(defop zeichne)
+(let [ps (pool Int :capacity 2)]
+  (zeichne (fn [x] (if x (count ps) 0))))
+```
+
+```fuga finding=E-FORM-03@1
+(defop zeichne)
+(zeichne (fn [p] (if (< (count (pool Int :capacity 2)) 1) 1 0)))
+```
+
+```fuga finding=E-FORM-04@3
+(let [ps (pool Int :capacity 2)]
+  (+ (zeichne (fn [x] (if x (count ps) 0)))
+     (let [y 1] (defop zeichne [(g (Fn [Bool] Int))] -> Int 1) y)))
+```
+
+```fuga finding=E-FORM-02@1
+(let [z (if true)
+      ps (pool Int :capacity 2)]
+  (z (fn [x] (if x (count ps) 0))))
+```
+
+Ebenso, wo ein weiterer Name oder ein `defop` die Funktion oder das Loch weiterreicht:
+
+```fuga finding=E-FORM-03@1
+(defop zeichne)
+(let [ps (pool Int :capacity 2)
+      z  (let [] zeichne)
+      y  z]
+  (y (fn [x] (if x (count ps) 0))))
+```
+
+Oder wo ein Aufruf erst gibt, was die Funktion bekommt ([[FIND-17]]):
+
+```fuga finding=E-FORM-03@1
+(defop zeichne)
+(let [ps (pool Int :capacity 2)
+      z  (zeichne true)]
+  (z (fn [x] (if x (count ps) 0))))
+```
+
+```fuga finding=E-FORM-03@1
+(defop zeichne)
+(defop weiter [(g (Fn [Bool] Int))] -> Int (zeichne g))
+(let [ps (pool Int :capacity 2)]
+  (weiter (fn [x] (if x (count ps) 0))))
+```
+
+Auch was eine falsch geschriebene Form mit einer Funktion tut, zeigt erst die Reparatur, hier an einer Kette, in der `zeichne` ohne Klammern steht ([[DEFOP-31]]):
+
+```fuga finding=E-FORM-03@3
+(defop zeichne [(g (Fn [Bool] Int))] -> (Volume Int)
+  (generate (vox 2 1 1) (fn [p] (g true))))
+(|> (fn [x] (if x (count (pool Int :capacity 2)) 0)) zeichne)
+```
+
+Eine Liste ruft nicht, was in ihr steht, auch wenn vorn ein falsch geschriebenes `if` steht, und das Programm selbst auch nicht:
+
+```fuga finding=E-FORM-02@1,W-HINWEIS-30@1
+(let [y [(if true) (at! [1] 1)]] (prev y [0 0]))
+```
+
+```fuga finding=E-FORM-03@1,E-FUNKTION-02@2,E-TYP-09@2
+(defop zeichne)
+(fn [x] (if x (count (pool Int :capacity 2)) 0))
+```
+
+Hier meint `zeichne` nicht die falsch geschriebene Definition, sondern das `fn` aus dem `let`, und das ruft `g` auf der CPU:
+
+```fuga finding=E-FORM-03@1,E-TYP-09@4
+(defop zeichne)
+(let [ps (pool Int :capacity 2)
+      zeichne (fn [g] (g true))]
+  (zeichne (fn [x] (if x (count ps) 0))))
+```
+
 Auch was für eine Sammlung sie ist, sagt eine falsch geschriebene Form nicht ([[COLL-65]], [[COLL-13]]):
 
 ```fuga finding=E-FORM-02@1

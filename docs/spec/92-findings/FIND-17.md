@@ -269,6 +269,21 @@ Oder `generate`, und dann rechnet der `fn` je Texel ([[GPU-79]]):
   (f 0.5 (fill (rel 1.0) 0.5)))
 ```
 
+Oder ein Operator des Programms, der seine Funktion im GPU-Körper ruft, wie `zeichne` in [[GPU-80]]; dort ist `(count ps)` ein `Int` wie die 0:
+
+```fuga clean value=_ unfinished=2
+(let [ps (pool Int :capacity 2)]
+  (_ (fn [x] (if x (count ps) 0))))
+```
+
+Ebenso, was ein Aufruf mit einem Loch vorn gibt; hier kann `z` ein solcher Operator sein:
+
+```fuga clean value=_ unfinished=1
+(let [z  (_ true)
+      ps (pool Int :capacity 2)]
+  (z (fn [x] (if x (count ps) 0))))
+```
+
 Oder ein Name, der einen Typ oder einen Fall ohne Klammern nimmt, wie `list`, `is` und `became?`:
 
 ```fuga clean value=_ unfinished=2
