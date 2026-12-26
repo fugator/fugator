@@ -419,6 +419,10 @@ Ein `Tracker` verfolgt Menschen und liefert von jedem ein paar Punkte im Raum. `
 
 ![[NR-239]]
 
+![[TRACK-12]]
+
+![[TRACK-13]]
+
 ![[TRACK-04]]
 
 ![[TRACK-05]]
