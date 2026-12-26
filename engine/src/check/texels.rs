@@ -6,6 +6,8 @@
 //! That the two have met at a place, the checker notes there; whether that is wrong, the GPU bodies say once
 //! all types are known ([`super::places`]).
 
+use std::collections::HashSet;
+
 use super::types::{ANY, Name, STRING, Shape, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
@@ -171,16 +173,32 @@ impl Checker<'_, '_> {
         if !self.types.has_texels() {
             return;
         }
+        // Of what a name that nobody uses is, the second look knows what may run.
+        let never_run = self
+            .keeps_what_is_shared
+            .then(|| self.in_unused_functions());
+        let (mut unused, mut used) = (Vec::new(), HashSet::new());
         for binding in 0..self.own.len() {
             let Some(own) = self.own[binding] else {
                 continue;
             };
+            let open = self.types.open_rasters(own);
             let form = self.scoped.bindings[binding].form();
-            for v in self.types.open_rasters(own) {
-                if self.is_unused(form) {
-                    self.types.bind(v, ANY);
-                }
+            let is_unused = match &never_run {
+                Some(never_run) => never_run[form],
+                None => self.is_unused(form),
+            };
+            match is_unused {
+                true => unused.extend(open),
+                false => used.extend(open),
             }
+        }
+        self.shares_an_open_type |= unused.iter().any(|v| used.contains(v));
+        if self.keeps_what_is_shared {
+            unused.retain(|v| !used.contains(v));
+        }
+        for v in unused {
+            self.types.bind(v, ANY);
         }
         self.run_waiting();
         let open = self.open_rasters_seen();

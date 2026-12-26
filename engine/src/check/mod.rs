@@ -83,6 +83,7 @@ use crate::civil::ZoneReads;
 use crate::draw::FieldDrawn;
 use crate::leaf::{self, Kind};
 use crate::library::Vector;
+use crate::part::FAULT;
 use crate::read::{Item, Tree};
 use crate::scope::{Common, Declared, Given, Hole, Kinds, Role, Scoped, Status, Stays};
 use crate::sign::Calls;
@@ -95,7 +96,7 @@ pub(crate) use ways::Ways;
 
 pub(crate) use result::{FromOutside, check};
 pub(crate) use signs::own_calls;
-pub(crate) use swap::Written;
+pub(crate) use swap::{LiesThere, Written};
 pub(crate) use types::LARGE_TYPES;
 
 /// The reason to stop where a number is not finite (box `non-finite` of `20-expressions`).
@@ -124,9 +125,8 @@ pub(crate) struct Checked {
     /// Where another version of the program follows or comes before, the types of the values that
     /// cells can hold, by the nodes that give them ([`swap`]).
     pub(crate) held: HashMap<usize, Written>,
-    /// The nodes of those of them that lie on the GPU, or may hold others that do, each with its type where
-    /// one can be written. A pool says itself where it lies.
-    pub(crate) held_on_the_gpu: HashMap<usize, Option<Declared>>,
+    /// There, too, what of its state lies on the GPU.
+    pub(crate) lies_there: LiesThere,
     /// There, too, what the type variables of an operator stand for in each call of it.
     pub(crate) variables: HashMap<usize, Written>,
     /// The nodes that read the time zone of the computer, as only their types say.
@@ -407,6 +407,12 @@ struct Checker<'t, 'a> {
     unmet: Unmet,
     /// The nodes that read the time zone of the computer, as their types say (TIME-23, TIME-43, TIME-44).
     zone_reads: ZoneReads,
+    /// Whether a `fn` that nobody uses gives something to one that is used, and both leave the type of it open.
+    shares_an_open_type: bool,
+    /// What it gives stays as open as it is there, in a second look at the program ([`Checker::is_unknown_on_the_gpu`]).
+    keeps_what_is_shared: bool,
+    /// The first look, in the second one.
+    before: Option<Box<Checker<'t, 'a>>>,
     unstated: Option<&'static str>,
     open: Option<&'static str>,
     place: Option<(&'static str, usize)>,
@@ -507,6 +513,9 @@ impl<'t, 'a> Checker<'t, 'a> {
             places: Places::default(),
             unmet: Unmet::default(),
             zone_reads: ZoneReads::new(),
+            shares_an_open_type: false,
+            keeps_what_is_shared: false,
+            before: None,
             unstated: scoped.unstated,
             open: scoped.open,
             place: None,
@@ -538,6 +547,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 tries_first: checker.tries_first,
                 is_order_felt: checker.is_order_felt,
                 alone: checker.alone,
+                keeps_what_is_shared: checker.keeps_what_is_shared,
                 ..Checker::new(checker.tree, checker.scoped, checker.known, types, starts)
             };
             checker.round();
@@ -545,7 +555,81 @@ impl<'t, 'a> Checker<'t, 'a> {
         if checker.alone.is_none() {
             checker.at_last();
         }
-        checker
+        if checker.keeps_what_is_shared || !checker.is_unknown_on_the_gpu() {
+            return checker;
+        }
+        let (tree, scoped, known) = (checker.tree, checker.scoped, checker.known);
+        let second = Checker {
+            is_blind: checker.is_blind,
+            tries_first: checker.tries_first,
+            alone: checker.alone.clone(),
+            keeps_what_is_shared: true,
+            ..Checker::new(tree, scoped, known, Types::new(), HashMap::new())
+        };
+        let mut second = second.rounds();
+        second.is_order_felt |= checker.is_order_felt;
+        let is_a_fault = second.found != checker.found
+            || second.says_other_types(&mut checker)
+            // Where nothing fixes a type that a tick needs, the rules find an error (TYPE-13).
+            || second.has_a_hole_on_the_gpu();
+        if is_a_fault {
+            second.unstated.get_or_insert(FAULT);
+        }
+        second.before = Some(Box::new(checker));
+        second
+    }
+
+    /// Whether both looks know a type at one place that may run, and not the same.
+    fn says_other_types(&mut self, first: &mut Checker<'_, '_>) -> bool {
+        let is_unused = self.in_unused_functions();
+        // What nothing says of a number without a point is an `Int` (NUM-08).
+        let floats = |of: &Checker<'_, '_>| -> HashSet<usize> {
+            let literals = of.literals.iter().copied();
+            let literals = literals.filter(|&(node, _)| !is_unused[node]);
+            let floats = literals.filter(|&(_, number)| of.types.now(number) == FLOAT);
+            floats.map(|(node, _)| node).collect()
+        };
+        if floats(self) != floats(first) {
+            return true;
+        }
+        let mut nodes = self.seen.clone();
+        nodes.retain(|&node| !is_unused[node]);
+        nodes.into_iter().any(|node| {
+            let (then, now) = (first.typ(node), self.typ(node));
+            if first.types.has_hole(then) || self.types.has_hole(now) {
+                return false;
+            }
+            let (then, now) = (first.types.written(then), self.types.written(now));
+            then.is_some() && now.is_some() && then != now
+        })
+    }
+
+    /// Whether a type in a GPU body is not known because a `fn` that nobody uses shares it, and that body needs it, in a
+    /// program in which nothing is wrong. The model leaves it so, for its values say what they are (#836). A tick here
+    /// needs the type of each, and gets it by looking at the program once more, where such a `fn` leaves open what it
+    /// shares: what is wrong then is what the rules say, and where the model says something else, that is a fault of it
+    /// ([`FAULT`]).
+    fn is_unknown_on_the_gpu(&mut self) -> bool {
+        // Where the program stops all the same, as at an unknown name, that says more.
+        let is_told = self.found.is_empty() && self.open.is_none() && self.unstated.is_none();
+        self.shares_an_open_type
+            && is_told
+            && !self.scoped.findings.iter().any(Finding::is_error)
+            && self.has_a_hole_on_the_gpu()
+    }
+
+    /// Whether the type of a value in a GPU body that may run is not known.
+    fn has_a_hole_on_the_gpu(&mut self) -> bool {
+        let bodies: Vec<usize> = self.places.bodies.iter().map(|body| body.node).collect();
+        let inside = self.scoped.inside(&bodies);
+        let is_unused = self.in_unused_functions();
+        let mut there = self.seen.clone();
+        there.retain(|&node| inside[node] && !is_unused[node]);
+        // A function itself is no value there: what it is called with stands in its body and at the call.
+        there.into_iter().any(|node| {
+            let of = self.typ(node);
+            !self.types.is_function(of) && self.types.has_hole(of)
+        })
     }
 
     /// What is found by the types once no round changes them any more.
