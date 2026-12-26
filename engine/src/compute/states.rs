@@ -794,7 +794,7 @@ impl<'t> Walk<'t, '_, '_> {
         }
         let mut holds = state.clone();
         if self.is_guarded
-            && let Some(data) = super::taken::taken(&state, held.as_ref())?
+            && let Some(data) = super::taken::taken(&state, || held.as_ref())?
         {
             // Its start value is computed only once, so nothing but the neutral value is left for a part that was never
             // finite (FINITE-28).

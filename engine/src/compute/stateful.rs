@@ -376,7 +376,7 @@ impl Walk<'_, '_, '_> {
         let taken = match self.is_guarded {
             true => {
                 let result = Column::new(result.clone(), ran.to_vec());
-                taken(&new, Some(&result))?
+                taken(&new, || Some(&result))?
             }
             false => None,
         };

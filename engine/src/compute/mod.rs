@@ -1297,8 +1297,8 @@ impl<'t> Walk<'t, '_, '_> {
         {
             let mut is_partly = is_taken && has_never(&column.data, &column.active);
             if self.is_guarded && !is_taken {
-                let held = self.cells.values.get(&place);
-                if let Some(data) = taken(&column, held.map(|cell| &**cell))? {
+                let held = || self.cells.values.get(&place).map(|cell| &**cell);
+                if let Some(data) = taken(&column, held)? {
                     let active = Rc::clone(&column.active);
                     is_partly = has_never(&data, &active);
                     column = Rc::new(Column { data, active });

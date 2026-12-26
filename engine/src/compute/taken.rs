@@ -518,11 +518,14 @@ pub(super) fn holds_nothing(data: &Data, lane: usize) -> bool {
 }
 
 /// What a cell with a guard takes of these values, where it holds the others; none where it takes them as they are.
-pub(super) fn taken(new: &Column, old: Option<&Column>) -> Result<Option<Data>, &'static str> {
+pub(super) fn taken<'c>(
+    new: &Column,
+    old: impl FnOnce() -> Option<&'c Column>,
+) -> Result<Option<Data>, &'static str> {
     if is_finite(&new.data, &new.active) {
         return Ok(None);
     }
-    let Some(old) = old else {
+    let Some(old) = old() else {
         return Ok(Some(as_the_first(new.data.clone())));
     };
     let lanes = 0..new.active.len();
@@ -708,8 +711,8 @@ impl Walk<'_, '_, '_> {
         let Some(name) = self.scoped.shown_cell_of(node).filter(|_| self.is_guarded) else {
             return Ok(column);
         };
-        let held = self.cells.values.get(&(instance, name));
-        let Some(data) = taken(&column, held.map(|cell| &**cell))? else {
+        let held = || self.cells.values.get(&(instance, name)).map(|cell| &**cell);
+        let Some(data) = taken(&column, held)? else {
             return Ok(column);
         };
         self.strays.insert(at);
@@ -727,7 +730,7 @@ impl Walk<'_, '_, '_> {
         }
         value.bring()?;
         let first = match self.is_guarded {
-            true => taken(value, None)?,
+            true => taken(value, || None)?,
             false => None,
         };
         let pairs = (0..held.len()).map(|lane| {

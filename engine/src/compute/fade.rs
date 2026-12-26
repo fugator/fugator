@@ -187,7 +187,7 @@ impl Walk<'_, '_, '_> {
                 let taken = match before.get(k) {
                     Some(before) => {
                         let new = Column::new(value.clone(), given.clone());
-                        taken(&new, Some(before))?
+                        taken(&new, || Some(before))?
                     }
                     None => None,
                 };

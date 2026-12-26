@@ -10,7 +10,7 @@ use super::collections::{begun, has_room};
 use super::instances::Lanes;
 use super::kernel::fields_of;
 use super::taken::{has_never, lanes_with_never, settled};
-use super::{Task, Walk};
+use super::{Task, Walk, both};
 use crate::column::{Column, Data, Mask};
 use crate::effect::SIGNATURES;
 use crate::scope::{Role, Target};
@@ -30,26 +30,20 @@ impl Walk<'_, '_, '_> {
     }
 
     /// The lanes in which something lies in this cell behind this path that was never finite there: a `prev` reads it from
-    /// its start value (FINITE-13).
+    /// its start value (FINITE-13). None where that is so in no lane of the cell.
     fn waits_for_a_part(
         &self,
         cell: &(Key, Option<Lanes>),
         path: &str,
         active: &[bool],
-    ) -> Vec<bool> {
-        let held = match self.cells.partly.contains(&cell.0) {
-            true => self.cell(cell),
-            false => None,
-        };
-        match held {
-            Some(held) => {
-                let active: Vec<bool> = (held.active.iter().zip(active))
-                    .map(|(&there, &on)| there && on)
-                    .collect();
-                lanes_with_never(&held.data.behind(fields_of(path)), &active)
-            }
-            None => vec![false; active.len()],
-        }
+    ) -> Option<Vec<bool>> {
+        let is_partly = self.cells.partly.contains(&cell.0);
+        let held = is_partly.then(|| self.cell(cell)).flatten()?;
+        let active = both(&held.active, active);
+        Some(lanes_with_never(
+            &held.data.behind(fields_of(path)),
+            &active,
+        ))
     }
 
     /// What the cell holds, seen from these lanes.
@@ -94,7 +88,8 @@ impl Walk<'_, '_, '_> {
                 cell.is_some_and(|cell| cell.active[there] && !awaits(cell, there))
             };
             let active = active.iter().enumerate();
-            let needs_it = |lane: usize| !held(lane) || waits[lane] || without_a_part[lane];
+            let without_a_part = |lane: usize| without_a_part.as_ref().is_some_and(|of| of[lane]);
+            let needs_it = |lane: usize| !held(lane) || waits[lane] || without_a_part(lane);
             let active = active.map(|(lane, &on)| on && needs_it(lane));
             let active = active.collect();
             needs.push(Task {
@@ -227,9 +222,13 @@ impl Walk<'_, '_, '_> {
             let begun = Data::Pool(begun(pools, first, &new));
             cell.data = Data::select(&new, &begun, &cell.data);
         }
-        let begun = start.map(|start| self.as_the_guard_has_it(start));
-        let mut read = Column::select(&cell.active, Some(&cell), begun.as_ref(), active);
-        if let Some(start) = start.filter(|_| has_never(&read.data, active)) {
+        let begins = active.iter().zip(cell.active.iter());
+        let begins = begins.fold(false, |any, (&on, &there)| any | (on && !there));
+        let begun = start.filter(|_| begins);
+        let begun = begun.map(|start| self.as_the_guard_has_it(start));
+        let mut read = Column::select(&cell.active, Some(&cell), begun.as_ref().or(start), active);
+        let is_partly = !self.cells.partly.is_empty() && has_never(&read.data, active);
+        if let Some(start) = start.filter(|_| is_partly) {
             read.data = settled(self.filled_in(&read.data, start)?);
         }
         Ok(read)
