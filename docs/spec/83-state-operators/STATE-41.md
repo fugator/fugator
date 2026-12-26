@@ -86,6 +86,14 @@ Bekommt ein Loch nur seinen Typ von einem Pool auf der GPU, kann in ihm noch ein
   (changed? (Some qs)))
 ```
 
+```fuga clean unfinished=2 value=_
+(let [ps (pool Float :capacity 2 :init (fn [i] 0.5))
+      qs _
+      eines (if true qs ps)
+      f (fn [x] x)]
+  (changed? (f qs)))
+```
+
 Ein Loch, das hier nicht ankommt, ändert nichts ([[FIND-18]]):
 
 ```fuga finding=E-LIFT-02@3 unfinished=2,3

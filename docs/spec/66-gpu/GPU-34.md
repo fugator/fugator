@@ -73,6 +73,17 @@ Ein Loch, dessen Inhalt hier nicht ankommt, ändert nichts, und was auch immer h
   (+ zahl _ (f (append (pool Int :capacity 2) [_]))))
 ```
 
+Auch nicht als Argument, das der Aufruf nicht weitergibt, und nicht als Zahl neben einer Liste von Pools:
+
+```fuga finding=E-GPU-09@2 unfinished=2
+(let [erst (fn [a b] a)]
+  (fold 0 (erst (pool Int :capacity 2) _) (fn [a x] (+ a x))))
+```
+
+```fuga finding=E-GPU-09@1 unfinished=1
+(fold 0 (at! [(pool Int :capacity 2)] _) (fn [a x] (+ a x)))
+```
+
 Ein `_`, das ein Muster oder ein Name ist, ist kein Loch:
 
 ```fuga finding=E-GPU-09@3 unfinished=1
@@ -128,11 +139,48 @@ Auch in einem `defop` steht es, wo es ankommen kann, und hinter einem Operator, 
   (+ (f (pool Int :capacity 2)) (f (_ 1))))
 ```
 
+```fuga clean unfinished=1 value=_
+(defop oder [(a t) :b (b t :default _)] -> t b)
+(let [f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))]
+  (f (oder (pool Int :capacity 2))))
+```
+
+Ebenso als Element einer Liste, durch den Zustand eines `states` und in einem `fn`, den erst das Loch aufruft:
+
+```fuga clean unfinished=2 value=_
+(let [g (pool Int :capacity 2)
+      h _]
+  (fold 0 (at! (append [g] [h]) 1) (fn [a x] (+ a x))))
+```
+
+```fuga clean unfinished=2 value=1
+(let [g (pool Int :capacity 2)
+      h _
+      z (states (Some h)
+          ((Some p) (to (None) :when (= 0 (fold 0 p (fn [a x] (+ a x))))))
+          ((None) (to (Some g) :after 1.0)))]
+  1)
+```
+
+```fuga clean unfinished=3 value=_
+(let [g (pool Int :capacity 2)
+      f (fn [xs] (if true (fold 0 xs (fn [a x] (+ a x))) (count (if true xs g))))]
+  _)
+```
+
 Geht ein `fn` an einen Operator, der ihn aufruft, verfolgt der Prüfer nicht, was er bekommt, und ein Loch kann es sein:
 
 ```fuga clean unfinished=2 value=_
 (let [g (pool Int :capacity 2)]
   (count (iterate g 2 (fn [s i] (if (= 0 (fold 0 s (fn [a x] (+ a x)))) _ s)))))
+```
+
+Woher ein Eingang einer Island seinen Wert hat, verfolgt er auch nicht; ein Loch irgendwo im Programm ändert daran nichts:
+
+```fuga finding=W-HINWEIS-30@2 unfinished=3 value=_
+(defisland a :tick 60 :in [(n Int :init 0)] :out [(m Int :init 0)]
+  (send (sum (at! [(pool Int :capacity 2 :domain :cpu)] n)) -> m))
+_
 ```
 
 ## Modell
