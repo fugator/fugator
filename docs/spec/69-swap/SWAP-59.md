@@ -222,6 +222,18 @@ Ebenso über den Namen eines Elements, hier `b`, und über einen Namen aus einem
   n)
 ```
 
+Ebenso über einen Feldpfad ([[LET-07]], [[RASTER-81]]). `n` summiert hier die erste Komponente von `s`, und Fassung A läuft weiter:
+
+```fuga clean value=0.0,1.0,3.0,6.0,10.0 size=2x1
+(let [s (+ (prev s (fill (rel 1.0) (vec2 0.0 0.0))) 1.0)
+      n (+ (prev n 0.0) (readback (mean s.x :else 0.0) 0.0))]
+  n)
+;; === swap 3
+(let [s (fill (rel 1.0) (vec2 1.0 0.0))
+      n (+ (prev n 0.0) (readback (mean s.x :else 0.0) 0.0))]
+  n)
+```
+
 Ein Zweig mit solchem Zustand geht auch dann nur bestätigt verloren, wenn er noch nie lief ([[SWAP-34]]), und ebenso einer mit einer Überblendung zwischen zwei Bildern:
 
 ```fuga clean value=0.0,3.0,6.0,9.0 size=2x1
@@ -380,7 +392,7 @@ def sources_of(starts, side):
             todo += [(n, calls) for n in node.items]
         if node.path in defops_at(side.facts) and node.path not in calls:     # a call, or a bare name that stands as a function
             todo += [(n, calls + (node.path,)) for n in defop_parts(defop_of(side, node))[3]]
-        b = binding_at(node, side) if is_name(node) else None
+        b = binding_at(node, side)
         given = b and given_in(b, calls, side)
         if given:
             todo.append(given)

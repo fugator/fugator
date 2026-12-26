@@ -121,6 +121,80 @@ Liest ein Feldpfad nur eine Komponente der Texel ([[RASTER-81]]), geht es um das
   (prev s.x (fill (rel 0.5) 0.0)))
 ```
 
+Liest die neue Fassung eine andere Komponente, liegt dasselbe Bild in der Zelle, und seine Größe misst sich an dem Startwert, den die alte Fassung dafür schrieb. Bleibt der, bleibt das Bild:
+
+```fuga clean value=1x1[0.0],2x1[0.25;0.75],2x1[0.5;0.5] size=2x1
+(let [s (generate (pixels 2 1) (fn [p] p.uv))]
+  (prev s.x (fill (pixels 1 1) 0.0)))
+;; === swap 2
+(let [s (generate (pixels 2 1) (fn [p] p.uv))]
+  (prev s.y (fill (pixels 1 1) 0.0)))
+```
+
+Ändert er sich, wird es umgerechnet, auch wo die alte Fassung das Bild ganz las:
+
+```fuga clean value=2x1[0.0;0.0],2x1[0.25;0.75],1x1[0.5],2x1[0.25;0.75] size=2x1
+(let [s (generate (pixels 2 1) (fn [p] p.uv))
+      v (prev s (fill (pixels 2 1) (vec2 0.0 0.0)))]
+  v.x)
+;; === swap 2
+(let [s (generate (pixels 2 1) (fn [p] p.uv))]
+  (prev s.x (fill (pixels 1 1) 0.0)))
+```
+
+Schrieb die alte Fassung für dieselbe Komponente einen Startwert, gilt der, auch wenn sie das Bild daneben noch in einer anderen Größe begann:
+
+```fuga finding=W-HINWEIS-02@2 value=[1x1[0.0]|2x1[0.0;0.0]],[2x1[0.25;0.75]|2x1[0.5;0.5]],[2x1[0.25;0.75]] size=2x1
+(let [s (generate (pixels 2 1) (fn [p] p.uv))]
+  [(prev s.x (fill (pixels 1 1) 0.0)) (prev s.y (fill (pixels 2 1) 0.0))])
+;; === swap 2
+(let [s (generate (pixels 2 1) (fn [p] p.uv))]
+  [(prev s.x (fill (pixels 1 1) 0.0))])
+```
+
+Liegt das Bild noch ungelesen da, wenn der nächste Swap kommt, zählt weiter die Größe von damals. Der Zweig läuft hier in Tick 1 und 4, und dazwischen wird aus 2x1 erst 1x1 und dann aus `s.x` `s.y`:
+
+```fuga clean value=2x1[0.0;0.0],2x1[9.0;9.0],2x1[9.0;9.0],1x1[0.5] size=2x1
+(let [t (+ (prev t 0) 1)]
+  (if (or (= t 1) (= t 4))
+    (let [s (generate (pixels 2 1) (fn [p] p.uv))] (prev s.x (fill (pixels 2 1) 0.0)))
+    (fill (rel 1.0) 9.0)))
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  (if (or (= t 1) (= t 4))
+    (let [s (generate (pixels 2 1) (fn [p] p.uv))] (prev s.x (fill (pixels 1 1) 0.0)))
+    (fill (rel 1.0) 9.0)))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (if (or (= t 1) (= t 4))
+    (let [s (generate (pixels 2 1) (fn [p] p.uv))] (prev s.y (fill (pixels 1 1) 0.0)))
+    (fill (rel 1.0) 9.0)))
+```
+
+Ist der Zustand fest ([[SWAP-59]]), verliert er so auch Texel, und der Swap braucht `confirm`; ohne läuft Fassung A weiter:
+
+```fuga clean value=0.0,2.0,6.0,12.0,20.0 size=2x1
+(let [s (+ (prev s (fill (pixels 2 1) (vec2 0.0 0.0))) 1.0)
+      n (+ (prev n 0.0) (readback (sum s.x) 0.0))]
+  n)
+;; === swap 2
+(let [s (vec2 (+ (prev s.x (fill (pixels 1 1) 0.0)) 1.0) 0.0)
+      n (+ (prev n 0.0) (readback (sum s.x) 0.0))]
+  n)
+```
+
+Wird es größer, geht nichts verloren:
+
+```fuga clean value=0.0,1.0,3.0,9.0,17.0 size=2x1
+(let [s (+ (prev s (fill (pixels 1 1) (vec2 0.0 0.0))) 1.0)
+      n (+ (prev n 0.0) (readback (sum s.x) 0.0))]
+  n)
+;; === swap 2
+(let [s (vec2 (+ (prev s.x (fill (pixels 2 1) 0.0)) 1.0) 0.0)
+      n (+ (prev n 0.0) (readback (sum s.x) 0.0))]
+  n)
+```
+
 Umgerechnet wird nur das Bild, das beim Swap in der Zelle liegt. Was die neue Fassung selbst hineinlegt, behält seine Größe, auch wenn der Startwert eine andere hat. Hier zieht jeder Tick vom Bild das vorige ab; im ersten nach dem Swap passen die Größen nicht zusammen, danach wieder:
 
 ```fuga clean value=2x1[1.0;1.0],2x1[3.0;3.0],_,2x1[7.0;7.0],2x1[9.0;9.0] size=2x1
@@ -541,7 +615,7 @@ Und wenn ein Operator mit Zustand über eine Rückkopplung rechnet, deren Größ
 
 ## Modell
 
-`size_text` schreibt die Größe eines Rasters im Startwert als Text, soweit es ihr folgt. Ist er in beiden Fassungen gleich, hat der Swap an der Größe nichts geändert. Sonst merkt sich `sizes_before` jedes Raster, das in der Zelle liegt, mit den Texten der alten Größen, denn erst im Tick steht die Bezugsgröße fest. Führt ein Feldpfad in die Texel, merkt es sich das ganze Raster (`rasters_behind`). Liest eine Form genau dieses Raster ([[SWAP-69]]), vergleicht `after_swap` die beiden Größen und rechnet um; was sie dann liest, ist ein neues. Beginnt eine Zelle neu, vergisst `leave` ([[61-ports]]), was für sie gemerkt war. Kann das Modell der alten Größe nicht folgen, hält es dort an, wenn das Bild eine andere hat als der neue Startwert. Ob ein festes Bild kleiner wird, fragt `gets_smaller` schon beim Swap, mit der Bezugsgröße aus dem Lauf; das Modell hält daran nur an, wenn kein Verlust schon feststeht.
+`size_text` schreibt die Größe eines Rasters im Startwert als Text, soweit es ihr folgt. Ist er in beiden Fassungen gleich, hat der Swap an der Größe nichts geändert. Sonst merkt sich `sizes_before` jedes Raster, das in der Zelle liegt, mit den Texten der alten Größen, denn erst im Tick steht die Bezugsgröße fest. Führt ein Feldpfad in die Texel, merkt es sich das ganze Raster (`way_to`), und wo die alte Fassung diesen Pfad nicht las, zählt, was sie für einen anderen in dasselbe Raster schrieb (`beside`). Liest eine Form genau dieses Raster ([[SWAP-69]]), vergleicht `after_swap` die beiden Größen und rechnet um; was sie dann liest, ist ein neues. Beginnt eine Zelle neu, vergisst `leave` ([[61-ports]]), was für sie gemerkt war. Kann das Modell der alten Größe nicht folgen, hält es dort an, wenn das Bild eine andere hat als der neue Startwert. Ob ein festes Bild kleiner wird, fragt `gets_smaller` schon beim Swap, mit der Bezugsgröße aus dem Lauf; das Modell hält daran nur an, wenn kein Verlust schon feststeht.
 
 ```python
 def size_text(node, calls, side):
@@ -572,17 +646,31 @@ def beginnings(cell, side):
     return [(fields_behind(form, cell), form.items[2], form) for form in forms]
 
 
-def start_sizes(cell, fields, side):
-    """The texts of the sizes in what a cell begins with behind this field path."""
-    return {size_text(start, calls_around(cell), side) for path, start, form in beginnings(cell, side) if path == fields}
+def way_to(value, fields, run):
+    """How far a field path leads into this value, and what lies there: a raster has all that comes behind it, which stands for a
+    part of its texels."""
+    for i, name in enumerate(fields):
+        if isinstance(value, Raster):
+            return fields[:i], value
+        value = field_of(value, name, run)
+    return fields, value
+
+
+def beside(fields, pairs, value, run):
+    """What stands beside this field path in these pairs; where none has it, beside each path that leads to the same place in the
+    value, as into the texels of one raster."""
+    way = way_to(value, fields, run)[0]
+    return [x for path, x in pairs if path == fields] or [x for path, x in pairs if way_to(value, path, run)[0] == way]
+
+
+def start_sizes(cell, fields, value, side, run):
+    """The texts of the sizes in what a cell with this value begins with behind this field path."""
+    return set(beside(fields, [(path, size_text(start, calls_around(cell), side)) for path, start, form in beginnings(cell, side)], value, run))
 
 
 def rasters_behind(value, fields, run):
-    """The rasters that a field path reads in the value of a cell, as they lie there: where a name on it stands for a part of the
-    texels, the raster that has them."""
-    for name in fields:
-        value = value if isinstance(value, Raster) else field_of(value, name, run)
-    return [v for v in contents(value) if isinstance(v, Raster) and v.size]
+    """The rasters that a field path reads in the value of a cell, as they lie there."""
+    return [v for v in contents(way_to(value, fields, run)[1]) if isinstance(v, Raster) and v.size]
 
 
 def sizes_before(value, cell, there, p, waits, run):
@@ -590,9 +678,10 @@ def sizes_before(value, cell, there, p, waits, run):
     sizes it had there); those of before an earlier swap where this very raster still lies there unread."""
     out = []
     for fields in dict.fromkeys(path for path, start, form in beginnings(there, p.b)):
-        now = start_sizes(there, fields, p.b)
+        now = start_sizes(there, fields, value, p.b, run)
         for raster in rasters_behind(value, fields, run):
-            was = next((sizes for path, r, sizes in waits if path == fields and r is raster), start_sizes(cell, fields, p.a))
+            waited = beside(fields, [(path, sizes) for path, r, sizes in waits if r is raster], value, run)
+            was = set().union(*waited) or start_sizes(cell, fields, value, p.a, run)
             out += [(fields, raster, was)] if was != now else []
     return out
 
@@ -603,14 +692,14 @@ def measured(text, run):
     return evaluate(trees[0], Env({}, {}), replace(run, types=types_of(trees))).dims if trees else None
 
 
-def gets_smaller(waits, cell, there, p, run):
+def gets_smaller(value, waits, cell, there, p, run):
     """For each of these rasters that loses something at the size its cell begins with in B, texels or with :reset everything,
     True; for each of which the model does not know it, the stop that says so."""
     for path, start, form in beginnings(there, p.b):
         now = measured(size_text(start, calls_around(there), p.b), run)
         ways = {v and text_of(v) for v in values_shown(form.items[4], p.b.facts)} if without_resize(form) is not form else set()
         for raster, was in [(raster, was) for fields, raster, was in waits if fields == path]:
-            texts = start_sizes(cell, path, p.a)
+            texts = start_sizes(cell, path, value, p.a, run)
             sizes = [measured(text, run) for text in texts]
             known = now and len(sizes) == 1 and sizes[0]
             least = tuple(map(min, sizes[0], raster.size)) if known and was != texts else raster.size       # A had yet to read it at its size

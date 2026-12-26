@@ -101,7 +101,7 @@ Liest es in der neuen Fassung einen Namen und vorher einen eigenen Ausdruck, hä
   (readback h 0.0 :delay 2))
 ```
 
-Umgekehrt ebenso:
+Umgekehrt ebenso, solange `h` eine Zelle bleibt, hier wegen des ersten `readback`:
 
 ```fuga clean value=[0.0|0.0],[1.0|0.0],[2.0|1.0],[3.0|2.0],[4.0|0.0],[5.0|4.0] size=2x1
 (let [t (+ (prev t 0.0) 1.0)
@@ -111,6 +111,76 @@ Umgekehrt ebenso:
 (let [t (+ (prev t 0.0) 1.0)
       h (mean (fill (rel 1.0) t) :else 0.0)]
   [(readback h 0.0) (readback (mean (fill (rel 1.0) t) :else 0.0) 0.0 :delay 2)])
+```
+
+Blickt danach nichts mehr auf `h` zurück, hat sein Wert in der neuen Fassung keinen Platz, und das `readback` beginnt neu ([[SWAP-62]]):
+
+```fuga clean value=0.0,0.0,1.0,0.0,0.0,4.0 size=2x1
+(let [t (+ (prev t 0.0) 1.0)
+      h (mean (fill (rel 1.0) t) :else 0.0)]
+  (readback h 0.0 :delay 2))
+;; === swap 3
+(let [t (+ (prev t 0.0) 1.0)
+      h (mean (fill (rel 1.0) t) :else 0.0)]
+  (readback (+ h 0.0) 0.0 :delay 2))
+```
+
+Ein Feldpfad blickt auf den Namen vor seinem Punkt zurück ([[LET-07]]). Was ein eigener Ausdruck gab, ist kein Wert, aus dem er ein Feld läse; das `readback` beginnt neu:
+
+```fuga clean value=0.0,0.0,1.0,0.0,0.0,4.0 size=2x1
+(let [t (+ (prev t 0.0) 1.0)
+      v (mean (fill (rel 1.0) (vec2 t 0.0)) :else (vec2 0.0 0.0))]
+  (readback (+ v.x 0.0) 0.0 :delay 2))
+;; === swap 3
+(let [t (+ (prev t 0.0) 1.0)
+      v (mean (fill (rel 1.0) (vec2 t 0.0)) :else (vec2 0.0 0.0))]
+  (readback v.x 0.0 :delay 2))
+```
+
+Umgekehrt ebenso, auch wo `v` eine Zelle bleibt, und zwischen zwei Namen:
+
+```fuga clean value=[0.0|0.0],[1.0|0.0],[2.0|1.0],[3.0|0.0],[4.0|0.0],[5.0|4.0] size=2x1
+(let [t (+ (prev t 0.0) 1.0)
+      v (mean (fill (rel 1.0) (vec2 t 0.0)) :else (vec2 0.0 0.0))]
+  [(readback v.x 0.0) (readback v.x 0.0 :delay 2)])
+;; === swap 3
+(let [t (+ (prev t 0.0) 1.0)
+      v (mean (fill (rel 1.0) (vec2 t 0.0)) :else (vec2 0.0 0.0))]
+  [(readback v.x 0.0) (readback (+ v.x 0.0) 0.0 :delay 2)])
+```
+
+```fuga clean value=[0.0|0.0],[1.0|0.0],[2.0|1.0],[3.0|0.0],[4.0|0.0],[5.0|40.0] size=2x1
+(let [t (+ (prev t 0.0) 1.0)
+      v (mean (fill (rel 1.0) (vec2 t 0.0)) :else (vec2 0.0 0.0))
+      h (mean (fill (rel 1.0) (* 10.0 t)) :else 0.0)]
+  [(readback v.x 0.0) (readback v.x 0.0 :delay 2)])
+;; === swap 3
+(let [t (+ (prev t 0.0) 1.0)
+      v (mean (fill (rel 1.0) (vec2 t 0.0)) :else (vec2 0.0 0.0))
+      h (mean (fill (rel 1.0) (* 10.0 t)) :else 0.0)]
+  [(readback v.x 0.0) (readback h 0.0 :delay 2)])
+```
+
+Bleibt der Name, bleibt alles, was es sah, auch wo es danach ein anderes Feld liest oder der Name anders heißt ([[SWAP-60]]):
+
+```fuga clean value=0.0,0.0,1.0,20.0,30.0,40.0 size=2x1
+(let [t (+ (prev t 0.0) 1.0)
+      v (mean (fill (rel 1.0) (vec2 t (* 10.0 t))) :else (vec2 0.0 0.0))]
+  (readback v.x 0.0 :delay 2))
+;; === swap 3
+(let [t (+ (prev t 0.0) 1.0)
+      v (mean (fill (rel 1.0) (vec2 t (* 10.0 t))) :else (vec2 0.0 0.0))]
+  (readback v.y 0.0 :delay 2))
+```
+
+```fuga clean value=0.0,0.0,1.0,2.0,3.0,4.0 size=2x1
+(let [t (+ (prev t 0.0) 1.0)
+      v (mean (fill (rel 1.0) (vec2 t 0.0)) :else (vec2 0.0 0.0))]
+  (readback v.x 0.0 :delay 2))
+;; === swap 3
+(let [t (+ (prev t 0.0) 1.0)
+      hell (mean (fill (rel 1.0) (vec2 t 0.0)) :else (vec2 0.0 0.0))]
+  (readback hell.x 0.0 :delay 2))
 ```
 
 Auch ein weiterer Swap holt den Wert nicht zurück. Das zweite `readback` liest hier nur im dritten Tick `h`, und im vierten hat es wieder nichts gesehen:
@@ -448,13 +518,27 @@ def on_gpu(cell, state, side):
             or own[1] is None and built_in(side.nodes[site(own)], side.facts) == 'readback')
 
 
+def readback_of(cell, side):
+    """The readback that notes something in this cell; None for any other cell."""
+    form = side.nodes.get(site(cell))
+    return form if of_cell(cell, side)[1] is None and built_in(form, side.facts) == 'readback' else None
+
+
 def awaited(cell, side):
     """The cell of the name whose value a readback gives a tick later, for what the readback notes beside it; None for any other cell."""
-    form = side.nodes.get(site(cell))
-    if of_cell(cell, side)[1] is not None or built_in(form, side.facts) != 'readback':
-        return None
-    b = binding_at(form.items[1], side)
+    form = readback_of(cell, side)
+    b = form and binding_at(form.items[1], side)
     return b and name_in_run(b, cell[0], side)
+
+
+def looks_elsewhere(cell, there, pairs, top):
+    """Does what a readback of A noted say nothing to that of B, where these pairs say which cell of A each of B takes over? The
+    name it looked at has no place in B (SWAP-62), or one of the two reads a field of a name (LET-07) that the other did not."""
+    looked, forms = awaited(cell, top.a), (readback_of(cell, top.a), readback_of(there, top.b))
+    if looked and looked not in pairs.values():
+        return True
+    return (None not in forms and any(begins_with_name(form.items[1]) for form in forms)
+            and (looked is None or pairs.get(awaited(there, top.b)) != looked))
 
 
 def out_of_reach(cell, side):

@@ -1260,7 +1260,6 @@ def version_after(s, trees, confirm):
             undo(cells_of_b, top, state, new.cells[name])
         taken = {there for there in cells_of_b.values() if there} | held
         cells_of_b.update(by_content([cell for cell, there in cells_of_b.items() if cell in light and not there and cell not in hinted], taken, state, top, name))
-        cells_of_b.update({cell: None for cell in state if awaited(cell, a) and not cells_of_b.get(awaited(cell, a))})
         more = [(cell, there) for cell in hinted for there in takers(cell, top) if takes_over(cell, there, top, state)]
         inputs = handed_over(state, top)
         when = s.islands.computed.get(name, {})
@@ -1276,14 +1275,14 @@ def version_after(s, trees, confirm):
             else:
                 value, less = refitted(value, cell, there, top, name in heads and is_exact(heads[name]))
                 lost = lost or less and cell not in light
-            if out_of_reach(there, b):
+            if out_of_reach(there, b) or looks_elsewhere(cell, there, pairs, top):
                 lost = lost or cell not in light
                 continue
             value = new.cells[name][there] = GUARD['swapped'](there, value, new.islands.heads.get(name), trees)
             waits = sizes_before(value, cell, there, top, s.islands.resized.get(name, {}).get(cell, ()), bare)
             if waits:
                 new.islands.resized.setdefault(name, {})[there] = waits
-                sized += [(waits, cell, there, top)] * (cell not in light)
+                sized += [(value, waits, cell, there, top)] * (cell not in light)
         side_by_side(new.cells[name], b)
     smaller = [] if lost or confirm else [found for changed in sized for found in gets_smaller(*changed, bare)]
     if smaller and True not in smaller:                  # none is surely lost, and of this one the model does not know it
