@@ -5,7 +5,7 @@ title: "Was ein Loch noch heilen kann"
 status: proposed
 decisions:
   - "[[ADR-0150]]"
-implementation: "Für die Typen `hole` und `settle` ([[TYPE-35]]), wo eine Angabe im Text stehen muss `unwritten` ([[HOLE-05]]). Sonst jede Regel für sich: `output_there`, `type_read` und `venue_unfinished` in [[61-ports]], `still_named` in [[LINE-28]], `still_states` in [[STATES-22]], `starts_empty` in [[PORT-07]], `pool_kinds` in [[64-collections]], `bounded_lists` und `one_way` in [[66-gpu]], `taken_as_written` in [[54-types]], `audio_type` in [[86-devices]], `not_chosen` und `naming_holes` in [[52-defop]], `size_lacks` in [[67-rasters]], `size_shown` in [[88-failure]], `stands_in` in [[INCR-18]]"
+implementation: "Für die Typen `hole` und `settle` ([[TYPE-35]]), wo eine Angabe im Text stehen muss `unwritten` ([[HOLE-05]]). Sonst jede Regel für sich: `output_there`, `type_read` und `venue_unfinished` in [[61-ports]], `still_named` in [[LINE-28]], `still_states` in [[STATES-22]], `starts_empty` in [[PORT-07]], `pool_kinds` und `from_a_hole` in [[64-collections]], `bounded_lists` und `one_way` in [[66-gpu]], `taken_as_written` in [[54-types]], `audio_type` in [[86-devices]], `not_chosen` und `naming_holes` in [[52-defop]], `size_lacks` in [[67-rasters]], `size_shown` in [[88-failure]], `stands_in` in [[INCR-18]]"
 ---
 # FIND-17 Was ein Loch noch heilen kann
 
