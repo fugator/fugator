@@ -130,7 +130,7 @@ def state_over_gpu(facts):
     t = typing(facts)
     for node, x in over(facts, 'changed?', 'debounce'):
         whole = seen(t.types.get(x.path, ANY), t)
-        if not shape(whole) and (pool_on_gpu(x, t) if getattr(whole, 'name', '') == 'Pool' else gpu_inside(whole, x, t)):
+        if not shape(whole) and (pool_kind(x, facts) == 'gpu-pool' if getattr(whole, 'name', '') == 'Pool' else gpu_inside(whole, x, t)):
             yield Finding('E-LIFT-02', node.line, f'{node.items[0].text} über {show_type(whole)}: darin steckt ein Wert der GPU; erst ein readback')
 
 

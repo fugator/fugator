@@ -626,45 +626,58 @@ def side_of(node, facts):
 
 
 def from_a_hole(node, facts):
-    """Can what will stand in a hole of the program arrive here? It goes back from here to each expression that the value
-    may come from, through names, calls and what a form gets, and says yes where a fn goes to a call that nobody follows (lost_fn)."""
+    """Can what will stand in a hole of the program arrive here? It goes back from here to each expression that the value may
+    come from, through names, calls and what a form gets, and says yes wherever it does not know where a value comes from."""
     if not (facts.notes.get('holes') or facts.notes.get('apart')):
         return False
-    bound, bodies, seen, todo = {u.path: u.binding for u in facts.uses}, operators_written(facts), set(), [node]
+    bound, t, seen, todo = {u.path: u.binding for u in facts.uses}, typing(facts), set(), [node]
     while todo:
         n = todo.pop()
-        if n.path in seen:
+        if n.path in seen or n.path in t.types and final_type(n, t) in (INT, FLOAT, BOOL, STRING):
             continue
         seen.add(n.path)
         if nobody_knows(n, facts):
             return True
-        if isinstance(n, Atom):
-            b = bound.get(n.path)
-            if b is None:
-                continue
-            binder = node_at(facts, b.place)
-            if names_definition(b, facts):
-                todo += [f.items[-1] for f in bodies if f is binder]
-            elif is_call(binder) and binder.items[0].text == 'fn' and calls_of_fn(binder, facts) is None:
-                return True
-            else:
-                todo += [node_at(facts, q) for q in value_places(b, [()], facts)]
-            continue
-        head = built_in(n, facts)
-        if head in ('let', 'fn', *LAST):
-            todo.append(n.items[-1])
-        elif head == 'if':
-            todo += n.items[2:]
-        elif head == 'match':                            # what stands before the branches comes through the names of a pattern
-            todo += [branch.items[1] for branch in n.items[2:]]
-        elif head == 'for-each':
-            todo += [each_parts(n)[0][0][1], n.items[-1]]
-        elif head in ('filter', 'append'):               # the elements say nothing about where the pool lies
-            todo.append(n.items[1])
-        elif head != 'pool':
-            known = is_call(n) and not is_blank(n.items[0]) and bound.get(n.items[0].path) is None      # a form, or a name the language gives
-            todo += [*n.items[known:], *(f.items[-1] for f in forms_run(n, facts))]
+        parts = comes_from(bound.get(n.path), facts) if isinstance(n, Atom) else handed_on(n, bound, facts)
+        if parts is None:
+            return True
+        todo += parts
     return False
+
+
+def comes_from(b, facts):
+    """The expressions that the value of this name may come from, for a defop its body; None where nobody knows all of them."""
+    if b is None:
+        return []                                        # a literal, or a name the language gives
+    binder, operators = node_at(facts, b.place), operators_written(facts)
+    head, operator = binder.items[0].text if is_call(binder) else None, any(binder is f for f in operators)
+    if names_definition(b, facts):
+        return [] if head in ('defrecord', 'defenum') else binder.items[-1:] if operator else None
+    if head == 'fn':
+        known = calls_of_fn(binder, facts) is not None
+    else:                                                # what an island or a states binds, its cells and ports hold
+        known = operator or head in ('let', 'for-each') or len(b.place) > 1 and node_at(facts, b.place[:-1]).items[0].text == 'match'
+    defaults = [p.items[3] for word, p in param_parts(defop_parts(binder)[1])[1] if len(p.items) == 4] if head == 'defop' else []
+    return known and [node_at(facts, q) for q in value_places(b, [()], facts)] + defaults or None
+
+
+def handed_on(node, bound, facts):
+    """The expressions in this one that may give its value, or bring what lies in it."""
+    head, bodies = built_in(node, facts), forms_run(node, facts)
+    if bodies:
+        return [f.items[-1] for f in bodies]             # its parameters lead to the arguments
+    if head in ('let', 'fn', *LAST):
+        return node.items[-1:]
+    if head == 'if':
+        return node.items[2:]
+    if head == 'match':                                  # what it matches comes through the names of a pattern
+        return [branch.items[1] for branch in node.items[2:]]
+    if head == 'for-each':
+        return [each_parts(node)[0][0][1], node.items[-1]]
+    if head in ('filter', 'append') and getattr(final_type(node, typing(facts)), 'name', '') == 'Pool':
+        return node.items[1:2]                           # its elements say nothing about where it lies
+    known = is_call(node) and not is_blank(node.items[0]) and bound.get(node.items[0].path) is None      # a form, or a name the language gives
+    return () if head == 'pool' else node.items[known:]
 
 
 def pool_kind(node, facts):
@@ -677,7 +690,7 @@ def pool_kind(node, facts):
     return kind if kind in POOLS else None
 
 
-POOL_KINDS.append(lambda node, t: {'pool': False, 'gpu-pool': True}.get(side_of(node, t.facts) if pool_sides(node, t.facts) else None))
+POOL_KINDS.append(lambda node, t: {'pool': False, 'gpu-pool': True}.get(side_of(node, t.facts)))
 
 
 def on_one_side(original):
@@ -819,7 +832,7 @@ def kind_by_type(collection, node, facts):
         return None
     if typ.name == 'Pool':
         domains = pool_kinds(facts)
-        if 'either-pool' in domains or from_a_hole(collection, facts):
+        if 'either-pool' in domains:
             return 'either-pool'
         if len(domains) != 1:
             not_modelled('pool-domains', f'die Sammlung des for-each in Zeile {node.line} kann ein Pool auf der CPU oder der GPU sein')
@@ -853,23 +866,6 @@ Steht hinter `:domain` noch ein Loch, kann es jeder von beiden sein, und der Pr�
 
 ```fuga clean value=_ unfinished=1
 (for-each [p (do (append (pool Int :capacity 2 :domain _) [1 2]))] (entered?))
-```
-
-Ebenso, wo ein Loch selbst der Pool ist oder einen bringen kann (`from_a_hole`). Hier gibt ihm erst das `if` den Typ; wird es ein Pool auf der GPU, ist der Fehler ein anderer (`E-GPU-01`, [[GPU-26]]):
-
-```fuga clean value=_ unfinished=2
-(let [c (pool Int :capacity 2 :domain :cpu)
-      xs _
-      eines (if true xs c)]
-  (count (for-each [x xs :key x] (prev x 0))))
-```
-
-Ein Loch, dessen Inhalt nie dorthin kommt, sagt nichts über den Pool ([[FIND-18]]):
-
-```fuga finding=E-SAMMLUNG-03@3 unfinished=2
-(let [c (pool Int :capacity 2 :domain :cpu)
-      h _]
-  (count (for-each [x (do c) :key x] (prev x 0))))
 ```
 
 Führt der Text zu dem Pool, weiß der Prüfer es auch dann, durch `for-each`, `filter`, `append`, `prev`, `if` und `let`:
