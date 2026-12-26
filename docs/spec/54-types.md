@@ -33,6 +33,7 @@ class Var:
     near: bool = False        # with texel: a value of the CPU or one on the GPU with no dimension, no texture and no volume (either)
     added: object = None      # True: only a type of ADDED may stand for it: an element of sum or mean (COLL-71)
     listed: object = None     # the type of its elements: only a list of them or events may stand for it (COLL-74)
+    valued: object = None     # True: no function may stand for it: what a calculation gives (waiting_type in chapter 73)
 
 
 @dataclass(frozen=True)
@@ -89,7 +90,7 @@ def copied(typ, copies):
     typ = resolved(typ)
     if isinstance(typ, Var):
         if typ not in copies:
-            copies[typ] = Var(typ.line, typ.number, of=typ, near=typ.near, added=typ.added)
+            copies[typ] = Var(typ.line, typ.number, of=typ, near=typ.near, added=typ.added, valued=typ.valued)
             copies[typ].texel, copies[typ].listed = [part and copied(part, copies) for part in (typ.texel, typ.listed)]
         return copies[typ]
     return Con(typ.name, tuple(copied(a, copies) for a in typ.args))
@@ -135,7 +136,7 @@ def joined(a, b, trail, holes, by=None):
             bind(b, 'added', True, trail)                 # or only one of ADDED
         if a.listed and not joined_elements(a, b, trail, holes, by):
             return False
-        if occurs(a, b) or isinstance(b, Con) and (a.number and b not in (INT, FLOAT, ANY) or a.added and b not in ADDED):
+        if occurs(a, b) or isinstance(b, Con) and (a.number and b not in (INT, FLOAT, ANY) or a.added and b not in ADDED or a.valued and b.name == 'Fn'):
             return False
         bind(a, 'to', b, trail)
         bind(a, 'by', a.by or by, trail)                  # what stands for the type now knows the place that fixed it too
@@ -271,6 +272,7 @@ class Typing:
     fields: dict = field(default_factory=dict)              # (the type of a hole, field) -> the type of that field (field_type_of)
     here: tuple = NOWHERE                                   # path of the expression whose type it learns now, also in a check that waited (soon)
     places: dict = field(default_factory=dict)              # (code, line) -> path of the form whose parts do not fit there (report)
+    codes: dict = field(default_factory=dict)               # path of an expression -> the code of its place (expect)
 
     def binding(self, place, index):
         if not self.bound:
@@ -317,6 +319,7 @@ class Typing:
         remembers it: only when the uses of a name meet may turn out that the type is another (against). The two are the
         whole types unless whole says that they are a part, such as the elements (TYPE-38)."""
         mark, given, met = len(self.trail), open_vars(got), self.trail.met
+        self.codes[node.path] = code
         having = self.having(want, got, node) if whole else {}
         knew = {v for typ in (want, got) for v in open_vars(typ) if known_of(v)}
         if unify(want, got, self.trail):
@@ -417,7 +420,7 @@ class Typing:
                 more = ([(a, b)], []) if unify(a, b, self.trail) else self.against(a, b, node)
                 held, dropped = held + more[0], dropped + more[1]
             return held, dropped
-        code, place, given, whole = by[:4] if by else ('E-TYP-09', node, True, True)
+        code, place, given, whole = by[:4] if by else (self.codes.get(node.path, 'E-TYP-09'), node, True, True)
         wanted, is_ = (want, own) if given else (own, want)
         self.misplaced(wanted, is_, place, text_of(place), code, whole)
         for v in [v for v, slot, _ in self.trail if by and slot != 'met' and v.by is by]:
@@ -1044,8 +1047,12 @@ def settle(t):
     whatever_there(under + alone, t)
     open_there = {v for typ in under for v in open_vars(typ)}
     beside_hole = {node.path: whole(own, t) for node, own, cell, written in t.cells if open_there & {*open_vars(own)} and whole(own, t) != ANY}
+    for node, own, cell, written in t.cells:             # what does not fit now, no use in a hole makes fit (TYPE-35)
+        if open_there & {*open_vars(own)} and not fits(own, written, t.trail):
+            fits_cell(own, written, node.items[1], t)
     either_number(under + alone, t)
     leave(under + alone, t)
+    t.give_up(*beside_any(t))
     unused(t)
     for fix in FAILING:
         fix(t, [*t.types.values(), *t.own.values()], t.facts.notes.get('waits', []), set())
@@ -1085,6 +1092,13 @@ def beside(types, t):
 def waiting_calls(t):
     """The types of each call that waits for one of them: those of its arguments and its own."""
     return [(*args, out) for key in ('waits', 'own-waits', 'follows') for args, out in t.facts.notes.get(key, [])]
+
+
+def beside_any(t):
+    """What is still open in a call of the library of which another type is any by now, but no number: where the call stands,
+    a finding or what only the library knows took the type that would fix it (TYPE-20, FIND-04)."""
+    calls = [[seen(typ, t) for typ in (*args, out)] for args, out in t.facts.notes.get('waits', [])]
+    return [typ for call in calls if ANY in call for typ in call if isinstance(typ, Var) and not typ.number]
 
 
 def leave(types, t):

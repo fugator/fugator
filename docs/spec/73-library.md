@@ -116,6 +116,7 @@ def waiting_type(node, t, args, typed, takes=None, results=()):
     if wrong_ones(args, node, t, takes):
         return refused()
     out = t.var(node.line, left=WAITS)
+    out.valued = not any(has_function(r) for r in results)
     t.facts.notes.setdefault('waits', []).append((args, out))
 
     def wrong_now():
