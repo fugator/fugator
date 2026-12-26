@@ -59,6 +59,47 @@ Eine Wirkung darin geschieht in jedem Tick ([[EFFECT-08]], [[EFFECT-09]]):
   s)
 ```
 
+Sie geschieht an ihrer Stelle im Text, also nach dem, was davor steht ([[EFFECT-14]]), und einmal, auch wo der Startwert keinen Wert hat:
+
+```fuga finding=W-ZUSTAND-03@2 value=2x1[0.0;0.0],2x1[2.0;2.0] effects=1->q;2->q,1->q;2->q size=2x1
+(let [a (fill (rel 1.0) 1.0)]
+  (prev (do (send 1 -> q) (* a 2.0)) (fill (rel 1.0) 0.0) :resize (if (do (send 2 -> q) true) :nearest :reset)))
+```
+
+```fuga finding=W-HINWEIS-30@2 value=_,2x1[0.5;0.5] effects=1->q,2->q size=2x1
+(let [t (+ (prev t 0) 1)
+      s (prev s (if (= t 1) (raise "x") (fill (rel 1.0) 0.5)) :resize (if (do (send t -> q) true) :nearest :reset))]
+  s)
+```
+
+Hat sie selbst keinen Wert, fehlt er nur, wo ihn jemand braucht: in dem Tick, der ein Bild umrechnet, wie hinter einem Namen. Im dritten Tick hat `s` dann keinen, und das Bild wartet:
+
+```fuga finding=W-HINWEIS-30@1 value=2x1[0.25;0.75],2x1[0.25;0.75] size=2x1
+(let [s (prev s (generate (pixels 2 1) (fn [p] p.uv.x)) :resize (if (raise "x") :reset :nearest))]
+  s)
+```
+
+```fuga finding=W-HINWEIS-30@5 value=2x1[0.25;0.75],2x1[0.25;0.75],_,4x1[0.125;0.375;0.625;0.875] size=2x1
+(let [s (prev s (generate (pixels 2 1) (fn [p] p.uv.x)) :resize :nearest)]
+  s)
+;; === swap 2
+(let [t (+ (prev t 2) 1)
+      s (prev s (generate (pixels 4 1) (fn [p] p.uv.x)) :resize (if (if (= t 3) (raise "x") true) :reset :nearest))]
+  s)
+```
+
+Haben beide keinen, ist es der Fehler des Startwerts, der im Text zuerst steht ([[FAIL-19]]):
+
+```fuga finding=W-HINWEIS-31@3,W-HINWEIS-30@6,W-HINWEIS-30@6 value="ok","ok","start","ok" effects=-,-,3->q,4->q size=2x1
+(let [t (+ (prev t 0) 1)
+      s (prev s (generate (pixels 2 1) (fn [p] p.uv.x)))]
+  (match (catch (+ s 1.0)) ((Ok _) "ok") ((Err e) e.text)))
+;; === swap 2
+(let [t (+ (prev t 0) 1)
+      s (prev s (if (= t 3) (raise "start") (generate (pixels 4 1) (fn [p] p.uv.x))) :resize (if (do (send t -> q) (if (= t 3) (raise "art") true)) :nearest :reset))]
+  (match (catch (+ s 1.0)) ((Ok _) "ok") ((Err e) e.text)))
+```
+
 Ein Nachbild wird kleiner und leuchtet weiter nach. Die Größe steht hier an einem Namen, wie bei einem Startwert, den mehrere brauchen:
 
 ```fuga clean value=2x1[1.0;1.0],2x1[1.5;1.5],1x1[1.75] size=2x1
@@ -668,7 +709,7 @@ Und wenn ein Operator mit Zustand über eine Rückkopplung rechnet, deren Größ
 
 ## Modell
 
-`size_text` schreibt die Größe eines Rasters im Startwert als Text, soweit es ihr folgt. Ist er in beiden Fassungen gleich, hat der Swap an der Größe nichts geändert. Sonst merkt sich `sizes_before` jedes Raster, das in der Zelle liegt, mit den Texten der alten Größen, denn erst im Tick steht die Bezugsgröße fest. Führt ein Feldpfad in die Texel, merkt es sich das ganze Raster (`way_to`), und wo die alte Fassung diesen Pfad nicht las, zählt, was sie für einen anderen in dasselbe Raster schrieb oder was für den noch wartet (`beside`). Liest eine Form genau dieses Raster ([[SWAP-69]]), vergleicht `after_swap` die beiden Größen und rechnet um; was sie dann liest, ist ein neues. Beginnt eine Zelle neu, vergisst `leave` ([[61-ports]]), was für sie gemerkt war. Kann das Modell der alten Größe nicht folgen, hält es dort an, wenn das Bild eine andere hat als der neue Startwert. Ob ein festes Bild kleiner wird, fragt `gets_smaller` schon beim Swap, mit der Bezugsgröße aus dem Lauf; das Modell hält daran nur an, wenn kein Verlust schon feststeht.
+`size_text` schreibt die Größe eines Rasters im Startwert als Text, soweit es ihr folgt. Ist er in beiden Fassungen gleich, hat der Swap an der Größe nichts geändert. Sonst merkt sich `sizes_before` jedes Raster, das in der Zelle liegt, mit den Texten der alten Größen, denn erst im Tick steht die Bezugsgröße fest. Führt ein Feldpfad in die Texel, merkt es sich das ganze Raster (`way_to`), und wo die alte Fassung diesen Pfad nicht las, zählt, was sie für einen anderen in dasselbe Raster schrieb oder was für den noch wartet (`beside`). Liest eine Form genau dieses Raster ([[SWAP-69]]), vergleicht `after_swap` die beiden Größen und rechnet um; was sie dann liest, ist ein neues. Beginnt eine Zelle neu, vergisst `leave` ([[61-ports]]), was für sie gemerkt war. Kann das Modell der alten Größe nicht folgen, hält es dort an, wenn das Bild eine andere hat als der neue Startwert. Was hinter `:resize` steht, rechnet `reading_after_swap` in jedem Tick, denn das `prev` aus [[RASTER-70]] lässt es weg. Ob ein festes Bild kleiner wird, fragt `gets_smaller` schon beim Swap, mit der Bezugsgröße aus dem Lauf; das Modell hält daran nur an, wenn kein Verlust schon feststeht.
 
 ```python
 def size_text(node, calls, side):
@@ -800,15 +841,26 @@ def after_swap(held, cell, fields, begins, node, run, whole=None):
 
 def reading_after_swap(original):
     def eval_prev(node, env, run):
-        resize = tried(evaluate, node.items[4], env, run) if without_resize(node) is not node else None    # in every tick (INCR-01)
+        found, resizes = {}, without_resize(node) is not node
+
+        def part(k):
+            """The start value or what stands behind :resize, which a tick computes once."""
+            if k not in found:
+                found[k] = tried(evaluate, node.items[k], env, run)
+            return found[k]
 
         def begins():
-            return tried(evaluate, node.items[2], env, run), resize and all_of([resize])[0].text
+            start, resize = part(2), part(4) if resizes else None
+            return start, all_of([resize])[0].text if resizes and not isinstance(start, NoValue) else None    # of two failures the first in the text (FAIL-19)
         value, cell = original(node, env, run), cell_of(node, env)
         whole = run.cells.get(cell)
         held = read_from_cell(node, cell, whole, run) if cell in run.cells else None
         anew = after_swap(held, cell, fields_behind(node, cell), begins, node, run, whole)
-        return value if anew is held else from_cell(refilled(anew, lambda: begins()[0], run))
+        if anew is not held:
+            value = from_cell(refilled(anew, lambda: part(2), run))
+        if resizes:
+            part(4)                                       # in every tick (INCR-01), behind what stands before it (EFFECT-14)
+        return value
     return eval_prev
 
 
