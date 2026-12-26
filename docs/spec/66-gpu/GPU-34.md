@@ -108,7 +108,7 @@ Ein `_`, das ein Muster oder ein Name ist, ist kein Loch:
   (f (for-each [_ (pool Int :capacity 2)] 1)))
 ```
 
-Ruft ein zweiter Aufruf die Funktion mit dem Loch auf, kommt er dort an:
+Ruft ein zweiter Aufruf die Funktion mit dem Loch auf, kommt es dort an. Der Prüfer fragt, was der Name `xs` halten kann, und hält die Aufrufe nicht auseinander; darum sagt er hier nichts, auch wenn der erste ein Fehler bleibt:
 
 ```fuga clean unfinished=1 value=_
 (let [h _
@@ -116,7 +116,17 @@ Ruft ein zweiter Aufruf die Funktion mit dem Loch auf, kommt er dort an:
   (+ (f (pool Int :capacity 2)) (f h)))
 ```
 
-Ebenso durch einen Operator, der sein Argument weitergibt, und aus dem Ergebnis eines Aufrufs:
+Auch durch einen Port von `main` kann es ankommen, denn was dort liegt, sagt ein `send`:
+
+```fuga clean unfinished=1 open=signatures
+(send (Some _) -> p)
+(let [g (pool Int :capacity 2)]
+  (match (port main p :init (if true (None) (Some g)))
+    ((Some q) (fold 0 q (fn [a x] (+ a x))))
+    ((None) 0)))
+```
+
+Ebenso durch eine Funktion, die ihr Argument weitergibt, und aus dem Ergebnis eines Aufrufs:
 
 ```fuga clean unfinished=5 value=0
 (let [f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))

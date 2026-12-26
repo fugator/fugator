@@ -636,7 +636,7 @@ def from_a_hole(node, facts):
         if n.path in seen or n.path in t.types and final_type(n, t) in (INT, FLOAT, BOOL, STRING):
             continue
         seen.add(n.path)
-        if nobody_knows(n, facts):
+        if nobody_knows(n, facts) or built_in(n, facts) == 'port':      # a hole in main may become a send to it
             return True
         parts = comes_from(bound.get(n.path), facts) if isinstance(n, Atom) else handed_on(n, bound, facts)
         if parts is None:
