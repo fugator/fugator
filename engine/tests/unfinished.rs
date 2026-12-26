@@ -281,6 +281,11 @@ fn elsewhere_than_in_develop_no_output_hangs_on_something_unfinished() {
             2,
         ),
         ("(sequence (send 1 -> p)\n (wait _)\n (send 2 -> p))", 3),
+        ("(delay (do (send 1 -> p) 2)\n _)", 3),
+        (
+            "(iterate (do (send 1 -> p) (generate (rel 1.0) (fn [q] 1.0)))\n _ (fn [t i] t))",
+            3,
+        ),
         // The same around the call of an operator that sends, and in its arguments.
         (
             "(defop s [(x Float)] -> Unit (output main (fill (rel 1.0) x)))\n(when\n _ (s 0.5))",

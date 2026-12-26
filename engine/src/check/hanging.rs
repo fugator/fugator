@@ -201,6 +201,10 @@ impl Walk<'_, '_, '_> {
         let Some(around) = tree.parent(node) else {
             return;
         };
+        // Nothing in a call runs that lacks something in its text (HOLE-05, GPU-46).
+        if self.checker.unfinished.calls.contains(&around) {
+            self.need(around);
+        }
         match &scoped.roles[around] {
             Role::If { condition, .. } => self.need(*condition),
             Role::EveryWhen { condition, .. } | Role::ResetWhen { condition, .. } => {

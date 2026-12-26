@@ -25,6 +25,7 @@
 //! - [`failing`]: what can fail, and the hints on it (`88-failure`); [`loose`]: the rasters whose sizes only the run
 //!   tells;
 //! - [`listed`]: what is unfinished in a program, as `check` lists it;
+//! - [`hanging`]: whether something that goes out hangs on that;
 //! - [`unfinished`]: what a hole leaves without a value beyond its own place (`88-failure`);
 //! - [`swap`]: the types that a swap compares (`69-swap`);
 //! - [`types`]: the types themselves, and how two become one;
