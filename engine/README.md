@@ -235,7 +235,9 @@ takes longer to make than the raster is worth, and where a texel needs a number 
 that way says why the engine stops. Both ways give the same bits, on one thread and on many. Neither computes
 outside the delegate what no texel needs (IF-02). The kernel is made with any value for a name that is not
 computed yet, and says of it whether a texel needs it, whatever stands for the other ones (`Missing` in
-`src/compute/kernel.rs`); only then the CPU computes it and begins the raster again.
+`src/compute/kernel.rs`); only then the CPU computes it and begins the raster again. So that this shows
+before much is computed, the first blocks of all parts of the raster go ahead of the rest, on all threads
+(`src/compute/blocks/queue.rs`).
 
 **Long loops.** A long loop outside a raster the CPU computes from a kernel, too, also where a device computes
 the texels: a `fold`, an `iterate` or an `iterate-until` that can make 16 rounds or more for each lane it is
