@@ -228,7 +228,9 @@ class Window:
             changes += last.differs(now)
             last = now
             return changes >= 5
-        self.waits(moves, 'nothing moves in the picture')
+        # A picture of the film stands for two ticks, and the slower ones of the computers at GitHub, which have no
+        # graphics card, may need more than 20 seconds for so many.
+        self.waits(moves, 'nothing moves in the picture', 60)
 
     def opens(self):
         desktop.sized(*SCREEN)

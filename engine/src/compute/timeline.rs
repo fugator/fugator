@@ -12,7 +12,7 @@ use super::medium::{Which, of_the_film, silence, time_of};
 use super::operators::apply;
 use super::vertex::numbers;
 use super::{Task, Walk};
-use crate::column::{Column, Data, Extent, Piece, Raster};
+use crate::column::{Column, Data, Extent, Mask, Piece, Raster};
 use crate::half::half;
 use crate::library::{Head as Name, Vector};
 use crate::op::Op;
@@ -88,17 +88,16 @@ impl<'t> Walk<'t, '_, '_> {
         &self,
         (instance, _): Key,
         reading: &TimelineRead,
-        active: &[bool],
+        active: &Mask,
     ) -> Vec<Task> {
         let args = reading.args.iter().copied();
         if reading.by != Reader::Track || !self.has((instance, reading.args[0]), active) {
             return Task::each(instance, args, active);
         }
         let track = self.track(reading);
-        let places = self.read_places(instance, reading).into_iter().zip(active);
-        let places = places
-            .filter(|(_, active)| **active)
-            .map(|(place, _)| place);
+        let places = self.read_places(instance, reading).into_iter();
+        let places = places.zip(&**active).filter(|(_, active)| **active);
+        let places = places.map(|(place, _)| place);
         let mut keys: Vec<usize> = places
             .flat_map(|place| {
                 let (key, next) = track.keys_at(place);
@@ -109,14 +108,14 @@ impl<'t> Walk<'t, '_, '_> {
         keys.dedup();
         // A value there sees nothing of what stands around the reader (LINE-08).
         let values = keys.into_iter().map(|key| track.keys[key].value);
-        Task::each(TOP, values, &[true])
+        Task::each(TOP, values, &[true].into())
     }
 
     pub(super) fn compute_a_reading(
         &mut self,
         at: Key,
         reading: &TimelineRead,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         self.more_steps(active.len())?;
         match reading.by {
@@ -133,7 +132,7 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// What a track gives at the place of each lane, once the Keys around it have their values (LINE-11 to LINE-14,
     /// LINE-33).
-    fn track_at(&self, track: &Track, places: &[i128], active: Vec<bool>) -> Column {
+    fn track_at(&self, track: &Track, places: &[i128], active: Mask) -> Column {
         let lanes = active.len();
         // The values of the Keys that some lane reads, one after the other, and where that of each Key stands.
         let mut values: Vec<Piece<'_>> = Vec::new();
@@ -195,7 +194,7 @@ impl<'t> Walk<'t, '_, '_> {
         &self,
         instance: usize,
         reading: &TimelineRead,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let track = self.track(reading);
         let places = self.read_places(instance, reading);
@@ -203,7 +202,7 @@ impl<'t> Walk<'t, '_, '_> {
             true => self.picture_at(track, place),
             false => Ok(Raster::none()),
         };
-        let rasters = places.into_iter().zip(&active).map(of_a_lane);
+        let rasters = places.into_iter().zip(&*active).map(of_a_lane);
         let rasters = rasters.collect::<Result<_, _>>()?;
         Ok(Column::new(Data::Raster(rasters), active))
     }
@@ -241,7 +240,7 @@ impl<'t> Walk<'t, '_, '_> {
         &mut self,
         at: Key,
         reading: &TimelineRead,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let mut voices = silence(active.len());
         let calls = self.ways(at, active.len());
@@ -273,7 +272,7 @@ impl<'t> Walk<'t, '_, '_> {
         &mut self,
         at: Key,
         reading: &TimelineRead,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let (instance, id) = at;
         let (timeline, _) = self.read_there(reading);
@@ -327,7 +326,7 @@ impl<'t> Walk<'t, '_, '_> {
             Data::Bool(heads.iter().map(|head| head.leaves).collect()),
         ];
         let held = Column::new(Data::pair(held, lanes), active.clone());
-        self.written.push((at, held));
+        self.write(at, held);
         Ok(Column::new(Data::Duration(places), active))
     }
 
@@ -336,7 +335,7 @@ impl<'t> Walk<'t, '_, '_> {
         &mut self,
         at: Key,
         reading: &TimelineRead,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let (instance, id) = at;
         let (timeline, marker) = self.read_there(reading);
@@ -353,7 +352,7 @@ impl<'t> Walk<'t, '_, '_> {
         let lanes = 0..active.len();
         let passed = lanes.map(|lane| active[lane] && is_passed(lane)).collect();
         let held = Column::new(Data::ShowTime(places), active.clone());
-        self.written.push((at, held));
+        self.write(at, held);
         Ok(Column::new(Data::Bool(passed), active))
     }
 }
@@ -401,7 +400,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     return builder.not_there(Task { at, active }, of);
                 }
             }
-            let value = walk.track_at(track, &[place], vec![true]);
+            let value = walk.track_at(track, &[place], [true].into());
             if !value.is_finite() {
                 return Err(NO_KERNEL);
             }

@@ -2,10 +2,10 @@
 //! with cells of its own (DEFOP-03). The call of a method computes the body that the instance for
 //! its type gives it (IFACE-11). A call with a raster lifts it (RASTER-31, `compute/raster.rs`).
 
+use super::Walk;
 use super::cells::Key;
 use super::instances::{Callee, Types};
-use super::{Task, Walk};
-use crate::column::Data;
+use crate::column::{Data, Mask};
 use crate::part::FAULT;
 use crate::scope::Declared;
 
@@ -69,7 +69,7 @@ impl<'t> Walk<'t, '_, '_> {
         defop: usize,
         args: &'t [usize],
         (branch, reader): (Option<usize>, Option<usize>),
-        active: &[bool],
+        active: &Mask,
     ) -> Result<bool, &'static str> {
         let (instance, id) = at;
         let missing = |k: usize| !self.scoped.is_default(k) && !self.has((instance, k), active);
@@ -101,18 +101,5 @@ impl<'t> Walk<'t, '_, '_> {
             self.calls_on_the_gpu(at);
         }
         Ok(true)
-    }
-
-    pub(super) fn needs_of_call(&self, at: Key, args: &[usize], active: &[bool]) -> Vec<Task> {
-        let (instance, _) = at;
-        let needs = match self.generated.contains_key(&at) {
-            true => self.needs_of_the_texels(at),
-            false => self.needs_of_the_callee(at, active),
-        };
-        needs.unwrap_or_else(|| {
-            let args = args.iter().copied();
-            let written = args.filter(|&k| !self.scoped.is_default(k));
-            Task::each(instance, written, active)
-        })
     }
 }
