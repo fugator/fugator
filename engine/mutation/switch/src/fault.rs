@@ -68,7 +68,10 @@ fn looked(n: u32, now: u32) -> bool {
             false
         }
         WRITE => {
-            written(n);
+            // What this thread has written needs no look at what the others have.
+            if REACHED.with_borrow_mut(|reached| first(reached, n)) {
+                written(n);
+            }
             false
         }
         _ => {
