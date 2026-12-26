@@ -133,8 +133,8 @@ LEFT_OPEN_BY.append(open_outputs)
 
 def typed_readers(facts):
     """Does what the checker says depend on the type of what main sends, a trigger fires or merge gives? It types the
-    program again with these types: a finding more or less, a number literal of another type or another case a match lacks,
-    and the model stops."""
+    program again with these types: a number literal of another type or another case a match lacks, and the model stops; the
+    findings said_with_types compares."""
     if 'given-types' in facts.notes:                      # they are given already (said_with_types)
         return
     first, heads = typing(facts), island_heads(facts.top)
@@ -179,12 +179,11 @@ def said_with_types(facts, said, again):
 
 
 def differs(first, second):
-    """What the checker says otherwise in the second typing, but for its stops (said_with_types)."""
+    """What the checker says otherwise in the second typing, but for its findings and stops (said_with_types)."""
     def kind(v):
         return INT if resolved(v) == ANY else resolved(v)     # what nothing fixes is an Int in the run (NUM-08)
     kinds = {n.path: kind(v) for n, v in second.literals}
-    return ([f'{f.code} in Zeile {f.line}' for at, f in (first.found | second.found).items() if not (at in first.found and at in second.found)]
-            + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if kind(v) != kinds[n.path]]
+    return ([f'{n.text} in Zeile {n.line}' for n, v in first.literals if kind(v) != kinds[n.path]]
             + [f'der for-each in Zeile {n.line}' for n in first.facts.notes.get('for-eachs', []) if unit_in_one(n, first, second)]
             + cases_apart(first, second))
 
