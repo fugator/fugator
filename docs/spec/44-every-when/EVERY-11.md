@@ -70,8 +70,25 @@ Auch was aus einem Loch kommt, sagt nicht, dass es Events sind ([[TYPE-35]]):
 
 ```fuga clean value=_,_ unfinished=2
 (defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
-(let [m (fold _ (port takt e) (fn [a x] a))]
-  (every-when true m))
+(let [m (_ (port takt e))]
+  (every-when true (count m)))
+```
+
+Wohl aber sagt es der Text daneben: Was `(or-else r es)` gibt, hat den Typ von `es`, was auch immer für `r` kommt. Das sieht das Modell nicht und hält an:
+
+```fuga clean open=signatures unfinished=2
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(let [m (or-else _ (port takt e))]
+  (every-when true (count m)))
+```
+
+Und `:read :all` gibt Events, auch wo ein Loch ihren Typ offen lässt ([[FIND-18]]):
+
+```fuga finding=E-TAKT-01@3,E-TYP-07@3 open=holes unfinished=1
+(AudioIn mic :channels _)
+(defisland k :tick 48000 :block 256 :out [(l Int :init 0)]
+  (let [s (port mic audio :read :all)] (send (every-when true (count s)) -> l)))
+(port k l)
 ```
 
 Steckt in dem Wert etwas mit Events, sieht das Modell nicht, wofür der Name steht, und hält an (Kasten `signatures` in [[20-expressions]]):

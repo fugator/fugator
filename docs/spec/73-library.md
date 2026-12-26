@@ -700,11 +700,22 @@ def type_merge(node, t):
 
 
 def of_one_type(kinds, t):
-    """The type of the first of these, all of them being of one type, as with one signature."""
-    for kind in kinds[1:]:
-        if not unify(kinds[0], kind, t.trail):
-            t.give_up(*kinds)
-    return kinds[0]
+    """The type of the first of these, all of them being of one type, as with one signature. What the checker does not know
+    of one of them another may say, but it says nothing about the others."""
+    fresh = []
+
+    def opened(typ):
+        typ = resolved(typ)
+        if typ == ANY:
+            fresh.append(t.var(None))
+        return fresh[-1] if typ == ANY else typ if isinstance(typ, Var) else Con(typ.name, tuple(map(opened, typ.args)))
+
+    first, *others = map(opened, kinds)
+    t.at_end.append(lambda: t.give_up(*fresh))
+    for kind in others:
+        if not unify(first, kind, t.trail):
+            t.give_up(first, *others)
+    return first
 
 
 def as_it_runs(typ, t):
@@ -777,6 +788,24 @@ Was in einem Argument offen ist, sagt vielleicht ein anderes, hier den Typ der l
 (defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
 (let [es (port takt e)]
   (merge es (for-each [x es] [])))
+```
+
+Was der Prüfer von einem Argument nicht kennt, wie die Events eines Stifts, sagt über die anderen nichts. Hier sagt erst der Aufruf, dass `a` Events von `Bool` sind, und mit denen wäre das `+` ein Fehler:
+
+```fuga clean open=signatures
+(Pen stift)
+(defisland takt :tick 60 :out [(e (Events Bool))] (send true -> e))
+(let [f (fn [a] (for-each [x (merge a (port stift pen))] (+ x 1)))]
+  (f (port takt e)))
+```
+
+Ein Fehler, der mit jedem Typ einer ist, bleibt auch neben einem Loch einer ([[FIND-18]]):
+
+```fuga finding=E-TYP-09@4 unfinished=2
+(Pen stift)
+(let [h _
+      n (count (merge h (port stift pen)))]
+  (+ n (count (for-each [x h] (+ (if x 1 2) x)))))
 ```
 
 Sagt es keines, legt nichts den Typ fest ([[TYPE-13]]):

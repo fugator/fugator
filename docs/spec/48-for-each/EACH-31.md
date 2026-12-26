@@ -200,6 +200,11 @@ Ebenso über einem Wert, der erst aus dem Loch kommt, wie hier das Element `x`:
   (for-each [z x :key z] (prev z 0)))
 ```
 
+```fuga clean value=_,_ unfinished=2
+(let [n 1]
+  (for-each [x _] (for-each [z x :key z] (prev z n))))
+```
+
 Steht das Loch woanders, sagt es über die Sammlung nichts, und das Modell hält an wie ohne es:
 
 ```fuga clean open=signatures unfinished=2

@@ -274,7 +274,7 @@ class Typing:
     here: tuple = NOWHERE                                   # path of the expression whose type it learns now, also in a check that waited (soon)
     places: dict = field(default_factory=dict)              # (code, line) -> path of the form whose parts do not fit there (report)
     codes: dict = field(default_factory=dict)               # path of an expression -> the code of its place (expect)
-    hangs: set = field(default_factory=set)                 # the paths of the expressions whose type only an expression in a hole fixes (settle)
+    hangs: dict = field(default_factory=dict)               # path of an expression whose type only what stands in a hole fixes -> the open type it had (settle)
 
     def binding(self, place, index):
         if not self.bound:
@@ -1069,9 +1069,11 @@ def settle(t):
             fits_cell(own, written, node.items[1], t)
     either_number(under + alone, t)
     on_both_sides(under + alone, t)
-    waits = [] if any(map(open_vars, unknown + alone)) else [path for path, typ in t.types.items() if isinstance(seen(typ, t), Var)]
+    waits, other = {path: seen(typ, t) for path, typ in t.types.items() if isinstance(seen(typ, t), Var)}, set()
+    given_up = lambda: {path for path in waits if seen(t.types[path], t) == ANY}
+    findings_now(t, lambda: (leave(unknown + alone, t), other.update(given_up())))
     leave(under + alone, t)
-    t.hangs = {path for path in waits if seen(t.types[path], t) == ANY}
+    t.hangs = {path: waits[path] for path in given_up() - other}
     t.give_up(*beside_any(t))
     unused(t)
     for fix in FAILING:
