@@ -53,6 +53,46 @@ Auch ein Name neben dem Zähler ist noch kein Weg in ihn:
   n)
 ```
 
+Hält ein Operator, was er bekommt, sagt sein Aufruf, ob das ein Bild oder ein Wert der CPU ist, auch wo die Signatur dafür eine Typvariable hat ([[TYPE-08]]). Hier geht `hell` nur in ein Bild, das `halt` hält, und `s` bleibt flüchtig; dann geht `hell` selbst durch `halt`, und Fassung A läuft weiter:
+
+```fuga clean value=2x1[0.0;0.0],2x1[0.0;0.0],0.0 size=2x1
+(defop halt [(x a)] -> a (prev x x))
+(let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)
+      hell (readback (mean s :else 0.0) 0.0)]
+  (halt (fill (rel 1.0) hell)))
+;; === swap 2
+0.0
+```
+
+```fuga clean value=0.0,0.0,1.0,2.0 size=2x1
+(defop halt [(x a)] -> a (prev x x))
+(let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)
+      hell (readback (mean s :else 0.0) 0.0)]
+  (halt hell))
+;; === swap 2
+7.0
+```
+
+Ebenso ein Pool. Liegt er auf der GPU, ist er kein Weg in die Logik, auf der CPU ist er einer:
+
+```fuga clean value=gpu<0.0|0.0>,gpu<0.0|0.0>,7.0 size=2x1
+(defop halt [(x a)] -> a (prev x x))
+(let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)
+      hell (readback (mean s :else 0.0) 0.0)]
+  (halt (pool Float :capacity 2 :init (fn [i] hell))))
+;; === swap 2
+7.0
+```
+
+```fuga clean value=<0.0|0.0>,<0.0|0.0>,<1.0|1.0> size=2x1
+(defop halt [(x a)] -> a (prev x x))
+(let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)
+      hell (readback (mean s :else 0.0) 0.0)]
+  (halt (pool Float :capacity 2 :domain :cpu :init (fn [i] hell))))
+;; === swap 2
+7.0
+```
+
 Ein Ereignis ist auch eine Nachricht, die nur gesendet wird, wenn der gelesene Wert groß genug ist:
 
 ```fuga clean value=0.0,1.0,2.0,3.0 effects=-,-,1->p,1->p size=2x1
@@ -281,7 +321,7 @@ def in_logic(side, island):
             node = side.nodes.get(place)
             if node is None or not lies_in(place, root) or built_in(node, facts) == 'readback':
                 continue
-            if gives_gpu(node, side):
+            if gives_gpu(node, calls, side):
                 node = node.items[1] if head_of(node) == 'xfade' else None       # its weights lie on the CPU
             if node:
                 yield node, calls

@@ -282,11 +282,13 @@ Zustand auf der GPU, den ein Swap ohne Bestätigung verlieren darf, macht auch d
 ## Modell
 
 ```python
-def holds_state(form, facts, light):
-    """Has this form state or an (entered?), itself or in an operator it calls, but for the state at the places in light? A
-    prev on a name bound outside it reads the cell there and is no state of the form (PURE-01)."""
-    outside = [p.place for p in foreign_prevs(form, facts)]
-    return in_body(form, [place for place in state_places(facts) if place not in outside and place not in light], facts)
+def holds_state(form, calls, side, light):
+    """Has this form, in the operator to which these calls lead, state or an (entered?), itself or in an operator it calls, but
+    for the state in light (fleeting)? A prev on a name bound outside it reads the cell there and is no state of the form
+    (PURE-01)."""
+    outside = [p.place for p in foreign_prevs(form, side.facts)]
+    return any(lies_in(place, root) and place not in outside and (place, around) not in light
+               for root, around in bodies_from([(form.path, calls)], side) for place in state_places(side.facts))
 
 
 def is_loss(cell, side, island):
@@ -298,5 +300,5 @@ def is_loss(cell, side, island):
     at = site(cell) if place and isinstance(place[-1], tuple) else site(cell)[:-1]
     forms = [node_at(facts, at)] if place else body_of(facts.top, island)
     light = fleeting(side, island)
-    return any(holds_state(form, facts, light) for form in forms)
+    return any(holds_state(form, calls_around(cell), side, light) for form in forms)
 ```

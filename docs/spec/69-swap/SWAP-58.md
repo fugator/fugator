@@ -157,6 +157,17 @@ Ein Operator mit Zustand, der ein Bild oder einen `GpuValue` glättet oder verz�
   (fill (rel 1.0) t))
 ```
 
+Steht er in einem eigenen Operator mit einer Typvariablen, sagt der Aufruf, was sie ist ([[TYPE-08]]):
+
+```fuga clean value=2x1[1.0;1.0],2x1[1.0;1.0],2x1[1.0;1.0],2x1[4.0;4.0] size=2x1
+(defop spaet [(x a)] -> a (delay x 0.03))
+(let [t (+ (prev t 0.0) 1.0)]
+  (spaet (fill (rel 1.0) t)))
+;; === swap 3
+(let [t (+ (prev t 0.0) 1.0)]
+  (fill (rel 1.0) t))
+```
+
 Glättet er eine Zahl, liegt sein Zustand auf der CPU, auch wenn sie danach in ein Bild geht, und Fassung A läuft weiter:
 
 ```fuga clean value=2x1[1.0;1.0],2x1[1.1535181999206543;1.1535181999206543],2x1[1.4369869232177734;1.4369869232177734] size=2x1
@@ -224,6 +235,26 @@ Steht der flüchtige Zustand in einem Zweig, darf der Swap auch den löschen: Au
 (pool Int :capacity 2 :init (fn [i] i))
 ```
 
+Ebenso der Zustand eines Operators, den der Zweig aufruft. Hier hält `halt` ein Bild, danach eine Zahl, und dann läuft Fassung A weiter:
+
+```fuga clean value=2x1[1.0;1.0],2x1[1.0;1.0],2x1[0.75;0.75] size=2x1
+(defop halt [(x a)] -> a (prev x x))
+(let [t (+ (prev t 0.0) 1.0)]
+  (if (< t 9.0) (halt (fill (rel 1.0) 1.0)) (fill (rel 1.0) 0.0)))
+;; === swap 2
+(let [t (+ (prev t 0.0) 1.0)]
+  (fill (rel 1.0) (* 0.25 t)))
+```
+
+```fuga clean value=1.0,1.0,1.0 size=2x1
+(defop halt [(x a)] -> a (prev x x))
+(let [t (+ (prev t 0.0) 1.0)]
+  (if (> t 9.0) (halt 0.0) 1.0))
+;; === swap 2
+(let [t (+ (prev t 0.0) 1.0)]
+  (* 0.25 t))
+```
+
 Fragt ein `(entered?)` nach dem Zweig, ist sein Verlust einer, und Fassung A läuft weiter:
 
 ```fuga clean value=2x1[5.0;5.0],2x1[6.0;6.0],2x1[7.0;7.0] size=2x1
@@ -238,7 +269,7 @@ Fragt ein `(entered?)` nach dem Zweig, ist sein Verlust einer, und Fassung A lä
 
 ## Modell
 
-`of_cell` sagt, zu welcher Zelle eine andere gehört: Was eine Form sich neben ihrem Wert merkt, gehört zu ihm. `on_gpu` sagt, ob diese auf der GPU liegt, `transient`, welche Zellen einer Island flüchtig sind, und `fleeting` dasselbe für den Text, auch für das, was noch nicht lief ([[SWAP-34]]); die übrigen auf der GPU nimmt [[SWAP-59]] aus.
+`of_cell` sagt, zu welcher Zelle eine andere gehört: Was eine Form sich neben ihrem Wert merkt, gehört zu ihm. `on_gpu` sagt, ob diese auf der GPU liegt; wo der Text und nicht der Wert es sagt, sieht `gives_gpu` nach, was die Aufrufe darum einer Typvariablen und einem Parameter geben. `transient` sagt, welche Zellen einer Island flüchtig sind, und `fleeting` dasselbe für den Text, auch für das, was noch nicht lief ([[SWAP-34]]); die übrigen auf der GPU nimmt [[SWAP-59]] aus.
 
 ```python
 def of_cell(cell, side):
@@ -256,9 +287,12 @@ def within_gpu_body(place, side):
     return any('gpu-pool' in known(n, kinds_in(n, side.facts), side.facts) for n in map(side.nodes.get, loops))
 
 
-def gives_gpu(node, side):
-    """Does an expression give a raster, a value or a pool on the GPU?"""
-    return bool(shape(final_type(node, typing(side.facts)))) or kinds_of(node, side.facts) == {'gpu-pool'}
+def gives_gpu(node, calls, side):
+    """Does an expression give a raster, a value or a pool on the GPU, in the operator to which these calls lead?"""
+    typ = substituted(final_type(node, typing(side.facts)), types_at(sum((at + (AT,) for at in calls), ()), tuple(side.trees)))
+    if getattr(typ, 'name', '') == 'Pool':
+        return not any(written_pool(*x, side).cpu for x in pool_sources(node, calls, side, []))
+    return bool(shape(typ))
 
 
 def on_gpu(cell, state, side):
@@ -267,7 +301,7 @@ def on_gpu(cell, state, side):
     own = of_cell(cell, side)
     value = state.get(own)
     return (isinstance(value, Raster) or isinstance(value, Pool) and value.gpu or within_gpu_body(own[0], side)
-            or cell[1] in CELL_TYPES and gives_gpu(side.nodes[site(cell)], side)
+            or cell[1] in CELL_TYPES and gives_gpu(side.nodes[site(cell)], calls_around(cell), side)
             or own[1] is None and built_in(side.nodes[site(own)], side.facts) == 'readback')
 
 
@@ -287,13 +321,15 @@ def out_of_reach(cell, side):
 
 
 def fleeting(side, island):
-    """The places of the text whose state a swap may lose without a confirmation, whether or not they have run."""
+    """The state in the text of an island that a swap may lose without a confirmation, whether or not it has run: its place
+    and the calls that lead to it."""
     names = {p.place: p.target.binding for p in side.facts.notes.get('prevs', []) if p.target and p.target.binding}
-    cells = [(cell_place(names[p], side.facts), names[p].name) if p in names else (p, None) for p in state_places(side.facts)]
-    there = [(p, cell) for p, cell in zip(state_places(side.facts), cells) if p in side.nodes and head_of(side.nodes[p]) != 'xfade'
-             and (gives_gpu(side.nodes[p], side) or within_gpu_body(p, side) or built_in(side.nodes[p], side.facts) == 'readback')]
-    kept = {place for place, calls in read_back(side, island)} if there else ()
-    return [p for p, cell in there if expression_of(cell, side)[0] not in kept]
+    there = [(p, calls) for root, calls in bodies_run(side, island) for p in state_places(side.facts)
+             if lies_in(p, root) and p in side.nodes and head_of(side.nodes[p]) != 'xfade'
+             and (gives_gpu(side.nodes[p], calls, side) or within_gpu_body(p, side) or built_in(side.nodes[p], side.facts) == 'readback')]
+    kept = read_back(side, island) if there else ()
+    cells = [(cell_place(names[p], side.facts), names[p].name) if p in names else (p, None) for p, calls in there]
+    return [(p, calls) for (p, calls), cell in zip(there, cells) if (expression_of(cell, side)[0], calls) not in kept]
 
 
 def transient(state, side, island):
