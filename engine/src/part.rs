@@ -33,8 +33,6 @@ pub(crate) const FAILURE: &str = "failure";
 pub(crate) const NATIVE: &str = "native operator";
 /// A device whose kind the engine lacks, and what the library brings for the messages of one (`86-devices`).
 pub(crate) const DEVICES: &str = "device";
-/// `Timeline` and what it brings (`95-timeline`).
-pub(crate) const TIMELINE: &str = "timeline";
 /// Text in a picture (`96-lettering`).
 pub(crate) const LETTERING: &str = "lettering";
 /// Pictures for two eyes, and `pan` (`97-stereo`).
@@ -58,7 +56,6 @@ pub(crate) const FAULT: &str = "fault of the model";
 pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
     Some(match head {
         "MidiIn" | "Touch" | "Camera" | "MidiOut" | "Tracker" => DEVICES,
-        "Timeline" => TIMELINE,
         "Font" => LETTERING,
         _ => return None,
     })
@@ -71,7 +68,6 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         "raise" | "try" | "catch" | "Ok" | "Err" | "Error" | "oks" | "and-then" | "first!"
         | "last!" | "get!" => FAILURE,
         "defnative" | "delay" => NATIVE,
-        "track" | "playhead" | "passed?" => TIMELINE,
         "Layout" | "layout" | "text" | "extent" | "draw-text" | "hud" => LETTERING,
         "Stereo" | "stereo" | "pan" => STEREO,
         "Moved" | "Keep" => HINTS,

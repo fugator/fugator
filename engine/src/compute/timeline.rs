@@ -1,0 +1,411 @@
+//! What a tick reads of a `Timeline` (`95-timeline`): the value of a track, the picture and the sound of its clips, and
+//! the two forms that hold a place on it until the next tick.
+
+use std::rc::Rc;
+
+use super::cells::Key;
+use super::held::{Held, What};
+use super::instances::TOP;
+use super::kernel::{At, Builder, NO_KERNEL};
+use super::lifted::LERP;
+use super::medium::{Which, of_the_film, silence, time_of};
+use super::operators::apply;
+use super::vertex::numbers;
+use super::{Task, Walk};
+use crate::column::{Column, Data, Extent, Piece, Raster};
+use crate::half::half;
+use crate::library::{Head as Name, Vector};
+use crate::op::Op;
+use crate::part::FAULT;
+use crate::scope::{Reader, TimelineRead};
+use crate::source::Sources;
+use crate::time::LONG;
+use crate::timeline::{Ease, Head, Showing, Timeline, Track, came_from};
+use crate::{Step, Voice};
+
+impl Ease {
+    const ALL: [Ease; 3] = [Ease::In, Ease::Out, Ease::InOut];
+
+    fn operator(self) -> Op {
+        Op::Library(match self {
+            Ease::In => Name::EaseIn,
+            Ease::Out => Name::EaseOut,
+            Ease::InOut => Name::EaseInOut,
+        })
+    }
+}
+
+/// These pictures of one size over each other, the first at the back, each times the shares beside it (LINE-19, LINE-34).
+///
+/// A raster of colours holds its channels in binary16 (RASTER-50), and so the engine stops where they are not in it: a
+/// fault of the model ([`FAULT`]), which gives these in binary32.
+fn over_each_other(
+    size: [u32; 2],
+    pictures: &[(Raster, Vec<f32>)],
+) -> Result<Raster, &'static str> {
+    let texels = size.iter().map(|&side| side as usize).product();
+    let mut below = [(); 4].map(|()| vec![0.0; texels]);
+    for (picture, shares) in pictures {
+        let channels = numbers(picture.texels()).expect("a picture has colours");
+        for k in 0..texels {
+            let share = |x: f32| shares.iter().fold(x, |x, u| x * u);
+            let rest = 1.0 - share(channels[3][k]);
+            for (below, channel) in below.iter_mut().zip(&channels) {
+                below[k] = share(channel[k]) + below[k] * rest;
+            }
+        }
+    }
+    let of_a_raster = |&x: &f32| half(x).is_some_and(|held| held.to_bits() == x.to_bits());
+    if !below.iter().flatten().all(of_a_raster) {
+        return Err(FAULT);
+    }
+    let channels = below.map(Data::Float).into();
+    let texels = Data::record(&Vector::COLOR.names(), channels, texels);
+    Ok(Raster::new(Extent::of(&size), Rc::new(texels)))
+}
+
+impl<'t> Walk<'t, '_, '_> {
+    /// The `Timeline` that a form reads, and the number of the part of it that it names.
+    fn read_there(&self, reading: &TimelineRead) -> (&'t Timeline, usize) {
+        let (timeline, part) = reading.of.expect("the checker saw what it reads");
+        (&self.scoped.outside.timelines[timeline], part)
+    }
+
+    fn track(&self, reading: &TimelineRead) -> &'t Track {
+        let (timeline, track) = self.read_there(reading);
+        &timeline.tracks[track]
+    }
+
+    /// The place on the `Timeline` that each lane reads.
+    fn read_places(&self, instance: usize, reading: &TimelineRead) -> Vec<i128> {
+        let places = &self.computed((instance, reading.args[0])).data;
+        let lanes = 0..self.frames[&instance].lanes();
+        lanes.map(|lane| time_of(places, lane)).collect()
+    }
+
+    /// The place that a form reads, and then for a `track` the values of the Keys around it, and of no others.
+    pub(super) fn needs_of_a_reading(
+        &self,
+        (instance, _): Key,
+        reading: &TimelineRead,
+        active: &[bool],
+    ) -> Vec<Task> {
+        let args = reading.args.iter().copied();
+        if reading.by != Reader::Track || !self.has((instance, reading.args[0]), active) {
+            return Task::each(instance, args, active);
+        }
+        let track = self.track(reading);
+        let places = self.read_places(instance, reading).into_iter().zip(active);
+        let places = places
+            .filter(|(_, active)| **active)
+            .map(|(place, _)| place);
+        let mut keys: Vec<usize> = places
+            .flat_map(|place| {
+                let (key, next) = track.keys_at(place);
+                [key].into_iter().chain(next)
+            })
+            .collect();
+        keys.sort_unstable();
+        keys.dedup();
+        // A value there sees nothing of what stands around the reader (LINE-08).
+        let values = keys.into_iter().map(|key| track.keys[key].value);
+        Task::each(TOP, values, &[true])
+    }
+
+    pub(super) fn compute_a_reading(
+        &mut self,
+        at: Key,
+        reading: &TimelineRead,
+        active: Vec<bool>,
+    ) -> Result<Column, &'static str> {
+        self.more_steps(active.len())?;
+        match reading.by {
+            Reader::Track => {
+                let places = self.read_places(at.0, reading);
+                Ok(self.track_at(self.track(reading), &places, active))
+            }
+            Reader::Texture => self.compute_pictures(at.0, reading, active),
+            Reader::Audio => self.compute_voices(at, reading, active),
+            Reader::Playhead => self.compute_playhead(at, reading, active),
+            Reader::Passed => self.compute_passed(at, reading, active),
+        }
+    }
+
+    /// What a track gives at the place of each lane, once the Keys around it have their values (LINE-11 to LINE-14,
+    /// LINE-33).
+    fn track_at(&self, track: &Track, places: &[i128], active: Vec<bool>) -> Column {
+        let lanes = active.len();
+        // The values of the Keys that some lane reads, one after the other, and where that of each Key stands.
+        let mut values: Vec<Piece<'_>> = Vec::new();
+        let mut row = vec![None; track.keys.len()];
+        let mut rows = [vec![0; lanes], vec![0; lanes]];
+        let (mut shares, mut eases) = (vec![0.0; lanes], vec![None; lanes]);
+        let mut is_between = vec![false; lanes];
+        for lane in (0..lanes).filter(|&lane| active[lane]) {
+            let (key, next) = track.keys_at(places[lane]);
+            let mut row_of = |key: usize| {
+                *row[key].get_or_insert_with(|| {
+                    let value = &self.computed((TOP, track.keys[key].value)).data;
+                    values.push((value, 0, 1));
+                    values.len() - 1
+                })
+            };
+            rows[0][lane] = row_of(key);
+            if let Some(next) = next {
+                rows[1][lane] = row_of(next);
+                shares[lane] = track.share(key, places[lane]);
+                eases[lane] = track.keys[next].ease;
+                is_between[lane] = true;
+            }
+        }
+        let values = Data::joined(&values);
+        let [before, after] = rows.map(|rows| Column::new(values.pick(&rows), active.clone()));
+        if !is_between.contains(&true) || numbers(&values).is_none() {
+            return before;
+        }
+        let mut share = Column::new(Data::Float(shares), active.clone());
+        for ease in Ease::ALL {
+            let has_it: Vec<bool> = eases.iter().map(|&of| of == Some(ease)).collect();
+            if has_it.contains(&true) {
+                let curved = apply(ease.operator(), &[&share], active.clone());
+                share = Column::select(&has_it, Some(&curved), Some(&share), &active);
+            }
+        }
+        let between = apply(LERP, &[&before, &after, &share], active.clone());
+        Column::select(&is_between, Some(&between), Some(&before), &active)
+    }
+
+    /// The clips of a track that hold at this place, each with the number of its source among the devices.
+    fn showing(&self, track: &Track, place: i128) -> Vec<(usize, Showing)> {
+        let sources: &Sources = &self.scoped.outside.sources;
+        let with_its_source = |of: Showing| {
+            let name = self.tree.leaf(track.clips[of.clip].source);
+            let source = name.and_then(|name| sources.place(name));
+            (source.expect("the checker saw the source"), of)
+        };
+        track
+            .clips_at(place)
+            .into_iter()
+            .map(with_its_source)
+            .collect()
+    }
+
+    /// The pictures of the clips over each other, each as large as that of `main` (LINE-17, LINE-31).
+    fn compute_pictures(
+        &self,
+        instance: usize,
+        reading: &TimelineRead,
+        active: Vec<bool>,
+    ) -> Result<Column, &'static str> {
+        let track = self.track(reading);
+        let places = self.read_places(instance, reading);
+        let of_a_lane = |(place, &active): (i128, &bool)| match active {
+            true => self.picture_at(track, place),
+            false => Ok(Raster::none()),
+        };
+        let rasters = places.into_iter().zip(&active).map(of_a_lane);
+        let rasters = rasters.collect::<Result<_, _>>()?;
+        Ok(Column::new(Data::Raster(rasters), active))
+    }
+
+    fn picture_at(&self, track: &Track, place: i128) -> Result<Raster, &'static str> {
+        let size = self.size_of_reference()?;
+        let mut pictures = Vec::new();
+        for (source, clip) in self.showing(track, place) {
+            let declared = &self.scoped.outside.sources.devices[source];
+            let content = self.content_of(source);
+            let content = content.as_ref();
+            let which = match declared.kind.name {
+                "Image" => content.map_or(Which::Missing, |_| Which::Of(1)),
+                _ => {
+                    let loops = declared.says(self.tree, ":loop", "true");
+                    of_the_film(content, Some(clip.time), loops)?
+                }
+            };
+            let shown = self.shown_as_large(source, content, which, Ok(size))?;
+            let shares: Vec<f32> = clip.shares().collect();
+            pictures.push((self.picture(source, shown)?, shares));
+        }
+        match &pictures[..] {
+            // Nothing lies below it.
+            [(picture, shares)] if shares.is_empty() => Ok(picture.clone()),
+            _ => {
+                self.count(Extent::of(&size))?;
+                over_each_other(size, &pictures)
+            }
+        }
+    }
+
+    /// The sounds of the clips, each a voice of its own (LINE-18, LINE-36).
+    fn compute_voices(
+        &mut self,
+        at: Key,
+        reading: &TimelineRead,
+        active: Vec<bool>,
+    ) -> Result<Column, &'static str> {
+        let mut voices = silence(active.len());
+        let calls = self.ways(at, active.len());
+        let track = self.track(reading);
+        let places = self.read_places(at.0, reading);
+        for (lane, (voices, call)) in voices.iter_mut().zip(calls).enumerate() {
+            if !active[lane] {
+                continue;
+            }
+            let clips = self.showing(track, places[lane]).into_iter();
+            let given = clips.filter_map(|(source, clip)| {
+                self.content_of(source)?;
+                let mut call = call.clone();
+                call.push(Step::Clip(clip.clip));
+                Some(Voice {
+                    name: self.scoped.outside.sources.devices[source].name.clone(),
+                    time: clip.time,
+                    factor: clip.shares().fold(1.0, |factor, share| factor * share),
+                    call,
+                })
+            });
+            *voices = given.collect();
+        }
+        Ok(Column::new(Data::Audio(voices), active))
+    }
+
+    /// LINE-21 to LINE-24. Its cell is a pair: the place, and whether `:leave` was true.
+    fn compute_playhead(
+        &mut self,
+        at: Key,
+        reading: &TimelineRead,
+        active: Vec<bool>,
+    ) -> Result<Column, &'static str> {
+        let (instance, id) = at;
+        let (timeline, _) = self.read_there(reading);
+        let lanes = active.len();
+        self.more_steps(timeline.loops.len().saturating_mul(lanes))?;
+        let given = |node: usize| &self.computed((instance, node)).data;
+        let says = |node: Option<usize>, lane: usize| match node.map(given) {
+            Some(Data::Bool(of)) => Some(of[lane]),
+            Some(_) => unreachable!("the checker saw a Bool"),
+            None => None,
+        };
+        let goes_to = |lane: usize| {
+            let to = given(reading.to?);
+            let case = to.cases().expect("the checker saw an Option")[lane];
+            let payload = to.payload(case).1.first();
+            payload.map(|place| time_of(place, lane))
+        };
+        let lengths = self.length(instance, id);
+        let cell = self.cells.values.get(&at);
+        let before = |lane: usize| {
+            let cell = cell.filter(|cell| cell.active.get(lane) == Some(&true))?;
+            let [at, Data::Bool(leaves)] = cell.data.fields() else {
+                unreachable!("it holds a pair")
+            };
+            Some(Head {
+                at: time_of(at, lane),
+                leaves: leaves[lane],
+            })
+        };
+        let mut heads = Vec::with_capacity(lanes);
+        for lane in 0..lanes {
+            if !active[lane] {
+                heads.push(Head::default());
+                continue;
+            }
+            let leave = says(reading.leave, lane) == Some(true);
+            heads.push(match (goes_to(lane), before(lane)) {
+                (Some(place), _) => timeline.head_at(place, leave),
+                (None, None) => timeline.head_at(0, leave),
+                (None, Some(head)) => {
+                    let runs = says(reading.run, lane) != Some(false);
+                    let length = if runs { lengths[lane] } else { 0 };
+                    timeline.moved(head, length, leave)
+                }
+            });
+        }
+        let places = heads.iter().map(|head| i64::try_from(head.at));
+        let places = places.collect::<Result<_, _>>().map_err(|_| LONG)?;
+        let held = [
+            Data::ShowTime(heads.iter().map(|head| head.at).collect()),
+            Data::Bool(heads.iter().map(|head| head.leaves).collect()),
+        ];
+        let held = Column::new(Data::pair(held, lanes), active.clone());
+        self.written.push((at, held));
+        Ok(Column::new(Data::Duration(places), active))
+    }
+
+    /// LINE-26, LINE-27.
+    fn compute_passed(
+        &mut self,
+        at: Key,
+        reading: &TimelineRead,
+        active: Vec<bool>,
+    ) -> Result<Column, &'static str> {
+        let (instance, id) = at;
+        let (timeline, marker) = self.read_there(reading);
+        let marker = timeline.marker(marker);
+        let places = self.read_places(instance, reading);
+        let lengths = self.length(instance, id);
+        let cell = self.cells.values.get(&at);
+        let is_passed = |lane: usize| {
+            let before = cell.filter(|cell| cell.active.get(lane) == Some(&true));
+            let before = before.map(|cell| time_of(&cell.data, lane));
+            let from = came_from(before, places[lane], lengths[lane]);
+            from < marker && marker <= places[lane]
+        };
+        let lanes = 0..active.len();
+        let passed = lanes.map(|lane| active[lane] && is_passed(lane)).collect();
+        let held = Column::new(Data::ShowTime(places), active.clone());
+        self.written.push((at, held));
+        Ok(Column::new(Data::Bool(passed), active))
+    }
+}
+
+impl<'t> Builder<'_, 't, '_, '_> {
+    /// What a `track` or a `texture` in a GPU body gives of a `Timeline`. Where its place is the same in all texels, or
+    /// one of some that conditions choose, what it reads there comes from outside, so the kernel stays the same while
+    /// the place moves. A place that each texel computes for itself has no kernel, as no `Duration` has one.
+    pub(super) fn reads_a_timeline(
+        &mut self,
+        (body, node): At,
+        reading: &TimelineRead,
+    ) -> Result<Held, &'static str> {
+        if !matches!(reading.by, Reader::Track | Reader::Texture) {
+            return Err(NO_KERNEL);
+        }
+        let args: Vec<Held> = reading
+            .args
+            .iter()
+            .map(|&arg| self.given((body, arg)))
+            .collect();
+        let of = self.type_of(node);
+        let walk = self.walk;
+        self.found_before(&args, &mut |builder, args, known| {
+            if builder.are_late(args)? {
+                // The place itself is not computed yet.
+                let any = builder.any_outside(of)?.ok_or(NO_KERNEL)?;
+                let mut held = builder.held_outside(&any, 0, of)?;
+                for step in args.iter().filter_map(|arg| arg.step) {
+                    held = builder.with_its_mark(&held, step)?;
+                }
+                return Ok(held);
+            }
+            let (track, place) = (walk.track(reading), time_of(known[0], 0));
+            if reading.by == Reader::Texture {
+                // Where there is none, only the walk finds out whether any texel needs it.
+                let picture = walk.picture_at(track, place).map_err(|_| NO_KERNEL)?;
+                return Ok(What::Raster(builder.image(picture)?).into());
+            }
+            let (key, next) = track.keys_at(place);
+            for key in [key].into_iter().chain(next) {
+                let at = (TOP, track.keys[key].value);
+                if !walk.has(at, &[true]) {
+                    let active = vec![true].into();
+                    return builder.not_there(Task { at, active }, of);
+                }
+            }
+            let value = walk.track_at(track, &[place], vec![true]);
+            if !value.is_finite() {
+                return Err(NO_KERNEL);
+            }
+            builder.held_outside(&value.data, 0, of)
+        })
+    }
+}

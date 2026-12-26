@@ -1681,6 +1681,27 @@ fn an_operator_with_a_machine_keeps_its_state() {
     }
 }
 
+/// LINE-09, LINE-21, LINE-26, LINE-38: a head and a marker keep a place from tick to tick and read how long a tick is, a
+/// track reads nothing, and a clip is read by its name.
+#[test]
+fn an_operator_with_a_head_keeps_its_state() {
+    for (result, body, keeps, reads) in [
+        ("Duration", "(playhead t)", true, Some("tick-dt")),
+        ("Bool", "(passed? t.m (seconds 1.0))", true, Some("tick-dt")),
+        ("Float", "(track t.a (seconds 1.0))", false, None),
+        ("Audio", "(audio t.b (seconds 1.0))", false, Some("t.b")),
+        ("Raster", "(texture t.b (seconds 1.0))", false, Some("t.b")),
+    ] {
+        let line = "(Timeline t (Marker m 0:01) (Track a (Key 0:00 1.0)) (Track b (Clip f 0:00)))";
+        let text = format!("{line}\n(defop f [] -> {result} {body})\n(f)");
+        let graph = of_text(&text).expect("a text that can be read");
+        let of = definition(&graph, "f").expect("it is defined");
+        assert_eq!(graph.nodes[of].state, keeps, "{body}");
+        let all: Vec<&str> = graph.nodes[of].reads.iter().map(String::as_str).collect();
+        assert_eq!(all, Vec::from_iter(reads), "{body}");
+    }
+}
+
 /// What stands too deep to be drawn keeps state and does effects as what is drawn.
 #[test]
 fn what_stands_deep_says_the_same() {

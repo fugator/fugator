@@ -25,7 +25,7 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
 - what fails in a tick and what catches it, such as `raise`, `try` and `Result`, and what a program gives beside a
   hole `_` (`88-failure`; #754);
 - the operators of another language, `delay` among them (`89-native`; #755);
-- a `Timeline` (`95-timeline`; #813), lettering (`96-lettering`; #828) and stereo (`97-stereo`; #829);
+- lettering (`96-lettering`; #828) and stereo (`97-stereo`; #829);
 - what a swap takes over of a value on the GPU (`69-swap`, SWAP-58 to SWAP-65; #703), and what a `Moved` or a `Keep`
   tells it (SWAP-35 to SWAP-52, SWAP-56, SWAP-67; #827);
 - the clock of the computer and the time zone in which it stands (`74-time`, TIME-22, TIME-23; #733): what
@@ -180,6 +180,15 @@ on a raster of the size that its declaration says (FILE-26 to FILE-29), and the 
 state of the place where the call stands. A sound is no samples but voices, each with its source, its time and
 its factor (FILE-07, FILE-20); each keeps the way that leads to its `audio`, over calls and over the elements of a
 `for-each` by their keys, by which it goes on in the next tick (FILE-12). What a program gives to `AudioOut`, `CsvLog` and `Folder` is an effect of the tick.
+
+**Timeline.** What a `Timeline` says is read from its text once (`src/timeline.rs`), its times exact and not as a
+`Float` (LINE-35). A `track` finds the Keys around its place in each lane, and only their values are computed, once for
+all lanes (LINE-11 to LINE-14); between two of them it is the `lerp` of these values, with a share that is rounded once
+(LINE-33). `texture` lays the pictures of the clips over each other and `audio` gives a voice for each (LINE-17, LINE-18,
+LINE-36). A `playhead` keeps the place where it stands and whether its `:leave` was true since it is in its `Loop`
+(LINE-24), a `passed?` the place of the tick before (LINE-26). In a body on the GPU what a `track` or a `texture` of a
+`Timeline` gives comes into the kernel from outside, where its place is the same in all texels or one of some that
+conditions choose; a place that each texel computes for itself, as in `(track t.a (seconds p.uv.x))`, has no kernel.
 
 **Modules and versions.** A block of several modules (`;; ---`) the engine writes as one program: the root
 and every module that `use` reaches (MOD-33), each name that a module defines with the number of its
@@ -411,8 +420,8 @@ the devices say themselves which one it is, as `device`. The reasons are:
 - `island-rasters` (#773): a size at the head of an island, in which the model finds errors though it stops there;
 - `device` (#801): `MidiIn`, `MidiOut`, `Touch` and `Camera`, and the names that they bring, such as `NoteOn` and
   `TouchPoint`;
-- `timeline` (#813), `lettering` (#828), and `stereo` and `sound-types` (#829): the forms of `95-timeline`, the names
-  of `96-lettering`, a `Stereo` and what else `97-stereo` brings;
+- `lettering` (#828), and `stereo` and `sound-types` (#829): the names of `96-lettering`, a `Stereo` and what else
+  `97-stereo` brings;
 - `gpu-state` (#703): what a swap takes over of a value on the GPU that is computed on the CPU here (SWAP-58 to SWAP-65);
 - `hint for a swap` (#827): what a `Moved` or a `Keep` tells a swap (SWAP-35 to SWAP-52, SWAP-56, SWAP-67);
 - `a hold-when at a swap` (#827): a swap that puts one `hold-when` or `try` with `:hold` around another, or takes it
@@ -451,7 +460,10 @@ the devices say themselves which one it is, as `device`. The reasons are:
   library such as `now` (STATES-22), where an aim calls a binding that has the name of a case (STATES-23), and where a
   function lies in a state (FN-27; all #817). The same where events lie in one, of which no rule speaks, and where the
   hint at a cue or a beat would be another one if a name in a group had its value from the state (STATES-09, RESET-05,
-  EVERY-15; #859).
+  EVERY-15; #859). At a `Timeline` it is so where clips are blended or lie over each other and a channel of what comes of
+  it is not in binary16, as the model gives it in binary32 (RASTER-50, LINE-19), where a `defop` reads a track of which
+  a `Key` has a value that only a `Stored` gives a type (LINE-07), where two tracks have a hole in the place of their
+  name (HOLE-02; all #859), and where a number of a Control reads a track and is wrong (SRC-12, SRC-13, #865).
 
 Some reasons have no line, although beyond the compared programs the engine meets them where the model gives a
 verdict: `no line of a script`, where the model never comes to the script; `unicode`, where a newer Python
@@ -610,6 +622,7 @@ src/medium.rs         what stands in a picture, a film or a sound, and how a pic
 src/sound.rs          the voices that a program gives to its outputs, from tick to tick
 src/media.rs          what the engine asks for a file and for an output for sound: `media/` answers
 src/speakers.rs       the outputs for sound of a program that plays
+src/timeline.rs       a `Timeline` as its text writes it: tracks, loops, markers, and the times in it
 src/zone.rs           the time zone of the computer
 src/mcp.rs, src/mcp/  the commands for a client of MCP
 src/meaning.rs        what each node of a text is and what each name in it means, also of a program
@@ -661,6 +674,7 @@ which matches the head or the role of a node and calls into the file of its part
 | records, enums, what builds a value of one, `with` | `record.rs` | `record.rs` | `record.rs` |
 | `match` and its patterns | `matching.rs` | `matching.rs` | `matching.rs` |
 | `states` and `state-time` | `states.rs` | `states.rs` | `states.rs` |
+| `Timeline`, `track`, `playhead`, `passed?`, and `texture` and `audio` of a track | `timeline.rs` | `timeline.rs` | `timeline.rs` |
 | `xfade`, `retain` | `matching.rs`, `collections.rs` | `matching.rs`, `collections.rs` | `fade.rs`, `retain.rs` |
 | interfaces, instances, `derive` | `interface.rs` | `interface.rs` | |
 | rasters, and what is lifted over them | `raster.rs`, `texel.rs` | `raster.rs`, `texels.rs`, `sizes.rs` | `raster.rs`, `lifted.rs`, `reading.rs` |

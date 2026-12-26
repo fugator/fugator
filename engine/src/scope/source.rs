@@ -161,6 +161,12 @@ impl<'a> Walk<'_, 'a> {
         unknown::declares(self.tree, top_of(self.tree, node))
     }
 
+    /// Whether a leaf that begins with a digit and is no number may mean something here: what a declaration reads of it, only
+    /// the library knows, but at a `Timeline`, whose chapter says it (READ-20).
+    pub(super) fn may_read_a_leaf(&self, node: usize) -> bool {
+        self.in_a_declaration(node) && self.tree.head(top_of(self.tree, node)) != Some("Timeline")
+    }
+
     /// `(control c words…)` reads the output `c` of `show` (PORT-25, PORT-26).
     pub(super) fn control_form(&mut self, node: usize, children: &[usize], context: Context) {
         let parts = match children {

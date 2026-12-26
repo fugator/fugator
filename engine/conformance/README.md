@@ -68,10 +68,11 @@ out, as the model writes such a number out.
 ## What the host does with a voice
 
 That a voice waits, goes on or jumps in a tick, and where in its sound (FILE-08 to FILE-12, FILE-96), no value of a
-program shows. So the source `voices` compares it by itself: `voices.py` draws sixty programs with several voices whose
-times go on, stand still and jump, and which come and go. `model.py` asks `voices_played` for each tick, and the engine
-plays the same program while the lines of its script come in. What is heard of it, no one compares: how a voice fades,
-the model does not compute (FILE-09).
+program shows. So the source `voices` compares it by itself: `voices.py` draws ninety programs with several voices whose
+times go on, stand still and jump, and which come and go; thirty of them take sounds from a `Timeline`, whose clips each
+give a voice of their own (LINE-36). `model.py` asks `voices_played` for each tick, and the engine plays the same program
+while the lines of its script come in. What is heard of it, no one compares: how a voice fades, the model does not compute
+(FILE-09).
 
 To hunt with other copies, and more of them:
 

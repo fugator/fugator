@@ -94,6 +94,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                     }
                 },
                 Role::EveryWhen { .. } => kept.push((id, id, false)),
+                Role::Reads(ref of) if of.by.has_state() => kept.push((id, id, true)),
                 ref role => {
                     let first = self.tree.children(id).get(1).copied();
                     match role.stateful() {
