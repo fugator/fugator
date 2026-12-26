@@ -51,7 +51,7 @@ const OF_ANY_NUMBER: [&str; 14] = [
 ];
 
 /// The forms and the operators of the library at which a cell arises wherever they stand (PURE-01 to
-/// PURE-03, PURE-13, STEP-04, STATES-05, FADE-43).
+/// PURE-03, PURE-13, STATES-05, STEP-04, FADE-43).
 const KEEPERS: [&str; 9] = [
     "readback",
     "every-when",
@@ -60,8 +60,8 @@ const KEEPERS: [&str; 9] = [
     "hold-when",
     "retain",
     "sequence",
-    "states",
     "smooth",
+    "states",
 ];
 
 /// Whether a call with this head reads something from outside or of its place. A `texture` with a name that
