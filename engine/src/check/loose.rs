@@ -8,7 +8,7 @@ use std::rc::Rc;
 use super::Checker;
 use crate::library::Generic;
 use crate::part::FAILURE;
-use crate::scope::{Fit, Hole, Role};
+use crate::scope::{Hole, Role};
 
 /// How many expressions the comparison looks at before it takes sizes for different.
 const MOST_LOOKED_AT: usize = 1 << 16;
@@ -382,7 +382,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         let Role::Call {
             defop,
             args,
-            fit: Fit::Fits,
+            fits: true,
             ..
         } = &self.checker.scoped.roles[call]
         else {

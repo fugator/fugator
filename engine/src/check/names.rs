@@ -1,5 +1,7 @@
 //! Names, `let` and `do` (`30-names`, `52-defop`): one type for all uses of a name (TYPE-02).
 
+use std::collections::HashMap;
+
 use super::types::{ANY, Left, Name, Shape, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
@@ -60,7 +62,54 @@ impl<'a> Checker<'_, 'a> {
     /// this use until the uses meet.
     pub(super) fn name(&mut self, id: usize, used: usize) -> Type {
         let of = self.used(id, used);
-        self.fields(id, of)
+        match self.is_like_a_hole(used) {
+            true => of,
+            false => self.fields(id, of),
+        }
+    }
+
+    /// For each node whether it lies in a `fn` with a name that nobody uses, or that only such a `fn` uses: it never
+    /// runs. What else stands in the expression of such a name may run all the same (INCR-27), and with it the `fn` in it.
+    pub(super) fn in_unused_functions(&self) -> Vec<bool> {
+        let scoped = self.scoped;
+        let is_named = |&(form, owner): &(usize, usize)| scoped.bindings[owner].expression == form;
+        let mut fns = scoped.functions.clone();
+        fns.retain(is_named);
+        fns.sort_unstable();
+        // The innermost of them around each node, by its number.
+        let (mut inside, mut open) = (Vec::new(), Vec::new());
+        let mut next = 0;
+        for node in 0..scoped.ends.len() {
+            while open
+                .last()
+                .is_some_and(|&k: &usize| scoped.ends[fns[k].0] <= node)
+            {
+                open.pop();
+            }
+            if fns.get(next).is_some_and(|&(form, _)| form == node) {
+                open.push(next);
+                next += 1;
+            }
+            inside.push(open.last().copied());
+        }
+        let named = fns.iter().enumerate();
+        let mut named: HashMap<usize, usize> = named.map(|(k, &(_, owner))| (owner, k)).collect();
+        let (mut uses, mut todo) = (vec![Vec::new(); fns.len()], Vec::new());
+        for used in &scoped.uses {
+            match inside[used.node] {
+                Some(k) => uses[k].push(used.binding),
+                None => todo.push(used.binding),
+            }
+        }
+        let mut is_used = vec![false; fns.len()];
+        while let Some(binding) = todo.pop() {
+            if let Some(k) = named.remove(&binding) {
+                is_used[k] = true;
+                todo.append(&mut uses[k]);
+            }
+        }
+        let inside = inside.into_iter();
+        inside.map(|k| k.is_some_and(|k| !is_used[k])).collect()
     }
 
     /// The type of the name before the fields.
@@ -86,12 +135,22 @@ impl<'a> Checker<'_, 'a> {
         of
     }
 
-    /// The type of the field behind the name, one field after the other.
+    /// The type of the field behind the name, one field after the other. A field of a hole has one type, whatever stands
+    /// there (TYPE-35).
     pub(super) fn fields(&mut self, id: usize, of: Type) -> Type {
         let text = self.tree.leaf(id).expect("a name is a leaf");
         let mut of = of;
         for field in text.split('.').skip(1) {
+            let whose = self.types.of_the_name(of);
+            if let Some(&known) = self.fields_of_holes.get(&(whose, field)) {
+                of = known;
+                continue;
+            }
             let out = self.types.left(self.line(id), Left::Waits);
+            if self.is_a_hole(whose) {
+                self.fields_of_holes.insert((whose, field), out);
+                self.holes.push(out);
+            }
             self.soon(Later::Field {
                 of,
                 field,
@@ -138,6 +197,7 @@ impl<'a> Checker<'_, 'a> {
             Some(Name::Place(over)) => self.field_of_a_place(over, field),
             Some(Name::Civil(of)) => self.field_of_a_civil(of, field, node),
             Some(Name::Camera) => self.field_of_a_camera(field),
+            Some(Name::New) => Some(self.types.left(self.line(node), Left::Waits)),
             Some(Name::StrokePoint) => self.field_of_a_stroke_point(field),
             Some(Name::Layers(_)) => {
                 let mut layers = self.types.layers(of).expect("they are some");
@@ -196,7 +256,7 @@ impl<'a> Checker<'_, 'a> {
 
     /// What the call gives of something that is not known to be a function: it must be one of these
     /// arguments.
-    fn called(&mut self, id: usize, of: Type, given: &[Type]) -> Type {
+    pub(super) fn called(&mut self, id: usize, of: Type, given: &[Type]) -> Type {
         let result = self.types.left(self.line(id), Left::Call);
         let wanted = self.types.function(given, result);
         match self.expect(wanted, of, self.children(id)[0], MISFIT) {

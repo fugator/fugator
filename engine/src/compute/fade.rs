@@ -12,7 +12,7 @@ use super::mixing::Portion;
 use super::operators::zip;
 use super::{Task, Walk, add, both};
 use crate::check::NON_FINITE;
-use crate::column::{Column, Data, Raster};
+use crate::column::{Column, Data, Mask, Raster};
 use crate::part::FAULT;
 use crate::time;
 
@@ -148,7 +148,10 @@ impl Walk<'_, '_, '_> {
                 return Err(NON_FINITE);
             }
             for fading in &mut held {
-                let (has, weight) = (&mut fading.value.active[lane], &mut fading.weight[lane]);
+                let (has, weight) = (
+                    &mut fading.value.lanes_mut()[lane],
+                    &mut fading.weight[lane],
+                );
                 let before = if *has { *weight } else { 0.0 };
                 if fading.case == of[lane] {
                     *weight = (before + step).min(1.0);
@@ -169,7 +172,8 @@ impl Walk<'_, '_, '_> {
                 .map(|lane| active[lane] && of[lane] == fading.case)
                 .collect();
             if given.contains(&true) {
-                fading.value.data = Data::select(&given, &value, &fading.value.data);
+                let held = Data::select(&given, &value, &fading.value.data);
+                fading.value.data = held.laid(self.cells.ticks).unwrap_or(held);
             }
         }
         held.retain(|fading| fading.value.active.contains(&true));
@@ -196,7 +200,7 @@ impl Walk<'_, '_, '_> {
         &self,
         at: Key,
         (value, time): (usize, Option<usize>),
-        active: &[bool],
+        active: &Mask,
     ) -> Vec<Task> {
         let (instance, _) = at;
         if !self.has_begun(at, active) {
@@ -213,11 +217,7 @@ impl Walk<'_, '_, '_> {
 
     /// The mean of the branches that run, in the order of the text: the first, and with each further
     /// one `(lerp m v (/ g s))` (FADE-17). One alone gives its value as it is.
-    pub(super) fn compute_fade(
-        &mut self,
-        at: Key,
-        active: Vec<bool>,
-    ) -> Result<Column, &'static str> {
+    pub(super) fn compute_fade(&mut self, at: Key, active: Mask) -> Result<Column, &'static str> {
         let (instance, _) = at;
         let lanes = active.len();
         let shares = self.shares[&at].iter();
