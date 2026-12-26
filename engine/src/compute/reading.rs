@@ -78,7 +78,7 @@ impl Aggregates {
 }
 
 /// In each direction the texel before a place, and how far that is on the way to the next one.
-type Corner = ([i64; 3], [f32; 3]);
+pub(super) type Corner = ([i64; 3], [f32; 3]);
 
 impl Walk<'_, '_, '_> {
     /// A vector of these components, or of this one number for all of them (LIB-31); over rasters a raster of
@@ -226,7 +226,7 @@ pub(super) fn vector(of: Vector, parts: &[&Column], active: Mask) -> Column {
 
 /// What a filter gives in each lane: each `Float` in the texels mixed for itself, and anything else that of
 /// this one texel (RASTER-49).
-fn each_float(
+pub(super) fn each_float(
     rasters: &[&Data],
     at: &[Option<usize>],
     mixed: &dyn Fn(usize, &[f32]) -> f32,
@@ -299,7 +299,7 @@ fn corner(raster: &Raster, place: &[Data], lane: usize) -> Option<Corner> {
 }
 
 /// The nearest texels mixed, first in `x`, then in `y`, then in `z` (RASTER-49).
-fn filtered(raster: &Raster, texels: &[f32], (index, way): Corner, edge: Edge) -> f32 {
+pub(super) fn filtered(raster: &Raster, texels: &[f32], (index, way): Corner, edge: Edge) -> f32 {
     let directions = raster.size.sides().len();
     // The bits of a number say in which directions it is the next texel.
     let mut values = [0.0; 8];

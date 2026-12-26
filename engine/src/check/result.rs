@@ -20,7 +20,9 @@ use crate::module::Modules;
 use crate::part::FAULT;
 use crate::port::{Owner, TYPE_AT_A_PORT};
 use crate::read::Tree;
-use crate::scope::{Declared, Dimensions, Role, Scoped, Stays, resolve_with, stays};
+use crate::scope::{
+    Declared, Dimensions, Reader, Role, Scoped, Stays, TimelineRead, resolve_with, stays,
+};
 
 /// How many expressions the checker looks at to see where one compared value is made.
 const FOLLOWED: usize = 1000;
@@ -186,7 +188,7 @@ fn look(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Checked {
     }
     Checked {
         findings: first.findings,
-        seen: Some(first.held),
+        seen: Some(first.seen.unwrap_or(first.held)),
         typed: Typed {
             sums_of_anything: first.typed.sums_of_anything,
             ..second.typed
@@ -308,14 +310,27 @@ impl Change {
     }
 }
 
-/// Whether an operator reads or saves a `Stored`.
+/// Whether an operator reads or saves a `Stored`, or reads a track with a Key that does.
 fn in_bodies(scoped: &Scoped) -> bool {
+    let is_stored =
+        |id: usize| matches!(scoped.roles[id], Role::Content { .. } | Role::Save { .. });
     let within = |id: usize| {
         let mut defops = scoped.defops.iter();
         defops.any(|defop| defop.node <= id && id < scoped.ends[defop.node])
     };
-    let mut roles = scoped.roles.iter().enumerate();
-    roles.any(|(id, role)| matches!(role, Role::Content { .. } | Role::Save { .. }) && within(id))
+    let mut nodes = 0..scoped.roles.len();
+    nodes.any(|id| match &scoped.roles[id] {
+        Role::Reads(TimelineRead {
+            by: Reader::Track,
+            of: Some((timeline, track)),
+            ..
+        }) => {
+            let track = &scoped.outside.timelines[*timeline].tracks[*track];
+            let mut keys = track.keys.iter().map(|key| key.value);
+            keys.any(|value| (value..scoped.ends[value]).any(is_stored)) && within(id)
+        }
+        _ => is_stored(id) && within(id),
+    })
 }
 
 /// Faults of the model ([`FAULT`]), so the engine stops where they make a difference. The model types the bodies of the
@@ -346,7 +361,8 @@ struct Counts {
 }
 
 impl Checker<'_, '_> {
-    /// What is found once every type is known.
+    /// What is found once every type is known. Where the program was looked at twice, both have to find the same, also
+    /// in the GPU bodies.
     fn finish(&mut self) {
         self.finish_with(true);
     }
@@ -370,6 +386,16 @@ impl Checker<'_, '_> {
         self.functions_elsewhere();
         self.no_function_is_sent();
         self.sounds();
+        let Some(mut before) = self.before.take() else {
+            return;
+        };
+        before.finish_with(cost);
+        if (&before.found, &before.there) != (&self.found, &self.there) {
+            self.unstated.get_or_insert(FAULT);
+        }
+        self.unstated = self.unstated.or(before.unstated);
+        self.open = self.open.or(before.open);
+        self.before = Some(before);
     }
 
     fn what_counts(&self) -> Counts {
@@ -428,8 +454,12 @@ impl Checker<'_, '_> {
         vectors.collect()
     }
 
-    /// The sums whose elements have no type that has a zero.
+    /// The sums whose elements have no type that has a zero. The model looks at a program once, also where the engine needs
+    /// a second look ([`Checker::keeps_what_is_shared`]).
     fn sums_of_anything(&self) -> HashSet<usize> {
+        if let Some(before) = &self.before {
+            return before.sums_of_anything();
+        }
         let is_one =
             |role: &Role| matches!(role, Role::Operation { of, .. } if *of == Operation::Sum);
         let is_unknown = |&id: &usize| {
@@ -670,10 +700,16 @@ impl Checker<'_, '_> {
 
     /// What the engine takes from the checker, once the outputs have these types.
     fn checked(mut self, outputs: &[Option<Declared>]) -> Checked {
-        let (held, held_on_the_gpu) = match self.scoped.versions {
-            true => self.held_types(),
+        let (held, mut lies_there) = match self.scoped.versions {
+            true => (self.held_types(), self.what_lies_there()),
             false => Default::default(),
         };
+        // The model looks once, and so a swap has to know what the first look says of the types.
+        let mut seen = None;
+        if let (Some(before), true) = (&mut self.before, self.scoped.versions) {
+            seen = Some(before.held_types());
+            lies_there = lies_there.agreeing_with(before.what_lies_there());
+        }
         let variables = match self.scoped.versions {
             true => self.variables_written(),
             false => HashMap::new(),
@@ -707,13 +743,13 @@ impl Checker<'_, '_> {
             },
             elements: outputs.iter().map(element).collect(),
             held,
-            held_on_the_gpu,
+            lies_there,
             variables,
             zone_reads: std::mem::take(&mut self.zone_reads),
             never_ending: std::mem::take(&mut self.sequences.never_ending),
             staying: std::mem::take(&mut self.sequences.staying),
             with_values: std::mem::take(&mut self.sequences.with_values),
-            seen: None,
+            seen,
         }
     }
 }

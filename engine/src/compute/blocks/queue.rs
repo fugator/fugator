@@ -13,7 +13,8 @@
 use super::Part;
 use std::cmp::Reverse;
 
-/// One thread computes so many blocks in less time than others take to begin.
+/// One thread computes so many blocks in less time than others take to begin. With loops it takes longer, but often one
+/// of them lacks something, and the others would begin in vain.
 const FEW: usize = 4;
 
 /// So many times as many blocks go ahead as it took to find the last mark, or [`FEW`] if it took less. To compute the

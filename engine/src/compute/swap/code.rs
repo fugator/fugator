@@ -8,6 +8,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::rc::Rc;
 
 use super::Side;
 use crate::leaf::{self, Kind};
@@ -19,6 +20,16 @@ use crate::scope::Role;
 pub(super) struct Codes {
     words: HashMap<String, u32>,
     brackets: HashMap<(Bracket, Vec<u32>), u32>,
+}
+
+/// A code that outlasts the swap in whose numbers it is written: what it is made of, each part behind its own parts.
+#[derive(Clone, Debug)]
+pub(in crate::compute) struct Lasting(Rc<[Part]>);
+
+#[derive(Clone, Debug)]
+enum Part {
+    Word(String),
+    Bracket(Bracket, Vec<usize>),
 }
 
 /// The code of each node of a version.
@@ -49,6 +60,58 @@ impl Codes {
     pub(super) fn bracket(&mut self, bracket: Bracket, parts: Vec<u32>) -> u32 {
         let next = self.next();
         *self.brackets.entry((bracket, parts)).or_insert(next)
+    }
+
+    /// These codes in a form that needs none of the numbers.
+    pub(super) fn lasting(&self, codes: impl Iterator<Item = u32>) -> HashMap<u32, Lasting> {
+        enum Made<'c> {
+            Word(&'c str),
+            Bracket(Bracket, &'c [u32]),
+        }
+        let words = self.words.iter().map(|(word, &k)| (k, Made::Word(word)));
+        let brackets = self.brackets.iter();
+        let brackets = brackets.map(|((bracket, parts), &k)| (k, Made::Bracket(*bracket, parts)));
+        let made: HashMap<u32, Made<'_>> = words.chain(brackets).collect();
+        let written = codes.map(|code| {
+            let (mut out, mut places) = (Vec::new(), HashMap::new());
+            let mut todo = vec![code];
+            while let Some(&code) = todo.last() {
+                let part = match &made[&code] {
+                    Made::Word(word) => Part::Word(word.to_string()),
+                    Made::Bracket(bracket, parts) => {
+                        let before = todo.len();
+                        let missing = parts.iter().filter(|part| !places.contains_key(*part));
+                        todo.extend(missing);
+                        if todo.len() > before {
+                            continue;
+                        }
+                        Part::Bracket(*bracket, parts.iter().map(|part| places[part]).collect())
+                    }
+                };
+                todo.pop();
+                places.entry(code).or_insert_with(|| {
+                    out.push(part);
+                    out.len() - 1
+                });
+            }
+            (code, Lasting(out.into()))
+        });
+        written.collect()
+    }
+
+    /// The code that this one has here.
+    pub(super) fn of_a_lasting(&mut self, Lasting(parts): &Lasting) -> u32 {
+        let mut codes: Vec<u32> = Vec::with_capacity(parts.len());
+        for part in &parts[..] {
+            let code = match part {
+                Part::Word(word) => self.word(word),
+                Part::Bracket(bracket, parts) => {
+                    self.bracket(*bracket, parts.iter().map(|&part| codes[part]).collect())
+                }
+            };
+            codes.push(code);
+        }
+        *codes.last().expect("it is made of something")
     }
 
     /// The code of a version, with this for each word; a sequence can stand in `steps`.
@@ -147,6 +210,29 @@ impl Codes {
         }
     }
 
+    /// The code of the expression of a cell, with a gap for each literal and one word for each of its `own` uses, whatever
+    /// field path stands behind it (SWAP-60, SWAP-61).
+    pub(super) fn of_content(
+        &mut self,
+        side: Side<'_>,
+        code: &Code,
+        node: usize,
+        own: &HashSet<usize>,
+    ) -> u32 {
+        let nodes = node..side.scoped.ends[node];
+        // No text of a program has a space before it.
+        let words = own.iter().filter(|used| nodes.contains(used));
+        let words: HashMap<usize, u32> = words
+            .map(|&used| {
+                let word = format!(" own.{}", side.tree.fields(used));
+                (used, self.word(&word))
+            })
+            .collect();
+        let leaf = |id: usize| words.get(&id).copied().unwrap_or(code.masked[id]);
+        let of = self.within(side, &code.signs, nodes.clone(), leaf, |_| None);
+        self.of_a_form(side, node, |id| of[id - nodes.start])
+    }
+
     /// The codes of these forms, in their order, with this for each literal in them; what stands in `steps` counts as
     /// it is written.
     pub(super) fn of_forms(
@@ -199,6 +285,18 @@ impl<'v> Side<'v> {
     /// Whether it is the `n` of an `every`, where its `pulse-every` stands.
     pub(super) fn is_a_beat(&self, node: usize) -> bool {
         matches!(self.scoped.roles[node], Role::Pulse { .. }) && self.tree.leaf(node).is_some()
+    }
+
+    /// The type of the literal at this node.
+    pub(super) fn type_of_a_literal(&self, node: usize) -> &'static str {
+        let text = self.tree.leaf(node).expect("a literal");
+        // No text of a program has a space before it.
+        match leaf::kind(text) {
+            Kind::Number if self.checked.typed.floats[node] => " Float",
+            Kind::Number => " Int",
+            Kind::String => " String",
+            _ => " Bool",
+        }
     }
 
     /// Whether a number, a text, `true` or `false` stands there.

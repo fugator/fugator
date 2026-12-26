@@ -7,13 +7,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use fugator::Size;
 use fugator::command::{self, Opened, Opens, State, Told, in_short};
 use fugator::files::Watched;
 use fugator::kernel::{Device, Given, Kernel, Outside, Refusal};
+use fugator::keys::Stroke;
 use fugator::media::Media;
 use fugator::picture::Picture;
 use fugator::{Outcome, Program, Recording, run};
+use fugator::{Size, Value};
 use fugator_media::Files;
 use fugator_window::performer::{Call, Latest, News, Parts, Performer};
 
@@ -176,6 +177,38 @@ fn a_saved_file_comes_in() {
     performance.until(|_, latest| latest.is_some());
     assert!(!performance.told(|of| matches!(of, Told::Stops(_))));
     assert!(performance.closed().contains(";; === swap"));
+}
+
+/// With each tick comes what the program holds, and which of the versions that were told about it does.
+#[test]
+fn what_it_holds_comes_with_the_tick() {
+    let program = "(defenum Weg (Hier) (Dort))
+(states (Hier) ((Hier) (to (Dort) :after 0.05)) ((Dort) (to (Hier) :after 0.05)))";
+    let mut performance = Performance::of("holds", program);
+    let next = format!("\n\n{program}");
+    for (version, text) in [(1, program), (2, &next)] {
+        if version > 1 {
+            performance.saves(text);
+        }
+        let mut number = 0;
+        for _ in 0..5 {
+            let is_later = |of: &Latest| of.version == version && of.number > number;
+            let latest = performance.until(|_, latest| latest.is_some_and(is_later));
+            let latest = latest.unwrap();
+            number = latest.number;
+            let [held] = &latest.seen.states[..] else {
+                panic!("{latest:?}");
+            };
+            assert_eq!(Some(held.at), text.find("(states"));
+            let Value::Case { name, .. } = &held.state else {
+                panic!("{held:?}");
+            };
+            assert!(latest.shown.value.unwrap().contains(name));
+        }
+    }
+    let versions = performance.news.iter().filter(|of| of.is_another_version());
+    assert_eq!(versions.count(), 2);
+    performance.closed();
 }
 
 /// Where the first program has an error, the next one that is saved begins, and only that is recorded.
@@ -394,4 +427,44 @@ fn what_cannot_begin_says_why() {
     call.record = Some(folder.join("b"));
     assert!(problem(&call).contains("there is a file already"));
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// DEVICE-28, DEVICE-52: the program hears the keys of the window as long as it has a `Keyboard`, also as another
+/// version and when it begins anew, and nobody else does.
+#[test]
+fn the_keys_of_the_window_are_for_a_keyboard() {
+    let stroke = |place: &str| Stroke::Down {
+        place: place.to_string(),
+        name: "a".to_string(),
+        text: "a".to_string(),
+        is_again: false,
+    };
+    let heard = |news: &[News]| {
+        let news = news.iter();
+        let heard = news.filter(|of| matches!(of, News::Told(Told::Heard { .. })));
+        heard.count()
+    };
+    let mut performance = Performance::of("keys", "(Keyboard t)\n(count (port t held))");
+    performance.until(|_, latest| latest.is_some());
+    // Whether a program hears it shows only after its first tick of `show`.
+    while !performance.performer.is_struck(stroke("KeyA")) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    performance.until(|news, _| heard(news) == 3);
+    performance.saves("(Keyboard t)\n(+ 1 (count (port t held)))");
+    let is_swapped = |of: &Told| matches!(of, Told::Swapped { .. });
+    performance.until(|news, _| {
+        let mut news = news.iter();
+        news.any(|of| matches!(of, News::Told(of) if is_swapped(of)))
+    });
+    // It holds that key still.
+    assert!(performance.performer.is_struck(stroke("KeyA")));
+    performance.until(|news, _| heard(news) == 4);
+    performance.saves("1");
+    let begun = Instant::now();
+    while performance.performer.is_struck(stroke("KeyB")) {
+        assert!(begun.elapsed() < PATIENCE);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    performance.closed();
 }

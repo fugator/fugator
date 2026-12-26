@@ -1081,6 +1081,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             // Also in a tick that does not read its start value: the kernel should be the same.
             Role::Read(read) => here(self.walk.scoped.outside.reads[*read].init.as_slice()),
             Role::Look { .. } => here(&self.walk.look(node).nodes().collect::<Vec<_>>()),
+            Role::Reads(reading) => here(&reading.args),
             Role::Stateful { args, .. } => here(args),
             Role::EveryWhen {
                 condition,
@@ -1181,7 +1182,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         match self.stands_for(body, &compared.of) {
             // The body reads it as its number (GPU-79).
             Declared::Raster(Dimensions::Zero, _) if self.is_on_the_gpu => Ok(()),
-            of if of.can_be_sent(&self.walk.scoped.types) => Ok(()),
+            of if of.is_of_plain_parts(&self.walk.scoped.types) => Ok(()),
             _ => Err(NO_KERNEL),
         }
     }
@@ -1401,6 +1402,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             }
             Role::Read(read) => self.read_a_port(at, *read)?,
             Role::Look { .. } => self.looked_at(at)?,
+            Role::Reads(reading) => self.reads_a_timeline(at, reading)?,
             Role::Fired(read) => self.fired(at, *read)?,
             Role::Merge(args) => {
                 let args: Vec<Held> = args.iter().map(|&arg| self.given((body, arg))).collect();
@@ -1479,6 +1481,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                     }
                     (Around::Outside(instance, lane), name) => {
                         let at = (instance, name, lane, self.path_behind(used));
+                        // What a swap gives another size, no kernel reads.
+                        if self.walk.waits_in((instance, name), lane, at.3) {
+                            return Err(NO_KERNEL);
+                        }
                         match self.in_the_cell(at, self.type_of(node))? {
                             Some(held) => held,
                             None => self.given((body, *start)),

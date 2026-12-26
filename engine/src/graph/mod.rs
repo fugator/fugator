@@ -1,6 +1,6 @@
-//! The graph of a program, made from its text and only to look at: which nodes a text has, what
-//! goes into each, the wires between them and the regions around them, where they lie, and all of
-//! it as a picture, as a page beside the text, and as data.
+//! The graph of a program, made from its text: which nodes a text has, what goes into each, the wires
+//! between them and the regions around them, where they lie, by themselves or where someone has put
+//! them, and all of it as a picture, as a page beside the text, and as data.
 //!
 //! The text is the truth and the graph shows it, so each node and each input knows the bytes of the
 //! text it stands for. Every text that can be read has a graph, also one with errors, with holes and
@@ -16,25 +16,41 @@
 mod build;
 mod command;
 mod data;
+pub mod diagram;
 pub mod drawing;
 mod face;
 mod known;
 mod layout;
+mod live;
 pub mod look;
+pub mod machine;
 mod page;
+mod places;
+mod prefixes;
+mod room;
+pub mod score;
+mod settle;
 mod svg;
+pub mod timeline;
+mod ways;
 
 use std::ops::Range;
+
+use machine::Machine;
+use timeline::Timeline;
 
 pub use build::of_text;
 pub use command::draw;
 pub use data::json;
 pub use layout::{Layout, Point, Rect};
+pub use live::live;
 pub use page::page;
+pub use places::{Places, beside, names};
+pub use room::Opened;
 pub use svg::svg;
 
 /// The graph of a text.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Graph {
     /// The nodes as the text is gone through, a region before what lies in it.
     pub nodes: Vec<Node>,
@@ -98,7 +114,7 @@ impl Kind {
 }
 
 /// A node, or a region with nodes inside.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Node {
     /// What it is.
     pub kind: Kind,
@@ -112,6 +128,9 @@ pub struct Node {
     pub title: String,
     /// The names that the text gives its value.
     pub names: Vec<String>,
+    /// The node of its region with which it lies, if it has no name itself: the one in whose text it stands
+    /// (ADR-0158).
+    pub with: Option<usize>,
     /// What goes in, in the order of the text; at last what a region takes from outside.
     pub inputs: Vec<Input>,
     /// What else is said of it, a line each, such as its options.
@@ -134,6 +153,19 @@ pub struct Node {
     /// Its place in the tree of its part of the text (`read::Tree::place`); empty where it has none,
     /// as `main`.
     pub place: Vec<usize>,
+    /// What stands in it when one opens it.
+    pub opens: Option<Inside>,
+    /// Whether it is open, so that one sees that.
+    pub is_open: bool,
+}
+
+/// What stands in a node that one opens.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Inside {
+    /// The diagram of a `states`.
+    States(Machine),
+    /// The score of a `Timeline`.
+    Timeline(Timeline),
 }
 
 /// What goes into a node, at its upper edge.

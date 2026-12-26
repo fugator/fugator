@@ -25,7 +25,7 @@ use crate::stateful::Stateful;
 
 /// The forms whose state a spot may fail to tell apart (SWAP-20), beside the operators with state of the
 /// library.
-const HOLDING: [&str; 9] = [
+const HOLDING: [&str; 12] = [
     "let",
     "if",
     "when",
@@ -35,6 +35,9 @@ const HOLDING: [&str; 9] = [
     "every-when",
     "pulse-every",
     "retain",
+    "states",
+    "playhead",
+    "passed?",
 ];
 
 /// The reason to stop where a swap changes how many `hold-when` stand around another at a binding (SWAP-53).
@@ -111,6 +114,15 @@ impl<'v> Version<'v> {
     pub(super) fn reads(&self, binding: usize) -> usize {
         let of = &self.side.scoped.bindings[binding];
         self.origins.first_use(binding).unwrap_or(of.expression)
+    }
+
+    /// Whether the pool that this form or another expression gives lies on the GPU: as the text shows it, else as every
+    /// pool that the program makes does.
+    pub(super) fn lies_there(&self, node: usize) -> bool {
+        match self.side.scoped.roles[node] {
+            Role::Pool { kind, .. } => kind.on_the_gpu,
+            _ => self.side.checked.lies_there.all_pools,
+        }
     }
 
     /// The binding of this name at this form.

@@ -17,7 +17,7 @@ use super::{CORE_FORMS, Context, Frame, Geometry, Hole, KERN_FORMS, Role, Step, 
 use crate::check::LARGE_TYPES;
 use crate::civil::Civil;
 use crate::leaf::{self, Kind};
-use crate::library::{Spatial, Vector};
+use crate::library::{self, Vector};
 use crate::module;
 use crate::op::Op;
 use crate::part;
@@ -152,7 +152,7 @@ const DEFAULTS: &str = "default that is no literal";
 fn lacking_type(name: &str, count: usize) -> Option<&'static str> {
     Some(match (name, count) {
         ("Result", 1 | 2) | ("Error", 0) => part::FAILURE,
-        ("NoteEvent" | "ControlChange" | "TouchPoint" | "Body", 0) => part::DEVICES,
+        ("NoteEvent" | "ControlChange" | "TouchPoint", 0) => part::DEVICES,
         ("Layout", 0) => part::LETTERING,
         ("Stereo", 0) => part::STEREO,
         _ => return None,
@@ -767,8 +767,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         if let Some(of) = Declared::of_the_library(name) {
             return of;
         }
-        if let Some(of) = Spatial::named(name) {
-            return Declared::Named(self.out.spatial(of));
+        if let Some(of) = self.record_of_the_library(name) {
+            return Declared::Named(of);
         }
         if let Some(geometry) = Geometry::of(name) {
             reading.bare.push((geometry, node));
@@ -793,7 +793,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         args: usize,
         reading: &mut Reading<'a>,
     ) -> bool {
-        let is_defined = self.definitions.types.contains_key(head) || head == "Weekday";
+        let is_defined =
+            self.definitions.types.contains_key(head) || head == "Weekday" || head == library::BODY;
         if is_defined || ["Op", "Seq", "Fn", "List"].contains(&head) || Declared::of(head).is_some()
         {
             return false;

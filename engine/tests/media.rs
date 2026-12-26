@@ -1,12 +1,12 @@
 //! The pictures, films and sounds of a program that plays (`87-files`), read by one who knows only files of a line, and
-//! an output for sound that writes down what it gets. What a program gives is not stated here (AGENTS.md rule 30): it is
+//! an output for sound that writes down what it gets, and a microphone at which it hums. What a program gives is not stated here (AGENTS.md rule 30): it is
 //! held against a rehearsal of the recording (ZS-10), or against one in which a line of a script says what stands in the
 //! file. A picture here is the grey that such a line stands for.
 
 use std::fs;
 use std::io::Read as _;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -15,32 +15,42 @@ use fugator::Size;
 use fugator::command::{
     Changed, END, Performance, Rehearsal, State, Told, in_short, perform, rehearse,
 };
-use fugator::media::{Does, Lies, Media, Opened, Opening, Output, Played, Speaker};
+use fugator::media::{
+    Does, Input, Lies, Media, Microphone, Opened, Opening, Output, Played, Speaker,
+};
 use fugator::medium::{Inside, Medium, Onto, Picture, Placed};
 use fugator::play::script_line;
 use fugator::project::{File, Project};
 
 /// Reads files of one line, such as `Image 4 2`, `Video 4 2 25 100` with the pictures in a second and their count, and
-/// `Sound 1.5` in seconds.
+/// `Sound 1.5` in seconds. Behind a picture or a film, `late` says that most of it is not unpacked in time, and `takes 20`
+/// that it takes so many milliseconds to open it.
 #[derive(Debug, Default)]
 struct Lines {
     opened: AtomicUsize,
+    /// Of each film that was opened, whether it goes by the clock, and whether it is the next content.
+    films: Mutex<Vec<(bool, bool)>>,
+    /// How many ticks each film counts when it is read for the first time.
+    waited: Arc<Mutex<Vec<u64>>>,
     /// Where those lie that were opened.
     lies: Mutex<Vec<Arc<dyn Lies>>>,
     /// While this is set, nothing comes to an end.
     holds: AtomicBool,
-    /// No output for sound can be opened, and how often that was tried.
+    /// No output for sound and no microphone can be opened, and how often the former was tried.
     is_mute: AtomicBool,
     tried: AtomicUsize,
     /// The outputs that were opened, and for each a word when it is closed.
     outputs: Arc<Mutex<Vec<String>>>,
     played: Arc<Mutex<Vec<Played>>>,
     problem: Arc<Mutex<Option<String>>>,
+    /// How loud it hums at every microphone, in billionths.
+    hums: Arc<AtomicUsize>,
 }
 
-/// The greys of a file, whose sizes stand here.
+/// The greys of a file, whose sizes stand here, and whether of three only the first comes in time, and none of the first
+/// three.
 #[derive(Debug)]
-struct Greys(Vec<[u32; 2]>);
+struct Greys(Vec<[u32; 2]>, bool);
 
 struct Grey(usize, [u32; 2]);
 
@@ -57,7 +67,10 @@ impl Picture for Grey {
 
 impl Inside for Greys {
     fn stands(&self, number: usize, _: Onto, _: u64) -> Option<usize> {
-        Some(number)
+        match self.1 {
+            false => Some(number),
+            true => Some(number / 3 * 3).filter(|&stands| stands > 0),
+        }
     }
 
     fn placed(&self, number: usize, onto: Onto) -> Option<Arc<Placed>> {
@@ -70,29 +83,68 @@ impl Inside for Greys {
     }
 }
 
+/// A film that counts the ticks until someone reads it.
+#[derive(Debug)]
+struct Waits {
+    greys: Greys,
+    ticks: AtomicU64,
+    is_read: AtomicBool,
+    waited: Arc<Mutex<Vec<u64>>>,
+}
+
+impl Inside for Waits {
+    fn stands(&self, number: usize, onto: Onto, every: u64) -> Option<usize> {
+        if !self.is_read.swap(true, Ordering::Relaxed) {
+            let ticks = self.ticks.load(Ordering::Relaxed);
+            self.waited.lock().unwrap().push(ticks);
+        }
+        self.greys.stands(number, onto, every)
+    }
+
+    fn placed(&self, number: usize, onto: Onto) -> Option<Arc<Placed>> {
+        self.greys.placed(number, onto)
+    }
+
+    fn ticks(&self) {
+        self.ticks.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
 fn number<T: std::str::FromStr>(words: &[&str], k: usize) -> Result<T, String> {
     let word = words.get(k).ok_or("the line is too short")?;
     word.parse().map_err(|_| format!("{word} is no number"))
 }
 
 impl Lines {
-    fn medium(kind: &str, line: &str) -> Result<Medium, String> {
+    fn medium(&self, kind: &str, line: &str) -> Result<Medium, String> {
         let words: Vec<&str> = line.split_whitespace().collect();
         if words.first() != Some(&kind) {
             return Err(format!("it is no {kind}"));
         }
         let size = || Ok::<_, String>([number(&words, 1)?, number(&words, 2)?]);
+        let is_late = words.last() == Some(&"late");
         match kind {
-            "Image" => Ok(Medium::image(size()?, Arc::new(Greys(vec![size()?])))),
+            "Image" => {
+                let inside = Arc::new(Greys(vec![size()?], false));
+                Ok(Medium::image(size()?, inside))
+            }
             "Video" => {
-                let inside = Arc::new(Greys(vec![size()?]));
+                let inside = Arc::new(Waits {
+                    greys: Greys(vec![size()?], is_late),
+                    ticks: AtomicU64::new(0),
+                    is_read: AtomicBool::new(false),
+                    waited: Arc::clone(&self.waited),
+                });
                 let film =
                     Medium::film(size()?, [number(&words, 3)?, 1], number(&words, 4)?, inside);
                 film.ok_or("it has no picture".to_string())
             }
             _ => {
                 let units = number::<f64>(&words, 1)? * 254_016_000_000.0;
-                Ok(Medium::sound(units as i64, Arc::new(Greys(Vec::new()))))
+                Ok(Medium::sound(
+                    units as i64,
+                    Arc::new(Greys(Vec::new(), false)),
+                ))
             }
         }
     }
@@ -106,6 +158,10 @@ impl Media for Lines {
     fn opens(&self, of: &Opening<'_>) -> Result<Opened, String> {
         self.opened.fetch_add(1, Ordering::Relaxed);
         self.lies.lock().unwrap().push(Arc::clone(of.lies));
+        if of.kind == "Video" {
+            let mut films = self.films.lock().unwrap();
+            films.push((of.show.is_some(), of.is_again));
+        }
         while self.holds.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -118,22 +174,28 @@ impl Media for Lines {
         if of.kind != "Images" {
             let line = read(None)?;
             assert!(!line.contains("panic"), "a fault in what reads it");
-            let medium = Lines::medium(of.kind, &line)?;
+            if let Some((_, takes)) = line.split_once("takes ") {
+                std::thread::sleep(Duration::from_millis(takes.parse().unwrap()));
+            }
+            let medium = self.medium(of.kind, &line)?;
             return Ok(Opened {
                 medium,
                 unreadable: Vec::new(),
             });
         }
         let (mut sizes, mut unreadable) = (Vec::new(), Vec::new());
+        let mut is_late = false;
         for file in of.files {
-            let medium = read(Some(file)).and_then(|line| Lines::medium("Image", &line));
+            let line = read(Some(file));
+            is_late |= line.as_ref().is_ok_and(|line| line.ends_with("late"));
+            let medium = line.and_then(|line| self.medium("Image", &line));
             sizes.push(medium.as_ref().map_or([0, 0], Medium::size));
             unreadable.extend(medium.err().map(|reason| (file.clone(), reason)));
         }
         let size = sizes.iter().find(|size| size[0] > 0);
         let size = size.copied().unwrap_or([1, 1]);
         let names: Vec<String> = unreadable.iter().map(|of| of.0.clone()).collect();
-        let inside = Arc::new(Greys(sizes));
+        let inside = Arc::new(Greys(sizes, is_late));
         Ok(Opened {
             medium: Medium::images(of.files, &names, size, inside),
             unreadable,
@@ -153,6 +215,57 @@ impl Media for Lines {
             played: Arc::clone(&self.played),
             problem: Arc::clone(&self.problem),
         }))
+    }
+
+    fn listens(&self, of: &Input<'_>) -> Result<Box<dyn Microphone>, String> {
+        if self.is_mute.load(Ordering::Relaxed) {
+            return Err("no such microphone".to_string());
+        }
+        Ok(Box::new(Hums {
+            says: format!("{} {} {}", of.device.unwrap_or("-"), of.channels, of.rate),
+            rate: of.rate,
+            loud: Arc::clone(&self.hums),
+            begun: Instant::now(),
+            given: 0,
+            problem: Arc::clone(&self.problem),
+        }))
+    }
+}
+
+/// A microphone at which it hums: each sample is as loud as this number of billionths, and 480 of them come at once.
+struct Hums {
+    says: String,
+    rate: u32,
+    loud: Arc<AtomicUsize>,
+    begun: Instant,
+    given: usize,
+    problem: Arc<Mutex<Option<String>>>,
+}
+
+impl Microphone for Hums {
+    fn says(&self) -> String {
+        self.says.clone()
+    }
+
+    fn rate(&self) -> u32 {
+        self.rate
+    }
+
+    fn at_once(&self) -> usize {
+        480
+    }
+
+    fn hears(&mut self) -> Vec<[f32; 2]> {
+        let count = self.begun.elapsed().as_secs_f64() * f64::from(self.rate);
+        let count = count as usize / 480 * 480;
+        let loud = self.loud.load(Ordering::Relaxed) as f32 / 1e9;
+        let new = vec![[loud, -loud]; count - self.given];
+        self.given = count;
+        new
+    }
+
+    fn problem(&mut self) -> Option<String> {
+        self.problem.lock().unwrap().take()
     }
 }
 
@@ -279,6 +392,8 @@ impl Drop for Folder {
 }
 
 const SIZE: Size = Size::Of(4, 2);
+/// Half as loud as can be, for a microphone at which it hums.
+const HALF: usize = 500_000_000;
 /// For a test that waits for something: it does not come for ever.
 const LONG: usize = 60 * 20;
 
@@ -485,6 +600,7 @@ fn a_file_that_no_one_can_read_is_told() {
 fn a_picture_that_changes_is_read_anew() {
     let folder = Folder::new("changes");
     folder.write("a.png", "Image 4 2");
+    // Each is of another length than the one before it: two that are written within a few milliseconds may bear one time.
     let text = "(Image x :file \"a.png\" :size :original)\n\
                 (if (ok? x) [(texture x)] [(texture x) (texture x)])";
     let mut stage = 0;
@@ -496,7 +612,7 @@ fn a_picture_that_changes_is_read_anew() {
         let heard = told.iter().filter(|of| matches!(of, Told::Heard { .. }));
         let heard = heard.count();
         match (stage, states.last()) {
-            (0, Some(State::Open(_))) => folder.write("a.png", "Image 2 1"),
+            (0, Some(State::Open(_))) => folder.write("a.png", "Image 20 10"),
             (1, Some(State::Open(_))) if heard == 2 => folder.write("a.png", "nothing"),
             (2, Some(State::Gone(_))) => folder.write("a.png", "Image 1 1"),
             (3, Some(State::Open(_))) => fs::remove_file(folder.path.join("a.png")).unwrap(),
@@ -618,6 +734,211 @@ fn a_version_waits_for_its_files() {
     assert_eq!(folder.media.opened.load(Ordering::Relaxed), 2);
 }
 
+/// Performs a program, and other versions of it one after the other, each for at least six ticks.
+fn performed_over(folder: &Folder, versions: &[String]) -> Vec<Told> {
+    let mut next = versions[1..].iter();
+    folder.performed_with(&versions[0], LONG, |told, lines, changes| {
+        let is_a_swap = |of: &Told| matches!(of, Told::Swapped { .. });
+        let swaps = told.iter().filter(|of| is_a_swap(of)).count();
+        let since = told.iter().rev().take_while(|of| !is_a_swap(of));
+        let ticks = since.filter(|of| value(of).is_some()).count();
+        let is_due = ticks == 6 && swaps + next.len() + 1 == versions.len();
+        if let (Some(Told::Tick { .. }), true) = (told.last(), is_due) {
+            match next.next() {
+                Some(version) => changes.send(folder.version(version)).unwrap(),
+                None => {
+                    let _ = lines.send(Ok(END.to_string()));
+                }
+            }
+        }
+    })
+}
+
+/// MEDIA-02: the first tick after a swap sees what stands in a file that the new version brings, as the first tick of a
+/// program does, and its age counts from there. FILE-65: a file that both versions read is as old as it was.
+#[test]
+fn what_a_version_brings_is_there_in_its_first_tick() {
+    let folder = Folder::new("brought");
+    folder.write("a.png", "Image 4 2");
+    folder.write("b.wav", "Sound 1.5");
+    for reads in ["(texture x)", "(age x)", "(duration y)"] {
+        let brings =
+            format!("(Image x :file \"a.png\")\n(Sound y :file \"b.wav\")\n(let [z 1] [{reads}])");
+        let versions = ["[1]".to_string(), brings.clone(), brings.replace('1', "2")];
+        let told = performed_over(&folder, &versions);
+        let is_a_swap = |of: &Told| matches!(of, Told::Swapped { .. });
+        let of_each: Vec<Vec<&str>> = told.split(is_a_swap).map(values).collect();
+        assert_eq!(of_each.len(), 3, "{told:?}");
+        let script = "\n;; @ 0 x (Image :size 4 2)\n;; @ 0 y (Sound :duration 1.5)";
+        let since = of_each[1..].concat();
+        let as_scripted = rehearsed(&format!("{brings}{script}"), since.len());
+        assert_eq!(since, as_scripted, "{reads}");
+    }
+}
+
+/// MEDIA-01: over a swap a voice goes on as long as its file is the same one, and another one under the same name ends it.
+#[test]
+fn a_voice_ends_with_its_file() {
+    let folder = Folder::new("ends");
+    folder.write("a.wav", "Sound 30.0");
+    folder.write("b.wav", "Sound 20.0");
+    let versions = [("a", "0.5"), ("a", "0.25"), ("b", "0.25")].map(|(file, factor)| {
+        format!(
+            "(Sound x :file \"{file}.wav\")\n(AudioOut boxen :channels 1)\n\
+             (output boxen (* {factor} (audio x)))"
+        )
+    });
+    performed_over(&folder, &versions);
+    let played = folder.media.played.lock().unwrap();
+    let sounding = played.iter().filter_map(|of| of.voices.first());
+    let mut voices: Vec<_> = sounding.map(|of| (of.voice, of.factor[1])).collect();
+    voices.dedup();
+    // As loud as each version says: only the third one begins anew.
+    let [(first, _), (second, _), (third, _)] = voices[..] else {
+        panic!("{voices:?}");
+    };
+    assert!(first == second && second != third, "{voices:?}");
+}
+
+/// MEDIA-05, ZS-10: a picture that is not there in time is held by a line of the recording, and with it the rehearsal
+/// shows the same without the file.
+#[test]
+fn a_recording_says_which_pictures_were_late() {
+    let folder = Folder::new("late-lines");
+    folder.write("a.mp4", "Video 2 2 25 100 late");
+    folder.write("fotos/b 9.png", "Image 4 2");
+    folder.write("fotos/b 10.png", "Image 4 2 late");
+    for (text, line) in [
+        ("(Video x :file \"a.mp4\")\n[(texture x)]", ":shows 3"),
+        (
+            "(Images x :folder \"fotos/\")\n[(texture x 0) (texture x \"b 10.png\")]",
+            ":late \"b 10.png\"",
+        ),
+    ] {
+        let told = folder.performed(text, 20);
+        let late = told.iter().filter_map(|of| match of {
+            Told::Heard { line, .. } if line.contains(":late") => Some(line),
+            _ => None,
+        });
+        assert!(late.into_iter().any(|of| of.ends_with(line)), "{told:?}");
+        is_as_recorded(text, &told);
+    }
+}
+
+/// MEDIA-05: such a line is read as each expression is, whatever stands between its words. While the program plays, no one
+/// can type one for a film that is unpacked: which of its pictures are ready no line can say, and the recording would show
+/// another picture than the evening did (ZS-10).
+#[test]
+fn a_line_for_a_late_picture() {
+    let folder = Folder::new("late-typed");
+    folder.write("a.mp4", "Video 2 2 25 100");
+    let text = "(Video x :file \"a.mp4\")\n[(texture x)]";
+    let of = |line: &str| {
+        let film = "\n;; @ 0 x (Video :fps 25 :duration 4.0 :size 2 2)";
+        rehearsed(&format!("{text}{film}\n;; @ 6 x {line}"), 5)
+    };
+    let as_usual = of(":late 1 :shows 0");
+    assert_ne!(as_usual, of(":late 90 :shows 0"));
+    assert_eq!(as_usual, of(":late\t1  :shows\t0"));
+    let told = folder.performed_with(text, LONG, |told, lines, _| match told.last() {
+        Some(Told::Tick { .. }) if values(told).len() == 5 => {
+            lines.send(Ok("x :late 9 :shows 3".to_string())).unwrap();
+        }
+        Some(Told::Took { .. } | Told::Refused { .. }) => {
+            lines.send(Ok(END.to_string())).unwrap();
+        }
+        _ => {}
+    });
+    assert!(told.iter().any(|of| matches!(of, Told::Refused { .. })));
+    is_as_recorded(text, &told);
+}
+
+/// What stands in a file that comes while the program plays is read from the tick behind it on (FILE-65). So a film counts
+/// one tick or two of `show` until `main` reads it, whichever tick it came in, and it can tell when no one does.
+#[test]
+fn a_film_counts_the_ticks_in_which_it_can_be_read() {
+    let folder = Folder::new("counts");
+    const FILMS: usize = 16;
+    // One that is written anew again and again, and some that are read on use and take differently long.
+    folder.write("a.mp4", "Video 2 2 25 99");
+    let of = |k: usize| {
+        (
+            format!("(Video x{k} :file \"{k}.mp4\" :preload :on-use)"),
+            k,
+        )
+    };
+    let films = (0..FILMS).map(of).map(|(film, k)| {
+        folder.write(
+            &format!("{k}.mp4"),
+            &format!("Video 2 2 25 100 takes {}", 5 * k),
+        );
+        film
+    });
+    let films: String = films.collect();
+    let reads: String = (0..FILMS).map(|k| format!("(texture x{k})")).collect();
+    let on_use = format!("{films}\n[{reads}]");
+    for text in ["(Video x :file \"a.mp4\")\n[(texture x)]", &on_use] {
+        folder.media.waited.lock().unwrap().clear();
+        let mut done = 0;
+        folder.performed_with(text, LONG, |told, lines, _| {
+            let count = folder.media.waited.lock().unwrap().len();
+            if let (Some(Told::Tick { .. }), true) = (told.last(), count > done) {
+                done = count;
+                match done {
+                    FILMS => lines.send(Ok(END.to_string())).unwrap(),
+                    _ => folder.write("a.mp4", &format!("Video 2 2 25 {}", 100 + done)),
+                }
+            }
+        });
+        let waited = folder.media.waited.lock().unwrap();
+        assert_eq!(done, FILMS);
+        assert!(waited.iter().all(|of| (1..=2).contains(of)), "{waited:?}");
+    }
+}
+
+/// FILE-02: a film whose file is replaced while the program plays goes by the clock where the version does that plays,
+/// also where the one before it did not, and the film was not opened anew for that.
+#[test]
+fn a_film_that_comes_anew_goes_as_the_version_that_plays_reads_it() {
+    let folder = Folder::new("goes");
+    folder.write("a.mp4", "Video 2 2 25 100");
+    let [by_the_clock, at_a_time] = ["", " (seconds 1.0)"]
+        .map(|time| format!("(Video x :file \"a.mp4\")\n[(texture x{time})]"));
+    for (versions, goes) in [
+        ([&by_the_clock, &at_a_time], false),
+        ([&at_a_time, &by_the_clock], true),
+    ] {
+        folder.media.films.lock().unwrap().clear();
+        let mut stage = 0;
+        folder.performed_with(versions[0], LONG, |told, lines, changes| {
+            let films = || folder.media.films.lock().unwrap().clone();
+            match (stage, told.last()) {
+                (0, Some(Told::Tick { .. })) => {
+                    changes.send(folder.version(versions[1])).unwrap();
+                }
+                (1, Some(Told::Swapped { .. })) => {
+                    assert!(films().iter().all(|of| *of == (!goes, false)));
+                    folder.write(
+                        "a.mp4",
+                        if goes {
+                            "Video 2 2 25 99"
+                        } else {
+                            "Video 2 2 25 98"
+                        },
+                    );
+                }
+                (2, Some(Told::Heard { .. })) => {
+                    assert_eq!(films().last(), Some(&(goes, true)));
+                    lines.send(Ok(END.to_string())).unwrap();
+                }
+                _ => return,
+            }
+            stage += 1;
+        });
+        assert_eq!(stage, 3);
+    }
+}
+
 /// FILE-40: with `:preload :on-use` a file is loaded when the program reads it, and not before.
 #[test]
 fn a_file_is_loaded_on_use() {
@@ -639,6 +960,61 @@ fn a_file_is_loaded_on_use() {
     assert_eq!((before, opened()), (1, 2));
     let states = states(&told, "x");
     assert!(matches!(states[..], [State::Open(_), State::Open(_)]));
+}
+
+/// LINE-16 to LINE-18: a clip plays what stands in its file, as `texture` and `audio` read it.
+#[test]
+fn a_clip_plays_its_file() {
+    let folder = Folder::new("clip");
+    folder.write("a.mp4", "Video 2 2 25 100");
+    folder.write("a.wav", "Sound 1.5");
+    for (source, of_the_clip, of_the_source) in [
+        (
+            "(Video x :file \"a.mp4\")",
+            "[(texture t.a (seconds 0.5))]",
+            "[(texture x (seconds 1.25))]",
+        ),
+        (
+            "(Sound x :file \"a.wav\")",
+            "[(audio t.a (seconds 0.5))]",
+            "[(audio x (seconds 1.25))]",
+        ),
+    ] {
+        let text =
+            |reads| format!("{source}\n(Timeline t (Track a (Clip x 0:00.25 :from 1)))\n{reads}");
+        let told = folder.performed(&text(of_the_clip), 2);
+        assert_eq!(
+            values(&told),
+            values(&folder.performed(&text(of_the_source), 2))
+        );
+        assert_ne!(values(&told), rehearsed(&text(of_the_clip), 2));
+        is_as_recorded(&text(of_the_clip), &told);
+    }
+}
+
+/// LINE-15, FILE-40: with `:preload :on-use` the file of a clip is loaded once the clip holds, and not before.
+#[test]
+fn the_file_of_a_clip_is_loaded_on_use() {
+    let folder = Folder::new("clip-on-use");
+    folder.write("a.wav", "Sound 1.5");
+    let text = "(Control an :default 0.0)\n(Sound x :file \"a.wav\" :preload :on-use)\n\
+                (Timeline t (Track a (Clip x 0:01)))\n[(audio t.a (seconds (control an)))]";
+    let opened = || folder.media.opened.load(Ordering::Relaxed);
+    let mut before = 0;
+    let told = folder.performed_with(text, LONG, |told, lines, _| match told.last() {
+        Some(Told::Tick { .. }) if values(told).len() == 5 => {
+            before = opened();
+            lines.send(Ok("an 1.0".to_string())).unwrap();
+        }
+        Some(Told::Heard { .. }) => lines.send(Ok(END.to_string())).unwrap(),
+        _ => {}
+    });
+    // For the hint before the show it is read once.
+    assert_eq!((before, opened()), (1, 2));
+    assert!(matches!(
+        states(&told, "x")[..],
+        [State::Open(_), State::Open(_)]
+    ));
 }
 
 /// The outputs that were opened and closed, one after the other.
@@ -712,7 +1088,7 @@ fn an_output_that_is_gone_is_opened_again() {
     let mut stage = 0;
     let told = folder.performed_with(text, LONG, |told, lines, _| {
         let states = states(told, "boxen").len();
-        if !matches!(told.last(), Some(Told::Tick { .. })) || states != stage + 1 {
+        if !matches!(told.last(), Some(Told::Tick { .. })) || states <= stage {
             return;
         }
         match stage {
@@ -749,6 +1125,105 @@ fn an_output_that_no_one_wants_is_not_tried_again() {
     let tried = folder.media.tried.load(Ordering::Relaxed);
     std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(folder.media.tried.load(Ordering::Relaxed), tried);
+}
+
+/// DEVICE-18, DEVICE-19: once a microphone has begun, each tick of `show` has a level, and the recording has them too
+/// (ZS-10).
+#[test]
+fn a_microphone_says_how_loud_it_is_in_each_tick() {
+    let folder = Folder::new("hums");
+    folder.media.hums.store(HALF, Ordering::Relaxed);
+    let text = "(AudioIn mic :device \"Pult\" :channels 2 :rate 44100)\n(port mic level)";
+    let told = folder.performed_with(text, LONG, |told, lines, _| match values(told).len() {
+        60 => folder.media.hums.store(HALF / 2, Ordering::Relaxed),
+        120 => drop(lines.send(Ok(END.to_string()))),
+        _ => {}
+    });
+    assert!(matches!(states(&told, "mic")[..], [State::Open(says)] if says == "Pult 2 44100"));
+    let levels = told.iter().filter_map(|of| match of {
+        Told::Heard { at, line, .. } => Some((*at, line.strip_prefix("mic level ")?)),
+        _ => None,
+    });
+    let levels: Vec<(u64, f32)> = levels
+        .map(|(at, level)| (at, level.parse().unwrap()))
+        .collect();
+    assert!(levels.windows(2).all(|two| two[1].0 == two[0].0 + 1));
+    // As loud as it hums, and in the tick in which that changes something in between.
+    assert_eq!([levels[0].1, levels.last().unwrap().1], [0.5, 0.25]);
+    assert!(levels.windows(2).all(|two| two[1].1 <= two[0].1));
+    let between = levels.iter().filter(|of| ![0.5, 0.25].contains(&of.1));
+    assert!(between.count() <= 2, "{levels:?}");
+    is_as_recorded(text, &told);
+}
+
+/// DEVICE-18: also what is hardly to be heard has a level, and the recording has it.
+#[test]
+fn a_microphone_hears_what_is_quiet() {
+    let folder = Folder::new("quiet");
+    folder.media.hums.store(5_000, Ordering::Relaxed);
+    let text = "(AudioIn mic)\n(port mic level)";
+    let told = folder.performed(text, 30);
+    assert_ne!(values(&told).first(), values(&told).last());
+    assert_eq!(useless(&told), 0, "{told:?}");
+    is_as_recorded(text, &told);
+}
+
+/// DEVICE-54: what the microphone of the version before still heard is not for the new one. Where a line says that one
+/// is gone that hears on, the command says once that its levels are of no use, and not in each tick.
+#[test]
+fn a_level_is_for_the_microphone_that_heard_it() {
+    let folder = Folder::new("swapped");
+    let text = "(AudioIn mic)\n(port mic level)";
+    let told = folder.performed_with(text, 40, |told, _, changes| {
+        if let (10, Some(Told::Tick { .. })) = (values(told).len(), told.last()) {
+            let version = folder.version(&text.replace("mic", "ohr"));
+            changes.send(version).unwrap();
+        }
+    });
+    assert!(matches!(states(&told, "ohr")[..], [State::Open(_)]));
+    assert_eq!(useless(&told), 0, "{told:?}");
+
+    let told = folder.performed_with(text, 40, |told, lines, _| {
+        if let (10, Some(Told::Tick { .. })) = (values(told).len(), told.last()) {
+            lines.send(Ok("mic :gone".to_string())).unwrap();
+        }
+    });
+    assert_eq!(useless(&told), 1, "{told:?}");
+}
+
+/// How often the command says that something that has come in is of no use.
+fn useless(told: &[Told]) -> usize {
+    let useless = |of: &&Told| matches!(of, Told::Missed { .. } | Told::Refused { .. });
+    told.iter().filter(useless).count()
+}
+
+/// DEVICE-43, DEVICE-52: at a microphone that is gone it is as loud as before the first level.
+#[test]
+fn a_microphone_that_is_gone_is_silent() {
+    let folder = Folder::new("silent");
+    folder.media.hums.store(HALF, Ordering::Relaxed);
+    let text = "(AudioIn mic)\n[(port mic level) (if (ok? mic) 1.0 0.0)]";
+    let told = folder.performed_with(text, LONG, |told, lines, _| {
+        let is_gone = told
+            .iter()
+            .any(|of| matches!(of, Told::Heard { line, .. } if line == "mic :gone"));
+        match (values(told).len(), is_gone) {
+            (30, false) => {
+                folder.media.is_mute.store(true, Ordering::Relaxed);
+                *folder.media.problem.lock().unwrap() = Some("pulled out".to_string());
+            }
+            (45, true) => drop(lines.send(Ok(END.to_string()))),
+            _ => {}
+        }
+    });
+    assert!(matches!(
+        states(&told, "mic")[..],
+        [State::Open(_), State::Gone(then), State::Gone(still)]
+            if then == "pulled out" && still == "no such microphone"
+    ));
+    let untouched = rehearsed(&format!("{text}\n;; @ 0 mic :gone"), 1);
+    assert_eq!(values(&told).last(), Some(&untouched[0].as_str()));
+    is_as_recorded(text, &told);
 }
 
 /// What takes long to open holds up no tick.

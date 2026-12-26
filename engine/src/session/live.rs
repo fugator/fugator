@@ -6,10 +6,14 @@ use std::ops::ControlFlow;
 use super::{Given, Out, Running, Session, Told, Version};
 use crate::device::{self, Declaration, Ports, Shows};
 use crate::dmx::Levels;
-use crate::island::Clock;
+use crate::island::{Clock, SECOND};
 use crate::kernel::By;
-use crate::play::{self, Change, Host, Incoming, Peripheral, Sent, Unreadable};
-use crate::scope::Declared;
+use crate::medium::Look;
+use crate::module::as_written;
+use crate::play::{
+    self, Change, Head, Held, Host, Incoming, Peripheral, Seen, Sent, Unreadable, lasts,
+};
+use crate::scope::{Declared, Role};
 use crate::source::Show;
 use crate::{Finding, Outcome, Stopped};
 
@@ -99,6 +103,9 @@ pub(crate) fn play<'v>(
                     (Judged::PassesBy, Incoming::Message(device, message)) => {
                         host.passes_by(device, message);
                     }
+                    (Judged::PassesBy, Incoming::Words(device, line)) => {
+                        host.leaves_out(device, line);
+                    }
                     (Judged::PassesBy, _) => {}
                 }
             }
@@ -110,8 +117,9 @@ pub(crate) fn play<'v>(
             new.loaded.is_some()
         };
         if let Some(new) = waiting.take_if(|new| is_with_main && is_loaded(new)) {
-            // What still came of the file that a source of this name read before is none of its content, and that a
-            // device is gone says nothing of the one that is opened anew in its place.
+            // What still came of the file that a source of this name read before is none of its content, and what still
+            // came from a device or that it is gone says nothing of the one that is opened anew in its place
+            // (DEVICE-54).
             let is_read_anew = |name: &str| new.sources.iter().any(|source| source.name == name);
             let is_opened_anew = |name: &str| {
                 let [old, now] = [&version, &new.version].map(|version| {
@@ -128,7 +136,11 @@ pub(crate) fn play<'v>(
                 Incoming::Gone(name) | Incoming::Back(name) => {
                     is_read_anew(name) || is_opened_anew(name)
                 }
-                _ => false,
+                Incoming::Message(name, _)
+                | Incoming::Words(name, _)
+                | Incoming::Says(name, _)
+                | Incoming::Held(name, _) => is_opened_anew(name),
+                Incoming::Line(_) | Incoming::Clock(_) => false,
             };
             let come = incoming
                 .iter()
@@ -174,6 +186,9 @@ pub(crate) fn play<'v>(
                 computed.map_err(|reason| version.stopped(reason))?
             }
         };
+        if !ticks.is_empty() && host.looks() {
+            host.sees(session.seen(&version));
+        }
         let mut ticks = ticks.into_iter();
         if ticks.try_for_each(|tick| host.gives(crate::as_written(tick))) == ControlFlow::Break(())
         {
@@ -183,6 +198,9 @@ pub(crate) fn play<'v>(
         let mut asked: Vec<_> = session.post.asked.get_mut().drain().collect();
         asked.sort_unstable();
         host.uses(asked.iter().map(|&of| devices[of].name.as_str()).collect());
+        for (of, late) in session.post.stands.get_mut().told() {
+            host.lacks(k, &format!("{} {}", devices[of].name, late.line()));
+        }
         host.shines(&session.lights(&version, end - 1));
         let Out { told, heard } = out.unwrap_or_default();
         for (output, tick) in heard {
@@ -222,6 +240,43 @@ pub(crate) fn play<'v>(
     Ok(())
 }
 
+impl Session {
+    /// What there is to see in the cells of all islands.
+    fn seen(&self, version: &Version<'_>) -> Seen {
+        let place = |node: usize| version.tree.nodes()[node].range().start;
+        let held = self.running.iter().flat_map(|island| {
+            island.cells.states().map(move |mut of| {
+                as_written(&mut of.state);
+                let taken = of.taken.map(|(line, ticks)| {
+                    let since = island.begun.saturating_sub(ticks);
+                    let ago = island.clock.time(island.begun) - island.clock.time(since);
+                    (place(line), lasts(ago))
+                });
+                Held {
+                    at: place(of.node),
+                    state: of.state,
+                    time: lasts(of.time.max(0)),
+                    taken,
+                }
+            })
+        });
+        // Most programs have none, and those cells lie among all others.
+        let timelines = &version.scoped.outside.timelines;
+        let running = self.running.iter().filter(|_| !timelines.is_empty());
+        let heads = running.flat_map(|island| {
+            let heads = island.cells.heads(&version.scoped);
+            heads.map(|(timeline, time)| Head {
+                at: place(timelines[timeline].node),
+                time: time as f64 / SECOND as f64,
+            })
+        });
+        Seen {
+            states: held.collect(),
+            heads: heads.collect(),
+        }
+    }
+}
+
 impl Version<'_> {
     /// The devices of the program, of two with one name the first.
     fn peripherals(&self) -> Vec<Peripheral> {
@@ -234,7 +289,18 @@ impl Version<'_> {
             Declared::Named(record) => Some(self.scoped.types[record].names.parts.clone()),
             _ => None,
         });
+        let is_without_a_time = |role: &Role| match role {
+            Role::Look {
+                look: Look::Texture,
+                of: Some(source),
+                args,
+                on: None,
+                ..
+            } => args.is_empty() && self.scoped.outside.sources.devices[*source].node == of.node,
+            _ => false,
+        };
         Peripheral {
+            goes_by_the_clock: self.scoped.roles.iter().any(is_without_a_time),
             name: of.name.clone(),
             kind: of.kind.name,
             options: of.opening(&self.tree),
