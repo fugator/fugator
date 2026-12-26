@@ -48,21 +48,40 @@ impl Walk<'_, '_, '_> {
                 ((at, None), Task::each(instance, [k], active))
             }
         };
-        // The start value only where no value is held (PREV-06), and where a pool has new places (SWAP-32).
+        // The start value only where no value is held (PREV-06), where a pool has new places (SWAP-32), and where a raster
+        // gets its size anew (SWAP-64).
         if let Some(start) = start {
+            let cell = (place, lanes);
+            let waits = self.waits_for_a_size(&cell, self.path_behind(target), active);
+            let (place, lanes) = cell;
+            if let Some(how) = self.resize_of(at.1) {
+                needs.push(Task {
+                    at: (instance, how),
+                    active: waits.clone().into(),
+                });
+            }
             let held = |lane: usize| {
                 let there = lanes.as_ref().map_or(lane, |lanes| lanes[lane]);
                 let cell = self.cells.values.get(&place);
                 cell.is_some_and(|cell| cell.active[there] && !awaits(cell, there))
             };
             let active = active.iter().enumerate();
-            let active = active.map(|(lane, &on)| on && !held(lane)).collect();
+            let active = active.map(|(lane, &on)| on && (!held(lane) || waits[lane]));
+            let active = active.collect();
             needs.push(Task {
                 at: (instance, start),
                 active,
             });
         }
         needs
+    }
+
+    /// The field path behind which a `prev` over this reads its cell.
+    fn path_behind(&self, target: Target) -> &str {
+        match target {
+            Target::Name(used) => self.tree.fields(self.scoped.uses[used].node),
+            Target::Expression(_) | Target::Unsaid(_) => "",
+        }
     }
 
     /// What the cell of this name holds, or the fields behind it that stand there. What they give of a point of the
@@ -110,12 +129,22 @@ impl Walk<'_, '_, '_> {
                 self.cell(&(at, None))
             }
         };
-        let start = start.expect("the checker passes no prev without a start value");
-        let start = self.column((instance, start));
-        // `:resize` names what a new size of the island changes (RASTER-70), which no tick brings (RASTER-76).
+        let begin = start.expect("the checker passes no prev without a start value");
+        let start = self.column((instance, begin));
+        // `:resize` names what a new size of the island changes (RASTER-70), which no tick brings (RASTER-76), but a swap
+        // does.
         let Some(mut cell) = cell else {
             return Ok(start.expect("computed before").clone());
         };
+        if !self.cells.unread.is_empty() {
+            let place = match target {
+                Target::Name(used) => self.cell_of_name(instance, used),
+                Target::Expression(_) | Target::Unsaid(_) => (at, None),
+            };
+            let path = self.path_behind(target).to_string();
+            self.read_after_a_swap(at, begin, &place, &path, &mut cell, active)?;
+        }
+        let start = self.column((instance, begin));
         let new: Vec<bool> = (0..active.len())
             .map(|lane| active[lane] && cell.active[lane] && awaits(&cell, lane))
             .collect();

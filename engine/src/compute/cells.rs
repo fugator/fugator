@@ -16,6 +16,7 @@ use std::rc::Rc;
 use super::instances::Lanes;
 use super::readback::Held;
 use super::renew::OUTERMOST;
+use super::resized::Unread;
 use crate::Value;
 use crate::column::{Column, Names};
 use crate::identity::Id;
@@ -274,6 +275,8 @@ pub(crate) struct Cells {
     pub(super) forced: BTreeMap<Key, Vec<bool>>,
     /// The highest generation of a place of a pool that fell away with a swap (SWAP-31).
     pub(super) dropped: u32,
+    /// The rasters in the cells whose size a swap changed, as long as nothing has read them since (SWAP-64).
+    pub(super) unread: BTreeMap<Key, Vec<Unread>>,
 }
 
 /// Whether a context was entered since the body of an `every-when` ran in it, if it did (ENTER-08).
@@ -394,6 +397,10 @@ impl Cells {
                 [self.forced.entry(at).or_default(), &mut forced.clone()],
                 &lanes,
             );
+        }
+        if let Some(unread) = other.unread.get(&at) {
+            let unread = unread.iter().filter(|of| lanes.get(of.lane) == Some(&true));
+            self.unread.entry(at).or_default().extend(unread.cloned());
         }
         for of in other.fades.get(&at).into_iter().flatten() {
             let mine = self.fades.entry(at).or_default();

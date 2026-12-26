@@ -13,8 +13,8 @@
 //! - [`SHAPES`]: the type of a cell changes, or it is not told how many places a pool gets ([`pools`], box
 //!   `shapes`).
 //! - [`GPU_STATE`]: it is not told on which side the pool of a cell lies in the new version, or to which element a value on
-//!   the GPU belongs that is found by its content (box `gpu-state`).
-//! - [`sizes::SIZES`]: the swap changes the size of a raster in a cell (SWAP-64, RASTER-77).
+//!   the GPU belongs that is found by its content, or whether a raster loses something with its new size ([`sizes`], box
+//!   `gpu-state`).
 //! - [`content::ELSEWHERE`]: the content of a value on the GPU leads into a `for-each` that the swap has not found for the one
 //!   around it (SWAP-60).
 //! - Which forms are the same depends on whether a literal is of structure, which no rule says
@@ -62,18 +62,20 @@ use crate::scope::{Role, Scoped, Spelled, Target, What};
 use crate::stored::SHAPES;
 use body::{Body, Branches, Names, Part, Walker};
 use code::Codes;
+pub(super) use code::Lasting;
 pub(crate) use fleeting::Firm;
 use fleeting::{Flow, Light, Lying, Of};
 use forms::{Found, Kind, Version};
 use handed::Handed;
 use pools::{Cell, NO_CALL, Refit, Refitted, Ways};
 use readbacks::Waiting;
+use sizes::Resized;
 use slower::Slower;
 use steps::{Both, Since};
 use structure::Origins;
 
 /// The reason to stop at state on the GPU where the model leaves open what becomes of it.
-const GPU_STATE: &str = "gpu-state";
+pub(super) const GPU_STATE: &str = "gpu-state";
 
 /// One version of a swap.
 #[derive(Clone, Copy)]
@@ -89,6 +91,9 @@ pub(crate) struct Carried {
     pub(crate) cells: Cells,
     /// Whether state finds no place in it (SWAP-12).
     pub(crate) lost: Firm,
+    /// The model does not know whether something is lost: without a word that confirms the swap it stops
+    /// ([`GPU_STATE`]).
+    pub(crate) untold: Option<&'static str>,
 }
 
 /// An island in both versions.
@@ -167,6 +172,11 @@ struct Swap<'v, 'c> {
     /// The old version of the island is one with `:replicate :exact`.
     exact: bool,
     lost: Firm,
+    /// Whether a pool that finds its place loses something there (SWAP-29).
+    cut: Firm,
+    resized: Resized<'v>,
+    /// Whether it is untold that something is lost.
+    untold: bool,
     /// Where each part of the state goes.
     moves: Vec<[Key; 2]>,
     /// Modules are told apart by their names, not by their numbers in the block.
@@ -415,7 +425,7 @@ pub(crate) fn carried(
         let by_rule = read(true).map_err(|_| FAULT)?;
         if by_rule.moves != swap.moves
             || by_rule.to.steps != swap.to.steps
-            || by_rule.lost != swap.lost
+            || (by_rule.lost, by_rule.untold) != (swap.lost, swap.untold)
         {
             return Err(FAULT);
         }
@@ -423,6 +433,7 @@ pub(crate) fn carried(
     Ok(Carried {
         cells: swap.to,
         lost: swap.lost,
+        untold: swap.untold.then_some(GPU_STATE),
     })
 }
 
@@ -464,6 +475,7 @@ pub(crate) fn ended(side: Side<'_>, island: usize, cells: &Cells) -> bool {
 struct Taken {
     to: Cells,
     lost: Firm,
+    untold: bool,
     moves: Vec<[Key; 2]>,
 }
 
@@ -481,6 +493,7 @@ impl Taken {
             Ok(Taken {
                 to: of.to,
                 lost: if is_a_loss { Firm::Yes } else { of.lost },
+                untold: of.untold && !is_a_loss,
                 moves: of.moves,
             })
         };
@@ -531,6 +544,9 @@ impl<'v, 'c> Swap<'v, 'c> {
             ways: Default::default(),
             exact,
             lost: Firm::No,
+            cut: Firm::No,
+            resized: Resized::default(),
+            untold: false,
             moves: Vec::new(),
             by_module,
             branches: Branches::default(),
@@ -589,6 +605,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         swap.readbacks()?;
         swap.entries();
         swap.side_by_side()?;
+        swap.untold = swap.tells_the_sizes(swap.cut);
         Ok(swap)
     }
 
@@ -721,7 +738,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         } = refit.refitted(begins, cell, column, &lanes)?;
         if lost {
             let firm = self.is_a_loss(pair.lying(), of, Some(held))?;
-            self.lost = self.lost.max(firm);
+            self.cut = self.cut.max(firm);
         }
         self.to.dropped = self.to.dropped.max(dropped);
         Ok(column)
@@ -788,7 +805,14 @@ impl<'v, 'c> Swap<'v, 'c> {
         if !self.goes_on(pair, Of::Name(name), nodes, first[NEW], Some(column))? {
             return Ok(false);
         }
-        self.keeps_its_size(pair, [Of::Name(name), Of::Name(other)], column)?;
+        let places = [(from, leaf), (to, at)];
+        self.notes_sizes(
+            pair,
+            [Of::Name(name), Of::Name(other)],
+            places,
+            cells,
+            column,
+        )?;
         let column = self.refitted(
             pair,
             Of::Name(name),
@@ -915,7 +939,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             return Ok(false);
         }
         if let Some(column) = column {
-            self.keeps_its_size(pair, nodes.map(Of::Form), column)?;
+            self.notes_sizes(pair, nodes.map(Of::Form), [key, at], cells, column)?;
             let is_an_every = matches!(here.roles[node], Role::EveryWhen { .. });
             let anew = match is_an_every {
                 true => self.changed(pair, [key, at], &column.active)?,

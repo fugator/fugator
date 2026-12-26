@@ -1444,6 +1444,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                     }
                     (Around::Outside(instance, lane), name) => {
                         let at = (instance, name, lane, self.path_behind(used));
+                        // What a swap gives another size, no kernel reads.
+                        if self.walk.waits_in((instance, name), lane, at.3) {
+                            return Err(NO_KERNEL);
+                        }
                         match self.in_the_cell(at, self.type_of(node))? {
                             Some(held) => held,
                             None => self.given((body, *start)),

@@ -68,8 +68,9 @@ pub(super) enum Side {
 }
 
 /// Whether something has state that a swap may not lose just so, or loses some.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Firm {
+    #[default]
     No,
     /// The rules say something else than the model, or it is not told what they say. With a word that confirms the swap
     /// it makes no difference.

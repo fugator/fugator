@@ -30,6 +30,7 @@
 //! - [`reading`]: what `texel`, `sample` and the aggregates read of a raster, and the vectors that
 //!   are places in one (`67-rasters`);
 //! - [`readback`]: `readback` (`66-gpu`);
+//! - [`resized`]: the rasters whose size a swap changes (`69-swap`);
 //! - [`draw`]: `draw` and `draw-strokes` (`77-draw`), with [`triangles`], [`strokes`] and their [`target`], and
 //!   [`vertex`]: cameras (`76-camera`), curves and meshes;
 //! - [`lifted`]: operators and `select` over rasters (`67-rasters`);
@@ -98,6 +99,7 @@ mod readback;
 mod reading;
 mod record;
 mod renew;
+mod resized;
 mod retain;
 mod same;
 mod sequence;
@@ -547,6 +549,12 @@ impl<'t> Walk<'t, '_, '_> {
             return Ok(());
         }
         let active = &active[..];
+        if let Role::Stateful { of, args, .. } = role
+            && self.cells.unread.contains_key(&at)
+            && self.has((at.0, args[0]), active)
+        {
+            self.goes_on_after_a_swap(at, *of, args[0], active)?;
+        }
         let begun = match role {
             Role::If {
                 condition,
@@ -923,6 +931,10 @@ impl<'t> Walk<'t, '_, '_> {
             Column::keep(&mut cell, column);
             self.cells.values.extend(cell.map(|cell| (place, cell)));
         }
+        self.cells.unread.retain(|_, all| {
+            all.retain(|of| !of.raster.is_gone());
+            !all.is_empty()
+        });
         self.cells.ticks += 1;
     }
 

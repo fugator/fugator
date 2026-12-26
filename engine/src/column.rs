@@ -20,7 +20,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 use std::hash;
 use std::ops::Range;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::slice;
 
 use crate::civil::Civil;
@@ -2121,6 +2121,35 @@ pub(crate) struct Raster {
     whole: Rc<Data>,
     /// The numbers of the fields that lead to its own texels, one in the other.
     fields: Vec<usize>,
+    /// What tells it from the one with the same texels that a swap found in a cell, once a `prev` has read that
+    /// (SWAP-64).
+    read: Option<Rc<()>>,
+}
+
+/// Which raster it is, whatever texels it has. It does not hold on to them.
+#[derive(Clone, Debug)]
+pub(crate) struct Identity {
+    whole: Weak<Data>,
+    fields: Vec<usize>,
+    read: Option<Weak<()>>,
+}
+
+impl Identity {
+    /// Whether nothing holds it any more.
+    pub(crate) fn is_gone(&self) -> bool {
+        self.whole.strong_count() == 0
+    }
+
+    pub(crate) fn is(&self, raster: &Raster) -> bool {
+        let is_read_alike = match (&self.read, &raster.read) {
+            (None, None) => true,
+            (Some(one), Some(other)) => std::ptr::eq(one.as_ptr(), Rc::as_ptr(other)),
+            _ => false,
+        };
+        std::ptr::eq(self.whole.as_ptr(), Rc::as_ptr(&raster.whole))
+            && self.fields == raster.fields
+            && is_read_alike
+    }
 }
 
 impl Raster {
@@ -2135,6 +2164,24 @@ impl Raster {
             size,
             whole: texels,
             fields: Vec::new(),
+            read: None,
+        }
+    }
+
+    /// Which one it is.
+    pub(crate) fn identity(&self) -> Identity {
+        Identity {
+            whole: Rc::downgrade(&self.whole),
+            fields: self.fields.clone(),
+            read: self.read.as_ref().map(Rc::downgrade),
+        }
+    }
+
+    /// Another one with the same texels.
+    pub(crate) fn as_another(&self) -> Raster {
+        Raster {
+            read: Some(Rc::new(())),
+            ..self.clone()
         }
     }
 

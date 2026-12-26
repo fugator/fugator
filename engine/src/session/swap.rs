@@ -91,6 +91,10 @@ impl Session {
                 body: &bodies[k],
             });
             let of_island = carried(sides, roots, &before.cells, before.exact)?;
+            // Only `main` has state on the GPU, and to it the model comes first.
+            if let Some(reason) = of_island.untold.filter(|_| !confirm) {
+                return Err(reason);
+            }
             (island.cells, island.ticks) = (of_island.cells, before.ticks);
             lost = lost.max(of_island.lost);
         }
