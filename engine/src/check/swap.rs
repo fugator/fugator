@@ -325,29 +325,23 @@ impl Checker<'_, '_> {
             out.add(")");
             return Some(());
         };
-        let kind = match name {
-            Name::Function => {
-                out.function = true;
-                "Fn"
-            }
-            Name::List => "List",
-            Name::Pool => "Pool",
-            Name::Option => "Option",
-            Name::Result => "Result",
-            Name::Pair => "Pair",
-            Name::Map => "Map",
-            Name::Retained => "Retained",
-            Name::Geometry(of) => of.name(),
-            Name::Raster(of) => {
-                out.raster = true;
-                of.name()
-            }
+        match name {
+            Name::Function => out.function = true,
+            Name::Raster(_) => out.raster = true,
+            Name::List
+            | Name::Pool
+            | Name::Option
+            | Name::Result
+            | Name::Pair
+            | Name::Map
+            | Name::Retained
+            | Name::Geometry(_)
             // Only a `states` carries events in a cell.
-            Name::Events => "Events",
+            | Name::Events => {}
             _ => return out.plain(self.scoped, &self.types.written(of)?),
-        };
+        }
         out.add("(");
-        out.add(kind);
+        out.add(name.word());
         for part in self.types.args(of).to_vec() {
             self.write(part, deep + 1, out)?;
         }

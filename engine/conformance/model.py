@@ -8,10 +8,11 @@ Fuga with attributes that `check` runs, every small program of model/drivers/sma
 as model/drivers/korpus.py reads it, with the modules it reaches, as one block. Beside them it asks about programs
 that are broken: damaged copies of the examples and of the corpus (damage.py), and the programs of kept.jsonl, each kept
 because a fault of the model or of the engine showed at it, or would show nowhere else. At last it asks what a File
-reads from the contents in files.jsonl and from damaged copies of them, and what the host does with the voices of the
-programs in voices.py. SOURCE limits it to some of them: kept, examples, small, korpus, damaged, files, voices. --seed
-and --rounds draw other and more damaged copies and voices, for a hunt by hand, and --with leaves only the programs that
-hold WORD; the comparison is the one without them.
+reads from the contents in files.jsonl and from damaged copies of them, what the host does with the voices of the
+programs in voices.py, and what is unfinished in each program of the other sources that may lack something. SOURCE limits
+it to some of them: kept, examples, small, korpus, damaged, files, voices, unfinished. --seed and --rounds draw other and
+more damaged copies and voices, for a hunt by hand, and --with leaves only the programs that hold WORD; the comparison is
+the one without them.
 
 It writes one JSON array per program, in a fixed order:
 
@@ -34,7 +35,9 @@ findings is a list of [code, line], values a list of what the model shows of the
 list per tick of what it shows of each effect. Values and effects are shown as the model shows them (show_value,
 show_effect); a Float so shown reads back to the same 32 bits. The small programs and the corpus show no effects
 (ADR-0057, "Folgen"), so for them none are compared. For voices the value of a tick is a text with one entry for each
-voice at the output: its name, what the host does with it, and at which place in it, in units of show time.
+voice at the output: its name, what the host does with it, and at which place in it, in units of show time. For
+unfinished there are no ticks, and the values are texts, one for each thing that `check` lists as unfinished (HOLE-02):
+its line and what it says of it.
 
 A damaged copy can make a size so large that the model does not come to an end; no rule bounds sizes. A copy the
 model needs more than LIMIT seconds for, or more memory than there is, is left out, and the comparison counts it.
@@ -51,6 +54,7 @@ programs on all cores, each share in a process of its own.
 import json
 import multiprocessing
 import os
+import re
 import runpy
 import signal
 import sys
@@ -61,7 +65,9 @@ from pathlib import Path
 import damage
 import voices
 
-SOURCES = ('kept', 'examples', 'small', 'korpus', 'damaged', 'files', 'voices')
+PROGRAMS = ('kept', 'examples', 'small', 'korpus', 'damaged')
+SOURCES = (*PROGRAMS, 'files', 'voices', 'unfinished')
+MAY_LACK = re.compile(r'(?<![^\s()\[\]{}])(_|match|xfade)(?![^\s()\[\]{}])')    # a hole, or a form that may lack a case
 KEPT = Path(__file__).with_name('kept.jsonl')
 FILES = Path(__file__).with_name('files.jsonl')
 UNREADABLE = 'E-UNREADABLE'     # no code of a rule: it stands for the message that what is in a file cannot be read
@@ -128,6 +134,8 @@ class Model:
                 return self.judge_file(*text)
             if source == 'voices':
                 return self.judge_voices(text, ticks)
+            if source == 'unfinished':
+                return self.judge_unfinished(text)
             said = self.judge_small(text) if source == 'small' else self.judge_block(text, ticks, size)
             return ['left out', 'deeper than the stack of Python'] if said[:2] == ['open', 'depth'] else said
         except TooLong:
@@ -245,6 +253,21 @@ class Model:
         said = [', '.join(voice if voice.endswith(' endet') else f'{voice} {next(places)}' for voice in tick) for tick in played]
         return ['values', found, [ns['show_value'](' | '.join(tick)) for tick in zip(said, shown, strict=True)]]
 
+    def judge_unfinished(self, text):
+        """What `check` lists as unfinished in a program (HOLE-02), as unfinished_text says it, which passes over a
+        version that the model does not get through."""
+        ns, text = self.ns, self.block(text)
+        for version in dict.fromkeys(v.text for v in ns['versions'](text)):
+            try:
+                ns['unfinished_in'](ns['read'](version))
+            except ns['ReadError']:                    # it lists nothing of what cannot be read
+                pass
+            except ns['Unspecified'] as stop:
+                return ['open', stop.question, []]
+        # a type stands there by its name in the program, which bears the number of its module, or none (70-modules)
+        said = [f'{line}: {re.sub(r"{[0-9]*}", "", what)}' for line, what in ns['unfinished_text'](text)]
+        return ['values', [], [ns['show_value'](of) for of in said]]
+
     def text(self, node):
         """A type as it is written."""
         items = getattr(node, 'items', None)
@@ -264,7 +287,22 @@ class Model:
                 yield 'files', data.decode('latin-1'), program, 1, None
 
     def cases(self, sources, seed=damage.SEED, rounds=damage.ROUNDS):
-        """(source, case, program or None, ticks, size) for every program, in a fixed order; size as in a line."""
+        """(source, case, program or None, ticks, size) for every program, in a fixed order; size as in a line. What is
+        unfinished is asked of the programs of the sources beside it, and of all where none of these stands there."""
+        lacking = {}
+        asked = [source for source in sources if source != 'unfinished']
+        for case in self.finished_cases(asked if set(asked) & set(PROGRAMS) else [*asked, *PROGRAMS], seed, rounds):
+            if case[0] in asked:
+                yield case
+            text = case[2] or case[1]
+            if case[0] in PROGRAMS and MAY_LACK.search(text):
+                lacking[text] = None
+        if 'unfinished' in sources:
+            for text in lacking:
+                yield 'unfinished', text, None, 0, None
+
+    def finished_cases(self, sources, seed, rounds):
+        """The same without what is unfinished."""
         if 'files' in sources:
             yield from self.files(seed, rounds)
         if 'voices' in sources:

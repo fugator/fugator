@@ -125,6 +125,7 @@ pub(crate) use cond::Cases;
 pub(crate) use defop::{Declared, Defop};
 pub(crate) use device::{SOUND_TYPES, Status};
 pub(crate) use draw::{Drawing, FIELDS_OF_A_CAMERA, Geometry, Says};
+pub(crate) use effect::top_of;
 pub(crate) use events::{Elsewhere, Shown};
 pub(crate) use gpu::{GpuBody, makes_a_collection, most};
 pub(crate) use interface::{Common, Interface, Variable};
@@ -892,6 +893,8 @@ pub(crate) struct Scoped {
     /// The holes: each `_` where an expression may stand, or where a call wants something written in the text
     /// (HOLE-03, HOLE-05).
     pub(crate) blanks: BTreeSet<usize>,
+    /// The holes in the fields, the entries and the lists of a declaration, where no expression stands.
+    pub(crate) blank_fields: BTreeSet<usize>,
     /// The calls that lack what they want written in the text: nothing in them runs (HOLE-05).
     pub(crate) unfinished: HashSet<usize>,
     /// Each `prev` with something behind its start value that may not stand there (PREV-16).
@@ -1198,6 +1201,8 @@ struct Walk<'t, 'a> {
     wrong: HashMap<usize, Vec<u32>>,
     /// What stands where only certain words may stand, and is none of them ([`Walk::no_word`]).
     no_words: Vec<usize>,
+    /// The calls of what nobody knows.
+    of_nobody: HashSet<usize>,
     /// For each instance, its methods.
     methods: HashMap<usize, Vec<usize>>,
     /// The `instance` that gives an interface to a type.
@@ -1764,6 +1769,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 scales: HashMap::new(),
                 resizes: HashMap::new(),
                 blanks: BTreeSet::new(),
+                blank_fields: BTreeSet::new(),
                 unfinished: HashSet::new(),
                 miswritten: HashSet::new(),
                 unbound: HashSet::new(),
@@ -1783,6 +1789,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             definitions: Definitions::default(),
             wrong: HashMap::new(),
             no_words: Vec::new(),
+            of_nobody: HashSet::new(),
             methods: HashMap::new(),
             given: HashMap::new(),
             unknown: HashSet::new(),
