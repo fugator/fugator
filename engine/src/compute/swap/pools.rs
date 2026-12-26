@@ -267,12 +267,12 @@ impl Ways {
                             sides: None,
                         };
                     };
-                    // No text of a program has a space before it.
+                    // No text of a program has a space before it. The model does not follow a read to its size, so where
+                    // that changes it does not know how large the picture was.
                     let code = size.map(|side| codes.word(&format!(" {side}")));
-                    let sides = size.map(|side| i32::try_from(side).ok().map(Number::Int));
                     return Sized {
                         code: codes.bracket(Bracket::Square, code.to_vec()),
-                        sides: sides.into_iter().collect(),
+                        sides: None,
                     };
                 }
             }
