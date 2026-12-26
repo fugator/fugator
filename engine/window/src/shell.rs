@@ -18,6 +18,7 @@ use fugator::Size;
 use fugator::files::Record;
 use fugator::graph::beside;
 use fugator::keys::Stroke;
+use fugator::lighting::Lighting;
 use fugator::mode::Mode;
 
 use crate::areas::Areas;
@@ -92,6 +93,7 @@ pub fn show(wish: Wish, parts: Parts) -> Result<(), String> {
         parts,
         wakes: events.create_proxy(),
         start,
+        lighting: Lighting::default(),
         stage: None,
         areas: kept.areas(),
         kept,
@@ -132,6 +134,8 @@ struct Shell {
     parts: Parts,
     wakes: EventLoopProxy<()>,
     start: Start,
+    /// The light of what performs or has performed last. It goes on also where one sees the page again.
+    lighting: Lighting,
     /// What performs; without it one sees the page on which a program is chosen.
     stage: Option<Stage>,
     areas: Areas,
@@ -321,7 +325,7 @@ impl Shell {
         // That one ends first, so that its recording is whole and its device is free.
         self.stage = None;
         let wakes = self.wakes.clone();
-        let performer = Performer::of(call, self.parts, move || {
+        let performer = Performer::of(call, self.parts, &self.lighting, move || {
             // It fails only where the window is gone.
             let _ = wakes.send_event(());
         });

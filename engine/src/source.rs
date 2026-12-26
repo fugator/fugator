@@ -605,6 +605,11 @@ impl Show {
             moves,
             value,
         } = of;
+        // A script gives a picture only to a camera (DEVICE-34).
+        let is_a_device = matches!(moves, Moves::Device(..));
+        if !is_a_device && carried::holds_a_raster(&value) {
+            return Err(SIGNATURES);
+        }
         match moves {
             Moves::Fader(control) => {
                 let moves = &mut self.faders[control].moves;
