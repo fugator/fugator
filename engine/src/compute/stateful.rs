@@ -37,6 +37,11 @@ const PARTS: [&str; 3] = ["last", "stood", "result"];
 /// What the cell of a `delay` holds: the values, the newest first, and the age of each.
 const KEPT: [&str; 2] = ["values", "ages"];
 
+/// The content of the cells of a `delay` in so many lanes, from its parts.
+pub(super) fn delayed(parts: [Data; 2], lanes: usize) -> Data {
+    of_parts("Delayed", &KEPT, parts.to_vec(), lanes)
+}
+
 impl Walk<'_, '_, '_> {
     /// What it gives over these arguments, once they are computed, and what its cell holds then.
     pub(super) fn compute_stateful(
@@ -451,8 +456,7 @@ impl Walk<'_, '_, '_> {
         }
         let values = Lists::of_lengths(lengths.iter().copied(), joined(&kept, value));
         let ages = Lists::of_lengths(lengths, Data::Duration(spans));
-        let fields = vec![Data::List(values), Data::List(ages)];
-        let held = of_parts("Delayed", &KEPT, fields, active.len());
+        let held = delayed([Data::List(values), Data::List(ages)], active.len());
         Ok((joined(&out, value), held))
     }
 

@@ -438,6 +438,42 @@ fn a_prev_reads_a_raster_in_its_new_size() {
     is_as(same_size, &unswapped);
 }
 
+/// SWAP-64, NATIVE-18: what waits in a `delay` when a swap gives its raster another size comes out in that size, as a
+/// `sample` at the middle of each texel reads it (RASTER-58).
+#[test]
+fn a_delay_gives_what_waits_in_the_new_size() {
+    let program = |body: &str| format!("(let [t (+ (prev t 0.0) 1.0)] {body})");
+    let of = |size: &str| {
+        format!("(delay (generate {size} (fn [p] (* t p.uv.x (+ p.uv.y 0.3)))) 0.03 :max 0.05)")
+    };
+    let old = of("(pixels 3 2)");
+    let before = program(&old);
+    let unswapped = values(&before);
+    for size in ["(pixels 5 2)", "(pixels 2 1)", "(pixels 1 4)"] {
+        let after = program(&of(size));
+        let always = values(&after);
+        let sampled = values(&program(&format!(
+            "(let [r {old}] (generate {size} (fn [p] (sample r p.uv :edge :clamp))))"
+        )));
+        // It gives what it was given two ticks ago.
+        for at in [2, 3] {
+            let swapped = values(&format!("{before}\n;; === swap {at}\n{after}"));
+            for k in 0..TICKS {
+                let expected = match k {
+                    _ if k < at => &unswapped,
+                    _ if k < at + 2 => &sampled,
+                    _ => &always,
+                };
+                assert_eq!(
+                    shown(&swapped[k]),
+                    shown(&expected[k]),
+                    "swap {at}, tick {k}, {size}"
+                );
+            }
+        }
+    }
+}
+
 /// SWAP-60: a value that its content leads into another loop comes to the element with the same key there, whatever the
 /// order of the two: it goes on as if it had always been there.
 #[test]
