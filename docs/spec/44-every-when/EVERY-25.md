@@ -277,7 +277,21 @@ Wer sie gibt, darf unter einem zweiten Namen gerufen sein. Es zählt, was dieser
   (every-when (= t 1) (f t)))
 ```
 
-Bekommt ein `fn` die Funktion und gibt eine, die sie aufruft, zählt, was dieser Aufruf ihm gibt. Beide Körper rufen eine Funktion von `erst`, der Swap ändert nur, was der erste Aufruf ihm gibt, und nur der erste Körper läuft noch einmal:
+Bekommt ein `fn` die Funktion und gibt eine, die sie aufruft, zählt, was dieser Aufruf ihm gibt:
+
+```fuga clean value=1,1,1,40,40
+(let [t    (+ (prev t 0) 1)
+      erst (fn [f] (fn [x] (f x)))
+      h    (erst (fn [x] (* 1 x)))]
+  (every-when (= t 1) (h t)))
+;; === swap 3
+(let [t    (+ (prev t 0) 1)
+      erst (fn [f] (fn [x] (f x)))
+      h    (erst (fn [x] (* 10 x)))]
+  (every-when (= t 1) (h t)))
+```
+
+Von zwei Aufrufen von `erst` ändert der Swap hier nur, was der erste ihm gibt, und nur der erste Körper läuft noch einmal:
 
 ```fuga clean value=[1|2],[1|2],[1|2],[40|2],[40|2]
 (let [t    (+ (prev t 0) 1)
@@ -304,6 +318,20 @@ Das gilt auch zweimal über denselben Operator oder denselben `fn`, ob er die Fu
 (defop erst [(f (Fn [Int] Int))] -> (Fn [Int] Int) (fn [x] (f x)))
 (let [t (+ (prev t 0) 1)
       h (erst (erst (fn [x] (* 10 x))))]
+  (every-when (= t 1) (h t)))
+```
+
+```fuga clean value=1,1,1,40,40
+(defop erst [(f (Fn [Int] Int))] -> (Fn [Int] Int) (fn [x] (f x)))
+(let [t (+ (prev t 0) 1)
+      i (erst (fn [x] (* 1 x)))
+      h (erst i)]
+  (every-when (= t 1) (h t)))
+;; === swap 3
+(defop erst [(f (Fn [Int] Int))] -> (Fn [Int] Int) (fn [x] (f x)))
+(let [t (+ (prev t 0) 1)
+      i (erst (fn [x] (* 10 x)))
+      h (erst i)]
   (every-when (= t 1) (h t)))
 ```
 
@@ -349,6 +377,41 @@ Ebenso, wenn der Name am Kopf des Aufrufs selbst für etwas steht, das ein Aufru
 (let [t (+ (prev t 0) 1)
       h (wende erst (fn [x] (* 10 x)))]
   (every-when (= t 1) (h t)))
+```
+
+Was um den `fn` herum einen Namen hat, meint dort, was es neben ihm meint: `k` ruft auf, was dieser Aufruf von `lauf` gibt. Einen neuen Namen, den ein Zuordnungshinweis nennt, zählt der Swap auch hier nicht als Änderung ([[SWAP-46]]):
+
+```fuga clean value=1,1,1,40,40
+(defop lauf [(m (Fn [Int] Int)) (t Int)] -> Int
+  (let [k    (fn [x] (m x))
+        erst (fn [f] (fn [x] (f (k x))))
+        h    (erst (fn [x] x))]
+    (every-when (= t 1) (h t))))
+(let [t (+ (prev t 0) 1)]
+  (lauf (fn [x] (* 1 x)) t))
+;; === swap 3
+(defop lauf [(m (Fn [Int] Int)) (t Int)] -> Int
+  (let [k    (fn [x] (m x))
+        erst (fn [f] (fn [x] (f (k x))))
+        h    (erst (fn [x] x))]
+    (every-when (= t 1) (h t))))
+(let [t (+ (prev t 0) 1)]
+  (lauf (fn [x] (* 10 x)) t))
+```
+
+```fuga clean value=3,3,3,103,103
+(let [t    (+ (prev t 0) 1)
+      k    3
+      erst (fn [f] (fn [x] (f (* k x))))
+      h    (erst (fn [x] x))]
+  (every-when (= t 1) (h t)))
+;; === swap 3
+(Moved [main k] [main mal])
+(let [t    (+ (prev t 0) 1)
+      mal  3
+      erst (fn [f] (fn [x] (f (* mal x))))
+      h    (erst (fn [x] x))]
+  (+ 100 (every-when (= t 1) (h t))))
 ```
 
 Welche Instanz eine Methode in einer solchen Funktion nimmt, sagt der Operator, in dem sie steht, und nicht der, der sie aufruft. `mach` steht hier mit einem `Int`, `ruft` mit einem `Float`:

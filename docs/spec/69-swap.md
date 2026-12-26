@@ -1055,8 +1055,7 @@ def run_there(p, side, at):
             forms = [side.nodes[written(b)] for use, b in instances_taken(place_beside(p, its), side.program) if use.path == its]
             if forms or form is not None and form.items[0].text == 'defop':
                 return [(f, p + (AT,)) for f in forms or [form]]
-            return [(side.nodes[written(f)], f + (Called(p, written(f)),) if head_of(side.nodes[written(f)]) == 'fn' else f[:-len(written(f)) - 1] + (Called(p, None),))
-                    for f in at(place_beside(p, head.path))]
+            return [(side.nodes[written(f)], into_body(f, p)) for f in at(place_beside(p, head.path))]
     return []
 
 
@@ -1064,7 +1063,7 @@ def call_around(p, form):
     """The call through which this place of the run lies in the body of this defop, this method or this fn; nothing for main."""
     around = p[:len(p) - len(written(p))]
     if around and isinstance(around[-1], Called):
-        return around[-1].call if around[-1].fn in (None, form) else call_around(around[:-1], form)
+        return around[-1].call if written(around[:-1]) == form else call_around(around[:-1], form)
     return around[:-1]
 
 
