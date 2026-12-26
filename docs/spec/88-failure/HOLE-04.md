@@ -42,3 +42,16 @@ Weil keine Zelle entsteht, ist es auch in einem Startwert und in einem `fn` erla
 ```fuga finding=E-REIN-01@1
 (let [f (fn [x] (prev x 0))] (f 1))
 ```
+
+Ein Körper, in dem nur ein solches `prev` steht, hat auch keinen Zustand: Ändert ihn ein Swap, läuft er noch einmal ([[EVERY-16]], [[EVERY-18]]), und ein `defop` mit diesem Körper nimmt auch ein Raster ([[RASTER-31]]):
+
+```fuga clean value=3,3,3,4,4 unfinished=1,3
+(let [t (+ (prev t 0) 1)] (every-when (= t 1) (prev _ 3)))
+;; === swap 3
+(let [t (+ (prev t 0) 1)] (every-when (= t 1) (+ 1 (prev _ 3))))
+```
+
+```fuga clean value=_ unfinished=1
+(defop f [(x Float)] -> Float (+ x (prev _ 3.0)))
+(f (generate (pixels 2 1) (fn [p] 1.0)))
+```

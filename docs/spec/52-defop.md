@@ -217,8 +217,8 @@ def operator_calls(facts):
 
 
 def state_places(facts):
-    """Where a cell arises or the context is read (kern 3 Nr. 1, 4.4 Nr. 1)."""
-    return ([p.place for p in facts.notes.get('prevs', [])] + [n.path for n in facts.notes.get('every-whens', [])]
+    """Where a cell arises or the context is read (kern 3 Nr. 1, 4.4 Nr. 1); a prev over a hole makes none (HOLE-04)."""
+    return ([p.place for p in facts.notes.get('prevs', []) if not is_blank(p.of)] + [n.path for n in facts.notes.get('every-whens', [])]
             + [n.path for n in facts.notes.get('entered', [])] + [n.path for n, what in library_cells(facts)])
 
 
