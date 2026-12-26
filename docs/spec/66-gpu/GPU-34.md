@@ -26,12 +26,44 @@ Zeile 9 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-09`; der Ausweg ist ein
   (sum (for-each [p ps] p)))
 ```
 
+Auch ein Pool, den ein Operator über einen Parameter bekommt, ist einer. Der Fehler steht am `fold`, wie der zum `:key` am `for-each` steht ([[COLL-19]]):
+
+```fuga finding=E-GPU-09@1
+(let [f (fn [xs] (fold 0.0 xs (fn [acc p] (+ acc p))))]
+  (readback (sum (for-each [p (pool Float :capacity 2)] p)) (f (pool Float :capacity 2))))
+```
+
+```fuga clean value=3.0
+(let [f (fn [xs] (fold 0.0 xs (fn [acc p] (+ acc p))))]
+  (f (pool Float :capacity 2 :domain :cpu :init (fn [i] 1.5))))
+```
+
+Kann ein Loch noch einen Pool auf der CPU bringen, gibt es keinen Befund ([[FIND-17]]); in den beiden ersten Programmen steht es an seiner Stelle, im dritten bringt es der Aufruf:
+
+```fuga clean unfinished=2 value=_
+(let [g (pool Int :capacity 2)
+      xs _
+      ys (if true xs g)]
+  (fold 0 xs (fn [a x] (+ a x))))
+```
+
+```fuga clean unfinished=2 value=_
+(let [g (pool Int :capacity 2)]
+  (fold 0 (prev g _) (fn [a x] (+ a x))))
+```
+
+```fuga clean unfinished=3 value=_
+(let [g (pool Int :capacity 2)
+      f (fn [xs] (let [a (if true xs g)] (fold 0 xs (fn [a x] (+ a x)))))]
+  (f _))
+```
+
 ## Modell
 
 ```python
 @rule('GPU-34')
 def fold_on_the_gpu(facts):
     for node in facts.notes.get('operations', []):
-        if node.items[0].text == 'fold' and len(node.items) == 4 and collection_kind(node.items[2], facts) == 'gpu-pool':
+        if node.items[0].text == 'fold' and len(node.items) == 4 and pool_kind(node.items[2], facts) == 'gpu-pool':
             yield Finding('E-GPU-09', node.line, 'fold über einen Pool auf der GPU; ein Aggregat oder :domain :cpu')
 ```

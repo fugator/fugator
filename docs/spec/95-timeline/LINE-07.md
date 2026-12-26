@@ -50,6 +50,15 @@ Eine Spur aus Funktionen kennt das Modell nicht, wie ein Control aus einer (Kast
 1
 ```
 
+Ebenso, wo erst ein Operator die Spur liest; dass der Wert nicht umgebungsfrei ist ([[LINE-08]]), ist ein eigener Fehler:
+
+```fuga finding=E-FREI-01@2,E-TYP-07@2
+(Stored s :type Float :else 0.5)
+(Timeline t (Track h (Key 0:00 [0.5]) (Key 0:02 (stored s))))
+(defop f [(k Duration)] -> (List Float) (track t.h k))
+1
+```
+
 Die Meldungen nennen die Spur:
 
 ```pycon
