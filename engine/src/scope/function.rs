@@ -66,6 +66,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             reads,
             form,
             looked: false,
+            shows_its_cell: false,
         });
         self.sight
             .entry(text)

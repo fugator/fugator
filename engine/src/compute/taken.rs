@@ -1,0 +1,615 @@
+//! What a cell takes of values that are not finite (`98-finite`): each part of a value by itself, a vector, a colour or
+//! a texel as a whole, and a part that is not finite not at all: there the cell keeps what it holds (FINITE-05 to
+//! FINITE-11).
+//!
+//! A part that was never finite lies in the cell as a `NaN` with bits of its own ([`NEVER`]), which no computation
+//! gives. Whoever reads the cell puts there what the start value has at that place, and the neutral value of the type
+//! where that is not finite either (FINITE-13, FINITE-14). So no such part leaves this file and [`super::cells`].
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use super::Walk;
+use super::cells::Key;
+use super::resized::in_size;
+use crate::column::{Cases, Column, Data, Lists, Of, Pools, Raster, covered};
+use crate::row::Row;
+
+/// The bits of a number in a cell that was never finite there.
+const NEVER: u32 = 0x7FED_5EAF;
+
+fn never() -> f32 {
+    f32::from_bits(NEVER)
+}
+
+fn was_never(x: f32) -> bool {
+    x.to_bits() == NEVER
+}
+
+/// What becomes of a part, a number or the components of a vector, with what stands at its place in another value.
+#[derive(Clone, Copy)]
+enum How {
+    /// A cell that holds the other value takes it.
+    Taken,
+    /// It was never finite in a cell: then it is the other one.
+    Filled,
+    /// The same, and where nothing stands there it is the neutral one.
+    Settled,
+}
+
+impl How {
+    fn stays(self, part: &[f32]) -> bool {
+        match self {
+            How::Taken => part.iter().all(|x| x.is_finite()),
+            How::Filled | How::Settled => !part.iter().copied().any(was_never),
+        }
+    }
+
+    /// What stands there where neither the part stays nor the other value has one.
+    fn else_is(self) -> f32 {
+        match self {
+            How::Taken | How::Filled => never(),
+            How::Settled => 0.0,
+        }
+    }
+}
+
+/// Entries of a value, and beside each the one at its place in another value, where that has one.
+#[derive(Clone, Copy)]
+enum Pairs<'p> {
+    /// So many, as they lie in both.
+    AsTheyLie(usize),
+    /// So many, of which none has one there.
+    Alone(usize),
+    Of(&'p [(usize, Option<usize>)]),
+}
+
+impl Pairs<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Pairs::AsTheyLie(many) | Pairs::Alone(many) => *many,
+            Pairs::Of(of) => of.len(),
+        }
+    }
+
+    fn at(&self, k: usize) -> (usize, Option<usize>) {
+        match self {
+            Pairs::AsTheyLie(_) => (k, Some(k)),
+            Pairs::Alone(_) => (k, None),
+            Pairs::Of(of) => of[k],
+        }
+    }
+
+    fn all(&self) -> impl Iterator<Item = (usize, Option<usize>)> {
+        (0..self.len()).map(|k| self.at(k))
+    }
+
+    /// The entries of the first value, one after the other.
+    fn first_of(&self, data: &Data) -> Data {
+        match self {
+            Pairs::AsTheyLie(many) | Pairs::Alone(many) if *many == data.len() => data.clone(),
+            _ => data.pick(&self.all().map(|(k, _)| k).collect::<Vec<_>>()),
+        }
+    }
+
+    /// The other value, where one of these has something there: without an entry its kind of data says nothing.
+    fn other<'d>(&self, other: Option<&'d Data>) -> Option<&'d Data> {
+        other.filter(|_| self.all().any(|(_, there)| there.is_some()))
+    }
+}
+
+/// The numbers in these rows, the components of a vector side by side.
+fn numbers<'d>(parts: &'d [&'d Data]) -> Option<Vec<&'d Row<f32>>> {
+    let rows = parts.iter().map(|part| match part {
+        Data::Float(row) => Some(row),
+        _ => None,
+    });
+    rows.collect()
+}
+
+/// The same with each part as this says. The walk is as deep as types lie in one another.
+fn parted(how: How, data: &Data, other: Option<&Data>, pairs: &Pairs<'_>) -> Data {
+    let other = pairs.other(other);
+    match data {
+        Data::Float(_) => {
+            let mut all = whole(how, &[data], other.map(|of| vec![of]), pairs);
+            all.pop().expect("there is one")
+        }
+        Data::Record(of) if of.names().of == Of::Vector => {
+            let parts: Vec<&Data> = data.fields().iter().collect();
+            let other = other.map(|of| of.fields().iter().collect());
+            Data::record(of.names(), whole(how, &parts, other, pairs), pairs.len())
+        }
+        Data::Record(of) if of.names().of == Of::Map => {
+            let others = other.map(Data::entries_of_maps);
+            let entries = of_the_maps(how, data.entries_of_maps(), others, pairs);
+            Data::map(Data::List(entries), pairs.len())
+        }
+        Data::Record(of) => {
+            let fields = data.fields().iter().enumerate();
+            let fields = fields.map(|(k, field)| {
+                let other = other.map(|of| &of.fields()[k]);
+                parted(how, field, other, pairs)
+            });
+            Data::record(of.names(), fields.collect(), pairs.len())
+        }
+        Data::Case(of) => of_the_cases(how, of, other, pairs),
+        Data::List(of) => {
+            let other = other.map(|of| match of {
+                Data::List(of) => of,
+                _ => unreachable!("both are of one type"),
+            });
+            Data::List(of_the_lists(how, of, other, pairs))
+        }
+        Data::Pool(of) => {
+            let other = other.map(|of| match of {
+                Data::Pool(of) => of,
+                _ => unreachable!("both are of one type"),
+            });
+            Data::Pool(of_the_pools(how, of, other, pairs))
+        }
+        Data::Raster(of) => {
+            let other = other.map(|of| match of {
+                Data::Raster(of) => &of[..],
+                _ => unreachable!("both are of one type"),
+            });
+            Data::Raster(of_the_rasters(how, of, other, pairs))
+        }
+        _ => pairs.first_of(data),
+    }
+}
+
+/// Parts that count as a whole: each of the rows has one component of all of them.
+fn whole(how: How, parts: &[&Data], other: Option<Vec<&Data>>, pairs: &Pairs<'_>) -> Vec<Data> {
+    let Some(rows) = numbers(parts) else {
+        // Numbers of another kind are all finite.
+        return parts.iter().map(|part| pairs.first_of(part)).collect();
+    };
+    let other = other.map(|of| {
+        let rows = of.iter().map(|part| match part.here() {
+            Data::Float(row) => row,
+            _ => unreachable!("both are of one type"),
+        });
+        rows.collect::<Vec<_>>()
+    });
+    let row = |_: &&Row<f32>| Row::any(0.0, pairs.len());
+    let mut out: Vec<Row<f32>> = rows.iter().map(row).collect();
+    let mut part = vec![0.0; rows.len()];
+    for (at, (k, there)) in pairs.all().enumerate() {
+        for (x, row) in part.iter_mut().zip(&rows) {
+            *x = row[k];
+        }
+        if !how.stays(&part) {
+            match other.as_ref().zip(there) {
+                Some((other, there)) => {
+                    for (x, row) in part.iter_mut().zip(other) {
+                        *x = row[there];
+                    }
+                }
+                None => part.fill(how.else_is()),
+            }
+        }
+        for (row, x) in out.iter_mut().zip(&part) {
+            row[at] = *x;
+        }
+    }
+    out.into_iter().map(Data::Float).collect()
+}
+
+/// A part of the payload stands at the place of the same one of the same case (FINITE-10, FINITE-11).
+fn of_the_cases(how: How, of: &Cases, other: Option<&Data>, pairs: &Pairs<'_>) -> Data {
+    let cases = pairs.all().map(|(k, _)| of.numbers()[k]).collect();
+    let payloads = of.payloads().iter().map(|(case, payload)| {
+        let (others, there) = match other {
+            Some(other) => other.payload(*case),
+            None => (&[][..], &[][..]),
+        };
+        let pairs = pairs.all().map(|(k, at)| {
+            let is_one = |&at: &usize| of.numbers()[k] == *case && others[at] == *case;
+            (k, at.filter(is_one))
+        });
+        let pairs: Vec<_> = pairs.collect();
+        let parts = payload.iter().enumerate();
+        let parts = parts.map(|(k, part)| parted(how, part, there.get(k), &Pairs::Of(&pairs)));
+        (*case, parts.collect())
+    });
+    Data::of_cases(of.names(), cases, payloads.collect())
+}
+
+/// What lies in rows that lanes share, for each of these lanes: the parts of the rows, once for all lanes that have the
+/// same parts of both values.
+struct Laid {
+    /// Where the part of each lane lies.
+    spans: Vec<(usize, usize)>,
+    pairs: Vec<(usize, Option<usize>)>,
+}
+
+impl Laid {
+    /// `each` gives the pairs of a lane, whose parts of the rows the key names.
+    fn of<K: Eq + std::hash::Hash>(
+        lanes: impl Iterator<Item = K>,
+        each: impl Fn(&K, &mut Vec<(usize, Option<usize>)>),
+    ) -> Laid {
+        let (mut met, mut pairs) = (HashMap::new(), Vec::new());
+        let spans = lanes.map(|key| match met.get(&key) {
+            Some(&span) => span,
+            None => {
+                let begin = pairs.len();
+                each(&key, &mut pairs);
+                let span = (begin, pairs.len() - begin);
+                met.insert(key, span);
+                span
+            }
+        });
+        Laid {
+            spans: spans.collect(),
+            pairs,
+        }
+    }
+
+    fn lists(self, how: How, elements: &Data, other: Option<&Data>) -> Lists {
+        Lists {
+            of: Rc::new(parted(how, elements, other, &Pairs::Of(&self.pairs))),
+            spans: self.spans,
+        }
+    }
+}
+
+/// An element stands at the place of the one with its number.
+fn of_the_lists(how: How, lists: &Lists, other: Option<&Lists>, pairs: &Pairs<'_>) -> Lists {
+    let spans = pairs.all().map(|(k, there)| {
+        let other = other.zip(there).map(|(of, there)| of.spans[there]);
+        (lists.spans[k], other)
+    });
+    let laid = Laid::of(spans, |&((first, length), other), pairs| {
+        pairs.extend((0..length).map(|k| {
+            let there = other.filter(|&(_, length)| k < length);
+            (first + k, there.map(|(first, _)| first + k))
+        }));
+    });
+    laid.lists(how, &lists.of, other.map(|of| &*of.of))
+}
+
+/// The value of an entry stands at the place of the one with the same key.
+fn of_the_maps(how: How, entries: &Lists, other: Option<&Lists>, pairs: &Pairs<'_>) -> Lists {
+    let spans = pairs.all().map(|(k, there)| {
+        let other = other.zip(there).map(|(of, there)| of.spans[there]);
+        (entries.spans[k], other)
+    });
+    let keys = |of: &Lists| match &*of.of {
+        Data::Record(_) => Some(of.of.fields()[0].clone()),
+        // Without an entry.
+        _ => None,
+    };
+    let (here, there) = (keys(entries), other.and_then(keys));
+    // Of each key the first one that is equal to it, those of the other value behind these.
+    let behind = here.as_ref().map_or(0, Data::len);
+    let both = here.iter().chain(&there).map(|of| (of, 0, of.len()));
+    let equals = match (&here, &there) {
+        (Some(_), Some(_)) => Data::joined(&both.collect::<Vec<_>>()).first_equals(),
+        _ => Vec::new(),
+    };
+    let laid = Laid::of(spans, |&((first, length), other), pairs| {
+        let mut places = HashMap::new();
+        if let Some((first, length)) = other.filter(|_| !equals.is_empty()) {
+            places.extend((first..first + length).map(|k| (equals[behind + k], k)));
+        }
+        pairs.extend((first..first + length).map(|k| {
+            let there = equals.get(k).and_then(|key| places.get(key));
+            (k, there.copied())
+        }));
+    });
+    let Laid { spans, pairs } = laid;
+    let of = match &*entries.of {
+        Data::Record(record) => {
+            let [keys, values] = entries.of.fields() else {
+                unreachable!("an entry is a pair")
+            };
+            let other = other.and_then(|of| match &*of.of {
+                Data::Record(_) => Some(&of.of.fields()[1]),
+                _ => None,
+            });
+            let pairs = Pairs::Of(&pairs);
+            let fields = vec![pairs.first_of(keys), parted(how, values, other, &pairs)];
+            Data::record(record.names(), fields, pairs.len())
+        }
+        of => of.clone(),
+    };
+    Lists {
+        spans,
+        of: Rc::new(of),
+    }
+}
+
+/// The value in a place of a pool stands at the same place, where that has not been filled anew since.
+fn of_the_pools(how: How, pools: &Pools, other: Option<&Pools>, pairs: &Pairs<'_>) -> Pools {
+    let laid = Laid::of(pairs.all(), |&(k, there), pairs| {
+        let (first, _) = pools.values.spans[k];
+        let mut others = HashMap::new();
+        if let Some((other, there)) = other.zip(there) {
+            let (first, _) = other.values.spans[there];
+            let filled = other.filled(there).enumerate();
+            others.extend(
+                filled
+                    .map(|(n, place)| ((place, other.places(there)[place].generation), first + n)),
+            );
+        }
+        let filled = pools.filled(k).enumerate();
+        pairs.extend(filled.map(|(n, place)| {
+            let there = others.get(&(place, pools.places(k)[place].generation));
+            (first + n, there.copied())
+        }));
+    });
+    Pools {
+        values: laid.lists(how, &pools.values.of, other.map(|of| &*of.values.of)),
+        spans: pairs.all().map(|(k, _)| pools.spans[k]).collect(),
+        places: Rc::clone(&pools.places),
+        kinds: pairs.all().map(|(k, _)| pools.kinds[k]).collect(),
+    }
+}
+
+/// A texel stands at the place of the one that a `prev` would read there (FINITE-11, RASTER-58).
+fn of_the_rasters(
+    how: How,
+    rasters: &[Raster],
+    other: Option<&[Raster]>,
+    pairs: &Pairs<'_>,
+) -> Vec<Raster> {
+    let mut met: HashMap<[*const Data; 2], Raster> = HashMap::new();
+    let each = pairs.all().map(|(k, there)| {
+        let raster = &rasters[k];
+        let texels = raster.texels();
+        if !has_one(how, texels, None) {
+            return raster.clone();
+        }
+        let other = other.zip(there).map(|(of, there)| &of[there]);
+        let key = [
+            std::ptr::from_ref(texels),
+            other.map_or(std::ptr::null(), |of| std::ptr::from_ref(of.texels())),
+        ];
+        let anew = met.entry(key).or_insert_with(|| {
+            let anew = other.filter(|of| of.size != raster.size);
+            let anew = anew.map(|of| as_the_first_raster(in_size(of, raster.size)));
+            let other = anew.as_ref().or(other).map(Raster::texels);
+            let pairs = match other {
+                Some(_) => Pairs::AsTheyLie(texels.len()),
+                None => Pairs::Alone(texels.len()),
+            };
+            Raster::new(raster.size, Rc::new(parted(how, texels, other, &pairs)))
+        });
+        anew.clone()
+    });
+    each.collect()
+}
+
+/// Whether a part that does not stay as it is lies in these lanes, in all of them where none are named.
+fn has_one(how: How, data: &Data, lanes: Option<&[usize]>) -> bool {
+    let in_lists = |of: &Lists| {
+        let all = 0..of.spans.len();
+        let spans = |lane: usize| of.spans[lane];
+        // Whether they lie one after the other, without a gap.
+        let mut end = 0;
+        let is_whole = lanes.is_none()
+            && all.clone().map(spans).all(|(first, length)| {
+                let follows = first == end || length == 0;
+                end += length;
+                follows
+            })
+            && end == of.of.len();
+        if is_whole {
+            return has_one(how, &of.of, None);
+        }
+        let elements = match lanes {
+            Some(lanes) => covered(lanes.iter().copied().map(spans)),
+            None => covered(all.map(spans)),
+        };
+        !elements.is_empty() && has_one(how, &of.of, Some(&elements))
+    };
+    match data {
+        Data::Float(row) => {
+            let any = |part: &[f32]| match how {
+                How::Taken => part.iter().fold(false, |any, x| any | !x.is_finite()),
+                How::Filled | How::Settled => part.iter().fold(false, |any, &x| any | was_never(x)),
+            };
+            match lanes {
+                None => row.chunks(AT_ONCE).any(any),
+                Some(lanes) => lanes.iter().any(|&lane| any(&row[lane..=lane])),
+            }
+        }
+        Data::Record(of) if of.names().of == Of::Map => {
+            let entries = data.entries_of_maps();
+            match &*entries.of {
+                Data::Record(of) => in_lists(&Lists {
+                    spans: entries.spans.clone(),
+                    of: Rc::new(of.fields()[1].clone()),
+                }),
+                _ => false,
+            }
+        }
+        Data::Record(of) => of.fields().iter().any(|part| has_one(how, part, lanes)),
+        Data::Case(of) => of.payloads().iter().any(|(case, payload)| {
+            let is_one = |&lane: &usize| of.numbers()[lane] == *case;
+            let there: Vec<usize> = match lanes {
+                Some(lanes) => lanes.iter().copied().filter(is_one).collect(),
+                None => (0..of.numbers().len()).filter(is_one).collect(),
+            };
+            !there.is_empty() && payload.iter().any(|part| has_one(how, part, Some(&there)))
+        }),
+        Data::List(of) => in_lists(of),
+        Data::Pool(of) => in_lists(&of.values),
+        Data::Raster(of) => {
+            let mut met = HashSet::new();
+            let mut is_one = |raster: &Raster| {
+                let texels = raster.texels();
+                met.insert(std::ptr::from_ref(texels)) && has_one(how, texels, None)
+            };
+            match lanes {
+                Some(lanes) => lanes.iter().any(|&lane| is_one(&of[lane])),
+                None => of.iter().any(is_one),
+            }
+        }
+        // What lies on a device is finite: there the engine stops at any other number (#657).
+        _ => false,
+    }
+}
+
+/// So many numbers are looked at in one go.
+const AT_ONCE: usize = 1 << 12;
+
+/// The lanes that are on, where not all are.
+fn some_of(active: &[bool]) -> Option<Vec<usize>> {
+    let on = || (0..active.len()).filter(|&lane| active[lane]);
+    active.contains(&false).then(|| on().collect())
+}
+
+/// Whether every number is finite that these values have in the lanes that compute.
+pub(super) fn is_finite(data: &Data, active: &[bool]) -> bool {
+    !has_one(How::Taken, data, some_of(active).as_deref())
+}
+
+/// Whether a part lies in the lanes of a cell that was never finite there.
+pub(super) fn has_never(data: &Data, active: &[bool]) -> bool {
+    has_one(How::Filled, data, some_of(active).as_deref())
+}
+
+/// Whether one lies in any of the lanes.
+pub(super) fn lies_never(data: &Data) -> bool {
+    has_one(How::Filled, data, None)
+}
+
+/// In which of these lanes a part lies that was never finite in the cell.
+pub(super) fn lanes_with_never(data: &Data, active: &[bool]) -> Vec<bool> {
+    let lanes = active.iter().enumerate();
+    lanes
+        .map(|(lane, &on)| on && has_one(How::Filled, data, Some(&[lane])))
+        .collect()
+}
+
+/// In which lanes a cell holds nothing, as before the first time: a single number, a vector or a colour that was never
+/// finite (FINITE-12).
+pub(super) fn holds_nothing(data: &Data, lane: usize) -> bool {
+    match data {
+        Data::Float(row) => was_never(row[lane]),
+        Data::Record(of) if of.names().of == Of::Vector => {
+            of.fields().iter().any(|part| holds_nothing(part, lane))
+        }
+        _ => false,
+    }
+}
+
+/// What a cell with a guard takes of these values, where it holds the others; none where it takes them as they are.
+pub(super) fn taken(new: &Column, old: Option<&Column>) -> Result<Option<Data>, &'static str> {
+    if is_finite(&new.data, &new.active) {
+        return Ok(None);
+    }
+    let Some(old) = old else {
+        return Ok(Some(as_the_first(new.data.clone())));
+    };
+    old.bring()?;
+    let pairs = (0..new.active.len()).map(|lane| {
+        let holds = old.active.get(lane) == Some(&true);
+        (lane, holds.then_some(lane))
+    });
+    let pairs: Vec<_> = pairs.collect();
+    let taken = parted(How::Taken, &new.data, Some(&old.data), &Pairs::Of(&pairs));
+    Ok(Some(taken))
+}
+
+/// What a cell with a guard that holds nothing takes of these values.
+pub(super) fn as_the_first(new: Data) -> Data {
+    match has_one(How::Taken, &new, None) {
+        true => parted(How::Taken, &new, None, &Pairs::Alone(new.len())),
+        false => new,
+    }
+}
+
+fn as_the_first_raster(raster: Raster) -> Raster {
+    match has_one(How::Taken, raster.texels(), None) {
+        true => {
+            let texels = as_the_first(raster.texels().clone());
+            Raster::new(raster.size, Rc::new(texels))
+        }
+        false => raster,
+    }
+}
+
+/// What a name shows in the tick in which its cell takes this: that, and the new value where a part was never finite
+/// (FINITE-16, FINITE-17).
+pub(super) fn shown(held: Data, new: &Column) -> Data {
+    match has_never(&held, &new.active) {
+        true => {
+            let pairs = Pairs::AsTheyLie(held.len());
+            parted(How::Filled, &held, Some(&new.data), &pairs)
+        }
+        false => held,
+    }
+}
+
+/// These values as a start value beside a guard: the neutral value for each part that is not finite.
+pub(super) fn as_a_start(start: &Data) -> Data {
+    settled(as_the_first(start.clone()))
+}
+
+/// What a cell holds, with what the start value has there for each part that was never finite (FINITE-13), as the
+/// guard has it.
+pub(super) fn refilled(held: &Data, start: &Data) -> Data {
+    let pairs = Pairs::AsTheyLie(held.len());
+    settled(parted(How::Filled, held, Some(start), &pairs))
+}
+
+/// The same with the neutral value for each such part (FINITE-14).
+pub(super) fn settled(held: Data) -> Data {
+    match has_one(How::Settled, &held, None) {
+        true => {
+            let pairs = Pairs::Alone(held.len());
+            parted(How::Settled, &held, None, &pairs)
+        }
+        false => held,
+    }
+}
+
+impl Walk<'_, '_, '_> {
+    /// What the name of this expression shows in this tick, where a `prev` looks back at it: not what the expression
+    /// gives, but what its cell holds after the tick (FINITE-16).
+    pub(super) fn shows(
+        &mut self,
+        at @ (instance, node): Key,
+        column: Rc<Column>,
+    ) -> Result<Rc<Column>, &'static str> {
+        let Some(name) = self.scoped.shown_cell_of(node).filter(|_| self.is_guarded) else {
+            return Ok(column);
+        };
+        let held = self.cells.values.get(&(instance, name));
+        let Some(data) = taken(&column, held.map(|cell| &**cell))? else {
+            return Ok(column);
+        };
+        self.strays.insert(at);
+        Ok(Rc::new(Column {
+            data: shown(data, &column),
+            active: Rc::clone(&column.active),
+        }))
+    }
+
+    /// What the cell at this place gives where it has no start value: the neutral value for each part that was never finite
+    /// (FINITE-14).
+    pub(super) fn of_a_cell(&self, place: Key, held: &Rc<Column>) -> Rc<Column> {
+        match self.cells.partly.contains(&place) && lies_never(&held.data) {
+            true => Rc::new(Column {
+                data: settled(held.data.clone()),
+                active: Rc::clone(&held.active),
+            }),
+            false => Rc::clone(held),
+        }
+    }
+
+    /// What this start value counts as: beside a guard the neutral value for each part that is not finite (FINITE-15).
+    pub(super) fn as_the_guard_has_it(&self, start: &Column) -> Column {
+        match self.is_guarded && !is_finite(&start.data, &start.active) {
+            true => Column {
+                data: as_a_start(&start.data),
+                active: Rc::clone(&start.active),
+            },
+            false => start.clone(),
+        }
+    }
+}

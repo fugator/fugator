@@ -1,9 +1,9 @@
 //! What the names of `78-math` give that are made of other names and operators: the vectors of an angle, the
-//! edges, `fbm` over its octaves, and the operators over colours.
+//! edges, `fbm` over its octaves, and the operators over colours; and how one asks for numbers that are not finite
+//! (`98-finite`).
 //!
 //! Each is written once, over what computes its steps ([`Steps`]): columns, lane by lane, or a kernel, in
-//! which each step has a number. What is no finite number on the way stops the program where the value
-//! needs it, although it may come back into the finite numbers: `(clamp x 0.0 1.0)` of infinity is 1.0.
+//! which each step has a number.
 
 use std::convert::Infallible;
 
@@ -150,6 +150,14 @@ fn composed<S: Steps>(s: &mut S, head: Head, args: &[S::Value]) -> Result<S::Val
             let equal = s.call(Op::Equal, &[a, b])?;
             s.call(Op::Not, &[&equal])
         }
+        // FINITE-01: beside NaN nothing is equal to itself, neither a number nor the vector it stands in (NUM-17).
+        (Head::IsNan, [x]) => s.name(Head::NotEqual, &[x, x]),
+        (Head::IsFinite, [x]) => is_finite(s, x),
+        // FINITE-03.
+        (Head::Finite, [x, other]) => {
+            let is_finite = is_finite(s, x)?;
+            s.either(&is_finite, x, other)
+        }
         (Head::Smoothstep, [a, b, x]) => smooth(s, [a, b], x),
         (Head::Step, [edge, x]) => stepped(s, edge, x),
         (Head::Noise { of, seed, octaves }, [place, options @ ..]) => {
@@ -184,6 +192,12 @@ fn composed<S: Steps>(s: &mut S, head: Head, args: &[S::Value]) -> Result<S::Val
         (Head::GradientMap, [x, colours @ ..]) => between(s, x, colours),
         _ => spatial::of_poses(s, head, args),
     }
+}
+
+/// `finite?` (FINITE-02): what is taken from itself leaves zero, and NaN where it is not finite (NUM-22).
+fn is_finite<S: Steps>(s: &mut S, x: &S::Value) -> Result<S::Value, S::Stop> {
+    let nothing = s.minus(x, x)?;
+    s.call(Op::Equal, &[&nothing, &nothing])
 }
 
 /// `limit-length` (MATH-24, MATH-25).

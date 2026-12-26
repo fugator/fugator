@@ -155,8 +155,8 @@ pub(crate) fn places(parts: &[Part]) -> impl Iterator<Item = Place> {
 }
 
 /// The text of a `Float`: of the shortest numbers that read as it the nearest one, and of two as near the one
-/// with the even last digit (TEXT-09), without an exponent and with a digit on both sides of the point (TEXT-10);
-/// TEXT-11 says it of what is no number.
+/// with the even last digit (TEXT-09), without an exponent and with a digit on both sides of the point (TEXT-10).
+/// What is not finite is `inf`, `-inf` or `NaN` (TEXT-11).
 pub(crate) fn of_float(x: f32) -> String {
     if !x.is_finite() {
         return x.to_string();
@@ -193,7 +193,8 @@ fn digits_of(written: &str) -> (String, i32) {
 }
 
 /// The text of a `Float`, its exact value rounded to so many places behind the point, of two numbers as near to
-/// the one with the even last digit (TEXT-16 to TEXT-18), and without a minus before zero (TEXT-19).
+/// the one with the even last digit (TEXT-16 to TEXT-18), and without a minus before zero (TEXT-19); what is not finite
+/// as `str` writes it (TEXT-20).
 pub(crate) fn rounded(x: f32, places: usize) -> String {
     let text = format!("{x:.places$}");
     let is_zero = text.bytes().all(|c| matches!(c, b'-' | b'0' | b'.'));

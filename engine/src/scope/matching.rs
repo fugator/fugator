@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use super::{Context, Frame, Hole, NON_FINITE, Role, Step, Walk};
+use super::{Context, Frame, Hole, Role, Step, Walk};
 use crate::civil;
 use crate::leaf::{self, Kind};
 use crate::library::Generic;
@@ -269,12 +269,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         names
     }
 
-    /// What stands in a pattern and is none may be no number either (READ-20), or one that no `Float` holds.
+    /// What stands in a pattern and is none may be no number either (READ-20).
     fn leaf_of_a_pattern(&mut self, node: usize, text: &str) {
         match leaf::kind(text) {
             Kind::NoNumber if self.may_read_a_leaf(node) => self.open_at(node, part::LIBRARY),
             Kind::NoNumber => self.found("E-BLATT-01", self.line(node)),
-            Kind::Number if leaf::is_beyond_a_float(text) => self.open_at(node, NON_FINITE),
             _ => {}
         }
     }

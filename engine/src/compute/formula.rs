@@ -473,24 +473,22 @@ fn is_equal(args: &[Scalar]) -> Option<bool> {
     }
 }
 
-/// LIB-14: the first one where neither is less.
+/// LIB-14.
 fn smaller(a: Scalar, b: Scalar) -> Option<Scalar> {
-    let takes_b = match (a, b) {
-        (Scalar::Int(a), Scalar::Int(b)) => b < a,
-        (Scalar::Float(a), Scalar::Float(b)) => b < a,
-        _ => return None,
-    };
-    Some(if takes_b { b } else { a })
+    match (a, b) {
+        (Scalar::Int(a), Scalar::Int(b)) => Some(Scalar::Int(a.min(b))),
+        (Scalar::Float(a), Scalar::Float(b)) => Some(Scalar::Float(arithmetic::smaller(a, b))),
+        _ => None,
+    }
 }
 
-/// LIB-15: the first one where neither is less.
+/// LIB-15.
 fn larger(a: Scalar, b: Scalar) -> Option<Scalar> {
-    let takes_b = match (a, b) {
-        (Scalar::Int(a), Scalar::Int(b)) => a < b,
-        (Scalar::Float(a), Scalar::Float(b)) => a < b,
-        _ => return None,
-    };
-    Some(if takes_b { b } else { a })
+    match (a, b) {
+        (Scalar::Int(a), Scalar::Int(b)) => Some(Scalar::Int(a.max(b))),
+        (Scalar::Float(a), Scalar::Float(b)) => Some(Scalar::Float(arithmetic::larger(a, b))),
+        _ => None,
+    }
 }
 
 /// The names over one `Float`, and those over two.

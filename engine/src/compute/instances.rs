@@ -593,7 +593,7 @@ impl<'t> Walk<'t, '_, '_> {
                 callee
             }
         };
-        self.give(callee, given);
+        self.give(callee, given)?;
         Ok(callee)
     }
 
@@ -619,18 +619,25 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// Gives an instance the values of its parameters.
-    pub(super) fn give(&mut self, callee: usize, given: Vec<impl Into<Rc<Column>>>) {
-        let params = self.params(self.frames[&callee].base);
-        let frame = self.frames.get_mut(&callee).expect("it computes");
-        for (column, &param) in given.into_iter().zip(&*params) {
-            let column: Rc<Column> = column.into();
+    pub(super) fn give(
+        &mut self,
+        callee: usize,
+        given: Vec<impl Into<Rc<Column>>>,
+    ) -> Result<(), &'static str> {
+        let params = self.params(self.frames[&callee].base).into_owned();
+        let is_stateless = self.frames[&callee].stateless;
+        for (column, param) in given.into_iter().zip(params) {
+            let mut column: Rc<Column> = column.into();
             // The cell of a parameter belongs to the instance and runs with it (DEFOP-03), that of
             // a binder of a `for-each` to the element (EACH-13).
-            if let Some(name) = self.scoped.cell_of(param).filter(|_| !frame.stateless) {
-                self.written.push(((callee, name), Rc::clone(&column)));
+            if let Some(name) = self.scoped.cell_of(param).filter(|_| !is_stateless) {
+                column = self.shows((callee, param), column)?;
+                self.write((callee, name), Rc::clone(&column));
             }
+            let frame = self.frames.get_mut(&callee).expect("it computes");
             frame.set(param, column);
         }
+        Ok(())
     }
 
     /// The value of a default, which stands in no instance and is a literal (DEFOP-30); none for any

@@ -147,7 +147,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// that is no number, or a form other than one of a size.
     fn holds_a_finding_of_its_own(&self, size: usize) -> bool {
         (size..self.tree.end(size)).any(|node| match self.leaf(node) {
-            Some(text) => leaf::kind(text) == Kind::NoNumber || leaf::is_beyond_a_float(text),
+            Some(text) => leaf::kind(text) == Kind::NoNumber,
             None => {
                 let is_a_list = matches!(
                     &self.tree.nodes()[node].item,

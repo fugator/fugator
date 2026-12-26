@@ -48,8 +48,13 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.found("E-ZUSTAND-02", self.line(node));
         }
         let looked = self.looks_back_at(target, context);
-        if matches!(looked, Target::Expression(_)) {
-            self.found("W-ZUSTAND-03", self.line(node));
+        match looked {
+            Target::Name(used) => {
+                let binding = self.out.uses[used].binding;
+                self.out.bindings[binding].shows_its_cell = true;
+            }
+            Target::Expression(_) => self.found("W-ZUSTAND-03", self.line(node)),
+            Target::Unsaid(_) => {}
         }
         if let Target::Unsaid(leaf) = looked
             && self.leaf(leaf).and_then(name_before).is_some()

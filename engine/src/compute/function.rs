@@ -119,7 +119,7 @@ impl Walk<'_, '_, '_> {
             let defaults = self.defaults_of(functions[first].origin.node, &lanes);
             let given = given.iter().map(|column| Column::in_lanes(column, &mask));
             let given = given.chain(defaults.into_iter().map(Rc::new));
-            self.give(callee, given.collect::<Vec<_>>());
+            self.give(callee, given.collect::<Vec<_>>())?;
         }
         self.applied.insert(at, parts);
         Ok(())

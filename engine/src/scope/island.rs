@@ -4,7 +4,7 @@
 //! The model is not determined at a word of the head that another package brings (ISLAND-12) and at
 //! the display clock with `:replicate :exact`.
 
-use super::{Context, Frame, NON_FINITE, Role, Step, Walk};
+use super::{Context, Frame, Role, Step, Walk};
 use crate::island::{Clock, Island, MAX_DT, SECOND};
 use crate::leaf::{self, Kind};
 use crate::part::ISLAND_RASTERS;
@@ -29,7 +29,7 @@ const WORDS: [(&str, Option<&str>); 15] = [
     (":max-dt", None),
     (":on-overrun", Some("overrun")),
     (":max-catchup", Some("overrun")),
-    (":nan-guard", Some("non-finite")),
+    (":nan-guard", None),
     (":phase", Some("phase")),
     (":size", Some(ISLAND_RASTERS)),
     (":runs-on", Some(CLUSTER)),
@@ -104,6 +104,7 @@ impl Walk<'_, '_> {
             longest,
             boxes,
             resume: of(":resume"),
+            guard: of(":nan-guard"),
             size: of(":size"),
             inputs: entries(":in", &[":from", ":init", ":read", ":offset", ":on"])?,
             outputs: entries(":out", &[":init", ":to"])?,
@@ -129,10 +130,6 @@ impl Walk<'_, '_> {
             return (seconds > 0).then(|| time::of_int(seconds).into());
         }
         let seconds: f32 = text.parse().expect("a number with a point");
-        if seconds.is_infinite() {
-            self.unstated_at(node, NON_FINITE);
-            return Some(MAX_DT);
-        }
         (seconds > 0.0).then(|| time::of_float(seconds).into())
     }
 

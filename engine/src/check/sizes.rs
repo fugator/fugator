@@ -4,8 +4,8 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use super::Checker;
 use super::types::{Name, Type, Types};
-use super::{Checker, NON_FINITE};
 use crate::leaf::{self, Kind};
 use crate::part::ISLAND_RASTERS;
 use crate::read::Tree;
@@ -67,8 +67,7 @@ impl Checker<'_, '_> {
     }
 
     /// RASTER-22, RASTER-26, RASTER-79: rasters that are lifted together and whose sizes the text shows to
-    /// differ, by their dimensions or by a number. A number that no `Float` holds is none (NUM-10):
-    /// what differs from it no rule says, and the model gives no finding of the program there.
+    /// differ, by their dimensions or by a number.
     fn sizes_that_differ(&mut self) {
         let mut sites: Vec<usize> = self.lifts.iter().copied().collect();
         sites.sort_unstable();
@@ -82,14 +81,7 @@ impl Checker<'_, '_> {
             let sizes: Vec<usize> = sizes
                 .filter_map(|&raster| self.source_of(raster, &mut sources))
                 .collect();
-            let differ = dimensions.any(|of| Some(of) != first)
-                || match self.differ(&sizes) {
-                    Ok(differ) => differ,
-                    Err(NoFloat) => {
-                        self.unstated.get_or_insert(NON_FINITE);
-                        return;
-                    }
-                };
+            let differ = dimensions.any(|of| Some(of) != first) || self.differ(&sizes);
             if differ {
                 self.found_there("E-GROESSE-01", self.line(id));
             }
@@ -145,21 +137,20 @@ impl Checker<'_, '_> {
 
     /// Whether two of these `(rel k)`, two of these `(vox x y z)` or two of these `(pixels x y)` have different
     /// numbers at the same place in the text.
-    fn differ(&self, sizes: &[usize]) -> Result<bool, NoFloat> {
+    fn differ(&self, sizes: &[usize]) -> bool {
         let mut numbers: HashMap<(Option<&str>, usize), String> = HashMap::new();
         for &size in sizes {
             for (at, &side) in self.args(size).iter().enumerate() {
                 let Some(number) = self.tree.leaf(side).and_then(value_of) else {
                     continue;
                 };
-                let number = number?;
                 let place = (self.tree.head(size), at);
                 if *numbers.entry(place).or_insert_with(|| number.clone()) != number {
-                    return Ok(true);
+                    return true;
                 }
             }
         }
-        Ok(false)
+        false
     }
 
     /// RASTER-28: a value on the GPU, or a pool there, as an argument of `rel`, `vox` or `pixels`.
@@ -335,21 +326,15 @@ impl Checker<'_, '_> {
     }
 }
 
-/// A number with a point beyond the finite ones (NUM-10).
-struct NoFloat;
-
 /// The value of a number as it is written, in full: 1 and 1.0 are the same, and so are two numbers
 /// with a point that are one Float (NUM-08 to NUM-10). None for anything else.
-fn value_of(text: &str) -> Option<Result<String, NoFloat>> {
+fn value_of(text: &str) -> Option<String> {
     if leaf::kind(text) != Kind::Number {
         return None;
     }
     let digits = text.strip_prefix('-').unwrap_or(text);
     let value = if text.contains('.') {
         let value: f32 = digits.parse().ok()?;
-        if !value.is_finite() {
-            return Some(Err(NoFloat));
-        }
         if value.fract() == 0.0 {
             format!("{value:.0}")
         } else {
@@ -358,11 +343,11 @@ fn value_of(text: &str) -> Option<Result<String, NoFloat>> {
     } else {
         digits.trim_start_matches('0').to_string()
     };
-    Some(Ok(match value.as_str() {
+    Some(match value.as_str() {
         "" | "0" => "0".to_string(),
         _ if digits.len() < text.len() => format!("-{value}"),
         _ => value,
-    }))
+    })
 }
 
 /// What the text shows as the value here: the literal, through a name that a `let` binds, in each branch and as

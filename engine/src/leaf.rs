@@ -99,11 +99,6 @@ pub fn kind(text: &str) -> Kind {
     }
 }
 
-/// Whether a number is one that no `Float` holds. One without a point is a `Float` only by its type (NUM-10).
-pub(crate) fn is_beyond_a_float(text: &str) -> bool {
-    text.contains('.') && !text.parse::<f32>().is_ok_and(f32::is_finite)
-}
-
 /// Whether a leaf is a value by itself, whatever stands around it: a number, a truth value, a string
 /// a time of day, a day or a keyword.
 pub(crate) fn is_value(text: &str) -> bool {

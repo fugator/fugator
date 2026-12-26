@@ -516,15 +516,12 @@ impl<'t> Walk<'t, '_, '_> {
         if self.written.len() > written || self.read_back.len() > read_back {
             let gone = self.cells.within(callee, ended);
             let kept = self.written.split_off(written);
-            let kept = kept
-                .into_iter()
-                .filter_map(|((instance, place), mut column)| {
-                    if let Some(gone) = gone.get(&instance) {
-                        off(Rc::make_mut(&mut column).lanes_mut(), gone);
-                    }
-                    let is_any = column.active.contains(&true);
-                    is_any.then_some(((instance, place), column))
-                });
+            let kept = kept.into_iter().filter_map(|mut of| {
+                if let Some(gone) = gone.get(&of.place.0) {
+                    off(Rc::make_mut(&mut of.column).lanes_mut(), gone);
+                }
+                of.column.active.contains(&true).then_some(of)
+            });
             self.written.extend(kept);
             let mut kept = self.read_back.split_off(read_back);
             kept.retain_mut(|of| of.without(&gone));

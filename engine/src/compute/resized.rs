@@ -14,6 +14,7 @@ use super::lifted::one_of;
 use super::raster::AT_ONCE;
 use super::reading::{Corner, each_float, filtered};
 use super::swap::{GPU_STATE, Lasting};
+use super::taken::{as_the_first, lies_never};
 use crate::column::{Column, Data, Extent, Identity, Lists, Piece, Raster};
 use crate::part::FAULT;
 use crate::reading::{Edge, between, texel, under};
@@ -209,7 +210,7 @@ impl Walk<'_, '_, '_> {
             let there = lanes.as_ref().map_or(lane, |lanes| lanes[lane]);
             others[lane] = self.after_a_swap((*at, there), path, (&held.data, lane), begun)?;
         }
-        held.data = with_these(&held.data, &others);
+        held.data = self.anew(with_these(&held.data, &others));
         Ok(())
     }
 
@@ -258,12 +259,20 @@ impl Walk<'_, '_, '_> {
                 held => self.after_a_swap((at, lane), "", (held, lane), begun)?,
             };
         }
+        others.resize(self.cells.values[&at].active.len(), None);
+        let anew = self.anew(with_these(&held, &others));
         let cell = self.cells.values.get_mut(&at).expect("it holds one");
         let cell = Rc::make_mut(cell);
-        let lanes = cell.active.len();
-        others.resize(lanes, None);
-        cell.data = with_these(&held, &others);
+        cell.data = anew;
         Ok(())
+    }
+
+    /// What was in a cell and has another size now, as a new cell takes it.
+    fn anew(&self, data: Data) -> Data {
+        match self.is_guarded {
+            true => as_the_first(data),
+            false => data,
+        }
     }
 
     /// The same for an `added` or a `removed` that compares these elements with those of now.
@@ -372,8 +381,7 @@ impl Walk<'_, '_, '_> {
         }
     }
 
-    /// The raster in this size: each texel reads the old one at its place `p.uv` with `:clamp`, a `Float` with the
-    /// filter if it is `Filtered`, and anything else the texel that lies there (RASTER-58, RASTER-71).
+    /// The raster in this size.
     fn converted(
         &mut self,
         raster: &Raster,
@@ -383,35 +391,57 @@ impl Walk<'_, '_, '_> {
         self.count(size)?;
         let old = raster.texels();
         old.bring()?;
-        let count = size.texels() as usize;
-        self.more_texels(old.size(), count)?;
-        let sides = size.sides();
-        let mut parts = Vec::new();
-        for first in (0..count).step_by(AT_ONCE) {
-            let part = first..count.min(first + AT_ONCE);
-            let (mut at, mut corners) = (Vec::new(), Vec::new());
-            for mut k in part.clone() {
-                let (mut nearest, mut corner) = ([0; 3], Corner::default());
-                for (d, &side) in sides.iter().enumerate() {
-                    let u = middle((k % side as usize) as u32, side);
-                    k /= side as usize;
-                    nearest[d] = under(u, raster.size.sides()[d]);
-                    (corner.0[d], corner.1[d]) = between(u, raster.size.sides()[d]);
-                }
-                at.push(texel(nearest, raster.size.sides(), Edge::Clamp));
-                corners.push(corner);
-            }
-            let texels = vec![old; part.len()];
-            parts.push(match how {
-                How::Filtered => {
-                    let mixed = |lane: usize, texels: &[f32]| {
-                        filtered(raster, texels, corners[lane], Edge::Clamp)
-                    };
-                    each_float(&texels, &at, &mixed)
-                }
-                _ => Data::texels_at(&texels, &at),
-            });
-        }
-        Ok(Raster::held(size, one_of(parts)))
+        self.more_texels(old.size(), size.texels() as usize)?;
+        Ok(in_a_cell(raster, size, how))
     }
+}
+
+/// The raster of a cell in this size. A part that was never finite there is no number, and what is mixed with it was
+/// not finite either.
+fn in_a_cell(raster: &Raster, size: Extent, how: How) -> Raster {
+    let anew = convert(raster, size, how);
+    match lies_never(raster.texels()) {
+        true => Raster::new(size, Rc::new(as_the_first(anew.texels().clone()))),
+        false => anew,
+    }
+}
+
+/// The raster in this size as a `prev` reads it (RASTER-58).
+pub(super) fn in_size(raster: &Raster, size: Extent) -> Raster {
+    in_a_cell(raster, size, How::Filtered)
+}
+
+/// The raster in this size: each texel reads the old one at its place `p.uv` with `:clamp`, a `Float` with the
+/// filter if it is `Filtered`, and anything else the texel that lies there (RASTER-58, RASTER-71).
+fn convert(raster: &Raster, size: Extent, how: How) -> Raster {
+    let old = raster.texels();
+    let count = size.texels() as usize;
+    let sides = size.sides();
+    let mut parts = Vec::new();
+    for first in (0..count).step_by(AT_ONCE) {
+        let part = first..count.min(first + AT_ONCE);
+        let (mut at, mut corners) = (Vec::new(), Vec::new());
+        for mut k in part.clone() {
+            let (mut nearest, mut corner) = ([0; 3], Corner::default());
+            for (d, &side) in sides.iter().enumerate() {
+                let u = middle((k % side as usize) as u32, side);
+                k /= side as usize;
+                nearest[d] = under(u, raster.size.sides()[d]);
+                (corner.0[d], corner.1[d]) = between(u, raster.size.sides()[d]);
+            }
+            at.push(texel(nearest, raster.size.sides(), Edge::Clamp));
+            corners.push(corner);
+        }
+        let texels = vec![old; part.len()];
+        parts.push(match how {
+            How::Filtered => {
+                let mixed = |lane: usize, texels: &[f32]| {
+                    filtered(raster, texels, corners[lane], Edge::Clamp)
+                };
+                each_float(&texels, &at, &mixed)
+            }
+            _ => Data::texels_at(&texels, &at),
+        });
+    }
+    Raster::held(size, one_of(parts))
 }

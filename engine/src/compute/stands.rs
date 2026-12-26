@@ -569,7 +569,7 @@ impl Walk<'_, '_, '_> {
     ) -> Option<Stood> {
         let (instance, id) = at;
         let value = Rc::clone(self.frames[&instance].shared(id)?);
-        if open.moves || !can_stand(&value.data) {
+        if open.moves || !can_stand(&value.data) || self.strays.contains(&at) {
             return None;
         }
         for of in &mut open.of_the_tick {

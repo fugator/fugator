@@ -140,14 +140,15 @@ impl<'a> Walk<'_, 'a> {
     }
 
     /// What is wrong in the head of an island that is written as one, each with the island and the line: another
-    /// word after `:resume` than `true` or `false` (STORE-25), and an `:offset` that does not belong to an
-    /// input (PORT-23).
+    /// word after `:resume` or `:nan-guard` than `true` or `false` (STORE-25, ISLAND-44), and an `:offset` that does not
+    /// belong to an input (PORT-23).
     fn faults_of_heads(&self) -> Vec<(usize, u32)> {
         let mut faults = Vec::new();
         for island in &self.out.outside.islands {
-            let resume = island.resume.map(|word| self.leaf(word));
-            if resume.is_some_and(|word| !matches!(word, Some("true" | "false"))) {
-                faults.push((island.node, self.line(island.node)));
+            for word in [island.resume, island.guard].into_iter().flatten() {
+                if !matches!(self.leaf(word), Some("true" | "false")) {
+                    faults.push((island.node, self.line(island.node)));
+                }
             }
             for entry in &island.inputs {
                 let source = entry.from.and_then(|from| self.leaf(from));

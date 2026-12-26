@@ -226,16 +226,11 @@ impl<const N: usize> Registers<N> {
                     Op::Subtract => both(to, a, &all[of(1)], |a, b| a - b),
                     Op::Multiply => both(to, a, &all[of(1)], |a, b| a * b),
                     Op::Divide => both(to, a, &all[of(1)], |a, b| a / b),
-                    // The first one where neither is less (LIB-14, LIB-15).
-                    Op::Library(Head::Min) => {
-                        both(to, a, &all[of(1)], |a, b| if b < a { b } else { a });
-                    }
-                    Op::Library(Head::Max) => {
-                        both(to, a, &all[of(1)], |a, b| if a < b { b } else { a });
-                    }
+                    Op::Library(Head::Min) => both(to, a, &all[of(1)], arithmetic::smaller),
+                    Op::Library(Head::Max) => both(to, a, &all[of(1)], arithmetic::larger),
                     Op::Library(Head::Clamp) => {
-                        both(to, a, &all[of(1)], |a, b| if a < b { b } else { a });
-                        over(to, &all[of(2)], |a, b| if b < a { b } else { a });
+                        both(to, a, &all[of(1)], arithmetic::larger);
+                        over(to, &all[of(2)], arithmetic::smaller);
                     }
                     Op::Library(Head::Abs) => each(to, a, f32::abs),
                     Op::Library(Head::Sqrt) => each(to, a, f32::sqrt),

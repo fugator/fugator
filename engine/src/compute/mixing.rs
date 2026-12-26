@@ -709,7 +709,7 @@ impl Walk<'_, '_, '_> {
             };
             let callee = self.make(at, callee, lanes.len())?;
             let given = [a, b, &now.share.data].map(|of| Column::new(of.clone(), lanes.to_vec()));
-            self.give(callee, given.to_vec());
+            self.give(callee, given.to_vec())?;
             callees.push(callee);
         }
         if over.is_some() {

@@ -1,4 +1,4 @@
-//! The numbers in a Control (`72-sources`, SRC-12, SRC-13, SRC-17): the checker computes them.
+//! The numbers in a Control (`72-sources`, SRC-12, SRC-13, SRC-17, SRC-34): the checker computes them.
 //!
 //! It does so where the declaration has no finding of its types beside the definitions alone: whatever
 //! else is wrong in the program or keeps the checker from an answer does not matter there, not even in
@@ -9,7 +9,7 @@ use std::ops::Range;
 
 use super::result::alone;
 use super::types::{FLOAT, INT, Types};
-use super::{Checked, Checker, NON_FINITE};
+use super::{Checked, Checker};
 use crate::Finding;
 use crate::leaf::{self, Kind};
 use crate::module::Modules;
@@ -272,11 +272,7 @@ fn codes_of_numbers(
     };
     let mut computed = HashMap::new();
     for node in control.computed() {
-        let of = value(node).map_err(|reason| match reason {
-            NON_FINITE => Stop::Open(reason),
-            _ => Stop::Unstated(reason),
-        });
-        computed.insert(node, of?);
+        computed.insert(node, value(node).map_err(Stop::Unstated)?);
     }
     let of = |node: usize| &computed[&node];
     let bounds = control

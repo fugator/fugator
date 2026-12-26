@@ -1677,9 +1677,6 @@ impl<'t, 'a> Checker<'t, 'a> {
         for &(id, of) in &literals {
             let text = self.tree.leaf(id).expect("a literal is a leaf");
             match self.types.now(of) {
-                FLOAT if !text.parse::<f32>().is_ok_and(f32::is_finite) => {
-                    self.leave_open_at(id, NON_FINITE); // NUM-10
-                }
                 INT if text.parse::<i32>().is_err() => {
                     self.report("E-TYP-09", self.line(id)); // NUM-19
                 }

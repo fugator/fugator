@@ -12,10 +12,6 @@ use crate::civil::Civil;
 use crate::island::SECOND;
 use crate::scope::Declared;
 
-/// The reason to stop where `tick-rate` is no number of binary32: a `Float` is one (NUM-02), and the
-/// model shows more digits there (ISLAND-30).
-pub(crate) const RATE: &str = "tick-rate beyond binary32";
-
 /// The reason to stop where more time has gone by than a `Duration` holds.
 pub(crate) const LONG: &str = "longer times than the engine counts";
 
@@ -167,12 +163,15 @@ pub(crate) fn bounded(units: i128) -> i64 {
 }
 
 /// So many seconds as the nearest whole number of units, at a tie the even one (TIME-11), outside
-/// the range of a `Duration` the nearer bound (LIB-25). The number is finite.
+/// the range of a `Duration` the nearer bound (LIB-25); NaN is 0 (LIB-26).
 pub(crate) fn of_float(seconds: f32) -> i64 {
+    if seconds.is_nan() {
+        return 0;
+    }
     let (whole, exponent) = parts(seconds);
     let units = whole * SECOND;
     let units = match exponent {
-        // From here on every `Float` lies outside the range.
+        // From here on every `Float` lies outside the range, infinity among them.
         64.. => i128::from(i64::MAX) + 1,
         0.. => units << exponent,
         // Less than half a unit.
@@ -214,12 +213,12 @@ pub(crate) fn part_of(part: i128, whole: i128) -> f32 {
     nearest(part.unsigned_abs(), whole.unsigned_abs())
 }
 
-/// How many ticks of this length a second has (ISLAND-30), none where that is no number of binary32.
-pub(crate) fn rate(tick_dt: i128) -> Option<f32> {
-    // Both are far below 2^53 or, after a long wait, the rate is as near as binary64 gets.
-    let rate = SECOND as f64 / tick_dt as f64;
-    let narrow = rate as f32;
-    (f64::from(narrow) == rate).then_some(narrow)
+/// How many ticks of this length a second has, rounded once (ISLAND-30); without a length infinitely many.
+pub(crate) fn rate(tick_dt: i128) -> f32 {
+    match tick_dt {
+        0 => f32::INFINITY,
+        _ => part_of(SECOND, tick_dt),
+    }
 }
 
 #[cfg(test)]

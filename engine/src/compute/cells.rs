@@ -21,6 +21,7 @@ use super::readback::Held;
 use super::renew::OUTERMOST;
 use super::resized::Unread;
 use super::stands::{Restless, Stood};
+use super::taken::holds_nothing;
 use crate::Value;
 use crate::column::{Column, Data, Names};
 use crate::identity::Id;
@@ -321,6 +322,8 @@ pub(crate) struct Cells {
     pub(super) forced: BTreeMap<Key, Vec<bool>>,
     /// The highest generation of a place of a pool that fell away with a swap (SWAP-31).
     pub(super) dropped: u32,
+    /// The cells in which a part may lie that was never finite there ([`super::taken`]).
+    pub(super) partly: BTreeSet<Key>,
     /// The rasters in the cells whose size the last swap changed, as long as they are anywhere (SWAP-64).
     pub(super) unread: BTreeMap<Key, Vec<Unread>>,
     /// All cells in which it changed the size of one.
@@ -642,6 +645,18 @@ impl Cells {
             .enumerate()
             .map(|(lane, &a)| a && cell.is_some_and(|c| c.active[lane]))
             .collect()
+    }
+
+    /// The same, but a cell also holds nothing where what it was given was never finite as a whole (FINITE-12).
+    pub(super) fn holds_a_value(&self, place: Key, active: &[bool]) -> Vec<bool> {
+        let mut held = self.held(place, active);
+        if self.partly.contains(&place) {
+            let data = &self.values[&place].data;
+            for (lane, held) in held.iter_mut().enumerate() {
+                *held &= !(*held && holds_nothing(data, lane));
+            }
+        }
+        held
     }
 
     /// Takes away, in the lanes where `lanes` holds, the state of this instance whose place lies

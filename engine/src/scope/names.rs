@@ -265,6 +265,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 reads: expression,
                 form: node,
                 looked: false,
+                shows_its_cell: false,
             });
             contexts[pair].owner = Some(binding);
             names.push(binding);

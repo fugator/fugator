@@ -11,7 +11,7 @@ use super::{Walk, over, put};
 use crate::column::{Column, Data, Mask};
 use crate::island::SECOND;
 use crate::op::Op;
-use crate::time::{self, LONG, Moment, RATE, Timed};
+use crate::time::{self, LONG, Moment, Timed};
 
 impl Walk<'_, '_, '_> {
     /// The innermost `every-when` in whose body a node stands, with its instance: in its own code
@@ -95,8 +95,8 @@ fn of_a_length(moment: Moment, length: &[i128], active: &[bool]) -> Result<Data,
     let of = lanes.map(|(&length, &active)| if active { length } else { SECOND });
     Ok(match moment {
         Moment::TickRate => {
-            let rates = of.map(|length| time::rate(length).ok_or(RATE));
-            Data::Float(rates.collect::<Result<_, _>>()?)
+            let rates = of.map(time::rate);
+            Data::Float(rates.collect())
         }
         _ => {
             let lengths = of.map(|length| i64::try_from(length).map_err(|_| LONG));

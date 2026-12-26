@@ -103,13 +103,11 @@ fn length(v: &[Data]) -> Row<f32> {
     }
 }
 
-/// Each component divided by the length (LIB-39). Where that is not finite, no component is: the quotient
-/// alone would come back into the finite numbers, and no rule says what the program gives.
+/// Each component divided by the length (LIB-39).
 fn normalized(v: &[Data]) -> Vec<Data> {
     let length = length(v);
-    let divided = |x: f32, n: f32| if n.is_finite() { x / n } else { f32::NAN };
     let components = v.iter().map(|component| match component {
-        Data::Float(values) => Data::Float(zip(values, &length, divided)),
+        Data::Float(values) => Data::Float(zip(values, &length, |x, n| x / n)),
         _ => unreachable!("the checker gives normalize only vectors of Float"),
     });
     components.collect()
@@ -270,16 +268,18 @@ mod tests {
         }
     }
 
-    /// LIB-39: a length beyond the finite numbers leaves no component that is one, or the engine would give
-    /// a value where the model gives none.
+    /// LIB-39 with NUM-22: each component is divided for itself, so a vector of zeros has NaN in each, and one whose
+    /// length leaves the finite numbers zeros.
     #[test]
-    fn no_vector_without_a_finite_length_has_a_direction() {
-        for x in [1.0e30, 0.0] {
+    fn a_vector_without_a_finite_length_is_divided_as_well() {
+        let components = |x: f32| {
             let v = vector(&[[x; LANES], [0.0; LANES]]);
-            for component in over_all(Head::Normalize, &[&v], LANES).fields() {
-                assert!(values(component).iter().all(|x| !x.is_finite()));
-            }
-        }
+            let direction = over_all(Head::Normalize, &[&v], LANES);
+            let parts = direction.fields().iter().map(values);
+            parts.map(<[f32]>::to_vec).collect::<Vec<_>>()
+        };
+        assert!(components(0.0).concat().iter().all(|x| x.is_nan()));
+        assert!(components(1.0e30).concat().iter().all(|x| *x == 0.0));
     }
 
     /// POSE-01: it stands upright on both, and the other way round it is its negative.

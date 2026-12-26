@@ -217,6 +217,20 @@ impl Record {
 }
 
 impl Cases {
+    pub(crate) fn names(&self) -> &Rc<Names> {
+        &self.names
+    }
+
+    /// The number of the case in each lane.
+    pub(crate) fn numbers(&self) -> &[usize] {
+        &self.case
+    }
+
+    /// For each case that a lane has, by its number, its payload.
+    pub(crate) fn payloads(&self) -> &[(usize, Vec<Data>)] {
+        &self.payloads
+    }
+
     fn payload(&self, case: usize) -> Option<&Vec<Data>> {
         let mut payloads = self.payloads.iter();
         payloads
@@ -419,7 +433,7 @@ pub(crate) fn one_after_the_other(lengths: impl IntoIterator<Item = usize>) -> V
 }
 
 /// The entries of a row that lie in these parts of it, each once and in their order.
-fn covered(spans: impl Iterator<Item = Span>) -> Vec<usize> {
+pub(crate) fn covered(spans: impl Iterator<Item = Span>) -> Vec<usize> {
     let mut spans: Vec<Span> = spans.collect();
     spans.sort_unstable();
     let (mut out, mut end) = (Vec::new(), 0);
