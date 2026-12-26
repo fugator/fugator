@@ -2270,9 +2270,11 @@ DEFINE.append(define_defops)
 
 @functools.lru_cache(maxsize=32)
 def types_in(trees):
-    """For the run: the type of each expression, by its place, as show_type writes it."""
+    """For the run: the type of each expression, by its place, as show_type writes it; a number that a hole leaves open is
+    an Int or a Float there (TYPE-39)."""
     t = typing(facts_of(trees))
-    return {path: show_type(typ) for path, typ in t.types.items()} | dict.fromkeys(t.facts.notes.get('floats-there', ()), 'Float')
+    return ({path: show_type(typ) for path, typ in t.types.items()} | {node.path: 'Int' for node, v in t.literals if resolved(v) == ANY}
+            | dict.fromkeys(t.facts.notes.get('floats-there', ()), 'Float'))
 
 
 TYPED.append(types_in)

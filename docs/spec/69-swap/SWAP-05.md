@@ -136,6 +136,16 @@ Ebenso, wenn der Swap den Typ des Parameters ändert und die 1 damit ein `Float`
 (let [k 10 j 1] (- (zaehl j 1) (zaehl k 1)))
 ```
 
+Ein Loch ist kein Literal, also ist die Form mit `_` hier eine andere als die beiden davor. Unverändert ist nur die mit 10 und 1, und die Zahlen neben dem Loch sind im Lauf `Int` ([[TYPE-39]]) wie zuvor:
+
+```fuga clean value=[10|0],[1|0],[0|1],[0|1] unfinished=6
+(let [n (+ (prev n 0) 1)]
+  (list (if (< 0 n) (if (entered?) 10 1) 0) (if (< 5 n) (if (entered?) 20 2) 0)))
+;; === swap 2
+(let [n (+ (prev n 0) 1)]
+  (list (if (< 5 n) (if (entered?) 20 _) 0) (if (< 0 n) (if (entered?) 10 1) 0)))
+```
+
 ## Modell
 
 `assigned` führt die Schritte einer Zuordnung aus, für Instanzen ([[SWAP-04]]) wie für Formen ([[SWAP-19]]): In jedem Schritt findet, was auf beiden Seiten denselben Schlüssel hat, einander, der Reihe nach oder nur, wo es auf jeder Seite genau eines ist. `by_text` gibt die Schritte für das, was sonst nur eine Nummer unterscheidet: erst der unveränderte Aufruf, dann die Reihenfolge, beides zuerst unter dem, was in derselben Form steht ([[SWAP-20]]). `texts_of` sagt, welche Aufrufe unverändert sind. Zwei Literale vergleicht es, wo sie am selben Platz zweier Formen stehen, die bis auf ihre Literale gleich sind. Ist an diesem Platz nicht klar, ob sie zählen, gibt es eine Lesart für jede Möglichkeit, und `mated` ordnet nur zu, wo alle Lesarten dasselbe ergeben.
@@ -160,7 +170,7 @@ def parted(node):
     if isinstance(node, Seq):
         parts = [parted(n) for n in node.items]
         return (node.open, tuple(form for form, _ in parts)), [x for _, xs in parts for x in xs]
-    return ('_', [node]) if is_literal(node) else (ending(node.text) or node.text, [])     # SWAP-53
+    return ('', [node]) if is_literal(node) else (ending(node.text) or node.text, [])     # SWAP-53
 
 
 def texts_of(xs, ys, p):
