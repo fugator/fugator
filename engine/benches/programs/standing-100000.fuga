@@ -1,0 +1,2 @@
+;; A `for-each` over 100000 elements in which nothing changes from tick to tick.
+(sum (for-each [x (range 100000)] (mod (* x 7) 1000)))
