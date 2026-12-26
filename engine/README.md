@@ -437,7 +437,6 @@ the devices say themselves which one it is, as `device`. The reasons are:
 - `hint for a swap` (#827): what a `Moved` or a `Keep` tells a swap (SWAP-35 to SWAP-52, SWAP-56, SWAP-67);
 - `a hold-when at a swap` (#827): a swap that puts one `hold-when` or `try` with `:hold` around another, or takes it
   away (SWAP-53);
-- `fn-flow` (#798): a function that comes out of a form over a collection;
 - `tick-rate beyond binary32` (#452): the reciprocal of ISLAND-30 is no number a `Float` can hold (NUM-02),
   as at `:tick 165`, and the model gives it in 64 bits;
 - `fault of the model` (#796): the model says something else than a rule. The issue names the faults, each with the
@@ -455,7 +454,9 @@ the devices say themselves which one it is, as `device`. The reasons are:
   several modules where a port is called `module` or `use`. So it is at a type variable with the name of an own type
   (REC-13, #752); at a name of a module of the library under a `count`, and at a `merge` where a number
   without a point stands beside a `Float` (MOD-23, NUM-08, #786); at a `hash` of a pair of which only a call says the
-  type (#727); and at two holes of which nothing fixes the type, in a program without a name (TYPE-35, #837). It is so
+  type (#727); where one call hands an operator a list without a fixed length that comes into a GPU body, and another
+  one a list from a method, as what the model says hangs on the order of the two (GPU-41, #882); and at two holes of
+  which nothing fixes the type, in a program without a name (TYPE-35, #837). It is so
   at a method with a further type variable that stands for the type of another instance, which the model takes, too
   (IFACE-11, #784); at a `defop` that calls itself and has a `random` or a `new-id`, or an instance to choose that is
   another one deeper down, as the model computes each call where the outermost one stands (RAND-02, IFACE-11, #794);
