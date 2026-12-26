@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::types::{FLOAT, INT, Name, Type, Types};
-use super::{Checked, Checker, Compared, SIGNATURES, Typed, sources};
+use super::{Checked, Checker, Compared, Fault, SIGNATURES, Typed, sources};
 use crate::Finding;
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
@@ -58,21 +58,17 @@ fn first(tree: &Tree<'_>, scoped: &Scoped) -> First {
     checker.finish();
     let counts = checker.what_counts();
     let outputs = checker.types_of_outputs();
-    let is_order_felt = checker.is_order_felt;
+    let mut felt = checker.felt.clone();
     let mut checked = checker.checked(&outputs);
-    if is_order_felt {
-        let hasty = Checker {
-            tries_first: true,
-            ..Checker::new(tree, scoped, None, Types::new(), HashMap::new())
-        };
-        beside_the_model(hasty, &counts, &mut checked);
-    }
     if in_bodies(scoped) {
-        let blind = Checker {
-            is_blind: true,
+        felt.insert(Fault::Blind);
+    }
+    for fault in felt {
+        let with_it = Checker {
+            fault: Some(fault),
             ..Checker::new(tree, scoped, None, Types::new(), HashMap::new())
         };
-        beside_the_model(blind, &counts, &mut checked);
+        beside_the_model(with_it, &counts, &mut checked);
     }
     First {
         checked,
@@ -286,16 +282,12 @@ fn changes_with(tree: &Tree<'_>, scoped: &Scoped, known: &Known, first: &Counts)
         let there = counts.there.iter().copied();
         there.filter(|of| !is_on_the_cost(of)).collect::<Vec<_>>()
     };
-    let literals = |counts: &Counts| {
-        let kind = |of: &Option<Declared>| of.clone().unwrap_or(Declared::Int);
-        counts.literals.iter().map(kind).collect::<Vec<_>>()
-    };
     // An own sign is meant that no node of the tree names.
     let is_of_types = !checker.meant().is_empty()
         || is_open
         || of_types(&second) != of_types(first)
         || second.lacking != first.lacking
-        || literals(&second) != literals(first);
+        || second.literals != first.literals;
     let is_of_rules = second.open.is_some() || of_rules(&second) != of_rules(first);
     match (is_of_types, is_of_rules) {
         (true, _) => Some(Change::OfTypes),
@@ -324,10 +316,7 @@ fn in_bodies(scoped: &Scoped) -> bool {
     roles.any(|(id, role)| matches!(role, Role::Content { .. } | Role::Save { .. }) && within(id))
 }
 
-/// Faults of the model ([`FAULT`]), so the engine stops where they make a difference. The model types the bodies of the
-/// operators before it knows the types of the `Stored`: what they read or save there has none for it, and it finds
-/// nothing where such a value stands wrong. And where no name of the program meets its uses, it tries what may stand in a
-/// hole before anything that waits for a type gets one: so a name anywhere else changes what it finds beside the hole.
+/// Stops where a fault of the model makes a difference: this one has it, and the other counts are without it.
 fn beside_the_model(checker: Checker<'_, '_>, with: &Counts, first: &mut Checked) {
     let mut checker = checker.rounds();
     checker.finish();
@@ -347,7 +336,7 @@ struct Counts {
     there: Vec<(u32, &'static str)>,
     open: Option<&'static str>,
     floats: Vec<bool>,
-    literals: Vec<Option<Declared>>,
+    literals: Vec<Declared>,
     instances: HashMap<usize, Vec<Declared>>,
     /// The forms that lack a branch for a case.
     lacking: BTreeMap<usize, Vec<usize>>,
@@ -409,7 +398,7 @@ impl Checker<'_, '_> {
             literals: self
                 .literals
                 .iter()
-                .map(|&(_, of)| self.types.written(of))
+                .map(|&(_, of)| self.types.written(of).unwrap_or(Declared::Int))
                 .collect(),
             instances: instances.collect(),
             lacking: self.lacking.clone(),
@@ -740,6 +729,7 @@ impl Checker<'_, '_> {
                 sums_of_anything: self.sums_of_anything(),
                 fixed: self.instances(),
                 valued: std::mem::take(&mut self.sequences.valued),
+                endless: std::mem::take(&mut self.sequences.endless),
                 options: std::mem::take(&mut self.sequences.options),
                 mixed: self.mixed_types(),
                 units: self.each_of_units(),

@@ -388,13 +388,14 @@ fn a_program_with_an_unknown_part_has_no_value() {
     }
 }
 
-/// HOLE-01, FAIL-02: around a hole the program runs. What needs the hole has no value, and what does not has the one it
+/// HOLE-01, FAIL-02, FAIL-17: around a hole the program runs. What needs the hole has no value, and what does not has the one it
 /// has with a number there.
 #[test]
 fn only_what_needs_a_hole_has_no_value() {
     for around in ["?", "(+ ? 1)"] {
         let ticks = ticks(&around.replace('?', "_"));
-        assert!(ticks.iter().all(|tick| tick.value.is_none()), "{around}");
+        let is_missing = |tick: &Tick| tick.lack.as_ref().is_some_and(|of| of.unfinished);
+        assert!(ticks.iter().all(is_missing), "{around}");
     }
     for around in ["(let [a ?] 1)", "(if true 1 ?)", "(prev ? 0)"] {
         let [hole, number] = ["_", "0"].map(|part| ticks(&around.replace('?', part)));

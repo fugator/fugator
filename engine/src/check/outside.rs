@@ -5,7 +5,7 @@
 
 use super::types::{ANY, FLOAT, Left, Name, Type, Types, UNIT};
 use super::waiting::Later;
-use super::{Checker, MISFIT, SIGNATURES};
+use super::{Checker, Fault, MISFIT, SIGNATURES};
 use crate::device::Shows;
 use crate::effect::Goal;
 use crate::part::FAULT;
@@ -440,7 +440,7 @@ impl Checker<'_, '_> {
         match self.stored.get(of) {
             Some(&known) => known,
             // In the body of an operator, which comes before the declarations.
-            None if self.is_blind => ANY,
+            None if self.fault == Some(Fault::Blind) => ANY,
             None => self.type_of_a_stored(of),
         }
     }

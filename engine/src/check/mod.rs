@@ -176,6 +176,9 @@ pub(crate) struct Typed {
     /// The sequences that give other values than `()`, or of which nobody knows what they give (STEP-20); each with
     /// whether that is known.
     pub(crate) valued: HashSet<usize>,
+    /// Those of them of which no rule says what they are worth once they are at their end. Where a hole leaves open what
+    /// one gives, that is `()`: no finding says that it gives another value and ends (STEP-20).
+    pub(crate) endless: HashSet<usize>,
     /// The waiting steps whose answer is an `Option` (STEP-14).
     pub(crate) options: HashSet<usize>,
     /// Where the program has an instance of `Lerp` with a method of its own: for each `lerp`, `mix` and `xfade`
@@ -314,6 +317,20 @@ struct Unmet {
     changed: Vec<usize>,
 }
 
+/// A fault of the checker of the model. Where one makes a difference, the engine stops ([`FAULT`]).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Fault {
+    /// It types the bodies of the operators before it knows the types of the `Stored`: what they read or save there has
+    /// none for it, and it finds nothing where such a value stands wrong.
+    Blind,
+    /// Where no name of the program meets its uses, it tries what may stand in a hole before anything that waits for a
+    /// type gets one: so a name anywhere else changes what it finds beside the hole.
+    TriesFirst,
+    /// It passes over a name that an expression in a hole can use, and finds that nothing fixes its type
+    /// ([`Scoped::missed_there`]).
+    PassesOver,
+}
+
 /// The walk over one program, and what it has found out so far.
 struct Checker<'t, 'a> {
     tree: &'t Tree<'a>,
@@ -403,12 +420,10 @@ struct Checker<'t, 'a> {
     /// The type of each `Stored`, once its declaration is read; what stands in a definition before that
     /// is typed without it, where the engine looks at how the model does it.
     stored: Vec<Type>,
-    is_blind: bool,
-    /// Whether it tries what may stand in a hole before anything that waits for a type gets one, as the model does where
-    /// no name of the program meets its uses.
-    tries_first: bool,
-    /// Whether that may make a difference.
-    is_order_felt: bool,
+    /// What it does as the model does it and not as the rules say, where the engine looks at how that comes out.
+    fault: Option<Fault>,
+    /// The faults of the model that may make a difference here.
+    felt: BTreeSet<Fault>,
     /// The nodes of the one declaration that is typed beside the definitions alone ([`sources`]).
     alone: Option<Range<usize>>,
     /// For each expression the kinds of its collection, once the types are known; and before that, once
@@ -537,9 +552,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             controls: Vec::new(),
             heard: Vec::new(),
             stored: Vec::new(),
-            is_blind: false,
-            tries_first: false,
-            is_order_felt: false,
+            fault: None,
+            felt: BTreeSet::new(),
             alone: None,
             kinds: Vec::new(),
             sides_of_pools: None,
@@ -589,9 +603,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             let types = std::mem::replace(&mut checker.types, Types::new());
             let starts = std::mem::take(&mut checker.next);
             checker = Checker {
-                is_blind: checker.is_blind,
-                tries_first: checker.tries_first,
-                is_order_felt: checker.is_order_felt,
+                fault: checker.fault,
+                felt: checker.felt,
                 alone: checker.alone,
                 keeps_what_is_shared: checker.keeps_what_is_shared,
                 ..Checker::new(checker.tree, checker.scoped, checker.known, types, starts)
@@ -606,14 +619,13 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
         let (tree, scoped, known) = (checker.tree, checker.scoped, checker.known);
         let second = Checker {
-            is_blind: checker.is_blind,
-            tries_first: checker.tries_first,
+            fault: checker.fault,
             alone: checker.alone.clone(),
             keeps_what_is_shared: true,
             ..Checker::new(tree, scoped, known, Types::new(), HashMap::new())
         };
         let mut second = second.rounds();
-        second.is_order_felt |= checker.is_order_felt;
+        second.felt.extend(&checker.felt);
         let is_a_fault = second.found != checker.found
             || second.says_other_types(&mut checker)
             // Where nothing fixes a type that a tick needs, the rules find an error (TYPE-13).
@@ -1700,11 +1712,13 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
         self.meet_all();
         let is_nameless = self.names.is_empty() && self.at_end.is_empty();
-        if !(is_nameless && self.tries_first) {
+        if !(is_nameless && self.fault == Some(Fault::TriesFirst)) {
             let before = self.found.len();
             self.run_waiting();
             let is_more_found = self.found.len() > before;
-            self.is_order_felt |= is_nameless && is_more_found && !self.holes.is_empty();
+            if is_nameless && is_more_found && !self.holes.is_empty() {
+                self.felt.insert(Fault::TriesFirst);
+            }
         }
         // What waits for the end may bring more that does, as in `(count (count (count _)))`.
         while !self.at_end.is_empty() {
@@ -1780,23 +1794,18 @@ impl<'t, 'a> Checker<'t, 'a> {
     }
 
     /// These types and those beside them ([`Checker::beside`]), with the types of the names that an expression in a hole
-    /// can use and to the model cannot. Where one of those is open, the model may find what is none.
+    /// can use and to the model cannot.
     fn under_with_the_missed(&mut self, mut holes: Vec<Type>) -> Vec<Type> {
         let missed = self.scoped.missed_there.iter();
-        let missed: Vec<Type> = missed.filter_map(|&k| self.own[k]).collect();
-        let missed: Vec<Type> = missed
-            .into_iter()
-            .filter(|&of| self.types.has_open(of))
-            .collect();
+        let mut missed: Vec<Type> = missed.filter_map(|&k| self.own[k]).collect();
+        missed.retain(|&of| self.types.has_open(of));
         if missed.is_empty() {
             return self.beside(holes);
         }
-        let under = self.beside(holes.clone());
-        let to_the_model = self.open_in(&under);
-        if !self.open_in(&missed).is_subset(&to_the_model) {
-            self.unstated.get_or_insert(FAULT);
+        self.felt.insert(Fault::PassesOver);
+        if self.fault != Some(Fault::PassesOver) {
+            holes.extend(missed);
         }
-        holes.extend(missed);
         self.beside(holes)
     }
 

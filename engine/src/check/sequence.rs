@@ -10,8 +10,9 @@ use std::rc::Rc;
 use super::types::{ANY, BOOL, FLOAT, INT, Name, Type, UNIT};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Step};
+use crate::leaf::{self, Kind};
 use crate::part::FAULT;
-use crate::scope::{Limited, Role, Waiting, What};
+use crate::scope::{Declared, Limited, Role, Waiting, What};
 
 /// The sequences that the walk is in.
 #[derive(Default)]
@@ -28,6 +29,10 @@ pub(super) struct Sequences {
     pub(super) with_values: HashSet<usize>,
     /// The sequences that give other values than `()`, or of which nobody knows what they give.
     pub(super) valued: HashSet<usize>,
+    /// Those of the second kind in which nothing but a hole can give another value.
+    waiting_for_a_hole: HashSet<usize>,
+    /// The sequences of which no rule says what they are worth once they are at their end.
+    pub(super) endless: HashSet<usize>,
 }
 
 /// What is to do in a sequence; the number says which of [`Sequences`] a step gives its value to.
@@ -79,7 +84,15 @@ impl Checker<'_, '_> {
         // What the checker does not know may be a step with a value.
         let mut unknown = steps.iter().any(|&(_, what)| what == What::Unknown);
         if given.is_empty() {
-            return if unknown { ANY } else { UNIT };
+            if !unknown {
+                return UNIT;
+            }
+            self.sequences.waiting_for_a_hole.insert(id);
+            return ANY;
+        }
+        let mut worth = given.iter();
+        if worth.all(|&(of, node)| of == UNIT || self.tree.leaf(node) == Some("_")) {
+            self.sequences.waiting_for_a_hole.insert(id);
         }
         let of = self.together(&given);
         // What a form asks before a way on may be a waiting step, but not how often a `repeat` goes.
@@ -284,6 +297,7 @@ impl Checker<'_, '_> {
             [false, true].map(|hole| scoped.never_ending(tree, hole, is_unit));
         let (mut found, mut options) = (Vec::new(), HashSet::new());
         let (mut valued, mut with_values) = (HashSet::new(), HashSet::new());
+        let mut endless = HashSet::new();
         for sequence in &scoped.sequences.all {
             let Role::Sequence(items) = &scoped.roles[sequence.node] else {
                 unreachable!("a sequence")
@@ -300,6 +314,12 @@ impl Checker<'_, '_> {
             }
             if !is_unit(sequence.node) {
                 valued.insert(sequence.node);
+                let may_end = self.sequences.waiting_for_a_hole.contains(&sequence.node)
+                    && !with_values.contains(&sequence.node)
+                    && !self.is_taken(sequence.node);
+                if !may_end {
+                    endless.insert(sequence.node);
+                }
             }
             let mut series = vec![items.clone()];
             for &(node, what) in &sequence.steps {
@@ -335,6 +355,62 @@ impl Checker<'_, '_> {
         self.sequences.staying = scoped.staying(maybe_never);
         self.sequences.valued = valued;
         self.sequences.with_values = with_values;
+        self.sequences.endless = endless;
+    }
+
+    /// Whether something in the program takes the value of this expression and may expect another one than `()`.
+    fn is_taken(&self, node: usize) -> bool {
+        let scoped = self.scoped;
+        let mut seen = HashSet::from([node]);
+        let mut todo = vec![node];
+        while let Some(node) = todo.pop() {
+            let Some(form) = self.tree.parent(node) else {
+                continue;
+            };
+            // The pairs of a `let` have a bracket of their own.
+            let around = self.tree.parent(form).map(|form| &scoped.roles[form]);
+            let given_on: Vec<usize> = match &scoped.roles[form] {
+                _ if matches!(around, Some(Role::Body { bound, .. }) if bound.contains(&node)) => {
+                    let mut names = scoped.bindings.iter();
+                    let binding = names.position(|of| of.expression == node);
+                    let uses = scoped.uses.iter().filter(|of| Some(of.binding) == binding);
+                    uses.map(|of| of.node).collect()
+                }
+                Role::Body { body, .. }
+                | Role::ResetWhen { body, .. }
+                | Role::EveryWhen { body, .. }
+                | Role::ForEach { body, .. }
+                    if body.contains(&node) =>
+                {
+                    let is_last = body.last() == Some(&node);
+                    is_last.then_some(form).into_iter().collect()
+                }
+                Role::If {
+                    then, otherwise, ..
+                } if [*then, *otherwise].contains(&node) => vec![form],
+                Role::Match { branches, .. } if branches.contains(&node) => vec![form],
+                Role::Branch { expression, .. } if *expression == node => vec![form],
+                Role::Defop(defop) => {
+                    let of = &scoped.defops[*defop];
+                    if of.body.last() == Some(&node) && of.result != Declared::Unit {
+                        return true;
+                    }
+                    Vec::new()
+                }
+                Role::Repeat { steps, .. } if steps.contains(&node) => Vec::new(),
+                Role::Island | Role::Sequence(_) | Role::Together(_) => Vec::new(),
+                _ => return true,
+            };
+            let is_a_field = |&node: &usize| {
+                let leaf = self.tree.leaf(node).map(leaf::kind);
+                leaf == Some(Kind::FieldPath)
+            };
+            if given_on.iter().any(is_a_field) {
+                return true;
+            }
+            todo.extend(given_on.into_iter().filter(|&node| seen.insert(node)));
+        }
+        false
     }
 }
 

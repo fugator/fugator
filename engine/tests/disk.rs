@@ -425,21 +425,32 @@ fn a_folder_takes_texts_and_pictures() {
     assert_eq!(png[16..24], [0, 0, 0, 4, 0, 0, 0, 2]);
 }
 
-/// FILE-89, FILE-94, FAIL-17: of each file a folder says whether it is written, in a later tick, and a script says the same.
+/// FILE-89, FILE-94, FAIL-17: of each file a folder says in a later tick whether it is written, as it lies there then, and
+/// a script says the same.
 #[test]
 fn a_folder_says_what_became_of_each_file() {
     let folder = Folder::new("results");
+    let files = ["a.txt", "../b.txt", "c/d.txt"];
     let text = "(Folder f :folder \"f\")\n\
         (when (entered?) (for-each [name [\"a.txt\" \"../b.txt\" \"c/d.txt\"]] (send (WriteText name \"x\") -> f)))\n\
         (let [said (for-each [r (port f results)] (match r ((Ok _) 1) ((Err e) (if e.unfinished 0 100))))\n      \
               all (+ (prev all 0) (sum said))]\n  all)";
+    // How many are written, and how many are not.
+    let told_of = |of: &Told| -> Option<[usize; 2]> {
+        let all: usize = value(of)?.parse().ok()?;
+        Some([all % 100, all / 100])
+    };
     let told = performed(&folder.project(text), 60 * 60, true, |told, send, _| {
-        if told.last().and_then(value) == Some("102") {
+        let all = told.last().and_then(told_of);
+        if all.is_some_and(|all| all.iter().sum::<usize>() == files.len()) {
             send.send(Ok(END.to_string())).unwrap();
         }
     });
-    assert_eq!(values(&told).first(), Some(&"0"));
-    assert_eq!(values(&told).last(), Some(&"102"));
+    let is_written = |name: &&str| folder.0.join("f").join(name).exists();
+    let written = files.iter().filter(|name| is_written(name)).count();
+    let said: Vec<[usize; 2]> = told.iter().filter_map(told_of).collect();
+    assert_eq!(said.last(), Some(&[written, files.len() - written]));
+    assert_ne!(said.first(), said.last());
     assert_eq!(missed(&told), ["../b.txt"]);
     is_as_recorded(text, &told);
 }

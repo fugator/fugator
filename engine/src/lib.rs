@@ -480,7 +480,7 @@ pub struct Tick {
     /// The value of the program in this tick; none where `main` has no expression (TICK-04), and where the last one
     /// lacks a value.
     pub value: Option<Value>,
-    /// Why that lacks one (FAIL-05).
+    /// Why that lacks one (FAIL-01).
     pub lack: Option<Lack>,
     /// The effects of this tick, in their order.
     pub effects: Vec<Effect>,

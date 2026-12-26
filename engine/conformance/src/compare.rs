@@ -229,7 +229,7 @@ pub fn judge(said: &Said, outcome: &Outcome) -> Judgement {
             }
             for (k, (tick, value)) in ticks.iter().zip(values).enumerate() {
                 // Where `main` is empty, the model's tick has no value either, and it shows
-                // that as `None` (TICK-04), and one that has none as `_` (FAIL-05).
+                // that as `None` (TICK-04), and one that has none as `_` (FAIL-01).
                 let shown = match (&tick.value, &tick.lack) {
                     (_, Some(_)) => "_".to_string(),
                     (Some(value), None) => shown_value(value),

@@ -1131,8 +1131,8 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// The sequence is at its end, and stands behind its last step from now on (STEP-19).
     ///
-    /// One that surely gives other values than `()` has no end (STEP-20), and no swap brings it to one (STEP-59). What one
-    /// is worth at its end of which nobody knows what it gives, no rule says; to the model that is `()`.
+    /// One that gives other values than `()` has no end (STEP-20), and no swap brings it to one (STEP-59). The model finds
+    /// nothing where a hole stands on another way of such a one, and then it is worth `()` at its end.
     fn has_ended(
         &mut self,
         (instance, id): Key,
@@ -1140,7 +1140,7 @@ impl<'t> Walk<'t, '_, '_> {
         running: &mut Running,
         lane: usize,
     ) -> Result<(), &'static str> {
-        if self.typed.valued.contains(&id) {
+        if self.typed.endless.contains(&id) {
             return Err(FAULT);
         }
         let ago = thread.ago.expect("a step has ended in this tick");

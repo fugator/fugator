@@ -6,7 +6,7 @@
 mod device;
 
 use device::StepByStep;
-use fugator::{Outcome, Program, Recording, Size, run, run_on};
+use fugator::{Outcome, Program, Recording, Size, Tick, run, run_on};
 
 const TICKS: usize = 5;
 
@@ -428,7 +428,7 @@ fn a_smooth_over_a_record_smooths_the_raster_in_it() {
     }
 }
 
-/// A method can ask for a value of its own type to be mixed, without an end: that has no value (PURE-59), and in a GPU
+/// A method can ask for a value of its own type to be mixed, without an end: that has no value (PURE-59, FAIL-18), and in a GPU
 /// body the text shows it already, so that it is an error there (GPU-37). Nothing overflows.
 #[test]
 fn a_method_without_an_end_gives_nothing() {
@@ -442,7 +442,9 @@ fn a_method_without_an_end_gives_nothing() {
             match answer(&text) {
                 Outcome::Error { .. } if main.contains("generate") => {}
                 Outcome::Values { ticks, .. } if !main.contains("generate") => {
-                    assert!(ticks.iter().all(|tick| tick.value.is_none()), "{text}");
+                    let is_missing =
+                        |tick: &Tick| tick.lack.as_ref().is_some_and(|of| &*of.text == "depth");
+                    assert!(ticks.iter().all(is_missing), "{text}");
                 }
                 other => panic!("{text}: {other:?}"),
             }

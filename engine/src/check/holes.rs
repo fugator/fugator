@@ -6,12 +6,12 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use super::Checker;
 use super::types::{
     ANY, AUDIO, BOOL, DATE, DURATION, FLOAT, ID, INT, KEYWORD, Left, Name, SHOW_TIME, STRING,
     TIME_OF_DAY, Type, UNIT, WALL_TIME,
 };
 use super::waiting::FoundIn;
+use super::{Checker, Fault};
 use crate::library::Vector;
 use crate::part::FAULT;
 use crate::scope::{Dimensions, Geometry};
@@ -224,7 +224,7 @@ impl Checker<'_, '_> {
             return;
         }
         // What is known by now holds for both, and is asked for once.
-        if !self.tries_first {
+        if self.fault != Some(Fault::TriesFirst) {
             self.run_waiting();
         }
         let [ints, floats] = [INT, FLOAT].map(|number| {
@@ -260,7 +260,7 @@ impl Checker<'_, '_> {
         if open.is_empty() {
             return;
         }
-        if !self.tries_first {
+        if self.fault != Some(Fault::TriesFirst) {
             self.run_waiting();
         }
         let trial = self.try_out();
