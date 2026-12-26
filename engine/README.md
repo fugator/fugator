@@ -170,7 +170,8 @@ looked through twice.
 **Devices.** The engine has every kind of device but `MidiIn`, `MidiOut`, `Touch` and `Camera` (#801), with `ok?`,
 `ready?` and `age` (`86-devices`). What a device delivers, and that it goes or comes back, happens at `show` like
 the move of a fader, so a recording holds it (ZS-10). What `output` or `:to` gives to a lamp or to an output for a
-picture is an effect of the tick. Only `fugator play` opens a device, below.
+picture is an effect of the tick. Only `fugator play` opens a device, below. The `Body` that a `Tracker` delivers is a
+record as a program writes one, unlike a `Pose`: two of them compare only with a `derive` (TRACK-02).
 
 **Files.** `Image`, `Images`, `Video`, `Sound` and `File` are devices whose hidden output is what stands in the
 file (`src/medium.rs`, `src/scope/file.rs`): it comes in at `show` like a message, so a recording holds it
@@ -971,9 +972,9 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   one says what happens to its keys (`src/keys.rs`). A command has none.
 - An `AudioIn` is there where the command knows the devices for sound of the computer, as `fugator-media` does (see
   "Pictures, films and sound").
-- A `Gpio` the engine does not open itself (#802), so it is gone in the beginning, as is a `Keyboard` without a window or
-  an `AudioIn` at a command that knows no sound, and the command says so. The line `knopf :back` says that it is there,
-  and then lines say what it delivers, such as `knopf pressed`.
+- A `Gpio` the engine does not open itself (#802), nor the sensor of a `Tracker` (TRACK-03 to TRACK-06), so each is gone
+  in the beginning, as is a `Keyboard` without a window or an `AudioIn` at a command that knows no sound, and the command
+  says so. The line `knopf :back` says that it is there, and then lines say what it delivers, such as `knopf pressed`.
 - `run` opens nothing. What `main` gives a lamp stands among the effects of its ticks, as in the model; what
   another island gives one `run` does not say.
 

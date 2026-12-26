@@ -32,7 +32,7 @@ const HOLDERS: [&str; 11] = [
 /// A record or an enum that the program defines, whose name holds in the whole program (REC-14); `Option` or
 /// `Result`, which are built in (LIB-44, FAIL-27) and of which only the cases are the same for every type in them;
 /// `Weekday` (TIME-26); `Error`, a record that is built in (FAIL-17); or one that the library brings (POSE-02,
-/// POSE-05, POSE-14).
+/// POSE-05, POSE-14, TRACK-02).
 #[derive(Debug)]
 pub(crate) struct Defined {
     /// Its definition; none for one of the library.
@@ -61,9 +61,14 @@ impl Scoped {
         self.error + 1 + of as usize
     }
 
-    /// Whether the type of this number is a record of the library.
+    /// Whether the type of this number is one of those.
     pub(crate) fn is_spatial(&self, of: usize) -> bool {
-        of > self.error
+        of > self.error && of != self.body()
+    }
+
+    /// The number of `Body` (TRACK-02), which the library has as if a program had written it.
+    pub(crate) fn body(&self) -> usize {
+        self.error + 1 + Spatial::ALL.len()
     }
 
     /// Finds out which types have `=`, once every `derive` is read: an enum where every part of
@@ -124,6 +129,11 @@ impl Declared {
 impl Defined {
     pub(crate) fn is_an_enum(&self) -> bool {
         matches!(self.parts, Parts::Enum(_))
+    }
+
+    /// Whether the model reads its definition as that of a program: the library has `Body` so, too (TRACK-02).
+    pub(crate) fn is_as_written(&self) -> bool {
+        self.node.is_some() || self.names.name == library::BODY
     }
 
     /// Whether every part of every payload is a key (EACH-21); one that holds itself does not count against
@@ -469,6 +479,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             let of = of_the_library(of.names(), Parts::Record(fields));
             self.out.types.push(of);
         }
+        let mut fields = vec![Declared::Vector(Vector::VEC3); 5];
+        fields[0] = Declared::Int;
+        let names = Rc::new(library::names_of_a_body());
+        let body = of_the_library(names, Parts::Record(fields));
+        self.out.types.push(body);
         self.depth_of_types();
     }
 
@@ -682,6 +697,14 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         if depth.iter().any(|&depth| depth > DEEPEST) {
             self.unstated(LARGE_TYPES);
+        }
+    }
+
+    /// The number of the record of the library that has this name.
+    pub(super) fn record_of_the_library(&self, name: &str) -> Option<usize> {
+        match name {
+            library::BODY => Some(self.out.body()),
+            _ => Spatial::named(name).map(|of| self.out.spatial(of)),
         }
     }
 

@@ -99,7 +99,7 @@ use crate::column::Names;
 use crate::effect::Goal;
 use crate::identity::Maker;
 use crate::leaf::{self, Kind};
-use crate::library::{Generic, Noise, Spatial, Vector};
+use crate::library::{BODY, Generic, Noise, Vector};
 use crate::medium::Look;
 use crate::module::{self, Modules};
 use crate::op::Op;
@@ -1347,8 +1347,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             _ if let Some(of) = Noise::of(head) => self.noise_call(node, of, children, context),
             "pose" | "project" => self.pose_call(node, head, children, context),
-            _ if let Some(of) = Spatial::named(head) => {
-                self.library_record(node, self.out.spatial(of), children, context);
+            _ if let Some(of) = self.record_of_the_library(head) => {
+                self.library_record(node, of, children, context);
             }
             "Error" => self.library_record(node, self.out.error, children, context),
             "catch" => self.catch_form(node, &children[1..], context),
@@ -1470,8 +1470,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         match self.definitions.meanings.get(name) {
             Some(&meaning) => self.meant(node, meaning, &[], context),
             None if module::is_prefixed(name) => self.apart(node, &[], context),
-            // REC-16 for the cases that are built in, too.
-            None if name == "Error"
+            // REC-16 for the cases that are built in, too, and for the records `Error` and `Body`.
+            None if ["Error", BODY].contains(&name)
                 || civil::weekday(name).is_some()
                 || Generic::of(name).is_some_and(|of| of.case().is_some()) =>
             {
