@@ -251,8 +251,16 @@ def size_shown(node, facts, given=None, seen=(), fields=(), whole=False):
     if node.path in own:
         return shown(place_in(node.path, given))
     sent = head == 'port' and text_of(args[0]) in written_islands(facts.top)      # an island may send another size, a device or a texture keeps its own
-    stands = node.path not in reading or not whole and not sent
+    stands = node.path not in reading or not whole and not sent and not (
+        head == 'port' and ':init' in behind and begins_in_another(node, more(behind[':init']), facts))
     return shown(node.open if stands else (node.open,), *map(value, node.items)) if isinstance(node, Seq) else shown(text_of(node))
+
+
+def begins_in_another(read, size, facts):
+    """Does this read of the picture of a device begin with one of another size, as its :init shows, than the device gives (no_image in 86-devices)?"""
+    first = output_of(island_heads(facts.top), text_of(read.items[1]), text_of(read.items[2])).get(':init')
+    own = [(text_of(n),) for n in first.items[1:]]        # none where the declaration does not say it
+    return own != [] and not may_agree(size, ('(', ('pixels',), *own))
 
 
 def binding_at(node, facts):

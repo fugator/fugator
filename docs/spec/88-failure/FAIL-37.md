@@ -821,6 +821,46 @@ Nennt keine Zelle, keine Wirkung, kein Ausgang und kein Port den Wert, der fehlt
 (do (send 1 -> n) (at! [1] 1))
 ```
 
+Das Bild eines Geräts behält seine Größe ([[DEVICE-35]]). Beginnt ein `port` mit einem `:init` anderer Größe, wechselt sie mit dem ersten Bild, und die Zelle hat noch die alte ([[RASTER-76]]):
+
+```fuga finding=W-HINWEIS-30@4 value=3x1
+(Camera k :size [2 1])
+(let [b (port k image :init (generate (pixels 3 1) (fn [p] (rgb 0.0 0.0 0.0))))
+      spur
+        (lerp (prev spur b) b 0.5)]
+  (size-of spur))
+```
+
+```fuga clean value=2x1
+(Camera k :size [2 1])
+(let [b (port k image :init (generate (pixels 2 1) (fn [p] (rgb 0.0 0.0 0.0))))
+      spur (lerp (prev spur b) b 0.5)]
+  (size-of spur))
+```
+
+```fuga clean value=2x1
+(Camera k :size [2 1])
+(let [b (port k image)
+      spur (lerp (prev spur b) b 0.5)]
+  (size-of spur))
+```
+
+Lässt ein Loch die eine oder die andere Größe offen, gibt es keinen Hinweis ([[FIND-17]]):
+
+```fuga clean unfinished=2
+(Camera k :size [2 1])
+(let [b (port k image :init (generate (pixels _ 1) (fn [p] (rgb 0.0 0.0 0.0))))
+      spur (lerp (prev spur b) b 0.5)]
+  (size-of spur))
+```
+
+```fuga clean open=signatures unfinished=1
+(Camera k :size _)
+(let [b (port k image :init (generate (pixels 3 1) (fn [p] (rgb 0.0 0.0 0.0))))
+      spur (lerp (prev spur b) b 0.5)]
+  (size-of spur))
+```
+
 Ein `readback` über einem Namen hält dessen Wert wie ein `prev` ([[GPU-54]]), auch wo der Name schon den Aufruf verdeckt, der scheitern kann:
 
 ```fuga finding=W-HINWEIS-30@1 value=0.0,1.0

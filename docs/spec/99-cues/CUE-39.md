@@ -29,6 +29,13 @@ Eine Nummer, die es nicht gibt, kennt das Modell nicht, ebenso eine andere Quell
 (Bindings Desk (Bind (midi-cc 128) w) (Bind (midi-note 1) w) (Bind (midi-cc 1) w :as :live) (Bind (midi-cc w) w))
 ```
 
+Eine Zahl schreiben nur die Ziffern 0 bis 9 ([[READ-12]]):
+
+```fuga open=library
+(Control w :default 0.0 :range [0 1])
+(Bindings Desk (Bind (midi-cc ٣) w))
+```
+
 Eine Zeile des Drehbuchs mit einer Quelle, die `Desk` nicht hat, und eine mit einem Wert, den ein Regler nicht hat, lehnt das Werkzeug ab:
 
 ```pycon

@@ -76,7 +76,7 @@ def image_size(tree):
     if size is None:
         return 1920, 1080
     numbers = [text_of(n) for n in size.items] if isinstance(size, Seq) and size.open == '[' and len(size.items) == 2 else ['']
-    return tuple(int(n) for n in numbers) if all(n.isdecimal() and int(n) > 0 for n in numbers) else None
+    return tuple(int(n) for n in numbers) if all(of_digits(n) and int(n) > 0 for n in numbers) else None
 
 
 def audio_type(tree):
@@ -406,6 +406,33 @@ Zwei Records und ein Enum gibt die Bibliothek; das Modell liest sie wie Definiti
 ![[DEVICE-35]]
 
 ![[DEVICE-36]]
+
+> [!missing] camera-fill
+> Aus welchen Texeln der Host einen Texel von `image` mischt, wenn die Kamera ein Bild anderer Größe liefert ([[DEVICE-36]]), und was `image` nach einem Swap zeigt, der `:size` ändert, bis das nächste Bild kommt. Das Modell hält an, wo jemand ein solches Bild liest.
+
+```fuga clean open=camera-fill
+(Camera k :size [2 2])
+(size-of (port k image))
+;; @ 1 k image (generate (pixels 1 1) (fn [p] (rgb 1.0 0.0 0.0)))
+```
+
+Liefert sie die Größe, die `:size` sagt, ist es ihr Bild:
+
+```fuga clean value=1x1,1x1
+(Camera k :size [1 1])
+(size-of (port k image))
+;; @ 1 k image (generate (pixels 1 1) (fn [p] (rgb 1.0 0.0 0.0)))
+```
+
+```python
+def fills(islands, device, port, value):
+    tree = islands.heads.devices.get(device)
+    if tree is not None and tree.items[0].text == 'Camera' and value.size != image_size(tree):
+        not_modelled('camera-fill', f'das Bild von {device} in einer anderen Größe als sein :size')
+
+
+UNFIT.append(fills)
+```
 
 ### Leute vor einem Sensor
 
