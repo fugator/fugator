@@ -1014,6 +1014,21 @@ impl Data {
         }
     }
 
+    /// The texels of the picture of a camera, one for each lane.
+    fn of_texels(texels: &Texels) -> Data {
+        match texels {
+            Texels::Int(of) => Data::Int(of.clone()),
+            Texels::Float(of) => Data::Float(of.clone()),
+            Texels::Bool(of) => Data::Bool(of.clone()),
+            Texels::Vector(of) => {
+                let components: Vec<Data> = of.iter().map(Data::of_texels).collect();
+                let lanes = components[0].len();
+                Data::record(&Vector::COLOR.names(), components, lanes)
+            }
+            Texels::Others(_) => unreachable!("its texels are colours"),
+        }
+    }
+
     /// What a kernel gives, a number or a bit for each texel.
     pub(crate) fn of_a_kernel(texels: Texels) -> Data {
         match texels {
@@ -1105,8 +1120,12 @@ impl Data {
                 Data::geometry(of, list, lanes)
             }
             Value::Pool { .. } => unreachable!("a port or a `Stored` has no pool"),
-            Value::Size(_) | Value::Raster { .. } | Value::Layers(_) => {
-                unreachable!("the engine stops at a raster in a message or a `Stored`")
+            Value::Raster { size, texels } => {
+                let raster = Raster::new(Extent::of(size), Rc::new(Data::of_texels(texels)));
+                Data::Raster(vec![raster; lanes])
+            }
+            Value::Size(_) | Value::Layers(_) => {
+                unreachable!("no message and no `Stored` holds the rasters of a record")
             }
         }
     }

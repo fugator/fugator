@@ -10,10 +10,10 @@ use crate::compute::Side;
 use crate::fallback::{self, Of, Shown};
 use crate::leaf::string_of;
 use crate::leaf::{self, Kind as Leaf};
-use crate::library::Input;
+use crate::library::{Input, Vector};
 use crate::port::{Entry, Outside, Owner};
 use crate::read::Tree;
-use crate::scope::Declared;
+use crate::scope::{Declared, Dimensions};
 use crate::time;
 
 /// The outputs of a device that no program reads by name, as it holds no colon: whether it is there
@@ -33,6 +33,10 @@ pub(crate) const RELEASED: &str = "released";
 pub(crate) const NOTES: &str = "notes";
 /// The output of a microphone that brings its samples (DEVICE-20).
 pub(crate) const SAMPLES: &str = "audio";
+/// The output of a camera that brings its picture (DEVICE-34).
+pub(crate) const PICTURE: &str = "image";
+/// How large that is where the declaration does not say it (DEVICE-35).
+const OF_A_PICTURE: [u32; 2] = [1920, 1080];
 
 /// The options that a swap may change without the host opening the device again (DEVICE-54).
 const KEEPS_OPEN: [&str; 3] = [":out", ":in", ":timeout"];
@@ -76,6 +80,7 @@ enum Carries {
     Level,
     /// The samples of a microphone: of one channel each is a `Float` (DEVICE-20).
     Samples,
+    Picture,
     String,
     Strings,
     /// A value of the module `input`.
@@ -121,6 +126,9 @@ impl Brought {
             // `Stereo` is a type that the model does not know, either.
             Carries::Samples if channels == Some(2.0) => Declared::Untyped,
             Carries::Level | Carries::Samples => Declared::Float,
+            Carries::Picture => {
+                Declared::Raster(Dimensions::Two, Rc::new(Declared::Vector(Vector::COLOR)))
+            }
             Carries::String => Declared::String,
             Carries::Strings => Declared::List(Rc::new(Declared::String)),
             Carries::One(of) => named(of),
@@ -128,15 +136,42 @@ impl Brought {
         })
     }
 
-    /// What holds there before the first message (DEVICE-37); none at events.
-    pub(crate) fn start(&self) -> Option<Value> {
+    /// What holds there before the first message (DEVICE-37), at a device with a picture of this size; none at events.
+    pub(crate) fn start(&self, size: [u32; 2]) -> Option<Before> {
         let start = match self.carries {
+            Carries::Picture => return Some(Before::NoPicture(size)),
             Carries::Bool => Value::Bool(false),
             Carries::Level | Carries::Samples => Value::Float(0.0),
             Carries::Strings | Carries::Each(_) => Value::List(Vec::new()),
             Carries::Strokes | Carries::Unit | Carries::String | Carries::One(_) => return None,
         };
-        (!self.events).then_some(start)
+        (!self.events).then_some(Before::Value(start))
+    }
+}
+
+/// What holds at an output of a device before the first message.
+#[derive(Clone, Debug)]
+pub(crate) enum Before {
+    Value(Value),
+    /// A transparent picture of this size.
+    NoPicture([u32; 2]),
+}
+
+/// How large the picture of a camera with these options is (DEVICE-35); none where no width and height stand there.
+pub(crate) fn size_of_the_picture(tree: &Tree<'_>, written: Option<usize>) -> Option<[u32; 2]> {
+    let Some(written) = written else {
+        return Some(OF_A_PICTURE);
+    };
+    let side = |node: usize| {
+        let text = tree.leaf(node)?;
+        let is_a_number = text.bytes().all(|digit| digit.is_ascii_digit());
+        // No raster is as large as one that does not fit.
+        let side = is_a_number.then(|| text.parse().unwrap_or(u32::MAX))?;
+        (side > 0).then_some(side)
+    };
+    match *tree.square(written)? {
+        [width, height] => Some([side(width)?, side(height)?]),
+        _ => None,
     }
 }
 
@@ -187,7 +222,7 @@ impl Ports {
     }
 }
 
-static KINDS: [Kind; 20] = [
+static KINDS: [Kind; 21] = [
     Kind {
         name: "Pen",
         options: &[":device", ":api", ":filter", ":fit", ":timeout"],
@@ -270,6 +305,14 @@ static KINDS: [Kind; 20] = [
             events(RELEASED, Carries::One(Input::TouchPoint)),
             values(HELD, Carries::Each(Input::TouchPoint)),
         ]),
+    },
+    Kind {
+        name: "Camera",
+        options: &[":device", ":size", ":fps", ":timeout"],
+        needed: &[],
+        known_by: &[":device"],
+        left_out: &[],
+        ports: Ports::Brings(&[values(PICTURE, Carries::Picture)]),
     },
     Kind {
         name: "Tracker",

@@ -20,7 +20,7 @@ use crate::check;
 use crate::civil::Setting;
 use crate::column::{Column, Data};
 use crate::compute::{self, Side};
-use crate::device::{self, CONTENT, Declaration, Sink, Sounding};
+use crate::device::{self, Before, CONTENT, Declaration, Sink, Sounding};
 use crate::effect::Goal;
 use crate::island::{Clock, Island};
 use crate::kernel::{Blocks, By};
@@ -173,7 +173,7 @@ pub(crate) struct Output {
     /// Its `:init`, at a Control its `:default` (PORT-29).
     pub(crate) init: Option<usize>,
     /// What holds there before the first message, where the kind of a device says it (DEVICE-37).
-    pub(crate) before: Option<Value>,
+    pub(crate) before: Option<Before>,
     /// Where no one names the type, the expression that gives it: for an output of `main` what its
     /// first `send` sends, for a Control its `:default` or, without one, the `:init` of its first
     /// reader.
@@ -892,6 +892,17 @@ fn kept(
             }
             // The kind brings it, with a type of the library, whose number is another one in each version.
             None => {
+                let outputs =
+                    [(old, from), (new, *to)].map(|(of, k)| &of.scoped.outside.outputs[k]);
+                // The model keeps the last picture of a camera as large as it was, against DEVICE-35.
+                if let [
+                    Some(Before::NoPicture(before)),
+                    Some(Before::NoPicture(now)),
+                ] = outputs.map(|of| &of.before)
+                    && before != now
+                {
+                    return Err(FAULT);
+                }
                 let [was, is] = [(was, old), (is, new)]
                     .map(|(of, side)| of.type_brought(side.tree, name, |of| of as usize));
                 was == is
@@ -978,7 +989,8 @@ impl Turn<'_> {
         self.clock.tick_dt(self.k, self.longest)
     }
 
-    /// What the tick reads from a port, none where that is the start value (PORT-04, PORT-05).
+    /// What the tick reads from a port, none where that is the start value (PORT-04, PORT-05) or the picture of a camera
+    /// that has brought none yet.
     pub(crate) fn read(
         &self,
         tree: &Tree<'_>,
@@ -1013,7 +1025,7 @@ impl Turn<'_> {
                     }
                 }
                 (None, _) => match &of.before {
-                    Some(before) if read.init.is_none() => before,
+                    Some(Before::Value(before)) if read.init.is_none() => before,
                     _ => return Ok(None),
                 },
             };

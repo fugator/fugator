@@ -9,8 +9,8 @@
 //! `(entered?)`, `fn`, `defop` and their calls, `|>`, lists, pools on the CPU, the operations over collections and
 //! `for-each`, `defrecord`, `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and
 //! `derive`, `send`, `output`, `(nothing)`, `when`, `sequence` and its steps, `defisland`, `port`, `merge`,
-//! Controls, triggers and the devices but for `MidiIn`, `MidiOut`, `Touch` and `Camera`, with `Body`, `ok?`, `ready?`, `age`
-//! and `osc`, the pictures, films, sounds and files that a program reads and writes, `Stored` and `Save`, the names
+//! Controls, triggers and the devices with `NoteOn`, `NoteOff`, `ControlChange`, `TouchPoint`, `Body`, `osc`, `ok?`,
+//! `ready?` and `age`, the pictures, films, sounds and files that a program reads and writes, `Stored` and `Save`, the names
 //! of time, with days and times of day, `raise`, `catch`, `try`, `Result` and what gives or takes one, ids, `hash`
 //! and `random`, `Some`, `None`, `or-else`, the functions over lists from `first` to `find-last` and those of
 //! `85-data`, `is-none`, pairs, maps and the functions from `get` to `group-by`, the operators with state, the
@@ -28,8 +28,6 @@ pub(crate) const NAMELESS_PATH: &str = "field path without a name";
 pub(crate) const HOLES: &str = "holes";
 /// The operators that are written in another language, `delay` among them (`89-native`).
 pub(crate) const NATIVE: &str = "native operator";
-/// A device whose kind the engine lacks, and what the library brings for the messages of one (`86-devices`).
-pub(crate) const DEVICES: &str = "device";
 /// `states` and `state-time` (`94-states`).
 pub(crate) const STATES: &str = "states";
 /// `Timeline` and what it brings (`95-timeline`).
@@ -56,7 +54,6 @@ pub(crate) const FAULT: &str = "fault of the model";
 /// The part that a declaration with this head needs and the engine lacks.
 pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
     Some(match head {
-        "Camera" => DEVICES,
         "Timeline" => TIMELINE,
         "Font" => LETTERING,
         _ => return None,

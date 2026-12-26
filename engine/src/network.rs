@@ -701,8 +701,11 @@ impl Plan {
                  there, and then lines say what it delivers",
                 device.name
             ))),
+            "MidiOut" => Some(Err(
+                "the engine does not open a MidiOut itself: what the program sends to it goes nowhere".to_string(),
+            )),
             // For the sensor of a `Tracker` it has nothing yet (TRACK-03 to TRACK-06).
-            "Gpio" | "Tracker" => Some(Err(format!(
+            "Gpio" | "MidiIn" | "Touch" | "Camera" | "Tracker" => Some(Err(format!(
                 "the engine does not open a {} itself: the line `{} :back` says that it is there, and then \
                  lines say what it delivers",
                 device.kind, device.name

@@ -12,7 +12,7 @@ use std::sync::Arc;
 use crate::carried;
 use crate::check::{Checked, NON_FINITE};
 use crate::civil::Setting;
-use crate::device::{self, Declaration, HELD, NOTES, RELEASED, SAMPLES};
+use crate::device::{self, Before, Declaration, HELD, NOTES, RELEASED, SAMPLES};
 use crate::effect::SIGNATURES;
 use crate::island::Clock;
 use crate::late::Late;
@@ -520,7 +520,8 @@ impl Show {
             let last = of.outputs_that_fall().into_iter().map(|output| {
                 let of = &scoped.outside.outputs[output];
                 match &of.before {
-                    Some(before) => Ok((output, before.clone())),
+                    Some(Before::Value(before)) => Ok((output, before.clone())),
+                    Some(Before::NoPicture(_)) => unreachable!("the last picture stands"),
                     None => {
                         let value = computed(of.init.ok_or(FAULT)?)?;
                         Ok((output, value.map_err(|_| FAULT)?))
@@ -1008,6 +1009,14 @@ fn is_delivered(
         // Against PORT-17 the model takes this for silence, too.
         Value::Int(0) if is_a_sound => Err(FAULT),
         Value::Float(sample) if is_a_sound && *sample != 0.0 => Err(SIGNATURES),
+        Value::Raster { size, .. } => {
+            fits(output, value, scoped, checked)?;
+            // The model takes one of another size, too, against DEVICE-35.
+            match &scoped.outside.outputs[output].before {
+                Some(Before::NoPicture(of)) if size[..] != of[..] => Err(FAULT),
+                _ => Ok(()),
+            }
+        }
         _ => fits(output, value, scoped, checked),
     }
 }

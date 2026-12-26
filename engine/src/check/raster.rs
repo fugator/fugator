@@ -5,6 +5,7 @@
 use super::types::{ANY, FLOAT, INT, Left, Name, Shape, Type, UNIT};
 use super::waiting::Later;
 use super::{BOOL, Checker, MISFIT, Step};
+use crate::device::Before;
 use crate::library::Vector;
 use crate::medium::Look;
 use crate::part::LIBRARY;
@@ -23,7 +24,9 @@ pub(super) fn computes_on_the_gpu(scoped: &Scoped) -> bool {
         Role::Look { look, .. } => matches!(look, Look::Texture),
         _ => role.is_of_rasters(),
     };
-    !scoped.texels.is_empty() || scoped.roles.iter().any(is_there)
+    let mut outputs = scoped.outside.outputs.iter();
+    let has_a_camera = outputs.any(|of| matches!(of.before, Some(Before::NoPicture(_))));
+    has_a_camera || !scoped.texels.is_empty() || scoped.roles.iter().any(is_there)
 }
 
 /// What the type of a raster, or that of a size, says of another one.

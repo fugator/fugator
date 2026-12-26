@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use crate::library::{ERR, Generic, OK, Vector};
-use crate::scope::{Declared, Defined, Parts};
+use crate::scope::{Declared, Defined, Dimensions, Parts};
 use crate::{Events, Step, Texels, Value};
 
 impl Declared {
@@ -98,6 +98,17 @@ impl Declared {
             (Declared::Civil(of), Value::Civil(is, _)) => of == is,
             (Declared::Vector(of), Value::Vector(components)) => {
                 *of == Vector::of_these(components)
+            }
+            // The only raster that comes from outside is the picture of a camera (DEVICE-34).
+            (Declared::Raster(Dimensions::Two, of), Value::Raster { size, texels }) => {
+                let Texels::Vector(channels) = texels else {
+                    return false;
+                };
+                let mut channels = channels.iter();
+                size.len() == 2
+                    && **of == Declared::Vector(Vector::COLOR)
+                    && channels.len() == Vector::COLOR.count
+                    && channels.all(|channel| matches!(channel, Texels::Float(_)))
             }
             (Declared::List(of), Value::List(values)) => values
                 .iter()
@@ -326,13 +337,8 @@ pub(crate) fn size(value: &Value) -> usize {
         Value::Record { fields, .. } => 1 + fields.iter().map(|(_, of)| size(of)).sum::<usize>(),
         Value::Events(events) => 1 + events.values.iter().map(size).sum::<usize>(),
         Value::Audio(voices) => 1 + voices.len(),
-        Value::ToWrite { name, content } => {
-            let texels = match &**content {
-                Value::Raster { size, .. } => size.iter().map(|&side| side as usize).product(),
-                content => size(content),
-            };
-            1 + name.len() + texels
-        }
+        Value::ToWrite { name, content } => 1 + name.len() + size(content),
+        Value::Raster { size, .. } => size.iter().map(|&side| side as usize).product(),
         Value::OscMessage { address, arguments } => {
             1 + address.len() + arguments.iter().map(size).sum::<usize>()
         }

@@ -679,7 +679,7 @@ impl Walk<'_, '_, '_> {
     /// What this reader finds in one lane.
     fn found_at(&self, read: usize) -> Result<Option<Column>, &'static str> {
         let read = &self.scoped.outside.reads[read];
-        self.turn.read(self.tree, self.scoped, read, &[true])
+        self.read_from(read, &[true])
     }
 
     fn is_as_then(&self, of: &OfTheTick) -> bool {

@@ -21,7 +21,6 @@ to 30, and its work comes as issues of the kind `engine`.
 
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
-- the devices `MidiIn`, `MidiOut`, `Touch` and `Camera` (`86-devices`; #801);
 - what `check` lists as unfinished, the holes with their types and the cases that lack, and that outside of `:develop` no
   output hangs on them (HOLE-02, MATCH-08; #862);
 - the operators of another language, `delay` among them (`89-native`; #755);
@@ -167,11 +166,15 @@ line has set them stops for `wall-clock`, but only where it is computed. Which n
 say, as at `t.date` and at the text of a `WallTime` (TIME-23, TIME-43); so the names of a program with such a node are
 looked through twice.
 
-**Devices.** The engine has every kind of device but `MidiIn`, `MidiOut`, `Touch` and `Camera` (#801), with `ok?`,
-`ready?` and `age` (`86-devices`). What a device delivers, and that it goes or comes back, happens at `show` like
-the move of a fader, so a recording holds it (ZS-10). What `output` or `:to` gives to a lamp or to an output for a
-picture is an effect of the tick. Only `fugator play` opens a device, below. The `Body` that a `Tracker` delivers is a
-record as a program writes one, unlike a `Pose`: two of them compare only with a `derive` (TRACK-02).
+**Devices.** The engine has every kind of device, with `ok?`, `ready?` and `age` (`86-devices`). What a device
+delivers, and that it goes or comes back, happens at `show` like the move of a fader, so a recording holds it (ZS-10).
+What `output` or `:to` gives to a lamp or to an output for a picture is an effect of the tick. Only `fugator play`
+opens a device, below. The `ControlChange`, the `TouchPoint` and the `Body` that devices deliver are records as a
+program writes them, unlike a `Pose`: two of them compare only with a `derive` (TRACK-02). The `NoteEvent` is an enum.
+The picture of a `Camera` is the only raster that comes from outside. Until the first one it is transparent, and it is
+always as large as `:size` says (DEVICE-35, DEVICE-37): the engine takes no line with a picture of another size, nor a
+swap that changes the `:size` of a camera whose picture stands. There the model goes on with the other size (`fault of
+the model`, #876).
 
 **Files.** `Image`, `Images`, `Video`, `Sound` and `File` are devices whose hidden output is what stands in the
 file (`src/medium.rs`, `src/scope/file.rs`): it comes in at `show` like a message, so a recording holds it
@@ -419,8 +422,7 @@ The program goes through these steps, and the first reason that comes up counts:
 
 Every reason at which the model gives values or reports an error among the programs compared stands in
 [conformance/stops.txt](conformance/stops.txt) with the issue that brings its part or repairs the model;
-a line no compared program needs would fail the comparison (ADR-0054 sentence 7). Of the parts above
-the devices say themselves which one it is, as `device`. The reasons are:
+a line no compared program needs would fail the comparison (ADR-0054 sentence 7). The reasons are:
 
 - `what a compared value holds` (#694): in a body on the GPU, a `changed?` or a `debounce` over a value in which one of
   the GPU can lie, where the text does not show that all of it is made in the body, as at `(with r :g x)` with `r` from
@@ -433,8 +435,6 @@ the devices say themselves which one it is, as `device`. The reasons are:
   which something stands that no rule explains; the model computes it all the same;
 - `native operator` (#755), the part above;
 - `island-rasters` (#773): a size at the head of an island, in which the model finds errors though it stops there;
-- `device` (#801): `MidiIn`, `MidiOut`, `Touch` and `Camera`, and the names that they bring, such as `NoteOn` and
-  `TouchPoint`;
 - `states` (#812), `timeline` (#813), `lettering` (#828), and `stereo` and `sound-types` (#829): the forms of
   `94-states` and `95-timeline`, the names of `96-lettering`, a `Stereo` and what else `97-stereo` brings;
 - `a raster that gets another size with a swap` and `a value on the GPU found by its content in another loop` (#847): the
@@ -907,13 +907,12 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
 - A message becomes the line of a script that delivers the same, such as `sensor abstand 1.5`, and is judged
   like one that is typed. So `--record` writes it down, and `run` gives the same evening again without the
   sensor (ZS-10).
-- A message that no entry takes, by its address or by what it holds, does nothing (DEVICE-12). The command says
-  so once for each address, up to 100 of them in each version. It says so, too, where the entry has a type that
-  the engine lacks, such as `TouchPoint` (#801), and where no line can write the value: it needs `vec2` or
-  another name of the library that the program gives a meaning of its own where the line is read, or a type that no
-  line can name, or lies more than 64 values deep. In a program of several modules `outside` reads the line, so the
-  type of an entry and those in it are not to be `:private`, and a root that defines one of them needs a
-  `(module …)` (#804).
+- A message that no entry takes, by its address or by what it holds, does nothing (DEVICE-12). The command
+  says so once for each address, up to 100 of them in each version. It says so, too, where no line can write
+  the value: it needs `vec2` or another name of the library that the program gives a meaning of its own where
+  the line is read, or a type that no line can name, or lies more than 64 values deep. In a program of several
+  modules `outside` reads the line, so the type of an entry and those in it are not to be `:private`, and a
+  root that defines one of them needs a `(module …)` (#804).
 - An entry takes a `Date` and a `TimeOfDay` from a text, and a `WallTime` also from a number, but not from one of
   32 bits (TIME-40, TIME-41, DEVICE-96). A program names such a point only by what the clock of the computer shows
   at it (TIME-33), and so does the line that delivers it, `sensor seit (wall-time 2026-12-24 18:29:50)`, with
@@ -972,9 +971,11 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   one says what happens to its keys (`src/keys.rs`). A command has none.
 - An `AudioIn` is there where the command knows the devices for sound of the computer, as `fugator-media` does (see
   "Pictures, films and sound").
-- A `Gpio` the engine does not open itself (#802), nor the sensor of a `Tracker` (TRACK-03 to TRACK-06), so each is gone
-  in the beginning, as is a `Keyboard` without a window or an `AudioIn` at a command that knows no sound, and the command
-  says so. The line `knopf :back` says that it is there, and then lines say what it delivers, such as `knopf pressed`.
+- A `Gpio` the engine does not open itself (#802), nor the sensor of a `Tracker` (TRACK-03 to TRACK-06), a `MidiIn`, a
+  `Touch` or a `Camera` (#883). So each is gone in the beginning, as is a `Keyboard` without a window or an `AudioIn` at
+  a command that knows no sound, and the command says so. The line `knopf :back` says that it is there, and then lines
+  say what it delivers, such as `knopf pressed` or `tasten notes (NoteOn 60 0.5)`. What a program gives to a `MidiOut`
+  goes nowhere as yet (#883).
 - `run` opens nothing. What `main` gives a lamp stands among the effects of its ticks, as in the model; what
   another island gives one `run` does not say.
 
@@ -1083,7 +1084,7 @@ plays what the program gives to an `AudioOut` and hears what an `AudioIn` does. 
 A lamp follows its `:fallback` in every mode (FALLBACK-10). Of what else hangs on a mode, two things are not
 there yet: elsewhere than in `develop` nothing unfinished may reach an output (MATCH-08; #862), and a lost GPU is opened
 again (GPU-87), where the engine stops now in every mode.
-That a note ends when nothing comes any more (FALLBACK-13) comes with `MidiOut` (#801).
+That a note ends when nothing comes any more (FALLBACK-13) comes with a `MidiOut` that is open (#883).
 
 #### Changing it while it plays
 

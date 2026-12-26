@@ -3,10 +3,14 @@
 //! is held against a rehearsal of the recording (ZS-10), against the same program with something else coming in,
 //! or against the effects that it has.
 
+#[path = "devices/camera.rs"]
+mod camera;
 #[path = "devices/falling.rs"]
 mod falling;
 #[path = "devices/files.rs"]
 mod files;
+#[path = "devices/instruments.rs"]
+mod instruments;
 #[path = "devices/keys.rs"]
 mod keys;
 #[path = "devices/serial.rs"]
@@ -181,7 +185,8 @@ const TYPES: &str = r#"(defrecord Ort (wo Vec3) (nummer Int))
   (i2 IVec2 :init (ivec2 0 0)) (i3 IVec3 :init (ivec3 0 0 0)) (farbe Color :init (rgb 0.0 0.0 0.0))
   (ort Ort :init (Ort :wo (vec3 0.0 0.0 0.0) :nummer 0)) (spur Spur :init (Spur :name "" :punkte (list Vec2)))
   (liste (List Float) :init (list Float)) (orte (Events (List Ort)))
-  (knopf (Events Unit)) (befehl (Events Befehl)) (schlag (Events Float)) (mensch (Events Body))])
+  (knopf (Events Unit)) (befehl (Events Befehl)) (schlag (Events Float)) (mensch (Events Body))
+  (finger (Events TouchPoint)) (regler (Events ControlChange)) (taste (Events NoteEvent))])
 (send (port s zahl) -> zahl) (send (port s ganz) -> ganz) (send (port s wahr) -> wahr)
 (send (port s wort) -> wort) (send (port s v2) -> v2) (send (port s v3) -> v3)
 (send (port s i2) -> i2) (send (port s i3) -> i3) (send (port s farbe) -> farbe)
@@ -189,10 +194,12 @@ const TYPES: &str = r#"(defrecord Ort (wo Vec3) (nummer Int))
 (send (count (port s orte)) -> orte) (send (count (port s knopf)) -> knopf)
 (send (count (port s befehl)) -> befehl) (send (count (port s schlag)) -> schlag)
 (for-each [k (port s mensch)] (send k -> mensch))
+(for-each [f (port s finger)] (send f -> finger)) (for-each [r (port s regler)] (send r -> regler))
+(for-each [t (port s taste)] (send t -> taste))
 (send (ready? s) -> bereit)"#;
 
 /// The addresses of its entries, and of the cases of one.
-const ADDRESSES: [&str; 20] = [
+const ADDRESSES: [&str; 24] = [
     "/zahl",
     "/ganz",
     "/wahr",
@@ -213,6 +220,10 @@ const ADDRESSES: [&str; 20] = [
     "/befehl/Alle",
     "/schlag",
     "/mensch",
+    "/finger",
+    "/regler",
+    "/taste/NoteOn",
+    "/taste/NoteOff",
 ];
 
 /// What a sender may send, whatever the entry is: each fits some of them.
@@ -919,20 +930,6 @@ fn no_sender_ends_the_run() {
     }
 }
 
-/// An entry with a type that the engine lacks: a message for it is no one that no entry takes.
-#[test]
-fn a_message_for_a_type_that_the_engine_lacks_is_refused() {
-    let of = "(OscIn s :port 9000 :out [(t (Events TouchPoint)) (x Float :init 0.5)])\n(ready? s)";
-    let arguments = [
-        Argument::Whole(1),
-        Argument::Single(0.5),
-        Argument::Single(0.5),
-    ];
-    let host = played(of, 3, vec![(1, message("/t", &arguments))]);
-    assert!(host.missed.is_empty() && host.taken.is_empty());
-    assert_eq!(host.refused.len(), 1);
-}
-
 /// DEVICE-55: an island and a device can take each other's place under one name, as the one that stands for a sensor
 /// at home and the sensor; what is new begins with its start value.
 #[test]
@@ -1488,6 +1485,10 @@ fn a_program_goes_on_without_its_devices() {
         "(Keyboard s)\n1",
         "(AudioIn s)\n1",
         "(Tracker s)\n1",
+        "(MidiIn s)\n1",
+        "(MidiOut s :device \"K3\")\n1",
+        "(Touch s)\n1",
+        "(Camera s)\n1",
     ] {
         let told = performed_once_told(of, 3);
         assert!(
