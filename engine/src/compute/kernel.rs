@@ -40,7 +40,7 @@ use crate::library::{Generic, Head, NONE, SOME};
 use crate::op::Op;
 use crate::read::Item;
 use crate::reading::{Filter, Reading};
-use crate::scope::{Declared, Dimensions, Role, Target};
+use crate::scope::{Declared, Dimensions, Role, Stay, Target};
 
 /// The reason to stop at an expression in a GPU body that has no kernel yet: a time that a texel, a round or an
 /// element computes; a raster or a time that an element keeps; another picture of a source in each texel, round or
@@ -249,6 +249,9 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     /// The readers of ports that have no value.
     pub(super) readers: Vec<Reader>,
     missing: Vec<Missing>,
+    /// The expressions outside the delegate that are computed and that it reads, where it is a part of what may
+    /// stand: with the steps and the rasters that each has made.
+    seen: Vec<(Task, Range<usize>, Range<usize>)>,
     /// How many parts it has looked at ([`MOST_PARTS`]).
     parts: usize,
     /// In how many lists without an element it stands with what it looks at ([`super::outside`]).
@@ -430,6 +433,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             needs: Vec::new(),
             readers: Vec::new(),
             missing: Vec::new(),
+            seen: Vec::new(),
             parts: 0,
             empty: 0,
             elements: None,
@@ -539,8 +543,26 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         }
         let mut kernel = Kernel { steps };
         let (mut readers, mut missing) = (self.readers, self.missing);
-        if !readers.is_empty() || !missing.is_empty() {
+        if !readers.is_empty() || !missing.is_empty() || !self.seen.is_empty() {
             let always = kernel.always_needed(&self.outside);
+            let mut is_read = vec![false; self.rasters.len()];
+            for (step, _) in kernel
+                .steps
+                .iter()
+                .zip(&always)
+                .filter(|(_, always)| **always)
+            {
+                if let Step::Read(read) = step {
+                    is_read[read.raster] = true;
+                }
+            }
+            for (task, mut steps, mut rasters) in self.seen {
+                // A device has all of them computed before.
+                let is_needed = self.for_a_device
+                    || steps.any(|k| always.get(place[k]) == Some(&true))
+                    || rasters.any(|k| is_read[k]);
+                self.walk.note_for_a_kernel(&task, is_needed);
+            }
             let readers = readers.iter_mut().map(|of| (of.mark, &mut of.always));
             let missing = missing.iter_mut().map(|of| (of.mark, &mut of.always));
             for (mark, is_always) in readers.chain(missing) {
@@ -603,10 +625,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         }
         if args.iter().any(Held::is_the_same) {
             return self.computed_before(args, &mut |_, args| {
-                let args = args.iter().map(|&arg| Column::new(arg.clone(), vec![true]));
+                let args = args.iter().map(|&arg| Column::new(arg.clone(), [true]));
                 let args: Vec<Column> = args.collect();
                 let args: Vec<&Column> = args.iter().collect();
-                Ok(operators::apply(op, &args, vec![true]).data)
+                Ok(operators::apply(op, &args, [true].into()).data)
             });
         }
         if let (Op::Equal, [a, b]) = (op, args) {
@@ -1054,6 +1076,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             // Also in a tick that does not read its start value: the kernel should be the same.
             Role::Read(read) => here(self.walk.scoped.outside.reads[*read].init.as_slice()),
             Role::Look { .. } => here(&self.walk.look(node).nodes().collect::<Vec<_>>()),
+            Role::Reads(reading) => here(&reading.args),
             Role::Stateful { args, .. } => here(args),
             Role::EveryWhen {
                 condition,
@@ -1098,7 +1121,12 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
 
     /// The cell of this name in an instance outside the delegate, where it holds a value in this lane.
     fn cell(&self, instance: usize, name: usize, lane: usize) -> Option<&'w Column> {
-        let cell = self.walk.cells.values.get(&(instance, name));
+        let cell = self
+            .walk
+            .cells
+            .values
+            .get(&(instance, name))
+            .map(|cell| &**cell);
         // An element of a `for-each` that is new has no lane there yet.
         cell.filter(|cell| cell.active.get(lane) == Some(&true))
     }
@@ -1149,7 +1177,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         match self.stands_for(body, &compared.of) {
             // The body reads it as its number (GPU-79).
             Declared::Raster(Dimensions::Zero, _) if self.is_on_the_gpu => Ok(()),
-            of if of.can_be_sent(&self.walk.scoped.types) => Ok(()),
+            of if of.is_of_plain_parts(&self.walk.scoped.types) => Ok(()),
             _ => Err(NO_KERNEL),
         }
     }
@@ -1169,9 +1197,12 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             let list = self.given((body, list));
             return self.all_elements(at, &list);
         }
+        if walk.typed.stays.of[node] == Stay::Moves {
+            walk.note_what_moves(node, self.slower(at).is_some());
+        }
         let held = match &walk.scoped.roles[node] {
             Role::Literal => {
-                let literal = literal(self.leaf(node), walk.typed.floats[node], vec![true]);
+                let literal = literal(self.leaf(node), walk.typed.floats[node], [true].into());
                 match self.scalar(&literal.data, 0) {
                     Some((what, value)) => Held {
                         what,
@@ -1366,6 +1397,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             }
             Role::Read(read) => self.read_a_port(at, *read)?,
             Role::Look { .. } => self.looked_at(at)?,
+            Role::Reads(reading) => self.reads_a_timeline(at, reading)?,
             Role::Fired(read) => self.fired(at, *read)?,
             Role::Merge(args) => {
                 let args: Vec<Held> = args.iter().map(|&arg| self.given((body, arg))).collect();
@@ -1444,6 +1476,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                     }
                     (Around::Outside(instance, lane), name) => {
                         let at = (instance, name, lane, self.path_behind(used));
+                        // What a swap gives another size, no kernel reads.
+                        if self.walk.waits_in((instance, name), lane, at.3) {
+                            return Err(NO_KERNEL);
+                        }
                         match self.in_the_cell(at, self.type_of(node))? {
                             Some(held) => held,
                             None => self.given((body, *start)),
@@ -1786,7 +1822,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         if self.bodies.len() >= MOST {
             return Err(self.too_large());
         }
-        let params = self.walk.params(of.base).into_iter();
+        let params = self.walk.params(of.base).into_owned().into_iter();
         let is_an_operator = matches!(self.walk.scoped.roles[of.base], Role::Defop(_));
         self.bodies.push(Body {
             code: of.base..self.walk.scoped.ends[of.base],
@@ -1856,24 +1892,37 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         let round = std::mem::take(&mut self.round);
         let held = match column.filter(|column| column.active[lane]) {
             None => {
-                let mut active = vec![false; self.walk.frames[&instance].lanes()];
-                active[lane] = true;
-                let task = Task {
-                    at: (instance, expression),
-                    active: active.into(),
-                };
+                let task = self.only(instance, expression, lane);
                 self.not_there(task, self.type_at(self.type_of(expression), path))?
             }
             Some(column) => {
-                let (field, lane) = self.walk.in_a_lane(&column.data, lane, path)?;
+                let (field, there) = self.walk.in_a_lane(&column.data, lane, path)?;
                 let of = self.type_at(self.type_of(expression), path);
-                self.held_outside(&field, lane, of)?
+                let [steps, rasters] = [self.steps.len(), self.rasters.len()];
+                let held = self.held_outside(&field, there, of)?;
+                if self.walk.opens.now() != 0 {
+                    let steps = steps..self.steps.len();
+                    let rasters = rasters..self.rasters.len();
+                    self.seen
+                        .push((self.only(instance, expression, lane), steps, rasters));
+                }
+                held
             }
         };
         self.round = round;
         self.names
             .insert((instance, expression, lane, path), held.clone());
         Ok(held)
+    }
+
+    /// This expression in one lane of an instance on the CPU.
+    fn only(&self, instance: usize, expression: usize, lane: usize) -> Task {
+        let mut active = vec![false; self.walk.frames[&instance].lanes()];
+        active[lane] = true;
+        Task {
+            at: (instance, expression),
+            active: active.into(),
+        }
     }
 
     /// What stands for a value of this type from outside that is not computed yet: for a device, that needs

@@ -9,7 +9,7 @@ use super::collections::has_room;
 use super::kernel::fields_of;
 use super::raster::{field_of_a_place, vector_of_a_place};
 use super::{Task, Walk};
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Mask};
 use crate::kernel::Field;
 use std::borrow::Cow;
 
@@ -21,7 +21,11 @@ pub(super) fn of_a_path<'d>(of: &'d Data, path: &str) -> Cow<'d, Data> {
             (field, Some(direction)) => field_of_a_place(places, field, direction),
             (field, None) => vector_of_a_place(places, field),
         }),
-        _ => of.behind(fields_of(path)),
+        _ => match of.behind(fields_of(path)) {
+            // A field of the texels, which each use gives anew (RASTER-08).
+            Cow::Owned(rasters) => Cow::Owned(rasters.as_others().unwrap_or(rasters)),
+            of => of,
+        },
     }
 }
 
@@ -36,7 +40,7 @@ impl Walk<'_, '_, '_> {
         &self,
         (instance, id): Key,
         used: usize,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let expression = self.expression(used);
         let (owner, lanes) = self.owner(instance, expression);
@@ -100,16 +104,13 @@ impl Walk<'_, '_, '_> {
         self.has(there.at, &there.active)
     }
 
-    pub(super) fn needs_of_a_body(
-        &self,
-        instance: usize,
-        bound: &[usize],
-        body: &[usize],
-        active: &[bool],
-    ) -> Vec<Task> {
+    pub(super) fn needs_of_a_body<'n>(
+        &'n self,
+        bound: &'n [usize],
+        body: &'n [usize],
+    ) -> impl Iterator<Item = usize> + 'n {
         let eager = bound.iter().filter(|&&k| self.scoped.eager[k]);
-        let nodes = eager.chain(body).copied();
-        Task::each(instance, nodes, active)
+        eager.chain(body).copied()
     }
 
     /// The value of the last expression. The cell of a name runs with its `let` (PREV-03,
@@ -128,8 +129,7 @@ impl Walk<'_, '_, '_> {
     pub(super) fn write_bound(&mut self, instance: usize, bound: &[usize]) {
         for &expression in bound {
             if let Some(name) = self.scoped.cell_of(expression) {
-                let written = self.computed((instance, expression)).clone();
-                self.written.push(((instance, name), written));
+                self.write_the_value((instance, name), (instance, expression));
             }
         }
     }

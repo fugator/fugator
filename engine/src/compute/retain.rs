@@ -26,7 +26,7 @@ impl Walk<'_, '_, '_> {
     ) -> Result<(), &'static str> {
         let lists = self.elements_in(list);
         let calls = self.call_with_each(at, &lists, key, active)?;
-        let active = active.to_vec();
+        let active = active.into();
         let begun = Loop::Retain {
             active,
             lists,
@@ -103,6 +103,7 @@ impl Walk<'_, '_, '_> {
             of: Of::Named,
         };
         let values = Data::joined(&pieces);
+        let kept = values.laid(self.cells.ticks);
         let fields = vec![
             values.clone(),
             Data::Bool(of_each().map(|entry| entry.missing == 0).collect()),
@@ -112,12 +113,12 @@ impl Walk<'_, '_, '_> {
         let mut given = Lists::of_lengths(entries.iter().map(Vec::len), record);
         let kept = Lists {
             spans: given.spans.clone(),
-            of: Rc::new(values),
+            of: Rc::new(kept.unwrap_or(values)),
         };
-        for (span, _) in given.spans.iter_mut().zip(&active).filter(|(_, on)| !**on) {
+        for (span, _) in given.spans.iter_mut().zip(&*active).filter(|(_, on)| !**on) {
             *span = (0, 0);
         }
-        let any = entries.iter().map(|entries| !entries.is_empty()).collect();
+        let any: Vec<bool> = entries.iter().map(|entries| !entries.is_empty()).collect();
         let retained = Retained {
             values: Column::new(Data::List(kept), any),
             entries,

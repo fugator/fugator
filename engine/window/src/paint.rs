@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use egui::epaint::{ClippedPrimitive, ImageData, ImageDelta, Mesh, Primitive};
 use egui::{TextureFilter, TextureId, TexturesDelta};
@@ -75,6 +76,8 @@ pub struct Painter {
     for_a_texture: wgpu::BindGroupLayout,
     textures: HashMap<TextureId, Texture>,
     light: Light,
+    /// The work of the last frame.
+    drawn: Option<wgpu::SubmissionIndex>,
 }
 
 struct Texture {
@@ -200,6 +203,7 @@ impl Painter {
             for_a_texture,
             textures: HashMap::new(),
             light,
+            drawn: None,
         }
     }
 
@@ -399,7 +403,17 @@ impl Painter {
             pass.draw_indexed(indices, base, 0..1);
         }
         drop(pass);
-        self.queue.submit([encoder.finish()]);
+        self.drawn = self.queue.submit([encoder.finish()]);
+    }
+
+    /// Whether the GPU still draws the last frame after this time.
+    pub fn is_busy(&self, after: Duration) -> bool {
+        let drawn = self.drawn.clone().map(|drawn| wgpu::PollType::Wait {
+            submission_index: Some(drawn),
+            timeout: Some(after),
+        });
+        let polled = drawn.map(|drawn| self.device.poll(drawn));
+        matches!(polled, Some(Err(wgpu::PollError::Timeout)))
     }
 }
 

@@ -15,12 +15,12 @@
 //! `holes` and would bring it.
 
 use std::borrow::Cow;
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 use std::hash;
 use std::ops::Range;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::slice;
 
 use crate::civil::Civil;
@@ -29,6 +29,7 @@ use crate::half::in_format;
 use crate::identity::{Hash, Id};
 use crate::kernel::{Kind, Slice, There};
 use crate::library::Vector;
+use crate::port::Position;
 use crate::scope::{Declared, Defined, FIELDS_OF_A_CAMERA, Geometry, Parts};
 use crate::{Events, Texels, Value, Voice, carried};
 
@@ -185,6 +186,7 @@ pub(crate) struct Record {
     lanes: usize,
     size: usize,
     depth: usize,
+    has_rasters: bool,
 }
 
 /// The values of an enum: for each lane the number of its case, and for each case that a lane has,
@@ -197,6 +199,7 @@ pub(crate) struct Cases {
     payloads: Vec<(usize, Vec<Data>)>,
     size: usize,
     depth: usize,
+    has_rasters: bool,
 }
 
 impl Record {
@@ -333,6 +336,16 @@ impl Lists {
             spans: one_after_the_other(lengths),
             of: Rc::new(of),
         }
+    }
+
+    /// The same as events that stand at these places among the messages: in each lane the values of its list.
+    pub(crate) fn as_events(&self, at: Vec<Vec<Position>>) -> Data {
+        let of_a_lane = |(&(begin, length), mut at): (&(usize, usize), Vec<Position>)| {
+            at.truncate(length);
+            let values = (begin..begin + length).map(|k| self.of.value(k)).collect();
+            Events { values, at }
+        };
+        Data::Events(self.spans.iter().zip(at).map(of_a_lane).collect())
     }
 
     /// The lists in the lanes these entries name, one after the other.
@@ -567,6 +580,88 @@ impl Data {
             }),
             _ => false,
         }
+    }
+
+    /// Whether a raster can lie in these values, by their kinds alone.
+    pub(crate) fn has_rasters(&self) -> bool {
+        match self {
+            Data::Raster(_) => true,
+            Data::Record(of) => of.has_rasters,
+            Data::Case(of) => of.has_rasters,
+            Data::List(of) => of.of.has_rasters(),
+            Data::Pool(of) => of.values.of.has_rasters(),
+            _ => false,
+        }
+    }
+
+    /// The rasters that lie in it in this lane.
+    pub(crate) fn rasters(&self, lane: usize) -> Vec<Raster> {
+        let out = RefCell::new(Vec::new());
+        let notes = |data: &Data, lanes: &[usize], _: Option<&_>| {
+            if let Data::Raster(rasters) = data {
+                let rasters = lanes.iter().map(|&lane| rasters[lane].clone());
+                out.borrow_mut().extend(rasters);
+            }
+            false
+        };
+        if self.has_rasters() {
+            self.any_within(&[lane], None, &[], &notes);
+        }
+        out.into_inner()
+    }
+
+    /// The same with another one in place of each raster in it for which there is one; none where there is none at all.
+    pub(crate) fn with_rasters(&self, other: &dyn Fn(&Raster) -> Option<Raster>) -> Option<Data> {
+        fn with<T: Clone>(all: &[T], other: impl Fn(&T) -> Option<T>) -> Option<Vec<T>> {
+            let others: Vec<Option<T>> = all.iter().map(other).collect();
+            let is_any = others.iter().any(Option::is_some);
+            let all = all.iter().zip(others);
+            is_any.then(|| {
+                all.map(|(one, other)| other.unwrap_or_else(|| one.clone()))
+                    .collect()
+            })
+        }
+        let parts = |parts: &[Data]| with(parts, |part| part.with_rasters(other));
+        let lists = |lists: &Lists| {
+            Some(Lists {
+                spans: lists.spans.clone(),
+                of: Rc::new(lists.of.with_rasters(other)?),
+            })
+        };
+        Some(match self {
+            Data::Raster(rasters) => Data::Raster(with(rasters, other)?),
+            Data::Record(of) => Data::record(&of.names, parts(&of.fields)?, of.lanes),
+            Data::Case(of) => {
+                let payloads = with(&of.payloads, |(case, payload)| {
+                    parts(payload).map(|payload| (*case, payload))
+                });
+                Data::of_cases(&of.names, of.case.clone(), payloads?)
+            }
+            Data::List(of) => Data::List(lists(of)?),
+            Data::Pool(of) => Data::Pool(Pools {
+                values: lists(&of.values)?,
+                ..of.clone()
+            }),
+            _ => return None,
+        })
+    }
+
+    /// The same once a cell holds it from this tick on: none of its rasters is one that is computed later, though it may
+    /// have the same texels.
+    pub(crate) fn laid(&self, tick: u64) -> Option<Data> {
+        let laid = |raster: &Raster| {
+            raster.laid.is_none().then(|| Raster {
+                laid: Some(tick),
+                ..raster.clone()
+            })
+        };
+        self.has_rasters().then(|| self.with_rasters(&laid))?
+    }
+
+    /// The same as other rasters.
+    pub(crate) fn as_others(&self) -> Option<Data> {
+        self.has_rasters()
+            .then(|| self.with_rasters(&|raster| Some(raster.as_another())))?
     }
 
     /// The lanes these entries name, one after the other.
@@ -882,7 +977,36 @@ impl Data {
                 };
                 v.iter().map(|of| size(of)).collect()
             }
+            Data::Events(v) => {
+                let size = |of: &Events| 1 + of.values.iter().map(carried::size).sum::<usize>();
+                v.iter().map(size).collect()
+            }
             _ => vec![1; self.len()],
+        }
+    }
+
+    /// The value in one lane as far as it takes no work to say it: the cases, and the single values in them. Anything
+    /// else, such as a list or what lies on the GPU, is `…`.
+    pub(crate) fn outline(&self, lane: usize) -> Value {
+        match self {
+            Data::Case(of) => {
+                let case = of.case[lane];
+                let payload = of.payload(case).into_iter().flatten();
+                Value::Case {
+                    name: of.names.parts[case].clone(),
+                    payload: payload.map(|part| part.outline(lane)).collect(),
+                }
+            }
+            Data::Int(_)
+            | Data::Float(_)
+            | Data::Bool(_)
+            | Data::String(_)
+            | Data::Keyword(_)
+            | Data::Unit(_)
+            | Data::ShowTime(_)
+            | Data::Duration(_)
+            | Data::Civil(..) => self.value(lane),
+            _ => Value::Keyword("…".to_string()),
         }
     }
 
@@ -1104,6 +1228,7 @@ impl Data {
             names: names.clone(),
             size: size(&fields),
             depth: depth(&fields),
+            has_rasters: fields.iter().any(Data::has_rasters),
             fields,
             lanes,
         }))
@@ -1175,6 +1300,9 @@ impl Data {
             size: payloads.iter().fold(1, |all, (_, payload)| {
                 usize::saturating_add(all, size(payload))
             }),
+            has_rasters: payloads
+                .iter()
+                .any(|(_, payload)| payload.iter().any(Data::has_rasters)),
             case,
             payloads,
         }))
@@ -1200,6 +1328,11 @@ impl Data {
             Data::Case(of) => of.depth,
             Data::List(of) => of.of.depth() + 1,
             Data::Pool(of) => of.values.of.depth() + 1,
+            // One that came through a port can lie in what is sent there next.
+            Data::Events(of) => {
+                let values = of.iter().flat_map(|of| &of.values);
+                1 + values.map(carried::depth).max().unwrap_or(0)
+            }
             _ => 1,
         }
     }
@@ -1765,10 +1898,36 @@ impl Data {
                         })
                 });
             }
-            (Data::Function(_) | Data::Events(_) | Data::TexelPlace(_), _) => {
-                unreachable!(
-                    "no cell holds a function or events, and none here the place of a texel"
-                )
+            // They come through a port in a case, a record or a list.
+            (Data::Events(a), Data::Events(b)) => {
+                let steps = |of: &Events| of.values.iter().map(carried::size).sum::<usize>();
+                same = once(
+                    lanes,
+                    |lane| lane,
+                    |[i, j]| {
+                        let (a, b) = (&a[i], &b[j]);
+                        *left = left.saturating_sub(COMPARED.saturating_mul(steps(a)));
+                        let mut each = a.values.iter().zip(&b.values);
+                        let are_same = a.values.len() == b.values.len();
+                        *left == 0 || are_same && each.all(|(a, b)| carried::same(a, b))
+                    },
+                );
+            }
+            (Data::Audio(_), Data::Audio(_))
+            | (Data::ToWrite(_), Data::ToWrite(_))
+            | (Data::OscMessage(_), Data::OscMessage(_)) => {
+                same = once(
+                    lanes,
+                    |lane| lane,
+                    |[i, j]| {
+                        let (a, b) = (self.value(i), other.value(j));
+                        *left = left.saturating_sub(COMPARED.saturating_mul(carried::size(&a)));
+                        *left == 0 || carried::same(&a, &b)
+                    },
+                );
+            }
+            (Data::Function(_) | Data::TexelPlace(_), _) => {
+                unreachable!("no cell holds a function, and none here the place of a texel")
             }
             _ => unreachable!("the checker gives both one type"),
         }
@@ -2075,6 +2234,40 @@ pub(crate) struct Raster {
     whole: Rc<Data>,
     /// The numbers of the fields that lead to its own texels, one in the other.
     fields: Vec<usize>,
+    /// What tells it from another one with the same texels, such as the one that a swap found in a cell from what a `prev`
+    /// has read there (SWAP-64).
+    other: Option<Rc<()>>,
+    /// The tick in which a cell held it for the first time. What stands (INCR-06) gives in each tick the texels of the
+    /// one before, but another raster, as if it had been computed.
+    laid: Option<u64>,
+}
+
+/// Which raster it is, whatever texels it has. It does not hold on to them.
+#[derive(Clone, Debug)]
+pub(crate) struct Identity {
+    whole: Weak<Data>,
+    fields: Vec<usize>,
+    other: Option<Weak<()>>,
+    laid: Option<u64>,
+}
+
+impl Identity {
+    /// Whether nothing holds it any more.
+    pub(crate) fn is_gone(&self) -> bool {
+        self.whole.strong_count() == 0
+    }
+
+    pub(crate) fn is(&self, raster: &Raster) -> bool {
+        let is_no_other = match (&self.other, &raster.other) {
+            (None, None) => true,
+            (Some(one), Some(other)) => std::ptr::eq(one.as_ptr(), Rc::as_ptr(other)),
+            _ => false,
+        };
+        std::ptr::eq(self.whole.as_ptr(), Rc::as_ptr(&raster.whole))
+            && self.fields == raster.fields
+            && self.laid == raster.laid
+            && is_no_other
+    }
 }
 
 impl Raster {
@@ -2089,6 +2282,27 @@ impl Raster {
             size,
             whole: texels,
             fields: Vec::new(),
+            other: None,
+            laid: None,
+        }
+    }
+
+    /// Which one it is.
+    pub(crate) fn identity(&self) -> Identity {
+        Identity {
+            whole: Rc::downgrade(&self.whole),
+            fields: self.fields.clone(),
+            other: self.other.as_ref().map(Rc::downgrade),
+            laid: self.laid,
+        }
+    }
+
+    /// Another one with the same texels.
+    pub(crate) fn as_another(&self) -> Raster {
+        Raster {
+            other: Some(Rc::new(())),
+            laid: None,
+            ..self.clone()
         }
     }
 
@@ -2141,28 +2355,51 @@ pub(crate) struct Origin {
     pub(crate) slower: Option<(usize, usize)>,
 }
 
+/// The lanes whose value is finite as this says, none where each is.
+fn finite<T>(values: &[T], is_finite: impl Fn(&T) -> bool) -> Option<Mask> {
+    let is_every = values.iter().all(&is_finite);
+    (!is_every).then(|| values.iter().map(is_finite).collect())
+}
+
+/// The lanes whose value is finite in both.
+pub(crate) fn finite_in_both(a: Option<&Mask>, b: Option<&Mask>) -> Option<Mask> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.iter().zip(&**b).map(|(&a, &b)| a && b).collect()),
+        (one, other) => one.or(other).cloned(),
+    }
+}
+
+/// So many lanes, the new ones like this.
+fn resized(lanes: &[bool], many: usize, new: bool) -> Mask {
+    let new = std::iter::repeat_n(new, many.saturating_sub(lanes.len()));
+    lanes.iter().copied().take(many).chain(new).collect()
+}
+
+/// Lanes, each on or off. Whoever computes under the same lanes shares it.
+pub(crate) type Mask = Rc<[bool]>;
+
 /// A column with its masks.
 #[derive(Clone, Debug)]
 pub(crate) struct Column {
     pub(crate) data: Data,
     /// The lanes that compute. An operator leaves the others alone, so that what a branch does that
     /// does not run has no effect on the run (IF-02).
-    pub(crate) active: Vec<bool>,
+    pub(crate) active: Mask,
     /// The lanes whose value is finite. Only a `Float` can lack it (NUM-02); the engine stops at an
     /// active lane without it, since no rule says what a program with infinity or NaN gives (box
-    /// `non-finite` of `20-expressions`).
-    pub(crate) finite: Vec<bool>,
+    /// `non-finite` of `20-expressions`). None where each value is.
+    pub(crate) finite: Option<Mask>,
 }
 
 impl Column {
     /// A column over these lanes.
-    pub(crate) fn new(data: Data, active: Vec<bool>) -> Column {
+    pub(crate) fn new(data: Data, active: impl Into<Mask>) -> Column {
+        let active = active.into();
         let finite = match &data {
-            Data::Float(values) => values.iter().map(|x| x.is_finite()).collect(),
-            Data::Audio(values) => {
-                let is_finite = |voices: &Rc<[Voice]>| voices.iter().all(|of| of.factor.is_finite());
-                values.iter().map(is_finite).collect()
-            }
+            Data::Float(values) => finite(values, |x| x.is_finite()),
+            Data::Audio(values) => finite(values, |voices| {
+                voices.iter().all(|of| of.factor.is_finite())
+            }),
             // Its components are computed with it (LIB-39).
             Data::Record(of) if of.names.of == Of::Vector => {
                 let mut finite = vec![true; active.len()];
@@ -2173,7 +2410,7 @@ impl Column {
                         }
                     }
                 }
-                finite
+                finite.contains(&false).then(|| finite.into())
             }
             Data::Int(_)
             | Data::Bool(_)
@@ -2196,7 +2433,7 @@ impl Column {
             | Data::ToWrite(_)
             | Data::OscMessage(_)
             | Data::Raster(_)
-            | Data::Away(_) => vec![true; active.len()],
+            | Data::Away(_) => None,
         };
         Column {
             data,
@@ -2207,7 +2444,7 @@ impl Column {
 
     /// One value in each of these lanes, where these are the types that the program defines.
     pub(crate) fn of(value: &Value, active: &[bool], types: &[Defined]) -> Column {
-        Column::new(Data::of(value, active.len(), types), active.to_vec())
+        Column::new(Data::of(value, active.len(), types), active)
     }
 
     /// A column with a lane for each entry of `lanes`: the value and the masks that this one has in
@@ -2217,7 +2454,7 @@ impl Column {
         Column {
             data: self.data.pick(lanes),
             active: mask(&self.active),
-            finite: mask(&self.finite),
+            finite: self.finite.as_deref().map(mask),
         }
     }
 
@@ -2235,42 +2472,88 @@ impl Column {
             // meaning.
             (one, other) => one.or(other).expect("a lane takes a branch").data.clone(),
         };
-        Column::new(data, active.to_vec())
+        Column::new(data, active)
     }
 
     /// So many lanes, of which the new ones do not compute.
     pub(crate) fn grow(&mut self, lanes: usize) {
         self.data.grow(lanes);
-        self.active.resize(lanes, false);
-        self.finite.resize(lanes, true);
+        if self.active.len() != lanes {
+            self.active = resized(&self.active, lanes, false);
+            let finite = self.finite.as_deref();
+            self.finite = finite.map(|finite| resized(finite, lanes, true));
+        }
+    }
+
+    /// The same column for whoever computes in these lanes.
+    pub(crate) fn in_lanes(column: &Rc<Column>, active: &Mask) -> Rc<Column> {
+        match column.active == *active {
+            true => Rc::clone(column),
+            false => Rc::new(Column {
+                active: Rc::clone(active),
+                ..Column::clone(column)
+            }),
+        }
+    }
+
+    /// The same once a cell holds it from this tick on ([`Data::laid`]).
+    pub(crate) fn laid(self: Rc<Column>, tick: u64) -> Rc<Column> {
+        match self.data.laid(tick) {
+            Some(data) => Rc::new(Column {
+                data,
+                ..Rc::unwrap_or_clone(self)
+            }),
+            None => self,
+        }
     }
 
     /// Takes over the lanes of `new` that compute; the others keep what they hold (PREV-03).
-    pub(crate) fn keep(cell: &mut Option<Column>, mut new: Column) {
+    pub(crate) fn keep(cell: &mut Option<Column>, new: Column) {
         match cell {
             None => *cell = Some(new),
-            Some(old) => {
-                // What a `for-each` computes can get more lanes while a tick runs.
-                let lanes = old.active.len().max(new.active.len());
-                old.grow(lanes);
-                new.grow(lanes);
-                let active: Vec<bool> = old
-                    .active
-                    .iter()
-                    .zip(&new.active)
-                    .map(|(&a, &b)| a || b)
-                    .collect();
-                *cell = Some(Column::select(&new.active, Some(&new), Some(old), &active));
-            }
+            Some(old) => old.take_over(new),
         }
+    }
+
+    /// The same where others may read the two, as well.
+    pub(crate) fn keep_in(cell: &mut Rc<Column>, new: Rc<Column>) {
+        match cell.is_behind(&new) {
+            true => *cell = new,
+            false => Rc::make_mut(cell).take_over(Rc::unwrap_or_clone(new)),
+        }
+    }
+
+    /// Whether nothing of it is left beside the new one.
+    fn is_behind(&self, new: &Column) -> bool {
+        new.active.len() >= self.active.len() && !new.active.contains(&false)
+    }
+
+    fn take_over(&mut self, mut new: Column) {
+        if self.is_behind(&new) {
+            *self = new;
+            return;
+        }
+        // What a `for-each` computes can get more lanes while a tick runs.
+        let lanes = self.active.len().max(new.active.len());
+        self.grow(lanes);
+        new.grow(lanes);
+        let active = self.active.iter().zip(&*new.active);
+        let active: Vec<bool> = active.map(|(&a, &b)| a || b).collect();
+        *self = Column::select(&new.active, Some(&new), Some(self), &active);
+    }
+
+    /// The lanes that compute, to turn them on or off.
+    pub(crate) fn lanes_mut(&mut self) -> &mut [bool] {
+        Rc::make_mut(&mut self.active)
     }
 
     /// Whether every lane that computes holds a finite value.
     pub(crate) fn is_finite(&self) -> bool {
-        self.active
-            .iter()
-            .zip(&self.finite)
-            .all(|(&active, &finite)| finite || !active)
+        let is_finite = |finite: &Mask| {
+            let mut lanes = self.active.iter().zip(&**finite);
+            lanes.all(|(&active, &finite)| finite || !active)
+        };
+        self.finite.as_ref().is_none_or(is_finite)
     }
 
     /// How much the value in one lane is once it is written out.
@@ -2280,7 +2563,7 @@ impl Column {
 
     /// How much its values are, written out in each lane that computes.
     pub(crate) fn written(&self) -> usize {
-        let sizes = self.data.sizes().into_iter().zip(&self.active);
+        let sizes = self.data.sizes().into_iter().zip(&*self.active);
         let sizes = sizes.filter(|(_, active)| **active);
         sizes.fold(0, |all, (size, _)| all.saturating_add(size))
     }
@@ -2305,7 +2588,8 @@ mod tests {
     #[test]
     fn a_column_has_a_mask_for_each_lane() {
         let column = Column::new(Data::Float(vec![1.0, f32::INFINITY]), vec![true, false]);
-        assert_eq!((column.active.len(), column.finite.len()), (2, 2));
+        assert_eq!(column.active.len(), 2);
+        assert_eq!(column.finite.as_deref(), Some(&[true, false][..]));
         assert!(column.is_finite());
         let column = Column::new(Data::Float(vec![f32::NAN]), vec![true]);
         assert!(!column.is_finite());
@@ -2343,7 +2627,7 @@ mod tests {
         );
         let cell = cell.expect("it holds");
         assert!(matches!(cell.data, Data::Int(held) if held == [1, 4]));
-        assert_eq!(cell.active, [true, true]);
+        assert_eq!(cell.active[..], [true, true]);
     }
 
     /// ADR-0053 sentence 5: what many lanes share is copied once and not once for each lane, and

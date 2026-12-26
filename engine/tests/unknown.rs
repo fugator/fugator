@@ -294,11 +294,13 @@ fn a_definition_beside_the_top_level_says_nothing_of_its_uses() {
                 let definition = around.replace('?', &definition.replace('?', name));
                 let of = |used: &str| format!("(use fx :as x)\n{definition}\n{used}\n{module}");
                 for used in uses {
-                    // At the head of a declaration the model finds the name of the module all the same (#593).
-                    if name != "G" && definition.contains("defrecord") && used.starts_with("(?") {
-                        continue;
-                    }
-                    same(&of(&used.replace('?', name)), &of("1"));
+                    let is_declared = definition.contains("defrecord") && used.starts_with("(?");
+                    // A declaration is no expression, so the one before it is the last one (LET-12).
+                    let other = match is_declared {
+                        true => "(Nobody)",
+                        false => "1",
+                    };
+                    same(&of(&used.replace('?', name)), &of(other));
                 }
             }
         }
@@ -417,5 +419,22 @@ fn a_hole_beside_others_has_their_type() {
     ] {
         let of = |part: &str| format!("(let [xs {}]\n {end})", all.replace('?', part));
         same(&of("_"), &of(value));
+    }
+}
+
+/// The reason to stop at an unknown name is that name, also where a `fn` that nobody uses leaves open a type that a GPU
+/// body needs (#831).
+#[test]
+fn an_unknown_name_is_told_beside_a_function_that_nobody_uses() {
+    for [used, unused, image] in [
+        ["(* nobody q.x)", "(z q)", "(z p.uv)"],
+        ["q.x", "(* nobody (z q))", "(z p.uv)"],
+        ["q.x", "(z q)", "(* nobody (z p.uv))"],
+    ] {
+        let functions = format!("z (fn [q] {used}) w (fn [q] {unused})");
+        let text = format!("(let [{functions}] (generate (pixels 2 2) (fn [p] {image})))");
+        let outcome = outcome(&text);
+        let is_told = matches!(&outcome, Outcome::Stop { reason, .. } if *reason == "unknown name");
+        assert!(is_told, "{text}: {outcome:?}");
     }
 }

@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::block;
+use crate::keys::Keyboard;
 use crate::leaf::{self, Kind};
 use crate::media::Media;
 use crate::module::{self, Named};
@@ -51,10 +52,13 @@ impl Eq for MediaOf {}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Project {
     text: String,
+    /// How long the part of the text is that its files hold.
+    written: usize,
     /// The folder in which its files lie, if it has one.
     folder: Option<PathBuf>,
     is_confined: bool,
     media: Option<MediaOf>,
+    keyboard: Option<Keyboard>,
     /// Each file, the program first, with the line of the block in which it begins.
     files: Vec<(u32, File)>,
 }
@@ -114,9 +118,11 @@ impl Project {
         }
         let mut project = Project {
             text: String::new(),
+            written: 0,
             folder: None,
             is_confined: false,
             media: None,
+            keyboard: None,
             files: Vec::new(),
         };
         let mut files: Vec<Option<File>> = files.into_iter().map(Some).collect();
@@ -130,6 +136,7 @@ impl Project {
             project.text += &file.text;
             project.files.push((first, file));
         }
+        project.written = project.text.len();
         Ok(project)
     }
 
@@ -203,6 +210,15 @@ impl Project {
         self.media.as_ref().map(|of| &of.0)
     }
 
+    /// The same project, each `Keyboard` of which is the one of a window. Without it, none is there.
+    pub fn with_keyboard(self, keyboard: Option<Keyboard>) -> Project {
+        Project { keyboard, ..self }
+    }
+
+    pub(crate) fn keyboard(&self) -> Option<&Keyboard> {
+        self.keyboard.as_ref()
+    }
+
     pub(crate) fn is_confined(&self) -> bool {
         self.is_confined
     }
@@ -215,6 +231,11 @@ impl Project {
     /// The text of the whole program: one block, each file a part of it.
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// The part of that text that stands in the files, without the module of [`Project::performing`].
+    pub fn written(&self) -> &str {
+        &self.text[..self.written]
     }
 
     /// The file that is the program.

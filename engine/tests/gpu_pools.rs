@@ -48,9 +48,20 @@ fn a_pool_lies_on_the_gpu_by_itself() {
 #[test]
 fn a_pool_holds_the_same_on_both_sides() {
     let mut pooled = 0;
+    // A swap may lose just so what an element on the GPU holds, but not what one on the CPU does (SWAP-58). So each is
+    // confirmed here.
+    let confirmed = |text: String| {
+        let lines = text
+            .lines()
+            .map(|line| match line.starts_with(";; === swap") {
+                true => format!("{line} confirm\n"),
+                false => format!("{line}\n"),
+            });
+        lines.collect::<String>()
+    };
     let of = |side| {
         let all = pools::programs(side).chain(pools::swapped(side));
-        all.chain(pools::heard(side))
+        all.chain(pools::heard(side)).map(confirmed)
     };
     for (text, there) in of("").zip(of(":domain :cpu")) {
         let here = values(&text);
