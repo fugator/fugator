@@ -980,6 +980,8 @@ Ein Bild mit Rückkopplung, ein Pool auf der GPU und der Wert, auf den ein `read
 
 ![[SWAP-64]]
 
+![[SWAP-69]]
+
 ![[SWAP-65]]
 
 ## Der Swap
@@ -1214,7 +1216,24 @@ UNDONE = []               # functions({cell of A: the cell of B that takes it ov
 
 
 def swap(s, trees, confirm):
-    """The swap to the program after the tick of main that the line names."""
+    """The swap to the program after the tick of main that the line names. Where the text does not show whether a pool lies on
+    the GPU, it goes through it for both, and stops where that makes a difference (box pool-domains)."""
+    UNSAID[:] = [False]
+    new = version_after(s, trees, confirm)
+    if len(UNSAID) > 1:
+        line, UNSAID[:] = UNSAID[1], [True]
+        other = version_after(s, trees, confirm)
+        if (new and new.cells) != (other and other.cells):
+            raise Unspecified('pool-domains', f'der Pool in Zeile {line} kann auf der CPU oder der GPU liegen')
+    if new is None:
+        return s
+    for told in SWAPPED:
+        told(s, new)
+    return new
+
+
+def version_after(s, trees, confirm):
+    """The session with the program as its new version; None where it loses something without a confirmation (SWAP-34)."""
     a, b, heads = side_of(s.islands.trees), side_of(trees), s.islands.heads
     sent_typed(s, trees)
     now = DISPLAY.begins(s.done['main'])
@@ -1225,7 +1244,7 @@ def swap(s, trees, confirm):
                                              for held in (s.islands.letters, s.islands.went)]
     new.islands.saves = s.islands.saves
     new.islands.earlier = {n: (turn_of(s.islands, n, k, None), new.done[n], now) for n, k in s.done.items() if n in new.done}
-    lost, bare = False, Run({}, {}, size=s.size)
+    lost, sized, bare = False, [], Run({}, {}, size=s.size)
     for name, cells in s.cells.items():
         state = {c: v for c, v in cells.items() if not computed_anew(c, a) and not without_state(c, a)}
         if name not in new.cells:                        # an island by its name (SWAP-03)
@@ -1241,7 +1260,6 @@ def swap(s, trees, confirm):
             undo(cells_of_b, top, state, new.cells[name])
         taken = {there for there in cells_of_b.values() if there} | held
         cells_of_b.update(by_content([cell for cell, there in cells_of_b.items() if cell in light and not there and cell not in hinted], taken, state, top, name))
-        cells_of_b.update({cell: None for cell in state if awaited(cell, a) and not cells_of_b.get(awaited(cell, a))})
         more = [(cell, there) for cell in hinted for there in takers(cell, top) if takes_over(cell, there, top, state)]
         inputs = handed_over(state, top)
         when = s.islands.computed.get(name, {})
@@ -1257,20 +1275,20 @@ def swap(s, trees, confirm):
             else:
                 value, less = refitted(value, cell, there, top, name in heads and is_exact(heads[name]))
                 lost = lost or less and cell not in light
-            if out_of_reach(there, b):
-                lost = lost or cell not in light
+            useless = out_of_reach(there, b) or looks_elsewhere(cell, there, pairs, top)
+            lost = lost or cell not in light and (useless or misses_last(cell, there, top))
+            if useless:
                 continue
             value = new.cells[name][there] = GUARD['swapped'](there, value, new.islands.heads.get(name), trees)
             waits = sizes_before(value, cell, there, top, s.islands.resized.get(name, {}).get(cell, ()), bare)
             if waits:
                 new.islands.resized.setdefault(name, {})[there] = waits
-                lost = lost or not confirm and cell not in light and gets_smaller(waits, cell, there, top, bare)
+                sized += [(value, waits, cell, there, top)] * (cell not in light)
         side_by_side(new.cells[name], b)
-    if lost and not confirm:
-        return s
-    for told in SWAPPED:
-        told(s, new)
-    return new
+    smaller = [] if lost or confirm else [found for changed in sized for found in gets_smaller(*changed, bare)]
+    if smaller and True not in smaller:                  # none is surely lost, and of this one the model does not know it
+        raise smaller[0]
+    return new if confirm or not (lost or smaller) else None
 
 
 def side_by_side(cells, b):
@@ -1537,7 +1555,7 @@ Liest eine Island dieselben Events an zwei Stellen mit verschiedenem `:offset` u
 > Zuordnungshinweise außer `Moved`: `Keep`, und `:was` und `:keep` an Definitionen und Bindungen (N7, N8, B2). Ein `Moved` für eine ganze Island oder zwischen zwei Islands, für Controls, Cues und einen Schritt eines Ablaufs, und eines, das einen Operator in der Schreibweise mit Modul nennt (Paket Module). Der Zuordnungshinweis, den der Editor mit dem Swap schickt, statt ihn in den Text zu schreiben (E16), der Plan, der Verluste vor dem Swap nennt, und die Bestätigung im Werkzeug. Das Modell kennt `Moved` im Text und `confirm` an der Trennzeile ([[ADR-0076]]); an den übrigen hält es an.
 
 > [!missing] gpu-state
-> Zustand auf der GPU über einen Neustart: „GPU-Zustand auf Wunsch“ (kern 4.2 Nr. 4), denn kein Text sagt, wie man ihn wünscht; eine Island außer `main` mit einem Wert auf der GPU kennt das Modell schon vorher nicht ([[67-rasters]]). Über einen Swap hält es an, wo es der Größe im Startwert nicht folgt, etwa durch eine Rechnung, und das Bild in der Zelle eine andere hat; bei einem festen Bild schon beim Swap, wenn dieser am Startwert etwas ändert, das Modell der Größe dort nicht folgt, auch im Startwert eines ganzen Records, oder erst der Tick sagt, ob `:reset` gilt, und kein `confirm` dabei steht; und bei Bildern in einer Liste, wenn der Swap an ihrem Startwert etwas ändert ([[SWAP-64]]); wo ein Bild nach seinem Inhalt in mehr oder weniger Schleifen stünde als vorher ([[SWAP-60]]); und wo erst der Tick sagt, ob ein Pool auf der GPU liegt ([[SWAP-65]]).
+> Zustand auf der GPU über einen Neustart: „GPU-Zustand auf Wunsch“ (kern 4.2 Nr. 4), denn kein Text sagt, wie man ihn wünscht; eine Island außer `main` mit einem Wert auf der GPU kennt das Modell schon vorher nicht ([[67-rasters]]). Über einen Swap hält es an, wo es der Größe im Startwert nicht folgt, etwa durch eine Rechnung, und das Bild in der Zelle eine andere hat; bei einem festen Bild schon beim Swap, wenn dieser am Startwert etwas ändert, das Modell der Größe dort nicht folgt, auch im Startwert eines ganzen Records, oder erst der Tick sagt, ob `:reset` gilt, und kein `confirm` dabei steht; und bei Bildern in einer Liste, wenn der Swap an ihrem Startwert etwas ändert ([[SWAP-64]]); wo ein Bild nach seinem Inhalt in mehr oder weniger Schleifen stünde als vorher ([[SWAP-60]]); wo zwei `prev` dasselbe Bild mit verschieden großen Startwerten lesen und der Swap an einem davon etwas ändert ([[SWAP-64]]); wo ein `every-when` in einen Zweig kommt, der schon einmal eintrat, und sein Körper nach dem Eintritt fragt, denn das Modell hält nicht fest, ob der vor dem letzten Lauf des Körpers lag ([[SWAP-60]]); und wo erst der Tick sagt, ob ein Pool auf der GPU liegt ([[SWAP-65]]).
 
 > [!missing] structure
 > Welche Literale Struktur sind, wo der Weg zu einer Kapazität, einer Obergrenze, einer Größe, einer Schrittzahl oder einem `:key` weiter führt, als das Modell ihn verfolgt ([[SWAP-24]]), und ob es `:octaves` von `fbm` und die Zahl von `take`, `take-last` und `drop-last` sind ([[SWAP-25]]). Das Modell hält an, wo die Zuordnung eines Swaps davon abhängt.
