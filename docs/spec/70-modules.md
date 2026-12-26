@@ -282,7 +282,7 @@ def no_calls(node, taken=()):
 def in_patterns(node):
     """The same for each part of the pattern that begins a branch."""
     branches = no_calls(node) if is_form(node, 'match') or is_form(node, 'xfade') else ()
-    return {(i, 0, *p) for i, in branches for pattern in getattr(node.items[i], 'items', ())[:1] for p in places_under(pattern)}
+    return {(i, 0, *p) for i, in branches if getattr(node.items[i], 'items', ()) for p in places_under(node.items[i].items[0])}
 
 
 def places_under(node):

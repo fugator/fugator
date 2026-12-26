@@ -410,7 +410,7 @@ Zwei Records und ein Enum gibt die Bibliothek; das Modell liest sie wie Definiti
 > [!missing] camera-fill
 > Aus welchen Texeln der Host einen Texel von `image` mischt, wenn die Kamera ein Bild anderer Größe liefert ([[DEVICE-36]]), und was `image` nach einem Swap zeigt, der `:size` ändert, bis das nächste Bild kommt. Das Modell hält an, wo jemand ein solches Bild liest.
 
-```fuga clean open=camera-fill
+```fuga clean open=camera-fill ticks=2
 (Camera k :size [2 2])
 (size-of (port k image))
 ;; @ 1 k image (generate (pixels 1 1) (fn [p] (rgb 1.0 0.0 0.0)))
