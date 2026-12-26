@@ -45,6 +45,22 @@ pub(crate) struct LiesThere {
     pub(crate) open: HashSet<usize>,
 }
 
+impl LiesThere {
+    /// What another look at the program tells otherwise is not told.
+    pub(super) fn agreeing_with(mut self, other: LiesThere) -> LiesThere {
+        let sets = [
+            (&mut self.rasters, other.rasters),
+            (&mut self.pools, other.pools),
+        ];
+        for (own, others) in sets {
+            self.open.extend(own.symmetric_difference(&others));
+            own.retain(|node| others.contains(node));
+        }
+        self.open.extend(other.open);
+        self
+    }
+}
+
 impl Written {
     fn add(&mut self, word: &str) {
         if !self.text.is_empty() && !self.text.ends_with('(') && word != ")" {

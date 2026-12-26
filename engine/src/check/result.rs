@@ -186,7 +186,7 @@ fn look(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Checked {
     }
     Checked {
         findings: first.findings,
-        seen: Some(first.held),
+        seen: Some(first.seen.unwrap_or(first.held)),
         typed: Typed {
             sums_of_anything: first.typed.sums_of_anything,
             ..second.typed
@@ -675,10 +675,16 @@ impl Checker<'_, '_> {
 
     /// What the engine takes from the checker, once the outputs have these types.
     fn checked(mut self, outputs: &[Option<Declared>]) -> Checked {
-        let (held, lies_there) = match self.scoped.versions {
+        let (held, mut lies_there) = match self.scoped.versions {
             true => (self.held_types(), self.what_lies_there()),
             false => Default::default(),
         };
+        // The model looks once, and so a swap has to know what the first look says of the types.
+        let mut seen = None;
+        if let (Some(before), true) = (&mut self.before, self.scoped.versions) {
+            seen = Some(before.held_types());
+            lies_there = lies_there.agreeing_with(before.what_lies_there());
+        }
         let variables = match self.scoped.versions {
             true => self.variables_written(),
             false => HashMap::new(),
@@ -716,7 +722,7 @@ impl Checker<'_, '_> {
             never_ending: std::mem::take(&mut self.sequences.never_ending),
             staying: std::mem::take(&mut self.sequences.staying),
             with_values: std::mem::take(&mut self.sequences.with_values),
-            seen: None,
+            seen,
         }
     }
 }
