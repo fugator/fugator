@@ -1131,12 +1131,12 @@ def open_numbers(types):
     return [v for typ in types for v in open_vars(typ) if v.number]
 
 
-def numbers_are_int(types, t):
+def numbers_are_int(types, t, place=()):
     """Where nothing else fixes what stands for a number, it is an Int (NUM-08), and the checks that waited for it run."""
     for typ in types:
         if isinstance(seen(typ, t), Var) and seen(typ, t).number:
             unify(typ, INT, t.trail)
-    waiting(t)
+    waiting(t, place)
 
 
 def still_open(path, typ, t):
@@ -1252,12 +1252,12 @@ def left_open(v, t):
     return min(found)[1] if found else v.line
 
 
-def waiting(t):
-    """Run the checks that wait for a type until none of them gets further."""
+def waiting(t, place=()):
+    """Run the checks that wait for a type at this place until none of them gets further."""
     while True:
         done = []
         for ready, check, t.here in t.later:
-            if ready():
+            if lies_in(t.here, place) and ready():
                 check()
                 done.append((ready, check, t.here))
         if not done:
@@ -1714,7 +1714,7 @@ def meet_in(place, t):
         if lies_in(b.place, place) and b in t.wanted:
             meet(b, t)
             t.wanted[b] = []
-    waiting(t)
+    waiting(t, place)
 
 
 def left_to_holes(place, t):
@@ -1734,7 +1734,7 @@ def fixed_alone(typ, place, what, t, before):
     free = left_to_holes(place, t)
     for fix in FAILING:
         fix(t, [typ], t.facts.notes.get('waits', [])[before:], free)
-    numbers_are_int([v for n, v in t.literals if lies_in(n.path, place) and resolved(v) not in free], t)
+    numbers_are_int([v for n, v in t.literals if lies_in(n.path, place) and resolved(v) not in free], t, place)
     for v in open_vars(typ):
         if not (has_function(typ) or v.texel or v in free):            # whether it is a raster, settle says
             t.report('E-TYP-01', left_open(v, t), f'{what} hat keinen ganzen Typ')
