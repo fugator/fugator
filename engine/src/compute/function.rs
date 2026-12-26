@@ -2,10 +2,11 @@
 
 use super::cells::Key;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use super::instances::{Callee, Context, INSTANCES, Lanes, MOST_INSTANCES, Types};
 use super::{Task, Walk, both};
-use crate::column::{Column, Data, Function, Origin};
+use crate::column::{Column, Data, Function, Mask, Origin};
 use crate::scope::Role;
 
 /// How many steps a call makes for each lane, in each of the functions it calls: what it compares
@@ -26,7 +27,7 @@ impl Walk<'_, '_, '_> {
         (instance, node): Key,
         branch: Option<usize>,
         reader: Option<usize>,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Column {
         let (branch, reader) = self.context(instance, branch, reader);
         let place = |context: Option<Context>| context.map(|(place, _)| place);
@@ -46,7 +47,7 @@ impl Walk<'_, '_, '_> {
         &mut self,
         at: Key,
         used: usize,
-        active: &[bool],
+        active: &Mask,
     ) -> Result<bool, &'static str> {
         let (instance, id) = at;
         let args = self.arguments(id);
@@ -70,9 +71,10 @@ impl Walk<'_, '_, '_> {
         &mut self,
         at: Key,
         functions: &[Function],
-        mut given: Vec<Column>,
+        given: Vec<impl Into<Rc<Column>>>,
         active: &[bool],
     ) -> Result<(), &'static str> {
+        let given: Vec<Rc<Column>> = given.into_iter().map(Into::into).collect();
         let mut parts = self.applied.remove(&at).unwrap_or_default();
         let origins = parts.iter().map(|part| part.of).enumerate();
         let mut numbers: HashMap<Origin, usize> = origins.map(|(k, of)| (of, k)).collect();
@@ -113,12 +115,11 @@ impl Walk<'_, '_, '_> {
                     callee
                 }
             };
-            for column in &mut given {
-                column.active.clone_from(&lanes);
-            }
-            let mut given = given.clone();
-            given.extend(self.defaults_of(functions[first].origin.node, &lanes));
-            self.give(callee, given);
+            let mask: Mask = lanes.as_slice().into();
+            let defaults = self.defaults_of(functions[first].origin.node, &lanes);
+            let given = given.iter().map(|column| Column::in_lanes(column, &mask));
+            let given = given.chain(defaults.into_iter().map(Rc::new));
+            self.give(callee, given.collect::<Vec<_>>());
         }
         self.applied.insert(at, parts);
         Ok(())
@@ -164,7 +165,8 @@ impl Walk<'_, '_, '_> {
     /// What the functions that this place calls have to compute for these lanes.
     pub(super) fn needs_of_the_applied(&self, at: Key, active: &[bool]) -> Vec<Task> {
         let parts = self.applied[&at].iter();
-        let tasks = parts.flat_map(|part| self.tasks_of(part.callee, &both(active, &part.lanes)));
+        let tasks =
+            parts.flat_map(|part| self.tasks_of(part.callee, &both(active, &part.lanes).into()));
         tasks.filter(|task| task.active.contains(&true)).collect()
     }
 
@@ -178,7 +180,7 @@ impl Walk<'_, '_, '_> {
             .collect();
         let (&first, others) = computed.split_first().expect("a lane calls");
         let mut all = Column {
-            active: active.to_vec(),
+            active: active.into(),
             ..given(first).clone()
         };
         for &k in others {
@@ -230,7 +232,7 @@ impl Walk<'_, '_, '_> {
         })
     }
 
-    pub(super) fn needs_of_apply(&self, at: Key, used: usize, active: &[bool]) -> Vec<Task> {
+    pub(super) fn needs_of_apply(&self, at: Key, used: usize, active: &Mask) -> Vec<Task> {
         let (instance, id) = at;
         if self.has_begun(at, active) {
             return self.needs_of_the_applied(at, active);

@@ -84,7 +84,7 @@ use crate::draw::FieldDrawn;
 use crate::leaf::{self, Kind};
 use crate::library::Vector;
 use crate::read::{Item, Tree};
-use crate::scope::{Common, Declared, Given, Hole, Kinds, Role, Scoped, Status};
+use crate::scope::{Common, Declared, Given, Hole, Kinds, Role, Scoped, Status, Stays};
 use crate::sign::Calls;
 use operators::Call;
 use places::Places;
@@ -190,6 +190,8 @@ pub(crate) struct Typed {
     pub(crate) outside: HashMap<usize, FromOutside>,
     /// What each `draw` and each `draw-strokes` gives its target, and of which record these are the fields.
     pub(crate) drawn: HashMap<usize, (Vec<FieldDrawn>, Option<usize>)>,
+    /// What may stand from tick to tick.
+    pub(crate) stays: Stays,
 }
 
 /// What the walk does next.

@@ -6,7 +6,7 @@ use super::Walk;
 use super::cells::Key;
 use super::vertex::{between, by_fields, numbers, with_numbers};
 use crate::check::NON_FINITE;
-use crate::column::{Column, Data, Piece};
+use crate::column::{Column, Data, Mask, Piece};
 use crate::draw::{self, Steps, Watched};
 use crate::time;
 
@@ -29,7 +29,7 @@ impl Walk<'_, '_, '_> {
         &mut self,
         anim: Key,
         time: Key,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let anims = self.computed(anim).data.vertices().clone();
         let Data::Duration(at) = &self.computed(time).data else {
