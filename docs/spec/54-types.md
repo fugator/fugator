@@ -256,6 +256,7 @@ class Typing:
     found: dict = field(default_factory=dict)               # (code, line) -> Finding, one per line and code
     trail: list = field(default_factory=Trail)
     exempt: list = field(default_factory=list)              # paths of fn that nobody uses: what they leave open is no error (N1)
+    spoiled: list = field(default_factory=list)             # the types of the names of which a use was wrong: it might have fixed what they leave open
     bound: dict = field(default_factory=dict)               # (place, index) -> the Binding of a name there
     starts: dict = field(default_factory=dict)              # path of a prev -> the type of its start value, as an earlier round found it (typing)
     next: dict = field(default_factory=dict)                # the same as this round finds it
@@ -1142,13 +1143,32 @@ def only_waits(v, t):
     return {o.left for o in t.vars if resolved(o) is v} == {WAITS}
 
 
+def only_unused(t):
+    """Does a name belong to a fn that nobody uses, or that only such a one uses: that of the fn itself, and each in it?"""
+    alone, fns = list(t.exempt), t.facts.notes.get('fns', [])
+
+    def idle(uses):
+        return all(any(lies_in(u.path, place) for place in alone) for u in uses)
+    while more := [node.path for node, owner in fns if owner and node.path not in alone and idle(u for u in t.facts.uses if u.binding is owner)]:
+        alone += more
+    owners = [owner for node, owner in fns if node.path in alone]
+    return lambda b: any(b is owner for owner in owners) or any(lies_in(b.place, place) for place in alone)
+
+
 def one_value(t):
-    """What nothing has shown to be a raster is one value of the CPU. In a fn that nobody uses it stays either: no call
-    says what a parameter is, and nothing more follows from it."""
-    for v in [v for b, own in t.own.items() if any(lies_in(b.place, place) for place in t.exempt) for v in open_vars(own) if v.texel]:
+    """What nothing has shown to be a raster is one value of the CPU, first in the names in use: their uses say what they
+    are (TYPE-02). In a fn that nobody uses it stays either: no call says what a parameter is, and nothing more follows from it."""
+    alone = only_unused(t)
+    settled_as_one([own for b, own in t.own.items() if not alone(b)], t)
+    t.give_up(*t.spoiled)
+    for v in [v for b, own in t.own.items() if alone(b) for v in open_vars(own) if v.texel]:
         bind(v, 'to', ANY, t.trail)
     waiting(t)
-    for v in [v for typ in t.types.values() for v in open_vars(typ) if v.texel]:
+    settled_as_one(t.types.values(), t)
+
+
+def settled_as_one(types, t):
+    for v in [v for typ in types for v in open_vars(typ) if v.texel]:
         if resolved(v) is v:
             unify(v, v.texel, t.trail)
             waiting(t)
@@ -1242,7 +1262,7 @@ def meet(b, t):
     makes something wrong at its own place or in the name's own expression fixes nothing after that finding (TYPE-20); one
     that makes something wrong elsewhere, such as at a later use, holds (TYPE-22). A use at a hole or at what only the
     library knows fixes nothing (TYPE-06); it only leaves open what no other use fixes."""
-    own, held, dropped, spoiled, start = t.own[b], [], [], [], len(t.trail)
+    own, held, dropped, start = t.own[b], [], [], len(t.trail)
     uses = sorted(t.wanted.get(b, []), key=lambda use: use[1].path)
     before = findings_now(t)     # what is wrong without this name is no fault of a use
     hint = ', Vorschlag: defop' if b in t.fns else ''
@@ -1263,7 +1283,7 @@ def meet(b, t):
             undo(t.trail, mark)
             dropped.append(want)
             t.give_up(want)
-            spoiled = [own]                               # what the other uses leave open in it, this one might have fixed
+            t.spoiled.append(own)
             continue
         if joins:
             held.append((own, want))
@@ -1290,7 +1310,8 @@ def meet(b, t):
         t.give_up(*dropped)
     for pair in held:
         unify(*pair, t.trail)
-    t.give_up(*[v for typ in spoiled for v in open_vars(typ) if v.texel is None])     # a raster or one value: which texel, is not open
+    if own in t.spoiled:
+        t.give_up(*[v for v in open_vars(own) if v.texel is None])     # a raster or one value: which of them, a use may still say (one_value)
 
 
 IN_GPU_BODY = []          # functions(node, facts) -> does the node stand in a GPU body, as the text writes it? (chapter 66)
@@ -1366,6 +1387,47 @@ Was erst ein `Int` geworden ist, prüft er danach: Ein `Int` hat kein Feld `x` (
 ```fuga finding=E-TYP-11@2
 (let [n 1]
   n.x)
+```
+
+Ein Parameter, dessen Gebrauch in einem GPU-Körper steht, kann ein Raster sein oder ein Wert, bis ein Gebrauch es sagt (`one_or_raster`). Sagt es keiner, ist er ein Wert, zuerst in den Namen, die jemand benutzt (`one_value`). Ein `fn`, den niemand benutzt, nimmt einem anderen darum nichts: `w` reicht nur weiter, was `z` nimmt, und das ist nach `(z e)` ein `Vec2` ([[TYPE-02]]). Der hat kein Feld `xy`:
+
+```fuga finding=E-TYP-11@1
+(let [z (fn [q] q.xy)
+      w (fn [q] (z q))]
+  (for-each [e (append (pool Vec2 :capacity 1 :domain :gpu) [(vec2 1.0 2.0)])] (z e)))
+```
+
+Neben seinem Feld `x` ist die `2` 2.0:
+
+```fuga clean value=gpu<2.0>
+(let [z (fn [q] (max q.x 2))
+      w (fn [q] (z q))]
+  (for-each [e (append (pool Vec2 :capacity 1 :domain :gpu) [(vec2 1.0 2.0)])] (z e)))
+```
+
+Und `sample` nimmt ihn nicht, gleich auf welcher Seite der Pool liegt:
+
+```fuga finding=E-TYP-09@3
+(let [z (fn [q] (sample q (vec2 0.5 0.5)))
+      w (fn [q] (z q))]
+  (for-each [e (append (pool Vec2 :capacity 1) [(vec2 1.0 2.0)])] (z e)))
+```
+
+Ein `fn`, den nur ein solcher benutzt, hat noch keine Gestalt wie dieser ([[FN-08]]):
+
+```fuga clean value=1
+(let [y (fn [q] (+ q 1.0))
+      z (fn [q] (y q))
+      w (fn [q] (let [k (fn [r] (+ (z r) q))] (k q)))]
+  1)
+```
+
+Was ein falscher Gebrauch offen lässt, legt auch dann nichts mehr fest, und kein `E-TYP-01` kommt dazu ([[TYPE-20]]):
+
+```fuga finding=E-TYP-09@3
+(let [z (fn [p] (length p))
+      u (fn [q] (+ (z q) (length q)))]
+  (z 1.0))
 ```
 
 Die Formen aus [[30-names]] bis [[50-fn]]: `let` und `do` haben den Typ ihres Körpers, `if` den seiner Zweige ([[TYPE-04]]), deren Bedingung ein `Bool` ist ([[IF-04]]), ein `cond` den seiner Fälle, alle zugleich ([[COND-06]]); `prev` den seiner Zelle, die ihr Startwert allein festlegt ([[PREV-07]], [[PREV-08]]); ein `fn` ist eine Funktion; ein `for-each` gibt seinen Namen die Elemente seiner Sammlungen. Steht der Typ seines Körpers erst später fest, wartet die Prüfung seines Ergebnisses darauf, höchstens bis die Gebräuche aller Namen sich getroffen haben: Was dann kein `Unit` ist, ist ein Element. Gibt der Körper nur ein Element einer leeren Liste weiter, wartet sie nicht. Ihr Befund steht an der Stelle, die festgelegt hat, was das Ergebnis sein müsste, wie er dort stünde, wäre der Typ gleich bekannt (`against`).
