@@ -68,3 +68,18 @@ In einer Island mit `:tick :display`:
 ```
 
 Im Korpus und in den Szenarien bekommen drei Stellen den Hinweis, sobald das Modell ihre Deklarationen kennt: `korpus/19-fehler.fuga` Zeile 40 (`WebSocket`, in `main`), `korpus/neu/SZ-12-garten.fuga` Zeile 67 (die Matte an `OscIn`, in `main`) und `korpus/neu/SZ-11-timeline-mit-spuren.fuga` Zeile 54 (`OscIn`, in einem Zweig der Island `ablauf`). `OscIn` kennt es seit [[ADR-0124]]; an `WebSocket` hält es heute an (Kasten `library` in [[20-expressions]]).
+
+Bindet das Programm den Namen `port`, liest `(port …)` nichts von außen ([[LET-08]]). Ist das Lesen nicht so geschrieben, wie es sein muss, gilt es wie ein Loch:
+
+```fuga clean value=1.0,2.0
+(OscIn saal :port 9000 :out [(x Float :init 0.0)])
+(let [port (fn [a b] 1.0)
+      s (+ (prev s 0.0) (port 1 2))]
+  s)
+```
+
+```fuga clean open=signatures
+(OscIn saal :port 9000 :out [(e (Events Float))])
+(let [s (+ (prev s 0.0) (fold 0.0 (port e) (fn [a b] (+ a 1.0))))]
+  s)
+```

@@ -192,3 +192,10 @@ Ein `prev` im Körper auf einen Namen von außerhalb legt dort keinen Zustand an
 ```fuga clean value=_ unfinished=1
 (for-each [x (filter _ (fn [y] true)) :key x] (prev x 0))
 ```
+
+Ebenso wenig sind es Events, wenn `port` ein Name des Programms ist ([[LET-08]]):
+
+```fuga finding=W-ZUSTAND-02@2
+(let [port (fn [a] [a])]
+  (for-each [y (port 1)] (let [s (+ (prev s 0) 1)] s)))
+```

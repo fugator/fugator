@@ -83,3 +83,11 @@ Zu einem Wert ohne Events gerechnet:
 (let [n (count (port ohr beat))]
   (every-when true n))
 ```
+
+Ein Name `port`, den das Programm bindet, liest keinen Port ([[LET-08]]):
+
+```fuga clean value=1
+(let [port (fn [a] a)
+      y (port 1)]
+  (every-when true y))
+```
