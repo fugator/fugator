@@ -411,6 +411,9 @@ def bare(value, node, called, run):
 MEANINGS.append(bare)
 
 
+UNBOUND_STATE = []        # functions(use) -> what to say of the bare name of an operator of the library that has state, None where nothing is (chapter 73)
+
+
 @rule('FN-15')
 def stateful_name_as_value(facts):
     """E-REIN-01 at the bare name of a defop that has state; at one with an effect, the model stops (effect-purity)."""
@@ -421,6 +424,9 @@ def stateful_name_as_value(facts):
             yield Finding('E-REIN-01', use.line, f'der Name {use.name} steht als Funktionswert für einen Operator mit Zustand: {cell}')
         if in_body(defop, effects, facts):
             leave_open(facts, 'effect-purity', f'{use.name} in Zeile {use.line} steht als Funktionswert für einen Operator mit Wirkung')
+    for use in facts.uses:
+        if use.binding is None and not any(use is head for head in facts.notes.get('called', [])):
+            yield from (Finding('E-REIN-01', use.line, said) for said in (state(use) for state in UNBOUND_STATE) if said is not None)
 
 
 def bit_it_reads(part, facts):
@@ -435,7 +441,7 @@ def hints_at_names(facts, reads, between):
         what = reads(defop)
         for call in calls_through(use.path, facts) if what is not None else ():
             if away_from(use, call, facts, between):
-                yield call.path, use.path, Finding('W-HINWEIS-03', call.line, f'der Name {use.name} aus Zeile {use.line} liest {what} dort, wo er steht, nicht hier')
+                yield call.path, use.path, hint(call, use, what, f'der Name {use.name}')
 
 
 @rule('FN-16')

@@ -616,6 +616,8 @@ def of_name(node, t):
         return BARE[use.name](node, t)
     if use.binding is None and use.name in GIVEN:
         return fields_of(node, GIVEN[use.name], t)
+    if use.binding is None and (got := next((g for g in (typed(node, t) for typed in UNBOUND) if g is not None), None)) is not None:
+        return got
     if use.binding is None:
         leave_open(t.facts, 'library', f'Name {use.name} in Zeile {node.line}')    # F4: in every branch
         return t.hole(node)
@@ -941,6 +943,7 @@ DEFINE = []               # functions(typing) that type the bodies of the defini
 GIVEN = {}                # name -> the type of a name the language gives and no let binds (60-islands: tick-rate)
 BARE = {}                 # name -> function(node, typing) typing a name the language gives where it stands alone, such as a case of the library (chapter 73)
 LIBRARY_VALUES.append(BARE)
+UNBOUND = []              # functions(node, typing) -> the type of the bare name of an operator of the library, None where the model does not know it (chapter 73)
 AT_LAST = []              # functions(typing) that say what is wrong once all types are known (chapter 66)
 
 

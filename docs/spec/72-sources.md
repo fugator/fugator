@@ -701,7 +701,7 @@ def script_line(n, line, words, before):
 def one_expression(n, text, wrong):
     """The expression a line of the script writes."""
     try:
-        written = read('\n' * (n - 1) + text)
+        written = read('\n' * (n - 1) + text, ())
     except ReadError:
         raise wrong from None
     if len(written) != 1:
@@ -922,6 +922,9 @@ def script_value(islands, line, own):
     trees = Program(islands.trees + (placed(tree, place),))
     trees.modules = Modules([], [], forced, [])
     trees = written_out(said, conds_read(said, trees))   # a cond (36-cond) and a chain (DEFOP-31) in a call of an own operator is one only beside the program
+    for more in WHOLE:
+        trees = more(trees)
+    forced = trees.modules.forced
     (facts, findings), value = checked(tuple(trees)), trees[-1].items[1]
     places = environment_places(facts)
     for p in [n.path for n in facts.notes.get('zone-reads', [])]:        # the script says the time zone itself (74-time)
@@ -935,8 +938,6 @@ def script_value(islands, line, own):
         if open_ not in own:
             box, _, what = open_.partition(': ')
             not_modelled(box, what)
-    for in_run in BESIDE:
-        trees = in_run(trees)
     said_now = tried(evaluate, trees[-1].items[1], defined_env(islands.trees), Run({}, {}, types=types_of(trees), island=turn_of(islands, 'show', line.k, ())))
     if isinstance(said_now, NoValue):
         raise ValueError(f'{said} hat keinen Wert und ist kein Wert des Drehbuchs')
