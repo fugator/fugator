@@ -922,6 +922,8 @@ def script_value(islands, line, own):
     trees = Program(islands.trees + (placed(tree, place),))
     trees.modules = Modules([], [], forced, [])
     trees = written_out(said, conds_read(said, trees))   # a cond (36-cond) and a chain (DEFOP-31) in a call of an own operator is one only beside the program
+    for more in BESIDE_TOO:
+        trees = more(trees)
     (facts, findings), value = checked(tuple(trees)), trees[-1].items[1]
     places = environment_places(facts)
     for p in [n.path for n in facts.notes.get('zone-reads', [])]:        # the script says the time zone itself (74-time)

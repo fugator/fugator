@@ -1,0 +1,89 @@
+---
+type: rule
+id: LIB-63
+title: "Mit wie vielen Argumenten der bloße Name eines Operators ruft"
+status: interpretation
+source: "Auslegung von `nf-abschluss.md` Abschnitt 3 Punkt 10 (NF Schritt 1, entschieden am 03.12.2026) für Operatoren, die verschieden viele Argumente nehmen"
+---
+# LIB-63 Mit wie vielen Argumenten der bloße Name eines Operators ruft
+
+> Nimmt ein Operator der Bibliothek verschieden viele Argumente, hat der `fn`, für den sein bloßer Name steht, so viele Parameter, wie sein Ort verlangt.
+
+Punkt 10 sagt, woher die Typen eines `fn` kommen: „er folgt aus dem Ort, bei einem gebundenen `fn` aus seinem Gebrauch im selben `let`“, und ein benannter Operator passt, wenn „seine positionellen Parameter passen“ ([[FN-31]]). Bei `+`, das zwei oder mehr Argumente nimmt ([[LIB-03]]), folgt aus dem Ort auch, wie viele es sind. Der Delegate von `fold` hat zwei Parameter, der von `sort-by` einen; mit einem Argument kehrt `-` das Vorzeichen um ([[LIB-07]]), und die Liste steht vom größten zum kleinsten:
+
+```fuga clean value=3
+(fold 0 [1 2] +)
+```
+
+```fuga clean value=[3|2|-1]
+(sort-by [3 -1 2] -)
+```
+
+An einem Funktionsparameter sagt es dessen Typ, an einem Namen sein Gebrauch, auch unter einem zweiten Namen:
+
+```fuga clean value=6.0
+(defop drei [(f (Fn [Float Float Float] Float))] -> Float (f 1.0 2.0 3.0))
+(drei *)
+```
+
+```fuga clean value=6
+(let [f +]
+  (f 1 2 3))
+```
+
+```fuga clean value=-5,-5
+(let [f - g f]
+  (g 5))
+```
+
+Verlangt der Ort eine Zahl, die der Operator nicht nimmt, passt der Name nicht ([[FN-31]]):
+
+```fuga finding=E-TYP-09@1
+(sort-by [3 -1 2] *)
+```
+
+Ein `fn` hat eine Gestalt ([[FN-10]]). Verlangen zwei Gebräuche verschieden viele, bekommt der spätere `E-TYP-10` ([[TYPE-22]]), auch wo den ersten ein Operator mit dem Namen als Delegate stellt oder beide unter einem zweiten Namen stehen:
+
+```fuga finding=E-TYP-10@3
+(let [f +]
+  (+ (f 1 2)
+     (f 1 2 3)))
+```
+
+```fuga finding=E-TYP-10@3
+(let [f +]
+  (+ (fold 0 [1 2] f)
+     (f 1 2 3)))
+```
+
+```fuga finding=E-TYP-10@3
+(let [f - g f]
+  (+ (g 1 2 3)
+     (g 1 2)))
+```
+
+Verlangt nichts eine Zahl, bleibt sie ohne Folge:
+
+```fuga clean value=1
+(let [f +] 1)
+```
+
+## Modell
+
+```python
+def numbers_wanted(trees, paths):
+    """How many arguments the places of each of these names want of a function that stands there: as many as the type has
+    that the place expects of a hole there (HOLE-02), and that each use of a name a let binds to it has; more than one
+    number where its uses do not fit together."""
+    if not paths:
+        return {}
+    facts = gather(in_places(trees, {path: Atom('_', 0, path) for path in paths}))
+    facts.notes = notes_copy(typing(facts).facts.notes['untyped']) | {'expected': {}}
+    t = typing(facts)
+    out = {}
+    for path in paths:
+        uses = {u.path for u in uses_through(path, facts)}
+        types = [facts.notes['expected'].get(path, ANY)] + [want for wants in t.wanted.values() for want, node in wants if node.path in uses]
+        out[path] = {len(typ.args) - 1 for typ in map(resolved, types) if isinstance(typ, Con) and typ.name == 'Fn'}
+    return out
+```

@@ -559,6 +559,16 @@ Was unter dem unbekannten Kopf steht, ist für den Prüfer kein Name. In den Pro
   p)
 ```
 
+Der bloße Name eines Operators steht für einen `fn` ([[FN-05]]). Ein Wort der Bibliothek, das kein Operator ist, hat keinen solchen `fn`: eine Form wie `if` oder `let`, und ein Wort, das einen Namen nimmt, wie er dasteht, wie `port` oder `stored`. Was sein bloßer Name ist, sagt kein Satz:
+
+```fuga clean open=library
+(let [f if] 1)
+```
+
+```fuga clean open=library
+(let [f port] 1)
+```
+
 Was außerhalb steht, prüft er weiter:
 
 ```fuga finding=W-ZUSTAND-03@2 open=library

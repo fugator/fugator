@@ -102,7 +102,14 @@ def own_calls(t):
     return {(path, k): name for (path, k), name in t.facts.notes.get('own-calls', {}).items() if path not in t.places.values()}
 
 
+def operators_read(text, trees):
+    """The bare names of operators of the library written out as functions (73-library); one may call an own sign."""
+    out = operators_called(trees)
+    return trees if out is trees else signs_called(out)
+
+
 PROGRAMS.append(signs_read)
+PROGRAMS.append(operators_read)
 BESIDE.append(signs_called)
 ```
 
