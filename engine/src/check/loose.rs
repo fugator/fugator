@@ -1,7 +1,7 @@
 //! Rasters that are lifted together and of which only the run says whether they have the same size (RASTER-24). Where they
 //! have not, nothing comes out ([`failing`](super::failing)).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::Checker;
@@ -23,7 +23,7 @@ enum Shown {
     /// What stands between brackets.
     Form(&'static str, Vec<Shown>),
     /// What this node gives, reached by these calls, and no other place.
-    At(usize, Vec<usize>),
+    At(usize, Option<Rc<Way>>),
     /// What this binding has.
     Bound(usize),
     /// What this name stands for that no text shows.
@@ -97,13 +97,19 @@ fn are_unlike(sizes: &[Shown]) -> bool {
     each.any(|(k, a)| sizes[k + 1..].iter().any(|b| !a.may_agree(b)))
 }
 
+/// The calls that lead to a place, from the inside out.
+#[derive(PartialEq, Eq)]
+struct Way {
+    call: usize,
+    outer: Option<Rc<Way>>,
+}
+
 /// What the calls on the way to a place give the parameters: the size of the argument for the binding of each, with
 /// the count of its parts.
 #[derive(Default)]
 struct Given {
     args: HashMap<usize, (Rc<Shown>, usize)>,
-    /// The calls that lead there, from the outside in.
-    calls: Vec<usize>,
+    way: Option<Rc<Way>>,
 }
 
 struct Sizes<'c, 't, 'a> {
@@ -117,6 +123,8 @@ struct Sizes<'c, 't, 'a> {
     used: HashMap<usize, usize>,
     /// For each node the innermost function around it.
     around: Vec<Option<usize>>,
+    /// The functions in which a `fn` stands, which reads what they are given.
+    holds_another: HashSet<usize>,
     /// For each `fn` its calls, where it goes nowhere else.
     calls: HashMap<usize, Vec<usize>>,
     /// Whether what an operator gives may be something else at each of its calls.
@@ -144,19 +152,24 @@ impl Checker<'_, '_> {
         if sites.is_empty() {
             return Loose::default();
         }
-        let mut is_large = false;
-        let mut loose = |as_the_model: bool| {
+        let loose = |as_the_model: bool| {
             let mut sizes = Sizes::new(self, as_the_model);
             sizes.follow();
             let found = sites.iter().copied().filter(|&id| sizes.is_loose(id));
-            let found = found.collect();
-            is_large |= sizes.looked_at > MOST_LOOKED_AT;
-            found
+            let found: Vec<usize> = found.collect();
+            (sizes.looked_at <= MOST_LOOKED_AT).then_some(found)
+        };
+        let both = loose(false).and_then(|by_the_rules| Some((by_the_rules, loose(true)?)));
+        let Some((by_the_rules, by_the_model)) = both else {
+            return Loose {
+                is_large: true,
+                ..Loose::default()
+            };
         };
         Loose {
-            by_the_rules: loose(false),
-            by_the_model: loose(true),
-            is_large,
+            by_the_rules,
+            by_the_model,
+            is_large: false,
         }
     }
 }
@@ -214,12 +227,20 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
                 _ => around[up],
             }));
         }
+        let mut holds_another = HashSet::new();
+        for function in scoped.all(|role| matches!(role, Role::Fn { .. })) {
+            let mut outer = around[function];
+            while let Some(of) = outer.filter(|&of| holds_another.insert(of)) {
+                outer = around[of];
+            }
+        }
         Sizes {
             checker,
             as_the_model,
             bindings: bindings.map(|(k, binding)| (binding.name, k)).collect(),
             used: scoped.uses.iter().map(|of| (of.node, of.binding)).collect(),
             around,
+            holds_another,
             calls: HashMap::new(),
             differing: scoped.reaching(|_, role| differs_by_its_place(role)),
             looked_at: 0,
@@ -274,6 +295,9 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         seen.push(function);
         for call in self.calls_of(function) {
             for outer in self.ways_to(call, seen) {
+                if self.looked_at > MOST_LOOKED_AT {
+                    break;
+                }
                 ways.push(self.given_by(call, function, &outer, &mut Vec::new()));
             }
         }
@@ -293,7 +317,12 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         seen: &mut Vec<usize>,
     ) -> Rc<Given> {
         let (tree, scoped) = (self.checker.tree, self.checker.scoped);
-        let mut args = outer.args.clone();
+        let is_read_inside = |binding: usize| {
+            self.holds_another
+                .contains(&scoped.bindings[binding].form())
+        };
+        let args = outer.args.iter().filter(|&(&of, _)| is_read_inside(of));
+        let mut args: HashMap<_, _> = args.map(|(&of, size)| (of, size.clone())).collect();
         for &arg in &tree.children(call)[1..] {
             let given = self.checker.meant.given_to(tree, scoped, call, arg);
             let given = given.into_iter().filter(|&(of, _)| of == function);
@@ -306,11 +335,9 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
                 }
             }
         }
-        let calls = outer.calls.iter().copied().chain([call]);
-        Rc::new(Given {
-            args,
-            calls: calls.collect(),
-        })
+        let outer = outer.way.clone();
+        let way = Some(Rc::new(Way { call, outer }));
+        Rc::new(Given { args, way })
     }
 
     fn shown(&mut self, node: usize, given: &Rc<Given>, seen: &mut Vec<usize>) -> Shown {
@@ -326,11 +353,8 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
 
     /// What this place gives and no other one shows.
     fn only_there(&self, node: usize, given: &Given) -> Shown {
-        let calls = match self.as_the_model {
-            true => Vec::new(),
-            false => given.calls.clone(),
-        };
-        Shown::At(node, calls)
+        let way = given.way.clone().filter(|_| !self.as_the_model);
+        Shown::At(node, way)
     }
 
     fn shown_by(&mut self, node: usize, given: &Rc<Given>, seen: &mut Vec<usize>) -> Shown {
@@ -427,6 +451,10 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
 
     /// The text of a size, with what the names in it stand for.
     fn written(&mut self, node: usize, given: &Rc<Given>, seen: &mut Vec<usize>) -> Shown {
+        self.looked_at += 1;
+        if self.looked_at > MOST_LOOKED_AT {
+            return self.only_there(node, given);
+        }
         let (tree, scoped) = (self.checker.tree, self.checker.scoped);
         let role = &scoped.roles[node];
         let is_of_the_program = matches!(role, Role::Call { .. } | Role::Bare { .. })

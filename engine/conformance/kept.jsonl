@@ -3305,3 +3305,6 @@
 ["(track _ (seconds 0.0))\n(port main p :init 0)", "a hole as the name of a track is one that may send (FIND-17, LINE-28)"]
 ["(track _)\n(+ (port main p) 0.5)", "a port without a start value beside a hole as the name of a track (FIND-17, PORT-07)"]
 ["(reset-when\n (reset-when a (prev (entered? 1) (prev 1 a)))\n (every 2\n  (reset-when (+ 0.5 a) (every-when (pulse-every 2) 1))))", "one hint in two lines, where the engine types the program twice (RESET-05)"]
+["(catch (track _ (seconds 0.0)))", "a hole as the name of a track may still fail, so no hint says that nothing does (FAIL-37, FIND-17)"]
+["(for-each [x [1 2] :key x] (track _ (seconds 0.0)))\n(+ 1 1.5)", "a hole as the name of a track may bring something that stands (FIND-17, W-HINWEIS-01)"]
+["(let [f (fn [x] (sum [x (int (seconds now))]))] (track _ (seconds 0.0)))", "a hole as the name of a track may call a function (FIND-17, INCR-28)"]

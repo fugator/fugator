@@ -156,6 +156,7 @@ impl Walk<'_, '_> {
             self.open_at(node, part::LIBRARY);
             let place = self.place(name);
             self.out.effects.holes.push(place);
+            self.out.blanks.insert(name);
         }
         let of = name.and_then(|name| self.read_by(by, &self.tree.text(name)));
         // LINE-28.

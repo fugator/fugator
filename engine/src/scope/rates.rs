@@ -23,8 +23,9 @@ use crate::time::Moment;
 /// The box of the model where only an instance knows whether something runs in every tick.
 const RATES: &str = "rates";
 
-/// Beside a hole: how many ways of calls to a function, by the functions with a hole on them, are looked at.
-const MOST_WAYS: usize = 1 << 16;
+/// Beside a hole: how many ways of calls to a function, by the functions with a hole on them, are looked at, one for each
+/// function of the program aside.
+const MOST_WAYS: usize = 1 << 12;
 
 /// The heads of what is another value in every tick, beside the name `now` (INCR-13, RAND-07).
 const RATED: [&str; 4] = ["random", "random2", "random3", "new-id"];
@@ -242,9 +243,9 @@ impl<'x, 'a> Program<'x, 'a> {
     }
 
     /// The same for one function where holes stand that may call another one (FIND-17): one that nothing calls computes as
-    /// it is written only where no hole outside of it and of those it was reached through may call it. None where too
-    /// many ways lead there: `left` is how many are still looked at.
-    fn runs_beside_holes(&self, function: usize, left: &mut usize) -> Option<Runs> {
+    /// it is written only where no hole outside of it and of those it was reached through may call it. None where
+    /// more ways lead there than `most`.
+    fn runs_beside_holes(&self, function: usize, most: usize) -> Option<Runs> {
         let out = self.small.out;
         let holds_one = |of: usize| out.blanks.range(of..out.ends[of]).next().is_some();
         let with = |through: &[usize], of: usize| {
@@ -258,8 +259,9 @@ impl<'x, 'a> Program<'x, 'a> {
         let mut todo: Vec<(usize, Vec<usize>)> = vec![(function, Vec::new())];
         let mut seen: HashSet<(usize, Vec<usize>)> = todo.iter().cloned().collect();
         let mut here = 0;
+        let mut left = most;
         while let Some((of, through)) = todo.pop() {
-            *left = left.checked_sub(1)?;
+            left = left.checked_sub(1)?;
             let places = self.small.named(of);
             if places.is_empty() && self.small.calling_holes(of, &through).is_empty() {
                 here |= OUT;
@@ -680,14 +682,15 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> EveryTick {
     let has_a_cond = (0..out.roles.len()).any(|node| tree.goes_on(node));
     let misread = has_a_cond.then(|| program.rates(true, true));
     let runs = program.runs();
+    let is_a_function = |role: &&Role| matches!(role, Role::Fn { .. } | Role::Defop(_));
+    let most = MOST_WAYS + out.roles.iter().filter(is_a_function).count();
     let mut beside_holes: HashMap<usize, Option<Runs>> = HashMap::new();
-    let mut left = MOST_WAYS;
     let mut runs_of = |node: usize| {
         let runs = match program.around[node] {
             Around::Runs(runs) => return Some(runs),
             Around::Function(of) if !out.blanks.is_empty() => {
                 let runs = beside_holes.entry(of);
-                (*runs.or_insert_with(|| program.runs_beside_holes(of, &mut left)))?
+                (*runs.or_insert_with(|| program.runs_beside_holes(of, most)))?
             }
             Around::Function(of) => runs.get(&of).copied().unwrap_or_default(),
         };
@@ -719,7 +722,7 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> EveryTick {
         }
         let Some(runs) = runs_of(node) else {
             found.is_large = true;
-            continue;
+            return found;
         };
         let is_over = |joined: &[Rate]| {
             let is_exact = runs == OUT && joined[node] & (INSTANCE | OVER) == 0;
