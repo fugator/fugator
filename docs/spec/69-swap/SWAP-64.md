@@ -38,6 +38,27 @@ E17 Regel 10 rechnet die Größe eines Rasters beim Swap um; welche Größe die 
   s)
 ```
 
+Was hinter `:resize` steht, rechnet in jedem Tick, in dem das `prev` läuft, nicht erst in dem nach dem Swap. Eine Zelle darin läuft mit ([[INCR-01]]), und im vierten Tick ist `k` schon 4:
+
+```fuga clean value=gpu[3.0],gpu[5.0],gpu[7.0],gpu[6.0] size=2x1
+(let [s (+ (prev s (generate (pixels 2 1) (fn [p] p.uv.x))
+              :resize (let [k (+ (prev k 0) 1)] (if (> k 3) :reset :nearest)))
+           1.0)]
+  (sum s))
+;; === swap 3
+(let [s (+ (prev s (generate (pixels 4 1) (fn [p] p.uv.x))
+              :resize (let [k (+ (prev k 0) 1)] (if (> k 3) :reset :nearest)))
+           1.0)]
+  (sum s))
+```
+
+Eine Wirkung darin geschieht in jedem Tick ([[EFFECT-08]], [[EFFECT-09]]):
+
+```fuga clean value=2x1[0.25;0.75],2x1[0.25;0.75] effects=1->q,1->q size=2x1
+(let [s (prev s (generate (rel 1.0) (fn [p] p.uv.x)) :resize (if (do (send 1 -> q) true) :nearest :reset))]
+  s)
+```
+
 Ein Nachbild wird kleiner und leuchtet weiter nach. Die Größe steht hier an einem Namen, wie bei einem Startwert, den mehrere brauchen:
 
 ```fuga clean value=2x1[1.0;1.0],2x1[1.5;1.5],1x1[1.75] size=2x1
@@ -779,9 +800,10 @@ def after_swap(held, cell, fields, begins, node, run, whole=None):
 
 def reading_after_swap(original):
     def eval_prev(node, env, run):
+        resize = tried(evaluate, node.items[4], env, run) if without_resize(node) is not node else None    # in every tick (INCR-01)
+
         def begins():
-            resize = evaluate(node.items[4], env, run).text if without_resize(node) is not node else None
-            return tried(evaluate, node.items[2], env, run), resize
+            return tried(evaluate, node.items[2], env, run), resize and all_of([resize])[0].text
         value, cell = original(node, env, run), cell_of(node, env)
         whole = run.cells.get(cell)
         held = read_from_cell(node, cell, whole, run) if cell in run.cells else None
