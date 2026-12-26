@@ -63,8 +63,9 @@ def scan_control(node, scope, owner, facts):
 @typer('port', 'control')
 def type_read(node, t):
     """A reader of an output of an island of the program or of a device, or of a Control: what it reads and its :init
-    have the type of the port (PORT-17, PORT-43, SRC-25, SRC-29). Of main and a trigger it reads any type (box signatures in 20-expressions), or events of any type (unseen_type), and its :init is typed
-    like any expression."""
+    have the type of the port (PORT-17, PORT-43, SRC-25, SRC-29). Of main and a trigger it reads any type (box signatures in
+    20-expressions), or events of any type (unseen_type), and its :init is typed like any expression; of main where a send
+    leaves a type open, that of the output (open_outputs)."""
     names, pairs = read_parts(node, 2 if node.items[0].text == 'port' else 1)
     entry = island_output(names, t) if len(names) == 2 else None
     island = names[0].text if len(names) == 2 else 'show'
@@ -86,7 +87,7 @@ def type_read(node, t):
         return t.hole(node) if open_way else unseen_type((island, names[-1].text), start, events, t)
     if init is not None:
         init_type(port, init, f'das :init am Leser von {names[-1].text}', t)
-    if open_way and entry is not None and not of_events(port):
+    if open_way and (entry is not None or island == 'main') and not of_events(port):
         return t.hole(node, [port, Con('Events', (port,))])
     if entry is not None and text_of(entry.type) in LEFT_OPEN:
         return t.hole(node, LEFT_OPEN[text_of(entry.type)])
@@ -118,12 +119,12 @@ def output_type(name, got, t):
 
 
 def open_outputs(t):
-    """The outputs of main that somebody reads and whose type the sends leave open, for one delivers what main reads of an
-    output, or a hole stands there: in the next round their readers say it too."""
-    known, sent = t.facts.notes.get('open-outputs', set()), t.facts.notes.get('main-port-types', {})
-    found = known | {n.text for n in read_of_main(t.facts.top) if n.text in sent
-                     and any(resolved(part) == ANY for part in parts_of(whole(sent[n.text], t)))}
-    return {'open-outputs': found} if found != known else {}
+    """The outputs of main that somebody reads, once the sends leave the type of one of them open, for it delivers what main
+    reads of an output, or a hole stands there: in the next round their readers say it too, and every reader has the type."""
+    sent = t.facts.notes.get('main-port-types', {})
+    read = {n.text for n in read_of_main(t.facts.top) if n.text in sent}
+    left = any(resolved(part) == ANY for name in read for part in parts_of(whole(sent[name], t)))
+    return {'open-outputs': read} if left and 'open-outputs' not in t.facts.notes else {}
 
 
 LEFT_OPEN_BY.append(open_outputs)
