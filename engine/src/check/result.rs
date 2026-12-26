@@ -209,7 +209,10 @@ fn types_by_starts(
     merged: bool,
     outputs: &mut [Option<Declared>],
 ) -> bool {
-    let of_main = |k: &usize| scoped.outside.outputs[*k].owner == Owner::Main;
+    let of_main = |k: &usize| {
+        let output = &scoped.outside.outputs[*k];
+        output.owner == Owner::Main && !output.may_come
+    };
     let whole = |outputs: &[Option<Declared>]| Known {
         merged,
         ..only(outputs, 0..outputs.len())

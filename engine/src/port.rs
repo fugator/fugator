@@ -166,6 +166,8 @@ pub(crate) struct Output {
     pub(crate) events: bool,
     /// [`Entry::is_unread`].
     pub(crate) is_unread: bool,
+    /// A hole stands for its type, which may still become events (FIND-17).
+    pub(crate) is_of_a_hole: bool,
     /// Its `:init`, at a Control its `:default` (PORT-29).
     pub(crate) init: Option<usize>,
     /// What holds there before the first message, where the kind of a device says it (DEVICE-37).
@@ -174,6 +176,8 @@ pub(crate) struct Output {
     /// first `send` sends, for a Control its `:default` or, without one, the `:init` of its first
     /// reader.
     pub(crate) first: Option<usize>,
+    /// An output of `main` that no `send` brings, but one that comes into a hole there still may (FIND-17).
+    pub(crate) may_come: bool,
 }
 
 impl Output {
@@ -186,9 +190,11 @@ impl Output {
             is_double: false,
             events: false,
             is_unread: false,
+            is_of_a_hole: false,
             init: None,
             before: None,
             first: None,
+            may_come: false,
         }
     }
 }

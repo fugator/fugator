@@ -222,6 +222,7 @@ impl Walk<'_, '_> {
                     }
                     continue;
                 }
+                [_, name] if self.may_become_states(name) => continue,
                 [_, name] => self.use_of_states(name).map(Timing::Of),
                 _ => None,
             };
@@ -242,6 +243,20 @@ impl Walk<'_, '_> {
         for node in found {
             self.found("E-AUTOMAT-01", self.line(node));
         }
+    }
+
+    /// Whether a hole may still become the `states` whose time this names: it is one, or a `let` binds this name to one
+    /// (FIND-17).
+    fn may_become_states(&self, leaf: usize) -> bool {
+        let bound = |used: usize| self.out.bindings[self.out.uses[used].binding].expression;
+        self.is_a_hole(leaf)
+            || match self.out.roles[leaf] {
+                Role::Name(used) if self.tree.name(leaf).is_some() => {
+                    let form = self.out.bindings[self.out.uses[used].binding].form();
+                    self.out.roles[form].is_let() && self.is_a_hole(bound(used))
+                }
+                _ => false,
+            }
     }
 
     /// The use, where the leaf is the name alone of what a `let` binds to a `states`.

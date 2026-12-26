@@ -12,6 +12,7 @@ use super::definitions::Sort;
 use super::defop::Declared;
 use super::events::Paths;
 use super::timeline::{Reader, TimelineRead};
+use super::unknown::is_blank;
 use super::{Context, Role, Step, Walk};
 use crate::calls::LARGE;
 use crate::device::{
@@ -170,6 +171,7 @@ impl<'a> Walk<'_, 'a> {
                 Ports::Outputs | Ports::Words => add(Output {
                     events: entry.events,
                     is_unread: entry.is_unread,
+                    is_of_a_hole: is_blank(self.tree, entry.of),
                     init: entry.init,
                     ..Output::new(owner, &entry.word)
                 }),
@@ -420,7 +422,11 @@ impl<'a> Walk<'_, 'a> {
             Some(device) => status != Status::Ok && !devices[device].kind.delivers(),
             None => {
                 let is_an_output = status == Status::Ok && shows_a_picture;
-                is_known.unwrap_or(true) && !self.may_be_brought(children[1]) && !is_an_output
+                let may_come = is_known.is_none() && status == Status::Ok && self.lacks_an_output();
+                is_known.unwrap_or(true)
+                    && !self.may_be_brought(children[1])
+                    && !is_an_output
+                    && !may_come
             }
         };
         if status == Status::Ok && shows_a_picture {

@@ -89,7 +89,7 @@ mod time;
 mod timeline;
 mod unknown;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -865,6 +865,9 @@ pub(crate) struct Scoped {
     pub(crate) scales: HashMap<usize, usize>,
     /// For each `prev` with a `:resize`, what stands behind it.
     pub(crate) resizes: HashMap<usize, usize>,
+    /// The holes: each `_` where an expression may stand, or where a call wants something written in the text
+    /// (HOLE-03, HOLE-05).
+    pub(crate) blanks: BTreeSet<usize>,
     /// Each `prev` with something behind its start value that may not stand there (PREV-16).
     pub(crate) miswritten: HashSet<usize>,
     /// The records and enums, in reading order, and behind them `Option`, `Weekday` and the records of the library.
@@ -1313,6 +1316,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             // What stands behind a hole is read for itself (HOLE-03).
             Kind::Blank => {
                 let args = children[1..].to_vec();
+                self.out.blanks.insert(children[0]);
                 self.open_at(node, part::HOLES);
                 self.under_a_hole(node);
                 self.children(node, &args, context);
@@ -1494,6 +1498,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 None => return self.hole(node, part::NAMELESS_PATH),
             },
             Kind::Blank => {
+                self.out.blanks.insert(node);
+                let place = self.place(node);
+                self.out.effects.holes.push(place);
                 self.under_a_hole(node);
                 return self.hole(node, part::HOLES);
             }
@@ -1661,6 +1668,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 in_written_bodies: Vec::new(),
                 scales: HashMap::new(),
                 resizes: HashMap::new(),
+                blanks: BTreeSet::new(),
                 miswritten: HashSet::new(),
                 unbound: HashSet::new(),
                 types: Vec::new(),

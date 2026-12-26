@@ -112,14 +112,32 @@ impl Walk<'_, '_> {
         self.apart(node, &[], Context::default());
     }
 
-    /// Whether a `_` stands anywhere in this part of the program.
+    /// Whether a hole stands in this part of a declaration, as [`Walk::holes_in_declarations`] finds it: then nothing in
+    /// it is wrong yet.
     pub(super) fn holds_a_hole(&self, node: usize) -> bool {
-        (node..self.tree.end(node)).any(|k| self.is_a_hole(k))
+        self.is_a_hole(node) || self.holes_beside(vec![node]).next().is_some()
+    }
+
+    /// The holes among these parts of a declaration and in the parts of these. A `_` that binds nothing stands only in a
+    /// core form.
+    fn holes_beside(&self, mut todo: Vec<usize>) -> impl Iterator<Item = usize> {
+        std::iter::from_fn(move || {
+            while let Some(node) = todo.pop() {
+                let parts = self.tree.children(node);
+                let head = parts.first().and_then(|&head| self.leaf(head));
+                if !head.is_some_and(|head| CORE_FORMS.contains(&head)) {
+                    todo.extend(parts);
+                }
+                if self.is_a_hole(node) {
+                    return Some(node);
+                }
+            }
+            None
+        })
     }
 
     pub(super) fn is_a_hole(&self, node: usize) -> bool {
-        let text = self.leaf(node);
-        text.is_some_and(|text| leaf::kind(text) == Leaf::Blank)
+        is_blank(self.tree, node)
     }
 
     /// The holes in the fields, the entries and the lists of a declaration, where no expression stands that the walk
@@ -131,6 +149,15 @@ impl Walk<'_, '_> {
                 continue;
             }
             let mut todo = tree.children(top)[1..].to_vec();
+            // An entry is no expression, also where its name is that of a form.
+            let mut devices = self.out.outside.sources.devices.iter();
+            let device = devices.find(|of| of.node == top);
+            let entries = device.and_then(|of| of.entries.as_ref()).into_iter();
+            todo.extend(
+                entries
+                    .flatten()
+                    .flat_map(|of| &tree.children(of.node)[1..]),
+            );
             while let Some(node) = todo.pop() {
                 if !matches!(self.out.roles[node], Role::Other) {
                     continue;
@@ -224,4 +251,10 @@ impl Walk<'_, '_> {
 /// its head is a name with a capital letter first.
 pub(super) fn declares(tree: &Tree<'_>, top: usize) -> bool {
     module::is_a_declaration(tree, top)
+}
+
+/// Whether a `_` stands at this node.
+pub(super) fn is_blank(tree: &Tree<'_>, node: usize) -> bool {
+    let text = tree.leaf(node);
+    text.is_some_and(|text| leaf::kind(text) == Leaf::Blank)
 }

@@ -115,7 +115,17 @@ impl Ways {
         by_texel: Option<bool>,
     ) -> Option<Vec<usize>> {
         let mut ways = self.known(scoped, node, by_texel);
-        (ways.len() < 2).then(|| ways.pop().unwrap_or_default())
+        // Of several a hole may still say another one, whatever the calls say (FIND-17).
+        let of = self.uses.get(&node);
+        let is_sure = of.is_none_or(|of| !of.is_open || !of.mixes && of.forms.len() < 2);
+        let found = |ways: &mut Vec<Vec<usize>>| ways.pop().filter(|_| is_sure);
+        (ways.len() < 2).then(|| found(&mut ways).unwrap_or_default())
+    }
+
+    /// The methods of which a hole leaves open whether a call computes them.
+    pub(crate) fn left_open(&self) -> impl Iterator<Item = usize> + '_ {
+        let open = self.uses.values().filter(|of| of.is_open);
+        open.flat_map(|of| of.forms.iter().copied())
     }
 
     /// Whether the model goes to another instance too at one of these places.

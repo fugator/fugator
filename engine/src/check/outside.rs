@@ -263,7 +263,13 @@ impl Checker<'_, '_> {
     fn of_no_island(&mut self, read: &Read) -> Type {
         let known = self.known.zip(read.output);
         let of = known.and_then(|(known, output)| known.outputs[output].as_ref());
-        let value = of.map_or(ANY, |of| self.declared(of));
+        let is_to_come = |(_, output): (_, usize)| self.scoped.outside.outputs[output].may_come;
+        let value = match of {
+            Some(of) => self.declared(of),
+            // What a hole may bring to `main` begins with what the reader says (PORT-43).
+            None if known.is_some_and(is_to_come) => read.init.map_or(ANY, |init| self.typ(init)),
+            None => ANY,
+        };
         match read.seen {
             true => self.events_of(value),
             false => value,

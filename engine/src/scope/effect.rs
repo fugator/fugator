@@ -39,6 +39,11 @@ pub(super) struct Effects {
     whens: Vec<Place>,
     /// Each name of a `defop`, at the head of a call or alone.
     pub(super) names: Vec<Place>,
+    /// Each hole where an expression may stand.
+    pub(super) holes: Vec<Place>,
+    /// Each reader of an output of `main` that only a hole may bring: its line, and whether it has nothing before the
+    /// first message.
+    pub(super) to_come: Vec<(u32, bool)>,
 }
 
 impl Walk<'_, '_> {
@@ -121,8 +126,10 @@ impl Walk<'_, '_> {
         self.out.effects.acts.push(place);
         let outside = &self.out.outside;
         let sink = outside.sink(target);
+        let is_declared = target.contains('.') || outside.declared.contains_key(target);
         let goal = match sink.filter(|&sink| outside.sinks[sink].shows.is_an_output()) {
             Some(sink) => Goal::Shown(sink),
+            None if !is_declared && self.lacks_an_output() => Goal::None,
             // What takes messages is no output (PORT-49).
             None => {
                 self.is_no_output(node, (at, target));
@@ -163,6 +170,21 @@ impl Walk<'_, '_> {
             self.open_at(node, FAULT);
         }
         is_known != Some(false)
+    }
+
+    /// Whether a hole stands where a `Venue` names its outputs: it may be the `Output` of any name, or this name
+    /// (FIND-17).
+    pub(super) fn lacks_an_output(&self) -> bool {
+        let tree = self.tree;
+        let venues = tree
+            .tops()
+            .iter()
+            .filter(|&&top| tree.head(top) == Some("Venue"));
+        let mut named = venues.flat_map(|&top| tree.children(top).iter().skip(2));
+        named.any(|&node| match *tree.children(node) {
+            [head, name, ..] => tree.leaf(head) == Some("Output") && self.is_a_hole(name),
+            _ => self.is_a_hole(node),
+        })
     }
 
     /// `(send value -> target)` (PORT-13): the target is a name or a path that begins with one, and no name that
@@ -307,11 +329,24 @@ impl Walk<'_, '_> {
                 impure |= acting[defop];
             }
         }
+        // What may come into a hole of `main` (FIND-17).
+        let holes = effects.holes.iter().filter(|place| codes(place).is_empty());
+        let mut holes = holes.map(|place| top_of(self.tree, place.node)).peekable();
+        let main = holes.peek().map(|_| self.out.main(self.tree));
+        let main = main.unwrap_or_default();
+        let is_sent_there = holes.any(|top| main.contains(&top));
         for (code, node) in found {
             self.found(code, self.line(node));
         }
         if impure {
             self.open(PURITY);
+        }
+        for &(line, needs_a_start) in &effects.to_come {
+            match is_sent_there {
+                true if needs_a_start => self.found("E-PORT-02", line),
+                true => {}
+                false => self.found("E-PORT-03", line),
+            }
         }
         self.out.effects = effects;
     }

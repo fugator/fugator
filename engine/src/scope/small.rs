@@ -277,6 +277,51 @@ impl<'x, 'a> Small<'x, 'a> {
         self.named.get(&function).map_or(&[], |places| places)
     }
 
+    /// The holes whose content may call this function from outside (FIND-17): a `defop` or a method from anywhere, a `fn`
+    /// by the name that a `let` binds to it, in that `let`. One in a function through which that call would go on calls
+    /// none of them first.
+    pub(super) fn calling_holes(&self, function: usize, through: &[usize]) -> Vec<usize> {
+        let ends = &self.out.ends;
+        let mut bindings = self.out.bindings.iter();
+        let scope = match self.out.roles[function] {
+            Role::Fn { .. } => bindings
+                .find(|of| of.expression == function && self.out.roles[of.form].is_let())
+                .map(|of| of.form..ends[of.form]),
+            _ => Some(0..self.out.roles.len()),
+        };
+        let is_within = |hole: usize, of: usize| (of..ends[of]).contains(&hole);
+        let holes = scope.map(|scope| self.out.blanks.range(scope).copied());
+        let holes = holes.into_iter().flatten();
+        holes
+            .filter(|&hole| !is_within(hole, function))
+            .filter(|&hole| !through.iter().any(|&of| is_within(hole, of)))
+            .collect()
+    }
+
+    /// Whether a hole computes in this body, also in what it calls: what comes there may bring something that stands
+    /// (FIND-17).
+    fn has_a_hole(&self, body: &[usize]) -> bool {
+        let out = self.out;
+        let mut todo = match out.blanks.is_empty() {
+            true => Vec::new(),
+            false => body.to_vec(),
+        };
+        let mut seen: HashSet<usize> = todo.iter().copied().collect();
+        while let Some(place) = todo.pop() {
+            let here = place..out.ends[place];
+            if out.blanks.range(here.clone()).next().is_some() {
+                return true;
+            }
+            let used = 0..out.uses.len();
+            let used = used.filter(|&used| here.contains(&out.uses[used].node));
+            let named = used.map(|used| out.behind_a_use(used));
+            let named = named.filter(|&of| matches!(out.roles[of], Role::Fn { .. }));
+            let next: Vec<usize> = self.leads_from(place).chain(named).collect();
+            todo.extend(next.into_iter().filter(|&next| seen.insert(next)));
+        }
+        false
+    }
+
     /// Whether something stands for each element of a `for-each` in its body (COLL-56).
     pub(crate) fn stands_for_each(
         &self,
@@ -299,6 +344,9 @@ impl<'x, 'a> Small<'x, 'a> {
         like_holes: &HashSet<usize>,
         as_the_model: bool,
     ) -> bool {
+        if self.has_a_hole(body) {
+            return true;
+        }
         let end = self.out.ends[each];
         let mut seen: HashSet<usize> = HashSet::new();
         let mut todo = body.to_vec();
@@ -788,8 +836,18 @@ impl<'x, 'a> Small<'x, 'a> {
             let mut bodies = self.bodies.iter();
             bodies.any(|body| (body.node..self.out.ends[body.node]).contains(&id))
         };
+        // One of a method whose instance a hole leaves open a GPU body may still call (FIND-17).
+        let may_be_in_a_body = || {
+            let mut forms = self.ways.left_open();
+            forms.any(|form| (form..self.out.ends[form]).contains(&id))
+        };
         let is_a_vector = self.is_a_vector(id);
-        let mut parts = self.tree.children(id).iter();
+        let over = match &self.out.roles[id] {
+            Role::ForEach { pairs, .. } => &pairs[..],
+            _ => &[],
+        };
+        let over = over.iter().map(|(_, collection)| collection);
+        let mut parts = self.tree.children(id).iter().chain(over);
         if !is_a_vector && parts.any(|&part| (self.is_from_a_hole)(part)) {
             return Ok(Some(Vec::new()));
         }
@@ -821,7 +879,12 @@ impl<'x, 'a> Small<'x, 'a> {
                 of: Operation::Iterate,
                 args,
                 ..
-            } if args.len() > 2 && is_a_number(args[1]) && is_in_a_body() => args[2],
+            } if args.len() > 2
+                && is_a_number(args[1])
+                && (is_in_a_body() || may_be_in_a_body()) =>
+            {
+                args[2]
+            }
             // One in square brackets is not small wherever it stands (INCR-17).
             Role::List(_) | Role::Map(_) if is_a_vector => return Ok(None),
             _ if is_in_a_body() => return Err(GPU_WORK),
@@ -881,42 +944,72 @@ impl<'x, 'a> Small<'x, 'a> {
     }
 
     /// Whether something can stand where this node computes: in the body of a function where that
-    /// is called (INCR-20), but not where an operation over a collection calls it (INCR-21).
-    /// Where no one calls it, as it is written.
+    /// is called (INCR-20), but not where an operation over a collection calls it (INCR-21), and where a hole stands that
+    /// may call it (FIND-17). Where no one calls it, as it is written.
     fn can_stand(&self, node: usize) -> Result<bool, &'static str> {
         let Some(first) = self.function_around(node) else {
             return Ok(true);
         };
         let mut done: HashMap<usize, Stands> = HashMap::new();
-        // The functions that the walk is in, each with how many of its places it has seen, and what they say.
-        let mut open: Vec<(usize, usize, Stands)> = vec![(first, 0, 0)];
-        let mut is_inside = HashSet::from([first]);
-        while let Some(&(function, next, found)) = open.last() {
-            let places = self.named(function);
-            let mut here = None;
-            if let Some(&place) = places.get(next) {
-                here = match self.stands_at(place) {
-                    Ok(stands) => Some(stands),
-                    Err(around) if is_inside.insert(around) => {
-                        open.push((around, 0, 0));
-                        continue;
-                    }
-                    // One that comes back to itself says nothing more.
-                    Err(around) => Some(done.get(&around).copied().unwrap_or(0)),
-                };
+        // The functions that the walk is in, each with the places that say it (by a hole with nothing of its own), how
+        // many of them it has seen, and what they say.
+        let places = |function: usize, through: &[usize]| {
+            let named = self.named(function).iter().map(|&place| (place, false));
+            let holes = self.calling_holes(function, through).into_iter();
+            let holes = holes.map(|hole| (hole, true));
+            named.chain(holes).collect::<Vec<_>>()
+        };
+        struct Open {
+            function: usize,
+            places: Vec<(usize, bool)>,
+            next: usize,
+            found: Stands,
+        }
+        let begun = |function: usize, open: &[Open]| {
+            let through: Vec<usize> = open.iter().map(|of| of.function).collect();
+            let places = places(function, &through);
+            Open {
+                function,
+                places,
+                next: 0,
+                found: 0,
             }
-            let Some(there) = here else {
-                done.insert(function, if places.is_empty() { YES } else { found });
+        };
+        let mut open = vec![begun(first, &[])];
+        while let Some(of) = open.last() {
+            let Some(&(place, is_a_hole)) = of.places.get(of.next) else {
+                let is_called = !self.named(of.function).is_empty();
+                done.insert(
+                    of.function,
+                    if is_called { of.found } else { of.found | YES },
+                );
                 open.pop();
                 continue;
             };
-            let calls = self.tree.parent(places[next]);
+            let there = match is_a_hole {
+                true => self.function_around(place).map_or(Ok(YES), Err),
+                false => self.stands_at(place),
+            };
+            let there = match there {
+                Ok(stands) => stands,
+                Err(around) => match done.get(&around) {
+                    Some(&stands) => stands,
+                    // One that comes back to itself says nothing more.
+                    None if open.iter().any(|of| of.function == around) => 0,
+                    None => {
+                        open.push(begun(around, &open));
+                        continue;
+                    }
+                },
+            };
+            let calls = self.tree.parent(place);
             let ways = || calls.map_or(0, |call| self.ways.all(self.out, call).len());
             let last = open.last_mut().expect("just seen");
-            last.1 += 1;
+            last.next += 1;
             // Which of its calls come to a method, only their types say.
-            last.2 |= match there.count_ones() > 1 && ways() > 1 {
+            last.found |= match there.count_ones() > 1 && !is_a_hole && ways() > 1 {
                 true => UNKNOWN,
+                false if is_a_hole => there & !NO,
                 false => there,
             };
         }

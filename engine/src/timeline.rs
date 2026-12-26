@@ -327,8 +327,10 @@ impl Reader<'_, '_> {
                 }
             }
         }
-        // LINE-20.
-        let last = track.clips.last().map(|clip| tree.children(clip.node));
+        // LINE-20. Another clip may still come behind the last one (FIND-17).
+        let may_go_on = entries.last().is_some_and(|&last| self.is_blank(last));
+        let last = track.clips.last().filter(|_| !may_go_on);
+        let last = last.map(|clip| tree.children(clip.node));
         let says =
             |word: &str| last.is_some_and(|of| of.iter().any(|&k| tree.leaf(k) == Some(word)));
         if says(":fade-out") && !says(":until") {
@@ -376,7 +378,8 @@ impl Timeline {
                 .as_ref()
                 .filter(|_| matches!(head, Some("Track" | "Marker")))
             {
-                if named.contains(name) {
+                // Two that have no name yet may get two of them (FIND-17).
+                if name != "_" && named.contains(name) {
                     twice.push(part);
                 }
                 named.push(name.clone());
