@@ -208,7 +208,7 @@ Verzögert es den Pool auf der CPU, läuft Fassung A weiter:
 77.0
 ```
 
-Zeigt der Text nicht, welchen der beiden es bekommt, weiß das Modell nicht, ob der Swap ihn verlieren darf (Kasten `pool-domains` in [[64-collections]]):
+Zeigt der Text nicht, welchen der beiden es bekommt, weiß das Modell nicht, ob der Swap ihn verlieren darf, und hält an (Kasten `pool-domains` in [[64-collections]]):
 
 ```fuga clean open=pool-domains ticks=3
 (let [c (pool Int :capacity 2 :domain :cpu :init (fn [i] i))
@@ -217,6 +217,22 @@ Zeigt der Text nicht, welchen der beiden es bekommt, weiß das Modell nicht, ob 
   (do (send (count c) -> q) (delay (f x) 0.03)))
 ;; === swap 2
 77.0
+```
+
+Kommt es für den Swap nicht darauf an, geht er. Hier verliert er nichts:
+
+```fuga clean value=gpu<_|_>,gpu<1|_>,gpu<_|_>,gpu<2|_>
+(let [c (pool Int :capacity 2 :domain :cpu)
+      f (fn [p] (append p [1]))
+      alt (prev neu (pool Int :capacity 2))
+      neu (f alt)]
+  alt)
+;; === swap 2
+(let [c (pool Int :capacity 2 :domain :cpu)
+      f (fn [p] (append p [2]))
+      alt (prev neu (pool Int :capacity 2))
+      neu (f alt)]
+  alt)
 ```
 
 Kommt der Wert aus einem Operator, der sich selbst aufruft, folgt das Modell nur dem ersten Aufruf. Den Pool auf der CPU verliert der Swap auch dann nicht:
@@ -350,14 +366,17 @@ def within_gpu_body(place, side):
     return any('gpu-pool' in known(n, kinds_in(n, side.facts), side.facts) for n in map(side.nodes.get, loops))
 
 
+UNSEEN = [False]          # whether a pool whose side the text does not show lies on the GPU; and the lines where a swap asked (swap)
+
+
 def gives_gpu(node, calls, side):
     """Does an expression give a raster, a value or a pool on the GPU, in the operator to which these calls lead?"""
     typ = substituted(final_type(node, typing(side.facts)), types_at(sum((at + (AT,) for at in calls), ()), tuple(side.trees)))
     if getattr(typ, 'name', '') == 'Pool':
         there = [pool_on_gpu(n, typing(side.facts)) for n, _ in pool_sources(node, calls, side, [])]
         if None in there:
-            raise Unspecified('pool-domains', f'der Pool in Zeile {node.line} kann auf der CPU oder der GPU liegen')
-        return all(there)
+            UNSEEN.append(node.line)
+        return all(UNSEEN[0] if on is None else on for on in there)
     return bool(shape(typ))
 
 
