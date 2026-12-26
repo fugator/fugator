@@ -28,6 +28,16 @@ Zeile 13 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-10`; der Ausweg ist `(
   (for-each [p a q b] (+ p q)))
 ```
 
+Ob ein Pool selbst dort steht oder ein `do`, das ihn gibt, ist gleich:
+
+```fuga finding=E-GPU-10@1
+(for-each [p (do (pool Float :capacity 2)) q (pool Float :capacity 2)] (+ p q))
+```
+
+```fuga finding=E-GPU-10@1
+(for-each [p (pool Float :capacity 2) q (do (pool Float :capacity 2))] (+ p q))
+```
+
 Über einen Pool auf der GPU allein ist es kein Fehler:
 
 ```fuga clean value=gpu<2.0|4.0>
@@ -49,7 +59,7 @@ Zeile 13 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-10`; der Ausweg ist `(
 @rule('GPU-38')
 def two_pools_on_the_gpu(facts):
     for node in facts.notes.get('for-eachs', []):
-        pools = [kind for kind in kinds_in(node, facts) if kind in POOLS]
+        pools = [kind for kind in pools_in_each(node, facts) if kind]
         if len(pools) > 1 and {*pools} != {'pool'}:         # beside a hole behind :domain too: on the CPU two are E-SAMMLUNG-04 (FIND-18)
             yield Finding('E-GPU-10', node.line, 'ein for-each über zwei Pools, einer davon auf der GPU; (prev p.feld start)')
 ```

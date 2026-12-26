@@ -578,24 +578,60 @@ def collection_kind(node, facts):
     return kinds.pop() if len(kinds) == 1 else None
 
 
-def pool_domain(node, t):
-    """Does the pool here lie on the GPU: as the text shows it, else as every pool the program makes does; None
-    where these lie apart, and the model stops (box pool-domains), and where a hole behind a :domain may say either."""
-    kind, domains = collection_kind(node, t.facts), pool_kinds(t.facts)
-    if 'either-pool' in ({kind} if kind else domains):
-        return None
-    if kind is None and len(domains) > 1:
-        leave_open(t.facts, 'pool-domains', f'der Pool in Zeile {node.line} kann auf der CPU oder der GPU liegen')
-        return None
-    return (kind or next(iter(domains), None)) == 'gpu-pool'
-
-
 def pool_kinds(facts):
     """Where the pools lie that the program makes, by their kinds."""
     return {k for n in facts.notes.get('operations', []) if n.items[0].text == 'pool' for k in kinds_of(n, facts)}
 
 
-POOL_KINDS.append(pool_domain)
+def pool_sides(node, facts, seen=()):
+    """The kinds a pool here may have, as far as the text shows where it comes from; with None where it does not, and nothing
+    where nobody knows it. It goes further than kinds_of, which tells a pool from a list and goes through no do."""
+    if node.path in seen or nobody_knows(node, facts):
+        return set()
+    head = built_in(node, facts)
+    if head == 'pool':
+        return kinds_of(node, facts)
+    follow = lambda part: pool_sides(part, facts, (*seen, node.path))
+    if head == 'prev':
+        return follow(node.items[2]) | follow(node.items[1]) - {None}      # what it writes may lie on the other (NR-247)
+    if is_name(node):
+        parts = [bound_expression(node, facts)]
+    elif head in ('let', *LAST):
+        parts = node.items[-1:]
+    elif head == 'match':
+        parts = [e.items[1] for e in node.items[2:] if isinstance(e, Seq) and len(e.items) == 2]
+    elif head == 'for-each':
+        parts = [each_parts(node)[0][0][1]]
+    elif head in ('if', 'filter', 'append'):
+        parts = node.items[2:] if head == 'if' else node.items[1:2]
+    else:
+        return {None}
+    return {None} if None in parts else set().union(*map(follow, parts))
+
+
+def side_of(node, facts):
+    """The kind of the pool here, 'pool' on the CPU, 'gpu-pool' or, beside a hole behind :domain, 'either-pool': as the text shows
+    it, else as every pool the program makes does. None where these lie apart, and there the model stops (box pool-domains)."""
+    sides = pool_sides(node, facts)
+    if not sides or None in sides:
+        sides = sides - {None} | pool_kinds(facts)
+    if 'either-pool' in sides:
+        return 'either-pool'
+    if len(sides) > 1:
+        leave_open(facts, 'pool-domains', f'der Pool in Zeile {node.line} kann auf der CPU oder der GPU liegen')
+        return None
+    return next(iter(sides), None)
+
+
+def pool_kind(node, facts):
+    """The kind of the pool here (side_of), also where only its type says that it is one; None for what is none."""
+    kind = collection_kind(node, facts)
+    if kind is None and getattr(final_type(node, typing(facts)), 'name', '') == 'Pool':
+        return side_of(node, facts)
+    return kind if kind in POOLS else None
+
+
+POOL_KINDS.append(lambda node, t: {'pool': False, 'gpu-pool': True}.get(side_of(node, t.facts)))
 
 
 def on_one_side(original):
@@ -1604,7 +1640,7 @@ Direkt im Körper liest er das Bit des Elements, und auch das ist Zustand im Kö
 ## Was das Modell noch nicht enthält
 
 > [!missing] pool-domains
-> Ob ein Pool auf der CPU oder auf der GPU liegt, sagt `:domain` an der Stelle, an der er entsteht (kern 5.1, W7); sein Typ sagt es nicht ([[54-types]]). Wo der Text an einer Stelle keinen Pool zeigt, der Typ aber einen, und das Programm Pools auf beiden Seiten macht oder keinen, hält das Modell an, wo die Regeln es wissen müssen.
+> Ob ein Pool auf der CPU oder auf der GPU liegt, sagt `:domain` an der Stelle, an der er entsteht (kern 5.1, W7); sein Typ sagt es nicht ([[54-types]]). Wo der Text an einer Stelle keinen Pool zeigt, der Typ aber einen, und das Programm Pools auf beiden Seiten macht oder keinen, hält das Modell an, wo die Regeln es wissen müssen. Die Regeln über einen Pool auf der GPU ([[66-gpu]]) folgen dem Ausdruck vorher noch durch `do`, `match`, `reset-when`, `every-when` und `every`, denn was diese geben, zeigt der Text.
 
 Ist das, was an der Stelle des Typs steht, keiner, ist es `E-TYP-03`, auch für einen Pool auf der GPU:
 

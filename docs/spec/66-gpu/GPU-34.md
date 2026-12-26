@@ -26,12 +26,24 @@ Zeile 9 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-09`; der Ausweg ist ein
   (sum (for-each [p ps] p)))
 ```
 
+Auch ein Pool, den ein Operator über einen Parameter bekommt, ist einer:
+
+```fuga finding=E-GPU-09@1
+(let [f (fn [xs] (fold 0.0 xs (fn [acc p] (+ acc p))))]
+  (readback (sum (for-each [p (pool Float :capacity 2)] p)) (f (pool Float :capacity 2))))
+```
+
+```fuga clean value=3.0
+(let [f (fn [xs] (fold 0.0 xs (fn [acc p] (+ acc p))))]
+  (f (pool Float :capacity 2 :domain :cpu :init (fn [i] 1.5))))
+```
+
 ## Modell
 
 ```python
 @rule('GPU-34')
 def fold_on_the_gpu(facts):
     for node in facts.notes.get('operations', []):
-        if node.items[0].text == 'fold' and len(node.items) == 4 and collection_kind(node.items[2], facts) == 'gpu-pool':
+        if node.items[0].text == 'fold' and len(node.items) == 4 and pool_kind(node.items[2], facts) == 'gpu-pool':
             yield Finding('E-GPU-09', node.line, 'fold über einen Pool auf der GPU; ein Aggregat oder :domain :cpu')
 ```
