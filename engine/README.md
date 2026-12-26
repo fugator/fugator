@@ -189,7 +189,9 @@ name goes away, it goes to the cell with the same expression, if each version ha
 into a step that a sequence comes to only later, as that begins anew (STEP-37). A cell there whose type changes begins
 anew (SWAP-63), and so does a pool that goes to the CPU (SWAP-65). A `readback` takes along what it still waits for.
 Where the new version writes another size for a raster in a start value, a `prev` reads the one in the cell in that size,
-converted when it reads it (SWAP-64; `src/compute/resized.rs`).
+converted when it reads it (SWAP-64; `src/compute/resized.rs`). Only the raster that lay there at the swap: one that
+is computed later is another, also where it has the same texels, but one that is passed on is the same. That is what the
+model does; no rule says it in so many words (#857).
 
 **Rasters.** The engine computes the texels each from its place `p` (RASTER-09 to RASTER-11), some at a
 time, so that a large raster takes no more memory than its texels. An operator, a name of the library over
@@ -266,7 +268,9 @@ where a tick has two reasons to stop, the engine can so name the other one.
 it computes an expression that is not small, it writes down what that reads outside of itself: names, cells,
 ports, also in the functions that it calls. In the next tick it looks at these in the same order, and if each is
 bit for bit what it was, the old value stands and no part of the expression is visited; a raster stays where it
-lies, on a device, too. Which expressions can stand says the text (`src/scope/stay.rs`): none that has state, acts, or asks
+lies, on a device, too. A swap that changes its size asks whether it is the one that lay in the cell then (SWAP-64), and
+what stands is none, as another one would have been computed; so a cell notes at each raster in which tick one first held
+it. Which expressions can stand says the text (`src/scope/stay.rs`): none that has state, acts, or asks
 for the time or a random number. Each call of an operator, each branch and each element of a `for-each` has its
 own (INCR-19), in the rounds of a loop and in the calls that an operator makes of itself there is none (INCR-21).
 What was found changed four times in a row is computed without a look for 4 to 32 ticks, as that costs time,
@@ -451,9 +455,9 @@ the devices say themselves which one it is, as `device`. The reasons are:
   comes back, where a cell in the value of a `fill`, or a `prev` that a parameter leads to the logic, goes away
   without the word `confirm` (SWAP-58, SWAP-59, SWAP-63), where a `prev` reads one field of each texel of a raster
   that gets another size, or a raster that came into its cell again after a reset or with an element that came back,
-  where a list is written that such a `prev` has read, and where of two rasters one surely loses something with its new
-  size and the text does not show whether the other one does (SWAP-64, SWAP-59), and where an `every-when` goes away
-  without that word whose value an earlier swap brought to an element or a step that has gone since (SWAP-58; all
+  where any list is written once such a `prev` has read one, and where of two rasters one surely loses something with
+  its new size and the text does not show whether the other one does (SWAP-64, SWAP-59), and where an `every-when` goes
+  away without that word whose value an earlier swap brought to an element or a step that has gone since (SWAP-58; all
   #857); where it
   hangs on a function whether the body of an `every-when` runs again after a swap, and the model loses that function, as
   in `(id (id f))` or behind a `Some`, or counts one that nobody calls (EVERY-20, EVERY-25, #837;

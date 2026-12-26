@@ -110,14 +110,12 @@ fn are_as_large([held, begun]: [&Data; 2], lanes: [usize; 2]) -> bool {
     }
 }
 
-/// The same with another one for each raster to which only lists lead; none where no list leads to one. Of a record in a
-/// list the model takes only that anew, and not what stands in it.
-fn with_other_rasters(data: &Data) -> Option<Data> {
+/// The same with another one for each raster that waits and to which only lists lead. Of a record in a list the model
+/// takes only that anew, and not what stands in it.
+fn with_others_in_lists(data: &Data, waits: &dyn Fn(&Raster) -> bool) -> Option<Data> {
     match data {
-        Data::Raster(rasters) => Some(Data::Raster(
-            rasters.iter().map(Raster::as_another).collect(),
-        )),
-        Data::List(lists) => with_other_rasters(&lists.of).map(|of| {
+        Data::Raster(_) => data.with_rasters(&|raster| waits(raster).then(|| raster.as_another())),
+        Data::List(lists) => with_others_in_lists(&lists.of, waits).map(|of| {
             Data::List(Lists {
                 spans: lists.spans.clone(),
                 of: Rc::new(of),
@@ -269,6 +267,40 @@ impl Walk<'_, '_, '_> {
         Ok(())
     }
 
+    /// The same for an `added` or a `removed` that compares these elements with those of now.
+    pub(super) fn compares_after_a_swap(
+        &mut self,
+        at: Key,
+        held: &mut Column,
+        now: &Lists,
+        active: &[bool],
+    ) -> Result<(), &'static str> {
+        let now = Data::List(now.clone());
+        let Data::List(lists) = &held.data else {
+            unreachable!("they are kept as a list")
+        };
+        self.cells.lists_read |= matches!(&*lists.of, Data::List(_));
+        let mut elements = vec![None; lists.of.len()];
+        for lane in (0..active.len()).filter(|&lane| active[lane] && held.active[lane]) {
+            let begun = Begun {
+                value: &now,
+                lane,
+                how: How::Filtered,
+            };
+            let (values, first, length) = lists.piece(lane);
+            for k in first..first + length {
+                elements[k] = self.after_a_swap((at, lane), "", (values, k), begun)?;
+            }
+        }
+        if elements.iter().any(Option::is_some) {
+            held.data = Data::List(Lists {
+                spans: lists.spans.clone(),
+                of: Rc::new(with_these(&lists.of, &elements)),
+            });
+        }
+        Ok(())
+    }
+
     /// What is read of this value of a cell instead; none where it is read as it is.
     fn after_a_swap(
         &mut self,
@@ -312,7 +344,14 @@ impl Walk<'_, '_, '_> {
                 };
                 Ok(Some(Data::Raster(vec![read])))
             }
-            (Data::List(_), _) => Ok(with_other_rasters(&Data::joined(&[(held, k, 1)]))),
+            (Data::List(_), _) => {
+                let all: Vec<&Unread> = self.cells.waiting((at, lane), path).collect();
+                let waits = |raster: &Raster| all.iter().any(|of| of.raster.is(raster));
+                let held = Data::joined(&[(held, k, 1)]);
+                Ok(with_others_in_lists(&held, &waits))
+            }
+            // Only a list without one is no start value for it.
+            (Data::Raster(held), _) => Ok(Some(Data::Raster(vec![held[k].as_another()]))),
             // Which size the start value of the old version had for each of them, the model does not know.
             _ if !are_as_large([held, begun.value], [k, begun.lane]) => Err(GPU_STATE),
             _ => Ok(None),

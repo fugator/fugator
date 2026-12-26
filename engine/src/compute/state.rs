@@ -1,6 +1,7 @@
 //! `prev` (`40-state`): it reads what its cell held when the tick began, and what a tick writes
 //! comes to the cells at its end (TICK-02).
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use super::cells::Key;
@@ -87,26 +88,31 @@ impl Walk<'_, '_, '_> {
     }
 
     /// What the cell of this name holds, or the fields behind it that stand there. What they give of a point of the
-    /// wall clock rests on the time zone, which matters only in these lanes.
+    /// wall clock rests on the time zone, which matters only in these lanes. Beside it, whether it is a field of the texels
+    /// of a raster.
     pub(super) fn held_by_name(
         &self,
         instance: usize,
         used: usize,
         active: &[bool],
-    ) -> Result<Option<Column>, &'static str> {
+    ) -> Result<Option<(Column, bool)>, &'static str> {
         let Some(mut held) = self.cell(&self.cell_of_name(instance, used)) else {
             return Ok(None);
         };
         let path = self.tree.fields(self.scoped.uses[used].node);
-        held.data = match civil_on(&held.data, path) {
+        let (data, is_of_texels) = match civil_on(&held.data, path) {
             Some((time, names)) => {
                 let lanes = held.active.iter().zip(active);
                 let lanes: Vec<bool> = lanes.map(|(&there, &on)| there && on).collect();
-                self.parts_of_a_time(time.clone(), names, &lanes)?
+                (self.parts_of_a_time(time.clone(), names, &lanes)?, false)
             }
-            None => held.data.behind(fields_of(path)).into_owned(),
+            None => match held.data.behind(fields_of(path)) {
+                Cow::Borrowed(data) => (data.clone(), false),
+                Cow::Owned(data) => (data, true),
+            },
         };
-        Ok(Some(held))
+        held.data = data;
+        Ok(Some((held, is_of_texels)))
     }
 
     /// The cell itself, where that is the value of a `prev` on the name in just these lanes.
@@ -137,13 +143,18 @@ impl Walk<'_, '_, '_> {
         active: &[bool],
     ) -> Result<Column, &'static str> {
         let (instance, _) = at;
+        let mut is_of_texels = false;
         let cell = match target {
             Target::Name(used) => {
                 let (place, lanes) = self.cell_of_name(instance, used);
                 if let (Some(cell), Some(lanes)) = (self.cells.values.get(&place), lanes) {
                     has_room(&cell.data, lanes.len())?;
                 }
-                self.held_by_name(instance, used, active)?
+                let held = self.held_by_name(instance, used, active)?;
+                held.map(|(held, of_texels)| {
+                    is_of_texels = of_texels;
+                    held
+                })
             }
             Target::Expression(k) | Target::Unsaid(k) => {
                 self.write_the_value(at, (instance, k));
@@ -171,6 +182,10 @@ impl Walk<'_, '_, '_> {
         if let Some(place) = resized {
             let path = self.path_behind(target).to_string();
             self.read_after_a_swap(at, begin, &place, &path, &mut cell, active)?;
+        }
+        if let Some(others) = is_of_texels.then(|| cell.data.as_others()).flatten() {
+            // Each read of a field gives it anew (RASTER-08).
+            cell.data = others;
         }
         let start = self.column((instance, begin));
         let new: Vec<bool> = (0..active.len())

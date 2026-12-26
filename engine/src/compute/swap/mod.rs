@@ -976,6 +976,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         }
         if let Some(held) = cells.retained.get(&key) {
             self.keeps_keys(held.entries.iter().flatten().map(|entry| &entry.key))?;
+            self.notes_sizes(pair, nodes.map(Of::Form), [key, at], &held.values)?;
             let mut held = held.clone();
             held.values = self.refitted(pair, of, nodes, Cell::Unread, &held.values, None)?;
             let at = self.moved(key, at);

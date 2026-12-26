@@ -15,7 +15,7 @@
 //! `holes` and would bring it.
 
 use std::borrow::Cow;
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 use std::hash;
@@ -186,6 +186,7 @@ pub(crate) struct Record {
     lanes: usize,
     size: usize,
     depth: usize,
+    has_rasters: bool,
 }
 
 /// The values of an enum: for each lane the number of its case, and for each case that a lane has,
@@ -198,6 +199,7 @@ pub(crate) struct Cases {
     payloads: Vec<(usize, Vec<Data>)>,
     size: usize,
     depth: usize,
+    has_rasters: bool,
 }
 
 impl Record {
@@ -578,6 +580,88 @@ impl Data {
             }),
             _ => false,
         }
+    }
+
+    /// Whether a raster can lie in these values, by their kinds alone.
+    pub(crate) fn has_rasters(&self) -> bool {
+        match self {
+            Data::Raster(_) => true,
+            Data::Record(of) => of.has_rasters,
+            Data::Case(of) => of.has_rasters,
+            Data::List(of) => of.of.has_rasters(),
+            Data::Pool(of) => of.values.of.has_rasters(),
+            _ => false,
+        }
+    }
+
+    /// The rasters that lie in it in this lane.
+    pub(crate) fn rasters(&self, lane: usize) -> Vec<Raster> {
+        let out = RefCell::new(Vec::new());
+        let notes = |data: &Data, lanes: &[usize], _: Option<&_>| {
+            if let Data::Raster(rasters) = data {
+                let rasters = lanes.iter().map(|&lane| rasters[lane].clone());
+                out.borrow_mut().extend(rasters);
+            }
+            false
+        };
+        if self.has_rasters() {
+            self.any_within(&[lane], None, &[], &notes);
+        }
+        out.into_inner()
+    }
+
+    /// The same with another one in place of each raster in it for which there is one; none where there is none at all.
+    pub(crate) fn with_rasters(&self, other: &dyn Fn(&Raster) -> Option<Raster>) -> Option<Data> {
+        fn with<T: Clone>(all: &[T], other: impl Fn(&T) -> Option<T>) -> Option<Vec<T>> {
+            let others: Vec<Option<T>> = all.iter().map(other).collect();
+            let is_any = others.iter().any(Option::is_some);
+            let all = all.iter().zip(others);
+            is_any.then(|| {
+                all.map(|(one, other)| other.unwrap_or_else(|| one.clone()))
+                    .collect()
+            })
+        }
+        let parts = |parts: &[Data]| with(parts, |part| part.with_rasters(other));
+        let lists = |lists: &Lists| {
+            Some(Lists {
+                spans: lists.spans.clone(),
+                of: Rc::new(lists.of.with_rasters(other)?),
+            })
+        };
+        Some(match self {
+            Data::Raster(rasters) => Data::Raster(with(rasters, other)?),
+            Data::Record(of) => Data::record(&of.names, parts(&of.fields)?, of.lanes),
+            Data::Case(of) => {
+                let payloads = with(&of.payloads, |(case, payload)| {
+                    parts(payload).map(|payload| (*case, payload))
+                });
+                Data::of_cases(&of.names, of.case.clone(), payloads?)
+            }
+            Data::List(of) => Data::List(lists(of)?),
+            Data::Pool(of) => Data::Pool(Pools {
+                values: lists(&of.values)?,
+                ..of.clone()
+            }),
+            _ => return None,
+        })
+    }
+
+    /// The same once a cell holds it from this tick on: none of its rasters is one that is computed later, though it may
+    /// have the same texels.
+    pub(crate) fn laid(&self, tick: u64) -> Option<Data> {
+        let laid = |raster: &Raster| {
+            raster.laid.is_none().then(|| Raster {
+                laid: Some(tick),
+                ..raster.clone()
+            })
+        };
+        self.has_rasters().then(|| self.with_rasters(&laid))?
+    }
+
+    /// The same as other rasters.
+    pub(crate) fn as_others(&self) -> Option<Data> {
+        self.has_rasters()
+            .then(|| self.with_rasters(&|raster| Some(raster.as_another())))?
     }
 
     /// The lanes these entries name, one after the other.
@@ -1119,6 +1203,7 @@ impl Data {
             names: names.clone(),
             size: size(&fields),
             depth: depth(&fields),
+            has_rasters: fields.iter().any(Data::has_rasters),
             fields,
             lanes,
         }))
@@ -1190,6 +1275,9 @@ impl Data {
             size: payloads.iter().fold(1, |all, (_, payload)| {
                 usize::saturating_add(all, size(payload))
             }),
+            has_rasters: payloads
+                .iter()
+                .any(|(_, payload)| payload.iter().any(Data::has_rasters)),
             case,
             payloads,
         }))
@@ -2121,9 +2209,12 @@ pub(crate) struct Raster {
     whole: Rc<Data>,
     /// The numbers of the fields that lead to its own texels, one in the other.
     fields: Vec<usize>,
-    /// What tells it from the one with the same texels that a swap found in a cell, once a `prev` has read that
-    /// (SWAP-64).
-    read: Option<Rc<()>>,
+    /// What tells it from another one with the same texels, such as the one that a swap found in a cell from what a `prev`
+    /// has read there (SWAP-64).
+    other: Option<Rc<()>>,
+    /// The tick in which a cell held it for the first time. What stands (INCR-06) gives in each tick the texels of the
+    /// one before, but another raster, as if it had been computed.
+    laid: Option<u64>,
 }
 
 /// Which raster it is, whatever texels it has. It does not hold on to them.
@@ -2131,7 +2222,8 @@ pub(crate) struct Raster {
 pub(crate) struct Identity {
     whole: Weak<Data>,
     fields: Vec<usize>,
-    read: Option<Weak<()>>,
+    other: Option<Weak<()>>,
+    laid: Option<u64>,
 }
 
 impl Identity {
@@ -2141,14 +2233,15 @@ impl Identity {
     }
 
     pub(crate) fn is(&self, raster: &Raster) -> bool {
-        let is_read_alike = match (&self.read, &raster.read) {
+        let is_no_other = match (&self.other, &raster.other) {
             (None, None) => true,
             (Some(one), Some(other)) => std::ptr::eq(one.as_ptr(), Rc::as_ptr(other)),
             _ => false,
         };
         std::ptr::eq(self.whole.as_ptr(), Rc::as_ptr(&raster.whole))
             && self.fields == raster.fields
-            && is_read_alike
+            && self.laid == raster.laid
+            && is_no_other
     }
 }
 
@@ -2164,7 +2257,8 @@ impl Raster {
             size,
             whole: texels,
             fields: Vec::new(),
-            read: None,
+            other: None,
+            laid: None,
         }
     }
 
@@ -2173,14 +2267,16 @@ impl Raster {
         Identity {
             whole: Rc::downgrade(&self.whole),
             fields: self.fields.clone(),
-            read: self.read.as_ref().map(Rc::downgrade),
+            other: self.other.as_ref().map(Rc::downgrade),
+            laid: self.laid,
         }
     }
 
     /// Another one with the same texels.
     pub(crate) fn as_another(&self) -> Raster {
         Raster {
-            read: Some(Rc::new(())),
+            other: Some(Rc::new(())),
+            laid: None,
             ..self.clone()
         }
     }
@@ -2372,6 +2468,17 @@ impl Column {
                 active: Rc::clone(active),
                 ..Column::clone(column)
             }),
+        }
+    }
+
+    /// The same once a cell holds it from this tick on ([`Data::laid`]).
+    pub(crate) fn laid(self: Rc<Column>, tick: u64) -> Rc<Column> {
+        match self.data.laid(tick) {
+            Some(data) => Rc::new(Column {
+                data,
+                ..Rc::unwrap_or_clone(self)
+            }),
+            None => self,
         }
     }
 

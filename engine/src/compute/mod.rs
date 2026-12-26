@@ -1134,6 +1134,7 @@ impl<'t> Walk<'t, '_, '_> {
     fn end(mut self) {
         self.keep_readbacks();
         for (place, column) in self.written {
+            let column = column.laid(self.cells.ticks);
             match self.cells.values.entry(place) {
                 Entry::Vacant(cell) => {
                     cell.insert(column);

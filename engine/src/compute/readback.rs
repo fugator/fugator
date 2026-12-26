@@ -218,7 +218,10 @@ impl Walk<'_, '_, '_> {
     ) -> Result<Column, &'static str> {
         let (instance, _) = at;
         let read = match target {
-            Target::Name(used) => self.held_by_name(instance, used, active)?,
+            Target::Name(used) => {
+                let held = self.held_by_name(instance, used, active)?;
+                held.map(|(held, _)| held)
+            }
             Target::Expression(k) | Target::Unsaid(k) => {
                 self.write_the_value(at, (instance, k));
                 self.cells.values.get(&at).map(|cell| Column::clone(cell))

@@ -3,7 +3,7 @@
 //! these are, and whether one of them loses something: a smaller one is a loss, if it is held for the logic (SWAP-59),
 //! and so is one that begins anew with `:resize :reset`.
 
-use std::cell::RefCell;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
@@ -100,7 +100,7 @@ impl<'v> Swap<'v, '_> {
             let read = column.data.behind(fields_of(fields));
             let before = Rc::new(sizes[OLD].get(fields).cloned().unwrap_or_default());
             for &lane in &lanes {
-                for raster in rasters_in(&read, lane) {
+                for raster in read.rasters(lane) {
                     let mut earlier = self.whole.waiting((at[OLD], lane), fields);
                     let sizes = match earlier.find(|of| of.raster.is(&raster)) {
                         // By the rules none that lay there at the swap (#857).
@@ -115,7 +115,7 @@ impl<'v> Swap<'v, '_> {
                     if !sizes.keys().eq(now.keys()) {
                         changed.push(Changed {
                             fields,
-                            by_a_field: leads_into_texels(&column.data, fields),
+                            by_a_field: matches!(read, Cow::Owned(_)),
                             lane,
                             raster,
                             sizes,
@@ -253,30 +253,6 @@ fn loses(
 fn smaller_of(one: Extent, other: Extent) -> Extent {
     let sides = one.sides().iter().zip(other.sides());
     Extent::of(&sides.map(|(&a, &b)| a.min(b)).collect::<Vec<u32>>())
-}
-
-/// The rasters that lie in this value in this lane.
-fn rasters_in(value: &Data, lane: usize) -> Vec<Raster> {
-    let out = RefCell::new(Vec::new());
-    let notes = |data: &Data, lanes: &[usize], _: Option<&_>| {
-        if let Data::Raster(rasters) = data {
-            out.borrow_mut()
-                .extend(lanes.iter().map(|&lane| rasters[lane].clone()));
-        }
-        false
-    };
-    value.any_within(&[lane], None, &[], &notes);
-    out.into_inner()
-}
-
-/// Whether this path of fields goes from a raster to that of a field of its texels.
-fn leads_into_texels(value: &Data, path: &str) -> bool {
-    let mut names = Vec::new();
-    fields_of(path).any(|name| {
-        let is_one = matches!(&*value.behind(names.iter().copied()), Data::Raster(_));
-        names.push(name);
-        is_one
-    })
 }
 
 /// What stands behind a `:resize`.
