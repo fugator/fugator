@@ -6,8 +6,9 @@ use super::{Binding, Context, Frame, Role, Scoped, Step, Walk};
 use crate::leaf::{self, Kind};
 
 /// For each `fn` the expressions of the names from outside that it reads: where one of them has no value, it has none.
+/// So also one that only a `prev` in it looks back at, unless it is bound later and not visible there (FN-03).
 pub(super) fn captures(scoped: &Scoped) -> HashMap<usize, Vec<usize>> {
-    let read = scoped.uses.iter().filter(|used| !used.in_prev);
+    let read = scoped.uses.iter().filter(|used| !used.forward);
     let read = read.map(|used| (used.node, scoped.bindings[used.binding].expression));
     let mut read: Vec<(usize, usize)> = read.collect();
     read.sort_unstable();

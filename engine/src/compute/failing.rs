@@ -130,12 +130,14 @@ impl Walk<'_, '_, '_> {
             .collect();
         let other = is_other.contains(&true).then(|| {
             let data = &self.computed(first).data;
-            let names = data.names_of_cases().expect("it is an enum");
             let case = match self.holds_with_an_error(first) {
                 true => ERR,
                 false => NONE,
             };
-            let payload = data.payload(case).1.to_vec();
+            let (names, payload) = match data.names_of_cases() {
+                Some(names) => (names, data.payload(case).1.to_vec()),
+                None => (&self.scoped.types[self.scoped.option].names, Vec::new()),
+            };
             Column::new(
                 Data::case(names, case, payload, active.len()),
                 is_other.clone(),
@@ -144,13 +146,19 @@ impl Walk<'_, '_, '_> {
         Column::select(&is_other, other.as_ref(), given.as_ref(), &active)
     }
 
-    /// In which of these lanes an `Option` or a `Result` holds a value, and those, where a lane has one.
+    /// In which of these lanes an `Option` or a `Result` holds a value, and those, where a lane has one. It is neither
+    /// where a `wait-for` waited for a hole until its time was up, and nothing says which of the two it gives: then its
+    /// answer holds nothing (STEP-57).
     pub(super) fn held_in(&self, of: Key, active: &[bool]) -> (Vec<bool>, Option<Data>) {
+        let data = &self.computed(of).data;
+        if data.names_of_cases().is_none() {
+            return (vec![false; active.len()], None);
+        }
         let holds = match self.holds_with_an_error(of) {
             true => OK,
             false => SOME,
         };
-        let (cases, payload) = self.computed(of).data.payload(holds);
+        let (cases, payload) = data.payload(holds);
         let there = cases.iter().zip(active);
         let there: Vec<bool> = there.map(|(&case, &on)| on && case == holds).collect();
         let held = payload.first().filter(|_| there.contains(&true));

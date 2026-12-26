@@ -701,6 +701,11 @@ impl<'a> Checker<'_, 'a> {
         }
     }
 
+    /// Whether what is found now is only what would be found if an open type were this one.
+    pub(super) fn is_trying(&self) -> bool {
+        self.waiting.tried.is_some()
+    }
+
     /// This place mixes values of this type.
     pub(super) fn note_mixed(&mut self, node: usize, of: Type) {
         if let Entry::Vacant(place) = self.mixed.entry(node) {

@@ -310,6 +310,28 @@ fn the_library_reads_a_result_as_a_match_does() {
     }
 }
 
+/// STEP-57, FAIL-31, FAIL-32: what waits for a hole until its time is up has an answer that holds nothing, whether a
+/// `match` or the library says that it is an `Option`.
+#[test]
+fn a_wait_for_a_hole_ends_without_a_value() {
+    let after = |form: &str| {
+        format!("(sequence (let [e (wait-for _ :timeout 0.02)] {form}) (send 7 -> out))")
+    };
+    let long = after("(send (match e ((Some x) x) ((None) 3)) -> out)");
+    for short in [
+        "(send (or-else e 3) -> out)",
+        "(send (or-else (and-then e (fn [x] (Some (+ x 1)))) 3) -> out)",
+        "(for-each [i (range 1)] (send (or-else e 3) -> out))",
+    ] {
+        let short = after(short);
+        let effects = |text: &str| -> Vec<_> {
+            let ticks = ticks(text).into_iter();
+            ticks.map(|tick| tick.effects).collect()
+        };
+        assert_eq!(effects(&short), effects(&long), "{short}");
+    }
+}
+
 /// HOLE-04: a `prev` over a hole gives its start value in every tick.
 #[test]
 fn a_prev_over_a_hole_is_its_start_value() {

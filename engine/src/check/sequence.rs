@@ -243,9 +243,7 @@ impl Checker<'_, '_> {
     /// The answer, once it is known what the step waits for (STEP-14, STEP-47): with a `:timeout` what that is then.
     pub(super) fn answer(&mut self, of: Type, until: usize, limited: Limited, out: Type) {
         let is_an_option = self.types.name(of) == Some(Name::Option);
-        if !is_an_option {
-            self.expect(BOOL, of, until, MISFIT);
-        }
+        let fits = is_an_option || self.expect(BOOL, of, until, MISFIT);
         let answer = match limited {
             Limited::For => UNIT,
             Limited::Timeout => of,
@@ -253,8 +251,9 @@ impl Checker<'_, '_> {
             Limited::Plainly if self.types.is_any(of) => ANY,
             Limited::Plainly => UNIT,
         };
-        // The model finds nothing where the step gives another type than what stands around it takes.
-        if !self.types.unify(out, answer) {
+        // The model finds nothing where the step gives another type than what stands around it takes. What a hole there
+        // may be is another matter: what stands around the step says it (STEP-57).
+        if !self.types.unify(out, answer) && fits && !self.is_trying() {
             self.unstated.get_or_insert(FAULT);
         }
     }
