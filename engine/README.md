@@ -81,6 +81,8 @@ state of each kind with its time (`src/compute/states.rs`). In each tick it comp
 lines, and at last what stands behind those of a state that begins (STATES-18). The lanes go through that together:
 each step computes for all of them that need it, so the elements of a `for-each` may be in different states. A condition
 beside `:on` is computed once for each event that is asked, in an instance of its own, as it has no state (STATES-25).
+It needs only its start: until that has a value it does not begin (STATES-33). A line without its time, condition or aim
+does not count in that tick (STATES-31), and without what stands behind `:events` none comes (STATES-32).
 What stands in a group keeps its cells under the place of that group, as a branch of a `match` does under its case,
 and a swap finds them by the pattern of the group (STATES-28). A raster in a state keeps its size over a swap: what
 SWAP-64 says of another size in the start value, it says of what a `prev` reads.
@@ -201,7 +203,7 @@ its factor (FILE-07, FILE-20); each keeps the way that leads to its `audio`, ove
 **Timeline.** What a `Timeline` says is read from its text once (`src/timeline.rs`), its times exact and not as a
 `Float` (LINE-35). A `track` finds the Keys around its place in each lane, and only their values are computed, once for
 all lanes (LINE-11 to LINE-14); between two of them it is the `lerp` of these values, with a share that is rounded once
-(LINE-33). `texture` lays the pictures of the clips over each other and `audio` gives a voice for each (LINE-17, LINE-18,
+(LINE-33). A Key that has no value lacks only in the lanes whose places need it (LINE-09, FAIL-02). `texture` lays the pictures of the clips over each other and `audio` gives a voice for each (LINE-17, LINE-18,
 LINE-36). A `playhead` keeps the place where it stands and whether its `:leave` was true since it is in its `Loop`
 (LINE-24), a `passed?` the place of the tick before (LINE-26). In a body on the GPU what a `track` or a `texture` of a
 `Timeline` gives comes into the kernel from outside, where its place is the same in all texels or one of some that
@@ -297,7 +299,8 @@ with its state ("On the GPU" says how the kernel holds that), a block for 256 el
 It does so where a `for-each` has 1024 elements or more for each lane around it, its body has a kernel, and the
 kernel is worth it for so many elements (`src/compute/habit.rs`); with state, where it is computed in four lanes at
 most, since each has a kernel of its own. A body that acts, that gives a text or a list, or that holds a `for-each`
-with state has none, and over events the walk computes it. While another version of the program may come, as in
+with state has none, and over events the walk computes it. So it does in a tick in which a value from outside lacks that
+the kernel reads: only some elements may need it (FAIL-02). While another version of the program may come, as in
 `play`, what holds for state holds without it, too: the next version may bring some. The state goes back to where
 the walk keeps it, so each tick can take the other way than the one before.
 
