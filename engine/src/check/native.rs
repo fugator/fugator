@@ -5,7 +5,7 @@
 use std::collections::{HashSet, VecDeque};
 
 use super::Checker;
-use super::types::{Name, Type};
+use super::types::{Name, Type, Types};
 use crate::calls::LARGE;
 use crate::island::Island;
 use crate::native::Native;
@@ -49,8 +49,9 @@ impl Checker<'_, '_> {
     pub(super) fn native_operators(&mut self) {
         let scoped = self.scoped;
         let natives = scoped.roles.iter().enumerate();
+        // One that stands in a chain that is written wrong declares nothing (DEFOP-32).
         let natives = natives.filter_map(|(node, role)| match role {
-            Role::Native(of) => Some((node, *of)),
+            Role::Native(of) if scoped.defop_around(node).is_some() => Some((node, *of)),
             _ => None,
         });
         let natives: Vec<(usize, Native)> = natives.collect();
@@ -77,36 +78,54 @@ impl Checker<'_, '_> {
         let defop = scoped.defop_around(code).expect("it is the body of one");
         let defop = &scoped.defops[defop];
         let result = self.declared(&defop.result);
-        let is_wrong = match of.on_the_gpu {
+        let [by_the_rules, by_the_model] = match of.on_the_gpu {
             true => self.lies_on_the_cpu(result),
             false => {
                 let types = defop.types.iter().map(|of| self.declared(of));
                 let types: Vec<Type> = types.chain([result]).collect();
-                types.into_iter().any(|of| self.holds_a_raster(of))
+                let is_a_raster =
+                    |types: &Types, of: Type| matches!(types.name(of), Some(Name::Raster(_)));
+                // The model does not see one that a function in it takes or gives (#876).
+                let each = types.into_iter();
+                let each = each.map(|of| [self.holds_a_raster(of), self.carries(of, is_a_raster)]);
+                each.fold([false; 2], |all, of| [all[0] || of[0], all[1] || of[1]])
             }
         };
-        if is_wrong {
+        if by_the_rules != by_the_model {
+            self.unstated.get_or_insert(FAULT);
+        } else if by_the_rules {
             self.found_there("E-NATIV-02", self.line(defop.node));
         }
     }
 
     /// Whether something that a value of this type holds lies on the CPU: the value itself where it has no parts, or one of
-    /// them. What nobody knows and what a type variable leaves open does not count.
-    fn lies_on_the_cpu(&mut self, of: Type) -> bool {
-        let (mut todo, mut met) = (vec![of], HashSet::new());
-        while let Some(of) = todo.pop() {
-            let parts = match self.types.name(of) {
-                None | Some(Name::Any | Name::Rigid(_) | Name::Raster(_) | Name::Pool) => continue,
-                Some(Name::Defined(number)) if !met.insert(number) => continue,
-                Some(Name::Defined(_)) => self.parts_of(of).unwrap_or_default(),
-                Some(_) => self.types.args(of).to_vec(),
+    /// them. What nobody knows and what a type variable leaves open does not count. The model does not look into a type
+    /// that lies in one of the same name, such as a list of lists (#876); so beside it whether the model sees it, on the
+    /// shortest way.
+    fn lies_on_the_cpu(&mut self, of: Type) -> [bool; 2] {
+        let mut todo = VecDeque::from([(of, Vec::new(), true)]);
+        let (mut lies, mut met) = (false, HashSet::new());
+        while let Some((of, around, is_seen)) = todo.pop_front() {
+            let Some(name) = self.types.name(of) else {
+                continue;
             };
+            let parts = match name {
+                Name::Any | Name::Rigid(_) | Name::Raster(_) | Name::Pool => continue,
+                Name::Defined(number) if !met.insert(number) => continue,
+                Name::Defined(_) => self.parts_of(of).unwrap_or_default(),
+                _ => self.types.args(of).to_vec(),
+            };
+            let is_seen = is_seen && !around.contains(&name);
             if parts.is_empty() {
-                return true;
+                lies = true;
+                if is_seen {
+                    return [true; 2];
+                }
             }
-            todo.extend(parts);
+            let around: Vec<Name> = around.into_iter().chain([name]).collect();
+            todo.extend(parts.into_iter().map(|of| (of, around.clone(), is_seen)));
         }
-        false
+        [lies, false]
     }
 
     /// The findings in an island: one for each call and each bare name in it that leads to a native operator that is as one
@@ -115,9 +134,8 @@ impl Checker<'_, '_> {
         let scoped = self.scoped;
         for Asked { code, is_wrong } in asked {
             let wrong = natives.iter().filter(|(_, of)| is_wrong(*of));
-            let wrong: Vec<usize> = wrong
-                .map(|&(node, _)| self.tree.parent(node).expect("the body of an operator"))
-                .collect();
+            let operators = wrong.filter_map(|&(node, _)| scoped.defop_around(node));
+            let wrong: Vec<usize> = operators.map(|of| scoped.defops[of].node).collect();
             if wrong.is_empty() {
                 continue;
             }

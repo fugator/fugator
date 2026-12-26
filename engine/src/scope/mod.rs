@@ -103,7 +103,7 @@ use crate::leaf::{self, Kind};
 use crate::library::{Generic, Input, Noise, Vector, case_of_a_note};
 use crate::medium::Look;
 use crate::module::{self, Modules};
-use crate::native::{CODE, Native};
+use crate::native::{CODE, DEFNATIVE, Native};
 use crate::op::Op;
 use crate::part;
 use crate::port::Outside;
@@ -1293,7 +1293,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 return self.children(node, &children[1..], context);
             }
             // No definition hides `defnative`: it is no name of the library and none that kern 1.3 names (DEFOP-08).
-            if head == "defnative" {
+            if head == DEFNATIVE {
                 self.out.natives.push(node);
                 return self.apart(node, &[], context);
             }
@@ -1686,6 +1686,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn after(mut self) -> Scoped {
         let (tree, modules) = (self.tree, self.modules);
         self.names_of_definitions();
+        self.natives_that_are_none();
         self.types_of_texels();
         self.circles();
         self.purity();

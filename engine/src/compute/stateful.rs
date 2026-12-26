@@ -436,7 +436,7 @@ impl Walk<'_, '_, '_> {
             });
             lengths.push(last + 1);
             spans.extend(&ages[..=last]);
-            self.more_elements(spans.len())?;
+            self.more_elements(last + 1)?;
         }
         let values = Lists::of_lengths(lengths.iter().copied(), joined(&kept, value));
         let ages = Lists::of_lengths(lengths, Data::Duration(spans));

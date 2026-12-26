@@ -128,6 +128,16 @@ fn a_delay_goes_on_with_what_it_holds() {
     }
 }
 
+/// NATIVE-06: it may stand in every element of a long list; each holds only its own.
+#[test]
+fn each_of_many_elements_has_its_own() {
+    let listed = |element: &str| {
+        let of = format!("(for-each [k (range 6000)] {element})");
+        values(&over_ticks(&format!("(last {of})")))
+    };
+    assert_eq!(listed("(delay k 0.05)"), listed("k"));
+}
+
 /// What a signature says beside the name: the parameters, the type that it gives, and how a call may be wrong or right.
 const SIGNATURES: &[(&str, &[&str])] = &[
     (
@@ -197,6 +207,34 @@ fn it_is_called_like_a_defop() {
                 });
                 assert_eq!(found(&native), found(&defop), "{native}");
             }
+        }
+    }
+}
+
+/// DEFOP-32, NATIVE-23: a `defnative` is a step of a chain as little as a `defop` is, whatever stands in it.
+#[test]
+fn it_is_no_step_of_a_chain() {
+    for form in [
+        "",
+        "f [(x Float)] -> Float",
+        "f [(x Float)] -> Float :crate \"a\" :symbol \"f\"",
+        "f [(x Float)] -> Float :crate \"a\" :symbol",
+    ] {
+        for place in [
+            "(|> 1.0 STEP)",
+            "(let [y 2.0] (|> y STEP (+ 1.0)))",
+            "(let [f (fn [x] (|> x STEP))] (f 1.0))",
+        ] {
+            let with = |form: &str| found(&place.replace("STEP", form));
+            let defop = match form {
+                "" => "(defop)",
+                _ => "(defop f [(x Float)] -> Float x)",
+            };
+            assert_eq!(
+                with(&format!("(defnative {form})")),
+                with(defop),
+                "{place}: {form}"
+            );
         }
     }
 }

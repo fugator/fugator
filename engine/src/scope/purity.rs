@@ -13,6 +13,7 @@ use super::effect::Place;
 use super::names::circles;
 use super::{Context, Defop, Role, Scoped, Target, Walk};
 use crate::civil::ReadBy;
+use crate::part::FAULT;
 use crate::read::Tree;
 
 /// The reason to stop where there would be more findings than the engine counts: each place has its own
@@ -167,6 +168,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             if found.len() > MOST_FINDINGS {
                 return self.unstated(MANY_FINDINGS);
             }
+        }
+        if self.has_a_bit_twice() {
+            return self.unstated(FAULT);
         }
         self.found_in_defops(&mut found);
         self.found_in_defaults(&mut found);
@@ -355,6 +359,19 @@ impl<'t, 'a> Walk<'t, 'a> {
                 .min(self.cells_for(site, self.out.defops[defop].node)),
             _ => self.cells_at(site.node),
         }
+    }
+
+    /// Whether an `(entered?)` in a method reads the bit of an element. It is one finding (PURE-22), and the model gives two
+    /// (#876).
+    fn has_a_bit_twice(&self) -> bool {
+        let of_elements = self.sites.iter().filter(|site| {
+            let around = site.through.and_then(|place| self.tree.parent(place));
+            let is_of_an_element = around.is_some_and(|of| self.tree.head(of) == Some("for-each"));
+            is_of_an_element && matches!(self.out.roles[site.node], Role::Entered { .. })
+        });
+        let mut defops =
+            of_elements.filter_map(|site| Some((site, self.out.defop_around(site.node)?)));
+        defops.any(|(site, of)| self.out.defops[of].free && self.is_a_bit_of(site, of))
     }
 
     /// PURE-19, PURE-27, PURE-22: what a `defop` or a method may not have in its body, at the form or at the
