@@ -44,6 +44,24 @@ Ein Name darin, den der Prüfer nicht kennt, hält an wie überall:
 (prev x 1.0 :resize :keep)
 ```
 
+Auch hinter `:resize` steht ein Ausdruck mit einem Typ. Was darin nicht passt, meldet der Prüfer; ob es ein Keyword ist, sagt [[RASTER-73]]:
+
+```fuga finding=E-TYP-09@2
+(let [s (prev s (fill (pixels 2 1) 0.0)
+          :resize (if (+ 1 true) :nearest :reset))]
+  s)
+```
+
+```fuga finding=E-GROESSE-03@1,W-HINWEIS-30@1
+(let [s (prev s (fill (pixels 2 1) 0.0) :resize (raise "x"))]
+  s)
+```
+
+```fuga finding=E-GROESSE-03@1 unfinished=1
+(let [s (prev s (fill (pixels 2 1) 0.0) :resize (if true _ 7))]
+  s)
+```
+
 ## Modell
 
 Der Prüfer und das Modell lesen ein `prev` mit `:resize` als das `prev` ohne die Angabe, an derselben Stelle, und merken sich, wo `:resize` steht. Ein Wert hinter `:resize`, der kein Keyword ist, wird gelesen wie jeder Ausdruck.
@@ -66,7 +84,20 @@ def scanning_resize(original):
     return scan_prev
 
 
+def typing_resize(original):
+    """What stands behind :resize has a type like any expression; what is no keyword there, RASTER-73 and RASTER-78 say."""
+    def type_prev(node, t):
+        if without_resize(node) is not node and not is_keyword(node.items[4]):
+            got, shown = type_of(node.items[4], t), values_shown(node.items[4], t.facts)
+            if None in shown or not_resizes(shown):
+                t.give_up(got)
+            else:
+                t.expect(KEYWORD, got, node.items[4], 'hinter :resize')
+        return original(without_resize(node), t)
+    return type_prev
+
+
 SCANNERS['prev'] = scanning_resize(SCANNERS['prev'])
-TYPERS['prev'] = (lambda original: lambda node, t: original(without_resize(node), t))(TYPERS['prev'])
+TYPERS['prev'] = typing_resize(TYPERS['prev'])
 FORMS['prev'] = (lambda original: lambda node, env, run: original(without_resize(node), env, run))(FORMS['prev'])
 ```

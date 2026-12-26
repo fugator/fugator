@@ -58,6 +58,7 @@ def resizes_unwritten(trees):
 
 
 TYPED.append(resizes_unwritten)
+IN_TEXT['prev'] = {':resize': 'ein Wort'}
 
 
 @rule('RASTER-78')
