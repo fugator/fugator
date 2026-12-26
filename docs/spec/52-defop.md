@@ -493,6 +493,33 @@ def gives_back(path, facts):
 GIVES_BACK.append(gives_back)
 
 
+def not_chosen(path, facts):
+    """Is this a call whose operator is not chosen yet: with a hole at its head, or a name there that a let binds to one? It may
+    call what it gets, or leave it be (FIND-17)."""
+    holes = [hole.path for hole in facts.notes.get('holes', [])]
+    names = [let_binding(hole, facts) for hole in holes]
+    return path + (0,) in holes or any(call.path == path and any(head.binding is b is not None for b in names) for call, head in facts.notes.get('calls', []))
+
+
+def functions_around(path, facts):
+    """The fns and the defops that this place stands in."""
+    return [form for form in (node_at(facts, path[:i]) for i in range(1, len(path))) if is_call(form) and form.items[0].text in ('fn', 'defop')]
+
+
+def naming_holes(function, facts):
+    """The holes whose content may name this function: a defop or a method from anywhere, a fn by the name that a let binds to it,
+    in that let."""
+    place = function.path
+    scope = () if function.items[0].text != 'fn' else place[:-2] if let_binding(place, facts) is not None else None
+    return [hole for hole in facts.notes.get('holes', []) if scope is not None and lies_in(hole.path, scope)]
+
+
+def calling_holes(function, facts, through=()):
+    """The holes whose content may call this function (FIND-17) from outside. A hole in one of the functions through which that
+    call would go on calls none of them first."""
+    return [hole for hole in naming_holes(function, facts) if not any(lies_in(hole.path, p) for p in (function.path, *through))]
+
+
 def called_elsewhere(param, facts, between, away, seen=()):
     """The way on which this parameter is called in another context than the body it belongs to, through the names a let
     binds to it and the defops and the fns it is passed on to, as a text; None if there is none. An operator of the
@@ -506,7 +533,7 @@ def called_elsewhere(param, facts, between, away, seen=()):
     calls = {id(head): call for call, head in facts.notes.get('calls', [])}
     for use in uses_of([param], facts):
         for place in way_of(use.path, facts):
-            if let_binding(place, facts) is not None or place == body_end(param, facts):
+            if let_binding(place, facts) is not None or place == body_end(param, facts) or not_chosen(place[:-1], facts):
                 continue
             to, its = parameters_given(place, facts)
             if to is not None and not its:                # a parameter _, or one of a defop whose body the checker does not read

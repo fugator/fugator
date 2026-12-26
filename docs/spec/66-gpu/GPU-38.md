@@ -49,7 +49,7 @@ Zeile 13 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-10`; der Ausweg ist `(
 @rule('GPU-38')
 def two_pools_on_the_gpu(facts):
     for node in facts.notes.get('for-eachs', []):
-        kinds = kinds_in(node, facts)
-        if 'gpu-pool' in kinds and kinds.count('gpu-pool') + kinds.count('pool') > 1:
+        pools = [kind for kind in kinds_in(node, facts) if kind in POOLS]
+        if len(pools) > 1 and {*pools} != {'pool'}:         # beside a hole behind :domain too: on the CPU two are E-SAMMLUNG-04 (FIND-18)
             yield Finding('E-GPU-10', node.line, 'ein for-each über zwei Pools, einer davon auf der GPU; (prev p.feld start)')
 ```
