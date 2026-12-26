@@ -184,7 +184,7 @@ Legt der Gebrauch `Int` fest, fehlt die Instanz; das ist `E-TYP-12` in der Zeile
 (zweimal mitte 1)
 ```
 
-Hat die Methode weitere Typvariablen, wählen die nicht mit. Hier steht für `x` ein `Int`, für `y` ein `Float`; der Aufruf nimmt die Instanz für `Int`, und was in der für `Float` steht, geht den Körper für die GPU nichts an ([[GPU-04]]):
+Hat die Methode weitere Typvariablen, wählen die nicht mit. Hier steht für `x` ein `Int`, für `y` ein `Float`; der Aufruf nimmt die Instanz für `Int`, und was in der für `Float` steht, geht den GPU-Körper nichts an ([[GPU-41]]):
 
 ```fuga clean value=1x1x1[2.0]
 (definterface Hell [x] (hell [(t x) (u y)] -> Float))
@@ -198,6 +198,44 @@ Hat die Methode weitere Typvariablen, wählen die nicht mit. Hier steht für `x`
 (instance Hell Float (hell [x y] (if (= "a" "b") 1.0 x)))
 (instance Hell Int (hell [x y] 2.0))
 (generate (vox 1 1 1) (fn [p] (hell 1.0 1)))
+```
+
+Auf den Namen der Typvariable kommt es an, nicht auf ihre Stelle. Sie kann hinter einer weiteren stehen oder nur im Ergebnis:
+
+```fuga clean value=1x1x1[2.0]
+(definterface Hell [y] (hell [(t x) (u y)] -> Float))
+(instance Hell Float (hell [x y] (if (= "a" "b") 1.0 y)))
+(instance Hell Int (hell [x y] 2.0))
+(generate (vox 1 1 1) (fn [p] (hell 1.0 1)))
+```
+
+```fuga clean value=1x1x1[2.0]
+(definterface Null [x] (null [(u y)] -> x))
+(instance Null Float (null [y] (if (= "a" "b") 1.0 0.0)))
+(instance Null Int (null [y] 2))
+(generate (vox 1 1 1) (fn [p] (float (null 1.0))))
+```
+
+Auch in einer Island mit `:replicate :exact` zählt nur die Instanz, die der Aufruf nimmt ([[NATIVE-33]]):
+
+```fuga clean open=native-code
+(defnative rausche [(x Float)] -> Float :crate "fugator-test" :symbol "rausche")
+(definterface Hell [x] (hell [(t x) (u y)] -> Float))
+(instance Hell Float (hell [x y] (rausche x)))
+(instance Hell Int (hell [x y] 2.0))
+(defisland welt :tick 120 :replicate :exact :out [(wert Float :init 0.0)]
+  (send (hell 1 1.0) -> wert))
+(port welt wert)
+```
+
+```fuga finding=E-EXAKT-02@6 open=native-code
+(defnative rausche [(x Float)] -> Float :crate "fugator-test" :symbol "rausche")
+(definterface Hell [x] (hell [(t x) (u y)] -> Float))
+(instance Hell Float (hell [x y] (rausche x)))
+(instance Hell Int (hell [x y] 2.0))
+(defisland welt :tick 120 :replicate :exact :out [(wert Float :init 0.0)]
+  (send (hell 1.0 1) -> wert))
+(port welt wert)
 ```
 
 Ebenso, wo der Aufruf in einem generischen `defop` steht, und beim Namen der Methode als Funktionswert:

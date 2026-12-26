@@ -309,7 +309,7 @@ def leads_from(place, types, facts):
     found = []
     for use in [use for use in facts.uses if lies_in(use.path, place)]:
         here = use.path[:-1] if id(use) in lines else use.path
-        at = {name: substituted(typ, types) for name, typ in fixed.get(here, {}).items() if not open_vars(typ)}
+        at = {name: substituted(typ, types) for name, typ in choosing(use, fixed.get(here, {}), facts).items() if not open_vars(typ)}
         interface = interfaces.get(use.binding.place) if use.binding is not None else None
         if id(use) in operators:
             found.append((lines.get(id(use), use.line), [(operators[id(use)], at)]))
