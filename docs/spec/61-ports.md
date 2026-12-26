@@ -1527,10 +1527,13 @@ class Turn:
     islands: object = None
 
     def enter(self, env, run):
+        """What the names in the body stand for: the inputs, and around them what the head and the operators see (PORT-20)."""
+        inside = Env(dict(env.values), dict(env.places))
         for e in entries(self.head, ':in') if self.head else ():
-            place = self.head.name.path                   # the cell of an input belongs to its island (PREV-02)
-            env.values[e.name.text] = kept_in((place, e.name.text), tried(read_entry, self, e, env, run), run)
-            env.places[e.name.text] = place
+            word, place = e.node.items[0].text, self.head.name.path      # the cell of an input belongs to its island (PREV-02)
+            inside.values[word] = kept_in((place, word), tried(read_entry, self, e, env, run), run)
+            inside.places[word] = place
+        return inside
 
     def leave(self, run):
         if self.islands:                                  # a tick of main that runs alone keeps nothing for a swap
