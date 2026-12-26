@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use super::layout::{Point, Rect};
 use super::places::{By, Spot};
+use super::room;
 
 /// How near two nodes lie to one another at least, where one finds its place between two others.
 const TIGHT: f64 = 5.0;
@@ -16,6 +17,9 @@ const ASIDE: f64 = 260.0;
 pub(super) struct Lot<'g> {
     /// The nodes in the order of the text, each with how wide and high it is.
     pub nodes: Vec<(usize, [f64; 2])>,
+    /// How wide and high each is where all have their places from a layout in which none was open, and none is to find
+    /// another but by making room for one that is.
+    pub closed: Option<Vec<[f64; 2]>>,
     /// For each of them the one it lies with, by its number in this list.
     pub with: Vec<Option<usize>>,
     pub spots: Vec<Option<Spot>>,
@@ -58,6 +62,16 @@ impl Lot<'_> {
     /// Where each lies, from the point that all share.
     pub(super) fn settled(&self) -> Vec<Rect> {
         let mut there = self.known();
+        if let Some(closed) = &self.closed {
+            let places = there.into_iter().flatten().zip(closed);
+            let small = places.map(|(at, &[width, height])| Rect {
+                width,
+                height,
+                ..at
+            });
+            let sizes: Vec<[f64; 2]> = self.nodes.iter().map(|(_, size)| *size).collect();
+            return room::made(&small.collect::<Vec<_>>(), &sizes);
+        }
         self.come_back(&mut there);
         let new: Vec<usize> = (0..there.len()).filter(|&k| there[k].is_none()).collect();
         let mut settlers: Vec<Option<Settler>> = there

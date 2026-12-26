@@ -19,6 +19,7 @@ use crate::column::{Column, Data};
 use crate::effect::SIGNATURES;
 use crate::library::{NONE, SOME};
 use crate::part::FAULT;
+use crate::row::Row;
 use crate::scope::{Limited, Role, Waiting, What};
 use crate::{Lack, time};
 
@@ -424,7 +425,7 @@ impl<'t> Walk<'t, '_, '_> {
                 let names = &self.scoped.types[self.scoped.option].names;
                 Data::case(names, NONE, Vec::new(), lanes)
             }
-            false => Data::Bool(vec![false; lanes]),
+            false => Data::Bool(Row::all(false, lanes)),
         };
         match column {
             Some(column) if !there.contains(&false) => column.data.clone(),

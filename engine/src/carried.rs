@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use crate::library::{ERR, Generic, OK, Spatial, Vector};
+use crate::library::{ERR, Generic, OK, Vector};
 use crate::scope::{Declared, Defined, Parts};
 use crate::{Events, Step, Texels, Value};
 
@@ -74,10 +74,7 @@ impl Declared {
     fn has_the_value(&self, value: &Value, types: &[Defined], at_a_port: bool) -> bool {
         let is_unknown = match self {
             Declared::Keyword | Declared::Id => true,
-            Declared::Named(k) => {
-                let of = &types[*k];
-                of.node.is_none() && Spatial::named(&of.names.name).is_some()
-            }
+            Declared::Named(k) => !types[*k].is_as_written(),
             _ => false,
         };
         if at_a_port && is_unknown {

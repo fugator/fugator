@@ -266,7 +266,7 @@ impl Builder<'_, '_, '_, '_> {
                 unreachable!("the checker gives the weights to an enum")
             };
             let payload = value.payload(case).expect("each has this case").clone();
-            let [has, weight] = [Data::Bool(has), Data::Float(weight)].map(|of| {
+            let [has, weight] = [Data::Bool(has.into()), Data::Float(weight.into())].map(|of| {
                 let row = self.row(of)?;
                 self.push(Step::Texel(row))
             });

@@ -63,7 +63,7 @@ pub(super) struct Portion {
 impl Portion {
     pub(super) fn new(value: Data, lanes: Vec<bool>, share: Vec<f32>) -> Portion {
         Portion {
-            share: Column::new(Data::Float(share), lanes.clone()),
+            share: Column::new(Data::Float(share.into()), lanes.clone()),
             value: Column::new(value, lanes),
         }
     }

@@ -402,3 +402,76 @@ fn an_element_goes_to_another_place_for_itself() {
         assert_eq!(shown(&together), shown(&apart), "{form}");
     }
 }
+
+/// SWAP-64: where a swap gives the start value of a `prev` another size, it reads the raster in its cell in that size
+/// from then on: as a `sample` at the middle of each texel does (RASTER-58), with the filter that `:resize :nearest`
+/// names (RASTER-71), or as the start value after `:resize :reset` (RASTER-72). The same size in other words is none.
+#[test]
+fn a_prev_reads_a_raster_in_its_new_size() {
+    let picture = "(generate (pixels 3 2) (fn [p] (* p.uv.x (+ p.uv.y 0.3))))";
+    let before = format!("(let [s (prev s {picture})] s)");
+    let unswapped = values(&before);
+    let is_as = |after: &str, expected: &[Value]| {
+        let swapped = values(&format!("{before}\n;; === swap 2\n{after}"));
+        for k in 0..TICKS {
+            let expected = if k < 2 { &unswapped } else { expected };
+            assert_eq!(shown(&swapped[k]), shown(&expected[k]), "tick {k}, {after}");
+        }
+    };
+    for size in ["(pixels 5 2)", "(pixels 2 1)", "(pixels 1 4)"] {
+        let begin = format!("(generate {size} (fn [p] (float p.px.x)))");
+        let sampled = |filter: &str| {
+            format!(
+                "(let [r {picture}] (generate {size} (fn [p] (sample r p.uv :edge :clamp{filter}))))"
+            )
+        };
+        for (resize, same) in [
+            ("", sampled("")),
+            (" :resize :nearest", sampled(" :filter :nearest")),
+            (" :resize :reset", begin.clone()),
+        ] {
+            let after = format!("(let [s (prev s {begin}{resize})] s)");
+            is_as(&after, &values(&same));
+        }
+    }
+    let same_size = "(let [s (prev s (fill (pixels (+ 1 2) 2) 9.0) :resize :reset)] s)";
+    is_as(same_size, &unswapped);
+}
+
+/// SWAP-60: a value that its content leads into another loop comes to the element with the same key there, whatever the
+/// order of the two: it goes on as if it had always been there.
+#[test]
+fn a_value_finds_its_element_in_another_loop() {
+    let fed_back =
+        |name: &str, by: &str| format!("{name} (+ (prev {name} (fill (vox 2 1 1) 0.0)) {by})");
+    let program = |one: &str, other: &str| {
+        format!(
+            "(let [t (+ (prev t 0.0) 1.0)
+                   a (for-each [x [3 1 2] :key x] {one})
+                   b (for-each [x [1 2 3] :key x] {other})]
+               [a b])"
+        )
+    };
+    let [one, moved] = ["one", "moved"].map(|name| fed_back(name, "(float x)"));
+    let other = fed_back("other", "(* t (float x))");
+    let before = program(
+        &format!("(let [{one}] one)"),
+        &format!("(let [{other}] other)"),
+    );
+    let after = program(
+        "(fill (vox 2 1 1) (float x))",
+        &format!("(let [{other} {moved}] (- other (* 2.0 moved)))"),
+    );
+    let (unswapped, always) = (values(&before), values(&after));
+    for at in [1, 3] {
+        let swapped = values(&format!("{before}\n;; === swap {at}\n{after}"));
+        for k in 0..TICKS {
+            let expected = if k < at { &unswapped } else { &always };
+            assert_eq!(
+                shown(&swapped[k]),
+                shown(&expected[k]),
+                "swap {at}, tick {k}"
+            );
+        }
+    }
+}

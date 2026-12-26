@@ -111,6 +111,12 @@ pub(super) struct Missing {
 }
 
 impl Ready {
+    /// What every texel needs that is not computed yet.
+    pub(super) fn always_missing(&self) -> Vec<Task> {
+        let missing = self.missing.iter().filter(|of| of.always);
+        missing.map(|of| of.task.clone()).collect()
+    }
+
     /// Its rasters, as a kernel takes them.
     pub(super) fn rasters_of_a_kernel(&self) -> Vec<kernel::Raster<'_>> {
         let rasters = self.rasters.iter().map(|of| kernel::Raster {
@@ -263,7 +269,7 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     /// Whether a device computes the kernel.
     pub(super) for_a_device: bool,
     /// Whether it computes what stands in a GPU body, where a colour keeps its `Float` (RASTER-51).
-    is_on_the_gpu: bool,
+    pub(super) is_on_the_gpu: bool,
 }
 
 /// The steps of the kernel that no loop repeats, or those of a round of a loop.
@@ -495,8 +501,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             true => self.for_a_raster(texel?)?,
             false => self.that_gives(texel?)?,
         };
-        let missing = kernel.ready.missing.iter().filter(|of| of.always);
-        let missing: Vec<Task> = missing.map(|of| of.task.clone()).collect();
+        let missing = kernel.ready.always_missing();
         Ok(match missing.is_empty() {
             true => Built::Kernel(Box::new(kernel)),
             false => Built::Needs(missing),
@@ -1078,6 +1083,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             // Also in a tick that does not read its start value: the kernel should be the same.
             Role::Read(read) => here(self.walk.scoped.outside.reads[*read].init.as_slice()),
             Role::Look { .. } => here(&self.walk.look(node).nodes().collect::<Vec<_>>()),
+            Role::Reads(reading) => here(&reading.args),
             Role::Stateful { args, .. } => here(args),
             Role::EveryWhen {
                 condition,
@@ -1398,6 +1404,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             }
             Role::Read(read) => self.read_a_port(at, *read)?,
             Role::Look { .. } => self.looked_at(at)?,
+            Role::Reads(reading) => self.reads_a_timeline(at, reading)?,
             Role::Fired(read) => self.fired(at, *read)?,
             Role::Merge(args) => {
                 let args: Vec<Held> = args.iter().map(|&arg| self.given((body, arg))).collect();
@@ -1476,6 +1483,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                     }
                     (Around::Outside(instance, lane), name) => {
                         let at = (instance, name, lane, self.path_behind(used));
+                        // What a swap gives another size, no kernel reads.
+                        if self.walk.waits_in((instance, name), lane, at.3) {
+                            return Err(NO_KERNEL);
+                        }
                         match self.in_the_cell(at, self.type_of(node))? {
                             Some(held) => held,
                             None => self.given((body, *start)),

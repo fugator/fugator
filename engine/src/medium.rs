@@ -21,6 +21,7 @@ use crate::library::Vector;
 use crate::message::written;
 use crate::part::FAULT;
 use crate::read::Tree;
+use crate::row::Row;
 use crate::unicode::normal;
 
 /// The reason to stop at a file that is longer or larger than the engine counts.
@@ -231,7 +232,7 @@ impl Placed {
 }
 
 /// A raster of colours with these channels.
-fn raster(size: [u32; 2], channels: [Vec<f32>; 4]) -> Raster {
+fn raster(size: [u32; 2], channels: [Row<f32>; 4]) -> Raster {
     let [width, height] = size.map(|side| side as usize);
     let channels = channels.map(Data::Float).into();
     let texels = Data::record(&Vector::COLOR.names(), channels, width * height);
@@ -440,7 +441,7 @@ impl OnARaster {
     pub(crate) fn raster(&self) -> Raster {
         let Onto { size: target, fit } = self.onto;
         let [width, height] = target.map(|side| side as usize);
-        let clear = || [(); 4].map(|()| vec![0.0; width * height]);
+        let clear = || [(); 4].map(|()| Row::from(vec![0.0; width * height]));
         let (number, size) = match &self.of {
             None => return raster(target, clear()),
             Some(Shown::Picture(number, inside)) => {

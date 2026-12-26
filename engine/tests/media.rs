@@ -600,6 +600,7 @@ fn a_file_that_no_one_can_read_is_told() {
 fn a_picture_that_changes_is_read_anew() {
     let folder = Folder::new("changes");
     folder.write("a.png", "Image 4 2");
+    // Each is of another length than the one before it: two that are written within a few milliseconds may bear one time.
     let text = "(Image x :file \"a.png\" :size :original)\n\
                 (if (ok? x) [(texture x)] [(texture x) (texture x)])";
     let mut stage = 0;
@@ -611,7 +612,7 @@ fn a_picture_that_changes_is_read_anew() {
         let heard = told.iter().filter(|of| matches!(of, Told::Heard { .. }));
         let heard = heard.count();
         match (stage, states.last()) {
-            (0, Some(State::Open(_))) => folder.write("a.png", "Image 2 1"),
+            (0, Some(State::Open(_))) => folder.write("a.png", "Image 20 10"),
             (1, Some(State::Open(_))) if heard == 2 => folder.write("a.png", "nothing"),
             (2, Some(State::Gone(_))) => folder.write("a.png", "Image 1 1"),
             (3, Some(State::Open(_))) => fs::remove_file(folder.path.join("a.png")).unwrap(),
@@ -859,7 +860,7 @@ fn a_film_counts_the_ticks_in_which_it_can_be_read() {
     let folder = Folder::new("counts");
     const FILMS: usize = 16;
     // One that is written anew again and again, and some that are read on use and take differently long.
-    folder.write("a.mp4", "Video 2 2 25 100");
+    folder.write("a.mp4", "Video 2 2 25 99");
     let of = |k: usize| {
         (
             format!("(Video x{k} :file \"{k}.mp4\" :preload :on-use)"),
@@ -959,6 +960,61 @@ fn a_file_is_loaded_on_use() {
     assert_eq!((before, opened()), (1, 2));
     let states = states(&told, "x");
     assert!(matches!(states[..], [State::Open(_), State::Open(_)]));
+}
+
+/// LINE-16 to LINE-18: a clip plays what stands in its file, as `texture` and `audio` read it.
+#[test]
+fn a_clip_plays_its_file() {
+    let folder = Folder::new("clip");
+    folder.write("a.mp4", "Video 2 2 25 100");
+    folder.write("a.wav", "Sound 1.5");
+    for (source, of_the_clip, of_the_source) in [
+        (
+            "(Video x :file \"a.mp4\")",
+            "[(texture t.a (seconds 0.5))]",
+            "[(texture x (seconds 1.25))]",
+        ),
+        (
+            "(Sound x :file \"a.wav\")",
+            "[(audio t.a (seconds 0.5))]",
+            "[(audio x (seconds 1.25))]",
+        ),
+    ] {
+        let text =
+            |reads| format!("{source}\n(Timeline t (Track a (Clip x 0:00.25 :from 1)))\n{reads}");
+        let told = folder.performed(&text(of_the_clip), 2);
+        assert_eq!(
+            values(&told),
+            values(&folder.performed(&text(of_the_source), 2))
+        );
+        assert_ne!(values(&told), rehearsed(&text(of_the_clip), 2));
+        is_as_recorded(&text(of_the_clip), &told);
+    }
+}
+
+/// LINE-15, FILE-40: with `:preload :on-use` the file of a clip is loaded once the clip holds, and not before.
+#[test]
+fn the_file_of_a_clip_is_loaded_on_use() {
+    let folder = Folder::new("clip-on-use");
+    folder.write("a.wav", "Sound 1.5");
+    let text = "(Control an :default 0.0)\n(Sound x :file \"a.wav\" :preload :on-use)\n\
+                (Timeline t (Track a (Clip x 0:01)))\n[(audio t.a (seconds (control an)))]";
+    let opened = || folder.media.opened.load(Ordering::Relaxed);
+    let mut before = 0;
+    let told = folder.performed_with(text, LONG, |told, lines, _| match told.last() {
+        Some(Told::Tick { .. }) if values(told).len() == 5 => {
+            before = opened();
+            lines.send(Ok("an 1.0".to_string())).unwrap();
+        }
+        Some(Told::Heard { .. }) => lines.send(Ok(END.to_string())).unwrap(),
+        _ => {}
+    });
+    // For the hint before the show it is read once.
+    assert_eq!((before, opened()), (1, 2));
+    assert!(matches!(
+        states(&told, "x")[..],
+        [State::Open(_), State::Open(_)]
+    ));
 }
 
 /// The outputs that were opened and closed, one after the other.

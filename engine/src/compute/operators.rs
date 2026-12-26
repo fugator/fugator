@@ -212,6 +212,10 @@ fn per_component(
     }
 }
 
-pub(super) fn zip<T: Copy, R>(a: &[T], b: &[T], operation: impl Fn(T, T) -> R) -> Vec<R> {
+pub(super) fn zip<T: Copy, R, V: FromIterator<R>>(
+    a: &[T],
+    b: &[T],
+    operation: impl Fn(T, T) -> R,
+) -> V {
     a.iter().zip(b).map(|(&a, &b)| operation(a, b)).collect()
 }

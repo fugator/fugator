@@ -15,6 +15,7 @@ use crate::identity::Hash;
 use crate::kernel::{Given, Kernel, Loop, Near, Outside, Read, Scalar, Slice, Step};
 use crate::op::Op;
 use crate::reading;
+use crate::row::Row;
 
 /// What the CPU gives in some texels, and what each of them meets on the way there.
 #[derive(Clone, Debug)]
@@ -367,9 +368,9 @@ impl Trace<'_> {
     ) -> Column {
         let lanes = self.lanes;
         let all = |value: Scalar| match value {
-            Scalar::Int(x) => Data::Int(vec![x; lanes]),
-            Scalar::Float(x) => Data::Float(vec![x; lanes]),
-            Scalar::Bool(x) => Data::Bool(vec![x; lanes]),
+            Scalar::Int(x) => Data::Int(Row::all(x, lanes)),
+            Scalar::Float(x) => Data::Float(Row::all(x, lanes)),
+            Scalar::Bool(x) => Data::Bool(Row::all(x, lanes)),
         };
         let on = vec![true; lanes];
         let data = match step {
@@ -378,9 +379,9 @@ impl Trace<'_> {
             Step::Mark => all(Scalar::Bool(true)),
             Step::Outside(k) => all(outside.values[*k]),
             Step::Texel(k) => match outside.rasters[*k].texels {
-                Slice::Int(of) => Data::Int(of[texels.clone()].to_vec()),
-                Slice::Float(of) => Data::Float(of[texels.clone()].to_vec()),
-                Slice::Bool(of) => Data::Bool(of[texels.clone()].to_vec()),
+                Slice::Int(of) => Data::Int(Row::from(&of[texels.clone()])),
+                Slice::Float(of) => Data::Float(Row::from(&of[texels.clone()])),
+                Slice::Bool(of) => Data::Bool(Row::from(&of[texels.clone()])),
                 Slice::There(_) => unreachable!("{ON_THE_CPU}"),
             },
             Step::Side(k, direction) => {
@@ -571,9 +572,9 @@ fn or(all: &mut [bool], more: impl IntoIterator<Item = bool>) {
 /// The values of a step as the texels of a raster.
 fn texels_of(data: Data) -> Texels {
     match data {
-        Data::Int(values) => Texels::Int(values),
-        Data::Float(values) => Texels::Float(values),
-        Data::Bool(values) => Texels::Bool(values),
+        Data::Int(values) => Texels::Int(values.into()),
+        Data::Float(values) => Texels::Float(values.into()),
+        Data::Bool(values) => Texels::Bool(values.into()),
         _ => unreachable!("a step gives a number or a Bool"),
     }
 }
