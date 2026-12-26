@@ -17,7 +17,7 @@ use fugator::command::{
 use fugator::files::{Record, Watched};
 use fugator::media::Media;
 use fugator::picture::Picture;
-use fugator::play::Held;
+use fugator::play::Seen;
 use fugator::project::Project;
 
 use crate::report;
@@ -75,9 +75,9 @@ pub struct Latest {
     pub picture: Option<Picture>,
     /// How many ticks have been late.
     pub late: usize,
-    /// What each `states` holds behind it, and by which version of a program: that of so many as were told to begin or to
+    /// What there is to see behind it, and of which version of a program: that of so many as were told to begin or to
     /// take the place of another one.
-    pub held: Vec<Held>,
+    pub seen: Seen,
     pub version: usize,
 }
 
@@ -239,8 +239,8 @@ impl Stage {
             taken.replace(Some(picture));
             Ok(None)
         };
-        let looked = RefCell::new(Vec::new());
-        let mut look = |held| drop(looked.replace(held));
+        let looked = RefCell::new(Seen::default());
+        let mut look = |seen| drop(looked.replace(seen));
         let mut lateness = 0;
         let mut hear = |of: Told| {
             if let Some(record) = &mut record {
@@ -258,7 +258,7 @@ impl Stage {
                         shown,
                         picture: taken.take(),
                         late: lateness,
-                        held: looked.take(),
+                        seen: looked.take(),
                         version: self.versions.get(),
                     };
                     *held(&self.latest) = Some(latest);

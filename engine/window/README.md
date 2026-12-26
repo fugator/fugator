@@ -93,6 +93,12 @@ opens it, so that one sees the states and the lines between them, or the tracks 
 lies below it goes down. The places that are kept are those with all closed, so nothing is left of that afterwards, in
 the graph or in its file, and one can put nodes somewhere meanwhile. A program begins with all of them closed.
 
+Meanwhile the program shows what it does there. A `states` says which state it holds and for how long, in its node as
+long as that is closed and at the box of the state in the open one, where the arrow of the line that led there is bright
+for a moment. On an open `Timeline` a line over the tracks stands where each `playhead` does. Where such a form runs in
+several contexts, as in a `for-each`, each of them lights its own box, with their number behind the time, and each head
+has a line. What is seen is always that of the version whose graph one sees.
+
 One takes a node with the mouse, a region such as a `for-each` or a `defop` by its words above, and puts it somewhere
 else (ADR-0158). A node without a name goes with the one in whose text it stands: whoever moves `licht` moves the
 `(weich ziel)` in it, too. Where it is dropped it stays, and what lies under it makes room. Until one has moved the

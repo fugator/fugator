@@ -5,8 +5,10 @@
 use std::ops::Range;
 
 use super::face::short;
+use crate::island::SECOND;
 use crate::leaf::{self, Kind};
 use crate::read::Tree;
+use crate::timeline::time_on;
 
 /// How many characters are shown of a value, a source or a name.
 const LONGEST: usize = 24;
@@ -119,40 +121,10 @@ pub struct Marker {
     pub range: Range<usize>,
 }
 
-/// The seconds of a time on a `Timeline`: `m:ss`, `h:mm:ss`, or a number (LINE-03).
-pub(super) fn time_of(text: &str) -> Option<f64> {
-    let is_a_number = |of: &str| {
-        let (whole, part) = of.split_once('.').unwrap_or((of, "0"));
-        let is_one = |of: &str| !of.is_empty() && of.bytes().all(|b| b.is_ascii_digit());
-        is_one(whole) && is_one(part)
-    };
-    let (sign, rest) = text
-        .strip_prefix('-')
-        .map_or((1.0, text), |rest| (-1.0, rest));
-    let parts: Vec<&str> = rest.split(':').collect();
-    let (&seconds, before) = parts.split_last()?;
-    if !is_a_number(seconds) || before.iter().any(|of| !is_a_number(of) || of.contains('.')) {
-        return None;
-    }
-    let fits = |time: f64| (time.abs() < LATEST).then_some(time);
-    if before.is_empty() {
-        return fits(sign * seconds.parse::<f64>().ok()?);
-    }
-    // Two digits stand between the points and behind the last one.
-    let is_of_two = |of: &str| of.split('.').next().is_some_and(|of| of.len() == 2);
-    if before.len() > 2
-        || sign < 0.0
-        || !before[1..].iter().chain([&seconds]).all(|of| is_of_two(of))
-    {
-        return None;
-    }
-    let below = |of: &str| of.parse::<f64>().ok().filter(|&of| of < 60.0);
-    let mut minutes = 0.0;
-    for (k, of) in before.iter().enumerate() {
-        let of = if k == 0 { of.parse().ok() } else { below(of) };
-        minutes = 60.0 * minutes + of?;
-    }
-    fits(60.0 * minutes + below(seconds)?)
+/// The seconds of a time on a `Timeline` (LINE-03).
+fn time_of(text: &str) -> Option<f64> {
+    let seconds = time_on(text)? as f64 / SECOND as f64;
+    (seconds.abs() < LATEST).then_some(seconds)
 }
 
 impl Timeline {

@@ -220,6 +220,10 @@ pub(super) fn of_a_fade() -> Ink {
 pub(super) fn of_a_way() -> Ink {
     Ink::line(SOURCE, 1.4, None)
 }
+/// The line where a `playhead` stands.
+pub(super) fn of_a_head_of_time() -> Ink {
+    Ink::line(INK, 1.6, None)
+}
 pub(super) fn of_a_key() -> Ink {
     Ink::fill(INK)
 }

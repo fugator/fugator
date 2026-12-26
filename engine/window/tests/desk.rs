@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
 use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told};
 use fugator::picture::Picture;
-use fugator::play::Held;
+use fugator::play::{Held, Seen};
 use fugator::project::{File, Project};
 use fugator::{Size, Texels, Value};
 use fugator_window::areas::Areas;
@@ -64,7 +64,7 @@ impl Table {
             },
             picture: Some(picture),
             late: 0,
-            held: Vec::new(),
+            seen: Seen::default(),
             version: 1,
         });
         let mut table = Table {
@@ -687,15 +687,18 @@ fn what_holds_lights_in_its_own_version() {
         },
         picture: None,
         late: 0,
-        held: vec![Held {
-            at: 0,
-            state: Value::Case {
-                name: "Dort".to_string(),
-                payload: Vec::new(),
-            },
-            time: Duration::from_secs(1),
-            taken: None,
-        }],
+        seen: Seen {
+            states: vec![Held {
+                at: 0,
+                state: Value::Case {
+                    name: "Dort".to_string(),
+                    payload: Vec::new(),
+                },
+                time: Duration::from_secs(1),
+                taken: None,
+            }],
+            ..Seen::default()
+        },
         version,
     };
     let mut lights = |table: &mut Table, version: usize| {

@@ -4,9 +4,9 @@
 use std::ops::ControlFlow;
 use std::time::Duration;
 
-use fugator::graph::drawing::{Mark, Step, Word, drawing};
+use fugator::graph::drawing::{Mark, Piece, Step, Word, drawing};
 use fugator::graph::{Graph, Inside, Layout, Rect, live, of_text};
-use fugator::play::{Held, Host, Incoming, play};
+use fugator::play::{Head, Host, Incoming, Seen, play};
 use fugator::{Finding, Outcome, Program, Tick, Value};
 
 const TICKS: u64 = 40;
@@ -22,7 +22,7 @@ const TEXT: &str = "(defenum Ampel (Aus) (Rot) (Gruen Int) (Teil Weg))
 
 /// Someone who looks while it runs: what it holds behind each tick, and what that gives.
 #[derive(Default)]
-struct Looks(Vec<Vec<Held>>, Vec<Tick>);
+struct Looks(Vec<Seen>, Vec<Tick>);
 
 impl Host for Looks {
     fn begins(&mut self, _: &[Finding]) {}
@@ -37,8 +37,8 @@ impl Host for Looks {
         true
     }
 
-    fn holds(&mut self, held: Vec<Held>) {
-        self.0.push(held);
+    fn sees(&mut self, seen: Seen) {
+        self.0.push(seen);
     }
 
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
@@ -47,7 +47,7 @@ impl Host for Looks {
     }
 }
 
-fn plays(text: &str) -> Vec<(Vec<Held>, Value)> {
+fn plays(text: &str) -> Vec<(Seen, Value)> {
     let mut host = Looks::default();
     let outcome = play(&Program::new(text), None, &mut host);
     assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
@@ -173,7 +173,7 @@ fn an_open_one_lights_the_box_of_its_state() {
         );
         let says = &TEXT[machine.states[own].range.clone()];
         assert!(says.contains(case(&value)), "{says} {value:?}");
-        dark += usize::from(held[0].taken.is_none());
+        dark += usize::from(held.states[0].taken.is_none());
         lit.push(own);
     }
     lit.dedup();
@@ -181,6 +181,62 @@ fn an_open_one_lights_the_box_of_its_state() {
         lit.len() > 5 && arrows > 20 && dark > 0,
         "{lit:?} {arrows} {dark}"
     );
+}
+
+/// Each head is a line over all tracks of its own `Timeline`, at the time where it stands, and one that stands behind the
+/// scale lies at its edge. A `Timeline` that is closed shows none.
+#[test]
+fn a_head_stands_at_its_time() {
+    let text = "(Timeline a (Track x (Key 0:00 0.0) (Key 0:10 1.0)))
+(Timeline b (Track y (Key 0:00 0.0) (Key 0:20 1.0)) (Track z (Key 0:05 0.0)))
+1";
+    let graph = of_text(text).expect("a text");
+    let layout = Layout::of(&graph);
+    let nodes: Vec<usize> = (0..graph.nodes.len())
+        .filter(|&k| graph.nodes[k].opens.is_some())
+        .collect();
+    let [a, b] = nodes[..] else {
+        panic!("{nodes:?}");
+    };
+    let head = |node: usize, time: f64| Head {
+        at: graph.nodes[node].range.start,
+        time,
+    };
+    let lines = |graph: &Graph, heads: Vec<Head>| -> Vec<[f64; 3]> {
+        let seen = Seen {
+            heads,
+            ..Seen::default()
+        };
+        let marks = live(graph, &Layout::of(graph), &seen).into_iter();
+        let lines = marks.map(|mark| match mark {
+            Mark::Line(way, _) => {
+                let [Piece::To(end)] = way.pieces[..] else {
+                    panic!("{way:?}");
+                };
+                assert_eq!(way.from.x, end.x);
+                [end.x, way.from.y, end.y]
+            }
+            other => panic!("{other:?}"),
+        });
+        lines.collect()
+    };
+    for (node, time) in [(a, 0.0), (a, 7.5), (b, 7.5), (b, 20.0)] {
+        let (at, score) = layout.score(node).expect("it is open");
+        let [[x, top, bottom]] = lines(&graph, vec![head(node, time)])[..] else {
+            panic!("one line");
+        };
+        assert!((x - at.x - score.x_of(time)).abs() < 1e-6);
+        let rows = score.rows.iter();
+        assert!(rows.clone().all(|row| top < at.y + row.y));
+        assert!(rows.clone().all(|row| bottom >= at.y + row.y + row.height));
+    }
+    let both = lines(&graph, vec![head(b, 1.0), head(b, 4.0), head(a, 1.0)]);
+    assert_eq!(both.len(), 3);
+    let [end, behind] = [20.0, 900.0].map(|time| lines(&graph, vec![head(b, time)])[0]);
+    assert!(end == behind);
+    let mut shut = graph.clone();
+    shut.nodes[a].is_open = false;
+    assert_eq!(lines(&shut, vec![head(a, 1.0), head(b, 1.0)]).len(), 1);
 }
 
 /// An arrow is bright when its line was taken and looks like the others again after a while.
@@ -191,8 +247,8 @@ fn an_arrow_goes_out() {
     let (held, _) = plays(TEXT).pop().expect("a tick");
     let count = |ago: f64| {
         let mut held = held.clone();
-        let (line, _) = held[0].taken.expect("a line was taken");
-        held[0].taken = Some((line, Duration::from_secs_f64(ago)));
+        let (line, _) = held.states[0].taken.expect("a line was taken");
+        held.states[0].taken = Some((line, Duration::from_secs_f64(ago)));
         let marks = live(&graph, &layout, &held).into_iter();
         marks.filter(|mark| matches!(mark, Mark::Line(..))).count()
     };
@@ -208,7 +264,7 @@ fn another_text_stays_dark() {
     for is_open in [false, true] {
         let [(graph, _), (other, _)] = [TEXT, &moved].map(|text| graph(text, is_open));
         assert!(!live(&graph, &Layout::of(&graph), &held).is_empty());
-        assert!(live(&graph, &Layout::of(&graph), &[]).is_empty());
+        assert!(live(&graph, &Layout::of(&graph), &Seen::default()).is_empty());
         assert!(live(&other, &Layout::of(&other), &held).is_empty());
     }
 }

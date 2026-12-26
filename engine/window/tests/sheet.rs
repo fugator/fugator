@@ -12,7 +12,7 @@ use egui::{
 use fugator::Value;
 use fugator::graph::Places;
 use fugator::graph::look::{CHOSEN, Colour};
-use fugator::play::Held;
+use fugator::play::{Held, Seen};
 use fugator::project::{File, Project};
 use fugator_window::sheet::Sheet;
 
@@ -812,14 +812,17 @@ fn the_state_that_holds_is_seen() {
         name: name.to_string(),
         payload: Vec::new(),
     };
-    let held = |name: &str| Held {
-        at: program.find("(states").unwrap(),
-        state: case(name),
-        time: Duration::from_millis(1500),
-        taken: None,
+    let held = |name: &str| Seen {
+        states: vec![Held {
+            at: program.find("(states").unwrap(),
+            state: case(name),
+            time: Duration::from_millis(1500),
+            taken: None,
+        }],
+        ..Seen::default()
     };
     assert!(!table.shows("1.5 s"));
-    table.sheet.runs(vec![held("Standby")]);
+    table.sheet.runs(held("Standby"));
     table.frame(Vec::new());
     let is_seen = |table: &Table, word: &str| {
         let mut words = table.words.iter().filter(|(of, _)| of.contains(word));
@@ -846,7 +849,7 @@ fn the_state_that_holds_is_seen() {
     // Open, the box of the state says it, and that of another one does when that holds.
     table.clicks(table.sheet.opener_of("states").expect("a sign"));
     let places = ["Standby", "Aus"].map(|name| {
-        table.sheet.runs(vec![held(name)]);
+        table.sheet.runs(held(name));
         table.frame(Vec::new());
         is_seen(&table, "1.5 s")
     });

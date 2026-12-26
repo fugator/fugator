@@ -123,7 +123,23 @@ pub struct Sent {
     pub message: Value,
 }
 
-/// What a `states` holds in one of the contexts in which it runs, for a host that looks at it ([`Host::looks`]).
+/// What there is to see of a program while it runs, for a host that looks into it ([`Host::looks`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Seen {
+    pub states: Vec<Held>,
+    pub heads: Vec<Head>,
+}
+
+/// Where a `playhead` stands in one of the contexts in which it runs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Head {
+    /// Where its `Timeline` begins in the text of the program.
+    pub at: usize,
+    /// In seconds from the beginning of that one (LINE-21). It may stand before it (LINE-22).
+    pub time: f64,
+}
+
+/// What a `states` holds in one of the contexts in which it runs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Held {
     /// Where the form begins in the text of the program.
@@ -192,15 +208,15 @@ pub trait Host {
     /// it still holds. The lines that say so were judged before.
     fn reads(&mut self, _source: &str, _contents: &Contents, _read: Result<(), Unreadable>) {}
 
-    /// Whether someone looks into the program while it runs. If not, nobody gathers for [`Host::holds`] what there is to
+    /// Whether someone looks into the program while it runs. If not, nobody gathers for [`Host::sees`] what there is to
     /// see; what the program gives is the same.
     fn looks(&self) -> bool {
         false
     }
 
-    /// What each `states` holds behind the ticks that are given next, one that runs in several contexts once for each,
-    /// in an order that stays.
-    fn holds(&mut self, _held: Vec<Held>) {}
+    /// What there is to see behind the ticks that are given next, of what runs in several contexts once for each, in an
+    /// order that stays.
+    fn sees(&mut self, _seen: Seen) {}
 
     /// What `main` gives in a tick, as soon as it is computed. The run ends where the host breaks
     /// off.

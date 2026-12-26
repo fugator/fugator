@@ -6,9 +6,11 @@ use std::ops::ControlFlow;
 use super::{Given, Out, Running, Session, Told, Version};
 use crate::device::{self, Declaration, Ports, Shows};
 use crate::dmx::Levels;
-use crate::island::Clock;
+use crate::island::{Clock, SECOND};
 use crate::kernel::By;
-use crate::play::{self, Change, Held, Host, Incoming, Peripheral, Sent, Unreadable, lasts};
+use crate::play::{
+    self, Change, Head, Held, Host, Incoming, Peripheral, Seen, Sent, Unreadable, lasts,
+};
 use crate::scope::Declared;
 use crate::source::Show;
 use crate::{Finding, Outcome, Stopped};
@@ -175,7 +177,7 @@ pub(crate) fn play<'v>(
             }
         };
         if !ticks.is_empty() && host.looks() {
-            host.holds(session.held(&version));
+            host.sees(session.seen(&version));
         }
         let mut ticks = ticks.into_iter();
         if ticks.try_for_each(|tick| host.gives(crate::as_written(tick))) == ControlFlow::Break(())
@@ -226,8 +228,8 @@ pub(crate) fn play<'v>(
 }
 
 impl Session {
-    /// What each `states` of each island holds.
-    fn held(&self, version: &Version<'_>) -> Vec<Held> {
+    /// What there is to see in the cells of all islands.
+    fn seen(&self, version: &Version<'_>) -> Seen {
         let place = |node: usize| version.tree.nodes()[node].range().start;
         let held = self.running.iter().flat_map(|island| {
             island.cells.states().map(move |of| {
@@ -244,7 +246,20 @@ impl Session {
                 }
             })
         });
-        held.collect()
+        // Most programs have none, and those cells lie among all others.
+        let timelines = &version.scoped.outside.timelines;
+        let running = self.running.iter().filter(|_| !timelines.is_empty());
+        let heads = running.flat_map(|island| {
+            let heads = island.cells.heads(&version.scoped);
+            heads.map(|(timeline, time)| Head {
+                at: place(timelines[timeline].node),
+                time: time as f64 / SECOND as f64,
+            })
+        });
+        Seen {
+            states: held.collect(),
+            heads: heads.collect(),
+        }
     }
 }
 

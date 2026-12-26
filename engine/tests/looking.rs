@@ -4,7 +4,7 @@
 use std::ops::ControlFlow;
 use std::time::Duration;
 
-use fugator::play::{Held, Host, Incoming, play};
+use fugator::play::{Head, Held, Host, Incoming, Seen, play};
 use fugator::{Finding, Outcome, Program, Tick, Value};
 
 const TICKS: usize = 24;
@@ -19,6 +19,7 @@ const TYPES: &str = "(defenum Weg (Hier) (Dort) (Fern Int)) (defenum Ruf (Los) (
 struct Looks {
     looks: bool,
     held: Vec<Vec<Held>>,
+    heads: Vec<Vec<Head>>,
     ticks: Vec<Tick>,
 }
 
@@ -35,9 +36,10 @@ impl Host for Looks {
         self.looks
     }
 
-    fn holds(&mut self, held: Vec<Held>) {
+    fn sees(&mut self, seen: Seen) {
         assert_eq!(self.held.len(), self.ticks.len(), "once before each tick");
-        self.held.push(held);
+        self.held.push(seen.states);
+        self.heads.push(seen.heads);
     }
 
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
@@ -145,6 +147,51 @@ fn the_line_that_was_taken_leads_to_the_state() {
         }
     }
     assert!(taken > 20, "{taken}");
+}
+
+/// A `playhead` is seen where it says it stands (LINE-21 to LINE-24), at the `Timeline` that it reads, and one in a
+/// `for-each` once for each element.
+#[test]
+fn a_head_is_seen_where_it_stands() {
+    let other = "(Timeline anderes (Marker m 0:01))";
+    let own = "(Timeline stueck (Loop 0:00.1 0:00.2) (Marker m 0:01))";
+    for (head, count) in [
+        ("(playhead stueck)", 1),
+        ("(playhead stueck :run (> t 5))", 1),
+        (
+            "(playhead stueck :to (if (= t 4) (Some (seconds 0.15)) (None)) :leave (= t 9))",
+            1,
+        ),
+        (
+            "(playhead stueck :to (if (= t 4) (Some (seconds -2.0)) (None)))",
+            1,
+        ),
+        ("(playhead stueck :run (= (mod t k) 0))", 3),
+    ] {
+        let each = if count > 1 { "[1 2 3]" } else { "[1]" };
+        let text = format!(
+            "{other}\n{own}\n(let [t (+ (prev t 0) 1)] (for-each [k {each}] (seconds {head})))"
+        );
+        let seen = plays(&text, true);
+        assert_eq!(seen.ticks, plays(&text, false).ticks);
+        for (heads, tick) in seen.heads.iter().zip(&seen.ticks) {
+            let Some(Value::List(places)) = &tick.value else {
+                panic!("{tick:?}");
+            };
+            assert_eq!((heads.len(), places.len()), (count, count), "{text}");
+            for (head, place) in heads.iter().zip(places) {
+                assert!(text[head.at..].starts_with(own));
+                let Value::Float(place) = place else {
+                    panic!("{place:?}");
+                };
+                assert!(
+                    (head.time - f64::from(*place)).abs() < 1e-5,
+                    "{head:?} {place} {text}"
+                );
+            }
+        }
+        assert!(seen.held.iter().all(Vec::is_empty));
+    }
 }
 
 /// One in a `for-each` is seen once for each element (STATES-05), in the order of these.

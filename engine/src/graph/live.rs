@@ -1,6 +1,7 @@
-//! What one sees in the graph of a program while it runs: which state each `states` holds and for how long, and the
-//! arrow of the line that it took last. The engine says it ([`Held`]), and here are the marks for it, which lie over
-//! those of the drawing. A node that is closed says the state in the row that its face keeps free for it.
+//! What one sees in the graph of a program while it runs: which state each `states` holds and for how long, the arrow of
+//! the line that it took last, and where on its `Timeline` each `playhead` stands. The engine says it ([`Seen`]), and here
+//! are the marks for it, which lie over those of the drawing. A `states` that is closed says its state in the row that its
+//! face keeps free for it.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -12,17 +13,22 @@ use super::layout::Layout;
 use super::look;
 use super::machine::{Machine, title_of};
 use super::{Graph, Inside};
-use crate::play::Held;
+use crate::play::{Held, Seen};
 
-/// What the program shows of itself while it holds this, over the graph where it lies so. What the engine says of a text
-/// that is not that of the graph has no meaning here.
-pub fn live(graph: &Graph, layout: &Layout, held: &[Held]) -> Vec<Mark> {
+/// What the program shows of itself, over the graph where it lies so. What the engine says of a text that is not that of
+/// the graph has no meaning here.
+pub fn live(graph: &Graph, layout: &Layout, seen: &Seen) -> Vec<Mark> {
     let mut of_each: BTreeMap<usize, Vec<&Held>> = BTreeMap::new();
-    for of in held {
+    for of in &seen.states {
         of_each.entry(of.at).or_default().push(of);
     }
     let mut out = Vec::new();
     for (k, node) in graph.nodes.iter().enumerate() {
+        if let Some((place, Shown::Timeline(score))) = layout.shown(k) {
+            let heads = seen.heads.iter().filter(|of| of.at == node.range.start);
+            let heads = heads.map(|of| Mark::Line(score.head(of.time), look::of_a_head_of_time()));
+            out.extend(heads.map(|mark| mark.moved(place)));
+        }
         let (Some(Inside::States(machine)), Some(held)) =
             (&node.opens, of_each.get(&node.range.start))
         else {

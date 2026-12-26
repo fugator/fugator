@@ -14,7 +14,7 @@ use crate::network::Network;
 use crate::osc::Message;
 use crate::picture::{NO_RASTER, Picture};
 use crate::play::{
-    self, Change, Contents, Held, Host, Incoming, New, Peripheral, Sent, Unreadable, begins_at,
+    self, Change, Contents, Host, Incoming, New, Peripheral, Seen, Sent, Unreadable, begins_at,
 };
 use crate::project::Project;
 use crate::shown::{readable_value, shortened_value, tame};
@@ -389,8 +389,8 @@ pub fn perform(
     perform_and_look(project, performance, device, show, keep, None, hear)
 }
 
-/// Takes what each `states` of the program holds, before the tick is told behind which it does.
-pub type Look<'l> = &'l mut dyn FnMut(Vec<Held>);
+/// Takes what there is to see of the program behind a tick, before that is told.
+pub type Look<'l> = &'l mut dyn FnMut(Seen);
 
 /// [`perform`], and someone looks into the program meanwhile.
 pub fn perform_and_look(
@@ -663,9 +663,9 @@ impl Host for Stage<'_, '_, '_, '_> {
         self.look.is_some()
     }
 
-    fn holds(&mut self, held: Vec<Held>) {
+    fn sees(&mut self, seen: Seen) {
         if let Some(look) = &mut self.look {
-            look(held);
+            look(seen);
         }
     }
 

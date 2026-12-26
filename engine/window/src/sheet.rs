@@ -17,7 +17,7 @@ use egui::{
 use fugator::graph::drawing::{Mark, Piece, Step, Way, Word, drawing};
 use fugator::graph::look::{CHOSEN, Colour, GROUND, Ink, KEY, Letters, THICK};
 use fugator::graph::{self, Graph, Kind, Layout, Opened, Places, Point, live, of_text};
-use fugator::play::Held;
+use fugator::play::Seen;
 use fugator::project::Project;
 
 use crate::fonts::bold_code;
@@ -60,8 +60,8 @@ pub struct Sheet {
     /// The program that performs, and which of all those that did it is.
     project: Option<Project>,
     version: usize,
-    /// What it holds.
-    runs: Vec<Held>,
+    /// What there is to see of it.
+    seen: Seen,
     /// The graph of the last program that was laid out, or why it has none.
     drawn: Option<Result<Drawn, &'static str>>,
     /// Where the graph of the program comes from that performs now, as long as that is not laid out.
@@ -347,13 +347,13 @@ impl Sheet {
     pub fn has(&mut self, project: Project) {
         self.project = Some(project);
         self.version += 1;
-        self.runs.clear();
+        self.seen = Seen::default();
         self.lays_out();
     }
 
-    /// The program that performs holds this now.
-    pub fn runs(&mut self, held: Vec<Held>) {
-        self.runs = held;
+    /// This is to be seen now of the program that performs.
+    pub fn runs(&mut self, seen: Seen) {
+        self.seen = seen;
     }
 
     fn lays_out(&mut self) {
@@ -684,7 +684,7 @@ impl Sheet {
             let marks = live(
                 &drawn.graph,
                 layout.unwrap_or(&drawn.layout.seen),
-                &self.runs,
+                &self.seen,
             );
             marks.iter().for_each(|mark| brush.draw(mark, false));
         }

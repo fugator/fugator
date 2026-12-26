@@ -7,13 +7,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use fugator::{Size, Value};
 use fugator::command::{self, Opened, Opens, State, Told, in_short};
 use fugator::files::Watched;
 use fugator::kernel::{Device, Given, Kernel, Outside, Refusal};
 use fugator::media::Media;
 use fugator::picture::Picture;
 use fugator::{Outcome, Program, Recording, run};
+use fugator::{Size, Value};
 use fugator_media::Files;
 use fugator_window::performer::{Call, Latest, News, Parts, Performer};
 
@@ -184,7 +184,7 @@ fn what_it_holds_comes_with_the_tick() {
     let program = "(defenum Weg (Hier) (Dort))
 (let [weg (states (Hier) ((Hier) (to (Dort) :after 0.05)))] (match weg ((Hier) 0) ((Dort) 1)))";
     let mut performance = Performance::of("holds", program);
-    let case = |of: &Latest| match &of.held[..] {
+    let case = |of: &Latest| match &of.seen.states[..] {
         [held] => match &held.state {
             Value::Case { name, .. } => (held.at, name.clone()),
             other => panic!("{other:?}"),

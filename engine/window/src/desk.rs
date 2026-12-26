@@ -224,7 +224,7 @@ impl Desk {
     pub fn takes(&mut self, latest: &Latest) {
         // That of a version of which it has not heard yet says nothing of the graph that one sees.
         if latest.version == self.versions {
-            self.sheet.runs(latest.held.clone());
+            self.sheet.runs(latest.seen.clone());
         }
         self.latest = Some(Seen {
             number: latest.number,

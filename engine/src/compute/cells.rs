@@ -18,6 +18,7 @@ use super::renew::OUTERMOST;
 use crate::Value;
 use crate::column::{Column, Data, Names};
 use crate::identity::Id;
+use crate::scope::{Reader, Role, Scoped};
 
 /// The number of an instance and a written place in the program.
 pub(super) type Key = (usize, usize);
@@ -353,6 +354,27 @@ impl Cells {
                     time: held.time[lane],
                     taken: taken.map(|(line, tick)| (line, (self.ticks - tick).saturating_sub(1))),
                 }
+            })
+        })
+    }
+
+    /// Where each `playhead` stands in each context in which it has begun, with the number of its `Timeline`, in an order
+    /// that stays.
+    pub(crate) fn heads(&self, scoped: &Scoped) -> impl Iterator<Item = (usize, i128)> {
+        self.values.iter().flat_map(|((_, node), held)| {
+            let of = match &scoped.roles[*node] {
+                Role::Reads(of) if of.by == Reader::Playhead => of.of,
+                _ => None,
+            };
+            // It is a pair of the place and whether `:leave` was true.
+            let lanes = of.map_or(0, |_| held.active.len());
+            let lanes = (0..lanes).filter(|&lane| held.active[lane]);
+            lanes.filter_map(move |lane| {
+                let place = match held.data.fields().first()?.value(lane) {
+                    Value::ShowTime(place) => place,
+                    _ => return None,
+                };
+                Some((of?.0, place))
             })
         })
     }
