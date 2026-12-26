@@ -18,7 +18,7 @@ use crate::command::{State, Told};
 use crate::content::log::Log;
 use crate::device::{PATHS, plain};
 use crate::leaf::string_of;
-use crate::media::{Media, Opened};
+use crate::media::{Media, Opened, Show};
 use crate::play::{self, Contents, Incoming, Peripheral, Sent, Unreadable};
 use crate::project::Project;
 use crate::shown::shown_value;
@@ -45,6 +45,8 @@ pub(crate) struct Disk {
     /// What reads pictures, films and sounds, if there is something, and how large the picture of the program is.
     media: Option<Arc<dyn Media>>,
     size: Size,
+    /// The clock of the show.
+    pub(crate) show: Show,
     /// Of each source whose file was looked at how it looked, the types as which it was read, and whether it can be.
     known: HashMap<String, ((Look, String), bool)>,
     /// Whether the program plays already, whose ticks nothing may hold up.
@@ -198,6 +200,7 @@ impl Disk {
             writes,
             media: project.media().cloned(),
             size,
+            show: Show::default(),
             known: HashMap::new(),
             is_playing: false,
             opened: Vec::new(),
@@ -295,7 +298,7 @@ impl Disk {
         let place = self.place(of)?;
         let media = self.media.as_ref();
         let media = media.ok_or("this program reads no pictures, films and sounds")?;
-        Ok(Reader::of(of, place, media, self.size))
+        Ok(Reader::of(of, place, media, (self.size, &self.show)))
     }
 
     /// Where a file of the program lies in which it writes.
@@ -638,7 +641,7 @@ impl Disk {
             if let Some(loaded) = shown.is_loaded() {
                 incoming.extend(loaded.comes_in());
                 if let Read::Medium(read) = loaded.what {
-                    *shown = Shown::of(&loaded.of, read, &mut told);
+                    *shown = Shown::of(&loaded.of, read, &mut told).comes_now();
                 }
             }
             shown.comes_in(&mut incoming, &mut told);

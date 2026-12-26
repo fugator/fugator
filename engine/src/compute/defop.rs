@@ -2,11 +2,11 @@
 //! with cells of its own (DEFOP-03). The call of a method computes the body that the instance for
 //! its type gives it (IFACE-11). A call with a raster lifts it (RASTER-31, `compute/raster.rs`).
 
+use super::Walk;
 use super::cells::Key;
 use super::instances::{Callee, Types};
-use super::{Task, Walk};
 use crate::Lack;
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Mask};
 use crate::part::{FAULT, HOLES};
 use crate::scope::Declared;
 
@@ -28,10 +28,10 @@ impl<'t> Walk<'t, '_, '_> {
         self.scoped.defops[defop].method.is_some() && self.operator_at(at, defop).is_err()
     }
 
-    pub(super) fn compute_call(&mut self, at: Key, active: Vec<bool>) -> Column {
-        match self.called.contains_key(&at) {
-            true => self.compute_called(at, active),
-            false => self.fails(&active, &Lack::hole()),
+    pub(super) fn compute_call(&mut self, at: Key, active: Mask) -> Column {
+        match self.called(at) {
+            Some(_) => self.compute_called(at, active),
+            None => self.fails(&active, &Lack::hole()),
         }
     }
 
@@ -83,7 +83,7 @@ impl<'t> Walk<'t, '_, '_> {
         defop: usize,
         args: &'t [usize],
         (branch, reader): (Option<usize>, Option<usize>),
-        active: &[bool],
+        active: &Mask,
     ) -> Result<bool, &'static str> {
         let (instance, id) = at;
         // A default lies in the code of the operator, which another instance may not hold.
@@ -137,18 +137,5 @@ impl<'t> Walk<'t, '_, '_> {
             self.calls_on_the_gpu(at);
         }
         Ok(true)
-    }
-
-    pub(super) fn needs_of_call(&self, at: Key, args: &[usize], active: &[bool]) -> Vec<Task> {
-        let (instance, _) = at;
-        let needs = match self.generated.contains_key(&at) {
-            true => self.needs_of_the_texels(at),
-            false => self.needs_of_the_callee(at, active),
-        };
-        needs.unwrap_or_else(|| {
-            let args = args.iter().copied();
-            let written = args.filter(|&k| !self.scoped.is_default(k));
-            Task::each(instance, written, active)
-        })
     }
 }

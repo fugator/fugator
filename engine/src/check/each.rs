@@ -590,7 +590,7 @@ impl Checker<'_, '_> {
     }
 
     /// Where every pool that the program makes lies.
-    fn side_of_all_pools(&self) -> Option<Kinds> {
+    pub(super) fn side_of_all_pools(&self) -> Option<Kinds> {
         let mut sides = self.scoped.roles.iter().filter_map(|role| match role {
             Role::Pool { kind, .. } => Some(Self::lies_there(*kind)),
             Role::Miscalled {

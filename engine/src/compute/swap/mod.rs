@@ -12,30 +12,41 @@
 //!
 //! - [`SHAPES`]: the type of a cell changes, or it is not told how many places a pool gets ([`pools`], box
 //!   `shapes`).
-//! - [`GPU_STATE`]: a cell holds a value on the GPU (box `gpu-state`).
+//! - [`GPU_STATE`]: it is not told on which side the pool of a cell lies in the new version, or to which element a value on
+//!   the GPU belongs that is found by its content (box `gpu-state`).
+//! - [`sizes::SIZES`]: the swap changes the size of a raster in a cell (SWAP-64, RASTER-77).
+//! - [`content::ELSEWHERE`]: the content of a value on the GPU leads into a `for-each` that the swap has not found for the one
+//!   around it (SWAP-60).
 //! - Which forms are the same depends on whether a literal is of structure, which no rule says
 //!   ([`alike`]).
 //! - [`NO_KERNEL`]: a kernel computed a `for-each` in the body of another one, and has not told which
 //!   elements it had.
 //! - [`LARGE_TYPES`]: the type of a cell is deeper or larger than what the engine writes to compare it.
 //! - [`FAULT`]: the model does not do what the rules say. It tells modules apart by their numbers in the
-//!   block; to it the name of an operator is bound in its own body; and what a `|>` writes into a step stands before that
-//!   (STEP-34).
+//!   block; to it the name of an operator is bound in its own body; what a `|>` writes into a step stands before that
+//!   (STEP-34); a cell whose type is a type variable is one of the logic to it, also where a raster lies there
+//!   (SWAP-58, #848), and so is a value on the GPU in a `fill`; and it does not see that what a call hands to a parameter
+//!   comes back through a `readback` (SWAP-59, #857). What only decides whether something may be lost is a reason to stop
+//!   only without a word that confirms the swap ([`Firm::Disputed`]).
 
 mod alike;
 mod body;
 mod called;
 mod code;
+mod content;
+mod fleeting;
 mod forms;
 mod handed;
 mod pools;
+mod readbacks;
+mod sizes;
 mod slower;
 mod steps;
 mod structure;
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 use std::rc::Rc;
 
 use super::cells::{Cells, ElementKey, Fading, Key, Standing, is_new};
@@ -43,22 +54,25 @@ use super::instances::TOP;
 use super::kernel::NO_KERNEL;
 use super::renew::OUTERMOST;
 use crate::check::{Checked, LARGE_TYPES, Written};
-use crate::column::{Column, Data};
+use crate::column::Column;
 use crate::module::{self, Modules};
 use crate::part::FAULT;
 use crate::read::{Tree, is_of_a_hold};
-use crate::scope::{Declared, Role, Scoped, Spelled, Target, What};
+use crate::scope::{Role, Scoped, Spelled, Target, What};
 use crate::stored::SHAPES;
 use body::{Body, Branches, Names, Part, Walker};
 use code::Codes;
+pub(crate) use fleeting::Firm;
+use fleeting::{Flow, Light, Lying, Of};
 use forms::{Found, Kind, Version};
 use handed::Handed;
 use pools::{Cell, NO_CALL, Refit, Refitted, Ways};
+use readbacks::Waiting;
 use slower::Slower;
 use steps::{Both, Since};
 use structure::Origins;
 
-/// The reason to stop at state on the GPU, wherever it would go.
+/// The reason to stop at state on the GPU where the model leaves open what becomes of it.
 const GPU_STATE: &str = "gpu-state";
 
 /// One version of a swap.
@@ -73,10 +87,8 @@ pub(crate) struct Side<'v> {
 /// What the new version of an island begins with.
 pub(crate) struct Carried {
     pub(crate) cells: Cells,
-    /// State finds no place in it (SWAP-12).
-    pub(crate) lost: bool,
-    /// To the model some finds none, which it takes for state against HOLE-04.
-    pub(crate) doubtful: bool,
+    /// Whether state finds no place in it (SWAP-12).
+    pub(crate) lost: Firm,
 }
 
 /// An island in both versions.
@@ -114,6 +126,22 @@ struct Pair {
     varied: bool,
     /// The context in which its body stands in the new version, or which that is.
     context: Key,
+    /// It lies in an element of a pool on the GPU.
+    there: [bool; 2],
+}
+
+impl Pair {
+    /// Instances in which only a cell of the one goes to one of the other, but no body to a body.
+    fn of_a_cell(instances: [usize; 2], calls: [usize; 2], there: [bool; 2]) -> Pair {
+        Pair {
+            instances,
+            codes: [Whose::Island; 2],
+            calls,
+            varied: false,
+            context: OUTERMOST,
+            there,
+        }
+    }
 }
 
 /// What a swap takes over of the state of an island, in a sequence that begins anew nothing.
@@ -139,12 +167,15 @@ struct Swap<'v, 'c> {
     codes: Codes,
     versions: Rc<[Version<'v>; 2]>,
     roots: [Roots<'v>; 2],
+    /// All that the old version holds.
+    whole: &'c Cells,
+    /// What is left of that where the sequences do not go on with all of it.
     from: &'c Cells,
     to: Cells,
     ways: [Ways; 2],
     /// The old version of the island is one with `:replicate :exact`.
     exact: bool,
-    lost: bool,
+    lost: Firm,
     /// Where each part of the state goes.
     moves: Vec<[Key; 2]>,
     reading: Reading,
@@ -166,14 +197,26 @@ struct Swap<'v, 'c> {
     later: Vec<[Key; 2]>,
     /// The `every-when` of the old version that have seen an entry of their context.
     looking: BTreeSet<Key>,
-    /// Where an `every-when` goes.
-    slower: HashMap<Key, Key>,
+    /// Where an `every-when` goes, each time with the lanes in which another one has gone there.
+    slower: HashMap<Key, Vec<(Key, Vec<bool>)>>,
+    /// The lanes in which the cell of a name goes anywhere.
+    went: HashMap<Key, Vec<bool>>,
     /// The sequence in which each step of the old version stands.
     sequences: HashMap<usize, usize>,
     /// The way that only looks where the sequences go on: what begins anew has state that no longer counts, but its
     /// type must stay all the same.
     looks: bool,
     undone: Undone,
+    /// What of the state may flow into the logic (SWAP-59).
+    flow: Flow,
+    /// What found no place by itself and may be lost without a word.
+    left: Vec<Light>,
+    /// The `readback` that found a place.
+    waiting: Vec<Waiting>,
+    /// The instance of the new version that takes over each of the old one.
+    partners: HashMap<usize, usize>,
+    /// Where each instance of the old version is called; empty until something asks.
+    around: HashMap<usize, Key>,
 }
 
 /// Of each operator, whether such a node stands in it or in one that it calls or names.
@@ -379,9 +422,6 @@ pub(crate) fn carried(
     from: &Cells,
     exact: bool,
 ) -> Result<Carried, &'static str> {
-    if from.holds_a_readback() || holds_on_the_gpu(sides[OLD], from) {
-        return Err(GPU_STATE);
-    }
     let read = |reading: Reading| Taken::over(sides, roots, from, exact, reading);
     let swap = read(Reading::default())?;
     // The model tells the modules apart by their numbers in the block, and so another one before
@@ -399,84 +439,39 @@ pub(crate) fn carried(
             return Err(FAULT);
         }
     }
-    let looks_at_holes = !swap.lost && sides[OLD].looks_back_at_a_hole();
-    let as_with_a_cell = looks_at_holes.then(|| {
-        read(Reading {
+    let mut lost = swap.lost;
+    if lost == Firm::No && sides[OLD].looks_back_at_a_hole() {
+        // The model takes that for state against HOLE-04, and so it may see a loss.
+        let as_with_a_cell = read(Reading {
             of_holes: true,
             ..Reading::default()
-        })
-    });
-    let may_be_lost = as_with_a_cell.transpose()?.is_some_and(|swap| swap.lost);
+        })?;
+        lost = as_with_a_cell.lost.min(Firm::Disputed);
+    }
     Ok(Carried {
         cells: swap.to,
-        lost: swap.lost,
-        doubtful: may_be_lost,
+        lost,
     })
 }
 
-/// Whether a cell of an island holds a value on the GPU. A raster and a pool say that themselves, and of
-/// other values it is their type that does; the state of an element lies where its pool does (SWAP-58).
-fn holds_on_the_gpu(side: Side<'_>, cells: &Cells) -> bool {
-    let Side {
-        scoped, checked, ..
-    } = side;
-    let mut named = HashMap::new();
-    let bindings = scoped.bindings.iter();
-    named.extend(bindings.map(|of| (of.name, of.expression)));
-    let lies_there = |data: &Data, lanes: &[usize], node: usize, variables: bool| {
-        // A type variable of the operator around it may stand for one there.
-        let varies = variables && checked.held.get(&node).is_some_and(|of| of.variable);
-        let of = checked.held_on_the_gpu.get(&node);
-        let by_type = varies || of.is_some();
-        let of = of.and_then(Option::as_ref);
-        data.any_within(lanes, of, &scoped.types, &|data, lanes, of| match data {
-            Data::Raster(_) => true,
-            Data::Pool(pools) => lanes.iter().any(|&lane| pools.kinds[lane].on_the_gpu),
-            Data::List(_) | Data::Record(_) | Data::Case(_) => false,
-            _ => {
-                let may = matches!(
-                    of,
-                    None | Some(Declared::Raster(..) | Declared::Variable(_) | Declared::Untyped)
-                );
-                by_type && may
-            }
-        })
-    };
-    let mut todo = vec![(TOP, None, false)];
-    while let Some((instance, step, variables)) = todo.pop() {
-        if cells.on_the_gpu.contains(&instance) {
-            return true;
-        }
-        let range = (instance, 0)..=(instance, usize::MAX);
-        let holds = |node: usize, column: &Column| {
-            // Of a film the cell is the time behind its `:on`, and not the picture that it gives.
-            let is_a_time = matches!(scoped.roles[node], Role::Look { .. });
-            !is_a_time && lies_there(&column.data, &active(column), node, variables)
-        };
-        let mut values = cells.values.range(range.clone());
-        let mut retained = cells.retained.range(range.clone());
-        let mut fades = cells.fades.range(range);
-        if values.any(|(&(_, node), of)| holds(*named.get(&node).unwrap_or(&node), of))
-            || retained.any(|(&(_, node), of)| holds(node, &of.values))
-            || fades.any(|(&(_, node), of)| match scoped.roles[node] {
-                Role::Fade { value, .. } => of.iter().any(|of| holds(value, &of.value)),
-                _ => unreachable!("an xfade"),
-            })
-        {
-            return true;
-        }
-        todo.extend(cells.calls(instance).map(|(call, callee)| {
-            if step != Some(call) && scoped.sequences.what(call).is_some() {
-                return (callee, Some(call), variables);
-            }
-            let there = match (&scoped.roles[call], checked.variables.get(&call)) {
-                (Role::ForEach { .. }, _) => variables,
-                (_, of) => of.is_some_and(|of| of.raster || of.variable && variables),
-            };
-            (callee, None, there)
-        }));
-    }
-    false
+/// Whether the types at these nodes, one of each version, are written alike: then only a definition that they name may
+/// differ.
+fn are_called_alike(sides: [Side<'_>; 2], nodes: [usize; 2]) -> bool {
+    let text = |side: usize| Some(&sides[side].checked.held.get(&nodes[side])?.text);
+    text(OLD) == text(NEW)
+}
+
+/// Whether nothing fixes a part of the type at one of these nodes.
+pub(crate) fn is_one_open(sides: [Side<'_>; 2], nodes: [usize; 2]) -> bool {
+    let mut held = [OLD, NEW]
+        .iter()
+        .filter_map(|&side| sides[side].checked.held.get(&nodes[side]));
+    held.any(|of| of.is_open)
+}
+
+/// The keys of what this instance holds.
+fn range_of(instance: usize) -> RangeInclusive<Key> {
+    (instance, 0)..=(instance, usize::MAX)
 }
 
 /// The lanes in which a column has values.
@@ -485,19 +480,26 @@ fn active(column: &Column) -> Vec<usize> {
     lanes.filter(|&lane| column.active[lane]).collect()
 }
 
-/// Whether an island that the new version does not have holds something to lose (SWAP-12, SWAP-34); with `of_holes` as the
-/// model sees it, for which a `prev` over a hole has a cell.
-pub(crate) fn ended(side: Side<'_>, island: usize, cells: &Cells, of_holes: bool) -> bool {
-    let stateful = reaching(side.scoped, |role| has_a_cell(role, of_holes));
-    let holds = |form: usize| holds_state(side.scoped, &stateful, form, of_holes);
-    // The bit of its top level is there once it has computed a tick.
-    cells.ran() && holds(island) || cells.has(side, TOP, &cells.looking(), &holds)
+/// Whether an island that the new version does not have holds something to lose (SWAP-12, SWAP-34).
+pub(crate) fn ended(side: Side<'_>, island: usize, cells: &Cells) -> Firm {
+    let has_some = |of_holes: bool| {
+        let stateful = reaching(side.scoped, |role| has_a_cell(role, of_holes));
+        let holds = |form: usize| holds_state(side.scoped, &stateful, form, of_holes);
+        // The bit of its top level is there once it has computed a tick.
+        cells.ran() && holds(island) || cells.has(side, TOP, &cells.looking(), &holds)
+    };
+    match (has_some(false), has_some(true)) {
+        (true, _) => Firm::Yes,
+        // To the model, for which a `prev` over a hole has a cell, against HOLE-04.
+        (false, true) => Firm::Disputed,
+        (false, false) => Firm::No,
+    }
 }
 
 /// What a swap has taken over.
 struct Taken {
     to: Cells,
-    lost: bool,
+    lost: Firm,
     moves: Vec<[Key; 2]>,
 }
 
@@ -510,21 +512,25 @@ impl Taken {
         exact: bool,
         reading: Reading,
     ) -> Result<Taken, &'static str> {
-        let taken = |from: &Cells, begins_anew: bool| {
-            let of = Swap::of(sides, roots, from, exact, reading, false)?;
+        let taken = |left: &Cells, is_a_loss: bool| {
+            let of = Swap::of(sides, roots, [from, left], exact, reading, false)?;
             Ok(Taken {
                 to: of.to,
-                lost: of.lost || begins_anew,
+                lost: if is_a_loss { Firm::Yes } else { of.lost },
                 moves: of.moves,
             })
         };
         if from.steps.is_empty() {
             return taken(from, false);
         }
-        let Undone { sequences, held } = Swap::of(sides, roots, from, exact, reading, true)?.undone;
+        let looked = Swap::of(sides, roots, [from; 2], exact, reading, true)?;
+        let Undone { sequences, held } = looked.undone;
         if sequences.is_empty() && held.is_empty() {
             return taken(from, false);
         }
+        // How a sequence stands and the rounds of a `repeat` lie on the CPU.
+        let is_a_loss =
+            !sequences.is_empty() || held.iter().any(|(at, _)| from.steps.contains_key(at));
         let mut left = from.clone();
         for ((instance, sequence), lanes) in sequences {
             let range = sequence..sides[OLD].scoped.ends[sequence];
@@ -533,16 +539,17 @@ impl Taken {
         for (at, lanes) in held {
             left.forget(at, &lanes);
         }
-        taken(&left, true)
+        taken(&left, is_a_loss)
     }
 }
 
 impl<'v, 'c> Swap<'v, 'c> {
-    /// Finds a place for all that `from` holds; where it only looks, for the steps of the sequences.
+    /// Finds a place for all that the old version holds, and for what is left of that where sequences do not go on with
+    /// all of it; where it only looks, for the steps of the sequences.
     fn of(
         sides: [Side<'v>; 2],
         roots: [Roots<'v>; 2],
-        from: &'c Cells,
+        [whole, from]: [&'c Cells; 2],
         exact: bool,
         reading: Reading,
         looks: bool,
@@ -554,11 +561,12 @@ impl<'v, 'c> Swap<'v, 'c> {
             codes,
             versions: Rc::new(versions),
             roots,
+            whole,
             from,
             to: Cells::new(from.keeps),
             ways: Default::default(),
             exact,
-            lost: false,
+            lost: Firm::No,
             moves: Vec::new(),
             reading,
             branches: Branches::default(),
@@ -574,9 +582,15 @@ impl<'v, 'c> Swap<'v, 'c> {
             later: Vec::new(),
             looking: from.looking(),
             slower: HashMap::new(),
+            went: HashMap::new(),
             sequences: HashMap::new(),
             looks,
             undone: Undone::default(),
+            flow: Flow::default(),
+            left: Vec::new(),
+            waiting: Vec::new(),
+            partners: HashMap::new(),
+            around: HashMap::new(),
         };
         for sequence in &sides[OLD].scoped.sequences.all {
             let steps = sequence.steps.iter().map(|&(step, _)| step);
@@ -592,15 +606,23 @@ impl<'v, 'c> Swap<'v, 'c> {
             calls: [NO_CALL; 2],
             varied: false,
             context: OUTERMOST,
+            there: [false; 2],
         }];
         while let Some(pair) = todo.pop() {
             let found = swap.found(pair.codes);
+            swap.partners
+                .insert(pair.instances[OLD], pair.instances[NEW]);
             swap.names(&pair, &found)?;
             swap.values(&pair, &found)?;
             swap.bits(&pair, &found)?;
             swap.calls(&pair, &found, &mut todo)?;
             swap.steps(&pair, &found, &mut todo)?;
         }
+        if !std::ptr::eq(whole, from) {
+            swap.loses_what_sequences_held()?;
+        }
+        swap.by_content()?;
+        swap.readbacks()?;
         swap.entries();
         swap.side_by_side()?;
         Ok(swap)
@@ -640,9 +662,12 @@ impl<'v, 'c> Swap<'v, 'c> {
         }
     }
 
-    /// The same for a cell without a name, which may hold more than its form gives.
-    fn same_types(&mut self, nodes: [usize; 2], varied: bool) -> Result<(), &'static str> {
-        self.same_type(nodes, varied)?;
+    /// The same for what a cell without a name holds beside what its form gives.
+    fn same_type_of_the_rest(
+        &mut self,
+        nodes: [usize; 2],
+        varied: bool,
+    ) -> Result<(), &'static str> {
         let sides = self.versions.each_ref().map(|of| of.side);
         let [old, new] = [OLD, NEW].map(|side| sides[side].scoped.roles[nodes[side]].holds_too());
         match (old, new) {
@@ -705,6 +730,7 @@ impl<'v, 'c> Swap<'v, 'c> {
     fn refitted(
         &mut self,
         pair: &Pair,
+        of: Of,
         nodes: [usize; 2],
         cell: Cell,
         column: &Column,
@@ -713,6 +739,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         if self.looks {
             return Ok(column.clone());
         }
+        let held = column;
         let mut lanes = active(column);
         lanes.retain(|&lane| anew.is_none_or(|anew| !anew[lane]));
         let mut refit = Refit {
@@ -728,14 +755,17 @@ impl<'v, 'c> Swap<'v, 'c> {
             lost,
             dropped,
         } = refit.refitted(begins, cell, column, &lanes)?;
-        self.lost |= lost;
+        if lost {
+            let firm = self.is_a_loss(pair.lying(), of, Some(held))?;
+            self.lost = self.lost.max(firm);
+        }
         self.to.dropped = self.to.dropped.max(dropped);
         Ok(column)
     }
 
     /// The cells of the names in this pair; those that a sequence holds lie between its steps.
     fn names(&mut self, pair: &Pair, found: &Found<'v>) -> Result<(), &'static str> {
-        let [from, to] = pair.instances;
+        let from = pair.instances[OLD];
         let cells = self.from;
         let (range, is_held) = match pair.codes[OLD] {
             Whose::Sequence(node) => (node..self.versions[OLD].side.scoped.ends[node], true),
@@ -759,62 +789,196 @@ impl<'v, 'c> Swap<'v, 'c> {
             let [here, there] = &found.bodies;
             let place = here.place_of(binding.form()).ok_or(FAULT)?;
             let place = found.binder(self.versions.each_ref(), place, name, Names::Kept)?;
-            let Some(place) = place else {
-                self.lost = true;
-                continue;
+            let goes_on = match place {
+                None => false,
+                Some(place) => {
+                    let other = new.binding(there.places[place].node, name, by_module);
+                    self.takes_a_name(pair, [k, other.expect("it binds the name")], cells)?
+                }
             };
-            let other = new.binding(there.places[place].node, name, by_module);
-            let other = other.expect("it binds the name");
-            let (first, cell) = ([old.reads(k), new.reads(other)], Cell::Named(other));
-            let other = &new.side.scoped.bindings[other];
-            let nodes = [binding.expression, other.expression];
-            let at = (to, other.name);
-            self.same_type(nodes, pair.varied)?;
-            let column = self.refitted(pair, first, cell, column, None)?;
-            let at = self.moved((from, leaf), at);
-            self.to.values.insert(at, column);
+            if !goes_on {
+                self.loses(pair.lying(), Of::Name(k), Some(column))?;
+            }
         }
         Ok(())
     }
 
-    /// Where the state of a form without a name goes; none is a loss.
-    fn form(&mut self, found: &Found<'v>, node: usize) -> Result<Option<usize>, &'static str> {
+    /// The cell of this name of the old version, as it stands in these cells, goes to that one of the new version; not
+    /// where it begins anew there.
+    fn takes_a_name(
+        &mut self,
+        pair: &Pair,
+        [name, other]: [usize; 2],
+        cells: &Cells,
+    ) -> Result<bool, &'static str> {
+        let [from, to] = pair.instances;
+        let [old, new] = &*self.versions;
+        let first = [old.reads(name), new.reads(other)];
+        let bindings = [
+            &old.side.scoped.bindings[name],
+            &new.side.scoped.bindings[other],
+        ];
+        let nodes = bindings.map(|of| of.expression);
+        let [leaf, at] = bindings.map(|of| of.name);
+        let column = &cells.values[&(from, leaf)];
+        if !self.goes_on(pair, Of::Name(name), nodes, first[NEW], Some(column))? {
+            return Ok(false);
+        }
+        self.keeps_its_size(pair, [Of::Name(name), Of::Name(other)], column)?;
+        let column = self.refitted(
+            pair,
+            Of::Name(name),
+            first,
+            Cell::Named(other),
+            column,
+            None,
+        )?;
+        let at = self.moved((from, leaf), (to, at));
+        let went = self.went.entry((from, leaf)).or_default();
+        went.resize(went.len().max(column.active.len()), false);
+        for lane in active(&column) {
+            went[lane] = true;
+        }
+        self.to.values.insert(at, column.into());
+        Ok(true)
+    }
+
+    /// Where the state of a form without a name goes.
+    fn form(&self, found: &Found<'v>, node: usize) -> Result<Option<usize>, &'static str> {
         let place = found.bodies[OLD].place_of(node).ok_or(FAULT)?;
         let there = found.state(self.versions.each_ref(), place)?;
-        self.lost |= there.is_none();
         Ok(there.map(|there| found.bodies[NEW].places[there].node))
     }
 
     /// The cells without a name in this pair.
     fn values(&mut self, pair: &Pair, found: &Found<'v>) -> Result<(), &'static str> {
-        let [from, to] = pair.instances;
+        let from = pair.instances[OLD];
+        for (node, column) in self.forms_with_state(from) {
+            let goes_on = match self.form(found, node)? {
+                Some(other) => self.takes_a_form(pair, [node, other], self.from, &[])?,
+                None => false,
+            };
+            if !goes_on {
+                self.loses(pair.lying(), Of::Form(node), column)?;
+            }
+        }
+        for (every, since) in self.waiting(from) {
+            match self.form(found, every.1)? {
+                Some(other) => {
+                    let at = (pair.instances[NEW], other);
+                    self.to.sums.insert(at, since.to_vec());
+                    self.slower.entry(every).or_default().push((at, Vec::new()));
+                }
+                None => self.loses_a_wait(pair.lying(), every.1)?,
+            }
+        }
+        if self.looks {
+            return Ok(());
+        }
+        for &(_, node) in self
+            .from
+            .readbacks
+            .range(range_of(from))
+            .map(|(key, _)| key)
+        {
+            match self.form(found, node)? {
+                Some(other) => self.waits(pair, pair.lying(), [node, other], Vec::new())?,
+                None => self.loses(pair.lying(), Of::Readback(node), None)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Each `every-when` of this instance of the old version whose condition or body has lacked a value ever since: it knows
+    /// how long that has been so (EVERY-07).
+    fn waiting(&self, instance: usize) -> Vec<(Key, &'c [Option<i128>])> {
         let cells = self.from;
-        let [here, there] = self.versions.each_ref().map(|of| of.side.scoped);
-        let range = (from, 0)..=(from, usize::MAX);
+        let sums = cells.sums.range(range_of(instance)).filter(|(every, of)| {
+            let value = cells.values.get(every);
+            of.iter().any(Option::is_some)
+                && value.is_none_or(|of| !of.active.contains(&true))
+                && !self.looking.contains(every)
+        });
+        sums.map(|(&every, of)| (every, &of[..])).collect()
+    }
+
+    /// The forms without a name that have state in this instance of the old version, each with its value: not the
+    /// `readback`, nor the sequences.
+    fn forms_with_state(&self, instance: usize) -> Vec<(usize, Option<&'c Column>)> {
+        let cells = self.from;
+        let range = range_of(instance);
+        let mut out = Vec::new();
         for (&(_, node), column) in cells.values.range(range.clone()) {
-            let is_an_every = match here.roles[node] {
-                Role::Prev { .. } | Role::Look { .. } => false,
-                Role::EveryWhen { .. } => true,
-                Role::Stateful { .. } => false,
-                // A name.
-                _ => continue,
-            };
-            if !column.active.contains(&true) {
-                continue;
+            if column.active.contains(&true) && !self.named.contains_key(&node) {
+                out.push((node, Some(&**column)));
             }
-            let Some(other) = self.form(found, node)? else {
-                continue;
+        }
+        // One whose value a `reset-when` took still knows what it has seen of its context (ENTER-08, ENTER-13).
+        let looking = self.looking.range(range.clone()).filter(|&every| {
+            let value = cells.values.get(every);
+            value.is_none_or(|of| !of.active.contains(&true))
+        });
+        let counts = cells.counts.range(range.clone());
+        let counts = counts.filter(|(_, of)| of.iter().any(|&count| count > 0));
+        let retained = cells.retained.range(range.clone());
+        let fades = cells.fades.range(range);
+        let fades = fades.filter(|(_, of)| of.iter().any(Fading::is_any));
+        let keys = (looking.chain(counts.map(|(key, _)| key)))
+            .chain(retained.map(|(key, _)| key))
+            .chain(fades.map(|(key, _)| key));
+        out.extend(keys.map(|&(_, node)| (node, None)));
+        out
+    }
+
+    /// The state of this form of the old version, as it stands in these cells, goes to that one of the new version, but for
+    /// the lanes in which that is taken; not where it begins anew there.
+    fn takes_a_form(
+        &mut self,
+        pair: &Pair,
+        [node, other]: [usize; 2],
+        cells: &Cells,
+        taken: &[bool],
+    ) -> Result<bool, &'static str> {
+        let [from, to] = pair.instances;
+        let [here, there] = self.versions.each_ref().map(|of| of.side.scoped);
+        let (key, at) = ((from, node), (to, other));
+        let (of, nodes) = (Of::Form(node), [node, other]);
+        let column = cells.values.get(&key);
+        let column = column.filter(|column| column.active.contains(&true));
+        // Of a film or a sound the time since the last event (FILE-17), and nothing of what it shows.
+        if let (Role::Look { .. }, Some(column)) = (&here.roles[node], column) {
+            let at = self.moved(key, at);
+            self.to.values.insert(at, Rc::clone(column));
+            return Ok(true);
+        }
+        if let Role::Fade { value: old, .. } = here.roles[node] {
+            let Role::Fade {
+                value: new, time, ..
+            } = there.roles[other]
+            else {
+                unreachable!("an xfade")
             };
-            // Of a film or a sound the time since the last event (FILE-17), and nothing of what it shows.
-            if let Role::Look { .. } = here.roles[node] {
-                let at = self.moved((from, node), (to, other));
-                self.to.values.insert(at, column.clone());
-                continue;
+            // Without a `:time` it holds nothing.
+            if time.is_none() || !self.goes_on(pair, of, [old, new], other, None)? {
+                return Ok(false);
             }
-            self.same_types([node, other], pair.varied)?;
-            let at = self.moved((from, node), (to, other));
+            let mut entries = cells.fades[&key].clone();
+            for entry in &mut entries {
+                entry.value = self.refitted(pair, of, nodes, Cell::Unread, &entry.value, None)?;
+            }
+            let at = self.moved(key, at);
+            self.to.fades.insert(at, entries);
+            return Ok(true);
+        }
+        let column = column.map(|cell| &**cell);
+        if !self.goes_on(pair, of, nodes, other, column)? {
+            return Ok(false);
+        }
+        if let Some(column) = column {
+            self.keeps_its_size(pair, nodes.map(Of::Form), column)?;
+            let is_an_every = matches!(here.roles[node], Role::EveryWhen { .. });
             let anew = match is_an_every {
-                true => self.changed(pair, [(from, node), at], &column.active)?,
+                true => self.changed(pair, [key, at], &column.active)?,
                 false => None,
             };
             let cell = match there.roles[other] {
@@ -824,88 +988,33 @@ impl<'v, 'c> Swap<'v, 'c> {
                 Role::Stateful { .. } => Cell::Within,
                 _ => Cell::Unread,
             };
-            let column = self.refitted(pair, [node, other], cell, column, anew.as_deref())?;
-            self.to.values.insert(at, column);
-            if is_an_every {
-                self.keeps_time((from, node), at);
-            }
+            let column = self.refitted(pair, of, nodes, cell, column, anew.as_deref())?;
+            let at = self.moved(key, at);
+            self.to.values.insert(at, column.into());
             if let Some(anew) = anew {
-                self.moved((from, node), at);
+                self.moved(key, at);
                 self.to.forced.insert(at, anew);
             }
         }
-        // One whose value a `reset-when` took still knows what it has seen of its context (ENTER-08, ENTER-13), and one
-        // whose condition or body lacks a value how long that has been so (EVERY-07).
-        let mut without: BTreeSet<Key> = self.looking.range(range.clone()).copied().collect();
-        without.extend(cells.sums.range(range.clone()).map(|(&every, _)| every));
-        without.retain(|every| {
-            let value = cells.values.get(every);
-            value.is_none_or(|of| !of.active.contains(&true))
-        });
-        for every in without {
-            if let Some(other) = self.form(found, every.1)? {
-                self.keeps_time(every, (to, other));
-            }
-        }
-        for (&(_, node), counts) in cells.counts.range(range.clone()) {
-            if counts.iter().all(|&count| count == 0) {
-                continue;
-            }
-            if let Some(other) = self.form(found, node)? {
-                let at = self.moved((from, node), (to, other));
-                self.to.counts.insert(at, counts.clone());
-            }
-        }
-        for (&(_, node), held) in cells.retained.range(range.clone()) {
-            if let Some(other) = self.form(found, node)? {
-                self.same_types([node, other], pair.varied)?;
-                self.keeps_keys(held.entries.iter().flatten().map(|entry| &entry.key))?;
-                let mut held = held.clone();
-                held.values =
-                    self.refitted(pair, [node, other], Cell::Unread, &held.values, None)?;
-                let at = self.moved((from, node), (to, other));
-                self.to.retained.insert(at, held);
-            }
-        }
-        for (&(_, node), entries) in cells.fades.range(range) {
-            if !entries.iter().any(Fading::is_any) {
-                continue;
-            }
-            let Some(other) = self.form(found, node)? else {
-                continue;
-            };
-            let (
-                Role::Fade { value: old, .. },
-                &Role::Fade {
-                    value: new, time, ..
-                },
-            ) = (&here.roles[node], &there.roles[other])
-            else {
-                unreachable!("an xfade")
-            };
-            // Without a `:time` it holds nothing.
-            if time.is_none() {
-                self.lost = true;
-                continue;
-            }
-            self.same_type([*old, new], pair.varied)?;
-            let mut entries = entries.clone();
-            for entry in &mut entries {
-                entry.value =
-                    self.refitted(pair, [node, other], Cell::Unread, &entry.value, None)?;
-            }
-            let at = self.moved((from, node), (to, other));
-            self.to.fades.insert(at, entries);
-        }
-        Ok(())
-    }
-
-    /// An `every-when` goes to this place of the new version, with the time since its body has run.
-    fn keeps_time(&mut self, every: Key, at: Key) {
-        self.slower.insert(every, at);
-        if let Some(sums) = self.from.sums.get(&every) {
+        if let Some(sums) = cells.sums.get(&key) {
             self.to.sums.insert(at, sums.clone());
         }
+        if let Some(counts) = cells.counts.get(&key) {
+            let at = self.moved(key, at);
+            self.to.counts.insert(at, counts.clone());
+        }
+        if let Some(held) = cells.retained.get(&key) {
+            self.keeps_keys(held.entries.iter().flatten().map(|entry| &entry.key))?;
+            let mut held = held.clone();
+            held.values = self.refitted(pair, of, nodes, Cell::Unread, &held.values, None)?;
+            let at = self.moved(key, at);
+            self.to.retained.insert(at, held);
+        }
+        if self.looking.contains(&key) || matches!(here.roles[node], Role::EveryWhen { .. }) {
+            let goes = self.slower.entry(key).or_default();
+            goes.push((at, taken.to_vec()));
+        }
+        Ok(true)
     }
 
     /// The lanes in which the body of an `every-when` runs once although its condition may not hold: those
@@ -966,7 +1075,8 @@ impl<'v, 'c> Swap<'v, 'c> {
                 None => {
                     let form = found.bodies[OLD].places[place].around;
                     let form = form.expect("a branch stands in its form");
-                    self.lost |= self.holds_state(found.bodies[OLD].places[form].node);
+                    let form = found.bodies[OLD].places[form].node;
+                    self.loses_a_bit(pair.lying(), node, form)?;
                 }
             }
         }
@@ -1004,22 +1114,17 @@ impl<'v, 'c> Swap<'v, 'c> {
                 continue;
             }
             let side = self.versions[OLD].side;
-            let holds = |counts: &dyn Fn(usize) -> bool| {
-                counts(call) && cells.are_elements(callee)
-                    || cells.has(side, callee, &self.looking, counts)
-            };
-            if !holds(&|_| true) {
-                continue;
-            }
-            let loses = holds(&|form| self.holds_state(form));
+            let is_anything =
+                cells.are_elements(callee) || cells.has(side, callee, &self.looking, &|_| true);
             // A method has no state.
-            if self.is_of_a_method(call) {
+            if !is_anything || self.is_of_a_method(call) {
                 continue;
             }
             let Some(other) = found.call(call)? else {
-                self.lost |= loses;
+                self.loses_a_call(pair.lying(), call, callee)?;
                 continue;
             };
+
             let codes = match (&here.roles[call], &there.roles[other]) {
                 (Role::ForEach { .. }, Role::ForEach { .. }) => [call, other],
                 (Role::Call { defop: a, .. }, Role::Call { defop: b, .. }) => {
@@ -1027,21 +1132,25 @@ impl<'v, 'c> Swap<'v, 'c> {
                 }
                 // An element finds no body of an operator, nor the reverse.
                 _ => {
-                    self.lost |= loses;
+                    self.loses_a_call(pair.lying(), call, callee)?;
                     continue;
                 }
             };
+            let lies_there = [(OLD, call), (NEW, other)].map(|(side, node)| {
+                let loops = &self.versions[side].side.checked.lies_there.loops;
+                pair.there[side] || loops.contains(&node)
+            });
+            // SWAP-65: nothing takes over what lies on the GPU, where its pool is on the CPU now.
+            if lies_there == [true, false] {
+                self.loses_a_call(pair.lying(), call, callee)?;
+                continue;
+            }
             let codes = codes.map(Whose::Form);
             let at = self.moved((from, call), (to, other));
             let instance = self.to.instance(at);
             let place = found.bodies[NEW].place_of(other).ok_or(FAULT)?;
             let mut context = self.context(pair, found, place);
-            if let Some(elements) = cells.elements.get(&callee) {
-                self.keeps_keys(elements.iter().flatten().map(|element| &element.key))?;
-                if !self.looks && cells.are_untold(callee) && self.reads_elements(call, other) {
-                    return Err(NO_KERNEL);
-                }
-                self.to.elements.insert(instance, elements.clone());
+            if self.takes_the_elements([callee, instance], [call, other])? {
                 let first = |scoped: &Scoped, node: usize| match &scoped.roles[node] {
                     Role::ForEach { body, .. } => body[0],
                     _ => unreachable!("a for-each"),
@@ -1063,9 +1172,29 @@ impl<'v, 'c> Swap<'v, 'c> {
                     false => pair.varied,
                 },
                 context,
+                there: lies_there,
             });
         }
         Ok(())
+    }
+
+    /// The elements that this instance has, if it is one of a `for-each`, are now those of the other one.
+    fn takes_the_elements(
+        &mut self,
+        instances: [usize; 2],
+        loops: [usize; 2],
+    ) -> Result<bool, &'static str> {
+        let cells = self.from;
+        let Some(elements) = cells.elements.get(&instances[OLD]) else {
+            return Ok(false);
+        };
+        self.keeps_keys(elements.iter().flatten().map(|element| &element.key))?;
+        let is_untold = !self.looks && cells.are_untold(instances[OLD]);
+        if is_untold && self.reads_elements(loops[OLD], loops[NEW]) {
+            return Err(NO_KERNEL);
+        }
+        self.to.elements.insert(instances[NEW], elements.clone());
+        Ok(true)
     }
 
     /// The sequences in this pair (STEP-34).
@@ -1084,9 +1213,32 @@ impl<'v, 'c> Swap<'v, 'c> {
                 steps.push((step, of));
             }
         }
+        // An earlier swap can have brought something by its content to where the sequence does not stand.
+        let side = self.versions[OLD].side;
+        let mut inside: BTreeMap<usize, Vec<Key>> = BTreeMap::new();
+        for (step, callee) in cells.calls(from) {
+            if pair.codes[OLD] != Whose::Step(step)
+                && side.scoped.sequences.what(step).is_some()
+                && cells.has(side, callee, &self.looking, &|_| true)
+            {
+                let sequence = self.sequences[&step];
+                inside.entry(sequence).or_default().push((step, callee));
+                sequences.entry(sequence).or_default();
+            }
+        }
+        for (&(_, leaf), column) in cells.values.range(range_of(from)) {
+            if column.active.contains(&true) && self.versions[OLD].held.contains(&leaf) {
+                sequences.entry(self.sequence_around(leaf)).or_default();
+            }
+        }
         for (sequence, held) in sequences {
-            // Without a place all is lost that it holds.
+            let inside = inside.remove(&sequence).unwrap_or_default();
+            // Without a place all is lost that it holds: how it stands lies on the CPU.
             let Some(other) = self.form(found, sequence)? else {
+                if !held.is_empty() {
+                    self.lost = Firm::Yes;
+                }
+                self.loses_a_sequence(pair.lying(), sequence, &inside)?;
                 continue;
             };
             self.moved((from, sequence), (to, other));
@@ -1107,9 +1259,12 @@ impl<'v, 'c> Swap<'v, 'c> {
                 let found = self.found(between.codes);
                 self.names(&between, &found)?;
                 for &(step, of) in held.iter().filter(|(_, of)| of.iter().any(is_counted)) {
-                    if let Some(there) = self.form(&found, step)? {
-                        self.moved((from, step), (to, there));
-                        rounds.push((step, there, of));
+                    match self.form(&found, step)? {
+                        Some(there) => {
+                            self.moved((from, step), (to, there));
+                            rounds.push((step, there, of));
+                        }
+                        None => self.lost = Firm::Yes,
                     }
                 }
             }
@@ -1131,20 +1286,20 @@ impl<'v, 'c> Swap<'v, 'c> {
                 // The model finds the place of where it stands among those of all forms in that body.
                 self.found(codes).are_told()?;
             }
-            for &(step, of) in &held {
-                let stands = |of: &Standing| matches!(of, Standing::Since(_) | Standing::Lasting);
-                let Some(callee) = cells.called_at((from, step)) else {
+            for (step, callee) in inside {
+                let Some(there) = both.partner(step) else {
+                    // What the sequence holds there is lost with how it stands.
+                    self.loses_a_call(pair.lying(), step, callee)?;
                     continue;
                 };
-                if let Some(there) = both.partner(step)
-                    && of.iter().any(stands)
-                {
-                    self.moves.push([(from, step), (to, there)]);
-                    let instance = self.to.instance((to, there));
-                    todo.push(within([callee, instance], [step, there].map(Whose::Step)));
-                }
+                self.moves.push([(from, step), (to, there)]);
+                let instance = self.to.instance((to, there));
+                todo.push(within([callee, instance], [step, there].map(Whose::Step)));
             }
-            let lanes = held[0].1.len();
+            let Some((_, first)) = held.first() else {
+                continue;
+            };
+            let lanes = first.len();
             let mut anew = vec![false; lanes];
             let mut forgotten: BTreeMap<usize, Vec<bool>> = BTreeMap::new();
             // Where it goes on depends on the steps, not on the time in them, and is worked out once for all lanes that
@@ -1223,16 +1378,36 @@ impl<'v, 'c> Swap<'v, 'c> {
         Ok(())
     }
 
-    /// Whether this form of the old version has state or an `(entered?)`.
-    fn holds_state(&self, form: usize) -> bool {
-        let old = &self.versions[OLD];
-        let form = match old.side.scoped.roles[form] {
-            // That of a `became?` holds what its value does.
-            Role::Is { value, .. } => value,
-            _ => form,
-        };
-        let of_holes = self.reading.of_holes;
-        holds_state(old.side.scoped, &old.stateful, form, of_holes)
+    /// A sequence finds no place, nor does what it holds between its steps and in these, each with its instance.
+    fn loses_a_sequence(
+        &mut self,
+        lying: Lying,
+        sequence: usize,
+        steps: &[Key],
+    ) -> Result<(), &'static str> {
+        let nodes = sequence..self.versions[OLD].side.scoped.ends[sequence];
+        let cells = self.from;
+        let names = (lying.instance, nodes.start)..(lying.instance, nodes.end);
+        for (&(_, leaf), column) in cells.values.range(names) {
+            if column.active.contains(&true)
+                && self.versions[OLD].held.contains(&leaf)
+                && self.sequence_around(leaf) == sequence
+            {
+                self.loses(lying, Of::Name(self.named[&leaf]), Some(column))?;
+            }
+        }
+        for &(step, callee) in steps {
+            self.loses_a_call(lying, step, callee)?;
+        }
+        Ok(())
+    }
+
+    /// The innermost sequence around a node of the old version.
+    fn sequence_around(&self, node: usize) -> usize {
+        let side = self.versions[OLD].side;
+        let mut around = std::iter::successors(Some(node), |&node| side.tree.parent(node));
+        let is_one = |node: &usize| matches!(side.scoped.roles[*node], Role::Sequence(_));
+        around.find(is_one).expect("a sequence stands around")
     }
 
     fn is_of_a_method(&self, call: usize) -> bool {
@@ -1288,10 +1463,18 @@ impl<'v, 'c> Swap<'v, 'c> {
     /// What each `every-when` has seen of the entries of its context goes with both (ENTER-13).
     fn entries(&mut self) {
         for (&(context, every), seen) in &self.from.seen {
-            let to = self.contexts.get(&context).zip(self.slower.get(&every));
             // Where one of them finds no place, its own state is lost, too.
-            if let Some((&context, &every)) = to {
-                self.to.seen.insert((context, every), seen.clone());
+            let Some(&context) = self.contexts.get(&context) else {
+                continue;
+            };
+            for (every, taken) in self.slower.get(&every).into_iter().flatten() {
+                let to = self.to.seen.entry((context, *every));
+                let to = to.or_insert_with(|| vec![None; seen.len()]);
+                for (lane, (to, ran)) in to.iter_mut().zip(seen).enumerate() {
+                    if taken.get(lane) != Some(&true) {
+                        *to = ran.or(*to);
+                    }
+                }
             }
         }
     }
@@ -1385,7 +1568,9 @@ impl Cells {
                 || (self.counts.range(range.clone())).any(|(_, of)| of.iter().any(|&n| n > 0))
                 || (self.fades.range(range.clone())).any(|(_, of)| of.iter().any(Fading::is_any))
                 || self.retained.range(range.clone()).next().is_some()
+                || self.readbacks.range(range.clone()).next().is_some()
                 || looking.range(range.clone()).next().is_some()
+                || (self.sums.range(range.clone())).any(|(_, of)| of.iter().any(Option::is_some))
                 || (self.steps.range(range)).any(|(_, of)| of.iter().any(|&of| of != Standing::Not))
                 || bits.any(|(&(_, at), of)| of.iter().any(|bit| bit.known) && counts(form(at)))
             {

@@ -2,7 +2,8 @@
 //! were.
 
 use super::{Running, Session, Version};
-use crate::compute::{Roots, Side, carried, ended};
+use crate::compute::{Firm, Roots, Side, carried, ended};
+use crate::device;
 use crate::part::FAULT;
 use crate::port::{Owner, Reads};
 use crate::scope::Role;
@@ -67,7 +68,7 @@ impl Session {
         let sides = [from.side(), to.side()];
         self.post.fits(sides)?;
         let mut session = Session::begin(to, self.number, self.now(), true)?;
-        let (mut lost, mut doubtful) = (false, false);
+        let mut lost = Firm::No;
         for before in &self.running {
             let mut islands = session.running.iter_mut();
             let Some(island) = islands.find(|island| island.name == before.name) else {
@@ -75,9 +76,7 @@ impl Session {
                     unreachable!("every version has main")
                 };
                 let node = from.scoped.outside.islands[index].node;
-                let is_lost = ended(sides[0], node, &before.cells, false);
-                doubtful |= !is_lost && ended(sides[0], node, &before.cells, true);
-                lost |= is_lost;
+                lost = lost.max(ended(sides[0], node, &before.cells));
                 continue;
             };
             // To the model an island that goes on over a restart has computed a tick.
@@ -92,8 +91,7 @@ impl Session {
             });
             let of_island = carried(sides, roots, &before.cells, before.exact)?;
             (island.cells, island.ticks) = (of_island.cells, before.ticks);
-            lost |= of_island.lost;
-            doubtful |= of_island.doubtful;
+            lost = lost.max(of_island.lost);
         }
         // The model remembers in which tick of its old clock a message reaches an island.
         session.read_by.clone_from(&self.read_by);
@@ -110,18 +108,26 @@ impl Session {
         if to.reads_messages() && session.running.iter().any(by_another) {
             return Err(FAULT);
         }
-        if !confirm && lost {
-            return Ok(None);
-        }
-        // The model takes a `prev` over a hole for state, and so it sees a loss.
-        if !confirm && doubtful {
-            return Err(FAULT);
+        match lost {
+            _ if confirm => {}
+            Firm::Yes => return Ok(None),
+            Firm::Disputed => return Err(FAULT),
+            Firm::No => {}
         }
         let islands: Vec<Reads> = session.running.iter().map(Running::reads).collect();
         session.post.take_over(&self.post, sides, &islands)?;
         session.show.take_over(&self.show, [from, to])?;
         session.lights = self.lights.clone();
-        session.sounds = self.sounds.of_another_version();
+        session.sounds = match from.says_the_same(to) {
+            true => self.sounds.clone(),
+            false => {
+                let devices = to.scoped.outside.sources.devices.iter();
+                let devices = devices.zip(device::stay(sides)?);
+                let stay = devices.filter(|(of, last)| of.is_a_source() && last.is_some());
+                let stay: Vec<&str> = stay.map(|(of, _)| of.name.as_str()).collect();
+                self.sounds.of_another_version(&stay)
+            }
+        };
         Ok(Some(session))
     }
 }

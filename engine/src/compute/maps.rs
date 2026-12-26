@@ -8,7 +8,7 @@ use super::Walk;
 use super::cells::Key;
 use super::collections::Loop;
 use super::lists::Asking;
-use crate::column::{Column, Data, Lists, Piece};
+use crate::column::{Column, Data, Lists, Mask, Piece};
 use crate::library::Generic;
 
 impl Walk<'_, '_, '_> {
@@ -17,7 +17,7 @@ impl Walk<'_, '_, '_> {
         &mut self,
         instance: usize,
         items: &[usize],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         self.more_elements(lanes_of(&active).count() * items.len())?;
         for &item in items {
@@ -45,7 +45,7 @@ impl Walk<'_, '_, '_> {
         at: Key,
         of: Generic,
         args: &[usize],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let (instance, _) = at;
         let data = |arg: usize| self.computed((instance, arg)).data.clone();
@@ -83,7 +83,7 @@ impl Walk<'_, '_, '_> {
         of: Generic,
         entries: Lists,
         rest: &[Data],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let one_side = |side: usize| match sides_of(&entries) {
             Some(sides) => Lists {
@@ -165,7 +165,7 @@ impl Walk<'_, '_, '_> {
     }
 
     /// `(from-entries ps)` (DATA-43).
-    fn map_from(&mut self, pairs: &Lists, active: Vec<bool>) -> Result<Column, &'static str> {
+    fn map_from(&mut self, pairs: &Lists, active: Mask) -> Result<Column, &'static str> {
         let length = |(lane, &on): (usize, &bool)| if on { pairs.length(lane) } else { 0 };
         let lengths: Vec<usize> = active.iter().enumerate().map(length).collect();
         let count = lengths.iter().fold(0usize, |all, &n| all.saturating_add(n));
@@ -232,7 +232,7 @@ impl Walk<'_, '_, '_> {
         &mut self,
         mut lengths: Vec<usize>,
         [keys, values]: [Data; 2],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let count: usize = lengths.iter().sum();
         if count == 0 {

@@ -16,7 +16,7 @@ use super::lifted::{common_size, one_of, texels_of};
 use super::{Task, Walk, blocks, port};
 use crate::Size;
 use crate::check::NON_FINITE;
-use crate::column::{Away, Column, Data, Extent, LOST, Raster, TexelPlace};
+use crate::column::{Away, Column, Data, Extent, LOST, Mask, Raster, TexelPlace};
 use crate::kernel::{By, Computed, Field, Kept, Outside, Refusal};
 use crate::library::Vector;
 use crate::part::FAULT;
@@ -35,7 +35,7 @@ impl Walk<'_, '_, '_> {
         &self,
         instance: usize,
         sides: &[usize],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let columns = sides.iter().map(|&side| self.computed((instance, side)));
         let columns: Vec<&Data> = columns.map(|column| &column.data).collect();
@@ -225,10 +225,10 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Result<bool, &'static str> {
         if let Some(mut current) = generated.current.take() {
             if current.lanes > 0 {
-                let lanes = vec![true; current.lanes];
+                let lanes: Mask = vec![true; current.lanes].into();
                 // The model does not see that something can fail in a function that the delegate gets as a value, or that
                 // a hole stands there (GPU-18, GPU-20).
-                if !self.has(self.result_of(self.called[&at]), &lanes) {
+                if !self.has(self.result_of(self.inner(at)), &lanes) {
                     return Err(FAULT);
                 }
                 let part = self.compute_called(at, lanes).data;
@@ -655,7 +655,7 @@ impl<'t> Walk<'t, '_, '_> {
             return Ok(false);
         };
         let lane = current.lane;
-        let (callee, node) = self.result_of(self.called[&at]);
+        let (callee, node) = self.result_of(self.inner(at));
         let lacks = self.frames[&callee].lacks(node).into_iter().flatten();
         let Some(first) = lacks.flatten().next().cloned() else {
             return Ok(false);
@@ -676,10 +676,10 @@ impl<'t> Walk<'t, '_, '_> {
             return Some(generated.outside.clone());
         }
         let current = generated.current.as_ref()?;
-        Some(self.tasks_of(self.called[&at], &vec![true; current.lanes]))
+        Some(self.tasks_of(self.inner(at), &vec![true; current.lanes].into()))
     }
 
-    pub(super) fn compute_generate(&self, at: Key, active: Vec<bool>) -> Column {
+    pub(super) fn compute_generate(&self, at: Key, active: Mask) -> Column {
         let rasters = self.generated[&at].rasters.iter().cloned();
         let rasters = rasters
             .map(|raster| raster.unwrap_or_else(Raster::none))
@@ -692,7 +692,7 @@ impl<'t> Walk<'t, '_, '_> {
         &mut self,
         instance: usize,
         [size, value]: [usize; 2],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         self.enough_memory((instance, size), &active)?;
         let Data::Size(sizes) = self.computed((instance, size)).data.clone() else {
@@ -713,7 +713,7 @@ impl<'t> Walk<'t, '_, '_> {
         Ok(Column::new(Data::Raster(rasters), active))
     }
 
-    pub(super) fn compute_size_of(&self, raster: Key, active: Vec<bool>) -> Column {
+    pub(super) fn compute_size_of(&self, raster: Key, active: Mask) -> Column {
         let Data::Raster(rasters) = &self.computed(raster).data else {
             unreachable!("the checker gives size-of a raster")
         };

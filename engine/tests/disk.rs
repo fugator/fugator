@@ -648,10 +648,10 @@ fn a_swap_opens_what_is_new() {
             }
         }
     });
-    // What comes with a tick is there in the next one (FILE-65).
+    // The first tick of a version sees what stands in a file that it brings (MEDIA-02).
     let script = |text: &str, lines: &str| rehearsed(&format!("{text}{lines}"), 2);
     let first = script(&before, "\n;; @ 0 a 1");
-    let second = script(&after, "\n;; @ 0 a 1\n;; @ 1 b 2");
+    let second = script(&after, "\n;; @ 0 a 1\n;; @ 0 b 2");
     let mut as_scripted = [first, second].concat();
     as_scripted.dedup();
     assert_eq!(values(&told), as_scripted);
@@ -829,8 +829,8 @@ fn a_source_that_is_read_anew_hears_nothing_of_the_file_before() {
     let [before, after] = ["1.json", "2.json"].map(|name| reads(name, "Int", "0"));
     let late = vec![content("x", "7.json"), Incoming::Gone("x".to_string())];
     let script = |text: &str, line: &str| rehearsed(&format!("{text}\n;; @ {line}"), 2);
-    // What comes with a tick is there in the next one.
-    let as_scripted = [script(&before, "0 x 1"), script(&after, "1 x 2")];
+    // The first tick of a version sees what stands in the file that it reads (MEDIA-02).
+    let as_scripted = [script(&before, "0 x 1"), script(&after, "0 x 2")];
     assert_eq!(moved([&before, &after], late), as_scripted.concat());
 }
 

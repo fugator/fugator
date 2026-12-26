@@ -18,7 +18,7 @@ use super::{NEW, OLD};
 use crate::read::Bracket;
 
 /// The reason to stop where the ways lead to different pairs: no rule says whether a literal is of structure.
-const STRUCTURE: &str = "structure";
+pub(super) const STRUCTURE: &str = "structure";
 
 /// The reason to stop at more ways than these, and over how many nodes they go together.
 const WAYS: &str = "more ways to compare two versions than the engine tries";
@@ -355,15 +355,8 @@ impl Alike<'_, '_> {
 
     /// The word of the type of a literal.
     fn type_of(&mut self, side: usize, node: usize) -> u32 {
-        let side = self.versions[side].side;
-        let text = side.tree.leaf(node).expect("a literal");
-        // No text of a program has a space before it.
-        self.codes.word(match crate::leaf::kind(text) {
-            crate::leaf::Kind::Number if side.checked.typed.floats[node] => " Float",
-            crate::leaf::Kind::Number => " Int",
-            crate::leaf::Kind::String => " String",
-            _ => " Bool",
-        })
+        let word = self.versions[side].side.type_of_a_literal(node);
+        self.codes.word(word)
     }
 
     /// The literals in these forms, by the ones they count together with.

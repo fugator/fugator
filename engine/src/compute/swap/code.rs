@@ -147,6 +147,29 @@ impl Codes {
         }
     }
 
+    /// The code of the expression of a cell, with a gap for each literal and one word for each of its `own` uses, whatever
+    /// field path stands behind it (SWAP-60, SWAP-61).
+    pub(super) fn of_content(
+        &mut self,
+        side: Side<'_>,
+        code: &Code,
+        node: usize,
+        own: &HashSet<usize>,
+    ) -> u32 {
+        let nodes = node..side.scoped.ends[node];
+        // No text of a program has a space before it.
+        let words = own.iter().filter(|used| nodes.contains(used));
+        let words: HashMap<usize, u32> = words
+            .map(|&used| {
+                let word = format!(" own.{}", side.tree.fields(used));
+                (used, self.word(&word))
+            })
+            .collect();
+        let leaf = |id: usize| words.get(&id).copied().unwrap_or(code.masked[id]);
+        let of = self.within(side, &code.signs, nodes.clone(), leaf, |_| None);
+        self.of_a_form(side, node, |id| of[id - nodes.start])
+    }
+
     /// The codes of these forms, in their order, with this for each literal in them; what stands in `steps` counts as
     /// it is written.
     pub(super) fn of_forms(
@@ -199,6 +222,18 @@ impl<'v> Side<'v> {
     /// Whether it is the `n` of an `every`, where its `pulse-every` stands.
     pub(super) fn is_a_beat(&self, node: usize) -> bool {
         matches!(self.scoped.roles[node], Role::Pulse { .. }) && self.tree.leaf(node).is_some()
+    }
+
+    /// The type of the literal at this node.
+    pub(super) fn type_of_a_literal(&self, node: usize) -> &'static str {
+        let text = self.tree.leaf(node).expect("a literal");
+        // No text of a program has a space before it.
+        match leaf::kind(text) {
+            Kind::Number if self.checked.typed.floats[node] => " Float",
+            Kind::Number => " Int",
+            Kind::String => " String",
+            _ => " Bool",
+        }
     }
 
     /// Whether a number, a text, `true` or `false` stands there.

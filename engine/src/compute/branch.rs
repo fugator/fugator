@@ -4,7 +4,7 @@
 
 use super::cells::{Branch, Key};
 use super::{Task, Walk, add};
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Mask};
 
 impl Walk<'_, '_, '_> {
     /// Once the condition is computed, the bits of the branches are set, and which lanes enter
@@ -89,7 +89,7 @@ impl Walk<'_, '_, '_> {
         (instance, _): Key,
         condition: usize,
         branches: [usize; 2],
-        active: &[bool],
+        active: &Mask,
     ) -> Vec<Task> {
         let Some(taken) = self.taken((instance, condition), active) else {
             return Task::each(instance, [condition], active);

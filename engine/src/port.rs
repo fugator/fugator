@@ -24,6 +24,7 @@ use crate::device::{self, CONTENT, Declaration, Sink, Sounding};
 use crate::effect::Goal;
 use crate::island::{Clock, Island};
 use crate::kernel::{Blocks, By};
+use crate::late::Stands;
 use crate::medium::{Medium, Pictures};
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
@@ -478,7 +479,7 @@ struct Opened {
     there: bool,
     /// Since when it stands in the program (DEVICE-48).
     since: i128,
-    /// What stood in the file of a source when the run began.
+    /// What stood in the file of a source then.
     loaded: Option<Value>,
 }
 
@@ -494,6 +495,8 @@ pub(crate) struct Post {
     pub(crate) store: Store,
     /// The pictures that the ticks have shown last.
     pub(crate) pictures: RefCell<Pictures>,
+    /// Which of them were not there in this tick of `show`.
+    pub(crate) stands: RefCell<Stands>,
     /// How the wall clock is set, once something has set it.
     pub(crate) clock: Option<Setting>,
     /// The events that found no place in the program at a swap and may in one to come, as none is lost, by the
@@ -530,6 +533,7 @@ impl Post {
             opened: opened.collect(),
             store: Store::default(),
             pictures: RefCell::default(),
+            stands: RefCell::default(),
             clock: None,
             gone: HashMap::new(),
             asked: RefCell::default(),
@@ -721,6 +725,7 @@ impl Post {
                 continue;
             }
             // Here the model does not say what the type is, or not that it is another one.
+            let types = types.filter(|&types| !compute::is_one_open(sides, types));
             match types.map(|types| compute::same_type(sides, types, false)) {
                 Some(same) if from.events == to.events => match same? {
                     true => {}
@@ -749,7 +754,7 @@ impl Post {
         }
         let [here, there] = [old, new].map(|side| &side.scoped.outside);
         self.store = before.store.clone();
-        self.clock = before.clock.clone();
+        self.clock.clone_from(&before.clock);
         self.gone = before.gone.clone();
         for (to, output) in there.outputs.iter().enumerate() {
             let name = (there.name_of(output.owner).to_string(), output.name.clone());
@@ -1114,9 +1119,10 @@ impl Turn<'_> {
             self.post.letters[output].iter().rev().find(arrived)
         };
         let now = self.clock.time(self.k);
-        // What was there when the run began, the source has read then (FILE-70, FILE-71).
+        // What was there when the run began, or with the swap that brought it, the source has read then (FILE-70, FILE-71,
+        // MEDIA-02).
         let heard = last(of.heard).map(|letter| now - letter.sent);
-        let heard = heard.or(loaded.as_ref().map(|_| now));
+        let heard = heard.or(loaded.as_ref().map(|_| now - since));
         Ok(match status {
             Status::Ok => {
                 let is_there = last(of.there).map_or(there, |l| l.value == Value::Bool(true));
@@ -1166,6 +1172,7 @@ fn a_message_for_a_version_to_come_takes_no_room() {
         opened: Vec::new(),
         store: Store::default(),
         pictures: RefCell::default(),
+        stands: RefCell::default(),
         gone: HashMap::new(),
         asked: RefCell::default(),
         latest: 0,

@@ -58,6 +58,15 @@ impl Version<'_> {
             .map(|node| &node.item)
             .eq(those.map(|node| &node.item))
     }
+
+    /// Whether it says the same, also where one of the two writes a chain with `|>`: a swap from one to the other
+    /// changes nothing (ZS-26), and each node has the same number in both.
+    fn says_the_same(&self, other: &Version<'_>) -> bool {
+        let (these, those) = (self.tree.nodes().iter(), other.tree.nodes().iter());
+        these
+            .map(|node| &node.item)
+            .eq(those.map(|node| &node.item))
+    }
 }
 
 /// One island in a run, `main` among them; `show` is a [`Show`].

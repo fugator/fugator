@@ -9,7 +9,7 @@ use super::collections::has_room;
 use super::kernel::fields_of;
 use super::raster::{field_of_a_place, vector_of_a_place};
 use super::{Task, Walk};
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Mask};
 use crate::kernel::Field;
 use std::borrow::Cow;
 
@@ -36,7 +36,7 @@ impl Walk<'_, '_, '_> {
         &self,
         (instance, id): Key,
         used: usize,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let expression = self.expression(used);
         let (owner, lanes) = self.owner(instance, expression);
@@ -100,16 +100,13 @@ impl Walk<'_, '_, '_> {
         self.has(there.at, &there.active)
     }
 
-    pub(super) fn needs_of_a_body(
-        &self,
-        instance: usize,
-        bound: &[usize],
-        body: &[usize],
-        active: &[bool],
-    ) -> Vec<Task> {
+    pub(super) fn needs_of_a_body<'n>(
+        &'n self,
+        bound: &'n [usize],
+        body: &'n [usize],
+    ) -> impl Iterator<Item = usize> + 'n {
         let eager = bound.iter().filter(|&&k| self.scoped.eager[k]);
-        let nodes = eager.chain(body).copied();
-        Task::each(instance, nodes, active)
+        eager.chain(body).copied()
     }
 
     /// The value of the last expression. The cell of a name runs with its `let` (PREV-03,
@@ -127,10 +124,8 @@ impl Walk<'_, '_, '_> {
     /// Writes down what the names of these bindings hold once the tick has ended.
     pub(super) fn write_bound(&mut self, instance: usize, bound: &[usize]) {
         for &expression in bound {
-            let name = self.scoped.cell_of(expression);
-            // Without a value the cell keeps the one it has (FAIL-07).
-            if let (Some(name), Some(written)) = (name, self.column((instance, expression))) {
-                self.written.push(((instance, name), written.clone()));
+            if let Some(name) = self.scoped.cell_of(expression) {
+                self.write_the_value((instance, name), (instance, expression));
             }
         }
     }

@@ -15,6 +15,7 @@ use super::loose::Loose;
 use crate::calls::{self, LARGE};
 use crate::effect::Goal;
 use crate::hints;
+use crate::leaf;
 use crate::library::Generic;
 use crate::part::FAULT;
 use crate::read::is_of_a_try;
@@ -254,7 +255,11 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         let (tree, scoped) = (self.checker.tree, self.checker.scoped);
         let used = match target {
             Target::Expression(of) => return Some((of, CELL)),
-            Target::Unsaid(_) => return None,
+            // The model gives one over a hole a cell, against HOLE-04.
+            Target::Unsaid(of) => {
+                let is_a_hole = tree.leaf(of).map(leaf::kind) == Some(leaf::Kind::Blank);
+                return is_a_hole.then_some((of, WRONG));
+            }
             Target::Name(used) => used,
         };
         let binding = scoped.uses[used].binding;

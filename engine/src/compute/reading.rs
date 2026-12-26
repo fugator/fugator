@@ -14,7 +14,7 @@ use super::collections::{aggregate, aggregate_of_vectors};
 use super::lifted::Texel;
 use crate::check::NON_FINITE;
 use crate::collection::Operation;
-use crate::column::{Column, Data, Raster};
+use crate::column::{Column, Data, Mask, Raster};
 use crate::half::in_format;
 use crate::library::{Generic, Vector};
 use crate::reading::{Edge, Filter, Reading, between, mixed, texel, under};
@@ -86,7 +86,7 @@ impl Walk<'_, '_, '_> {
         instance: usize,
         of: Vector,
         parts: &[usize],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         if let Some(rasters) = self.over_rasters(&Texel::Vector(of), (instance, parts), &active)? {
             return Ok(rasters);
@@ -101,7 +101,7 @@ impl Walk<'_, '_, '_> {
         instance: usize,
         [raster, place]: [usize; 2],
         how: Reading,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let texels = match how.filter {
             Filter::None | Filter::Nearest => 1,
@@ -166,7 +166,7 @@ impl Walk<'_, '_, '_> {
         id: usize,
         of: Operation,
         rasters: &[Raster],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let mut values: Vec<Option<Data>> = vec![None; active.len()];
         for lane in (0..active.len()).filter(|&lane| active[lane]) {
@@ -209,7 +209,7 @@ impl Walk<'_, '_, '_> {
 }
 
 /// The vector of these components, or of this one number for all of them, in each lane.
-pub(super) fn vector(of: Vector, parts: &[&Column], active: Vec<bool>) -> Column {
+pub(super) fn vector(of: Vector, parts: &[&Column], active: Mask) -> Column {
     let components = parts.iter().flat_map(|part| match &part.data {
         Data::Record(_) => part.data.fields().to_vec(),
         number => vec![number.clone()],

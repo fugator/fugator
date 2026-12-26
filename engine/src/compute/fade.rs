@@ -12,7 +12,7 @@ use super::mixing::Portion;
 use super::operators::zip;
 use super::{Task, Walk, add, both};
 use crate::check::NON_FINITE;
-use crate::column::{Column, Data, Raster};
+use crate::column::{Column, Data, Mask, Raster};
 use crate::part::FAULT;
 use crate::{Lack, time};
 
@@ -154,7 +154,10 @@ impl Walk<'_, '_, '_> {
                 return Err(NON_FINITE);
             }
             for fading in &mut held {
-                let (has, weight) = (&mut fading.value.active[lane], &mut fading.weight[lane]);
+                let (has, weight) = (
+                    &mut fading.value.lanes_mut()[lane],
+                    &mut fading.weight[lane],
+                );
                 let before = if *has { *weight } else { 0.0 };
                 if fading.case == of[lane] {
                     *weight = (before + step).min(1.0);
@@ -202,7 +205,7 @@ impl Walk<'_, '_, '_> {
         &self,
         at: Key,
         (value, time): (usize, Option<usize>),
-        active: &[bool],
+        active: &Mask,
     ) -> Vec<Task> {
         let (instance, _) = at;
         if !self.has_begun(at, active) {
@@ -248,7 +251,7 @@ impl Walk<'_, '_, '_> {
     pub(super) fn compute_fade(
         &mut self,
         at: Key,
-        mut active: Vec<bool>,
+        mut active: Mask,
     ) -> Result<Column, &'static str> {
         let (instance, _) = at;
         let lanes = active.len();
@@ -261,9 +264,8 @@ impl Walk<'_, '_, '_> {
         }
         if let Some(lost) = self.lost.get(&at) {
             let lost = both(lost, &active);
-            for lane in 0..lanes {
-                active[lane] &= !lost[lane];
-            }
+            let kept = active.iter().zip(&lost);
+            active = kept.map(|(&on, &lost)| on && !lost).collect();
             let none = self.fails(&lost, &Lack::hole());
             if !active.contains(&true) {
                 return Ok(none);

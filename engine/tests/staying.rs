@@ -314,6 +314,39 @@ fn only_what_the_cpu_reads_comes_there() {
     }
 }
 
+/// INCR-06: a raster that reads nothing new stands there, too, and no kernel runs for it.
+#[test]
+fn a_raster_that_reads_nothing_new_is_computed_once() {
+    let ticks = 6;
+    for (of, kept) in [
+        ("(generate (vox 3 2 1) (fn [p] p.uvw.x))", 1),
+        ("(generate (vox 3 2 1) (fn [p] (* late p.uvw.x)))", 2),
+        ("(generate (vox 3 2 1) (fn [p] (+ (texel r p.px) late)))", 3),
+        (
+            "(generate (vox 3 2 1) (fn [p] (* (float n) p.uvw.x)))",
+            ticks,
+        ),
+        (
+            "(for-each [x [1.0 2.0]] (generate (vox 3 2 1) (fn [p] (* x late))))",
+            4,
+        ),
+    ] {
+        let text = format!(
+            "(let [n (+ (prev n 0) 1) late (if (< n 4) 1.0 2.0) \
+             r (generate (vox 3 2 1) (fn [p] (float p.px.y)))] {of})"
+        );
+        let program = Program::new(&text);
+        let recording = Recording::ticks(ticks);
+        let mut device = Keeps::default();
+        assert_eq!(
+            shown(&run_on(&program, &recording, &mut device)),
+            shown(&run(&program, &recording)),
+            "{text}"
+        );
+        assert_eq!(device.counts.kept.get(), kept, "{text}");
+    }
+}
+
 /// GPU-09: where the device goes before the CPU has read what it needs, the program stops, and no texel is
 /// made up.
 #[test]

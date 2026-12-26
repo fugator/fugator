@@ -3,8 +3,8 @@
 //! what was told, and gives what was asked for.
 
 use std::collections::VecDeque;
-
 use std::panic::catch_unwind;
+use std::path::PathBuf;
 
 use egui::{Align, Color32, CursorIcon, Event, Frame, Key, Layout, Rect, RichText, Ui, Vec2};
 use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told};
@@ -197,6 +197,11 @@ impl Desk {
         &self.name
     }
 
+    /// Where one puts the nodes of its graph is kept in this file.
+    pub fn keeps_places_in(&mut self, file: PathBuf) {
+        self.sheet.keeps_in(file);
+    }
+
     /// Its graph, as it stands there.
     pub fn sheet(&self) -> &Sheet {
         &self.sheet
@@ -232,7 +237,8 @@ impl Desk {
                 self.devices.clear();
                 (self.problem, self.kept, self.refused) = (None, None, None);
                 self.has_ended = false;
-                self.has(project);
+                self.sheet.begins(project.clone());
+                self.has(&project);
             }
             News::Ended(problem) => {
                 // Nobody judges what was still on its way, and no other version plays on.
@@ -266,7 +272,8 @@ impl Desk {
                 findings, project, ..
             } => {
                 (self.findings, self.kept, self.refused) = (findings, None, None);
-                self.has(project);
+                self.has(&project);
+                self.sheet.has(project);
             }
             Told::Kept { reason, findings } => {
                 (self.findings, self.kept) = (findings, Some(reason));
@@ -298,11 +305,10 @@ impl Desk {
 
     /// This program performs from now on. Where the engine took a fader to, it stands on, if a Control of its name
     /// is still there (SRC-16, ZS-26), and what is half typed stays, too.
-    fn has(&mut self, project: Project) {
+    fn has(&mut self, project: &Project) {
         let (text, size) = (project.text(), self.size);
         // What breaks down in here breaks down in the performance, too, which says so.
         let movable = catch_unwind(|| Movable::of(&Program { text, size }));
-        self.sheet.has(project);
         let movable = movable.ok().flatten().unwrap_or_default();
         let mut before = std::mem::take(&mut self.faders);
         let faders = movable.controls.into_iter().map(|control| {

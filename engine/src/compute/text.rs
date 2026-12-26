@@ -4,10 +4,11 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use super::Walk;
-use crate::civil::{self, Civil, Zone};
-use crate::column::{Column, Data, Lists};
+use crate::civil::{self, Civil};
+use crate::column::{Column, Data, Lists, Mask};
 use crate::module;
 use crate::text::{self, Part, Place, Text};
+use crate::zone::{self, Zone};
 
 /// How long the text of an `Int`, a `Float` and a `Bool` is at most.
 const LONGEST_INT: usize = 11;
@@ -25,7 +26,7 @@ impl Walk<'_, '_, '_> {
         instance: usize,
         of: Text,
         nodes: &[usize],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         // Events are read like a list of them.
         let first = (instance, nodes[0]);
@@ -52,7 +53,7 @@ impl Walk<'_, '_, '_> {
         let zone = self.zone_for(&args, &active)?;
         let data = match of {
             Text::Str => strings(&active, |lane| {
-                Ok(args.iter().map(|of| text_of(of, lane, &zone)).collect())
+                Ok(args.iter().map(|of| text_of(of, lane, zone)).collect())
             })?,
             Text::Upper => strings(&active, |lane| text::upper(first(lane)))?,
             Text::Lower => strings(&active, |lane| text::lower(first(lane)))?,
@@ -66,7 +67,7 @@ impl Walk<'_, '_, '_> {
                 };
                 strings(&active, |lane| {
                     let (of, begin, length) = lists.piece(lane);
-                    let texts = (begin..begin + length).map(|k| text_of(of, k, &zone));
+                    let texts = (begin..begin + length).map(|k| text_of(of, k, zone));
                     Ok(texts.collect::<Vec<_>>().join(string(1, lane)))
                 })?
             }
@@ -94,11 +95,11 @@ impl Walk<'_, '_, '_> {
     }
 
     /// The time zone of the computer, where the text of one of these rests on it.
-    fn zone_for(&self, args: &[&Data], active: &[bool]) -> Result<Zone, &'static str> {
+    fn zone_for(&self, args: &[&Data], active: &[bool]) -> Result<&Zone, &'static str> {
         let is_one = |of: &&Data| matches!(of, Data::Civil(Civil::WallTime, _));
         match args.iter().any(is_one) {
             true => self.zone(active),
-            false => Ok(Zone::utc()),
+            false => Ok(&zone::UTC),
         }
     }
 
@@ -107,7 +108,7 @@ impl Walk<'_, '_, '_> {
         &self,
         of: &[Option<T>],
         data: impl Fn(Vec<T>) -> Data,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Column {
         let numbers = data(of.iter().map(|of| of.unwrap_or_default()).collect());
         let one = of.iter().enumerate().map(|(lane, of)| of.map(|_| lane));
@@ -120,7 +121,7 @@ impl Walk<'_, '_, '_> {
         instance: usize,
         parts: &[Part],
         nodes: &[usize],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let args = nodes.iter().map(|&k| &self.computed((instance, k)).data);
         let read = length_of_texts(&args.collect::<Vec<_>>(), &active);
@@ -133,7 +134,7 @@ impl Walk<'_, '_, '_> {
             let mut next = || *args.next().expect("the checker counts the arguments");
             let texts = parts.iter().map(|part| match part {
                 Part::Written(text) => text.into(),
-                Part::Place(Place::Text) => text_of(next(), lane, &zone),
+                Part::Place(Place::Text) => text_of(next(), lane, zone),
                 Part::Place(Place::Rounded(places)) => match next() {
                     Data::Float(x) => text::rounded(x[lane], *places).into(),
                     _ => unreachable!("the checker gives a Float"),
@@ -179,7 +180,7 @@ fn length_of(of: &Data, lane: usize) -> usize {
         Data::Float(_) => LONGEST_FLOAT,
         Data::Bool(_) => LONGEST_BOOL,
         Data::Civil(..) => LONGEST_TIME,
-        _ => text_of(of, lane, &Zone::utc()).len(),
+        _ => text_of(of, lane, &zone::UTC).len(),
     }
 }
 

@@ -5,14 +5,14 @@ use super::Walk;
 use super::cells::Key;
 use super::collections::count;
 use super::maps::lanes_of;
-use crate::column::{Column, Data, Lists, Piece};
+use crate::column::{Column, Data, Lists, Mask, Piece};
 use crate::library::{Generic, NONE, OK};
 use crate::reading::Edge;
 use std::collections::HashSet;
 
 impl Walk<'_, '_, '_> {
     /// `(is-none o)` (DATA-33).
-    pub(super) fn compute_is_none(&self, option: Key, active: Vec<bool>) -> Column {
+    pub(super) fn compute_is_none(&self, option: Key, active: Mask) -> Column {
         let (cases, _) = self.computed(option).data.payload(NONE);
         let is_none = cases.iter().map(|&case| case == NONE).collect();
         Column::new(Data::Bool(is_none), active)
@@ -65,12 +65,11 @@ impl Walk<'_, '_, '_> {
             }
             (Generic::At(edge), &[at, ..]) => {
                 let places = self.places_in(&lists, (instance, at), edge);
-                self.options(&lists.of, places, active.to_vec()).data
+                self.options(&lists.of, places, active.into()).data
             }
             (Generic::AtOrFail, &[at]) => {
                 let places = self.places_in(&lists, (instance, at), None);
-                self.or_fails("at!", &lists.of, &places, active.to_vec())
-                    .data
+                self.or_fails("at!", &lists.of, &places, active.into()).data
             }
             (Generic::Oks, []) => {
                 let (mut lengths, elements) = self.elements_of(&lists, active)?;

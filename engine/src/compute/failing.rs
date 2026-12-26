@@ -8,7 +8,7 @@ use super::lacking::Lacks;
 use super::maps::lanes_of;
 use super::{Task, Walk};
 use crate::Lack;
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Mask};
 use crate::library::{BuiltIn, ERR, NONE, OK, SOME};
 
 impl Walk<'_, '_, '_> {
@@ -29,7 +29,7 @@ impl Walk<'_, '_, '_> {
     }
 
     /// `(catch e)`: in each lane `Ok` with the value of the expression, or `Err` with why it has none (FAIL-21).
-    pub(super) fn compute_catch(&self, caught: Key, active: Vec<bool>) -> Column {
+    pub(super) fn compute_catch(&self, caught: Key, active: Mask) -> Column {
         let why: Lacks = (0..active.len())
             .map(|lane| active[lane].then(|| self.lack(caught, lane)).flatten())
             .collect();
@@ -68,16 +68,16 @@ impl Walk<'_, '_, '_> {
         name: &str,
         elements: &Data,
         one: &[Option<usize>],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Column {
-        let lost = one.iter().zip(&active);
+        let lost = one.iter().zip(&*active);
         let lost: Vec<bool> = lost.map(|(one, &on)| on && one.is_none()).collect();
         let none = self.fails(&lost, &Lack::of(name));
         let Some(any) = lanes_of(&active).find_map(|lane| one[lane]) else {
             return none;
         };
         // What a lane has that does not compute has no meaning.
-        let of_each = one.iter().zip(&active);
+        let of_each = one.iter().zip(&*active);
         let of_each = of_each.map(|(one, &on)| one.filter(|_| on).unwrap_or(any));
         Column::new(elements.pick(&of_each.collect::<Vec<_>>()), active)
     }
@@ -88,7 +88,7 @@ impl Walk<'_, '_, '_> {
         &mut self,
         at: Key,
         [first, function]: [usize; 2],
-        active: &[bool],
+        active: &Mask,
     ) -> Result<bool, &'static str> {
         let (instance, _) = at;
         let (first, function) = ((instance, first), (instance, function));
@@ -105,12 +105,7 @@ impl Walk<'_, '_, '_> {
     }
 
     /// What it needs: its arguments, and then the results of what it has called.
-    pub(super) fn needs_of_and_then(
-        &self,
-        at: Key,
-        args: [usize; 2],
-        active: &[bool],
-    ) -> Vec<Task> {
+    pub(super) fn needs_of_and_then(&self, at: Key, args: [usize; 2], active: &Mask) -> Vec<Task> {
         match (self.has_begun(at, active), self.applied.contains_key(&at)) {
             (true, true) => self.needs_of_the_applied(at, active),
             (true, false) => Vec::new(),
@@ -118,7 +113,7 @@ impl Walk<'_, '_, '_> {
         }
     }
 
-    pub(super) fn compute_and_then(&self, at: Key, first: usize, active: Vec<bool>) -> Column {
+    pub(super) fn compute_and_then(&self, at: Key, first: usize, active: Mask) -> Column {
         let first = (at.0, first);
         let (there, _) = self.held_in(first, &active);
         let given = there.contains(&true).then(|| self.applied(at, &there));

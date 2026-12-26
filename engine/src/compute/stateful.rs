@@ -15,7 +15,7 @@ use super::mixing::{Mixer, Way};
 use super::retain::there;
 use super::{Walk, both};
 use crate::check::{LARGE_TYPES, NON_FINITE};
-use crate::column::{Column, Data, Lists, Names, Of, Piece, Raster};
+use crate::column::{Column, Data, Lists, Mask, Names, Of, Piece, Raster};
 use crate::effect::SIGNATURES;
 use crate::exact;
 use crate::scope::{Declared, RASTER_SIGNATURES};
@@ -43,7 +43,7 @@ impl Walk<'_, '_, '_> {
         of: Stateful,
         args: &[usize],
         (branch, reader): (Option<usize>, Option<usize>),
-        mut active: Vec<bool>,
+        mut active: Mask,
     ) -> Result<Column, &'static str> {
         if of.compares_lists() {
             return self.compute_compared(at, of);
@@ -57,7 +57,7 @@ impl Walk<'_, '_, '_> {
         let before = self.cells.values.get(&at).cloned();
         let ran = |lane: usize| before.as_ref().is_some_and(|cell| cell.active[lane]);
         let ran: Vec<bool> = (0..active.len()).map(ran).collect();
-        let before = before.map(|cell| cell.data);
+        let before = before.map(|cell| cell.data.clone());
         let lanes = || 0..active.len();
         let (data, held) = match of {
             Stateful::Rising | Stateful::Falling | Stateful::Became => {
@@ -113,8 +113,9 @@ impl Walk<'_, '_, '_> {
             Stateful::Smooth => {
                 let value = self.compute_smooth(at, args, &active)?;
                 // Where nothing comes out, its cell stays as it is (FAIL-07).
-                for (on, why) in active.iter_mut().zip(self.failed.iter().flatten()) {
-                    *on &= why.is_none();
+                if let Some(failed) = &self.failed {
+                    let there = active.iter().zip(failed);
+                    active = there.map(|(&on, why)| on && why.is_none()).collect();
                 }
                 // The next tick goes on from what this one gives, and so from a value of the GPU in its format.
                 let value = self.in_its_format(at, Column::new(value, active.clone()))?;
@@ -136,7 +137,7 @@ impl Walk<'_, '_, '_> {
         };
         // Also what the cell has gathered in the ticks before.
         self.more_elements(held.entries(true))?;
-        self.written.push((at, Column::new(held, active.clone())));
+        self.write(at, Column::new(held, active.clone()));
         Ok(Column::new(data, active))
     }
 

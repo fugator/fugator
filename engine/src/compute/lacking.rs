@@ -12,7 +12,7 @@ use std::rc::Rc;
 use super::cells::Key;
 use super::collections::Loop;
 use super::{Task, Walk, both};
-use crate::column::{Column, Data, Function};
+use crate::column::{Column, Data, Function, Mask};
 use crate::scope::{Role, Target};
 use crate::{Lack, leaf};
 
@@ -94,6 +94,7 @@ impl<'t> Walk<'t, '_, '_> {
     /// Nothing in this call runs, as it is unfinished (HOLE-05).
     pub(super) fn does_not_run(&mut self, (instance, node): Key, active: &[bool], why: &Lack) {
         self.lacks_any = true;
+        self.hangs_on_what_lacks();
         let why: Lacks = active.iter().map(|&on| on.then(|| why.clone())).collect();
         self.leaves_open((instance, node), &why);
         let frame = self.frames.get_mut(&instance).expect("it computes");
@@ -163,6 +164,7 @@ impl<'t> Walk<'t, '_, '_> {
     pub(super) fn has_no_value(&mut self, at: Key, mut why: Lacks) {
         let (instance, node) = at;
         self.lacks_any = true;
+        self.hangs_on_what_lacks();
         if self.reaches_the_limit && !self.gives_up_at(at) {
             for lack in why.iter_mut().flatten() {
                 lack.is_too_deep = false;
@@ -189,14 +191,12 @@ impl<'t> Walk<'t, '_, '_> {
                 target: Target::Expression(k) | Target::Unsaid(k),
                 ..
             } => {
-                if let Some(written) = self.column((instance, *k)).cloned() {
-                    self.written.push((at, written));
-                }
+                self.write_the_value(at, (instance, *k));
             }
             // The time goes on where its condition lacks a value (EVERY-07).
             Role::EveryWhen { .. } => {
                 let has_begun = |lane: usize| {
-                    let begun = self.begun.get(&at);
+                    let begun = self.frames[&instance].begun(node);
                     begun.is_some_and(|begun| begun[lane])
                 };
                 let waits = (0..lanes.len()).map(|lane| lanes[lane] && !has_begun(lane));
@@ -227,7 +227,7 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// Gives up the lanes of a node in which the first thing that lacks a value lies too deep, before the others are
     /// computed: calls that call themselves twice would have no end. Whether it did in any.
-    pub(super) fn gives_up(&mut self, at: Key, active: &[bool]) -> bool {
+    pub(super) fn gives_up(&mut self, at: Key, active: &Mask) -> bool {
         if !self.gives_up_at(at)
             || self.loops.contains_key(&at)
             || self.drawn.contains_key(&at)
@@ -248,11 +248,16 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// Goes on with a node of which all that it needs is done, but something lacks a value: notes in which of
     /// these lanes it has none either, or takes another way. Whether it did.
-    pub(super) fn passes_on(&mut self, at: Key, active: &[bool]) -> Result<bool, &'static str> {
+    pub(super) fn passes_on(&mut self, at: Key, active: &Mask) -> Result<bool, &'static str> {
+        let needs = self.needed(at, active);
+        let mut needs = needs.into_iter().map(|task| self.of_the_owner(task));
+        let are_all_there = needs.all(|task| self.has(task.at, &task.active));
+        if !are_all_there {
+            self.hangs_on_what_lacks();
+        }
         let why = match self.loops.get(&at) {
             Some(Loop::Long(_)) => {
-                let needs = self.needs(at, active);
-                if self.are_all_there(&needs) {
+                if are_all_there {
                     return Ok(false);
                 }
                 // The rounds that the walk makes need only what they read.
@@ -290,12 +295,7 @@ impl<'t> Walk<'t, '_, '_> {
             None => {}
             // Its lanes go on side by side, and what the elements have computed stays.
             Some(Loop::Steps(_) | Loop::Each(_)) if goes_on => {}
-            Some(Loop::Each(_)) => {
-                self.loops.remove(&at);
-                if self.is_stateless(at) {
-                    self.leave(at);
-                }
-            }
+            Some(Loop::Each(_)) => self.leaves_the_elements(at),
             Some(_) => self.begins_anew(at),
         }
         Ok(true)
@@ -307,8 +307,15 @@ impl<'t> Walk<'t, '_, '_> {
         self.leave(at);
         // An `xfade` has its branches, whose values are mixed anew.
         if !matches!(self.scoped.roles[at.1], Role::Fade { .. }) {
-            self.begun.remove(&at);
+            let frame = self.frames.get_mut(&at.0).expect("it computes");
+            frame.begins_anew(at.1);
         }
+    }
+
+    fn needed(&self, at: Key, active: &Mask) -> Vec<Task> {
+        let mut needs = Vec::new();
+        self.needs(at, active, &mut needs);
+        needs
     }
 
     pub(super) fn are_all_there(&self, needed: &[Task]) -> bool {
@@ -336,13 +343,16 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// Why the node has no value in each lane, by what it needs: the first of them in the text says it (FAIL-19), as far as
     /// that is known by now.
-    fn lacks_of_the_needs(&self, at: Key, active: &[bool]) -> Lacks {
-        let mut needs = self.needs(at, active);
+    fn lacks_of_the_needs(&self, at: Key, active: &Mask) -> Lacks {
+        let mut needs = self.needed(at, active);
         needs.retain(|task| self.needs_the_value(at, task.at));
         // At a call of the value of a name that name comes first, wherever it is bound.
         let is_applied = matches!(self.scoped.roles[at.1], Role::Apply(_));
         let from = usize::from(is_applied).min(needs.len());
-        needs[from..].sort_by_key(|task| task.at.1);
+        // A formula says what it reads in the order of the text.
+        if self.known_formula(at.1, active.len()).is_none() {
+            needs[from..].sort_by_key(|task| task.at.1);
+        }
         let mut why = vec![None; active.len()];
         let mut is_open = active.to_vec();
         for (k, task) in needs.iter().enumerate() {

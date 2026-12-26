@@ -406,7 +406,7 @@ impl Trace<'_> {
                         let both = of(0).iter().zip(of(1));
                         Data::Float(both.map(|(&a, &b)| near(*head, a, b)).collect())
                     }
-                    _ => return apply(*op, &args, on),
+                    _ => return apply(*op, &args, on.into()),
                 }
             }
             Step::Hash(before, value) => {
