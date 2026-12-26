@@ -657,6 +657,34 @@ Das gilt auch, wo die Liste erst durch ein `if` geht, dessen anderer Zweig eine 
 1
 ```
 
+Ebenso die Liste, die eine Funktion gibt, die der Operator bekommt:
+
+```fuga finding=E-GPU-04@2
+(defop flaeche [(f (Fn [Int] (List Int)))] -> (Volume Int) (let [ys (if true (f 2) (range 2))]
+  (generate (vox 2 1 1) (fn [p] (sum ys)))))
+1
+```
+
+Ruft das Programm die Funktion auf, zählt nur, was die Aufrufe übergeben, auch bei einem `fn` in einem Operator oder in dem, was ein Operator gibt:
+
+```fuga clean value=2x1x1[1;1]
+(defop flaeche [(xs (List Int))] -> (Volume Int)
+  (let [g (fn [q] (generate (vox 2 1 1) (fn [p] (sum q))))] (g xs)))
+(flaeche (range 2))
+```
+
+```fuga clean value=2x1x1[1;1]
+(let [mach (fn [n] (fn [q] (generate (vox n 1 1) (fn [p] (sum q)))))
+      g    (mach 2)]
+  (g (range 2)))
+```
+
+```fuga finding=E-GPU-04@2
+(defop flaeche [(xs (List Int))] -> (Volume Int)
+  (let [g (fn [q] (generate (vox 2 1 1) (fn [p] (sum q))))] (g xs)))
+(flaeche [1 2])
+```
+
 Steht im Programm noch ein Loch, kann aus ihm ein Aufruf werden, der eine `Seq` übergibt ([[FIND-17]]); dann meldet der Prüfer hier noch nichts:
 
 ```fuga clean value=_ unfinished=3
@@ -777,38 +805,41 @@ def lines_unbounded(node, facts, unknown):
     else the line of each call in a GPU body on a way to it. The model stops where that hangs on what the checker does not
     follow; of the calls, unknown takes these stops, and the lines of the others stand (FIND-02)."""
     found, inside = following(facts), [place for place in bodies_only(facts) if lies_in(node.path, place)]
-    ways = found.at.get(node.path, {(): UNSEEN})
+    ways, by_line = found.arriving(node), {}
 
     def may_call(hole):                                  # what stands in the GPU body calls no function that has one
         return not any(lies_in(hole.path, place) for place in inside)
 
-    within = {way[i:] for way in ways for i in range(1, len(way) + 1)}
-
-    def arrives(way):                                    # a Seq, on a way to which none leads from further out
+    def arrives(way):                                    # a Seq
         kinds = ways[way].kinds
         if False not in kinds:                           # else a list arrives in one branch that is none for sure
-            part = UNGIVEN if UNGIVEN.kinds <= kinds else ways[way]      # nor is a parameter one that no call gives anything
+            part = Shape(of_parameters(kinds) or kinds)  # nor is a parameter one that no call gives anything
             if found.lost(node, part):
                 not_modelled('fn-flow', f'ob in Zeile {node.line} eine Seq ankommt')
-            if part.kinds <= UNGIVEN.kinds and any(may_call(hole) for form in functions_around((*way, node.path)[0], facts) for hole in naming_holes(form, facts)):
+            if part.kinds == of_parameters(kinds) and any(may_call(hole) for form in functions_around((*way, node.path)[0], facts) for hole in naming_holes(form, facts)):
                 return True                              # nothing calls the function here yet, and what comes into a hole may (FIND-17)
         return kinds == {True} or UNHEARD.kinds <= kinds
 
-    def seq(way):                                        # what the way does not tell, those tell that lead to it from furthest out
-        said, stops = asked(arrives, [w for w in ways if w not in within and w[len(w) - len(way):] == way])
+    def unbounded(some):
+        said, stops = asked(arrives, some)
         if stops and all(said):                          # a list that is none for sure counts, whatever the others are
             raise stops[0]
-        return all(said)
+        return not all(said)
 
-    def line(way):
+    def called_at(way):
         if any(lies_in((*way, node.path)[0], inst.path) for inst in facts.notes.get('instance-forms', [])):
             not_modelled('fn-flow', f'was in Zeile {node.line} in einer Methode ankommt')
-        return None if entry(way, facts) is None or seq(way) else entry(way, facts).line
+        call = entry(way, facts)
+        return way, None if call is None else call.line
     if inside:
-        return set() if seq(()) else {node.line}
-    said, stops = asked(line, ways)
-    unknown += stops
-    return set(said) - {None}
+        return {node.line} if unbounded(ways) else set()
+    calls, stops = asked(called_at, ways)
+    for way, line in calls:
+        by_line.setdefault(line, []).append(way)
+    by_line.pop(None, None)                              # no call on this way stands in a GPU body
+    said, others = asked(lambda line: (line, unbounded(by_line[line])), by_line)
+    unknown += stops + others
+    return {line for line, yes in said if yes}
 
 
 def value_matched(node, facts):
