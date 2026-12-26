@@ -336,7 +336,7 @@ fn draws_the_keys(out: &mut Vec<Mark>, track: &Track, points: &[Point], row: &Re
     let goes = track.goes();
     let ink = look::of_a_way();
     let mut draws = |from: Point, pieces: Vec<Piece>| {
-        out.push(Mark::Line(Way { from, pieces }, ink.clone()));
+        out.push(Mark::Line(Way { from, pieces }, ink));
     };
     let has_a_height = |k: usize| keys[k].number.is_some();
     if has_a_height(0) {
