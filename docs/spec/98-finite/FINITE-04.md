@@ -109,7 +109,6 @@ Ein Argument mit einem Befund bekommt keinen zweiten:
 
 ```python
 library_calls('is-nan', 'finite?', 'finite')
-ALWAYS.update({'is-nan': BOOL, 'finite?': BOOL})
 
 
 def of_floats(typ):
