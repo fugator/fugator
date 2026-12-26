@@ -113,10 +113,10 @@ pub(crate) fn read(read: &Read, is_whole: impl Fn(usize) -> bool) -> String {
 }
 
 /// What a kernel that reads calls: the texel at an index in a direction of `n` texels, and the index
-/// of a whole number that a `Float` holds. That can be one that no `i32` holds; it is replaced by
-/// another that the rule at the edge reads alike, with the texel after it (`index` in
-/// `../../src/reading.rs`): on the same side of the raster, or with the same rest over twice its length.
-/// No side is larger than [`LARGEST_SIDE`], so nothing here leaves an `i32`.
+/// of a whole number that a `Float` holds: beyond an `i32` the bound on its side (RASTER-94, `index` in
+/// `../../src/reading.rs`). It is replaced by another that the rule at the edge reads alike, with the texel after it: on
+/// the same side of the raster, or with the same rest over twice its length. No side is larger than [`LARGEST_SIDE`], so
+/// nothing here leaves an `i32`.
 const READING: &str = "
 fn clamped(at: i32, n: i32) -> i32 { return clamp(at, 0, n - 1); }
 fn is_inside(at: i32, n: i32) -> bool { return at >= 0 && at < n; }
@@ -127,12 +127,8 @@ fn mirrored(at: i32, n: i32) -> i32 {
 }
 fn near(whole: f32, n: i32) -> i32 { return i32(clamp(whole, -2.0, f32(n) + 1.0)); }
 fn rest(whole: f32, n: i32) -> i32 {
-  let bits = bitcast<u32>(whole);
-  let exponent = (bits >> 23u) & 0xffu;
-  if exponent < 158u { return wrapped(i32(whole), n); }
-  var left = i32((bits & 0x7fffffu) | 0x800000u) % n;
-  for (var k = 150u; k < exponent; k++) { left = 2 * left % n; }
-  return select(left, wrapped(-left, n), whole < 0.0);
+  if whole >= 2147483648.0 { return 2147483647 % n; }
+  return wrapped(i32(max(whole, -2147483648.0)), n);
 }
 ";
 

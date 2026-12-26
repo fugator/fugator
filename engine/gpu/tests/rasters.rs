@@ -16,6 +16,24 @@ fn is_exact(gpu: &Gpu) -> bool {
     gpu.is_software()
 }
 
+/// What the engine says with this device and without it is the same. Only at a number that is not finite it stops with
+/// the device and goes on without it (#657).
+fn assert_the_same(text: &str, recording: &Recording, compared: &mut Compared) {
+    let program = rasters::program(text);
+    let with = run_on(&program, recording, compared);
+    let without = run(&program, recording);
+    let stops = matches!(&with, Outcome::Stop { reason, .. } if reason == "non-finite");
+    if stops {
+        assert!(
+            matches!(without, Outcome::Values { .. }),
+            "{text}: {without:?}"
+        );
+    } else {
+        // By what is shown, so that 0.0 and -0.0 are two.
+        assert_eq!(format!("{with:?}"), format!("{without:?}"), "{text}");
+    }
+}
+
 /// RASTER-09 to RASTER-11, GPU-11, GPU-16, AN-03: every texel has the same bits.
 #[test]
 fn every_texel_is_the_same_on_the_gpu() {
@@ -23,13 +41,8 @@ fn every_texel_is_the_same_on_the_gpu() {
         let mut compared = Compared::on(gpu);
         for text in rasters::all_programs() {
             let recording = Recording::of_block(&text, 4);
-            let program = rasters::program(&text);
             let before = compared.rasters;
-            let on_the_gpu = run_on(&program, &recording, &mut compared);
-            // By what is shown, so that 0.0 and -0.0 are two.
-            let shown =
-                [on_the_gpu, run(&program, &recording)].map(|outcome| format!("{outcome:?}"));
-            assert_eq!(shown[0], shown[1], "{text}");
+            assert_the_same(&text, &recording, &mut compared);
             assert!(compared.rasters > before, "{text} has a raster");
             assert!(
                 !compared.differs() || !is_exact(compared.gpu()),
@@ -43,7 +56,7 @@ fn every_texel_is_the_same_on_the_gpu() {
 }
 
 /// RASTER-50: a channel of a colour is rounded to binary16 on the GPU as on the CPU, whatever number it is of,
-/// and one beyond that stops the program.
+/// and one beyond that is infinite, where the GPU still stops (#657).
 #[test]
 fn a_channel_is_rounded_the_same_on_the_gpu() {
     let recording = Recording::ticks(rasters::TICKS_OF_ROUNDED);
@@ -58,15 +71,7 @@ fn a_channel_is_rounded_the_same_on_the_gpu() {
     for gpu in gpus() {
         let mut compared = Compared::on(gpu);
         for text in ends.iter().map(String::as_str).chain([rasters::ROUNDED]) {
-            let program = rasters::program(text);
-            let given = [
-                run_on(&program, &recording, &mut compared),
-                run(&program, &recording),
-            ];
-            assert!(
-                format!("{:?}", given[0]) == format!("{:?}", given[1]),
-                "{text}"
-            );
+            assert_the_same(text, &recording, &mut compared);
             assert!(
                 !compared.differs() || !is_exact(compared.gpu()),
                 "{text}: {}",
