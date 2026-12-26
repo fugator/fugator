@@ -129,15 +129,13 @@ impl<'o> Queue<'o> {
 
 #[cfg(test)]
 mod tests {
-    use std::ops::Range;
-
     use super::{FEW, Part, Queue, SLOW, Turn};
 
-    /// So many parts, of which those in each region need another mark, on so many threads that go on in an order that
-    /// hangs on the seed: the parts that go ahead and the others.
+    /// So many parts, of which those from the first number of each region up to the second need another mark, on so
+    /// many threads that go on in an order that hangs on the seed: the parts that go ahead and the others.
     fn turns(
         parts: usize,
-        regions: &[Range<usize>],
+        regions: &[[usize; 2]],
         (is_slow, threads): (bool, usize),
         mut seed: usize,
     ) -> [Vec<usize>; 2] {
@@ -155,8 +153,8 @@ mod tests {
             seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
             let thread = (seed >> 33) % threads.len();
             if let Some(part) = threads[thread].take() {
-                for (found, region) in found.iter_mut().zip(regions) {
-                    *found |= region.contains(&part.first);
+                for (found, [from, to]) in found.iter_mut().zip(regions) {
+                    *found |= (*from..*to).contains(&part.first);
                 }
                 ahead.push(part.first);
                 queue.give_back(part, found.iter().filter(|&&found| found).count());
@@ -188,14 +186,14 @@ mod tests {
         for (parts, regions) in [
             (1, vec![]),
             (90, vec![]),
-            (1, vec![0..1]),
-            (3, vec![9..9]),
-            (113, vec![0..113, 0..60]),
-            (113, vec![0..113, 9..9]),
-            (113, vec![9..9, 50..60]),
-            (113, vec![3..4, 6..7, 9..113, 9..9]),
-            (113, vec![0..1, 70..113]),
-            (113, vec![9..9, 9..9]),
+            (1, vec![[0, 1]]),
+            (3, vec![[9, 9]]),
+            (113, vec![[0, 113], [0, 60]]),
+            (113, vec![[0, 113], [9, 9]]),
+            (113, vec![[9, 9], [50, 60]]),
+            (113, vec![[3, 4], [6, 7], [9, 113], [9, 9]]),
+            (113, vec![[0, 1], [70, 113]]),
+            (113, vec![[9, 9], [9, 9]]),
         ] {
             for is_slow in [false, true] {
                 let turns = |threads, seed| turns(parts, &regions, (is_slow, threads), seed);
@@ -205,8 +203,8 @@ mod tests {
                     let other = turns(2 + seed % 7, seed);
                     assert_eq!(other, [ahead.clone(), rest.clone()], "{regions:?}");
                 }
-                let missing = regions.iter().filter(|region| !region.is_empty());
-                let missing: Vec<usize> = missing.map(|region| region.start).collect();
+                let missing = regions.iter().filter(|[from, to]| from < to);
+                let missing: Vec<usize> = missing.map(|&[from, _]| from).collect();
                 let Some(&first) = missing.iter().min() else {
                     let has_ahead = !regions.is_empty();
                     assert_eq!(ahead.len(), if has_ahead { parts } else { 0 });
