@@ -794,7 +794,12 @@ def fits_nowhere(node, t):
     if wants_a_word(node.text):
         t.report('E-TYP-09', node.line, f'{node.text} passt an keinen Funktionstyp: sein Aufruf braucht ein benanntes Argument')
         return ANY
-    return t.var(node.line) if numbers_right(node.text) else None
+    if numbers_right(node.text):
+        return t.var(node.line)
+    if given(node.text) and not capital(node.text):
+        leave_open(t.facts, 'NR-247', f'{node.text} in Zeile {node.line}')
+        return t.hole(node)
+    return None
 
 
 def with_state(use):
@@ -807,6 +812,8 @@ UNBOUND_STATE.append(with_state)
 ```
 
 ![[LIB-63]]
+
+![[NR-247]]
 
 ## Records und Enums der Bibliothek
 
