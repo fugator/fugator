@@ -94,7 +94,7 @@ fn is_of_an_expression(head: &str) -> bool {
     );
     module::is_given(head)
         && !is_none
-        && (matches!(head, "Some" | "None") || !head.starts_with(char::is_uppercase))
+        && (matches!(head, "Some" | "None") || !leaf::begins_with_a_capital(head))
         && !TOP_LEVEL_FORMS.contains(&head)
 }
 
@@ -199,13 +199,13 @@ impl Within {
     }
 }
 
-/// Whether a form with this head goes over a collection, the texels of a raster or a text. The last ones the engine
-/// does not know yet.
+/// Whether a form with this head goes over a collection, the texels of a raster or a text, or is a native operator of the
+/// library (INCR-15). The last ones the engine does not know yet.
 pub(super) fn is_a_word_for_a_loop(head: &str) -> bool {
     head == "generate"
         || is_over_a_collection(head)
         || goes_over_a_text(head)
-        || Stateful::of(head).is_some_and(Stateful::is_over_a_collection)
+        || Stateful::of(head).is_some_and(Stateful::is_not_small)
         || matches!(
             head,
             "contains?" | "distinct" | "drop" | "merge" | "reverse" | "set-at" | "sort" | "sort-by"
@@ -279,6 +279,98 @@ impl<'x, 'a> Small<'x, 'a> {
         Ok(self.is_not_small(body)? && self.can_stand(each)?)
     }
 
+    /// Whether something that is like a hole computes in a `for-each`, also in what it calls (FIND-03, FIND-12): then
+    /// nothing says that nothing stands in it. What stands beside the body, such as a collection, may call anything.
+    /// `like_holes` are the calls that only the types show to be like one.
+    ///
+    /// As the model has it, a name leads also to each `fn` that stands somewhere in its expression, such as in the raster
+    /// that it names, though that computes where the expression stands (INCR-20): `as_the_model`.
+    pub(crate) fn may_stand_for_each(
+        &self,
+        body: &[usize],
+        each: usize,
+        like_holes: &HashSet<usize>,
+        as_the_model: bool,
+    ) -> bool {
+        let end = self.out.ends[each];
+        let mut seen: HashSet<usize> = HashSet::new();
+        let mut todo = body.to_vec();
+        while let Some(place) = todo.pop() {
+            if seen.insert(place) {
+                todo.extend(self.leads_from(place));
+            }
+        }
+        let is_in_the_body = |at: usize| {
+            let mut body = body.iter();
+            at == each || body.any(|&k| (k..self.out.ends[k]).contains(&at))
+        };
+        let own = |at: usize| (each..end).contains(&at) && !is_in_the_body(at);
+        let mut todo: Vec<usize> = seen.drain().chain([each]).collect();
+        while let Some(place) = todo.pop() {
+            if !seen.insert(place) {
+                continue;
+            }
+            if self.out.is_incomplete(self.tree, place) {
+                return true;
+            }
+            for at in place..self.out.ends[place] {
+                if like_holes.contains(&at) {
+                    return true;
+                }
+                // Its body the checker does not read.
+                let is_unread = matches!(
+                    self.out.roles[at],
+                    Role::Hole {
+                        of: Hole::Defop,
+                        ..
+                    }
+                );
+                if is_unread && !own(at) {
+                    return true;
+                }
+                todo.extend(Ways::of_an_operator(self.out, at).filter(|_| !own(at)));
+            }
+            todo.extend(self.functions_read(place));
+            if as_the_model {
+                todo.extend(self.functions_in_what_is_read(place));
+            }
+        }
+        false
+    }
+
+    /// The operators and the methods that the names here may lead to.
+    fn leads_from(&self, place: usize) -> impl Iterator<Item = usize> + '_ {
+        let nodes = place..self.out.ends[place];
+        nodes.flat_map(|at| self.ways.leads(self.out, at))
+    }
+
+    /// Each `fn` that is the value of a name which stands here.
+    fn functions_read(&self, place: usize) -> impl Iterator<Item = usize> + '_ {
+        let here = place..self.out.ends[place];
+        let used = self.out.uses.iter();
+        let used = used.filter(move |used| here.contains(&used.node));
+        used.filter_map(|used| {
+            let of = &self.out.bindings[used.binding];
+            let is_one = self.out.roles[of.form].is_let()
+                && matches!(self.out.roles[of.expression], Role::Fn { .. });
+            is_one.then_some(of.expression)
+        })
+    }
+
+    /// Each `fn` in the expression of a name which stands here, but not in that of a name within it.
+    fn functions_in_what_is_read(&self, place: usize) -> Vec<usize> {
+        let here = place..self.out.ends[place];
+        let used = self
+            .out
+            .uses
+            .iter()
+            .filter(|used| here.contains(&used.node));
+        let read: HashSet<usize> = used.map(|used| used.binding).collect();
+        let functions = self.out.functions.iter();
+        let functions = functions.filter(|(_, owner)| read.contains(owner));
+        functions.map(|&(function, _)| function).collect()
+    }
+
     /// Whether something computes there that is not small: a list that is written out, what goes over a
     /// collection, and a recursive call (INCR-17, INCR-18). What stands in a `fn` computes where the `fn` is
     /// called (INCR-20).
@@ -321,7 +413,7 @@ impl<'x, 'a> Small<'x, 'a> {
                     continue;
                 }
             };
-            if self.is_a_miswritten_chain_with_a_vector(id) {
+            if self.is_a_miswritten_chain_with_work(id) {
                 return Err(part::FAULT);
             }
             match self.size_of(id)? {
@@ -345,11 +437,13 @@ impl<'x, 'a> Small<'x, 'a> {
         Ok(false)
     }
 
-    /// Whether this is a chain that has no form (DEFOP-01), and a list or a map is written out in it. The model takes
-    /// that one for small in the body of an operator, which INCR-17 does not say.
-    fn is_a_miswritten_chain_with_a_vector(&self, id: usize) -> bool {
+    /// Whether this is a chain that has no form (DEFOP-01), and a list or a map is written out in it, or something runs
+    /// over a collection. The model takes these for small in the body of an operator, which INCR-17 does not say.
+    fn is_a_miswritten_chain_with_work(&self, id: usize) -> bool {
+        let runs =
+            |part| self.is_a_loop(part) && !matches!(self.size_of(part), Ok(Size::OfThese(_)));
         self.tree.head(id) == Some("|>")
-            && (id..self.out.ends[id]).any(|part| self.is_a_vector(part))
+            && (id..self.out.ends[id]).any(|part| self.is_a_vector(part) || runs(part))
     }
 
     /// Whether a list or a map is written out here.
@@ -579,6 +673,27 @@ impl<'x, 'a> Small<'x, 'a> {
         }
     }
 
+    /// Whether it matters that the model follows a name that two definitions define to the first `defop` of that name, or
+    /// to the methods of that name in all instances: no rule says to which one it leads (TYPE-33). So it does where a
+    /// GPU body may run it, and where a call of it is not small.
+    pub(crate) fn follows_one_of_two(&self) -> bool {
+        let is_met = |node: usize| {
+            let word = self.tree.children(node).first().copied().unwrap_or(node);
+            let name = self.tree.leaf(word).map(module::without_fields);
+            let forms = self.out.defops.iter().map(|of| of.node);
+            let mut forms = forms.filter(|&form| {
+                let word = self
+                    .tree
+                    .children(form)
+                    .get(usize::from(self.tree.head(form) == Some("defop")));
+                word.and_then(|&word| self.tree.leaf(word)) == name
+            });
+            forms.any(|form| !self.bodies.is_empty() || self.is_large(form) != Ok(false))
+        };
+        let two = self.out.of_holes.iter().filter(|&(_, &has_two)| has_two);
+        two.into_iter().any(|(&node, _)| is_met(node))
+    }
+
     /// Whether a call of this operator or method is not small.
     fn is_large(&self, function: usize) -> Result<bool, &'static str> {
         if self.is_recursive(function)? {
@@ -599,7 +714,8 @@ impl<'x, 'a> Small<'x, 'a> {
         found
     }
 
-    /// Whether a node is a list or a map, or goes over a collection, the texels of a raster or a text (INCR-17).
+    /// Whether a node is a list or a map, or goes over a collection, the texels of a raster or a text (INCR-17), or a
+    /// native operator that does not say that it is small (NATIVE-30).
     pub(super) fn is_a_loop(&self, id: usize) -> bool {
         let role = &self.out.roles[id];
         role.is_over_a_collection()
@@ -608,7 +724,8 @@ impl<'x, 'a> Small<'x, 'a> {
                 Role::Generate { .. } | Role::Text(_) | Role::Format(_)
             )
             || matches!(role, Role::Look { look, .. } if *look == Look::Count)
-            || role.stateful().is_some_and(Stateful::is_over_a_collection)
+            || role.stateful().is_some_and(Stateful::is_not_small)
+            || matches!(role, Role::Native(of) if !of.small)
             || matches!(role, Role::Miscalled { .. })
                 && self.tree.head(id).is_some_and(is_a_word_for_a_loop)
     }
@@ -617,7 +734,11 @@ impl<'x, 'a> Small<'x, 'a> {
     /// `for-each`, whose body is none, a `generate`, or one over a text. One that draws runs its slots.
     pub(super) fn runs_a_function(&self, id: usize) -> bool {
         let is_one = match &self.out.roles[id] {
-            Role::ForEach { .. } | Role::Generate { .. } | Role::Text(_) | Role::Format(_) => false,
+            Role::ForEach { .. }
+            | Role::Generate { .. }
+            | Role::Text(_)
+            | Role::Format(_)
+            | Role::Native(_) => false,
             Role::Miscalled { .. } => self.tree.head(id).is_some_and(is_over_a_collection),
             role => match role.stateful() {
                 Some(of) => of.compares_lists(),
@@ -627,8 +748,21 @@ impl<'x, 'a> Small<'x, 'a> {
         is_one && self.tree.call_of(id).is_some()
     }
 
-    /// Whether this loop, or this call of a `defop`, is not small by itself, whatever its arguments are.
+    /// Whether this is a call of a method or a form with which the library mixes, and an instance of the program computes
+    /// there.
+    pub(super) fn leads_to_a_method(&self, id: usize) -> bool {
+        let is_a_call = match self.out.roles[id] {
+            Role::Call { defop, .. } => self.out.defops[defop].method.is_some(),
+            _ => self.out.mixes(self.tree, id),
+        };
+        is_a_call && !self.ways.leads(self.out, id).is_empty()
+    }
+
+    /// Whether this loop, or this call of a `defop` or a method, is not small by itself, whatever its arguments are.
     pub(super) fn is_one_not_small(&self, id: usize) -> Result<bool, &'static str> {
+        if self.leads_to_a_method(id) {
+            return Ok(matches!(self.size_of_a_method(id)?, Size::NotSmall));
+        }
         if let Role::Call { defop, .. } = &self.out.roles[id] {
             return self.is_large(self.out.defops[*defop].node);
         }
@@ -729,8 +863,7 @@ impl<'x, 'a> Small<'x, 'a> {
             };
             let binding = self.out.uses[used].binding;
             let of = &self.out.bindings[binding];
-            // The model follows a name through one binding of each `let` and stops at a second one.
-            if !self.out.roles[of.form].is_let() || !seen.insert(of.form) {
+            if !self.out.roles[of.form].is_let() || !seen.insert(binding) {
                 return Err(INSTANCES);
             }
             node = of.expression;

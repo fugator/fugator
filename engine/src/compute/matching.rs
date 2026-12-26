@@ -3,8 +3,8 @@
 
 use super::cells::Key;
 use super::{Task, Walk, add, both};
-use crate::column::{Column, Data};
-use crate::part::HOLES;
+use crate::Lack;
+use crate::column::{Column, Data, Mask};
 use crate::scope::Role;
 
 impl Walk<'_, '_, '_> {
@@ -94,7 +94,7 @@ impl Walk<'_, '_, '_> {
         taken
     }
 
-    pub(super) fn needs_of_match(&self, at: Key, value: usize, active: &[bool]) -> Vec<Task> {
+    pub(super) fn needs_of_match(&self, at: Key, value: usize, active: &Mask) -> Vec<Task> {
         let (instance, _) = at;
         if !self.has_begun(at, active) {
             return Task::each(instance, [value], active);
@@ -111,15 +111,16 @@ impl Walk<'_, '_, '_> {
     /// The value of the branch that each lane takes. The cell of a name in its pattern runs with
     /// the branch (PREV-03, PREV-04). The reason to stop where no branch takes a value: the checker
     /// computes the numbers of a declaration before the engine stops for that.
-    pub(super) fn compute_match(
-        &mut self,
-        at: Key,
-        active: &[bool],
-    ) -> Result<Column, &'static str> {
+    pub(super) fn compute_match(&mut self, at: Key, active: &[bool]) -> Column {
         let (instance, _) = at;
         let taken = self.taken[&at].iter();
         let taken = taken.map(|(branch, taking)| (*branch, both(taking, active)));
         let taken: Vec<_> = taken.filter(|(_, on)| on.contains(&true)).collect();
+        // No branch takes the value there: a case is missing (MATCH-06).
+        let is_taken = |lane: usize| taken.iter().any(|(_, lanes)| lanes[lane]);
+        let lost = (0..active.len()).map(|lane| active[lane] && !is_taken(lane));
+        let lost: Vec<bool> = lost.collect();
+        let lost = self.fails(&lost, &Lack::hole());
         let mut all: Option<Column> = None;
         for (branch, lanes) in taken.iter().rev() {
             let expression = self.column((instance, self.expression_of(*branch)));
@@ -128,7 +129,7 @@ impl Walk<'_, '_, '_> {
         for (branch, _) in taken {
             self.write_the_names(instance, branch);
         }
-        all.ok_or(HOLES)
+        all.unwrap_or(lost)
     }
 
     /// In each lane whether the value is of this case (LIB-56).
@@ -136,7 +137,7 @@ impl Walk<'_, '_, '_> {
         &self,
         value: Key,
         case: Option<(usize, usize)>,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Column {
         let (_, case) = case.expect("the engine stops at a case that nobody knows");
         let (cases, _) = self.computed(value).data.payload(case);
@@ -151,8 +152,7 @@ impl Walk<'_, '_, '_> {
         };
         for leaf in pattern..self.scoped.ends[pattern] {
             if let Some(name) = self.scoped.cell_of(leaf) {
-                let written = self.computed((instance, leaf)).clone();
-                self.written.push(((instance, name), written));
+                self.write_the_value((instance, name), (instance, leaf));
             }
         }
     }

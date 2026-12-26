@@ -1,6 +1,7 @@
-//! The types of the operators with state (`83-state-operators`), and what is wrong with one over a raster.
+//! The types of the operators with state (`83-state-operators`) and of `delay` (NATIVE-06), and what is wrong with one over a
+//! raster.
 
-use super::types::{ANY, BOOL, DURATION, FLOAT, INT, Left, Name, Shape, Type};
+use super::types::{ANY, BOOL, DURATION, FLOAT, INT, Left, Name, Shape, Type, Types};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::scope::Common;
@@ -30,6 +31,7 @@ impl Checker<'_, '_> {
                 BOOL
             }
             Stateful::Debounce => self.keeps(id, &[FLOAT], &given),
+            Stateful::Delay => self.keeps(id, &[FLOAT, FLOAT], &given),
             Stateful::History => {
                 let kept = self.keeps(id, &[INT], &given);
                 self.types.list(kept)
@@ -60,7 +62,7 @@ impl Checker<'_, '_> {
             | Stateful::First
             | Stateful::PulseRate => BOOL,
             Stateful::TimeTrue | Stateful::SinceEnter => DURATION,
-            Stateful::Smooth | Stateful::Debounce => ANY,
+            Stateful::Smooth | Stateful::Debounce | Stateful::Delay => ANY,
             Stateful::History | Stateful::Gather | Stateful::Added | Stateful::Removed => {
                 self.types.list(ANY)
             }
@@ -69,12 +71,9 @@ impl Checker<'_, '_> {
 
     /// Each value has the type that is wanted at its place; for each whether it has.
     fn are(&mut self, want: &[Type], given: &[(Type, usize)]) -> Vec<bool> {
-        let mut fit = vec![true; given.len()];
-        for k in self.holes_last(given) {
-            let (got, node) = given[k];
-            fit[k] = self.expect(want[k], got, node, MISFIT);
-        }
-        fit
+        let each = want.iter().zip(given);
+        each.map(|(&want, &(got, node))| self.expect(want, got, node, MISFIT))
+            .collect()
     }
 
     /// One that takes a value of a texel type and gives one, for each texel where it gets a raster (RASTER-30).
@@ -90,7 +89,7 @@ impl Checker<'_, '_> {
         self.per_texel(out, given, id)
     }
 
-    /// One that keeps its first value, whatever type that has, but no function (STATE-06, STATE-28); behind it stand
+    /// One that keeps its first value, whatever type that has, but no function (STATE-06, STATE-28, FN-27); behind it stand
     /// values of these types. The type of what it keeps.
     fn keeps(&mut self, id: usize, behind: &[Type], given: &[(Type, usize)]) -> Type {
         let of = self.types.left(self.line(id), Left::Call);
@@ -170,9 +169,31 @@ impl Checker<'_, '_> {
         let over: Vec<usize> = over.map(|(id, _)| id).collect();
         for id in over {
             let first = self.tree.children(id).get(1).copied();
-            if first.is_some_and(|first| self.of[first].is_some() && self.over(first).is_some()) {
+            let Some(first) = first.filter(|&first| self.of[first].is_some()) else {
+                continue;
+            };
+            let compares = matches!(
+                self.scoped.roles[id].stateful(),
+                Some(Stateful::Changed | Stateful::Debounce)
+            );
+            if self.over(first).is_some() || compares && self.holds_one_on_the_gpu(first, id) {
                 self.found_there("E-LIFT-02", self.line(id));
             }
         }
+    }
+
+    /// Whether what stands here is a pool on the GPU, or holds one or a raster (STATE-41). Where a pool in it lies its type
+    /// does not say: it is where all pools of the program lie, and where these lie apart, the model stops.
+    fn holds_one_on_the_gpu(&mut self, node: usize, id: usize) -> bool {
+        let of = self.typ(node);
+        if self.types.name(of) == Some(Name::Pool) {
+            return self.is_on_the_gpu(node);
+        }
+        let is_a_raster = |types: &Types, of| matches!(types.shape(of), Shape::Raster(_));
+        if self.any_within(of, |_| true, is_a_raster) {
+            return true;
+        }
+        let is_a_pool = |types: &Types, of| types.name(of) == Some(Name::Pool);
+        self.any_within(of, |_| true, is_a_pool) && self.are_all_pools_on_the_gpu(id)
     }
 }

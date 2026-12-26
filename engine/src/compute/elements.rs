@@ -1,19 +1,18 @@
 //! What `85-data` adds to the functions over lists (DATA-20 to DATA-35): `sort-by`, `sort`, `reverse`, `drop`, `at`,
-//! `at!`, `set-at`, `contains?` and `distinct`, and `is-none`.
+//! `at!`, `set-at`, `contains?` and `distinct`, and `is-none`; and `oks` (FAIL-30).
 
 use super::Walk;
 use super::cells::Key;
 use super::collections::count;
 use super::maps::lanes_of;
-use crate::column::{Column, Data, Lists, Piece};
-use crate::library::{Generic, NONE};
-use crate::part::FAILURE;
+use crate::column::{Column, Data, Lists, Mask, Piece};
+use crate::library::{Generic, NONE, OK};
 use crate::reading::Edge;
 use std::collections::HashSet;
 
 impl Walk<'_, '_, '_> {
     /// `(is-none o)` (DATA-33).
-    pub(super) fn compute_is_none(&self, option: Key, active: Vec<bool>) -> Column {
+    pub(super) fn compute_is_none(&self, option: Key, active: Mask) -> Column {
         let (cases, _) = self.computed(option).data.payload(NONE);
         let is_none = cases.iter().map(|&case| case == NONE).collect();
         Column::new(Data::Bool(is_none), active)
@@ -66,19 +65,29 @@ impl Walk<'_, '_, '_> {
             }
             (Generic::At(edge), &[at, ..]) => {
                 let places = self.places_in(&lists, (instance, at), edge);
-                self.options(&lists.of, places, active.to_vec()).data
+                self.options(&lists.of, places, active.into()).data
             }
             (Generic::AtOrFail, &[at]) => {
                 let places = self.places_in(&lists, (instance, at), None);
-                if lanes_of(active).any(|lane| places[lane].is_none()) {
-                    return Err(FAILURE); // DATA-30
+                self.or_fails("at!", &lists.of, &places, active.into()).data
+            }
+            (Generic::Oks, []) => {
+                let (mut lengths, elements) = self.elements_of(&lists, active)?;
+                let mut elements = elements.into_iter();
+                let mut stay = Vec::new();
+                // Where no list has an element, nothing says of what they are.
+                let cases = lists.of.cases().unwrap_or_default();
+                for length in &mut lengths {
+                    let list = elements.by_ref().take(*length);
+                    let before = stay.len();
+                    stay.extend(list.filter(|&element| cases[element] == OK));
+                    *length = stay.len() - before;
                 }
-                let any = lanes_of(active).find_map(|lane| places[lane]);
-                let any = any.expect("a lane computes");
-                // What a lane has that does not compute has no meaning.
-                let of_each = places.iter().zip(active);
-                let of_each = of_each.map(|(place, &on)| place.filter(|_| on).unwrap_or(any));
-                lists.of.pick(&of_each.collect::<Vec<_>>())
+                let held = match stay.is_empty() {
+                    true => Data::joined(&[]),
+                    false => lists.of.payload(OK).1[0].pick(&stay),
+                };
+                Data::List(Lists::of_lengths(lengths, held))
             }
             (Generic::SetAt, &[at, new]) => {
                 let places = self.places_in(&lists, (instance, at), None);

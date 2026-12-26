@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::leaf::{Initial, initial};
-use crate::meaning::{Meaning, Meanings, Slot, before_the_point};
+use crate::meaning::{Meaning, Meanings, Slot, before_the_point, defines_an_operator};
 use crate::read::Tree;
 
 /// The names that stand for something from outside (PURE-49, TIME-22).
@@ -51,8 +51,8 @@ const OF_ANY_NUMBER: [&str; 14] = [
 ];
 
 /// The forms and the operators of the library at which a cell arises wherever they stand (PURE-01 to
-/// PURE-03, PURE-13, STEP-04, FADE-43).
-const KEEPERS: [&str; 8] = [
+/// PURE-03, PURE-13, STEP-04, FADE-43, NATIVE-15).
+const KEEPERS: [&str; 9] = [
     "readback",
     "every-when",
     "every",
@@ -61,6 +61,7 @@ const KEEPERS: [&str; 8] = [
     "retain",
     "sequence",
     "smooth",
+    "delay",
 ];
 
 /// Whether a call with this head reads something from outside or of its place. A `texture` with a name that
@@ -170,7 +171,7 @@ impl<'a> Text<'a> {
                 continue;
             };
             match tree.head(top) {
-                Some("defop") => {
+                Some(head) if defines_an_operator(head) => {
                     out.named.insert(binder, name);
                     forms.push((top, name));
                 }
@@ -252,6 +253,12 @@ impl<'a> Text<'a> {
         let mut facts = vec![Facts::default(); forms.len()];
         let mut calls: Vec<Vec<(usize, bool)>> = vec![Vec::new(); forms.len()];
         for (k, &(form, _)) in forms.iter().enumerate() {
+            // NATIVE-26: only with these words it keeps state.
+            let mut options = tree.children(form).windows(2);
+            facts[k].state = tree.head(form) == Some("defnative")
+                && options.any(|of| {
+                    tree.keyword(of[0]) == Some(":state") && tree.keyword(of[1]) == Some(":opaque")
+                });
             let within = apart.iter().enumerate();
             for (node, &apart) in within.take(tree.end(form)).skip(form) {
                 if tree.leaf(node).is_some() {
@@ -328,14 +335,14 @@ impl<'a> Text<'a> {
             // STEP-37: whatever a `sequence` arrives at is a context.
             let is_a_step = form_of(meanings, around) == Some("sequence");
             let is_a_branch = match tree.around(around) {
-                // A branch of a `match` is a bracket of its form.
+                // A branch of a `match` is a bracket of its form, and so is a case of a `cond` (COND-03).
                 Some(form) if meanings.slot(around) == Slot::Part => {
-                    matches!(meanings.form(form), Some("match" | "xfade"))
+                    matches!(meanings.form(form), Some("match" | "xfade" | "cond"))
                 }
                 // EFFECT-18: `when` is an `if`.
                 _ => matches!(
                     meanings.form(around),
-                    Some("if" | "for-each" | "when" | "hold-when")
+                    Some("if" | "cond" | "for-each" | "when" | "hold-when")
                 ),
             };
             let is_a_body = matches!(meanings.slot(node), Slot::Body { .. });
@@ -399,6 +406,8 @@ fn is_a_cell(
     match head {
         // DEFOP-15, DEFOP-20: on a name that nothing here binds, or that of an operator, it only reads.
         "prev" => match children.get(1) {
+            // HOLE-04.
+            Some(&back) if tree.leaf(back) == Some("_") => false,
             Some(&back) if meanings.slot(back) == Slot::Back => match meanings.means(back) {
                 Meaning::Bound(binder) => !text.is_a_definition(binder),
                 Meaning::Free => false,

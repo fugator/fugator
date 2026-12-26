@@ -1,6 +1,8 @@
 //! What a leaf is, by its text alone (READ-03, READ-05 to READ-09, READ-12 to READ-15, READ-18,
 //! READ-22, TIME-27, TIME-28).
 
+use std::cmp::Ordering;
+
 use crate::{civil, unicode};
 
 /// The kinds of leaves. Every leaf is of exactly one.
@@ -118,62 +120,67 @@ pub(crate) fn is_above_zero(text: &str) -> bool {
     kind(text) == Kind::Number && text.parse::<f32>().is_ok_and(|number| number > 0.0)
 }
 
+/// On which side of 0 the number lies that a leaf writes, before a `Float` comes of it (NATIVE-12, NATIVE-14); none where
+/// the leaf is no number.
+pub(crate) fn side_of_zero(text: &str) -> Option<Ordering> {
+    let is_a_number = kind(text) == Kind::Number;
+    is_a_number.then(|| match text.contains(|c| ('1'..='9').contains(&c)) {
+        true if text.starts_with('-') => Ordering::Less,
+        true => Ordering::Greater,
+        false => Ordering::Equal,
+    })
+}
+
 /// Whether the text is a row of the digits 0 to 9, at least one long (READ-12).
 fn of_digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// What a name begins with, where a rule asks for a capital or a small letter (TICK-05, DEFOP-12).
+/// What a name begins with, where a rule asks for a capital or a small letter (TICK-05, DEFOP-12, READ-26).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Initial {
     Capital,
     Small,
     /// Neither of the two, such as `+` or a letter of a script without capitals.
     Neither,
-    /// No rule says whether this character is a capital or a small letter.
-    Unsaid,
 }
 
-/// What a name begins with. A letter is a capital or a small one where it has a partner of the
-/// other kind whose partner it is in turn, as `ü` has `Ü`. No rule says what counts beyond that
-/// (#454): a letter without a partner, such as `ß` or `ª`, one whose partner has another, such as
-/// `µ` or `ς`, a capital and a small letter in one, such as `ǅ`, a sign or a number that looks like
-/// a letter, such as `ⓐ` or `ⅻ`, and `ʕ`, which Unicode led as a small letter until its version 16.
+/// What a name begins with (READ-26): a small letter is what Unicode leads as one (Ll), a capital what it leads as
+/// one (Lu).
 pub(crate) fn initial(name: &str) -> Initial {
-    let Some(c) = name.chars().next() else {
-        return Initial::Neither;
-    };
-    let (capital, small) = (only(c.to_uppercase()), only(c.to_lowercase()));
-    if (capital, small) == (Some(c), Some(c)) {
-        return if c.is_lowercase() || c.is_uppercase() || c == 'ʕ' {
-            Initial::Unsaid
-        } else {
-            Initial::Neither
-        };
-    }
-    if c.is_numeric() || ('Ⓐ'..='ⓩ').contains(&c) {
-        Initial::Unsaid
-    } else if c.is_lowercase() && capital.and_then(|c| only(c.to_lowercase())) == Some(c) {
-        Initial::Small
-    } else if c.is_uppercase() && small.and_then(|c| only(c.to_uppercase())) == Some(c) {
-        Initial::Capital
-    } else {
-        Initial::Unsaid
+    match name.chars().next() {
+        Some(c) if c.is_numeric() || is_like_a_letter(c) => Initial::Neither,
+        Some(c) if c.is_lowercase() => Initial::Small,
+        Some(c) if c.is_uppercase() => Initial::Capital,
+        _ => Initial::Neither,
     }
 }
 
-/// The one character of a row, or none where there are more.
-fn only(mut characters: impl Iterator<Item = char>) -> Option<char> {
-    let first = characters.next();
-    first.filter(|_| characters.next().is_none())
+pub(crate) fn begins_small(name: &str) -> bool {
+    initial(name) == Initial::Small
+}
+
+pub(crate) fn begins_with_a_capital(name: &str) -> bool {
+    initial(name) == Initial::Capital
+}
+
+/// What Unicode calls small or a capital although it leads it as neither (`Other_Lowercase` and `Other_Uppercase` of
+/// its `PropList.txt`, beside what counts as a number): raised and lowered letters, circled ones, and `ʕ`, which it led
+/// as a small letter until its version 16.
+fn is_like_a_letter(c: char) -> bool {
+    matches!(c,
+        'ª' | 'º' | 'ʕ' | 'ʰ'..='ˤ' | '\u{345}' | 'ͺ' | 'ჼ' | 'ᴬ'..='ᵪ' | 'ᵸ' | 'ᶛ'..='ᶿ' | 'ⁱ'..='ₜ' | 'Ⓐ'..='ⓩ'
+        | 'ⱼ'..='ⱽ' | 'ꚜ'..='ꚝ' | 'ꝰ' | '\u{a7f1}'..='ꟴ' | 'ꟸ'..='ꟹ' | 'ꭜ'..='ꭟ' | 'ꭩ' | '𐞀'..='𐞺' | '𞀰'..='𞁭'
+        | '🄰'..='🅉' | '🅐'..='🅩' | '🅰'..='🆉'
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// DEFOP-12, TICK-05: `initial` agrees with ASCII, and beyond it says of a letter what it says
-    /// the other way round of its partner.
+    /// READ-26: `initial` agrees with ASCII, and beyond it a letter whose partner has it in turn for its own is one of
+    /// the other kind.
     #[test]
     fn a_small_letter_has_a_capital() {
         for c in '\0'..=char::MAX {
@@ -181,14 +188,42 @@ mod tests {
             if c.is_ascii() {
                 assert_eq!(of == Initial::Capital, c.is_ascii_uppercase(), "{c:?}");
                 assert_eq!(of == Initial::Small, c.is_ascii_lowercase(), "{c:?}");
-                assert_ne!(of, Initial::Unsaid, "{c:?}");
             }
-            let (partner, its) = match of {
-                Initial::Small => (c.to_uppercase().to_string(), Initial::Capital),
-                Initial::Capital => (c.to_lowercase().to_string(), Initial::Small),
-                _ => continue,
+            let (partner, back, its) = match of {
+                Initial::Small => {
+                    let partner = c.to_uppercase().to_string();
+                    let back = partner.to_lowercase();
+                    (partner, back, Initial::Capital)
+                }
+                Initial::Capital => {
+                    let partner = c.to_lowercase().to_string();
+                    let back = partner.to_uppercase();
+                    (partner, back, Initial::Small)
+                }
+                Initial::Neither => continue,
             };
-            assert_eq!(initial(&partner), its, "{c:?}");
+            if partner != c.to_string() && back == c.to_string() {
+                assert_eq!(initial(&partner), its, "{c:?}");
+            }
         }
+    }
+
+    /// READ-26: what only looks like a letter, or belongs to a script without the two kinds, is neither.
+    #[test]
+    fn what_only_looks_like_a_letter_is_neither() {
+        for c in "ªºʰʕⓐⒶⅻⅫ🄰日+_1".chars() {
+            assert_eq!(initial(&c.to_string()), Initial::Neither, "{c:?}");
+        }
+        for (small, capital) in ["üÜ", "αΑ", "жЖ"]
+            .iter()
+            .map(|both| both.split_at(both.len() / 2))
+        {
+            assert!(
+                begins_small(small) && begins_with_a_capital(capital),
+                "{small}"
+            );
+        }
+        assert!(["ß", "ĸ"].iter().all(|of| begins_small(of)));
+        assert!(!begins_small("") && !begins_with_a_capital(""));
     }
 }

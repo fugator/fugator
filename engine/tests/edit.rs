@@ -1001,6 +1001,41 @@ fn marked(text: &str) -> (String, Place) {
 /// A gesture on the place that a text marks.
 type On<'g> = &'g dyn Fn(Place) -> Gesture;
 
+/// NATIVE-23: the name of a native operator and those of its parameters are changed where they stand and at each call,
+/// and no other definition takes its name. It has no body that could stand at a call.
+#[test]
+fn a_native_operator_is_named_like_a_defop() {
+    let text = "(defnative rauschen [(x Float) :gain (gain Float :default 1.0)] -> Float
+  :crate \"klang\" :symbol \"rauschen\" :small)   ; aus Rust
+(+ (rauschen 1.0) (rauschen 2.0 :gain 0.5))
+";
+    let name = |marked: &str, name: &str| {
+        let node = at(text, marked);
+        let name = name.into();
+        changed(text, &Gesture::Name { node, name }).text
+    };
+    let other = text
+        .replace("(rauschen", "(wind")
+        .replace("defnative rauschen", "defnative wind");
+    let whole = &text[..text.find("   ;").expect("a comment")];
+    for marked in ["(defnative «rauschen» [", &format!("«{whole}»")] {
+        assert_eq!(name(marked, "wind"), other);
+    }
+    let other = text
+        .replace(":gain", ":mal")
+        .replace("(gain Float", "(mal Float");
+    assert_eq!(name("(«gain» Float", "mal"), other);
+    let twice = Gesture::Declare {
+        text: "(defop rauschen [] -> Int 1)".into(),
+    };
+    assert_eq!(change(text, &twice), Err(Refusal::Taken("rauschen".into())));
+    let call = at(text, "«(rauschen 1.0)»");
+    assert_eq!(
+        change(text, &Gesture::Dissolve { call }),
+        Err(Refusal::Arguments)
+    );
+}
+
 /// Small texts at the edges: what is nested stays, leaves stay apart, and no name means another.
 #[test]
 fn nothing_is_lost_at_the_edges() {

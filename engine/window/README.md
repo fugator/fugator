@@ -3,9 +3,9 @@
 The part of the engine that opens a window ([ADR-0153](../../docs/decisions/ADR-0153.md)), and the only one that
 depends on egui, egui-winit and winit ([ADR-0154](../../docs/decisions/ADR-0154.md)) and on egui_tiles
 ([ADR-0163](../../docs/decisions/ADR-0163.md)). It shows the picture of a program while it performs, and beside it the
-Controls and triggers with which one plays it. Its rasters a GPU computes ([../gpu/](../gpu/README.md)), and its
-pictures, films and sounds [../media/](../media/README.md) reads and plays, whose crates nothing here uses. The graph
-comes next to them, painting after that; so far there is neither.
+Controls and triggers with which one plays it and the graph of its text. Its rasters a GPU computes
+([../gpu/](../gpu/README.md)), and its pictures, films and sounds [../media/](../media/README.md) reads and plays, whose
+crates nothing here uses. Painting comes after that; so far there is none.
 
 It is a workspace of its own with its own `Cargo.lock`, so the engine in the folder above and the parts for the GPU
 and for pictures, films and sound build without it.
@@ -16,14 +16,18 @@ src/main.rs         the command fugator-window
 src/shell.rs        the window, as the system gives it
 src/start.rs        the page on which one chooses a program
 src/desk.rs         what stands in it and what one does there
+src/sheet.rs        the graph of the program, laid on a sheet that one moves and enlarges
 src/areas.rs        its areas, and where one has put them
 src/kept.rs         what it still knows of them after a restart
 src/performer.rs    the program that performs, on a thread of its own
+src/keys.rs         what happens to a key, as a `Keyboard` hears it
 src/paint.rs        the piece between egui and wgpu
 src/light.rs        the light of a picture, made into the numbers of a screen by the GPU
 src/fonts.rs        the fonts, which are those of the computer
 src/report.rs       what went wrong, told where nobody reads standard error
 tests/desk.rs       a mouse and keys at the desk, and the lines that come out
+tests/keys.rs       the names of the keys, and what is typed with them
+tests/sheet.rs      a mouse and a trackpad over the graph
 tests/kept.rs       what is kept, and files that nobody can read
 tests/start.rs      the page on which one chooses a program
 tests/paint.rs      the window drawn into a texture by each GPU, and the texels of the picture in it
@@ -64,6 +68,28 @@ does not know (box `display-clock` of `60-islands`), nor does any rule say that 
 its size comes from the call, as with `play`, or else is 1280 by 720, and the window shows it as large as it fits,
 over black. A window that is slower than the program leaves pictures out, never a tick.
 
+**When no picture comes any more**, because the program gives none, hangs or has ended, the last one stays, as long as
+someone works on the program. With `--mode rehearsal`, `show` or `installation` the wall goes to what stands behind the
+`:fallback` of its output (FALLBACK-01 to FALLBACK-09), such as
+
+```
+(Venue foyer (Output wand :display 1 :fallback [:last-frame 2.0 (still "pause.png") 30.0 :black]))
+```
+
+and in an installation without one after 30 seconds to black. From one step to the next it fades for half a second, and
+back as long as it was without a picture, at most half a second; after a single tick without one nothing is to be seen
+of that. A picture that is late counts the same (FALLBACK-04), so those of a program that gives fewer than 30 a second
+fade into each other (#895). Where a chain does not begin with `:last-frame`, a picture is seen for its tick and one more,
+so that the wall does not flicker where the next one comes a little late (#895). That goes for `main` of a program without
+a `Venue`, too. The pictures of the files are read when the show begins and with each new version, beside its ticks, and in
+a rehearsal also when a file changes (FILE-66); the chain of a version counts once they are there, and one that does not
+perform changes nothing. When the show of a program begins anew, or that of another one in its place, the wall fades to
+black, until that one gives a picture (FALLBACK-05). A program that is chosen on the page begins on a black wall. The lamps
+go on as well, in every mode, and also while one sees that page (`../src/lighting.rs`).
+
+While someone works on a program, the value of one that gives no picture stands there, also where the version before was a
+picture.
+
 The light of a picture goes to the graphics card as the raster holds it, and there the numbers of the screen are made
 of it, the same as those of `Picture::rgba`: the CPU would take longer for them than a tick lasts, for a picture of 1920
 by 1080 in colour. What a graphics card has computed comes to the CPU before that and goes back; that way is still to
@@ -76,22 +102,59 @@ every other type one types an expression and Enter. A number can be typed, too, 
 button. Where the engine does not take a line, the fader goes back and the reason stands below. A Control shows where
 its fader stands, not what `show` sends on its way there under `:slew`.
 
-**The picture and the Controls** are areas that one moves (ADR-0163). One takes an area by its tab, or all that lie over
-each other by the bar beside their tabs, and lets go at an edge of another area, so that it lies beside it, above or
-below, or in its middle or among its tabs, so that both lie over each other and a click brings each to the front. The
-line between two areas moves, too. No area can be closed. One that has nothing to show, as the Controls of a program
-without any, is not seen meanwhile and comes back where it was, in front if it was there. A window begins with the
-Controls beside the picture, 280 points wide; when the window becomes larger, each area grows with it.
+**The graph** is that of the text that performs, as `fugator graph` draws it (`../README.md`, "The graph of a program").
+Until one moves it, all of it is seen, or its upper part where the words would be too small else. The mouse drags the
+sheet and its wheel enlarges what lies under the pointer. A trackpad moves it with two fingers and enlarges it with a
+pinch where the system tells it from a wheel, as macOS does; with Windows two fingers enlarge it, too. The button
+"whole", or two clicks beside every node, shows all of it until one moves it again, and "100%" makes it as large as it
+is meant to be read. A click on a node lights it with the wires at it, and below stand its line, with the name of its
+file where there are several, what it keeps, reads and does, and its text. When a file is saved, the graph follows as
+soon as the new version performs, and a sheet that was moved stays where it is. One cannot change the text there yet.
+
+One takes a node with the mouse, a region such as a `for-each` or a `defop` by its words above, and puts it somewhere
+else (ADR-0158). A node without a name goes with the one in whose text it stands: whoever moves `licht` moves the
+`(weich ziel)` in it, too. Where it is dropped it stays, and what lies under it makes room. Until one has moved the
+first node of a region, all in it are laid out anew with each version of the text; from then on they stay where they
+are, and a new one comes beside what it belongs to. Escape takes a node out of the hand again. The button "undo", or
+Ctrl+Z over the graph, takes back the last move, up to a hundred of them until the program begins anew, and "tidy" lets
+the whole graph lay itself out again, which "undo" takes back, too. A line of the text that goes for a while has its
+nodes where they lay when it comes back, or near there where something else lies there by now. That goes by the name, so
+another thing that gets it lies there, too; "tidy" forgets all names that are gone.
+
+The places stand in a file beside the program, `malen.layout.json` for `malen.fuga` (`../README.md`), which the window
+reads when the program begins and writes when they change; when nothing has a place any more, it removes the file. Who
+copies a program with its order copies both. A file that cannot be read holds nothing up: the line below the graph says
+so, the graph lays itself out, and the file stays as it is until one moves a node. That line says it, too, when the file
+cannot be written, which the window tries again every two seconds. Whoever gives a node another name in an editor finds
+that node placed anew, and the others where they were; only where there is no room for its new name between them, what
+follows goes down or aside.
+
+**The graph, the picture and the Controls** are areas that one moves (ADR-0163). One takes an area by its tab, or all
+that lie over each other by the bar beside their tabs, and lets go at an edge of another area, so that it lies beside
+it, above or below, or in its middle or among its tabs, so that both lie over each other and a click brings each to the
+front. The line between two areas moves, too. No area can be closed. One that has nothing to show, as the Controls of a
+program without any, is not seen meanwhile and comes back where it was, in front if it was there. A window begins with
+the graph in its left half and the picture above the Controls in the right one; when the window becomes larger, each
+area grows with it.
 
 Where the areas are belongs to the window and not to a program, so they stay when another one is opened, and also
 after a restart: as soon as one has let go of an area, that is kept in the file `fugator/areas.txt` where the system
 has the settings of programs (`%APPDATA%` with Windows, `~/Library/Application Support` with macOS, else
 `$XDG_CONFIG_HOME` or `~/.config`). The button "areas as at first" in the lowest line, which is there once something
 was moved, brings back the beginning and removes the file. A file that this window does not understand counts as none
-and stays as it is until something is moved, as a later version may have written it.
+and stays as it is until something is moved, as a later version may have written it. In one from before there was a
+graph, the graph comes to the left of what it says.
 
 **F11** makes the picture fill the screen on which the window is, without the pointer, and F11 brings everything back to
 where it was; Escape does the latter too.
+
+**The keys of the window** are for the `Keyboard` of the program, if it has one (DEVICE-28 to DEVICE-31), and then do
+nothing else in the window: a space does not press the button that was used last. F11, and Escape while the picture fills
+the screen, stay with the window, and so does everything as long as one types into a field. Whoever goes to another
+window lets go of every key. `pressed` and `released` have the names that the W3C gives the keys, such as `"a"`,
+`"Shift"`, `"ArrowLeft"` or `" "`; `text` has what is typed, but neither Enter nor what is pressed together with Control
+or the key of the system. A key that was down before the window came to the front counts from when it is pressed anew.
+What of this holds asks #823. The window hears all keyboards as one, so a `Keyboard` with a `:device` of its own is gone.
 
 **When a file is saved**, the program goes on as the new one, with what it holds, as `play` does it. Where the new one
 has an error or something would get lost, the one before plays on, and below stands why; for a loss there is a button
@@ -115,6 +178,11 @@ A picture goes from the GPU that computes it over the CPU to the GPU that draws 
 engine gives values, and keeps the device to itself. What that way costs, and whether a program and its window hinder
 each other on one card, needs a computer with a graphics card.
 
+The graph is laid out on a thread of its own, once for each version, so a large program holds up no picture: here it
+took 4 to 11 ms for programs of 40 to 80 lines and about 50 ms for 800 bindings that hang on each other. To draw it took
+less than a millisecond of each picture. What it looks like stands in one place for the window, the page and the picture
+as SVG, `../src/graph/look.rs`, and which marks a graph is made of in `../src/graph/drawing.rs`.
+
 The desk knows neither a window nor a GPU. It takes what `fugator::command::perform` tells and gives lines, so the
 tests move a mouse over it without a screen. In the cloud, or wherever there is no screen, `Xvfb` gives one for the
 whole command, and `mesa-vulkan-drivers` a GPU made of software.
@@ -125,5 +193,6 @@ window can only be pasted there.
 
 ## Not there yet
 
-The graph and a field for the text, which become areas like the others, painting with mouse or pen, a window of its own
-for a projector or for an area on a second screen, and a cue list.
+Changing the program in its graph, a field for the text, which becomes an area like the
+others, painting with mouse or pen, a window of its own for a projector or for an area on a second screen, and a cue
+list.

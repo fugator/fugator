@@ -9,7 +9,7 @@
 
 use super::cells::Key;
 use super::{Task, Walk, add, both, over, put};
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Mask};
 
 /// The context of `(entered?)` on the top level, among the contexts: it lies in no body.
 pub(super) const OUTERMOST: Key = (usize::MAX, usize::MAX);
@@ -36,7 +36,7 @@ impl Walk<'_, '_, '_> {
         (instance, _): Key,
         condition: usize,
         body: &[usize],
-        active: &[bool],
+        active: &Mask,
     ) -> Vec<Task> {
         match self.has((instance, condition), active) {
             false => Task::each(instance, [condition], active),
@@ -81,14 +81,14 @@ impl Walk<'_, '_, '_> {
         at: Key,
         condition: usize,
         body: &[usize],
-        active: &[bool],
+        active: &Mask,
     ) -> Vec<Task> {
         let (instance, _) = at;
         match self.has_begun(at, active) {
             false => Task::each(instance, [condition], active),
             true => {
                 let runs = both(&self.runs[&at], active);
-                Task::each(instance, body.iter().copied(), &runs)
+                Task::each(instance, body.iter().copied(), &runs.into())
             }
         }
     }
@@ -105,15 +105,15 @@ impl Walk<'_, '_, '_> {
         let value = Column::select(
             &runs,
             self.column((instance, last)),
-            self.cells.values.get(&at),
+            self.cells.values.get(&at).map(|cell| &**cell),
             active,
         );
         if runs.contains(&true) {
             let held = Column {
-                active: runs,
+                active: runs.into(),
                 ..value.clone()
             };
-            self.written.push((at, held));
+            self.write(at, held);
         }
         value
     }
@@ -124,13 +124,13 @@ impl Walk<'_, '_, '_> {
         at: Key,
         every: usize,
         first: usize,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Column {
         let counts = &mut self.cells.counts;
         let counts = counts.entry(at).or_insert_with(|| vec![0; active.len()]);
         let beats = counts
             .iter_mut()
-            .zip(&active)
+            .zip(&*active)
             .map(|(count, &a)| {
                 if a {
                     *count += 1;
@@ -147,7 +147,7 @@ impl Walk<'_, '_, '_> {
         instance: usize,
         branch: Option<usize>,
         reader: Option<usize>,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Column {
         let entered = match self.context(instance, branch, reader) {
             (_, Some((reader, lanes))) => over(&self.since[&reader], &lanes),

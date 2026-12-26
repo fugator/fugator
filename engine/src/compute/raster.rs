@@ -11,14 +11,15 @@ use super::blocks::{How, Refused};
 use super::cells::Key;
 use super::function::APPLIED;
 use super::instances::Callee;
-use super::kernel::{Built, OfATexel, Ready};
-use super::lifted::{one_of, texels_of};
+use super::kernel::{Built, NO_KERNEL, OfATexel, Ready};
+use super::lifted::{common_size, one_of, texels_of};
 use super::{Task, Walk, blocks, port};
 use crate::Size;
 use crate::check::NON_FINITE;
-use crate::column::{Away, Column, Data, Extent, LOST, Raster, TexelPlace};
+use crate::column::{Away, Column, Data, Extent, LOST, Mask, Raster, TexelPlace};
 use crate::kernel::{By, Computed, Field, Kept, Outside, Refusal};
 use crate::library::Vector;
+use crate::part::FAULT;
 use crate::scope::OUTPUT_SIZE;
 
 /// The reason to stop at a size with a side, or a raster with texels, beyond what the engine counts.
@@ -34,7 +35,7 @@ impl Walk<'_, '_, '_> {
         &self,
         instance: usize,
         sides: &[usize],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let columns = sides.iter().map(|&side| self.computed((instance, side)));
         let columns: Vec<&Data> = columns.map(|column| &column.data).collect();
@@ -179,8 +180,19 @@ impl<'t> Walk<'t, '_, '_> {
         args: &'t [usize],
         active: &[bool],
     ) -> Result<bool, &'static str> {
-        self.cells.lifted.insert(at);
-        let mut generated = self.generated.remove(&at).unwrap_or_default();
+        let mut generated = match self.generated.remove(&at) {
+            Some(generated) => generated,
+            None => {
+                let written = args.iter().filter(|&&k| !self.scoped.is_default(k));
+                // The one of a parameter `_` needs no value.
+                let given = written.filter_map(|&k| self.column((at.0, k)).cloned());
+                let given: Vec<Column> = given.collect();
+                if self.of_one_size(&given.iter().collect::<Vec<_>>(), active) != active {
+                    return Ok(false);
+                }
+                Generated::default()
+            }
+        };
         generated.rasters.resize(active.len(), None);
         let of = Texelwise::Lifted { defop, args };
         let done = self.all_of(at, of, active, &mut generated)?;
@@ -213,7 +225,13 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Result<bool, &'static str> {
         if let Some(mut current) = generated.current.take() {
             if current.lanes > 0 {
-                let part = self.compute_called(at, vec![true; current.lanes]).data;
+                let lanes: Mask = vec![true; current.lanes].into();
+                // The model does not see that something can fail in a function that the delegate gets as a value, or that
+                // a hole stands there (GPU-18, GPU-20).
+                if !self.has(self.result_of(self.inner(at)), &lanes) {
+                    return Err(FAULT);
+                }
+                let part = self.compute_called(at, lanes).data;
                 self.elements -= self.leave(at);
                 self.more_texels(part.size(), current.lanes)?;
                 current.parts.push(part);
@@ -258,7 +276,8 @@ impl<'t> Walk<'t, '_, '_> {
             },
             Texelwise::Lifted { args, .. } => {
                 let args = args.iter().filter(|&&k| !self.scoped.is_default(k));
-                self.common_size(args.map(|&k| self.computed((instance, k))), lane)
+                let args = args.filter_map(|&k| self.column((instance, k)));
+                Ok(common_size(&args.collect::<Vec<_>>(), lane))
             }
         }
     }
@@ -312,8 +331,8 @@ impl<'t> Walk<'t, '_, '_> {
                 let defaults: Vec<Option<Column>> = defaults.collect();
                 let given = args.iter().zip(&defaults);
                 let given = given.map(|(&arg, default)| match default {
-                    Some(default) => default,
-                    None => self.computed((at.0, arg)),
+                    Some(default) => Some(default),
+                    None => self.column((at.0, arg)),
                 });
                 self.kernel_of_a_defop(at, defop, &given.collect::<Vec<_>>(), lane)
             }
@@ -586,7 +605,10 @@ impl<'t> Walk<'t, '_, '_> {
                 let texels = first..first + lanes;
                 let given = args.iter().map(|&arg| match self.default(arg, &active) {
                     Some(default) => default,
-                    None => texels_of(self.computed((at.0, arg)), current.lane, texels.clone()),
+                    None => match self.column((at.0, arg)) {
+                        Some(column) => texels_of(column, current.lane, texels.clone()),
+                        None => Column::new(Data::Unit(vec![(); lanes]), active.clone()),
+                    },
                 });
                 let given = given.collect();
                 let (base, types) = self.operator_at(at, defop)?;
@@ -614,6 +636,39 @@ impl<'t> Walk<'t, '_, '_> {
         Ok(Some(current))
     }
 
+    /// Goes on with a raster of which all that it needs is done, but something lacks a value: it is computed without
+    /// blocks, or has no value in its lane. Whether it did.
+    pub(super) fn passes_on_in_a_raster(&mut self, at: Key) -> Result<bool, &'static str> {
+        let generated = &self.generated[&at];
+        let lanes = generated.rasters.len();
+        if !generated.outside.is_empty() {
+            if self.are_all_there(&generated.outside) {
+                return Ok(false);
+            }
+            let generated = self.generated.get_mut(&at).expect("it is there");
+            let current = generated.current.as_mut().ok_or(NO_KERNEL)?;
+            current.in_blocks = false;
+            generated.outside.clear();
+            return Ok(true);
+        }
+        let Some(current) = &generated.current else {
+            return Ok(false);
+        };
+        let lane = current.lane;
+        let (callee, node) = self.result_of(self.inner(at));
+        let lacks = self.frames[&callee].lacks(node).into_iter().flatten();
+        let Some(first) = lacks.flatten().next().cloned() else {
+            return Ok(false);
+        };
+        let generated = self.generated.get_mut(&at).expect("it is there");
+        generated.current = None;
+        self.leave(at);
+        let mut why = vec![None; lanes];
+        why[lane] = Some(first);
+        self.has_no_value(at, why);
+        Ok(true)
+    }
+
     /// What a `generate`, or a call that lifts a `defop`, needs for the texels it computes now.
     pub(super) fn needs_of_the_texels(&self, at: Key) -> Option<Vec<Task>> {
         let generated = self.generated.get(&at)?;
@@ -621,10 +676,10 @@ impl<'t> Walk<'t, '_, '_> {
             return Some(generated.outside.clone());
         }
         let current = generated.current.as_ref()?;
-        Some(self.tasks_of(self.called[&at], &vec![true; current.lanes]))
+        Some(self.tasks_of(self.inner(at), &vec![true; current.lanes].into()))
     }
 
-    pub(super) fn compute_generate(&self, at: Key, active: Vec<bool>) -> Column {
+    pub(super) fn compute_generate(&self, at: Key, active: Mask) -> Column {
         let rasters = self.generated[&at].rasters.iter().cloned();
         let rasters = rasters
             .map(|raster| raster.unwrap_or_else(Raster::none))
@@ -637,7 +692,7 @@ impl<'t> Walk<'t, '_, '_> {
         &mut self,
         instance: usize,
         [size, value]: [usize; 2],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         self.enough_memory((instance, size), &active)?;
         let Data::Size(sizes) = self.computed((instance, size)).data.clone() else {
@@ -658,7 +713,7 @@ impl<'t> Walk<'t, '_, '_> {
         Ok(Column::new(Data::Raster(rasters), active))
     }
 
-    pub(super) fn compute_size_of(&self, raster: Key, active: Vec<bool>) -> Column {
+    pub(super) fn compute_size_of(&self, raster: Key, active: Mask) -> Column {
         let Data::Raster(rasters) = &self.computed(raster).data else {
             unreachable!("the checker gives size-of a raster")
         };

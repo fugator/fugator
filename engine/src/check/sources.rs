@@ -16,7 +16,7 @@ use crate::module::Modules;
 use crate::part;
 use crate::port::Post;
 use crate::read::Tree;
-use crate::scope::{Hole, Role, Scoped, has_the_name_of_an_island, resolve};
+use crate::scope::{Hole, Role, Scoped, resolve};
 use crate::source::Control;
 use crate::{compute, source};
 
@@ -76,11 +76,7 @@ pub(super) fn add_findings(
         return;
     }
     let controls = &scoped.outside.sources.controls;
-    // One with the name of an island that every program has is open (NR-156).
-    let has_numbers = |of: &&Control| {
-        let is_open = has_the_name_of_an_island(&of.name);
-        !is_open && of.default.is_some() && (of.has_range || of.slew.is_some())
-    };
+    let has_numbers = |of: &&Control| of.default.is_some() && (of.has_range || of.slew.is_some());
     let is_whole = checked.open.is_none() && !checked.findings.iter().any(Finding::is_error);
     let mut numbers: HashMap<usize, Found> = match is_whole {
         true => {
@@ -258,7 +254,10 @@ fn codes_of_numbers(
             NON_FINITE => Stop::Open(reason),
             _ => Stop::Unstated(reason),
         });
-        computed.insert(node, of?);
+        match of? {
+            Ok(value) => computed.insert(node, value),
+            Err(_) => return Ok(Vec::new()),
+        };
     }
     let of = |node: usize| &computed[&node];
     let bounds = control
@@ -290,7 +289,19 @@ fn is_faulty(
         .iter()
         .any(|role| matches!(role, Role::Call { .. } | Role::Bare { .. }));
     let mut is_unsure = calls && checked.unstated.or(checked.open).is_some();
-    let called = called_by(scoped, control.node);
+    let Called {
+        operators: called,
+        has_a_hole,
+        methods,
+    } = called_by(scoped, control.node);
+    // It does not compute what a hole leaves open, also where the hole does not run.
+    if has_a_hole {
+        return Some(true);
+    }
+    // Then a hole stands in a `fn`, or perhaps in the instance that a call takes.
+    let is_there = |top: &usize| methods || called.contains(top) || *top == control.node;
+    let mut tops = tree.tops().iter().filter(|top| is_there(top));
+    is_unsure |= tops.any(|&top| (scoped.blanks.range(top..scoped.ends[top]).next()).is_some());
     let mut on_the_line: HashMap<u32, BTreeSet<usize>> = HashMap::new();
     for &top in tree.tops() {
         for node in &tree.nodes()[top..scoped.ends[top]] {
@@ -320,10 +331,19 @@ fn is_faulty(
     (!is_unsure).then_some(false)
 }
 
-/// The operators that a declaration calls, and those that they call, but for what stands in a `fn`, which may not be
-/// used.
-fn called_by(scoped: &Scoped, declaration: usize) -> HashSet<usize> {
-    let mut called = HashSet::new();
+/// What a declaration computes.
+#[derive(Default)]
+struct Called {
+    /// The operators that it calls, and those that they call, but for what stands in a `fn`, which may not be used.
+    operators: HashSet<usize>,
+    /// A hole stands there.
+    has_a_hole: bool,
+    /// A method is called there.
+    methods: bool,
+}
+
+fn called_by(scoped: &Scoped, declaration: usize) -> Called {
+    let mut called = Called::default();
     let mut todo = vec![declaration];
     while let Some(form) = todo.pop() {
         let mut node = form;
@@ -335,11 +355,12 @@ fn called_by(scoped: &Scoped, declaration: usize) -> HashSet<usize> {
                 }
                 Role::Call { defop, .. } if scoped.defops[defop].method.is_none() => {
                     let of = scoped.defops[defop].node;
-                    if called.insert(of) {
+                    if called.operators.insert(of) {
                         todo.push(of);
                     }
                 }
-                _ => {}
+                Role::Call { .. } => called.methods = true,
+                _ => called.has_a_hole |= scoped.blanks.contains(&node),
             }
             node += 1;
         }

@@ -13,16 +13,19 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::carried;
+use crate::check;
 use crate::civil::Setting;
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Extent, Raster};
 use crate::compute::{self, Side};
-use crate::device::{self, CONTENT, Declaration, Sink, Sounding};
+use crate::device::{self, Before, CONTENT, Declaration, Sink, Sounding};
 use crate::effect::Goal;
 use crate::island::{Clock, Island};
 use crate::kernel::{Blocks, By};
+use crate::late::Stands;
 use crate::medium::{Medium, Pictures};
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
@@ -30,7 +33,7 @@ use crate::scope::{Declared, Scoped, Spelled, Status};
 use crate::source::Sources;
 use crate::stored::{Declarations, SHAPES, Store};
 use crate::time;
-use crate::{Events, Value};
+use crate::{Events, Texels, Value};
 
 /// The reason to stop at an `:offset` of more samples than the engine counts.
 const FAR: &str = "later events than the engine counts";
@@ -101,6 +104,8 @@ pub(crate) struct Entry {
     pub(crate) at: Option<usize>,
     /// For how many lamps it stands (DEVICE-83).
     pub(crate) count: Option<usize>,
+    /// What stands after `:fallback` (FALLBACK-01).
+    pub(crate) fallback: Option<usize>,
 }
 
 impl Entry {
@@ -123,6 +128,7 @@ impl Entry {
             to: None,
             at: None,
             count: None,
+            fallback: None,
         }
     }
 }
@@ -133,7 +139,7 @@ pub(crate) enum How {
     #[default]
     Latest,
     All,
-    /// `:interpolated`, or what no rule names: the box of the model.
+    /// `:interpolated`: the box of the model.
     Else(&'static str),
 }
 
@@ -141,6 +147,8 @@ pub(crate) enum How {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Options {
     pub(crate) how: How,
+    /// What stands behind `:read` and is none of its words (DATA-47).
+    pub(crate) no_word: Option<usize>,
     /// It says `:read`.
     pub(crate) read: bool,
     pub(crate) init: Option<usize>,
@@ -166,7 +174,7 @@ pub(crate) struct Output {
     /// Its `:init`, at a Control its `:default` (PORT-29).
     pub(crate) init: Option<usize>,
     /// What holds there before the first message, where the kind of a device says it (DEVICE-37).
-    pub(crate) before: Option<Value>,
+    pub(crate) before: Option<Before>,
     /// Where no one names the type, the expression that gives it: for an output of `main` what its
     /// first `send` sends, for a Control its `:default` or, without one, the `:init` of its first
     /// reader.
@@ -278,6 +286,25 @@ impl Outside {
     /// Whether the program writes an island of this name as one.
     pub(crate) fn is_an_island(&self, source: &str) -> bool {
         !self.hidden.contains(source) && self.islands.iter().any(|i| i.name == source)
+    }
+
+    /// The type of an output of an island, or of what the show sends to an input without `:from`, as the head of the
+    /// island writes it.
+    fn entry_of(&self, output: &Output) -> Option<usize> {
+        let mut entries = self.islands.iter().enumerate().flat_map(|(k, island)| {
+            let entries = match output.owner {
+                Owner::Show => &island.inputs,
+                _ => &island.outputs,
+            };
+            entries.iter().map(move |entry| (k, island, entry))
+        });
+        let is_it = |&(k, island, entry): &(usize, &Island, &Entry)| match output.owner {
+            Owner::Show => {
+                entry.from.is_none() && to_input(&island.name, &entry.word) == output.name
+            }
+            of => of == Owner::Island(k) && entry.word == output.name,
+        };
+        entries.find(is_it).map(|(.., entry)| entry.of)
     }
 
     /// Whether a Control or a trigger has this name, an output of `show` (PORT-26).
@@ -456,7 +483,7 @@ struct Opened {
     there: bool,
     /// Since when it stands in the program (DEVICE-48).
     since: i128,
-    /// What stood in the file of a source when the run began.
+    /// What stood in the file of a source then.
     loaded: Option<Value>,
 }
 
@@ -472,6 +499,11 @@ pub(crate) struct Post {
     pub(crate) store: Store,
     /// The pictures that the ticks have shown last.
     pub(crate) pictures: RefCell<Pictures>,
+    /// Which of them were not there in this tick of `show`.
+    pub(crate) stands: RefCell<Stands>,
+    /// For each output of a camera the texels of the last picture that a tick has read there, with the number of its
+    /// message: a tick after it reads them where they lie.
+    texels: RefCell<HashMap<usize, (u64, Rc<Data>)>>,
     /// How the wall clock is set, once something has set it.
     pub(crate) clock: Option<Setting>,
     /// The events that found no place in the program at a swap and may in one to come, as none is lost, by the
@@ -508,6 +540,8 @@ impl Post {
             opened: opened.collect(),
             store: Store::default(),
             pictures: RefCell::default(),
+            texels: RefCell::default(),
+            stands: RefCell::default(),
             clock: None,
             gone: HashMap::new(),
             asked: RefCell::default(),
@@ -526,7 +560,7 @@ impl Post {
         leaves: i128,
         value: &Value,
     ) -> Result<(), &'static str> {
-        let size = carried::size(value);
+        let size = carried::load(value);
         self.held.take(size)?;
         self.sent += 1;
         self.letters[output].push_back(Letter {
@@ -537,6 +571,19 @@ impl Post {
             size,
         });
         Ok(())
+    }
+
+    /// The texels of the picture that this message has brought to an output.
+    fn texels_of(&self, output: usize, number: u64, texels: &Texels) -> Rc<Data> {
+        let mut last = self.texels.borrow_mut();
+        match last.get(&output) {
+            Some((of, texels)) if *of == number => Rc::clone(texels),
+            _ => {
+                let texels = Rc::new(Data::of_texels(texels));
+                last.insert(output, (number, Rc::clone(&texels)));
+                texels
+            }
+        }
     }
 
     /// Whether a device is there when the program begins.
@@ -660,20 +707,14 @@ impl Post {
             let Some(to) = to.filter(|_| !letters.is_empty()) else {
                 continue;
             };
+            let is_read = new.reads.iter().any(|read| read.output == Some(to));
             let to = &new.outputs[to];
             let types = match (from.owner, to.owner) {
                 // What a device has delivered does not go to an output of another type (DEVICE-55).
-                (Owner::Show, Owner::Show) | (Owner::Device(_), _) | (_, Owner::Device(_)) => {
-                    continue;
-                }
+                (Owner::Device(_), _) | (_, Owner::Device(_)) => continue,
                 (Owner::Main, Owner::Main) => from.first.zip(to.first).map(|(a, b)| [a, b]),
-                (Owner::Island(a), Owner::Island(b)) => {
-                    let entry = |of: &Outside, island: usize| {
-                        let mut entries = of.islands[island].outputs.iter();
-                        entries.find(|entry| entry.word == from.name).map(|e| e.of)
-                    };
-                    let nodes = entry(old, a).zip(entry(new, b)).map(|(a, b)| [a, b]);
-                    if let Some([a, b]) = nodes {
+                (Owner::Island(_), Owner::Island(_)) | (Owner::Show, Owner::Show) => {
+                    if let Some((a, b)) = old.entry_of(from).zip(new.entry_of(to)) {
                         let same = from.events == to.events
                             && sides[0].spelled_at(a).is(&sides[1].spelled_at(b))?;
                         match same {
@@ -681,11 +722,31 @@ impl Post {
                             false => return Err(SHAPES),
                         }
                     }
-                    None
+                    match (from.owner, from.first, to.first) {
+                        (Owner::Island(_), ..) => None,
+                        // A trigger has no type, and a Control none that nobody reads and that has no `:default`.
+                        (_, None, None) => continue,
+                        _ if from.events || to.events => continue,
+                        (_, Some(a), Some(b)) => Some([a, b]),
+                        _ => return Err(SHAPES),
+                    }
                 }
                 _ => None,
             };
+            // Where a hole leaves the type of an output of `main` open, that does no harm as long as nobody reads it
+            // (SWAP-11).
+            let is_open = |side: usize, node: &usize| {
+                let held = sides[side].checked.held.get(node);
+                held.is_some_and(check::Written::is_unknown)
+            };
+            if types.is_some_and(|[old, new]| is_open(0, &old) || is_open(1, &new))
+                && !is_read
+                && from.owner == Owner::Main
+            {
+                continue;
+            }
             // Here the model does not say what the type is, or not that it is another one.
+            let types = types.filter(|&types| !compute::is_one_open(sides, types));
             match types.map(|types| compute::same_type(sides, types, false)) {
                 Some(same) if from.events == to.events => match same? {
                     true => {}
@@ -714,7 +775,7 @@ impl Post {
         }
         let [here, there] = [old, new].map(|side| &side.scoped.outside);
         self.store = before.store.clone();
-        self.clock = before.clock;
+        self.clock.clone_from(&before.clock);
         self.gone = before.gone.clone();
         for (to, output) in there.outputs.iter().enumerate() {
             let name = (there.name_of(output.owner).to_string(), output.name.clone());
@@ -847,10 +908,21 @@ fn kept(
             Some((a, b)) => {
                 a.events == b.events && old.spelled_at(a.of).is(&new.spelled_at(b.of))?
             }
-            // The kind brings it, with a type of the library.
+            // The kind brings it, with a type of the library, whose number is another one in each version.
             None => {
-                let [was, is] = [(old, from), (new, *to)]
-                    .map(|(of, output)| &of.scoped.outside.outputs[output].declared);
+                let outputs =
+                    [(old, from), (new, *to)].map(|(of, k)| &of.scoped.outside.outputs[k]);
+                // The model keeps the last picture of a camera as large as it was, against DEVICE-35.
+                if let [
+                    Some(Before::NoPicture(before)),
+                    Some(Before::NoPicture(now)),
+                ] = outputs.map(|of| &of.before)
+                    && before != now
+                {
+                    return Err(FAULT);
+                }
+                let [was, is] = [(was, old), (is, new)]
+                    .map(|(of, side)| of.type_brought(side.tree, name, |of| of as usize));
                 was == is
             }
         };
@@ -935,7 +1007,8 @@ impl Turn<'_> {
         self.clock.tick_dt(self.k, self.longest)
     }
 
-    /// What the tick reads from a port, none where that is the start value (PORT-04, PORT-05).
+    /// What the tick reads from a port, none where that is the start value (PORT-04, PORT-05) or the picture of a camera
+    /// that has brought none yet.
     pub(crate) fn read(
         &self,
         tree: &Tree<'_>,
@@ -970,7 +1043,7 @@ impl Turn<'_> {
                     }
                 }
                 (None, _) => match &of.before {
-                    Some(before) if read.init.is_none() => before,
+                    Some(Before::Value(before)) if read.init.is_none() => before,
                     _ => return Ok(None),
                 },
             };
@@ -982,10 +1055,18 @@ impl Turn<'_> {
                     of.owner != Owner::Show || element.is_type_of(value, &scoped.types)
                 }
             };
-            return match is_seen {
-                true => Ok(Some(Column::of(value, active, &scoped.types))),
-                false => Err(TYPE_AT_A_PORT),
-            };
+            if !is_seen {
+                return Err(TYPE_AT_A_PORT);
+            }
+            return Ok(Some(match (last, value) {
+                (Some(last), Value::Raster { size, texels }) => {
+                    let texels = self.post.texels_of(output, letters[last].number, texels);
+                    let raster = Raster::new(Extent::of(size), texels);
+                    let rasters = Data::Raster(vec![raster; active.len()]);
+                    Column::new(rasters, active.to_vec())
+                }
+                _ => Column::of(value, active, &scoped.types),
+            }));
         }
         // ISLAND-33: on the sample clock the events of a port come a block later, or as many
         // samples as `:offset` says.
@@ -1079,9 +1160,10 @@ impl Turn<'_> {
             self.post.letters[output].iter().rev().find(arrived)
         };
         let now = self.clock.time(self.k);
-        // What was there when the run began, the source has read then (FILE-70, FILE-71).
+        // What was there when the run began, or with the swap that brought it, the source has read then (FILE-70, FILE-71,
+        // MEDIA-02).
         let heard = last(of.heard).map(|letter| now - letter.sent);
-        let heard = heard.or(loaded.as_ref().map(|_| now));
+        let heard = heard.or(loaded.as_ref().map(|_| now - since));
         Ok(match status {
             Status::Ok => {
                 let is_there = last(of.there).map_or(there, |l| l.value == Value::Bool(true));
@@ -1131,6 +1213,8 @@ fn a_message_for_a_version_to_come_takes_no_room() {
         opened: Vec::new(),
         store: Store::default(),
         pictures: RefCell::default(),
+        texels: RefCell::default(),
+        stands: RefCell::default(),
         gone: HashMap::new(),
         asked: RefCell::default(),
         latest: 0,
