@@ -67,7 +67,12 @@ impl Sources {
 
     /// The device of this name.
     pub(crate) fn device(&self, name: &str) -> Option<&Declaration> {
-        self.devices.iter().find(|device| device.name == name)
+        self.place(name).map(|place| &self.devices[place])
+    }
+
+    /// Its number among the devices.
+    pub(crate) fn place(&self, name: &str) -> Option<usize> {
+        self.devices.iter().position(|device| device.name == name)
     }
 }
 

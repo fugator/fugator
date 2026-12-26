@@ -94,6 +94,8 @@ fn shown(tree: &Tree<'_>, scoped: &Scoped, mut by_type: impl FnMut(usize) -> Sho
         match role {
             Role::Read(read) if scoped.outside.reads[*read].seen => shown[node] = Shown::Events,
             Role::Read(_) | Role::Apart(_) => {}
+            // A state is the value of an enum (STATES-04), and a time is none either.
+            Role::States { .. } | Role::StateTime(_) => {}
             Role::BareBuilder => shown[node] = Shown::Unsaid,
             Role::Bare { defop, .. } => shown[node] = scoped.shown_by_its_name(*defop),
             Role::Name(used) if tree.name(node).is_some() => {
@@ -258,7 +260,7 @@ impl Scoped {
     }
 
     /// The expression whose value a name has, what a `let` binds to it or what an input reads; or, for a name in a
-    /// pattern of a `match`, the one that is matched.
+    /// pattern of a `match`, the one that is matched. Of a name in a `states` nothing says it.
     fn bound_to(&self, binding: usize) -> Option<(usize, Way)> {
         let of = &self.bindings[binding];
         match self.roles[of.form()] {

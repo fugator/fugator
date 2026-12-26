@@ -33,6 +33,7 @@ use crate::scope::{Declared, Scoped, Spelled, Status};
 use crate::source::Sources;
 use crate::stored::{Declarations, SHAPES, Store};
 use crate::time;
+use crate::timeline::Timeline;
 use crate::{Events, Texels, Value};
 
 /// The reason to stop at an `:offset` of more samples than the engine counts.
@@ -251,6 +252,8 @@ pub(crate) struct Outside {
     pub(crate) heads: Vec<usize>,
     pub(crate) sources: Sources,
     pub(crate) stored: Declarations,
+    /// Each `Timeline` in reading order; of two with one name the first is meant.
+    pub(crate) timelines: Vec<Timeline>,
 }
 
 impl Outside {

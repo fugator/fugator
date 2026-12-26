@@ -108,7 +108,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 cell: cells[1],
                 bit: fns,
             },
-            is_in_a_fn: self.fns.len() > self.keys,
+            is_in_a_fn: self.fns.len() > self.keys + self.pure,
             is_in_a_branch: context.is_in_a_branch,
             is_in_an_own_branch: context.is_in_an_own_branch,
         });
@@ -459,6 +459,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn reads_more_than_the_zone(&self, node: usize) -> bool {
         let role = &self.out.roles[node];
         matches!(role, Role::Moment(_) | Role::Look { .. } | Role::Read(_))
+            || matches!(role, Role::Reads(of) if of.by.is_like_a_source())
             || self.is_a_form_of(node, &READERS)
     }
 

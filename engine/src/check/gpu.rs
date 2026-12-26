@@ -67,6 +67,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.values_there("E-GPU-17", ID, &typed, BTreeSet::new());
         self.rasters_there();
         self.lists_as_texels(following);
+        self.whatever_the_order(following);
     }
 
     /// E-TYP-09 where a GPU body keeps a time until the next tick, also in another value: in the cell of a `prev`, whose
@@ -96,6 +97,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                     }
                 },
                 Role::EveryWhen { .. } => kept.push((id, id, false)),
+                Role::Reads(ref of) if of.by.has_state() => kept.push((id, id, true)),
                 ref role => {
                     let first = self.tree.children(id).get(1).copied();
                     match role.stateful() {
@@ -197,7 +199,8 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// What no GPU body does, by its form alone: nothing fails in it (GPU-18), it makes no collection (GPU-29),
     /// sends nothing for each element (GPU-36), calls nothing that calls itself (GPU-37), and the text gives
-    /// each of its loops a number of steps or a `:max` (GPU-43); and no `sequence` runs in it (STEP-36).
+    /// each of its loops a number of steps or a `:max` (GPU-43); and no `sequence` and no `states` runs in it (STEP-36,
+    /// STATES-24).
     fn forms_there(&mut self) {
         let (tree, scoped) = (self.tree, self.scoped);
         let fails = |id: usize, role: &Role| match role {
@@ -225,6 +228,12 @@ impl<'t, 'a> Checker<'t, 'a> {
         for sequence in &scoped.sequences.all {
             for line in self.lines_on_the_gpu(&[sequence.node]) {
                 self.found_there("E-ABLAUF-01", line);
+            }
+        }
+        // The same for each `states` (STATES-24).
+        for id in scoped.all(|role| matches!(role, Role::States { .. })) {
+            for line in self.lines_on_the_gpu(&[id]) {
+                self.found_there("E-AUTOMAT-02", line);
             }
         }
     }
@@ -354,8 +363,8 @@ impl<'t, 'a> Checker<'t, 'a> {
         match self.loose_lines(&loose, of, node) {
             Some(lines) => !lines.is_empty(),
             None => {
-                // There the model stops as a whole and does not say what else it found (FIND-02).
-                self.unstated.get_or_insert(FLOW);
+                // Only this `generate` is left open; the next one is looked at (GPU-84).
+                self.leave_open(FLOW);
                 true
             }
         }

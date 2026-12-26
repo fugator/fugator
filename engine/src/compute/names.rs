@@ -21,7 +21,11 @@ pub(super) fn of_a_path<'d>(of: &'d Data, path: &str) -> Cow<'d, Data> {
             (field, Some(direction)) => field_of_a_place(places, field, direction),
             (field, None) => vector_of_a_place(places, field),
         }),
-        _ => of.behind(fields_of(path)),
+        _ => match of.behind(fields_of(path)) {
+            // A field of the texels, which each use gives anew (RASTER-08).
+            Cow::Owned(rasters) => Cow::Owned(rasters.as_others().unwrap_or(rasters)),
+            of => of,
+        },
     }
 }
 

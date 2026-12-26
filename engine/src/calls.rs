@@ -66,6 +66,10 @@ pub(crate) struct Program<'s, 'a> {
     /// For each node the innermost part of a form, itself or one around it, that has an own bit of `entered?`: a branch, or
     /// the body of a `for-each`.
     parts: Vec<Option<usize>>,
+    /// Whether it takes the value of a name in a `states` from where the model does ([`Program::says`]), and whether it
+    /// has come to such a name.
+    is_misread: bool,
+    has_met_a_state: bool,
     visited: usize,
 }
 
@@ -331,6 +335,8 @@ impl<'s, 'a> Program<'s, 'a> {
             met: vec![Vec::new(); scoped.defops.len()],
             reaches: Vec::new(),
             parts: Vec::new(),
+            is_misread: false,
+            has_met_a_state: false,
             visited: 0,
         };
         for (node, role) in scoped.roles.iter().enumerate() {
@@ -584,6 +590,10 @@ impl<'s, 'a> Program<'s, 'a> {
             Role::Fn { params, .. } => (params, self.calls.get(&form)),
             Role::Defop(defop) => (&self.scoped.defops[*defop].params, self.called.get(*defop)),
             Role::ForEach { .. } => return self.scoped.value_of(binding).into_iter().collect(),
+            Role::Group { .. } | Role::Line(_) => {
+                self.has_met_a_state = true;
+                return self.values_in_states(form, leaf);
+            }
             _ => return vec![leaf],
         };
         let Some(k) = params.iter().position(|&p| p == leaf) else {
@@ -598,6 +608,39 @@ impl<'s, 'a> Program<'s, 'a> {
             .collect();
         self.visited += args.len();
         args
+    }
+
+    /// Where the value of a name in this group or line of a `states` comes from (STATES-09): that of a group from the
+    /// `states`, whose state it is a part of, and that behind `:on` from its events. The model takes the one from the
+    /// start of the `states` and the other from the first line of the group.
+    fn values_in_states(&self, form: usize, states: usize) -> Vec<usize> {
+        let Role::States { start, events, .. } = &self.scoped.roles[states] else {
+            unreachable!("a group stands in a `states`");
+        };
+        let is_a_group = matches!(self.scoped.roles[form], Role::Group { .. });
+        match (is_a_group, self.is_misread) {
+            (true, false) => vec![states],
+            (true, true) => vec![*start],
+            (false, false) => events.iter().copied().collect(),
+            (false, true) => {
+                let group = self.tree.parent(form).expect("a line stands in a group");
+                vec![self.tree.children(group)[1]]
+            }
+        }
+    }
+
+    /// What this answers, asked as the rules say where a value comes from. None where the model says something else
+    /// for a name in a `states`: a fault of the model ([`FAULT`]).
+    fn says<T: PartialEq>(&mut self, asked: impl Fn(&mut Self) -> T) -> Option<T> {
+        self.has_met_a_state = false;
+        let answer = asked(self);
+        if !self.has_met_a_state {
+            return Some(answer);
+        }
+        self.is_misread = true;
+        let the_model_says = asked(self);
+        self.is_misread = false;
+        (answer == the_model_says).then_some(answer)
     }
 
     /// Whether `(entered?)` at `node`, or a call that reads it there, reads the bit of a context
@@ -774,6 +817,7 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     // Each has its hints once in a line (FIND-06).
     let mut found = HashSet::new();
     let mut only_by_a_hole = HashSet::new();
+    let mut is_misread = false;
     // RESET-05: a beat in what a cue lets begin anew. What belongs to another such body says nothing more:
     // there is no state that only the inner one holds.
     let mut met = Inside::default();
@@ -794,11 +838,15 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
             if program.is_large() || found.contains(&hint) {
                 continue;
             }
-            let places = program.read_by(condition, &inside).0;
-            match program.reads_state(&places, &inside) {
-                StateRead::State => drop(found.insert(hint)),
-                StateRead::AHole => drop(only_by_a_hole.insert(hint)),
-                StateRead::Nothing => {}
+            let read = program.says(|program| {
+                let places = program.read_by(condition, &inside).0;
+                program.reads_state(&places, &inside)
+            });
+            match read {
+                Some(StateRead::State) => drop(found.insert(hint)),
+                Some(StateRead::AHole) => drop(only_by_a_hole.insert(hint)),
+                Some(StateRead::Nothing) => {}
+                None => is_misread = true,
             }
         }
         for (root, end) in inside.roots {
@@ -858,7 +906,9 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
             if program.is_large() || found.contains(&hint) {
                 continue;
             }
-            if program.read_by(condition, &inside).1 {
+            let is_found = program.says(|program| program.read_by(condition, &inside).1);
+            is_misread |= is_found.is_none();
+            if is_found == Some(true) {
                 found.insert(hint);
             }
         }
@@ -866,8 +916,8 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     if program.is_large() {
         scoped.unstated.get_or_insert(LARGE);
     }
-    if !only_by_a_hole.is_subset(&found) {
-        // The model gives the hint there too, against HOLE-04.
+    // The model gives the hint at a hole, too, against HOLE-04.
+    if is_misread || !only_by_a_hole.is_subset(&found) {
         scoped.unstated.get_or_insert(FAULT);
     }
     for (code, line) in found {

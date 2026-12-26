@@ -11,6 +11,7 @@ use egui::{Pos2, RawInput, Rect, Vec2};
 use fugator::Size;
 use fugator::command::{Shown, Told};
 use fugator::picture::Picture;
+use fugator::play::Seen;
 use fugator::project::{File, Project};
 use fugator::{Texels, Value};
 use fugator_window::areas::Areas;
@@ -58,6 +59,8 @@ fn drawn(
         sees: of.as_ref().map(Picture::size),
         picture: of,
         late: 0,
+        seen: Seen::default().into(),
+        version: 1,
     });
     let texture = target(gpu);
     let view = texture.create_view(&Default::default());

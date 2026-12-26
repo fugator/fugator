@@ -13,6 +13,7 @@ use crate::column::Data;
 use crate::kernel::{Scalar, Step};
 use crate::library::{Head, Vector};
 use crate::op::Op;
+use crate::row::Row;
 
 /// What such a name gives, lane by lane; a lane that does not compute keeps a value of no meaning.
 pub(super) fn over_all(head: Head, args: &[&Data], lanes: usize) -> Data {
@@ -35,7 +36,7 @@ pub(super) fn over_all(head: Head, args: &[&Data], lanes: usize) -> Data {
         }
         // LIB-41, RASTER-53.
         (Head::Rgb, [r, g, b]) => {
-            let opaque = Data::Float(vec![1.0; lanes]);
+            let opaque = Data::Float(Row::all(1.0, lanes));
             (
                 Vector::COLOR,
                 [r, g, b, &&opaque].map(|&of| of.clone()).to_vec(),
@@ -49,7 +50,7 @@ pub(super) fn over_all(head: Head, args: &[&Data], lanes: usize) -> Data {
         // DRAW-05: what lies above, and of what lies below as much as shows through, each step rounded.
         (Head::Over, [below, above]) => {
             let (below, above) = (below.fields(), above.fields());
-            let opaque = Data::Float(vec![1.0; lanes]);
+            let opaque = Data::Float(Row::all(1.0, lanes));
             let through = over(Op::Subtract, &opaque, &above[above.len() - 1]);
             let mixed = below
                 .iter()
@@ -95,9 +96,9 @@ fn dot(a: &[Data], b: &[Data]) -> Data {
 }
 
 /// The root of the `dot` with itself (LIB-37).
-fn length(v: &[Data]) -> Vec<f32> {
+fn length(v: &[Data]) -> Row<f32> {
     match dot(v, v) {
-        Data::Float(squares) => squares.into_iter().map(f32::sqrt).collect(),
+        Data::Float(squares) => squares.iter().copied().map(f32::sqrt).collect(),
         _ => unreachable!("the checker gives length only vectors of Float"),
     }
 }
@@ -209,7 +210,7 @@ mod tests {
     const LANES: usize = 3;
 
     fn column(values: [f32; LANES]) -> Data {
-        Data::Float(values.to_vec())
+        Data::Float(Row::from(&values[..]))
     }
 
     fn vector(components: &[[f32; LANES]]) -> Data {
@@ -262,7 +263,7 @@ mod tests {
         assert_eq!(distance(&a, &vector(&[[0.0; LANES]; 3])), bits(&length));
         let direction = over_all(Head::Normalize, &[&a], LANES);
         for (part, wanted) in direction.fields().iter().zip(a.fields()) {
-            let scaled = zip(values(part), values(&length), |x, n| x * n);
+            let scaled: Row<f32> = zip(values(part), values(&length), |x, n| x * n);
             for (x, y) in scaled.iter().zip(values(wanted)) {
                 assert!((x - y).abs() <= y.abs() * 1.0e-6, "{x} {y}");
             }
@@ -313,10 +314,8 @@ mod tests {
         assert_eq!(bits(&opaque)[..3], bits(&vector(&A)));
         assert_eq!(bits(&opaque), bits(&rgba(1.0)));
         for (half, whole) in rgba(0.5).fields().iter().zip(opaque.fields()) {
-            assert_eq!(
-                values(half),
-                zip(values(whole), &[2.0; LANES], |x, n| x / n)
-            );
+            let halves: Row<f32> = zip(values(whole), &[2.0; LANES], |x, n| x / n);
+            assert_eq!(values(half), &halves[..]);
         }
     }
 }
