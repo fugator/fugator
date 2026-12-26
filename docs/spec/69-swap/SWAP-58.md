@@ -125,7 +125,7 @@ Blickt danach nichts mehr auf `h` zurück, hat sein Wert in der neuen Fassung ke
   (readback (+ h 0.0) 0.0 :delay 2))
 ```
 
-Ein Feldpfad blickt auf den Namen vor seinem Punkt zurück ([[LET-07]]). Was ein eigener Ausdruck gab, ist kein Wert, aus dem er ein Feld läse; das `readback` beginnt neu:
+Ein Feldpfad blickt auf den Namen vor seinem Punkt zurück ([[LET-07]]) und hält den ganzen Wert dieses Namens. Was ein `readback` sah, geht deshalb nur mit, wenn es auch danach einen Wert desselben Typs hält. Was ein eigener Ausdruck gab, ist kein Wert, aus dem der Feldpfad ein Feld läse; das `readback` beginnt neu:
 
 ```fuga clean value=0.0,0.0,1.0,0.0,0.0,4.0 size=2x1
 (let [t (+ (prev t 0.0) 1.0)
@@ -137,7 +137,7 @@ Ein Feldpfad blickt auf den Namen vor seinem Punkt zurück ([[LET-07]]). Was ein
   (readback v.x 0.0 :delay 2))
 ```
 
-Umgekehrt ebenso, auch wo `v` eine Zelle bleibt, und zwischen zwei Namen:
+Umgekehrt ebenso, auch wo `v` eine Zelle bleibt, und zwischen zwei Namen von verschiedenem Typ:
 
 ```fuga clean value=[0.0|0.0],[1.0|0.0],[2.0|1.0],[3.0|0.0],[4.0|0.0],[5.0|4.0] size=2x1
 (let [t (+ (prev t 0.0) 1.0)
@@ -159,6 +159,32 @@ Umgekehrt ebenso, auch wo `v` eine Zelle bleibt, und zwischen zwei Namen:
       v (mean (fill (rel 1.0) (vec2 t 0.0)) :else (vec2 0.0 0.0))
       h (mean (fill (rel 1.0) (* 10.0 t)) :else 0.0)]
   [(readback v.x 0.0) (readback h 0.0 :delay 2)])
+```
+
+Haben beide Namen denselben Typ, gibt es im ersten Tick nach dem Swap noch, was es sah, wie ohne Feldpfad:
+
+```fuga clean value=[0.0|0.0|0.0],[1.0|10.0|0.0],[2.0|20.0|1.0],[3.0|30.0|2.0],[4.0|40.0|30.0],[5.0|50.0|40.0] size=2x1
+(let [t (+ (prev t 0.0) 1.0)
+      v (mean (fill (rel 1.0) (vec2 t 0.0)) :else (vec2 0.0 0.0))
+      w (mean (fill (rel 1.0) (vec2 (* 10.0 t) 0.0)) :else (vec2 0.0 0.0))]
+  [(readback v.x 0.0) (readback w.x 0.0) (readback v.x 0.0 :delay 2)])
+;; === swap 3
+(let [t (+ (prev t 0.0) 1.0)
+      v (mean (fill (rel 1.0) (vec2 t 0.0)) :else (vec2 0.0 0.0))
+      w (mean (fill (rel 1.0) (vec2 (* 10.0 t) 0.0)) :else (vec2 0.0 0.0))]
+  [(readback v.x 0.0) (readback w.x 0.0) (readback w.x 0.0 :delay 2)])
+```
+
+```fuga clean value=[0.0|0.0|0.0],[1.0|10.0|0.0],[2.0|20.0|1.0],[3.0|30.0|2.0],[4.0|40.0|30.0],[5.0|50.0|40.0] size=2x1
+(let [t (+ (prev t 0.0) 1.0)
+      v (mean (fill (rel 1.0) t) :else 0.0)
+      w (mean (fill (rel 1.0) (* 10.0 t)) :else 0.0)]
+  [(readback v 0.0) (readback w 0.0) (readback v 0.0 :delay 2)])
+;; === swap 3
+(let [t (+ (prev t 0.0) 1.0)
+      v (mean (fill (rel 1.0) t) :else 0.0)
+      w (mean (fill (rel 1.0) (* 10.0 t)) :else 0.0)]
+  [(readback v 0.0) (readback w 0.0) (readback w 0.0 :delay 2)])
 ```
 
 Bleibt der Name, bleibt alles, was es sah, auch wo es danach ein anderes Feld liest oder der Name anders heißt ([[SWAP-60]]):
@@ -531,14 +557,25 @@ def awaited(cell, side):
     return b and name_in_run(b, cell[0], side)
 
 
+def noted_type(cell, side):
+    """The type of what a readback has seen: that of the name it looks at, also where it reads a field of it (LET-07), else that of
+    its own expression."""
+    name = awaited(cell, side)
+    return cell_type(name, side) if name else side.types.get(readback_of(cell, side).items[1].path)
+
+
 def looks_elsewhere(cell, there, pairs, top):
     """Does what a readback of A noted say nothing to that of B, where these pairs say which cell of A each of B takes over? The
-    name it looked at has no place in B (SWAP-62), or one of the two reads a field of a name (LET-07) that the other did not."""
-    looked, forms = awaited(cell, top.a), (readback_of(cell, top.a), readback_of(there, top.b))
+    name it looked at has no place in B (SWAP-62), or that of B looks at a value of another type."""
+    looked = awaited(cell, top.a)
     if looked and looked not in pairs.values():
         return True
-    return (None not in forms and any(begins_with_name(form.items[1]) for form in forms)
-            and (looked is None or pairs.get(awaited(there, top.b)) != looked))
+    return None not in (readback_of(cell, top.a), readback_of(there, top.b)) and noted_type(cell, top.a) != noted_type(there, top.b)
+
+
+def misses_last(cell, there, top):
+    """Did the readback look at a name in A and in B at an expression of its own, whose value of the last tick nobody noted?"""
+    return awaited(cell, top.a) is not None and readback_of(there, top.b) is not None and awaited(there, top.b) is None
 
 
 def out_of_reach(cell, side):

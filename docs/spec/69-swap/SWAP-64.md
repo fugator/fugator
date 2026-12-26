@@ -385,6 +385,38 @@ Einmal bestätigt genügt. Der zweite Swap ändert an der Größe nichts mehr, o
   (+ 100.0 n))
 ```
 
+Welche Größe ein Bild hatte, das noch wartet, gilt für das `prev`, das sie schrieb. Hier halten zwei die beiden Hälften desselben Bilds. Der erste Swap ändert nur für `s.x` etwas, der zweite für keines, und `s.y` behält seine zwei Texel:
+
+```fuga finding=W-HINWEIS-02@3 value=[2x1[0.0;0.0]|1x1[0.0]],[2x1[0.25;0.75]|2x1[0.5;0.5]],[1x1[0.5]|2x1[0.5;0.5]],[1x1[0.5]|2x1[0.5;0.5]] size=2x1
+(let [t (+ (prev t 0) 1)
+      s (every-when (= t 1) (generate (pixels 2 1) (fn [p] p.uv)))]
+  [(prev s.x (fill (pixels 2 1) 0.0)) (prev s.y (fill (pixels 1 1) 0.0))])
+;; === swap 2
+(let [t (+ (prev t 0) 1)
+      s (every-when (= t 1) (generate (pixels 2 1) (fn [p] p.uv)))]
+  [(prev s.x (fill (pixels 1 1) 0.0)) (prev s.y (fill (pixels 1 1) 0.0))])
+;; === swap 3
+(let [t (+ (prev t 0) 1)
+      s (every-when (= t 1) (generate (pixels 2 1) (fn [p] p.uv)))]
+  [(prev s.x (fill (pixels 1 1) 0.0)) (prev s.y (fill (pixels 1 1) 0.0))])
+```
+
+Las die Fassung davor `s.y` nicht, zählt für es, was für die andere Hälfte noch wartet:
+
+```fuga clean value=[2x1[0.0;0.0]],[2x1[0.25;0.75]],[],[1x1[0.5]],[1x1[0.5]] size=2x1
+(let [t (+ (prev t 0) 1)
+      s (every-when (= t 1) (generate (pixels 2 1) (fn [p] p.uv)))]
+  [(prev s.x (fill (pixels 2 1) 0.0))])
+;; === swap 2
+(let [t (+ (prev t 0) 1)
+      s (every-when (= t 1) (generate (pixels 2 1) (fn [p] p.uv)))]
+  (if (> t 4) [(prev s.x (fill (pixels 1 1) 0.0))] []))
+;; === swap 3
+(let [t (+ (prev t 0) 1)
+      s (every-when (= t 1) (generate (pixels 2 1) (fn [p] p.uv)))]
+  [(prev s.y (fill (pixels 1 1) 0.0))])
+```
+
 Auch dieselbe Größe, anders geschrieben, braucht keins, selbst wenn das Bild in der Zelle größer ist als der Startwert:
 
 ```fuga clean value=0.0,1.0,102.0,103.0 size=2x1
@@ -615,7 +647,7 @@ Und wenn ein Operator mit Zustand über eine Rückkopplung rechnet, deren Größ
 
 ## Modell
 
-`size_text` schreibt die Größe eines Rasters im Startwert als Text, soweit es ihr folgt. Ist er in beiden Fassungen gleich, hat der Swap an der Größe nichts geändert. Sonst merkt sich `sizes_before` jedes Raster, das in der Zelle liegt, mit den Texten der alten Größen, denn erst im Tick steht die Bezugsgröße fest. Führt ein Feldpfad in die Texel, merkt es sich das ganze Raster (`way_to`), und wo die alte Fassung diesen Pfad nicht las, zählt, was sie für einen anderen in dasselbe Raster schrieb (`beside`). Liest eine Form genau dieses Raster ([[SWAP-69]]), vergleicht `after_swap` die beiden Größen und rechnet um; was sie dann liest, ist ein neues. Beginnt eine Zelle neu, vergisst `leave` ([[61-ports]]), was für sie gemerkt war. Kann das Modell der alten Größe nicht folgen, hält es dort an, wenn das Bild eine andere hat als der neue Startwert. Ob ein festes Bild kleiner wird, fragt `gets_smaller` schon beim Swap, mit der Bezugsgröße aus dem Lauf; das Modell hält daran nur an, wenn kein Verlust schon feststeht.
+`size_text` schreibt die Größe eines Rasters im Startwert als Text, soweit es ihr folgt. Ist er in beiden Fassungen gleich, hat der Swap an der Größe nichts geändert. Sonst merkt sich `sizes_before` jedes Raster, das in der Zelle liegt, mit den Texten der alten Größen, denn erst im Tick steht die Bezugsgröße fest. Führt ein Feldpfad in die Texel, merkt es sich das ganze Raster (`way_to`), und wo die alte Fassung diesen Pfad nicht las, zählt, was sie für einen anderen in dasselbe Raster schrieb oder was für den noch wartet (`beside`). Liest eine Form genau dieses Raster ([[SWAP-69]]), vergleicht `after_swap` die beiden Größen und rechnet um; was sie dann liest, ist ein neues. Beginnt eine Zelle neu, vergisst `leave` ([[61-ports]]), was für sie gemerkt war. Kann das Modell der alten Größe nicht folgen, hält es dort an, wenn das Bild eine andere hat als der neue Startwert. Ob ein festes Bild kleiner wird, fragt `gets_smaller` schon beim Swap, mit der Bezugsgröße aus dem Lauf; das Modell hält daran nur an, wenn kein Verlust schon feststeht.
 
 ```python
 def size_text(node, calls, side):
@@ -676,11 +708,12 @@ def rasters_behind(value, fields, run):
 def sizes_before(value, cell, there, p, waits, run):
     """The rasters of a cell whose size in the start value the swap may change, each as (field path, raster, the texts of the
     sizes it had there); those of before an earlier swap where this very raster still lies there unread."""
-    out = []
+    out, read_before = [], {path for path, start, form in beginnings(cell, p.a)}
     for fields in dict.fromkeys(path for path, start, form in beginnings(there, p.b)):
         now = start_sizes(there, fields, value, p.b, run)
         for raster in rasters_behind(value, fields, run):
-            waited = beside(fields, [(path, sizes) for path, r, sizes in waits if r is raster], value, run)
+            here = [(path, sizes) for path, r, sizes in waits if r is raster and (path == fields or fields not in read_before)]
+            waited = beside(fields, here, value, run)
             was = set().union(*waited) or start_sizes(cell, fields, value, p.a, run)
             out += [(fields, raster, was)] if was != now else []
     return out

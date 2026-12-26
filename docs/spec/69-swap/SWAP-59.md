@@ -361,6 +361,48 @@ Auch was ein `readback` von seinem eigenen Ausdruck zuletzt sah, ist ein Verlust
   (* 10.0 n))
 ```
 
+Was ein `readback` zuletzt sah, verliert der Swap auch, wo es danach auf etwas anderes blickt ([[SWAP-58]]). Hier liest es in Fassung A einen Namen und in B einen eigenen Ausdruck, und was `v` zuletzt gab, käme nie in `n` an. Dass `v` eine Zelle bleibt, ändert daran nichts:
+
+```fuga clean value=[0.0|0.0],[1.0|1.0],[2.0|3.0],[3.0|6.0],[4.0|10.0] size=2x1
+(let [t (+ (prev t 0.0) 1.0)
+      v (mean (fill (rel 1.0) t) :else 0.0)
+      n (+ (prev n 0.0) (readback v 0.0))]
+  [(readback v 0.0) n])
+;; === swap 3
+(let [t (+ (prev t 0.0) 1.0)
+      v (mean (fill (rel 1.0) t) :else 0.0)
+      n (+ (prev n 0.0) (readback (+ v 0.0) 0.0))]
+  [(readback v 0.0) n])
+```
+
+```fuga clean value=[0.0|0.0],[1.0|1.0],[2.0|3.0],[3.0|3.0],[4.0|7.0] size=2x1
+(let [t (+ (prev t 0.0) 1.0)
+      v (mean (fill (rel 1.0) t) :else 0.0)
+      n (+ (prev n 0.0) (readback v 0.0))]
+  [(readback v 0.0) n])
+;; === swap 3 confirm
+(let [t (+ (prev t 0.0) 1.0)
+      v (mean (fill (rel 1.0) t) :else 0.0)
+      n (+ (prev n 0.0) (readback (+ v 0.0) 0.0))]
+  [(readback v 0.0) n])
+```
+
+Blickt es danach auf einen anderen Namen desselben Typs, gibt es gleich, was der zuletzt gab, wie ein `prev`, und nichts beginnt neu:
+
+```fuga clean value=[0.0|0.0|0.0],[1.0|10.0|1.0],[2.0|20.0|3.0],[3.0|30.0|33.0],[4.0|40.0|73.0] size=2x1
+(let [t (+ (prev t 0.0) 1.0)
+      v (mean (fill (rel 1.0) t) :else 0.0)
+      w (mean (fill (rel 1.0) (* 10.0 t)) :else 0.0)
+      n (+ (prev n 0.0) (readback v 0.0))]
+  [(readback v 0.0) (readback w 0.0) n])
+;; === swap 3
+(let [t (+ (prev t 0.0) 1.0)
+      v (mean (fill (rel 1.0) t) :else 0.0)
+      w (mean (fill (rel 1.0) (* 10.0 t)) :else 0.0)
+      n (+ (prev n 0.0) (readback w 0.0))]
+  [(readback v 0.0) (readback w 0.0) n])
+```
+
 ## Modell
 
 `read_back` sammelt, was über ein `readback` in die Logik fließen kann: Es beginnt bei jeder Zelle auf der CPU, jeder Nachricht und jedem `Save` und geht zurück durch alles, woraus deren Wert im Text kommt (`sources_of`), auch durch die Bedingungen darum. Hinter jedem `readback` auf diesem Weg liegt Zustand auf der GPU, der fest ist, auch der, auf den es selbst wartet. „Fließen kann“ liest das Modell so weit wie möglich: Hinter einem Feldpfad zählt der ganze Record, und `size-of` zählt wie jede andere Rechnung.

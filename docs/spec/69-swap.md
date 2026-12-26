@@ -1275,8 +1275,9 @@ def version_after(s, trees, confirm):
             else:
                 value, less = refitted(value, cell, there, top, name in heads and is_exact(heads[name]))
                 lost = lost or less and cell not in light
-            if out_of_reach(there, b) or looks_elsewhere(cell, there, pairs, top):
-                lost = lost or cell not in light
+            useless = out_of_reach(there, b) or looks_elsewhere(cell, there, pairs, top)
+            lost = lost or cell not in light and (useless or misses_last(cell, there, top))
+            if useless:
                 continue
             value = new.cells[name][there] = GUARD['swapped'](there, value, new.islands.heads.get(name), trees)
             waits = sizes_before(value, cell, there, top, s.islands.resized.get(name, {}).get(cell, ()), bare)
@@ -1554,7 +1555,7 @@ Liest eine Island dieselben Events an zwei Stellen mit verschiedenem `:offset` u
 > Zuordnungshinweise außer `Moved`: `Keep`, und `:was` und `:keep` an Definitionen und Bindungen (N7, N8, B2). Ein `Moved` für eine ganze Island oder zwischen zwei Islands, für Controls, Cues und einen Schritt eines Ablaufs, und eines, das einen Operator in der Schreibweise mit Modul nennt (Paket Module). Der Zuordnungshinweis, den der Editor mit dem Swap schickt, statt ihn in den Text zu schreiben (E16), der Plan, der Verluste vor dem Swap nennt, und die Bestätigung im Werkzeug. Das Modell kennt `Moved` im Text und `confirm` an der Trennzeile ([[ADR-0076]]); an den übrigen hält es an.
 
 > [!missing] gpu-state
-> Zustand auf der GPU über einen Neustart: „GPU-Zustand auf Wunsch“ (kern 4.2 Nr. 4), denn kein Text sagt, wie man ihn wünscht; eine Island außer `main` mit einem Wert auf der GPU kennt das Modell schon vorher nicht ([[67-rasters]]). Über einen Swap hält es an, wo es der Größe im Startwert nicht folgt, etwa durch eine Rechnung, und das Bild in der Zelle eine andere hat; bei einem festen Bild schon beim Swap, wenn dieser am Startwert etwas ändert, das Modell der Größe dort nicht folgt, auch im Startwert eines ganzen Records, oder erst der Tick sagt, ob `:reset` gilt, und kein `confirm` dabei steht; und bei Bildern in einer Liste, wenn der Swap an ihrem Startwert etwas ändert ([[SWAP-64]]); wo ein Bild nach seinem Inhalt in mehr oder weniger Schleifen stünde als vorher ([[SWAP-60]]); und wo erst der Tick sagt, ob ein Pool auf der GPU liegt ([[SWAP-65]]).
+> Zustand auf der GPU über einen Neustart: „GPU-Zustand auf Wunsch“ (kern 4.2 Nr. 4), denn kein Text sagt, wie man ihn wünscht; eine Island außer `main` mit einem Wert auf der GPU kennt das Modell schon vorher nicht ([[67-rasters]]). Über einen Swap hält es an, wo es der Größe im Startwert nicht folgt, etwa durch eine Rechnung, und das Bild in der Zelle eine andere hat; bei einem festen Bild schon beim Swap, wenn dieser am Startwert etwas ändert, das Modell der Größe dort nicht folgt, auch im Startwert eines ganzen Records, oder erst der Tick sagt, ob `:reset` gilt, und kein `confirm` dabei steht; und bei Bildern in einer Liste, wenn der Swap an ihrem Startwert etwas ändert ([[SWAP-64]]); wo ein Bild nach seinem Inhalt in mehr oder weniger Schleifen stünde als vorher ([[SWAP-60]]); wo zwei `prev` dasselbe Bild mit verschieden großen Startwerten lesen und der Swap an einem davon etwas ändert ([[SWAP-64]]); wo ein `every-when` in einen Zweig kommt, der schon einmal eintrat, und sein Körper nach dem Eintritt fragt, denn das Modell hält nicht fest, ob der vor dem letzten Lauf des Körpers lag ([[SWAP-60]]); und wo erst der Tick sagt, ob ein Pool auf der GPU liegt ([[SWAP-65]]).
 
 > [!missing] structure
 > Welche Literale Struktur sind, wo der Weg zu einer Kapazität, einer Obergrenze, einer Größe, einer Schrittzahl oder einem `:key` weiter führt, als das Modell ihn verfolgt ([[SWAP-24]]), und ob es `:octaves` von `fbm` und die Zahl von `take`, `take-last` und `drop-last` sind ([[SWAP-25]]). Das Modell hält an, wo die Zuordnung eines Swaps davon abhängt.
