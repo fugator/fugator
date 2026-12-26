@@ -86,8 +86,9 @@ def text_of(node, written=lambda atom: atom.text):
 
 
 def as_code(node):
-    """The text of a tree, to compare it with another as code: a name behind a prefix is not the same without one (MOD-21)."""
-    return text_of(node, lambda atom: '/' * isinstance(atom, Prefixed) + atom.text)
+    """The text of a tree, to compare it with another as code: a name behind a prefix is not the same without one (MOD-21),
+    so a ; stands before it, which no name of a program holds."""
+    return text_of(node, lambda atom: ';' * isinstance(atom, Prefixed) + atom.text)
 ```
 
 ![[READ-01]]
