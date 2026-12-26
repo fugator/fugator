@@ -494,7 +494,7 @@ def has(interface, whole, node, t):
 def again_once_known(check, whole, t):
     """A pair may have an interface as long as nothing says what a part of it is (DATA-07): the check runs again once
     something says it."""
-    waits = [v for v in open_vars(whole) if not v.number]
+    waits = open_vars(whole)
     if waits:
         t.soon(check, lambda: any(not isinstance(seen(v, t), Var) for v in waits))
 

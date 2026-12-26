@@ -110,11 +110,11 @@ In einer Kette setzt `|>` die Sammlung des Binders ein, der keine hat ([[DEFOP-3
 (|> [(pair 7 8)] (for-each [[c _] :key c] c))
 ```
 
-Ein Binder hat keine, wo ein Schlüsselwort folgt oder nichts. Ein Vektor hinter ihm ist seine Sammlung, auch wenn er zwei Namen hat; hier läuft `x` über `[a b]`, und `[(pair 1 2)]` ist kein Binder:
+Ohne Kette steht hinter jedem Binder seine Sammlung, auch wenn sie ein Vektor aus zwei Namen ist:
 
-```fuga finding=E-FORM-03@2
-(let [a 1 b 2]
-  (|> [(pair 5 6)] (for-each [x [a b] [(pair 1 2)]] x)))
+```fuga finding=W-HINWEIS-01@2 value=[5|5]
+(let [p (pair 1 2) q (pair 3 4)]
+  (for-each [[a b] [p q] [c d] [q p] :key a] (+ b c)))
 ```
 
 ## Was ein Paar kann
@@ -138,6 +138,23 @@ Sagt erst der Aufruf eines `fn`, was in dem Paar steht, fragt der Prüfer noch e
 
 ```fuga clean value=true
 (let [f (fn [x] (hash (pair x 1)))] (= (f 2) (hash 2 1)))
+```
+
+In einem GPU-Körper zählt ein Wert auf der GPU auch als Teil eines Paars wie sein Texel ([[GPU-79]]), ausgeschrieben und hinter einem `fn`; auf der obersten Ebene nicht:
+
+```fuga clean value=2x1[0.9058013558387756;0.9058013558387756] size=2x1
+(let [s (sum (generate (pixels 2 1) (fn [p] 1.0)))]
+  (generate (rel 1.0) (fn [p] (hash-float (pair s 1)))))
+```
+
+```fuga clean value=2x1[0.9058013558387756;0.9058013558387756] size=2x1
+(let [f (fn [s] (generate (rel 1.0) (fn [p] (hash-float (pair s 1)))))]
+  (f (sum (generate (pixels 2 1) (fn [p] 1.0)))))
+```
+
+```fuga finding=E-TYP-09@2 size=2x1
+(let [s (sum (generate (pixels 2 1) (fn [p] 1.0)))]
+  (hash-float (pair s 1)))
 ```
 
 Ein Wert auf der GPU bleibt auch als Teil eines Paars dort, wenn `main` ihn sendet ([[RASTER-93]]):
