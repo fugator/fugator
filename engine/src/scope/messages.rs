@@ -27,7 +27,6 @@ struct Messages<'s, 'a> {
     open: Vec<usize>,
     is_again: bool,
     is_large: bool,
-    has_a_fault: bool,
 }
 
 /// Whether one of them is, as far as the text shows it.
@@ -65,7 +64,6 @@ impl<'s, 'a> Messages<'s, 'a> {
             open: Vec::new(),
             is_again: false,
             is_large: false,
-            has_a_fault: false,
         }
     }
 
@@ -124,7 +122,7 @@ impl<'s, 'a> Messages<'s, 'a> {
     }
 
     /// Whether a reader of a port gives events of a device; for an input its head says from where they come.
-    fn is_a_message(&mut self, read: usize) -> bool {
+    fn is_a_message(&self, read: usize) -> bool {
         let outside = &self.scoped.outside;
         let read = &outside.reads[read];
         if !read.is_input {
@@ -141,17 +139,11 @@ impl<'s, 'a> Messages<'s, 'a> {
         let Some(from) = from.next() else {
             return false; // The show sends it (SRC-08).
         };
-        let Some(source) = self.tree.leaf(from[1]) else {
-            // The model takes a bracket for a device.
-            self.has_a_fault |= read.seen;
-            return false;
-        };
-        // The model takes an island whose head has a fault, or is not written as one, for something outside of the
-        // program.
-        let is_a_head = outside.islands.iter().any(|island| island.name == source);
-        self.has_a_fault |= read.seen && !is_a_head && outside.written.contains(source);
-        let is_inside = matches!(source, "main" | "show") || outside.written.contains(source);
-        read.seen && !is_inside && !outside.sources.triggers.contains_key(source)
+        // An island whose head has a fault and a name that nothing declares are like holes (FIND-12).
+        self.tree.leaf(from[1]).is_some_and(|source| {
+            let is_an_island = outside.islands.iter().any(|island| island.name == source);
+            read.seen && !is_an_island && outside.sources.device(source).is_some()
+        })
     }
 
     /// Whether the value of a name is events from outside: of an input that reads them, or what a `let` binds.
@@ -236,26 +228,52 @@ impl Scoped {
         for top in self.main(tree) {
             there[top] = true;
         }
+        self.also_inside(tree, &mut there, |node, k, child| {
+            k >= 2 && tree.head(node) == Some("if")
+                || matches!(self.roles[node], Role::If { then, .. } if then == child)
+                || matches!(self.roles[child], Role::Branch { .. })
+        });
+        there
+    }
+
+    /// Whether each node stands in a step of a sequence.
+    fn in_a_step(&self, tree: &Tree<'_>) -> Vec<bool> {
+        let mut there = vec![false; self.roles.len()];
+        self.also_inside(tree, &mut there, |node, _, _| {
+            matches!(self.roles[node], Role::Sequence(_))
+        });
+        there
+    }
+
+    /// Whatever stands in a node that is there is there, too, and so is the child of this number of a node where
+    /// it is meant.
+    fn also_inside(
+        &self,
+        tree: &Tree<'_>,
+        there: &mut [bool],
+        is_meant: impl Fn(usize, usize, usize) -> bool,
+    ) {
         // A node comes before what stands in it.
         for node in 0..there.len() {
-            let children = tree.children(node);
-            for (k, &child) in children.iter().enumerate() {
-                let is_a_branch = k >= 2 && tree.head(node) == Some("if")
-                    || matches!(self.roles[child], Role::Branch { .. });
-                there[child] |= there[node] || is_a_branch;
+            for (k, &child) in tree.children(node).iter().enumerate() {
+                there[child] |= there[node] || is_meant(node, k, child);
             }
         }
-        there
     }
 }
 
 /// Whether the program's own `port` is called here with the names of an output: the model takes it for a reader
 /// (ISLAND-37, PREV-13).
 fn is_taken_for_a_reader(tree: &Tree<'_>, scoped: &Scoped, node: usize) -> bool {
-    let is_own = matches!(
-        scoped.roles[node],
-        Role::Apply(_) | Role::Call { .. } | Role::Record { .. } | Role::Case { .. }
-    );
+    let is_own = match scoped.roles[node] {
+        Role::Apply(_) | Role::Call { .. } | Role::Record { .. } | Role::Case { .. } => true,
+        // Where its definition is written wrong, a call of it is like a hole.
+        Role::Hole { .. } => {
+            let mut names = (tree.tops().iter()).filter_map(|&top| tree.children(top).get(1));
+            names.any(|&name| tree.leaf(name) == Some("port"))
+        }
+        _ => false,
+    };
     if !is_own || tree.head(node) != Some("port") {
         return false;
     }
@@ -299,8 +317,11 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     }
     let mut messages = Messages::new(tree, scoped);
     let (mut found, mut unclear) = (Vec::new(), Vec::new());
-    for node in (0..in_a_cell.len()).filter(|&node| in_a_cell[node]) {
+    for node in 0..in_a_cell.len() {
         let of = match scoped.roles[node] {
+            // The time since the last event (FILE-17).
+            Role::Look { on: Some(on), .. } => messages.is_from_outside(on),
+            _ if !in_a_cell[node] => continue,
             Role::Apply(_) | Role::Call { .. } => messages.reads_outside(node),
             Role::Read(_) => messages.is_from_outside(node),
             _ if messages.used[node].is_some() => messages.is_from_outside(node),
@@ -312,10 +333,7 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
             None => unclear.push(node),
         }
     }
-    let unstated = match messages.is_large || messages.paths.is_large() {
-        true => Some(LARGE),
-        false => messages.has_a_fault.then_some(FAULT),
-    };
+    let is_large = messages.is_large || messages.paths.is_large();
     // A call of an operator computes what its body computes (ISLAND-39).
     let mut is_met = vec![false; scoped.roles.len()];
     for &node in found.iter().chain(&unclear) {
@@ -340,6 +358,12 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
         }
     }
     let there = scoped.may_rest(tree);
+    // The model takes a step of a sequence for a branch, too, and ISLAND-37 does not name it.
+    let is_in_a_step = scoped.in_a_step(tree);
+    let mut met = found.iter().chain(&unclear);
+    let is_unnamed = met.any(|&node| is_in_a_step[node] && !there[node]);
+    let unstated = is_large.then_some(LARGE);
+    let unstated = unstated.or(is_unnamed.then_some(FAULT));
     let unclear = unclear.into_iter().find(|&node| there[node]);
     scoped.unstated = scoped.unstated.or(unstated);
     if let Some(node) = unclear {

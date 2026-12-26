@@ -26,7 +26,9 @@ impl Walk<'_, '_> {
                 match written.and_then(|text| text::pattern(&leaf::string_of(text))) {
                     Some(parts) => parts,
                     None => {
-                        self.found("E-FORM-03", self.first_line(pattern));
+                        if !self.is_to_come(pattern) {
+                            self.found("E-FORM-03", self.line(pattern));
+                        }
                         return self.apart(node, &children[1..], context);
                     }
                 }

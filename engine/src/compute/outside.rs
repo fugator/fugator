@@ -26,6 +26,7 @@ use crate::library::{NONE, SOME, Vector};
 use crate::read::Item;
 use crate::reading::Edge;
 use crate::scope::{Declared, Dimensions, Parts, Role};
+use crate::{Texels, Value};
 
 /// How deep the types lie in one another whose values stand for a case that is not there.
 const DEEPEST: usize = 8;
@@ -369,7 +370,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
         self.row(of)
     }
 
-    /// One more raster from outside whose texels a kernel reads part by part, and its number.
+    /// One more raster from outside whose texels a kernel reads part by part, and its number. The same one has another
+    /// number wherever it is read again, so that the kernel stays the same when two of them become one.
     pub(super) fn image(&mut self, raster: Raster) -> Result<usize, &'static str> {
         let shape = Rc::new(self.shape_of_a_raster(&raster)?);
         self.images.push(Image { raster, shape });
@@ -600,8 +602,20 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Declared::ShowTime => Data::ShowTime(vec![0]),
             // The CPU computes with it; there is no `cycle` over a length of 0.
             Declared::Duration => Data::Duration(vec![1]),
+            Declared::Audio => Data::Audio(vec![Rc::new([])]),
+            &Declared::ToWrite { is_a_picture } => {
+                let content = match is_a_picture {
+                    true => Value::Raster {
+                        size: vec![1, 1],
+                        texels: Texels::Float(vec![0.0]),
+                    },
+                    false => Value::String(String::new()),
+                };
+                Data::ToWrite(vec![Rc::new((String::new(), content))])
+            }
+            Declared::OscMessage => Data::OscMessage(vec![Rc::new((String::new(), Vec::new()))]),
             Declared::Civil(of) => Data::Civil(*of, vec![0]),
-            Declared::Id => Data::Id(vec![Id::new(None, Vec::new())]),
+            Declared::Id | Declared::StrokeId => Data::Id(vec![Id::new(None, Vec::new())]),
             Declared::Keyword => {
                 let word = self.keywords().next().map(|(_, word)| word.into());
                 match word.or_else(|| self.walk.strangers.borrow().first().cloned()) {

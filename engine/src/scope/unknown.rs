@@ -8,13 +8,15 @@
 //! At a part that Fuga has and the engine lacks, the engine stops (`part.rs`): what the checker says around
 //! it depends on what the part means.
 
-use super::collections::is_of_collections;
-use super::{Context, Hole, Role, Step, Walk, rates};
+use std::collections::HashSet;
+use std::ops::Range;
+
+use super::{CORE_FORMS, Context, Hole, Role, Step, Walk, rates};
 use crate::civil::{self, Dated};
-use crate::device::Kind;
 use crate::effect::SIGNATURES;
-use crate::library::{Generic, Head};
-use crate::module::{self, Why};
+use crate::leaf::{self, Kind as Leaf};
+use crate::library::Spatial;
+use crate::module;
 use crate::part;
 use crate::read::Tree;
 use crate::stateful::Stateful;
@@ -35,47 +37,61 @@ impl Walk<'_, '_> {
         self.apart_in(node, &parts);
     }
 
+    /// A definition of which the checker looks at nothing (FIND-10): what a name in it means that the definition gives
+    /// itself, its own or that of a parameter or of a field, stands nowhere else.
+    pub(super) fn unread_definition(&mut self, node: usize) {
+        let children = self.tree.children(node);
+        let mut own: HashSet<&str> = children
+            .get(1)
+            .and_then(|&name| self.leaf(name))
+            .into_iter()
+            .collect();
+        let is_an_operator = self.tree.head(node) == Some("defop");
+        for &child in children {
+            let entries = match self.square(child) {
+                Some(entries) => entries,
+                None if is_an_operator || self.leaf(child).is_some() => continue,
+                None => &[child][..],
+            };
+            let first = |&entry: &usize| (entry..self.out.ends[entry]).find_map(|k| self.leaf(k));
+            own.extend(entries.iter().filter_map(first));
+        }
+        self.apart_beside(node, &[], &own);
+    }
+
     /// The same with a context for each of the parts.
     pub(super) fn apart_in(&mut self, node: usize, parts: &[(usize, Context)]) {
+        self.apart_beside(node, parts, &HashSet::new());
+    }
+
+    fn apart_beside(&mut self, node: usize, parts: &[(usize, Context)], own: &HashSet<&str>) {
         self.out.roles[node] = Role::Apart(parts.iter().map(|of| of.0).collect());
-        if parts.is_empty() && self.may_run_in_every_tick(node) {
-            self.unstated_at(node, part::FAULT);
-        }
         let mut at = node;
+        let mut has_a_hole = false;
         for &(part, _) in parts {
-            self.may_be_fixed_in(at..part);
+            has_a_hole |= self.may_be_fixed_in(at..part, own);
             at = self.out.ends[part];
         }
-        self.may_be_fixed_in(at..self.out.ends[node]);
+        has_a_hole |= self.may_be_fixed_in(at..self.out.ends[node], own);
+        if has_a_hole {
+            self.under_a_hole(node);
+        }
         self.steps.push(Step::Leave(node));
         for &(part, context) in parts.iter().rev() {
             self.steps.push(Step::Enter(part, context));
         }
     }
 
-    /// Whether the checker looks at nothing in this call, although a chain writes something into it that goes over
-    /// a collection and is another value in every tick. In a chain the model gives the hint on that
-    /// (`W-KOSTEN-02`), in the call that the chain stands for (DEFOP-31) it does not.
-    fn may_run_in_every_tick(&self, node: usize) -> bool {
-        let Some(value) = self.tree.value_of_a_stage(node) else {
-            return false;
-        };
-        let goes_over = |k: &usize| {
-            let head = self.tree.head(*k);
-            head.is_some_and(|head| head == "for-each" || is_of_collections(head))
-        };
-        (value..self.out.ends[value]).filter(goes_over).any(|k| {
-            let mut inside = k..self.out.ends[k];
-            inside.any(|k| rates::is_rated(self.tree.head(k)))
-        })
-    }
-
-    fn may_be_fixed_in(&mut self, nodes: std::ops::Range<usize>) {
+    /// Notes the names that stand there; whether a `_` does.
+    fn may_be_fixed_in(&mut self, nodes: Range<usize>, own: &HashSet<&str>) -> bool {
+        let mut has_a_hole = false;
         for node in nodes {
             if self.leaf(node).is_some() {
-                self.may_be_fixed(node);
+                self.may_be_fixed(node, own);
+                has_a_hole |= self.is_a_hole(node);
             }
         }
+        has_a_hole
     }
 
     /// A form that the model does not know (ADR-0010).
@@ -84,10 +100,54 @@ impl Walk<'_, '_> {
         self.apart(node, &[], Context::default());
     }
 
+    /// The same, and a value of any type may come of it. What stands in it says nothing of the type of a name.
+    pub(super) fn nobody_knows_its_type(&mut self, node: usize, reason: &'static str) {
+        self.open_at(node, reason);
+        self.out.roles[node] = Role::Apart(Vec::new());
+        self.out.of_any_type.insert(node);
+    }
+
     /// A form of the language that the engine lacks.
     pub(super) fn is_lacking(&mut self, node: usize, part: &'static str) {
         self.unstated_at(node, part);
         self.apart(node, &[], Context::default());
+    }
+
+    /// Whether a `_` stands anywhere in this part of the program.
+    pub(super) fn holds_a_hole(&self, node: usize) -> bool {
+        (node..self.tree.end(node)).any(|k| self.is_a_hole(k))
+    }
+
+    pub(super) fn is_a_hole(&self, node: usize) -> bool {
+        let text = self.leaf(node);
+        text.is_some_and(|text| leaf::kind(text) == Leaf::Blank)
+    }
+
+    /// The holes in the fields, the entries and the lists of a declaration, where no expression stands that the walk
+    /// read. A `_` that binds nothing stands only in a core form.
+    pub(super) fn holes_in_declarations(&mut self) {
+        let tree = self.tree;
+        for &top in tree.tops() {
+            if !declares(tree, top) || matches!(self.out.roles[top], Role::Apart(_)) {
+                continue;
+            }
+            let mut todo = tree.children(top)[1..].to_vec();
+            while let Some(node) = todo.pop() {
+                if !matches!(self.out.roles[node], Role::Other) {
+                    continue;
+                }
+                if self.is_a_hole(node) {
+                    self.open_at(node, part::HOLES);
+                }
+                let head = tree
+                    .children(node)
+                    .first()
+                    .and_then(|&head| self.leaf(head));
+                if !head.is_some_and(|head| CORE_FORMS.contains(&head)) {
+                    todo.extend(tree.children(node));
+                }
+            }
+        }
     }
 
     /// A leaf, or a declaration, of which nobody knows what it gives.
@@ -100,33 +160,13 @@ impl Walk<'_, '_> {
         self.out.order.push(node);
     }
 
-    /// Whether this name of a device is what a `count` counts.
-    fn is_a_counted_device(&self, node: usize, name: &str) -> bool {
-        let tree = self.tree;
-        let form = tree
-            .parent(node)
-            .filter(|&form| tree.head(form) == Some("count"));
-        let is_one = |&top: &usize| match tree.call_of(top) {
-            Some(&[head, of, ..]) => {
-                tree.leaf(of) == Some(name) && tree.leaf(head).and_then(Kind::of).is_some()
-            }
-            _ => false,
-        };
-        form.is_some_and(|form| tree.children(form).len() == 2) && tree.tops().iter().any(is_one)
-    }
-
     /// A name that nothing in the program defines and that names no part the engine has: as a value, or at
     /// the head of this call.
     pub(super) fn unknown_name(&mut self, node: usize, name: &str) {
         let part = part::of_head(name);
-        let word = self.tree.call_of(node).map_or(node, |call| call[0]);
-        let unseen = self.tree.nodes()[word].unseen();
-        if unseen.is_some_and(|unseen| unseen.why == Why::Head) {
-            self.unstated_at(node, part::FAULT);
-        }
-        // What a function that the engine calls is as a value, no rule says, as of one it does not know.
-        let is_called = name == "is" || Head::of(name).is_some() || Generic::of(name).is_some();
-        if part != part::UNKNOWN && !is_called {
+        // The engine has what the library brings. What such a name is as a value or as a declaration, no rule says, as
+        // of one that nobody knows.
+        if !matches!(part, part::UNKNOWN | part::LIBRARY) {
             return self.is_lacking(node, part);
         }
         let is_known = |name: &str| {
@@ -138,12 +178,7 @@ impl Walk<'_, '_> {
         match self.leaf(node) {
             // What a function of the library is as a value, no rule says.
             Some(_) if is_known(name) => self.hole(node, part::LIBRARY),
-            Some(_) => {
-                if self.is_a_counted_device(node, name) {
-                    self.unstated(part::FILES); // FILE-76
-                }
-                self.hole(node, part)
-            }
+            Some(_) => self.hole(node, part),
             None => self.nobody_knows(node, part),
         }
     }
@@ -172,12 +207,10 @@ impl Walk<'_, '_> {
                 self.hole(node, part::LIBRARY);
             }
             "Save" => self.nobody_knows(node, SIGNATURES),
-            // What the declaration of a case means, no rule says (REC-15). The model stops there at a case of the
-            // program and at a day of the week, and passes over one of an `Option`.
-            "Some" | "None" => self.is_lacking(node, part::FAULT),
-            _ if civil::weekday(head).is_some() => {
-                self.open_at(node, part::LIBRARY);
-                self.weekday(node, head, children, context);
+            // What the declaration of a case means, no rule says (REC-15), nor what that of a record of the library does.
+            "Some" | "None" => self.nobody_knows(node, part::LIBRARY),
+            _ if civil::weekday(head).is_some() || Spatial::named(head).is_some() => {
+                self.nobody_knows(node, part::LIBRARY);
             }
             _ => match part::of_declaration(head) {
                 Some(part) => self.is_lacking(node, part),
@@ -188,8 +221,7 @@ impl Walk<'_, '_> {
 }
 
 /// Whether a form on the top level is a declaration, which is no expression of `main` (TICK-05):
-/// its head is a name with a capital letter first. That of a chain is `|>`, whatever it is written
-/// out as (DEFOP-31).
+/// its head is a name with a capital letter first.
 pub(super) fn declares(tree: &Tree<'_>, top: usize) -> bool {
     module::is_a_declaration(tree, top)
 }

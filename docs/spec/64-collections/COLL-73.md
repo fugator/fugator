@@ -63,6 +63,23 @@ Ein `String`, eine Liste, ein Raster, eine Funktion und ein Typ, der sich selbst
 (count (pool (Texture Float) :capacity 2 :domain :cpu))
 ```
 
+Das gilt auch für ein `Option` in einem `Option`, und wo erst ein Aufruf den Typ festlegt:
+
+```fuga finding=E-TYP-09@2
+(defrecord R (a (Option (Option (List Int)))))
+(count (pool R :capacity 2 :domain :cpu))
+```
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [a] (for-each [p (pool Int :capacity 1 :domain :cpu)] (Some (Some a))))]
+  (f [1]))
+```
+
+```fuga clean value=0
+(let [f (fn [a] (for-each [p (pool Int :capacity 1 :domain :cpu)] (Some (Some a))))]
+  (count (f 1)))
+```
+
 Auf der GPU trägt ein Pool nur Texel-Typen ([[GPU-84]], [[RASTER-90]]):
 
 ```fuga finding=E-TYP-09@2
@@ -76,6 +93,27 @@ Auf der GPU trägt ein Pool nur Texel-Typen ([[GPU-84]], [[RASTER-90]]):
 (let [r (fill (pixels 2 1) 1.0)]
   (for-each [x (append (pool Float :capacity 2 :domain :cpu) [0.5])]
     (texel r (ivec2 0 0))))
+```
+
+Kann der Pool auf der CPU oder auf der GPU liegen, hält das Modell an (Kasten `pool-domains` in [[64-collections]]); ein Fehler ist nur, was auf keiner der beiden Seiten geht. `Some` trägt ein Pool der CPU, das Texel einer der GPU, ein `String` keiner:
+
+```fuga clean open=pool-domains
+(let [p (pool Int :capacity 2)
+      q (pool Int :capacity 2 :domain :cpu)]
+  (for-each [x (if (< 1 2) p q)] (Some x)))
+```
+
+```fuga clean open=pool-domains
+(let [r (fill (pixels 2 1) 1.0)
+      p (pool Int :capacity 2)
+      q (pool Int :capacity 2 :domain :cpu)]
+  (for-each [x (if (< 1 2) p q)] (texel r (ivec2 0 0))))
+```
+
+```fuga finding=E-TYP-09@3 open=pool-domains
+(let [p (pool Int :capacity 2)
+      q (pool Int :capacity 2 :domain :cpu)]
+  (for-each [x (if (< 1 2) p q)] "a"))
 ```
 
 ## Modell

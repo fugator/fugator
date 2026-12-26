@@ -12,7 +12,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::leaf::{self, Initial, Kind};
+use crate::leaf::{self, Kind};
 use crate::read::{Bracket, Item, Tree};
 use crate::scope::{CORE_FORMS, TOP_LEVEL_FORMS};
 
@@ -147,9 +147,8 @@ impl<'t, 'a> Meanings<'t, 'a> {
                 out.given
                     .extend(parts.filter(|_| head != Some("defrecord")));
             }
-            let declares = |head: &str| {
-                TOP_LEVEL_FORMS.contains(&head) || head.starts_with(|c: char| c.is_uppercase())
-            };
+            let declares =
+                |head: &str| TOP_LEVEL_FORMS.contains(&head) || leaf::begins_with_a_capital(head);
             out.slots[top] = match head.is_some_and(declares) {
                 true => Slot::Form,
                 false => Slot::Top,
@@ -248,15 +247,13 @@ impl<'t, 'a> Meanings<'t, 'a> {
     /// Whether a node is a type, as in `(pool Int :capacity 4)` or `(list (List Int))`: a bare name
     /// that a capital leads (TICK-05) and that nothing binds, or a type over others.
     fn is_a_type(&self, node: usize) -> bool {
-        if let Some("List" | "Fn" | "Events" | "Op" | "Seq" | "Option" | "Pair" | "Map") =
-            self.form(node)
+        if let Some("List" | "Fn" | "Events" | "Seq" | "Option" | "Pair" | "Map") = self.form(node)
         {
             return true;
         }
         let name = self.tree.name(node);
         name.is_some_and(|name| {
-            leaf::initial(name) == Initial::Capital
-                && self.seen_from(node, name, false) == Meaning::Free
+            leaf::begins_with_a_capital(name) && self.seen_from(node, name, false) == Meaning::Free
         })
     }
 
@@ -352,6 +349,18 @@ impl<'t, 'a> Meanings<'t, 'a> {
             }
             "if" => self.branches(children, 2),
             "catch" | "try" => self.branches(children, 1),
+            "cond" => {
+                // COND-01: a case is a pair of a condition and a value, and the last one stands behind `:else`.
+                self.branches(children, 1);
+                for part in tree.parts_of_cond(node) {
+                    if tree.is_a_case(part) {
+                        self.slots[part[0]] = Slot::Part;
+                        self.body(tree.children(part[0]), 1);
+                    } else if let &[one] = part {
+                        self.slots[one] = value;
+                    }
+                }
+            }
             "match" | "xfade" => {
                 // MATCH-09, FADE-22: a branch is a pair of a pattern and an expression.
                 let mut k = 2;
@@ -395,7 +404,8 @@ impl<'t, 'a> Meanings<'t, 'a> {
             }
             "reset-when" | "every-when" | "when" | "hold-when" | "every" => self.body(children, 2),
             "frame" => self.body(children, 1),
-            "control" | "fired?" | "stored" | "Save" => self.words(&children[1..], 1),
+            "control" | "fired?" | "stored" | "Save" | "file" | "audio" | "ended?" | "duration"
+            | "ok?" | "ready?" | "age" => self.words(&children[1..], 1),
             "port" => self.words(&children[1..], 2),
             "output" if children.len() > 2 => self.words(&children[1..], 1),
             "send" => {
@@ -617,15 +627,6 @@ impl<'t, 'a> Meanings<'t, 'a> {
         }
     }
 
-    /// Whether something around a name binds it: a `let`, a parameter, a pattern or an element.
-    pub(crate) fn is_bound(&self, node: usize) -> bool {
-        let any = self
-            .tree
-            .name(node)
-            .is_some_and(|name| self.bound.contains(name));
-        any && self.means(node) != Meaning::Free
-    }
-
     /// The names that this binder gives: itself, or those of the pair that it takes apart.
     pub(crate) fn names_in(&self, binder: usize) -> impl Iterator<Item = usize> + '_ {
         let parts = match self.tree.takes_apart(binder) {
@@ -756,7 +757,7 @@ mod tests {
         let meanings = Meanings::of(&tree);
         // The engine writes out what takes a pair apart. A name stands where it stood.
         let pairs = apart::Names::of(&tree);
-        let written = tree.clone().with_pairs_apart(&pairs).expect("no chain");
+        let written = tree.clone().with_pairs_apart(&pairs);
         let Ok(program) = module::read(text, &written, None) else {
             return 0;
         };

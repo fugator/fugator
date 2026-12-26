@@ -2,7 +2,7 @@
 //! `tick-rate`, and what `random`, `new-id`, `id-of`, `event-id`, `hash` and `hash-float` take (RAND-05)
 //! and give.
 
-use super::types::{ANY, About, Name, Type};
+use super::types::{ANY, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::identity::Maker;
@@ -34,13 +34,17 @@ impl Checker<'_, '_> {
             true => self.seen_as_texels(&whole),
             false => whole.clone(),
         };
-        let on_a_hole = self.has_a_hole(&args);
+        let mut is_known = true;
         if !maker.takes(nodes.len()) {
             self.miscalled(id, nodes);
+            is_known = !self.has_a_hole(&args);
         } else if maker == Maker::EventId {
             // Nor does it say what is none.
             self.leave_open_at(id, EVENT_IDS);
-        } else if !on_a_hole {
+            is_known = !self.unknown(&args);
+        } else if self.unknown(&args) {
+            is_known = false;
+        } else {
             for (of, node) in args {
                 self.soon(match is_lifted {
                     true => Later::Mixed { of, node, call: id },
@@ -50,8 +54,8 @@ impl Checker<'_, '_> {
         }
         match is_lifted {
             true => self.of_the_library_per_texel(gives, &whole, id),
-            false if on_a_hole => ANY,
-            false => gives,
+            false if is_known => gives,
+            false => ANY,
         }
     }
 
@@ -78,7 +82,7 @@ impl Checker<'_, '_> {
         if let Some(Name::Raster(Dimensions::Zero)) = self.types.name(of) {
             self.leave_open(LIBRARY);
         } else if !self.has(Common::Hash, of, call) {
-            self.mismatched((of, About::Call(call)));
+            self.mismatched((of, call));
         } else {
             self.mixed_later(of);
         }

@@ -18,10 +18,16 @@ Satz N20 zu P4 ([[ADR-0124]]). Im Modell ist `audio` still ([[ADR-0124]], T3); e
   (send (abs audio) -> laut))
 (port klang laut)
 ```
-```fuga clean open=sound-types
+```fuga clean value=0.0,0.5
 (AudioIn mic :channels 2)
 (defisland klang :tick 48000 :block 256 :out [(laut Float :init 0.0)]
   (let [x (port mic audio)] (send 0.5 -> laut)))
+(port klang laut)
+```
+```fuga clean value=0.5,0.0
+(AudioIn mic :channels 2)
+(defisland klang :tick 48000 :block 256 :in [(audio Stereo :from mic)] :out [(laut Float :init 0.5)]
+  (send (abs audio.right) -> laut))
 (port klang laut)
 ```
 ```fuga clean open=sound-types
@@ -36,7 +42,7 @@ Satz N20 zu P4 ([[ADR-0124]]). Im Modell ist `audio` still ([[ADR-0124]], T3); e
 ;; @ 1 mic audio 0.5
 ```
 
-Mit einem Kanal ist ein Sample ein `Float`; von zweien sagt das Modell nichts über den Typ:
+Mit einem Kanal ist ein Sample ein `Float`, mit zweien ein `Stereo` ([[STEREO-56]]):
 
 ```fuga finding=E-TYP-09@3
 (AudioIn mic)
@@ -44,7 +50,7 @@ Mit einem Kanal ist ein Sample ein `Float`; von zweien sagt das Modell nichts ü
   (send (port mic audio) -> laut))
 (port klang laut)
 ```
-```fuga clean open=sound-types
+```fuga finding=E-TYP-09@3
 (AudioIn mic :channels 2)
 (defisland klang :tick 48000 :block 256 :out [(laut Int :init 0)]
   (send (port mic audio) -> laut))
@@ -54,12 +60,15 @@ Mit einem Kanal ist ein Sample ein `Float`; von zweien sagt das Modell nichts ü
 ## Modell
 
 ```python
-def sample_clocked(name, facts):
-    """How this island ticks: 'sample' on the sample clock, 'block' on the block clock, else None."""
-    head = heads_in(facts).get(name)
-    if head is None:
-        return None
+def clock_kind(head):
+    """How an island with this head ticks: 'sample' on the sample clock, 'block' on the block clock, else None."""
     return 'block' if clock_written(head.get(':tick'))[0] == 'block' else 'sample' if head.get(':block') is not None else None
+
+
+def sample_clocked(name, facts):
+    """How the island of this name ticks (clock_kind); None for main, which has no head."""
+    head = heads_in(facts).get(name)
+    return None if head is None else clock_kind(head)
 
 
 def islands_reaching(facts):
@@ -82,11 +91,11 @@ def audio_reads(facts):
 
 def audio_stops(facts):
     for name, line, mic in audio_reads(facts):
-        how = sample_clocked(name, facts)
-        if how == 'block' or how and number_option(mic, ':channels') == 2:
+        if sample_clocked(name, facts) == 'block':
             leave_open(facts, 'sound-types', f'{given_name(mic)} in Zeile {line}')
 
 
 AFTER.append(audio_stops)
 HOLDS[SOUND] = lambda value, args, holds: value == 0.0      # silence (T3 in ADR-0124)
+HOLDS[STEREO] = lambda value, args, holds: value == SILENT
 ```

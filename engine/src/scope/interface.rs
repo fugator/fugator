@@ -13,15 +13,11 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use super::defop::Reading;
-use super::record::begins_small;
 use super::{Declared, Defop, Dimensions, Role, Scoped, Walk};
+use crate::leaf::{self, begins_small};
+use crate::module;
 use crate::part::{self, LIBRARY};
 use crate::read::Tree;
-
-/// The question whether a program may have an instance for a value on the GPU.
-const ON_THE_GPU: &str = "NR-153";
-/// The question what `derive Lerp` gives a record with a raster in a field.
-const RASTERS_IN_FIELDS: &str = "NR-122";
 
 /// An interface of the library that `derive` writes (IFACE-35).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,17 +56,28 @@ pub(crate) struct Interface {
     pub(crate) name: String,
     /// Which one of the library it is, if it is one.
     pub(crate) common: Option<Common>,
+    /// Its name is like a hole (TYPE-33).
+    pub(crate) is_like_a_hole: bool,
     /// Its `definterface`; none has the number of one of the library.
     definition: usize,
     /// Its methods as it declares them.
     methods: Vec<Method>,
     /// For each type with an instance, the operator that defines each of these methods.
     pub(crate) instances: HashMap<Declared, Vec<Option<usize>>>,
+    /// The form of each of them.
+    pub(crate) forms: HashMap<Declared, usize>,
+    /// There is one for a type that nobody knows (IFACE-40).
+    pub(crate) has_one_of_a_hole: bool,
     /// The records and enums that have it by a `derive`, each with that.
     derived: HashMap<usize, usize>,
 }
 
 impl Interface {
+    /// Whether this record or enum has it by a `derive`.
+    pub(crate) fn is_derived_for(&self, of: usize) -> bool {
+        self.derived.contains_key(&of)
+    }
+
     /// The leaf of the name of a method.
     pub(super) fn name_of(&self, method: usize) -> usize {
         self.methods[method].name
@@ -115,6 +122,8 @@ pub(crate) struct Variable {
     pub(crate) definition: usize,
     /// The interfaces that a type it stands for needs (IFACE-03).
     pub(crate) needs: Vec<usize>,
+    /// The names in its `:where` that are like a hole: they ask for nothing (FIND-12), and yet they are named there.
+    named: Vec<String>,
     /// The signature can say what it needs: that of a `defop`, and not that of a method.
     pub(crate) bounded: bool,
     /// In the signature it stands for the type of a texel (RASTER-88).
@@ -127,9 +136,34 @@ impl Variable {
             name: name.to_string(),
             definition,
             needs: Vec::new(),
+            named: Vec::new(),
             bounded,
             of_texels: false,
         }
+    }
+}
+
+/// What a form names that may give a type an interface, though nobody knows which one it gives to which.
+#[derive(Debug)]
+pub(crate) enum MaybeGiven {
+    /// One that would be an instance or a `derive`, but is not written as one or does not stand on the top level
+    /// (FIND-15): the names of an interface and of a type, as far as they stand there.
+    Either(Vec<Said>),
+    /// An instance or a `derive` that names an interface and a type, of which one is like a hole (FIND-12).
+    Both(String, Said),
+}
+
+/// A name as it stands there.
+#[derive(Debug)]
+pub(crate) struct Said {
+    text: String,
+    /// Where it is like a hole, the name of the language it may mean, too (MOD-31).
+    of_the_language: Option<String>,
+}
+
+impl Said {
+    fn may_be(&self, name: &str) -> bool {
+        self.text == name || self.of_the_language.as_deref() == Some(name)
     }
 }
 
@@ -186,7 +220,7 @@ impl<'a> Tree<'a> {
         let parameters = self.square(*vector)?;
         let mut methods = Vec::new();
         for &form in forms {
-            let &[method, vector, arrow, result] = self.part_of(form)? else {
+            let &[method, vector, arrow, result] = self.call_of(form)? else {
                 return None;
             };
             self.name(method)?;
@@ -195,7 +229,7 @@ impl<'a> Tree<'a> {
             }
             let mut params = Vec::new();
             for &param in self.square(vector)? {
-                let &[param, of] = self.part_of(param)? else {
+                let &[param, of] = self.call_of(param)? else {
                     return None;
                 };
                 self.name(param)?;
@@ -223,7 +257,7 @@ impl<'a> Tree<'a> {
     pub(crate) fn bounds(&self, node: usize) -> Option<Vec<(&'a str, &'a str)>> {
         let entries = self.square(node)?.iter();
         let pair = |&entry: &usize| {
-            let &[interface, variable] = self.part_of(entry)? else {
+            let &[interface, variable] = self.call_of(entry)? else {
                 return None;
             };
             let variable = self.name(variable).filter(|name| begins_small(name))?;
@@ -287,9 +321,12 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.out.interfaces.push(Interface {
                 name: common.name().to_string(),
                 common: Some(common),
+                is_like_a_hole: false,
                 definition: usize::MAX,
                 methods,
                 instances: HashMap::new(),
+                forms: HashMap::new(),
+                has_one_of_a_hole: false,
                 derived: HashMap::new(),
             });
         }
@@ -342,7 +379,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     |call| self.tree.head(call).is_some() && self.tree.children(call)[0] == node;
                 self.leaf(node) == Some(parameter) && !self.tree.parent(node).is_some_and(is_a_head)
             };
-            if parameter.starts_with(char::is_uppercase)
+            if leaf::begins_with_a_capital(parameter)
                 && types
                     .iter()
                     .any(|&of| (of..self.tree.end(of)).any(is_named_as))
@@ -382,9 +419,12 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.out.interfaces.push(Interface {
             name: name.to_string(),
             common: None,
+            is_like_a_hole: self.definitions.holes.contains_key(name),
             definition: written.definition,
             methods,
             instances: HashMap::new(),
+            forms: HashMap::new(),
+            has_one_of_a_hole: false,
             derived: HashMap::new(),
         });
         self.definitions.interfaces.insert(name, interface);
@@ -422,7 +462,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let mut methods = Vec::new();
         for &node in forms {
-            let [name, vector, body @ ..] = self.part_of(node)? else {
+            let [name, vector, body @ ..] = self.call_of(node)? else {
                 return None;
             };
             self.name(*name)?;
@@ -441,28 +481,25 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Whether a method stands here, a call of a name with a small letter first (IFACE-10), and so no type.
     fn is_a_method(&self, node: usize) -> bool {
-        let head = self.part_of(node).and_then(|call| self.name(call[0]));
+        let head = self.call_of(node).and_then(|call| self.name(call[0]));
         head.is_some_and(begins_small)
     }
 
     /// An instance on the top level: its methods are operators without a name of their own.
     fn define_instance(&mut self, top: usize, items: &[usize]) {
         let line = self.line(top);
-        // The model does not write out a `|>` that stands for a method (DEFOP-31).
-        if items.iter().any(|&item| self.tree.is_a_chain(item)) {
-            self.unstated(part::FAULT);
-        }
         let Some((name, of, written)) = self.instance_parts(items) else {
             return;
         };
         self.out.roles[top] = Role::Definition;
         let meant = match (self.definitions.interfaces.get(name), Common::named(name)) {
-            _ if self.definitions.holes.contains(name) => Meant::Hole,
+            _ if self.definitions.holes.contains_key(name) => Meant::Hole,
             (Some(&interface), _) => Meant::Interface(interface),
             (None, Some(Common::Lerp)) => Meant::Interface(self.out.common(Common::Lerp)),
             (None, Some(_)) => Meant::Derived,
             (None, None) => Meant::Library,
         };
+        let written_type = of;
         let of = match meant {
             Meant::Interface(_) => self.type_at(of),
             _ => Declared::Untyped,
@@ -474,25 +511,36 @@ impl<'t, 'a> Walk<'t, 'a> {
             // What it says of the types that only the library knows, nobody knows (IFACE-07).
             Meant::Library => self.open_at(top, LIBRARY),
             Meant::Interface(interface) => {
-                // Which one a GPU body takes, no rule says.
+                // For a value on the GPU that for its texel holds (IFACE-38).
                 if let Declared::Raster(Dimensions::Zero, _) = of {
-                    self.open_at(top, ON_THE_GPU);
+                    self.of_a_type("E-TYP-16", line);
+                }
+                // FN-27.
+                if let Declared::Function(_) = of {
+                    self.of_a_type("E-FUNKTION-03", line);
                 }
                 let of_the_library = self.out.interfaces[interface].common;
-                second = self.out.interfaces[interface].instances.contains_key(&of)
-                    || of != Declared::Untyped
-                        && of_the_library.is_some_and(|common| self.out.has(common, &of));
+                second = match of {
+                    // Of a type that nobody knows only the name says which one it is.
+                    Declared::Untyped => {
+                        let name = self.leaf(written_type).filter(|name| !begins_small(name));
+                        let name = name.filter(|name| !self.definitions.holes.contains_key(*name));
+                        name.is_some_and(|name| !self.unknown.insert((interface, name)))
+                    }
+                    // Nothing says that one with a hole in it is the same as another (IFACE-40).
+                    _ => {
+                        of.is_whole()
+                            && (self.out.interfaces[interface].instances.contains_key(&of)
+                                || of_the_library.is_some_and(|common| self.out.has(common, &of)))
+                    }
+                };
                 if second {
                     self.of_a_type("E-TYP-14", line);
-                    // The model takes all that is no type for one.
-                    if of == Declared::Untyped {
-                        self.unstated_at(top, part::FAULT);
-                    }
                 }
             }
         }
         let interface = match meant {
-            Meant::Interface(interface) if !second => Some(interface),
+            Meant::Interface(interface) => Some(interface),
             _ => None,
         };
         let count = interface.map_or(0, |k| self.out.interfaces[k].methods.len());
@@ -501,21 +549,15 @@ impl<'t, 'a> Walk<'t, 'a> {
         let mut is_whole = true;
         for method in &written {
             let number = interface.and_then(|of| self.number_of(of, method.name));
-            let defop = self.method(method, interface.zip(number), &of);
+            let defop = self.method(method, meant, number, &of);
             let index = self.out.defops.len();
-            if interface.is_some() && !defop.is_typed {
-                self.of_a_type("E-TYP-16", self.line(method.node));
-            }
             is_whole &= match number {
                 Some(number) => defined[number].replace(index).is_none(),
                 None => false,
             };
-            let is_typed = defop.is_typed || matches!(meant, Meant::Hole);
             self.out.defops.push(Defop {
                 body: method.body.to_vec(),
                 free: true,
-                is_typed,
-                fits_anything: matches!(meant, Meant::Hole),
                 ..defop
             });
             self.out.roles[method.node] = Role::Defop(index);
@@ -523,56 +565,117 @@ impl<'t, 'a> Walk<'t, 'a> {
         if let Some(interface) = interface {
             // Two methods of one name are one that is defined twice (IFACE-10, DEFOP-11).
             let methods = &self.out.interfaces[interface].methods;
-            let mut is_unlike = false;
             for (number, method) in methods.iter().enumerate() {
                 let first = methods.iter().position(|of| of.called == method.called);
-                let Some(first) = first.filter(|&first| first < number) else {
-                    continue;
-                };
-                is_unlike |= method.for_a_type(&of) != methods[first].for_a_type(&of);
-                defined[number] = defined[first];
-            }
-            // Where they differ, the model takes the last one.
-            if is_unlike {
-                self.unstated_at(top, part::FAULT);
+                defined[number] = defined[first.expect("it is there")];
             }
             if !is_whole || defined.contains(&None) {
                 self.of_a_type("E-TYP-16", line);
             }
-            let instances = &mut self.out.interfaces[interface].instances;
-            instances.insert(of.clone(), defined);
-            self.given.insert((interface, of), top);
+            if !second && of != Declared::Untyped {
+                let of_it = &mut self.out.interfaces[interface];
+                of_it.instances.insert(of.clone(), defined);
+                of_it.forms.insert(of.clone(), top);
+                self.given.insert((interface, of), top);
+            } else if of == Declared::Untyped {
+                self.out.interfaces[interface].has_one_of_a_hole = true;
+            }
         }
         self.methods
             .insert(top, written.iter().map(|m| m.node).collect());
     }
 
     /// A method as an instance for this type defines it: its parameters are names without types and as many
-    /// as those of the method of the interface that it is (IFACE-09). Else no one gives it types.
+    /// as those of the method of the interface that it is, else it is `E-TYP-16` (IFACE-09). Its body gets types all the
+    /// same, with holes for what the interface says nothing of (IFACE-41).
     fn method(
-        &self,
+        &mut self,
         written: &Written<'_>,
-        of: Option<(usize, usize)>,
+        meant: Meant,
+        number: Option<usize>,
         instance: &Declared,
     ) -> Defop {
-        let params = written.params.iter().copied();
-        let params: Vec<usize> = params.filter(|&k| self.name(k).is_some()).collect();
-        let wanted = of.map(|(interface, number)| &self.out.interfaces[interface].methods[number]);
-        let fitting = wanted.filter(|wanted| {
-            params.len() == written.params.len() && wanted.params.len() == params.len()
-        });
-        let Some(wanted) = fitting else {
-            let types = vec![Declared::Untyped; params.len()];
+        let params: Vec<Option<usize>> = (written.params.iter())
+            .map(|&param| self.name_of_a_parameter(param))
+            .collect();
+        let are_names = written.params.iter().all(|&k| self.name(k).is_some());
+        // The model does not see that one with a type has the name of another (IFACE-18).
+        let is_repeated = |params: &[usize]| {
+            let mut before = HashSet::new();
+            let mut names = params.iter().filter_map(|&param| self.name(param));
+            !names.all(|name| before.insert(name))
+        };
+        let named: Vec<usize> = params.iter().flatten().copied().collect();
+        if !are_names && is_repeated(&named) {
+            self.unstated(part::FAULT);
+        }
+        let untyped = vec![Declared::Untyped; named.len()];
+        let untyped = Defop::new(written.node, named.clone(), untyped, Declared::Untyped);
+        let of_two = |interface: usize, number: usize| {
+            let methods = &self.out.interfaces[interface].methods;
+            let mut same = methods.iter().map(|of| &of.called);
+            same.by_ref().any(|of| *of == methods[number].called)
+                && same.any(|of| *of == methods[number].called)
+        };
+        let interface = match (meant, number) {
+            // What its parameters are, nothing says, or says neither of the two.
+            (Meant::Hole, _) if are_names => {
+                return Defop {
+                    fits_anything: true,
+                    ..untyped
+                };
+            }
+            (Meant::Interface(of), Some(number)) if are_names && of_two(of, number) => {
+                return Defop {
+                    fits_anything: true,
+                    ..untyped
+                };
+            }
+            (Meant::Interface(of), _) => Some(of),
+            _ => None,
+        };
+        let line = self.line(written.node);
+        let Some(interface) = interface else {
+            if matches!(meant, Meant::Hole) {
+                self.of_a_type("E-TYP-16", line);
+            }
             return Defop {
                 is_typed: false,
-                ..Defop::new(written.node, params, types, Declared::Untyped)
+                ..untyped
             };
         };
-        let (types, result) = wanted.for_a_type(instance);
-        Defop {
-            variables: wanted.variables.clone(),
-            ..Defop::new(written.node, params, types, result)
+        let number = number.filter(|&number| !of_two(interface, number));
+        let wanted = number.map(|number| &self.out.interfaces[interface].methods[number]);
+        let fits = wanted.is_some_and(|wanted| wanted.params.len() == params.len());
+        let (types, result) = wanted.map(|wanted| wanted.for_a_type(instance)).unzip();
+        let types: Vec<Declared> = types.unwrap_or_default();
+        let each = params.iter().enumerate();
+        let each = each.filter_map(|(k, param)| Some(((*param)?, types.get(k).cloned())));
+        let each: Vec<(usize, Option<Declared>)> = each.collect();
+        let holes = each.iter().filter(|(_, of)| of.is_none());
+        let of = Defop {
+            variables: wanted.map_or(0..0, |wanted| wanted.variables.clone()),
+            holes: holes.map(|&(param, _)| param).collect(),
+            gives_anything: result.is_none(),
+            types: (each.into_iter())
+                .map(|(_, of)| of.unwrap_or(Declared::Untyped))
+                .collect(),
+            result: result.unwrap_or(Declared::Untyped),
+            ..untyped
+        };
+        if !fits || !are_names {
+            self.of_a_type("E-TYP-16", line);
         }
+        of
+    }
+
+    /// The name of a parameter of a method in an instance, also of one with a type.
+    fn name_of_a_parameter(&self, param: usize) -> Option<usize> {
+        let written = match self.name(param) {
+            Some(_) => param,
+            None => *self.call_of(param)?.first()?,
+        };
+        self.name(written).map(|_| written)
     }
 
     fn number_of(&self, interface: usize, name: usize) -> Option<usize> {
@@ -583,7 +686,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Whether this form is an instance or a `derive`, or would be one.
     pub(super) fn is_for_an_instance(&self, node: usize) -> bool {
-        match self.tree.head(node) {
+        match self.tree.head(node).filter(|_| !self.is_no_call(node)) {
             Some("instance") => true,
             Some("derive") => !self.definitions.names_derive,
             _ => false,
@@ -595,9 +698,30 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn not_given(&mut self, node: usize) {
         let items = self.tree.children(node).iter().skip(1).take(2);
         let named = items.filter(|&&item| !self.is_a_method(item));
-        let named: Vec<String> = named.map(|&item| self.tree.text(item)).collect();
+        let named: Vec<Said> = named.map(|&item| self.said(item)).collect();
         if !named.is_empty() {
-            self.out.maybe_given.push(named);
+            self.out.maybe_given.push(MaybeGiven::Either(named));
+        }
+    }
+
+    /// What stands here as the name of an interface or of a type.
+    fn said(&self, node: usize) -> Said {
+        let mut leaves = (node..self.tree.end(node)).filter_map(|node| self.leaf(node));
+        let is_like_a_hole = leaves.any(|leaf| self.definitions.holes.contains_key(leaf));
+        let text = self.tree.text(node);
+        Said {
+            of_the_language: is_like_a_hole.then(|| module::unnumbered(&text)),
+            text,
+        }
+    }
+
+    /// An instance or a `derive` that names an interface and a type of which one is like a hole (FIND-12).
+    fn may_be_given(&mut self, interface: usize, of: usize) {
+        let [interface, of] = [interface, of].map(|node| self.said(node));
+        if interface.of_the_language.is_some() || of.of_the_language.is_some() {
+            self.out
+                .maybe_given
+                .push(MaybeGiven::Both(interface.text, of));
         }
     }
 
@@ -614,6 +738,14 @@ impl<'t, 'a> Walk<'t, 'a> {
             };
             if !is_written {
                 self.wrong.insert(top, vec![self.line(top)]);
+                continue;
+            }
+            match (tree.head(top), items) {
+                (Some("instance"), &[interface, of, ..]) => self.may_be_given(interface, of),
+                (Some("derive"), [interfaces @ .., of]) if self.is_for_an_instance(top) => {
+                    interfaces.iter().for_each(|&k| self.may_be_given(k, *of));
+                }
+                _ => {}
             }
         }
         let tops = tree.tops();
@@ -648,7 +780,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.out.find_equalities();
         for (top, common, of) in again {
             let has_it = self.out.has(common, &of);
-            if has_it && common == Common::Eq && self.out.holds_a_drawing(&of) {
+            if has_it && common == Common::Eq && self.out.asks_the_library(&of) {
                 self.open_at(top, LIBRARY);
                 continue;
             }
@@ -663,32 +795,20 @@ impl<'t, 'a> Walk<'t, 'a> {
         for common in Common::ALL {
             let derived = &self.out.interfaces[self.out.common(common)].derived;
             for (of, top) in derived.clone() {
-                let is_open = |held| self.out.has(common, held) && self.out.holds_a_drawing(held);
+                let is_open = |held| self.out.has(common, held) && self.out.asks_the_library(held);
                 let is_open = common == Common::Eq && self.out.types[of].held().any(is_open);
-                let lacks = |held: &&Declared| !self.out.has(common, held);
-                let held = self.out.types[of].held().filter(lacks);
-                let (rasters, others): (Vec<_>, Vec<_>) = held.partition(|held| {
+                // To mix rasters the interface for their texels is enough (IFACE-37).
+                let is_mixed_by_texels = |held: &Declared| {
                     matches!(held, Declared::Raster(_, texel)
                         if common == Common::Lerp && self.out.has(common, texel))
-                });
-                // Such a type is a type variable to the model, as in [`Self::derive`].
-                let is_small = |held: &&Declared| {
-                    held.innermost().into_iter().any(|held| {
-                        matches!(held, Declared::Named(of) if self.out.types[*of].begins_small())
-                    })
                 };
-                let is_unsure = others.iter().any(is_small);
-                let (rasters, others) = (rasters.is_empty(), others.is_empty());
-                if is_unsure {
-                    self.unstated_at(top, part::FAULT);
-                }
+                let lacks =
+                    |held: &Declared| !self.out.has(common, held) && !is_mixed_by_texels(held);
+                let lacks_one = self.out.types[of].held().any(lacks);
                 if is_open {
                     self.open_at(top, LIBRARY);
                 }
-                if !rasters {
-                    self.open_at(top, RASTERS_IN_FIELDS);
-                }
-                if !others {
+                if lacks_one {
                     self.of_a_type("E-TYP-12", self.line(top));
                 }
             }
@@ -700,7 +820,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn derive(&mut self, top: usize, interface: usize, of: &Declared) -> Option<Common> {
         let name = self.leaf(interface).expect("a name");
         let line = self.line(top);
-        if self.definitions.holes.contains(name) {
+        if self.definitions.holes.contains_key(name) {
             return None;
         }
         // IFACE-32.
@@ -720,14 +840,10 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let of = match of {
             Declared::Untyped => return None,
-            Declared::Named(of) => *of,
+            Declared::Named(of) if !self.out.is_spatial(*of) => *of,
             _ => return Some(common),
         };
         let is_an_enum = self.out.types[of].is_an_enum();
-        if self.out.types[of].begins_small() && !(is_an_enum && common == Common::Eq) {
-            // To the model a type with a small letter first (`E-NAME-04`) is a type variable, which has it.
-            self.unstated_at(top, part::FAULT);
-        }
         if is_an_enum && common == Common::Eq || self.out.has(common, &Declared::Named(of)) {
             return Some(common);
         }
@@ -742,8 +858,9 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// What `:where` says of a type variable of a signature (IFACE-03): an interface whose name is like a
     /// hole asks for nothing (FIND-12).
     pub(super) fn needs(&mut self, variable: usize, interface: &'a str) {
-        if self.definitions.holes.contains(interface) {
-            return;
+        if self.definitions.holes.contains_key(interface) {
+            let named = &mut self.out.variables[variable].named;
+            return named.push(interface.to_string());
         }
         let own = self.definitions.interfaces.get(interface).copied();
         let common = || Common::named(interface).map(|common| self.out.common(common));
@@ -758,6 +875,16 @@ impl Scoped {
     /// The number of an interface of the library.
     pub(crate) fn common(&self, common: Common) -> usize {
         self.interfaces.len() - Common::ALL.len() + common as usize
+    }
+
+    /// The operator that computes this method for a type (IFACE-11), and for a value on the GPU that of its texel
+    /// (GPU-79); none where the program has no instance for it.
+    pub(crate) fn method_at(&self, method: usize, of: Option<&Declared>) -> Option<usize> {
+        let (interface, number) = self.defops[method].method?;
+        let instances = &self.interfaces[interface].instances;
+        let of = of?;
+        let methods = (instances.get(of)).or_else(|| instances.get(of.off_the_gpu()));
+        methods?[number]
     }
 
     /// The definition of the method that mixes two values of this type, where an `instance` of `Lerp` gives it
@@ -790,14 +917,16 @@ impl Scoped {
             {
                 true
             }
+            // Whoever asks looks for them, too ([`Self::asks_the_library`]).
+            (Common::Eq, Declared::Named(of)) if self.is_spatial(*of) => true,
             (_, Declared::Named(of)) => interface.derived.contains_key(of),
             // An `Option` is an enum that holds it (LIB-44).
             (Common::Eq, Declared::List(of) | Declared::Option(of)) => self.has(common, of),
             // Its keys always do.
             (Common::Eq, Declared::Map(of)) => self.has(common, &of[1]),
             (_, Declared::Pair(of)) => of.iter().all(|part| self.has(common, part)),
-            (Common::Eq, Declared::Id) => true,
-            // Whoever asks looks for them, too ([`Self::holds_a_drawing`]).
+            (Common::Eq, Declared::Id | Declared::StrokeId) => true,
+            // Whoever asks looks for them, too ([`Self::asks_the_library`]).
             (Common::Eq, Declared::Geometry(..)) => true,
             (
                 Common::Eq | Common::Hash,
@@ -821,13 +950,14 @@ impl Scoped {
             || !self.maybe_given.is_empty() && self.is_maybe_given(common.name(), &self.written(of))
     }
 
-    /// Whether a curve or a mesh lies in it, also in a list or in an enum: whether two of them compare, only the
-    /// library says. A record has its own `derive`, and the question is asked there.
-    pub(crate) fn holds_a_drawing(&self, of: &Declared) -> bool {
+    /// Whether a curve, a mesh or a record of the library lies in it, also in a list or in an enum: whether two of them
+    /// compare, only the library says. A record has its own `derive`, and the question is asked there.
+    pub(crate) fn asks_the_library(&self, of: &Declared) -> bool {
         let (mut todo, mut met) = (vec![of], HashSet::new());
         while let Some(of) = todo.pop() {
             match of {
                 Declared::Geometry(..) => return true,
+                Declared::Named(of) if self.is_spatial(*of) => return true,
                 Declared::List(_) | Declared::Option(_) | Declared::Pair(_) | Declared::Map(_) => {
                     todo.extend(of.args());
                 }
@@ -841,12 +971,21 @@ impl Scoped {
     }
 
     /// Whether a form that is no instance and no `derive` names this interface or this type, and no other
-    /// (FIND-15).
+    /// (FIND-15), or whether one that names both says one of them by a name that is like a hole (FIND-12).
     pub(crate) fn is_maybe_given(&self, interface: &str, of: &str) -> bool {
-        let is_one = |name: &String| name == interface || name == of;
-        self.maybe_given
-            .iter()
-            .any(|named| named.iter().all(is_one))
+        self.maybe_given.iter().any(|given| match given {
+            MaybeGiven::Either(named) => {
+                (named.iter()).all(|said| said.may_be(interface) || said.may_be(of))
+            }
+            MaybeGiven::Both(name, said) => name == interface && said.may_be(of),
+        })
+    }
+
+    /// Whether the `:where` of the signature that has this type variable names the interface for it (IFACE-03).
+    pub(crate) fn asks_for(&self, variable: usize, interface: usize) -> bool {
+        let variable = &self.variables[variable];
+        variable.needs.contains(&interface)
+            || variable.named.contains(&self.interfaces[interface].name)
     }
 
     /// A type as a program writes it.
@@ -876,6 +1015,18 @@ impl Scoped {
 }
 
 impl Declared {
+    /// Whether every part of it is a type: of one that is not so nothing says that it is the same as another (IFACE-40).
+    pub(crate) fn is_whole(&self) -> bool {
+        match self {
+            Declared::Untyped => false,
+            Declared::Function(parts) => {
+                let mut parts = parts.0.iter().chain([&parts.1]);
+                parts.all(Declared::is_whole)
+            }
+            _ => self.args().iter().all(Declared::is_whole),
+        }
+    }
+
     /// Whether the type variable stands in it. A type in a signature is not deep.
     pub(crate) fn holds(&self, variable: usize) -> bool {
         match self {

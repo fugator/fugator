@@ -20,6 +20,7 @@
 extern crate self as fugator;
 
 mod arithmetic;
+mod audio;
 mod block;
 mod calls;
 mod carried;
@@ -29,25 +30,32 @@ mod collection;
 mod column;
 pub mod command;
 mod compute;
+mod content;
 mod device;
+mod disk;
 pub mod dmx;
 mod draw;
 pub mod edit;
 mod effect;
 mod exact;
 pub mod files;
+pub mod graph;
 mod half;
 mod hints;
 mod identity;
 mod island;
 pub mod json;
 pub mod kernel;
+pub mod keys;
 pub mod leaf;
+mod level;
 mod library;
 mod light;
 pub mod line;
 pub mod mcp;
 mod meaning;
+pub mod media;
+pub mod medium;
 mod message;
 mod module;
 pub mod movable;
@@ -64,10 +72,12 @@ pub mod project;
 pub mod read;
 pub mod reading;
 mod scope;
+mod serial;
 mod session;
 mod shelf;
 pub mod shown;
 mod sign;
+mod sound;
 mod source;
 mod stateful;
 mod stored;
@@ -85,12 +95,14 @@ use std::collections::HashSet;
 use std::fmt;
 use std::ops::ControlFlow;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use block::Versions;
 use civil::Setting;
 use column::Names;
 use kernel::{Blocks, By};
-use port::Post;
+use medium::Medium;
+use port::{Position, Post};
 use read::{Item, Tree, apart};
 use session::Version;
 use source::{Halt, Script};
@@ -278,7 +290,7 @@ pub enum Value {
     /// What tells one thing from another (ID-01).
     Id(Id),
     /// The events that a tick reads from a port, in their order (PORT-05).
-    Events(Vec<Value>),
+    Events(Events),
     /// A size: how many texels it has in each direction (RASTER-04).
     Size(Vec<u32>),
     /// A raster (RASTER-01).
@@ -295,6 +307,68 @@ pub enum Value {
     Curve(Vec<Value>),
     /// A mesh: its vertices in their order, three for each triangle (DRAW-19).
     Mesh(Vec<Value>),
+    /// An animation: its keys in their order (ANIM-05).
+    Anim(Vec<Value>),
+    /// Sound that is played as a whole (FILE-19): the voices that sound together, none for silence.
+    Audio(Vec<Voice>),
+    /// A message to a `Folder` (FILE-88).
+    ToWrite {
+        /// The name of the file.
+        name: String,
+        /// What is to stand in it: a string of a `WriteText`, or the raster of a `WriteImage`.
+        content: Box<Value>,
+    },
+    /// A message for the network (DEVICE-91): its address and its arguments, each a number, a `Bool` or a string.
+    OscMessage {
+        /// The address, such as `/cue/3/go`.
+        address: String,
+        /// What stands behind it.
+        arguments: Vec<Value>,
+    },
+    /// What stands in the file of a source. No expression of a program gives it.
+    Medium(Arc<Medium>),
+}
+
+/// One sound that the host plays (FILE-07).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Voice {
+    /// The name of the film or the sound.
+    pub name: String,
+    /// From which time in it, in the units of a `Duration`.
+    pub time: i128,
+    /// How loud (FILE-20).
+    pub factor: f32,
+    /// Which `audio` gives it (FILE-12): the way there from outside. Voices of one tick with the same way are the
+    /// same `audio` several times, in this order (FILE-96). It holds for one version of the program: in the next one
+    /// the nodes have other numbers.
+    pub call: Vec<Step>,
+}
+
+/// A step on the way to an `audio` in a program.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Step {
+    /// The node of the `audio` itself, or before it that of a call of an operator or of a `for-each` in which it stands.
+    /// The call of a `fn` is none: all its calls give the `audio` in it (FILE-96).
+    At(usize),
+    /// Which element of the `for-each` before it: its key, and how many before it have the same (EACH-12). So a voice
+    /// goes with its element where that moves in its list.
+    Element(Value, usize),
+}
+
+/// Events, in the order in which a tick reads them (PORT-05). Two are equal where their values are, whatever messages
+/// these come from.
+#[derive(Clone, Debug, Default)]
+pub struct Events {
+    /// The value of each.
+    pub values: Vec<Value>,
+    /// Where each stands among the messages that a tick reads, by which `merge` orders them (EACH-33).
+    pub(crate) at: Vec<Position>,
+}
+
+impl PartialEq for Events {
+    fn eq(&self, other: &Self) -> bool {
+        self.values == other.values
+    }
 }
 
 /// The texels of a raster, all of one type (RASTER-09).
@@ -503,7 +577,7 @@ fn run_by(
             let text = program.text;
             of_versions(&[text], size, recording, |versions, script, _| {
                 let version = &versions[0];
-                let script = script.happens(None, |value, clock| {
+                let script = script.happens(version, None, |value, clock| {
                     value_beside(version, size, value, clock)
                 });
                 script
@@ -568,8 +642,8 @@ fn of_versions(
         .map(|(_, tree)| apart::Names::of(tree))
         .collect();
     let trees = trees.into_iter().zip(&pairs);
-    let trees = trees.map(|((k, tree), pairs)| Ok((k, tree.with_pairs_apart(pairs)?)));
-    let trees = trees.collect::<Result<Vec<_>, _>>().map_err(nothing)?;
+    let trees = trees.map(|((k, tree), pairs)| (k, tree.with_pairs_apart(pairs)));
+    let trees: Vec<_> = trees.collect();
     let programs = trees
         .iter()
         .map(|(k, tree)| module::read(texts[*k], tree, None));
@@ -648,10 +722,11 @@ fn at_a_line(text: &str, line: u32, reason: &'static str) -> Stopped {
     }
 }
 
-/// The tree of a text, or the finding of one that cannot be read; or the reason to stop.
+/// The tree of a text with the calls in the place of its chains, or the finding of one that cannot be read; or the
+/// reason to stop.
 fn read_as_far(text: &str) -> Result<Result<read::Tree<'_>, Finding>, &'static str> {
     match read::read(text) {
-        Ok(tree) => Ok(Ok(tree)),
+        Ok(tree) => module::without_chains(text, tree, None).map(Ok),
         Err(read::Failure::Error { line }) => Ok(Err(unreadable(line))),
         Err(read::Failure::Lines) => Err(LINES),
     }
@@ -667,11 +742,22 @@ fn version<'b>(
     names: Option<&mut Vec<Rc<Names>>>,
 ) -> Result<Version<'b>, Stopped> {
     let written = program.tree(read);
-    let tree = program.tree(read);
-    let tree = tree.chains_written_out();
-    let (tree, mut scoped) = resolved(tree, &program.modules, size)?;
-    scoped.versions = names.is_some();
-    let (mut scoped, checked) = check::check(&tree, &program.modules, scoped);
+    let checked = |tree| -> Result<_, &'static str> {
+        let (tree, mut scoped) = resolved(tree, &program.modules, size)?;
+        scoped.versions = names.is_some();
+        let (scoped, checked) = check::check(&tree, &program.modules, scoped);
+        Ok((tree, scoped, checked))
+    };
+    let (tree, mut scoped, mut found) = checked(program.tree(read))?;
+    if let (Some(node), None) = (found.misread, found.unstated) {
+        // It matters only where the model finds something else.
+        let (.., misread) = checked(program.tree(read).misread())?;
+        if misread.unstated.is_some() || misread.findings != found.findings {
+            scoped.stops_at(node, part::FAULT);
+            found.unstated = Some(part::FAULT);
+        }
+    }
+    let checked = found;
     if let Some(names) = names {
         scoped.name_as(names);
     }
@@ -693,10 +779,14 @@ fn renamed(versions: [&Version<'_>; 2]) -> Result<Vec<Finding>, &'static str> {
     stored::renamed(versions.map(|of| (&of.written, of.modules)))
 }
 
+fn in_order(findings: &mut [Finding]) {
+    findings.sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
+}
+
 /// The findings in their order, where none is an error and the engine can compute these versions; else
 /// the outcome.
 fn passed(versions: &[Version<'_>], mut findings: Vec<Finding>) -> Result<Vec<Finding>, Outcome> {
-    findings.sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
+    in_order(&mut findings);
     if findings.iter().any(Finding::is_error) {
         return Err(Outcome::Error { findings });
     }
@@ -753,9 +843,6 @@ fn resolved<'a>(
     }
     loop {
         let scoped = scope::resolve(&tree, modules, size);
-        if scoped.is_a_rewrite_called {
-            return Err(part::FAULT);
-        }
         if !scoped.rewrites.is_empty() {
             let written = tree.rewritten(&scoped.rewrites, &modules.names_of_cells);
             tree = written.ok_or(LARGE_REWRITES)?;
@@ -793,11 +880,11 @@ fn value_beside(
     };
     let behind = format!("{text}\n{value}\n");
     let read = read::read(&behind).map_err(|_| source::NO_LINE)?;
+    let read = module::without_chains(&behind, read, Some(module))?;
     let pairs = apart::Names::of(&read);
-    let read = read.with_pairs_apart(&pairs)?;
+    let read = read.with_pairs_apart(&pairs);
     let program = module::read(&behind, &read, Some(module))?;
     let tree = program.tree(&read);
-    let tree = tree.chains_written_out();
     let tree = tree.with_values_behind(forms);
     let (tree, scoped) = resolved(tree, &program.modules, size)?;
     let (scoped, checked) = check::check(&tree, &program.modules, scoped);

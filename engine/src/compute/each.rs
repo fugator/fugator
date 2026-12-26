@@ -20,7 +20,9 @@ use super::instances::{Callee, Context, Lanes, Types};
 use super::kernel::NO_KERNEL;
 use super::pooled::OnTheDevice;
 use super::{Task, Walk, add, over};
+use crate::Step;
 use crate::column::{Column, Data, Lists, Pools};
+use crate::port::Position;
 use crate::scope::Role;
 
 /// A `for-each` that has begun and is not computed yet.
@@ -33,10 +35,12 @@ pub(super) struct Each {
     pub(super) given: Vec<Data>,
     /// The pool it goes over, if it is one.
     pools: Option<Pools>,
-    /// Whether it goes over events.
-    over_events: bool,
+    /// Over events where each of them stands among the messages, in each lane.
+    events: Option<Vec<Vec<Position>>>,
     /// The lane of each element, once its key is known.
     pub(super) lanes: Option<Vec<usize>>,
+    /// The key of each, from then on.
+    keys: Vec<ElementKey>,
     /// Where a device computes the body: what it has given.
     pub(super) device: Option<OnTheDevice>,
 }
@@ -50,6 +54,20 @@ impl Each {
             order[lane] = element;
         }
         order
+    }
+
+    /// The step to the element in each of so many lanes: its key and its rank among those with this key, as its
+    /// state goes by them (EACH-12).
+    pub(super) fn steps(&self, lanes: usize) -> Vec<Step> {
+        let mut steps = vec![Step::At(0); lanes];
+        let mut ranks: HashMap<(usize, &ElementKey), usize> = HashMap::new();
+        let lanes = self.lanes.iter().flatten();
+        for ((&lane, &around), key) in lanes.zip(&self.around).zip(&self.keys) {
+            let next = ranks.entry((around, key)).or_default();
+            steps[lane] = Step::Element(key.value(), *next);
+            *next += 1;
+        }
+        steps
     }
 }
 
@@ -165,10 +183,10 @@ impl<'t> Walk<'t, '_, '_> {
             .iter()
             .map(|&(_, k)| self.elements_in((instance, k)))
             .collect();
-        let (pools, over_events) = match &self.computed((instance, parts.pairs[0].1)).data {
-            Data::Pool(pools) => (Some(pools.clone()), false),
-            Data::Events(_) => (None, true),
-            _ => (None, false),
+        let (pools, events) = match &self.computed((instance, parts.pairs[0].1)).data {
+            Data::Pool(pools) => (Some(pools.clone()), None),
+            Data::Events(events) => (None, Some(events.iter().map(|of| of.at.clone()).collect())),
+            _ => (None, None),
         };
         let length = |lane: usize| {
             let mut all = lists.iter().map(|lists| lists.length(lane));
@@ -221,8 +239,9 @@ impl<'t> Walk<'t, '_, '_> {
             around,
             given,
             pools,
-            over_events,
+            events,
             lanes: None,
+            keys: Vec::new(),
             device: None,
         };
         match parts.key {
@@ -341,16 +360,21 @@ impl<'t> Walk<'t, '_, '_> {
                 frame.for_ids = elements_there;
             }
             each.lanes = Some((0..elements).collect());
+            each.keys = keys;
             return self.with_the_device(at, each);
         }
         let inner = self.cells.instance(at);
         if self.cells.are_untold(inner) {
             return Err(NO_KERNEL);
         }
+        if on_the_gpu {
+            self.cells.on_the_gpu.insert(inner);
+        }
         let (lanes, new) = self.cells.elements_of(inner, elements_there, active);
         if on_the_device {
             (each.given, each.device) = (given, Some(OnTheDevice::of(new)));
             each.lanes = Some(lanes);
+            each.keys = keys;
             return self.with_the_device(at, each);
         }
         let many = self.cells.elements[&inner].len();
@@ -378,6 +402,7 @@ impl<'t> Walk<'t, '_, '_> {
             add(self.entering.entry(body).or_default(), &new);
         }
         each.lanes = Some(lanes);
+        each.keys = keys;
         self.loops.insert(at, Loop::Each(each));
         Ok(())
     }
@@ -443,7 +468,8 @@ impl<'t> Walk<'t, '_, '_> {
                 body.data.pick(&lanes)
             }
         };
-        if each.over_events {
+        let events = each.events;
+        if events.is_some() {
             of.bring_in(&vec![true; of.len()])?;
         }
         let units = self.typed.units.contains(&id);
@@ -451,24 +477,17 @@ impl<'t> Walk<'t, '_, '_> {
         if self.is_stateless(at) {
             self.leave(at);
         }
-        if each.over_events {
+        if events.is_some() {
             // Each event has a copy of its text.
             self.more_elements(of.text())?;
         }
         let values = Lists::of_lengths(each.lengths, of);
-        let data = match each.pools {
+        let data = match (each.pools, events) {
             // The effects are what the body does (EFFECT-05).
             _ if units => Data::Unit(vec![(); active.len()]),
-            None if each.over_events => Data::Events(
-                (0..active.len())
-                    .map(|lane| {
-                        let (of, begin, length) = values.piece(lane);
-                        (begin..begin + length).map(|k| of.value(k)).collect()
-                    })
-                    .collect(),
-            ),
-            None => Data::List(values),
-            Some(pools) => Data::Pool(Pools { values, ..pools }),
+            (Some(pools), _) => Data::Pool(Pools { values, ..pools }),
+            (_, None) => Data::List(values),
+            (_, Some(at)) => values.as_events(at),
         };
         Ok(Column::new(data, active))
     }

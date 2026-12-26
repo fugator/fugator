@@ -14,6 +14,11 @@ const BUNDLE: &[u8] = b"#bundle\0\0\0\0\0\0\0\0\x01\0\0\0\x18/pult/Szene\0,s\0\0
     #bundle\0\xee\xd5\xcc\0\0\0\0\0\0\0\0\x10/innen\0\0,i\0\0\0\0\0\x01\
     \0\0\0\x10/innen\0\0,i\0\0\0\0\0\x02\0\0\0\x10/pult/Go\0\0\0\0,\0\0\0";
 
+/// What [`arguments_that_go_out`] are in a packet.
+const GOES_OUT: &[u8] =
+    b"/cue/3/go\0\0\0,fissTFhd\0\0\0?\0\0\0\xff\xff\xff\xfdGr\xc3\xbcn\0\0\0\0\0\0\0\
+    \0\0\x01\0\0\0\0\0?\xb9\x99\x99\x99\x99\x99\x9a";
+
 /// What stands before the channels in a packet of universe 513, by a sender with the numbers 0 to 15.
 const SACN: &[u8] = b"\0\x10\0\0ASC-E1.17\0\0\0rn\0\0\0\x04\
     \0\x01\x02\x03\x04\x05\x06\x07\x08\t\n\x0b\x0c\r\x0e\x0f\
@@ -29,6 +34,19 @@ fn message(address: &str, arguments: &[Argument]) -> Message {
         address: address.to_string(),
         arguments: arguments.to_vec(),
     }
+}
+
+fn arguments_that_go_out() -> [Argument; 8] {
+    [
+        Argument::Single(0.5),
+        Argument::Whole(-3),
+        Argument::Text("Grün".to_string()),
+        Argument::Text(String::new()),
+        Argument::Truth(true),
+        Argument::Truth(false),
+        Argument::Whole(1 << 40),
+        Argument::Double(0.1),
+    ]
 }
 
 fn levels() -> Levels {
@@ -86,6 +104,39 @@ fn a_message_with_unknown_arguments_is_still_one() {
         (b"/go\0", vec![]),
     ] {
         assert_eq!(messages(packet), Some(vec![message("/go", &arguments)]));
+    }
+}
+
+/// DEVICE-90: what goes out has the bytes that others write for it, and is read as what was written, however long its
+/// texts are.
+#[test]
+fn a_message_is_written_as_others_write_it() {
+    let all = message("/cue/3/go", &arguments_that_go_out());
+    assert_eq!(all.packet().unwrap(), GOES_OUT);
+    assert_eq!(message("/go", &[]).packet().unwrap(), b"/go\0,\0\0\0");
+    for length in 0..9 {
+        let text = Argument::Text("x".repeat(length));
+        let one = message(&format!("/{}", "y".repeat(length)), &vec![text; length]);
+        let packet = one.packet().unwrap();
+        assert_eq!(packet.len() % 4, 0);
+        assert_eq!(messages(&packet), Some(vec![one]));
+    }
+}
+
+/// DEVICE-99, and what no packet carries.
+#[test]
+fn what_no_packet_carries_does_not_go_out() {
+    let one = |of: Argument| message("/a", &[of]).packet();
+    for number in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert!(one(Argument::Single(number)).is_err());
+        assert!(one(Argument::Double(number.into())).is_err());
+    }
+    assert!(one(Argument::Other).is_err());
+    assert!(one(Argument::Text("a\0b".to_string())).is_err());
+    assert!(one(Argument::Text("x".repeat(65_000))).is_ok());
+    assert!(one(Argument::Text("x".repeat(66_000))).is_err());
+    for address in ["", "a", "#bundle", "/a\0"] {
+        assert!(message(address, &[]).packet().is_err(), "{address:?}");
     }
 }
 

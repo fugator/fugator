@@ -524,8 +524,7 @@ fn a_layer_of_a_volume_is_a_texture() {
 }
 
 /// GPU-79: a delegate that has a name of its own first gives the same as one that stands in the call, also where the
-/// type of its place is known only at the call. The model does not see that where a function in it gives a function, nor
-/// an error that hangs on the type (#593), and there the engine stops.
+/// type of its place is known only at the call.
 #[test]
 fn a_delegate_from_a_let_gives_the_same_as_one_in_the_call() {
     for body in BODIES.iter().chain(&[
@@ -543,15 +542,8 @@ fn a_delegate_from_a_let_gives_the_same_as_one_in_the_call() {
             let named = given.replace(&delegate, &format!("(let [z {delegate}] z)"));
             let around = format!("(let [z {delegate}] {})", given.replace(&delegate, "z"));
             let there = of(&given);
-            let is_unseen =
-                body.contains("(fn [k] (fn [x]") || matches!(there, Outcome::Error { .. });
             for text in [named, around] {
-                match of(&text) {
-                    Outcome::Stop { reason, .. } if is_unseen => {
-                        assert_eq!(reason, "fault of the model", "{text}");
-                    }
-                    outcome => assert_eq!(format!("{outcome:?}"), format!("{there:?}"), "{text}"),
-                }
+                assert_eq!(of(&text), there, "{text}");
             }
         }
     }
@@ -599,5 +591,28 @@ fn a_raster_has_the_size_it_is_generated_with() {
             given.iter().product::<u32>(),
             "{text}"
         );
+    }
+}
+
+/// RASTER-16, FAIL-38: rasters of one size give the same, whether the text shows that or only the tick, as long as
+/// nothing keeps a value that two different sizes would take away.
+#[test]
+fn a_size_that_only_the_tick_shows_changes_nothing() {
+    let of = |side: &str, body: &str| {
+        format!(
+            "(let [t (+ (prev t 0) 1)\n\
+             \x20     r (fill (pixels 2 1) 1.0)\n\
+             \x20     s (fill (pixels {side} 1) (float t))]\n  {body})"
+        )
+    };
+    for body in [
+        "(+ r s)",
+        "(mean (+ r s) :else 0.0)",
+        "(for-each [x [1.0 2.0]] (+ x (mean (* r s) :else 0.0)))",
+        "(let [f (fn [x] (+ x (mean (+ r s) :else 0.0)))] (f 1.0))",
+    ] {
+        let known = values(&of("2", body), Size::Unknown);
+        let shown = values(&of("(if (< t 9) 2 1)", body), Size::Unknown);
+        assert_eq!(shown, known, "{body}");
     }
 }

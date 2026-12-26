@@ -5,13 +5,19 @@ use std::ops::ControlFlow;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+use crate::audio::{Microphones, Speakers};
+use crate::disk::Disk;
 use crate::dmx::Levels;
 use crate::json::Json;
 use crate::kernel::Device;
+use crate::media::Played;
+use crate::message::words;
 use crate::network::Network;
 use crate::osc::Message;
 use crate::picture::{NO_RASTER, Picture};
-use crate::play::{self, Change, Host, Incoming, New, Peripheral, begins_at};
+use crate::play::{
+    self, Change, Contents, Host, Incoming, New, Peripheral, Sent, Unreadable, begins_at,
+};
 use crate::project::Project;
 use crate::shown::{readable_value, shortened_value, tame};
 use crate::zone::follows::{self, Follows};
@@ -179,8 +185,10 @@ pub fn rehearse(
             at,
         } => (findings, Some(Reason::of(project, &reason, at.as_ref()))),
     };
+    let mut disk = Disk::of(project, rehearsal.size, false);
+    let missing = missing_files(project, rehearsal.size, &mut disk);
     Ok(Answer {
-        findings: placed(project, &findings),
+        findings: all_placed(project, &findings, &missing),
         ticks,
         stops,
     })
@@ -191,17 +199,17 @@ pub fn rehearse(
 /// program, or the version that performs, gave something first.
 #[derive(Default)]
 struct Screen {
-    /// The name of the output and what it shows.
-    shows: Option<(String, Value)>,
+    /// The name of the output and what it shows, or why that is no picture.
+    shows: Option<(String, Result<Picture, String>)>,
     is_of_a_version_before: bool,
 }
 
 impl Screen {
-    fn is_given(&mut self, effects: &[Effect]) {
-        for Effect { target, value, .. } in effects.iter().filter(|of| of.is_shown) {
-            let is_of_it = self.shows.as_ref().is_none_or(|(name, _)| name == target);
+    fn is_given(&mut self, effects: Vec<Effect>) {
+        for Effect { target, value, .. } in effects.into_iter().filter(|of| of.is_shown) {
+            let is_of_it = self.shows.as_ref().is_none_or(|(name, _)| *name == target);
             if is_of_it || self.is_of_a_version_before {
-                self.shows = Some((target.clone(), value.clone()));
+                self.shows = Some((target, value.try_into()));
                 self.is_of_a_version_before = false;
             }
         }
@@ -217,23 +225,46 @@ fn shown(
     screen: &mut Screen,
 ) -> Result<Shown, String> {
     let Tick { value, effects } = tick;
-    let (mut picture, mut no_picture) = (None, None);
+    // Before the pictures, which take the values with them: that way none is copied.
+    let mut shown = Shown {
+        value: value.as_ref().map(show),
+        effects: effects
+            .iter()
+            .map(|of| (show(&of.value), of.target.clone()))
+            .collect(),
+        picture: None,
+        no_picture: None,
+    };
     if let Some(keep) = keep {
-        screen.is_given(&effects);
-        let given = screen.shows.as_ref().map(|(_, value)| value);
+        screen.is_given(effects);
+        let given = screen.shows.as_ref().map(|(_, picture)| picture.clone());
         let nothing = || Err("the program has no value".to_string());
-        match given.or(value.as_ref()).map_or_else(nothing, Picture::of) {
-            Ok(of) => picture = keep(number, of)?,
-            Err(why) => no_picture = Some(why),
+        match given.unwrap_or_else(|| value.map_or_else(nothing, Picture::try_from)) {
+            Ok(picture) => shown.picture = keep(number, picture)?,
+            Err(why) => shown.no_picture = Some(why),
         }
     }
-    let effects = effects.into_iter();
-    Ok(Shown {
-        value: value.as_ref().map(show),
-        effects: effects.map(|of| (show(&of.value), of.target)).collect(),
-        picture,
-        no_picture,
-    })
+    Ok(shown)
+}
+
+/// A hint at each source of a program whose file is missing or cannot be read (FILE-72).
+fn missing_files(project: &Project, size: Size, disk: &mut Disk) -> Vec<Finding> {
+    let mut missing = Vec::new();
+    play::sources(project.text(), size, &mut |source| {
+        if !disk.can_read(source) {
+            let code = "W-HINWEIS-24".to_string();
+            let line = source.line;
+            missing.push(Finding { code, line });
+        }
+    });
+    missing
+}
+
+/// These findings and those at the files of a program, each in its file.
+fn all_placed(project: &Project, findings: &[Finding], of_files: &[Finding]) -> Vec<Placed> {
+    let mut all = [findings, of_files].concat();
+    crate::in_order(&mut all);
+    placed(project, &all)
 }
 
 /// Each finding in its file.
@@ -261,6 +292,8 @@ pub struct Performance<'r> {
     /// The lines that come in, and what comes in and is no text, as far as it can be shown. When no
     /// one sends any more, the run goes on without them.
     pub lines: &'r Receiver<Result<String, String>>,
+    /// Whether the program writes files into its folder.
+    pub writes: bool,
     /// Other versions of the program, each of which is to take the place of the one that plays. Of those
     /// that came in one after the other only the last counts.
     pub changes: Option<&'r Receiver<Changed>>,
@@ -315,8 +348,7 @@ pub enum Told {
         /// The number of the first tick that it gives.
         from: usize,
         findings: Vec<Placed>,
-        /// Its text, the modules in it.
-        text: String,
+        project: Project,
         /// Whether a loss was confirmed.
         confirm: bool,
     },
@@ -370,12 +402,17 @@ pub fn perform(
         ticks: 0,
         coming: None,
         losing: None,
-        network: Network::default(),
+        network: Network::of(project.keyboard().cloned()),
+        disk: Disk::of(project, performance.size, performance.writes),
+        speakers: Speakers::of(project.media().cloned()),
+        microphones: Microphones::of(project.media().cloned()),
         clock: WallClock::default(),
         screen: Screen::default(),
         failed: None,
     };
     let outcome = play::play(&program, device, &mut stage);
+    let told = stage.disk.ends();
+    stage.tell_all(told);
     if let Some(problem) = stage.failed {
         return Err(problem);
     }
@@ -388,13 +425,17 @@ pub fn perform(
         } => (findings, Some(Reason::of(project, &reason, at.as_ref()))),
     };
     if stage.begun.is_none() {
-        hear(Told::Findings(placed(project, &findings)))?;
+        let missing = missing_files(project, performance.size, &mut stage.disk);
+        hear(Told::Findings(all_placed(project, &findings, &missing)))?;
     }
     stops.map_or(Ok(()), |reason| hear(Told::Stops(reason)))
 }
 
 /// The most lines that come in within one tick; those behind them wait for the next.
 const LINES: usize = 1000;
+
+/// How long the program waits before it begins for the devices that take a while to open.
+const PATIENCE: Duration = Duration::from_secs(5);
 
 /// How much of a message is told where the program takes nothing of it.
 const MESSAGE: usize = 200;
@@ -483,14 +524,26 @@ struct Stage<'s, 'k, 'h> {
     hear: Hear<'h>,
     begun: Option<Instant>,
     ticks: usize,
-    /// The version that is on its way, and whether a loss is confirmed.
-    coming: Option<(Project, bool)>,
+    /// The version that is on its way, whether a loss is confirmed, and what is missing of its files.
+    coming: Option<(Project, bool, Vec<Finding>)>,
     /// The one that was not taken because of a loss, and when that was told.
     losing: Option<(Project, Instant)>,
     network: Network,
+    disk: Disk,
+    speakers: Speakers,
+    microphones: Microphones,
     clock: WallClock,
     screen: Screen,
     failed: Option<String>,
+}
+
+/// A message as it is told where the program takes nothing of it.
+pub(crate) fn in_part(mut message: String) -> String {
+    if message.len() > MESSAGE {
+        message.truncate(message.floor_char_boundary(MESSAGE));
+        message.push('…');
+    }
+    message
 }
 
 impl Stage<'_, '_, '_> {
@@ -521,18 +574,13 @@ impl Stage<'_, '_, '_> {
     }
 
     /// Tells that a message is of no use for this reason, unless one with its address was told before.
-    fn miss(&mut self, device: &str, message: &Message, reason: &str) {
-        if !self.network.misses(device, &message.address) {
+    fn miss(&mut self, device: &str, address: &str, message: String, reason: &str) {
+        if !self.network.misses(device, address) {
             return;
-        }
-        let mut shown = message.to_string();
-        if shown.len() > MESSAGE {
-            shown.truncate(shown.floor_char_boundary(MESSAGE));
-            shown.push('…');
         }
         let _ = self.tell(Told::Missed {
             device: device.to_string(),
-            message: shown,
+            message: in_part(message),
             reason: reason.to_string(),
         });
     }
@@ -562,16 +610,48 @@ impl Stage<'_, '_, '_> {
 
 impl Host for Stage<'_, '_, '_> {
     fn begins(&mut self, findings: &[Finding]) {
-        let _ = self.tell(Told::Findings(placed(self.project, findings)));
+        let missing = missing_files(self.project, self.performance.size, &mut self.disk);
+        let findings = all_placed(self.project, findings, &missing);
+        let _ = self.tell(Told::Findings(findings));
         self.clock.is_for(self.project.text());
         self.clock.is_decided(true);
         self.begun = Some(Instant::now());
     }
 
     fn opens(&mut self, devices: &[Peripheral]) {
-        let told = self.network.opens(devices);
+        let is_first = self.speakers.is_first();
+        // The first tick has the devices that are there; afterwards the show does not wait for one.
+        let patience = if is_first { PATIENCE } else { Duration::ZERO };
+        let told = self.network.opens(devices, patience);
         self.tell_all(told);
+        let told = self.disk.opens(devices);
+        self.tell_all(told);
+        let told = self.speakers.opens(devices);
+        self.tell_all(told);
+        let told = self.microphones.opens(devices);
+        self.tell_all(told);
+        if is_first {
+            // To open them takes a while, and the first tick is not to be late for that.
+            self.begun = Some(Instant::now());
+        }
         self.screen.is_of_a_version_before = true;
+    }
+
+    fn loads(&mut self, sources: &[Peripheral]) {
+        self.disk.loads(sources);
+    }
+
+    fn loaded(&mut self, waits: bool) -> Option<Vec<Incoming>> {
+        let loaded = self.disk.loaded(waits)?;
+        if waits {
+            // The show begins once everything is there.
+            self.begun = Some(Instant::now());
+        }
+        Some(loaded)
+    }
+
+    fn uses(&mut self, sources: Vec<&str>) {
+        self.disk.uses(&sources);
     }
 
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
@@ -592,9 +672,16 @@ impl Host for Stage<'_, '_, '_> {
             None => {}
         }
         incoming.extend(lines);
-        let (from_devices, told) = self.network.comes_in();
-        self.tell_all(told);
-        incoming.extend(from_devices);
+        let all = [
+            self.network.comes_in(),
+            self.disk.comes_in(),
+            self.speakers.comes_in(),
+            self.microphones.comes_in(),
+        ];
+        for (come, told) in all {
+            self.tell_all(told);
+            incoming.extend(come);
+        }
         Some(incoming)
     }
 
@@ -613,8 +700,18 @@ impl Host for Stage<'_, '_, '_> {
             (Ok(()), Incoming::Line(_)) => Told::Took { at, after, line },
             (Ok(()), _) => Told::Heard { at, after, line },
             (Err(reason), Incoming::Message(device, message)) => {
-                return self.miss(device, message, reason);
+                return self.miss(device, &message.address, message.to_string(), reason);
             }
+            (Err(reason), Incoming::Words(device, line)) => {
+                return self.miss(device, reason, tame(line).to_string(), reason);
+            }
+            (Err(reason), Incoming::Says(device, says)) => {
+                return self.miss(device, reason, says.clone(), reason);
+            }
+            (Err(reason), Incoming::File(..)) => Told::Refused {
+                line: in_part(line),
+                reason: reason.to_string(),
+            },
             (Err(reason), _) => Told::Refused {
                 line,
                 reason: reason.to_string(),
@@ -623,7 +720,36 @@ impl Host for Stage<'_, '_, '_> {
     }
 
     fn passes_by(&mut self, device: &str, message: &Message) {
-        self.miss(device, message, "no entry of the device takes it");
+        let reason = "no entry of the device takes it";
+        self.miss(device, &message.address, message.to_string(), reason);
+    }
+
+    fn leaves_out(&mut self, device: &str, line: &str) {
+        let reason = match words(line).count() {
+            0 => return,
+            1 => "its word does not fit the entries of the device".to_string(),
+            count => format!("its {count} words do not fit the entries of the device"),
+        };
+        // Once for each number of words: who sends one such line sends many.
+        self.miss(device, &reason, tame(line).to_string(), &reason);
+    }
+
+    fn reads(&mut self, source: &str, contents: &Contents, read: Result<(), Unreadable>) {
+        let told = self.disk.reads(source, contents, read);
+        self.tell_all(told.into_iter().collect());
+    }
+
+    fn sends(&mut self, sent: Vec<Sent>) {
+        let told = self.network.sends(&sent);
+        self.tell_all(told);
+        if let Some(begun) = self.begun {
+            let told = self.disk.sends(sent, begun);
+            self.tell_all(told);
+        }
+    }
+
+    fn sounds(&mut self, output: &str, tick: Played) {
+        self.speakers.plays(output, tick);
     }
 
     fn shines(&mut self, lights: &[(&str, Levels)]) {
@@ -678,7 +804,8 @@ impl Host for Stage<'_, '_, '_> {
             Ok(project) => {
                 let text = project.text().to_string();
                 self.clock.is_for(&text);
-                self.coming = Some((project, confirm));
+                let missing = missing_files(&project, self.performance.size, &mut self.disk);
+                self.coming = Some((project, confirm, missing));
                 Some(New { text, confirm })
             }
             Err(problem) => {
@@ -692,18 +819,24 @@ impl Host for Stage<'_, '_, '_> {
     }
 
     fn changed(&mut self, change: Change<'_>, findings: &[Finding]) {
-        let Some((project, confirm)) = self.coming.take() else {
+        let Some((project, confirm, mut missing)) = self.coming.take() else {
             return;
         };
-        let findings = placed(&project, findings);
-        self.clock
-            .is_decided(matches!(change, Change::Swapped { .. }));
+        if self.disk.has_unreadable() {
+            missing = missing_files(&project, self.performance.size, &mut self.disk);
+        }
+        let is_swapped = matches!(change, Change::Swapped { .. });
+        if !is_swapped {
+            self.disk.stays();
+        }
+        self.clock.is_decided(is_swapped);
+        let findings = all_placed(&project, findings, &missing);
         let reason = match change {
             Change::Swapped { after } => {
                 let _ = self.tell(Told::Swapped {
                     from: usize::try_from(after + 1).unwrap_or(usize::MAX),
                     findings,
-                    text: project.text().to_string(),
+                    project,
                     confirm,
                 });
                 return;
@@ -884,5 +1017,46 @@ impl Told {
             }
             Told::Stops(reason) => reason.entries("stops"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// DEVICE-63: a picture stays until the same output gets another one, and only a new version may turn to
+    /// another output.
+    #[test]
+    fn a_screen_stays_with_its_output() {
+        let given = |target: &str, grey, is_shown| Effect {
+            target: target.to_string(),
+            value: Value::Raster {
+                size: vec![1, 1],
+                texels: crate::Texels::Float(vec![grey]),
+            },
+            is_shown,
+        };
+        let mut screen = Screen::default();
+        let mut then = |effects: Vec<Effect>| {
+            screen.is_given(effects);
+            let light = |of: &Result<Picture, String>| of.as_ref().unwrap().light()[0][0];
+            let shows = screen.shows.as_ref();
+            shows.map(|(name, picture)| (name.clone(), light(picture)))
+        };
+        let shows = |name: &str, grey| Some((name.to_string(), grey));
+        assert_eq!(then(vec![given("a", 0.1, false)]), None);
+        let both = vec![given("a", 0.2, true), given("b", 0.3, true)];
+        assert_eq!(then(both), shows("a", 0.2));
+        assert_eq!(then(vec![given("b", 0.4, true)]), shows("a", 0.2));
+        assert_eq!(then(vec![given("a", 0.5, true)]), shows("a", 0.5));
+
+        screen.is_of_a_version_before = true;
+        let mut then = |effects: Vec<Effect>| {
+            screen.is_given(effects);
+            screen.shows.as_ref().unwrap().0.clone()
+        };
+        assert_eq!(then(Vec::new()), "a");
+        assert_eq!(then(vec![given("b", 0.6, true)]), "b");
+        assert_eq!(then(vec![given("a", 0.7, true)]), "b");
     }
 }

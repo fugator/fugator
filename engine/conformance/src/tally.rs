@@ -6,9 +6,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use fugator::kernel::Blocks;
 use fugator::{Finding, Outcome, Program, Recording, run_in_blocks, run_on};
 
-use crate::compare::{Case, Judgement, Said, judge};
+use crate::compare::{Case, Judgement, Said, TOO_DEEP, judge};
 use crate::device;
 use crate::lists::Lists;
+use crate::{files, voices};
 
 /// The CPU computes the texels of a raster in one of two ways, by its size. Here it computes each program
 /// in both of them: without blocks, and every raster in blocks, however small it is, and every loop as a
@@ -59,7 +60,9 @@ impl Tally {
             .programs
             .entry((case.source.clone(), kind))
             .or_default() += 1;
-        if matches!(case.said, Said::LeftOut { .. }) && case.source == "damaged" {
+        if let Said::LeftOut { why } = &case.said
+            && (case.source == "damaged" || why == TOO_DEEP)
+        {
             return;
         }
         let program = Program {
@@ -68,8 +71,10 @@ impl Tally {
         };
         let recording = Recording::of_block(program.text, case.ticks);
         let answers = [Blocks::NONE, IN_BLOCKS].map(|blocks| {
-            catch_unwind(AssertUnwindSafe(|| {
-                run_in_blocks(&program, &recording, blocks)
+            catch_unwind(AssertUnwindSafe(|| match case.source.as_str() {
+                "files" => files::answer(&program, &case.case),
+                "voices" => voices::answer(&program, case.ticks),
+                _ => run_in_blocks(&program, &recording, blocks),
             }))
         });
         let may_have_a_kernel = WITH_A_KERNEL.iter().any(|word| program.text.contains(word));

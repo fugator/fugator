@@ -1,0 +1,168 @@
+//! What reads the pictures, films and sounds of a program that plays, what plays its sound and what listens for it. The engine itself has
+//! none, as that takes crates from outside (ADR-0160 sentence 3): `engine/media/` brings one, and without it such a
+//! file is as one that no one can read.
+
+use std::fmt::Debug;
+use std::fs::File;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use crate::medium::{Fit, Medium};
+
+/// How many units of show time a second has.
+pub const SECOND: i128 = crate::island::SECOND;
+
+/// Reads such files, plays sound and listens.
+pub trait Media: Debug + Send + Sync {
+    /// Which files it reads and what it does with sound, for the help of the command: lines of up to 100 characters.
+    fn about(&self) -> &'static str;
+
+    /// Reads what stands there, or says why it cannot. What the first tick may show is unpacked then (FILE-40). Several
+    /// threads read at once.
+    fn opens(&self, of: &Opening<'_>) -> Result<Opened, String>;
+
+    /// Opens an output for sound, or says why that is not possible.
+    fn speaks(&self, of: &Output<'_>) -> Result<Box<dyn Speaker>, String>;
+
+    /// Opens a microphone, or says why that is not possible.
+    fn listens(&self, of: &Input<'_>) -> Result<Box<dyn Microphone>, String>;
+}
+
+/// A source that is to be read.
+#[derive(Clone, Copy, Debug)]
+pub struct Opening<'o> {
+    /// `Image`, `Images`, `Video` or `Sound`.
+    pub kind: &'static str,
+    /// The file, or the folder of an `Images`: what it is known by. It is opened through `lies`.
+    pub path: &'o Path,
+    pub lies: &'o Arc<dyn Lies>,
+    /// The files that lie in the folder itself, under the names that they have on the disk and in the order of their
+    /// places (FILE-31, FILE-33).
+    pub files: &'o [String],
+    /// How large the raster is on which its pictures are to lie, if that is known; none where each is as large as in
+    /// its file.
+    pub size: Option<[u32; 2]>,
+    pub fit: Fit,
+    /// Whether it begins again at its end (FILE-05).
+    pub loops: bool,
+}
+
+/// Where a source lies. Whoever reads from it, also later, opens it here each time.
+pub trait Lies: Debug + Send + Sync {
+    /// Opens the file, or the one of this name in the folder. Where a program may read only what lies in its own folder,
+    /// that is asked each time, as a link that leads out of it may come there while the program plays.
+    fn opens(&self, name: Option<&str>) -> io::Result<File>;
+}
+
+/// A place that every program may read.
+impl Lies for PathBuf {
+    fn opens(&self, name: Option<&str>) -> io::Result<File> {
+        match name {
+            Some(name) => File::open(self.join(name)),
+            None => File::open(self),
+        }
+    }
+}
+
+/// What was read.
+#[derive(Clone, Debug)]
+pub struct Opened {
+    pub medium: Medium,
+    /// The files of a folder that no one can read, each with the reason (FILE-32).
+    pub unreadable: Vec<(String, String)>,
+}
+
+/// An `AudioOut` as the program declares it.
+#[derive(Clone, Copy, Debug)]
+pub struct Output<'o> {
+    /// The name behind `:device`; none for the one that the system takes.
+    pub device: Option<&'o str>,
+    /// One or two.
+    pub channels: u16,
+    /// Samples in a second.
+    pub rate: u32,
+}
+
+/// An output for sound that is open. When it is dropped, what sounds there ends as a voice does (FILE-12).
+pub trait Speaker: Send {
+    /// What it is, for a person.
+    fn says(&self) -> String;
+
+    /// What a tick gives it. It comes in the order of the ticks, and also late.
+    fn plays(&mut self, tick: Played);
+
+    /// Why it does not play any more, if so.
+    fn problem(&mut self) -> Option<String>;
+}
+
+/// An `AudioIn` as the program declares it.
+#[derive(Clone, Copy, Debug)]
+pub struct Input<'i> {
+    /// The name behind `:device`; none for the one that the system takes.
+    pub device: Option<&'i str>,
+    /// One or two.
+    pub channels: u16,
+    /// Samples in a second.
+    pub rate: u32,
+}
+
+/// A microphone that is open, or whatever else gives sound.
+pub trait Microphone: Send {
+    /// What it is, for a person.
+    fn says(&self) -> String;
+
+    /// How many samples it hears in a second; that may be others than the program asks for.
+    fn rate(&self) -> u32;
+
+    /// How many samples it hands on at once, at most.
+    fn at_once(&self) -> usize;
+
+    /// What it has heard since it was asked last, with a sample for each channel, twice the same where it has one.
+    fn hears(&mut self) -> Vec<[f32; 2]>;
+
+    /// Why it hears nothing any more, if so.
+    fn problem(&mut self) -> Option<String>;
+}
+
+/// What a tick gives to an output for sound.
+#[derive(Clone, Debug)]
+pub struct Played {
+    /// How long after the begin of the run the tick lies, and how long it lasts, in units of show time.
+    pub at: i128,
+    pub lasts: i128,
+    /// The voices that sound in it. One that sounded before and is not among them ends (FILE-12).
+    pub voices: Vec<Sounding>,
+}
+
+/// A voice in a tick.
+#[derive(Clone, Debug)]
+pub struct Sounding {
+    /// The same number in each tick in which it goes on.
+    pub voice: u64,
+    /// The name of the film or the sound.
+    pub name: String,
+    /// What stands in it; none while that is gone.
+    pub of: Option<Arc<Medium>>,
+    /// Whether that begins again at its end.
+    pub loops: bool,
+    pub does: Does,
+    /// Where in the file the tick finds it, in units of show time, if it went on from tick to tick without fail.
+    pub place: i128,
+    /// Which time the program names: a voice that sounds goes on where it is as long as that is near to this one, and
+    /// goes there otherwise (FILE-08, FILE-09).
+    pub time: i128,
+    /// How loud it is from the begin of the tick to its end, in a straight line (FILE-23).
+    pub factor: [f32; 2],
+}
+
+/// What a voice does in a tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Does {
+    /// It is silent and waits at its place (FILE-10).
+    Waits,
+    /// It goes on (FILE-08).
+    Plays,
+    /// It goes to its place, which is elsewhere (FILE-09).
+    Jumps,
+}

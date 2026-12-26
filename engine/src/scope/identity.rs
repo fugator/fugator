@@ -12,13 +12,6 @@ use crate::module::{self, Modules};
 use crate::part::FAULT;
 use crate::read::{Item, Tree, apart, is_of_a_hold};
 
-/// The text of a call site, or why nobody knows it.
-pub(crate) type CallSite = Result<String, &'static str>;
-
-/// The reason to stop at a `random` or a `new-id` in a `hold-when`: its call site names the binding that the
-/// `hold-when` stands for, and no rule says what that is called (REWRITE-03, RAND-02).
-const IN_A_HOLD: &str = "random in a hold-when";
-
 /// The reason to stop where no one sees whether a salt reads the place of a texel (box `salt-reads`).
 const SALT: &str = "salt-reads";
 
@@ -37,20 +30,13 @@ impl Walk<'_, '_> {
 /// What only the whole program shows: the call sites and the hint of ID-06.
 pub(super) fn add(tree: &Tree<'_>, modules: &Modules, scoped: &mut Scoped) {
     let placed = |role: &Role| matches!(role, Role::Make(maker) if maker.reads_its_place());
-    let is_placed = scoped.roles.iter().any(placed);
-    let mut nodes = 0..scoped.roles.len();
-    if is_placed
-        || !scoped.handed_on.is_empty()
-        || nodes.any(|node| scoped.is_a_nested_module(tree, node))
-    {
-        without_a_salt(tree, scoped);
-    }
-    if !is_placed {
+    if !scoped.roles.iter().any(placed) {
         return;
     }
     let is_made = |role: &Role| matches!(role, Role::Make(Maker::NewId));
     scoped.makes_ids = scoped.roles.iter().any(is_made);
     scoped.sites = sites(tree, modules, scoped);
+    without_a_salt(tree, scoped);
     let of_rasters = |role: &Role| match role {
         Role::Generate { delegate, .. } => Some(*delegate),
         _ => None,
@@ -66,9 +52,10 @@ pub(super) fn add(tree: &Tree<'_>, modules: &Modules, scoped: &mut Scoped) {
 /// The call site of each call of `random`, `new-id` and an operator of the program, as a text
 /// (RAND-02): the island or definition it stands in, the names of the `let` and the branches around
 /// it from outside in, and the number of the call among those of its kind under the innermost of
-/// them. A call in a method of an instance has none, and neither has one of a method (box
-/// `call-sites`); which one a call in a `hold-when` has, nobody knows ([`IN_A_HOLD`]).
-fn sites(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> HashMap<usize, CallSite> {
+/// them. A binding that takes a pair apart has the name of both (DATA-45), and that of a `hold-when`, which no text
+/// writes, has none. A call in a method of an instance has no site, and neither has one of a method (box
+/// `call-sites`).
+fn sites(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> HashMap<usize, String> {
     /// What counts together under one name.
     #[derive(PartialEq, Eq, Hash)]
     enum Kind {
@@ -102,7 +89,10 @@ fn sites(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> HashMap<usize, 
     // For the expression of a binding of a `let` its name; `_` is none.
     let mut names = vec![None; nodes.len()];
     for binding in &scoped.bindings {
-        if scoped.roles[binding.form()].is_let() {
+        let is_written = tree
+            .leaf(binding.name)
+            .is_some_and(|name| !is_of_a_hold(name));
+        if is_written && scoped.roles[binding.form()].is_let() {
             names[binding.expression] = Some(binding.name);
         }
     }
@@ -111,7 +101,7 @@ fn sites(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> HashMap<usize, 
     // A node comes before what stands in it.
     for (id, node) in nodes.iter().enumerate() {
         if let (Some(here), Some(name)) = (at[id], names[id]) {
-            at[id] = Some(way(Some(here), leaf(name).into()));
+            at[id] = Some(way(Some(here), apart::as_written(leaf(name)).into()));
         }
         let Some(here) = at[id] else {
             continue;
@@ -151,32 +141,22 @@ fn sites(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> HashMap<usize, 
     let text = |(id, way, number): (usize, usize, usize)| {
         let mut names = Vec::new();
         let mut next = Some(way);
-        let mut unnamed = None;
         while let Some(way) = next {
             let (last, name) = &ways[way];
-            if is_of_a_hold(name) {
-                unnamed = Some(IN_A_HOLD);
-            } else if apart::is_a_pair(name) {
-                unnamed = unnamed.or(Some(apart::UNNAMED));
-            }
             names.push(name.as_ref());
             next = *last;
         }
         names.reverse();
-        let site = match unnamed {
-            Some(reason) => Err(reason),
-            None => Ok(format!("{}#{number}", names.join("/"))),
-        };
-        (id, site)
+        (id, format!("{}#{number}", names.join("/")))
     };
     numbered.into_iter().map(text).collect()
 }
 
-/// ID-06: a `new-id` without a salt in a `fn` that an operator, built in or of the program, gets as
-/// an argument, there or by the name a `let` binds to it.
+/// ID-06, ID-09: a `new-id` without a salt in a `fn` that an operator, built in or of the program, or a method gets
+/// as an argument, there or by the name a `let` binds to it.
 fn without_a_salt(tree: &Tree<'_>, scoped: &mut Scoped) {
     let is_an_operator = |node: usize| match scoped.roles[node] {
-        Role::Call { defop, .. } => scoped.defops[defop].method.is_none(),
+        Role::Call { .. } => true,
         Role::Apply(_)
         | Role::Record { .. }
         | Role::Case { .. }
@@ -201,10 +181,8 @@ fn without_a_salt(tree: &Tree<'_>, scoped: &mut Scoped) {
             given.insert(binding.expression);
         }
     }
-    let (mut lines, mut is_misread) = (Vec::new(), false);
-    // Where the last such function ends.
+    let mut lines = Vec::new();
     let mut end = 0;
-    let is_one = |node: usize| tree.children(node).len() == 1;
     for (node, role) in scoped.roles.iter().enumerate() {
         match role {
             Role::Fn { .. }
@@ -212,19 +190,11 @@ fn without_a_salt(tree: &Tree<'_>, scoped: &mut Scoped) {
             {
                 end = end.max(scoped.ends[node]);
             }
-            Role::Make(Maker::NewId) if node < end && is_one(node) => {
+            Role::Make(Maker::NewId) if node < end && tree.children(node).len() == 1 => {
                 lines.push(tree.nodes()[node].line);
-            }
-            // The model finds one also where the checker does not look: a chain hands it to such a form (DEFOP-31), it
-            // stands in a form that is like a hole (FIND-12), or a parameter has this name.
-            Role::Other if node < end && is_one(node) && tree.head(node) == Some("new-id") => {
-                is_misread = true;
             }
             _ => {}
         }
-    }
-    if is_misread {
-        scoped.unstated.get_or_insert(FAULT);
     }
     for line in lines {
         scoped.found("W-HINWEIS-16", line);
@@ -273,29 +243,10 @@ fn without_a_place(
         for node in (written..scoped.ends[written]).filter(|&node| is_random(&scoped.roles[node])) {
             let salts = tree.children(node)[1..].iter();
             let reads: Vec<Reads> = salts
-                .map(|&salt| reads_the_first(scoped, &uses, salt, written))
+                .map(|&salt| reads_the_first(tree, scoped, &uses, salt, written))
                 .collect();
-            if reads.iter().any(|&reads| reads != Reads::No) {
-                // Of a chain the model asks only the stage before this one, without what a chain writes into that,
-                // against DEFOP-31.
-                let reads_it = reads.contains(&Reads::Yes);
-                let before = tree.value_of_a_stage(node);
-                let handed = before.and_then(|before| tree.value_of_a_stage(before));
-                is_beyond |= handed.is_some_and(|handed| {
-                    let before = before.expect("the stage that it is handed to");
-                    let salts = tree.children(node)[1..]
-                        .iter()
-                        .filter(|&&salt| salt != before);
-                    let parts = tree.children(before).iter().filter(|&&part| part != handed);
-                    let mut asked = salts.chain(parts);
-                    asked.all(|&part| {
-                        let reads = reads_the_first(scoped, &uses, part, written);
-                        reads == Reads::No || (reads_it && reads == Reads::Unknown)
-                    })
-                });
-                if reads_it {
-                    continue;
-                }
+            if reads.contains(&Reads::Yes) {
+                continue;
             }
             found.push((node, reads.contains(&Reads::Unknown)));
         }
@@ -320,6 +271,7 @@ fn is_random(role: &Role) -> bool {
 /// Whether what stands here reads the first parameter of a `fn`, also through a name that a `let` in it
 /// binds. The uses of names stand in their order, each with its binding.
 fn reads_the_first(
+    tree: &Tree<'_>,
     scoped: &Scoped,
     uses: &[(usize, usize)],
     node: usize,
@@ -331,6 +283,10 @@ fn reads_the_first(
     let (mut todo, mut seen, mut unknown) = (vec![node], HashSet::new(), false);
     let inside = function + 1..scoped.ends[function];
     while let Some(at) = todo.pop() {
+        // What a hole will read, nobody knows yet: it is no error.
+        if (at..scoped.ends[at]).any(|k| scoped.is_a_written_hole(tree, k)) {
+            return Reads::Yes;
+        }
         let from = uses.partition_point(|&(used, _)| used < at);
         let here = uses[from..]
             .iter()

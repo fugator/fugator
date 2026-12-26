@@ -1,13 +1,15 @@
 //! The checks that need a type which is not known yet: each waits until it is ([`Checker::soon`]), and
 //! once something has fixed a type, those that wait for it run in the order in which they came.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 
-use super::Checker;
 use super::operators::Call;
 use super::raster::ByRaster;
-use super::types::{About, Name, Type, Types, UNIT};
-use crate::scope::Limited;
+use super::types::{Type, Types, UNIT};
+use super::{Checker, MISFIT};
+use crate::scope::{Geometry, Limited};
 
 /// A check that may have to wait for a type.
 #[derive(Clone)]
@@ -25,11 +27,12 @@ pub(super) enum Later<'a> {
         node: usize,
     },
     /// No function lies in what is an element, or is held in a cell (FN-27); what the elements of the
-    /// collection around it are.
+    /// collection around it are, and which: one that is a function only because another one is has no finding.
     Held {
         got: Type,
         node: usize,
         element: Option<Type>,
+        among: Rc<[usize]>,
     },
     /// A type variable stands for no function (FN-27).
     NoFunction {
@@ -82,6 +85,17 @@ pub(super) enum Later<'a> {
         call: Call,
         out: Type,
     },
+    /// `min`, `max` or `clamp` over numbers and types that nothing has fixed: one of them may still be a vector.
+    NumberOrVector {
+        call: Call,
+        out: Type,
+    },
+    /// An `or-else` over a value of this type.
+    OrElse {
+        of: Type,
+        node: usize,
+        out: Type,
+    },
     /// What such a call gives is known before they are.
     Result {
         call: Call,
@@ -110,6 +124,7 @@ pub(super) enum Later<'a> {
     /// The type of a collection, for an operation that gives another one of it.
     Same {
         collection: Type,
+        of_events: Option<Type>,
         node: usize,
         out: Type,
     },
@@ -127,20 +142,18 @@ pub(super) enum Later<'a> {
         node: usize,
         last: usize,
     },
+    /// Nothing made a `Unit` of what this `for-each` gives, and what stands outside of it may still fix it (TYPE-01).
+    EndOfAnEach(usize),
     /// A key (EACH-22).
     Key {
         of: Type,
-        about: About,
+        node: usize,
     },
     /// A pool holds values of a fixed size (COLL-15).
     FixedSize {
         of: Type,
         node: usize,
-        on_the_gpu: bool,
-    },
-    /// The same of what an `Option` in the pool holds, once that is known.
-    FixedSizeOfTheHeld {
-        of: Type,
+        on_the_gpu: Option<bool>,
     },
     /// The function of the library in this call mixes the value (RAND-05).
     Mixed {
@@ -201,6 +214,12 @@ pub(super) enum Later<'a> {
         either: Type,
         node: usize,
     },
+    /// What nothing else says of such a use, the name does.
+    AsTheName {
+        want: Type,
+        either: Type,
+        node: usize,
+    },
     /// What a size says of a raster, or a raster of a size.
     ByRaster {
         what: ByRaster,
@@ -219,6 +238,32 @@ pub(super) enum Later<'a> {
         of: Type,
         node: usize,
     },
+    /// Which picture of a folder a `texture` names (FILE-34, FILE-35).
+    Place {
+        of: Type,
+        node: usize,
+    },
+    /// What stands behind `:on` at a film or a sound (FILE-17).
+    Events {
+        of: Type,
+        node: usize,
+    },
+    /// What is given to an output for sound (DEVICE-76).
+    Heard {
+        of: Type,
+        node: usize,
+    },
+    /// What this device gets as a message (DEVICE-90).
+    Told {
+        of: Type,
+        device: usize,
+        node: usize,
+    },
+    /// What stands behind the address of a message for the network (DEVICE-91).
+    Argument {
+        of: Type,
+        node: usize,
+    },
     /// What `texel` and `sample` read of a raster.
     TexelOf {
         got: Type,
@@ -227,6 +272,7 @@ pub(super) enum Later<'a> {
     },
     /// The vertex of a curve or a mesh, also of one that a call builds.
     Vertex {
+        geometry: Geometry,
         of: Type,
         node: usize,
         is_built: bool,
@@ -256,12 +302,26 @@ pub(super) enum Later<'a> {
         node: usize,
         out: Type,
     },
-    /// A value at a port has the type of the port.
-    AtAPort {
-        want: Type,
-        got: Type,
+    /// All that a `merge` takes has one type.
+    Merged {
+        args: Vec<Type>,
         node: usize,
     },
+    /// The type of what `main` sends is the one that an input names which reads it (PORT-42).
+    Named {
+        of: Type,
+        named: Type,
+        node: usize,
+    },
+    /// The type of what an `xfade` gives.
+    Lifted {
+        of: Type,
+        node: usize,
+    },
+    /// What nothing says more of than that a pure operator of the library takes it for a list of these is one (COLL-74).
+    Listed(Type, Type),
+    /// What nothing says anything of is like a hole in the end.
+    GivenUp(Type),
     /// What a `prev` writes into its cell.
     Cell {
         cell: Type,
@@ -283,48 +343,68 @@ pub(super) enum Later<'a> {
 }
 
 /// The checks that wait, by the order in which they came.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub(super) struct Waiting<'a> {
-    checks: BTreeMap<usize, Later<'a>>,
-    next: usize,
+    /// Each with the expression whose type the walk was at when it came ([`Checker::here`]).
+    checks: BTreeMap<i64, (Later<'a>, Option<usize>)>,
+    /// The numbers of the first and of the last of all that came.
+    first: i64,
+    next: i64,
     /// For each open type, the checks that wait for it.
-    by: HashMap<u32, Vec<usize>>,
+    by: HashMap<u32, Vec<i64>>,
     /// The same of those that need nothing but this type: another open type in its place changes nothing.
-    by_it_alone: HashMap<u32, Vec<usize>>,
+    by_it_alone: HashMap<u32, Vec<i64>>,
     /// Those of which a type has changed since they were looked at.
-    changed: BTreeSet<usize>,
+    changed: BTreeSet<i64>,
+    /// For each `for-each` whose type waits, that check.
+    eaches: HashMap<usize, i64>,
+    /// While something is only tried, what has changed.
+    tried: Option<Tried<'a>>,
 }
 
-impl Later<'_> {
-    /// The type of what stands at its place, which the check says once it runs.
-    fn gives(&self) -> Option<Type> {
-        match *self {
-            Later::Field { out, .. }
-            | Later::Computed { out, .. }
-            | Later::Own { out, .. }
-            | Later::Result { out, .. }
-            | Later::Element { out, .. }
-            | Later::Aggregated { out, .. }
-            | Later::Aggregate { out, .. }
-            | Later::Same { out, .. }
-            | Later::Each { out, .. }
-            | Later::PerTexel { out, .. }
-            | Later::Method { out, .. }
-            | Later::ByRaster { out, .. }
-            | Later::TexelOf { out, .. }
-            | Later::Instance { out, .. }
-            | Later::Target { out, .. }
-            | Later::Drawn { out, .. } => Some(out),
-            _ => None,
-        }
-    }
+/// What a trial has changed among the checks that wait ([`Checker::try_out`]).
+#[derive(Default)]
+struct Tried<'a> {
+    /// The checks that ran, and those that no list of an open type may name any more.
+    ran: Vec<(i64, (Later<'a>, Option<usize>))>,
+    looked_at: Vec<i64>,
+    /// How many of the first in the list of an open type are among them already.
+    noted: HashMap<u32, usize>,
+    /// What they noted for the first time: of a place that mixes, of a call of an own sign, or of one that is like a hole.
+    mixed: Vec<usize>,
+    own_calls: Vec<(usize, usize)>,
+    of_unread_signs: Vec<usize>,
+}
 
+/// Where a trial began, with what the checker had found by then.
+pub(super) struct Trial {
+    types: usize,
+    next: i64,
+    sides: usize,
+    heard: usize,
+    computed: usize,
+    interfaces_met: usize,
+    found: BTreeSet<(u32, &'static str)>,
+    found_in: HashMap<(u32, &'static str), Option<usize>>,
+    open: Option<&'static str>,
+    place: Option<(&'static str, usize)>,
+}
+
+/// What a trial found, each with the form in which it did.
+pub(super) type FoundIn = BTreeMap<(u32, &'static str), Option<usize>>;
+
+impl Later<'_> {
     /// Whether the check always runs as soon as one type is known.
     fn needs_one_type(&self) -> bool {
         matches!(
             self,
             Later::Field { .. }
                 | Later::Presented { .. }
+                | Later::Place { .. }
+                | Later::Events { .. }
+                | Later::Heard { .. }
+                | Later::Told { .. }
+                | Later::Argument { .. }
                 | Later::Chosen { .. }
                 | Later::NoFunction { .. }
                 | Later::Kept { .. }
@@ -334,7 +414,6 @@ impl Later<'_> {
                 | Later::Result { .. }
                 | Later::Key { .. }
                 | Later::FixedSize { .. }
-                | Later::FixedSizeOfTheHeld { .. }
                 | Later::Mixed { .. }
                 | Later::Shown { .. }
                 | Later::Pattern { .. }
@@ -350,6 +429,7 @@ impl Later<'_> {
                 | Later::Stroke { .. }
                 | Later::Target { .. }
                 | Later::Drawn { .. }
+                | Later::OrElse { .. }
         )
     }
 }
@@ -379,13 +459,17 @@ impl<'a> Checker<'_, 'a> {
             }
             Later::Chosen { got: of, .. }
             | Later::NoFunction { of, .. }
+            | Later::Place { of, .. }
+            | Later::Events { of, .. }
+            | Later::Heard { of, .. }
+            | Later::Told { of, .. }
+            | Later::Argument { of, .. }
             | Later::Kept { of, .. }
             | Later::With { of, .. }
             | Later::Covered { of, .. }
             | Later::Word { of, .. }
             | Later::Result { out: of, .. }
-            | Later::FixedSize { of, .. }
-            | Later::FixedSizeOfTheHeld { of }
+            | Later::OrElse { of, .. }
             | Later::Mixed { of, .. }
             | Later::Shown { of, .. }
             | Later::Pattern { of, .. }
@@ -401,19 +485,33 @@ impl<'a> Checker<'_, 'a> {
             | Later::Stroke { element: of, .. }
             | Later::Target { got: of, .. }
             | Later::Drawn { value: of, .. } => root(&mut self.types, *of),
-            Later::Key { of, .. } => match self.types.name(*of) {
-                Some(Name::Option) => {
-                    let held = self.types.args(*of)[0];
-                    root(&mut self.types, held)
-                }
-                _ => root(&mut self.types, *of),
-            },
+            // In an `Option` also what stands in it.
+            Later::Key { of, .. }
+            | Later::FixedSize {
+                of,
+                on_the_gpu: Some(_),
+                ..
+            } => {
+                let held = self.types.behind_options(*of);
+                root(&mut self.types, held)
+            }
+            // Of a value on the GPU also the one in it.
+            Later::FixedSize { of, .. } => {
+                let texel = self.types.texel_view(*of);
+                let held = self.types.behind_options(texel);
+                root(&mut self.types, held)
+            }
             Later::Element { collection: of, .. } | Later::Same { collection: of, .. } => {
                 self.open_kind(*of)
             }
             Later::Delegate { of, .. } => plain(&mut self.types, *of),
-            Later::Each { first, inner, .. } => {
-                let mut waits = plain(&mut self.types, *inner);
+            Later::Each {
+                first, inner, node, ..
+            } => {
+                let mut waits = match self.ended.contains(node) {
+                    true => Vec::new(),
+                    false => plain(&mut self.types, *inner),
+                };
                 waits.extend(self.open_kind(*first));
                 waits
             }
@@ -432,10 +530,12 @@ impl<'a> Checker<'_, 'a> {
                 let values = values.iter();
                 values.flat_map(|&of| self.types.open(of)).collect()
             }
-            Later::Images { want, either, .. } => match self.has_an_image(&[*want, *either]) {
-                true => Vec::new(),
-                false => self.open_shapes(&[*want, *either]),
-            },
+            Later::Images { want, either, .. } => {
+                match self.types.is_any(*either) || self.has_an_image(&[*want, *either]) {
+                    true => Vec::new(),
+                    false => self.open_shapes(&[*want, *either]),
+                }
+            }
             Later::Held { got, .. } => {
                 match self.types.is_open(*got) || !self.types.has_function(*got) {
                     true => self.types.open(*got),
@@ -443,6 +543,11 @@ impl<'a> Checker<'_, 'a> {
                 }
             }
             Later::Needs { of, .. } => self.types.open(*of),
+            Later::Merged { args, .. } => {
+                let args = args.iter();
+                args.flat_map(|&of| self.types.open_but_numbers(of))
+                    .collect()
+            }
             // One that is a number has `Hash`, whichever it is.
             Later::PartsOfAMix { of } => self.types.open_but_numbers(*of),
             // What of its parts is open is a number at most (IFACE-15, DATA-38), and of a function nothing counts.
@@ -462,7 +567,14 @@ impl<'a> Checker<'_, 'a> {
                 args.flat_map(|&(of, _)| self.types.open(of)).collect()
             }
             Later::Own { call, .. } => self.own_waits_for(call),
-            Later::AtAPort { .. } | Later::Cell { .. } => Vec::new(),
+            Later::NumberOrVector { call, out } => self.waits_for_a_vector(call, *out),
+            Later::Named { of, .. } | Later::Lifted { of, .. } => self.types.open(*of),
+            // They run at the end.
+            Later::Cell { .. }
+            | Later::Listed(..)
+            | Later::GivenUp(_)
+            | Later::AsTheName { .. }
+            | Later::EndOfAnEach(_) => Vec::new(),
         }
     }
 
@@ -472,15 +584,27 @@ impl<'a> Checker<'_, 'a> {
         if waits.is_empty() {
             self.run(check);
         } else {
-            let number = self.waiting.next;
-            self.waiting.next += 1;
-            self.waiting.checks.insert(number, check);
+            // What a name takes as it is comes before anything else that waits for its type.
+            let number = match check {
+                Later::Images { .. } => {
+                    self.waiting.first -= 1;
+                    self.waiting.first
+                }
+                _ => {
+                    self.waiting.next += 1;
+                    self.waiting.next
+                }
+            };
+            if let Later::Each { node, .. } = check {
+                self.waiting.eaches.insert(node, number);
+            }
+            self.waiting.checks.insert(number, (check, self.here));
             self.wait(number, waits);
         }
     }
 
-    fn wait(&mut self, check: usize, types: Vec<u32>) {
-        let needs_one_type = match self.waiting.checks[&check] {
+    fn wait(&mut self, check: i64, types: Vec<u32>) {
+        let needs_one_type = match self.waiting.checks[&check].0 {
             Later::Held { got: of, .. }
             | Later::Needs { of, .. }
             | Later::Ordering { of, .. }
@@ -499,12 +623,6 @@ impl<'a> Checker<'_, 'a> {
         }
     }
 
-    /// The open types that a check which waits will fix.
-    pub(super) fn given_later(&self) -> HashSet<u32> {
-        let given = self.waiting.checks.values().filter_map(Later::gives);
-        given.filter_map(|of| self.types.root(of)).collect()
-    }
-
     /// Notes the checks that wait for what has been fixed since.
     fn note_changes(&mut self) {
         for of in std::mem::take(&mut self.types.fixed) {
@@ -517,6 +635,10 @@ impl<'a> Checker<'_, 'a> {
             let Some(mut checks) = self.waiting.by_it_alone.remove(&of) else {
                 continue;
             };
+            if let Some(tried) = &mut self.waiting.tried {
+                let noted = tried.noted.remove(&of).unwrap_or(0);
+                tried.looked_at.extend(&checks[noted..]);
+            }
             self.types.shorten(Type::Var(of));
             match self.types.now(Type::Var(of)) {
                 Type::Var(other) => {
@@ -524,6 +646,9 @@ impl<'a> Checker<'_, 'a> {
                     let there = self.waiting.by_it_alone.entry(other).or_default();
                     if there.len() < checks.len() {
                         std::mem::swap(there, &mut checks);
+                        if let Some(tried) = &mut self.waiting.tried {
+                            tried.noted.insert(other, there.len());
+                        }
                     }
                     there.append(&mut checks);
                 }
@@ -535,32 +660,139 @@ impl<'a> Checker<'_, 'a> {
         }
     }
 
+    /// From here on everything is only tried: what is found by now is set aside until the end of the trial.
+    pub(super) fn try_out(&mut self) -> Trial {
+        self.note_changes();
+        debug_assert!(self.waiting.tried.is_none(), "one trial at a time");
+        self.waiting.tried = Some(Tried::default());
+        Trial {
+            types: self.types.mark(),
+            next: self.waiting.next,
+            sides: self.sides.len(),
+            heard: self.heard.len(),
+            computed: self.computed.len(),
+            interfaces_met: self.interfaces_met.len(),
+            found: std::mem::take(&mut self.found),
+            found_in: std::mem::take(&mut self.found_in),
+            open: self.open,
+            place: self.place,
+        }
+    }
+
+    /// This place mixes values of this type.
+    pub(super) fn note_mixed(&mut self, node: usize, of: Type) {
+        if let Entry::Vacant(place) = self.mixed.entry(node) {
+            place.insert(of);
+            if let Some(tried) = &mut self.waiting.tried {
+                tried.mixed.push(node);
+            }
+        }
+    }
+
+    /// This step of a call is one of the own sign that is this form on the top level.
+    pub(super) fn note_own_call(&mut self, call: (usize, usize), sign: usize) {
+        let is_new = self.own_calls.insert(call, sign).is_none();
+        if let Some(tried) = self.waiting.tried.as_mut().filter(|_| is_new) {
+            tried.own_calls.push(call);
+        }
+    }
+
+    /// This call is like a hole, for a sign of its name is not read.
+    pub(super) fn note_unread_sign(&mut self, call: usize) {
+        let is_new = self.of_unread_signs.insert(call);
+        if let Some(tried) = self.waiting.tried.as_mut().filter(|_| is_new) {
+            tried.of_unread_signs.push(call);
+        }
+    }
+
+    /// What was tried holds.
+    pub(super) fn keep(&mut self, trial: Trial) {
+        self.waiting.tried = None;
+        let found = std::mem::replace(&mut self.found, trial.found);
+        let found_in = std::mem::replace(&mut self.found_in, trial.found_in);
+        for at in found {
+            self.find_in(at, found_in.get(&at).copied().flatten());
+        }
+    }
+
+    /// Nothing of what was tried holds: what it found.
+    pub(super) fn go_back(&mut self, trial: Trial) -> FoundIn {
+        let tried = self.waiting.tried.take().expect("a trial");
+        self.types.undo(trial.types);
+        self.waiting.checks.split_off(&(trial.next + 1));
+        self.waiting.changed.split_off(&(trial.next + 1));
+        self.waiting.changed.extend(tried.looked_at);
+        for (number, check) in tried.ran {
+            if number <= trial.next {
+                self.waiting.changed.insert(number);
+                self.waiting.checks.insert(number, check);
+            }
+        }
+        self.sides.truncate(trial.sides);
+        self.heard.truncate(trial.heard);
+        self.computed.truncate(trial.computed);
+        self.interfaces_met.truncate(trial.interfaces_met);
+        for node in tried.mixed {
+            self.mixed.remove(&node);
+        }
+        for call in tried.own_calls {
+            self.own_calls.remove(&call);
+        }
+        for node in tried.of_unread_signs {
+            self.of_unread_signs.remove(&node);
+        }
+        (self.open, self.place) = (trial.open, trial.place);
+        let found = std::mem::replace(&mut self.found, trial.found);
+        let found_in = std::mem::replace(&mut self.found_in, trial.found_in);
+        let found = found.into_iter();
+        found
+            .map(|at| (at, found_in.get(&at).copied().flatten()))
+            .collect()
+    }
+
+    /// What the checks that wait find with the types as they are now; nothing of it stays.
+    pub(super) fn findings_now(&mut self) -> FoundIn {
+        let trial = self.try_out();
+        self.run_waiting();
+        self.go_back(trial)
+    }
+
     /// Runs the checks that wait until none of them gets further: over and over from the first to the
     /// last, those too that came meanwhile.
     pub(super) fn run_waiting(&mut self) {
-        let mut from = 0;
+        let here = self.here;
+        let mut from = i64::MIN;
         loop {
             self.note_changes();
             let Some(&number) = self.waiting.changed.range(from..).next() else {
-                if from == 0 || self.types.is_large() {
-                    return;
+                if from == i64::MIN || self.types.is_large() {
+                    break;
                 }
-                from = 0;
+                from = i64::MIN;
                 continue;
             };
             self.waiting.changed.remove(&number);
+            if let Some(tried) = &mut self.waiting.tried {
+                tried.looked_at.push(number);
+            }
+            self.types.visited += 1;
             from = number + 1;
-            let Some(check) = self.waiting.checks.get(&number).cloned() else {
+            let Some((check, place)) = self.waiting.checks.get(&number).cloned() else {
                 continue;
             };
             let waits = self.waits_for(&check);
             if waits.is_empty() {
                 self.waiting.checks.remove(&number);
+                if let Some(tried) = &mut self.waiting.tried {
+                    tried.ran.push((number, (check.clone(), place)));
+                }
+                self.here = place;
                 self.run(check);
             } else {
                 self.wait(number, waits);
             }
         }
+        self.here = here;
     }
 
     pub(super) fn run(&mut self, check: Later<'a>) {
@@ -577,7 +809,12 @@ impl<'a> Checker<'_, 'a> {
                     self.give_up(&[got]);
                 }
             }
-            Later::Held { got, node, element } => self.held(got, node, element),
+            Later::Held {
+                got,
+                node,
+                element,
+                among,
+            } => self.held(got, node, element, &among),
             Later::NoFunction { of, node } => {
                 if self.types.is_function(of) {
                     self.report("E-FUNKTION-03", self.line(node));
@@ -589,12 +826,20 @@ impl<'a> Checker<'_, 'a> {
                 of,
                 node,
             } => self.needs(interface, of, node),
-            Later::With { of, node } => self.with_of(of, node),
+            Later::With { of, node } => _ = self.with_of(of, node),
             Later::Covered { of, cases, node } => self.covered(node, of, cases),
             Later::Word { of, leaf } => self.word(of, leaf),
+            Later::Merged { args, node } => self.merged(&args, node),
             Later::Ordering { of, node } => self.ordering(of, node),
             Later::Equality { of, node } => self.equality(of, node),
             Later::Own { call, out } => self.own_sign(&call, out),
+            Later::NumberOrVector { call, out } => self.is_a_vector_there(call, out),
+            Later::OrElse { node, out, .. } => self.or_else(node, out),
+            Later::GivenUp(of) => self.give_up(&[of]),
+            Later::Listed(of, element) => {
+                let list = self.types.list(element);
+                self.types.unify(of, list);
+            }
             Later::Computed { call, out } => self.computes(&call, out),
             Later::Result { call, out } => self.result(&call, out),
             Later::Element {
@@ -604,9 +849,10 @@ impl<'a> Checker<'_, 'a> {
             } => self.element(collection, node, out),
             Later::Same {
                 collection,
+                of_events,
                 node,
                 out,
-            } => self.same(collection, node, out),
+            } => self.same(collection, of_events, node, out),
             Later::Delegate { of, node } => self.may_be_a_delegate(of, node),
             Later::Each {
                 first,
@@ -616,8 +862,14 @@ impl<'a> Checker<'_, 'a> {
                 node,
                 last,
             } => self.each(first, inner, element, out, node, last),
-            Later::Key { of, about } => self.key(of, about),
-            Later::FixedSizeOfTheHeld { of } => self.fixed_size_of_the_held(of),
+            Later::EndOfAnEach(node) => {
+                if self.ended.insert(node)
+                    && let Some(&number) = self.waiting.eaches.get(&node)
+                {
+                    self.waiting.changed.insert(number);
+                }
+            }
+            Later::Key { of, node } => self.key(of, node),
             Later::FixedSize {
                 of,
                 node,
@@ -627,6 +879,11 @@ impl<'a> Checker<'_, 'a> {
             Later::PartsOfAMix { of } => self.parts_of_a_mix(of),
             Later::Presented { of, node } => self.is_shown(of, node),
             Later::Shown { of, node } => self.has_a_text(of, node),
+            Later::Place { of, node } => self.is_a_place(of, node),
+            Later::Events { of, node } => self.are_events(of, node),
+            Later::Heard { of, node } => self.is_heard(of, node),
+            Later::Told { of, device, node } => self.is_told(of, device, node),
+            Later::Argument { of, node } => self.is_an_argument(of, node),
             Later::Pattern { of, node } => self.fits_its_pattern(of, node),
             Later::PartOfAnId { of, call } => self.part_of_an_id(of, call),
             Later::ReadBack {
@@ -650,6 +907,11 @@ impl<'a> Checker<'_, 'a> {
                 out,
             } => self.which_method(interface, &values, node, out),
             Later::Images { want, either, node } => self.is_an_image(want, either, node),
+            Later::AsTheName { want, either, node } => {
+                if self.types.has_open(want) {
+                    self.expect(either, want, node, MISFIT);
+                }
+            }
             Later::ByRaster {
                 what,
                 got,
@@ -671,7 +933,12 @@ impl<'a> Checker<'_, 'a> {
                 node,
                 out,
             } => self.is_aggregated(of, collection, over, node, out),
-            Later::Vertex { of, node, is_built } => self.vertex(of, node, is_built),
+            Later::Vertex {
+                geometry,
+                of,
+                node,
+                is_built,
+            } => self.vertex(geometry, of, node, is_built),
             Later::Instance {
                 got,
                 item,
@@ -690,7 +957,10 @@ impl<'a> Checker<'_, 'a> {
                 out,
             } => self.target(got, item, node, out),
             Later::Drawn { value, node, out } => self.new_target(value, node, out),
-            Later::AtAPort { want, got, node } => self.at_a_port(want, got, node),
+            Later::Named { of, named, node } => {
+                self.names(of, named, node);
+            }
+            Later::Lifted { of, node } => self.lifts_a_fade(of, node),
             Later::Cell {
                 cell,
                 written,

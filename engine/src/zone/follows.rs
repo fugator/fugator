@@ -3,9 +3,9 @@
 //! So the recording holds all that the program sees of it (ZS-10).
 
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime};
 
-use super::{Zone, computer};
+use super::{Zone, computer, micros_of, point_of};
 use crate::module::{without_a_prefix, without_fields};
 use crate::play::begins_at;
 use crate::read::read;
@@ -134,10 +134,6 @@ impl Follows {
     }
 }
 
-fn micros_of(of: Duration) -> i64 {
-    of.as_micros().try_into().unwrap_or(i64::MAX)
-}
-
 /// The point that the clock of the computer shows at this moment, which lies close by. The computer can turn to
 /// something else while this looks at the clock; then it looks again, and the quickest of all looks counts.
 fn point_at(moment: Instant) -> i64 {
@@ -158,11 +154,7 @@ fn look_at(moment: Instant) -> (Duration, i64) {
     let took = before.elapsed();
     let between = |from: Instant, to: Instant| micros_of(to.saturating_duration_since(from));
     let since = between(moment, before) - between(before, moment);
-    let shows = match shows.duration_since(UNIX_EPOCH) {
-        Ok(since) => micros_of(since),
-        Err(before) => -micros_of(before.duration()),
-    };
-    (took, shows.saturating_sub(since))
+    (took, point_of(shows).saturating_sub(since))
 }
 
 #[cfg(test)]
@@ -202,7 +194,7 @@ mod tests {
         let mut ticks = 0..;
         says.send(Ok(Zone::fixed(3600))).unwrap();
         let begun = Instant::now();
-        let now = || micros_of(SystemTime::now().duration_since(UNIX_EPOCH).unwrap());
+        let now = || point_of(SystemTime::now());
         let before = now();
         let (shows, zone) = set(&mut follows, &mut ticks, begun);
         assert_eq!(zone, Zone::fixed(3600));

@@ -1,12 +1,13 @@
 //! Lists, pools and the operations over collections (`64-collections`): the elements of a list have one
 //! type (COLL-05), a function is no element (FN-27), and what each operation takes and gives.
 
-use super::types::{ANY, About, BOOL, FLOAT, INT, Left, Name, Type};
+use std::rc::Rc;
+
+use super::types::{ANY, BOOL, FLOAT, INT, Left, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::collection::{Operation, PoolKind};
-use crate::part::FAULT;
-use crate::scope::{Declared, Dimensions, Holder, Parts};
+use crate::scope::{Declared, Dimensions, Holder, Parts, Role};
 
 impl Checker<'_, '_> {
     /// A list that is written out.
@@ -16,52 +17,54 @@ impl Checker<'_, '_> {
             [] => self.types.left(line, Left::Empty),
             _ => self.types.var(line),
         };
+        let among: Rc<[usize]> = items.into();
         for &item in items {
-            let got = self.typ(item);
-            if self.expect(element, got, item, MISFIT) {
-                self.soon(Later::Held {
-                    got,
-                    node: item,
-                    element: Some(element),
-                });
-            }
+            self.is_one_of(item, element, &among);
         }
         self.types.list(element)
+    }
+
+    /// One of the elements that stand together: they have one type (COLL-05), and a function is none (FN-27).
+    fn is_one_of(&mut self, item: usize, element: Type, among: &Rc<[usize]>) {
+        let got = self.typ(item);
+        if self.expect(element, got, item, MISFIT) {
+            self.soon(Later::Held {
+                got,
+                node: item,
+                element: Some(element),
+                among: Rc::clone(among),
+            });
+        }
     }
 
     /// `{k v …}` (DATA-09): its keys have one type, which is that of a key (DATA-08), and its values have one, which
     /// is no function (FN-27).
     pub(super) fn map_of(&mut self, id: usize, items: &[usize]) -> Type {
         let line = self.line(id);
-        let [keys, values] = [0, 1].map(|side| {
-            let one = match items {
-                [] => self.types.left(line, Left::Empty),
-                _ => self.types.var(line),
-            };
-            for &item in items.iter().skip(side).step_by(2) {
-                let got = self.typ(item);
-                if self.expect(one, got, item, MISFIT) && side == 1 {
-                    self.soon(Later::Held {
-                        got,
-                        node: item,
-                        element: Some(one),
-                    });
-                }
-            }
-            one
+        let [keys, values] = [(); 2].map(|()| match items {
+            [] => self.types.left(line, Left::Empty),
+            _ => self.types.var(line),
         });
-        self.soon(Later::Key {
-            of: keys,
-            about: About::Call(id),
-        });
+        let side = |k: usize| items.iter().copied().skip(k).step_by(2);
+        for key in side(0) {
+            self.expect(keys, self.typ(key), key, MISFIT);
+        }
+        let among: Rc<[usize]> = side(1).collect();
+        for &value in among.iter() {
+            self.is_one_of(value, values, &among);
+        }
+        self.soon(Later::Key { of: keys, node: id });
         self.types.made(Name::Map, &[keys, values])
     }
 
     /// What is an element, or held in a cell, is no function and holds none (FN-27): `E-FUNKTION-02`. The
     /// collection around an element with this finding has elements of any type, so that nothing outside of
-    /// it finds the function again.
-    pub(super) fn held(&mut self, got: Type, node: usize, element: Option<Type>) {
-        if !self.types.has_function(got) {
+    /// it finds the function again. One that is a function only because another one of them (`among`) is has no
+    /// finding: that one has it (TYPE-20).
+    pub(super) fn held(&mut self, got: Type, node: usize, element: Option<Type>, among: &[usize]) {
+        let by = self.types.fixed_by(got);
+        let is_by_another = by.is_some_and(|by| among.contains(&by.node));
+        if is_by_another || !self.types.has_function(got) {
             return;
         }
         let (line, _) = self.blamed(node, MISFIT);
@@ -99,7 +102,7 @@ impl Checker<'_, '_> {
         }
         if !self.types.is_any(collection) {
             let (line, _) = self.blamed(node, MISFIT);
-            self.unfit(collection, "E-TYP-07", line);
+            self.report("E-TYP-07", line);
         }
         let mut given_up = vec![out];
         given_up.extend(self.types.args(collection));
@@ -127,28 +130,54 @@ impl Checker<'_, '_> {
         if is_one { open } else { Vec::new() }
     }
 
-    /// What an operation gives that has the type of its collection; any type where that is none (TYPE-30).
-    fn same_type(&mut self, collection: Type, id: usize) -> Type {
+    /// What an operation gives that has the type of its collection; any type where that is none (TYPE-30). One that
+    /// gives something else of events says what (COLL-74).
+    fn same_type(&mut self, collection: Type, id: usize, of_events: Option<Type>) -> Type {
         let out = self.types.left(self.line(id), Left::Waits);
         self.soon(Later::Same {
             collection,
+            of_events,
             node: id,
             out,
         });
         out
     }
 
-    pub(super) fn same(&mut self, collection: Type, node: usize, out: Type) {
-        let is_one = matches!(
-            self.types.name(collection),
-            Some(Name::List | Name::Pool | Name::Events)
-        );
-        let of = if is_one || self.types.is_any(collection) {
-            collection
-        } else {
-            ANY
+    pub(super) fn same(
+        &mut self,
+        collection: Type,
+        of_events: Option<Type>,
+        node: usize,
+        out: Type,
+    ) {
+        let of = match self.types.name(collection) {
+            Some(Name::Events) => of_events.unwrap_or(collection),
+            Some(Name::List | Name::Pool) => collection,
+            _ => ANY,
         };
         self.becomes(of, out, node);
+    }
+
+    /// What the text of an operation lacks, whatever the types are: a value over an empty collection (COLL-49) or an end
+    /// (COLL-42).
+    pub(super) fn what_operations_lack(&mut self) {
+        let scoped = self.scoped;
+        for (id, role) in scoped.roles.iter().enumerate() {
+            let Role::Operation { of, args, options } = role else {
+                continue;
+            };
+            let has = |word| {
+                options
+                    .iter()
+                    .any(|&(k, _)| self.tree.leaf(k) == Some(word))
+            };
+            if of.needs_else() && !args.is_empty() && !has(of.options()[0]) {
+                self.found_there("E-SAMMLUNG-01", self.line(id));
+            }
+            if *of == Operation::IterateUntil && !has(of.options()[0]) {
+                self.found_there("E-SCHLEIFE-01", self.line(id));
+            }
+        }
     }
 
     /// A call of an operation (COLL-01).
@@ -159,21 +188,12 @@ impl Checker<'_, '_> {
         args: &[usize],
         options: &[(usize, usize)],
     ) -> Type {
-        let line = self.line(id);
         let given = |word: &str| {
             let of_the_word = |&&(k, _): &&(usize, usize)| self.tree.leaf(k) == Some(word);
             options.iter().find(of_the_word).map(|&(_, value)| value)
         };
         let words = of.options();
         let named: Vec<Option<usize>> = words.iter().map(|word| given(word)).collect();
-        // What the text shows: a value over an empty collection (COLL-49), an end (COLL-42), and no
-        // delegate (COLL-46).
-        if of.needs_else() && named[0].is_none() && !args.is_empty() {
-            self.found_there("E-SAMMLUNG-01", line);
-        }
-        if of == Operation::IterateUntil && named[0].is_none() {
-            self.found_there("E-SCHLEIFE-01", line);
-        }
         let more = of.is_aggregate() && args.len() == of.takes() + 1;
         let is_known = named.iter().flatten().count() == options.len();
         let lacks = of.needs_all() && named.contains(&None);
@@ -240,23 +260,25 @@ impl Checker<'_, '_> {
             Operation::Bounded => {
                 let first = typ(0);
                 self.is_a_count(args[1]);
+                // COLL-74.
                 let element = self.types.var(line);
-                let list = self.types.list(element);
-                self.expect(list, first, args[0], MISFIT);
-                self.same_type(first, id)
+                let listed = self.listed(element, id);
+                self.expect(listed, first, args[0], MISFIT);
+                self.types.list(element)
             }
             Operation::Append => {
                 let (first, second) = (typ(0), typ(1));
                 let into = self.element_type(first, args[0], line);
                 let from = self.element_type(second, args[1], line);
-                self.expect(into, from, args[1], MISFIT);
-                self.same_type(first, id)
+                self.expect_a_part(into, from, args[1]);
+                let list = self.types.list(into);
+                self.same_type(first, id, Some(list))
             }
             Operation::Filter => {
                 let (first, delegate) = (typ(0), typ(1));
                 let element = self.element_type(first, args[0], line);
                 self.takes_and_gives(&[element], BOOL, delegate, args[1]);
-                self.same_type(first, id)
+                self.same_type(first, id, None)
             }
             Operation::Fold => {
                 let (start, over, delegate) = (typ(0), typ(1), typ(2));
@@ -270,7 +292,18 @@ impl Checker<'_, '_> {
                 self.takes_and_gives(&[start, INT], start, delegate, args[2]);
                 self.are_steps(option);
                 match of {
-                    Operation::IterateAll => self.types.list(start),
+                    Operation::IterateAll => {
+                        // A function is no element of a list (FN-27).
+                        let stage = self.types.var(line);
+                        self.types.unify(stage, start);
+                        self.soon(Later::Held {
+                            got: start,
+                            node: args[0],
+                            element: Some(stage),
+                            among: Rc::default(),
+                        });
+                        self.types.list(stage)
+                    }
                     _ => start,
                 }
             }
@@ -377,6 +410,10 @@ impl Checker<'_, '_> {
         node: usize,
         out: Type,
     ) {
+        if self.types.is_any(collection) {
+            // Nothing says whether it lies on the GPU.
+            return self.becomes(ANY, out, node);
+        }
         let on_the_gpu = self.types.has_sides(collection)
             || self.types.name(collection) == Some(Name::Pool) && self.is_on_the_gpu(over);
         let of = match on_the_gpu {
@@ -412,10 +449,7 @@ impl Checker<'_, '_> {
         for of in [known, key_known] {
             self.soon(Later::NoFunction { of, node: id });
         }
-        self.soon(Later::Key {
-            of: key,
-            about: About::Call(id),
-        });
+        self.soon(Later::Key { of: key, node: id });
         let element = self.types.made(Name::Retained, &[known]);
         self.types.list(element)
     }
@@ -436,12 +470,15 @@ impl Checker<'_, '_> {
                 self.soon(Later::FixedSize {
                     of: element,
                     node: written,
-                    on_the_gpu,
+                    on_the_gpu: Some(on_the_gpu),
                 });
                 element
             }
             None => {
-                self.report("E-TYP-03", self.first_line(written));
+                // The type may still come (HOLE-05).
+                if !self.scoped.is_a_written_hole(self.tree, written) {
+                    self.report("E-TYP-03", self.line(written));
+                }
                 ANY
             }
         };
@@ -453,44 +490,29 @@ impl Checker<'_, '_> {
     }
 
     /// A pool holds values of a fixed size (COLL-15): on the GPU those that a texel can be, and an `Id`, which has
-    /// a finding of its own in a record (GPU-33), on the CPU a few more (COLL-73), in an `Option` too.
-    pub(super) fn fixed_size(&mut self, of: Type, node: usize, on_the_gpu: bool) {
-        let by = match on_the_gpu {
-            true => Holder::PoolOnTheGpu,
-            false => Holder::Pool,
+    /// a finding of its own in a record (GPU-33), on the CPU a few more (COLL-73), in an `Option` too. Where it may lie
+    /// on either, only what neither holds is wrong (FIND-02): a value on the GPU counts there as the one in it.
+    pub(super) fn fixed_size(&mut self, of: Type, node: usize, on_the_gpu: Option<bool>) {
+        let is_held = match on_the_gpu {
+            // A `T` that is an `Id` itself has no other finding (GPU-84).
+            Some(true) => {
+                self.types.name(of) != Some(Name::Id) && self.is_held(Holder::PoolOnTheGpu, of)
+            }
+            Some(false) => self.is_held_here(of),
+            None => {
+                let texel = self.types.texel_view(of);
+                self.is_held_here(of) || self.is_held_here(texel)
+            }
         };
-        // A `T` that is an `Id` itself has no other finding (GPU-84).
-        let is_an_id = on_the_gpu && self.types.name(of) == Some(Name::Id);
-        let mut held = of;
-        if by == Holder::Pool && self.types.name(of) == Some(Name::Option) {
-            held = self.types.args(of)[0];
-            if self.types.is_open(held) || self.types.name(held) == Some(Name::Option) {
-                self.fixed_size_of_the_held(held);
-                return;
-            }
-        }
-        if is_an_id || !self.is_held(by, held) {
-            let is_inside = held != of;
-            let written = self.types.written(held).filter(|_| !is_an_id);
-            let for_the_model = |of| (self.scoped).is_held_for_the_model(by, &of, is_inside);
-            if written.is_some_and(for_the_model) {
-                self.unstated.get_or_insert(FAULT);
-                return;
-            }
+        if !is_held {
             let (line, _) = self.blamed(node, MISFIT);
             self.report(MISFIT, line);
         }
     }
 
-    /// The same of what an `Option` in a pool on the CPU holds, where it lies in another one or was not known: there
-    /// the model does not look.
-    pub(super) fn fixed_size_of_the_held(&mut self, of: Type) {
-        let of = self.types.behind_options(of);
-        if self.types.is_open(of) {
-            self.soon(Later::FixedSizeOfTheHeld { of });
-        } else if !self.is_held(Holder::Pool, of) {
-            self.unstated.get_or_insert(FAULT);
-        }
+    /// Whether a pool on the CPU holds it.
+    fn is_held_here(&self, of: Type) -> bool {
+        self.is_held(Holder::Pool, self.types.behind_options(of))
     }
 
     /// Whether this holds for a type, or for one of the types that a value of it holds, in the fields of

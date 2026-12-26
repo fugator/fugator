@@ -29,7 +29,8 @@ PROGRAMS = [
 LICENCE = re.compile(r'(un)?licen[cs]e|copying|copyright|notice', re.I)
 # The crates that carry no text of their licence. Someone has read the code of each for notices of others: all of them
 # allow Apache-2.0, whose text names nobody, and what more has to stand beside a program lies in licences/<name>.txt.
-BARE = {'accesskit', 'ecolor', 'egui', 'egui-winit', 'emath', 'epaint', 'profiling', 'spirv'}
+BARE = {'accesskit', 'dasp_sample', 'ecolor', 'egui', 'egui-winit', 'egui_tiles', 'emath', 'epaint', 'profiling',
+        'spirv'}
 APACHE = re.compile(r'Apache License\s+Version 2\.0, January 2004.*END OF TERMS AND CONDITIONS', re.S)
 
 

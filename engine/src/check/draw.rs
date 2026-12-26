@@ -4,22 +4,15 @@
 
 use std::collections::HashMap;
 
-use super::types::{ANY, About, BOOL, FLOAT, INT, KEYWORD, Left, Name, Type, UNIT};
+use super::types::{ANY, BOOL, DURATION, FLOAT, INT, KEYWORD, Left, Name, Type, UNIT};
 use super::waiting::Later;
-use super::{Checker, MISFIT, SIGNATURES, raster::ByRaster};
+use super::{Checker, MISFIT, raster::ByRaster};
 use crate::draw::{FieldDrawn, Kind};
 use crate::leaf;
-use crate::library::Vector;
-use crate::part::{FAULT, LIBRARY};
+use crate::library::{Spatial, Vector};
 use crate::scope::{
     Declared, Dimensions, Drawing, FIELDS_OF_A_CAMERA, Geometry, Parts, Role, Says,
 };
-
-/// The questions of the model: whether there is a depth, whether a field with one probe mixes, where only the run
-/// says it, and what a method builds of a type variable.
-const DEPTH_IN_THE_RUN: &str = "NR-150";
-const BLEND_IN_THE_RUN: &str = "NR-151";
-const VERTEX_OF_A_METHOD: &str = "NR-195";
 
 /// The ways to mix (DRAW-43, DRAW-95).
 const BLENDS: [&str; 4] = [":over", ":add", ":max", ":replace"];
@@ -65,16 +58,7 @@ impl<'t> Checker<'t, '_> {
 
     /// The type of what `camera` gives and `:camera` takes.
     pub(super) fn type_of_a_camera(&mut self) -> Type {
-        self.not_beside_an_own_type("Camera");
         self.types.atom(Name::Camera)
-    }
-
-    /// Stops where the program has a type with the name of this one of the library: the model takes the two
-    /// for one.
-    fn not_beside_an_own_type(&mut self, name: &str) {
-        if self.scoped.types.iter().any(|of| of.names.name == name) {
-            self.unstated.get_or_insert(FAULT);
-        }
     }
 
     pub(super) fn field_of_a_camera(&mut self, name: &str) -> Option<Type> {
@@ -95,26 +79,34 @@ impl<'t> Checker<'t, '_> {
         })
     }
 
-    /// `(curve xs)` and `(mesh xs)` take a list of vertices (DRAW-03, DRAW-19).
+    /// `(curve xs)` and `(mesh xs)` take a list of vertices (DRAW-03, DRAW-19), `(anim xs)` one of keys (ANIM-05).
     pub(super) fn geometry(&mut self, id: usize, of: Geometry, list: usize) -> Type {
-        match self.types.is_any(self.typ(list)) {
+        match self.unknown(&[(self.typ(list), list)]) {
             true => ANY,
             false => self.made_of(id, of, list),
         }
     }
 
-    /// `(fit-curve xs :tolerance e)` gives a curve of the same vertices (DRAW-73).
-    pub(super) fn fit_curve(&mut self, id: usize, list: usize, tolerance: usize) -> Type {
-        let of = self.made_of(id, Geometry::Curve, list);
+    /// `(fit-curve xs :tolerance e)` gives a curve of the same vertices (DRAW-73), `fit-anim` an animation of the same
+    /// keys (ANIM-16).
+    pub(super) fn fitted(
+        &mut self,
+        id: usize,
+        of: Geometry,
+        list: usize,
+        tolerance: usize,
+    ) -> Type {
+        let of = self.made_of(id, of, list);
         self.expect(FLOAT, self.typ(tolerance), tolerance, MISFIT);
         of
     }
 
     fn made_of(&mut self, id: usize, of: Geometry, list: usize) -> Type {
         let vertex = self.types.var(self.line(id));
-        let wanted = self.types.list(vertex);
+        let wanted = self.listed(vertex, id);
         self.expect(wanted, self.typ(list), list, MISFIT);
         self.soon(Later::Vertex {
+            geometry: of,
             of: vertex,
             node: id,
             is_built: true,
@@ -122,10 +114,26 @@ impl<'t> Checker<'t, '_> {
         self.types.made(Name::Geometry(of), &[vertex])
     }
 
+    /// `(anim-at a x)` gives a key of the animation, or none (ANIM-07).
+    pub(super) fn key_at(&mut self, id: usize, anim: usize, time: usize) -> Type {
+        if [anim, time]
+            .iter()
+            .any(|&arg| self.types.is_any(self.typ(arg)))
+        {
+            return ANY;
+        }
+        let key = self.types.var(self.line(id));
+        let wanted = self.types.made(Name::Geometry(Geometry::Anim), &[key]);
+        self.expect(wanted, self.typ(anim), anim, MISFIT);
+        self.expect(DURATION, self.typ(time), time, MISFIT);
+        self.types.made(Name::Option, &[key])
+    }
+
     /// The vertex of a curve or a mesh is a `Vec2`, a `Vec3` or a record with such a `pos` (DRAW-06, DRAW-17). In
     /// a definition a type variable stands for the one that a call brings: a call that builds a curve of it needs
-    /// a parameter that is a curve or a mesh of it (DRAW-97).
-    pub(super) fn vertex(&mut self, of: Type, node: usize, is_built: bool) {
+    /// a parameter that is a curve or a mesh of it (DRAW-97). The key of an animation is a record with a `t` that is
+    /// a `Duration` (ANIM-03), and nothing says that of a type variable (ANIM-04).
+    pub(super) fn vertex(&mut self, geometry: Geometry, of: Type, node: usize, is_built: bool) {
         let places = [
             Vector {
                 count: 2,
@@ -133,8 +141,10 @@ impl<'t> Checker<'t, '_> {
             },
             Vector::VEC3,
         ];
+        let is_an_anim = geometry == Geometry::Anim;
         let is_one = match self.types.name(of) {
-            Some(Name::Vector(of)) => places.contains(&of),
+            Some(Name::Vector(of)) => !is_an_anim && places.contains(&of),
+            Some(Name::Rigid(_)) if is_an_anim => !is_built,
             Some(Name::Rigid(variable)) => {
                 if is_built {
                     self.vertex_of_a_call(variable, node);
@@ -143,15 +153,17 @@ impl<'t> Checker<'t, '_> {
             }
             Some(Name::Defined(of)) => {
                 let of = &self.scoped.types[of];
-                let is_place =
-                    |of: &Declared| matches!(of, Declared::Vector(of) if places.contains(of));
-                let number = of.field("pos");
+                let fits = |of: &Declared| match of {
+                    Declared::Vector(of) => !is_an_anim && places.contains(of),
+                    of => is_an_anim && *of == Declared::Duration,
+                };
+                let number = of.field(if is_an_anim { "t" } else { "pos" });
                 match (&of.parts, number) {
                     (Parts::Record(fields), Some(number)) => {
                         // Of two of one name either one counts.
                         let mut twice = of.twice.iter();
-                        is_place(&fields[number])
-                            || twice.any(|(field, of)| *field == number && is_place(of))
+                        fits(&fields[number])
+                            || twice.any(|(field, of)| *field == number && fits(of))
                     }
                     _ => false,
                 }
@@ -159,20 +171,32 @@ impl<'t> Checker<'t, '_> {
             _ => self.types.is_any(of),
         };
         if !is_one {
-            self.report("E-ZEICHNEN-01", self.line(node));
+            self.report(geometry.finding(), self.line(node));
         }
     }
 
+    /// The same for a method, whose parameters its interface writes (LAYER-05). Where a hole stands in the type of a
+    /// parameter, it may be a curve or a mesh of it.
     fn vertex_of_a_call(&mut self, variable: usize, node: usize) {
-        let mut defops = self.scoped.defops.iter();
-        let defop = defops.find(|defop| defop.variables.contains(&variable));
-        let defop = defop.filter(|defop| !defop.free && defop.method.is_none());
-        let Some(defop) = defop else {
-            return self.leave_open_at(node, VERTEX_OF_A_METHOD);
+        let (tree, scoped) = (self.tree, self.scoped);
+        let mut defops = scoped.defops.iter();
+        // In an instance the parameters of a method are names alone.
+        let defop = defops.find(|defop| !defop.free && defop.variables.contains(&variable));
+        let params = defop.map_or(&[][..], |defop| &defop.params);
+        let name = scoped.variables[variable].name.as_str();
+        let brings = |&param: &usize| {
+            let written = tree.parent(param).map(|written| tree.children(written));
+            let Some(&[_, of]) = written else {
+                return false;
+            };
+            let (head, of) = match *tree.children(of) {
+                [head, of] => (head, of),
+                _ => (of, of),
+            };
+            matches!(tree.leaf(head), Some("Curve" | "Mesh" | "_"))
+                && tree.leaf(of).is_some_and(|of| of == name || of == "_")
         };
-        let brings = |of: &Declared| matches!(of, Declared::Geometry(_, of) if **of == Declared::Variable(variable));
-        let mut params = defop.types.iter().zip(&defop.defaults);
-        if !params.any(|(of, default)| default.is_none() && brings(of)) {
+        if !params.iter().any(brings) {
             self.report("E-ZEICHNEN-01", self.line(node));
         }
     }
@@ -249,7 +273,7 @@ impl<'t> Checker<'t, '_> {
 
     pub(super) fn instance(&mut self, got: Type, item: usize, node: usize, out: Type) {
         match self.types.name(got) {
-            Some(Name::List | Name::Pool) => {
+            Some(Name::List | Name::Pool | Name::Events) => {
                 self.becomes(self.types.args(got)[0], out, node);
                 return;
             }
@@ -257,7 +281,6 @@ impl<'t> Checker<'t, '_> {
                 self.becomes(self.types.args(got)[0], out, node);
                 return;
             }
-            Some(Name::Events) => self.leave_open_at(node, SIGNATURES),
             _ if self.types.is_any(got) => {}
             _ => {
                 let (line, _) = self.blamed(item, MISFIT);
@@ -289,11 +312,12 @@ impl<'t> Checker<'t, '_> {
                 node: id,
                 out,
             });
-            self.expect(value, out, About::Call(id), MISFIT);
+            self.expect(value, out, id, MISFIT);
         }
     }
 
-    /// What `draw-strokes` reads of an element: from a slot, else from the field of that name (DRAW-55, DRAW-56).
+    /// What `draw-strokes` reads of an element: from a slot, else from the field of that name (DRAW-55, DRAW-56,
+    /// POSE-22).
     fn fields_of_a_stroke(&mut self, id: usize, drawing: &Drawing, element: Type, vertex: Type) {
         let same = self.types.var(self.line(id));
         let wants = self.wants_of_a_stroke(vertex, same);
@@ -308,13 +332,14 @@ impl<'t> Checker<'t, '_> {
         });
     }
 
-    fn wants_of_a_stroke(&mut self, vertex: Type, id: Type) -> [(&'static str, Says, Type); 4] {
+    fn wants_of_a_stroke(&mut self, vertex: Type, id: Type) -> [(&'static str, Says, Type); 5] {
         let curve = Name::Geometry(Geometry::Curve);
         [
             ("curve", Says::Curve, self.types.made(curve, &[vertex])),
             ("width", Says::Width, FLOAT),
             ("color", Says::Color, self.color()),
             ("id", Says::Id, id),
+            ("pose", Says::Pose, self.spatial(Spatial::Pose)),
         ]
     }
 
@@ -322,19 +347,29 @@ impl<'t> Checker<'t, '_> {
         let Role::Draw(drawing) = &self.scoped.roles[node] else {
             unreachable!("strokes are drawn")
         };
-        let Some(Name::Defined(of)) = self.types.name(element) else {
-            return;
+        let record = match self.types.name(element) {
+            Some(Name::Defined(of)) => Some(of),
+            _ => None,
         };
+        let mut fields = Vec::new();
         for (name, says, want) in self.wants_of_a_stroke(vertex, id) {
             if drawing.option(says).is_none()
-                && let Some(got) = self.field_of_a_record(of, name)
+                && let Some(got) = record.and_then(|of| self.field_of_a_record(of, name))
             {
-                self.expect(want, got, About::Call(node), MISFIT);
+                let at = match says {
+                    Says::Pose => drawing.args[0],
+                    _ => node,
+                };
+                self.expect(want, got, at, MISFIT);
+                fields.push(says);
             }
         }
-        // What a pose there does, `79-poses` says.
-        if self.scoped.types[of].field("pose").is_some() {
-            self.unstated.get_or_insert(LIBRARY);
+        let slot = drawing.option(Says::Id);
+        if slot.is_some() || fields.contains(&Says::Id) {
+            self.soon(Later::Equality {
+                of: id,
+                node: slot.unwrap_or(node),
+            });
         }
     }
 
@@ -356,9 +391,7 @@ impl<'t> Checker<'t, '_> {
         self.expect_option(fragment, drawing, Says::Fragment);
         if drawing.option(Says::Fragment).is_none() {
             let color = self.color();
-            self.expect(value, color, About::Call(id), MISFIT);
-        } else {
-            self.not_beside_an_own_type("StrokePoint");
+            self.expect(value, color, id, MISFIT);
         }
     }
 
@@ -368,9 +401,6 @@ impl<'t> Checker<'t, '_> {
         let out = self.types.left(self.line(id), Left::Waits);
         if let Some(size) = drawing.option(Says::Size) {
             self.by_raster(ByRaster::IsASize, size, id);
-        }
-        if self.is_with_depth(drawing).is_none() {
-            self.leave_open_at(id, DEPTH_IN_THE_RUN);
         }
         self.soon(match drawing.option(Says::Into) {
             Some(target) => Later::Target {
@@ -415,8 +445,9 @@ impl<'t> Checker<'t, '_> {
         self.give_up(&[out]);
     }
 
-    /// The type of the value is known, and with it that of a new target: with `:depth true` the field `depth` comes
-    /// first, and a value without a name is the field `color` (DRAW-48).
+    /// The type of the value is known, and with it that of a new target: a raster of it (LAYER-01), or with `:depth
+    /// true` a record of rasters, where the field `depth` comes first, and a value without a name is the field `color`
+    /// (DRAW-48).
     pub(super) fn new_target(&mut self, value: Type, node: usize, out: Type) {
         let Role::Draw(drawing) = &self.scoped.roles[node] else {
             unreachable!("something is drawn")
@@ -433,8 +464,11 @@ impl<'t> Checker<'t, '_> {
         if depth.is_none() || fields.iter().any(|&(_, of)| self.types.is_any(of)) {
             return self.give_up(&[out]);
         }
-        let of = match fields[..] {
-            [(None, texel)] => self.types.raster(Dimensions::Two, texel),
+        let of = match depth {
+            Some(false) => {
+                let texel = self.types.off_the_gpu(value);
+                self.types.raster(Dimensions::Two, texel)
+            }
             _ => {
                 let fields = fields.into_iter();
                 let fields = fields.map(|(name, of)| (name.expect("a field of a record"), of));
@@ -472,13 +506,19 @@ impl<'t> Checker<'t, '_> {
         Some(fields.map(|(name, of)| (name, self.declared(of))).collect())
     }
 
-    /// The kind of the fields that a value of each drawing gives, for the run; none for one that no raster holds.
-    pub(super) fn kinds_drawn(&mut self) -> HashMap<usize, Vec<FieldDrawn>> {
+    /// The kind of the fields that a value of each drawing gives, for the run, and the record that it is; no kind for one
+    /// that no raster holds.
+    pub(super) fn kinds_drawn(&mut self) -> HashMap<usize, (Vec<FieldDrawn>, Option<usize>)> {
         let mut kinds = HashMap::new();
         for drawn in self.drawn.clone() {
             let fields = self.fields_drawn(drawn.value).into_iter();
-            let fields = fields.map(|(name, of)| (name, self.kind_of(of)));
-            kinds.insert(drawn.node, fields.collect());
+            let fields = fields.map(|(name, of)| (name, self.kind_of(of))).collect();
+            let of = self.types.off_the_gpu(drawn.value);
+            let record = match self.types.name(of) {
+                Some(Name::Defined(record)) if self.fields_of(of).is_some() => Some(record),
+                _ => None,
+            };
+            kinds.insert(drawn.node, (fields, record));
         }
         kinds
     }
@@ -531,6 +571,7 @@ impl<'t> Checker<'t, '_> {
             self.target_without_a_depth(node, drawing);
             self.three_sides(node, drawing);
             self.another_blend(node, drawing);
+            self.depth_in_the_run(drawing);
         }
         for drawn in self.drawn.clone() {
             let Role::Draw(drawing) = &scoped.roles[drawn.node] else {
@@ -590,6 +631,18 @@ impl<'t> Checker<'t, '_> {
         }
     }
 
+    /// LAYER-03: the text says whether there is a depth. A hole may still say it.
+    fn depth_in_the_run(&mut self, drawing: &Drawing) {
+        let depth = drawing.option(Says::Depth);
+        let depth =
+            depth.filter(|&depth| self.tree.leaf(depth).map(leaf::kind) != Some(leaf::Kind::Blank));
+        if let Some(depth) = depth
+            && self.is_with_depth(drawing).is_none()
+        {
+            self.found_there("E-ZEICHNEN-07", self.line(depth));
+        }
+    }
+
     /// DRAW-94: a target has two sides.
     fn three_sides(&mut self, node: usize, drawing: &Drawing) {
         let is_one = |says: Says, three: Name| {
@@ -645,7 +698,19 @@ impl<'t> Checker<'t, '_> {
             }
         };
         match blend {
-            None => self.leave_open_at(node, BLEND_IN_THE_RUN),
+            // LAYER-04.
+            None => {
+                let blend = drawing.option(Says::Blend).expect("else it is :over");
+                if self.tree.leaf(blend).map(leaf::kind) == Some(leaf::Kind::Blank) {
+                    return;
+                }
+                let shown = self.shown_behind(blend);
+                let mut words = shown.literals.iter().map(|&k| self.tree.keyword(k));
+                let is_another = words.any(|word| word != Some(":replace"));
+                if is_another || shown.is_unseen || shown.has_a_hole {
+                    self.found_there("E-ZEICHNEN-03", line);
+                }
+            }
             Some(":replace") => {}
             Some(_) => self.found_there("E-ZEICHNEN-03", line),
         }

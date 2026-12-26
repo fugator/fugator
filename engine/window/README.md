@@ -3,11 +3,12 @@
 The part of the engine that opens a window ([ADR-0153](../../docs/decisions/ADR-0153.md)), and the only one that
 depends on egui, egui-winit and winit ([ADR-0154](../../docs/decisions/ADR-0154.md)) and on egui_tiles
 ([ADR-0163](../../docs/decisions/ADR-0163.md)). It shows the picture of a program while it performs, and beside it the
-Controls and triggers with which one plays it. The graph comes next to them, painting after that; so far there is
-neither.
+Controls and triggers with which one plays it and the graph of its text. Its rasters a GPU computes
+([../gpu/](../gpu/README.md)), and its pictures, films and sounds [../media/](../media/README.md) reads and plays, whose
+crates nothing here uses. Painting comes after that; so far there is none.
 
-It is a workspace of its own with its own `Cargo.lock`, so the engine in the folder above and the part for the GPU
-build without it.
+It is a workspace of its own with its own `Cargo.lock`, so the engine in the folder above and the parts for the GPU
+and for pictures, films and sound build without it.
 
 ```
 Cargo.toml          egui, egui_tiles, egui-winit and winit, and wgpu to draw what egui says; no other crate from outside
@@ -15,17 +16,24 @@ src/main.rs         the command fugator-window
 src/shell.rs        the window, as the system gives it
 src/start.rs        the page on which one chooses a program
 src/desk.rs         what stands in it and what one does there
+src/sheet.rs        the graph of the program, laid on a sheet that one moves and enlarges
 src/areas.rs        its areas, and where one has put them
 src/kept.rs         what it still knows of them after a restart
 src/performer.rs    the program that performs, on a thread of its own
+src/keys.rs         what happens to a key, as a `Keyboard` hears it
 src/paint.rs        the piece between egui and wgpu
+src/light.rs        the light of a picture, made into the numbers of a screen by the GPU
 src/fonts.rs        the fonts, which are those of the computer
 src/report.rs       what went wrong, told where nobody reads standard error
 tests/desk.rs       a mouse and keys at the desk, and the lines that come out
+tests/keys.rs       the names of the keys, and what is typed with them
+tests/sheet.rs      a mouse and a trackpad over the graph
 tests/kept.rs       what is kept, and files that nobody can read
 tests/start.rs      the page on which one chooses a program
 tests/paint.rs      the window drawn into a texture by each GPU, and the texels of the picture in it
-tests/performer.rs  a program that performs beside a window, and its recording
+tests/light.rs      what each GPU makes of light, beside what the CPU makes of it
+tests/gpus/         the GPUs of this computer, for these two
+tests/performer.rs  a program that performs beside a window, its recording, and its films and sounds
 tests/rings.fuga    a program to try the window with
 ../deny.toml        the licences a crate may carry (ADR-0083)
 ```
@@ -38,10 +46,12 @@ In this folder
 cargo run --release --locked -- tests/rings.fuga
 ```
 
-builds it and opens the window with rings that run outwards, three sliders, a box and a button. `--help`, as any call
-it cannot read, says what else it takes. What computes is what `fugator-gpu` takes, a graphics card before all others,
-and standard error says which one it is (`../gpu/README.md`, "The command"). It ends with 0 when the window is closed,
-and with 2 where it cannot open one, or where the program of the call cannot begin and someone reads standard error.
+builds it and opens the window with rings that run outwards, three sliders, a box and a button. `--help`, as any call it
+cannot read, says what else it takes. On Linux it needs the library ALSA of the system to build (`libasound2-dev` on
+Debian and Ubuntu). What computes is what `fugator-gpu` takes, a graphics card before all others, and standard error
+says which one it is (`../gpu/README.md`, "The command"). The window is drawn by the first in the same order that can
+draw into it; that and each one passed over for it stand there, too. It ends with 0 when the window is closed, and with
+2 where it cannot open one, or where the program of the call cannot begin and someone reads standard error.
 
 **Without a program**, as at a double click, it begins with a page: the programs (`*.fuga`) that lie beside
 `fugator-window` or in a folder there, each with the comment of its first line. A click opens one, and "programs" at the
@@ -53,10 +63,15 @@ did not begin, and where there is no window either, the editor opens with the re
 error is to say, someone has to redirect. The folder that one can hand on is made by [../package](../package/README.md).
 
 **What performs** is what `fugator play` performs, tick by tick, with the clock of a run without a screen: 60 ticks of
-`main` a second. What a clock of the screen would be, the model does not know (box `display-clock` of `60-islands`), nor
-does any rule say that the picture grows with the window. So its size comes from the call, as with `play`, or else is
-1280 by 720, and the window shows it as large as it fits, over black. A window that is slower than the program leaves
-pictures out, never a tick.
+`main` a second, and with what `fugator-media play` reads and plays. What a clock of the screen would be, the model
+does not know (box `display-clock` of `60-islands`), nor does any rule say that the picture grows with the window. So
+its size comes from the call, as with `play`, or else is 1280 by 720, and the window shows it as large as it fits,
+over black. A window that is slower than the program leaves pictures out, never a tick.
+
+The light of a picture goes to the graphics card as the raster holds it, and there the numbers of the screen are made
+of it, the same as those of `Picture::rgba`: the CPU would take longer for them than a tick lasts, for a picture of 1920
+by 1080 in colour. What a graphics card has computed comes to the CPU before that and goes back; that way is still to
+be saved (#757).
 
 **Whoever moves a Control** writes the line that `play` takes on standard input, such as `speed 1.5`, so with
 `--record evening.fuga` a performance can be computed again (ADR-0091); one that begins anew writes `evening-2.fuga`.
@@ -65,22 +80,42 @@ every other type one types an expression and Enter. A number can be typed, too, 
 button. Where the engine does not take a line, the fader goes back and the reason stands below. A Control shows where
 its fader stands, not what `show` sends on its way there under `:slew`.
 
-**The picture and the Controls** are areas that one moves (ADR-0163). One takes an area by its tab, or all that lie over
-each other by the bar beside their tabs, and lets go at an edge of another area, so that it lies beside it, above or
-below, or in its middle or among its tabs, so that both lie over each other and a click brings each to the front. The
-line between two areas moves, too. No area can be closed. One that has nothing to show, as the Controls of a program
-without any, is not seen meanwhile and comes back where it was, in front if it was there. A window begins with the
-Controls beside the picture, 280 points wide; when the window becomes larger, each area grows with it.
+**The graph** is that of the text that performs, as `fugator graph` draws it (`../README.md`, "The graph of a program").
+Until one moves it, all of it is seen, or its upper part where the words would be too small else. The mouse drags the
+sheet and its wheel enlarges what lies under the pointer. A trackpad moves it with two fingers and enlarges it with a
+pinch where the system tells it from a wheel, as macOS does; with Windows two fingers enlarge it, too. The button
+"whole", or two clicks beside every node, shows all of it until one moves it again, and "100%" makes it as large as it
+is meant to be read. A click on a node lights it with the wires at it, and below stand its line, with the name of its
+file where there are several, what it keeps, reads and does, and its text. When a file is saved, the graph follows as
+soon as the new version performs; a sheet that was moved stays where it is, but the nodes on it are placed anew. One
+cannot move a node yet, nor change the text there.
+
+**The graph, the picture and the Controls** are areas that one moves (ADR-0163). One takes an area by its tab, or all
+that lie over each other by the bar beside their tabs, and lets go at an edge of another area, so that it lies beside
+it, above or below, or in its middle or among its tabs, so that both lie over each other and a click brings each to the
+front. The line between two areas moves, too. No area can be closed. One that has nothing to show, as the Controls of a
+program without any, is not seen meanwhile and comes back where it was, in front if it was there. A window begins with
+the graph in its left half and the picture above the Controls in the right one; when the window becomes larger, each
+area grows with it.
 
 Where the areas are belongs to the window and not to a program, so they stay when another one is opened, and also
 after a restart: as soon as one has let go of an area, that is kept in the file `fugator/areas.txt` where the system
 has the settings of programs (`%APPDATA%` with Windows, `~/Library/Application Support` with macOS, else
 `$XDG_CONFIG_HOME` or `~/.config`). The button "areas as at first" in the lowest line, which is there once something
 was moved, brings back the beginning and removes the file. A file that this window does not understand counts as none
-and stays as it is until something is moved, as a later version may have written it.
+and stays as it is until something is moved, as a later version may have written it. In one from before there was a
+graph, the graph comes to the left of what it says.
 
 **F11** makes the picture fill the screen on which the window is, without the pointer, and F11 brings everything back to
 where it was; Escape does the latter too.
+
+**The keys of the window** are for the `Keyboard` of the program, if it has one (DEVICE-28 to DEVICE-31), and then do
+nothing else in the window: a space does not press the button that was used last. F11, and Escape while the picture fills
+the screen, stay with the window, and so does everything as long as one types into a field. Whoever goes to another
+window lets go of every key. `pressed` and `released` have the names that the W3C gives the keys, such as `"a"`,
+`"Shift"`, `"ArrowLeft"` or `" "`; `text` has what is typed, but neither Enter nor what is pressed together with Control
+or the key of the system. A key that was down before the window came to the front counts from when it is pressed anew.
+What of this holds asks #823. The window hears all keyboards as one, so a `Keyboard` with a `:device` of its own is gone.
 
 **When a file is saved**, the program goes on as the new one, with what it holds, as `play` does it. Where the new one
 has an error or something would get lost, the one before plays on, and below stands why; for a loss there is a button
@@ -88,7 +123,8 @@ that takes the new one all the same. Where the engine has stopped, or the first 
 is saved with another text begins anew, and so does the program as its files are, with the button for it.
 
 **When a graphics card is lost**, as when its driver starts anew, the engine stops with that reason, and whatever begins
-after it opens the card again. The window looks for a card by itself, twice a second.
+after it opens the card again. The window looks by itself, twice a second, whether the card it had is there again. After
+five seconds it takes the first that draws into it, be it one made of software, and stays with that.
 
 Below stand the findings, how it is with each device of the program and the last message it did not take, the effects
 of the last tick, how many pictures were shown within the last second, and how many ticks have been late.
@@ -100,9 +136,13 @@ that is ready, hands it to the desk, and draws. With 60 ticks a second it draws 
 where someone does something there.
 
 A picture goes from the GPU that computes it over the CPU to the GPU that draws it, also where both are the same: the
-engine gives values, and keeps the device to itself. On that way the CPU makes the numbers of a screen out of light,
-which for 1920 by 1080 texels in colour took it about 40 ms here, more than a tick has. What the way costs besides, and
-whether a program and its window hinder each other on one card, needs a computer with a graphics card.
+engine gives values, and keeps the device to itself. What that way costs, and whether a program and its window hinder
+each other on one card, needs a computer with a graphics card.
+
+The graph is laid out on a thread of its own, once for each version, so a large program holds up no picture: here it
+took 4 to 11 ms for programs of 40 to 80 lines and about 50 ms for 800 bindings that hang on each other. To draw it took
+less than a millisecond of each picture. What it looks like stands in one place for the window, the page and the picture
+as SVG, `../src/graph/look.rs`, and which marks a graph is made of in `../src/graph/drawing.rs`.
 
 The desk knows neither a window nor a GPU. It takes what `fugator::command::perform` tells and gives lines, so the
 tests move a mouse over it without a screen. In the cloud, or wherever there is no screen, `Xvfb` gives one for the
@@ -114,5 +154,6 @@ window can only be pasted there.
 
 ## Not there yet
 
-The graph and a field for the text, which become areas like the others, painting with mouse or pen, a window of its own
-for a projector or for an area on a second screen, and a cue list.
+Moving the nodes of the graph and changing the program there, a field for the text, which becomes an area like the
+others, painting with mouse or pen, a window of its own for a projector or for an area on a second screen, and a cue
+list.

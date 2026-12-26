@@ -37,8 +37,8 @@ Zwei Geräte desselben Namens:
 Eine Art, die das Modell nicht kennt, prüft es nicht:
 
 ```fuga clean open=library
-(Tracker kinect)
-(Tracker kinect)
+(Ndi kamera)
+(Ndi kamera)
 1
 ```
 
@@ -121,6 +121,19 @@ Eine Definition desselben Namens daneben ändert daran nichts:
 (Camera foyer)
 ```
 
+Das Wort `Output` gehört der `Venue`, auch wo ein Modul einen Fall so nennt:
+
+```fuga clean value=1
+(module haupt)
+(use technik)
+(defenum Teil (Output) (Eingang))
+(Venue foyer (Output wand :display 1))
+1
+;; ---
+(module technik)
+(defenum Seite (Output) (Rand))
+```
+
 Ein `Stored` und ein Control:
 
 ```fuga finding=E-NAME-02@2
@@ -198,11 +211,11 @@ Zwei Module, die einen `defop` bringen, streiten um den Namen auch dann, wenn ei
 ```python
 @rule('MOD-15')
 def declared_twice(facts):
-    """An island, a Stored, a Control, a Trigger, a device, a Venue or an Output of it whose name another of them has: at
-    the later one, and in two modules at both (MOD-16). An island beside an island and a Stored beside a Stored have
+    """An island, a Stored, a Control, a Trigger, a device, a Venue or an Output of it or a Timeline whose name another of
+    them has: at the later one, and in two modules at both (MOD-16). An island beside an island and a Stored beside a Stored have
     their own rules (ISLAND-16, STORE-12, MOD-16); what one of those reports is not reported again."""
     alone = [facts.notes.get(kind, []) for kind in ('island-names', 'stored')]
-    nodes = sum(alone, []) + [n for kind in ('controls', 'triggers', 'devices', 'venues') for n in facts.notes.get(kind, [])]
+    nodes = sum(alone, []) + [n for kind in ('controls', 'triggers', 'devices', 'venues', 'timelines') for n in facts.notes.get(kind, [])]
 
     def place(node):
         return module_of(facts.top[node.path[0]], facts)       # an Output stands in its Venue

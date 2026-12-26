@@ -167,6 +167,7 @@ fn a_value_is_of_the_kind_of_its_operator() {
                     Value::Layers(_) => "rasters",
                     Value::Curve(_) => "Curve",
                     Value::Mesh(_) => "Mesh",
+                    Value::Anim(_) => "Anim",
                     Value::List(_) | Value::Pool { .. } => "a collection",
                     Value::Pair(_) => "Pair",
                     Value::Map(_) => "Map",
@@ -179,6 +180,10 @@ fn a_value_is_of_the_kind_of_its_operator() {
                     Value::Civil(..) => "civil time",
                     Value::Id(_) => "Id",
                     Value::Events(_) => "Events",
+                    Value::Audio(_) => "Audio",
+                    Value::ToWrite { .. } => "a file",
+                    Value::OscMessage { .. } => "a message",
+                    Value::Medium(_) => "a picture or a film",
                 };
                 assert_eq!(kind, wanted, "{text}");
             }

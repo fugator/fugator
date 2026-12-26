@@ -1,0 +1,100 @@
+//! What reads the pictures, films and sounds of a program that plays, what plays its sound (`87-files`) and what listens
+//! for it (`86-devices`): the part of the engine that rests on the crates of ADR-0160.
+//!
+//! [`Files`] is given to the engine as its [`Media`]. `README.md` says which files it reads.
+
+mod colours;
+mod container;
+mod device;
+mod film;
+mod h264;
+mod hap;
+mod microphone;
+mod mixer;
+mod pictures;
+mod plan;
+mod resample;
+mod sound;
+mod speaker;
+mod still;
+
+use std::num::NonZero;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use fugator::media::{Input, Media, Microphone, Opened, Opening, Output, Speaker};
+
+/// Reads files, and opens the outputs for sound and the microphones of this computer.
+#[derive(Debug, Default)]
+pub struct Files {
+    folders: pictures::Folders,
+    films: film::Films,
+}
+
+/// For the help of the command.
+const ABOUT: &str = "\
+It reads
+  Image, Images      PNG, JPEG and WebP
+  Video              MP4 and MOV with H.264; MOV with HAP, HAP Alpha, HAP Q or HAP Q Alpha
+  Sound              WAV, FLAC, MP3, Ogg with Vorbis, and AAC in MP4, M4A or ADTS, with one or two
+                     channels; also beside a film
+and play gives the sound of the program to its AudioOut, a device of this computer, and an AudioIn
+hears how loud it is at a microphone.";
+
+impl Media for Files {
+    fn about(&self) -> &'static str {
+        ABOUT
+    }
+
+    fn opens(&self, of: &Opening<'_>) -> Result<Opened, String> {
+        match of.kind {
+            "Image" => pictures::image(of),
+            "Images" => self.folders.images(of),
+            "Video" => self.films.film(of),
+            "Sound" => sound::sound(of),
+            kind => Err(format!("no {kind} is read")),
+        }
+    }
+
+    fn speaks(&self, of: &Output<'_>) -> Result<Box<dyn Speaker>, String> {
+        speaker::speaks(of)
+    }
+
+    fn listens(&self, of: &Input<'_>) -> Result<Box<dyn Microphone>, String> {
+        microphone::listens(of)
+    }
+}
+
+/// How many threads unpack at once: one processor is left for the ticks of the program.
+fn threads() -> usize {
+    let count = std::thread::available_parallelism().map_or(1, NonZero::get);
+    count.saturating_sub(1).clamp(1, 4)
+}
+
+/// Does what crates from outside do. A broken file may find a fault in them, and then that is the reason why it is not
+/// read.
+fn guarded<T>(does: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(does));
+    done.unwrap_or_else(|_| Err("what reads it broke off".to_string()))
+}
+
+fn locked<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// When the program read something: by the clock, in which tick of `show`, and after how many of them the island that read
+/// it has its next tick.
+#[derive(Clone, Copy, Debug)]
+struct Read {
+    at: Instant,
+    tick: u64,
+    every: u64,
+}
+
+impl Read {
+    /// Whether the program does not need it any more: longer ago than this, and by four ticks of the island at least, as
+    /// they may be slow.
+    fn is_over(&self, least: Duration, now: Instant, tick: u64) -> bool {
+        now.duration_since(self.at) > least && tick - self.tick > 4 * self.every
+    }
+}
