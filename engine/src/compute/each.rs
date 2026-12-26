@@ -474,9 +474,6 @@ impl<'t> Walk<'t, '_, '_> {
         if self.cells.are_untold(inner) {
             return Err(NO_KERNEL);
         }
-        if on_the_gpu {
-            self.cells.on_the_gpu.insert(inner);
-        }
         let (lanes, new) = match self.has_no_state(id) {
             true => self.cells.only_elements_of(inner, elements_there),
             false => self.cells.elements_of(inner, elements_there, active),

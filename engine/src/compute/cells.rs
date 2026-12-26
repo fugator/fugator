@@ -7,7 +7,8 @@
 //! in a part of the program is a range of numbers, and the state of each kind is kept in that
 //! order.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::btree_map::Entry as At;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
@@ -247,8 +248,6 @@ pub(crate) struct Cells {
     pub(super) elements: BTreeMap<usize, Vec<Option<Element>>>,
     /// How these stood when the `for-each` ran last, as long as no lane of it has lost one since.
     pub(super) arranged: BTreeMap<usize, Arranged>,
-    /// The instances of each `for-each` over a pool on the GPU: the state of its elements lies there (SWAP-58).
-    pub(super) on_the_gpu: BTreeSet<usize>,
     /// The cells of names, of `prev` and of the operators with state (STATE-02), and the value each `every-when`
     /// holds (EVERY-03).
     pub(super) values: BTreeMap<Key, Rc<Column>>,
@@ -296,7 +295,7 @@ pub(super) fn is_new(ran: Option<u64>, entered: u64) -> bool {
 }
 
 /// Takes away what is held in these lanes.
-fn off<T: Default>(held: &mut [T], lanes: &[bool]) {
+pub(super) fn off<T: Default>(held: &mut [T], lanes: &[bool]) {
     for (value, &gone) in held.iter_mut().zip(lanes) {
         if gone {
             *value = T::default();
@@ -318,15 +317,120 @@ impl Cells {
         self.ticks > 0
     }
 
-    /// Whether a `readback` has read something.
-    pub(super) fn holds_a_readback(&self) -> bool {
-        !self.readbacks.is_empty()
-    }
-
     /// The calls and the `for-each` that have an instance in this one, each with its number.
     pub(super) fn calls(&self, instance: usize) -> impl Iterator<Item = (usize, usize)> {
         let calls = self.ways.range((instance, 0)..=(instance, usize::MAX));
         calls.map(|(&(_, call), &callee)| (call, callee))
+    }
+
+    /// Of each instance the one around it, and the call or the `for-each` there that leads to it.
+    pub(super) fn around(&self) -> HashMap<usize, Way> {
+        self.ways
+            .iter()
+            .map(|(&way, &callee)| (callee, way))
+            .collect()
+    }
+
+    /// The lanes in which a form or a name holds something at this place.
+    pub(super) fn lanes_at(&self, at: Key) -> Vec<bool> {
+        let mut out = Vec::new();
+        let mut holds = |lanes: &mut dyn Iterator<Item = bool>| {
+            for (lane, holds) in lanes.enumerate() {
+                if lane == out.len() {
+                    out.push(false);
+                }
+                out[lane] |= holds;
+            }
+        };
+        let columns = self.values.get(&at).map(|cell| &**cell).into_iter();
+        let columns = columns.chain(self.retained.get(&at).map(|of| &of.values));
+        let fades = self.fades.get(&at).into_iter().flatten();
+        for column in columns.chain(fades.map(|of| &of.value)) {
+            holds(&mut column.active.iter().copied());
+        }
+        if let Some(counts) = self.counts.get(&at) {
+            holds(&mut counts.iter().map(|&count| count > 0));
+        }
+        out
+    }
+
+    /// What a form or a name holds at this place, and nothing else.
+    pub(super) fn only_at(&self, at: Key) -> Cells {
+        let mut out = Cells::default();
+        out.join_at(at, self);
+        out
+    }
+
+    /// What a form or a name holds at this place in these lanes is there no more.
+    pub(super) fn leave_at(&mut self, (instance, node): Key, lanes: &[bool]) {
+        if lanes.contains(&true) {
+            self.take_away((instance, node)..(instance, node + 1), lanes);
+        }
+    }
+
+    /// What a form or a name holds at this place in the other cells comes to what is here, in other lanes.
+    pub(super) fn join_at(&mut self, at: Key, other: &Cells) {
+        fn join<T: Clone + Default>([mine, theirs]: [&mut Vec<T>; 2], lanes: &[bool]) {
+            mine.resize(mine.len().max(theirs.len()), T::default());
+            for (lane, value) in theirs.iter_mut().enumerate() {
+                if lanes.get(lane) == Some(&true) {
+                    mine[lane] = std::mem::take(value);
+                }
+            }
+        }
+        fn keep(mine: &mut Column, theirs: Column) {
+            let mut cell = Some(mine.clone());
+            Column::keep(&mut cell, theirs);
+            *mine = cell.expect("it held one");
+        }
+        let lanes = other.lanes_at(at);
+        if let Some(column) = other.values.get(&at) {
+            match self.values.entry(at) {
+                At::Vacant(entry) => _ = entry.insert(column.clone()),
+                At::Occupied(mut entry) => {
+                    keep(Rc::make_mut(entry.get_mut()), Column::clone(column))
+                }
+            }
+        }
+        if let Some(counts) = other.counts.get(&at) {
+            join(
+                [self.counts.entry(at).or_default(), &mut counts.clone()],
+                &lanes,
+            );
+        }
+        if let Some(sums) = other.sums.get(&at) {
+            join(
+                [self.sums.entry(at).or_default(), &mut sums.clone()],
+                &lanes,
+            );
+        }
+        if let Some(forced) = other.forced.get(&at) {
+            join(
+                [self.forced.entry(at).or_default(), &mut forced.clone()],
+                &lanes,
+            );
+        }
+        for of in other.fades.get(&at).into_iter().flatten() {
+            let mine = self.fades.entry(at).or_default();
+            match mine.iter_mut().find(|mine| mine.case == of.case) {
+                Some(mine) => {
+                    join([&mut mine.weight, &mut of.weight.clone()], &of.value.active);
+                    keep(&mut mine.value, of.value.clone());
+                }
+                None => mine.push(of.clone()),
+            }
+            mine.sort_by_key(|of| of.case);
+        }
+        if let Some(of) = other.retained.get(&at) {
+            match self.retained.entry(at) {
+                At::Vacant(entry) => _ = entry.insert(of.clone()),
+                At::Occupied(mut entry) => {
+                    let mine = entry.get_mut();
+                    join([&mut mine.entries, &mut of.entries.clone()], &lanes);
+                    keep(&mut mine.values, of.values.clone());
+                }
+            }
+        }
     }
 
     /// The node of this instance in which the place lies: that of the place, or the call that leads there.

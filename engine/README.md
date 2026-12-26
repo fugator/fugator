@@ -27,8 +27,8 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
 - the operators of another language, `delay` among them (`89-native`; #755);
 - the machines of `states` (`94-states`; #812), a `Timeline` (`95-timeline`; #813), lettering (`96-lettering`; #828)
   and stereo (`97-stereo`; #829);
-- what a swap takes over of a value on the GPU (`69-swap`, SWAP-58 to SWAP-65; #703), and what a `Moved` or a `Keep`
-  tells it (SWAP-35 to SWAP-52, SWAP-56, SWAP-67; #827);
+- a swap that gives a raster in a cell another size (`69-swap`, SWAP-64; #847), and what a `Moved` or a `Keep` tells a
+  swap (SWAP-35 to SWAP-52, SWAP-56, SWAP-67; #827);
 - the clock of the computer and the time zone in which it stands (`74-time`, TIME-22, TIME-23; #733): what
   `wall-clock` shows, only a line of a script or one that comes in while a program plays says so far.
 
@@ -184,7 +184,11 @@ a literal that changes how much state there is counts for the text and any other
 SWAP-27), and finds for each cell the place its name has in the new version (SWAP-08 to SWAP-10); a pool
 gets the places and the `:overflow` that the new version writes (SWAP-28 to SWAP-33). What finds no place is
 a loss, but for what a form without state and without `(entered?)` remembers (SWAP-34), and without the word
-`confirm` in the line the old version then runs on (SWAP-12, SWAP-14).
+`confirm` in the line the old version then runs on (SWAP-12, SWAP-14). What lies on the GPU is no loss, unless a
+`readback` brings it to the state of the logic, to a condition or to an output (SWAP-58, SWAP-59, SWAP-62); where its
+name goes away, it goes to the cell with the same expression, if each version has just one (SWAP-60, SWAP-61), but not
+into a step that a sequence comes to only later, as that begins anew (STEP-37). A cell there whose type changes begins
+anew (SWAP-63), and so does a pool that goes to the CPU (SWAP-65). A `readback` takes along what it still waits for.
 
 **Rasters.** The engine computes the texels each from its place `p` (RASTER-09 to RASTER-11), some at a
 time, so that a large raster takes no more memory than its texels. An operator, a name of the library over
@@ -428,7 +432,9 @@ the devices say themselves which one it is, as `device`. The reasons are:
   `TouchPoint`;
 - `states` (#812), `timeline` (#813), `lettering` (#828), and `stereo` and `sound-types` (#829): the forms of
   `94-states` and `95-timeline`, the names of `96-lettering`, a `Stereo` and what else `97-stereo` brings;
-- `gpu-state` (#703): what a swap takes over of a value on the GPU that is computed on the CPU here (SWAP-58 to SWAP-65);
+- `a raster that gets another size with a swap` and `a value on the GPU found by its content in another loop` (#847): the
+  new version gives a raster in a cell another size, or the engine does not see that it stays as it was (SWAP-64); and
+  the content of a cell leads into a `for-each` that the swap did not find for the one around it (SWAP-60);
 - `hint for a swap` (#827): what a `Moved` or a `Keep` tells a swap (SWAP-35 to SWAP-52, SWAP-56, SWAP-67);
 - `a hold-when at a swap` (#827): a swap that puts one `hold-when` or `try` with `:hold` around another, or takes it
   away (SWAP-53);
@@ -440,11 +446,15 @@ the devices say themselves which one it is, as `device`. The reasons are:
   `src/compute/swap/mod.rs`, `src/session/swap.rs` and `src/module.rs`. So it is, for one, where a swap changes the
   clock of an island and an island reads (#735), brings back a port that was gone, gives a module another place in the
   program or another name, or takes over the cell of an operator whose type variable stands for another type now
-  (SWAP-11, #837); where it hangs on a function whether the body of an `every-when` runs again after a swap, and the
-  model loses that function, as in `(id (id f))` or behind a `Some`, or counts one that nobody calls (EVERY-20,
-  EVERY-25, #837; `src/compute/swap/called.rs` follows them as the rules say, `handed.rs` as the model does); and in a
-  program of several modules where a port is called `module` or `use`. So it is at a type variable with the name of an
-  own type (REC-13, #752); at a name of a module of the library under a `count`, and at a `merge` where a number
+  (SWAP-11, #837), or for a raster, which the model takes for state of the logic (SWAP-58, SWAP-59, #848); where a
+  `readback` reads a name after a swap and its own expression before it, or the other way round, and what it read before
+  comes back, and where a cell in the value of a `fill`, or a `prev` that a parameter leads to the logic, goes away
+  without the word `confirm` (SWAP-58, SWAP-59, SWAP-63, #857); where it
+  hangs on a function whether the body of an `every-when` runs again after a swap, and the model loses that function, as
+  in `(id (id f))` or behind a `Some`, or counts one that nobody calls (EVERY-20, EVERY-25, #837;
+  `src/compute/swap/called.rs` follows them as the rules say, `handed.rs` as the model does); and in a program of
+  several modules where a port is called `module` or `use`. So it is at a type variable with the name of an own type
+  (REC-13, #752); at a name of a module of the library under a `count`, and at a `merge` where a number
   without a point stands beside a `Float` (MOD-23, NUM-08, #786); at a `hash` of a pair of which only a call says the
   type (#727); and at two holes of which nothing fixes the type, in a program without a name (TYPE-35, #837). It is so
   at a method with a further type variable that stands for the type of another instance, which the model takes, too
@@ -703,8 +713,9 @@ Beside them:
 - `compute/formula.rs` computes operators in one another in one go, and `compute/mod.rs` each by itself.
 - `compute/instances.rs` holds the instances of the calls and of the steps of a `sequence`, `compute/cells.rs`
   the state between two ticks, and `compute/swap/` what another version takes over of it, in `steps.rs` where a
-  sequence goes on there, and in `called.rs` what the body of an `every-when` calls, with `handed.rs` for how the model
-  reads that.
+  sequence goes on there, in `called.rs` what the body of an `every-when` calls, with `handed.rs` for how the model reads
+  that, in `fleeting.rs` what of the state on the GPU may be lost, in `content.rs` where it goes by its content, and in
+  `readbacks.rs` what a `readback` waits for.
 - `compute/vertex.rs` makes numbers of vertices, `compute/triangles.rs` and `compute/strokes.rs` what
   `src/draw/` covers of them, and `compute/target.rs` holds the raster that is painted.
 - `compute/kernel.rs` builds kernels, with loops and lists in `compute/loops.rs`, what comes from outside in
@@ -1027,9 +1038,8 @@ the reason, and the next time a file is saved is the next try:
   `--confirm` says so beforehand for every version of this run. A line that came before the loss was told is
   refused. The agent that changes a program does not decide this for the one who plays it.
 - The engine stops at it, in the swap or in its first tick. It does so where the model that judges it
-  (`spec-commit`) does, and at what its list of reasons names, above all at a raster or a pool on the GPU that a
-  `prev` or a `readback` reads, so at every feedback of a picture (`gpu-state`, #703), and at a program that brings
-  back an island that a swap took away (`fault of the model`, #796).
+  (`spec-commit`) does, and at what its list of reasons names, such as a feedback of a picture that gets another size
+  (#847), and at a program that brings back an island that a swap took away (`fault of the model`, #796).
 - It could read messages that the run has dropped, as no island of the old one could read them any more
   (`messages that the engine has dropped`). The run keeps what was sent in the last second at least, as long
   as that is no more than half a million messages; so this takes a longer `:offset`, a slower island, or very
