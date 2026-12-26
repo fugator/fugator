@@ -85,7 +85,7 @@ use crate::leaf::{self, Kind};
 use crate::library::Vector;
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
-use crate::scope::{Common, Declared, Given, Hole, Kinds, Role, Scoped, Status};
+use crate::scope::{Common, Declared, Given, Hole, Kinds, Role, Scoped, Status, Stays};
 use crate::sign::Calls;
 use operators::Call;
 use places::Places;
@@ -96,7 +96,7 @@ pub(crate) use ways::Ways;
 
 pub(crate) use result::{FromOutside, check};
 pub(crate) use signs::own_calls;
-pub(crate) use swap::Written;
+pub(crate) use swap::{LiesThere, Written};
 pub(crate) use types::LARGE_TYPES;
 
 /// The reason to stop where a number is not finite (box `non-finite` of `20-expressions`).
@@ -125,9 +125,8 @@ pub(crate) struct Checked {
     /// Where another version of the program follows or comes before, the types of the values that
     /// cells can hold, by the nodes that give them ([`swap`]).
     pub(crate) held: HashMap<usize, Written>,
-    /// The nodes of those of them that lie on the GPU, or may hold others that do, each with its type where
-    /// one can be written. A pool says itself where it lies.
-    pub(crate) held_on_the_gpu: HashMap<usize, Option<Declared>>,
+    /// There, too, what of its state lies on the GPU.
+    pub(crate) lies_there: LiesThere,
     /// There, too, what the type variables of an operator stand for in each call of it.
     pub(crate) variables: HashMap<usize, Written>,
     /// The nodes that read the time zone of the computer, as only their types say.
@@ -191,6 +190,8 @@ pub(crate) struct Typed {
     pub(crate) outside: HashMap<usize, FromOutside>,
     /// What each `draw` and each `draw-strokes` gives its target, and of which record these are the fields.
     pub(crate) drawn: HashMap<usize, (Vec<FieldDrawn>, Option<usize>)>,
+    /// What may stand from tick to tick.
+    pub(crate) stays: Stays,
 }
 
 /// What the walk does next.

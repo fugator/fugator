@@ -482,6 +482,41 @@ fn days_and_times_come_in() {
     }
 }
 
+/// TIME-34: where a clock is set back it shows an hour twice, and where it is set forward it jumps over one. A line
+/// names each point, also the second of two and where the change lies in the middle of a second.
+#[test]
+fn a_point_beside_a_change_of_the_clocks_comes_in() {
+    for fraction in ["", ".1", ".5"] {
+        let clock = format!(
+            "wall-clock 2026-10-25T00:30+02:00, 2026-10-25T02:00:00{fraction}+01:00, 2027-03-28T03:00:00{fraction}+02:00"
+        );
+        let clock = (0, Incoming::Line(clock));
+        let mut before: Option<Rehearsed> = None;
+        // From an hour before each change to two hours behind it, each to a fraction of a second.
+        let near = |change: f64| (-4..8).map(move |quarter| change + 900.0 * f64::from(quarter));
+        for point in near(1_792_890_000.25).chain(near(1_806_195_600.75)) {
+            let come = vec![
+                clock.clone(),
+                (1, message("/wann", &[Argument::Double(point)])),
+            ];
+            let host = played(TIMES, 4, come);
+            assert!(
+                host.refused.is_empty() && host.taken.lines().count() == 2,
+                "{point}"
+            );
+            assert!(
+                same(&host.ticks, &rehearsed(TIMES, &host)),
+                "{}",
+                host.taken
+            );
+            if let Some(before) = before {
+                assert!(!same(&host.ticks, &before.ticks), "{point}");
+            }
+            before = Some(host);
+        }
+    }
+}
+
 /// TIME-33: only with the time zone of the computer does a program name a point of the wall clock. Where no line has
 /// said it, the program goes on without the message.
 #[test]

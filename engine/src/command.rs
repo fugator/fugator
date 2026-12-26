@@ -20,6 +20,7 @@ use crate::play::{
 };
 use crate::project::Project;
 use crate::shown::{readable_value, shortened_value, tame};
+use crate::zone::follows::{self, Follows};
 use crate::{Effect, Finding, Outcome, Place, Program, Recording, Size, Tick, Value, run_each};
 
 /// The most texels of a raster that an answer writes out.
@@ -326,8 +327,8 @@ pub enum Told {
     Refused { line: String, reason: String },
     /// How it is with a device from now on.
     Device { name: String, state: State },
-    /// What a device delivered in this tick of `show`, or that it went or came back, as [`Told::Took`] says it of a
-    /// line.
+    /// What a device delivered in this tick of `show`, that it went or came back, how the clock of the computer stood, or
+    /// that a picture was not there yet when a tick read it, as [`Told::Took`] says it of a line.
     Heard { at: u64, after: usize, line: String },
     /// The program takes nothing of a message for a device, for this reason. Of each address this is told once.
     Missed {
@@ -405,6 +406,7 @@ pub fn perform(
         disk: Disk::of(project, performance.size, performance.writes),
         speakers: Speakers::of(project.media().cloned()),
         microphones: Microphones::of(project.media().cloned()),
+        clock: WallClock::default(),
         screen: Screen::default(),
         failed: None,
     };
@@ -450,6 +452,69 @@ pub const LOSS: &str = "something that the program holds would get lost";
 /// How many ticks of `show` begin with each one of `main` (PORT-27, ISLAND-23).
 const OF_SHOW: u64 = 2;
 
+/// How the wall clock of a performance goes.
+#[derive(Default)]
+enum Goes {
+    /// No version so far can read it.
+    #[default]
+    Unread,
+    /// It is the one of the computer.
+    With(Follows),
+    /// A line from outside has set it, or the computer says no time zone: it goes on as it is.
+    Alone,
+}
+
+/// The wall clock of a performance. Only a program that can read it is told of it.
+#[derive(Default)]
+struct WallClock {
+    goes: Goes,
+    /// What the version that performs has to do with it.
+    now: follows::Says,
+    /// The same of the one that is on its way.
+    next: Option<follows::Says>,
+}
+
+impl WallClock {
+    /// This version of the program is on its way.
+    fn is_for(&mut self, text: &str) {
+        let next = follows::Says::of(text);
+        if matches!(self.goes, Goes::Unread) && next.reads {
+            self.goes = Goes::With(Follows::begin());
+        }
+        self.next = Some(next);
+    }
+
+    /// The version that was on its way performs now, or the one before still does.
+    fn is_decided(&mut self, performs: bool) {
+        if let Some(next) = self.next.take_if(|_| performs) {
+            self.now = next;
+        }
+        self.next = None;
+    }
+
+    /// The line that sets it with tick `k` of `show`, if one is to, or why the computer says no time zone.
+    fn line(&mut self, k: u64, begun: Instant) -> Option<Result<String, String>> {
+        let line = match &mut self.goes {
+            Goes::With(clock) if self.now.reads || self.next.is_some_and(|next| next.reads) => {
+                clock.line(k, begun)?
+            }
+            _ => return None,
+        };
+        if line.is_err() {
+            self.goes = Goes::Alone;
+        }
+        Some(line)
+    }
+
+    /// To the version that performs its name means something else. The one on its way can mean the clock by it.
+    fn is_refused(&mut self) {
+        self.now.reads = false;
+        if let Goes::With(clock) = &mut self.goes {
+            clock.is_refused();
+        }
+    }
+}
+
 /// Where a program performs.
 struct Stage<'s, 'k, 'h> {
     project: &'s Project,
@@ -467,6 +532,7 @@ struct Stage<'s, 'k, 'h> {
     disk: Disk,
     speakers: Speakers,
     microphones: Microphones,
+    clock: WallClock,
     screen: Screen,
     failed: Option<String>,
 }
@@ -519,6 +585,12 @@ impl Stage<'_, '_, '_> {
         });
     }
 
+    fn begins_now(&mut self) {
+        let now = Instant::now();
+        self.begun = Some(now);
+        self.disk.show.begins(now);
+    }
+
     /// The lines that have come in until this moment; none after a problem, or behind the last one.
     fn lines_until(&mut self, begins: Instant) -> Option<Vec<Incoming>> {
         let left = || begins.saturating_duration_since(Instant::now());
@@ -547,6 +619,8 @@ impl Host for Stage<'_, '_, '_> {
         let missing = missing_files(self.project, self.performance.size, &mut self.disk);
         let findings = all_placed(self.project, findings, &missing);
         let _ = self.tell(Told::Findings(findings));
+        self.clock.is_for(self.project.text());
+        self.clock.is_decided(true);
         self.begun = Some(Instant::now());
     }
 
@@ -564,7 +638,7 @@ impl Host for Stage<'_, '_, '_> {
         self.tell_all(told);
         if is_first {
             // To open them takes a while, and the first tick is not to be late for that.
-            self.begun = Some(Instant::now());
+            self.begins_now();
         }
         self.screen.is_of_a_version_before = true;
     }
@@ -577,7 +651,7 @@ impl Host for Stage<'_, '_, '_> {
         let loaded = self.disk.loaded(waits)?;
         if waits {
             // The show begins once everything is there.
-            self.begun = Some(Instant::now());
+            self.begins_now();
         }
         Some(loaded)
     }
@@ -592,7 +666,18 @@ impl Host for Stage<'_, '_, '_> {
         if self.performance.ticks.is_some_and(is_over) || self.failed.is_some() {
             return None;
         }
-        let mut incoming = self.lines_until(self.begun? + begins_at(k))?;
+        let begun = self.begun?;
+        let lines = self.lines_until(begun + begins_at(k))?;
+        let mut incoming = Vec::new();
+        match self.clock.line(k, begun) {
+            Some(Ok(line)) => incoming.push(Incoming::Clock(line)),
+            Some(Err(reason)) => {
+                let line = follows::WORD.to_string();
+                let _ = self.tell(Told::Refused { line, reason });
+            }
+            None => {}
+        }
+        incoming.extend(lines);
         let all = [
             self.network.comes_in(),
             self.disk.comes_in(),
@@ -607,7 +692,16 @@ impl Host for Stage<'_, '_, '_> {
     }
 
     fn judged(&mut self, k: u64, of: &Incoming, line: &str, judged: Result<(), &'static str>) {
-        let (at, after, line) = (k, self.ticks, line.to_string());
+        let (at, after) = (k, self.ticks);
+        let sets_the_clock = |line: &str| line.split_whitespace().next() == Some(follows::WORD);
+        match (judged, of) {
+            (Ok(()), Incoming::Line(line)) if sets_the_clock(line) && !self.clock.now.names => {
+                self.clock.goes = Goes::Alone;
+            }
+            (Err(_), Incoming::Clock(_)) => return self.clock.is_refused(),
+            _ => {}
+        }
+        let line = line.to_string();
         let _ = self.tell(match (judged, of) {
             (Ok(()), Incoming::Line(_)) => Told::Took { at, after, line },
             (Ok(()), _) => Told::Heard { at, after, line },
@@ -629,6 +723,11 @@ impl Host for Stage<'_, '_, '_> {
                 reason: reason.to_string(),
             },
         });
+    }
+
+    fn lacks(&mut self, k: u64, line: &str) {
+        let (at, after, line) = (k, self.ticks, line.to_string());
+        let _ = self.tell(Told::Heard { at, after, line });
     }
 
     fn passes_by(&mut self, device: &str, message: &Message) {
@@ -715,6 +814,7 @@ impl Host for Stage<'_, '_, '_> {
         match project {
             Ok(project) => {
                 let text = project.text().to_string();
+                self.clock.is_for(&text);
                 let missing = missing_files(&project, self.performance.size, &mut self.disk);
                 self.coming = Some((project, confirm, missing));
                 Some(New { text, confirm })
@@ -736,9 +836,11 @@ impl Host for Stage<'_, '_, '_> {
         if self.disk.has_unreadable() {
             missing = missing_files(&project, self.performance.size, &mut self.disk);
         }
-        if !matches!(change, Change::Swapped { .. }) {
+        let is_swapped = matches!(change, Change::Swapped { .. });
+        if !is_swapped {
             self.disk.stays();
         }
+        self.clock.is_decided(is_swapped);
         let findings = all_placed(&project, findings, &missing);
         let reason = match change {
             Change::Swapped { after } => {

@@ -20,7 +20,7 @@ use crate::module::Modules;
 use crate::part::FAULT;
 use crate::port::{Owner, TYPE_AT_A_PORT};
 use crate::read::Tree;
-use crate::scope::{Declared, Dimensions, Role, Scoped, resolve_with};
+use crate::scope::{Declared, Dimensions, Role, Scoped, Stays, resolve_with, stays};
 
 /// How many expressions the checker looks at to see where one compared value is made.
 const FOLLOWED: usize = 1000;
@@ -186,7 +186,7 @@ fn look(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Checked {
     }
     Checked {
         findings: first.findings,
-        seen: Some(first.held),
+        seen: Some(first.seen.unwrap_or(first.held)),
         typed: Typed {
             sums_of_anything: first.typed.sums_of_anything,
             ..second.typed
@@ -673,12 +673,26 @@ impl Checker<'_, '_> {
         types
     }
 
+    /// What may stand from tick to tick.
+    fn what_stays(&self) -> Stays {
+        let over_texels = self.lifts.iter().copied();
+        let over_texels = over_texels.filter(|&id| self.types.has_sides(self.typ(id)));
+        let in_a_zone = self.zone_reads.iter().map(|&(node, _)| node);
+        stays(self.scoped, &over_texels.collect(), &in_a_zone.collect())
+    }
+
     /// What the engine takes from the checker, once the outputs have these types.
     fn checked(mut self, outputs: &[Option<Declared>]) -> Checked {
-        let (held, held_on_the_gpu) = match self.scoped.versions {
-            true => self.held_types(),
+        let (held, mut lies_there) = match self.scoped.versions {
+            true => (self.held_types(), self.what_lies_there()),
             false => Default::default(),
         };
+        // The model looks once, and so a swap has to know what the first look says of the types.
+        let mut seen = None;
+        if let (Some(before), true) = (&mut self.before, self.scoped.versions) {
+            seen = Some(before.held_types());
+            lies_there = lies_there.agreeing_with(before.what_lies_there());
+        }
         let variables = match self.scoped.versions {
             true => self.variables_written(),
             false => HashMap::new(),
@@ -686,6 +700,7 @@ impl Checker<'_, '_> {
         let findings = self.findings();
         let types = &self.scoped.types;
         let element = |of: &Option<Declared>| of.clone().filter(|of| of.can_be_sent(types));
+        let stays = self.what_stays();
         Checked {
             findings,
             unstated: self.unstated,
@@ -707,16 +722,17 @@ impl Checker<'_, '_> {
                 filled: self.filled(),
                 outside: self.types_outside(),
                 drawn: self.kinds_drawn(),
+                stays,
             },
             elements: outputs.iter().map(element).collect(),
             held,
-            held_on_the_gpu,
+            lies_there,
             variables,
             zone_reads: std::mem::take(&mut self.zone_reads),
             never_ending: std::mem::take(&mut self.sequences.never_ending),
             staying: std::mem::take(&mut self.sequences.staying),
             with_values: std::mem::take(&mut self.sequences.with_values),
-            seen: None,
+            seen,
         }
     }
 }

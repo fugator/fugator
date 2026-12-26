@@ -8,7 +8,7 @@
 use super::cells::Key;
 use super::instances::Context;
 use super::{Walk, over, put};
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Mask};
 use crate::island::SECOND;
 use crate::op::Op;
 use crate::time::{self, LONG, Moment, RATE, Timed};
@@ -52,7 +52,7 @@ impl Walk<'_, '_, '_> {
         &self,
         (instance, id): Key,
         moment: Moment,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let data = match moment {
             Moment::Now => Data::ShowTime(vec![self.turn.clock.time(self.turn.k); active.len()]),
@@ -81,12 +81,7 @@ impl Walk<'_, '_, '_> {
         }
     }
 
-    pub(super) fn compute_timed(
-        &self,
-        (instance, id): Key,
-        timed: Timed,
-        active: Vec<bool>,
-    ) -> Column {
+    pub(super) fn compute_timed(&self, (instance, id): Key, timed: Timed, active: Mask) -> Column {
         let args = self.arguments(id).iter();
         let args: Vec<&Data> = args.map(|&k| &self.computed((instance, k)).data).collect();
         Column::new(apply(timed, &args, &active), active)

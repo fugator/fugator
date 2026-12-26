@@ -3,16 +3,15 @@
 //!
 //! Each is a whole number (TIME-21): a `WallTime` the microseconds since 1970-01-01, 0:00 UTC, a `Date` the
 //! days since then, a `TimeOfDay` the microseconds since 0:00. Which day and which time of day a point of
-//! the wall clock is, only a time zone says ([`Zone`], TIME-23). The engine has no table of the zones of the
-//! world: it knows those that the clocks of never change, as a line of a script names them.
+//! the wall clock is, only a time zone says ([`Zone`], TIME-23).
 
 use std::collections::HashSet;
-use std::sync::Arc;
 
 use crate::island::SECOND;
 use crate::leaf::{self, Kind};
 use crate::scope::Declared;
 use crate::time::{self, LONG};
+use crate::zone::{self, Zone};
 use crate::{UNICODE, unicode};
 
 /// The reason to stop where a tick reads the wall clock or its time zone and nothing has set them (box
@@ -20,8 +19,8 @@ use crate::{UNICODE, unicode};
 pub(crate) const NO_CLOCK: &str = "wall-clock";
 
 /// The microseconds of a second and of a day.
-const MICROS: i64 = 1_000_000;
-const DAY: i64 = 86_400 * MICROS;
+pub(crate) const MICROS: i64 = 1_000_000;
+pub(crate) const DAY: i64 = 86_400 * MICROS;
 
 /// The units of show time in a microsecond.
 const MICRO: i128 = SECOND / MICROS as i128;
@@ -152,80 +151,6 @@ impl Field {
     }
 }
 
-/// The time zone of a computer, as far as the engine knows one: how many seconds it is ahead of UTC.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Zone {
-    /// Until the first change.
-    ahead: i64,
-    /// From which point on it is how many seconds ahead, in the order of time.
-    changes: Arc<[(i64, i64)]>,
-}
-
-impl Zone {
-    pub(crate) fn fixed(ahead: i64) -> Zone {
-        Zone {
-            ahead,
-            changes: Arc::default(),
-        }
-    }
-
-    pub(crate) fn utc() -> Zone {
-        Zone::fixed(0)
-    }
-
-    /// One that at each of these points is from then on so many seconds ahead, before the first as at the first; none
-    /// where it would be two at one point.
-    fn changing(mut points: Vec<(i64, i64)>) -> Option<Zone> {
-        points.sort_unstable();
-        points.dedup();
-        let is_one = points.windows(2).all(|two| two[0].0 < two[1].0);
-        let &[(_, ahead), ref changes @ ..] = &points[..] else {
-            return None;
-        };
-        is_one.then(|| Zone {
-            ahead,
-            changes: changes.into(),
-        })
-    }
-
-    /// How many seconds it is ahead of UTC at this point.
-    fn ahead_at(&self, micros: i128) -> i64 {
-        let before = |&(from, _): &(i64, i64)| i128::from(from) <= micros;
-        let last = self.changes.partition_point(before).checked_sub(1);
-        last.map_or(self.ahead, |last| self.changes[last].1)
-    }
-
-    /// The day and the time of day of a point of the wall clock there (TIME-23).
-    pub(crate) fn local(&self, micros: i64) -> (i64, i64) {
-        let micros = i128::from(micros);
-        let shown = micros + i128::from(self.ahead_at(micros) * MICROS);
-        let day = i128::from(DAY);
-        let part = |of: i128| i64::try_from(of).expect("a day and a time in it are smaller");
-        (part(shown.div_euclid(day)), part(shown.rem_euclid(day)))
-    }
-
-    /// The point at which the wall clock shows this day and this time of day there (TIME-33): the first of two, and
-    /// where the clocks jump over it, the point at which they do (TIME-34). None where no `WallTime` reaches so far.
-    pub(crate) fn moment(&self, day: i64, time: i64) -> Option<i64> {
-        let shown = i128::from(day) * i128::from(DAY) + i128::from(time);
-        let all = [self.ahead]
-            .into_iter()
-            .chain(self.changes.iter().map(|of| of.1));
-        let points = all.map(|ahead| (shown - i128::from(ahead * MICROS), ahead));
-        let shows_it = points.filter(|&(at, ahead)| self.ahead_at(at) == ahead);
-        let jumps = || {
-            let over = |&&(from, ahead): &&(i64, i64)| {
-                i128::from(from) + i128::from(ahead * MICROS) > shown
-            };
-            self.changes.iter().find(over).map(|&(from, _)| from)
-        };
-        match shows_it.map(|(at, _)| at).min() {
-            Some(at) => i64::try_from(at).ok(),
-            None => jumps(),
-        }
-    }
-}
-
 /// How the wall clock is set: from this time of the show on, at which it stands on this point, and the time
 /// zone.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -236,27 +161,11 @@ pub(crate) struct Setting {
 }
 
 impl Setting {
-    /// A clock that stands from this time of the show on on the point that a text names, in the time zone that stands
-    /// there, else in UTC, and behind commas the points at which that one changes, each with what it is from then on;
-    /// none where the text names no point, or a change without its zone.
-    pub(crate) fn written(text: &str, from: i128) -> Option<Setting> {
-        let mut points = text.split(',').map(|point| told(point.trim()));
-        let first = points.next()??;
-        let micros = first.point(&Zone::utc())?;
-        let ahead = match first {
-            Told::Point(_, Some(ahead)) => ahead,
-            _ => 0,
-        };
-        let changes = points.map(|told| match told? {
-            Told::Point(micros, Some(ahead)) => Some((micros, ahead)),
-            _ => None,
-        });
-        let all = [Some((micros, ahead))].into_iter().chain(changes);
-        Some(Setting {
-            from,
-            micros,
-            zone: Zone::changing(all.collect::<Option<_>>()?)?,
-        })
+    /// A clock that stands from this time of the show on on the point that a line of a script names, in the zone that
+    /// stands there; none where it names none.
+    pub(crate) fn written(line: &str, from: i128) -> Option<Setting> {
+        let (micros, zone) = Zone::read(line)?;
+        Some(Setting { from, micros, zone })
     }
 
     /// Whether the clock goes on for as long as a show can last, before it comes to a point that no `WallTime` is.
@@ -347,7 +256,7 @@ pub(crate) fn is_between(c: i64, a: i64, b: i64) -> bool {
 
 /// The days from 1970-01-01 to this one: 365 for each year, and one more for each leap year. A year that
 /// begins in March ends with the leap day.
-fn days_of(year: i64, month: i64, day: i64) -> i64 {
+pub(crate) fn days_of(year: i64, month: i64, day: i64) -> i64 {
     let (y, m) = match month < 3 {
         true => (year - 1, month + 9),
         false => (year, month - 3),
@@ -448,7 +357,7 @@ fn any_time_written(text: &str) -> Option<i64> {
 /// What a text or a number from outside tells of a point of the wall clock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Told {
-    /// The point, and how many seconds the zone is ahead of UTC that stands in the text, where one does.
+    /// The point, and how many seconds the clocks are ahead of UTC that the text speaks of, where it says so.
     Point(i64, Option<i64>),
     /// The day and the time of day that the clock of the computer shows at it.
     Shown(i64, i64),
@@ -589,32 +498,45 @@ pub(crate) fn shown(of: Civil, value: i64) -> String {
         Civil::Date => text_of_a_day(value),
         Civil::TimeOfDay => time(value),
         Civil::WallTime => {
-            let (day, of_day) = Zone::utc().local(value);
+            let (day, of_day) = zone::UTC.local(value);
             format!("{}T{}Z", text_of_a_day(day), time(of_day))
         }
     }
 }
 
-/// How a program names a point on a computer in this time zone: the day and the time that the clock shows there, how
-/// many seconds later it is where the clock shows them twice (TIME-34), and the fraction of the second behind them, which
-/// a `Float` holds to well below a microsecond (TIME-31, TIME-33). None where the day is none that a leaf writes
-/// (TIME-28).
+/// A point as a text from outside names it that says how far the clocks are ahead of UTC which show this day and this
+/// time of day (TIME-41).
+pub(crate) fn written_ahead(day: i64, time: i64, ahead: i64) -> String {
+    let [hour, minute, second] = clock(time);
+    let mut text = format!("{}T{hour:02}:{minute:02}", text_of_a_day(day));
+    match time % MICROS {
+        0 if second == 0 => {}
+        0 => text += &format!(":{second:02}"),
+        behind => text += &format!(":{second:02}.{behind:06}"),
+    }
+    let sign = if ahead < 0 { '-' } else { '+' };
+    let [hours, minutes, _] = clock(ahead.abs() * MICROS);
+    format!("{text}{sign}{hours:02}:{minutes:02}")
+}
+
+/// How a program names a point on a computer in this time zone: the day and the time that the clock shows there, and
+/// behind them how much later the point is than the first at which it does (TIME-34) and the fraction of the second,
+/// each of which a `Float` holds to well below a microsecond (TIME-31, TIME-33). None where the day is none that a
+/// leaf writes (TIME-28).
 pub(crate) fn call(micros: i64, zone: &Zone) -> Option<String> {
     let (day, time) = zone.local(micros);
     let written = text_of_a_day(day);
     if day_written(&written) != Some(day) {
         return None;
     }
-    let behind = micros.checked_sub(zone.moment(day, time - time % MICROS)?)?;
     let mut point = format!("(wall-time {written} {})", text_of_a_time(time));
-    match behind / MICROS {
-        0 => {}
-        later => point = format!("(+ {point} (seconds {later}.0))"),
+    let later = micros - zone.moment(day, time - time % MICROS)?;
+    let (later, behind) = (later.div_euclid(MICROS), later.rem_euclid(MICROS));
+    if later != 0 {
+        point = format!("(+ {point} (seconds {later}.0))");
     }
-    match behind % MICROS {
-        0 => {}
-        later if later < 0 => return None,
-        later => point = format!("(+ {point} (seconds 0.{later:06}))"),
+    if behind != 0 {
+        point = format!("(+ {point} (seconds 0.{behind:06}))");
     }
     Some(point)
 }
@@ -861,13 +783,13 @@ mod tests {
     #[test]
     fn what_is_written_is_read() {
         for days in (0..60_000).step_by(37) {
-            let text = text(Civil::Date, days, &Zone::utc());
+            let text = text(Civil::Date, days, &zone::UTC);
             assert_eq!(day_written(&text), Some(days), "{text}");
-            assert_eq!(parsed(Civil::Date, &text, &Zone::utc()), Some(days));
+            assert_eq!(parsed(Civil::Date, &text, &zone::UTC), Some(days));
         }
         for seconds in (0..86_400).step_by(61) {
             let time = seconds * MICROS;
-            let text = text(Civil::TimeOfDay, time, &Zone::utc());
+            let text = text(Civil::TimeOfDay, time, &zone::UTC);
             assert_eq!(time_written(&text), Some(time), "{text}");
             assert_eq!(time_written(&text[..5]), Some(time - time % (60 * MICROS)));
         }
@@ -878,8 +800,7 @@ mod tests {
                 assert_eq!(told(&text), Some(Told::Shown(day, time)), "{text}");
                 assert_eq!(zone.moment(day, time), Some(micros));
                 let shown = shown(Civil::WallTime, micros);
-                let own = Some(0);
-                assert_eq!(told(&shown), Some(Told::Point(micros, own)), "{shown}");
+                assert_eq!(told(&shown), Some(Told::Point(micros, Some(0))), "{shown}");
             }
         }
     }

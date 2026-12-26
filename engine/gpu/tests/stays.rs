@@ -71,8 +71,7 @@ const STAY: &[&str] = &[
     "(* r (/ 1.0 (- h 3.0)))",
 ];
 
-/// Two bodies, the second one swapped in for two ticks (kern.md section 8). A cell with a raster would stop
-/// the swap (`gpu-state`).
+/// Two bodies, the second one swapped in for two ticks (kern.md section 8).
 const SWAPPED: &[[&str; 2]] = &[
     ["(+ r 1.0)", "(- r 1.0)"],
     [
@@ -87,6 +86,23 @@ const SWAPPED: &[[&str; 2]] = &[
     [
         "(for-each [i (range 5)] (+ r (float i)))",
         "(for-each [i (range 2)] (- r (float i)))",
+    ],
+    // A raster in a cell goes along, by its name or by its content (SWAP-60), and into other kernels.
+    [
+        "(let [s (+ (* 0.5 (prev s r)) r)] s)",
+        "(let [s (+ (* 0.5 (prev s r)) r)] (* 3.0 s))",
+    ],
+    [
+        "(let [s (+ (* 0.5 (prev s r)) r)] s)",
+        "(let [u (+ (* 0.5 (prev u r)) r)] (+ u (sum u)))",
+    ],
+    [
+        "(for-each [i (range 3)] (let [s (+ (prev s r) (float i))] s))",
+        "(for-each [i (range 4)] (let [u (+ (prev u r) (float i))] (- u r)))",
+    ],
+    [
+        "(let [m (readback (mean r :else 0.0) 1.0 :delay 3)] (+ r m))",
+        "(let [m (readback (mean r :else 0.0) 1.0 :delay 2)] (* r m))",
     ],
 ];
 

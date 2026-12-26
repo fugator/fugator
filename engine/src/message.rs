@@ -3,7 +3,7 @@
 //! run goes on with the value, and the recording holds the line, so that a rehearsal of it gives the same (ZS-10).
 
 use crate::Value;
-use crate::civil::{self, Civil, Told, Zone};
+use crate::civil::{self, Civil, Told};
 use crate::device::{Declaration, Ports};
 use crate::leaf::string_of;
 use crate::module::{self, Modules};
@@ -13,6 +13,7 @@ use crate::scope::{Declared, Defined, Parts, Scoped};
 use crate::session::Version;
 use crate::shown::shown_value;
 use crate::unicode::normal;
+use crate::zone::{self, Zone};
 
 /// The names of the library that a line writes a value with, beside those of the days of the week.
 pub(crate) const WORDS: [&str; 9] = [
@@ -257,7 +258,7 @@ enum Left {
 struct Arguments<'a> {
     scoped: &'a Scoped,
     /// The one of the computer, where a line has said it.
-    zone: Zone,
+    zone: &'a Zone,
     has_a_zone: bool,
     /// One of them names a point of the wall clock that nobody knows without it.
     needs_a_zone: bool,
@@ -266,12 +267,12 @@ struct Arguments<'a> {
 }
 
 impl<'a> Arguments<'a> {
-    fn of(scoped: &'a Scoped, zone: Option<&Zone>, left: &'a [Argument]) -> Arguments<'a> {
+    fn of(scoped: &'a Scoped, zone: Option<&'a Zone>, left: &'a [Argument]) -> Arguments<'a> {
         Arguments {
             scoped,
             has_a_zone: zone.is_some(),
             needs_a_zone: false,
-            zone: zone.cloned().unwrap_or(Zone::utc()),
+            zone: zone.unwrap_or(&zone::UTC),
             left,
         }
     }
@@ -368,7 +369,7 @@ impl<'a> Arguments<'a> {
                 let count = match of {
                     Civil::WallTime => self.point(argument),
                     Civil::Date | Civil::TimeOfDay => match argument {
-                        Argument::Text(text) => civil::parsed(*of, text, &Zone::utc()),
+                        Argument::Text(text) => civil::parsed(*of, text, &zone::UTC),
                         _ => None,
                     },
                 };
@@ -391,7 +392,7 @@ impl<'a> Arguments<'a> {
             _ => return None,
         };
         self.needs_a_zone |= !self.has_a_zone && matches!(told, Told::Shown(..));
-        told.point(&self.zone)
+        told.point(self.zone)
     }
 }
 

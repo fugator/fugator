@@ -60,10 +60,12 @@ fn part(text: &str, part: Range<usize>, all: &mut Graph) -> Result<(), Failure> 
     let mut builder = Builder::new(&text, &tree, &meanings);
     builder.sheet();
     builder.look_back();
+    builder.lie_with_others();
     let Graph { nodes, wires } = builder.graph;
     let count = all.nodes.len();
     all.nodes.extend(nodes.into_iter().map(|mut node| {
         node.parent = node.parent.map(|parent| parent + count);
+        node.with = node.with.map(|with| with + count);
         node.inner.iter_mut().for_each(|inner| *inner += count);
         node
     }));
@@ -88,6 +90,7 @@ fn node(kind: Kind, title: &str, range: Range<usize>) -> Node {
         region: false,
         title: title.to_string(),
         names: Vec::new(),
+        with: None,
         inputs: Vec::new(),
         lines: Vec::new(),
         gives: true,
@@ -348,6 +351,32 @@ impl<'t, 'a> Builder<'t, 'a> {
             end = pin;
         }
         Some(end)
+    }
+
+    /// Finds at last for each node without a name the innermost one of its region in whose text it stands.
+    fn lie_with_others(&mut self) {
+        let nodes = &self.graph.nodes;
+        let mut with: Vec<Option<usize>> = nodes.iter().map(|node| node.with).collect();
+        for region in nodes {
+            let mut stands: HashMap<&[usize], usize> = HashMap::new();
+            for &k in &region.inner {
+                stands.entry(&nodes[k].place).or_insert(k);
+            }
+            for &k in region.inner.iter().filter(|&&k| nodes[k].names.is_empty()) {
+                let place = &nodes[k].place;
+                let mut around = (1..place.len()).rev();
+                let around = around.find_map(|long| stands.get(&place[..long]).copied());
+                // The binding it stands in may itself stand in that one.
+                let is_nearer = |&around: &usize| match nodes[k].with {
+                    Some(named) => !nodes[named].place.starts_with(&nodes[around].place),
+                    None => true,
+                };
+                with[k] = around.filter(is_nearer).or(with[k]);
+            }
+        }
+        for (node, with) in self.graph.nodes.iter_mut().zip(with) {
+            node.with = with.filter(|_| node.names.is_empty());
+        }
     }
 
     /// Draws the wires at last that look back at a name, and those to a name that comes only later.
@@ -800,6 +829,9 @@ impl<'t, 'a> Builder<'t, 'a> {
             if is_a_name {
                 self.bound.entry(name).or_insert((end, carries));
             }
+            if let End::Output(named) = end {
+                self.lies_with(named, count);
+            }
         }
         let Some((&last, before)) = children.get(2..).and_then(<[usize]>::split_last) else {
             return Gives::Hole;
@@ -808,6 +840,17 @@ impl<'t, 'a> Builder<'t, 'a> {
             self.unused(node, region);
         }
         self.expression(last, region)
+    }
+
+    /// What a binding made since there were so many nodes stands in the text of the node it names. An inner
+    /// binding has said so before.
+    fn lies_with(&mut self, named: usize, count: usize) {
+        let region = self.graph.nodes[named].parent;
+        for (k, node) in self.graph.nodes.iter_mut().enumerate().skip(count) {
+            if k != named && node.parent == region && node.names.is_empty() {
+                node.with.get_or_insert(named);
+            }
+        }
     }
 
     /// `prev` and `readback`: what the name had a tick ago, and before that a start value.

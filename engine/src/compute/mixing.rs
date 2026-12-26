@@ -285,7 +285,7 @@ impl Portions {
     fn that_move(mut self, left: &mut usize) -> Result<Portions, &'static str> {
         if let ([before, value], true) = (&mut self.all[..], self.of_a_smooth) {
             let there = are_the_same(&before.value, &value.value, left)?;
-            for (lane, there) in before.value.active.iter_mut().zip(there) {
+            for (lane, there) in before.value.lanes_mut().iter_mut().zip(there) {
                 *lane &= !there;
             }
         }
