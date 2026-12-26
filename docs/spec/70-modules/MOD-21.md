@@ -167,7 +167,17 @@ Und ein eigener `defop` verdeckt den Namen der Bibliothek, wie er ohne Vorsatz d
 (defop nichts [] -> Int 1)
 ```
 
-Auch der Prüfer hält die beiden auseinander, hier an ihren Parametern:
+Ebenso der Name eines Moduls des Programms neben einem `let`:
+
+```fuga clean value=5.0
+(use fx :as x)
+(let [glow 2.5] (+ glow (x/glow)))
+;; ---
+(module fx)
+(defop glow [] -> Float 2.5)
+```
+
+Der Prüfer hält einen eigenen Operator und den der Bibliothek auseinander, hier an ihren Parametern:
 
 ```fuga clean value=2
 (use core :as c)
