@@ -65,6 +65,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.values_there("E-GPU-17", ID, &typed, BTreeSet::new());
         self.rasters_there();
         self.lists_as_texels(following);
+        self.whatever_the_order(following);
     }
 
     /// E-TYP-09 where a GPU body keeps a time until the next tick, also in another value: in the cell of a `prev`, whose
