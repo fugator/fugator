@@ -1080,8 +1080,8 @@ def comes_again(p, side):
     """Does the way to this place lead so often through one defop or method that hands on functions to itself that they
     came to each of its parameters before? A round brings one from one parameter to another, or a new one to the first."""
     hands, calls = handing_on(side.facts), [i for i, step in enumerate(p) if step == AT and written(p[:i]) in handing_on(side.facts)]
-    into = [next(f.path for f in functions(side.facts) if f.items[0].text != 'fn' and lies_in(p[i + 1:], f.path)) for i in calls]
-    return any(into.count(form) > hands.count(written(p[:i])) + 1 for i, form in zip(calls, into))
+    into = [next(f.path for f in operators_written(side.facts) if lies_in(p[i + 1:], f.path)) for i in calls]
+    return any(into[:k].count(form) > hands.count(written(p[:i])) for k, (i, form) in enumerate(zip(calls, into)))
 
 
 def handing_on(facts):
