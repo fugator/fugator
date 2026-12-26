@@ -34,9 +34,9 @@ Kommt das Loch nicht zum Zug, gilt der Wert:
 Ist er dann Unendlich oder NaN, bleibt der Kanal bei seinem letzten Wert ([[DEVICE-99]]); ohne Loch wäre er ein Fehler ([[FALLBACK-15]]):
 
 ```pycon
->>> islands = run_until('(DmxOut b :universe 1 :in [(l Color :at 1 :fallback [:hold 2.0 (value (if true (rgb (/ 1.0 0.0) 1.0 0.0) _))])])\n(output b.l (rgb 1.0 0.0 1.0))', 1)
+>>> islands = run_until('(DmxOut b :universe 1 :in [(l Color :at 1 :fallback [:hold 2.0 (value (if true (rgb (/ 1.0 0.0) 1.0 0.0) _))])])\n(output b.l (rgb 1.0 0.0 0.0))', 1)
 >>> channels(islands, 'b', SECOND)[:3], channels(islands, 'b', SECOND * 2)[:3]
-([255, 0, 255], [255, 255, 0])
+([255, 0, 0], [255, 255, 0])
 ```
 
 `check` nennt es unter dem, was noch fehlt:
