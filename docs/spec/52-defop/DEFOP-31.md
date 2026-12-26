@@ -349,7 +349,7 @@ def expressions_in_chain(node):
     out = list(value)
     for e in node.items[1 + len(value):]:
         head = e.items[0].text if is_call(e) else None
-        out += ([e] if head is None else [] if head in BINDING else expressions_in_cond(e) if head == 'cond'
+        out += ([e] if head is None else [] if head in (*BINDING, *DEFINITIONS) else expressions_in_cond(e) if head == 'cond'
                 else expressions_in_chain(e) if head == '|>' else e.items[1:])
     return tuple(out)
 

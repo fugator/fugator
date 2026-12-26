@@ -28,6 +28,19 @@ Ebenso ein `let` und der Kopf einer Umschreibung wie `when`:
 (|> true (when (nothing)))
 ```
 
+Auch keine Definition. Sie gilt dort nicht, und was in ihr steht, liest der Prüfer nicht ([[FIND-10]]):
+
+```fuga finding=E-FORM-03@2
+(let [x 1.0]
+  (|> x (defop f [(y Float)] -> Float (not y))))
+```
+
+```fuga finding=E-FORM-03@2
+(defop g [(x (Texture Float))] -> Float
+  (|> 1.0 (defnative f [(y Float)] -> Float :crate "a" :symbol "f")))
+1
+```
+
 Bindet ein `let` den Namen `when`, ist er dort keine Form mehr ([[LET-11]]), und das Glied ist ein Aufruf seines Werts; der Wert ist 2:
 
 ```fuga clean value=2
