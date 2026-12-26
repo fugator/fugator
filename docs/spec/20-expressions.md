@@ -559,7 +559,7 @@ Was unter dem unbekannten Kopf steht, ist für den Prüfer kein Name. In den Pro
   p)
 ```
 
-Der bloße Name eines Operators, den das Modell kennt, steht für einen `fn` ([[FN-05]]). An einem Namen, den es nicht kennt, hält es auch dort an, und an dem einer Form nach [[NR-247]]:
+Der bloße Name eines Operators, den das Modell kennt, steht für einen `fn` ([[FN-05]]). An einem Namen, den es nicht kennt, hält es auch dort an, und an dem einer Form nach [[NR-248]]:
 
 ```fuga clean open=library
 (let [f no-such-op] 1)

@@ -837,7 +837,7 @@ def fits_nowhere(node, t):
     if numbers_right(name):
         return t.var(node.line)
     if given(name) and not capital(name):
-        leave_open(t.facts, 'NR-247', f'{node.text} in Zeile {node.line}')
+        leave_open(t.facts, 'NR-248', f'{node.text} in Zeile {node.line}')
         return t.hole(node)
     return None
 
@@ -853,7 +853,7 @@ UNBOUND_STATE.append(with_state)
 
 ![[LIB-63]]
 
-![[NR-247]]
+![[NR-248]]
 
 ## Records und Enums der Bibliothek
 
