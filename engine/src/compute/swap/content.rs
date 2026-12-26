@@ -221,7 +221,7 @@ impl Swap<'_, '_> {
                 let at = (from, node);
                 let held = self.held_by(light.lying, at, &taken);
                 if held.lanes_at(at).contains(&true) || self.looking.contains(&at) {
-                    self.takes_a_form(&pair, [node, there.expression], &held, &taken)?;
+                    self.takes_a_form(&pair, [node, there.expression], &held, Some(&taken))?;
                     self.to.join_at(to, &before);
                 }
             }
@@ -329,6 +329,13 @@ impl Swap<'_, '_> {
             true => Ok(instance),
             false => Err(OTHER_LANES),
         }
+    }
+
+    /// The instances of the old version whose lanes are the elements around this one, from inside out, itself included.
+    pub(super) fn loops_around(&mut self, instance: usize) -> Vec<usize> {
+        let way = self.way_from_outside(instance).into_iter().rev();
+        let loops = way.filter(|&(_, _, into)| into == Into::Element);
+        loops.map(|(instance, ..)| instance).collect()
     }
 
     /// The instances of the old version on the way to this one and it itself, from outside in, each with the node that

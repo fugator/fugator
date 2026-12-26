@@ -23,8 +23,9 @@
 //! - [`FAULT`]: the model does not do what the rules say. It tells modules apart by their numbers in the
 //!   block; to it the name of an operator is bound in its own body; what a `|>` writes into a step stands before that
 //!   (STEP-34); a cell whose type is a type variable is one of the logic to it, also where a raster lies there
-//!   (SWAP-58, #848), and so is a value on the GPU in a `fill`; and it does not see that what a call hands to a parameter
-//!   comes back through a `readback` (SWAP-59, #857). What only decides whether something may be lost is a reason to stop
+//!   (SWAP-58, #848), and so is a value on the GPU in a `fill`; it does not see that what a call hands to a parameter
+//!   comes back through a `readback` (SWAP-59); and where the value of an `every-when` goes by its content, it leaves
+//!   behind what that has seen (SWAP-60; all #857). What only decides whether something may be lost is a reason to stop
 //!   only without a word that confirms the swap ([`Firm::Disputed`]).
 
 mod alike;
@@ -93,6 +94,13 @@ pub(crate) struct Carried {
     /// The model does not know whether something is lost: without a word that confirms the swap it stops
     /// ([`GPU_STATE`]).
     pub(crate) untold: Option<&'static str>,
+}
+
+/// Where an `every-when` goes.
+struct Goes {
+    to: Key,
+    /// The lanes in which another one has gone there, where it goes by its content; none where it goes by its form.
+    taken: Option<Vec<bool>>,
 }
 
 /// An island in both versions.
@@ -198,8 +206,8 @@ struct Swap<'v, 'c> {
     later: Vec<[Key; 2]>,
     /// The `every-when` of the old version that have seen an entry of their context.
     looking: BTreeSet<Key>,
-    /// Where an `every-when` goes, each time with the lanes in which another one has gone there.
-    slower: HashMap<Key, Vec<(Key, Vec<bool>)>>,
+    /// Where an `every-when` goes.
+    slower: HashMap<Key, Vec<Goes>>,
     /// The lanes in which the cell of a name goes anywhere.
     went: HashMap<Key, Vec<bool>>,
     /// The sequence in which each step of the old version stands.
@@ -844,7 +852,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         let from = pair.instances[OLD];
         for (node, column) in self.forms_with_state(from) {
             let goes_on = match self.form(found, node)? {
-                Some(other) => self.takes_a_form(pair, [node, other], self.from, &[])?,
+                Some(other) => self.takes_a_form(pair, [node, other], self.from, None)?,
                 None => false,
             };
             if !goes_on {
@@ -896,14 +904,14 @@ impl<'v, 'c> Swap<'v, 'c> {
         out
     }
 
-    /// The state of this form of the old version, as it stands in these cells, goes to that one of the new version, but for
-    /// the lanes in which that is taken; not where it begins anew there.
+    /// The state of this form of the old version, as it stands in these cells, goes to that one of the new version, by its
+    /// content where the lanes are named in which that is taken; not where it begins anew there.
     fn takes_a_form(
         &mut self,
         pair: &Pair,
         [node, other]: [usize; 2],
         cells: &Cells,
-        taken: &[bool],
+        taken: Option<&[bool]>,
     ) -> Result<bool, &'static str> {
         let [from, to] = pair.instances;
         let [here, there] = self.versions.each_ref().map(|of| of.side.scoped);
@@ -978,7 +986,10 @@ impl<'v, 'c> Swap<'v, 'c> {
         }
         if self.looking.contains(&key) || matches!(here.roles[node], Role::EveryWhen { .. }) {
             let goes = self.slower.entry(key).or_default();
-            goes.push((at, taken.to_vec()));
+            goes.push(Goes {
+                to: at,
+                taken: taken.map(<[bool]>::to_vec),
+            });
         }
         Ok(true)
     }
@@ -1420,23 +1431,58 @@ impl<'v, 'c> Swap<'v, 'c> {
             })
     }
 
-    /// What each `every-when` has seen of the entries of its context goes with both (ENTER-13).
+    /// What each `every-when` has seen of the entries of its context goes with both (ENTER-13). Where one of them finds no
+    /// place, its own state is lost, too.
+    ///
+    /// To the model it stays behind where an `every-when` goes by its content, and is state of the logic as soon as the
+    /// value it belongs to is gone: then it goes nowhere by its content, and the model does not lose it without a word
+    /// that confirms the swap. By the rules it has gone with the value (SWAP-58, #857).
     fn entries(&mut self) {
-        for (&(context, every), seen) in &self.from.seen {
-            // Where one of them finds no place, its own state is lost, too.
-            let Some(&context) = self.contexts.get(&context) else {
+        let from = self.from;
+        for (&(context, every), seen) in &from.seen {
+            let is_behind = self.left_behind([context, every], seen);
+            let context = self.contexts.get(&context).copied();
+            let goes = self.slower.get(&every).map_or(&[][..], |goes| goes);
+            let goes_by_its_form = goes.iter().any(|goes| goes.taken.is_none());
+            if is_behind.contains(&true) && (context.is_none() || !goes_by_its_form) {
+                self.lost = self.lost.max(Firm::Disputed);
+            }
+            let Some(context) = context else {
                 continue;
             };
-            for (every, taken) in self.slower.get(&every).into_iter().flatten() {
-                let to = self.to.seen.entry((context, *every));
+            for Goes { to, taken } in goes {
+                let to = self.to.seen.entry((context, *to));
                 let to = to.or_insert_with(|| vec![None; seen.len()]);
                 for (lane, (to, ran)) in to.iter_mut().zip(seen).enumerate() {
-                    if taken.get(lane) != Some(&true) {
+                    let stays =
+                        |taken: &Vec<bool>| taken.get(lane) == Some(&true) || is_behind[lane];
+                    if !taken.as_ref().is_some_and(stays) {
                         *to = ran.or(*to);
                     }
                 }
             }
         }
+    }
+
+    /// The lanes in which an `every-when` has seen a context while its value is not there, or is another element's: an
+    /// earlier swap brought the value to another place by its content.
+    fn left_behind(&mut self, [context, every]: [Key; 2], seen: &[Option<u64>]) -> Vec<bool> {
+        let from = self.from;
+        let value = from.values.get(&every);
+        let loops = match context {
+            OUTERMOST => Vec::new(),
+            _ => {
+                let [of, with] = [context, every].map(|(at, _)| self.loops_around(at));
+                of.into_iter().zip(with).collect()
+            }
+        };
+        let is_with_it = |lane: usize| {
+            let is_there = value.is_some_and(|value| value.active.get(lane) == Some(&true));
+            is_there && from.are_the_same_elements(&loops, lane)
+        };
+        let lanes = seen.iter().enumerate();
+        let behind = lanes.map(|(lane, ran)| ran.is_some() && !is_with_it(lane));
+        behind.collect()
     }
 
     /// What the bits of later cases of a `cond` in the new version come to, for a `cond` keeps none (COND-03): the old
@@ -1543,6 +1589,26 @@ impl Cells {
             }
         }
         false
+    }
+
+    /// Whether this lane is the same element in both of each pair of loops, from inside out.
+    fn are_the_same_elements(&self, loops: &[(usize, usize)], lane: usize) -> bool {
+        let element =
+            |instance: usize, lane: usize| self.elements.get(&instance)?.get(lane)?.as_ref();
+        let (mut one, mut other) = (lane, lane);
+        loops.iter().all(|&(a, b)| {
+            // What is around the same lane of the same loop is the same.
+            if (a, one) == (b, other) {
+                return true;
+            }
+            match (element(a, one), element(b, other)) {
+                (Some(a), Some(b)) => {
+                    (one, other) = (a.around, b.around);
+                    (&a.key, a.rank) == (&b.key, b.rank)
+                }
+                _ => false,
+            }
+        })
     }
 
     /// Whether it is an instance of the body of a `for-each` that has elements, not only such that a swap gave it.

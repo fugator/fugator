@@ -12,7 +12,6 @@ depth #754
 sizes that differ in a tick #754
 island-rasters #773
 native operator #755
-a value on the GPU found by its content in another loop #847
 hint for a swap #827
 a hold-when at a swap #827
 states #812

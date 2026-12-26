@@ -188,6 +188,8 @@ a loss, but for what a form without state and without `(entered?)` remembers (SW
 name goes away, it goes to the cell with the same expression, if each version has just one (SWAP-60, SWAP-61), but not
 into a step that a sequence comes to only later, as that begins anew (STEP-37). A cell there whose type changes begins
 anew (SWAP-63), and so does a pool that goes to the CPU (SWAP-65). A `readback` takes along what it still waits for.
+Where the new version writes another size for a raster in a start value, a `prev` reads the one in the cell in that size,
+converted when it reads it (SWAP-64; `src/compute/resized.rs`).
 
 **Rasters.** The engine computes the texels each from its place `p` (RASTER-09 to RASTER-11), some at a
 time, so that a large raster takes no more memory than its texels. An operator, a name of the library over
@@ -431,9 +433,6 @@ the devices say themselves which one it is, as `device`. The reasons are:
   `TouchPoint`;
 - `states` (#812), `timeline` (#813), `lettering` (#828), and `stereo` and `sound-types` (#829): the forms of
   `94-states` and `95-timeline`, the names of `96-lettering`, a `Stereo` and what else `97-stereo` brings;
-- `a raster that gets another size with a swap` and `a value on the GPU found by its content in another loop` (#847): the
-  new version gives a raster in a cell another size, or the engine does not see that it stays as it was (SWAP-64); and
-  the content of a cell leads into a `for-each` that the swap did not find for the one around it (SWAP-60);
 - `hint for a swap` (#827): what a `Moved` or a `Keep` tells a swap (SWAP-35 to SWAP-52, SWAP-56, SWAP-67);
 - `a hold-when at a swap` (#827): a swap that puts one `hold-when` or `try` with `:hold` around another, or takes it
   away (SWAP-53);
@@ -447,8 +446,10 @@ the devices say themselves which one it is, as `device`. The reasons are:
   program or another name, or takes over the cell of an operator whose type variable stands for another type now
   (SWAP-11, #837), or for a raster, which the model takes for state of the logic (SWAP-58, SWAP-59, #848); where a
   `readback` reads a name after a swap and its own expression before it, or the other way round, and what it read before
-  comes back, and where a cell in the value of a `fill`, or a `prev` that a parameter leads to the logic, goes away
-  without the word `confirm` (SWAP-58, SWAP-59, SWAP-63, #857); where it
+  comes back, where a cell in the value of a `fill`, or a `prev` that a parameter leads to the logic, goes away
+  without the word `confirm` (SWAP-58, SWAP-59, SWAP-63), where a `prev` reads one field of each texel of a raster
+  that gets another size (SWAP-64), and where an `every-when` goes away without that word whose value an earlier swap
+  brought to an element or a step that has gone since (SWAP-58; all #857); where it
   hangs on a function whether the body of an `every-when` runs again after a swap, and the model loses that function, as
   in `(id (id f))` or behind a `Some`, or counts one that nobody calls (EVERY-20, EVERY-25, #837;
   `src/compute/swap/called.rs` follows them as the rules say, `handed.rs` as the model does); and in a program of
@@ -1036,7 +1037,8 @@ the reason, and the next time a file is saved is the next try:
   `--confirm` says so beforehand for every version of this run. A line that came before the loss was told is
   refused. The agent that changes a program does not decide this for the one who plays it.
 - The engine stops at it, in the swap or in its first tick. It does so where the model that judges it
-  (`spec-commit`) does, and at what its list of reasons names, such as a program that brings back an island that a swap took away (`fault of the model`, #796).
+  (`spec-commit`) does, and at what its list of reasons names, such as a program that brings back an island that a swap
+  took away (`fault of the model`, #796).
 - It could read messages that the run has dropped, as no island of the old one could read them any more
   (`messages that the engine has dropped`). The run keeps what was sent in the last second at least, as long
   as that is no more than half a million messages; so this takes a longer `:offset`, a slower island, or very
