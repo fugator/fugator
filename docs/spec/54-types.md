@@ -1058,8 +1058,8 @@ def settle(t):
     for check in t.at_end:
         check()
         waiting(t)
-    unknown = [] if 'expected' in t.facts.notes else [t.own.get(b, ANY) for b in t.facts.notes.get('under-unknown', []) + t.unseen]
-    under = beside(unknown + t.holes, t)
+    unknown = [t.own.get(b, ANY) for b in t.facts.notes.get('under-unknown', []) + t.unseen]
+    under = beside([] if 'expected' in t.facts.notes else unknown + t.holes, t)
     alone = [t.types[node.path] for node in t.unplaced if node.path in t.types]
     whatever_there(under + alone, t)
     open_there = {v for typ in under for v in open_vars(typ)}
