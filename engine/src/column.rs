@@ -439,6 +439,13 @@ fn laid_out<'r, T>(
     lanes: impl Iterator<Item = (&'r Rc<T>, Span)> + Clone,
     length: impl Fn(&T) -> usize,
 ) -> (Vec<Span>, Vec<(&'r Rc<T>, Span)>) {
+    // Mostly there is a single one, such as for a part of a list of lists.
+    let one = lanes.clone().next().map(|(row, _)| row);
+    let one = one.filter(|one| lanes.clone().all(|(row, _)| Rc::ptr_eq(row, one)));
+    if let Some(row) = one {
+        let there = lanes.map(|(_, span)| span);
+        return (there.collect(), vec![(row, (0, length(row)))]);
+    }
     // Where each row begins once they lie one after the other.
     let mut begins: HashMap<*const T, usize> = HashMap::new();
     let (mut rows, mut whole) = (Vec::new(), 0usize);
@@ -453,7 +460,7 @@ fn laid_out<'r, T>(
     let needed = lanes
         .clone()
         .fold(0, |all: usize, (_, (_, length))| all.saturating_add(length));
-    if rows.len() == 1 || whole <= needed {
+    if whole <= needed {
         let there = lanes.map(|(row, (begin, length))| (begins[&Rc::as_ptr(row)] + begin, length));
         return (there.collect(), rows);
     }

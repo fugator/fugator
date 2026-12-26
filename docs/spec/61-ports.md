@@ -46,6 +46,8 @@ def scan_read(node, scope, owner, facts, count, key):
     facts.note(key, node)
     if option(parts[1], ':init') is not None:
         scan(option(parts[1], ':init'), scope, owner, facts)
+    if is_blank(option(parts[1], ':read')):
+        scan(option(parts[1], ':read'), scope, owner, facts)
 
 
 @scanner('port')
@@ -68,6 +70,7 @@ def type_read(node, t):
     island = names[0].text if len(names) == 2 else 'show'
     events = len(names) == 2 and events_read(node, heads_of(t))
     init = option(pairs, ':init')
+    open_way = is_blank(option(pairs, ':read'))           # what stands there later says whether it is a value or events (FIND-17)
     port = None                                           # nothing names the type
     if entry is not None:
         port = port_type(entry, t)
@@ -75,10 +78,17 @@ def type_read(node, t):
         port = CONTROL_TYPES[0](names[-1].text, t)
     if port is None:
         start = ANY if init is None else type_of(init, t)
-        return unseen_type((island, names[-1].text), start, events, t)
+        return t.hole(node) if open_way else unseen_type((island, names[-1].text), start, events, t)
     if init is not None:
         init_type(port, init, f'das :init am Leser von {names[-1].text}', t)
+    if open_way and entry is not None and not of_events(port):
+        return t.hole(node, [port, Con('Events', (port,))])
+    if entry is not None and text_of(entry.type) in LEFT_OPEN:
+        return t.hole(node, LEFT_OPEN[text_of(entry.type)])
     return read_type(port, pairs)
+
+
+LEFT_OPEN = {}            # the type of an output that a hole in its declaration leaves open -> the types it may become (FIND-17)
 ```
 
 Ein Programm, das mit `port` von `main` oder von einem Trigger liest, liest der Prüfer ein zweites Mal mit dem Typ, den die `send` von `main` liefern ([[PORT-34]]) und den ein Trigger hat ([[SRC-19]]). Er meldet damit noch nichts; kommt dabei ein Befund oder ein Halt dazu, fällt ein Befund weg oder hat eine Zahl ohne Punkt einen anderen Typ, hält das Modell am Kasten `signatures` an ([[20-expressions]]).
@@ -105,7 +115,7 @@ def typed_readers(facts):
     sent = first.facts.notes.get('main-port-types', {})
     given = {(island, name): whole(sent[name], first) if island == 'main' else UNIT_TYPE for island, name in reads
              if name in {'main': sent, 'show': heads.triggers}.get(island, ())}
-    given |= {port: None for port in reads if port[0] == 'merge'}
+    given |= {port: None for port in reads if port[0] == 'merge' or port[0] == 'main' and port not in given and output_there(heads, *port, facts)}
     found = differs(first, typed_again(first, {'given-types': given})) if given else []
     if found:
         leave_open(facts, 'signatures', f'an dem Typ dessen, was main sendet, ein Trigger auslöst oder merge gibt, hängt: {min(found)}')
@@ -260,14 +270,12 @@ def twice(pairs):
 
 
 def how_read(pairs, facts, what):
-    """The way of reading after :read; where the model stops: :interpolated and a hole. Any other is a finding (DATA-47)."""
+    """The way of reading after :read; where the model stops: :interpolated. A word it does not know is a finding (DATA-47)."""
     how = option(pairs, ':read')
     if how is None or (is_keyword(how) and how.text in (':latest', ':all')):
         return
     if text_of(how) == ':interpolated':
         leave_open(facts, 'library', f':read :interpolated an {what}')
-    elif is_blank(how):
-        leave_open(facts, 'holes', f':read _ an {what}')
 
 
 def options_known(pairs, known, facts, what):
@@ -385,6 +393,16 @@ def output_of(heads, island, port):
     return next((e for e in entries(head, ':out') if e.name.text == port), None)
 
 
+ACTING = []               # functions(node, facts) -> may an effect of main stand there (chapter 62)
+
+
+def output_there(heads, island, port, facts):
+    """output_of, but no output that a hole of main would have to bring where no effect may stand (FIND-17)."""
+    entry = output_of(heads, island, port)
+    known = entry is None or not is_blank(entry.node) or any(f(hole, facts) for f in ACTING for hole in facts.notes.get('holes', []))
+    return entry if known else None
+
+
 def input_source(heads, island, e):
     """What an input of this island reads: (sender, port, the entry of what it reads). With :from q the output of q
     named like it; without :from what the show sends to it (SRC-08); with :from a trigger its events (SRC-22)."""
@@ -407,7 +425,17 @@ def main_outputs(trees, types=None):
             target = node.items[3]
             if target.text not in islands | declared | {'show', 'system'}:
                 out.setdefault(target.text, Entry(node, target, Atom((types or {}).get(node.items[1].path, '?'), target.line), ()))
+    hole = next((n for tree in expressions(trees) for n in inside(tree) if is_blank(n)), None)
+    for name in read_of_main(trees) if hole is not None else ():     # a send that stands there later may bring it (FIND-17)
+        if name.text not in islands | declared | {'show', 'system'}:
+            out.setdefault(name.text, Entry(hole, name, Atom('?', name.line), ()))
     return out
+
+
+def read_of_main(trees):
+    """The names behind (port main ...) and those of the inputs with :from main."""
+    reads = [n.items[2] for tree in trees for n in inside(tree) if is_call(n) and len(n.items) > 2 and is_name(n.items[2]) and [text_of(x) for x in n.items[:2]] == ['port', 'main']]
+    return reads + [e.name for head in map(island_head, definitions(trees, 'defisland')) if head is not None for e in entries(head, ':in') or () if e.get(':from') is not None and text_of(e.get(':from')) == 'main']
 
 
 def declaring(trees):
@@ -421,6 +449,12 @@ def declaring(trees):
 def in_venues(trees):
     """What the Venues among these trees name, their Outputs too."""
     return [e for t in trees if is_call(t) and t.items[0].text == 'Venue' for e in t.items[2:] if is_declaration(e) and len(e.items) > 1]
+
+
+def venue_unfinished(facts):
+    """Is there a hole where a Venue names its outputs? It may be the Output of any name, or this name (FIND-17)."""
+    return any(is_blank(e) or [text_of(x) for x in getattr(e, 'items', ())[:2]] == ['Output', '_']
+               for t in facts.top if is_call(t) and t.items[0].text == 'Venue' for e in t.items[2:])
 
 
 def declared_names(trees):
@@ -682,6 +716,12 @@ Ein `send` an eine Deklaration, hier das Gerät `qlab` aus 34-protokolle ([[DEVI
 
 ![[PORT-11]]
 
+![[PORT-53]]
+
+![[PORT-54]]
+
+![[PORT-55]]
+
 ## Geräte und was hinausgeht
 
 Eine Art von Geräten kennt das Modell als `Kind`: welche Angaben eine Deklaration `(Art name angaben…)` dieser Art hat, ohne welche der Host das Gerät nicht öffnen kann, an welchen er es erkennt, was es liefert und was es annimmt. `Pen` steht in [[72-sources]], die anderen Geräte in [[86-devices]], und was aus einer Datei kommt oder in eine geht, in [[87-files]].
@@ -728,6 +768,16 @@ def own_entries(tree):
 
 def unfinished(tree):
     return own_entries(tree) is None
+
+
+def holes_in_entries(facts):
+    """Notes the holes in the entries of the devices: an entry is no expression, also where its name is that of a form (HOLE-02)."""
+    for hole in [h for d in facts.notes.get('devices', []) for e in own_entries(d) or () for h in holes_beside(e.node.items[1:], ())]:
+        if hole not in facts.notes.get('holes', []):
+            facts.note('holes', hole)
+
+
+AFTER.insert(0, holes_in_entries)                     # before anything asks for the types; holes_in_declarations stops there
 
 
 @dataclass(frozen=True)
@@ -1226,7 +1276,7 @@ class Letter:
     leaves: int           # when it leaves
 ```
 
-Was die Islands eines Programms teilen, während sie laufen: das Programm, die Köpfe der Islands, die Controls, was jeder Fader tut, das Drehbuch ([[72-sources]]), was bisher gesendet ist, je Sender und Port in der Folge des Sendens, in welchem Tick jede Island im Lauf zuerst rechnete ([[75-identity]]), was in die `Stored` gespeichert ist und was sie beim Beginn des Laufs hielten ([[65-stored]]), und welche `every-when` nach einem Swap einmal laufen ([[69-swap]]). Welcher Tick einer Island eine Nachricht liest, sagt ihre Uhr ([[ISLAND-32]], [[ISLAND-33]]); Events an eine Island im Sample-Takt gehen ohne `:offset` eine Blocklänge später ([[ISLAND-33]]); ihren eigenen Ausgang liest sie wie mit Blöcken von einem Sample ([[ISLAND-36]]).
+Was die Islands eines Programms teilen, während sie laufen: das Programm, die Köpfe der Islands, die Controls, was jeder Fader tut, das Drehbuch ([[72-sources]]), was bisher gesendet ist, je Sender und Port nach der Sendezeit, welche Ticks einer Island vor einem Swap ihre Nachrichten schon gelesen haben, in welchem Tick jede Island im Lauf zuerst rechnete ([[75-identity]]), was in die `Stored` gespeichert ist und was sie beim Beginn des Laufs hielten ([[65-stored]]), und welche `every-when` nach einem Swap einmal laufen ([[69-swap]]). Welcher Tick einer Island eine Nachricht liest, sagt ihre Uhr ([[ISLAND-32]], [[ISLAND-33]]); Events an eine Island im Sample-Takt gehen ohne `:offset` eine Blocklänge später ([[ISLAND-33]]); ihren eigenen Ausgang liest sie wie mit Blöcken von einem Sample ([[ISLAND-36]]).
 
 ```python
 @dataclass
@@ -1235,11 +1285,13 @@ class Islands:
     heads: dict           # name -> the head of each island written in the program
     controls: list        # the declarations (Control name …) on the top level
     faders: dict          # control -> {tick of show: value} from which on the fader stands there
-    letters: dict = field(default_factory=dict)     # (sender, port) -> its letters, in the order they were sent
+    letters: dict = field(default_factory=dict)     # (sender, port) -> its letters, by their send time
     script: list = field(default_factory=list)      # the lines of the script, each with its value (72-sources)
     shown: dict = field(default_factory=dict)       # control -> the value show computed of it last (72-sources)
     held: dict = field(default_factory=dict)        # place -> the value of an expression of a declaration, computed once (72-sources)
-    arrivals: dict = field(default_factory=dict)    # (letter, receiver, offset) -> the tick of the receiver that reads it
+    arrivals: dict = field(default_factory=dict)    # (letter, receiver, what is written behind :offset) -> the tick of the receiver that reads it
+    offsets: dict = field(default_factory=dict)     # (receiver, sender, port) -> what its readers wrote behind :offset (own_offset)
+    earlier: dict = field(default_factory=dict)     # island -> (its next Turn in the version before the swap, its first tick in this one, the time of the swap) (69-swap)
     starts: dict = field(default_factory=dict)      # (island, FIRST) -> its first tick in the run (75-identity)
     saves: list = field(default_factory=list)       # a Letter for each Save, its port the name of the Stored (65-stored)
     kept: dict = field(default_factory=dict)        # name of a Stored -> what it held when the run began (65-stored)
@@ -1250,20 +1302,43 @@ class Islands:
     present: dict = field(default_factory=dict)     # device -> is it there when the run begins (72-sources)
     since: dict = field(default_factory=dict)       # device -> the time since which it stands in the program (65-stored, 86-devices)
     loaded: dict = field(default_factory=dict)      # source from a file -> what stood in it when the run began (72-sources, 87-files)
+    went: dict = field(default_factory=dict)        # (sender, port) -> what went out there last, also before a restart (98-finite)
     late: dict = field(default_factory=dict)        # (tick of show, film or folder, picture) -> the picture that stands instead, None for none (87-files)
     given: dict = field(default_factory=dict)       # target of a Sink -> [(time, value)] for what the ticks gave it (86-devices)
+    desk: object = None                             # what show holds of the cue lists (99-cues)
 
     def clock(self, name):
         return DISPLAY if name == 'main' else SHOW if name == 'show' else clock_of(self.heads[name])
 
     def post(self, letter):
-        self.letters.setdefault((letter.message.sender, letter.port), []).append(letter)
+        there = self.letters.setdefault((letter.message.sender, letter.port), [])
+        at = len(there)
+        while at and there[at - 1].message.sent > letter.message.sent:
+            at -= 1
+        there.insert(at, letter)
+        self.went[(letter.message.sender, letter.port)] = letter.value
 
     def arrival(self, letter, turn, offset):
+        """The tick of the turn's island that reads the letter, offset being what is written behind :offset (own_offset).
+        What the version before a swap has read lies as many ticks back as it did there; the first tick reads the rest."""
         key = (letter, turn.name, offset)
         if key not in self.arrivals:
-            self.arrivals[key] = arrival(own_clock(turn, letter.message.sender), letter.message.sent, letter.leaves, offset)
+            sender = letter.message.sender
+            at = arrival(own_clock(turn, sender), letter.message.sent, letter.leaves, own_offset(turn, sender, offset))
+            if turn.name in self.earlier and letter.leaves < self.earlier[turn.name][2]:
+                before, first, _ = self.earlier[turn.name]
+                was = before.islands.arrival(letter, before, before.islands.offset_there(letter, turn.name, offset))
+                at = max(at, first) if was >= before.k else first - before.k + was
+            self.arrivals[key] = at
         return self.arrivals[key]
+
+    def offset_there(self, letter, name, offset):
+        """What the island of this name wrote behind :offset where it read such a letter in this version, now that the
+        next one reads it with this offset: the same, or the only one there was (box offsets)."""
+        there = self.offsets.get((name, letter.message.sender, letter.port), {offset})
+        if offset not in there and len(there) > 1:
+            raise Unspecified('offsets', f'{name} las {letter.port} vor dem Swap mit verschiedenem :offset')
+        return offset if offset in there else min(there)
 ```
 
 Ein Tick einer Island ist für `tick` ([[TICK-01]]) ein `Turn`: welche Island ihn rechnet, ihre Uhr, `tick-dt` in diesem Tick und was sie liest. Zu Beginn gibt er dem Körper die Namen der Eingänge ([[PORT-20]]), und am Ende schreibt er zu jeder Zelle, die er gerechnet hat, auf, dass er es war; das braucht nur der Swap ([[SWAP-67]]). Rechnet `main` allein, wie die Treiber es tun, hat sie keinen Eingang und bekommt keine Nachricht; ihre Ticks zählt dann niemand, und ihr `tick-dt` ist in jedem Tick die Periode der Anzeige ([[ISLAND-23]]).
@@ -1282,9 +1357,8 @@ class Turn:
     def enter(self, env, run):
         for e in entries(self.head, ':in') if self.head else ():
             place = self.head.name.path                   # the cell of an input belongs to its island (PREV-02)
-            env.values[e.name.text] = tried(read_entry, self, e, env, run)
+            env.values[e.name.text] = kept_in((place, e.name.text), tried(read_entry, self, e, env, run), run)
             env.places[e.name.text] = place
-            kept_in((place, e.name.text), env.values[e.name.text], run)
 
     def leave(self, run):
         if self.islands:                                  # a tick of main that runs alone keeps nothing for a swap
@@ -1303,6 +1377,8 @@ ALONE.append(Turn('main', None, DISPLAY, DISPLAY.time(1)))
 Die Islands laufen in der Zeit der Show: Zu jeder Zeit, zu der ein Tick einer Island beginnt, beginnen alle Ticks, die dann beginnen; dann rechnen sie, die Ticks eines Blocks nacheinander, und was sie senden, geht ab ([[60-islands]]). Jede Island rechnet mit ihren eigenen Zellen ([[ISLAND-19]]). `run_islands` gibt, was die Island mit dem Namen `name` in ihren ersten Ticks rechnet, je Tick ihren Wert und ihre Wirkungen: von `main` den Wert des Programms, von jeder anderen Island den Wert ihres Körpers. Was eine Island an ihre Ausgänge sendet, geht als Nachricht ab, auch was `main` an ihre Ausgänge sendet ([[PORT-32]]); das legt das Modell zudem als Wirkung ab ([[62-effects]]). Ein Ausgang von `main` hat keinen Kopf, also kein `:init`, und seine Werte haben den Typ, den die Typprüfung ihnen gibt ([[PORT-34]]). Nach jedem Tick sagt `compute` jeder Funktion in `TOLD`, was der Tick getan hat; so legt [[65-stored]] jedes `Save` ab. `next_instant` rechnet die Ticks, die zur nächsten Zeit beginnen; ein Lauf über Neustart und Swap ([[65-stored]]) rechnet mit ihm weiter.
 
 ```python
+import itertools
+
 TOLD = []                 # functions(islands, name, k, effects) told what a tick of an island did (65-stored)
 SHOW_SENDS = []           # the function(islands, k) that gives what show sends in tick k: (port, value) each (72-sources)
 BEGUN = []                # functions(islands, text) told when the islands of a program begin, with its text where a run has it (72-sources)
@@ -1318,14 +1394,21 @@ def compute(islands, name, k, cells, size=None):
     """Tick k of the island: its value, its cells afterwards and its effects; what it sends to its outputs leaves now."""
     clock = islands.clock(name)
     if name == 'show':
-        value, effects, sent = None, [], SHOW_SENDS[0](islands, k)
+        value, effects, sent = None, [], [(port, v, None) for port, v in SHOW_SENDS[0](islands, k)]
     else:
-        head = islands.heads.get(name)
-        value, cells, effects = tick(islands.trees, cells, turn_of(islands, name, k, head.body if head else None), size)
-        outputs = {e.name.text: e for e in entries(head, ':out')} if head else islands.heads.main
-        sent = [(port, v) for port, v, line in effects if port in outputs and not isinstance(port, Shown)]
-    for n, (port, v) in enumerate(sent):
-        islands.post(Letter(Message(name, k, n, clock.time(k)), port, v, clock.begins(k)))
+        head, turn = islands.heads.get(name), turn_of(islands, name, k, None)
+        value, cells, sent = tick(islands.trees, cells, replace(turn, body=head.body if head else None), size)
+        outputs, effects = {e.name.text: e for e in entries(head, ':out')} if head else islands.heads.main, []
+    numbers = itertools.count()
+    for port, v, line in sent:
+        if name != 'show':
+            out = not isinstance(port, Shown) and outputs.get(port)
+            v = GUARD['sent'](turn, out, v) if out else v
+            if v is None:                                 # nothing of it goes out (PORT-53, PORT-55)
+                continue
+            effects.append((port, v, line))
+        if name == 'show' or out:
+            islands.post(Letter(Message(name, k, next(numbers), clock.time(k)), port, v, clock.begins(k)))
     for told in TOLD:
         told(islands, name, k, effects)
     return value, cells, effects
@@ -1342,8 +1425,8 @@ def islands_of(trees, faders=None, text=None, **more):
 
 
 def names_of(islands):
-    """The islands that run: main, those the program writes, and show where it has controls or a script."""
-    return ['main'] + list(islands.heads) + (['show'] if islands.controls or islands.script else [])
+    """The islands that run: main, those the program writes, and show where it has controls, a script or cue lists."""
+    return ['main'] + list(islands.heads) + (['show'] if islands.controls or islands.script or islands.desk else [])
 
 
 def run_islands(trees, name, ticks, faders=None, size=None, text=None):

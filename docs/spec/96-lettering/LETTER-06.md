@@ -94,7 +94,7 @@ def no_font(facts):
         written = call_parts(node)[1][':font']
         name = text_of(written)
         known = declaration_of(name, facts) is None or of_known_kind(name, facts)
-        if kind_of(name, facts) != 'Font' and known and not from_outside(node, name, facts):
+        if kind_of(name, facts) != 'Font' and known and not is_blank(written) and not from_outside(node, name, facts):
             there = ', '.join(given_name(tree) for tree in fonts(facts))
             yield Finding('E-DATEI-03', node.line, f'hinter :font steht {name}, keine Font' + (f'; es gibt {there}' if there else ''))
 ```

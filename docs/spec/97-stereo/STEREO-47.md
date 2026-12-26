@@ -115,7 +115,12 @@ def type_pan(node, t):
         elif got not in (AUDIO, SAMPLE):
             t.expect(FLOAT, args[0], argument(node, 0), 'pan')
         return gives
-    return library_typed('pan', node, t, 2, 2, typed, pan_takes)
+
+    def placed(args):
+        if clocks_at(node, t.facts) == {None} and plain(seen(args[0], t)):
+            unify(AUDIO, args[0], t.trail)    # a hole or a raise there is a sound (FIND-17)
+        return waiting_type(node, t, args, lambda: typed(args), pan_takes)
+    return library_typed('pan', node, t, 2, 2, placed)
 
 
 @form('pan')

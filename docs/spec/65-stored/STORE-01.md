@@ -121,7 +121,9 @@ def eval_stored(node, env, run):
 
 @form('Save')
 def eval_save(node, env, run):
-    run.effects.append((Store(stored_name(node)), evaluate(node.items[2], env, run), node.line))
+    value = evaluate(node.items[2], env, run)
+    if GUARD['finite'](value):                            # STORE-32
+        run.effects.append((Store(stored_name(node)), value, node.line))
     return UNIT
 
 

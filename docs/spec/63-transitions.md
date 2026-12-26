@@ -159,11 +159,14 @@ Den Wert hinter `:time` liest der Prüfer wie jeden anderen Ausdruck, dort, wo d
 Jeder Eintrag der Gewichte gehört zum ersten Zweig, dessen Muster seinen Wert trifft; ein Zweig läuft, wenn er einen Eintrag hat, und sein Gewicht ist die Summe seiner Einträge ([[FADE-10]]). Bevor die Zweige laufen, sagt das `xfade` jeder Funktion in `BRANCHING` ([[35-if]]) für jeden Zweig, ob er läuft; dann rechnet jeder Zweig, der läuft, in der Folge im Text, mit den Namen seines Musters an seiner Stelle ([[MATCH-02]]). Mehrere Einträge treffen einen Zweig nur, wo `_` das ganze Muster ist; ein Name ist dort ein Fehler ([[FADE-49]]).
 
 ```python
+WEIGHED = [lambda node, value, env, run: ((value, 1.0),)]    # the first argument, its value -> (value, weight) for each case it gives (99-cues)
+
+
 @form('xfade')
 def eval_xfade(node, env, run):
     weights, options, branches = xfade_parts(node)
     value, *t = all_of([tried(evaluate, e, env, run) for e in [weights] + ([options[TIME]] if TIME in options else [])])
-    entries = timed(node, value, *t, run) if t else ((value, 1.0),)
+    entries = timed(node, value, *t, run) if t else WEIGHED[0](weights, value, env, run)
     shares, lost = [[] for _ in branches], []
     for v, w in entries:                                 # one without a branch meets a hole (FADE-12)
         k = next((k for k, pair in enumerate(branches) if matched(pair.items[0], v) is not None), None)
@@ -197,9 +200,8 @@ def in_branch(node, pair, value, env, run):
     pattern, expression = pair.items
     inner = Env(dict(env.values), dict(env.places))
     for name, w in zip(pattern_names(pattern), matched(pattern, value)):
-        inner.values[name.text] = w
         inner.places[name.text] = pair.path              # a prev on the name reads its cell in this branch (PREV-02)
-        run.fresh[(pair.path, name.text)] = w
+        inner.values[name.text] = kept_in((pair.path, name.text), w, run)
     if resets(node) and FORMS['entered?'](expression, inner, run):
         run.anew.append(expression.path)
         run = Run({cell: v for cell, v in run.cells.items() if not lies_in(cell[0], expression.path)},
@@ -369,8 +371,8 @@ def goes_to(fn, facts, outer=()):
             given, lost = goes_to(up, facts, outer + (fn.path,))
             elsewhere += lost
             more = [c for c, args in given]
-        elif last and head == 'defop':
-            more = [call.path for call, callee in operator_calls(facts) if callee is up]
+        elif last and any(up is form for form in operators_written(facts)):
+            more = [call.path for call in calls_into(up, facts)]
         else:
             elsewhere.append(q)
             continue
@@ -391,12 +393,13 @@ def lost_fn(facts):
 
 
 def belonging(places, facts):
-    """These places as reached (52-defop) and each fn called there, with what it reaches, also through those."""
+    """These places as reached (52-defop) and each fn, defop and method called there, with what it reaches, also through those."""
+    calls = [(fn, [c for c, args in calls_of_fn(fn, facts) or []]) for fn, owner in facts.notes.get('fns', [])]
+    calls += [(form, [call.path for call in calls_into(form, facts)]) for form in operators_written(facts)]
     inside = reached(places, facts)
     more = True
     while more:
-        more = [fn.path for fn, owner in facts.notes.get('fns', []) if not any(lies_in(fn.path, i) for i in inside)
-                and any(lies_in(c, i) for c, args in calls_of_fn(fn, facts) or [] for i in inside)]
+        more = [form.path for form, at in calls if not any(lies_in(form.path, i) for i in inside) and any(lies_in(c, i) for c in at for i in inside)]
         inside = reached(inside + more, facts)
     return inside
 
@@ -408,9 +411,9 @@ def value_places(b, inside, facts):
     head = node.items[0].text if is_call(node) else None
     if head == 'let':
         return [b.place + (1, 2 * b.index + 1)]
-    if head == 'defop':
-        return [a.path for call, callee in operator_calls(facts) if callee is node and any(lies_in(call.path, i) for i in inside)
-                for name, a in passed(call, node) if name == b.name]
+    if any(node is form for form in operators_written(facts)):
+        return [a.path for call in calls_into(node, facts) if any(lies_in(call.path, i) for i in inside)
+                for a in call.items[1:] if any(p is b for p in parameters_given(a.path, facts)[1])]
     if head == 'fn':
         return [args[b.index] for c, args in calls_of_fn(node, facts)
                 if len(args) > b.index and any(lies_in(c, i) for i in inside)]
@@ -459,7 +462,7 @@ def state_read(places, inside, facts):
     """Does an expression at these places read state that lies in these parts, itself or through a name (RESET-05)?"""
     within = lambda path: any(lies_in(path, i) for i in inside)
     cells = [q.place for q in facts.notes.get('prevs', [])
-             if q.target is None or q.target.binding is not None and within(q.target.binding.place)]
+             if q.target is None and not is_blank(q.of) or q.target is not None and q.target.binding is not None and within(q.target.binding.place)]
     cells += [n.path for n in facts.notes.get('every-whens', [])] + [n.path for n, what in library_cells(facts)]
     cells += [call.path for call, callee in calls_and_names(facts) if way_to_cell(callee, facts) is not None]
     bits = facts.notes.get('entered', []) + [call for call, callee in calls_and_names(facts) if reads_at_call(callee, facts) is not None]
@@ -852,6 +855,6 @@ Das Modell hält auch an, wo kein Hinweis an der Funktion hängt; hier stehen ei
 ```
 
 > [!missing] show-engine
-> Was W9 an NK gibt: Gewichte, die ein Enum-Control im Übergang liefert, die Schreibweise der Lesart als einfacher Wert, Wirkungen in zwei Zweigen, die zugleich laufen, das Gewicht im Zweig lesbar, die Schwelle für kleine Gewichte und die Spur einer Timeline auf Gewichten ([[FADE-07]], [[FADE-39]]). Dazu, was die Show mit `Send` an einen Eingang mit `:from` schickt ([[72-sources]]). Dort hält das Modell an.
+> Was W9 an NK gibt und [[ADR-0170]] nicht beantwortet: Wirkungen in zwei Zweigen, die zugleich laufen, das Gewicht im Zweig lesbar, die Schwelle für kleine Gewichte und die Spur einer Timeline auf Gewichten ([[FADE-39]]). Dazu eine Zeile des Drehbuchs für einen Eingang mit `:from` ([[72-sources]]). Dort hält das Modell an. Welche Gewichte ein Enum-Control im Übergang gibt und wo sein einfacher Wert gilt, sagt [[99-cues]] ([[CUE-27]], [[CUE-30]]).
 
 Was nach [[ADR-0070]] nicht in dieses Paket gehört, hält wie vorher an seinem Kasten: der Verlauf des Gewichts und `:phase` an der Bibliothek (Kasten `library` in [[20-expressions]]), derselbe Operator mit Zustand in zwei Zweigen an `instances` ([[DEFOP-04]]) und ein `prev` über `tick-dt` an `time-values` ([[60-islands]]). Ein Fall ohne Zweig hat seit [[ADR-0125]] keinen Wert und steht in der Liste der unfertigen Stellen ([[HOLE-02]]); `Lerp` rechnet für Vektoren und `Color` seit [[ADR-0088]] ([[LIB-40]]) und für Records seit [[ADR-0112]] ([[IFACE-28]]); `tick-dt` selbst ist seit [[ADR-0088]] eine `Duration` ([[TIME-04]]). Das Modell rechnet außerdem jede Bindung eines `let`, auch was vor einem `xfade` steht und nur ein Zweig liest, der nicht läuft; kern 7 Nr. 13 sagt dagegen: „Gerechnet wird nur, was in diesem Tick gebraucht wird“. Diese Lücke hat das Modell schon vor diesem Kapitel.

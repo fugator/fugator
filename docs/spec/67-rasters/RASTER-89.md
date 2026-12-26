@@ -91,5 +91,5 @@ def type_fill(node, t):
 @form('fill')
 def eval_fill(node, env, run):
     size, value = [evaluate(a, env, in_gpu_body(run)) for a in node.items[1:]]
-    return raster(size.dims, copies(value, math.prod(size.dims)))
+    return raster(size.dims, copies(value, texels_in(size.dims)))
 ```

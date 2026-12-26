@@ -10,7 +10,7 @@ decisions:
 
 > Bis etwas den Fader eines Controls bewegt, steht er auf dem `:default`, und von diesem Wert geht `show` aus.
 
-Aus F4 ([[ADR-0090]]), als Satz N16. Im Modell bewegen den Fader nur das Drehbuch und `faders=` ([[ADR-0091]]). Ohne `:slew` sendet `show` in ihrem Tick 0 den `:default`; mit `:slew` geht `v` von ihm aus ([[SRC-15]]).
+Aus F4 ([[ADR-0090]]), als Satz N16. Im Modell bewegen den Fader das Drehbuch, `faders=` ([[ADR-0091]]) und die Cues ([[99-cues]]). Ohne `:slew` sendet `show` in ihrem Tick 0 den `:default`; mit `:slew` geht `v` von ihm aus ([[SRC-15]]).
 
 Nichts bewegt den Fader; auch mit `:slew` bleibt der Wert auf dem `:default`:
 

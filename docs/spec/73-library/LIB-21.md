@@ -47,7 +47,7 @@ Satz N21, die Antwort A auf Karte 2 ([[ADR-0088]]), „wie auf der GPU“. Darum
 ## Modell
 
 ```python
-SCALAR['floor'] = lambda x: zero_with_sign(float(math.floor(x)), x)
-SCALAR['ceil'] = lambda x: zero_with_sign(float(math.ceil(x)), x)
-SCALAR['round'] = lambda x: zero_with_sign(float(nearest_int(x)), x)
+SCALAR['floor'] = lambda x: made_whole(math.floor, x)
+SCALAR['ceil'] = lambda x: made_whole(math.ceil, x)
+SCALAR['round'] = lambda x: made_whole(nearest_int, x)
 ```

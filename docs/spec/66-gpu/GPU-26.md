@@ -34,6 +34,6 @@ Ohne `:key` geht es:
 @rule('GPU-26')
 def key_on_the_gpu(facts):
     for node in facts.notes.get('for-eachs', []):
-        if ':key' in each_parts(node)[1] and kinds_in(node, facts)[0] == 'gpu-pool':
+        if ':key' in each_parts(node)[1] and kinds_in(node, facts)[0] in ('gpu-pool', 'either-pool'):      # on the CPU it is E-SAMMLUNG-03 (FIND-18)
             yield Finding('E-GPU-01', node.line, ':key über einem Pool auf der GPU; dort gelten Platz und Generation')
 ```

@@ -6,7 +6,7 @@ status: decided
 diagnostic: E-NAME-02
 decisions:
   - "[[ADR-0073]]"
-implementation: "`in_program` in [[70-modules]] lässt den Namen einer Island, wie er ist; so meldet [[ISLAND-16]] zwei Islands desselben Namens auch aus zwei Modulen. Ein Control, einen Trigger, ein Gerät, eine `Venue`, ihre `Output` und ein `Stored` neben einer Island oder einer solchen Deklaration desselben Namens meldet `declared_twice` ([[ADR-0090]], [[ADR-0124]]); an einer anderen Deklaration hält das Modell am Kasten `library` an"
+implementation: "`in_program` in [[70-modules]] lässt den Namen einer Island, wie er ist; so meldet [[ISLAND-16]] zwei Islands desselben Namens auch aus zwei Modulen. Ein Control, einen Trigger, ein Gerät, eine `Venue`, ihre `Output`, `Presets`, `Cues`, `Bindings` und ein `Stored` neben einer Island oder einer solchen Deklaration desselben Namens meldet `declared_twice` ([[ADR-0090]], [[ADR-0124]], [[ADR-0170]]); an einer anderen Deklaration hält das Modell am Kasten `library` an"
 ---
 # MOD-15 Islands und Deklarationen sind im Programm eindeutig
 
@@ -142,6 +142,16 @@ Ein `Stored` und ein Control:
 (control a)
 ```
 
+Zwei Cue-Listen, und Presets, die heißen wie ein Control ([[99-cues]]):
+
+```fuga finding=E-NAME-02@3,E-NAME-02@4
+(Control w :default 0.0)
+(Cues M (Cue 1 :set {w 0.5}))
+(Cues M (Cue 1 :set {w 1.0}))
+(Presets w (Preset hell {w 1.0}))
+(control w)
+```
+
 Auch neben zwei `Stored` steht an jeder Stelle ein Befund; den am zweiten `Stored` gibt [[STORE-12]]:
 
 ```fuga finding=E-NAME-02@2,E-NAME-02@3
@@ -211,11 +221,11 @@ Zwei Module, die einen `defop` bringen, streiten um den Namen auch dann, wenn ei
 ```python
 @rule('MOD-15')
 def declared_twice(facts):
-    """An island, a Stored, a Control, a Trigger, a device, a Venue or an Output of it or a Timeline whose name another of
-    them has: at the later one, and in two modules at both (MOD-16). An island beside an island and a Stored beside a Stored have
+    """An island, a Stored, a Control, a Trigger, a device, a Venue or an Output of it, a Timeline, Presets, Cues or
+    Bindings whose name another of them has: at the later one, and in two modules at both (MOD-16). An island beside an island and a Stored beside a Stored have
     their own rules (ISLAND-16, STORE-12, MOD-16); what one of those reports is not reported again."""
     alone = [facts.notes.get(kind, []) for kind in ('island-names', 'stored')]
-    nodes = sum(alone, []) + [n for kind in ('controls', 'triggers', 'devices', 'venues', 'timelines') for n in facts.notes.get(kind, [])]
+    nodes = sum(alone, []) + [n for kind in ('controls', 'triggers', 'devices', 'venues', 'timelines', 'desk') for n in facts.notes.get(kind, [])]
 
     def place(node):
         return module_of(facts.top[node.path[0]], facts)       # an Output stands in its Venue
