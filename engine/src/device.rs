@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use crate::Value;
 use crate::compute::Side;
+use crate::fallback::{self, Of, Shown};
 use crate::leaf::string_of;
 use crate::leaf::{self, Kind as Leaf};
 use crate::port::{Entry, Outside, Owner};
@@ -24,8 +25,6 @@ pub(crate) const CONTENT: &str = ":content";
 /// The outputs that have their start value again when a device goes (DEVICE-43).
 const FALLING: [&str; 3] = [HELD, "level", SAMPLES];
 
-/// The output of an instrument, where the model lets go of each note that is held when the device goes (DEVICE-42).
-const NOTES: &str = "notes";
 /// What is held at a device, and what it delivers for each of it that it lets go (DEVICE-42).
 pub(crate) const HELD: &str = "held";
 pub(crate) const RELEASED: &str = "released";
@@ -38,8 +37,9 @@ const KEEPS_OPEN: [&str; 3] = [":out", ":in", ":timeout"];
 /// The options behind which a path stands (FILE-73).
 pub(crate) const PATHS: [&str; 2] = [":file", ":folder"];
 
-/// What another package brings to a device.
-pub(crate) const FALLBACK: [&str; 3] = [":fallback", ":guard", ":arm"];
+/// What another package brings to a device or to one of its entries; the entries of a `DmxOut` know the first
+/// (FALLBACK-01).
+pub(crate) const ELSEWHERE: [&str; 3] = [":fallback", ":guard", ":arm"];
 
 /// A kind of device.
 #[derive(Debug)]
@@ -156,7 +156,7 @@ impl Ports {
         match self {
             Ports::Outputs => Some((":out", &[":at", ":init"])),
             Ports::Words => Some((":out", &[":init"])),
-            Ports::Lamps => Some((":in", &[":at", ":count"])),
+            Ports::Lamps => Some((":in", &[":at", ":count", ":fallback"])),
             _ => None,
         }
     }
@@ -375,6 +375,25 @@ impl Declaration {
         options.find(|of| of.0 == word).map(|of| of.1)
     }
 
+    /// The expression of each `(value x)` in the chains of its lamps (FALLBACK-02).
+    pub(crate) fn values_of_chains(
+        &self,
+        tree: &Tree<'_>,
+    ) -> impl Iterator<Item = (&Entry, usize)> {
+        let lamps = self.entries.iter().flatten();
+        let lamps = lamps.filter(|_| self.kind.ports == Ports::Lamps);
+        lamps.flat_map(|lamp| {
+            let chain = lamp
+                .fallback
+                .and_then(|of| fallback::chain(tree, of, Of::Lamp));
+            let steps = chain.into_iter().flatten();
+            steps.filter_map(move |step| match step.shows {
+                Shown::Value(value) => Some((lamp, value)),
+                Shown::Last | Shown::Still(_) | Shown::Black => None,
+            })
+        })
+    }
+
     pub(crate) fn output(&self, name: &str) -> Option<usize> {
         let mut outputs = self.outputs.iter();
         outputs.find(|of| of.0 == name).map(|of| of.1)
@@ -398,16 +417,6 @@ impl Declaration {
     pub(crate) fn outputs_that_fall(&self) -> Vec<usize> {
         let names = FALLING.iter();
         names.filter_map(|name| self.brings(name)).collect()
-    }
-
-    /// Whether the program names an output of it like one that falls.
-    pub(crate) fn names_one_that_falls(&self) -> bool {
-        FALLING.iter().any(|name| self.entry(name).is_some())
-    }
-
-    /// The output for notes that the program names (NR-218).
-    pub(crate) fn named_notes(&self) -> Option<usize> {
-        self.entry(NOTES).and_then(|_| self.output(NOTES))
     }
 
     /// The path of the file or the folder that it names (FILE-73); none where no string stands there.
@@ -533,6 +542,11 @@ pub(crate) fn is_whole(tree: &Tree<'_>, node: usize) -> bool {
     text.is_some_and(|text| leaf::kind(text) == Leaf::Number && !text.contains('.'))
 }
 
+/// Whether the entry has a type that a lamp can have (DEVICE-82).
+pub(crate) fn is_a_lamp(tree: &Tree<'_>, entry: &Entry) -> bool {
+    !entry.events && matches!(tree.leaf(entry.of), Some("Float" | "Color" | "Int"))
+}
+
 /// The channels of the lamps that an entry stands for (DEVICE-83, DEVICE-86): the first one and how many
 /// there are, both as whole numbers of any size are held.
 pub(crate) fn channels(tree: &Tree<'_>, entry: &Entry) -> (i32, i32) {
@@ -550,6 +564,8 @@ pub(crate) struct Sink {
     /// As the program names it: a name, or the device, a point and the entry (PORT-47).
     pub(crate) name: String,
     pub(crate) shows: Shows,
+    /// What stands behind `:fallback` at a picture or a lamp.
+    pub(crate) fallback: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

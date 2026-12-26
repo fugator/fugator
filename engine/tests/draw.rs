@@ -384,8 +384,8 @@ fn a_field_can_be_called_as_a_drawing() {
     }
 }
 
-/// NR-121: whether two values are compared that hold rasters, no rule says, and the model does not see those of a
-/// `draw` with depths (#593). A `history` compares nothing.
+/// STATE-41: two values that hold rasters are not compared, also those of a `draw` with depths. A `history` compares
+/// nothing.
 #[test]
 fn the_rasters_of_a_drawing_are_not_compared() {
     let of = |form: &str| {
@@ -395,7 +395,18 @@ fn the_rasters_of_a_drawing_are_not_compared() {
         )
     };
     for form in ["(changed? d)", "(changed? [d])", "(debounce d 0.1)"] {
-        assert_eq!(stop(&of(form)), "fault of the model", "{form}");
+        let text = of(form);
+        let outcome = run(
+            &Program {
+                text: &text,
+                size: SIZE,
+            },
+            &Recording::ticks(2),
+        );
+        let Outcome::Error { findings } = outcome else {
+            panic!("{text}: {outcome:?}");
+        };
+        assert!(findings.iter().all(|of| of.code == "E-LIFT-02"), "{form}");
     }
     let program = Program {
         text: &of("(history d :depth 2)"),

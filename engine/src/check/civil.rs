@@ -100,8 +100,7 @@ impl Checker<'_, '_> {
         } else {
             self.miscalled(id, nodes);
         }
-        let is_any = |&node: &usize| self.types.is_any(self.typ(node));
-        match nodes.iter().any(is_any) {
+        match self.unknown(&self.given(nodes)) {
             true => ANY,
             false => gives,
         }

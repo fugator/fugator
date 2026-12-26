@@ -289,11 +289,11 @@ fn a_fader_stays_where_it_was_moved_to() {
     // What `show` sends in the tick of the swap is there one tick later (ISLAND-03).
     assert_eq!(stage.ticks[4..], moved[4..]);
 
-    // Where the value is none for the new Control, the old program plays on.
+    // Where the new Control has another type, the old program plays on.
     let whole =
         "(Control a :default 5)\n(Control b :default 0.5)\n[(float (control a)) (control b)]";
     let (stage, _) = played(text, &[(3, whole, true)], &lines, 12);
-    assert_eq!(stage.came[0].0, Came::Kept("type at a port".to_string()));
+    assert_eq!(stage.came[0].0, Came::Kept("shapes".to_string()));
     assert_eq!(stage.ticks, plain);
 }
 
@@ -446,16 +446,26 @@ fn project(text: &str) -> Project {
 }
 
 /// Of a performance: the versions wait from the beginning, and each time something was told of one, the next
-/// change is sent, or where there is none a word that confirms a loss then. Gives everything but the ticks,
-/// and after which tick it was told.
+/// change is sent, or where there is none a word that confirms a loss then. Gives everything but the ticks
+/// and that the show begins, and after which tick it was told.
 fn performed(text: &str, first: Vec<Changed>, then: Vec<Option<Changed>>) -> Vec<(usize, Told)> {
-    let (send, changes) = channel();
     let (_keep, lines) = channel();
+    performed_with(text, &lines, first, then)
+}
+
+/// The same with these lines.
+fn performed_with(
+    text: &str,
+    lines: &Receiver<Result<String, String>>,
+    first: Vec<Changed>,
+    then: Vec<Option<Changed>>,
+) -> Vec<(usize, Told)> {
+    let (send, changes) = channel();
     first.into_iter().for_each(|of| send.send(of).unwrap());
     let performance = Performance {
         size: fugator::Size::Unknown,
         ticks: Some(20),
-        lines: &lines,
+        lines,
         writes: false,
         changes: Some(&changes),
     };
@@ -467,7 +477,7 @@ fn performed(text: &str, first: Vec<Changed>, then: Vec<Option<Changed>>) -> Vec
                 ticks += 1;
                 assert_eq!(number, ticks);
             }
-            Told::Findings(_) => {}
+            Told::Findings(_) | Told::Begins => {}
             _ => {
                 told.push((ticks, of));
                 if let Some(next) = then.next() {
@@ -504,7 +514,7 @@ fn a_performance_tells_of_a_version() {
     let expected = Told::Swapped {
         from: before + 1,
         findings: Vec::new(),
-        text: DOUBLED.to_string(),
+        project: project(DOUBLED),
         confirm: false,
     };
     assert_eq!(*swapped, expected);
@@ -518,6 +528,32 @@ fn a_performance_tells_of_a_version() {
         format!("{{\"swapped\": {}, \"findings\": []}}", before + 1)
     );
     assert!(kept.starts_with("{\"kept\": \"it has an error\", \"findings\": [{"));
+}
+
+/// The first version that reads the wall clock finds it set, whatever the ones before mean by its name.
+#[test]
+fn a_version_may_be_the_first_to_read_the_wall_clock() {
+    let clock = "(let [n (+ (prev n 0) 1) t wall-clock] (+ n t.time.hour))";
+    let own = "(Control wall-clock :default 0.5)\n(let [n (+ (prev n 0) 1)] n)";
+    let is_set =
+        |of: &Told| matches!(of, Told::Heard { line, .. } if line.starts_with("wall-clock "));
+    for before in [COUNTS, own] {
+        let told = performed(before, vec![version(clock, true)], Vec::new());
+        let is_swapped = |of: &Told| matches!(of, Told::Swapped { .. });
+        let ticks = |is: &dyn Fn(&Told) -> bool| told.iter().find(|(_, of)| is(of)).unwrap().0;
+        assert!(ticks(&is_set) <= ticks(&is_swapped), "{told:?}");
+    }
+    // Who moves such a Control has not set the clock.
+    let (send, lines) = channel();
+    send.send(Ok("wall-clock 0.7".to_string())).unwrap();
+    drop(send);
+    let first = vec![version(clock, true)];
+    let told = performed_with(own, &lines, first, Vec::new());
+    assert!(told.iter().any(|(_, of)| is_set(of)), "{told:?}");
+    // A name that only begins like it is no clock, and neither is a comment.
+    let other = "(let [n (+ (prev n 0) 1) wall-left 1] (+ n wall-left)) ; no wall-clock";
+    let told = performed(COUNTS, vec![version(other, false)], Vec::new());
+    assert!(!told.iter().any(|(_, of)| is_set(of)), "{told:?}");
 }
 
 /// SWAP-12: a version that would lose something can still be confirmed, once, and only until another one

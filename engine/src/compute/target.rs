@@ -9,7 +9,6 @@ use super::Walk;
 use super::cells::Key;
 use super::lifted::one_of;
 use super::vertex::numbers;
-use crate::Size;
 use crate::check::NON_FINITE;
 use crate::column::{Data, Extent, Names, Of, Raster};
 use crate::draw::{
@@ -17,8 +16,8 @@ use crate::draw::{
 };
 use crate::half::half;
 use crate::library::Vector;
-use crate::part::FAILURE;
 use crate::scope::{Drawing, OUTPUT_SIZE, Says};
+use crate::{Lack, Size};
 
 /// The field of the depths (DRAW-48), and that of a colour where the target has more fields than one.
 const DEPTH: &str = "depth";
@@ -96,6 +95,27 @@ enum Onto {
 }
 
 impl Walk<'_, '_, '_> {
+    /// Whether a drawing names behind `:blend` in some lane a way to mix that there is not: then it has no value there
+    /// (DRAW-96).
+    pub(super) fn mixes_in_no_way(
+        &mut self,
+        instance: usize,
+        drawing: &Drawing,
+        active: &[bool],
+    ) -> bool {
+        let Some(node) = drawing.option(Says::Blend) else {
+            return false;
+        };
+        let Data::Keyword(words) = &self.computed((instance, node)).data else {
+            unreachable!("the checker gives it the type Keyword")
+        };
+        let fails = active.iter().zip(words);
+        let fails = fails.map(|(&on, word)| on && Blend::of(word).is_none());
+        let fails: Vec<bool> = fails.collect();
+        self.fails(&fails, &Lack::of("blend"));
+        fails.contains(&true)
+    }
+
     /// The target of a drawing in this lane, as it begins.
     pub(super) fn target(
         &mut self,
@@ -108,7 +128,9 @@ impl Walk<'_, '_, '_> {
             Some(&self.computed((instance, node)).data)
         };
         let blend = match given(Says::Blend) {
-            Some(Data::Keyword(words)) => Blend::of(&words[lane]).ok_or(FAILURE)?,
+            Some(Data::Keyword(words)) => {
+                Blend::of(&words[lane]).expect("there is this way to mix")
+            }
             Some(_) => unreachable!("the checker gives it the type Keyword"),
             None => Blend::Over,
         };
@@ -117,7 +139,7 @@ impl Walk<'_, '_, '_> {
             Some(_) => unreachable!("the checker gives it the type Bool"),
             None => false,
         };
-        let drawn = &self.typed.drawn[&id];
+        let (drawn, record) = &self.typed.drawn[&id];
         let target = match given(Says::Into) {
             Some(target) => Target::with_the_content(target, lane, has_depth, drawn, blend),
             None => {
@@ -138,7 +160,8 @@ impl Walk<'_, '_, '_> {
                     None => FAR,
                 });
                 let empty = |kind| self.empty(kind);
-                Target::new(size, far, drawn, blend, empty)
+                let record = record.map(|of| &self.scoped.types[of].names);
+                Target::new(size, far, (drawn, record), blend, empty)
             }
         };
         for _ in 0..target.fields.len() + usize::from(target.depths.is_some()) {
@@ -169,7 +192,7 @@ impl Target {
     fn new(
         size: Extent,
         far: Option<f32>,
-        drawn: &[FieldDrawn],
+        (drawn, record): (&[FieldDrawn], Option<&Rc<Names>>),
         blend: Blend,
         empty: impl Fn(Kind) -> Data,
     ) -> Target {
@@ -187,9 +210,11 @@ impl Target {
         let fields: Vec<Field> = drawn.iter().map(field).collect();
         let names = fields.iter().filter_map(|field| field.name.clone());
         let names = far.map(|_| DEPTH.to_string()).into_iter().chain(names);
-        let gives = match is_a_raster {
-            true => Gives::Raster,
-            false => Gives::Rasters(Rc::new(Names {
+        let gives = match record {
+            _ if is_a_raster => Gives::Raster,
+            // LAYER-01.
+            Some(record) if far.is_none() => Gives::Records(Rc::clone(record)),
+            _ => Gives::Rasters(Rc::new(Names {
                 name: String::new(),
                 parts: names.collect(),
                 of: Of::Rasters,

@@ -60,10 +60,12 @@ fn part(text: &str, part: Range<usize>, all: &mut Graph) -> Result<(), Failure> 
     let mut builder = Builder::new(&text, &tree, &meanings);
     builder.sheet();
     builder.look_back();
+    builder.lie_with_others();
     let Graph { nodes, wires } = builder.graph;
     let count = all.nodes.len();
     all.nodes.extend(nodes.into_iter().map(|mut node| {
         node.parent = node.parent.map(|parent| parent + count);
+        node.with = node.with.map(|with| with + count);
         node.inner.iter_mut().for_each(|inner| *inner += count);
         node
     }));
@@ -88,6 +90,7 @@ fn node(kind: Kind, title: &str, range: Range<usize>) -> Node {
         region: false,
         title: title.to_string(),
         names: Vec::new(),
+        with: None,
         inputs: Vec::new(),
         lines: Vec::new(),
         gives: true,
@@ -348,6 +351,32 @@ impl<'t, 'a> Builder<'t, 'a> {
             end = pin;
         }
         Some(end)
+    }
+
+    /// Finds at last for each node without a name the innermost one of its region in whose text it stands.
+    fn lie_with_others(&mut self) {
+        let nodes = &self.graph.nodes;
+        let mut with: Vec<Option<usize>> = nodes.iter().map(|node| node.with).collect();
+        for region in nodes {
+            let mut stands: HashMap<&[usize], usize> = HashMap::new();
+            for &k in &region.inner {
+                stands.entry(&nodes[k].place).or_insert(k);
+            }
+            for &k in region.inner.iter().filter(|&&k| nodes[k].names.is_empty()) {
+                let place = &nodes[k].place;
+                let mut around = (1..place.len()).rev();
+                let around = around.find_map(|long| stands.get(&place[..long]).copied());
+                // The binding it stands in may itself stand in that one.
+                let is_nearer = |&around: &usize| match nodes[k].with {
+                    Some(named) => !nodes[named].place.starts_with(&nodes[around].place),
+                    None => true,
+                };
+                with[k] = around.filter(is_nearer).or(with[k]);
+            }
+        }
+        for (node, with) in self.graph.nodes.iter_mut().zip(with) {
+            node.with = with.filter(|_| node.names.is_empty());
+        }
     }
 
     /// Draws the wires at last that look back at a name, and those to a name that comes only later.
@@ -748,6 +777,7 @@ impl<'t, 'a> Builder<'t, 'a> {
                 self.looks_back(node, children, region)
             }
             Some("if") if children.len() == 4 => self.choice(node, children, region),
+            Some("cond") if children.len() > 1 => self.cases(node, region),
             Some("match" | "xfade") if children.len() > 1 => {
                 self.matching(node, children, region, before)
             }
@@ -799,6 +829,9 @@ impl<'t, 'a> Builder<'t, 'a> {
             if is_a_name {
                 self.bound.entry(name).or_insert((end, carries));
             }
+            if let End::Output(named) = end {
+                self.lies_with(named, count);
+            }
         }
         let Some((&last, before)) = children.get(2..).and_then(<[usize]>::split_last) else {
             return Gives::Hole;
@@ -807,6 +840,17 @@ impl<'t, 'a> Builder<'t, 'a> {
             self.unused(node, region);
         }
         self.expression(last, region)
+    }
+
+    /// What a binding made since there were so many nodes stands in the text of the node it names. An inner
+    /// binding has said so before.
+    fn lies_with(&mut self, named: usize, count: usize) {
+        let region = self.graph.nodes[named].parent;
+        for (k, node) in self.graph.nodes.iter_mut().enumerate().skip(count) {
+            if k != named && node.parent == region && node.names.is_empty() {
+                node.with.get_or_insert(named);
+            }
+        }
     }
 
     /// `prev` and `readback`: what the name had a tick ago, and before that a start value.
@@ -867,14 +911,72 @@ impl<'t, 'a> Builder<'t, 'a> {
         self.graph.nodes[out].gives = false;
         self.give(out, None, children[1], condition);
         for (name, &branch) in ["then", "else"].into_iter().zip(&children[2..]) {
-            self.branch(branch, name, &[branch], out);
+            self.branch(branch, name, None, &[branch], out);
+        }
+        from(End::Output(out))
+    }
+
+    /// `cond`: a node where all its values stand in the text or have a name, else a region with one branch for
+    /// each case and beside it its condition, which is computed only where no case before it holds (COND-04).
+    fn cases(&mut self, node: usize, region: usize) -> Gives {
+        let tree = self.tree;
+        let parts = tree.parts_of_cond(node);
+        let small = parts.iter().all(|part| {
+            let value = match part {
+                part if tree.is_a_case(part) => tree.children(part[0])[1],
+                part => part[part.len() - 1],
+            };
+            self.fixed[value] || tree.leaf(value).is_some()
+        });
+        let out = self.add(node, Kind::Form, "cond", Some(region));
+        self.graph.nodes[out].region = !small;
+        self.graph.nodes[out].gives = small;
+        for part in parts {
+            if tree.is_a_case(part) {
+                let &[condition, value] = tree.children(part[0]) else {
+                    continue;
+                };
+                if small {
+                    let gives = self.expression(condition, region);
+                    self.give(out, None, condition, gives);
+                    let gives = self.expression(value, region);
+                    self.give(out, Some("then".to_string()), value, gives);
+                } else {
+                    let gives = self.expression(condition, out);
+                    self.branch(part[0], "then", Some((condition, gives)), &[value], out);
+                }
+            } else if tree.is_the_last_case(part) {
+                if small {
+                    let gives = self.expression(part[1], region);
+                    self.give(out, Some("else".to_string()), part[1], gives);
+                } else {
+                    self.branch(part[1], "else", None, &part[1..], out);
+                }
+            } else {
+                // COND-05: this is no case.
+                let (&value, word) = part.split_last().expect("a part is never empty");
+                let word = word.first().map(|&word| self.written(word).to_string());
+                let gives = self.expression(value, region);
+                self.give(out, word, value, gives);
+            }
         }
         from(End::Output(out))
     }
 
     /// A branch of a form: a node where its value stands in the text or has a name, else a region.
-    fn branch(&mut self, of: usize, title: &str, body: &[usize], form: usize) -> usize {
+    /// A condition of its own leads to it.
+    fn branch(
+        &mut self,
+        of: usize,
+        title: &str,
+        condition: Option<(usize, Gives)>,
+        body: &[usize],
+        form: usize,
+    ) -> usize {
         let node = self.add(of, Kind::Branch, title, Some(form));
+        if let Some((of, gives)) = condition {
+            self.give(node, None, of, gives);
+        }
         match body {
             &[only] if self.fixed[only] || self.tree.leaf(only).is_some() => {
                 let gives = self.expression(only, form);
@@ -1086,7 +1188,7 @@ impl<'t, 'a> Builder<'t, 'a> {
                 Some(word) => self.written(word).to_string(),
                 None => format!("{}", k + 1),
             };
-            self.branch(body[0], &title, &body, out);
+            self.branch(body[0], &title, None, &body, out);
         }
         from(End::Output(out))
     }

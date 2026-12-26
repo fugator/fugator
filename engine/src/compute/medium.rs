@@ -9,7 +9,7 @@ use super::held::{Held, What};
 use super::kernel::{At, Builder, NO_KERNEL};
 use super::raster::LARGE;
 use super::{Task, Walk};
-use crate::column::{Column, Data, Extent, Raster};
+use crate::column::{Column, Data, Extent, Mask, Raster};
 use crate::medium::{Fit, Look, Medium, OnARaster, Onto, Shown};
 use crate::part::FAULT;
 use crate::scope::{OUTPUT_SIZE, Role};
@@ -125,7 +125,7 @@ impl<'t> Walk<'t, '_, '_> {
         }
     }
 
-    pub(super) fn needs_of_look(&self, at: Key, reads: Reads<'_>, active: &[bool]) -> Vec<Task> {
+    pub(super) fn needs_of_look(&self, at: Key, reads: Reads<'_>, active: &Mask) -> Vec<Task> {
         Task::each(at.0, reads.nodes(), active)
     }
 
@@ -133,7 +133,7 @@ impl<'t> Walk<'t, '_, '_> {
         &mut self,
         at: Key,
         reads: Reads<'_>,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let of = reads.of.expect("the checker saw the source");
         let declared = &self.scoped.outside.sources.devices[of];
@@ -160,7 +160,7 @@ impl<'t> Walk<'t, '_, '_> {
                 let mut voices = silence(lanes);
                 if content.is_some() {
                     let calls = self.ways(at, lanes);
-                    let lanes = times.into_iter().zip(calls).zip(&active).enumerate();
+                    let lanes = times.into_iter().zip(calls).zip(&*active).enumerate();
                     for (lane, ((time, call), _)) in lanes.filter(|of| *of.1.1) {
                         // Silence before the first event (FILE-18).
                         voices[lane] = time.map_or_else(Default::default, |time| {
@@ -197,7 +197,7 @@ impl<'t> Walk<'t, '_, '_> {
             let Data::Events(events) = &self.computed((instance, events)).data else {
                 unreachable!("the checker saw events behind `:on`")
             };
-            let cell = self.cells.values.get(&at);
+            let cell = self.cells.values.get(&at).map(|cell| &**cell);
             let before = |lane: usize| match cell {
                 Some(Column {
                     data: Data::ShowTime(sums),
@@ -213,9 +213,9 @@ impl<'t> Walk<'t, '_, '_> {
             let times = (0..active.len()).map(|lane| active[lane].then(|| time(lane))?);
             let times: Vec<Option<i128>> = times.collect();
             let sums = times.iter().map(|time| time.unwrap_or(0)).collect();
-            let begun = times.iter().map(Option::is_some).collect();
+            let begun: Mask = times.iter().map(Option::is_some).collect();
             let sums = Column::new(Data::ShowTime(sums), begun);
-            self.written.push((at, sums));
+            self.write(at, sums);
             return Ok(times);
         }
         let Some(&time) = reads.args.first() else {
@@ -232,7 +232,7 @@ impl<'t> Walk<'t, '_, '_> {
         at @ (instance, _): Key,
         reads: Reads<'_>,
         content: Option<&Arc<Medium>>,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let of = reads.of.expect("the checker saw the source");
         let declared = &self.scoped.outside.sources.devices[of];
@@ -295,10 +295,21 @@ impl<'t> Walk<'t, '_, '_> {
             _ => self.size_of_reference(),
         };
         let onto = size.map(|size| Onto { size, fit });
-        // One that is not unpacked yet is as one that is not there (FILE-06, FILE-24).
-        let every = self.turn.clock.ticks_of_show();
+        // One that is not there yet is as one that never is (FILE-24), but where another one of the film stands
+        // (FILE-06).
         let picture = match (which, content) {
-            (Which::Of(number), Some(content)) => content.picture(number, onto?, every),
+            (Which::Of(number), Some(content)) => {
+                let (onto, every) = (onto?, self.turn.clock.ticks_of_show());
+                let finds = || content.stands(number, onto, every);
+                let stands = match content.names(number) {
+                    Some(name) => {
+                        let mut stands = self.turn.post.stands.borrow_mut();
+                        stands.instead_of(of, (name, number), finds)
+                    }
+                    None => finds(),
+                };
+                stands.map(|number| content.picture(number))
+            }
             _ => None,
         };
         Ok(ToShow {
@@ -342,7 +353,7 @@ impl<'t> Walk<'t, '_, '_> {
         &mut self,
         instance: usize,
         args: &[usize],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let &[name, content] = args else {
             unreachable!("the checker counted the arguments")
@@ -365,7 +376,7 @@ impl<'t> Walk<'t, '_, '_> {
         &mut self,
         instance: usize,
         args: &[usize],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let args: Vec<&Column> = args.iter().map(|&k| self.computed((instance, k))).collect();
         let made = |lane: usize| -> Rc<(String, Vec<Value>)> {

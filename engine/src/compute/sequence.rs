@@ -8,17 +8,19 @@
 //! each other: the one that stands first in the text comes next, and so most lanes compute together.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use super::cells::{Key, Standing};
 use super::collections::{EXPRESSION, Loop};
 use super::instances::{Callee, INSTANCES, Types};
+use super::lacking::Lacks;
 use super::{Task, Walk, both};
 use crate::column::{Column, Data};
 use crate::effect::SIGNATURES;
-use crate::library::SOME;
+use crate::library::{NONE, SOME};
 use crate::part::FAULT;
 use crate::scope::{Limited, Role, Waiting, What};
-use crate::time;
+use crate::{Lack, time};
 
 /// How far one lane is.
 struct Thread {
@@ -87,6 +89,8 @@ pub(super) struct Running {
     lengths: Vec<i128>,
     /// What the sequence is worth in the lanes that are done.
     value: Option<Column>,
+    /// Why it has no value in some of them.
+    lacks: Lacks,
     /// The names that lanes have got in this tick, by their leaves: the expression, and these lanes.
     names: BTreeMap<usize, (usize, Vec<bool>)>,
     /// For each lane that has come to the end of the sequence, how long before the tick.
@@ -154,10 +158,10 @@ impl<'t> Walk<'t, '_, '_> {
                 let Some(cell) = self.cells.values.get(&(instance, leaf)) else {
                     continue;
                 };
-                let active = both(&cell.active, active);
+                let active = both(&cell.active, active).into();
                 let held = Column {
                     active,
-                    ..cell.clone()
+                    ..Column::clone(cell)
                 };
                 let frame = self.frames.get_mut(&instance).expect("it computes");
                 frame.set(expression, held);
@@ -185,10 +189,12 @@ impl<'t> Walk<'t, '_, '_> {
             visits: 0,
             lengths: self.length(instance, id),
             value: None,
+            lacks: vec![None; active.len()],
             names: BTreeMap::new(),
             ended: vec![None; active.len()],
         };
-        self.advance_steps(at, &mut running, active, None, |_| Event::Next)?;
+        let nothing = vec![None; active.len()];
+        self.advance_steps(at, &mut running, active, (None, nothing), |_| Event::Next)?;
         self.loops.insert(at, Loop::Sequence(running));
         self.advance_sequence(at)?;
         Ok(true)
@@ -207,7 +213,7 @@ impl<'t> Walk<'t, '_, '_> {
                 }
             };
             let mut needs = self.needs_of_a_visit(visit).into_iter();
-            if needs.any(|task| !self.has(task.at, &task.active)) {
+            if needs.any(|task| !self.is_done(task.at, &task.active)) {
                 break;
             }
             self.end_visit(at, &mut running)?;
@@ -239,10 +245,10 @@ impl<'t> Walk<'t, '_, '_> {
         for (leaf, (expression, lanes)) in running.names {
             if lanes.contains(&true) {
                 let of = Column {
-                    active: lanes,
+                    active: lanes.into(),
                     ..self.computed((instance, expression)).clone()
                 };
-                self.written.push(((instance, leaf), of));
+                self.write((instance, leaf), of);
             }
         }
         if let Some(lasting) = self.lasting.get_mut(&at) {
@@ -250,7 +256,13 @@ impl<'t> Walk<'t, '_, '_> {
                 lasting.ended[lane] = running.ended[lane];
             }
         }
-        Ok(running.value.expect("it is computed in some lane"))
+        if running.lacks.iter().any(Option::is_some) {
+            self.failed = Some(running.lacks);
+        }
+        Ok(running.value.unwrap_or_else(|| {
+            let lanes = active.len();
+            Column::new(Data::Unit(vec![(); lanes]), vec![false; lanes])
+        }))
     }
 
     /// Whether what stands here is a waiting step, and what it says.
@@ -264,14 +276,15 @@ impl<'t> Walk<'t, '_, '_> {
     /// What is to compute for a visit. A `stay` is computed last, and only where the sequence stands in it
     /// (STEP-16).
     fn needs_of_a_visit(&self, visit: &Visit) -> Vec<Task> {
+        let lanes = visit.lanes.as_slice().into();
         let Some(waiting) = self.waiting(visit.node) else {
-            return Task::each(visit.callee, [visit.node], &visit.lanes);
+            return Task::each(visit.callee, [visit.node], &lanes);
         };
         match &visit.stays {
-            Some(stays) => Task::each(visit.callee, waiting.value, stays),
+            Some(stays) => Task::each(visit.callee, waiting.value, &stays.as_slice().into()),
             None => {
                 let first = waiting.until.into_iter().chain(waiting.limit);
-                Task::each(visit.callee, first, &visit.lanes)
+                Task::each(visit.callee, first, &lanes)
             }
         }
     }
@@ -292,7 +305,7 @@ impl<'t> Walk<'t, '_, '_> {
             self.cells.begin_anew(instance, range, &arriving);
         }
         // Where a function that it gave still stands in one.
-        if self.called.contains_key(&place) {
+        if self.called(place).is_some() {
             return Err(INSTANCES);
         }
         let frame = &self.frames[&instance];
@@ -307,13 +320,23 @@ impl<'t> Walk<'t, '_, '_> {
             slower: frame.slower().cloned(),
         };
         let callee = self.make(place, of, lanes.len())?;
-        self.called.insert(place, callee);
+        self.calls(place, callee);
         let frame = self.frames.get_mut(&callee).expect("it is made");
         frame.is_a_step(id, running.visits);
         running.visits += 1;
         // It is a context of its own (STEP-37).
         if !stateless {
             self.enter_a_branch((callee, node), &lanes, &lanes);
+            // Where a hole makes one computation of a form with steps, each of these is one, too.
+            if self.scoped.sequences.what(node) == Some(What::Unknown) {
+                let inside = self
+                    .scoped
+                    .sequences
+                    .computed_in(node, self.scoped.ends[node]);
+                for step in inside.collect::<Vec<usize>>() {
+                    self.enter_a_branch((callee, step), &lanes, &lanes);
+                }
+            }
         }
         let lasting = match self.scoped.sequences.what(node) {
             Some(What::Lasts(_)) => {
@@ -353,6 +376,63 @@ impl<'t> Walk<'t, '_, '_> {
         }
     }
 
+    /// Why the sequence stays before what it has come to, in each lane where it does (STEP-31): a hole leaves that
+    /// unfinished, and so does all that has no value where a form asks for one (STEP-30).
+    fn stays_before(&self, visit: &Visit) -> Lacks {
+        let (at, lanes) = ((visit.callee, visit.node), visit.lanes.len());
+        let is_asked = self.scoped.sequences.what(visit.node) == Some(What::Asked);
+        let mut why: Lacks = (0..lanes).map(|lane| self.lack(at, lane)).collect();
+        for why in &mut why {
+            why.take_if(|why| !is_asked && !why.unfinished);
+        }
+        if !self.left_open.is_empty() {
+            for (lane, place) in self.places(at, lanes).iter().enumerate() {
+                let around = &place[..place.len() - 1];
+                let mut inside = self.left_open.iter();
+                if visit.lanes[lane] && inside.any(|of| of.starts_with(around)) {
+                    why[lane].get_or_insert_with(Lack::hole);
+                }
+            }
+        }
+        why
+    }
+
+    /// Nothing of this visit has happened in these lanes.
+    fn take_back(&mut self, visit: &Visit, lanes: &[bool]) {
+        if self.acts.is_empty() || !lanes.contains(&true) {
+            return;
+        }
+        let places = self.places((visit.callee, visit.node), lanes.len());
+        for lane in on(lanes) {
+            let place = &places[lane];
+            let around = &place[..place.len() - 1];
+            self.acts.retain(|act| !act.is_around(around));
+        }
+    }
+
+    /// The answer of a waiting step with a `:timeout`: what it waits for, which has not come where nobody knows it
+    /// (STEP-57).
+    fn answer_in_time(&self, visit: &Visit, until: usize) -> Data {
+        let lanes = visit.lanes.len();
+        let column = self.column((visit.callee, until));
+        let is_there = |lane: usize| column.is_some_and(|of| of.active[lane]);
+        let there: Vec<bool> = (0..lanes)
+            .map(|lane| !visit.lanes[lane] || is_there(lane))
+            .collect();
+        let nothing = || match self.typed.options.contains(&visit.node) {
+            true => {
+                let names = &self.scoped.types[self.scoped.option].names;
+                Data::case(names, NONE, Vec::new(), lanes)
+            }
+            false => Data::Bool(vec![false; lanes]),
+        };
+        match column {
+            Some(column) if !there.contains(&false) => column.data.clone(),
+            Some(column) => Data::select(&there, &column.data, &nothing()),
+            None => nothing(),
+        }
+    }
+
     /// What there is to compute for a visit is computed: some lanes go on, and the others stand there.
     fn end_visit(&mut self, at: Key, running: &mut Running) -> Result<(), &'static str> {
         let (instance, _) = at;
@@ -360,18 +440,18 @@ impl<'t> Walk<'t, '_, '_> {
         let place = (instance, visit.node);
         let what = self.scoped.sequences.what(visit.node);
         let lanes = visit.lanes.len();
+        // Before it stand the lanes in which this says why, and in a `stay` those in which its value lacks something.
+        let (mut before, mut lacks) = (vec![false; lanes], vec![None; lanes]);
         let value = match (what, self.waiting(visit.node), &visit.stays) {
             (Some(What::Waits), Some(waiting), None) => {
                 let stands = self.waits(place, running, &visit, waiting);
                 let unit = || Data::Unit(vec![(); lanes]);
                 let answer = match (waiting.limited, waiting.until) {
-                    (Limited::Timeout, Some(until)) => {
-                        self.computed((visit.callee, until)).data.clone()
-                    }
+                    (Limited::Timeout, Some(until)) => self.answer_in_time(&visit, until),
                     // What is in the `Some`; where there is none, no lane has ended.
                     (Limited::Plainly, Some(until)) => {
-                        match &self.computed((visit.callee, until)).data {
-                            data @ Data::Case(_) => data.payload(SOME).1.first().cloned(),
+                        match self.column((visit.callee, until)).map(|of| &of.data) {
+                            Some(data @ Data::Case(_)) => data.payload(SOME).1.first().cloned(),
                             _ => None,
                         }
                         .unwrap_or_else(unit)
@@ -379,17 +459,22 @@ impl<'t> Walk<'t, '_, '_> {
                     _ => unit(),
                 };
                 let is_a_stay = waiting.value.is_some() && stands.contains(&true);
+                let mut ended = visit.lanes.clone();
+                off(&mut ended, &stands);
                 visit.stays = Some(stands);
-                self.answer(place, &visit, answer);
+                self.answer(place, ended, answer);
                 if is_a_stay {
                     running.visit = Some(visit);
                     return Ok(());
                 }
                 None
             }
-            (_, Some(waiting), Some(_)) => {
+            (_, Some(waiting), Some(stays)) => {
                 let value = waiting.value.expect("a stay has a value");
-                Some(self.computed((visit.callee, value)).clone())
+                for lane in on(stays) {
+                    lacks[lane] = self.lack((visit.callee, value), lane);
+                }
+                self.column((visit.callee, value)).cloned()
             }
             _ => {
                 let mut stands = vec![false; lanes];
@@ -404,17 +489,51 @@ impl<'t> Walk<'t, '_, '_> {
                             thread.ago = of.ended[lane];
                         }
                     }
+                } else if self.lacks_any {
+                    lacks = self.stays_before(&visit);
+                    for lane in on(&visit.lanes) {
+                        let thread = running.threads[lane].as_ref().expect("it waits");
+                        before[lane] = lacks[lane].is_some() && thread.ago.is_some();
+                    }
+                    stands.clone_from(&before);
                 }
-                let value = self.computed((visit.callee, visit.node)).data.clone();
+                let mut ended = visit.lanes.clone();
+                off(&mut ended, &stands);
                 visit.stays = Some(stands);
-                self.answer(place, &visit, value);
+                // A name that a swap has brought has no value in this tick (STEP-35).
+                let is_missing = |lane: usize| ended[lane] && lacks[lane].is_some();
+                let missing: Vec<bool> = (0..lanes).map(is_missing).collect();
+                if missing.contains(&true) {
+                    let why = missing.iter().zip(&mut lacks);
+                    let why = why.map(|(&on, why)| why.take().filter(|_| on));
+                    let frame = self.frames.get_mut(&instance).expect("it computes");
+                    frame.has_no_value(visit.node, why.collect());
+                    off(&mut ended, &missing);
+                }
+                if let Some(value) = self.column((visit.callee, visit.node)) {
+                    let value = value.data.clone();
+                    self.answer(place, ended, value);
+                }
                 None
             }
         };
-        let stands = visit.stays.expect("it is known by now");
+        let mut stands = visit.stays.take().expect("it is known by now");
         let mut ended = visit.lanes.clone();
         off(&mut ended, &stands);
-        self.leave_behind(place, visit.callee, &ended, visit.before);
+        if ended.contains(&true) {
+            let lost = self.take_branches(at, running, visit.node, &ended);
+            for lane in on(&lost) {
+                (before[lane], stands[lane]) = (true, true);
+                lacks[lane] = Some(Lack::hole());
+            }
+            off(&mut ended, &lost);
+        }
+        self.take_back(&visit, &before);
+        let left: Vec<bool> = ended.iter().zip(&before).map(|(&a, &b)| a || b).collect();
+        self.leave_behind(place, visit.callee, &left, visit.before);
+        for lane in on(&before) {
+            self.cells.stand(place, (lane, lanes), Standing::Before);
+        }
         // A function that stands in a value lies in the instance.
         let is_one = |data: &Data| {
             let holds = |data: &Data, _: &[usize], _: Option<&_>| matches!(data, Data::Function(_));
@@ -425,15 +544,16 @@ impl<'t> Walk<'t, '_, '_> {
         if !holds_one(value.as_ref()) && !holds_one(self.column(place)) {
             self.leave(place);
         }
-        if ended.contains(&true) {
-            self.take_branches(at, running, visit.node, &ended);
-        }
-        self.advance_steps(at, running, &visit.lanes, value, |lane| {
-            match stands[lane] {
+        self.advance_steps(
+            at,
+            running,
+            &visit.lanes,
+            (value, lacks),
+            |lane| match stands[lane] {
                 true => Event::Stand,
                 false => Event::Past,
-            }
-        })
+            },
+        )
     }
 
     /// For a waiting step the lanes that stand in it, once it is known what it waits for: in the others it has
@@ -449,12 +569,15 @@ impl<'t> Walk<'t, '_, '_> {
         let mut stands = visit.lanes.clone();
         for lane in on(&visit.lanes) {
             let of = |node: usize| &self.computed((visit.callee, node)).data;
-            let comes = waiting.until.is_some_and(|until| match of(until) {
+            // One without a value ends nothing (STEP-57).
+            let has = |&node: &usize| self.lack((visit.callee, node), lane).is_none();
+            let until = waiting.until.filter(has);
+            let comes = until.is_some_and(|until| match of(until) {
                 Data::Bool(comes) => comes[lane],
                 of @ Data::Case(_) => of.payload(SOME).0[lane] == SOME,
                 _ => unreachable!("the checker gives it the type Bool or Option"),
             });
-            let limit = waiting.limit.map(|limit| match of(limit) {
+            let limit = waiting.limit.filter(has).map(|limit| match of(limit) {
                 Data::Float(seconds) => i128::from(time::of_float(seconds[lane])),
                 _ => unreachable!("the checker gives a time the type Float"),
             });
@@ -491,9 +614,7 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// The answer of what has ended in some lanes: the names of a `let` have it from here on, and a form finds it
     /// there that asks for it.
-    fn answer(&mut self, (instance, node): Key, visit: &Visit, data: Data) {
-        let mut ended = visit.lanes.clone();
-        off(&mut ended, visit.stays.as_deref().unwrap_or(&[]));
+    fn answer(&mut self, (instance, node): Key, ended: Vec<bool>, data: Data) {
         if ended.contains(&true) {
             let frame = self.frames.get_mut(&instance).expect("it computes");
             frame.set(node, Column::new(data, ended));
@@ -518,7 +639,7 @@ impl<'t> Walk<'t, '_, '_> {
                 .into_iter()
                 .filter_map(|((instance, place), mut column)| {
                     if let Some(gone) = gone.get(&instance) {
-                        off(&mut column.active, gone);
+                        off(Rc::make_mut(&mut column).lanes_mut(), gone);
                     }
                     let is_any = column.active.contains(&true);
                     is_any.then_some(((instance, place), column))
@@ -533,52 +654,57 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// Where a `match` has asked for its value, each lane takes its branch, and the names in the pattern there have
-    /// their values.
+    /// their values. Gives the lanes that find none, as it is still missing (MATCH-07).
     fn take_branches(
         &mut self,
         (instance, _): Key,
         running: &mut Running,
         node: usize,
         ended: &[bool],
-    ) {
+    ) -> Vec<bool> {
+        let mut lost = vec![false; ended.len()];
         let first = on(ended).next().expect("a lane");
         let level = running.threads[first]
             .as_ref()
             .and_then(|of| of.levels.last());
         let Some(&Level::Choice(form)) = level else {
-            return;
+            return lost;
         };
         let Role::Match { branches, .. } = &self.scoped.roles[form] else {
-            return;
+            return lost;
         };
+        lost.copy_from_slice(ended);
         let value = self.computed((instance, node)).data.clone();
         for (branch, lanes) in self.branches_of(instance, &value, branches, ended) {
             let way = branches.iter().position(|&of| of == branch);
             for lane in on(&lanes) {
                 let thread = running.threads[lane].as_mut().expect("it has asked");
                 thread.taken = way.expect("a branch of it");
+                lost[lane] = false;
             }
         }
+        lost
     }
 
-    /// Each of these lanes goes on until it comes to an expression, stands, or is at its end. This one is what the
-    /// lanes are worth that stand in a `stay`.
+    /// Each of these lanes goes on until it comes to an expression, stands, or is at its end. The value is what the
+    /// lanes are worth that stand in a `stay`; where something lacks one, this says why.
     fn advance_steps(
         &mut self,
         at: Key,
         running: &mut Running,
         lanes: &[bool],
-        value: Option<Column>,
+        (value, mut lacks): (Option<Column>, Lacks),
         event: impl Fn(usize) -> Event,
     ) -> Result<(), &'static str> {
+        // One of the type `Unit` has a value also where it stands before something (STEP-30).
+        let gives_values = self.typed.valued.contains(&at.1);
         let (mut worth_it, mut without) = (vec![false; lanes.len()], vec![false; lanes.len()]);
         let mut steps = 0;
         for lane in on(lanes) {
             let mut thread = running.threads[lane].take().expect("it is not done");
             let mut event = event(lane);
             // In a `together` nobody asks for the value (STEP-38).
-            let is_worth_it = value.is_some()
-                && matches!(event, Event::Stand)
+            let is_asked = matches!(event, Event::Stand)
                 && !(thread.levels.iter()).any(|of| matches!(of, Level::Together { .. }));
             let is_done = loop {
                 steps += 1;
@@ -616,10 +742,11 @@ impl<'t> Walk<'t, '_, '_> {
                     }
                 };
             };
-            match (is_done, is_worth_it) {
-                (false, _) => running.threads[lane] = Some(thread),
-                (true, true) => worth_it[lane] = true,
-                (true, false) => without[lane] = true,
+            match lacks[lane].take() {
+                _ if !is_done => running.threads[lane] = Some(thread),
+                Some(why) if is_asked && gives_values => running.lacks[lane] = Some(why),
+                None if is_asked && value.is_some() => worth_it[lane] = true,
+                _ => without[lane] = true,
             }
         }
         self.more_steps(steps * EXPRESSION / 4)?;
@@ -628,7 +755,7 @@ impl<'t> Walk<'t, '_, '_> {
             Column::new(units, without)
         });
         let value = value.filter(|_| worth_it.contains(&true)).map(|of| Column {
-            active: worth_it,
+            active: worth_it.into(),
             ..of
         });
         for column in value.into_iter().chain(nothing) {
@@ -653,6 +780,11 @@ impl<'t> Walk<'t, '_, '_> {
         node: usize,
     ) -> Option<Event> {
         let place = (instance, node);
+        if thread.ago.is_none() && self.cells.standing(place, lane) == Standing::Before {
+            // It comes to it again, whatever stands there by now (STEP-30, STEP-56).
+            self.put_down(place, lane);
+            thread.ago = Some(0);
+        }
         if thread.ago.is_none() && matches!(self.cells.standing(place, lane), Standing::Over(_)) {
             // What comes behind it begins with this tick (STEP-50). The parts in it that a swap says to be over (STEP-55)
             // count no longer either.
@@ -679,6 +811,11 @@ impl<'t> Walk<'t, '_, '_> {
         }
         let (asked, ways) = match &self.scoped.roles[node] {
             Role::Body { .. } => {
+                // Where it comes to them now, the names begin anew: a swap can have brought something there by its content
+                // (SWAP-60, STEP-18).
+                if thread.ago.is_some() {
+                    self.forget_names(instance, node, lane);
+                }
                 thread.levels.push(Level::Let { node, next: 0 });
                 return Some(Event::Next);
             }
@@ -869,6 +1006,12 @@ impl<'t> Walk<'t, '_, '_> {
                 else {
                     unreachable!("it has asked for the number of rounds")
                 };
+                // A swap has written it around the step in which the lane stands, and the number is missing: this
+                // round goes on without one (STEP-58).
+                let is_there = |of: &Column| of.active[lane];
+                if ago.is_none() && !self.column((instance, times)).is_some_and(is_there) {
+                    return Ok(self.takes(thread, node, 0));
+                }
                 let Data::Int(times) = &self.computed((instance, times)).data else {
                     unreachable!("the checker gives a number of rounds the type Int")
                 };
@@ -911,7 +1054,13 @@ impl<'t> Walk<'t, '_, '_> {
         lane: usize,
     ) -> Result<(), &'static str> {
         for &(leaf, expression) in names {
-            if matches!(self.computed((instance, expression)).data, Data::Events(_)) {
+            let Some(column) = self
+                .column((instance, expression))
+                .filter(|of| of.active[lane])
+            else {
+                continue;
+            };
+            if matches!(column.data, Data::Events(_)) {
                 return Err(SIGNATURES);
             }
             let lanes = running.threads.len();
@@ -919,6 +1068,11 @@ impl<'t> Walk<'t, '_, '_> {
             held.or_insert_with(|| (expression, vec![false; lanes])).1[lane] = true;
         }
         Ok(())
+    }
+
+    /// Whether this `repeat` has a number of rounds.
+    fn is_counted(&self, node: usize) -> bool {
+        matches!(self.scoped.roles[node], Role::Repeat { times: Some(_), .. })
     }
 
     /// All steps on the way through the form around are over, and so is the form; but a `repeat` can have
@@ -944,6 +1098,10 @@ impl<'t> Walk<'t, '_, '_> {
                         let standing = Standing::Rounds(rounds - 1);
                         self.cells.stand(place, (lane, lanes), standing);
                     }
+                    _ if self.is_counted(node) => {
+                        thread.levels.pop();
+                        return Event::Past;
+                    }
                     _ => {}
                 }
                 return self.takes(thread, node, 0);
@@ -956,18 +1114,25 @@ impl<'t> Walk<'t, '_, '_> {
             if let Some((_, held)) = running.names.get_mut(&leaf) {
                 held[lane] = false;
             }
-            if let Some(cell) = self.cells.values.get_mut(&(instance, leaf)) {
-                cell.active[lane] = false;
-            }
         }
+        self.forget_names(instance, node, lane);
         thread.levels.pop();
         Event::Past
     }
 
+    /// The cells of the names that a sequence holds in this form hold nothing.
+    fn forget_names(&mut self, instance: usize, node: usize, lane: usize) {
+        for &(leaf, _) in self.scoped.sequences.names(node) {
+            if let Some(cell) = self.cells.values.get_mut(&(instance, leaf)) {
+                Rc::make_mut(cell).lanes_mut()[lane] = false;
+            }
+        }
+    }
+
     /// The sequence is at its end, and stands behind its last step from now on (STEP-19).
     ///
-    /// One that gives other values than `()` has no end (STEP-20), but a swap can bring it behind the step that never
-    /// ends. What it is worth at its end no rule says; to the model that is `()`, whatever its type.
+    /// One that gives other values than `()` has no end (STEP-20), and no swap brings it to one (STEP-59). The model finds
+    /// nothing where a hole stands on another way of such a one, and then it is worth `()` at its end.
     fn has_ended(
         &mut self,
         (instance, id): Key,
@@ -975,7 +1140,7 @@ impl<'t> Walk<'t, '_, '_> {
         running: &mut Running,
         lane: usize,
     ) -> Result<(), &'static str> {
-        if self.typed.valued.contains(&id) {
+        if self.typed.endless.contains(&id) {
             return Err(FAULT);
         }
         let ago = thread.ago.expect("a step has ended in this tick");

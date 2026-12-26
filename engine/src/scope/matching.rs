@@ -3,7 +3,6 @@
 
 use std::collections::HashSet;
 
-use super::definitions::Sort;
 use super::{Context, Frame, Hole, NON_FINITE, Role, Step, Walk};
 use crate::civil;
 use crate::leaf::{self, Kind};
@@ -93,7 +92,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             // What stands first is the value, but for a name that may be the case.
             let first = children.get(1).filter(|&&first| {
                 let name = self.name(first);
-                !name.is_some_and(|name| name.starts_with(char::is_uppercase))
+                !name.is_some_and(leaf::begins_with_a_capital)
             });
             let parts: Vec<usize> = first.copied().into_iter().collect();
             return self.broken(node, "E-FORM-03", &parts, context);
@@ -122,21 +121,21 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.steps.push(Step::Enter(value, context));
     }
 
-    /// Nobody knows the case that stands here: how many parts one of the library has, the engine does not know
-    /// (MATCH-04).
-    fn unknown_case(&mut self, node: usize, case: &str) {
-        match part::of_head(case) {
-            lacking @ (part::DEVICES | part::FAILURE) => self.unstated_at(node, lacking),
-            _ => self.open_at(node, part::LIBRARY),
-        }
+    /// Nobody knows the case that stands here ([`Walk::what_is_no_case`]).
+    fn unknown_case(&mut self, node: usize, case: &'a str) {
+        self.unknown_cases.push((node, case));
+        self.opened += 1;
     }
 
     /// The enum that has a case of this name, and the number of the case.
     fn case_named(&self, name: &str) -> Option<(usize, usize)> {
-        let of_an_option = || Some((self.out.option, Generic::of(name)?.case()?));
+        let of_the_built_in = || {
+            let (of, case) = Generic::of(name)?.case()?;
+            Some((self.out.built_in(of), case))
+        };
         let of_a_weekday = || Some((self.out.weekday, civil::weekday(name)?));
         let known = self.definitions.cases.get(name).copied();
-        known.or_else(of_an_option).or_else(of_a_weekday)
+        known.or_else(of_the_built_in).or_else(of_a_weekday)
     }
 
     /// `(xfade gewichte :time t :inactive :freeze (muster ausdruck) …)` (FADE-22, FADE-23).
@@ -209,6 +208,13 @@ impl<'t, 'a> Walk<'t, 'a> {
         for (node, text) in leaves {
             self.leaf_of_a_pattern(node, text);
         }
+        // The model takes such a branch for the definition whose word is its name.
+        if matches!(self.leaf(pattern), Some("defrecord" | "defenum"))
+            && let Some(node) = (self.tree.end(pattern)..self.tree.end(branch))
+                .find(|&node| self.leaf(node).map(module::without_fields) == self.leaf(pattern))
+        {
+            self.unstated_at(node, part::FAULT);
+        }
         let mut names = Vec::new();
         let mut before = HashSet::new();
         let mut todo = vec![pattern];
@@ -237,7 +243,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.found("E-MUSTER-01", self.line(node));
                 continue;
             };
-            if Sort::of(case).is_some() || self.is_for_an_instance(node) {
+            if super::definitions::Sort::of(case).is_some() || self.is_for_an_instance(node) {
                 self.definitions.in_patterns.insert(node);
             }
             self.out.roles[node] = match self.case_named(case) {
