@@ -812,8 +812,8 @@ def written(path):
 
 
 class Again(str):
-    """The step AT into an instance that computes at the place of one around it (DEFOP-03). It is the same step to
-    everyone who asks for a place; only it knows the call it comes from."""
+    """The step AT into an instance. It is the same step to everyone who asks for a place; only it knows the call it comes
+    from, which does not lie in front of it where the instance computes at the place of one around it (DEFOP-03)."""
 
 
 def way_to(path):
@@ -821,9 +821,10 @@ def way_to(path):
     instance it lies in, and last the place itself."""
     parts = []
     while AT in path:
-        parts, step = [written(path)] + parts, path[-len(written(path)) - 1]
-        path = step.call if isinstance(step, Again) else path[:-len(parts[0]) - 1]
-    return [path] + parts
+        parts.append(written(path))
+        step = -len(parts[-1]) - 1
+        path = getattr(path[step], 'call', path[:step])
+    return [path, *reversed(parts)]
 ```
 
 ![[TICK-01]]

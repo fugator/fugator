@@ -142,6 +142,14 @@ In einer anderen Definition als einem `defop` oder einer Island kennt das Modell
 (let [g wuerfel] (g 3))
 ```
 
+Das gilt auch, wo ein Operator sich selbst so aufruft; der erste Aufruf von `f` hat hier eine Aufrufstelle, der zweite nicht:
+
+```fuga finding=W-KOSTEN-02@3 open=call-sites
+(defop f [(n Int)] -> Float
+  (if (< n 1) (random) (let [g f] (g (- n 1)))))
+(f 1)
+```
+
 ## Modell
 
 Der Prüfer rechnet für jede Stelle, wie sie geschrieben steht, ihren Text (`sites_in`); im Lauf setzt `call_site` die Texte auf dem Weg dorthin zusammen, Aufruf für Aufruf (`way_to` in [[20-expressions]]). Ein Element liegt auf diesem Weg unter dem `for-each` mit seinem Schritt dazwischen ([[EACH-12]]). Die Schritte der Elemente gibt `call_site` für [[ID-03]] mit.

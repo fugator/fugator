@@ -118,11 +118,9 @@ def instance(definition, call):
     """The defop as it computes at one call: the same tree, placed under the call. A call in the body of an instance of the
     same defop is recursion and holds nothing (PURE-29), so it computes at the place of that instance: a way of 1000 calls
     would be copied 1000 times (PURE-30). The step into it keeps the call, for the way to it is longer than its place."""
-    own, way, step = (AT,) + definition.path, call.path, AT
+    own, way, step = (AT,) + definition.path, call.path, Again(AT)
     outer = next((way[:i] for i in range(len(way)) if way[i:i + len(own)] == own), way)
-    if outer != way:
-        step = Again(AT)
-        step.call = way
+    step.call = way
     return placed(definition, outer + (step,) + definition.path)
 
 
