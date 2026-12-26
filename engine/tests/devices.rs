@@ -1333,6 +1333,37 @@ fn performed_as(
     told
 }
 
+/// Performs a program with one device until it was told how that is, and then for so many ticks. That can take a while: on
+/// Windows a PowerShell opens a serial port, and one that starts for the first time may need many seconds.
+fn performed_once_told(text: &str, ticks: usize) -> Vec<Told> {
+    let (send, lines) = channel();
+    let performance = Performance {
+        size: Size::Unknown,
+        ticks: Some(ticks + 60 * 60),
+        lines: &lines,
+        writes: false,
+        changes: None,
+    };
+    let (mut told, mut left) = (Vec::new(), None);
+    let mut hear = |of: Told| {
+        match (&of, &mut left) {
+            (Told::Device { .. }, None) => left = Some(ticks),
+            (Told::Tick { .. }, Some(left)) if *left > 0 => {
+                *left -= 1;
+                if *left == 0 {
+                    send.send(Ok(END.to_string())).unwrap();
+                }
+            }
+            _ => {}
+        }
+        told.push(of);
+        Ok(())
+    };
+    let project = project(text);
+    perform(&project, &performance, None, in_short, None, &mut hear).unwrap();
+    told
+}
+
 /// The line `;; end` ends a program that plays as the last of its ticks does.
 #[test]
 fn a_line_ends_the_performance() {
@@ -1456,7 +1487,7 @@ fn a_program_goes_on_without_its_devices() {
         "(AudioIn s)\n1",
         "(Tracker s)\n1",
     ] {
-        let told = performed(of, 3, Vec::new(), |_| {});
+        let told = performed_once_told(of, 3);
         assert!(
             matches!(states(&told)[..], [State::Gone(_)]),
             "{of} {told:?}"
