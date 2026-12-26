@@ -646,13 +646,13 @@ def from_a_hole(node, facts):
 
 
 def comes_from(b, facts):
-    """The expressions that the value of this name may come from, for a defop its body; None where nobody knows all of them."""
+    """The expressions that the value of this name may come from; None where nobody knows all of them."""
     if b is None:
         return []                                        # a literal, or a name the language gives
     binder, operators = node_at(facts, b.place), operators_written(facts)
     head, operator = binder.items[0].text if is_call(binder) else None, any(binder is f for f in operators)
     if names_definition(b, facts):
-        return [] if head in ('defrecord', 'defenum') else binder.items[-1:] if operator else None
+        return [] if head in ('defrecord', 'defenum') else None
     if head == 'fn':
         known = calls_of_fn(binder, facts) is not None
     else:                                                # what an island or a states binds, its cells and ports hold

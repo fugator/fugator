@@ -84,6 +84,15 @@ Auch nicht als Argument, das der Aufruf nicht weitergibt, und nicht als Zahl neb
 (fold 0 (at! [(pool Int :capacity 2)] _) (fn [a x] (+ a x)))
 ```
 
+Ebenso nicht der Fall eines eigenen Enums, der neben dem Pool steht:
+
+```fuga finding=E-GPU-09@4 unfinished=2
+(defenum Farbe (Rot) (Blau))
+(let [h _
+      q (pair (pool Int :capacity 2) (Rot))]
+  (fold 0 q.first (fn [a x] (+ a x))))
+```
+
 Ein `_`, das ein Muster oder ein Name ist, ist kein Loch:
 
 ```fuga finding=E-GPU-09@3 unfinished=1
