@@ -27,3 +27,42 @@ Auch als Bedingung eines `if` passt ein Loch, obwohl dort ein `Bool` stehen muss
 ```fuga clean value=_ unfinished=1
 (if _ 1 2)
 ```
+
+Ein Gebrauch an einem Loch nimmt den anderen nichts: Sie sagen weiter, welchen Typ ein Name hat ([[TYPE-02]]). Hier ist `q` ein `Vec2`, also ist die `2` neben `q.x` ein `Float`. Ob ein Wert auf der GPU im Loch stehen wird oder einer der CPU, bleibt offen, und beides ändert daran nichts ([[GPU-79]]):
+
+```fuga clean value=gpu<2.0> unfinished=2
+(let [z (fn [q] (max q.x 2))
+      w (z _)]
+  (for-each [e (append (pool Vec2 :capacity 1 :domain :gpu) [(vec2 1.0 2.0)])] (z e)))
+```
+
+```fuga clean value=gpu<2.0> unfinished=2
+(let [z (fn [q] (max q.x 2))
+      w (fn [q] (z _))]
+  (for-each [e (append (pool Vec2 :capacity 1 :domain :gpu) [(vec2 1.0 2.0)])] (z e)))
+```
+
+Sonst wäre `(/ 1 2)` hier eine Rechnung mit `Int` und gäbe 0:
+
+```fuga clean value=2x1[0.125;0.375] unfinished=2 size=2x1
+(let [z (fn [q] (* q.x (/ 1 2)))
+      w (z _)]
+  (generate (rel 1.0) (fn [p] (z p.uv))))
+```
+
+Ist der Typ des Texels `Int`, bleibt die `2` einer:
+
+```fuga clean value=2x1[2;2] unfinished=2 size=2x1
+(let [z (fn [q] (max q.x 2))
+      w (z _)]
+  (generate (rel 1.0) (fn [p] (z p.px))))
+```
+
+Was `z` am Loch gibt, bleibt offen und kann auf der GPU liegen:
+
+```fuga clean value=0.0 unfinished=2 size=2x1
+(let [z (fn [q] (max q.x 2))
+      w (z _)
+      g (generate (rel 1.0) (fn [p] (z p.uv)))]
+  (readback w 0.0))
+```

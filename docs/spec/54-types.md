@@ -930,7 +930,7 @@ Ein Name, der vor seiner Bindung steht, auf einem Kreis liegt oder zweimal gebun
       b (if a 1 2)] a)
 ```
 
-Ein Körper ist eine Folge von Ausdrücken, und jeder vor dem letzten hat den Typ `Unit` ([[LET-12]]). Am Ende treffen sich die Gebräuche jedes Namens mit seinem eigenen Typ ([[TYPE-02]]); passt einer nicht, steht der Befund an seiner Stelle, und passt er nur zum Ausdruck des Namens, nicht zu einem Gebrauch, der im Text davor steht, ist es `E-TYP-10` ([[TYPE-03]], [[TYPE-22]], [[FN-10]]). Ein Gebrauch, der auf etwas trifft, das nur die Bibliothek kennt, legt dabei nichts fest, und was am Ende noch an einem Loch hängt, bleibt offen, denn ein Ausdruck dort legt es fest ([[TYPE-35]]). Ein Zahlliteral, dessen Typ dann noch offen ist, ist ein `Int` ([[NUM-08]]); was danach noch offen ist, ist `E-TYP-01` ([[TYPE-13]]), einmal je Typ, der offen bleibt ([[TYPE-29]]).
+Ein Körper ist eine Folge von Ausdrücken, und jeder vor dem letzten hat den Typ `Unit` ([[LET-12]]). Am Ende treffen sich die Gebräuche jedes Namens mit seinem eigenen Typ ([[TYPE-02]]); passt einer nicht, steht der Befund an seiner Stelle, und passt er nur zum Ausdruck des Namens, nicht zu einem Gebrauch, der im Text davor steht, ist es `E-TYP-10` ([[TYPE-03]], [[TYPE-22]], [[FN-10]]). Ein Gebrauch, der auf etwas trifft, das nur die Bibliothek kennt, legt dabei nichts fest, und was am Ende noch an einem Loch hängt, bleibt offen, denn ein Ausdruck dort legt es fest ([[TYPE-35]]). Weiß der Prüfer von einem solchen Wert aus einem GPU-Körper schon, welchen Typ sein Texel hat, und nur nicht, auf welcher Seite er liegt, bekommt ein Literal daneben den Typ, den es auf beiden Seiten hätte (`on_both_sides`, [[TYPE-06]]). Ein Zahlliteral, dessen Typ dann noch offen ist, ist ein `Int` ([[NUM-08]]); was danach noch offen ist, ist `E-TYP-01` ([[TYPE-13]]), einmal je Typ, der offen bleibt ([[TYPE-29]]).
 
 ```python
 def body_type(body, t):
@@ -1067,6 +1067,7 @@ def settle(t):
         if open_there & {*open_vars(own)} and not fits(own, written, t.trail):
             fits_cell(own, written, node.items[1], t)
     either_number(under + alone, t)
+    on_both_sides(under + alone, t)
     leave(under + alone, t)
     t.give_up(*beside_any(t))
     unused(t)
@@ -1214,6 +1215,20 @@ def either_number(types, t):
         t.found.update({at: f for at, (f, _) in wrong[0].items() if at in wrong[1]})
 
 
+def on_both_sides(types, t):
+    """What the checker does not know there may say of these values on which side they lie, but not what type their texel
+    has, where a use in a GPU body has said it (on_either_side). A literal that is a number of one type on both sides is that."""
+    either, start, found = [v for typ in types for v in open_vars(typ) if v.near], len(t.trail), []
+    for side in (lambda texel: texel, lambda texel: Con('GpuValue', (texel,))) if either else ():
+        for v in either:
+            unify(v, side(v.texel), t.trail)
+        findings_now(t, lambda: found.append([resolved(v) for node, v in t.literals]))
+        undo(t.trail, start)
+    for (node, v), *sides in zip(t.literals, *found):
+        if sides in ([INT, INT], [FLOAT, FLOAT]):
+            unify(v, sides[0], t.trail)
+
+
 def whatever_there(given_up, t):
     """What is wrong with a hole of every shape is wrong whatever stands there (TYPE-35): of the shapes that fit where the
     hole and what depends on it stand, the findings of the one with the fewest. What is found once nothing fixes these
@@ -1249,12 +1264,13 @@ def shapes(line, path, t):
             + [fn_type([t.var(line)] * n, t.var(line)) for n in counts] + [Con(name) for name in [*KNOWN, *named]] + [*(typ for typ in LIBRARY_TYPES.values() if typ != ANY), *NEVER_WRITTEN, NEW])
 
 
-def findings_now(t):
-    """What the checks that wait find with the types as they are now; nothing of it stays."""
+def findings_now(t, look=lambda: None):
+    """What the checks that wait find with the types as they are now; nothing of it stays. `look` sees the types they leave."""
     start, later, found, sides, stops, places, lifts = len(t.trail), t.later, t.found, t.sides, len(t.facts.undetermined), t.places, len(t.lifts)
     notes, t.facts.notes = t.facts.notes, notes_copy(t.facts.notes)
     t.later, t.found, t.sides, t.places = list(later), {}, list(sides), {}
     waiting(t)
+    look()
     wrong, t.later, t.found, t.sides = {at: (f, t.places.get(at, NOWHERE)) for at, f in t.found.items()}, later, found, sides
     t.places, t.facts.notes = places, notes
     undo(t.trail, start)
