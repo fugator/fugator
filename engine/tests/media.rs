@@ -6,7 +6,7 @@
 use std::fs;
 use std::io::Read as _;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -21,10 +21,15 @@ use fugator::play::script_line;
 use fugator::project::{File, Project};
 
 /// Reads files of one line, such as `Image 4 2`, `Video 4 2 25 100` with the pictures in a second and their count, and
-/// `Sound 1.5` in seconds. Behind a picture or a film, `late` says that most of it is not unpacked in time.
+/// `Sound 1.5` in seconds. Behind a picture or a film, `late` says that most of it is not unpacked in time, and `takes 20`
+/// that it takes so many milliseconds to open it.
 #[derive(Debug, Default)]
 struct Lines {
     opened: AtomicUsize,
+    /// Of each film that was opened, whether it goes by the clock, and whether it is the next content.
+    films: Mutex<Vec<(bool, bool)>>,
+    /// How many ticks each film counts when it is read for the first time.
+    waited: Arc<Mutex<Vec<u64>>>,
     /// Where those lie that were opened.
     lies: Mutex<Vec<Arc<dyn Lies>>>,
     /// While this is set, nothing comes to an end.
@@ -74,13 +79,40 @@ impl Inside for Greys {
     }
 }
 
+/// A film that counts the ticks until someone reads it.
+#[derive(Debug)]
+struct Waits {
+    greys: Greys,
+    ticks: AtomicU64,
+    is_read: AtomicBool,
+    waited: Arc<Mutex<Vec<u64>>>,
+}
+
+impl Inside for Waits {
+    fn stands(&self, number: usize, onto: Onto, every: u64) -> Option<usize> {
+        if !self.is_read.swap(true, Ordering::Relaxed) {
+            let ticks = self.ticks.load(Ordering::Relaxed);
+            self.waited.lock().unwrap().push(ticks);
+        }
+        self.greys.stands(number, onto, every)
+    }
+
+    fn placed(&self, number: usize, onto: Onto) -> Option<Arc<Placed>> {
+        self.greys.placed(number, onto)
+    }
+
+    fn ticks(&self) {
+        self.ticks.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
 fn number<T: std::str::FromStr>(words: &[&str], k: usize) -> Result<T, String> {
     let word = words.get(k).ok_or("the line is too short")?;
     word.parse().map_err(|_| format!("{word} is no number"))
 }
 
 impl Lines {
-    fn medium(kind: &str, line: &str) -> Result<Medium, String> {
+    fn medium(&self, kind: &str, line: &str) -> Result<Medium, String> {
         let words: Vec<&str> = line.split_whitespace().collect();
         if words.first() != Some(&kind) {
             return Err(format!("it is no {kind}"));
@@ -93,7 +125,12 @@ impl Lines {
                 Ok(Medium::image(size()?, inside))
             }
             "Video" => {
-                let inside = Arc::new(Greys(vec![size()?], is_late));
+                let inside = Arc::new(Waits {
+                    greys: Greys(vec![size()?], is_late),
+                    ticks: AtomicU64::new(0),
+                    is_read: AtomicBool::new(false),
+                    waited: Arc::clone(&self.waited),
+                });
                 let film =
                     Medium::film(size()?, [number(&words, 3)?, 1], number(&words, 4)?, inside);
                 film.ok_or("it has no picture".to_string())
@@ -117,6 +154,10 @@ impl Media for Lines {
     fn opens(&self, of: &Opening<'_>) -> Result<Opened, String> {
         self.opened.fetch_add(1, Ordering::Relaxed);
         self.lies.lock().unwrap().push(Arc::clone(of.lies));
+        if of.kind == "Video" {
+            let mut films = self.films.lock().unwrap();
+            films.push((of.show.is_some(), of.is_again));
+        }
         while self.holds.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -129,7 +170,10 @@ impl Media for Lines {
         if of.kind != "Images" {
             let line = read(None)?;
             assert!(!line.contains("panic"), "a fault in what reads it");
-            let medium = Lines::medium(of.kind, &line)?;
+            if let Some((_, takes)) = line.split_once("takes ") {
+                std::thread::sleep(Duration::from_millis(takes.parse().unwrap()));
+            }
+            let medium = self.medium(of.kind, &line)?;
             return Ok(Opened {
                 medium,
                 unreadable: Vec::new(),
@@ -140,7 +184,7 @@ impl Media for Lines {
         for file in of.files {
             let line = read(Some(file));
             is_late |= line.as_ref().is_ok_and(|line| line.ends_with("late"));
-            let medium = line.and_then(|line| Lines::medium("Image", &line));
+            let medium = line.and_then(|line| self.medium("Image", &line));
             sizes.push(medium.as_ref().map_or([0, 0], Medium::size));
             unreadable.extend(medium.err().map(|reason| (file.clone(), reason)));
         }
@@ -720,6 +764,120 @@ fn a_recording_says_which_pictures_were_late() {
         });
         assert!(late.into_iter().any(|of| of.ends_with(line)), "{told:?}");
         is_as_recorded(text, &told);
+    }
+}
+
+/// MEDIA-05: such a line is read as each expression is, whatever stands between its words. While the program plays, no one
+/// can type one for a film that is unpacked: which of its pictures are ready no line can say, and the recording would show
+/// another picture than the evening did (ZS-10).
+#[test]
+fn a_line_for_a_late_picture() {
+    let folder = Folder::new("late-typed");
+    folder.write("a.mp4", "Video 2 2 25 100");
+    let text = "(Video x :file \"a.mp4\")\n[(texture x)]";
+    let of = |line: &str| {
+        let film = "\n;; @ 0 x (Video :fps 25 :duration 4.0 :size 2 2)";
+        rehearsed(&format!("{text}{film}\n;; @ 6 x {line}"), 5)
+    };
+    let as_usual = of(":late 1 :shows 0");
+    assert_ne!(as_usual, of(":late 90 :shows 0"));
+    assert_eq!(as_usual, of(":late\t1  :shows\t0"));
+    let told = folder.performed_with(text, LONG, |told, lines, _| match told.last() {
+        Some(Told::Tick { .. }) if values(told).len() == 5 => {
+            lines.send(Ok("x :late 9 :shows 3".to_string())).unwrap();
+        }
+        Some(Told::Took { .. } | Told::Refused { .. }) => {
+            lines.send(Ok(END.to_string())).unwrap();
+        }
+        _ => {}
+    });
+    assert!(told.iter().any(|of| matches!(of, Told::Refused { .. })));
+    is_as_recorded(text, &told);
+}
+
+/// What stands in a file that comes while the program plays is read from the tick behind it on (FILE-65). So a film counts
+/// one tick or two of `show` until `main` reads it, whichever tick it came in, and it can tell when no one does.
+#[test]
+fn a_film_counts_the_ticks_in_which_it_can_be_read() {
+    let folder = Folder::new("counts");
+    const FILMS: usize = 16;
+    // One that is written anew again and again, and some that are read on use and take differently long.
+    folder.write("a.mp4", "Video 2 2 25 100");
+    let of = |k: usize| {
+        (
+            format!("(Video x{k} :file \"{k}.mp4\" :preload :on-use)"),
+            k,
+        )
+    };
+    let films = (0..FILMS).map(of).map(|(film, k)| {
+        folder.write(
+            &format!("{k}.mp4"),
+            &format!("Video 2 2 25 100 takes {}", 5 * k),
+        );
+        film
+    });
+    let films: String = films.collect();
+    let reads: String = (0..FILMS).map(|k| format!("(texture x{k})")).collect();
+    let on_use = format!("{films}\n[{reads}]");
+    for text in ["(Video x :file \"a.mp4\")\n[(texture x)]", &on_use] {
+        folder.media.waited.lock().unwrap().clear();
+        let mut done = 0;
+        folder.performed_with(text, LONG, |told, lines, _| {
+            let count = folder.media.waited.lock().unwrap().len();
+            if let (Some(Told::Tick { .. }), true) = (told.last(), count > done) {
+                done = count;
+                match done {
+                    FILMS => lines.send(Ok(END.to_string())).unwrap(),
+                    _ => folder.write("a.mp4", &format!("Video 2 2 25 {}", 100 + done)),
+                }
+            }
+        });
+        let waited = folder.media.waited.lock().unwrap();
+        assert_eq!(done, FILMS);
+        assert!(waited.iter().all(|of| (1..=2).contains(of)), "{waited:?}");
+    }
+}
+
+/// FILE-02: a film whose file is replaced while the program plays goes by the clock where the version does that plays,
+/// also where the one before it did not, and the film was not opened anew for that.
+#[test]
+fn a_film_that_comes_anew_goes_as_the_version_that_plays_reads_it() {
+    let folder = Folder::new("goes");
+    folder.write("a.mp4", "Video 2 2 25 100");
+    let [by_the_clock, at_a_time] = ["", " (seconds 1.0)"]
+        .map(|time| format!("(Video x :file \"a.mp4\")\n[(texture x{time})]"));
+    for (versions, goes) in [
+        ([&by_the_clock, &at_a_time], false),
+        ([&at_a_time, &by_the_clock], true),
+    ] {
+        folder.media.films.lock().unwrap().clear();
+        let mut stage = 0;
+        folder.performed_with(versions[0], LONG, |told, lines, changes| {
+            let films = || folder.media.films.lock().unwrap().clone();
+            match (stage, told.last()) {
+                (0, Some(Told::Tick { .. })) => {
+                    changes.send(folder.version(versions[1])).unwrap();
+                }
+                (1, Some(Told::Swapped { .. })) => {
+                    assert!(films().iter().all(|of| *of == (!goes, false)));
+                    folder.write(
+                        "a.mp4",
+                        if goes {
+                            "Video 2 2 25 99"
+                        } else {
+                            "Video 2 2 25 98"
+                        },
+                    );
+                }
+                (2, Some(Told::Heard { .. })) => {
+                    assert_eq!(films().last(), Some(&(goes, true)));
+                    lines.send(Ok(END.to_string())).unwrap();
+                }
+                _ => return,
+            }
+            stage += 1;
+        });
+        assert_eq!(stage, 3);
     }
 }
 

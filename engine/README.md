@@ -959,11 +959,12 @@ plays what the program gives to an `AudioOut`. What the engine does with them is
   files how large and how long they are and which picture belongs to each time. It does not know the texels.
 - Where a picture was not unpacked yet when a tick read it, so that the one before it stood or none (FILE-06, FILE-24),
   the recording holds that as well, as an input of the tick: `film :late 26 :shows 25`, or `fotos :late "a.jpg"` of a
-  folder (MEDIA-05). What stands is found out once in a tick of `show`, for all that read it there (MEDIA-06).
+  folder (MEDIA-05). What stands is found out once in a tick of `show`, for all that read it there (MEDIA-06). No one can
+  type such a line while the program plays with the file: which pictures are late the file says itself.
 - A film that comes into a show that has begun long ago, with a swap or because the program reads it only then, is
   opened where the show is, and follows it until the first tick can read it (MEDIA-02). That holds for one that the
   program reads without a time; any other comes there as with a jump, and so does one that takes longer to unpack than
-  it lasts.
+  it lasts. In the first tick the picture before the one asked for can still stand, and the recording says so.
 - In a window one sees them in colour ([window/](window/README.md)), and there a GPU computes with them. `--pictures`
   writes only rasters of `Float`: a picture in colours it writes through a `generate` that takes a channel of it, as in
   `(let [c (sample a p.uv)] c.g)`.

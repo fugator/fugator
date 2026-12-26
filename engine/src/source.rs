@@ -29,6 +29,10 @@ use crate::{Input, Recording, Value, compute};
 /// The reason to stop at a line that ADR-0091 does not allow in a script.
 pub(crate) const NO_LINE: &str = "no line of a script";
 
+/// Why no one can type while the program plays which picture of a file is late: a line that said otherwise than it is would
+/// stand in the recording, and that would show another picture than the evening did (ZS-10).
+const READY: &str = "which of its pictures are late the file says itself";
+
 /// With what stands in a file go two more messages: that the device delivered, and that this is there.
 pub(crate) const BESIDE_CONTENT: usize = 2;
 
@@ -335,13 +339,18 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -
             let device = &sources.devices[of];
             if let Some(content) = device.content {
                 let rest = said.trim_matches(is_space);
+                let tree = read::read(rest);
+                let first = tree
+                    .as_ref()
+                    .ok()
+                    .and_then(|tree| tree.leaf(*tree.tops().first()?));
                 // One that names no file has none.
                 let says = match rest {
                     _ if !device.is_set_up() => return None,
                     ":gone" => Says::Gone,
                     ":unreadable" => Says::Unreadable,
-                    _ if port == ":late" => {
-                        match Late::written(device.kind.name, &read::read(rest).ok()?)? {
+                    _ if first == Some(":late") => {
+                        match Late::written(device.kind.name, tree.as_ref().ok()?)? {
                             Ok(late) => Says::Lacks(late),
                             Err(reason) => {
                                 medium = Some(Err(reason));
@@ -356,7 +365,7 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -
                     (Moves::Device(of, says), Some(rest), rest)
                 } else {
                     if holds {
-                        let tree = read::read(rest).ok()?;
+                        let tree = tree.ok()?;
                         let &[top] = tree.tops() else {
                             return None;
                         };
@@ -457,6 +466,8 @@ struct Delivering {
     is_there: bool,
     /// It has delivered something, or a file of a source was there.
     has_delivered: bool,
+    /// Its pictures are unpacked while the program plays. Which of them are there in time, no one else says then.
+    is_unpacked: bool,
     /// What it delivered last at [`HELD`], where the kind brings that output.
     held: Option<Value>,
     /// The file of the source is not read anew (FILE-66).
@@ -515,6 +526,7 @@ impl Show {
                 from: Clock::SHOW.first_from(now),
                 is_there: of.is_set_up() && !of.is_a_source(),
                 has_delivered: false,
+                is_unpacked: false,
                 held: None,
                 is_read_once: of.says(tree, ":watch", "false"),
                 last: last.collect::<Result<_, _>>()?,
@@ -654,6 +666,8 @@ impl Show {
             let (is_there, is_gone) = (matches!(says, Says::Holds(_)), matches!(says, Says::Gone));
             let is_a_file = Look::File.is_given_by(declared.kind.name);
             device.is_there = is_there;
+            device.is_unpacked =
+                matches!(&value, Value::Medium(medium) if medium.inside().is_some());
             if k <= device.from {
                 send(Sends::Begins(of, is_there));
                 if is_there || is_gone {
@@ -735,6 +749,9 @@ impl Show {
                 self.room.take_from(released.len(), size)?;
                 return self.place(of, scoped, checked);
             }
+            Moves::Device(device, Says::Lacks(_)) if self.devices[device].is_unpacked => {
+                return Err(READY);
+            }
             Moves::Device(_, Says::Back | Says::Unreadable | Says::Lacks(_)) | Moves::Clock(_) => {
                 return self.place(of, scoped, checked);
             }
@@ -782,6 +799,7 @@ impl Show {
             device.from = before.devices[last].from;
             device.is_there = before.devices[last].is_there;
             device.has_delivered = before.devices[last].has_delivered;
+            device.is_unpacked = before.devices[last].is_unpacked;
             device.held.clone_from(&before.devices[last].held);
             let declared = &new.outside.sources.devices[of];
             if declared.is_opened_again(&to.tree, (&old.sources.devices[last], &from.tree)) {

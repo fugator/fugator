@@ -271,21 +271,29 @@ impl Films {
         // that has begun long ago, and one whose source has shown another file there.
         let name = (of.source.to_string(), of.path.to_path_buf());
         let before = locked(&self.open).get(&name).and_then(Weak::upgrade);
-        let before = before.and_then(|before| before.stands_at());
-        let now = || Some(of.show?.time(Instant::now())?.as_secs_f64());
+        let stood = before.as_ref().and_then(|before| before.stands_at());
+        // A program can read a film both ways. The new file goes on as the one before it was read last.
+        let shown = before.as_ref().filter(|_| of.is_again);
+        let went_by = |show: &&Show| shown.and_then(|shown| shown.goes_by(show));
+        let show = of.show.filter(|show| went_by(show).unwrap_or(true));
+        let now = || Some(show?.time(Instant::now())?.as_secs_f64());
         let mut place = 0;
-        for near in [0, LEAST] {
-            let Some(seconds) = now().or(before) else {
+        // On the way there the show goes on, and each way behind it is shorter. Who unpacks too slowly for that is late.
+        for _ in 0..MOST {
+            let Some(seconds) = now().or(stood) else {
                 break;
             };
             let there = plan.place(plan.number_in(seconds, of.loops));
-            // The way there may have taken so long that the show is far ahead again.
-            if there > place + near {
+            let is_there = there <= place;
+            if !is_there {
                 let Ok(picture) = unpack(there) else { break };
                 place = there;
                 state.ready.push(ready(place, &*picture));
             }
             state.shown = Some((place, onto));
+            if is_there {
+                break;
+            }
         }
         state.heads.push(Head {
             id: 0,
@@ -303,7 +311,7 @@ impl Films {
             plan,
             quarters,
             loops: of.loops,
-            show: of.show.cloned(),
+            show: show.cloned(),
             state: Mutex::new(state),
             wakes: Condvar::new(),
         });
@@ -377,13 +385,27 @@ impl Shared {
         }
     }
 
-    /// Where the program shows the film, in seconds since its begin; none where it does not.
-    fn stands_at(&self) -> Option<f64> {
+    /// The place that the program asked for last, and when; none where it does not show the film.
+    fn asked_last(&self) -> Option<(usize, Instant)> {
         let state = locked(&self.state);
-        let heads = state.heads.iter().filter(|head| head.asked.is_some());
-        let head = heads.max_by_key(|head| head.asked_at())?;
+        let asked = state.heads.iter();
+        let asked = asked.filter_map(|head| Some((head.place, head.asked_at()?)));
+        asked.max_by_key(|asked| asked.1)
+    }
+
+    /// Where that is, in seconds since the begin of the film.
+    fn stands_at(&self) -> Option<f64> {
+        let (place, _) = self.asked_last()?;
         let [pictures, seconds] = self.plan.rate.map(f64::from);
-        Some(self.plan.number(head.place) as f64 * seconds / pictures)
+        Some(self.plan.number(place) as f64 * seconds / pictures)
+    }
+
+    /// Whether the program went by the clock of the show there; none where it does not show the film.
+    fn goes_by(&self, show: &Show) -> Option<bool> {
+        let (place, at) = self.asked_last()?;
+        let time = show.time(at)?.as_secs_f64();
+        let there = self.plan.place(self.plan.number_in(time, self.loops));
+        Some(self.between(there, place).unsigned_abs() <= LEAST)
     }
 
     /// How far a place lies behind another one, or before it, where that is less.

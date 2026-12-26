@@ -637,7 +637,7 @@ impl Disk {
             if let Some(loaded) = shown.is_loaded() {
                 incoming.extend(loaded.comes_in());
                 if let Read::Medium(read) = loaded.what {
-                    *shown = Shown::of(&loaded.of, read, &mut told);
+                    *shown = Shown::of(&loaded.of, read, &mut told).comes_now();
                 }
             }
             shown.comes_in(&mut incoming, &mut told);

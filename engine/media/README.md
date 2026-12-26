@@ -68,8 +68,8 @@ the one before it stands or it is silent there, and `play` says that once.
   with them. One whose pictures last differently long, as those of telephones do, says a rate of 240 in a second,
   and each of its pictures stands from the nearest of these times on, up to 2.1 milliseconds before its own.
   An MP3 without a note on its length is counted through once.
-- **Again.** When the file of a film is replaced, the new one goes on where the old one stands. A folder of
-  pictures that changes keeps the pictures that are the same.
+- **Again.** When the file of a film is replaced, the new one goes on where the old one stands: with the clock of the
+  show, or at the time that the program read last. A folder of pictures that changes keeps the pictures that are the same.
 - **At the next start.** Of a picture, a film or a sound no copy is kept, as it is of a `File`: one that cannot be
   read when the program begins is not there (MEDIA-04).
 
