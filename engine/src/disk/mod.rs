@@ -190,31 +190,64 @@ fn path_of(of: &Peripheral) -> Option<String> {
     paths.next().map(|text| string_of(text))
 }
 
-/// The picture in a file of the project, all of it on a raster of this size (FALLBACK-02); none where it cannot be shown.
-/// That is so also where it lies outside of the project (FILE-74).
-pub(crate) fn still(project: &Project, file: &str, size: Size) -> Option<Picture> {
-    if leaves_the_project(file) {
-        return None;
+/// A file whose picture an output falls back to, where it is read anew when it changes (FILE-66).
+#[derive(Debug)]
+pub(crate) struct Still {
+    size: Size,
+    watch: Option<Watch<Opened>>,
+}
+
+impl Still {
+    /// The picture in a file of the project, all of it on a raster of this size (FALLBACK-02); none where it cannot be
+    /// shown. That is so also where it lies outside of the project (FILE-74).
+    pub(crate) fn of(project: &Project, file: &str, size: Size) -> (Option<Picture>, Still) {
+        let mut still = Still { size, watch: None };
+        if leaves_the_project(file) {
+            return (None, still);
+        }
+        let of = Peripheral {
+            name: file.to_string(),
+            kind: "Image",
+            options: [(
+                ":file".to_string(),
+                shown_value(&Value::String(file.to_string())),
+            )]
+            .into(),
+            is_set_up: true,
+            fields: Vec::new(),
+            goes_by_the_clock: false,
+        };
+        let Ok(reader) = Disk::of(project, size, false).reader(&of) else {
+            return (None, still);
+        };
+        let look = reader.look();
+        let opened = reader.reads().and_then(Result::ok);
+        let picture = opened.and_then(|opened| still.picture(&opened));
+        still.watch = is_watched(&of, project.mode()).then(|| Watch::begins(reader, look));
+        (picture, still)
     }
-    let of = Peripheral {
-        name: file.to_string(),
-        kind: "Image",
-        options: [(
-            ":file".to_string(),
-            shown_value(&Value::String(file.to_string())),
-        )]
-        .into(),
-        is_set_up: true,
-        fields: Vec::new(),
-        goes_by_the_clock: false,
-    };
-    let reader = Disk::of(project, size, false).reader(&of).ok()?;
-    let opened = reader.reads()?.ok()?;
-    let onto = match size {
-        Size::Of(width, height) => Some([width, height]),
-        Size::Without | Size::Unknown => None,
-    };
-    opened.medium.still(onto).map(|of| Picture::from(&*of))
+
+    /// Whether its picture may still become another one.
+    pub(crate) fn is_watched(&self) -> bool {
+        self.watch.is_some()
+    }
+
+    /// The picture now, or that it cannot be shown any more, if the file has changed since the last time and rests.
+    pub(crate) fn changes(&self) -> Option<Option<Picture>> {
+        match self.watch.as_ref()?.sees().last()? {
+            Seen::Holds(_, false) => None,
+            Seen::Holds(Ok(opened), true) => Some(self.picture(&opened)),
+            Seen::Holds(Err(_), true) | Seen::Gone => Some(None),
+        }
+    }
+
+    fn picture(&self, opened: &Opened) -> Option<Picture> {
+        let onto = match self.size {
+            Size::Of(width, height) => Some([width, height]),
+            Size::Without | Size::Unknown => None,
+        };
+        opened.medium.still(onto).map(|of| Picture::from(&*of))
+    }
 }
 
 /// Whether the file or the folder of a source is read anew when it changes.

@@ -951,10 +951,11 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   the chain only later. Light goes out then as before, and the devices of Art-Net are asked as before. When the program
   ends, by itself or because the engine stops, `play` ends too, and sends nothing any more: a receiver of sACN hears
   that, but one of Art-Net leaves every channel where it stood, also a fog machine at 255 (#895). In the window the light
-  goes on after the end of a program, until the show of another one begins, whose lamps are dark before it gives them
-  something (DEVICE-88), or until the window is closed (`src/lighting.rs`).
-- The value behind `(value x)` is computed when a version comes, once. What a lamp shines where that hangs on a hole or
-  is not finite no rule says, and neither whether a chain that does not begin with `:hold` lets a value of the program be
+  goes on after the end of a program, also on the page where one chooses the next, until the show of another one begins,
+  whose lamps are dark before it gives them something (DEVICE-88), or until the window is closed (`src/lighting.rs`). A
+  device that the next program, or the next version, does not have gets nothing more from then on.
+- The value behind `(value x)` is computed when a version comes, once, unless it stands behind a step without an end and
+  never shines. What a lamp shines where that hangs on a hole or is not finite no rule says, and neither whether a chain that does not begin with `:hold` lets a value of the program be
   seen at all (#895): there the engine stops before the first tick, for `holes`, `non-finite` or `a lamp that does not
   hold first`, and at a swap the version before plays on.
 - A device that cannot be opened, as another program has its port or the network is not there, is gone for the

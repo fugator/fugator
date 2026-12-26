@@ -203,12 +203,13 @@ pub trait Host {
     fn gives(&mut self, tick: Tick) -> ControlFlow<()>;
 
     /// The lamps that show something else once nothing new comes for them (FALLBACK-01), as they are when the program
-    /// begins to perform and before each [`Host::shines`].
+    /// begins to perform.
     fn falls_back(&mut self, _lamps: Vec<Falls>) {}
 
     /// Where the 512 channels of each device with lamps stand from now on, by its name (DEVICE-88), after each
-    /// tick of `show`; of two with one name the first. What a lamp falls back to is not in it.
-    fn shines(&mut self, _lights: &[(&str, Levels)]) {}
+    /// tick of `show`; of two with one name the first. What a lamp falls back to is not in it, and the lamps that do so
+    /// stand beside it as they are now.
+    fn shines(&mut self, _lamps: Vec<Falls>, _lights: &[(&str, Levels)]) {}
 
     /// What the output for sound of this name plays in a tick that can give something there (FILE-12): it is said after
     /// the tick of `show`, in the order of the ticks. What was heard there before goes on until then (FILE-11).
