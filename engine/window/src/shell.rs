@@ -14,6 +14,7 @@ use winit::window::{Fullscreen, Window, WindowId};
 
 use fugator::Size;
 use fugator::files::Record;
+use fugator::graph::beside;
 
 use crate::areas::Areas;
 use crate::desk::{Asked, Desk};
@@ -316,7 +317,8 @@ impl Shell {
         self.hears();
         let performer = performer?;
         let name = call.program.file_name().unwrap_or_default();
-        let desk = Desk::new(name.to_string_lossy().into_owned(), call.size);
+        let mut desk = Desk::new(name.to_string_lossy().into_owned(), call.size);
+        desk.keeps_places_in(beside(&call.program));
         self.stage = Some(Stage { desk, performer });
         self.start.trouble(None);
         self.is_named();
