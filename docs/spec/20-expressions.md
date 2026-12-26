@@ -976,7 +976,7 @@ def value_at(node, env, run):
     if is_number(node):
         if '.' in node.text:
             return number_of(node)
-        whole = run.types.get(written(node.path)) != 'Float' and INT_MIN <= integer(node.text) <= INT_MAX    # beside a hole one that is too big for an Int is a Float (TYPE-39)
+        whole = run.types.get(written(node.path)) != 'Float'
         return number_of(node) if whole else as_float(node)
     if is_bool(node):
         return node.text == 'true'

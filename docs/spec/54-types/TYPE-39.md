@@ -5,7 +5,7 @@ title: "Eine Zahl, deren Typ ein Loch offen lässt, im Lauf"
 status: proposed
 decisions:
   - "[[ADR-0150]]"
-implementation: "`value_at` in [[20-expressions]]"
+implementation: "`floats_there` in [[54-types]]"
 ---
 # TYPE-39 Eine Zahl, deren Typ ein Loch offen lässt, im Lauf
 
@@ -39,6 +39,37 @@ Eine Zahl, die für ein `Int` zu groß ist, macht nur noch ein `Float` richtig (
 (let [n -3000000000
       a _]
   n)
+```
+
+Zahlen, die einen Typ haben ([[TYPE-02]]), haben auch hier einen: Ist eine davon zu groß, sind es alle ein `Float`. Mit `1.5` im Loch kommt dasselbe heraus:
+
+```fuga clean value=-3000000000.0 unfinished=3
+(let [k 2
+      m (- k 3000000000)
+      a (+ k _)]
+  m)
+```
+
+```fuga clean value=-3000000000.0
+(let [k 2
+      m (- k 3000000000)
+      a (+ k 1.5)]
+  m)
+```
+
+```fuga clean value=[3000000000.0|1.0] unfinished=2
+(let [k 3000000000
+      a (+ k _)]
+  [k 1])
+```
+
+Eine Zahl, die mit keiner solchen einen Typ hat, bleibt ein `Int`:
+
+```fuga clean value=0 unfinished=3
+(let [n -3000000000
+      b 3
+      a _]
+  (if (< n 0) (/ b 4) 1))
 ```
 
 Die Grenzen selbst sind noch ein `Int`:

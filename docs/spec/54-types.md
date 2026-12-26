@@ -1066,6 +1066,7 @@ def settle(t):
         if open_there & {*open_vars(own)} and not fits(own, written, t.trail):
             fits_cell(own, written, node.items[1], t)
     either_number(under + alone, t)
+    floats_there(under + alone, t)
     leave(under + alone, t)
     t.give_up(*beside_any(t))
     unused(t)
@@ -1182,6 +1183,18 @@ def either_number(types, t):
         t.found.update({at: f for at, (f, _) in wrong[0].items() if at in wrong[1]})
 
 
+def floats_there(types, t):
+    """For the run: the literals that are a Float where a number in these types is too big for an Int, which only a Float
+    makes right, and those that have one type with it (TYPE-39)."""
+    start, there, found = len(t.trail), open_numbers(types), []
+    for node, v in t.literals:
+        if resolved(v) in there and not INT_MIN <= integer(node.text) <= INT_MAX:
+            unify(v, FLOAT, t.trail)
+    findings_now(t, lambda: found.extend(node.path for node, v in t.literals if resolved(v) == FLOAT))
+    undo(t.trail, start)
+    t.facts.notes['floats-there'] = found
+
+
 def whatever_there(given_up, t):
     """What is wrong with a hole of every shape is wrong whatever stands there (TYPE-35): of the shapes that fit where the
     hole and what depends on it stand, the findings of the one with the fewest. What is found once nothing fixes these
@@ -1217,12 +1230,13 @@ def shapes(line, path, t):
             + [fn_type([t.var(line)] * n, t.var(line)) for n in counts] + [Con(name) for name in [*KNOWN, *named]] + [*(typ for typ in LIBRARY_TYPES.values() if typ != ANY), *NEVER_WRITTEN, NEW])
 
 
-def findings_now(t):
-    """What the checks that wait find with the types as they are now; nothing of it stays."""
+def findings_now(t, then=lambda: None):
+    """What the checks that wait find with the types as they are now; nothing of it stays. then: called with the types they lead to."""
     start, later, found, sides, stops, places, lifts = len(t.trail), t.later, t.found, t.sides, len(t.facts.undetermined), t.places, len(t.lifts)
     notes, t.facts.notes = t.facts.notes, notes_copy(t.facts.notes)
     t.later, t.found, t.sides, t.places = list(later), {}, list(sides), {}
     waiting(t)
+    then()
     wrong, t.later, t.found, t.sides = {at: (f, t.places.get(at, NOWHERE)) for at, f in t.found.items()}, later, found, sides
     t.places, t.facts.notes = places, notes
     undo(t.trail, start)
@@ -2257,7 +2271,7 @@ DEFINE.append(define_defops)
 def types_in(trees):
     """For the run: the type of each expression, by its place, as show_type writes it."""
     t = typing(facts_of(trees))
-    return {path: show_type(typ) for path, typ in t.types.items()}
+    return {path: show_type(typ) for path, typ in t.types.items()} | dict.fromkeys(t.facts.notes.get('floats-there', ()), 'Float')
 
 
 TYPED.append(types_in)
