@@ -9,7 +9,7 @@ use super::draw::ascending;
 use super::spatial::placed;
 use super::vertex::{between, in_the_plane, names_of_a_stroke_point, numbers, places, vectors};
 use crate::column::Data;
-use crate::draw::{self, Band, Cuts, Hit, Passed, Point, Rays, Shape, Steps, Stroke, Watched};
+use crate::draw::{self, Band, Cuts, Hit, Passed, Point, Rays, Shape, Stroke};
 use crate::library::Vector;
 use crate::scope::Says;
 
@@ -38,7 +38,8 @@ pub(super) struct Strokes {
     groups: Vec<Vec<usize>>,
     curves: Option<Data>,
     widths: Option<Data>,
-    /// Those elements that have a curve with a full piece, the others draw nothing (DRAW-11).
+    /// Those elements that have a curve with a full piece whose points are finite; the others draw nothing (DRAW-11,
+    /// FINITE-21).
     whole: Vec<usize>,
     /// The points of each of these, and the length of its whole curve.
     points: Vec<(Vec<Point>, f32)>,
@@ -95,7 +96,7 @@ impl Strokes {
     }
 
     /// What a slot gets, and in how many lanes.
-    pub(super) fn asks(&self, says: Says, steps: &Watched) -> (Vec<Data>, usize) {
+    pub(super) fn asks(&self, says: Says) -> (Vec<Data>, usize) {
         match says {
             Says::Grow | Says::Pose => (vec![self.elements.pick(&self.whole)], self.whole.len()),
             Says::Offset => {
@@ -108,7 +109,7 @@ impl Strokes {
                     .map(|(curve, n)| self.points[curve].0[n].place);
                 let shares = self.each_point().map(|(curve, n)| {
                     let (points, whole) = &self.points[curve];
-                    draw::share(points[n].length, *whole, steps)
+                    draw::share(points[n].length, *whole)
                 });
                 let shares = Data::Float(shares.collect());
                 let points = in_the_plane(&points.collect::<Vec<_>>());
@@ -124,7 +125,6 @@ impl Strokes {
         &mut self,
         says: Says,
         answer: Option<Data>,
-        steps: &Watched,
     ) -> Result<(), &'static str> {
         let or_field = |name| {
             answer
@@ -142,26 +142,25 @@ impl Strokes {
             Says::Width => self.widths = or_field("width"),
             Says::Color => {
                 let colors = or_field("color");
-                self.cut_up(colors.as_ref(), steps);
+                self.cut_up(colors.as_ref());
             }
             Says::Grow => {
                 for (lane, (points, _)) in self.points.iter_mut().enumerate() {
                     let share = answer.as_ref().map_or(1.0, |of| floats(of)[lane]);
-                    *points = draw::grown(points, share, steps);
+                    *points = draw::grown(points, share);
                 }
             }
             Says::Offset => {
                 if let Some(ways) = &answer {
                     let mut ways = floats(ways).iter();
                     for (points, _) in &mut self.points {
-                        let normals: Vec<_> = (0..points.len())
-                            .map(|n| draw::normal(points, n, steps))
-                            .collect();
+                        let normals: Vec<_> =
+                            (0..points.len()).map(|n| draw::normal(points, n)).collect();
                         for (point, (normal, &way)) in points
                             .iter_mut()
                             .zip(normals.into_iter().zip(ways.by_ref()))
                         {
-                            point.place = steps.plus(point.place, steps.times(normal, way));
+                            point.place = draw::plus(point.place, draw::times(normal, way));
                         }
                     }
                 }
@@ -169,7 +168,7 @@ impl Strokes {
             Says::Pose => {
                 let of_the_whole = |name| self.elements.field(name).map(|of| of.pick(&self.whole));
                 if let Some(poses) = answer.or_else(|| of_the_whole("pose")) {
-                    self.place(&poses, steps);
+                    self.place(&poses);
                 }
             }
             _ => unreachable!("it has no other slot"),
@@ -178,7 +177,7 @@ impl Strokes {
     }
 
     /// Lays each point of each curve into the world with the pose of its element (POSE-24).
-    fn place(&mut self, poses: &Data, steps: &Watched) {
+    fn place(&mut self, poses: &Data) {
         let of: Vec<usize> = self.each_point().map(|(curve, _)| curve).collect();
         if of.is_empty() {
             return;
@@ -195,13 +194,13 @@ impl Strokes {
 
     /// Cuts each curve up into straight pieces (DRAW-15): where their points lie, how wide the stroke is there and
     /// its colour (DRAW-14), and how long the way to them.
-    fn cut_up(&mut self, colors: Option<&Data>, steps: &Watched) {
+    fn cut_up(&mut self, colors: Option<&Data>) {
         let Some(curves) = self.curves.as_ref().filter(|_| self.count > 0) else {
             return;
         };
         let curves = curves.vertices();
-        let (cuts, mut rows, mut spans) =
-            (Cuts::new(steps), Vec::new(), Vec::<Range<usize>>::new());
+        let mut whole = Vec::new();
+        let (cuts, mut rows, mut spans) = (Cuts::new(), Vec::new(), Vec::<Range<usize>>::new());
         for lane in 0..self.count {
             let (_, begin, length) = curves.piece(lane);
             let start = rows.len();
@@ -210,23 +209,23 @@ impl Strokes {
                     .map(|(first, weights)| (begin + first, weights)),
             );
             if rows.len() > start {
-                self.whole.push(lane);
+                whole.push(lane);
                 spans.push(start..rows.len());
             }
         }
         if rows.is_empty() {
             return;
         }
-        let vertices = between(&curves.of, &rows, steps);
+        let vertices = between(&curves.of, &rows);
         let places = places(&vertices);
         let along = |name| vertices.field(name).and_then(numbers);
         let (widths_there, colors_there) = (along("width"), along("color"));
         let widths = self.widths.as_ref().map(floats);
         let colors = colors.and_then(numbers);
-        for (&lane, span) in self.whole.iter().zip(spans) {
+        for (lane, span) in whole.into_iter().zip(spans) {
             let point = |n: usize| {
                 let both = |element: Option<f32>, vertex: Option<f32>| match (element, vertex) {
-                    (Some(a), Some(b)) => steps.mul(a, b),
+                    (Some(a), Some(b)) => a * b,
                     (one, other) => one
                         .or(other)
                         .expect("the checker sees one of them (DRAW-57)"),
@@ -243,9 +242,13 @@ impl Strokes {
                 }
             };
             let mut points: Vec<Point> = span.map(point).collect();
-            draw::measured(&mut points, steps);
-            let whole = points[points.len() - 1].length;
-            self.points.push((points, whole));
+            if !draw::is_finite(&points) {
+                continue;
+            }
+            draw::measured(&mut points);
+            let length = points[points.len() - 1].length;
+            self.whole.push(lane);
+            self.points.push((points, length));
         }
     }
 
@@ -253,9 +256,12 @@ impl Strokes {
         let points = std::mem::take(&mut self.points);
         let mut strokes: HashMap<usize, Stroke> = HashMap::new();
         for (&lane, (points, whole)) in self.whole.iter().zip(points) {
-            strokes.insert(lane, Stroke::new(points, whole, rays));
+            // What a slot has moved can lie there no more.
+            if draw::is_finite(&points) {
+                strokes.insert(lane, Stroke::new(points, whole, rays));
+            }
         }
-        // An element without a full piece covers nothing.
+        // An element without such a stroke covers nothing.
         for group in &mut self.groups {
             group.retain(|lane| strokes.contains_key(lane));
         }
@@ -268,20 +274,14 @@ impl Strokes {
     }
 
     /// What `:fragment` gets for these texels: the point of the stroke and the element (DRAW-65).
-    pub(super) fn fragments(
-        &self,
-        band: &Band,
-        shapes: &[Shape],
-        rays: &Rays,
-        steps: &Watched,
-    ) -> Vec<Data> {
-        let passed = passed(band, shapes, rays, steps);
+    pub(super) fn fragments(&self, band: &Band, shapes: &[Shape], rays: &Rays) -> Vec<Data> {
+        let passed = passed(band, shapes, rays);
         let of = |hit: &Hit| self.groups[hit.shape as usize][hit.part as usize];
         let elements: Vec<usize> = band.hits.iter().map(of).collect();
-        let shares = passed.iter().map(|(stroke, at)| stroke.share(at, steps));
-        let normals = passed.iter().map(|(stroke, at)| stroke.normal(at, steps));
+        let shares = passed.iter().map(|(stroke, at)| stroke.share(at));
+        let normals = passed.iter().map(|(stroke, at)| stroke.normal(at));
         let fields = vec![
-            colors(&passed, steps),
+            colors(&passed),
             Data::Float(shares.collect()),
             vectors(Vector::VEC3, &normals.collect::<Vec<_>>()),
         ];
@@ -290,36 +290,26 @@ impl Strokes {
     }
 
     /// The values of texels without `:fragment` (DRAW-69).
-    pub(super) fn without_a_slot(
-        band: &Band,
-        shapes: &[Shape],
-        rays: &Rays,
-        steps: &Watched,
-    ) -> Data {
-        colors(&passed(band, shapes, rays, steps), steps)
+    pub(super) fn without_a_slot(band: &Band, shapes: &[Shape], rays: &Rays) -> Data {
+        colors(&passed(band, shapes, rays))
     }
 }
 
 /// For each hit its stroke, and the place on it.
-fn passed<'s>(
-    band: &Band,
-    shapes: &'s [Shape],
-    rays: &Rays,
-    steps: &Watched,
-) -> Vec<(&'s Stroke, Passed)> {
+fn passed<'s>(band: &Band, shapes: &'s [Shape], rays: &Rays) -> Vec<(&'s Stroke, Passed)> {
     let of = |hit: &Hit| {
         let Shape::Strokes(strokes) = &shapes[hit.shape as usize] else {
             unreachable!("it draws strokes")
         };
         let stroke = &strokes[hit.part as usize];
-        let at = stroke.passed(band.texel(hit), rays, steps);
+        let at = stroke.passed(band.texel(hit), rays);
         (stroke, at.expect("what covers a probe has a piece"))
     };
     band.hits.iter().map(of).collect()
 }
 
-fn colors(passed: &[(&Stroke, Passed)], steps: &Watched) -> Data {
-    let colors = passed.iter().map(|(stroke, at)| stroke.color(at, steps));
+fn colors(passed: &[(&Stroke, Passed)]) -> Data {
+    let colors = passed.iter().map(|(stroke, at)| stroke.color(at));
     vectors(Vector::COLOR, &colors.collect::<Vec<_>>())
 }
 

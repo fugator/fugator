@@ -208,11 +208,7 @@ impl Builder<'_, '_, '_, '_> {
     }
 
     /// What stands where nothing has a value: a texel that needs it stops the engine for this reason.
-    pub(super) fn stops(
-        &mut self,
-        any: &Held,
-        reason: &'static str,
-    ) -> Result<Held, &'static str> {
+    pub(super) fn stops(&mut self, any: &Held, reason: &'static str) -> Result<Held, &'static str> {
         let mark = self.mark()?;
         self.readers.push(Reader {
             reason,

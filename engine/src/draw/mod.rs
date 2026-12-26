@@ -3,7 +3,7 @@
 //! program nor the tick; `compute/draw.rs` brings the values of the slots in and out.
 //!
 //! Every number is a `Float`, and every step of the rules is rounded for itself, in the order in which
-//! they write it (`steps.rs`). What this module leaves out is only what cannot change a result: the
+//! they write it (`vector.rs`). What this module leaves out is only what cannot change a result: the
 //! texels to which a shape does not reach.
 
 mod angle;
@@ -11,10 +11,10 @@ mod curve;
 mod edge;
 mod fit;
 mod paint;
-mod steps;
 mod stroke;
 mod triangle;
 mod tube;
+mod vector;
 mod view;
 
 use crate::library::Vector;
@@ -23,13 +23,13 @@ use tube::Tube;
 
 pub(crate) use angle::double_tangent;
 pub(crate) use curve::{
-    Cuts, Point, grown, length, measured, mixed, normal, pieces, share, weights,
+    Cuts, Point, grown, is_finite, length, measured, mixed, normal, pieces, share, weights,
 };
 pub(crate) use fit::{Piece, fit, handles};
 pub(crate) use paint::{Band, Blend, Hit, MANY, ONE, Shape, least, mean};
-pub(crate) use steps::{Steps, Unwatched, V3, Watched};
 pub(crate) use stroke::{Passed, Stroke};
 pub(crate) use triangle::Triangle;
+pub(crate) use vector::{V3, plus, times};
 pub(crate) use view::{Camera, FAR, MIDDLE, NEAR, PROBES, Rays, View};
 
 /// For how many of the elements of a tick a point of a stroke, a straight piece of one and a triangle count:

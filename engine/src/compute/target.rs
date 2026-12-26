@@ -11,9 +11,7 @@ use super::lifted::one_of;
 use super::vertex::numbers;
 use crate::Size;
 use crate::column::{Data, Extent, Names, Of, Raster};
-use crate::draw::{
-    self, Band, Blend, FAR, FieldDrawn, Hit, Kind, MANY, MIDDLE, ONE, PROBES, Rays, Watched,
-};
+use crate::draw::{self, Band, Blend, FAR, FieldDrawn, Hit, Kind, MANY, MIDDLE, ONE, PROBES, Rays};
 use crate::half::half;
 use crate::library::Vector;
 use crate::part::FAILURE;
@@ -367,13 +365,7 @@ impl Target {
     }
 
     /// Mixes the values of these hits, in their order, into the probes (DRAW-43).
-    pub(super) fn mix(
-        &self,
-        painting: &mut Painting,
-        hits: &[Hit],
-        values: &Data,
-        steps: &Watched,
-    ) {
+    pub(super) fn mix(&self, painting: &mut Painting, hits: &[Hit], values: &Data) {
         for (field, onto) in self.fields.iter().zip(&mut painting.onto) {
             // DRAW-91.
             let values = field
@@ -394,7 +386,7 @@ impl Target {
                         let onto = &mut probes[first..][..components.len()];
                         let opacity = is_a_color.then_some(value[3]);
                         let value = &value[..components.len()];
-                        self.blend.mix(hit.probes, onto, value, opacity, steps);
+                        self.blend.mix(hit.probes, onto, value, opacity);
                     }
                 }
                 Onto::One(held) => {
@@ -414,13 +406,12 @@ impl Target {
     }
 
     /// Takes the texels of a band whose shapes are all drawn (DRAW-42, DRAW-48).
-    pub(super) fn take(&mut self, painting: Painting, steps: &Watched) -> Result<(), &'static str> {
+    pub(super) fn take(&mut self, painting: Painting) -> Result<(), &'static str> {
         for (field, onto) in self.fields.iter_mut().zip(painting.onto) {
             let texels = match onto {
                 Onto::One(texels) => texels,
                 Onto::Many(probes) => {
-                    let mut means: Vec<f32> =
-                        probes.iter().map(|of| draw::mean(of, steps)).collect();
+                    let mut means: Vec<f32> = probes.iter().map(draw::mean).collect();
                     let (count, names) = match field.kind {
                         Kind::Vector(of) => (of.count, Some(of.names())),
                         _ => (1, None),
@@ -495,7 +486,7 @@ impl Target {
     }
 
     /// The rays of a view through its probes.
-    pub(super) fn rays(&self, view: draw::View, steps: &Watched) -> Rays {
-        Rays::new(view, self.width, self.height, steps)
+    pub(super) fn rays(&self, view: draw::View) -> Rays {
+        Rays::new(view, self.width, self.height)
     }
 }

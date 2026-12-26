@@ -381,7 +381,10 @@ impl Steps for Lanes<'_> {
 
     fn record(&mut self, names: Rc<Names>, fields: Vec<Column>) -> Result<Column, Infallible> {
         let data = fields.iter().map(|field| field.data.clone()).collect();
-        Ok(Column::new(Data::record(&names, data, self.0.len()), self.0))
+        Ok(Column::new(
+            Data::record(&names, data, self.0.len()),
+            self.0,
+        ))
     }
 
     fn option(&mut self, is_there: &Column, of: &Column) -> Result<Column, Infallible> {

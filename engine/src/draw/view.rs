@@ -2,7 +2,7 @@
 //! space of the target, and the rays from the eye through its probes.
 
 use super::angle::double_tangent;
-use super::steps::{Steps, V3};
+use super::vector::{self, V3};
 
 /// The columns, or the rows, of the probes of a texel, and with them its middle (DRAW-40).
 const PLACES: usize = 5;
@@ -63,7 +63,7 @@ impl View {
     };
 
     /// The view of a camera (CAM-06); none where it draws nothing (CAM-09).
-    pub(crate) fn of(camera: &Camera, steps: &impl Steps) -> Option<View> {
+    pub(crate) fn of(camera: &Camera) -> Option<View> {
         let Camera {
             eye,
             target,
@@ -75,8 +75,8 @@ impl View {
         if eye == target {
             return None;
         }
-        let toward = steps.minus(target, eye);
-        if steps.cross(toward, up) == [0.0; 3]
+        let toward = vector::minus(target, eye);
+        if vector::cross(toward, up) == [0.0; 3]
             || fov <= 0.0
             || fov >= 180.0
             || near <= 0.0
@@ -84,9 +84,9 @@ impl View {
         {
             return None;
         }
-        let forward = steps.unit(toward);
-        let right = steps.unit(steps.cross(forward, up));
-        let up = steps.unit(steps.cross(right, forward));
+        let forward = vector::unit(toward);
+        let right = vector::unit(vector::cross(forward, up));
+        let up = vector::unit(vector::cross(right, forward));
         Some(View {
             eye,
             forward,
@@ -99,22 +99,22 @@ impl View {
     }
 
     /// The depth of a point (CAM-07).
-    pub(super) fn depth(&self, steps: &impl Steps, q: V3) -> f32 {
-        steps.dot(steps.minus(q, self.eye), self.forward)
+    pub(super) fn depth(&self, q: V3) -> f32 {
+        vector::dot(vector::minus(q, self.eye), self.forward)
     }
 
     /// Where a point of the world lies in the space of a target with this ratio of its sides (CAM-06).
-    pub(super) fn project(&self, steps: &impl Steps, q: V3, aspect: f32) -> [f32; 2] {
-        let v = steps.minus(q, self.eye);
-        let high = steps.mul(self.depth(steps, q), self.k);
-        let x = steps.div(steps.dot(v, self.right), steps.mul(high, aspect));
-        let y = steps.div(steps.dot(v, self.up), high);
-        [steps.add(0.5, x), steps.sub(0.5, y)]
+    pub(super) fn project(&self, q: V3, aspect: f32) -> [f32; 2] {
+        let v = vector::minus(q, self.eye);
+        let high = self.depth(q) * self.k;
+        let x = vector::dot(v, self.right) / (high * aspect);
+        let y = vector::dot(v, self.up) / high;
+        [0.5 + x, 0.5 - y]
     }
 
     /// The point of a ray at this depth.
-    pub(super) fn point(&self, steps: &impl Steps, ray: V3, depth: f32) -> V3 {
-        steps.plus(self.eye, steps.times(ray, depth))
+    pub(super) fn point(&self, ray: V3, depth: f32) -> V3 {
+        vector::plus(self.eye, vector::times(ray, depth))
     }
 }
 
@@ -134,15 +134,18 @@ pub(crate) struct Rays {
 }
 
 impl Rays {
-    pub(crate) fn new(view: View, width: usize, height: usize, steps: &impl Steps) -> Rays {
-        let aspect = steps.seen((width as f64 / height as f64) as f32);
+    pub(crate) fn new(view: View, width: usize, height: usize) -> Rays {
+        let aspect = (width as f64 / height as f64) as f32;
         let across = places(width).map(|x| {
-            let slope = steps.mul(steps.mul(steps.sub(x, 0.5), view.k), aspect);
-            (x, steps.plus(view.forward, steps.times(view.right, slope)))
+            let slope = (x - 0.5) * view.k * aspect;
+            (
+                x,
+                vector::plus(view.forward, vector::times(view.right, slope)),
+            )
         });
         let down = places(height).map(|y| {
-            let slope = steps.mul(steps.sub(0.5, y), view.k);
-            (y, steps.times(view.up, slope))
+            let slope = (0.5 - y) * view.k;
+            (y, vector::times(view.up, slope))
         });
         let (across, down) = (across.collect(), down.collect());
         Rays {
@@ -170,9 +173,9 @@ impl Rays {
     }
 
     /// The direction of the ray through it: the eye plus t times it has the depth t.
-    pub(super) fn ray(&self, steps: &impl Steps, [column, row]: [usize; 2], probe: usize) -> V3 {
+    pub(super) fn ray(&self, [column, row]: [usize; 2], probe: usize) -> V3 {
         let (a, b) = in_texel(probe);
-        steps.plus(
+        vector::plus(
             self.across[column * PLACES + a].1,
             self.down[row * PLACES + b].1,
         )

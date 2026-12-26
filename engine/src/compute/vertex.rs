@@ -4,9 +4,8 @@
 
 use super::cells::Key;
 use super::{Walk, animation};
-use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Lists, Mask, Names, Of, Piece};
-use crate::draw::{self, Cuts, Unwatched, V3, Watched};
+use crate::draw::{self, Cuts, V3};
 use crate::library::Vector;
 use crate::row::Row;
 use crate::scope::{FIELDS_OF_A_CAMERA, Geometry};
@@ -59,17 +58,13 @@ pub(super) fn by_fields(
 
 /// The vertices between others: each row names the first of `N` in a row, with the weight of each. A value that
 /// does not mix comes from the first.
-pub(super) fn between<const N: usize>(
-    vertices: &Data,
-    rows: &[(usize, [f32; N])],
-    steps: &Watched,
-) -> Data {
+pub(super) fn between<const N: usize>(vertices: &Data, rows: &[(usize, [f32; N])]) -> Data {
     let firsts: Vec<usize> = rows.iter().map(|&(first, _)| first).collect();
     by_fields(vertices, rows.len(), |_, field| match numbers(field) {
         Some(numbers) => {
             let mixed = numbers.into_iter().map(|of| {
                 let at = |&(first, weights): &(usize, [f32; N])| {
-                    draw::mixed(steps, weights, std::array::from_fn(|n| of[first + n]))
+                    draw::mixed(weights, std::array::from_fn(|n| of[first + n]))
                 };
                 rows.iter().map(at).collect()
             });
@@ -112,29 +107,34 @@ pub(super) fn vectors<const N: usize>(of: Vector, values: &[[f32; N]]) -> Data {
 }
 
 /// The vertices of the curve through these (DRAW-73 to DRAW-81).
-fn fitted(vertices: &Data, tolerance: f32, steps: &Watched) -> Data {
+fn fitted(vertices: &Data, tolerance: f32) -> Data {
     let of = components(vertices);
     let same = |a: usize, b: usize| of.iter().all(|of| of[a] == of[b]);
-    // DRAW-74.
-    let lanes = 0..vertices.len();
-    let kept: Vec<usize> = lanes.filter(|&k| k == 0 || !same(k, k - 1)).collect();
+    // DRAW-74; one that is not finite does not count (FINITE-24).
+    let is_finite = |&k: &usize| of.iter().all(|of| of[k].is_finite());
+    let mut kept: Vec<usize> = Vec::new();
+    for k in (0..vertices.len()).filter(is_finite) {
+        if kept.last().is_none_or(|&last| !same(k, last)) {
+            kept.push(k);
+        }
+    }
     if kept.len() < 2 {
         return vertices.pick(&vec![0; 4 * kept.len()]);
     }
     let vertices = vertices.pick(&kept);
     match of.len() {
-        2 => through::<2>(&vertices, tolerance, steps),
-        _ => through::<3>(&vertices, tolerance, steps),
+        2 => through::<2>(&vertices, tolerance),
+        _ => through::<3>(&vertices, tolerance),
     }
 }
 
 /// The curve through at least two vertices, of which no two in a row lie at the same place, that have so many
 /// components.
-fn through<const N: usize>(vertices: &Data, tolerance: f32, steps: &Watched) -> Data {
+fn through<const N: usize>(vertices: &Data, tolerance: f32) -> Data {
     let of = components(vertices);
     let lanes = 0..vertices.len();
     let places: Vec<[f32; N]> = lanes.map(|k| std::array::from_fn(|n| of[n][k])).collect();
-    let pieces = draw::fit(&places, tolerance, steps);
+    let pieces = draw::fit(&places, tolerance);
     let firsts: Vec<usize> = pieces.iter().flat_map(|piece| [piece.first; 2]).collect();
     let handles = by_fields(vertices, firsts.len(), |name, field| match numbers(field) {
         Some(numbers) if matches!(name, None | Some("pos")) => {
@@ -145,7 +145,7 @@ fn through<const N: usize>(vertices: &Data, tolerance: f32, steps: &Watched) -> 
         Some(numbers) => {
             let handles = numbers.into_iter().map(|of| {
                 let of_a_piece = |piece: &draw::Piece<N>| {
-                    draw::handles(&of[piece.first..=piece.last], &piece.shares, steps)
+                    draw::handles(&of[piece.first..=piece.last], &piece.shares)
                 };
                 pieces.iter().flat_map(of_a_piece).collect()
             });
@@ -214,15 +214,11 @@ impl Walk<'_, '_, '_> {
             };
             let looks = length.saturating_mul(length);
             self.more_steps(looks.saturating_mul(numbers))?;
-            let steps = Watched::default();
             let vertices = vertices.part(begin..begin + length);
             let curve = match of {
-                Geometry::Anim => animation::fitted(&vertices, tolerance[lane], &steps),
-                _ => fitted(&vertices, tolerance[lane], &steps),
+                Geometry::Anim => animation::fitted(&vertices, tolerance[lane]),
+                _ => fitted(&vertices, tolerance[lane]),
             };
-            if !steps.sound() {
-                return Err(NON_FINITE);
-            }
             self.more_elements(curve.len())?;
             curves.push(curve);
         }
@@ -259,18 +255,12 @@ impl Walk<'_, '_, '_> {
 /// The length of the curve with so many vertices from this one on (DATA-40).
 /// What the vertices have beside their places is a number at each point ([`Cuts`]) and says nothing here.
 fn length_of(vertices: &Data, begin: usize, count: usize) -> f32 {
-    let (cuts, of) = (Cuts::new(&Unwatched), components(vertices));
+    let (cuts, of) = (Cuts::new(), components(vertices));
     let places = cuts.points(count).map(|(first, weights)| {
-        let at = |of: &&[f32]| {
-            draw::mixed(
-                &Unwatched,
-                weights,
-                std::array::from_fn(|n| of[begin + first + n]),
-            )
-        };
+        let at = |of: &&[f32]| draw::mixed(weights, std::array::from_fn(|n| of[begin + first + n]));
         std::array::from_fn(|n| of.get(n).map_or(0.0, at))
     });
-    draw::length(places, &Unwatched)
+    draw::length(places)
 }
 
 /// The names of what `:fragment` of `draw-strokes` gets of a stroke (DRAW-65).

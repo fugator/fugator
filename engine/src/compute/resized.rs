@@ -396,8 +396,7 @@ impl Walk<'_, '_, '_> {
                     let u = middle((k % side as usize) as u32, side);
                     k /= side as usize;
                     nearest[d] = under(u, raster.size.sides()[d]);
-                    (corner.0[d], corner.1[d]) =
-                        between(u, raster.size.sides()[d]);
+                    (corner.0[d], corner.1[d]) = between(u, raster.size.sides()[d]);
                 }
                 at.push(texel(nearest, raster.size.sides(), Edge::Clamp));
                 corners.push(corner);

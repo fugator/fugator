@@ -5,9 +5,8 @@
 use super::Walk;
 use super::cells::Key;
 use super::vertex::{between, by_fields, numbers, with_numbers};
-use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Mask, Piece};
-use crate::draw::{self, Steps, Watched};
+use crate::draw;
 use crate::time;
 
 /// The field `t` of keys (ANIM-03).
@@ -43,7 +42,6 @@ impl Walk<'_, '_, '_> {
         let looked_at = on.iter().map(|&lane| draw::pieces(anims.length(lane)));
         self.more_steps(looked_at.fold(0, usize::saturating_add))?;
         let (mut pieces, mut held) = (Vec::new(), Vec::new());
-        let steps = Watched::default();
         for &lane in &on {
             let (keys, begin, count) = anims.piece(lane);
             let (of, x) = (&times(keys)[begin..begin + count], at[lane]);
@@ -53,7 +51,7 @@ impl Walk<'_, '_, '_> {
             match piece {
                 Some(piece) => {
                     let share = time::share_between(of[3 * piece], of[3 * piece + 3], x);
-                    pieces.push((lane, (begin + 3 * piece, draw::weights(&steps, share))));
+                    pieces.push((lane, (begin + 3 * piece, draw::weights(share))));
                 }
                 // ANIM-12, ANIM-13.
                 None if x < of[0] => held.push((lane, begin)),
@@ -63,10 +61,7 @@ impl Walk<'_, '_, '_> {
         let rows: Vec<_> = pieces.iter().map(|&(_, row)| row).collect();
         self.more_elements(on.len())?;
         self.more_steps(rows.len().saturating_mul(anims.of.size()))?;
-        let mixed = between(&anims.of, &rows, &steps);
-        if !steps.sound() {
-            return Err(NON_FINITE);
-        }
+        let mixed = between(&anims.of, &rows);
         let held_keys: Vec<usize> = held.iter().map(|&(_, key)| key).collect();
         let held_keys = anims.of.pick(&held_keys);
         let all: [Piece<'_>; 2] = [(&mixed, 0, pieces.len()), (&held_keys, 0, held.len())];
@@ -86,7 +81,7 @@ impl Walk<'_, '_, '_> {
 }
 
 /// The keys that `fit-anim` gives for these (ANIM-17 to ANIM-23), of which there is at least one.
-pub(super) fn fitted(keys: &Data, tolerance: f32, steps: &Watched) -> Data {
+pub(super) fn fitted(keys: &Data, tolerance: f32) -> Data {
     let mut counted: Vec<usize> = Vec::new();
     for (key, &at) in times(keys).iter().enumerate() {
         if counted.last().is_none_or(|&last| at > times(keys)[last]) {
@@ -97,7 +92,7 @@ pub(super) fn fitted(keys: &Data, tolerance: f32, steps: &Watched) -> Data {
     if counted.len() < 2 {
         return keys;
     }
-    let sections = Sections::new(times(&keys), along(&keys), steps);
+    let sections = Sections::new(times(&keys), along(&keys));
     let pieces = sections.pieces(tolerance);
     let firsts: Vec<usize> = pieces.iter().flat_map(|&[first, _]| [first; 2]).collect();
     // ANIM-19, ANIM-23.
@@ -127,16 +122,14 @@ struct Sections<'k> {
     of: Vec<&'k [f32]>,
     /// Of each of these numbers the slope at each key (ANIM-20).
     slopes: Vec<Vec<f32>>,
-    steps: &'k Watched,
 }
 
 impl<'k> Sections<'k> {
-    fn new(times: &'k [i64], of: Vec<&'k [f32]>, steps: &'k Watched) -> Sections<'k> {
+    fn new(times: &'k [i64], of: Vec<&'k [f32]>) -> Sections<'k> {
         let mut sections = Sections {
             times,
             of,
             slopes: Vec::new(),
-            steps,
         };
         let slopes = |of: &&[f32]| {
             (0..times.len())
@@ -154,18 +147,15 @@ impl<'k> Sections<'k> {
 
     fn slope(&self, of: &[f32], key: usize) -> f32 {
         let around = [key.saturating_sub(1), (key + 1).min(of.len() - 1)];
-        let rise = self.steps.sub(of[around[1]], of[around[0]]);
-        self.steps.div(rise, self.seconds(around))
+        let rise = of[around[1]] - of[around[0]];
+        rise / self.seconds(around)
     }
 
     /// The two handles of a piece for a number with these slopes at its ends (ANIM-19).
     fn handles(&self, of: &[f32], slopes: [f32; 2], piece: [usize; 2]) -> [f32; 2] {
-        let third = self.steps.div(self.seconds(piece), 3.0);
-        let [a, d] = slopes.map(|slope| self.steps.mul(slope, third));
-        [
-            self.steps.add(of[piece[0]], a),
-            self.steps.sub(of[piece[1]], d),
-        ]
+        let third = self.seconds(piece) / 3.0;
+        let [a, d] = slopes.map(|slope| slope * third);
+        [of[piece[0]] + a, of[piece[1]] - d]
     }
 
     /// The pieces from the first key to the last one: a section is split at the first of the keys that lie farthest
@@ -192,14 +182,14 @@ impl<'k> Sections<'k> {
         let mut farthest: Option<(f32, usize)> = None;
         for key in first + 1..last {
             let [from, to, at] = [first, last, key].map(|key| self.times[key]);
-            let weights = draw::weights(self.steps, time::share_between(from, to, at));
+            let weights = draw::weights(time::share_between(from, to, at));
             // ANIM-22.
             let squares = of.iter().fold(0.0, |squares, (of, values)| {
-                let there = draw::mixed(self.steps, weights, *values);
-                let apart = self.steps.sub(of[key], there);
-                self.steps.add(squares, self.steps.mul(apart, apart))
+                let there = draw::mixed(weights, *values);
+                let apart = of[key] - there;
+                squares + apart * apart
             });
-            let distance = self.steps.root(squares);
+            let distance = squares.sqrt();
             if distance > tolerance && farthest.is_none_or(|(most, _)| distance > most) {
                 farthest = Some((distance, key));
             }

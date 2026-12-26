@@ -2506,7 +2506,6 @@ impl Column {
         Rc::make_mut(&mut self.active)
     }
 
-
     /// How much the value in one lane is once it is written out.
     pub(crate) fn size(&self, lane: usize) -> usize {
         self.data.sizes()[lane]
