@@ -406,6 +406,8 @@ fn is_a_cell(
     match head {
         // DEFOP-15, DEFOP-20: on a name that nothing here binds, or that of an operator, it only reads.
         "prev" => match children.get(1) {
+            // HOLE-04.
+            Some(&back) if tree.leaf(back) == Some("_") => false,
             Some(&back) if meanings.slot(back) == Slot::Back => match meanings.means(back) {
                 Meaning::Bound(binder) => !text.is_a_definition(binder),
                 Meaning::Free => false,

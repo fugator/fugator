@@ -1695,6 +1695,7 @@ fn state_is_what_the_rules_call_a_cell() {
         "(prev tick-dt 0)",
         "(prev level 0)",
         "(prev i 0)",
+        "(prev _ 0)",
         "(entered?)",
         "(e x)",
         "(if (entered?) x 0)",

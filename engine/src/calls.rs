@@ -19,6 +19,7 @@ use std::rc::Rc;
 use crate::check::Ways;
 use crate::collection::Operation;
 use crate::hints::value_place;
+use crate::part::FAULT;
 use crate::read::Tree;
 use crate::scope::{Given, Role, Scoped, Target};
 
@@ -30,6 +31,15 @@ pub(crate) const LARGE: &str = "more calls than the hints follow";
 
 /// The box of the model where the value of a `fn` goes another way to its calls (63-transitions).
 const FN_FLOW: &str = "fn-flow";
+
+/// What a condition reads of the state of a body.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StateRead {
+    Nothing,
+    /// Only a `prev` over a hole, which lays no cell (HOLE-04).
+    AHole,
+    State,
+}
 
 /// Where the functions of a program go, and what belongs to its bodies.
 pub(crate) struct Program<'s, 'a> {
@@ -614,12 +624,13 @@ impl<'s, 'a> Program<'s, 'a> {
     }
 
     /// Whether a condition reads state that lies inside, itself or through a name (RESET-05).
-    fn reads_state(&mut self, places: &[usize], inside: &Inside) -> bool {
+    fn reads_state(&mut self, places: &[usize], inside: &Inside) -> StateRead {
+        let mut read = StateRead::Nothing;
         for &place in places {
             for node in place..self.scoped.ends[place] {
                 self.visited += 1;
                 if self.visited > MOST_VISITED {
-                    return false;
+                    return StateRead::Nothing;
                 }
                 let (cell, bit) = match self.scoped.roles[node] {
                     Role::Prev { target, delay, .. } => match target {
@@ -627,8 +638,12 @@ impl<'s, 'a> Program<'s, 'a> {
                             let binding = &self.scoped.bindings[self.scoped.uses[used].binding];
                             (inside.holds(binding.form()), false)
                         }
-                        // A hole is no name, so the cell lies at the `prev` (PREV-02).
-                        Target::Unsaid(leaf) => (self.tree.name(leaf).is_none(), false),
+                        Target::Unsaid(leaf) => {
+                            if self.tree.name(leaf).is_none() {
+                                read = StateRead::AHole;
+                            }
+                            (false, false)
+                        }
                         _ => (true, false),
                     },
                     Role::EveryWhen { .. } => (true, false),
@@ -640,11 +655,11 @@ impl<'s, 'a> Program<'s, 'a> {
                     ref role => (role.cells() > 0, false),
                 };
                 if cell || bit && self.bit_inside(node, inside) {
-                    return true;
+                    return StateRead::State;
                 }
             }
         }
-        false
+        read
     }
 
     /// Whether the node is a part of the form around it that has an own bit of `entered?` (ENTER-01, ENTER-06,
@@ -758,6 +773,7 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     }
     // Each has its hints once in a line (FIND-06).
     let mut found = HashSet::new();
+    let mut only_by_a_hole = HashSet::new();
     // RESET-05: a beat in what a cue lets begin anew. What belongs to another such body says nothing more:
     // there is no state that only the inner one holds.
     let mut met = Inside::default();
@@ -779,8 +795,10 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
                 continue;
             }
             let places = program.read_by(condition, &inside).0;
-            if program.reads_state(&places, &inside) {
-                found.insert(hint);
+            match program.reads_state(&places, &inside) {
+                StateRead::State => drop(found.insert(hint)),
+                StateRead::AHole => drop(only_by_a_hole.insert(hint)),
+                StateRead::Nothing => {}
             }
         }
         for (root, end) in inside.roots {
@@ -847,6 +865,10 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     }
     if program.is_large() {
         scoped.unstated.get_or_insert(LARGE);
+    }
+    if !only_by_a_hole.is_subset(&found) {
+        // The model gives the hint there too, against HOLE-04.
+        scoped.unstated.get_or_insert(FAULT);
     }
     for (code, line) in found {
         scoped.found(code, line);
