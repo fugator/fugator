@@ -79,6 +79,7 @@ def type_read(node, t):
         port = CONTROL_TYPES[0](names[-1].text, t)
     elif island == 'main' and names[-1].text in t.facts.notes.get('open-outputs', ()):
         port = output_type(names[-1].text, t.var(node.line), t)
+        unify(port, t.facts.notes.get('given-types', {}).get((island, names[-1].text), port), t.trail)    # fits_main (69-swap)
         t.facts.note('typed-like-names', node.path)       # for a cell that starts with it (PREV-07)
         if init is None and not events:                   # without an :init the reader has its finding (PORT-07)
             t.at_end.append(lambda: t.give_up(port))
@@ -138,15 +139,9 @@ def typed_readers(facts):
         return
     first, heads = typing(facts), island_heads(facts.top)
     second, given = first, {}
-    for _ in (first, *first.facts.notes.get('unseen-reads', ())):       # what main sends may be what it reads at another port
-        more = types_given(second, heads)
-        if more == given:
-            found = differs(first, second)
-            break
+    while (more := types_given(second, heads)) != given:  # what main sends may be what it reads at another port
         second, given = typed_again(first, {'given-types': more}), more
-    else:
-        found = ['der Typ eines Ports, der von sich selbst abhängt']
-    if found:
+    if found := differs(first, second):
         leave_open(facts, 'signatures', HANGS + min(found))
     if given:
         facts.notes['other-types'] = given
@@ -277,18 +272,16 @@ In einem GPU-Körper hat ein Event, das ein `String` ist, keinen Platz ([[GPU-41
   (generate (rel 1.0) (fn [p] (count xs))))
 ```
 
-Was `main` sendet, kann es selbst an einem anderen Port gelesen haben. Der Prüfer fragt so oft, bis sich kein Typ mehr ändert; wächst einer mit jedem Mal, hält das Modell an:
+Was `main` sendet, kann es selbst an einem anderen Port gelesen haben. Der Prüfer fragt so oft, bis sich kein Typ mehr ändert. Lässt ein `send` den Typ so offen, sagen ihn alle Leser und alle `send` zusammen ([[PORT-34]]), und was danach kein Typ ist, meldet er gleich: hier einen `String` im GPU-Körper und einen Typ, der mit jedem Mal wüchse:
 
-```fuga clean open=signatures size=2x1
+```fuga finding=E-GPU-04@3 size=2x1
 (send "a" -> m)
 (send (port main m :init "") -> k)
 (generate (rel 1.0) (fn [p] (count (for-each [x (port main k :read :all)] x))))
 ```
 
-```fuga clean open=signatures
-(Trigger los)
-(for-each [e (port show los)] (send e -> k))
-(for-each [e (port main k :read :all)] e)
+```fuga finding=E-TYP-09@1
+(send (Some (port main m :init 0)) -> m)
 ```
 
 ```fuga clean value=0,0,1,1 effects=1->m;0->k,1->m;1->k,1->m;1->k,1->m;1->k ticks=4
@@ -297,8 +290,12 @@ Was `main` sendet, kann es selbst an einem anderen Port gelesen haben. Der Prüf
 (port main k :init 0)
 ```
 
+Was ein Trigger auslöst, sagt ihm erst die nächste Runde:
+
 ```fuga clean open=signatures
-(send (Some (port main m :init 0)) -> m)
+(Trigger los)
+(for-each [e (port show los)] (send e -> k))
+(for-each [e (port main k :read :all)] e)
 ```
 
 Auch ein Halt, den erst die Typen zeigen, zählt. `merge` hat hier Events von `Float` und von `Int` ([[73-library]]), und was `hell` gibt, ist erst eine Liste, wenn `x` eine ist ([[GPU-41]]):

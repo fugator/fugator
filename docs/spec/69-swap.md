@@ -1269,19 +1269,15 @@ def types_in(letters, trees):
 
 
 def fits_main(typ, port, old, trees):
-    """May a message of this type wait at this output of main in the new version? What main sends there has the type,
-    and so has what each reader names, an input or the :init of a port; the checker says of the program with this type
-    what it says without (typed_readers in 61-ports); and the definitions it names stay."""
+    """May a message of this type wait at this output of main in the new version? It fits what main sends there and its
+    readers name (open_outputs in 61-ports); the checker says of the program with this type what it says without; and the
+    definitions it names stay."""
     if typ is None or named_definitions(old, show_type(typ)) != named_definitions(trees, show_type(typ)):
         return False
     facts, found = said_by_rules(trees)
-    t, reads = typing(facts), facts.notes.get('port-reads', [])
-    said = [facts.notes.get('main-port-types', {}).get(port, ANY)]
-    for form, line, q, n in sources_named(facts):
-        if (q, n) == ('main', port):
-            said += [t.types[b.path] for a, b in zip(form.items, form.items[1:]) if text_of(a) == ':init'] if form in reads else [facts.notes['port-types'][form.path, n]]
+    t = typing(facts)
     with_it, found_then = said_by_rules(trees, notes={'given-types': {('main', port): whole(typ, t)}})
-    return (all(fits(typ, other, t.trail) for other in said) and not differs(t, typing(with_it))
+    return (fits(typ, facts.notes['main-port-types'][port], t.trail) and not differs(t, typing(with_it))
             and {(f.code, f.line) for f in found} == {(f.code, f.line) for f in found_then} and set(with_it.undetermined) <= set(facts.undetermined))
 
 
@@ -1572,7 +1568,7 @@ Ebenso, wo der Typ nur in einem Teil offen ist; hier sind die Elemente der Liste
 (port a n)
 ```
 
-Auch das `:init` eines Lesers nennt einen Typ, und zu Listen von `Bool` passt `[1]` nicht:
+Auch das `:init` eines Lesers nennt einen Typ ([[PORT-34]]). Zu Listen von `Bool` passt `[1]` nicht, und eine leere Liste, die eine von `Int` war, auch nicht:
 
 ```fuga clean unfinished=6 open=shapes ticks=4
 (defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
@@ -1584,14 +1580,25 @@ Auch das `:init` eines Lesers nennt einen Typ, und zu Listen von `Bool` passt `[
 (port a n)
 ```
 
-Was der Wert offen lässt, passt zu allem. Eine leere Liste kann eine Liste von `Bool` sein, und zu `(Ok 1)` gehört jeder Typ eines Fehlers:
-
-```fuga clean unfinished=6 value=0,0,1,0 ticks=4
+```fuga clean unfinished=6 open=shapes ticks=4
 (defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
 (send (if true [] [1]) -> p)
 (port a n)
 ;; === swap 2
 (defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :init [true])) -> n))
+(send _ -> p)
+(port a n)
+```
+
+Was der Wert offen lässt, passt zu allem. Eine leere Liste sagt nicht, wovon sie eine ist, und zu `(Ok 1)` gehört jeder Typ eines Fehlers:
+
+```fuga clean unfinished=7 value=0,0,1,0 ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send (if true [] [1]) -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)]
+  (send (fold 0 (port main p :read :all) (fn [s x] (+ s (count x)))) -> n))
 (send _ -> p)
 (port a n)
 ```
@@ -1626,7 +1633,7 @@ Lässt ihn schon die alte Fassung offen, ist es dasselbe, auch wenn `main` bleib
 ;; === swap 2
 (defisland a :tick 60 :out [(n Int :init 0)]
   (send (fold 0 (port main p :read :all) (fn [s x] (+ s (count x)))) -> n))
-(send (if true 1 _) -> p)
+(send _ -> p)
 (port a n)
 ```
 
@@ -1641,7 +1648,7 @@ Las ihn dort niemand, sagt nichts, ob die alten Nachrichten dem passen, der ihn 
 (port a n)
 ```
 
-Was ein Leser nennt, ist der Typ seines `:init` oder der eines Eingangs im Kopf ([[PORT-42]]). Ein Loch als `:init` nennt keinen, und wo zwei Leser Verschiedenes nennen, passt keine Nachricht:
+Was ein Leser nennt, ist der Typ seines `:init` oder der eines Eingangs im Kopf ([[PORT-42]]). Ein Loch als `:init` nennt keinen; dass zwei Leser Verschiedenes nennen, ist schon ohne den Swap ein Befund ([[PORT-34]]):
 
 ```fuga clean unfinished=2,7,8 value=0,0,1,1 ticks=4
 (defisland a :tick 60 :out [(n Int :init 0)]
@@ -1671,17 +1678,6 @@ Was ein Leser nennt, ist der Typ seines `:init` oder der eines Eingangs im Kopf 
 (port a n)
 ;; === swap 2
 (defisland a :tick 60 :in [(p Bool :from main :read :all)] :out [(n Int :init 0)] (send (fold 0 p (fn [s x] (if x 10 20))) -> n))
-(send _ -> p)
-(port a n)
-```
-
-```fuga clean unfinished=7 open=shapes ticks=4
-(defisland a :tick 60 :out [(n Int :init 0)] (send (port main p :init 0) -> n))
-(send 1 -> p)
-(port a n)
-;; === swap 2
-(defisland a :tick 60 :out [(n Int :init 0)]
-  (send (+ (count (port main p :init [2])) (port main p :init 0)) -> n))
 (send _ -> p)
 (port a n)
 ```
