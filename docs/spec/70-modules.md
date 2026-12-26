@@ -355,13 +355,20 @@ def targets(node):
 
 def hiding(node, i, taken):
     """taken and what hides a form of its name in part i of this node: the names that a let, a fn or a defop binds in its
-    vector (LET-08), and a pattern for its branch."""
+    vector (LET-08), a pattern for its branch, and the head of an island for its body."""
     head, vector = node.items[0].text if is_call(node) else None, ()
     if head in ('let', 'fn', 'defop'):
         vector = next((x.items for x in node.items if isinstance(x, Seq) and x.open == '['), ())[::2 if head == 'let' else 1]
     elif head in ('match', 'xfade') and (i,) in no_calls(node, taken) and isinstance(node.items[i], Seq):
         vector = [n for pattern in node.items[i].items[:1] for n in atoms(pattern)]
-    return taken | {text_of(x.items[0] if is_call(x) else x) for x in vector}
+    return taken | {text_of(x.items[0] if is_call(x) else x) for x in vector} | inputs_in(node, i)
+
+
+def inputs_in(node, i):
+    """The names of the inputs of an island, for a part i in its body: there they stand for what the inputs read, whatever a
+    module calls so (PORT-20)."""
+    head = island_head(node) if is_form(node, 'defisland') else None
+    return {text_of(e.items[0]) for j, k, e in island_entries(node) if text_of(node.items[j - 1]) == ':in'} if head and i >= len(node.items) - len(head.body) else set()
 
 
 def renamed(node, place, rename, keep, taken, skip=frozenset(), refs=frozenset(), plain=frozenset()):
@@ -380,12 +387,14 @@ def renamed(node, place, rename, keep, taken, skip=frozenset(), refs=frozenset()
     counts = is_form(node, 'count') and 'count' not in hidden        # maybe the pictures of a folder (FILE-30)
 
     def read(i, item):
+        inputs = inputs_in(node, i)
         here = place + (i,)
         if (i,) in goals and isinstance(item, Atom):
             return keep(item, here, True)
         if counts and i == 1 and isinstance(item, Atom) and is_prefixed(item.text) and keep(item, here) is not item:
             return keep(item, here)
-        return renamed(item, here, rename, keep, hiding(node, i, taken), *({p[1:] for p in places if p[:1] == (i,)} for places in (skip, refs, plain)))
+        read_as = (lambda atom, at: atom if atom.text.partition('.')[0] in inputs else rename(atom, at)) if inputs else rename
+        return renamed(item, here, read_as, keep, hiding(node, i, taken), *({p[1:] for p in places if p[:1] == (i,)} for places in (skip, refs, plain)))
     return Seq(node.open, tuple(read(i, item) for i, item in enumerate(node.items)), node.line)
 
 

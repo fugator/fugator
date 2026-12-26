@@ -50,6 +50,68 @@ Der Name eines Eingangs ist im Körper ein Name wie einer, den ein `let` bindet.
 (port b m)
 ```
 
+Auch in einem Programm aus mehreren Modulen verdeckt er dort, was ein Modul so nennt, das eigene der Island oder ein anderes ([[LET-08]]):
+
+```fuga clean value=1,6,6
+(module haupt)
+(use buehne)
+(defop cmd [] -> Int 1)
+(+ (port welt n) (cmd))
+;; ---
+(module buehne)
+(defisland welt :tick 120 :in [(cmd Int :init 5)] :out [(n Int :init 0)]
+  (send cmd -> n))
+```
+
+```fuga clean value=0,5,5
+(module haupt)
+(use buehne)
+(port welt n)
+;; ---
+(module buehne)
+(defop cmd [] -> Int 1)
+(defisland welt :tick 120 :in [(cmd Int :init 5)] :out [(n Int :init 0)]
+  (send cmd -> n))
+```
+
+```fuga clean value=1,6,6
+(module haupt)
+(use buehne)
+(defop cmd [] -> Int 1)
+(+ (port welt n) (cmd))
+;; ---
+(module buehne)
+(defrecord K (x Int))
+(defisland welt :tick 120 :in [(cmd K :init (K :x 5))] :out [(n Int :init 0)]
+  (send cmd.x -> n))
+```
+
+Der Name eines Ausgangs steht im Körper nur hinter `->` für den Ausgang ([[PORT-13]]); sonst meint er dort, was das Modul so nennt:
+
+```fuga clean value=0,1,1
+(module haupt)
+(use buehne)
+(port welt n)
+;; ---
+(module buehne)
+(defop n [] -> Int 1)
+(defisland welt :tick 120 :out [(n Int :init 0)]
+  (send (n) -> n))
+```
+
+Im Kopf steht der Name noch nicht für den Eingang:
+
+```fuga clean value=0,1,1
+(module haupt)
+(use buehne)
+(port welt n)
+;; ---
+(module buehne)
+(defop cmd [] -> Int 1)
+(defisland welt :tick 120 :in [(cmd Int :init (cmd))] :out [(n Int :init 0)]
+  (send cmd -> n))
+```
+
 Darum heißt ein Eingang auch nicht wie eine Kernform ([[LET-10]]):
 
 ```fuga finding=E-NAME-04@2
