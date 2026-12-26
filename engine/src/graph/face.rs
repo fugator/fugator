@@ -108,7 +108,7 @@ impl Shown {
 }
 
 /// How many columns a text takes: a character of the wide scripts of East Asia takes two.
-fn columns(text: &str) -> usize {
+pub(super) fn columns(text: &str) -> usize {
     let wide = |c: char| matches!(c, '\u{1100}'..='\u{115F}' | '\u{2E80}'..='\u{A4CF}' | '\u{AC00}'..='\u{D7A3}' | '\u{F900}'..='\u{FAFF}' | '\u{FE30}'..='\u{FE6F}' | '\u{FF00}'..='\u{FF60}' | '\u{1F300}'..='\u{1FAFF}');
     text.chars().map(|c| 1 + usize::from(wide(c))).sum()
 }
@@ -123,21 +123,26 @@ pub(super) fn small(text: &str) -> f64 {
     columns(text) as f64 * SMALL
 }
 
-/// The text in one line and no longer than this.
+/// The text in one line and no longer than this in columns.
 pub(super) fn short(text: &str, longest: usize) -> String {
     let words: Vec<&str> = text.split_whitespace().collect();
     cut(&words.join(" "), longest)
 }
 
-/// The text, no longer than this.
+/// The text, no longer than this in columns.
 fn cut(text: &str, longest: usize) -> String {
-    match text.char_indices().nth(longest) {
-        None => text.to_string(),
-        Some(_) => {
-            let kept: String = text.chars().take(longest - 1).collect();
-            format!("{kept}…")
-        }
+    if columns(text) <= longest {
+        return text.to_string();
     }
+    let mut left = longest.saturating_sub(1);
+    let fits = |c: &char| {
+        let takes = columns(c.encode_utf8(&mut [0; 4]));
+        let fits = takes <= left;
+        left -= if fits { takes } else { left };
+        fits
+    };
+    let kept: String = text.chars().take_while(fits).collect();
+    format!("{kept}…")
 }
 
 /// The face of a node.
