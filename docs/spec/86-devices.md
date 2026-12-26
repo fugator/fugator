@@ -192,7 +192,7 @@ Ein Eintrag ist kein Ausdruck, auch wenn er heißt wie eine Form; ein Loch in ih
 ```
 
 ```fuga clean open=holes unfinished=1
-(DmxOut b :universe 0 :in [(if Float :at _)])
+(DmxOut b :universe 1 :in [(if Float :at _)])
 1
 ```
 
@@ -350,6 +350,10 @@ Was der Host aus einer Nachricht macht, zeigt `delivered`: Aus der Adresse und d
 
 ![[DEVICE-07]]
 
+![[PLUG-09]]
+
+![[PLUG-10]]
+
 ![[DEVICE-16]]
 
 ### Mikrofon
@@ -363,6 +367,10 @@ Was der Host aus einer Nachricht macht, zeigt `delivered`: Aus der Adresse und d
 ![[DEVICE-21]]
 
 ![[DEVICE-22]]
+
+![[PLUG-14]]
+
+![[PLUG-15]]
 
 > [!missing] sound-types
 > `Block`: der Typ, in dem eine Island einen ganzen Block Samples auf einmal liest und ausgibt ([[DEVICE-20]], [[DEVICE-76]]). Das Modell kennt ihn nicht; es rechnet Ton Sample für Sample und hält an einer Island mit `:tick (block n :of f)` an. Er kommt mit dem Paket zum Ton. Es hält auch an einem `audio` oder `silence` in einem Operator an, den eine Island im Sample-Takt und eine andere erreichen: Dort hat es zwei Typen ([[FILE-19]]), und der Prüfer der Typen liest einen Körper nur einmal.
@@ -383,6 +391,8 @@ Zwei Records und ein Enum gibt die Bibliothek; das Modell liest sie wie Definiti
 
 ![[DEVICE-26]]
 
+![[PLUG-06]]
+
 ![[DEVICE-27]]
 
 ![[DEVICE-28]]
@@ -393,9 +403,19 @@ Zwei Records und ein Enum gibt die Bibliothek; das Modell liest sie wie Definiti
 
 ![[DEVICE-30]]
 
+![[PLUG-11]]
+
+![[PLUG-12]]
+
+![[PLUG-13]]
+
 ![[DEVICE-32]]
 
 ![[DEVICE-33]]
+
+![[PLUG-07]]
+
+![[PLUG-08]]
 
 ![[DEVICE-61]]
 
@@ -406,6 +426,8 @@ Zwei Records und ein Enum gibt die Bibliothek; das Modell liest sie wie Definiti
 ![[DEVICE-35]]
 
 ![[DEVICE-36]]
+
+![[PLUG-05]]
 
 ### Leute vor einem Sensor
 
@@ -545,6 +567,8 @@ def since_heard(turn, device):
 
 ![[NR-242]]
 
+![[PLUG-16]]
+
 ![[DEVICE-56]]
 
 ## Die Deklaration
@@ -554,6 +578,10 @@ def since_heard(turn, device):
 ![[DEVICE-58]]
 
 ![[DEVICE-59]]
+
+![[PLUG-04]]
+
+![[PLUG-03]]
 
 ### In mehreren Modulen
 
@@ -864,6 +892,8 @@ Womit und wohin der Host die Kanäle sendet, sagen ihm `:protocol` und `:address
 
 ![[NR-243]]
 
+![[LIGHT-08]]
+
 ![[LIGHT-05]]
 
 ### Nachrichten
@@ -930,6 +960,8 @@ def scan_lamps(node, scope, owner, facts):
 
 ![[FALLBACK-05]]
 
+![[FALLBACK-14]]
+
 ![[FALLBACK-06]]
 
 ![[FALLBACK-09]]
@@ -940,8 +972,16 @@ def scan_lamps(node, scope, owner, facts):
 
 ![[NR-165]]
 
+![[FALLBACK-15]]
+
+![[FALLBACK-16]]
+
 ![[FALLBACK-07]]
 
 ![[FALLBACK-08]]
 
+![[FALLBACK-17]]
+
 ![[FALLBACK-13]]
+
+![[FALLBACK-18]]

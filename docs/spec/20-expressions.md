@@ -559,7 +559,7 @@ Was unter dem unbekannten Kopf steht, ist für den Prüfer kein Name. In den Pro
   p)
 ```
 
-Der bloße Name eines Operators, den das Modell kennt, steht für einen `fn` ([[FN-05]]). An einem Namen, den es nicht kennt, hält es auch dort an, und an dem einer Form nach [[NR-247]]:
+Der bloße Name eines Operators, den das Modell kennt, steht für einen `fn` ([[FN-05]]). An einem Namen, den es nicht kennt, hält es auch dort an; der einer Form ist ein Fehler ([[LIB-64]]):
 
 ```fuga clean open=library
 (let [f no-such-op] 1)
@@ -709,7 +709,7 @@ Das gilt an jeder Stelle einer Deklaration, auch in einem Eintrag, für einen Ty
 ```
 
 ```fuga clean open=holes unfinished=1,1
-(DmxOut b :universe 0 :in [(front _ :at 1) (nebel Float :at 2 :fallback [:hold _ (value 0.0)])])
+(DmxOut b :universe 1 :in [(front _ :at 1) (nebel Float :at 2 :fallback [:hold _ (value 0.0)])])
 1
 ```
 

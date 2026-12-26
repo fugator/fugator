@@ -154,10 +154,8 @@ def set_text(s, options, node):
     """The text s as layout sets it."""
     size, width = size_of_signs(options), options.get(':width')
     align, anchor, digits = choices(options)
-    if not size > 0.0:
-        return Layout(size, (), (0.0, 0.0))                                        # LETTER-28, LETTER-29
-    if not math.isfinite(size) or not math.isfinite(no_less(options.get(':line', 1.0))):
-        open_question('NR-227', f'layout in Zeile {node.line} mit einer Größe oder einem Zeilenabstand, der nicht endlich ist')
+    if not size > 0.0 or not math.isfinite(size) or not math.isfinite(no_less(options.get(':line', 1.0))):
+        return Layout(size, (), (0.0, 0.0))                                        # LETTER-28, LETTER-29, LETTER-66
 
     def fits(signs):
         return width is None or as_float(wide(signs, size, digits)) <= width

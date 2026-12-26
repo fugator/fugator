@@ -2,15 +2,16 @@
 type: rule
 id: ENUM-06
 title: "Ein Keyword im Payload"
-status: interpretation
-source: "Auslegung von K1 Regel 2 und Regel 7 in `kern.md` 10.2: im Payload stehen nur positionelle Argumente, und vor deren Ende ist ein Keyword ein Wert"
+status: decided
+decisions:
+  - "[[ADR-0176]]"
 implementation: "`build_case` in [[56-records]], `type_some` in [[LIB-44]]"
 ---
 # ENUM-06 Ein Keyword im Payload
 
 > Ein Keyword im Aufruf eines Enum-Falls ist ein Wert wie jedes andere Argument, nie der Name eines Teils.
 
-Kein entschiedener Satz sagt das von einem Fall. [[DEFOP-25]] sagt: „Nach den positionellen Argumenten ist jedes Keyword ein Parametername; davor ist es ein Wert“, und meint die Signatur eines Operators. [[ENUM-05]] sagt: „Der Payload eines Enum-Falls ist positionell“. Ein Fall hat also nur positionelle Teile, wie `=` nur positionelle Parameter hat, und ein Keyword steht dort immer davor. „Ein Keyword in einer Argumentliste ist immer ein Parametername“ steht unter K1 als geprüft und verworfen.
+Satz aus [[ADR-0176]], so wie er bis dahin als Auslegung stand. Vorher sagte es kein entschiedener Text von einem Fall. [[DEFOP-25]] sagt: „Nach den positionellen Argumenten ist jedes Keyword ein Parametername; davor ist es ein Wert“, und meint die Signatur eines Operators. [[ENUM-05]] sagt: „Der Payload eines Enum-Falls ist positionell“. Ein Fall hat also nur positionelle Teile, wie `=` nur positionelle Parameter hat, und ein Keyword steht dort immer davor. „Ein Keyword in einer Argumentliste ist immer ein Parametername“ steht unter K1 als geprüft und verworfen.
 
 ```fuga clean value=:rot
 (defenum Licht (Auf (farbe Keyword)) (Aus))
