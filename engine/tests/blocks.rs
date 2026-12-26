@@ -232,18 +232,61 @@ fn each_operator_gives_the_same_at_the_edges() {
     );
 }
 
-/// IF-02: what no texel needs is not computed, wherever it stands outside the delegate. Where a texel
-/// needs it, be it a single one, it stops the engine.
+/// Bodies of a delegate with something that a texel may need.
+const NEEDING: [&str; 4] = [
+    "(if NEEDED READER p.uvw.x)",
+    "(let [unused READER] (if NEEDED unused 1.0))",
+    "(match (if NEEDED (A) (B)) ((A) READER) ((B) 2.0))",
+    "(fold 0.0 (range 2) (fn [a k] (+ a (if NEEDED READER 1.0))))",
+];
+
+/// What no texel needs, and what one of them needs.
+const BY_NONE: [&str; 2] = ["(< 40 p.px.x)", "(and (= p.px.x 1) (= p.px.y 99))"];
+const BY_ONE: [&str; 2] = ["true", "(and (= p.px.x 39) (= p.px.y 19))"];
+
+/// Whether such a raster is there, with these names outside of the delegate.
+fn is_there(outside: &str, body: &str, (needed, reader): (&str, &str)) -> bool {
+    let port = "(defisland i :tick 60 :out [(n Float)] (let [u (prev u 0.0)] u))";
+    let body = body.replace("NEEDED", needed).replace("READER", reader);
+    let text = format!(
+        "(defenum E (A) (B)) {port}\n(let [t (+ (prev t 0.0) 1.0) {outside}] (generate (vox 40 20 1) (fn [p] {body})))"
+    );
+    let outcome = both_ways(&Program::new(&text), 2);
+    matches!(outcome, Outcome::Values { .. })
+}
+
+/// IF-02: what no texel needs is not computed. Where a texel needs it, be it a single one, it stops the engine.
 #[test]
 fn what_no_texel_needs_is_not_computed() {
-    let outside = "t (+ (prev t 0.0) 1.0)
-        whole (count (range 2000000000))
+    const MANY: &str = "(port i n :init (float (count (flatten [(range 2000000000)]))))";
+    for reader in [
+        "MANY",
+        "(let [v (vec2 MANY t)] v.x)",
+        "(let [f (fn [x] (+ x MANY))] (f 1.0))",
+        "(if (< p.uvw.y 2.0) MANY t)",
+        "(fold 0.0 (range 3) (fn [a k] (if (< a 1.0) (+ a 0.5) MANY)))",
+    ] {
+        let reader = &reader.replace("MANY", MANY);
+        for body in NEEDING {
+            for needed in BY_NONE {
+                assert!(is_there("", body, (needed, reader)), "{body} {reader}");
+            }
+            for needed in BY_ONE {
+                assert!(!is_there("", body, (needed, reader)), "{body} {reader}");
+            }
+        }
+    }
+}
+
+/// FAIL-02: a delegate needs its names from outside like arguments, whatever its texels do with them.
+#[test]
+fn a_delegate_needs_its_names_from_outside() {
+    let outside = "whole (count (range 2000000000))
         number (float whole)
         record (vec2 number t)
         raster (generate (vox 2 2 1) (fn [q] number))
         lifted (* (generate (vox 40 20 1) (fn [q] t)) number)
         list (for-each [k (range 3)] (+ (float k) number))";
-    let port = "(defisland i :tick 60 :out [(n Float)] (let [u (prev u 0.0)] u))";
     for reader in [
         "number",
         "(float whole)",
@@ -251,33 +294,16 @@ fn what_no_texel_needs_is_not_computed() {
         "(texel raster (ivec3 0 0 0))",
         "(texel lifted p.px)",
         "(fold 0.0 list (fn [a x] (+ a x)))",
-        "(port i n :init number)",
         "(let [f (fn [x] (+ x number))] (f 1.0))",
         "(if (< p.uvw.y 2.0) number (texel raster (ivec3 0 0 0)))",
         "(fold 0.0 (range 3) (fn [a k] (if (< a 1.0) (+ a 0.5) number)))",
     ] {
-        for body in [
-            "(if NEEDED READER p.uvw.x)",
-            "(let [unused READER] (if NEEDED unused 1.0))",
-            "(match (if NEEDED (A) (B)) ((A) READER) ((B) 2.0))",
-            "(fold 0.0 (range 2) (fn [a k] (+ a (if NEEDED READER 1.0))))",
-        ] {
-            let with = |needed: &str| {
-                let body = body.replace("NEEDED", needed).replace("READER", reader);
-                let text = format!(
-                    "(defenum E (A) (B)) {port}\n(let [{outside}] (generate (vox 40 20 1) (fn [p] {body})))"
+        for body in NEEDING {
+            for needed in BY_NONE.into_iter().chain(BY_ONE) {
+                assert!(
+                    !is_there(outside, body, (needed, reader)),
+                    "{body} {reader}"
                 );
-                both_ways(&Program::new(&text), 2)
-            };
-            for needed in ["(< 40 p.px.x)", "(and (= p.px.x 1) (= p.px.y 99))"] {
-                let outcome = with(needed);
-                let is_there = matches!(outcome, Outcome::Values { .. });
-                assert!(is_there, "{body} {reader}: {outcome:?}");
-            }
-            for needed in ["true", "(and (= p.px.x 39) (= p.px.y 19))"] {
-                let outcome = with(needed);
-                let is_there = matches!(outcome, Outcome::Values { .. });
-                assert!(!is_there, "{body} {reader}: {outcome:?}");
             }
         }
     }

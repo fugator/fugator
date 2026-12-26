@@ -11,7 +11,7 @@ use super::Walk;
 use super::composed::{Lanes, Steps};
 use super::held::Held;
 use super::kernel::Builder;
-use super::lifted::Texel;
+use super::lifted::{Texel, common_size};
 use super::outside::Shape;
 use crate::column::{Column, Data, Extent, Raster};
 use crate::kernel::{Field, Read, Scalar, Step};
@@ -39,7 +39,7 @@ impl Walk<'_, '_, '_> {
         };
         let mut rasters = vec![Raster::none(); active.len()];
         for lane in (0..active.len()).filter(|&lane| active[lane]) {
-            let size = self.common_size([&args[0]].into_iter(), lane)?;
+            let size = common_size(&[&args[0]], lane);
             let places = places(size, scales[lane]);
             rasters[lane] = self.raster_over(&Texel::Grain(places), &[&args[0], &args[1]], lane)?;
         }

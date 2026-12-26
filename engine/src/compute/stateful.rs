@@ -1,5 +1,5 @@
-//! The operators with state of the library (`83-state-operators`): one step at each activation, from what the cell at
-//! the place of the call holds and the values of the arguments.
+//! The operators with state of the library (`83-state-operators`) and `delay` (`89-native`): one step at each activation, from
+//! what the cell at the place of the call holds and the values of the arguments.
 //!
 //! What a tick writes comes to the cell at its end, like that of a `prev`. `added` and `removed` keep the elements of
 //! their list as `retain` does ([`super::retain`]).
@@ -37,6 +37,8 @@ const NONE: i64 = i64::MIN;
 
 /// What the cell of a `debounce` holds: the last value, how long it stands, and the last result.
 const PARTS: [&str; 3] = ["last", "stood", "result"];
+/// What the cell of a `delay` holds: the values, the newest first, and the age of each.
+const KEPT: [&str; 2] = ["values", "ages"];
 
 impl Walk<'_, '_, '_> {
     /// What it gives over these arguments, once they are computed, and what its cell holds then.
@@ -46,7 +48,7 @@ impl Walk<'_, '_, '_> {
         of: Stateful,
         args: &[usize],
         (branch, reader): (Option<usize>, Option<usize>),
-        active: Mask,
+        mut active: Mask,
     ) -> Result<Column, &'static str> {
         if of.compares_lists() {
             return self.compute_compared(at, of);
@@ -118,6 +120,11 @@ impl Walk<'_, '_, '_> {
             }
             Stateful::Smooth => {
                 let value = self.compute_smooth(at, args, &active)?;
+                // Where nothing comes out, its cell stays as it is (FAIL-07).
+                if let Some(failed) = &self.failed {
+                    let there = active.iter().zip(failed);
+                    active = there.map(|(&on, why)| on && why.is_none()).collect();
+                }
                 // The next tick goes on from what this one gives, and so from a value of the GPU in its format.
                 let value = self.in_its_format(at, Column::new(value, active.clone()))?;
                 (value.data.clone(), value.data)
@@ -135,6 +142,7 @@ impl Walk<'_, '_, '_> {
                     false => self.compute_history(held, &ran, &given[0].data, &depth)?,
                 }
             }
+            Stateful::Delay => self.compute_delay(at, before.as_ref(), &ran, &given, &active)?,
             Stateful::Gather => {
                 let ends = bools(&given[0].data);
                 let events = self.elements_in((instance, args[1]));
@@ -159,7 +167,7 @@ impl Walk<'_, '_, '_> {
         Ok(Column::new(data, active))
     }
 
-    /// What a cell keeps for a later tick holds no events (STATE-29); and what is compared then, nothing on the GPU.
+    /// What a cell keeps for a later tick holds no events (STATE-29, NATIVE-20); and what is compared then, nothing on the GPU.
     fn can_be_kept(
         &self,
         of: Stateful,
@@ -178,7 +186,7 @@ impl Walk<'_, '_, '_> {
         let is_a_pool = |data: &Data, _: &[usize], _: Option<&_>| matches!(data, Data::Pool(_));
         match data {
             Data::Events(_) => Err(SIGNATURES),
-            _ if of == Stateful::History => Ok(()),
+            _ if of.gives_a_value_again() => Ok(()),
             Data::Raster(_) => Err(RASTER_SIGNATURES),
             _ if data.any_within(&lanes, None, types, &is_there) => Err(RASTER_SIGNATURES),
             // A single value on the GPU is known by its type alone.
@@ -320,6 +328,7 @@ impl Walk<'_, '_, '_> {
         let data = match &value.data {
             Data::Raster(now) => {
                 let mut rasters: Vec<Raster> = now.clone();
+                let goes = self.of_one_size(&args, &goes);
                 for lane in (0..active.len()).filter(|&lane| goes[lane]) {
                     rasters[lane] = self.raster_over(&texel, &args, lane)?;
                 }
@@ -378,13 +387,8 @@ impl Walk<'_, '_, '_> {
         };
         let shown = Data::select(&takes, value, &settled(result.clone()));
         let result = Data::select(&takes, taken.as_ref().unwrap_or(value), &result);
-        let names = Names {
-            name: String::from("Debounced"),
-            parts: PARTS.map(String::from).to_vec(),
-            of: Of::Named,
-        };
         let fields = vec![value.clone(), Data::Duration(spans), result];
-        Ok((shown, Data::record(&Rc::new(names), fields, lanes)))
+        Ok((shown, of_parts("Debounced", &PARTS, fields, lanes)))
     }
 
     /// `(history x :depth n)`: the values, the newest first, and on what is left of the places the oldest (STATE-29,
@@ -421,10 +425,7 @@ impl Walk<'_, '_, '_> {
             given.push((begin, depth));
             begin += depth;
         }
-        let of = match pieces.is_empty() {
-            true => Rc::new(value.pick(&[])),
-            false => Rc::new(Data::joined(&pieces)),
-        };
+        let of = Rc::new(joined(&pieces, value));
         let lists = |spans| {
             Data::List(Lists {
                 spans,
@@ -498,6 +499,100 @@ impl Walk<'_, '_, '_> {
             Data::List(Lists::of_lengths(lengths[k].clone(), of))
         });
         Ok((given, kept))
+    }
+
+    /// `(delay x t :max m)`: in each lane the value of the activation whose age is nearest to `t` seconds, and to `m` where `t`
+    /// is more (NATIVE-06, NATIVE-07, NATIVE-13). The cell holds the values back to the one whose age is nearest to `m`, or to
+    /// `t` where there is no `m` (NATIVE-15). Of what is not finite there it is as at a `history` (STATE-44, STATE-46).
+    fn compute_delay(
+        &mut self,
+        (instance, id): Key,
+        before: Option<&Data>,
+        ran: &[bool],
+        given: &[Column],
+        active: &[bool],
+    ) -> Result<(Data, Data), &'static str> {
+        let (value, time) = (&given[0].data, floats(&given[1].data));
+        let most = given.get(2).map_or(time, |most| floats(&most.data));
+        let held = before.map(|before| match before.fields() {
+            [Data::List(values), Data::List(ages)] => (values, ages),
+            _ => unreachable!("its cell holds two lists"),
+        });
+        let length = self.length(instance, id);
+        // The older values that count in each lane, the newest first, and their ages.
+        let is_partly = self.cells.partly.contains(&(instance, id));
+        let (mut of_each, mut ages) = (vec![(0, 0); active.len()], vec![vec![0]; active.len()]);
+        let (mut places, mut of_lanes) = (Vec::new(), Vec::new());
+        for lane in (0..active.len()).filter(|&lane| active[lane] && ran[lane]) {
+            let Some((values, held)) = held else {
+                continue;
+            };
+            let length = i64::try_from(length[lane]).map_err(|_| LONG)?;
+            let (of, first, count) = values.piece(lane);
+            let (spans, begin, _) = held.piece(lane);
+            of_each[lane] = (if is_partly { places.len() } else { first }, count);
+            for k in 0..count {
+                if is_partly {
+                    if holds_nothing(of, first + k) {
+                        of_each[lane].1 -= 1;
+                        continue;
+                    }
+                    places.push(first + k);
+                    of_lanes.push(lane);
+                }
+                ages[lane].push(durations(spans)[begin + k].wrapping_add(length));
+            }
+        }
+        let older = match held {
+            Some((values, _)) if is_partly => {
+                self.filled_in(&values.of.pick(&places), &given[0].over(&of_lanes))?
+            }
+            Some((values, _)) => Data::clone(&values.of),
+            None => value.pick(&[]),
+        };
+        let taken = match self.is_guarded && !is_finite(value, active) {
+            true => {
+                let newest = of_each
+                    .iter()
+                    .map(|&(first, count)| (count > 0).then_some(first));
+                taken_beside(value, &older, &newest.collect::<Vec<_>>())?
+            }
+            false => value.clone(),
+        };
+        let shown = settled(older.clone());
+        let (mut out, mut kept): (Vec<Piece<'_>>, Vec<Piece<'_>>) = (Vec::new(), Vec::new());
+        let (mut lengths, mut spans) = (Vec::new(), Vec::new());
+        for lane in 0..active.len() {
+            if !active[lane] {
+                out.push((value, lane, 1));
+                lengths.push(0);
+                continue;
+            }
+            let ((first, _), ages) = (of_each[lane], &ages[lane]);
+            // NATIVE-13, LIB-14.
+            let time = if most[lane] < time[lane] {
+                most[lane]
+            } else {
+                time[lane]
+            };
+            let (at, last) = (nearest(ages, time), nearest(ages, most[lane]));
+            out.push(match at {
+                0 => (value, lane, 1),
+                _ => (&shown, first + at - 1, 1),
+            });
+            kept.push((&taken, lane, 1));
+            if last > 0 {
+                kept.push((&older, first, last));
+            }
+            lengths.push(last + 1);
+            spans.extend(&ages[..=last]);
+            self.more_elements(last + 1)?;
+        }
+        let values = Lists::of_lengths(lengths.iter().copied(), joined(&kept, value));
+        let ages = Lists::of_lengths(lengths, Data::Duration(spans));
+        let fields = vec![Data::List(values), Data::List(ages)];
+        let held = of_parts("Delayed", &KEPT, fields, active.len());
+        Ok((joined(&out, value), held))
     }
 
     /// `(gather c events)`: the events since the last activation in which `c` held, those of this one included
@@ -679,6 +774,37 @@ fn count(depth: i32) -> usize {
     usize::try_from(depth).expect("the checker passes no other depth")
 }
 
+/// Which of these ages, the newest first, is nearest to so many seconds (NATIVE-06): the one of now where they are no number.
+fn nearest(ages: &[i64], seconds: f32) -> usize {
+    if seconds.is_nan() || seconds == f32::NEG_INFINITY {
+        return 0;
+    }
+    (1..ages.len()).fold(0, |near, k| {
+        match time::is_as_near_to_the_older(ages[near], ages[k], seconds) {
+            true => k,
+            false => near,
+        }
+    })
+}
+
+/// What stands in these pieces of values like this one.
+fn joined(pieces: &[Piece<'_>], like: &Data) -> Data {
+    match pieces.is_empty() {
+        true => like.pick(&[]),
+        false => Data::joined(pieces),
+    }
+}
+
+/// What a cell holds in so many lanes that needs more than one value.
+fn of_parts(name: &str, parts: &[&str], fields: Vec<Data>, lanes: usize) -> Data {
+    let names = Names {
+        name: String::from(name),
+        parts: parts.iter().copied().map(String::from).collect(),
+        of: Of::Named,
+    };
+    Data::record(&Rc::new(names), fields, lanes)
+}
+
 fn bools(data: &Data) -> &[bool] {
     match data {
         Data::Bool(values) => values,
@@ -690,6 +816,13 @@ fn floats(data: &Data) -> &[f32] {
     match data {
         Data::Float(values) => values,
         _ => unreachable!("the checker gives it the type Float"),
+    }
+}
+
+fn durations(data: &Data) -> &[i64] {
+    match data {
+        Data::Duration(values) => values,
+        _ => unreachable!("its cell holds times"),
     }
 }
 

@@ -134,6 +134,28 @@ fn with_these(data: &Data, others: &[Option<Data>]) -> Data {
     Data::joined(&pieces.collect::<Vec<Piece<'_>>>())
 }
 
+/// The values that a `history` or a `delay` keeps; a `delay` keeps their ages beside them.
+fn kept_in(held: &Data) -> &Lists {
+    match held {
+        Data::List(lists) => lists,
+        held => match &held.fields()[0] {
+            Data::List(lists) => lists,
+            _ => unreachable!("they are kept as a list"),
+        },
+    }
+}
+
+/// What the cell of one of these holds in this lane, with these values in the place of its own.
+fn with_kept(held: &Data, lane: usize, values: Data) -> Data {
+    match held {
+        Data::Record(of) => {
+            let ages = Data::joined(&[(&of.fields()[1], lane, 1)]);
+            Data::record(of.names(), vec![values, ages], 1)
+        }
+        _ => values,
+    }
+}
+
 impl Walk<'_, '_, '_> {
     /// The lanes in which a `prev` reads a raster that has waited since a swap: there it needs its start value.
     pub(super) fn waits_for_a_size(
@@ -224,9 +246,7 @@ impl Walk<'_, '_, '_> {
     ) -> Result<(), &'static str> {
         let held = self.cells.values.get(&at).map(|cell| cell.data.clone());
         self.cells.lists_read |= match &held {
-            Some(Data::List(lists)) if of == Stateful::History => {
-                matches!(&*lists.of, Data::List(_))
-            }
+            Some(held) if of.gives_a_value_again() => matches!(&*kept_in(held).of, Data::List(_)),
             held => matches!(held, Some(Data::List(_))),
         };
         let waits = self.waits_for_a_size(&(at, None), "", active);
@@ -242,10 +262,10 @@ impl Walk<'_, '_, '_> {
                 lane,
                 how: How::Filtered,
             };
-            others[lane] = match &held {
+            others[lane] = match of.gives_a_value_again() {
                 // Each value that it has kept goes on by itself.
-                Data::List(lists) if of == Stateful::History => {
-                    let (values, first, length) = lists.piece(lane);
+                true => {
+                    let (values, first, length) = kept_in(&held).piece(lane);
                     let anew = (first..first + length)
                         .map(|k| self.after_a_swap((at, lane), "", (values, k), begun));
                     let anew: Vec<Option<Data>> = anew.collect::<Result<_, _>>()?;
@@ -254,9 +274,10 @@ impl Walk<'_, '_, '_> {
                         None => (values, first + k, 1),
                     });
                     let values = Data::joined(&pieces.collect::<Vec<_>>());
-                    Some(Data::List(Lists::of_lengths([length], values)))
+                    let values = Data::List(Lists::of_lengths([length], values));
+                    Some(with_kept(&held, lane, values))
                 }
-                held => self.after_a_swap((at, lane), "", (held, lane), begun)?,
+                false => self.after_a_swap((at, lane), "", (&held, lane), begun)?,
             };
         }
         others.resize(self.cells.values[&at].active.len(), None);

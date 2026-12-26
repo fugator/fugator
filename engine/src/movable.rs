@@ -17,10 +17,10 @@ pub struct Movable {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Control {
     pub name: String,
-    /// Where its fader stands until something moves it (SRC-16). Without it `show` sends nothing before
-    /// that (SRC-09).
+    /// Where its fader stands until something moves it (SRC-16). Without it, or where it has no value, `show` sends
+    /// nothing before that (SRC-09, FAIL-02).
     pub default: Option<Value>,
-    /// The bounds of its `:range`, of the type of the `:default` (SRC-10).
+    /// The bounds of its `:range`, of the type of the `:default` (SRC-10); none where they have no value.
     pub range: Option<[Value; 2]>,
 }
 
@@ -40,18 +40,22 @@ impl Movable {
         .ok()?;
         let (tree, scoped) = (&version.tree, &version.scoped);
         let mut post = Post::new(tree, scoped, 0).ok()?;
-        let mut computed =
-            |node: usize| compute::alone(tree, scoped, &version.checked.typed, node, &mut post);
+        let mut computed = |node: usize| {
+            compute::alone(tree, scoped, &version.checked.typed, node, &mut post).ok()
+        };
         let sources = &scoped.outside.sources;
         let controls = sources.controls.iter().map(|control| {
             let range = match control.bounds {
-                Some([lo, hi]) => Some([computed(lo).ok()?, computed(hi).ok()?]),
+                Some([lo, hi]) => match (computed(lo)?, computed(hi)?) {
+                    (Ok(lo), Ok(hi)) => Some([lo, hi]),
+                    _ => None,
+                },
                 None => None,
             };
             Some(Control {
                 name: control.name.clone(),
                 default: match control.default {
-                    Some(default) => Some(computed(default).ok()?),
+                    Some(default) => computed(default)?.ok(),
                     None => None,
                 },
                 range,

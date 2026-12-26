@@ -1799,6 +1799,32 @@ fn an_operator_keeps_state_where_the_checker_says_so() {
     assert!(kept[0] > 5 && kept[1] > 15, "{kept:?}");
 }
 
+/// NATIVE-22, NATIVE-23, NATIVE-26: a `defnative` is a definition and no expression of `main`, and a call of it is
+/// drawn as that of a `defop` with its signature, which has a cell where the other says `:state :opaque`.
+#[test]
+fn a_native_operator_is_called_as_a_defop() {
+    let signature = "f [(x Float) :gain (gain Float :default 1.0)] -> Float";
+    let code = ":crate \"a\" :symbol \"f\"";
+    for (options, body) in [("", "(* x gain)"), (":state :opaque", "(prev x 0.0)")] {
+        let drawn = |definition: &str| {
+            let text = format!("(let [a (f 1.0 :gain 0.5)] (* a a))\n{definition}");
+            let graph = of_text(&text).expect("a text that can be read");
+            let main = graph.nodes.iter().find(|node| node.kind == Kind::Main);
+            let main = main.expect("it has expressions").range.clone();
+            let call = graph.nodes.iter().find(|node| node.title == "f");
+            let call = call.expect("it is called");
+            (main, format!("{:?} {}", call.inputs, call.state))
+        };
+        let of_a_defop = drawn(&format!("(defop {signature} {body})"));
+        for native in [
+            format!("(defnative {signature} {code} {options})"),
+            format!("(defnative {signature} {options} {code})"),
+        ] {
+            assert_eq!(drawn(&native), of_a_defop, "{native}");
+        }
+    }
+}
+
 /// The graph of an operator with this body, and the number of its node.
 fn operator(body: &str) -> (Graph, usize) {
     let text = format!(
@@ -1810,8 +1836,8 @@ fn operator(body: &str) -> (Graph, usize) {
     (graph, of)
 }
 
-/// PURE-01 to PURE-03, PURE-13, DEFOP-15 to DEFOP-20, EACH-39, STEP-04, FADE-25, FADE-30, FADE-43: what
-/// lays a cell counts as a `prev` on a parameter does, and what only reads or computes as the parameter.
+/// PURE-01 to PURE-03, PURE-13, DEFOP-15 to DEFOP-20, EACH-39, STEP-04, FADE-25, FADE-30, FADE-43, NATIVE-15:
+/// what lays a cell counts as a `prev` on a parameter does, and what only reads or computes as the parameter.
 #[test]
 fn state_is_what_the_rules_call_a_cell() {
     let state = |body: &str| {
@@ -1829,6 +1855,7 @@ fn state_is_what_the_rules_call_a_cell() {
         "(retain xs :key i :for 1.0)",
         "(sequence (wait 1.0))",
         "(smooth x 0.1)",
+        "(delay x 0.1)",
         "(port w q :read :interpolated)",
         "(try x :hold 0)",
         "(xfade l :time 1.0 ((A) 1.0) ((Save _) 2.0))",
@@ -1852,6 +1879,7 @@ fn state_is_what_the_rules_call_a_cell() {
         "(prev tick-dt 0)",
         "(prev level 0)",
         "(prev i 0)",
+        "(prev _ 0)",
         "(entered?)",
         "(e x)",
         "(if (entered?) x 0)",

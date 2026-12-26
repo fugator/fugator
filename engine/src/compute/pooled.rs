@@ -287,6 +287,12 @@ impl OnTheDevice {
         }
     }
 
+    /// How the walk computes the body in the place of the blocks.
+    pub(super) fn otherwise(self) -> Otherwise {
+        let blocked = self.in_blocks.expect("the blocks compute it");
+        blocked.otherwise
+    }
+
     /// The values of all elements in their order.
     pub(super) fn values(mut self) -> Data {
         if self.values.len() == 1 {
@@ -366,9 +372,8 @@ impl Walk<'_, '_, '_> {
                     return Ok(None);
                 }
                 InBlocks::Never => {
-                    let (_, id) = at;
-                    self.without_a_kernel.insert(id, lanes.len() as u128);
-                    self.came_as_a_kernel(at, false);
+                    let elements = lanes.len();
+                    self.gives_up_the_blocks(at, elements);
                     return Ok(Some(blocked.otherwise));
                 }
             }
@@ -398,6 +403,12 @@ impl Walk<'_, '_, '_> {
         }
         device.in_blocks = Some(blocked);
         Ok(None)
+    }
+
+    /// The blocks do not compute the body for so many elements in this tick.
+    pub(super) fn gives_up_the_blocks(&mut self, at: Key, elements: usize) {
+        self.without_a_kernel.insert(at.1, elements as u128);
+        self.came_as_a_kernel(at, false);
     }
 
     /// What the blocks say to these elements, those of the next lane around.

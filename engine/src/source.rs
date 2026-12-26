@@ -12,7 +12,7 @@ use std::sync::Arc;
 use crate::carried;
 use crate::check::Checked;
 use crate::civil::Setting;
-use crate::device::{self, Declaration, HELD, RELEASED, SAMPLES};
+use crate::device::{self, Before, Declaration, HELD, NOTES, RELEASED, SAMPLES};
 use crate::effect::SIGNATURES;
 use crate::finite;
 use crate::island::Clock;
@@ -26,7 +26,7 @@ use crate::scope::{Declared, Scoped, declared_name};
 use crate::session::Version;
 use crate::time::LONG;
 use crate::zone::follows;
-use crate::{Input, Recording, Value, compute};
+use crate::{Input, Lack, Recording, Value, compute};
 
 /// The reason to stop at a line that ADR-0091 does not allow in a script.
 pub(crate) const NO_LINE: &str = "no line of a script";
@@ -40,6 +40,9 @@ const READY: &str = "which of its pictures are late the file says itself";
 
 /// With what stands in a file go two more messages: that the device delivered, and that this is there.
 pub(crate) const BESIDE_CONTENT: usize = 2;
+
+/// Why no one can type a picture while the program plays that is not as large as those of the camera (DEVICE-35).
+const ANOTHER_SIZE: &str = "a picture of another size than the camera has";
 
 /// The box of the model at what the show sends to an input that reads an output.
 const SHOW_ENGINE: &str = "show-engine";
@@ -475,7 +478,8 @@ struct Delivering {
     has_delivered: bool,
     /// Its pictures are unpacked while the program plays. Which of them are there in time, no one else says then.
     is_unpacked: bool,
-    /// What it delivered last at [`HELD`], where the kind brings that output.
+    /// What it lets go when it goes (DEVICE-42): what it delivered last at [`HELD`], or a list of what ends each of its
+    /// notes.
     held: Option<Value>,
     /// The file of the source is not read anew (FILE-66).
     is_read_once: bool,
@@ -486,11 +490,11 @@ struct Delivering {
 /// A Control in a run.
 struct Fader {
     output: usize,
-    /// Its `:default`, where the fader stands until something moves it (SRC-16); none where that is a function.
-    start: Option<Value>,
-    bounds: Option<[Value; 2]>,
+    /// Its `:default`, where the fader stands until something moves it (SRC-16); none where it has none.
+    start: Option<Result<Value, Lack>>,
+    bounds: Option<Result<[Value; 2], Lack>>,
     /// The step of a `:slew` (SRC-14).
-    step: Option<f32>,
+    step: Option<Result<f32, Lack>>,
     /// From which tick on it stands on which value: the last one before the next tick, and those to
     /// come.
     moves: VecDeque<Move>,
@@ -525,9 +529,10 @@ impl Show {
             let last = of.outputs_that_fall().into_iter().map(|output| {
                 let of = &scoped.outside.outputs[output];
                 match &of.before {
-                    Some(before) => Ok((output, before.clone())),
+                    Some(Before::Value(before)) => Ok((output, before.clone())),
+                    Some(Before::NoPicture(_)) => unreachable!("the last picture stands"),
                     None => {
-                        let start = computed(of.init.ok_or(FAULT)?)?;
+                        let start = computed(of.init.ok_or(FAULT)?)?.map_err(|_| FAULT)?;
                         Ok((output, finite::as_a_start(start, &scoped.types)))
                     }
                 }
@@ -546,16 +551,21 @@ impl Show {
         for control in &scoped.outside.sources.controls {
             // FINITE-18.
             let start = control.default.map(&mut computed).transpose()?;
-            let start = start.map(|start| finite::as_a_start(start, &scoped.types));
+            let start =
+                start.map(|start| start.map(|start| finite::as_a_start(start, &scoped.types)));
             let bounds = match control.bounds {
-                Some([lo, hi]) => Some([computed(lo)?, computed(hi)?]),
+                Some([lo, hi]) => Some(match (computed(lo)?, computed(hi)?) {
+                    (Ok(lo), Ok(hi)) => Ok([lo, hi]),
+                    (Err(lack), _) | (_, Err(lack)) => Err(lack),
+                }),
                 None => None,
             };
             let slew = control.slew.map(&mut computed).transpose()?;
             let step = match (&bounds, slew) {
-                (Some([Value::Float(lo), Value::Float(hi)]), Some(Value::Float(t))) => {
-                    Some(step_of(*lo, *hi, t))
+                (Some(Ok([Value::Float(lo), Value::Float(hi)])), Some(Ok(Value::Float(t)))) => {
+                    Some(Ok(step_of(*lo, *hi, t)))
                 }
+                (_, Some(Err(lack))) => Some(Err(lack)),
                 _ => None,
             };
             faders.push(Fader {
@@ -604,6 +614,11 @@ impl Show {
             moves,
             value,
         } = of;
+        // A script gives a picture only to a camera (DEVICE-34).
+        let is_a_device = matches!(moves, Moves::Device(..));
+        if !is_a_device && carried::holds_a_raster(&value) {
+            return Err(SIGNATURES);
+        }
         match moves {
             Moves::Fader(control) => {
                 let moves = &mut self.faders[control].moves;
@@ -706,6 +721,8 @@ impl Show {
             Says::Delivers(output) => {
                 if declared.brings(HELD) == Some(output) {
                     device.held = Some(value.clone());
+                } else if declared.brings(NOTES) == Some(output) {
+                    sounds_on(&mut device.held, &value);
                 }
                 let is_an_event = Value::Bool(outside.outputs[output].events);
                 send(Sends::To(output, value));
@@ -722,7 +739,7 @@ impl Show {
         if !is_back && device.is_there && device.has_delivered {
             let last = device.last.clone();
             // DEVICE-42.
-            let released = declared.brings(RELEASED);
+            let released = declared.brings(RELEASED).or(declared.brings(NOTES));
             for value in device.held.take().map_or(Vec::new(), let_go) {
                 send(Sends::To(released.expect("what is held is let go"), value));
             }
@@ -757,12 +774,17 @@ impl Show {
             Moves::Clock(setting) if !setting.lasts() => return Err(LONG),
             Moves::Device(device, Says::Gone) => {
                 let released = self.devices[device].held.clone().map_or(Vec::new(), let_go);
-                let size = released.iter().map(carried::size).sum();
+                let size = released.iter().map(carried::load).sum();
                 self.room.take_from(released.len(), size)?;
                 return self.place(of, scoped, checked);
             }
             Moves::Device(device, Says::Lacks(_)) if self.devices[device].is_unpacked => {
                 return Err(READY);
+            }
+            Moves::Device(_, Says::Delivers(output))
+                if is_of_another_size(output, &of.value, scoped) =>
+            {
+                return Err(ANOTHER_SIZE);
             }
             Moves::Device(_, Says::Back | Says::Unreadable | Says::Lacks(_)) | Moves::Clock(_) => {
                 return self.place(of, scoped, checked);
@@ -774,7 +796,7 @@ impl Show {
                     _ => 1,
                 };
                 self.room
-                    .take_from(1 + more, carried::size(&of.value) + more)?;
+                    .take_from(1 + more, carried::load(&of.value) + more)?;
                 return self.place(of, scoped, checked);
             }
         };
@@ -879,7 +901,7 @@ impl Show {
                 }
                 post.send(fader.output, at, at, value)?;
             }
-            fader.shown = value;
+            fader.shown = value.or(fader.shown.take());
             fader.forget(k);
         }
         while let Some((of, sends)) = self.sends.pop_front_if(|send| send.0 <= k) {
@@ -909,14 +931,14 @@ impl Fader {
         moved.map(|k| &self.moves[k])
     }
 
-    /// What `show` computes of it in tick `k`; none where it sends nothing (SRC-09).
+    /// What `show` computes of it in tick `k`; none where it sends nothing (SRC-09), also as it has nothing to send
+    /// (FAIL-02).
     fn value(&self, k: u64) -> Result<Option<Value>, Halt> {
         let moved = self.moved(k);
-        let stands = moved.map(|of| &of.value).or(self.start.as_ref());
-        let Some(stands) = stands else {
+        let start = self.start.as_ref().and_then(|start| start.as_ref().ok());
+        let Some(stands) = moved.map(|of| &of.value).or(start) else {
             return Ok(None);
         };
-        let start = self.start.as_ref();
         if start.is_some_and(|s| std::mem::discriminant(s) != std::mem::discriminant(stands)) {
             // It is another one than the start value, so a line has moved it there.
             return Err(Halt {
@@ -924,8 +946,10 @@ impl Fader {
                 line: moved.map(|of| of.line),
             });
         }
-        let Some([lo, hi]) = &self.bounds else {
-            return Ok(Some(stands.clone()));
+        let [lo, hi] = match &self.bounds {
+            Some(Ok(bounds)) => bounds.each_ref(),
+            Some(Err(_)) => return Ok(None),
+            None => return Ok(Some(stands.clone())),
         };
         // SRC-11.
         let value = match (stands, lo, hi) {
@@ -935,18 +959,40 @@ impl Fader {
             (Value::Float(f), Value::Float(lo), Value::Float(hi)) => clamped(*f, *lo, *hi),
             _ => return Err(SIGNATURES.into()),
         };
-        let Some(step) = self.step else {
-            return Ok(Some(Value::Float(value)));
+        let step = match self.step {
+            Some(Ok(step)) => step,
+            Some(Err(_)) => return Ok(None),
+            None => return Ok(Some(Value::Float(value))),
         };
-        let before = self.shown.as_ref().or(self.sent.as_ref()).or(start);
-        let Some(&Value::Float(before)) = before else {
-            return Err(SIGNATURES.into());
-        };
-        Ok(Some(Value::Float(slewed(before, value, step))))
+        match self.shown.as_ref().or(self.sent.as_ref()).or(start) {
+            Some(&Value::Float(before)) => Ok(Some(Value::Float(slewed(before, value, step)))),
+            Some(_) => Err(SIGNATURES.into()),
+            None => Ok(None),
+        }
     }
 }
 
-/// What a device delivers at [`RELEASED`] when it goes and holds this: each thing of a list, or that something was
+/// Notes which notes of an instrument sound after this one, each by what ends it: it sounds or not, however often its key
+/// went down.
+fn sounds_on(held: &mut Option<Value>, note: &Value) {
+    let Value::Case { name, payload } = note else {
+        unreachable!("a note is a case")
+    };
+    let ends = Value::Case {
+        name: "NoteOff".to_string(),
+        payload: payload[..1].to_vec(),
+    };
+    let held = held.get_or_insert_with(|| Value::List(Vec::new()));
+    let Value::List(notes) = held else {
+        unreachable!("the notes that sound are a list")
+    };
+    notes.retain(|of| *of != ends);
+    if name == "NoteOn" {
+        notes.push(ends);
+    }
+}
+
+/// What a device delivers at [`RELEASED`] or [`NOTES`] when it goes and holds this: each thing of a list, or that something was
 /// held.
 fn let_go(held: Value) -> Vec<Value> {
     match held {
@@ -985,7 +1031,17 @@ fn is_delivered(
         // Against PORT-17 the model takes this for silence, too.
         Value::Int(0) if is_a_sound => Err(FAULT),
         Value::Float(sample) if is_a_sound && *sample != 0.0 => Err(SIGNATURES),
+        // The model takes a picture of another size, too, against DEVICE-35.
+        _ if is_of_another_size(output, value, scoped) => Err(FAULT),
         _ => fits(output, value, scoped, checked),
+    }
+}
+
+/// Whether it is a picture that is not as large as those of the camera (DEVICE-35).
+fn is_of_another_size(output: usize, value: &Value, scoped: &Scoped) -> bool {
+    match (value, &scoped.outside.outputs[output].before) {
+        (Value::Raster { size, .. }, Some(Before::NoPicture(of))) => size[..] != of[..],
+        _ => false,
     }
 }
 

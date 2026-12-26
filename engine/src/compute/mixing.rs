@@ -17,7 +17,8 @@ use super::function::APPLIED;
 use super::held::{Held, What};
 use super::instances::{Callee, TOP, Types};
 use super::kernel::{self, Around, At, Builder, Entered, NO_KERNEL};
-use super::lifted::{LERP, Texel, like_lanes, one_of, texels_of};
+use super::lacking::{Lacks, first_of_each};
+use super::lifted::{LERP, Texel, common_size, like_lanes, one_of, texels_of};
 use super::raster::AT_ONCE;
 use super::{Task, Walk, add, both, operators};
 use crate::check::LARGE_TYPES;
@@ -287,6 +288,15 @@ impl Portions {
         Ok(self)
     }
 
+    /// The lanes in which there is a value.
+    fn lanes(&self) -> Vec<bool> {
+        let mut lanes = Vec::new();
+        for of in &self.all {
+            add(&mut lanes, of.lanes());
+        }
+        lanes
+    }
+
     /// What computes a texel from these arguments, in this lane.
     fn texel(&self, lane: usize, way: &Way) -> (Texel, Vec<&Column>) {
         let here = self.all.iter().filter(|of| of.lanes()[lane]);
@@ -531,6 +541,13 @@ impl Walk<'_, '_, '_> {
         if over_texels && self.turn.by.is_a_device() {
             return Ok(false);
         }
+        if over_texels {
+            let values: Vec<&Column> = portions.all.iter().map(|of| &of.value).collect();
+            let lanes = portions.lanes();
+            if self.of_one_size(&values, &lanes) != lanes {
+                return Ok(false);
+            }
+        }
         let mut mixing = Mixing {
             way,
             mean: Data::Unit(Vec::new()),
@@ -546,7 +563,11 @@ impl Walk<'_, '_, '_> {
                 let portions = self.compare(|left| portions.that_move(left))??;
                 match mixing.way.has_rasters() {
                     true => {
-                        mixing.inside = Some(Inside::of(&mixing.way, portions));
+                        let inside = Inside::of(&mixing.way, portions);
+                        if !self.fit_inside(&inside) {
+                            return Ok(false);
+                        }
+                        mixing.inside = Some(inside);
                         self.go_on_inside(&mut mixing)?;
                     }
                     false => mixing.begin(portions),
@@ -555,6 +576,19 @@ impl Walk<'_, '_, '_> {
         }
         self.mix_the_next(at, mixing)?;
         Ok(true)
+    }
+
+    /// Whether what is mixed of each raster in these values has one size: a value of two sizes in one field gives no
+    /// value of the whole.
+    fn fit_inside(&mut self, inside: &Inside) -> bool {
+        let mut fit = true;
+        // The whole lies at the bottom.
+        for (_, portions) in inside.left[1..].iter().rev() {
+            let values: Vec<&Column> = portions.all.iter().map(|of| &of.value).collect();
+            let lanes = portions.lanes();
+            fit &= self.of_one_size(&values, &lanes) == lanes;
+        }
+        fit
     }
 
     fn begin_with_the_texels(
@@ -598,7 +632,7 @@ impl Walk<'_, '_, '_> {
                         done[lane] = self.raster_over(&texel, &args, lane)?;
                         continue;
                     }
-                    let size = self.common_size(args.iter().copied(), lane)?;
+                    let size = common_size(&args, lane);
                     self.count(size)?;
                     match self.in_blocks_over(&texel, &args, lane, size)? {
                         Some(raster) => done[lane] = raster,
@@ -733,10 +767,25 @@ impl Walk<'_, '_, '_> {
         Some(now.map_or(Vec::new(), |now| self.needs_of_the_applied(at, now.lanes())))
     }
 
+    /// Why what is mixed gives no value in each of so many lanes, where a method gives none.
+    pub(super) fn lacks_in_the_mixing(&self, at: Key, lanes: usize) -> Lacks {
+        let Some(Loop::Mixing(mixing)) = self.loops.get(&at) else {
+            unreachable!("it mixes")
+        };
+        let Some(now) = &mixing.now else {
+            return vec![None; lanes];
+        };
+        let why = self.lacks_of_the_applied(at, now.lanes());
+        match mixing.over.as_ref().and_then(|over| over.left.last()) {
+            Some(&(lane, _)) => first_of_each(why, &vec![lane; now.lanes().len()], lanes),
+            None => why,
+        }
+    }
+
     /// Goes on with the next value once the methods have computed for this one.
     pub(super) fn advance_the_mixing(&mut self, at: Key) -> Result<(), &'static str> {
         let needed = self.needs_of_the_methods(at).unwrap_or_default();
-        if needed.is_empty() || needed.iter().any(|task| !self.has(task.at, &task.active)) {
+        if needed.is_empty() || !self.are_there(&needed) {
             return Ok(());
         }
         let Some(Loop::Mixing(mixing)) = self.loops.remove(&at) else {

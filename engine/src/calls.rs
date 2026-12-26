@@ -32,7 +32,17 @@ pub(crate) const LARGE: &str = "more calls than the hints follow";
 /// The box of the model where the value of a `fn` goes another way to its calls (63-transitions).
 const FN_FLOW: &str = "fn-flow";
 
-struct Program<'s, 'a> {
+/// What a condition reads of the state of a body.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StateRead {
+    Nothing,
+    /// Only a `prev` over a hole, which lays no cell (HOLE-04).
+    AHole,
+    State,
+}
+
+/// Where the functions of a program go, and what belongs to its bodies.
+pub(crate) struct Program<'s, 'a> {
     tree: &'s Tree<'a>,
     scoped: &'s Scoped,
     /// For each leaf that binds a name, and for each expression that a `let` binds to one, the binding.
@@ -48,7 +58,7 @@ struct Program<'s, 'a> {
     /// For each binding of a `let`, the `fn` that stand in its expression.
     named: Vec<Vec<usize>>,
     /// For each `defop` of [`Scoped::defops`], the calls of it.
-    called: Vec<Vec<usize>>,
+    pub(crate) called: Vec<Vec<usize>>,
     /// The same with its bare names.
     met: Vec<Vec<usize>>,
     /// The nodes that bring something from elsewhere, once the calls of each `fn` are known.
@@ -66,7 +76,7 @@ struct Program<'s, 'a> {
 /// What belongs to a body: whole expressions, none of them in another, each by its node with the end of what
 /// stands in it.
 #[derive(Default)]
-struct Inside {
+pub(crate) struct Inside {
     roots: BTreeMap<usize, usize>,
 }
 
@@ -77,7 +87,7 @@ impl Inside {
         (node < end).then_some(root)
     }
 
-    fn holds(&self, node: usize) -> bool {
+    pub(crate) fn holds(&self, node: usize) -> bool {
         self.top(node).is_some()
     }
 
@@ -310,7 +320,7 @@ fn is_a_retain(role: &Role) -> bool {
 }
 
 impl<'s, 'a> Program<'s, 'a> {
-    fn new(tree: &'s Tree<'a>, scoped: &'s Scoped) -> Program<'s, 'a> {
+    pub(crate) fn new(tree: &'s Tree<'a>, scoped: &'s Scoped) -> Program<'s, 'a> {
         let count = scoped.roles.len();
         let mut program = Program {
             tree,
@@ -349,7 +359,7 @@ impl<'s, 'a> Program<'s, 'a> {
         program
     }
 
-    fn is_large(&self) -> bool {
+    pub(crate) fn is_large(&self) -> bool {
         self.visited > MOST_VISITED
     }
 
@@ -435,7 +445,11 @@ impl<'s, 'a> Program<'s, 'a> {
     /// Where a function that stands here goes: each call of it, through the names a `let` binds to it, the
     /// parameters it is given to and the `let`, `do`, `fn` and `defop` whose result it is; and each place at
     /// which it goes anywhere else. These `fn` are around, each the result of the next.
-    fn goes_to(&mut self, node: usize, around: &mut Vec<usize>) -> (Vec<usize>, Vec<usize>) {
+    pub(crate) fn goes_to(
+        &mut self,
+        node: usize,
+        around: &mut Vec<usize>,
+    ) -> (Vec<usize>, Vec<usize>) {
         let (mut calls, mut others) = (Vec::new(), Vec::new());
         let mut todo = vec![node];
         let mut seen = HashSet::from([node]);
@@ -488,8 +502,8 @@ impl<'s, 'a> Program<'s, 'a> {
         (calls, others)
     }
 
-    /// What belongs to the places.
-    fn belonging(&mut self, places: &[usize]) -> Inside {
+    /// What belongs to the places, once each `fn` is followed ([`Program::follow_all`]).
+    pub(crate) fn belonging(&mut self, places: &[usize]) -> Inside {
         let mut inside = Inside::default();
         let mut todo = places.to_vec();
         while let Some(root) = todo.pop() {
@@ -615,18 +629,18 @@ impl<'s, 'a> Program<'s, 'a> {
         }
     }
 
-    /// Whether this holds, asked as the rules say where a value comes from. None where the model says something else
+    /// What this answers, asked as the rules say where a value comes from. None where the model says something else
     /// for a name in a `states`: a fault of the model ([`FAULT`]).
-    fn says(&mut self, holds: impl Fn(&mut Self) -> bool) -> Option<bool> {
+    fn says<T: PartialEq>(&mut self, asked: impl Fn(&mut Self) -> T) -> Option<T> {
         self.has_met_a_state = false;
-        let it_does = holds(self);
+        let answer = asked(self);
         if !self.has_met_a_state {
-            return Some(it_does);
+            return Some(answer);
         }
         self.is_misread = true;
-        let the_model_says = holds(self);
+        let the_model_says = asked(self);
         self.is_misread = false;
-        (it_does == the_model_says).then_some(it_does)
+        (answer == the_model_says).then_some(answer)
     }
 
     /// Whether `(entered?)` at `node`, or a call that reads it there, reads the bit of a context
@@ -653,12 +667,13 @@ impl<'s, 'a> Program<'s, 'a> {
     }
 
     /// Whether a condition reads state that lies inside, itself or through a name (RESET-05).
-    fn reads_state(&mut self, places: &[usize], inside: &Inside) -> bool {
+    fn reads_state(&mut self, places: &[usize], inside: &Inside) -> StateRead {
+        let mut read = StateRead::Nothing;
         for &place in places {
             for node in place..self.scoped.ends[place] {
                 self.visited += 1;
                 if self.visited > MOST_VISITED {
-                    return false;
+                    return StateRead::Nothing;
                 }
                 let (cell, bit) = match self.scoped.roles[node] {
                     Role::Prev { target, delay, .. } => match target {
@@ -666,7 +681,12 @@ impl<'s, 'a> Program<'s, 'a> {
                             let binding = &self.scoped.bindings[self.scoped.uses[used].binding];
                             (inside.holds(binding.form()), false)
                         }
-                        Target::Unsaid(_) => (false, false),
+                        Target::Unsaid(leaf) => {
+                            if self.tree.name(leaf).is_none() {
+                                read = StateRead::AHole;
+                            }
+                            (false, false)
+                        }
                         _ => (true, false),
                     },
                     Role::EveryWhen { .. } => (true, false),
@@ -678,11 +698,11 @@ impl<'s, 'a> Program<'s, 'a> {
                     ref role => (role.cells() > 0, false),
                 };
                 if cell || bit && self.bit_inside(node, inside) {
-                    return true;
+                    return StateRead::State;
                 }
             }
         }
-        false
+        read
     }
 
     /// Whether the node is a part of the form around it that has an own bit of `entered?` (ENTER-01, ENTER-06,
@@ -705,8 +725,8 @@ impl<'s, 'a> Program<'s, 'a> {
     }
 
     /// Finds the calls of each `fn`, each after those it needs, and what stands in the expressions of names. No
-    /// where one goes another way to its calls.
-    fn follow_all(&mut self) -> bool {
+    /// where one goes another way to its calls: such a one has none.
+    pub(crate) fn follow_all(&mut self) -> bool {
         let scoped = self.scoped;
         let is_a_fn = |&node: &usize| matches!(scoped.roles[node], Role::Fn { .. });
         let mut known: HashMap<usize, Option<Vec<usize>>> = HashMap::new();
@@ -733,9 +753,11 @@ impl<'s, 'a> Program<'s, 'a> {
                 }
             }
         }
+        let mut all_go_there = true;
         for (function, calls) in known {
             let Some(calls) = calls else {
-                return false;
+                all_go_there = false;
+                continue;
             };
             for &call in &calls {
                 self.applied.entry(call).or_default().push(function);
@@ -755,7 +777,7 @@ impl<'s, 'a> Program<'s, 'a> {
             let part = part.or_else(|| self.parts[around?]);
             self.parts.push(part);
         }
-        true
+        all_go_there
     }
 }
 
@@ -794,6 +816,7 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     }
     // Each has its hints once in a line (FIND-06).
     let mut found = HashSet::new();
+    let mut only_by_a_hole = HashSet::new();
     let mut is_misread = false;
     // RESET-05: a beat in what a cue lets begin anew. What belongs to another such body says nothing more:
     // there is no state that only the inner one holds.
@@ -815,13 +838,15 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
             if program.is_large() || found.contains(&hint) {
                 continue;
             }
-            let is_found = program.says(|program| {
+            let read = program.says(|program| {
                 let places = program.read_by(condition, &inside).0;
                 program.reads_state(&places, &inside)
             });
-            is_misread |= is_found.is_none();
-            if is_found == Some(true) {
-                found.insert(hint);
+            match read {
+                Some(StateRead::State) => drop(found.insert(hint)),
+                Some(StateRead::AHole) => drop(only_by_a_hole.insert(hint)),
+                Some(StateRead::Nothing) => {}
+                None => is_misread = true,
             }
         }
         for (root, end) in inside.roots {
@@ -891,7 +916,8 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     if program.is_large() {
         scoped.unstated.get_or_insert(LARGE);
     }
-    if is_misread {
+    // The model gives the hint at a hole, too, against HOLE-04.
+    if is_misread || !only_by_a_hole.is_subset(&found) {
         scoped.unstated.get_or_insert(FAULT);
     }
     for (code, line) in found {

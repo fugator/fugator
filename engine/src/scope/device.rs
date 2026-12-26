@@ -4,7 +4,7 @@
 //! The model is not determined at a declaration that is not written as its chapter says or that does not
 //! stand on the top level, and at a `Venue` that names more than its outputs (box `library`); at an option
 //! or a word that stands twice or has another thing behind it than the chapter reads ([`SIGNATURES`]); where
-//! the entries are missing ([`ENTRIES`]); and at what another package brings ([`FALLBACKS`]).
+//! the entries are missing ([`ENTRIES`]); and at what another package brings ([`FALLBACK`]).
 
 use std::collections::{HashMap, HashSet};
 
@@ -15,11 +15,13 @@ use super::timeline::{Reader, TimelineRead};
 use super::{Context, Role, Step, Walk};
 use crate::calls::LARGE;
 use crate::device::{
-    self, CONTENT, Declaration, FALLBACK, HEARD, Kind, Ports, SAMPLES, Shows, Sink, Sounding, THERE,
+    self, CONTENT, Declaration, ELSEWHERE, HEARD, Kind, Ports, SAMPLES, Shows, Sink, Sounding,
+    THERE,
 };
 use crate::effect::{Goal, SIGNATURES, head_of};
+use crate::fallback::{self, Of};
 use crate::leaf::{self, Kind as Leaf};
-use crate::library::Vector;
+use crate::library::{Input, Vector};
 use crate::medium::Look;
 use crate::part;
 use crate::port::{Entry, Output, Owner};
@@ -27,7 +29,7 @@ use crate::port::{Entry, Output, Owner};
 /// The box of the model at a device that does not say what it delivers or takes.
 const ENTRIES: &str = "device-entries";
 /// The box of the model at what a device does when something fails.
-const FALLBACKS: &str = "fallback";
+const FALLBACK: &str = "fallback";
 /// The box of the model at sound in an island that computes samples: two channels, or a block at once.
 pub(crate) const SOUND_TYPES: &str = "sound-types";
 /// The box of the model at whether an output for a picture is there.
@@ -37,8 +39,6 @@ const OUTPUT_STATUS: &str = "output-status";
 const OF_ONE_ARGUMENT: [&str; 4] = ["Float", "Int", "Bool", "String"];
 /// The types of the calendar, which one argument fills, too, and which stand in a cell of a table.
 pub(super) const CALENDAR: [&str; 3] = ["WallTime", "Date", "TimeOfDay"];
-/// The records of the library that a message fills.
-const RECORDS: [&str; 3] = ["Body", "ControlChange", "TouchPoint"];
 /// The enums of the library.
 const ENUMS: [&str; 2] = ["NoteEvent", "Weekday"];
 /// The other types with a name of their own, none of which a message fills.
@@ -147,10 +147,12 @@ impl<'a> Walk<'_, 'a> {
                 ..Output::new(owner, port)
             });
         }
+        // Of another `:size` nobody knows what it says.
+        let size = device::size_of_the_picture(self.tree, first(":size")).unwrap_or([1, 1]);
         for of in kind.brings() {
             add(Output {
                 events: of.events,
-                before: of.start(),
+                before: of.start(size),
                 ..Output::new(owner, of.name)
             });
         }
@@ -166,6 +168,7 @@ impl<'a> Walk<'_, 'a> {
                         device: index,
                         entry: k,
                     },
+                    fallback: entry.fallback,
                 }),
                 Ports::Outputs | Ports::Words => add(Output {
                     events: entry.events,
@@ -184,6 +187,7 @@ impl<'a> Walk<'_, 'a> {
             outside.sinks.push(Sink {
                 name: name.to_string(),
                 shows,
+                fallback: None,
             });
         }
         let content = (kind.ports == Ports::Content).then(|| {
@@ -214,15 +218,19 @@ impl<'a> Walk<'_, 'a> {
 
     /// The types of what the kinds of the devices bring.
     pub(super) fn types_of_what_is_brought(&mut self) {
-        let body = self.out.body();
-        let outside = &mut self.out.outside;
-        for of in &outside.sources.devices {
+        let mut types = Vec::new();
+        for of in &self.out.outside.sources.devices {
             for brought in of.kind.brings() {
-                let output = of
-                    .output(brought.name)
-                    .expect("a device has what it brings");
-                outside.outputs[output].declared = of.type_brought(self.tree, brought.name, body);
+                let output = of.output(brought.name);
+                let number = |of| self.out.input(of);
+                types.push((
+                    output.expect("a device has what it brings"),
+                    of.type_brought(self.tree, brought.name, number),
+                ));
             }
+        }
+        for (output, of) in types {
+            self.out.outside.outputs[output].declared = of;
         }
     }
 
@@ -230,7 +238,7 @@ impl<'a> Walk<'_, 'a> {
     /// DEVICE-73). A device of such a name, which it may not have (ISLAND-15), is not meant by it.
     pub(super) fn pictures(&mut self) {
         let tree = self.tree;
-        let mut names: Vec<&str> = Vec::new();
+        let mut outputs: Vec<(&str, Option<usize>)> = Vec::new();
         let mut has_a_venue = false;
         for &top in tree.tops() {
             let children = tree.children(top);
@@ -240,47 +248,55 @@ impl<'a> Walk<'_, 'a> {
                 continue;
             }
             has_a_venue = true;
-            names.extend(
-                children[2..]
-                    .iter()
-                    .filter_map(|&inner| self.output_of_a_venue(inner)),
-            );
+            let named = children[2..].iter();
+            outputs.extend(named.filter_map(|&inner| {
+                let (name, pairs) = self.output_of_a_venue(inner)?;
+                Some((name, option(&pairs, ":fallback")))
+            }));
         }
         if !has_a_venue {
-            names.push("main");
+            outputs.push(("main", None));
         }
-        for name in names {
-            let shows = Shows::Picture;
+        for (name, fallback) in outputs {
+            let sink = Sink {
+                name: name.to_string(),
+                shows: Shows::Picture,
+                fallback,
+            };
             match self.out.outside.sink(name) {
-                Some(sink) => self.out.outside.sinks[sink].shows = shows,
-                None => self.out.outside.sinks.push(Sink {
-                    name: name.to_string(),
-                    shows,
-                }),
+                Some(place) => self.out.outside.sinks[place] = sink,
+                None => self.out.outside.sinks.push(sink),
             }
         }
     }
 
-    /// The name of an `(Output name words…)`.
-    fn output_of_a_venue(&self, node: usize) -> Option<&'a str> {
+    /// The name of an `(Output name words…)`, and what it says.
+    fn output_of_a_venue(&self, node: usize) -> Option<(&'a str, Vec<(&'a str, usize)>)> {
         match *self.tree.children(node) {
             [_, name, ref rest @ ..] if self.tree.head(node) == Some("Output") => {
-                self.tree.pairs(rest)?;
-                self.name(name)
+                self.name(name).zip(self.tree.pairs(rest))
             }
             _ => None,
         }
     }
 
-    /// Whether what stands in a `Venue` behind its name are outputs, each with nothing but a display.
+    /// Whether what stands in a `Venue` behind its name are outputs, each with nothing but its display and what it shows
+    /// when nothing new comes (DEVICE-72).
     fn names_only_outputs(&self, outputs: &[usize]) -> bool {
         outputs.iter().all(|&output| {
-            self.output_of_a_venue(output).is_some_and(|_| {
-                let rest = &self.tree.children(output)[2..];
-                let pairs = self.tree.pairs(rest).unwrap_or_default();
-                pairs.iter().all(|&(word, _)| word == ":display")
+            let output = self.output_of_a_venue(output);
+            output.is_some_and(|(_, pairs)| {
+                let mut words = pairs.iter().map(|(word, _)| *word);
+                words.all(|word| [":display", ":fallback"].contains(&word))
             })
         })
+    }
+
+    /// Whether an output of a `Venue` says something twice.
+    fn says_something_twice(&self, output: usize) -> bool {
+        let pairs = self.output_of_a_venue(output).map(|of| of.1);
+        let mut said = HashSet::new();
+        !pairs.iter().flatten().all(|(word, _)| said.insert(*word))
     }
 
     /// `(Venue name (Output n :display …) …)` where the walk meets it: of a second one no text says what its
@@ -290,11 +306,7 @@ impl<'a> Walk<'_, 'a> {
         let outputs = children.get(2..).unwrap_or_default();
         let is_first = !self.out.outside.has_a_venue;
         if name.is_none() || !self.names_only_outputs(outputs) {
-            let mut parts = outputs
-                .iter()
-                .flat_map(|&output| self.tree.children(output));
-            let falls_back = parts.any(|&k| self.leaf(k) == Some(":fallback"));
-            return self.hole(node, if falls_back { FALLBACKS } else { part::LIBRARY });
+            return self.hole(node, part::LIBRARY);
         }
         self.out.outside.has_a_venue = true;
         self.out.roles[node] = Role::Source(None);
@@ -303,6 +315,9 @@ impl<'a> Walk<'_, 'a> {
         if is_first {
             let names = outputs.iter().map(|&o| (o, self.tree.children(o)[1]));
             named.extend(names);
+            if outputs.iter().any(|&of| self.says_something_twice(of)) {
+                self.open_at(node, SIGNATURES);
+            }
         } else {
             self.open_at(node, part::LIBRARY);
         }
@@ -329,7 +344,9 @@ impl<'a> Walk<'_, 'a> {
         let unfit: Vec<_> = unfit.map(|init| init..self.out.ends[init]).collect();
         let otherwise = of.option(":else").filter(|_| of.kind.has_a_path());
         let starts = starts.filter_map(|entry| entry.init).chain(otherwise);
-        let starts: Vec<usize> = starts.collect();
+        let starts: Vec<usize> = starts
+            .chain(of.values_of_chains(tree).map(|(_, value)| value))
+            .collect();
         let has_faults = self.is_unread(of) || self.says_another_word(of);
         let named = of.kind.ports.entries();
         let vector = named.and_then(|(word, _)| of.option(word));
@@ -341,25 +358,28 @@ impl<'a> Walk<'_, 'a> {
                 .any(|before| before.0 == of.options[k].0)
         });
         // What another package brings stands at the device or at one of its entries.
+        let known = named.map_or(&[][..], |(_, words)| words);
+        let is_elsewhere = |word: &str| ELSEWHERE.contains(&word) && !known.contains(&word);
         let entries = vector
             .map_or(&[][..], |vector| tree.children(vector))
             .iter();
         let calls = entries.filter_map(|&item| tree.call_of(item));
         let mut words = calls.flatten();
-        let falls_back = of
-            .options
-            .iter()
-            .any(|(word, _)| FALLBACK.contains(&word.as_str()))
-            || words.any(|&word| tree.leaf(word).is_some_and(|word| FALLBACK.contains(&word)));
+        let mut options = of.options.iter();
+        let has_more = options.any(|(word, _)| ELSEWHERE.contains(&word.as_str()))
+            || words.any(|&word| tree.leaf(word).is_some_and(is_elsewhere));
         let name = of.name.clone();
         self.untyped.extend(unfit);
         self.out.outside.sources.declared.push((node, name));
         self.out.roles[node] = Role::Source(None);
         if is_twice || has_faults {
-            self.open_at(node, SIGNATURES);
+            let is_a_camera = of.kind.name == "Camera";
+            // The model reads any digit there, against READ-12.
+            let has_digits = is_a_camera && device::is_in_any_digits(tree, of.option(":size"));
+            self.open_at(node, if has_digits { part::FAULT } else { SIGNATURES });
         }
-        if falls_back {
-            self.unstated_at(node, FALLBACKS);
+        if has_more {
+            self.open_at(node, FALLBACK);
         } else if is_missing {
             self.open_at(node, ENTRIES);
         } else if is_wrong {
@@ -381,7 +401,9 @@ impl<'a> Walk<'_, 'a> {
             |node: usize, kind: Leaf| tree.leaf(node).is_some_and(|text| leaf::kind(text) == kind);
         let options = [":channels", ":timeout"];
         let mut options = options.iter().filter_map(|word| of.option(word));
+        let is_a_camera = of.kind.name == "Camera";
         options.any(|node| !is_a(node, Leaf::Number))
+            || is_a_camera && device::size_of_the_picture(tree, of.option(":size")).is_none()
             || of.entries.iter().flatten().any(|entry| {
                 let at = entry.at.is_none_or(|at| match of.kind.ports {
                     Ports::Lamps => device::is_whole(tree, at),
@@ -452,7 +474,7 @@ impl<'a> Walk<'_, 'a> {
             for (word, value) in &of.options {
                 // DEVICE-57.
                 let word = word.as_str();
-                if !of.kind.options.contains(&word) && !FALLBACK.contains(&word) {
+                if !of.kind.options.contains(&word) && !ELSEWHERE.contains(&word) {
                     // The word is the leaf before what stands behind it.
                     found.push(("E-GERAET-01", value - 1));
                 }
@@ -479,6 +501,7 @@ impl<'a> Walk<'_, 'a> {
         }
         self.files(&devices, &mut found);
         self.out.outside.sources.devices = devices;
+        self.fallbacks_of_pictures(&mut found);
         self.two_writers(&mut found);
         for (code, node) in found {
             self.found(code, self.line(node));
@@ -495,6 +518,31 @@ impl<'a> Walk<'_, 'a> {
         }
         let same = same.into_values().filter(|nodes| nodes.len() > 1);
         same.flatten().map(|node| ("E-GERAET-04", node)).collect()
+    }
+
+    /// Whether what stands behind `:fallback` is no chain (FALLBACK-12).
+    fn is_no_chain(&self, written: usize, of: Of) -> bool {
+        fallback::chain(self.tree, written, of).is_none() && !self.holds_a_hole(written)
+    }
+
+    /// The same at the outputs that each `Venue` names, also one of which nobody knows all that it says.
+    fn fallbacks_of_pictures(&self, found: &mut Vec<(&'static str, usize)>) {
+        let tree = self.tree;
+        let venues = tree
+            .tops()
+            .iter()
+            .filter(|&&top| tree.head(top) == Some("Venue"));
+        for outputs in venues.filter_map(|&venue| match tree.children(venue) {
+            [_, name, outputs @ ..] => self.name(*name).map(|_| outputs),
+            _ => None,
+        }) {
+            let said = outputs
+                .iter()
+                .filter_map(|&output| self.output_of_a_venue(output));
+            let written = said.filter_map(|(_, pairs)| option(&pairs, ":fallback"));
+            let wrong = written.filter(|&written| self.is_no_chain(written, Of::Picture));
+            found.extend(wrong.map(|written| ("E-GERAET-02", written)));
+        }
     }
 
     fn entries_of_a_device(&self, of: &Declaration, found: &mut Vec<(&'static str, usize)>) {
@@ -515,8 +563,7 @@ impl<'a> Walk<'_, 'a> {
                 if entry.at.is_none() {
                     found.push(("E-GERAET-02", entry.node));
                 }
-                let is_a_lamp = is_a_lamp(tree.leaf(entry.of).filter(|_| !entry.events));
-                if !is_a_lamp && !self.holds_a_hole(entry.of) {
+                if !device::is_a_lamp(tree, entry) && !self.holds_a_hole(entry.of) {
                     found.push(("E-GERAET-02", entry.node));
                 }
                 if entry.at.is_none() || !has_channels {
@@ -530,6 +577,16 @@ impl<'a> Walk<'_, 'a> {
                     found.push(("E-GERAET-02", entry.node));
                 }
                 taken.push((first, last));
+            }
+            let written = entries.iter().filter_map(|entry| entry.fallback);
+            let wrong = written.filter(|&written| self.is_no_chain(written, Of::Lamp));
+            found.extend(wrong.map(|written| ("E-GERAET-02", written)));
+            // FALLBACK-11.
+            let mut values = of.values_of_chains(tree).map(|(_, value)| value).peekable();
+            if values.peek().is_some() {
+                let reading = self.reading_or_acting();
+                let bound = values.filter(|&value| self.is_bound_outside(value, &reading));
+                found.extend(bound.map(|value| ("E-FREI-01", value)));
             }
             return;
         }
@@ -619,8 +676,8 @@ impl<'a> Walk<'_, 'a> {
             inside.pop();
             return all;
         }
-        let of_one = OF_ONE_ARGUMENT.iter().chain(&CALENDAR);
-        if of_one.chain(&RECORDS).any(|one| *one == name) {
+        let mut of_one = OF_ONE_ARGUMENT.iter().chain(&CALENDAR);
+        if of_one.any(|one| *one == name) || Input::record(name).is_some() {
             return true;
         }
         let is_an_enum = self.definitions.types.contains_key(name) || ENUMS.contains(&name);
@@ -737,7 +794,10 @@ impl<'a> Walk<'_, 'a> {
                 if has_a_start {
                     of.starts.push(k);
                 }
-                let is_used = is_read || has_a_start || given.contains(&(index, k));
+                // What a lamp falls back to has its type (FALLBACK-11).
+                let falls_back = entry.fallback.is_some() && device::is_a_lamp(self.tree, entry);
+                let is_given = given.contains(&(index, k)) || falls_back;
+                let is_used = is_read || has_a_start || is_given;
                 // What the device delivers there has the type, too.
                 let declared = match (is_used, fits[k]) {
                     (true, _) => Some(self.type_of_a_port(entry)),
@@ -913,9 +973,10 @@ pub(super) fn is_a_type_of_the_library(name: &str) -> bool {
     OTHERS.contains(&name) || Vector::named(name).is_some()
 }
 
-/// Whether a lamp has a type of this name (DEVICE-82).
-fn is_a_lamp(name: Option<&str>) -> bool {
-    matches!(name, Some("Float" | "Color" | "Int"))
+/// What stands behind the first word of this name.
+fn option(pairs: &[(&str, usize)], word: &str) -> Option<usize> {
+    let mut pairs = pairs.iter();
+    pairs.find(|pair| pair.0 == word).map(|pair| pair.1)
 }
 
 /// Whether the node is an `output`, whether or not it gives something to an output.

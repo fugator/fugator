@@ -6,6 +6,7 @@
 
 pub(crate) mod apart;
 mod cond;
+mod native;
 mod rewrite;
 mod write;
 
@@ -17,7 +18,7 @@ use crate::leaf::{self, Kind};
 use crate::module::Unseen;
 use crate::sign::Calls;
 
-pub(crate) use rewrite::{is_of_a_hold, names_of_cells};
+pub(crate) use rewrite::{Cells, is_of_a_hold, is_of_a_try};
 
 /// The three kinds of brackets (READ-01).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

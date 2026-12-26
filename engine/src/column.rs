@@ -596,11 +596,9 @@ impl Data {
                 in_parts(&v.fields, lanes, of)
             }
             Data::Case(v) => v.payloads.iter().any(|(case, payload)| {
-                let of = match (of, parts) {
-                    // Of its cases one has a payload.
-                    (Some(Declared::Option(of)), _) => Some(slice::from_ref(&**of)),
-                    (_, Some(Parts::Enum(cases))) => cases.get(*case).map(Vec::as_slice),
-                    _ => None,
+                let of = match parts {
+                    Some(Parts::Enum(cases)) => cases.get(*case).map(Vec::as_slice),
+                    _ => of.and_then(|of| of.held_in(*case)),
                 };
                 let with = lanes.iter().copied().filter(|&lane| v.case[lane] == *case);
                 in_parts(payload, &with.collect::<Vec<_>>(), of)
@@ -1310,7 +1308,7 @@ impl Data {
     }
 
     /// Each of the texels in a lane of its own.
-    fn of_texels(texels: &Texels, types: &[Defined]) -> Data {
+    pub(crate) fn of_texels(texels: &Texels, types: &[Defined]) -> Data {
         match texels {
             Texels::Int(texels) => Data::Int(texels.clone().into()),
             Texels::Float(texels) => Data::Float(texels.clone().into()),
@@ -1494,6 +1492,11 @@ impl Data {
             Data::Record(of) if of.names.of == Of::Vector => Some(&of.names),
             _ => None,
         }
+    }
+
+    /// Whether these are values of a record or an enum.
+    pub(crate) fn is_of_the_program(&self) -> bool {
+        matches!(self, Data::Record(_) | Data::Case(_)) && self.vector().is_none()
     }
 
     /// The values of the fields of a record, or of the components of a vector.

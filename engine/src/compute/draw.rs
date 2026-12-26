@@ -13,6 +13,7 @@ use super::triangles::{self, Triangles};
 use super::{Task, Walk};
 use crate::column::{Column, Data, Mask, Piece};
 use crate::draw::{Camera, Rays, Shape, V3, View};
+use crate::part::FAULT;
 use crate::scope::{Drawing, Says};
 
 /// After how many hits their values are computed and mixed, before the next shape.
@@ -171,7 +172,12 @@ impl<'t> Walk<'t, '_, '_> {
             Some(drawings) => drawings,
             // What computes on the device would stand still behind the CPU.
             None if self.turn.by.is_a_device() => return Err(NO_KERNEL),
-            None => Drawings::default(),
+            None => {
+                if self.mixes_in_no_way(instance, drawing, active) {
+                    return Ok(false);
+                }
+                Drawings::default()
+            }
         };
         drawings.given.resize(active.len(), None);
         loop {
@@ -390,7 +396,13 @@ impl<'t> Walk<'t, '_, '_> {
         mut call: Call,
     ) -> Result<Answer, &'static str> {
         if call.now > 0 {
-            let part = self.applied(at, &vec![true; call.now]).data;
+            let lanes = vec![true; call.now];
+            // The model does not see that something can fail in a function that the slot gets as a value, or that a hole
+            // stands there (GPU-18, GPU-20).
+            if !self.has_applied(at, &lanes) {
+                return Err(FAULT);
+            }
+            let part = self.applied(at, &lanes).data;
             self.elements -= self.leave(at);
             self.more_steps(part.text())?;
             self.hold(current, part.size().saturating_mul(call.now))?;

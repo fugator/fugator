@@ -85,6 +85,23 @@ impl<'t> Walk<'t, '_, '_> {
         lanes.map(|lane| time_of(places, lane)).collect()
     }
 
+    /// Whether what a form reads in this lane is this expression: one of its own, or the value of a Key around its place.
+    pub(super) fn reads_there(
+        &self,
+        instance: usize,
+        reading: &TimelineRead,
+        node: usize,
+        lane: usize,
+    ) -> bool {
+        reading.args.contains(&node) || {
+            let track = self.track(reading);
+            let place = time_of(&self.computed((instance, reading.args[0])).data, lane);
+            let (key, next) = track.keys_at(place);
+            let mut keys = [key].into_iter().chain(next);
+            keys.any(|key| track.keys[key].value == node)
+        }
+    }
+
     /// The place that a form reads, and then for a `track` the values of the Keys around it, and of no others.
     pub(super) fn needs_of_a_reading(
         &self,

@@ -276,6 +276,20 @@ impl Walk<'_, '_, '_> {
         true
     }
 
+    /// What was begun at this place ends, if it is an expression that may stand: in no lane that needs it has it a value.
+    pub(super) fn ends_without_a_value(&mut self, at: Key) {
+        if self.lacks_any && self.opens.is_last(at) {
+            self.opens.of.borrow_mut().pop();
+            self.cells.stood.remove(&at);
+            self.does_not_stand(at);
+        }
+    }
+
+    /// Notes that something has no value on which what the walk computes now hangs: that does not stand.
+    pub(super) fn hangs_on_what_lacks(&self) {
+        self.hangs_on(self.opens.now(), None);
+    }
+
     /// What is next at an expression that may stand and that is needed in these lanes, where it has no value yet; it
     /// is a part of the one with this number.
     pub(super) fn stands(
@@ -443,8 +457,9 @@ impl Walk<'_, '_, '_> {
         }
         for (&lane, &[then, now]) in lanes.iter().zip(&pairs) {
             let has_it = value.active.get(now) == Some(&true);
-            let passes_on = || self.passes_on(at, lane, [(&read.value, then), (value, now)]);
-            stands[lane] &= !(has_it && passes_on());
+            let holds_another =
+                || self.holds_another(at, lane, [(&read.value, then), (value, now)]);
+            stands[lane] &= !(has_it && holds_another());
         }
         let is_one = value.active.len() == 1 && read.value.active.len() == 1;
         match self.opens.are_the_same(&read.value, value) {
@@ -473,7 +488,7 @@ impl Walk<'_, '_, '_> {
     /// Whether the value that the expression had in this lane holds a raster of the first of these, of which the second
     /// one has another in its place, with the same texels: only a new value holds that one. Which one it is matters after
     /// a swap that changes its size (SWAP-64).
-    fn passes_on(&self, at: Key, lane: usize, read: [(&Column, usize); 2]) -> bool {
+    fn holds_another(&self, at: Key, lane: usize, read: [(&Column, usize); 2]) -> bool {
         let given = &self.cells.stood[&at].value.data;
         if !given.has_rasters() || !read[0].0.data.has_rasters() {
             return false;
@@ -695,7 +710,7 @@ impl Walk<'_, '_, '_> {
     /// What this reader finds in one lane.
     fn found_at(&self, read: usize) -> Result<Option<Column>, &'static str> {
         let read = &self.scoped.outside.reads[read];
-        self.turn.read(self.tree, self.scoped, read, &[true])
+        self.read_from(read, &[true])
     }
 
     fn is_as_then(&self, of: &OfTheTick) -> bool {

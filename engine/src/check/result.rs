@@ -8,13 +8,14 @@
 //! have ([`Known`]). Where the second one finds more, or an own sign for one of these types, the engine stops.
 
 use std::cell::OnceCell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::types::{FLOAT, INT, Name, Type, Types};
-use super::{Checked, Checker, Compared, SIGNATURES, Typed, sources};
+use super::{Checked, Checker, Compared, Fault, SIGNATURES, Typed, sources};
 use crate::Finding;
 use crate::collection::Operation;
+use crate::leaf::{self, Kind};
 use crate::library::Vector;
 use crate::module::Modules;
 use crate::part::FAULT;
@@ -59,21 +60,17 @@ fn first(tree: &Tree<'_>, scoped: &Scoped) -> First {
     checker.finish();
     let counts = checker.what_counts();
     let outputs = checker.types_of_outputs();
-    let is_order_felt = checker.is_order_felt;
+    let mut felt = checker.felt.clone();
     let mut checked = checker.checked(&outputs);
-    if is_order_felt {
-        let hasty = Checker {
-            tries_first: true,
-            ..Checker::new(tree, scoped, None, Types::new(), HashMap::new())
-        };
-        beside_the_model(hasty, &counts, &mut checked);
-    }
     if in_bodies(scoped) {
-        let blind = Checker {
-            is_blind: true,
+        felt.insert(Fault::Blind);
+    }
+    for fault in felt {
+        let with_it = Checker {
+            fault: Some(fault),
             ..Checker::new(tree, scoped, None, Types::new(), HashMap::new())
         };
-        beside_the_model(blind, &counts, &mut checked);
+        beside_the_model(with_it, &counts, &mut checked);
     }
     First {
         checked,
@@ -175,11 +172,15 @@ fn look(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Checked {
     };
     let mut checker = Checker::typed(tree, scoped, Some(&known));
     let of_a_sequence = checker.there.iter().any(is_of_a_sequence);
-    if !checker.found.is_empty() || of_a_sequence || !checker.own_calls.is_empty() {
+    if !checker.found.is_empty() || of_a_sequence || !checker.meant().is_empty() {
         checker.leave_open(TYPE_AT_A_PORT);
     }
     // A Control whose first reader starts with what it reads of another has its type only now.
-    let outputs = checker.types_of_outputs();
+    let mut outputs = checker.types_of_outputs();
+    // Behind a hole its type is the one that the readers give it.
+    for (of, known) in outputs.iter_mut().zip(&known.outputs) {
+        *of = of.take().or_else(|| known.clone());
+    }
     let mut second = checker.checked(&outputs);
     if second.typed.units != first.typed.units {
         // Over events that are a `Unit` the body can be one that only the second view sees: then the `for-each` is one
@@ -250,7 +251,7 @@ fn types_by_starts(
     let fits = |&(k, init): &(usize, Option<usize>)| {
         let start = init.map(|init| checker.type_of_a_start(init));
         outputs[k].as_ref().is_some_and(Declared::is_plain)
-            && sent[k] == outputs[k]
+            && (sent[k] == outputs[k] || checker.sends_a_hole(k))
             && start.is_none_or(|start| start == outputs[k])
     };
     reads.iter().all(fits) && changes_with(tree, scoped, &known, first).is_none()
@@ -283,15 +284,12 @@ fn changes_with(tree: &Tree<'_>, scoped: &Scoped, known: &Known, first: &Counts)
         let there = counts.there.iter().copied();
         there.filter(|of| !is_on_the_cost(of)).collect::<Vec<_>>()
     };
-    let literals = |counts: &Counts| {
-        let kind = |of: &Option<Declared>| of.clone().unwrap_or(Declared::Int);
-        counts.literals.iter().map(kind).collect::<Vec<_>>()
-    };
     // An own sign is meant that no node of the tree names.
-    let is_of_types = !checker.own_calls.is_empty()
+    let is_of_types = !checker.meant().is_empty()
         || is_open
         || of_types(&second) != of_types(first)
-        || literals(&second) != literals(first);
+        || second.lacking != first.lacking
+        || second.literals != first.literals;
     let is_of_rules = second.open.is_some() || of_rules(&second) != of_rules(first);
     match (is_of_types, is_of_rules) {
         (true, _) => Some(Change::OfTypes),
@@ -333,10 +331,7 @@ fn in_bodies(scoped: &Scoped) -> bool {
     })
 }
 
-/// Faults of the model ([`FAULT`]), so the engine stops where they make a difference. The model types the bodies of the
-/// operators before it knows the types of the `Stored`: what they read or save there has none for it, and it finds
-/// nothing where such a value stands wrong. And where no name of the program meets its uses, it tries what may stand in a
-/// hole before anything that waits for a type gets one: so a name anywhere else changes what it finds beside the hole.
+/// Stops where a fault of the model makes a difference: this one has it, and the other counts are without it.
 fn beside_the_model(checker: Checker<'_, '_>, with: &Counts, first: &mut Checked) {
     let mut checker = checker.rounds();
     checker.finish();
@@ -356,8 +351,10 @@ struct Counts {
     there: Vec<(u32, &'static str)>,
     open: Option<&'static str>,
     floats: Vec<bool>,
-    literals: Vec<Option<Declared>>,
+    literals: Vec<Declared>,
     instances: HashMap<usize, Vec<Declared>>,
+    /// The forms that lack a branch for a case.
+    lacking: BTreeMap<usize, Vec<usize>>,
 }
 
 impl Checker<'_, '_> {
@@ -376,6 +373,7 @@ impl Checker<'_, '_> {
         let following = OnceCell::new();
         self.over_a_seq(&following);
         self.on_the_gpu(&following);
+        self.native_operators();
         self.over_rasters();
         self.what_may_fail();
         self.without_a_binder();
@@ -416,9 +414,10 @@ impl Checker<'_, '_> {
             literals: self
                 .literals
                 .iter()
-                .map(|&(_, of)| self.types.written(of))
+                .map(|&(_, of)| self.types.written(of).unwrap_or(Declared::Int))
                 .collect(),
             instances: instances.collect(),
+            lacking: self.lacking.clone(),
         }
     }
 
@@ -440,6 +439,19 @@ impl Checker<'_, '_> {
             is_a_number && self.types.off_the_gpu(self.typ(id)) == FLOAT
         };
         roles.map(is_one).collect()
+    }
+
+    /// The number literals whose type a hole leaves open, in the first look too, if there are two.
+    fn open_numbers(&self) -> HashSet<usize> {
+        let roles = &self.scoped.roles;
+        let looks = [Some(self), self.before.as_deref()].into_iter().flatten();
+        let is_open = |&id: &usize| {
+            let is_a_number = self.tree.leaf(id).map(leaf::kind) == Some(Kind::Number);
+            is_a_number
+                && matches!(roles[id], Role::Literal)
+                && looks.clone().any(|look| look.types.is_any(look.typ(id)))
+        };
+        (0..roles.len()).filter(is_open).collect()
     }
 
     /// The type of each sum and each mean of vectors (COLL-71).
@@ -517,7 +529,7 @@ impl Checker<'_, '_> {
         for value in values {
             let of = self.typ(value);
             if self.holds_a_raster(of) {
-                let written = self.types.written(of);
+                let written = self.types.written_so_far(of);
                 // What else no signature names, such as what a `draw` gives, says itself where it lies.
                 if written.is_some() || self.types.is_too_deep(of) {
                     there.insert(value, written);
@@ -536,7 +548,7 @@ impl Checker<'_, '_> {
                 self.types.name(of),
                 Some(Name::Raster(Dimensions::Zero) | Name::Rigid(_))
             );
-            let of = self.types.written(of).filter(|_| can_be_one)?;
+            let of = self.types.written_so_far(of).filter(|_| can_be_one)?;
             Some((id, of))
         });
         values.collect()
@@ -554,7 +566,7 @@ impl Checker<'_, '_> {
         for id in args {
             let of = self.typ(id);
             if self.can_hold_one(of) {
-                let of = self.types.written(of).unwrap_or(Declared::Untyped);
+                let of = self.types.written_so_far(of).unwrap_or(Declared::Untyped);
                 let made_there = self.is_made_there(id, &filled);
                 compared.insert(id, Compared { of, made_there });
             }
@@ -618,6 +630,7 @@ impl Checker<'_, '_> {
                 | Role::Generic { args: parts, .. } => {
                     todo.extend(parts);
                 }
+                Role::Catch(caught) => todo.push(*caught),
                 Role::Record { values, .. } => todo.extend(values.iter().map(|(_, value)| value)),
                 Role::With { record, values, .. } => {
                     todo.push(*record);
@@ -714,6 +727,10 @@ impl Checker<'_, '_> {
             true => self.variables_written(),
             false => HashMap::new(),
         };
+        let open_numbers = match self.scoped.versions {
+            true => self.open_numbers(),
+            false => HashSet::new(),
+        };
         let findings = self.findings();
         let types = &self.scoped.types;
         let element = |of: &Option<Declared>| of.clone().filter(|of| of.can_be_sent(types));
@@ -730,9 +747,16 @@ impl Checker<'_, '_> {
                 sums_of_anything: self.sums_of_anything(),
                 fixed: self.instances(),
                 valued: std::mem::take(&mut self.sequences.valued),
+                endless: std::mem::take(&mut self.sequences.endless),
+                options: std::mem::take(&mut self.sequences.options),
                 mixed: self.mixed_types(),
                 units: self.each_of_units(),
                 lifted: self.lifts.clone(),
+                sizing: self
+                    .lifts
+                    .iter()
+                    .flat_map(|&call| self.lifted_there(call))
+                    .collect(),
                 on_the_gpu: self.values_on_the_gpu(),
                 gpu_values: self.gpu_values(),
                 compared: self.all_compared(),
@@ -740,6 +764,8 @@ impl Checker<'_, '_> {
                 outside: self.types_outside(),
                 drawn: self.kinds_drawn(),
                 stays,
+                counted: self.counted(),
+                unfinished: self.unfinished,
             },
             elements: outputs.iter().map(element).collect(),
             held,
@@ -749,6 +775,7 @@ impl Checker<'_, '_> {
             never_ending: std::mem::take(&mut self.sequences.never_ending),
             staying: std::mem::take(&mut self.sequences.staying),
             with_values: std::mem::take(&mut self.sequences.with_values),
+            open_numbers,
             seen,
         }
     }

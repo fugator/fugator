@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use egui::{Align, Color32, CursorIcon, Event, Frame, Key, Layout, Rect, RichText, Ui, Vec2};
 use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told};
 use fugator::movable::{Control, Movable};
+use fugator::picture::Picture;
 use fugator::project::Project;
 use fugator::shown::shown_value;
 use fugator::{Program, Size, Value};
@@ -61,6 +62,8 @@ pub struct Desk {
     devices: Vec<(String, State)>,
     has_ended: bool,
     latest: Option<Seen>,
+    /// How large the picture is that is to be seen, in texels.
+    picture: Option<[u32; 2]>,
     /// Whether nothing is seen but the picture.
     is_alone: bool,
     rate: Rate,
@@ -71,8 +74,6 @@ struct Seen {
     number: usize,
     late: usize,
     shown: Shown,
-    /// How large its picture is, in texels.
-    picture: Option<[u32; 2]>,
 }
 
 /// A Control at the desk. Where its fader stands is not kept here a second time: it is what is on its way to the engine,
@@ -190,6 +191,7 @@ impl Desk {
             devices: Vec::new(),
             has_ended: false,
             latest: None,
+            picture: None,
             is_alone: false,
             rate: Rate::default(),
         }
@@ -220,7 +222,7 @@ impl Desk {
         self.problem = Some(problem);
     }
 
-    /// Takes a tick. What its picture shows is not its concern, only how large it is.
+    /// Takes a tick. What is to be seen with it is not its concern, only how large that is.
     pub fn takes(&mut self, latest: &Latest) {
         // That of a version of which it has not heard yet says nothing of the graph that one sees.
         if latest.version == self.versions {
@@ -230,8 +232,13 @@ impl Desk {
             number: latest.number,
             late: latest.late,
             shown: latest.shown.clone(),
-            picture: latest.picture.as_ref().map(|of| of.size().into()),
         });
+        self.picture = latest.sees.map(Into::into);
+    }
+
+    /// The output for the picture shows this, which need not be from the last tick.
+    pub fn shows(&mut self, picture: &Picture) {
+        self.picture = Some(picture.size().into());
     }
 
     /// Hears what the performance tells.
@@ -301,7 +308,7 @@ impl Desk {
                 reason,
             } => self.refused = Some(format!("missed   {device} {message}: {reason}")),
             // The ticks come another way, and what a device delivers the program shows.
-            Told::Tick { .. } | Told::Heard { .. } => {}
+            Told::Begins | Told::Tick { .. } | Told::Heard { .. } => {}
         }
     }
 
@@ -367,14 +374,11 @@ impl Desk {
     fn sees(&mut self, ui: &mut Ui) {
         let place = ui.available_rect_before_wrap();
         ui.painter().rect_filled(place, 0.0, Color32::BLACK);
-        let Some(latest) = &self.latest else {
-            return;
-        };
-        if let Some(size) = latest.picture {
+        if let Some(size) = self.picture {
             let place = fitted(size, place, ui.pixels_per_point());
             let whole = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
             ui.painter().image(PICTURE, place, whole, Color32::WHITE);
-        } else if let Some(value) = &latest.shown.value {
+        } else if let Some(value) = self.latest.as_ref().and_then(|of| of.shown.value.as_ref()) {
             let value = RichText::new(value).monospace().size(24.0);
             ui.centered_and_justified(|ui| ui.label(value));
         }

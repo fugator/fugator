@@ -5,6 +5,7 @@
 use super::types::{BOOL, DURATION, FLOAT, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Step};
+use crate::library::BuiltIn;
 use crate::part;
 use crate::scope::{Line, Role};
 
@@ -168,13 +169,14 @@ impl Checker<'_, '_> {
             let aims: Vec<usize> = [*start].into_iter().chain(aims).collect();
             let case = |&aim: &usize| match scoped.roles[aim] {
                 Role::Case { of, case, .. } => Some((of, case)),
-                Role::Generic { of, .. } => of.case().map(|case| (scoped.option, case)),
+                Role::Generic { of, .. } => of.case().map(|(of, case)| (scoped.built_in(of), case)),
                 _ => None,
             };
             let written: Option<Vec<(usize, usize)>> = aims.iter().map(case).collect();
             let of = match self.types.name(self.typ(id)) {
                 Some(Name::Defined(of)) if scoped.types[of].is_an_enum() => of,
                 Some(Name::Option) => scoped.option,
+                Some(Name::Result) => scoped.built_in(BuiltIn::Result),
                 _ => continue,
             };
             let Some(written) = written else {

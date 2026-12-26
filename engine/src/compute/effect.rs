@@ -27,7 +27,7 @@ use crate::{Effect, Step, Value};
 
 /// Where an effect of a tick comes from: each call, `for-each` and `sequence` around its `send` with its
 /// end, its node and the number of the element or of the step, and so the `send`.
-type Place = Vec<(usize, Reverse<usize>, usize)>;
+pub(super) type Place = Vec<(usize, Reverse<usize>, usize)>;
 
 /// What stands around a node.
 enum Outside<'e> {
@@ -48,6 +48,12 @@ pub(super) struct Act {
     effect: Effect,
 }
 
+impl Act {
+    /// Whether it stands behind this beginning of its place.
+    pub(super) fn is_around(&self, around: &[(usize, Reverse<usize>, usize)]) -> bool {
+        self.place.starts_with(around)
+    }
+}
 impl Walk<'_, '_, '_> {
     /// The effects of the tick, in their order. An output takes of a value that is not finite what a cell with a guard
     /// would (PORT-53, PORT-54); an event with such a number is not sent (PORT-55), and a `Save` of one does not happen
@@ -95,9 +101,9 @@ impl Walk<'_, '_, '_> {
         let start = match self.scoped.outside.outputs[output].init {
             Some(init) => {
                 self.walk(&[init])?;
-                let start = self.computed((TOP, init));
-                start.bring()?;
-                Some(start.data.clone())
+                let start = self.column((TOP, init));
+                start.map(|start| start.bring()).transpose()?;
+                start.map(|start| start.data.clone())
             }
             None => None,
         };
@@ -106,7 +112,7 @@ impl Walk<'_, '_, '_> {
     }
 
     /// The place of the effect of this node in each lane.
-    fn places(&self, (instance, id): Key, lanes: usize) -> Vec<Place> {
+    pub(super) fn places(&self, (instance, id): Key, lanes: usize) -> Vec<Place> {
         let step = |node: usize, element: usize| (self.scoped.ends[node], Reverse(node), element);
         let mut places = vec![vec![step(id, 0)]; lanes];
         self.go_outward(instance, lanes, |outside, there| {

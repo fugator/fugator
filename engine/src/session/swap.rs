@@ -88,9 +88,7 @@ impl Session {
                     unreachable!("every version has main")
                 };
                 let node = from.scoped.outside.islands[index].node;
-                if ended(sides[0], node, &before.cells) {
-                    lost = Firm::Yes;
-                }
+                lost = lost.max(ended(sides[0], node, &before.cells));
                 continue;
             };
             // To the model an island that goes on over a restart has computed a tick.

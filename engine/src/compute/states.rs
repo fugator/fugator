@@ -7,12 +7,16 @@
 //! it begins anew (STATES-18). The lanes go through that together, under masks. Only a line with `:on` can be
 //! asked more than once in a tick, for each event that waits: it computes in an instance of its own each time, and
 //! nothing in it has state (STATES-25).
+//!
+//! It needs only its `start`: without that it has no value and does not begin (STATES-33). A line that lacks a value
+//! does not count (STATES-31), and without what stands behind `:events` no event comes (STATES-32).
 
 use std::rc::Rc;
 
 use super::cells::{Automaton, Key};
 use super::collections::{EXPRESSION, Loop};
 use super::instances::{Callee, Types};
+use super::lacking::Lacks;
 use super::taken::{is_finite, settled};
 use super::{Task, Walk, both};
 use crate::Value;
@@ -36,6 +40,8 @@ pub(super) struct Turning {
     /// The lanes in which it computes, and those of them in which it begins with this tick (STATES-05).
     active: Vec<bool>,
     begins: Vec<bool>,
+    /// Why it has no value in each lane whose `start` has none; those are not active any more.
+    lacks: Lacks,
     /// The length of the tick in each lane.
     lengths: Vec<i128>,
     /// What is computed now, and what for.
@@ -159,6 +165,7 @@ impl<'t> Walk<'t, '_, '_> {
         let turning = Turning {
             active: active.to_vec(),
             begins,
+            lacks: vec![None; active.len()],
             lengths: self.length(instance, id),
             needs,
             stage: Stage::Given,
@@ -203,7 +210,7 @@ impl<'t> Walk<'t, '_, '_> {
             unreachable!("it has begun")
         };
         let has_all = |walk: &Walk<'_, '_, '_>, needs: &[Task]| {
-            needs.iter().all(|task| walk.has(task.at, &task.active))
+            needs.iter().all(|task| walk.is_done(task.at, &task.active))
         };
         while has_all(self, &turning.needs) && !matches!(turning.stage, Stage::Entered) {
             self.next_stage(at, &mut turning)?;
@@ -259,11 +266,22 @@ impl<'t> Walk<'t, '_, '_> {
     fn take_the_given(&mut self, at: Key, turning: &mut Turning) -> Result<(), &'static str> {
         let (instance, id) = at;
         let (start, events, _) = self.parts_of_the_states(id);
+        for lane in on(&turning.begins.clone()) {
+            turning.lacks[lane] = self.lack((instance, start), lane);
+            if turning.lacks[lane].is_some() {
+                (turning.active[lane], turning.begins[lane]) = (false, false);
+            }
+        }
+        turning.fits =
+            vec![vec![false; turning.active.len()]; self.parts_of_the_states(id).2.len()];
+        if !turning.active.contains(&true) {
+            return Ok(());
+        }
         let start = turning.begins.contains(&true).then_some((instance, start));
         if let Some(start) = start {
             self.can_be_a_state(&self.computed(start).data, &turning.begins)?;
         }
-        let new = events.map(|events| self.computed((instance, events)).data.clone());
+        let new = events.and_then(|events| self.column((instance, events)).cloned());
         let held = self.cells.automata.get_mut(&at);
         if let Some(held) = held {
             for lane in on(&without(&turning.active, &turning.begins)) {
@@ -275,8 +293,9 @@ impl<'t> Walk<'t, '_, '_> {
             let mut waiting = 0;
             for lane in on(&without(&turning.active, &turning.begins)) {
                 let all = &mut turning.waiting[lane];
-                match &new {
-                    Data::Events(new) => all.extend_from_slice(&new[lane].values),
+                match &new.data {
+                    Data::Events(of) if new.active[lane] => all.extend_from_slice(&of[lane].values),
+                    Data::Events(_) => {}
                     _ => unreachable!("the checker gives events"),
                 }
                 waiting += all.len();
@@ -293,7 +312,6 @@ impl<'t> Walk<'t, '_, '_> {
             turning.active.clone(),
             turning.time.clone(),
         );
-        turning.fits = vec![vec![false; active.len()]; self.parts_of_the_states(id).2.len()];
         let none = vec![false; active.len()];
         let fits = self.ask(at, turning, &state, &time, [&active, &none])?;
         turning.fits = fits;
@@ -465,6 +483,25 @@ impl<'t> Walk<'t, '_, '_> {
         }
     }
 
+    /// Those of these lanes in which the node has a value.
+    fn having(&self, at: Key, lanes: &[bool]) -> Vec<bool> {
+        let column = self.column(at);
+        column.map_or_else(
+            || vec![false; lanes.len()],
+            |column| both(lanes, &column.active),
+        )
+    }
+
+    /// Those of these lanes in which what stands behind a `:when` is true.
+    fn holding(&self, when: Key, lanes: &[bool]) -> Vec<bool> {
+        let lanes = self.having(when, lanes);
+        if !lanes.contains(&true) {
+            return lanes;
+        }
+        let [holding, _] = self.taken(when, &lanes).expect("it has a value there");
+        holding
+    }
+
     /// What there was to compute for an event is computed. Whether the aim is still to compute.
     fn end_a_visit(
         &mut self,
@@ -476,8 +513,7 @@ impl<'t> Walk<'t, '_, '_> {
         let mut lanes = visit.lanes;
         let is_any = |lanes: &[bool]| lanes.contains(&true);
         if let Some(when) = arrow.line.when.filter(|_| visit.is_asked) {
-            let [taken, _] = self.taken((callee, when), &lanes).expect("it is computed");
-            lanes = taken;
+            lanes = self.holding((callee, when), &lanes);
             if is_any(&lanes) && !arrow.line.goes_back {
                 let aim = [arrow.line.aim];
                 turning.needs = Task::each(callee, aim, &lanes.as_slice().into());
@@ -492,9 +528,13 @@ impl<'t> Walk<'t, '_, '_> {
         }
         if is_any(&lanes) && arrow.line.goes_back {
             self.go_back(at, turning, arrow, &lanes)?;
-        } else if is_any(&lanes) {
-            let aim = self.computed((callee, arrow.line.aim)).data.clone();
-            self.go_to(turning, arrow, Column::new(aim, lanes))?;
+        } else {
+            let aim = (callee, arrow.line.aim);
+            let lanes = self.having(aim, &lanes);
+            if is_any(&lanes) {
+                let aim = self.computed(aim).data.clone();
+                self.go_to(turning, arrow, Column::new(aim, lanes))?;
+            }
         }
         self.leave((at.0, arrow.node));
         Ok(false)
@@ -521,8 +561,10 @@ impl<'t> Walk<'t, '_, '_> {
             }
             self.more_steps(EXPRESSION / 4 + here.len())?;
             if let Some(when) = arrow.line.when {
-                let taken = self.taken((instance, when), &here);
-                [here, _] = taken.expect("it is computed");
+                here = self.holding((instance, when), &here);
+            }
+            if let Some(after) = arrow.line.after {
+                here = self.having((instance, after), &here);
             }
             for lane in on(&here.clone()) {
                 // The time is over once at most half a tick is missing (STATES-10, STEP-09).
@@ -572,8 +614,12 @@ impl<'t> Walk<'t, '_, '_> {
         lanes: &[bool],
     ) -> Result<(), &'static str> {
         let arrow = turning.others[number];
-        let aim = self.computed((at.0, arrow.line.aim)).data.clone();
-        let mut lanes = lanes.to_vec();
+        let aim = (at.0, arrow.line.aim);
+        let mut lanes = self.having(aim, lanes);
+        if !lanes.contains(&true) {
+            return Ok(());
+        }
+        let aim = self.computed(aim).data.clone();
         if arrow.line.after.is_none() {
             lanes = without(&lanes, &self.are_the_same(&turning.state, &aim, &lanes)?);
         }
@@ -674,12 +720,19 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// The state that holds after the tick (STATES-03), which the cell holds from here on.
-    pub(super) fn compute_states(&mut self, at: Key, active: Mask) -> Result<Column, &'static str> {
+    pub(super) fn compute_states(&mut self, at: Key) -> Result<Column, &'static str> {
         let (instance, id) = at;
         let Some(Loop::States(mut turning)) = self.loops.remove(&at) else {
             unreachable!("it has begun")
         };
-        let lanes = active.len();
+        let lanes = turning.active.len();
+        if turning.lacks.iter().any(Option::is_some) {
+            self.failed = Some(std::mem::take(&mut turning.lacks));
+        }
+        let active: Mask = turning.active.as_slice().into();
+        if !active.contains(&true) {
+            return Ok(Column::new(Data::Unit(vec![(); lanes]), active));
+        }
         let before = turning.time.clone();
         let state = match &turning.to {
             None => Column::new(turning.state.clone(), active.clone()),

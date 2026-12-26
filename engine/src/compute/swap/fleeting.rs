@@ -306,7 +306,7 @@ impl<'v> Swap<'v, '_> {
         for (nodes, calls) in self.bodies_run(OLD)? {
             for node in nodes {
                 let role = &scoped.roles[node];
-                let has_a_part = has_a_cell(role)
+                let has_a_part = has_a_cell(role, self.reading.of_holes)
                     || matches!(role, Role::Send { .. } | Role::Save { .. } | Role::Act);
                 if !has_a_part || matches!(role, Role::Prev { delay: Some(_), .. }) {
                     continue;
@@ -458,7 +458,8 @@ impl<'v> Swap<'v, '_> {
             Role::Is { value, .. } => value,
             _ => form,
         };
-        if !super::holds_state(version.side.scoped, &version.stateful, form) {
+        let of_holes = self.reading.of_holes;
+        if !super::holds_state(version.side.scoped, &version.stateful, form, of_holes) {
             return Ok(Firm::No);
         }
         let told = &version.side.checked.lies_there;
@@ -529,11 +530,7 @@ impl<'v> Swap<'v, '_> {
                     }
                     Some(binding)
                 }
-                Role::Prev {
-                    target: Target::Unsaid(_),
-                    ..
-                } => continue,
-                _ if has_a_cell(role) => None,
+                _ if has_a_cell(role, self.reading.of_holes) => None,
                 _ => continue,
             };
             let of = binding.map_or(Of::Form(node), Of::Name);
@@ -597,6 +594,16 @@ impl<'v> Swap<'v, '_> {
         Ok(())
     }
 
+    /// How long this `every-when` has lacked a value finds no place. It belongs to the value that is not there; to the model
+    /// it lies on the CPU, whatever type that has.
+    pub(super) fn loses_a_wait(&mut self, lying: Lying, every: usize) -> Result<(), &'static str> {
+        if !self.looks {
+            let firm = self.is_a_loss(lying, Of::Form(every), None)?;
+            self.lost = self.lost.max(firm).max(Firm::Disputed);
+        }
+        Ok(())
+    }
+
     /// All that this instance holds, and those that are called from there, finds no place.
     pub(super) fn loses_all(&mut self, lying: Lying) -> Result<(), &'static str> {
         if self.looks {
@@ -646,6 +653,9 @@ impl<'v> Swap<'v, '_> {
                 if value.is_none_or(|of| !of.active.contains(&true)) {
                     self.loses(lying, Of::Form(every.1), None)?;
                 }
+            }
+            for (every, _) in self.waiting(instance) {
+                self.loses_a_wait(lying, every.1)?;
             }
             for (&(_, node), bits) in cells.branches.range(range) {
                 if bits.iter().any(|bit| bit.known) {
@@ -786,6 +796,12 @@ impl<'v> Swap<'v, '_> {
             if leaves {
                 return Ok(false);
             }
+        }
+        // An `every-when` that has no value holds nothing whose type could change (SWAP-11).
+        if let (Of::Form(node), None) = (of, column)
+            && let Role::EveryWhen { .. } = self.versions[OLD].side.scoped.roles[node]
+        {
+            return Ok(true);
         }
         let same = self.same_type(nodes, pair.varied);
         if let (Err(SHAPES), true) = (same, side != Side::Here) {

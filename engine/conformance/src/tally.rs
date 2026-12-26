@@ -241,6 +241,7 @@ mod tests {
             findings: Vec::new(),
             ticks: vec![Tick {
                 value: Some(Value::Float(x)),
+                lack: None,
                 effects: Vec::new(),
             }],
         };

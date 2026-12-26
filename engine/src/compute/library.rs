@@ -182,12 +182,15 @@ fn floats<R, V: FromIterator<R>>(arg: &Column, operation: impl Fn(f32) -> R) -> 
 /// `mix` is `lerp` (LIB-29), and that is `(+ (* (- 1.0 w) a) (* w b))`, each step rounded
 /// (FADE-18).
 fn mixed(args: &[&Column]) -> Data {
-    let (Data::Float(a), Data::Float(b), Data::Float(w)) =
-        (&args[0].data, &args[1].data, &args[2].data)
-    else {
-        unreachable!("the checker gives mix three Float")
+    // Of a number whose type a hole leaves open the program makes an `Int` (TYPE-39), but only a `Float` mixes.
+    let numbers = |arg: &Column| -> Row<f32> {
+        match &arg.data {
+            Data::Int(of) => of.iter().map(|&x| x as f32).collect(),
+            _ => floats(arg, |x| x),
+        }
     };
-    let first: Row<f32> = zip(w, a, |w, a| (1.0 - w) * a);
-    let second: Row<f32> = zip(w, b, |w, b| w * b);
+    let [a, b, w] = [args[0], args[1], args[2]].map(numbers);
+    let first: Row<f32> = zip(&w, &a, |w, a| (1.0 - w) * a);
+    let second: Row<f32> = zip(&w, &b, |w, b| w * b);
     Data::Float(zip(&first, &second, |a, b| a + b))
 }

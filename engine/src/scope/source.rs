@@ -188,6 +188,7 @@ impl<'a> Walk<'_, 'a> {
             How::All => self.open_at(node, SIGNATURES),
             How::Else(reason) => self.open_at(node, reason),
         }
+        self.way_to_come(node, &options);
         self.beside_a_show(node, name);
         let line = self.line(node);
         let outside = &self.out.outside;

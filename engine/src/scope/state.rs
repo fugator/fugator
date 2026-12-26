@@ -8,7 +8,6 @@ use crate::leaf::{self, Kind};
 use crate::library::Head;
 use crate::module;
 use crate::op::Op;
-use crate::part;
 use crate::read::Item;
 
 /// The box of the model at a `prev` over a name that the language gives a value: where its cell is, the
@@ -353,11 +352,12 @@ impl<'t, 'a> Walk<'t, 'a> {
             .or_else(|| self.counted(node))
     }
 
-    /// Whether a hole stands where a call wants something written in the text (HOLE-05).
+    /// Whether a hole stands where a call wants something written in the text: then nothing in the call runs (HOLE-05).
     pub(super) fn is_to_come(&mut self, node: usize) -> bool {
         let is_a_hole = self.is_a_hole(node);
         if is_a_hole {
-            self.open_at(node, part::HOLES);
+            self.out.blanks.insert(node);
+            self.out.unfinished.extend(self.tree.parent(node));
         }
         is_a_hole
     }

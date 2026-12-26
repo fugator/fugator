@@ -434,8 +434,9 @@ fn a_performance_keeps_the_time() {
     let (told, result) = performed(COUNTS, 12, &[], |_| Ok(()));
     assert_eq!(result, Ok(()));
     assert!(matches!(&told[0].0, Told::Findings(findings) if findings.is_empty()));
-    assert_eq!(told.len(), 13);
-    for (k, (of, since)) in told[1..].iter().enumerate() {
+    assert_eq!(told[1].0, Told::Begins);
+    assert_eq!(told.len(), 14);
+    for (k, (of, since)) in told[2..].iter().enumerate() {
         let Told::Tick { number, late, .. } = of else {
             panic!("{of:?}");
         };
@@ -598,6 +599,7 @@ fn a_performance_tells_why_there_is_nothing_to_perform() {
         later.as_slice(),
         [
             Told::Findings(_),
+            Told::Begins,
             Told::Tick { .. },
             Told::Tick { .. },
             Told::Stops(_)

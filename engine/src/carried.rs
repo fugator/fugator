@@ -5,8 +5,8 @@
 use std::collections::HashSet;
 
 use crate::identity::bits;
-use crate::library::{Generic, Vector};
-use crate::scope::{Declared, Defined, Parts};
+use crate::library::{ERR, Generic, OK, Vector};
+use crate::scope::{Declared, Defined, Dimensions, Parts};
 use crate::{Events, Step, Texels, Value};
 
 impl Declared {
@@ -66,7 +66,7 @@ impl Declared {
     }
 
     /// Whether this value has the type, and a port of an island carries it where the model looks at it: it does not
-    /// know the types of keywords and ids there, nor most records of the library.
+    /// know the types of keywords and ids there, nor the records of `79-poses`.
     pub(crate) fn is_carried(&self, value: &Value, types: &[Defined]) -> bool {
         self.has_the_value(value, types, true)
     }
@@ -100,6 +100,16 @@ impl Declared {
             (Declared::Vector(of), Value::Vector(components)) => {
                 *of == Vector::of_these(components)
             }
+            (Declared::Raster(Dimensions::Two, of), Value::Raster { size, texels }) => {
+                let Texels::Vector(channels) = texels else {
+                    return false;
+                };
+                let mut channels = channels.iter();
+                size.len() == 2
+                    && **of == Declared::Vector(Vector::COLOR)
+                    && channels.len() == Vector::COLOR.count
+                    && channels.all(|channel| matches!(channel, Texels::Float(_)))
+            }
             (Declared::List(of), Value::List(values)) => values
                 .iter()
                 .all(|value| of.has_the_value(value, types, at_a_port)),
@@ -107,6 +117,13 @@ impl Declared {
                 match (Generic::of(name), &payload[..]) {
                     (Some(Generic::Some), [value]) => of.has_the_value(value, types, at_a_port),
                     (Some(Generic::None), []) => true,
+                    _ => false,
+                }
+            }
+            (Declared::Result(of), Value::Case { name, payload }) => {
+                match (Generic::of(name), &payload[..]) {
+                    (Some(Generic::Ok), [value]) => of[OK].has_the_value(value, types, at_a_port),
+                    (Some(Generic::Err), [error]) => of[ERR].has_the_value(error, types, at_a_port),
                     _ => false,
                 }
             }
@@ -265,9 +282,20 @@ fn same_texels(a: &Texels, b: &Texels) -> bool {
 
 /// How deep values lie in one another in it, as [`Data::depth`](crate::column::Data::depth) counts it.
 pub(crate) fn depth(value: &Value) -> usize {
-    fn around<'v>(parts: impl IntoIterator<Item = &'v Value>) -> usize {
-        1 + parts.into_iter().map(depth).max().unwrap_or(0)
-    }
+    let mut most = 0;
+    each_part(value, &mut |part| most = most.max(depth(part)));
+    1 + most
+}
+
+/// Whether it is a raster or one lies in it.
+pub(crate) fn holds_a_raster(value: &Value) -> bool {
+    let mut holds = matches!(value, Value::Raster { .. });
+    each_part(value, &mut |part| holds |= holds_a_raster(part));
+    holds
+}
+
+/// Shows each value that lies in this one, not what lies in those.
+fn each_part<'v>(value: &'v Value, see: &mut dyn FnMut(&'v Value)) {
     match value {
         Value::List(values)
         | Value::Vector(values)
@@ -280,16 +308,19 @@ pub(crate) fn depth(value: &Value) -> usize {
         }
         | Value::Case {
             payload: values, ..
-        } => around(values),
+        } => values.iter().for_each(see),
         Value::Record { fields, .. } | Value::Layers(fields) => {
-            around(fields.iter().map(|(_, value)| value))
+            fields.iter().for_each(|(_, value)| see(value));
         }
-        Value::Pair(parts) => around(&parts[..]),
-        Value::Pool { places, .. } => around(places.iter().flatten()),
-        Value::Map(entries) => around(entries.iter().flat_map(|(key, value)| [key, value])),
-        Value::ToWrite { content, .. } => around([&**content]),
+        Value::Pair(parts) => parts.iter().for_each(see),
+        Value::Pool { places, .. } => places.iter().flatten().for_each(see),
+        Value::Map(entries) => entries.iter().for_each(|(key, value)| {
+            see(key);
+            see(value);
+        }),
+        Value::ToWrite { content, .. } => see(content),
         // What they hold cannot hold one of them.
-        Value::Raster { .. } | Value::Audio(_) => 1,
+        Value::Raster { .. } | Value::Audio(_) => {}
         Value::Int(_)
         | Value::Float(_)
         | Value::Bool(_)
@@ -301,7 +332,30 @@ pub(crate) fn depth(value: &Value) -> usize {
         | Value::Civil(..)
         | Value::Id(_)
         | Value::Size(_)
-        | Value::Medium(_) => 1,
+        | Value::Medium(_) => {}
+    }
+}
+
+/// How many numbers of a picture take no more room than one value.
+const NUMBERS_IN_A_VALUE: usize = 12;
+const _: () = assert!(NUMBERS_IN_A_VALUE * size_of::<f32>() <= size_of::<Value>());
+
+/// How much a message with this value takes of what a run holds at most: as much as the value holds, and for a picture
+/// as many values as have room where its numbers lie.
+pub(crate) fn load(value: &Value) -> usize {
+    match value {
+        Value::Raster { texels, .. } => 1 + room(texels),
+        _ => size(value),
+    }
+}
+
+fn room(texels: &Texels) -> usize {
+    match texels {
+        Texels::Int(of) => of.len().div_ceil(NUMBERS_IN_A_VALUE),
+        Texels::Float(of) => of.len().div_ceil(NUMBERS_IN_A_VALUE),
+        Texels::Bool(of) => of.len().div_ceil(NUMBERS_IN_A_VALUE),
+        Texels::Vector(parts) => parts.iter().map(room).sum(),
+        Texels::Others(values) => values.iter().map(size).sum(),
     }
 }
 
@@ -320,13 +374,8 @@ pub(crate) fn size(value: &Value) -> usize {
         Value::Record { fields, .. } => 1 + fields.iter().map(|(_, of)| size(of)).sum::<usize>(),
         Value::Events(events) => 1 + events.values.iter().map(size).sum::<usize>(),
         Value::Audio(voices) => 1 + voices.len(),
-        Value::ToWrite { name, content } => {
-            let texels = match &**content {
-                Value::Raster { size, .. } => size.iter().map(|&side| side as usize).product(),
-                content => size(content),
-            };
-            1 + name.len() + texels
-        }
+        Value::ToWrite { name, content } => 1 + name.len() + size(content),
+        Value::Raster { size, .. } => size.iter().map(|&side| side as usize).product(),
         Value::OscMessage { address, arguments } => {
             1 + address.len() + arguments.iter().map(size).sum::<usize>()
         }

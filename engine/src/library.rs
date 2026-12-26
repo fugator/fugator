@@ -520,11 +520,24 @@ pub(crate) enum Generic {
     /// `(Some x)` and `(None)`, the cases of `(Option T)` (LIB-44).
     Some,
     None,
-    /// `(or-else o x)` (LIB-45).
+    /// `(Ok v)` and `(Err e)`, the cases of `(Result T E)` (FAIL-27).
+    Ok,
+    Err,
+    /// `(raise e)` (FAIL-14).
+    Raise,
+    /// `(or-else o x)`, over an `Option` or a `Result` (LIB-45, FAIL-31).
     OrElse,
+    /// `(and-then r f)`, over an `Option` or a `Result` (FAIL-32).
+    AndThen,
+    /// `(oks xs)` (FAIL-30).
+    Oks,
     /// `(first xs)` and `(last xs)` (LIB-46).
     First,
     Last,
+    /// `(first! xs)`, `(last! xs)` and `(get! m k)` (FAIL-33).
+    FirstOrFail,
+    LastOrFail,
+    GetOrFail,
     /// `(remove-where xs p)` (LIB-47).
     RemoveWhere,
     /// `(update-where xs p f)` (LIB-48).
@@ -581,15 +594,36 @@ pub(crate) enum Generic {
 pub(crate) const SOME: usize = 0;
 pub(crate) const NONE: usize = 1;
 
+/// The number of the case `Ok` of a `Result`, and that of `Err`.
+pub(crate) const OK: usize = 0;
+pub(crate) const ERR: usize = 1;
+
+/// An enum that is built in, of which only the cases are the same for every type in it (LIB-44, FAIL-27).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum BuiltIn {
+    /// `(Option T)`
+    Option,
+    /// `(Result T E)`
+    Result,
+}
+
 impl Generic {
     /// What this name calls, where nothing of the program hides it.
     pub(crate) fn of(name: &str) -> Option<Generic> {
         Some(match name {
             "Some" => Generic::Some,
             "None" => Generic::None,
+            "Ok" => Generic::Ok,
+            "Err" => Generic::Err,
+            "raise" => Generic::Raise,
             "or-else" => Generic::OrElse,
+            "and-then" => Generic::AndThen,
+            "oks" => Generic::Oks,
             "first" => Generic::First,
             "last" => Generic::Last,
+            "first!" => Generic::FirstOrFail,
+            "last!" => Generic::LastOrFail,
+            "get!" => Generic::GetOrFail,
             "remove-where" => Generic::RemoveWhere,
             "update-where" => Generic::UpdateWhere,
             "flatten" => Generic::Flatten,
@@ -623,12 +657,36 @@ impl Generic {
         })
     }
 
-    /// The number of the case that it builds.
-    pub(crate) fn case(self) -> Option<usize> {
+    /// The enum of the case that it builds, and the number of that.
+    pub(crate) fn case(self) -> Option<(BuiltIn, usize)> {
+        Some(match self {
+            Generic::Some => (BuiltIn::Option, SOME),
+            Generic::None => (BuiltIn::Option, NONE),
+            Generic::Ok => (BuiltIn::Result, OK),
+            Generic::Err => (BuiltIn::Result, ERR),
+            _ => return None,
+        })
+    }
+
+    /// The name of the operator, where it can fail at its arguments (FAIL-36); that is what its error says (FAIL-18).
+    pub(crate) fn that_fails(self) -> Option<&'static str> {
+        Some(match self {
+            Generic::FirstOrFail => "first!",
+            Generic::LastOrFail => "last!",
+            Generic::GetOrFail => "get!",
+            Generic::AtOrFail => "at!",
+            _ => return None,
+        })
+    }
+
+    /// The name that gives an `Option` where this one gives what is in it, or fails (FAIL-33, DATA-30).
+    pub(crate) fn that_never_fails(self) -> Generic {
         match self {
-            Generic::Some => Some(SOME),
-            Generic::None => Some(NONE),
-            _ => None,
+            Generic::FirstOrFail => Generic::First,
+            Generic::LastOrFail => Generic::Last,
+            Generic::GetOrFail => Generic::Get,
+            Generic::AtOrFail => Generic::At(None),
+            other => other,
         }
     }
 
@@ -637,8 +695,14 @@ impl Generic {
         match self {
             Generic::None => 0,
             Generic::Some
+            | Generic::Ok
+            | Generic::Err
+            | Generic::Raise
+            | Generic::Oks
             | Generic::First
             | Generic::Last
+            | Generic::FirstOrFail
+            | Generic::LastOrFail
             | Generic::Flatten
             | Generic::DropLast
             | Generic::Entries
@@ -652,6 +716,8 @@ impl Generic {
             | Generic::Distinct
             | Generic::IsNone => 1,
             Generic::OrElse
+            | Generic::AndThen
+            | Generic::GetOrFail
             | Generic::RemoveWhere
             | Generic::Take
             | Generic::TakeLast
@@ -691,6 +757,7 @@ impl Generic {
             self,
             Generic::Pair
                 | Generic::Get
+                | Generic::GetOrFail
                 | Generic::Entries
                 | Generic::Keys
                 | Generic::Values
@@ -708,12 +775,19 @@ impl Generic {
             || self.makes_a_collection()
             || matches!(
                 self,
-                Generic::At(_) | Generic::AtOrFail | Generic::Contains | Generic::IsNone
+                Generic::At(_)
+                    | Generic::AtOrFail
+                    | Generic::FirstOrFail
+                    | Generic::LastOrFail
+                    | Generic::Contains
+                    | Generic::IsNone
+                    | Generic::Oks
             );
         let begins_with_a_list = !matches!(
             self,
             Generic::Pair
                 | Generic::Get
+                | Generic::GetOrFail
                 | Generic::Entries
                 | Generic::Keys
                 | Generic::Values
@@ -761,6 +835,7 @@ impl Generic {
                     | Generic::Points
                     | Generic::LengthOf
                     | Generic::Contains
+                    | Generic::Oks
             )
     }
 
@@ -787,24 +862,86 @@ pub(crate) fn names_of_a_weekday() -> Names {
     }
 }
 
-/// The record in which a tracker tells of one person (TRACK-02).
-pub(crate) const BODY: &str = "Body";
+/// The cases of `NoteEvent`, in the order of their numbers (DEVICE-38).
+const NOTES: [&str; 2] = ["NoteOn", "NoteOff"];
 
-/// The names that its values are held with.
-pub(crate) fn names_of_a_body() -> Names {
-    let fields = ["id", "pos", "head", "hand-left", "hand-right"];
-    Names {
-        name: BODY.to_string(),
-        parts: fields.map(String::from).to_vec(),
-        of: Of::Named,
+/// The number of the case of `NoteEvent` that has this name.
+pub(crate) fn case_of_a_note(name: &str) -> Option<usize> {
+    NOTES.iter().position(|case| *case == name)
+}
+
+/// A type of the module `input` of the library, for what a device tells of or takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Input {
+    /// A key of a piano that goes down or up (DEVICE-38).
+    NoteEvent,
+    /// A knob at another place (DEVICE-39).
+    ControlChange,
+    /// A finger (DEVICE-39).
+    TouchPoint,
+    /// A person that a tracker sees (TRACK-02).
+    Body,
+}
+
+impl Input {
+    /// All of them, in the order of their numbers.
+    pub(crate) const ALL: [Input; 4] = [
+        Input::NoteEvent,
+        Input::ControlChange,
+        Input::TouchPoint,
+        Input::Body,
+    ];
+
+    /// The one of this name.
+    pub(crate) fn named(name: &str) -> Option<Input> {
+        Self::ALL.into_iter().find(|of| of.name() == name)
+    }
+
+    /// The record of this name.
+    pub(crate) fn record(name: &str) -> Option<Input> {
+        Self::named(name).filter(|&of| of != Input::NoteEvent)
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Input::NoteEvent => "NoteEvent",
+            Input::ControlChange => "ControlChange",
+            Input::TouchPoint => "TouchPoint",
+            Input::Body => "Body",
+        }
+    }
+
+    /// The names that its values are held with.
+    pub(crate) fn names(self) -> Names {
+        let parts: &[&str] = match self {
+            Input::NoteEvent => &NOTES,
+            Input::ControlChange => &["number", "value"],
+            Input::TouchPoint => &["id", "pos"],
+            Input::Body => &["id", "pos", "head", "hand-left", "hand-right"],
+        };
+        names_of(self.name(), parts)
     }
 }
 
 /// The names that the values of an `Option` are held with, the cases in the order of their numbers.
 pub(crate) fn names_of_an_option() -> Names {
+    names_of("Option", &["Some", "None"])
+}
+
+/// The same of a `Result`.
+pub(crate) fn names_of_a_result() -> Names {
+    names_of("Result", &["Ok", "Err"])
+}
+
+/// The names that an `Error` is held with (FAIL-17).
+pub(crate) fn names_of_an_error() -> Names {
+    names_of("Error", &["text", "unfinished"])
+}
+
+fn names_of(name: &str, parts: &[&str]) -> Names {
     Names {
-        name: "Option".to_string(),
-        parts: vec!["Some".to_string(), "None".to_string()],
+        name: name.to_string(),
+        parts: parts.iter().map(ToString::to_string).collect(),
         of: Of::Named,
     }
 }

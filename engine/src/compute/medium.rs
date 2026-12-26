@@ -370,6 +370,22 @@ impl<'t> Walk<'t, '_, '_> {
         Ok(raster)
     }
 
+    /// The transparent picture of this size of a camera that has brought none yet (DEVICE-37).
+    pub(super) fn no_picture(&self, of: usize, size: [u32; 2]) -> Result<Raster, &'static str> {
+        let onto = Onto {
+            size,
+            fit: Fit::default(),
+        };
+        self.picture(
+            of,
+            ToShow {
+                picture: None,
+                is_missing: false,
+                onto: Ok(onto),
+            },
+        )
+    }
+
     /// What a `Folder` is to write (FILE-88).
     pub(super) fn compute_to_write(
         &mut self,
