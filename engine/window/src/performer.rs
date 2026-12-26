@@ -92,10 +92,12 @@ pub struct Performer {
 
 impl Performer {
     /// Reads the program and lets it perform with these parts of the engine. Each time there is something new, it
-    /// wakes the window. The error says why there is nothing to perform.
+    /// wakes the window. The error says why there is nothing to perform. The light of the program before goes on until the
+    /// show begins, and that of this one after it has ended.
     pub fn of(
         call: &Call,
         parts: Parts,
+        lighting: &Lighting,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Performer, String> {
         let device = parts.device.map(|opens| opens()).transpose()?;
@@ -117,6 +119,7 @@ impl Performer {
         let stage = Stage {
             call: call.clone(),
             parts,
+            lighting: lighting.clone(),
             lines: lines_in,
             changes: changes_in,
             keyboard: keyboard.clone(),
@@ -205,6 +208,7 @@ const PATIENCE: Duration = Duration::from_millis(50);
 struct Stage {
     call: Call,
     parts: Parts,
+    lighting: Lighting,
     lines: Receiver<Result<String, String>>,
     changes: Receiver<Changed>,
     keyboard: Keyboard,
@@ -218,8 +222,6 @@ struct Stage {
 
 impl Stage {
     fn performs(&self, mut project: Project, mut first: Option<Opened>) {
-        // Where a performance ends, its light goes on.
-        let lighting = Lighting::default();
         loop {
             project = project.with_media(self.parts.media.map(|media| media()));
             project = project.with_mode(self.call.mode);
@@ -228,7 +230,7 @@ impl Stage {
             self.begins_anew.store(false, Ordering::Relaxed);
             self.tell(News::Begins(project.clone()));
             project = project.with_keyboard(Some(self.keyboard.clone()));
-            project = project.with_lighting(Some(lighting.clone()));
+            project = project.with_lighting(Some(self.lighting.clone()));
             // Whatever breaks down in the engine, the window stays, and the program can begin anew.
             let performance = AssertUnwindSafe(|| {
                 // The device of the performance before may be lost, so each one after the first opens its own.
@@ -332,7 +334,8 @@ impl Stage {
         )
     }
 
-    /// This program performs from now on, or this version of it. What its outputs fall back to is read beside its ticks.
+    /// This program performs from now on, or this version of it. What its outputs fall back to is read beside its ticks, and
+    /// anew where one of the files changes (FILE-66).
     fn has(&self, project: &Project) {
         let Some(version) = held(&self.wall).is_for_another() else {
             return;
@@ -342,10 +345,22 @@ impl Stage {
             .with_media(self.parts.media.map(|media| media()));
         let size = self.call.size;
         let (wall, wake) = (Arc::clone(&self.wall), Arc::clone(&self.wake));
+        let is_over = Arc::clone(&self.is_over);
         std::thread::spawn(move || {
-            if let Some(outputs) = Outputs::of(&project, size) {
-                held(&wall).has(version, outputs);
-                wake();
+            let Some(mut outputs) = Outputs::of(&project, size) else {
+                return;
+            };
+            held(&wall).has(version, &outputs);
+            wake();
+            while outputs.may_change() && !is_over.load(Ordering::Relaxed) {
+                std::thread::sleep(PATIENCE);
+                if !held(&wall).is_at(version) {
+                    return;
+                }
+                if outputs.change() {
+                    held(&wall).has(version, &outputs);
+                    wake();
+                }
             }
         });
     }

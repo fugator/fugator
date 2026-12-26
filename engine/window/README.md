@@ -79,10 +79,13 @@ someone works on the program. With `--mode rehearsal`, `show` or `installation` 
 and in an installation without one after 30 seconds to black. From one step to the next it fades for half a second, and
 back as long as it was without a picture, at most half a second; after a single tick without one nothing is to be seen
 of that. A picture that is late counts the same (FALLBACK-04), so those of a program that gives fewer than 30 a second
-fade into each other (#895). That goes for `main` of a program without a `Venue`, too. The pictures of the files are
-read when the show begins and with each new version, beside its ticks; the chain of a version counts once they are there,
-and one that does not perform changes nothing. When the show of another program begins, the wall fades to black, until
-that one gives a picture (FALLBACK-05). The lamps go on as well, in every mode (`../src/lighting.rs`).
+fade into each other (#895). Where a chain does not begin with `:last-frame`, a picture is seen for its tick and one more,
+so that the wall does not flicker where the next one comes a little late (#895). That goes for `main` of a program without
+a `Venue`, too. The pictures of the files are read when the show begins and with each new version, beside its ticks, and in
+a rehearsal also when a file changes (FILE-66); the chain of a version counts once they are there, and one that does not
+perform changes nothing. When the show of a program begins anew, or that of another one in its place, the wall fades to
+black, until that one gives a picture (FALLBACK-05). A program that is chosen on the page begins on a black wall. The lamps
+go on as well, in every mode, and also while one sees that page (`../src/lighting.rs`).
 
 While someone works on a program, the value of one that gives no picture stands there, also where the version before was a
 picture.

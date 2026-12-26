@@ -183,8 +183,11 @@ program writes them, unlike a `Pose`: two of them compare only with a `derive` (
 The picture of a `Camera` is the only raster that comes from outside. Until the first one it is transparent, and it is
 always as large as `:size` says (DEVICE-35, DEVICE-37): the engine takes no line with a picture of another size, nor a
 swap that changes the `:size` of a camera whose picture stands. There the model goes on with the other size (`fault of
-the model`, #876). A run keeps pictures of up to 1920 × 1080 if one comes for each tick of `main`; larger ones are `more
-messages than the engine keeps` until the engine opens a camera itself (#883).
+the model`, #876). A reader may name another picture behind `:init`, of any size: with one that the text does not show to
+be as large as `:size` says, the sizes count as unknown. A picture takes the room of its numbers, one of 1920 × 1080 a
+sixth of all that a run keeps, and it waits for every island. So one of this size may come for each tick of `main` where
+no island is slower; in `play` a second one for the same tick of `show` and a larger one do not come in (`more messages
+than the engine keeps`), until the engine opens a camera itself (#883).
 
 **Files.** `Image`, `Images`, `Video`, `Sound` and `File` are devices whose hidden output is what stands in the
 file (`src/medium.rs`, `src/scope/file.rs`): it comes in at `show` like a message, so a recording holds it
@@ -540,7 +543,7 @@ A short program can ask for more than any computer does, so there are limits (AD
 | `larger values than the engine counts` | a value made of more than 65 536 plain ones, or with values in one another more than 512 deep; a tick that makes or compares values of more than 4 194 304 parts together |
 | `more steps than the engine counts` | more than 4 294 967 296 steps in a tick |
 | `larger sizes than the engine counts` | a side beyond what 32 bits hold, a raster of more than 33 554 432 texels, or rasters of more than 134 217 728 in a tick, where one with more than the four numbers of a colour counts for as many as they fill |
-| `more messages than the engine keeps` | more than 1 048 576 messages on their way, or messages that hold more than 4 194 304 plain values together |
+| `more messages than the engine keeps` | more than 1 048 576 messages on their way, or messages that hold more than 4 194 304 plain values together; twelve numbers of a picture count as one |
 | `more events than an Int counts`, `later events than the engine counts`, `longer times than the engine counts`, `faster clocks than the engine counts` | numbers of events, offsets, times and clocks beyond what the engine holds |
 | `larger types than the engine counts` | types that hold one another more than 64 deep, one that the text writes in a signature, a field or a case more than 8 deep, or the type of a cell that a swap compares more than 16 deep or of more than 256 parts; one of more than 16 deep where a value is shown, sent or compared that holds one of the GPU; more steps through the types of a program than 16 777 216 |
 | `more findings than the engine counts` | more than 10 000 findings on state (PURE-09) or bodies that the GPU bodies reach (GPU-25), more than 65 536 calls to follow to the types with which methods are called (IFACE-11), or more than 200 methods each in the body of the one before (INCR-18) |
@@ -960,10 +963,11 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   the chain only later. Light goes out then as before, and the devices of Art-Net are asked as before. When the program
   ends, by itself or because the engine stops, `play` ends too, and sends nothing any more: a receiver of sACN hears
   that, but one of Art-Net leaves every channel where it stood, also a fog machine at 255 (#895). In the window the light
-  goes on after the end of a program, until the show of another one begins, whose lamps are dark before it gives them
-  something (DEVICE-88), or until the window is closed (`src/lighting.rs`).
-- The value behind `(value x)` is computed when a version comes, once. What a lamp shines where that hangs on a hole or
-  is not finite no rule says, and neither whether a chain that does not begin with `:hold` lets a value of the program be
+  goes on after the end of a program, also on the page where one chooses the next, until the show of another one begins,
+  whose lamps are dark before it gives them something (DEVICE-88), or until the window is closed (`src/lighting.rs`). A
+  device that the next program, or the next version, does not have gets nothing more from then on.
+- The value behind `(value x)` is computed when a version comes, once, unless it stands behind a step without an end and
+  never shines. What a lamp shines where that hangs on a hole or is not finite no rule says, and neither whether a chain that does not begin with `:hold` lets a value of the program be
   seen at all (#895): there the engine stops before the first tick, for `holes`, `non-finite` or `a lamp that does not
   hold first`, and at a swap the version before plays on.
 - A device that cannot be opened, as another program has its port or the network is not there, is gone for the

@@ -15,6 +15,7 @@ use crate::port::{Entry, Outside, Owner};
 use crate::read::Tree;
 use crate::scope::{Declared, Dimensions, Role, Scoped};
 use crate::time;
+use crate::unicode;
 
 /// The outputs of a device that no program reads by name, as it holds no colon: whether it is there
 /// (DEVICE-51), that it delivered something, with whether that was an event (DEVICE-46), and what stands in the
@@ -162,6 +163,11 @@ pub(crate) fn size_of_the_picture(tree: &Tree<'_>, written: Option<usize>) -> Op
     let Some(written) = written else {
         return Some(OF_A_PICTURE);
     };
+    in_digits(tree, tree.square(written)?)
+}
+
+/// Width and height, where both stand there in digits and neither is zero.
+fn in_digits(tree: &Tree<'_>, sides: &[usize]) -> Option<[u32; 2]> {
     let side = |node: usize| {
         let text = tree.leaf(node)?;
         let is_a_number = text.bytes().all(|digit| digit.is_ascii_digit());
@@ -169,7 +175,7 @@ pub(crate) fn size_of_the_picture(tree: &Tree<'_>, written: Option<usize>) -> Op
         let side = is_a_number.then(|| text.parse().unwrap_or(u32::MAX))?;
         (side > 0).then_some(side)
     };
-    match *tree.square(written)? {
+    match *sides {
         [width, height] => Some([side(width)?, side(height)?]),
         _ => None,
     }
@@ -180,7 +186,7 @@ pub(crate) fn is_in_any_digits(tree: &Tree<'_>, written: Option<usize>) -> bool 
     let sides = written.and_then(|written| tree.square(written));
     let is_a_digit = |node: &usize| {
         let text = tree.leaf(*node);
-        text.is_some_and(|text| text.chars().all(char::is_numeric))
+        text.is_some_and(|text| text.chars().all(unicode::is_digit))
     };
     sides.is_some_and(|sides| {
         let is_plain = |&side: &usize| tree.text(side).is_ascii();
@@ -743,13 +749,29 @@ pub(crate) fn stay([old, new]: [Side<'_>; 2]) -> Result<Vec<Option<usize>>, &'st
 }
 
 impl Scoped {
-    /// How large the picture of the camera is that this place reads (DEVICE-35), if it reads one.
-    pub(crate) fn picture_read(&self, node: usize) -> Option<[u32; 2]> {
+    /// How large the picture of the camera is that this place reads (DEVICE-35), if it reads one. A picture behind `:init`
+    /// stands there until the first one comes (DEVICE-37): where the text does not show that it is as large, there is none.
+    pub(crate) fn picture_read(&self, tree: &Tree<'_>, node: usize) -> Option<[u32; 2]> {
         let Role::Read(read) = self.roles[node] else {
             return None;
         };
-        match self.outside.outputs[self.outside.reads[read].output?].before {
-            Some(Before::NoPicture(size)) => Some(size),
+        let read = &self.outside.reads[read];
+        let Some(Before::NoPicture(size)) = self.outside.outputs[read.output?].before else {
+            return None;
+        };
+        let is_as_large = |init| self.size_in_the_text(tree, init) == Some(size);
+        read.init.is_none_or(is_as_large).then_some(size)
+    }
+
+    /// The width and height of the raster that this expression gives, where a `generate` or a `fill` has both in digits.
+    fn size_in_the_text(&self, tree: &Tree<'_>, node: usize) -> Option<[u32; 2]> {
+        let (Role::Generate { size, .. } | Role::Fill { size, .. }) =
+            self.roles[self.behind_names(node)]
+        else {
+            return None;
+        };
+        match self.roles[self.behind_names(size)] {
+            Role::Sides(ref sides) => in_digits(tree, sides),
             _ => None,
         }
     }

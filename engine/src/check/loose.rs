@@ -305,6 +305,10 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
                 }
                 [] => self.only_there(node, given),
             },
+            // How large it is the text says, and it does not change (DEVICE-35).
+            _ if !self.as_the_model && scoped.picture_read(tree, node).is_some() => {
+                Shown::Text(tree.text(node), Vec::new())
+            }
             _ => match self.checker.lifted_there(node).first() {
                 Some(&first) if self.checker.lifts.contains(&node) => {
                     self.shown(first, given, seen)
@@ -323,8 +327,6 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
                             }
                         } else if self.as_the_model {
                             // What it gives is what is written, whatever that reads.
-                        } else if k == node && scoped.picture_read(k).is_some() {
-                            // How large it is the text says, and it does not change (DEVICE-35).
                         } else if is_unsaid(role) {
                             names.push(Shown::Unsaid);
                         } else if builds_a_value(role) {

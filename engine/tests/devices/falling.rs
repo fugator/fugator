@@ -275,6 +275,23 @@ fn a_lamp_of_which_no_rule_says_what_it_shows_ends_the_run() {
     }
 }
 
+/// FALLBACK-03: without a time a step has no end, so what stands behind it never shines, and nobody has to know what it
+/// is.
+#[test]
+fn what_never_shines_ends_no_run() {
+    let _light = port_for_light(5568);
+    for chain in [
+        "[:hold (value (/ 1.0 0.0))]",
+        "[:hold 2.0 (value 0.5) (value (/ 1.0 0.0))]",
+    ] {
+        let lamps = "(DmxOut s :universe 9 :address \"127.0.0.1\" :in ";
+        let of = format!("{lamps}[(a Float :at 1 :fallback {chain})])\n1");
+        let told = performed(&of, 3, Vec::new(), |_| {});
+        assert!(!told.iter().any(|of| matches!(of, Told::Stops(_))));
+        assert!(told.iter().any(|of| matches!(of, Told::Tick { .. })));
+    }
+}
+
 /// In a window the light goes on where the program has ended, until another one performs; and only then, or when the
 /// window closes, it hears that no more comes.
 #[test]
