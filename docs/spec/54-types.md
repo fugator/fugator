@@ -1053,6 +1053,7 @@ def settle(t):
         todo.remove(b)
         meet(b, t)
         waiting(t)
+    waiting(t)                                            # a program without a name, too
     for check in t.at_end:
         check()
         waiting(t)
