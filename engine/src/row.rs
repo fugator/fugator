@@ -80,8 +80,8 @@ fn take<T>(left: &mut Left<T>, many: usize) -> Option<Vec<T>> {
 }
 
 /// The system gives memory for so many values, so as much of what is left goes back, first of the same kind of
-/// number. In this way rows, with what is left of them, hold no more than they once held together: each round of a
-/// loop may make a list that is a little longer.
+/// number. In this way long rows, with what is left of them, hold no more than they once held together: each round of
+/// a loop may make a list that is a little longer.
 fn make_room<T: InRows>(many: usize) {
     let mut bytes = give_back::<T>(many * size_of::<T>());
     for give_back in [give_back::<i32>, give_back::<f32>, give_back::<bool>] {
