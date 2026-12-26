@@ -128,7 +128,13 @@ def differs(first, second):
     kinds = {n.path: kind(v) for n, v in second.literals}
     return ([f'{code} in Zeile {line}' for code, line in first.found.keys() ^ second.found.keys()]
             + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if kind(v) != kinds[n.path]]
+            + [f'der for-each in Zeile {n.line}' for n in first.facts.notes.get('for-eachs', []) if gives_unit(n, first) != gives_unit(n, second)]
             + cases_apart(first, second) + [stop for stop in second.facts.undetermined if stop not in first.facts.undetermined])
+
+
+def gives_unit(node, t):
+    """Has this expression the type Unit, as a for-each over effects has (EFFECT-05)?"""
+    return resolved(t.types.get(node.path, ANY)) == UNIT_TYPE
 
 
 def cases_apart(first, second):
@@ -162,6 +168,19 @@ Mit `:read :all` hat jedes Event diesen Typ, und ein Event eines Triggers ist `(
 ```fuga clean open=signatures
 (Trigger los)
 (for-each [e (port show los)] (+ e 1))
+```
+
+Gibt der Körper das Event weiter, hat er den Typ `Unit`, und der `for-each` hat ihn auch ([[EFFECT-05]]). Das sieht der Prüfer ohne den Typ des Events nicht; mit `1` ändert der Typ nichts:
+
+```fuga clean open=signatures
+(Trigger los)
+(for-each [e (port show los)] e)
+```
+
+```fuga clean value=[],[1]
+(Trigger los)
+(for-each [e (port show los)] 1)
+;; @ 1 los
 ```
 
 Ein Eingang nennt den Typ selbst ([[PORT-42]]), und ein Control hat ihn ([[SRC-25]]); neben ihnen ist nichts offen:
@@ -1003,7 +1022,12 @@ def events_in_every_when(facts):
             leave_open(facts, 'signatures', f'ob der Körper des every-when in Zeile {w.line} Events liest')
 ```
 
-Über Events ist jeder solche Zustand ein Fehler ([[EACH-31]], [[EACH-32]]), auch mit `:key`. Ob eine Sammlung Events sind, sagt der Text, wo der Prüfer ihm folgen kann: an einem Leser, am Namen eines Eingangs oder eines `let`, an den Zweigen eines `if` oder `match`, am letzten Ausdruck eines `let` und an der Sammlung eines `for-each` ([[EACH-03]]). An allem anderen, auch an einem Feld, sagt es der Typ ([[54-types]]), und wo der Prüfer ihn nicht kennt, hält das Modell an (Kasten `signatures` in [[20-expressions]]). Eine falsch geschriebene Form sagt es nicht und gibt keinen Befund ([[FIND-12]]). Eine Lücke bleibt: Den Typ von `merge` kennt der Prüfer nicht, und der Typ eines `for-each` darüber sagt `List`. Reicht erst ein Aufruf solche Events weiter, wie `(f)` mit `(fn [] (for-each [y (merge (port takt e) (port takt e))] 1))` hinter `f`, rechnet das Modell den Zustand, statt ihn zu melden. Mehrere Zustände in einer Zeile sind für jede der zwei Regeln ein Befund.
+Über Events ist jeder solche Zustand ein Fehler ([[EACH-31]], [[EACH-32]]), auch mit `:key`. Ob eine Sammlung Events sind, sagt der Text, wo der Prüfer ihm folgen kann: an einem Leser, am Namen eines Eingangs oder eines `let`, an den Zweigen eines `if` oder `match`, am letzten Ausdruck eines `let` und an der Sammlung eines `for-each` ([[EACH-03]]). An allem anderen, auch an einem Feld, sagt es der Typ ([[54-types]]), und wo der Prüfer ihn nicht kennt, hält das Modell an (Kasten `signatures` in [[20-expressions]]). Eine falsch geschriebene Form sagt es nicht und gibt keinen Befund ([[FIND-12]]). Ebenso hält es an, wo daran hängt, ob daneben eine zweite Sammlung stehen darf ([[COLL-21]]). Eine Lücke bleibt: Den Typ von `merge` kennt der Prüfer nicht, und der Typ eines `for-each` darüber sagt `List`. Reicht erst ein Aufruf solche Events weiter, wie `(f)` mit `(fn [] (for-each [y (merge (port takt e) (port takt e))] 1))` hinter `f`, rechnet das Modell den Zustand, statt ihn zu melden. Mehrere Zustände in einer Zeile sind für jede der zwei Regeln ein Befund.
+
+```fuga clean open=signatures
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(for-each [x (merge (port takt e)) y [1 2]] (+ x y))
+```
 
 ```python
 def shows_events(node, facts, seen=()):

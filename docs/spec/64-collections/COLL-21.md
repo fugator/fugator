@@ -105,6 +105,8 @@ def pool_beside(facts):
                 yield Finding('E-SAMMLUNG-05', line_beside(node, events, lambda beside: len(beside) > 1 and any(beside), facts),
                               'neben Events steht eine zweite Sammlung; ein for-each geht über Events allein')
                 continue
+            if None in events:
+                leave_open(facts, 'signatures', f'ob eine der Sammlungen des for-each in Zeile {node.line} Events sind')
             line = len(kinds) > 1 and line_beside(node, known(node, kinds, facts), pool_and_list, facts)
             if line:
                 yield Finding('E-SAMMLUNG-05', line, 'neben einem Pool steht eine Liste oder Seq; :index oder (prev p.feld start) statt dessen')
