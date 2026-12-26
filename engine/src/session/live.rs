@@ -8,8 +8,9 @@ use crate::device::{self, Declaration, Ports, Shows};
 use crate::dmx::Levels;
 use crate::island::Clock;
 use crate::kernel::By;
+use crate::medium::Look;
 use crate::play::{self, Change, Host, Incoming, Peripheral, Sent, Unreadable};
-use crate::scope::Declared;
+use crate::scope::{Declared, Role};
 use crate::source::Show;
 use crate::{Finding, Outcome, Stopped};
 
@@ -191,6 +192,9 @@ pub(crate) fn play<'v>(
         let mut asked: Vec<_> = session.post.asked.get_mut().drain().collect();
         asked.sort_unstable();
         host.uses(asked.iter().map(|&of| devices[of].name.as_str()).collect());
+        for (of, late) in session.post.stands.get_mut().told() {
+            host.lacks(k, &format!("{} {}", devices[of].name, late.line()));
+        }
         host.shines(&session.lights(&version, end - 1));
         let Out { told, heard } = out.unwrap_or_default();
         for (output, tick) in heard {
@@ -242,7 +246,18 @@ impl Version<'_> {
             Declared::Named(record) => Some(self.scoped.types[record].names.parts.clone()),
             _ => None,
         });
+        let is_without_a_time = |role: &Role| match role {
+            Role::Look {
+                look: Look::Texture,
+                of: Some(source),
+                args,
+                on: None,
+                ..
+            } => args.is_empty() && self.scoped.outside.sources.devices[*source].node == of.node,
+            _ => false,
+        };
         Peripheral {
+            goes_by_the_clock: self.scoped.roles.iter().any(is_without_a_time),
             name: of.name.clone(),
             kind: of.kind.name,
             options: of.opening(&self.tree),

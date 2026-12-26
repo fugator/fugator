@@ -30,8 +30,7 @@ struct Run {
     voice: u64,
     /// The film or the sound.
     name: String,
-    /// Which `audio` gives it; none where another version of the program gave it, whose nodes had other numbers.
-    call: Option<Vec<Step>>,
+    given: Given,
     /// When its last tick lay, and which time the program named in it.
     at: i128,
     time: i128,
@@ -39,6 +38,17 @@ struct Run {
     place: i128,
     /// How loud it was in the tick before, and is in this one.
     factor: [f32; 2],
+}
+
+/// Who gives a voice to its output, and so with what it goes on in the next tick there.
+#[derive(Clone, Debug, PartialEq)]
+enum Given {
+    /// This `audio` of the program (FILE-96).
+    By(Vec<Step>),
+    /// Another version of it, before a swap: whichever `audio` gives the same source there next (MEDIA-01).
+    Before,
+    /// Another version, which had another file under this name: it ends.
+    Elsewhere,
 }
 
 impl Sounds {
@@ -115,16 +125,17 @@ impl Sounds {
     }
 
     /// The voices of an output in the next tick. The n-th that the same `audio` gives goes on with the n-th that it gave
-    /// before (FILE-96).
+    /// before (FILE-96), and behind a swap the n-th of a source with the n-th of it (MEDIA-01).
     fn go_on(&mut self, before: Vec<Run>, at: i128, voices: &[Voice]) -> Vec<Run> {
         let mut before: Vec<Option<Run>> = before.into_iter().map(Some).collect();
         // Mostly they come in the same order again.
         let mut next = 0;
         let mut goes_on = |voice: &Voice| {
             let is_it = |run: &Option<Run>| {
-                run.as_ref().is_some_and(|run| match &run.call {
-                    Some(call) => *call == voice.call,
-                    None => run.name == voice.name,
+                run.as_ref().is_some_and(|run| match &run.given {
+                    Given::By(call) => *call == voice.call,
+                    Given::Before => run.name == voice.name,
+                    Given::Elsewhere => false,
                 })
             };
             let first = before.iter().position(|run| run.is_some());
@@ -148,11 +159,14 @@ impl Sounds {
         runs
     }
 
-    /// The same voices for another version of the program.
-    pub(crate) fn of_another_version(&self) -> Sounds {
+    /// The same voices for another version of the program, in which the sources of these names are the same ones.
+    pub(crate) fn of_another_version(&self, stay: &[&str]) -> Sounds {
         let mut sounds = self.clone();
         for run in sounds.outputs.values_mut().flatten() {
-            run.call = None;
+            run.given = match stay.contains(&run.name.as_str()) && run.given != Given::Elsewhere {
+                true => Given::Before,
+                false => Given::Elsewhere,
+            };
         }
         sounds
     }
@@ -164,7 +178,7 @@ impl Run {
         Run {
             voice,
             name: of.name.clone(),
-            call: Some(of.call.clone()),
+            given: Given::By(of.call.clone()),
             at,
             time: of.time,
             does: Does::Waits,
@@ -186,7 +200,7 @@ impl Run {
             (Does::Jumps, of.time)
         };
         Run {
-            call: Some(of.call.clone()),
+            given: Given::By(of.call.clone()),
             name: self.name,
             voice: self.voice,
             at,

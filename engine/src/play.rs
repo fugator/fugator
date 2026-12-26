@@ -142,6 +142,8 @@ pub struct Peripheral {
     pub is_set_up: bool,
     /// The names of the fields of the record that a `CsvLog` takes, in their order (FILE-81).
     pub fields: Vec<String>,
+    /// Whether the program reads the film without a time, so that it shows the picture of the time of the show (FILE-02).
+    pub goes_by_the_clock: bool,
 }
 
 /// What stands around a program that plays: it has the clock, and it knows what happens outside.
@@ -167,6 +169,11 @@ pub trait Host {
     /// The program has read these sources, in which nothing stands yet: now is the time to load one of which it says so
     /// (FILE-40).
     fn uses(&mut self, _sources: Vec<&str>) {}
+
+    /// A picture was not there yet when a tick read it that begins with tick `k` of `show`, or between that and the next:
+    /// this line says so (MEDIA-05), and which one stood in its place. It is said once for each picture and each such
+    /// `k`, behind those ticks.
+    fn lacks(&mut self, _k: u64, _line: &str) {}
 
     /// What has come in for tick `k` of `show`, in its order, once that tick is to begin (see
     /// [`begins_at`]); none ends the run before that tick.

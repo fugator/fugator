@@ -44,12 +44,14 @@ fn opens(
 ) -> Result<Opened, String> {
     of.opens(&Opening {
         kind,
+        source: "a",
         path,
         lies: &(Arc::new(path.to_path_buf()) as _),
         files,
         size,
         fit: Fit::Contain,
         loops: false,
+        show: None,
     })
 }
 
