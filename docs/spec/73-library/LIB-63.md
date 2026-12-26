@@ -36,6 +36,11 @@ An einem Funktionsparameter sagt es dessen Typ, an einem Namen sein Gebrauch, au
   (g 5))
 ```
 
+```fuga clean value=45
+(let [f +]
+  (f 1 2 3 4 5 6 7 8 9))
+```
+
 Verlangt der Ort eine Zahl, die der Operator nicht nimmt, passt der Name nicht ([[FN-31]]):
 
 ```fuga finding=E-TYP-09@1
@@ -71,17 +76,17 @@ Verlangt nichts eine Zahl, bleibt sie ohne Folge:
 ## Modell
 
 ```python
-def numbers_wanted(trees, paths):
+def numbers_wanted(trees, names):
     """How many arguments the places of each of these names want of a function that stands there: as many as the type has
     that the place expects of a hole there (HOLE-02), and that each use of a name a let binds to it has; more than one
     number where its uses do not fit together."""
-    if not paths:
+    if not names:
         return {}
-    facts = gather(in_places(trees, {path: Atom('_', 0, path) for path in paths}))
+    facts = gather(in_places(trees, {node.path: Atom('_', node.line, node.path) for node in names}))
     facts.notes = notes_copy(typing(facts).facts.notes['untyped']) | {'expected': {}}
     t = typing(facts)
     out = {}
-    for path in paths:
+    for path in (node.path for node in names):
         uses = {u.path for u in uses_through(path, facts)}
         types = [facts.notes['expected'].get(path, ANY)] + [want for wants in t.wanted.values() for want, node in wants if node.path in uses]
         out[path] = {len(typ.args) - 1 for typ in map(resolved, types) if isinstance(typ, Con) and typ.name == 'Fn'}
