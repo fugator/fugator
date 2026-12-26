@@ -383,8 +383,8 @@ def renamed(node, place, rename, keep, taken, skip=frozenset(), refs=frozenset()
         here = place + (i,)
         if (i,) in goals and isinstance(item, Atom):
             return keep(item, here, True)
-        if counts and i == 1 and isinstance(item, Atom) and is_prefixed(item.text) and keep(item, here) is not item:
-            return keep(item, here)
+        if counts and i == 1 and isinstance(item, Atom) and is_prefixed(item.text) and (folder := keep(item, here, sure=False)) is not item:
+            return folder
         return renamed(item, here, rename, keep, hiding(node, i, taken), *({p[1:] for p in places if p[:1] == (i,)} for places in (skip, refs, plain)))
     return Seq(node.open, tuple(read(i, item) for i, item in enumerate(node.items)), node.line)
 
@@ -424,10 +424,10 @@ def in_names(s, m, program, forced):
             forced.append((code, place, first, m))
         return Atom(new + dot + rest, atom.line)
 
-    def keep(atom, place, target=False):
+    def keep(atom, place, target=False, sure=True):
         """An island or a declaration with a prefix: that of the module :as names (MOD-21), if :only does not leave it
         out (MOD-53); where it has none of the name, but a definition, it is no island and no declaration, else, and at
-        a target, MOD-23 reports it."""
+        a target, MOD-23 reports it. Not sure: any other word may stand there, and rename says what it is."""
         alias, _, name = atom.text.partition('/')
         name, dot, entry = name.partition('.')
         u = s.prefixed.get(alias) if name in s.chosen.get(alias, {name}) else None
@@ -435,7 +435,11 @@ def in_names(s, m, program, forced):
             return atom
         if u is not None and name in public(u, True):
             return Atom(name + dot + entry, atom.line)
-        forced.append(('E-NAME-07', place, atom.text, m))
+        if not sure and alias in s.library:
+            meant = rename(atom, place)                  # the name of the library, not the folder of this name; or one the module does not see
+            return meant if is_prefixed(meant.text) else Seq('(', (Atom('do', atom.line), meant), atom.line)
+        if sure:
+            forced.append(('E-NAME-07', place, atom.text, m))
         return atom
     prefixed = {f'{x}/{n}' for x, u in s.prefixed.items() if u is not None for n in public(u)}
     return rename, keep, {*s.own, *s.brought, *prefixed}
@@ -539,6 +543,57 @@ def written_out(text, trees):
 
 
 PROGRAMS.append(written_out)
+```
+
+Hinter `count` kann ein Wort mit Vorsatz einen Ordner aus Bildern nennen ([[FILE-30]]). Nennt es keinen, meint es, was es an jeder anderen Stelle meint, und kein Befund kommt dazu: Das Modul `core` hat `sin` und `pi` ([[MOD-21]]), und `pi` ist keine Sammlung.
+
+```fuga clean open=library
+(use core :as x)
+(count x/sin)
+```
+
+```fuga finding=E-TYP-07@2
+(use core :as x)
+(count x/pi)
+```
+
+Das gilt auch, wenn das Programm einen Ordner `pi` hat; ihn meint `pi` ohne Vorsatz:
+
+```fuga finding=E-TYP-07@3
+(use core :as x)
+(Images pi :folder "a/" :watch true)
+(count x/pi)
+```
+
+```fuga clean value=0
+(use core :as x)
+(Images pi :folder "a/" :watch true)
+(count pi)
+```
+
+Lässt `:only` ihn aus, sieht das Modul ihn nicht ([[MOD-53]]), und ein Ordner oder ein Control dieses Namens ändert daran nichts:
+
+```fuga finding=E-NAME-07@3 open=library
+(use core :as x :only [sin])
+(Images pi :folder "a/" :watch true)
+(count x/pi)
+```
+
+```fuga finding=E-NAME-07@3 open=library
+(use core :as x :only [sin])
+(Control pi :default 0.5)
+(count x/pi)
+```
+
+Hat ein Modul des Projekts den Namen nicht, meldet ihn die Regel für jedes Wort ([[MOD-23]]):
+
+```fuga finding=E-NAME-07@3 open=library
+(module haupt)
+(use fx :as f)
+(count f/nichts)
+;; ---
+(module fx)
+(defop glow [(x Float)] -> Float (* x 0.5))
 ```
 
 Hat der Text keine Trennzeile, ist er ein Modul, und der Leser gibt seine Bäume, wie sie sind. Ebenso, wenn der Text kein Block ist: Dann ist `;; ---` ein Kommentar wie jeder andere ([[READ-02]]):

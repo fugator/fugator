@@ -193,6 +193,312 @@ Ein `every-when` merkt sich auch weiter, welchen Eintritt es schon gesehen hat (
       (fill (rel 1.0) true))))
 ```
 
+Was ein `every-when` sich so merkt, bleibt flüchtig, auch wenn das Bild inzwischen nicht mehr da ist ([[SWAP-58]]). Der erste Swap trägt hier das Bild in den zweiten Schritt des Ablaufs, und nach dem dritten Tick hat der den Schritt verlassen; der zweite Swap braucht kein `confirm`:
+
+```fuga clean value=[2x1[2.0;2.0]|2x1[3.0;3.0]],[2x1[5.0;5.0]|2x1[2.0;2.0]],[2x1[5.0;5.0]|2x1[4.0;4.0]],[2x1[6.0;6.0]|2x1[4.0;4.0]] size=2x1
+(let [t (+ (prev t 0) 1)]
+  [(every-when (= t 1) (fill (rel 1.0) 2.0))
+   (sequence (stay (fill (rel 1.0) 3.0) :for 0.01) (stay (fill (rel 1.0) 3.0) :for 0.01) (stay (fill (rel 1.0) 4.0)))])
+;; === swap 1
+(let [t (+ (prev t 0) 1)]
+  [(fill (rel 1.0) 5.0)
+   (sequence (stay (fill (rel 1.0) 3.0) :for 0.01) (stay (every-when (= t 1) (fill (rel 1.0) 2.0)) :for 0.01) (stay (fill (rel 1.0) 4.0)))])
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  [(fill (rel 1.0) 6.0)
+   (sequence (stay (fill (rel 1.0) 3.0) :for 0.01) (stay (fill (rel 1.0) 3.0) :for 0.01) (stay (fill (rel 1.0) 4.0)))])
+```
+
+Ebenso, wo es in eine Schleife kommt, in der es sein Element nicht gibt:
+
+```fuga finding=W-KOSTEN-01@2,W-KOSTEN-01@3,W-KOSTEN-01@7,W-KOSTEN-01@8,W-KOSTEN-01@12,W-HINWEIS-01@13,W-KOSTEN-01@13 value=[[2x1[2.0;2.0]]|[2x1[3.0;3.0]]],[[2x1[4.0;4.0]]|[2x1[2.0;2.0]]],[[2x1[4.0;4.0]]|[2x1[2.0;2.0]]],[[2x1[5.0;5.0]]|[2x1[3.0;3.0]]] size=2x1
+(let [t (+ (prev t 0) 1)
+      a (for-each [x [1]] (every-when (= t 1) (fill (rel 1.0) 2.0)))
+      b (for-each [x [3]] (fill (rel 1.0) 3.0))]
+  [a b])
+;; === swap 1
+(let [t (+ (prev t 0) 1)
+      a (for-each [x [1]] (fill (rel 1.0) 4.0))
+      b (for-each [x [3] :key x] (every-when (= t 1) (fill (rel 1.0) 2.0)))]
+  [a b])
+;; === swap 3
+(let [t (+ (prev t 0) 1)
+      a (for-each [x [1]] (fill (rel 1.0) 5.0))
+      b (for-each [x [3] :key x] (fill (rel 1.0) 3.0))]
+  [a b])
+```
+
+Was ein `every-when` sich von den Eintritten merkt, geht mit an den Kontext, in dem es jetzt steht. In der zweiten Schleife gibt es das Element 4 schon, es tritt also nicht ein:
+
+```fuga finding=W-KOSTEN-01@2,W-HINWEIS-01@3,W-KOSTEN-01@3,W-HINWEIS-01@7,W-KOSTEN-01@7,W-KOSTEN-01@8 value=[[2x1[true;true]]|[2x1[false;false]]],[[2x1[true;true]]|[2x1[false;false]]],[[2x1[false;false]]|[2x1[true;true]]],[[2x1[false;false]]|[2x1[false;false]]] size=2x1
+(let [t (+ (prev t 0) 1)
+      a (for-each [x [4] :key x] (every-when (= t 4) (fill (rel 1.0) (entered?))))
+      b (for-each [x [4] :key x] (fill (rel 1.0) false))]
+  [a b])
+;; === swap 2
+(let [t (+ (prev t 0) 1)
+      a (for-each [x [4] :key x] (fill (rel 1.0) false))
+      b (for-each [x [4] :key x] (every-when (= t 4) (fill (rel 1.0) (entered?))))]
+  [a b])
+```
+
+Auch wo sein Körper bisher nur fehlte und es noch kein Bild hat, kennt es den ersten Tick schon:
+
+```fuga finding=W-HINWEIS-30@3,W-HINWEIS-30@8 value=2x1[false;false],2x1[false;false],2x1[false;false],2x1[false;false] size=2x1
+(let [t (+ (prev t 0) 1)
+      g (fill (if (< t 4) (pixels 1 1) (rel 1.0)) true)
+      b (every-when (= t 9) (= g (fill (rel 1.0) (entered?))))]
+  (try b :else (fill (rel 1.0) false)))
+;; === swap 3
+(let [t (+ (prev t 0) 1)
+      g (fill (if (< t 4) (pixels 1 1) (rel 1.0)) true)
+      c (every-when (= t 9) (= g (fill (rel 1.0) (entered?))))]
+  (try c :else (fill (rel 1.0) false)))
+```
+
+Kommt es aus einem Zweig heraus, zählt der Zweig nicht mehr. Der trat hier in Tick 3 noch einmal ein, die oberste Ebene nur im ersten Tick, und den hat der Körper gesehen:
+
+```fuga clean value=[2x1[true;true]],[2x1[false;false]],[2x1[true;true]],[2x1[false;false]] size=2x1
+(let [t (+ (prev t 0) 1)]
+  [(if (= t 2)
+     (fill (rel 1.0) false)
+     (let [b (every-when (= t 4) (fill (rel 1.0) (entered?)))] b))])
+;; === swap 3
+(let [t (+ (prev t 0) 1)
+      c (every-when (= t 4) (fill (rel 1.0) (entered?)))]
+  [(if (= t 2) (fill (rel 1.0) false) c)])
+```
+
+Ist der Kontext neu, tritt er ein ([[ENTER-14]]), auch wo er an der Stelle steht, an der in Fassung A der Zweig stand:
+
+```fuga clean value=[2x1[true;true]],[2x1[true;true]],[2x1[true;true]],[2x1[true;true]] size=2x1
+(let [t (+ (prev t 0) 1)]
+  [(if (< t 9)
+     (let [b (every-when (= t 4) (fill (rel 1.0) (entered?)))] b)
+     (fill (rel 1.0) false))])
+;; === swap 2 confirm
+(let [t (+ (prev t 0) 1)]
+  [(match (Some t)
+     ((Some n) (let [c (every-when (= t 4) (fill (rel 1.0) (entered?)))] c))
+     (_ (fill (rel 1.0) false)))])
+```
+
+Ebenso, wo es das Element nicht mehr gibt. Der erste Swap trägt das `every-when` in die zweite Schleife, und dort gibt es das Element 4 nicht. Der zweite trägt es zurück, und dort beginnt es neu, mit `(entered?)` wahr:
+
+```fuga finding=W-KOSTEN-01@2,W-HINWEIS-01@3,W-KOSTEN-01@3,W-HINWEIS-01@6,W-KOSTEN-01@6,W-KOSTEN-01@7,W-KOSTEN-01@10,W-HINWEIS-01@11,W-KOSTEN-01@11 value=[[2x1[100.0;100.0]]|[2x1[3.0;3.0]]],[[2x1[100.0;100.0]]|[2x1[3.0;3.0]]],[[2x1[3.0;3.0]]|[2x1[100.0;100.0]]],[[2x1[100.0;100.0]]|[2x1[3.0;3.0]]] size=2x1
+(let [t (+ (prev t 0) 1)]
+  [(for-each [x [4] :key x] (every-when (= t 1) (fill (rel 1.0) (if (entered?) 100.0 2.0))))
+   (for-each [x [2] :key x] (fill (rel 1.0) 3.0))])
+;; === swap 2 confirm
+(let [t (+ (prev t 0) 1)]
+  [(for-each [x [4] :key x] (fill (rel 1.0) 3.0))
+   (for-each [x [2] :key x] (every-when (= t 1) (fill (rel 1.0) (if (entered?) 100.0 2.0))))])
+;; === swap 3 confirm
+(let [t (+ (prev t 0) 1)]
+  [(for-each [x [4] :key x] (every-when (= t 1) (fill (rel 1.0) (if (entered?) 100.0 2.0))))
+   (for-each [x [2] :key x] (fill (rel 1.0) 3.0))])
+```
+
+Und wo die zweite Schleife das Element erst nach dem Swap bekommt:
+
+```fuga finding=W-HINWEIS-01@2,W-KOSTEN-01@2,W-KOSTEN-01@3,W-KOSTEN-01@6,W-HINWEIS-01@7,W-KOSTEN-01@7 value=[[2x1[3.0;3.0]]|[2x1[100.0;100.0]]],[[2x1[3.0;3.0]]|[2x1[100.0;100.0]]],[[2x1[100.0;100.0]]|[2x1[3.0;3.0]]],[[2x1[100.0;100.0]]|[2x1[3.0;3.0]]],[[2x1[100.0;100.0]]|[2x1[3.0;3.0]]] size=2x1
+(let [t (+ (prev t 0) 1)]
+  [(for-each [x (if (< t 3) [2] [4]) :key x] (fill (rel 1.0) 3.0))
+   (for-each [x [4] :key x] (every-when (= t 5) (fill (rel 1.0) (if (entered?) 100.0 2.0))))])
+;; === swap 2 confirm
+(let [t (+ (prev t 0) 1)]
+  [(for-each [x (if (< t 3) [2] [4]) :key x] (every-when (= t 5) (fill (rel 1.0) (if (entered?) 100.0 2.0))))
+   (for-each [x [4] :key x] (fill (rel 1.0) 3.0))])
+```
+
+Kommt es in einen Zweig, der schon einmal eintrat, kommt es darauf an, ob das nach dem letzten Lauf seines Körpers war ([[ENTER-08]]), und das hält das Modell nicht fest. Fragt der Körper danach, hält das Modell an, auch wo erst ein Operator fragt; fragt er nicht, geht das Bild mit:
+
+```fuga clean open=gpu-state size=2x1 ticks=4
+(let [t (+ (prev t 0) 1)
+      b (every-when (= t 4) (fill (rel 1.0) (entered?)))]
+  [(if (< t 9) b (fill (rel 1.0) false))])
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  [(if (< t 9)
+     (let [c (every-when (= t 4) (fill (rel 1.0) (entered?)))] c)
+     (fill (rel 1.0) false))])
+```
+
+```fuga clean open=gpu-state size=2x1 ticks=4
+(defop neu [] -> Bool (entered?))
+(let [t (+ (prev t 0) 1)
+      b (every-when (= t 4) (fill (rel 1.0) (neu)))]
+  [(if (< t 9) b (fill (rel 1.0) false))])
+;; === swap 2
+(defop neu [] -> Bool (entered?))
+(let [t (+ (prev t 0) 1)]
+  [(if (< t 9)
+     (let [c (every-when (= t 4) (fill (rel 1.0) (neu)))] c)
+     (fill (rel 1.0) false))])
+```
+
+```fuga clean value=[2x1[1;1]],[2x1[1;1]],[2x1[1;1]],[2x1[4;4]] size=2x1
+(let [t (+ (prev t 0) 1)
+      b (every-when (= t 4) (fill (rel 1.0) t))]
+  [(if (< t 9) b (fill (rel 1.0) 0))])
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  [(if (< t 9)
+     (let [c (every-when (= t 4) (fill (rel 1.0) t))] c)
+     (fill (rel 1.0) 0))])
+```
+
+Danach fragt nur, was im Körper den Kontext um ihn herum liest: auch die Bedingung eines weiteren `every-when` und ein `(entered?)` unter einem `reset-when` ([[ENTER-07]]), aber nicht eines in einem Zweig im Körper ([[ENTER-10]]), nicht eines im Körper eines weiteren `every` ([[ENTER-08]]) und nicht die Bedingung des `every-when` selbst:
+
+```fuga clean open=gpu-state size=2x1 ticks=4
+(let [t (+ (prev t 0) 1)
+      b (every-when (= t 4) (fill (rel 1.0) (every-when (entered?) true)))]
+  [(if (< t 9) b (fill (rel 1.0) false))])
+;; === swap 2 confirm
+(let [t (+ (prev t 0) 1)]
+  [(if (< t 9)
+     (let [c (every-when (= t 4) (fill (rel 1.0) (every-when (entered?) true)))] c)
+     (fill (rel 1.0) false))])
+```
+
+```fuga clean open=gpu-state size=2x1 ticks=4
+(let [t (+ (prev t 0) 1)
+      b (every-when (= t 4) (fill (rel 1.0) (reset-when false (entered?))))]
+  [(if (< t 9) b (fill (rel 1.0) false))])
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  [(if (< t 9)
+     (let [c (every-when (= t 4) (fill (rel 1.0) (reset-when false (entered?))))] c)
+     (fill (rel 1.0) false))])
+```
+
+```fuga clean value=[2x1[true;true]],[2x1[true;true]],[2x1[true;true]],[2x1[false;false]] size=2x1
+(let [t (+ (prev t 0) 1)
+      b (every-when (= t 4) (fill (rel 1.0) (if (< t 9) (entered?) true)))]
+  [(if (< t 9) b (fill (rel 1.0) false))])
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  [(if (< t 9)
+     (let [c (every-when (= t 4) (fill (rel 1.0) (if (< t 9) (entered?) true)))] c)
+     (fill (rel 1.0) false))])
+```
+
+```fuga clean value=[2x1[true;true]],[2x1[true;true]],[2x1[true;true]],[2x1[true;true]] size=2x1
+(let [t (+ (prev t 0) 1)
+      b (every-when (= t 4) (fill (rel 1.0) (every 1 (entered?))))]
+  [(if (< t 9) b (fill (rel 1.0) false))])
+;; === swap 2 confirm
+(let [t (+ (prev t 0) 1)]
+  [(if (< t 9)
+     (let [c (every-when (= t 4) (fill (rel 1.0) (every 1 (entered?))))] c)
+     (fill (rel 1.0) false))])
+```
+
+```fuga clean value=[2x1[1;1]],[2x1[1;1]],[2x1[1;1]],[2x1[4;4]] size=2x1
+(let [t (+ (prev t 0) 1)
+      b (every-when (if (entered?) true (= t 4)) (fill (rel 1.0) t))]
+  [(if (< t 9) b (fill (rel 1.0) 0))])
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  [(if (< t 9)
+     (let [c (every-when (if (entered?) true (= t 4)) (fill (rel 1.0) t))] c)
+     (fill (rel 1.0) 0))])
+```
+
+Steht der Zweig in einem Element, einem Operator oder einem späteren Fall eines `cond`, gilt dasselbe für den Kontext, der dort der nächste ist ([[ENTER-02]], [[COND-03]]). Die Bedingung des zweiten Falls liest hier die oberste Ebene, und die tritt in Tick 4 nicht ein. Das `readback` liest jetzt etwas anderes als `b` ([[SWAP-61]]) und beginnt neu, in Tick 3 mit dem Startwert:
+
+```fuga clean value=0.0,1.0,2.0,1.0,2.0 size=2x1
+(let [t (+ (prev t 0) 1)
+      b (every-when (= t 4) (fill (rel 1.0) (if (entered?) 1.0 0.0)))]
+  (readback (mean b :else 0.0) 0.0))
+;; === swap 2 confirm
+(let [t (+ (prev t 0) 1)]
+  (cond ((= t 9) 9.0)
+        ((> (readback (mean (every-when (= t 4) (fill (rel 1.0) (if (entered?) 1.0 0.0))) :else 0.0) 0.0) 0.5) 1.0)
+        :else 2.0))
+```
+
+```fuga finding=W-KOSTEN-01@2,W-KOSTEN-01@5 value=[2x1[true;true]],[2x1[true;true]],[2x1[true;true]],[2x1[false;false]] size=2x1
+(defop o [(t Int)] -> (Texture Bool) (let [b (every-when (= t 4) (fill (rel 1.0) (entered?)))] b))
+(let [t (+ (prev t 0) 1)] (for-each [x [4] :key x] (o t)))
+;; === swap 2
+(defop o [(t Int)] -> (Texture Bool) (let [c (every-when (= t 4) (fill (rel 1.0) (entered?)))] c))
+(let [t (+ (prev t 0) 1)] (for-each [x [4] :key x] (o t)))
+```
+
+Ein Kontext ist auch ein Zweig von `match` ([[ENTER-16]]), von `xfade` ([[FADE-27]]) und von `when` ([[EFFECT-18]]) und ein Schritt eines Ablaufs ([[STEP-37]]). Der Körper eines `every` und was unter einem `reset-when` steht, ist keiner. Bleibt das `every-when` in seinem Kontext und heißt nur anders, hat es dessen Eintritt gesehen:
+
+```fuga clean value=2x1[true;true],2x1[true;true],2x1[true;true],2x1[false;false] size=2x1
+(let [t (+ (prev t 0) 1)]
+  (match (Some t)
+    ((Some n) (let [b (every-when (= t 4) (fill (rel 1.0) (entered?)))] b))
+    (_        (fill (rel 1.0) false))))
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  (match (Some t)
+    ((Some n) (let [c (every-when (= t 4) (fill (rel 1.0) (entered?)))] c))
+    (_        (fill (rel 1.0) false))))
+```
+
+```fuga clean value=2x1[1.0;1.0],2x1[1.0;1.0],2x1[1.0;1.0],2x1[0.0;0.0] size=2x1
+(let [t (+ (prev t 0) 1)]
+  (xfade (Some t) :time 0.1
+    ((Some n) (let [b (every-when (= t 4) (fill (rel 1.0) (if (entered?) 1.0 0.0)))] b))
+    (_        (fill (rel 1.0) 5.0))))
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  (xfade (Some t) :time 0.1
+    ((Some n) (let [c (every-when (= t 4) (fill (rel 1.0) (if (entered?) 1.0 0.0)))] c))
+    (_        (fill (rel 1.0) 5.0))))
+```
+
+```fuga clean effects=2x1[true;true]->p,2x1[true;true]->p,2x1[true;true]->p,2x1[false;false]->p size=2x1
+(let [t (+ (prev t 0) 1)]
+  (when (> t 0)
+    (send (let [b (every-when (= t 4) (fill (rel 1.0) (entered?)))] b) -> p)))
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  (when (> t 0)
+    (send (let [c (every-when (= t 4) (fill (rel 1.0) (entered?)))] c) -> p)))
+```
+
+```fuga clean value=2x1[true;true],2x1[true;true],2x1[true;true],2x1[false;false] size=2x1
+(let [t (+ (prev t 0) 1)]
+  (sequence (repeat (stay (let [b (every-when (= t 4) (fill (rel 1.0) (entered?)))] b)))))
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  (sequence (repeat (stay (let [c (every-when (= t 4) (fill (rel 1.0) (entered?)))] c)))))
+```
+
+```fuga clean value=2x1[true;true],2x1[true;true],2x1[true;true],2x1[true;true],2x1[false;false] size=2x1
+(let [t (+ (prev t 0) 1)]
+  (every 2 (let [b (every-when (= t 5) (fill (rel 1.0) (entered?)))] b)))
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  (every 2 (let [c (every-when (= t 5) (fill (rel 1.0) (entered?)))] c)))
+```
+
+```fuga finding=W-KOSTEN-01@2,W-KOSTEN-01@3,W-KOSTEN-01@7,W-KOSTEN-01@8 value=[2x1[true;true]],[2x1[true;true]],[2x1[true;true]],[2x1[false;false]] size=2x1
+(for-each [x [4] :key x]
+  (let [t (+ (prev t 0) 1)
+        b (every-when (= t 4) (fill (rel 1.0) (entered?)))]
+    b))
+;; === swap 2
+(for-each [x [4] :key x]
+  (let [t (+ (prev t 0) 1)
+        c (every-when (= t 4) (fill (rel 1.0) (entered?)))]
+    c))
+```
+
+```fuga clean value=[2x1[false;false]|2x1[true;true]],[2x1[false;false]|2x1[true;true]],[2x1[true;true]],[2x1[false;false]] size=2x1
+(let [t (+ (prev t 0) 1)
+      b (every-when (= t 4) (fill (rel 1.0) (entered?)))]
+  [(reset-when (= t 9) (fill (rel 1.0) false)) b])
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  [(reset-when (= t 9) (let [c (every-when (= t 4) (fill (rel 1.0) (entered?)))] c))])
+```
+
 Hat die Zelle in Fassung B schon einen Wert, weil sie zu einer anderen von A gehört, bleibt es dabei. Hier heißt `a` weiter `a` und rechnet jetzt, was vorher `b` war; `b` findet keinen Platz:
 
 ```fuga clean value=[2x1[1.0;1.0]|2x1[10.0;10.0]],[2x1[2.0;2.0]|2x1[20.0;20.0]],[2x1[12.0;12.0]] size=2x1
@@ -206,12 +512,16 @@ Hat die Zelle in Fassung B schon einen Wert, weil sie zu einer anderen von A geh
 
 ## Modell
 
-`bodies_run` gibt jeden Körper einer Island mit den Aufrufen, die zu ihm führen. `written_cells` gibt daraus die Zellen, die im Text einer Fassung stehen: die Aufrufe um sie, ihren Ort, ihren Namen und ihren Ausdruck. `by_content` sucht zu jeder übrigen flüchtigen Zelle von A die eine von B mit demselben Hash. Wo die Zelle von B in mehr oder weniger Schleifen steht als die von A, sagt kein Text, welches Element welches wäre; dort hält das Modell an.
+`bodies_run` gibt jeden Körper einer Island mit den Aufrufen, die zu ihm führen. `written_cells` gibt daraus die Zellen, die im Text einer Fassung stehen: die Aufrufe um sie, ihren Ort, ihren Namen und ihren Ausdruck. `by_content` sucht zu jeder übrigen flüchtigen Zelle von A die eine von B mit demselben Hash. Wo die Zelle von B in mehr oder weniger Schleifen steht als die von A, sagt kein Text, welches Element welches wäre; dort hält das Modell an. `noted_there` sagt, wohin geht, was ein `every-when` sich von den Eintritten gemerkt hat, `context_around`, in welchem Kontext eine Stelle liegt, und `asks_for_entry`, ob der Körper nach ihm fragt. Ein Kapitel, dessen Form ihre Kontexte nicht an den eigenen Teilen hat, trägt sie in `ENTERED` ein.
 
 ```python
 def bodies_run(side, island):
     """Each body of an island, as the place of what it is written as, with the calls that lead to it, from outside in."""
-    found = [(n.path, ()) for n in body_of(side.trees, island)]
+    return bodies_from([(n.path, ()) for n in body_of(side.trees, island)], side)
+
+
+def bodies_from(found, side):
+    """These places, each with the calls that lead to it, and the bodies of what is called in them."""
     for root, calls in found:
         found += [(defop.path, calls + (at,)) for at, defop in defops_at(side.facts).items() if lies_in(at, root) and at not in calls]
     return found
@@ -260,16 +570,64 @@ def by_content(left, taken, state, top, island):
         if found is None:
             raise Unspecified('gpu-state', f'zu welchem Element der Wert in Zeile {node.line} gehört')
         if (found, name) not in taken and fits_there(own, (found, name), state, top):
-            out[cell] = goes_along(cell, own, (found, name), top)
+            out[cell] = goes_along(cell, own, (found, name), taken, state, top)
     return out
 
 
-def goes_along(cell, own, there, top):
+def goes_along(cell, own, there, taken, state, top):
     """Where what belongs to a cell goes when that one goes there."""
     if cell == own:
         return there
     if isinstance(cell[1], tuple) and cell[1][0] == ENTRY:           # what an every-when notes at its context
-        context = follows((cell[0], ENTRY), top)
-        return context and (context[0], (ENTRY, there[0]))
+        return noted_there(cell, there[0], taken, state, top)
     return there[0], cell[1]
+
+
+def noted_there(cell, place, taken, state, top):
+    """The cell at the context around an every-when of B for what one of A noted of the entries of its own; None where that
+    context is new and will be entered (ENTER-14). In another context it missed no entry if there was none to note."""
+    context = context_around(place, top.b)
+    if context != TOP and (context, ENTRY) not in taken:
+        return None
+    if follows((cell[0], ENTRY), top) != (context, ENTRY):
+        if (context, ENTRIES) in taken and asks_for_entry(place, top.b):
+            raise Unspecified('gpu-state', f'welche Eintritte das every-when in Zeile {top.b.nodes[site((place, None))].line} dort gesehen hat')
+        state[cell] = ()
+    return context, (ENTRY, place)
+
+
+ENTERED = []    # functions(node, side) -> True where this node is a context of its own whatever form it lies in (chapter 91)
+
+
+def is_context(form, k, side):
+    """Is part k of this node a context for (entered?): a branch, an element or a step? In the body of an every-when and
+    under a reset-when it reads the context around them (ENTER-07, ENTER-08)."""
+    branch = context_at(form, k, side.facts) and head_of(form) not in ('every', 'every-when', 'reset-when') and not goes_on(form.items[k])
+    return branch or any(entered(form.items[k], side) for entered in ENTERED)
+
+
+def context_around(place, side):
+    """The innermost context around a place of the run, or the top level (ENTER-02)."""
+    here = written(place)
+    outside = place[:len(place) - len(here)]
+    for i in reversed(range(1, len(here))):
+        form = node_at(side.facts, here[:i])              # as the scanner noted it; the nodes of the side are copies
+        if is_context(form, here[i], side):
+            return outside[:-1] if head_of(form) == 'for-each' else outside + here[:i + 1]
+    return context_around(outside[:-1], side) if outside else TOP
+
+
+def asks_for_entry(place, side):
+    """Does the body of the every-when at this place ask the context around it whether it was entered?"""
+    return any(asks_around(n, side, defops_at(side.facts)) for n in node_at(side.facts, site((place, None))).items[2:])
+
+
+def asks_around(node, side, called):
+    """Does an (entered?) in this expression, or in the body of what is called in it, read the context around the
+    expression? One in a branch asks that branch, one in the body of an every-when what that body last saw (ENTER-08)."""
+    if head_of(node) == 'entered?':
+        return True
+    parts = [n for k, n in enumerate(node.items if isinstance(node, Seq) else ())
+             if not is_context(node, k, side) and not (k > 1 and head_of(node) in ('every', 'every-when'))]
+    return any(asks_around(n, side, called) for n in parts + [d for d in [called.get(node.path)] if d])
 ```

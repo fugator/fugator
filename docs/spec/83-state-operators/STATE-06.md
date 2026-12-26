@@ -77,12 +77,16 @@ def same_bits(a, b):
     return repr(a) == repr(b)
 
 
+def values_held(value):
+    """The values that a case, a record, also one of rasters, a pair, a map or a list holds."""
+    return (value.payload if isinstance(value, Case) else [v for name, v in value.fields] if isinstance(value, (Record, Layers))
+            else [value.first, value.second] if isinstance(value, PairValue) else [v for k, v in value.entries] if isinstance(value, MapValue)
+            else value if isinstance(value, Items) else ())
+
+
 def with_gpu(value):
-    """Is the value one on the GPU, or does it hold one: a list, a case, a record, also one of rasters, a pair or a map?"""
-    parts = (value.payload if isinstance(value, Case) else [v for name, v in value.fields] if isinstance(value, (Record, Layers))
-             else [value.first, value.second] if isinstance(value, PairValue) else [v for k, v in value.entries] if isinstance(value, MapValue)
-             else value if isinstance(value, Items) else ())
-    return isinstance(value, Raster) or isinstance(value, Pool) and value.gpu or any(with_gpu(v) for v in parts)
+    """Is the value one on the GPU, or does it hold one?"""
+    return isinstance(value, Raster) or isinstance(value, Pool) and value.gpu or any(with_gpu(v) for v in values_held(value))
 
 
 def compared(x, node):

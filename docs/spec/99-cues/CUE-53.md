@@ -30,5 +30,6 @@ Satz N53 zu F6 ([[ADR-0170]]). Beim Tippen sieht man gleich, was man getan hat, 
 ```python
 def update_seconds(islands, tree, k):
     """How long what a swap changes takes."""
-    return said_by_cue(islands, update_fade(tree), k) if update_fade(tree) is not None else 0.5
+    lasts = None if update_fade(tree) is None else finite_or_none(islands, update_fade(tree), k)
+    return 0.5 if lasts is None else lasts
 ```
