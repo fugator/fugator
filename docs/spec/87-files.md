@@ -215,7 +215,7 @@ def reading_a_source(before):
     def scan_read_of_a_source(node, scope, owner, facts):
         head, (args, options) = node.items[0].text, call_parts(node) or (node.items[1:], None)
         named = bool(args) and is_name(args[0])
-        kind = kind_of(args[0].text, facts) if named else None
+        kind = kind_of(args[0].text, facts) if named and not isinstance(args[0], Prefixed) else None
         well = named and options is not None and reads_well(head, kind, args, options)
         if before is not None and (not named or resolve(args[0], scope, owner).binding is not None
                                    or head == 'count' and kind is None):
@@ -520,6 +520,13 @@ def eval_texture(node, env, run):
     return picture_of(args[0].text, which, node, run, otherwise)
 
 
+def size_of_island(node, run):
+    """The size of reference of the island, for a picture without its own (FILE-26, LINE-31)."""
+    if reference_size(node, run) == ():
+        raise Unspecified('NR-246', f'{text_of(node)} in Zeile {node.line} in einer Island ohne Bezugsgröße')
+    return run.size
+
+
 def picture_of(name, which, node, run, otherwise=None, own_size=True):
     """What a source gives: an image, a film at the time which, None before the first event, a folder at this place or
     under this name; otherwise: what stands for it where it is not there; own_size: does its :size count (95-timeline)?"""
@@ -527,8 +534,8 @@ def picture_of(name, which, node, run, otherwise=None, own_size=True):
     kind, loop = tree.items[0].text, says(tree, ':loop', 'true')
     READ[0]((last_arrived(run.island, name, CONTENT), which, text_of(tree)), run)      # a Clip names it, not the form that reads (95-timeline)
     if content is None or kind == 'Images' and picture_in(content, which) is None:
-        return transparent(reference_size(node, run)) if otherwise is None else otherwise     # FILE-24, FILE-35, FILE-36
-    size = content.size if own_size and says(tree, ':size', ':original') else reference_size(node, run)    # FILE-26, FILE-27
+        return transparent(size_of_island(node, run)) if otherwise is None else otherwise     # FILE-24, FILE-35, FILE-36
+    size = content.size if own_size and says(tree, ':size', ':original') else size_of_island(node, run)    # FILE-26, FILE-27
     fit = option(read_parts(tree, 1)[1], ':fit')
     if kind == 'Video' and which is None:
         return transparent(size)                                                              # FILE-18
@@ -583,6 +590,8 @@ Der Text zeigt, dass `(texture …)` ein Raster mit zwei Dimensionen ist ([[66-g
 ![[FILE-26]]
 
 ![[FILE-27]]
+
+![[NR-246]]
 
 ![[FILE-28]]
 

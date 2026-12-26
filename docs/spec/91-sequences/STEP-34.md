@@ -104,6 +104,30 @@ Kommt sein Text zweimal vor, zählt nur die Stelle:
 
 Im letzten Beispiel steht vor ihm nicht mehr dasselbe, und die alte Fassung läuft weiter.
 
+Zum Text gehört auch der Vorsatz eines Namens: `pi` ist hier ein eigener, `x/pi` einer der Bibliothek ([[MOD-21]]). Der laufende Schritt ist nach dem Swap der erste, und nach ihm kommt der mit `x/pi`:
+
+```fuga clean value=3.1415927410125732,3.1415927410125732,3.1415927410125732,5.0,5.0,5.0,3.1415927410125732
+(use core :as x)
+(let [pi 5.0]
+  (sequence (stay x/pi :for 0.05) (stay pi :for 0.05) (stay 0.0)))
+;; === swap 4
+(use core :as x)
+(let [pi 5.0]
+  (sequence (stay pi :for 0.05) (stay x/pi :for 0.05) (stay 0.0)))
+```
+
+Und hier steht vor dem laufenden Schritt nicht mehr dasselbe, und die alte Fassung läuft weiter:
+
+```fuga clean value=5.0,5.0,5.0,1.0,1.0,1.0,2.0,2.0,2.0,1.0,1.0,1.0,5.0
+(use core :as x)
+(let [pi 5.0]
+  (sequence (repeat (stay pi :for 0.05) (stay 1.0 :for 0.05) (stay 2.0 :for 0.05) (stay 1.0 :for 0.05))))
+;; === swap 5
+(use core :as x)
+(let [pi 5.0]
+  (sequence (repeat (stay x/pi :for 0.05) (stay 1.0 :for 0.05) (stay 2.0 :for 0.05) (stay 1.0 :for 0.05))))
+```
+
 Haben zwei Schritte denselben Namen, sind sie ein Paar, auch wenn aus dem Warten auf eine Zeit eines auf eine Bedingung wird:
 
 ```fuga clean effects=-,-,-,-,-,-,-,1->p,-
@@ -139,7 +163,7 @@ def steps_at(place, side):
 
 def before_it(whole, step):
     """What stands before the step in this sequence: each bracket and leaf with its place in it, in the order of the text."""
-    return [(n.path[len(whole.path):], n.open if isinstance(n, Seq) else n.text) for n in nodes_in(whole) if n.path < step.path]
+    return [(n.path[len(whole.path):], n.open if isinstance(n, Seq) else as_code(n)) for n in nodes_in(whole) if n.path < step.path]
 
 
 def keys_of_steps(place, side, read=lambda node: node):
@@ -148,7 +172,7 @@ def keys_of_steps(place, side, read=lambda node: node):
     whole, found = read(side.nodes[place]), {}
     for what, node in steps_at(place, side):
         q = node.path
-        found.setdefault(q, (what == 'waits' and step_name(node) or None, (what, text_of(read(side.nodes[q]))), (what, before_it(whole, side.nodes[q]))))
+        found.setdefault(q, (what == 'waits' and step_name(node) or None, (what, as_code(read(side.nodes[q]))), (what, before_it(whole, side.nodes[q]))))
     return found
 
 
@@ -170,6 +194,9 @@ def bodies(place, side):
     """The places of the steps the sequence at this place can stand in or before, but for the forms it goes through: each
     is a body of its own."""
     return [q for q, (name, (what, text), before) in keys_of_steps(place, side).items() if what in ('waits', 'lasts', 'asked', 'unknown', None)]
+
+
+ENTERED.append(lambda node, side: any(node.path in bodies(s.path, side) for s, steps in sequences(side.facts)))    # STEP-37
 
 
 def in_sequence(place, p):

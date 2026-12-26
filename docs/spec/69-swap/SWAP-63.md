@@ -55,6 +55,14 @@ Das gilt auch für ein Bild mit einem Weg in die Logik ([[SWAP-59]]), aber dort 
   n)
 ```
 
+Auch ein `GpuValue` im Wert eines `fill` beginnt neu, statt das Modell anzuhalten:
+
+```fuga clean value=2x1[1.0;1.0],2x1[2.0;2.0],2x1[0.5;0.5] size=2x1
+(fill (rel 1.0) (let [m (+ (prev m (mean (fill (rel 1.0) 0.0) :else 0.0)) 1.0)] m))
+;; === swap 2
+(fill (rel 1.0) (let [m (prev m (mean (fill (rel 1.0) (vec2 0.5 0.5)) :else (vec2 0.0 0.0)))] m.x))
+```
+
 Ändert der Swap die Definition eines Records, der im Texel steht, entscheidet E17 über jedes Feld; das kennt das Modell nicht (Kasten `shapes`):
 
 ```fuga clean open=shapes size=1x1 ticks=4
