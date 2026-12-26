@@ -67,6 +67,15 @@ Zeigt er es nicht, hält das Modell an (Kasten `pool-domains` in [[64-collection
   (for-each [p (f (pool Int :capacity 2 :domain :cpu))] (send p -> q)))
 ```
 
+Beim Senden ebenso. Hier kann das Loch ein Pool auf der CPU werden, und dann ist es kein Fehler ([[FIND-17]]):
+
+```fuga clean unfinished=2 value=_
+(let [g (pool Int :capacity 2)
+      xs _
+      ys (if true xs g)]
+  (for-each [x xs] (send x -> q)))
+```
+
 ## Modell
 
 ```python

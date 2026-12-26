@@ -593,7 +593,8 @@ def pool_sides(node, facts, seen=()):
         return kinds_of(node, facts)
     follow = lambda part: pool_sides(part, facts, (*seen, node.path))
     if head == 'prev':
-        return follow(node.items[2]) | follow(node.items[1]) - {None}      # what it writes may lie on the other (NR-247)
+        begins = follow(node.items[2])
+        return begins and begins | follow(node.items[1]) - {None}      # what it writes may lie on the other (NR-247)
     if is_name(node):
         parts = [bound_expression(node, facts)]
     elif head in ('let', *LAST):
@@ -624,10 +625,12 @@ def side_of(node, facts):
 
 
 def pool_kind(node, facts):
-    """The kind of the pool here (side_of), also where only its type says that it is one; None for what is none."""
-    kind = collection_kind(node, facts)
-    if kind is None and getattr(final_type(node, typing(facts)), 'name', '') == 'Pool':
-        return side_of(node, facts)
+    """The kind of the pool here (side_of), also where only its type says that it is one; None for what is none. Where the text
+    does not show it, a hole of the program may bring a pool of either side: 'either-pool' (FIND-17)."""
+    if getattr(final_type(node, typing(facts)), 'name', '') == 'Pool':
+        sides, holes = pool_sides(node, facts), facts.notes.get('holes') or facts.notes.get('apart')
+        return 'either-pool' if not sides or None in sides and holes else side_of(node, facts)
+    kind = collection_kind(node, facts)                    # beside an error the type may be missing
     return kind if kind in POOLS else None
 
 
@@ -638,7 +641,7 @@ def on_one_side(original):
     """The type of a prev as before. The model stops where the text shows for its start value and for what it writes that they
     lie on both sides (NR-247)."""
     def typed(node, t):
-        begins, writes = kinds_of(node.items[2], t.facts), kinds_of(node.items[1], t.facts, (node.path,)) & SIDES
+        begins, writes = pool_sides(node.items[2], t.facts), pool_sides(node.items[1], t.facts, (node.path,)) & SIDES
         if begins and begins <= SIDES and writes and len(begins | writes) == 2:
             leave_open(t.facts, 'NR-247', f'der Pool im prev in Zeile {node.line} wechselt zwischen CPU und GPU')
         return original(node, t)
