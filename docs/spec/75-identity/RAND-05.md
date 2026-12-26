@@ -127,6 +127,7 @@ def hash_typed(head, node, t, least):
         if not has('Hash', seen(a, t), node, t):
             t.report('E-TYP-09', t.origin(item).line, f'{head} mit {show_type(seen(a, t))}')
             t.give_up(a)                                  # TYPE-20
+        again_once_known(lambda: check(a, item), a, t)
     for a, item in zip(args or (), node.items[1:]):
         t.known(a, lambda a=a, item=item: check(a, item))
     return ALWAYS[head]

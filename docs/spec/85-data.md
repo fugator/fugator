@@ -100,9 +100,52 @@ def map_of(k, v):
 
 ![[NR-120]]
 
+In einer Kette setzt `|>` die Sammlung des Binders ein, der keine hat ([[DEFOP-31]]); ein Paar zerlegt der `for-each` auch neben ihm, und `:key` kennt beide Namen. Ausgeschrieben steht hier `(for-each [[c d] [(pair 7 8)] x [(pair 5 6)] :key c] …)`:
+
+```fuga finding=W-HINWEIS-01@1 value=[20]
+(|> [(pair 5 6)] (for-each [[c d] [(pair 7 8)] x :key c] (+ c d x.first)))
+```
+
+```fuga finding=W-HINWEIS-01@1 value=[7]
+(|> [(pair 7 8)] (for-each [[c _] :key c] c))
+```
+
+Ein Binder hat keine, wo ein Schlüsselwort folgt oder nichts. Ein Vektor hinter ihm ist seine Sammlung, auch wenn er zwei Namen hat; hier läuft `x` über `[a b]`, und `[(pair 1 2)]` ist kein Binder:
+
+```fuga finding=E-FORM-03@2
+(let [a 1 b 2]
+  (|> [(pair 5 6)] (for-each [x [a b] [(pair 1 2)]] x)))
+```
+
 ## Was ein Paar kann
 
 ![[DATA-07]]
+
+Sagt erst der Aufruf eines `fn`, was in dem Paar steht, fragt der Prüfer noch einmal, sobald er es weiß: Eine Liste hat kein `Hash`, und ein Enum mit Payload hat es nur nach `derive` ([[IFACE-25]]):
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [x] (hash (pair x 1)))] (f [2]))
+```
+
+```fuga finding=E-TYP-09@2
+(defenum E (A) (B Int))
+(let [f (fn [x] (hash-float (pair 1 (pair x 1))))] (f (B 3)))
+```
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [x] (id-of (pair x 1)))] (f [2]))
+```
+
+```fuga clean value=true
+(let [f (fn [x] (hash (pair x 1)))] (= (f 2) (hash 2 1)))
+```
+
+Ein Wert auf der GPU bleibt auch als Teil eines Paars dort, wenn `main` ihn sendet ([[RASTER-93]]):
+
+```pycon
+>>> [show_effect(e) for e in run_ticks(read('(let [r (generate (vox 2 1 1) (fn [p] 1.0))] (send (pair (sum r) 1) -> p))'), 1)[0][1]]
+['(pair gpu[2.0] 1)->p']
+```
 
 ## Maps
 
