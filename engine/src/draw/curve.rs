@@ -88,8 +88,8 @@ pub(crate) fn measured(points: &mut [Point]) {
     }
 }
 
-/// The length of the way from the first of these places over all others to the last. A way that is no number
-/// makes the length none, whatever comes after it.
+/// The length of the way from the first of these places over all others to the last. It is no number where one of the
+/// ways between them is none.
 pub(crate) fn length(mut places: impl Iterator<Item = V3>) -> f32 {
     let Some(mut before) = places.next() else {
         return 0.0;
@@ -150,4 +150,17 @@ pub(crate) fn normal(points: &[Point], n: usize) -> V3 {
 /// The share of a length in that of the whole curve, 0 where that is 0 (DRAW-83).
 pub(crate) fn share(length: f32, whole: f32) -> f32 {
     if whole == 0.0 { 0.0 } else { length / whole }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mixture_is_a_number() {
+        for (_, weights) in Cuts::new().points(4) {
+            assert!(weights.iter().all(|&weight| weight >= 0.0));
+            assert!(mixed(weights, [f32::MAX; 4]).is_finite());
+        }
+    }
 }

@@ -832,9 +832,9 @@ Beside them:
 - `compute/formula.rs` computes operators in one another in one go, and `compute/mod.rs` each by itself.
 - `check/starts.rs` finds a start value that the text gives as an infinite number (FINITE-19).
 - `compute/instances.rs` holds the instances of the calls and of the steps of a `sequence`, `compute/cells.rs`
-  the state between two ticks, `compute/taken.rs` what a cell takes of a value that is not finite, and `compute/swap/` what another version takes over of it, in `steps.rs` where a
-  sequence goes on there, in `called.rs` what the body of an `every-when` calls, with `handed.rs` for how the model reads
-  that, in `fleeting.rs` what of the state on the GPU may be lost, in `content.rs` where it goes by its content, and in
+  the state between two ticks, `compute/taken.rs` what a cell takes of a value that is not finite, and `compute/swap/`
+  what another version takes over of it, in `steps.rs` where a sequence goes on there, in `called.rs` what the body of an
+  `every-when` calls, with `handed.rs` for how the model reads that, in `fleeting.rs` what of the state on the GPU may be lost, in `content.rs` where it goes by its content, and in
   `readbacks.rs` what a `readback` waits for.
 - `compute/vertex.rs` makes numbers of vertices, `compute/triangles.rs` and `compute/strokes.rs` what
   `src/draw/` covers of them, and `compute/target.rs` holds the raster that is painted.
@@ -1030,7 +1030,8 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   as `s` and a `Bool` as `T` or `F`. The address is one of IPv4, as the engine asks no server for a name. What is
   no message of OSC does not go out: one with an address without a `/` in front, with a zero in a text, or longer
   than the network takes, which is 65 507 bytes at most. The command says so once for each address. A message with a
-  number that is not finite does not go out either (DEVICE-99). Nobody answers a packet of UDP, so that one went out does not say that someone took it.
+  number that is not finite does not go out either (DEVICE-99). Nobody answers a packet of UDP, so that one went out does
+  not say that someone took it.
 - No sender brings a show to its end: of what a slow island has still to read, half of the room is for what
   comes from outside, and a message that does not fit in there is lost like one that no entry takes.
 - `DmxOut` sends its universe as sACN (ANSI E1.31), at most 44 times a second while something moves and once a
@@ -1060,9 +1061,9 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   whose lamps are dark before it gives them something (DEVICE-88), or until the window is closed (`src/lighting.rs`). A
   device that the next program, or the next version, does not have gets nothing more from then on.
 - The value behind `(value x)` is computed when a version comes, once, unless it stands behind a step without an end and
-  never shines. What a lamp shines where that hangs on a hole or is not finite no rule says, and neither whether a chain that does not begin with `:hold` lets a value of the program be
-  seen at all (#895): there the engine stops before the first tick, for `holes`, `non-finite` or `a lamp that does not
-  hold first`, and at a swap the version before plays on.
+  never shines. What a lamp shines where that hangs on a hole or is not finite no rule says, and neither whether a chain
+  that does not begin with `:hold` lets a value of the program be seen at all (#895): there the engine stops before the
+  first tick, for `holes`, `non-finite` or `a lamp that does not hold first`, and at a swap the version before plays on.
 - A device that cannot be opened, as another program has its port or the network is not there, is gone for the
   program: `ok?` is false (DEVICE-52). Once a second the engine tries again. A device that lacks its `:port` or
   its `:universe` is not opened (W-HINWEIS-23). A swap opens one again only where something else than its

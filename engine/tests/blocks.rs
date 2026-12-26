@@ -258,9 +258,10 @@ fn is_there(outside: &str, body: &str, (needed, reader): (&str, &str)) -> bool {
 /// IF-02: what no texel needs is not computed. Where a texel needs it, be it a single one, it stops the engine.
 #[test]
 fn what_no_texel_needs_is_not_computed() {
-    const MANY: &str = "(port i n :init (float (count (flatten [(range 2000000000)]))))";
+    const MANY: &str = "(float (sum (range 2000000000)))";
     for reader in [
         "MANY",
+        "(port i n :init MANY)",
         "(let [v (vec2 MANY t)] v.x)",
         "(let [f (fn [x] (+ x MANY))] (f 1.0))",
         "(if (< p.uvw.y 2.0) MANY t)",

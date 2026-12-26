@@ -111,7 +111,7 @@ pub(crate) use swap::{LiesThere, Written};
 pub(crate) use types::LARGE_TYPES;
 
 /// The reason to stop where a device would have to compute with a number that is not finite (`98-finite`), which none does
-/// yet (#657).
+/// yet (#657), and where such a number is what a lamp falls back to (#895).
 pub(crate) const NON_FINITE: &str = "non-finite";
 
 /// The box of the model where no decided text gives a type (`20-expressions`).

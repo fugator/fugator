@@ -11,6 +11,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::check::NON_FINITE;
 use crate::device::{self, Shows};
 use crate::dmx::Levels;
 use crate::fallback::{self, Of, Shown, Step};
@@ -18,7 +19,7 @@ use crate::part::HOLES;
 use crate::port::{Entry, Outside, Post};
 use crate::read::Tree;
 use crate::session::Version;
-use crate::{Value, compute};
+use crate::{Value, compute, finite};
 
 /// A chain of a lamp that begins with something else than `:hold`: no rule says whether that holds from the moment on at
 /// which a value comes, so that none is ever seen.
@@ -182,14 +183,18 @@ impl Lights {
     }
 }
 
-/// The levels of a lamp at `(value x)`. What it shines where that hangs on a hole no rule says (FALLBACK-11); that it does
-/// not fail otherwise the checker has seen (FAIL-43).
+/// The levels of a lamp at `(value x)`. What it shines where that hangs on a hole or is not finite no rule says
+/// (FALLBACK-11); that it does not fail otherwise the checker has seen (FAIL-43).
 fn shone(version: &mut Version<'_>, x: usize) -> Result<OfALamp, &'static str> {
     let (tree, scoped) = (&version.tree, &version.scoped);
     let mut post = Post::new(tree, scoped, 0)?;
     let value = compute::alone(tree, scoped, &version.checked.typed, x, &mut post);
     let value = value.and_then(|value| value.map_err(|_| HOLES));
-    value.map(|value| levels(&value)).inspect_err(|reason| {
+    let shines = value.and_then(|value| match finite::is_finite(&value) {
+        true => Ok(levels(&value)),
+        false => Err(NON_FINITE),
+    });
+    shines.inspect_err(|reason| {
         version.scoped.stops_at(x, reason);
     })
 }
