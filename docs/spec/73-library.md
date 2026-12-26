@@ -672,7 +672,7 @@ Hat ein Argument einen Typ, den nur die Bibliothek kennt, sagt sie, was der Aufr
 
 ## `merge`
 
-`merge` ist eingebaut und in keinem Modul ([[LIB-02]]); was er tut, sagt [[EACH-33]] in [[48-for-each]]. Dazu tragen Events die Position jedes Werts in der Tick-Ordnung ([[ISLAND-08]]): die Nachricht, aus der er kommt ([[PORT-04]]), oder im Ergebnis eines `for-each` die seines Elements ([[EACH-03]]). Der Prüfer prüft nicht, dass die Argumente Events sind, und was `merge` ergibt, hat für ihn jeden Typ (Kasten `signatures` in [[20-expressions]]). Wo der Typ des ersten Arguments dort etwas änderte, hält das Modell an, wie an dem, was `main` sendet ([[61-ports]]). Was er von den Typen der Argumente weiß, muss gleich sein, sonst entscheidet die Signatur von `merge`, und die kennt das Modell nicht. Ob `merge` neben einem `Float` einen erwartet, sagt sie auch nicht: Bleibt ein Literal ohne Punkt dort ein `Int` ([[NUM-08]]), sind es zwei Typen, auch wenn ein Loch noch einen `Float` daraus machen kann (`as_it_runs`). Ebenso ohne Argument und über anderes als Events. Das Modell ordnet die Werte nach ihrer Position und an derselben Position nach dem Argument; zwei Werte eines Arguments stehen nie an derselben Position, denn jede Nachricht und jedes Element hat seine eigene.
+`merge` ist eingebaut und in keinem Modul ([[LIB-02]]); was er tut, sagt [[EACH-33]] in [[48-for-each]]. Dazu tragen Events die Position jedes Werts in der Tick-Ordnung ([[ISLAND-08]]): die Nachricht, aus der er kommt ([[PORT-04]]), oder im Ergebnis eines `for-each` die seines Elements ([[EACH-03]]). Der Prüfer prüft nicht, dass die Argumente Events sind, und was `merge` ergibt, hat für ihn jeden Typ (Kasten `signatures` in [[20-expressions]]). Wo der Typ der Argumente dort etwas änderte, hält das Modell an, wie an dem, was `main` sendet ([[61-ports]]); ihn sagt das erste, dessen Typ der Prüfer kennt. Was er von den Typen der Argumente weiß, muss gleich sein, sonst entscheidet die Signatur von `merge`, und die kennt das Modell nicht. Ob `merge` neben einem `Float` einen erwartet, sagt sie auch nicht: Bleibt ein Literal ohne Punkt dort ein `Int` ([[NUM-08]]), sind es zwei Typen, auch wenn ein Loch noch einen `Float` daraus machen kann (`as_it_runs`). Ebenso ohne Argument und über anderes als Events. Das Modell ordnet die Werte nach ihrer Position und an derselben Position nach dem Argument; zwei Werte eines Arguments stehen nie an derselben Position, denn jede Nachricht und jedes Element hat seine eigene.
 
 ```python
 @scanner('merge')
@@ -695,7 +695,8 @@ def type_merge(node, t):
         if any(not fits(a, b, t.trail) for a in given for b in given):
             leave_open(t.facts, 'signatures', f'merge in Zeile {node.line} über ' + ' und '.join(map(show_type, given)))
     t.soon(check, lambda: not any(open_vars(seen(k, t)) for k in kinds))
-    return unseen_type(('merge', node.path), kinds[0], False, t) if kinds else ANY
+    known = sorted(kinds, key=lambda k: ANY.name in show_type(k))         # one whose type is open says nothing
+    return unseen_type(('merge', node.path), known[0], False, t) if kinds else ANY
 
 
 def as_it_runs(typ, t):
@@ -721,6 +722,16 @@ def eval_merge(node, env, run):
     merged = sorted(((at, v) for es in values for at, v in zip(es.at, es)), key=lambda e: e[0])    # stable: at one position the earlier argument first
     return events_at(events_of(None), [v for at, v in merged], [at for at, v in merged])
 ```
+
+Von welchem Typ die Events eines Stifts sind, weiß der Prüfer nicht; dann sagt es das nächste Argument, und `(+ x 1)` nimmt kein `Bool`:
+
+```fuga clean open=signatures
+(Pen stift)
+(send true -> b)
+(for-each [x (merge (port stift pen) (port main b :read :all))] (+ x 1))
+```
+
+Ein Literal neben Events von `Float`:
 
 ```fuga clean open=signatures ticks=2
 (defisland takt :tick 60 :out [(e (Events Float))] (send 0.5 -> e))

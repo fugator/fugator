@@ -436,7 +436,8 @@ def in_names(s, m, program, forced):
         if u is not None and name in public(u, True):
             return Atom(name + dot + entry, atom.line)
         if not sure and alias in s.library and any(n == name and kind in UNIQUE for v in program for n, kind, owner in carried(v)):
-            return Seq('(', (Atom('do', atom.line), rename(atom, place)), atom.line)      # the name of the library, not the folder of this name
+            meant = rename(atom, place)                  # the name of the library, not the folder of this name; or one the module does not see
+            return meant if is_prefixed(meant.text) else Seq('(', (Atom('do', atom.line), meant), atom.line)
         if sure:
             forced.append(('E-NAME-07', place, atom.text, m))
         return atom
@@ -568,6 +569,20 @@ Das gilt auch, wenn das Programm einen Ordner `pi` hat; ihn meint `pi` ohne Vors
 (use core :as x)
 (Images pi :folder "a/" :watch true)
 (count pi)
+```
+
+Lässt `:only` ihn aus, sieht das Modul ihn nicht ([[MOD-53]]), und ein Ordner oder ein Control dieses Namens ändert daran nichts:
+
+```fuga finding=E-NAME-07@3 open=library
+(use core :as x :only [sin])
+(Images pi :folder "a/" :watch true)
+(count x/pi)
+```
+
+```fuga finding=E-NAME-07@3 open=library
+(use core :as x :only [sin])
+(Control pi :default 0.5)
+(count x/pi)
 ```
 
 Hat ein Modul des Projekts den Namen nicht, meldet ihn die Regel für jedes Wort ([[MOD-23]]):

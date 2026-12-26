@@ -97,7 +97,7 @@ Ein Programm, das mit `port` von `main` oder von einem Trigger liest, liest der 
 def unseen_type(port, start, events, t):
     """The type of what a reader reads of main or a trigger, or of a device where the checker does not know it (UNTYPED),
     port being (island, name): any type, or events of any type; in a further typing (typed_readers) the type given there, or start where none is: for merge
-    (73-library) that of its first argument."""
+    (73-library) that of an argument."""
     t.facts.notes.setdefault('unseen-reads', set()).add(port)
     given = t.facts.notes.get('given-types', {})
     if port not in given:
@@ -108,21 +108,33 @@ def unseen_type(port, start, events, t):
 
 def typed_readers(facts):
     """Does what the checker says depend on the type of what main sends, a trigger fires or merge gives? It types the
-    program again with these types: a finding more or less, a stop more, a number literal of another type or another
-    case a match lacks, and the model stops."""
+    program again with these types: a finding more or less, a number literal of another type or another case a match lacks,
+    and the model stops."""
     if 'given-types' in facts.notes:                      # they are given already (said_with_types)
         return
     first, heads = typing(facts), island_heads(facts.top)
-    reads = first.facts.notes.get('unseen-reads', set())
-    sent = first.facts.notes.get('main-port-types', {})
-    given = {(island, name): whole(sent[name], first) if island == 'main' else UNIT_TYPE for island, name in reads
-             if name in {'main': sent, 'show': heads.triggers}.get(island, ())}
-    given |= {port: None for port in reads if port[0] == 'merge' or port[0] == 'main' and port not in given and output_there(heads, *port, facts)}
-    found = differs(first, typed_again(first, {'given-types': given})) if given else []
+    second, given = first, {}
+    for _ in range(len(first.facts.notes.get('unseen-reads', ())) + 1):       # what main sends may be what it reads at another port
+        more = types_given(second, heads)
+        if more == given:
+            found = differs(first, second)
+            break
+        second, given = typed_again(first, {'given-types': more}), more
+    else:
+        found = ['der Typ eines Ports, der von sich selbst abhängt']
     if found:
         leave_open(facts, 'signatures', HANGS + min(found))
     if given:
         facts.notes['other-types'] = given
+
+
+def types_given(t, heads):
+    """The type of each port that a reader reads without knowing it, as this typing has it: what main sends, and Unit for a
+    trigger; None for merge and for what the checker finds at an island that is not there."""
+    reads, sent = (t.facts.notes.get(name, ()) for name in ('unseen-reads', 'main-port-types'))
+    given = {(island, name): whole(sent[name], t) if island == 'main' else UNIT_TYPE for island, name in reads
+             if name in {'main': sent, 'show': heads.triggers}.get(island, ())}
+    return given | {port: None for port in reads if port[0] == 'merge' or port[0] == 'main' and port not in given and output_there(heads, *port, t.facts)}
 
 
 HANGS = 'an dem Typ dessen, was main sendet, ein Trigger auslöst oder merge gibt, hängt: '
@@ -141,14 +153,14 @@ def said_with_types(facts, said, again):
 
 
 def differs(first, second):
-    """What the checker says otherwise in the second typing."""
+    """What the checker says otherwise in the second typing, but for its stops (said_with_types)."""
     def kind(v):
         return INT if resolved(v) == ANY else resolved(v)     # what nothing fixes is an Int in the run (NUM-08)
     kinds = {n.path: kind(v) for n, v in second.literals}
     return ([f'{code} in Zeile {line}' for code, line in first.found.keys() ^ second.found.keys()]
             + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if kind(v) != kinds[n.path]]
             + [f'der for-each in Zeile {n.line}' for n in first.facts.notes.get('for-eachs', []) if unit_in_one(n, first, second)]
-            + cases_apart(first, second) + [stop for stop in second.facts.undetermined if stop not in first.facts.undetermined])
+            + cases_apart(first, second))
 
 
 def unit_in_one(node, first, second):
@@ -203,7 +215,7 @@ Gibt der Körper das Event weiter, hat er den Typ `Unit`, und der `for-each` hat
 ;; @ 1 los
 ```
 
-Auch eine Regel, die nach dem Typ fragt, hört von ihm erst so. Den Typ von `merge` kennt der Prüfer nicht, und der Typ eines `for-each` darüber sagt `List`; mit dem Typ des ersten Arguments sind es Events, und neben denen steht keine zweite Sammlung ([[COLL-21]]) und kein Zustand ([[EACH-31]]), auch wenn erst ein `filter` oder ein Aufruf sie weiterreicht:
+Auch eine Regel, die nach dem Typ fragt, hört von ihm erst so. Den Typ von `merge` kennt der Prüfer nicht, und der Typ eines `for-each` darüber sagt `List`; mit dem Typ seiner Argumente sind es Events, und neben denen steht keine zweite Sammlung ([[COLL-21]]) und kein Zustand ([[EACH-31]]), auch wenn erst ein `filter` oder ein Aufruf sie weiterreicht:
 
 ```fuga clean open=signatures
 (defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
@@ -232,6 +244,46 @@ In einem GPU-Körper hat ein Event, das ein `String` ist, keinen Platz ([[GPU-41
 (defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
 (let [xs (for-each [x (merge (port takt e))] x)]
   (generate (rel 1.0) (fn [p] (count xs))))
+```
+
+Was `main` sendet, kann es selbst an einem anderen Port gelesen haben. Der Prüfer fragt so oft, bis sich kein Typ mehr ändert; wächst einer mit jedem Mal, hält das Modell an:
+
+```fuga clean open=signatures size=2x1
+(send "a" -> m)
+(send (port main m :init "") -> k)
+(generate (rel 1.0) (fn [p] (count (for-each [x (port main k :read :all)] x))))
+```
+
+```fuga clean open=signatures
+(Trigger los)
+(for-each [e (port show los)] (send e -> k))
+(for-each [e (port main k :read :all)] e)
+```
+
+```fuga clean value=0,0,1,1 effects=1->m;0->k,1->m;1->k,1->m;1->k,1->m;1->k ticks=4
+(send 1 -> m)
+(send (port main m :init 0) -> k)
+(port main k :init 0)
+```
+
+```fuga clean open=signatures
+(send (Some (port main m :init 0)) -> m)
+```
+
+Auch ein Halt, den erst die Typen zeigen, zählt. `merge` hat hier Events von `Float` und von `Int` ([[73-library]]), und was `hell` gibt, ist erst eine Liste, wenn `x` eine ist ([[GPU-41]]):
+
+```fuga clean open=signatures ticks=2
+(defisland takt :tick 60 :out [(e (Events Float))] (send 0.5 -> e))
+(for-each [x (port takt e)] (send x -> k))
+(merge (port main k :read :all) (for-each [x (port takt e)] 1))
+```
+
+```fuga finding=W-KOSTEN-01@5 open=signatures
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell (List Int) (hell [x] x))
+(send [1] -> k)
+(for-each [x (port main k :read :all)]
+  (let [xs (hell x) bild (generate (vox 2 1 1) (fn [p] (sum xs)))] 1))
 ```
 
 Ein Loch sagt nicht, was dort steht, und daran hängt kein Halt ([[TYPE-35]]):
