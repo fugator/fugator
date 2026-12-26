@@ -33,6 +33,13 @@ class Duration:
 library_calls('seconds', 'cycle')
 ```
 
+Beide zeigt das Modell in diesen Einheiten; ein Schritt der Anzeige ist 1/60 Sekunde:
+
+```pycon
+>>> [show_value(v) for v, effects in run_ticks(read('[now tick-dt]'), 2)]
+['[(ShowTime 0)|(Duration 4233600000)]', '[(ShowTime 4233600000)|(Duration 4233600000)]']
+```
+
 Über einem Wert auf der GPU hält das Modell an `seconds` und `cycle` an wie an den Namen von [[73-library]]:
 
 ```fuga finding=E-TYP-09@1

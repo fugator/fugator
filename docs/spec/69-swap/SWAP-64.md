@@ -568,7 +568,8 @@ def after_swap(held, cell, fields, begins, node, run):
     the size it has there now (RASTER-77). It comes as another object, so that what was read once is no longer changed."""
     waits = run.island.islands and run.island.islands.resized.get(run.island.name, {}).get(cell) or ()
     if waits and isinstance(held, tuple):                # what an operator with state keeps, or a list
-        return tuple(after_swap(v, cell, fields, begins, node, run) for v in held)
+        after = [after_swap(v, cell, fields, begins, node, run) for v in held]
+        return held if all(a is v for a, v in zip(after, held)) else type(held)(after)
     own = [sizes for path, raster, sizes in waits if path == fields and any(v is raster for v in contents(held))]
     if not own:
         return held
@@ -577,7 +578,7 @@ def after_swap(held, cell, fields, begins, node, run):
         raise Missing(start)
     if listed(start):
         raise Unspecified('gpu-state', f'welche Größe die Bilder in der Zelle in Zeile {node.line} nach dem Swap haben')
-    before, anew = [measured(text, run) for sizes in own for text in sizes], held_anew(held, start, resize)
+    before, anew = [measured(text, run) for sizes in own for text in sizes], into_cell(held_anew(held, start, resize), None, run)
     if anew == held or isinstance(start, Raster) and before == [start.size]:
         return replace(held)
     if len(before) != 1 or None in before or not isinstance(start, Raster):
@@ -590,8 +591,10 @@ def reading_after_swap(original):
         def begins():
             resize = evaluate(node.items[4], env, run).text if without_resize(node) is not node else None
             return tried(evaluate, node.items[2], env, run), resize
-        cell = cell_of(node, env)
-        return after_swap(original(node, env, run), cell, fields_behind(node, cell), begins, node, run)
+        value, cell = original(node, env, run), cell_of(node, env)
+        held = read_from_cell(node, cell, run.cells[cell], run) if cell in run.cells else None
+        anew = after_swap(held, cell, fields_behind(node, cell), begins, node, run)
+        return value if anew is held else from_cell(refilled(anew, lambda: begins()[0], run))
     return eval_prev
 
 

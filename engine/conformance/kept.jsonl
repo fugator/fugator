@@ -3327,3 +3327,8 @@
 ["(+ 1 (texel (lerp (fill (pixels 1 1) 1) (if true (fill (pixels 1 1) 3) _) 0.5) (ivec2 0 0)))", "the same in the texels of a raster"]
 ["(let [a _] (xfade true (true 1) (false a)))\n(+ true 1)", "the same in a program that is wrong"]
 ["(lerp 1.0 (if true 3.0 _) 0.5)", "one whose numbers have their type"]
+["(defenum M (Calm) (Wild))\n(sequence (match (do (send 1 -> p) (Wild)) ((Calm) (wait 0.0))))", "what the value of a `match` does whose branch is missing: the sequence comes to it again (STEP-30)"]
+["(defenum M (Calm) (Wild))\n(let [n (+ (prev n 0) 1)]\n  (sequence (match (do (send n -> p) (if (< n 3) (Wild) (Calm))) ((Calm) (wait 0.0))) (send n -> q)))", "until a branch fits"]
+["(defenum M (Calm) (Wild))\n(let [n (+ (prev n 0) 1)]\n  (sequence (match (let [k (+ (prev k 0) 1)] (send k -> p) (if (< n 3) (Wild) (Calm))) ((Calm) (wait 0.0))) (send n -> q)))", "with new state each time (STEP-18)"]
+["(sequence (match (wait-for (do (send 1 -> p) (Some 1)) :timeout 0.02) ((None) (wait 0.0))))", "and where the value waits"]
+["(let [n (+ (prev n 0) 1)]\n  (sequence (match (wait-for (do (send n -> p) (if (= n 2) (Some 1) (None))) :timeout 0.03) ((None) (send n -> q))) (send 7 -> q)))", "and waits for longer than a tick"]

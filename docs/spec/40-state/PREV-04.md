@@ -50,13 +50,24 @@ Zwei Namen an verschiedenen Orten sind zwei Zellen und geben keinen Hinweis:
 ## Modell
 
 ```python
+def may_be_the_same(a, b):
+    """Do these two parts read the same, or may they once the holes in them are filled (FIND-17)?"""
+    if isinstance(a, Seq) and isinstance(b, Seq):
+        return a.open == b.open and len(a.items) == len(b.items) and all(map(may_be_the_same, a.items, b.items))
+    return is_blank(a) or is_blank(b) or text_of(a) == text_of(b)
+
+
 @rule('PREV-04')
 def two_start_values(facts):
-    first = {}
+    """Each start value that is another than the first, whatever comes into the holes; of those that may still be the first one, each
+    that is another than one before it, for the first is one of the two at most (FIND-17)."""
+    cells = {}
     for p in facts.notes.get('prevs', []):
         if p.target is None or p.target.binding is None or p.start is None:
             continue
-        earlier = first.setdefault(id(p.target.binding), p)
-        if text_of(earlier.start) != text_of(p.start):
+        same = cells.setdefault(id(p.target.binding), [])
+        if all(may_be_the_same(start, p.start) for start in same):
+            same.append(p.start)
+        else:
             yield Finding('W-HINWEIS-02', p.line, f"zwei (prev {p.target.name} …) mit verschiedenen Startwerten; es ist dieselbe Zelle")
 ```

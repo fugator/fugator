@@ -116,6 +116,7 @@ def waiting_type(node, t, args, typed, takes=None, results=()):
     if wrong_ones(args, node, t, takes):
         return refused()
     out = t.var(node.line, left=WAITS)
+    out.valued = not any(has_function(r) for r in results)
     t.facts.notes.setdefault('waits', []).append((args, out))
 
     def wrong_now():
@@ -426,6 +427,8 @@ def zero_with_sign(value, x):
 
 ![[LIB-16]]
 
+![[LIB-62]]
+
 ![[LIB-17]]
 
 ![[LIB-18]]
@@ -435,6 +438,8 @@ def zero_with_sign(value, x):
 ![[LIB-20]]
 
 ![[LIB-21]]
+
+![[LIB-60]]
 
 ![[LIB-22]]
 

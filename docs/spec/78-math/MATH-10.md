@@ -40,7 +40,7 @@ Satz N9 zu Karte 1 und W1 ([[ADR-0107]]), mit der Antwort A der Karte 1. Der Ber
 
 Außerhalb von −1 bis 1 geben `asin` und `acos` NaN ([[MATH-15]]):
 
-```fuga clean open=non-finite
+```fuga clean value=NaN
 (acos 2.0)
 ```
 
@@ -59,7 +59,9 @@ for head in ('asin', 'acos', 'atan'):
 def eval_inverse(node, env, run):
     head = node.items[0].text
     args = library_values(node, env, run)
-    nan_outside(head, node, args)
+    known = first_known(nan_outside(head, args), beyond(head, args))
+    if known is not None:
+        return known
     (x,) = args
 
     def value(one):
@@ -68,6 +70,6 @@ def eval_inverse(node, env, run):
             return angle(abs(a), one, one)
         b = math.isqrt(one * one - a * a)
         return angle(abs(a), b, one) if head == 'asin' else angle(b, a, one)
-    exact = exactly_rounded(head, value)
+    exact = exactly_rounded(value)
     return exact if head == 'acos' else sign_of(x) * exact
 ```

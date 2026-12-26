@@ -147,7 +147,7 @@ def timeline_faults(tree):
         else:
             for kind in kinds:
                 out += [fault for e in entries for fault in piece_faults(e, kind)] + order_faults(pieces_in(part, kind))
-            out += endless(pieces_in(part, 'Clip')) + fades_below_zero(pieces_in(part, 'Clip'))
+            out += endless([] if is_blank(part.items[-1]) else pieces_in(part, 'Clip')) + fades_below_zero(pieces_in(part, 'Clip'))
     return out + loop_faults([p for p in map(piece, named_parts(tree, 'Loop')) if p is not None])
 
 
@@ -289,7 +289,7 @@ def track_read(node, run):
 
 def share(part, whole):
     """The share part/whole of a time, rounded once (LINE-33, LINE-34)."""
-    return rounded(part, whole, False, 'ein Anteil in einer Timeline')
+    return rounded(part, whole, False)
 ```
 
 ![[LINE-28]]

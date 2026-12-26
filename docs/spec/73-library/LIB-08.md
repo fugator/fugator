@@ -80,7 +80,7 @@ def negated(x):
             return got
     if is_int(x):
         return negated_int(x)
-    return -x
+    return float_result(-x)
 
 
 def minus(*args):

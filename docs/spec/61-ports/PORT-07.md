@@ -85,17 +85,24 @@ Im Korpus trägt kein Wert-Port und kein Leser ein `:init`; `brainstorming/forma
 ## Modell
 
 ```python
+def starts_empty(entry, pairs):
+    """Has a read with these words nothing before the first message? A hole behind :read may still be :all, and one for the
+    type of the port one with Events (FIND-17)."""
+    unneeded = is_events(entry) or is_blank(entry.type) or is_blank(option(pairs, ':read')) or all_read(pairs)
+    return not unneeded and None is option(pairs, ':init') is entry.get(':init')
+
+
 def unstarted(facts):
     """(the entry of the port, the line, what reads it) for each read of a value port for which neither side has an :init."""
     heads = island_heads(facts.top)
     for node in facts.notes.get('port-reads', []):
         (q, n), pairs = read_parts(node, 2)
-        entry = output_of(heads, q.text, n.text)
-        if entry is not None and not is_events(entry) and not all_read(pairs) and None is option(pairs, ':init') is entry.get(':init'):
+        entry = output_there(heads, q.text, n.text, facts)
+        if entry is not None and starts_empty(entry, pairs):
             yield entry, node.line, f'(port {q.text} {n.text})'
     for b, e in facts.notes.get('inputs', []):
         sender, port, entry = input_source(heads, None, e)
-        if entry is not None and not is_events(entry) and not all_read(e.options) and None is e.get(':init') is entry.get(':init'):
+        if entry is not None and (sender != 'main' or output_there(heads, sender, port, facts)) and starts_empty(entry, e.options):
             yield entry, e.node.line, f'der Eingang {e.name.text}'
 
 

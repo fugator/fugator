@@ -32,9 +32,57 @@ Ist einem Tick keine Nachricht zugestellt, liest `:latest`, was es zuletzt geles
 (port b n)
 ```
 
+Eine Zahl, die nicht endlich ist, wird nicht gesendet ([[PORT-53]]): `:latest` liest weiter den Wert davor, und bei `:all` fehlt sie.
+
+```fuga clean value=0.0,1.0,1.0,3.0
+(defisland a :tick 60 :out [(p Float :init 0.0)]
+  (let [t (+ (prev t 0) 1)] (send (if (= t 2) (/ 0.0 0.0) (float t)) -> p)))
+(port a p)
+```
+
+Auch über einen Swap, der einer Island einen anderen Takt gibt, zählt die Folge der Sendezeiten ([[ISLAND-06]]). Der Block der alten Fassung hat die Zeiten bis 25 ms schon gerechnet, und die neue Fassung beginnt bei 16,7 ms. Tick 2 von `main` (33,3 ms) sind also die 4, gesendet bei 25 ms, und die 5, gesendet bei 16,7 ms, zugestellt, und er liest die 4:
+
+```fuga clean value=0,2,4,6,7
+(defisland logik :tick 120 :block 4 :out [(n Int :init 0)]
+  (let [t (+ (prev t 0) 1)] (send t -> n)))
+(port logik n)
+;; === swap 1
+(defisland logik :tick 60 :out [(n Int :init 0)]
+  (let [t (+ (prev t 0) 1)] (send t -> n)))
+(port logik n)
+```
+
+`:all` liest sie in derselben Folge, zuerst die 3 des alten Blocks und die 5 der neuen Fassung, beide bei 16,7 ms gesendet, dann die 4:
+
+```fuga clean value=0,12,354,6,7
+(defisland logik :tick 120 :block 4 :out [(n Int :init 0)]
+  (let [t (+ (prev t 0) 1)] (send t -> n)))
+(fold 0 (port logik n :read :all) (fn [a b] (+ (* 10 a) b)))
+;; === swap 1
+(defisland logik :tick 60 :out [(n Int :init 0)]
+  (let [t (+ (prev t 0) 1)] (send t -> n)))
+(fold 0 (port logik n :read :all) (fn [a b] (+ (* 10 a) b)))
+```
+
+Was der Leser zuletzt gelesen hat, bleibt das Letzte, auch wenn er mit dem Swap seinen Takt wechselt. `hoert` gibt weiter, was es liest; sein erster Tick nach dem Swap (33,3 ms) liest noch einmal die 4:
+
+```fuga clean value=0,2,4,4,6,8
+(defisland logik :tick 120 :block 4 :out [(n Int :init 0)]
+  (let [t (+ (prev t 0) 1)] (send t -> n)))
+(defisland hoert :tick 1000 :in [(n Int :from logik)] :out [(m Int :init 0)]
+  (send n -> m))
+(port hoert m)
+;; === swap 2
+(defisland logik :tick 120 :block 4 :out [(n Int :init 0)]
+  (let [t (+ (prev t 0) 1)] (send t -> n)))
+(defisland hoert :tick 60 :in [(n Int :from logik)] :out [(m Int :init 0)]
+  (send n -> m))
+(port hoert m)
+```
+
 ## Modell
 
-`read_port` liest einen Port einer Island, eines Geräts oder von `show`: ein Control, einen Trigger oder was die Show an einen Eingang ohne `:from` sendet ([[72-sources]]). Die Nachrichten, die schon gesendet sind, liegen im Lauf der Islands je Sender und Port in der Folge, in der sie gesendet sind ([[61-ports]]); für einen Sender ist das die Folge von [[ISLAND-08]], nach der Sendezeit und die eines Ticks in der Folge des Sendens. Welcher Tick eine liest, sagt `arrival` ([[ISLAND-32]]), und eine später gesendete liest nie ein früherer Tick als eine vorher gesendete. Darum sucht `read_port` von der letzten Nachricht an rückwärts, so dass ein Lauf über viele Ticks nicht in jedem Tick jede Nachricht ansieht ([[ADR-0091]], T3). Mit `:latest` ist es die letzte Nachricht, die diesem Tick oder einem früheren zugestellt ist: Was ein Tick zuletzt gelesen hat, ist das, was ihm oder einem Tick vor ihm zuletzt zugestellt wurde. Vor der ersten Nachricht liest er den Startwert des Lesers ([[PORT-09]]). Den rechnet er bei jedem Lesen neu, bis die erste Nachricht da ist ([[PORT-40]]).
+`read_port` liest einen Port einer Island, eines Geräts oder von `show`: ein Control, einen Trigger oder was die Show an einen Eingang ohne `:from` sendet ([[72-sources]]). Die Nachrichten, die schon gesendet sind, liegen im Lauf der Islands je Sender und Port nach ihrer Sendezeit, die eines Ticks in der Folge des Sendens ([[61-ports]]); für einen Sender ist das die Folge von [[ISLAND-08]]. Welcher Tick eine liest, sagt `arrival` ([[ISLAND-32]]). `arrived` sucht von der letzten Nachricht an rückwärts und hört auf, wo keine frühere mehr später gelesen ist, so dass ein Lauf über viele Ticks nicht in jedem Tick jede Nachricht ansieht ([[ADR-0091]], T3). Mit `:latest` ist es die letzte Nachricht des letzten Ticks, dem eine zugestellt ist, dieses oder eines früheren: Was ein Tick zuletzt gelesen hat, ist das, was ihm oder einem Tick vor ihm zuletzt zugestellt wurde. Vor der ersten Nachricht liest er den Startwert des Lesers ([[PORT-09]]). Den rechnet er bei jedem Lesen neu, bis die erste Nachricht da ist ([[PORT-40]]).
 
 ```python
 def in_order_letters(letters):
@@ -44,23 +92,43 @@ def in_order_letters(letters):
 
 def read_port(turn, sender, port, every, offset, start, reader):
     """What a tick reads from a port: every message delivered to it as events, or the last one delivered to it or an
-    earlier tick; before the first, the start value of the reader. The letters of the port stand in the order of
-    ISLAND-08, and a later one never arrives at an earlier tick: the search goes back from the last."""
-    letters = turn.islands.letters.get((sender, port), [])
+    earlier tick; before the first, the start value of the reader."""
+    if offset is not None:
+        turn.islands.offsets.setdefault((turn.name, sender, port), set()).add(offset)
+    there = list(arrived(turn, sender, port, offset))
     if every is not None:
-        here = []
-        for l in reversed(letters):
-            k = turn.islands.arrival(l, turn, offset)
-            if k < turn.k:
-                break
-            if k == turn.k:
-                here.append(l)
-        read = here[::-1]
+        read = [l for k, l in reversed(there) if k == turn.k]
         return events_at(every, [l.value for l in read], [tick_order(l.message) for l in read])
-    for l in reversed(letters):
-        if turn.islands.arrival(l, turn, 0) <= turn.k:
-            return l.value
+    if there:
+        return max(there, key=lambda found: found[0])[1].value      # of those of one tick the last sent, which stands first
     return start()                              # computed at every read (PORT-40)
+
+
+def arrived(turn, sender, port, offset):
+    """The letters of a port that have arrived by this tick, the last sent first, each with the tick that reads it. The
+    search ends where none before was read later than one that an earlier tick read: a letter leaves at its send time or
+    before (ISLAND-22), so whatever was sent before that one left has left before it too."""
+    past = None
+    for l in reversed(turn.islands.letters.get((sender, port), [])):
+        if past and l.message.sent <= past.leaves:
+            return
+        k = turn.islands.arrival(l, turn, offset)
+        if k < turn.k:
+            past = past or l
+        if k <= turn.k:
+            yield k, l
+```
+
+Auch nach 100 Ticks sieht ein Tick nur die letzten Nachrichten an, hier die von diesem und dem vorigen Tick gelesene:
+
+```pycon
+>>> islands = islands_of(read('(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n)) (port a n)'))
+>>> cells, done = {'main': {}, 'a': {}}, {'main': 0, 'a': 0}
+>>> while done['main'] < 100:
+...     _ = next_instant(islands, cells, done)
+>>> main = turn_of(islands, 'main', 100, None)
+>>> [k for k, l in arrived(main, 'a', 'n', None)]
+[100, 99]
 ```
 
 `(port q n)` liest den Ausgang `n` der Island `q`: einen Event-Port und mit `:read :all` als Events seiner Art ([[PORT-05]], [[PORT-17]]), sonst mit `:latest`. Events an eine Island im Sample-Takt gehen um ihren Offset später ([[ISLAND-33]]). `(port show c)` liest das Control `c` wie `(control c)` ([[PORT-26]]); einen Trigger und ein Gerät liest `port` wie den Ausgang einer Island ([[72-sources]]).
@@ -74,7 +142,6 @@ def eval_port(node, env, run):
         return read_control(turn, n.text, option(pairs, ':init'), env, run, node)
     entry = output_of(turn.islands.heads, q.text, n.text)
     every = events_of(port_kind(entry)) if is_events(entry) or all_read(pairs) else None
-    offset = own_offset(turn, q.text, option(pairs, ':offset'), offset_of(turn.head, option(pairs, ':offset'))) if is_events(entry) else 0
-    return read_port(turn, q.text, n.text, every, offset,
+    return read_port(turn, q.text, n.text, every, written_offset(option(pairs, ':offset')) if is_events(entry) else None,
                      lambda: of_port(entry, start_value(option(pairs, ':init'), entry.get(':init'), env, run), 'Startwert', carried_from(q.text, turn.islands)), node)
 ```
