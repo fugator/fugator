@@ -150,7 +150,7 @@ def differs(first, second):
     def kind(v):
         return INT if resolved(v) == ANY else resolved(v)     # what nothing fixes is an Int in the run (NUM-08)
     kinds = {n.path: kind(v) for n, v in second.literals}
-    return ([f'{code} in Zeile {line}' for code, line in first.found.keys() ^ second.found.keys()]
+    return ([f'{f.code} in Zeile {f.line}' for at, f in (first.found | second.found).items() if not (at in first.found and at in second.found)]
             + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if kind(v) != kinds[n.path]]
             + cases_apart(first, second) + [stop for stop in second.facts.undetermined if stop not in first.facts.undetermined])
 
