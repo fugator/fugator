@@ -377,12 +377,11 @@ def two_types(t):
     stops if only the library knows what holds there."""
     for node, text, code in t.sides:
         on_the_top = [on_top(node_at(t.facts, place), t.facts) for place in run_places(node, t)]
+        given = defop_of_result(node, t.facts) if code == 'E-TYP-09' else None
         if code == 'library':
             if not all(on_the_top):
                 leave_open(t.facts, code, f'{text}, im GPU-Körper in Zeile {node.line} vielleicht doch')
-            continue
-        given = defop_of_result(node, t.facts) if code == 'E-TYP-09' else None
-        if given is not None:
+        elif given is not None:
             for call in calls_on_top(given, t.facts):
                 t.report('E-TYP-09', call.line, f'{text}; auf oberster Ebene braucht es dort -> (GpuValue …), oder readback im Körper holt den Wert auf die CPU')
         elif any(on_the_top):
