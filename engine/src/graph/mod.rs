@@ -26,13 +26,16 @@ pub mod machine;
 mod page;
 mod places;
 mod room;
+pub mod score;
 mod settle;
 mod svg;
+pub mod timeline;
 mod ways;
 
 use std::ops::Range;
 
 use machine::Machine;
+use timeline::Timeline;
 
 pub use build::of_text;
 pub use command::draw;
@@ -44,7 +47,7 @@ pub use room::Opened;
 pub use svg::svg;
 
 /// The graph of a text.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Graph {
     /// The nodes as the text is gone through, a region before what lies in it.
     pub nodes: Vec<Node>,
@@ -108,7 +111,7 @@ impl Kind {
 }
 
 /// A node, or a region with nodes inside.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Node {
     /// What it is.
     pub kind: Kind,
@@ -147,10 +150,19 @@ pub struct Node {
     /// Its place in the tree of its part of the text (`read::Tree::place`); empty where it has none,
     /// as `main`.
     pub place: Vec<usize>,
-    /// The diagram that stands in it when one opens it, as that of a `states`.
-    pub opens: Option<Machine>,
-    /// Whether it is open, so that one sees the diagram.
+    /// What stands in it when one opens it.
+    pub opens: Option<Inside>,
+    /// Whether it is open, so that one sees that.
     pub is_open: bool,
+}
+
+/// What stands in a node that one opens.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Inside {
+    /// The diagram of a `states`.
+    States(Machine),
+    /// The score of a `Timeline`.
+    Timeline(Timeline),
 }
 
 /// What goes into a node, at its upper edge.

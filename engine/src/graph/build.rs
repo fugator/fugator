@@ -10,7 +10,8 @@ use std::ops::Range;
 
 use super::known::{SIGNS, TIMES, Text, reading, reads_outside, takes_any_number};
 use super::machine::Machine;
-use super::{Carries, End, Entry, Graph, Input, Kind, Node, Wire};
+use super::timeline::Timeline;
+use super::{Carries, End, Entry, Graph, Input, Inside, Kind, Node, Wire};
 use crate::block::divides;
 use crate::meaning::{Meaning, Meanings, Slot, before_the_point};
 use crate::read::{self, Failure, Item, Tree};
@@ -473,6 +474,12 @@ impl<'t, 'a> Builder<'t, 'a> {
         let card = &mut self.graph.nodes[node];
         card.lines = lines.collect();
         card.gives = false;
+        if self.tree.head(top) == Some("Timeline") && self.tree.children(top).len() > 2 {
+            let title = self.tree.text(self.tree.children(top)[1]);
+            card.title = format!("Timeline {title}");
+            card.opens = Some(Inside::Timeline(Timeline::of(self.tree, top)));
+            card.is_open = true;
+        }
     }
 
     fn defop(&mut self, top: usize) {
@@ -1060,7 +1067,7 @@ impl<'t, 'a> Builder<'t, 'a> {
         let of = &mut self.graph.nodes[out];
         of.state = true;
         of.is_open = true;
-        of.opens = Some(machine);
+        of.opens = Some(Inside::States(machine));
         from(End::Output(out))
     }
 

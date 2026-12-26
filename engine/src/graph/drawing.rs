@@ -176,8 +176,8 @@ fn over(out: &mut Vec<Step>, graph: &Graph, layout: &Layout, node: usize) {
             }),
         });
     }
-    if let (Some((place, diagram)), Some(machine)) = (layout.diagram(node), &of.opens) {
-        let marks = diagram.marks(machine).into_iter();
+    if let (Some((place, shown)), Some(inside)) = (layout.shown(node), &of.opens) {
+        let marks = shown.marks(inside).into_iter();
         marks.for_each(|mark| put(mark.moved(place)));
     }
     if let Some(at) = layout.opener(graph, node) {

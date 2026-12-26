@@ -198,6 +198,56 @@ pub(super) fn of_a_start() -> Ink {
     Ink::fill(INK)
 }
 
+/// The row of a track, and in it the bar of a Clip, the slope where that comes or goes, the way of the values between
+/// Keys, where they go or stay, and the point of a Key.
+pub(super) fn of_a_row() -> Ink {
+    Ink::fill(REGION)
+}
+
+pub(super) fn of_a_clip() -> Ink {
+    Ink {
+        fill: Some(STATE),
+        ..Ink::line(EDGE, 1.0, None)
+    }
+}
+
+pub(super) fn of_a_fade() -> Ink {
+    Ink::line(QUIET, 1.0, None)
+}
+
+pub(super) fn of_a_way() -> Ink {
+    Ink::line(SOURCE, 1.4, None)
+}
+
+pub(super) fn of_a_key() -> Ink {
+    Ink::fill(INK)
+}
+
+pub(super) fn of_a_key_without_a_height() -> Ink {
+    Ink::line(SOURCE, 1.4, None)
+}
+
+/// The line of a time at the scale, a `Loop` above the tracks, and the line of a `Marker`.
+pub(super) fn of_a_time() -> Ink {
+    Ink::line(FAINT, 0.7, None)
+}
+
+pub(super) fn of_a_loop() -> Ink {
+    Ink {
+        fill: Some(HEAD),
+        ..Ink::line(KEEPS, 1.0, None)
+    }
+}
+
+pub(super) fn of_a_marker() -> Ink {
+    Ink::line(NAME, 1.0, None)
+}
+
+/// A word that stands back behind the others.
+pub(super) fn of_a_quiet_word() -> Letters {
+    of_a_word(Role::Line, Kind::Form)
+}
+
 /// The sign at which one opens a node.
 pub(super) fn of_an_opener() -> Ink {
     Ink::line(INK, 1.6, None)
