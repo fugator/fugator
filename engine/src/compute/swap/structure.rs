@@ -47,8 +47,8 @@ pub(super) struct Origins<'v> {
     side: Side<'v>,
     /// The binding that the leaf of a name means.
     bindings: HashMap<usize, usize>,
-    /// The first leaf that means each binding.
-    first: Vec<Option<usize>>,
+    /// The leaves that mean each binding.
+    uses: Vec<Vec<usize>>,
     /// The operator that the leaf of a name means.
     operators: HashMap<usize, usize>,
     /// The calls of each operator.
@@ -74,13 +74,13 @@ impl<'v> Origins<'v> {
         let mut out = Origins {
             side,
             bindings: scoped.uses.iter().map(|of| (of.node, of.binding)).collect(),
-            first: vec![None; scoped.bindings.len()],
+            uses: vec![Vec::new(); scoped.bindings.len()],
             operators: HashMap::new(),
             calls: vec![Vec::new(); scoped.defops.len()],
             is_a_function: vec![false; scoped.defops.len()],
         };
         for used in &scoped.uses {
-            out.first[used.binding].get_or_insert(used.node);
+            out.uses[used.binding].push(used.node);
         }
         for (node, role) in scoped.roles.iter().enumerate() {
             match role {
@@ -118,7 +118,12 @@ impl<'v> Origins<'v> {
 
     /// The first leaf that means this binding.
     pub(super) fn first_use(&self, binding: usize) -> Option<usize> {
-        self.first[binding]
+        self.uses[binding].first().copied()
+    }
+
+    /// The leaves that mean this binding.
+    pub(super) fn uses(&self, binding: usize) -> &[usize] {
+        &self.uses[binding]
     }
 
     /// What a `let` binds to a name.
@@ -130,7 +135,7 @@ impl<'v> Origins<'v> {
 
     /// What gives a name its value: what a `let` binds to it, or the collection from which a `for-each`
     /// takes it.
-    fn given(&self, binding: usize) -> Option<usize> {
+    pub(super) fn given(&self, binding: usize) -> Option<usize> {
         let of = &self.side.scoped.bindings[binding];
         match &self.side.scoped.roles[of.form()] {
             Role::ForEach { pairs, .. } => {

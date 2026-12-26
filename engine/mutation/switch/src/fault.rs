@@ -68,7 +68,11 @@ fn looked(n: u32, now: u32) -> bool {
             false
         }
         WRITE => {
-            written(n);
+            // What this thread has written needs no look at what the others have; a thread that ends no longer knows.
+            let new = REACHED.try_with(|reached| first(&mut reached.borrow_mut(), n));
+            if new.unwrap_or(true) {
+                written(n);
+            }
             false
         }
         _ => {

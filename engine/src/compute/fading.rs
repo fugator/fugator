@@ -266,7 +266,7 @@ impl Builder<'_, '_, '_, '_> {
                 unreachable!("the checker gives the weights to an enum")
             };
             let payload = value.payload(case).expect("each has this case").clone();
-            let [has, weight] = [Data::Bool(has), Data::Float(weight)].map(|of| {
+            let [has, weight] = [Data::Bool(has.into()), Data::Float(weight.into())].map(|of| {
                 let row = self.row(of)?;
                 self.push(Step::Texel(row))
             });
@@ -360,7 +360,7 @@ impl Walk<'_, '_, '_> {
             let fading = &mut held[k];
             fading.value.data = Data::select(&has, &of.value, &fading.value.data);
             for lane in (0..ran.len()).filter(|&lane| ran[lane]) {
-                fading.value.active[lane] = has[lane];
+                fading.value.lanes_mut()[lane] = has[lane];
                 fading.weight[lane] = of.weight[lane];
             }
         }

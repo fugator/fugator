@@ -23,8 +23,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.out.roles[param] = Role::Arg;
             self.out.order.push(param);
         }
-        if let Some(owner) = context.owner {
-            self.out.functions.push((node, owner));
+        match context.owner {
+            Some(owner) => self.out.functions.push((node, owner)),
+            None if context.is_for_nobody => self.out.functions_of_nobody.push(node),
+            None => {}
         }
         let frame = self.frames.len();
         // FN-07.

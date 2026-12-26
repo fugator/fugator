@@ -6,17 +6,18 @@
 use super::Walk;
 use super::cells::Key;
 use super::collections::{Loop, count, empty_lists};
-use crate::column::{Column, Data, Function, Lists, Piece};
+use crate::column::{Column, Data, Function, Lists, Mask, Piece};
 use crate::library::{Generic, NONE, SOME};
+use crate::row::Row;
 
 /// One of them that calls a function, begun and not computed yet.
 pub(super) struct Asking {
-    pub(super) active: Vec<bool>,
+    pub(super) active: Mask,
     pub(super) lists: Lists,
     /// The functions of an `update-where` that give the new elements, until they are called.
     change: Option<Vec<Function>>,
     /// For each element whether the first function holds, once an `update-where` knows it.
-    holds: Vec<bool>,
+    holds: Row<bool>,
     /// How many lanes the call has that is computed now.
     pub(super) calls: usize,
 }
@@ -26,15 +27,11 @@ impl Walk<'_, '_, '_> {
     pub(super) fn begin_asking(
         &mut self,
         (instance, id): Key,
-        of: Generic,
         args: &[usize],
         active: &[bool],
     ) -> Result<bool, &'static str> {
         if args.iter().any(|&arg| !self.has((instance, arg), active)) {
             return Ok(false);
-        }
-        if of.takes_no_events() {
-            self.no_events((instance, args[0]))?;
         }
         let lists = self.elements_in((instance, args[0]));
         let calls = self.call_with_each((instance, id), &lists, (instance, args[1]), active)?;
@@ -42,10 +39,10 @@ impl Walk<'_, '_, '_> {
             .get(2)
             .map(|&change| self.functions((instance, change)));
         let asking = Asking {
-            active: active.to_vec(),
+            active: active.into(),
             lists,
             change,
-            holds: Vec::new(),
+            holds: Row::default(),
             calls,
         };
         self.loops.insert((instance, id), Loop::Asking(asking));
@@ -85,9 +82,9 @@ impl Walk<'_, '_, '_> {
     }
 
     /// What a call of so many lanes gives that asks for a `Bool`.
-    fn answers(&mut self, at: Key, calls: usize) -> Vec<bool> {
+    fn answers(&mut self, at: Key, calls: usize) -> Row<bool> {
         let answers = match calls {
-            0 => Vec::new(),
+            0 => Row::default(),
             _ => match self.applied(at, &vec![true; calls]).data {
                 Data::Bool(answers) => answers,
                 _ => unreachable!("the checker gives a Bool"),
@@ -103,7 +100,7 @@ impl Walk<'_, '_, '_> {
         at: Key,
         of: Generic,
         args: &[usize],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let (instance, _) = at;
         if of.has_delegate() {
@@ -222,13 +219,13 @@ impl Walk<'_, '_, '_> {
         &self,
         elements: &Data,
         mut one: Vec<Option<usize>>,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Column {
         // What a lane has that gets nothing, or does not compute, has no meaning.
         let on = || (0..active.len()).filter(|&lane| active[lane]);
         let any = on().find_map(|lane| one[lane]);
         let has_none = on().any(|lane| one[lane].is_none());
-        for (one, _) in one.iter_mut().zip(&active).filter(|(_, on)| !**on) {
+        for (one, _) in one.iter_mut().zip(&*active).filter(|(_, on)| !**on) {
             *one = any;
         }
         let case = one
@@ -252,7 +249,7 @@ impl Walk<'_, '_, '_> {
         &mut self,
         instance: usize,
         lists: usize,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let outer = self.elements_in((instance, lists));
         // Where no lane has a list in its own, nothing says of what they are.

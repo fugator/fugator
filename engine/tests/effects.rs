@@ -66,17 +66,17 @@ fn a_send_sends_what_its_value_gives() {
     }
 }
 
-/// NR-204, ADR-0054: whether a value that lies on the GPU may be sent, is an open question, so the engine
-/// sends none, and stops only in the tick in which a `send` would.
+/// RASTER-93: `main` sends a value that lies on the GPU as it is, and one that rests sends nothing.
 #[test]
-fn a_value_on_the_gpu_is_not_sent() {
+fn a_value_on_the_gpu_is_sent_as_it_is() {
     for value in ON_THE_GPU {
         let send = format!("(send {value} -> p)");
-        let outcome = run(&Program::new(&send), &Recording::ticks(TICKS));
-        assert!(
-            matches!(outcome, Outcome::Stop { .. }),
-            "{send}: {outcome:?}"
-        );
+        for (sent, alone) in ticks(&send).iter().zip(ticks(value)) {
+            let [effect] = sent.effects.as_slice() else {
+                panic!("{send}: {sent:?}")
+            };
+            assert_eq!(Some(&effect.value), alone.value.as_ref(), "{send}");
+        }
         let resting = ticks(&format!("(when false {send})"));
         assert_eq!(resting, ticks("(when false (send 1 -> p))"), "{send}");
     }

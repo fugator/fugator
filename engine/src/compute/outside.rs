@@ -264,7 +264,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     true => vec![0],
                     false => places,
                 };
-                Some((self.row(Data::Int(places))?, is_on_the_gpu))
+                Some((self.row(Data::Int(places.into()))?, is_on_the_gpu))
             }
         };
         Ok(loops::list_from_outside(Rc::new(shape), None, pool, length))
@@ -594,9 +594,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
             return Ok(None);
         }
         Ok(Some(match of {
-            Declared::Int => Data::Int(vec![0]),
-            Declared::Float => Data::Float(vec![0.0]),
-            Declared::Bool => Data::Bool(vec![false]),
+            Declared::Int => Data::Int(vec![0].into()),
+            Declared::Float => Data::Float(vec![0.0].into()),
+            Declared::Bool => Data::Bool(vec![false].into()),
             Declared::String => Data::String(vec!["".into()]),
             Declared::Unit => Data::Unit(vec![()]),
             Declared::ShowTime => Data::ShowTime(vec![0]),
@@ -721,9 +721,9 @@ impl Builder<'_, '_, '_, '_> {
         self.more_parts(1)?;
         Ok(Some(match &held.what {
             What::Value => match self.zero(held.step.expect("a value has a step")) {
-                Scalar::Int(x) => Data::Int(vec![x]),
-                Scalar::Float(x) => Data::Float(vec![x]),
-                Scalar::Bool(x) => Data::Bool(vec![x]),
+                Scalar::Int(x) => Data::Int(vec![x].into()),
+                Scalar::Float(x) => Data::Float(vec![x].into()),
+                Scalar::Bool(x) => Data::Bool(vec![x].into()),
             },
             What::Keyword => return self.anything(&Declared::Keyword, 0),
             What::Record(of) => match self.all_like(&of.fields)? {
@@ -769,8 +769,8 @@ fn in_a_row(raster: usize, place: usize, row: usize) -> Step {
 
 fn any_vector(of: Vector) -> Data {
     let component = match of.of_int {
-        true => Data::Int(vec![0]),
-        false => Data::Float(vec![0.0]),
+        true => Data::Int(vec![0].into()),
+        false => Data::Float(vec![0.0].into()),
     };
     Data::record(&of.names(), vec![component; of.count], 1)
 }

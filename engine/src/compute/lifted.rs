@@ -11,15 +11,16 @@ use super::cells::Key;
 use super::held::{Agree, Held};
 use super::kernel::Builder;
 use super::mixing::Way;
-use super::operators::{self, zip};
+use super::operators;
 use super::raster::{AT_ONCE, InBlocks};
 use super::{Walk, grain, reading};
 use crate::check::NON_FINITE;
-use crate::column::{Column, Data, Extent, Raster};
+use crate::column::{Column, Data, Extent, Mask, Raster};
 use crate::identity::Maker;
 use crate::kernel::Scalar;
 use crate::library::{Head, Vector};
 use crate::op::Op;
+use crate::row::Row;
 
 /// The reason to stop where rasters of two sizes meet and only the tick says so. The expression fails
 /// then (RASTER-24), and no rule says what a program gives in which one does (box `failure` of
@@ -56,7 +57,7 @@ impl Walk<'_, '_, '_> {
         &mut self,
         instance: usize,
         args: &[usize; 3],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         if let Some(rasters) = self.over_rasters(&Texel::Select, (instance, args), &active)? {
             return Ok(rasters);
@@ -149,7 +150,7 @@ impl Walk<'_, '_, '_> {
         args: &[&Column],
         texels: Range<usize>,
     ) -> Result<Column, &'static str> {
-        let active = vec![true; texels.len()];
+        let active: Mask = vec![true; texels.len()].into();
         Ok(match of {
             Texel::Operator(op) => operators::apply(*op, args, active),
             Texel::Select => selected(args, &active),
@@ -160,7 +161,8 @@ impl Walk<'_, '_, '_> {
             Texel::Mean(shares, _) => {
                 let mut mean = args[0].clone();
                 for (arg, &share) in args.iter().zip(shares).skip(1) {
-                    let share = Column::new(Data::Float(vec![share; texels.len()]), active.clone());
+                    let share =
+                        Column::new(Data::Float(Row::all(share, texels.len())), active.clone());
                     mean = operators::apply(LERP, &[&mean, arg, &share], active.clone());
                 }
                 mean
@@ -242,19 +244,22 @@ impl Builder<'_, '_, '_, '_> {
 }
 
 /// `lerp` over these three, and the second one where that is the first bit for bit (STATE-27).
-pub(super) fn smoothed(args: &[&Column], active: Vec<bool>) -> Column {
+pub(super) fn smoothed(args: &[&Column], active: Mask) -> Column {
     let is_there = same_lanes(&args[0].data, &args[1].data, &active);
     let lerped = operators::apply(LERP, args, active);
     Column {
         data: Data::select(&is_there, &args[1].data, &lerped.data),
-        finite: zip(&is_there, &lerped.finite, |there, finite| there || finite),
+        finite: lerped.finite.as_ref().map(|finite| {
+            let lanes = is_there.iter().zip(&**finite);
+            lanes.map(|(&there, &finite)| there || finite).collect()
+        }),
         ..lerped
     }
 }
 
 /// In which of these lanes the two have the same value bit for bit, no pool without what it does not show.
-pub(super) fn same_lanes(a: &Data, b: &Data, lanes: &[bool]) -> Vec<bool> {
-    like_lanes(a, b, lanes, true, &mut { usize::MAX })
+pub(super) fn same_lanes(a: &Data, b: &Data, lanes: &[bool]) -> Row<bool> {
+    like_lanes(a, b, lanes, true, &mut { usize::MAX }).into()
 }
 
 /// In which of these lanes the two are the same ([`Data::same`]).
@@ -299,7 +304,7 @@ pub(super) fn one_of(mut parts: Vec<Data>) -> Data {
 /// The texels at these places of the raster that the column has in this lane, or its value there for
 /// each of them.
 pub(super) fn texels_of(column: &Column, lane: usize, texels: Range<usize>) -> Column {
-    let active = vec![true; texels.len()];
+    let active: Mask = vec![true; texels.len()].into();
     match &column.data {
         Data::Raster(rasters) => Column::new(rasters[lane].texels().part(texels), active),
         _ => Column {
