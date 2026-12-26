@@ -429,6 +429,8 @@ Zwei Records und ein Enum gibt die Bibliothek; das Modell liest sie wie Definiti
 
 ![[PLUG-05]]
 
+![[PLUG-17]]
+
 ### Leute vor einem Sensor
 
 Ein `Tracker` verfolgt Menschen und liefert von jedem ein paar Punkte im Raum. `:api` nennt die Art des Sensors, etwa `:azure-kinect`, und `:filter (OneEuro :cutoff 2.0)` glättet jeden Punkt, bevor das Gerät liefert, wie am Stift ([[SRC-03]]); das Modell liest beide Werte nicht. Zwei Deklarationen mit derselben `:api` und demselben `:device` sind ein Gerät ([[DEVICE-59]]); nennt nur eine von beiden den Sensor, merkt es erst der Host. Was der Host aus einer Messung macht, zeigt `tracked` ([[TRACK-08]]).
@@ -985,6 +987,8 @@ def scan_lamps(node, scope, owner, facts):
 ![[FALLBACK-08]]
 
 ![[FALLBACK-17]]
+
+![[FALLBACK-19]]
 
 ![[FALLBACK-13]]
 
