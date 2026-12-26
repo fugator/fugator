@@ -61,6 +61,19 @@ Auch eine Zelle hält keine ([[PREV-13]]), selbst wenn ein Loch ihren Typ offen 
   (every-when (= (count es) 1) n))
 ```
 
+Auch was aus einem Loch kommt, sagt nicht, dass es Events sind ([[TYPE-35]]):
+
+```fuga clean value=_,_ unfinished=2
+(Trigger tap)
+(for-each [x _] (every-when (fired? tap) (count x)))
+```
+
+```fuga clean value=_,_ unfinished=2
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(let [m (fold _ (port takt e) (fn [a x] a))]
+  (every-when true m))
+```
+
 Steckt in dem Wert etwas mit Events, sieht das Modell nicht, wofür der Name steht, und hält an (Kasten `signatures` in [[20-expressions]]):
 
 ```fuga clean open=signatures

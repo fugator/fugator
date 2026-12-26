@@ -1108,7 +1108,7 @@ def has_events(node, facts, heads, seen=()):
         return events_read(node, heads)
     if is_name(node):
         b = next((u.binding for u in facts.uses if u.path == node.path), None)
-        return False if b is None else bound_events(b, facts, heads, seen)
+        return False if b is None or node.path in typing(facts).hangs else bound_events(b, facts, heads, seen)
     if head == 'if':
         return either([has_events(x, facts, heads, seen) for x in node.items[2:]])
     if head == 'match':
@@ -1118,6 +1118,8 @@ def has_events(node, facts, heads, seen=()):
     if not is_call(node) or all(has_events(x, facts, heads, seen) is False for x in node.items[1:]):
         return False
     typ = resolved(typing(facts).types.get(node.path, ANY))
+    if node.path in typing(facts).hangs:
+        return False                                     # what a hole will hold may be none (TYPE-35)
     if typ == ANY or not isinstance(typ, Con) or typ.name != 'Events' and '(Events' in show_type(typ):
         return None                                      # also a value with events in it, such as (Some es)
     return typ.name == 'Events'
@@ -1159,7 +1161,7 @@ def events_in_every_when(facts):
             leave_open(facts, 'signatures', f'ob der Körper des every-when in Zeile {w.line} Events liest')
 ```
 
-Über Events ist jeder solche Zustand ein Fehler ([[EACH-31]], [[EACH-32]]), auch mit `:key`. Ob eine Sammlung Events sind, sagt der Text, wo der Prüfer ihm folgen kann: an einem Leser, am Namen eines Eingangs oder eines `let`, an den Zweigen eines `if` oder `match`, am letzten Ausdruck eines `let` und an der Sammlung eines `for-each` ([[EACH-03]]). An allem anderen, auch an einem Feld, sagt es der Typ ([[54-types]]), und wo der Prüfer ihn nicht kennt, hält das Modell an (Kasten `signatures` in [[20-expressions]]). Eine falsch geschriebene Form sagt es nicht und gibt keinen Befund ([[FIND-12]]). Mehrere Zustände in einer Zeile sind für jede der zwei Regeln ein Befund.
+Über Events ist jeder solche Zustand ein Fehler ([[EACH-31]], [[EACH-32]]), auch mit `:key`. Ob eine Sammlung Events sind, sagt der Text, wo der Prüfer ihm folgen kann: an einem Leser, am Namen eines Eingangs oder eines `let`, an den Zweigen eines `if` oder `match`, am letzten Ausdruck eines `let` und an der Sammlung eines `for-each` ([[EACH-03]]). An allem anderen, auch an einem Feld, sagt es der Typ ([[54-types]]), und wo der Prüfer ihn nicht kennt, hält das Modell an (Kasten `signatures` in [[20-expressions]]). Sagt ihn erst ein Ausdruck in einem Loch (`hangs` in [[54-types]]), ist das kein Fehler, und das Modell hält nicht an ([[TYPE-35]]). Eine falsch geschriebene Form sagt es nicht und gibt keinen Befund ([[FIND-12]]). Mehrere Zustände in einer Zeile sind für jede der zwei Regeln ein Befund.
 
 ```python
 def shows_events(node, facts, seen=()):
@@ -1183,7 +1185,7 @@ def shows_events(node, facts, seen=()):
     typ = resolved(typing(facts).types.get(node.path, ANY))
     if typ != ANY:                                       # one that nothing fixes is that of a fn nobody uses (FN-08)
         return isinstance(typ, Con) and typ.name == 'Events'
-    if any(lies_in(hole.path, node.path) for hole in facts.notes.get('holes', [])):
+    if node.path in typing(facts).hangs or any(lies_in(hole.path, node.path) for hole in facts.notes.get('holes', [])):
         return False                                     # a hole does not say it, and that is no fault (TYPE-35)
     return None if b is None else bound_events(b, facts, heads, seen)
 
