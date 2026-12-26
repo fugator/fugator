@@ -453,6 +453,35 @@ fn the_keys_of_the_window_are_for_a_keyboard() {
     performance.closed();
 }
 
+/// FALLBACK-05: where a program computes but gives no picture, what stands behind `:fallback` stays to be seen with each of
+/// its ticks. While someone works on it that is its value, also where the version before was a picture.
+#[test]
+fn a_program_without_a_picture_shows_what_it_falls_back_to() {
+    let venue =
+        "(Venue saal (Output wand :display 1 :fallback [:last-frame 0.1 (still \"foto.png\")]))";
+    let parts = Parts {
+        media: Some(files),
+        ..Parts::default()
+    };
+    let program = format!("{venue}\n1");
+    let mut performance = Performance::in_mode(Mode::Show, "leer", &program, true, parts);
+    let still = rehearsed(PHOTO, 1).remove(0).unwrap();
+    shown_until(&performance.performer, &still.rgba());
+    for _ in 0..5 {
+        let last = performance.until(|_, latest| latest.is_some()).unwrap();
+        assert_eq!((last.sees, last.picture), (Some(still.size()), None));
+    }
+    performance.closed();
+
+    let mut performance = Performance::in_mode(Mode::Develop, "wert", PHOTO, true, parts);
+    performance.until(|_, latest| latest.is_some_and(|of| of.sees.is_some()));
+    performance.saves("1");
+    performance.until(|_, latest| {
+        latest.is_some_and(|of| of.shown.value.as_deref() == Some("1") && of.sees.is_none())
+    });
+    performance.closed();
+}
+
 /// What the window shows one after the other until this is to be seen, and when each came.
 fn shown_until(performer: &Performer, last: &[u8]) -> Vec<(Instant, Vec<u8>)> {
     let ends = Instant::now() + PATIENCE;
@@ -467,7 +496,8 @@ fn shown_until(performer: &Performer, last: &[u8]) -> Vec<(Instant, Vec<u8>)> {
 }
 
 /// FALLBACK-04, FALLBACK-06 to FALLBACK-09: where a program has ended, whatever the reason, the wall goes to what stands
-/// behind `:fallback`, and back when there are pictures again. While someone works on it, the last picture stays.
+/// behind `:fallback`, and back when there are pictures again. A version with an error performs nothing and so changes
+/// nothing of that. While someone works on it, the last picture stays.
 #[test]
 fn a_wall_without_new_pictures_falls_back() {
     let of = |light: &str| {
@@ -482,12 +512,17 @@ fn a_wall_without_new_pictures_falls_back() {
         ..Parts::default()
     };
     let stops = of("(if (> n 9) (/ 1.0 0.0) 1.0)");
-    let performance = Performance::in_mode(Mode::Show, "wall", &stops, true, parts);
-    let [white, black] = [255, 0].map(|light| [light, light, light, 255].repeat(8));
-    let still = rehearsed(PHOTO, 1).remove(0).unwrap().rgba();
-    let performer = &performance.performer;
-    shown_until(performer, &white);
+    let mut performance = Performance::in_mode(Mode::Show, "wall", &stops, true, parts);
+    let shown = |of: &str| rehearsed(of, 1).remove(0).unwrap().rgba();
+    let [white, black] =
+        ["1.0", "0.0"].map(|light| shown(&format!("(generate (rel 1.0) (fn [p] {light}))")));
+    let still = shown(PHOTO);
+    shown_until(&performance.performer, &white);
     let ended = Instant::now();
+    let has_ended = |news: &[News], _: Option<&Latest>| matches!(news.last(), Some(News::Ended(_)));
+    performance.until(has_ended);
+    performance.saves(&(of("1.0") + "("));
+    let performer = &performance.performer;
     let to_still = shown_until(performer, &still);
     let to_black = shown_until(performer, &black);
     for (shown, at) in [(&to_still, 0.9), (&to_black, 1.7)] {
@@ -501,7 +536,7 @@ fn a_wall_without_new_pictures_falls_back() {
     performance.closed();
 
     let mut performance = Performance::in_mode(Mode::Develop, "desk", &stops, true, parts);
-    performance.until(|news, _| matches!(news.last(), Some(News::Ended(_))));
+    performance.until(has_ended);
     shown_until(&performance.performer, &white);
     std::thread::sleep(Duration::from_millis(600));
     assert!(

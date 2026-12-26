@@ -60,6 +60,7 @@ impl Table {
                 no_picture: None,
                 given: None,
             },
+            sees: Some(picture.size()),
             picture: Some(picture),
             late: 0,
         });

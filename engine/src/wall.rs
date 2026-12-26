@@ -12,12 +12,12 @@ use crate::mode::Mode;
 use crate::picture::Picture;
 use crate::project::Project;
 use crate::read::apart;
-use crate::{Size, module, read_as_far, version};
+use crate::{Finding, Size, module, read_as_far, version};
 
 /// How long it fades from one step to the next, and at most back to the pictures of the program (FALLBACK-07,
 /// FALLBACK-08).
 const FADE: Duration = Duration::from_millis(500);
-/// How long a tick of `main` lasts, and so each picture before the next is due.
+/// How long a tick of `main` lasts, and so how long a picture stands before the output is without one (FALLBACK-08).
 const TICK: Duration = Duration::from_nanos(1_000_000_000 / 60);
 /// How long an installation without a chain stays at the last picture (FALLBACK-09).
 const STAYS: Duration = Duration::from_secs(30);
@@ -47,8 +47,8 @@ impl Seen {
 pub struct Outputs(Vec<(String, Option<Vec<Step<Seen>>>)>);
 
 impl Outputs {
-    /// Those of this program, whose picture has this size; none where it has an error or the engine stops at it before the
-    /// first tick. It checks the program and reads the files, so it takes a while.
+    /// Those of this program, whose picture has this size; none where it has an error or the engine stops at it. It checks
+    /// the program and reads the files, so it takes a while.
     pub fn of(project: &Project, size: Size) -> Option<Outputs> {
         let text = project.text();
         let read = read_as_far(text).ok()?.ok()?;
@@ -56,6 +56,10 @@ impl Outputs {
         let read = read.with_pairs_apart(&pairs);
         let written = module::read(text, &read, None).ok()?;
         let version = version(text, &read, &written, size, None).ok()?;
+        let has_an_error = version.checked.findings.iter().any(Finding::is_error);
+        if has_an_error {
+            return None;
+        }
         let shows = |shown: Shown| match shown {
             Shown::Still(file) => Seen::Still(still(project, &file, size).map(Arc::new)),
             Shown::Black => Seen::Black,
@@ -93,8 +97,6 @@ pub struct Wall {
     last: Option<Picture>,
     /// When the last picture came, or when the show began.
     since: Instant,
-    /// How many ticks have given none since.
-    without: usize,
     shows: Seen,
     /// What it showed when it was looked at last.
     seen: Option<Picture>,
@@ -129,7 +131,7 @@ impl Look {
 }
 
 impl Wall {
-    /// A wall for a program that performs so from now on, with a picture of this size.
+    /// A wall for programs that perform so, with a picture of this size, before the first of them begins.
     pub fn new(mode: Mode, size: Size, now: Instant) -> Wall {
         Wall {
             mode,
@@ -139,7 +141,6 @@ impl Wall {
             output: None,
             last: None,
             since: now,
-            without: 0,
             shows: Seen::Last,
             seen: None,
             fade: None,
@@ -147,7 +148,20 @@ impl Wall {
         }
     }
 
-    /// Another program or another version has come. Gives the number under which its [`Outputs`] are to come, or none
+    /// The show of a program begins now. It has given no picture yet, so its wall is black (FALLBACK-05), to which it
+    /// fades from what is still to be seen of the program before.
+    pub fn begins(&mut self, now: Instant) {
+        self.outputs = Outputs(Vec::new());
+        (self.output, self.last, self.shows) = (None, None, Seen::Last);
+        (self.since, self.is_new) = (now, self.seen.is_some());
+        self.fade = self.seen.clone().map(|from| Fade {
+            from,
+            begun: now,
+            lasts: FADE,
+        });
+    }
+
+    /// Another program or another version performs. Gives the number under which its [`Outputs`] are to come, or none
     /// where nothing hangs on them.
     pub fn is_for_another(&mut self) -> Option<u64> {
         self.versions += 1;
@@ -155,26 +169,17 @@ impl Wall {
     }
 
     /// The program has these outputs, unless there is a later version of it.
-    pub fn has(&mut self, version: u64, outputs: Option<Outputs>) {
+    pub fn has(&mut self, version: u64, outputs: Outputs) {
         if version == self.versions {
-            self.outputs = outputs.unwrap_or(Outputs(Vec::new()));
+            self.outputs = outputs;
         }
-    }
-
-    /// A tick has given this output nothing new.
-    pub fn waits(&mut self) {
-        self.without += 1;
     }
 
     /// A tick has given this output a picture.
     pub fn takes(&mut self, output: &str, picture: Picture, now: Instant) {
+        // Whether the tick was late or those before it gave none makes no difference (FALLBACK-04).
         let since = now.saturating_duration_since(self.since);
-        // One that comes a little later than it was due is late, and none is missing before it.
-        let is_next = self.without == 0 && since < FADE && matches!(self.shows, Seen::Last);
-        let lasts = match is_next {
-            true => Duration::ZERO,
-            false => since.saturating_sub(TICK).min(FADE),
-        };
+        let lasts = since.saturating_sub(TICK).min(FADE);
         let fading = self.fade.as_ref();
         let left = fading.map(|fade| (fade.begun + fade.lasts).saturating_duration_since(now));
         if let Some(from) = self
@@ -189,20 +194,26 @@ impl Wall {
             self.output = Some(output.to_string());
         }
         (self.last, self.shows) = (Some(picture), Seen::Last);
-        (self.since, self.without, self.is_new) = (now, 0, true);
+        (self.since, self.is_new) = (now, true);
+    }
+
+    /// How large the picture is that is to be seen; none as long as nothing is but the black before the first one.
+    pub fn sees(&self) -> Option<(u32, u32)> {
+        match (&self.shows, &self.last) {
+            (Seen::Still(Some(still)), _) => Some(still.size()),
+            (Seen::Last, None) => None,
+            _ => Some(self.sides()),
+        }
     }
 
     /// What is to be seen now, if that is something else than at the last look; [`Wall::is_seen`] is to hear of it.
     pub fn looks(&mut self, now: Instant) -> Option<Look> {
-        let chain = self.chain();
-        let (step, held) = self.step(&chain, now);
-        let shows = step.map_or(Seen::Black, |k| chain[k].shows.clone());
+        let (shows, held, _) = self.step(now);
         if !shows.is_the_same(&self.shows) {
-            let from = self.seen.clone();
-            let begun = now.checked_sub(held).unwrap_or(now);
-            self.fade = from.map(|from| Fade {
-                from,
-                begun,
+            let black = || Picture::black(self.sides());
+            self.fade = Some(Fade {
+                from: self.seen.clone().unwrap_or_else(black),
+                begun: now.checked_sub(held).unwrap_or(now),
                 lasts: FADE,
             });
             (self.shows, self.is_new) = (shows, true);
@@ -239,10 +250,7 @@ impl Wall {
         if self.fade.is_some() {
             return Some(Duration::ZERO);
         }
-        let chain = self.chain();
-        let (step, held) = self.step(&chain, now);
-        let step = step.filter(|&k| k + 1 < chain.len())?;
-        Some(chain[step].lasts?.saturating_sub(held))
+        self.step(now).2
     }
 
     /// How large black is.
@@ -254,9 +262,19 @@ impl Wall {
         }
     }
 
-    fn step(&self, chain: &[Step<Seen>], now: Instant) -> (Option<usize>, Duration) {
+    /// What it is to show now, how long that has been so, and how long it will be, if it ends.
+    fn step(&self, now: Instant) -> (Seen, Duration, Option<Duration>) {
+        let chain = self.chain();
         let since = now.saturating_duration_since(self.since);
-        fallback::now(chain, since, |of| !matches!(of, Seen::Still(None)))
+        let (step, held) = fallback::now(&chain, since, |of| !matches!(of, Seen::Still(None)));
+        let shows = step.map_or(Seen::Black, |k| chain[k].shows.clone());
+        // Also where the chain begins with something else, a picture is seen as long as the output is not without one.
+        if self.last.is_some() && since < TICK && !matches!(shows, Seen::Last) {
+            return (Seen::Last, since, Some(TICK - since));
+        }
+        let step = step.filter(|&k| k + 1 < chain.len());
+        let lasts = step.and_then(|k| chain[k].lasts);
+        (shows, held, lasts.map(|lasts| lasts.saturating_sub(held)))
     }
 
     /// The chain of its output, or of the first one before one was given something (FALLBACK-09).
@@ -321,7 +339,7 @@ mod tests {
         let mut wall = Wall::new(mode, Size::Of(4, 2), begun);
         if let Some(version) = wall.is_for_another() {
             let outputs = Outputs(vec![("a".to_string(), chain), ("b".to_string(), None)]);
-            wall.has(version, Some(outputs));
+            wall.has(version, outputs);
         }
         (wall, begun)
     }
@@ -361,15 +379,14 @@ mod tests {
         assert_eq!(seen(&mut wall, at(30.0)), Some(0.0));
     }
 
-    /// FALLBACK-08: it fades back as long as it was without a picture, at most half a second. After one tick without that
-    /// is not to be seen, and where a picture is only late nothing fades.
+    /// FALLBACK-04, FALLBACK-08: it fades back as long as it was without a picture, at most half a second, whatever the
+    /// reason. After one tick without that is not to be seen.
     #[test]
     fn a_wall_fades_back_as_long_as_the_picture_was_missing() {
-        let of = |without: usize, comes: f64| {
+        let of = |comes: f64| {
             let (mut wall, begun) = wall(Mode::Develop, None);
             wall.takes("a", grey(0.0), begun);
             seen(&mut wall, begun);
-            (0..without).for_each(|_| wall.waits());
             let mut now = begun + seconds(comes);
             wall.takes("a", grey(1.0), now);
             let mut ticks = 1;
@@ -382,10 +399,58 @@ mod tests {
             ticks
         };
         let tick = TICK.as_secs_f64();
-        assert_eq!((of(0, tick), of(0, 0.2), of(1, 2.0 * tick)), (1, 1, 1));
-        assert!((5..=7).contains(&of(6, 7.0 * tick)));
-        assert!((29..=31).contains(&of(600, 10.0)));
-        assert!((29..=31).contains(&of(0, 10.0)), "the program hung");
+        assert_eq!((of(tick), of(1.5 * tick), of(2.0 * tick)), (1, 1, 1));
+        assert!((5..=7).contains(&of(7.0 * tick)));
+        assert!((29..=31).contains(&of(10.0)));
+    }
+
+    /// FALLBACK-08: where a chain does not begin with the last picture, the pictures that come in time are seen all the
+    /// same, and once none comes it fades to what the chain begins with.
+    #[test]
+    fn a_picture_is_seen_for_its_tick() {
+        for missing in [None, Some(Seen::Still(None))] {
+            let chain = missing.into_iter().chain([Seen::Black]);
+            let chain = chain.map(|shows| step(shows, None)).collect();
+            let (mut wall, begun) = wall(Mode::Show, Some(chain));
+            let mut now = begun;
+            for _ in 0..10 {
+                now += TICK;
+                wall.takes("a", grey(0.75), now);
+                assert_eq!(seen(&mut wall, now), Some(0.75));
+                let half = now + TICK / 2;
+                assert_eq!(seen(&mut wall, half), None);
+                assert_eq!(wall.next(half), Some(TICK - TICK / 2));
+            }
+            let light = seen(&mut wall, now + seconds(0.25)).unwrap();
+            assert!(0.0 < light && light < 0.75, "{light}");
+            assert_eq!(seen(&mut wall, now + seconds(0.5)), Some(0.0));
+            wall.takes("a", grey(0.75), now + seconds(5.0));
+            let light = seen(&mut wall, now + seconds(5.0)).unwrap();
+            assert!(0.0 < light && light < 0.375, "{light}");
+        }
+    }
+
+    /// FALLBACK-05: a program that begins on the wall of another one has given no picture yet, and its chain counts from
+    /// then on.
+    #[test]
+    fn another_program_begins_on_a_black_wall() {
+        let chain = || vec![step(Seen::Last, Some(2.0)), step(still(0.5), None)];
+        let (mut wall, begun) = wall(Mode::Show, Some(chain()));
+        let at = |time: f64| begun + seconds(time);
+        assert_eq!(wall.sees(), None);
+        wall.takes("a", grey(1.0), begun);
+        assert_eq!(seen(&mut wall, begun), Some(1.0));
+        assert_eq!(wall.sees(), Some((4, 2)));
+        wall.begins(at(1.0));
+        let version = wall.is_for_another().unwrap();
+        wall.has(version, Outputs(vec![("b".to_string(), Some(chain()))]));
+        assert_eq!(wall.sees(), None);
+        let light = seen(&mut wall, at(1.25)).unwrap();
+        assert!(0.0 < light && light < 1.0, "{light}");
+        assert_eq!(seen(&mut wall, at(1.5)), Some(0.0));
+        assert_eq!(seen(&mut wall, at(2.9)), None);
+        assert_eq!(seen(&mut wall, at(3.5)), Some(0.5));
+        assert_eq!(wall.sees(), Some((4, 2)));
     }
 
     /// FALLBACK-09: how bright it is before and after half a minute without a picture.
@@ -419,6 +484,8 @@ mod tests {
         let (mut wall, begun) = wall(Mode::Show, Some(chain));
         let before = seen(&mut wall, begun + seconds(1.9));
         assert!(before.is_none_or(|light| light == 0.0));
+        let light = seen(&mut wall, begun + seconds(2.2)).unwrap();
+        assert!(0.0 < light && light < 0.5, "{light}");
         assert_eq!(seen(&mut wall, begun + seconds(3.0)), Some(0.5));
     }
 
@@ -428,10 +495,8 @@ mod tests {
         let (mut wall, begun) = wall(Mode::Show, None);
         wall.takes("a", grey(1.0), begun);
         let outputs = |shows| {
-            Some(Outputs(vec![(
-                "a".to_string(),
-                Some(vec![step(shows, None)]),
-            )]))
+            let chain = Some(vec![step(shows, None)]);
+            Outputs(vec![("a".to_string(), chain)])
         };
         let [first, second] = [(); 2].map(|()| wall.is_for_another().unwrap());
         wall.has(second, outputs(still(0.5)));

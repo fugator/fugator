@@ -78,9 +78,14 @@ someone works on the program. With `--mode rehearsal`, `show` or `installation` 
 
 and in an installation without one after 30 seconds to black. From one step to the next it fades for half a second, and
 back as long as it was without a picture, at most half a second; after a single tick without one nothing is to be seen
-of that. That goes for `main` of a program without a `Venue`, too. The pictures of the files are read when the program
-begins and with each new version, beside its ticks; the chain of a version counts once they are there. A tick that is up
-to half a second late is only late. The lamps go on as well, in every mode (`../src/lighting.rs`).
+of that. A picture that is late counts the same (FALLBACK-04), so those of a program that gives fewer than 30 a second
+fade into each other (#895). That goes for `main` of a program without a `Venue`, too. The pictures of the files are
+read when the show begins and with each new version, beside its ticks; the chain of a version counts once they are there,
+and one that does not perform changes nothing. When the show of another program begins, the wall fades to black, until
+that one gives a picture (FALLBACK-05). The lamps go on as well, in every mode (`../src/lighting.rs`).
+
+While someone works on a program, the value of one that gives no picture stands there, also where the version before was a
+picture.
 
 The light of a picture goes to the graphics card as the raster holds it, and there the numbers of the screen are made
 of it, the same as those of `Picture::rgba`: the CPU would take longer for them than a tick lasts, for a picture of 1920
