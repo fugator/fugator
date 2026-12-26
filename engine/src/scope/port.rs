@@ -321,6 +321,7 @@ impl<'a> Walk<'_, 'a> {
             to: first(":to"),
             at: first(":at"),
             count: first(":count"),
+            fallback: first(":fallback"),
             options,
         })
     }

@@ -58,6 +58,7 @@ impl Table {
                 effects: Vec::new(),
                 picture: None,
                 no_picture: None,
+                given: None,
             },
             picture: Some(picture),
             late: 0,

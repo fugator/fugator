@@ -1,4 +1,4 @@
-//! What can fail, what has no value then, and the hints on it (FAIL-34, FAIL-37 to FAIL-41).
+//! What can fail, what has no value then, and what there is to find on it (FAIL-34, FAIL-37 to FAIL-41, FAIL-43).
 //!
 //! A call can fail where its operator can, or a part that it runs. From there two things go over the text. What can
 //! fail, or lack, goes from the inside out up to the `catch` around it, and from a part to each place that runs or
@@ -13,6 +13,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use super::Checker;
 use super::loose::Loose;
 use crate::calls::{self, LARGE};
+use crate::device::Ports;
 use crate::effect::Goal;
 use crate::hints;
 use crate::leaf;
@@ -90,12 +91,15 @@ struct Program<'c, 't, 'a> {
 }
 
 impl Checker<'_, '_> {
-    /// The hints on what can fail (FAIL-37 to FAIL-41).
+    /// The hints on what can fail (FAIL-37 to FAIL-41), and what a lamp falls back to although it can (FAIL-43).
     pub(super) fn what_may_fail(&mut self) {
         let is_met = |role: &Role| matches!(role, Role::Catch(_)) || fails(role);
         let sizes = self.sizes_that_may_differ();
         let are_loose = !(sizes.by_the_rules.is_empty() && sizes.by_the_model.is_empty());
-        if !are_loose && !self.scoped.roles.iter().any(is_met) {
+        let devices = self.scoped.outside.sources.devices.iter();
+        let lamps = devices.flat_map(|of| of.values_of_chains(self.tree));
+        let lamps: Vec<usize> = lamps.map(|(_, value)| value).collect();
+        if !are_loose && lamps.is_empty() && !self.scoped.roles.iter().any(is_met) {
             return;
         }
         let methods = self.method_calls();
@@ -106,6 +110,7 @@ impl Checker<'_, '_> {
         is_wrong |= program.catches_nothing(&sizes, &mut found);
         is_wrong |= program.keeps_something(&sizes, &mut found);
         is_wrong |= program.gives_another_value(&mut found);
+        is_wrong |= program.falls_back_to_what_fails(&lamps, &mut found);
         let is_large = program.calls.is_large() || sizes.is_large;
         if is_wrong {
             self.unstated.get_or_insert(FAULT);
@@ -227,7 +232,10 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         for device in &outside.sources.devices {
             let brings_some = device.file.is_some() || !device.kind.brings().is_empty();
             ports.extend(brings_some.then_some(device.node));
-            ports.extend(device.entries.iter().flatten().map(|entry| entry.node));
+            // Where a lamp has nothing to fall back to, that is an error by itself (FAIL-43).
+            let is_a_port = device.kind.ports != Ports::Lamps;
+            let entries = device.entries.iter().flatten().filter(|_| is_a_port);
+            ports.extend(entries.map(|entry| entry.node));
         }
         ports.extend(outside.stored.all.iter().map(|of| of.node));
         values.extend(ports.into_iter().map(|node| (node, EFFECT)));
@@ -817,6 +825,86 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
             .partition(|(_, stays)| stays & CELL != 0);
         found.extend(sure.into_iter().map(|(node, _)| ("W-HINWEIS-32", node)));
         !wrong.is_empty()
+    }
+
+    /// FAIL-43, at each of these values that a lamp falls back to: nothing in it can fail, and no call in it runs in a
+    /// circle, unless a `catch` in it, or in what it calls, catches that.
+    fn falls_back_to_what_fails(
+        &self,
+        lamps: &[usize],
+        found: &mut BTreeSet<(&'static str, usize)>,
+    ) -> bool {
+        if lamps.is_empty() {
+            return false;
+        }
+        let (calls, unsaid) = self.failing();
+        let mut is_wrong = false;
+        for &value in lamps {
+            let holds = |calls: &[usize]| {
+                let mut nodes = self.uncaught(value).into_iter();
+                nodes.any(|node| calls.binary_search(&node).is_ok())
+            };
+            if holds(&calls) {
+                found.insert(("E-GERAET-02", value));
+                continue;
+            }
+            // The model looks also at a default that no call leaves out.
+            let [by_the_rules, by_the_model] =
+                [false, true].map(|whole| self.runs_in_a_circle(value, whole));
+            is_wrong |= by_the_rules != by_the_model || !by_the_rules && holds(&unsaid);
+            if by_the_rules {
+                found.insert(("E-GERAET-02", value));
+            }
+        }
+        is_wrong
+    }
+
+    /// What stands in this part and in no `catch` that lies in it, too.
+    fn uncaught(&self, part: usize) -> Vec<usize> {
+        let scoped = self.checker.scoped;
+        let (mut nodes, mut node) = (Vec::new(), part);
+        while node < scoped.ends[part] {
+            nodes.push(node);
+            node = match scoped.roles[node] {
+                Role::Catch(_) => scoped.ends[node],
+                _ => node + 1,
+            };
+        }
+        nodes
+    }
+
+    /// Whether what this part calls leads back to itself, where no `catch` lies between. Of an operator that is called
+    /// counts what the call runs, or its `whole` text.
+    fn runs_in_a_circle(&self, part: usize, whole: bool) -> bool {
+        let scoped = self.checker.scoped;
+        let leads_to = |part: usize| {
+            let nodes = self.uncaught(part).into_iter();
+            let parts = nodes.flat_map(|node| match scoped.roles[node] {
+                Role::Call { defop, .. } if whole && scoped.defops[defop].method.is_none() => {
+                    vec![scoped.defops[defop].node]
+                }
+                _ => self.computed_at(node),
+            });
+            parts.collect::<Vec<_>>()
+        };
+        // The parts that are gone through, each with what it leads to and is not looked at yet.
+        let mut open = vec![(part, leads_to(part))];
+        let (mut inside, mut seen) = (HashSet::from([part]), HashSet::from([part]));
+        while let Some((part, next)) = open.last_mut() {
+            let Some(next) = next.pop() else {
+                inside.remove(part);
+                open.pop();
+                continue;
+            };
+            if inside.contains(&next) {
+                return true;
+            }
+            if seen.insert(next) {
+                inside.insert(next);
+                open.push((next, leads_to(next)));
+            }
+        }
+        false
     }
 
     /// FAIL-41, at each `raise` before the last expression of a body.

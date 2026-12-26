@@ -62,9 +62,12 @@ pub(crate) fn play<'v>(
 ) -> Result<(), Stopped> {
     let session = Session::begin(&version, 0, 0, true);
     let mut session = session.map_err(|reason| version.stopped(reason))?;
+    let falls = session.lights.fall_as(&version);
+    falls.map_err(|reason| version.stopped(reason))?;
     host.loads(&version.sources(None));
     let mut loaded = host.loaded(true).unwrap_or_default();
     host.opens(&version.peripherals());
+    host.falls_back(session.lights.falls());
     let mut waiting: Option<Waiting<'v>> = None;
     let mut k = 0;
     while let Some(come) = host.comes_in(k) {
@@ -152,6 +155,7 @@ pub(crate) fn play<'v>(
                 let Some(mut after) = swapped else {
                     return Ok(None);
                 };
+                after.lights.fall_as(&new.version)?;
                 let judged = take(&mut after, &new.version, &come);
                 let given = after.computed(&new.version, end, by.again())?;
                 Ok(Some((after, judged, given)))
@@ -195,7 +199,9 @@ pub(crate) fn play<'v>(
         for (of, late) in session.post.stands.get_mut().told() {
             host.lacks(k, &format!("{} {}", devices[of].name, late.line()));
         }
-        host.shines(&session.lights(&version, end - 1));
+        let lights = session.lights(&version, end - 1);
+        host.falls_back(session.lights.falls());
+        host.shines(&lights);
         let Out { told, heard } = out.unwrap_or_default();
         for (output, tick) in heard {
             host.sounds(&output, tick);

@@ -197,6 +197,16 @@ impl Placed {
             .map(|channel| from_bits(channel[at]))
     }
 
+    pub(crate) fn size(&self) -> [u32; 2] {
+        self.size
+    }
+
+    /// The reds, the greens, the blues and the opacities, each row by row.
+    pub(crate) fn channels(&self) -> [impl Iterator<Item = f32>; 4] {
+        let channels = self.channels.each_ref();
+        channels.map(|channel| channel.iter().map(|&bits| from_bits(bits)))
+    }
+
     /// The same turned clockwise by so many quarters.
     pub fn turned(self, quarters: u8) -> Placed {
         let quarters = quarters % 4;
@@ -225,8 +235,7 @@ impl Placed {
     }
 
     fn raster(&self) -> Raster {
-        let all = |channel: &Vec<u16>| channel.iter().map(|&bits| from_bits(bits)).collect();
-        raster(self.size, self.channels.each_ref().map(all))
+        raster(self.size, self.channels().map(|channel| channel.collect()))
     }
 }
 
@@ -767,6 +776,16 @@ impl Medium {
             None if self.kind == "Sound" => format!("second {number}"),
             None => format!("picture {number}"),
         }
+    }
+
+    /// The picture of an `Image` on a raster of this size, or else of its own; none where nobody has read the file.
+    pub(crate) fn still(&self, size: Option<[u32; 2]>) -> Option<Arc<Placed>> {
+        let onto = Onto {
+            size: size.unwrap_or(self.size),
+            fit: Fit::Contain,
+        };
+        let inside = self.inside.as_ref()?;
+        inside.placed(inside.stands(0, onto, 1)?, onto)
     }
 
     /// The kind of source in which it stands.

@@ -68,6 +68,20 @@ does not know (box `display-clock` of `60-islands`), nor does any rule say that 
 its size comes from the call, as with `play`, or else is 1280 by 720, and the window shows it as large as it fits,
 over black. A window that is slower than the program leaves pictures out, never a tick.
 
+**When no picture comes any more**, because the program gives none, hangs or has ended, the last one stays, as long as
+someone works on the program. With `--mode rehearsal`, `show` or `installation` the wall goes to what stands behind the
+`:fallback` of its output (FALLBACK-01 to FALLBACK-09), such as
+
+```
+(Venue foyer (Output wand :display 1 :fallback [:last-frame 2.0 (still "pause.png") 30.0 :black]))
+```
+
+and in an installation without one after 30 seconds to black. From one step to the next it fades for half a second, and
+back as long as it was without a picture, at most half a second; after a single tick without one nothing is to be seen
+of that. That goes for `main` of a program without a `Venue`, too. The pictures of the files are read when the program
+begins and with each new version, beside its ticks; the chain of a version counts once they are there. A tick that is up
+to half a second late is only late. The lamps go on as well, in every mode (`../src/lighting.rs`).
+
 The light of a picture goes to the graphics card as the raster holds it, and there the numbers of the screen are made
 of it, the same as those of `Picture::rgba`: the CPU would take longer for them than a tick lasts, for a picture of 1920
 by 1080 in colour. What a graphics card has computed comes to the CPU before that and goes back; that way is still to

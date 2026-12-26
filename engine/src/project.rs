@@ -16,7 +16,9 @@ use std::sync::Arc;
 use crate::block;
 use crate::keys::Keyboard;
 use crate::leaf::{self, Kind};
+use crate::lighting::Lighting;
 use crate::media::Media;
+use crate::mode::Mode;
 use crate::module::{self, Named};
 use crate::read::{self, is_space};
 
@@ -59,6 +61,8 @@ pub struct Project {
     is_confined: bool,
     media: Option<MediaOf>,
     keyboard: Option<Keyboard>,
+    lighting: Option<Lighting>,
+    mode: Mode,
     /// Each file, the program first, with the line of the block in which it begins.
     files: Vec<(u32, File)>,
 }
@@ -123,6 +127,8 @@ impl Project {
             is_confined: false,
             media: None,
             keyboard: None,
+            lighting: None,
+            mode: Mode::default(),
             files: Vec::new(),
         };
         let mut files: Vec<Option<File>> = files.into_iter().map(Some).collect();
@@ -217,6 +223,24 @@ impl Project {
 
     pub(crate) fn keyboard(&self) -> Option<&Keyboard> {
         self.keyboard.as_ref()
+    }
+
+    /// The same project, whose light goes on when it has performed. Without it, its lamps hear then that no more comes.
+    pub fn with_lighting(self, lighting: Option<Lighting>) -> Project {
+        Project { lighting, ..self }
+    }
+
+    /// The same project, which performs in this mode.
+    pub fn with_mode(self, mode: Mode) -> Project {
+        Project { mode, ..self }
+    }
+
+    pub(crate) fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    pub(crate) fn lighting(&self) -> Option<&Lighting> {
+        self.lighting.as_ref()
     }
 
     pub(crate) fn is_confined(&self) -> bool {

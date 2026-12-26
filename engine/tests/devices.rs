@@ -3,6 +3,8 @@
 //! is held against a rehearsal of the recording (ZS-10), against the same program with something else coming in,
 //! or against the effects that it has.
 
+#[path = "devices/falling.rs"]
+mod falling;
 #[path = "devices/files.rs"]
 mod files;
 #[path = "devices/keys.rs"]

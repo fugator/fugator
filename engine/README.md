@@ -22,8 +22,8 @@ to 30, and its work comes as issues of the kind `engine`.
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
 - the devices `MidiIn`, `MidiOut`, `Touch` and `Camera` (`86-devices`; #801);
-- what an output shows when nothing new comes, `:fallback` (`86-devices`; #861);
-- what `check` lists as unfinished, the holes with their types and the cases that lack (HOLE-02; #862);
+- what `check` lists as unfinished, the holes with their types and the cases that lack, and that outside of `:develop` no
+  output hangs on them (HOLE-02, MATCH-08; #862);
 - the operators of another language, `delay` among them (`89-native`; #755);
 - the machines of `states` (`94-states`; #812), a `Timeline` (`95-timeline`; #813), lettering (`96-lettering`; #828)
   and stereo (`97-stereo`; #829);
@@ -431,7 +431,6 @@ the devices say themselves which one it is, as `device`. The reasons are:
 - `value of a broken operator` (#435): a Control whose numbers call an operator that has a finding, or in
   which something stands that no rule explains; the model computes it all the same;
 - `native operator` (#755), the part above;
-- `fallback` (#861): what stands behind `:fallback` at an output;
 - `island-rasters` (#773): a size at the head of an island, in which the model finds errors though it stops there;
 - `device` (#801): `MidiIn`, `MidiOut`, `Touch` and `Camera`, and the names that they bring, such as `NoteOn` and
   `TouchPoint`;
@@ -619,7 +618,11 @@ src/device.rs         the kinds of device, what a declaration of one says, and w
 src/osc.rs            messages of OSC, out of a packet and into one
 src/message.rs        a message, or a line of words, as the lines of a script that deliver it
 src/dmx.rs            light as sACN and as Art-Net, and when a packet of it is due
-src/light.rs          where the lamps of a program stand, at each time of `show`
+src/fallback.rs       the chain behind a `:fallback`, and which of its steps holds
+src/light.rs          where the lamps of a program stand, at each time of `show`, and what they fall back to
+src/lighting.rs       the light goes on while the program does not compute
+src/wall.rs           what the output for a picture shows, with what it falls back to and how it fades there
+src/mode.rs           the mode in which a program performs
 src/network.rs        the devices that a program opens on the network and at a serial port while it plays
 src/serial/           a serial port: lines of text come in and go out; how each system opens one
 src/keys.rs           what a `Keyboard` hears of the keys of a window
@@ -941,6 +944,11 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   it is to do (NR-220).
 - What a tick gives a lamp counts from the time of that tick on, also in an island whose ticks are computed
   together with those before it.
+- A lamp with a `:fallback` goes from step to step by the clock of the computer, from when the program gave it something
+  last (FALLBACK-04), so also while a tick takes long or the GPU does not answer. Light goes out then as before. When the
+  program ends, by itself or because the engine stops, `play` ends too, and with it the light; in the window it goes on
+  until another program has begun or the window is closed (`src/lighting.rs`). The value behind `(value x)` is computed
+  when a version comes, once; one that hangs on a hole says nothing, and the lamp stays as it is.
 - A device that cannot be opened, as another program has its port or the network is not there, is gone for the
   program: `ok?` is false (DEVICE-52). Once a second the engine tries again. A device that lacks its `:port` or
   its `:universe` is not opened (W-HINWEIS-23). A swap opens one again only where something else than its
@@ -1059,6 +1067,22 @@ plays what the program gives to an `AudioOut` and hears what an `AudioIn` does. 
   `audio` is for an island in the clock of samples (DEVICE-21) and silent as yet.
 - `play` says of each source whether it is open, how large and how long it is, or why it cannot be read, and of
   each output for sound and each microphone, which device it is and how it goes.
+
+#### In which mode
+
+`--mode` says whether someone works on the program, `develop`, or whether it is a `rehearsal`, a `show` or an
+`installation`; without it `develop` holds. As yet two things hang on it:
+
+- In `show` and `installation` a file or a folder is read anew only with `:watch true`, elsewhere unless `:watch false`
+  stands there (FILE-66, FILE-67).
+- In `develop` a picture stays on the wall until another one comes. Elsewhere it goes to what stands behind its
+  `:fallback`, and in an `installation` without one after 30 seconds to black (FALLBACK-09). Only the window has a wall
+  ([window/](window/README.md)): what `--pictures` writes and what a tick gives is what the program gives.
+
+A lamp follows its `:fallback` in every mode (FALLBACK-10). Of what else hangs on a mode, two things are not
+there yet: elsewhere than in `develop` nothing unfinished may reach an output (MATCH-08; #862), and a lost GPU is opened
+again (GPU-87), where the engine stops now in every mode.
+That a note ends when nothing comes any more (FALLBACK-13) comes with `MidiOut` (#801).
 
 #### Changing it while it plays
 

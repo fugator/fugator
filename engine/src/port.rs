@@ -103,6 +103,8 @@ pub(crate) struct Entry {
     pub(crate) at: Option<usize>,
     /// For how many lamps it stands (DEVICE-83).
     pub(crate) count: Option<usize>,
+    /// What stands after `:fallback` (FALLBACK-01).
+    pub(crate) fallback: Option<usize>,
 }
 
 impl Entry {
@@ -125,6 +127,7 @@ impl Entry {
             to: None,
             at: None,
             count: None,
+            fallback: None,
         }
     }
 }

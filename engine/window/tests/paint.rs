@@ -53,6 +53,7 @@ fn drawn(
             effects: Vec::new(),
             picture: None,
             no_picture: None,
+            given: None,
         },
         picture: of,
         late: 0,

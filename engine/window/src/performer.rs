@@ -16,9 +16,12 @@ use fugator::command::{
 };
 use fugator::files::{Record, Watched};
 use fugator::keys::{Keyboard, Stroke};
+use fugator::lighting::Lighting;
 use fugator::media::Media;
+use fugator::mode::Mode;
 use fugator::picture::Picture;
 use fugator::project::Project;
+use fugator::wall::{Outputs, Wall};
 
 use crate::report;
 
@@ -35,6 +38,7 @@ pub struct Call {
     pub record: Option<PathBuf>,
     /// Whether what a new program has no place for may get lost.
     pub confirm: bool,
+    pub mode: Mode,
 }
 
 /// The parts that the engine itself does not have, as they take crates from outside.
@@ -77,6 +81,7 @@ pub struct Performer {
     keyboard: Keyboard,
     news: Receiver<News>,
     latest: Arc<Mutex<Option<Latest>>>,
+    wall: Arc<Mutex<Wall>>,
     begins_anew: Arc<AtomicBool>,
     is_over: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -88,7 +93,7 @@ impl Performer {
     pub fn of(
         call: &Call,
         parts: Parts,
-        wake: impl Fn() + Send + 'static,
+        wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Performer, String> {
         let device = parts.device.map(|opens| opens()).transpose()?;
         let record = call.record.as_deref();
@@ -100,6 +105,8 @@ impl Performer {
         let (changes, changes_in) = channel();
         let (news_out, news) = channel();
         let latest = Arc::new(Mutex::new(None));
+        let wall = Wall::new(call.mode, call.size, Instant::now());
+        let wall = Arc::new(Mutex::new(wall));
         let begins_anew = Arc::new(AtomicBool::new(false));
         let is_over = Arc::new(AtomicBool::new(false));
         watched.tells(changes.clone(), call.confirm);
@@ -112,9 +119,10 @@ impl Performer {
             keyboard: keyboard.clone(),
             news: news_out,
             latest: Arc::clone(&latest),
+            wall: Arc::clone(&wall),
             begins_anew: Arc::clone(&begins_anew),
             is_over: Arc::clone(&is_over),
-            wake: Box::new(wake),
+            wake: Arc::new(wake),
         };
         let thread = std::thread::spawn(move || stage.performs(project, device));
         Ok(Performer {
@@ -123,6 +131,7 @@ impl Performer {
             keyboard,
             news,
             latest,
+            wall,
             begins_anew,
             is_over,
             thread: Some(thread),
@@ -159,6 +168,21 @@ impl Performer {
     pub fn latest(&self) -> Option<Latest> {
         held(&self.latest).take()
     }
+
+    /// What the output for the picture shows now, if that is something else than the last time: a picture of the program,
+    /// or what stands behind its `:fallback`, also where the program hangs or has ended.
+    pub fn shows(&self) -> Option<Picture> {
+        let look = held(&self.wall).looks(Instant::now())?;
+        // The program goes on meanwhile.
+        let picture = look.picture();
+        held(&self.wall).is_seen(picture.clone());
+        Some(picture)
+    }
+
+    /// After how long that is something else, though the program gives nothing new.
+    pub fn shows_again(&self) -> Option<Duration> {
+        held(&self.wall).next(Instant::now())
+    }
 }
 
 impl Drop for Performer {
@@ -183,20 +207,26 @@ struct Stage {
     keyboard: Keyboard,
     news: Sender<News>,
     latest: Arc<Mutex<Option<Latest>>>,
+    wall: Arc<Mutex<Wall>>,
     begins_anew: Arc<AtomicBool>,
     is_over: Arc<AtomicBool>,
-    wake: Box<dyn Fn() + Send>,
+    wake: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl Stage {
     fn performs(&self, mut project: Project, mut first: Option<Opened>) {
+        // Where a performance ends, its light goes on.
+        let lighting = Lighting::default();
         loop {
             project = project.with_media(self.parts.media.map(|media| media()));
+            project = project.with_mode(self.call.mode);
             // What was turned while nothing performed was turned at another program.
             self.lines.try_iter().for_each(drop);
             self.begins_anew.store(false, Ordering::Relaxed);
             self.tell(News::Begins(project.clone()));
+            self.has(&project);
             project = project.with_keyboard(Some(self.keyboard.clone()));
+            project = project.with_lighting(Some(lighting.clone()));
             // Whatever breaks down in the engine, the window stays, and the program can begin anew.
             let performance = AssertUnwindSafe(|| {
                 // The device of the performance before may be lost, so each one after the first opens its own.
@@ -248,16 +278,32 @@ impl Stage {
                     late,
                 } => {
                     lateness += usize::from(late.is_some());
+                    let picture = taken.take();
+                    let mut wall = held(&self.wall);
+                    match shown.given.as_ref().zip(picture.clone()) {
+                        Some((output, picture)) => wall.takes(output, picture, Instant::now()),
+                        None => wall.waits(),
+                    }
+                    drop(wall);
                     let latest = Latest {
                         number,
                         shown,
-                        picture: taken.take(),
+                        picture,
                         late: lateness,
                     };
                     *held(&self.latest) = Some(latest);
                     (self.wake)();
                 }
-                told => self.tell(News::Told(told)),
+                told => {
+                    let version = match &told {
+                        Told::Swapped { project, .. } => Some(project.clone()),
+                        _ => None,
+                    };
+                    self.tell(News::Told(told));
+                    if let Some(version) = version {
+                        self.has(&version);
+                    }
+                }
             }
             match self.is_over() {
                 true => Err("the window is closed".to_string()),
@@ -273,6 +319,23 @@ impl Stage {
             Some(&mut keep),
             &mut hear,
         )
+    }
+
+    /// This program performs from now on, or this version of it. What its outputs fall back to is read beside its ticks.
+    fn has(&self, project: &Project) {
+        let Some(version) = held(&self.wall).is_for_another() else {
+            return;
+        };
+        let project = project
+            .clone()
+            .with_media(self.parts.media.map(|media| media()));
+        let size = self.call.size;
+        let (wall, wake) = (Arc::clone(&self.wall), Arc::clone(&self.wake));
+        std::thread::spawn(move || {
+            let outputs = Outputs::of(&project, size);
+            held(&wall).has(version, outputs);
+            wake();
+        });
     }
 
     /// The program that begins next: its next version once there is one, or as its files are where it is to begin anew.

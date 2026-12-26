@@ -6,7 +6,7 @@
 use super::types::{ANY, FLOAT, Left, Name, Type, Types, UNIT};
 use super::waiting::Later;
 use super::{Checker, Fault, MISFIT, SIGNATURES};
-use crate::device::Shows;
+use crate::device::{self, Shows};
 use crate::effect::Goal;
 use crate::part::FAULT;
 use crate::port::{Entry, How, Output, Owner, Read};
@@ -37,6 +37,13 @@ impl Checker<'_, '_> {
                 let of = self.type_of_a_port(&entry.declared, entry.events, entry.is_unread);
                 self.walk_these([init]);
                 self.start_of_a_port(of, init); // DEVICE-17
+            }
+            for (lamp, value) in device.values_of_chains(self.tree) {
+                self.walk_these([value]);
+                if device::is_a_lamp(self.tree, lamp) {
+                    let of = self.declared(&lamp.declared);
+                    self.expect(of, self.typ(value), value, MISFIT); // FALLBACK-11
+                }
             }
             let otherwise = device.option(":else");
             if let Some(otherwise) = otherwise.filter(|_| device.kind.name == "File") {

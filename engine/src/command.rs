@@ -10,9 +10,10 @@ use crate::disk::Disk;
 use crate::dmx::Levels;
 use crate::json::Json;
 use crate::kernel::Device;
+use crate::light::Falls;
+use crate::lighting::Devices;
 use crate::media::Played;
 use crate::message::words;
-use crate::network::Network;
 use crate::osc::Message;
 use crate::picture::{NO_RASTER, Picture};
 use crate::play::{
@@ -114,6 +115,9 @@ pub struct Shown {
     pub picture: Option<String>,
     /// Why there is none, where one was to be taken.
     pub no_picture: Option<String>,
+    /// The output that got this picture in this tick, where one was to be taken: `main` for the value of a program that
+    /// gives nothing to an output. None where a picture of before still stands there.
+    pub given: Option<String>,
 }
 
 /// What keeps the picture of a tick, by the number of the tick, counted from 1: it says where the
@@ -205,14 +209,18 @@ struct Screen {
 }
 
 impl Screen {
-    fn is_given(&mut self, effects: Vec<Effect>) {
+    /// Takes what a tick gives it, and says whether that is something.
+    fn is_given(&mut self, effects: Vec<Effect>) -> bool {
+        let mut is_given = false;
         for Effect { target, value, .. } in effects.into_iter().filter(|of| of.is_shown) {
             let is_of_it = self.shows.as_ref().is_none_or(|(name, _)| *name == target);
             if is_of_it || self.is_of_a_version_before {
                 self.shows = Some((target, value.try_into()));
                 self.is_of_a_version_before = false;
+                is_given = true;
             }
         }
+        is_given
     }
 }
 
@@ -241,13 +249,19 @@ fn shown(
             .collect(),
         picture: None,
         no_picture: None,
+        given: None,
     };
     if let Some(keep) = keep {
-        screen.is_given(effects);
+        let is_new = screen.is_given(effects);
+        let output = screen.shows.as_ref().map(|(name, _)| name.clone());
+        let is_new = is_new || output.is_none();
         let given = screen.shows.as_ref().map(|(_, picture)| picture.clone());
         let nothing = || Err("the program has no value".to_string());
         match given.unwrap_or_else(|| value.map_or_else(nothing, Picture::try_from)) {
-            Ok(picture) => shown.picture = keep(number, picture)?,
+            Ok(picture) => {
+                shown.given = is_new.then(|| output.unwrap_or_else(|| "main".to_string()));
+                shown.picture = keep(number, picture)?;
+            }
             Err(why) => shown.no_picture = Some(why),
         }
     }
@@ -409,7 +423,7 @@ pub fn perform(
         ticks: 0,
         coming: None,
         losing: None,
-        network: Network::of(project.keyboard().cloned()),
+        network: Devices::of(project.lighting(), project.keyboard().cloned()),
         disk: Disk::of(project, performance.size, performance.writes),
         speakers: Speakers::of(project.media().cloned()),
         microphones: Microphones::of(project.media().cloned()),
@@ -535,7 +549,7 @@ struct Stage<'s, 'k, 'h> {
     coming: Option<(Project, bool, Vec<Finding>)>,
     /// The one that was not taken because of a loss, and when that was told.
     losing: Option<(Project, Instant)>,
-    network: Network,
+    network: Devices,
     disk: Disk,
     speakers: Speakers,
     microphones: Microphones,
@@ -582,7 +596,7 @@ impl Stage<'_, '_, '_> {
 
     /// Tells that a message is of no use for this reason, unless one with its address was told before.
     fn miss(&mut self, device: &str, address: &str, message: String, reason: &str) {
-        if !self.network.misses(device, address) {
+        if !self.network.now().misses(device, address) {
             return;
         }
         let _ = self.tell(Told::Missed {
@@ -596,6 +610,7 @@ impl Stage<'_, '_, '_> {
         let now = Instant::now();
         self.begun = Some(now);
         self.disk.show.begins(now);
+        self.network.now().show_begins();
     }
 
     /// The lines that have come in until this moment; none after a problem, or behind the last one.
@@ -686,7 +701,7 @@ impl Host for Stage<'_, '_, '_> {
         }
         incoming.extend(lines);
         let all = [
-            self.network.comes_in(),
+            self.network.now().comes_in(),
             self.disk.comes_in(),
             self.speakers.comes_in(),
             self.microphones.comes_in(),
@@ -758,7 +773,7 @@ impl Host for Stage<'_, '_, '_> {
     }
 
     fn sends(&mut self, sent: Vec<Sent>) {
-        let told = self.network.sends(&sent);
+        let told = self.network.now().sends(&sent);
         self.tell_all(told);
         if let Some(begun) = self.begun {
             let told = self.disk.sends(sent, begun);
@@ -771,8 +786,12 @@ impl Host for Stage<'_, '_, '_> {
     }
 
     fn shines(&mut self, lights: &[(&str, Levels)]) {
-        let told = self.network.shines(lights);
+        let told = self.network.now().shines(lights);
         self.tell_all(told);
+    }
+
+    fn falls_back(&mut self, lamps: Vec<Falls>) {
+        self.network.now().falls_back(lamps);
     }
 
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {

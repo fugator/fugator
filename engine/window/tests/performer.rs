@@ -13,6 +13,7 @@ use fugator::files::Watched;
 use fugator::kernel::{Device, Given, Kernel, Outside, Refusal};
 use fugator::keys::Stroke;
 use fugator::media::Media;
+use fugator::mode::Mode;
 use fugator::picture::Picture;
 use fugator::{Outcome, Program, Recording, run};
 use fugator_media::Files;
@@ -23,6 +24,9 @@ const PROGRAM: &str = "\
 (Control light :default 0.25 :range [0 1])
 (let [n (+ (prev n 0) 1) l (control light)]
   (generate (rel 1.0) (fn [p] (* l (+ p.uv.x (* 0.0001 (float n)))))))";
+
+/// The picture in the file `foto.png`.
+const PHOTO: &str = "(generate (rel 1.0) (fn [p] p.uv.x))";
 
 /// How long a test waits for what is to come.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -51,6 +55,16 @@ impl Performance {
 
     /// With the files of [`WITH_FILES`] where it is to have them.
     fn with(name: &str, program: &str, has_files: bool, parts: Parts) -> Performance {
+        Performance::in_mode(Mode::Develop, name, program, has_files, parts)
+    }
+
+    fn in_mode(
+        mode: Mode,
+        name: &str,
+        program: &str,
+        has_files: bool,
+        parts: Parts,
+    ) -> Performance {
         let folder = format!("fugator-window-{}-{name}", std::process::id());
         let folder = std::env::temp_dir().join(folder);
         std::fs::create_dir(&folder).unwrap();
@@ -60,6 +74,7 @@ impl Performance {
             size: SIZE,
             record: Some(folder.join("record.fuga")),
             confirm: false,
+            mode,
         };
         std::fs::write(&call.program, program).unwrap();
         if has_files {
@@ -68,7 +83,7 @@ impl Performance {
             for file in ["steady.mp4", "tone.ogg"] {
                 std::fs::copy(from.join(file), folder.join(file)).unwrap();
             }
-            let photo = rehearsed("(generate (rel 1.0) (fn [p] p.uv.x))", 1).remove(0);
+            let photo = rehearsed(PHOTO, 1).remove(0);
             std::fs::write(folder.join("foto.png"), photo.unwrap().png()).unwrap();
         }
         let (wake, woken) = channel();
@@ -387,6 +402,7 @@ fn what_cannot_begin_says_why() {
         size: SIZE,
         record: None,
         confirm: false,
+        mode: Mode::Develop,
     };
     let problem = |call: &Call| Performer::of(call, Parts::default(), || {}).err().unwrap();
     assert!(problem(&call).contains("a.fuga"));
@@ -434,5 +450,62 @@ fn the_keys_of_the_window_are_for_a_keyboard() {
         assert!(begun.elapsed() < PATIENCE);
         std::thread::sleep(Duration::from_millis(1));
     }
+    performance.closed();
+}
+
+/// What the window shows one after the other until this is to be seen, and when each came.
+fn shown_until(performer: &Performer, last: &[u8]) -> Vec<(Instant, Vec<u8>)> {
+    let ends = Instant::now() + PATIENCE;
+    let mut shown: Vec<(Instant, Vec<u8>)> = Vec::new();
+    while shown.last().is_none_or(|(_, of)| of != last) {
+        assert!(Instant::now() < ends, "it did not come: {shown:?}");
+        let picture = performer.shows().map(|of| (Instant::now(), of.rgba()));
+        shown.extend(picture);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    shown
+}
+
+/// FALLBACK-04, FALLBACK-06 to FALLBACK-09: where a program has ended, whatever the reason, the wall goes to what stands
+/// behind `:fallback`, and back when there are pictures again. While someone works on it, the last picture stays.
+#[test]
+fn a_wall_without_new_pictures_falls_back() {
+    let of = |light: &str| {
+        format!(
+            "(Venue saal (Output wand :display 1 :fallback
+              [:last-frame 0.4 (still \"fehlt.png\") 9.0 (still \"foto.png\") 0.8 :black]))
+            (let [n (+ (prev n 0) 1)] (output wand (generate (rel 1.0) (fn [p] {light}))))"
+        )
+    };
+    let parts = Parts {
+        media: Some(files),
+        ..Parts::default()
+    };
+    let stops = of("(if (> n 9) (/ 1.0 0.0) 1.0)");
+    let performance = Performance::in_mode(Mode::Show, "wall", &stops, true, parts);
+    let [white, black] = [255, 0].map(|light| [light, light, light, 255].repeat(8));
+    let still = rehearsed(PHOTO, 1).remove(0).unwrap().rgba();
+    let performer = &performance.performer;
+    shown_until(performer, &white);
+    let ended = Instant::now();
+    let to_still = shown_until(performer, &still);
+    let to_black = shown_until(performer, &black);
+    for (shown, at) in [(&to_still, 0.9), (&to_black, 1.7)] {
+        assert!(shown.len() > 10, "it fades");
+        let (last, _) = shown.last().unwrap();
+        let after = last.duration_since(ended).as_secs_f64();
+        assert!((at - 0.05..at + 1.0).contains(&after), "{after}");
+    }
+    performance.saves(&of("1.0"));
+    assert!(shown_until(&performance.performer, &white).len() > 10);
+    performance.closed();
+
+    let mut performance = Performance::in_mode(Mode::Develop, "desk", &stops, true, parts);
+    performance.until(|news, _| matches!(news.last(), Some(News::Ended(_))));
+    shown_until(&performance.performer, &white);
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(
+        performance.performer.shows().is_none() && performance.performer.shows_again().is_none()
+    );
     performance.closed();
 }

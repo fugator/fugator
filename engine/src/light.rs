@@ -2,19 +2,57 @@
 //! a swap, by its name, and what a tick gives it holds from the show time of the tick on: a block begins before
 //! that. The pictures that a program gives to its outputs only `main` computes, so whoever shows them finds
 //! them among its effects.
+//!
+//! Where something stands behind its `:fallback`, a lamp does not stay for ever ([`Falls`]). That goes on also while the
+//! program does not compute, so whoever sends the light lets it go on.
 
 use std::collections::{HashMap, VecDeque};
+use std::ops::Range;
+use std::sync::Arc;
+use std::time::Duration;
 
-use crate::Value;
 use crate::device::{self, Shows};
 use crate::dmx::Levels;
-use crate::port::Outside;
+use crate::fallback::{self, Of, Shown, Step};
+use crate::port::{Entry, Outside, Post};
 use crate::read::Tree;
+use crate::session::Version;
+use crate::{Value, compute};
 
 /// The lamps, each by its name.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Lights {
     lamps: HashMap<String, Lamp>,
+    /// The chains of those that have one, as this version of the program says them.
+    chains: Vec<Falls>,
+}
+
+/// The lamps of an entry that has a chain, and what they show when nothing new comes (FALLBACK-01).
+#[derive(Clone, Debug)]
+pub struct Falls {
+    /// The name of the device and that of the entry.
+    pub device: String,
+    pub entry: String,
+    /// Where their channels lie.
+    channels: Range<usize>,
+    /// How often they were given a value, also by the versions before.
+    pub given: u64,
+    /// The levels of one lamp at each step; none where it stays at what came last.
+    chain: Arc<[Step<Option<OfALamp>>]>,
+}
+
+impl Falls {
+    /// Lets them stand as so long after their last value, or after the show began where there was none (FALLBACK-04,
+    /// FALLBACK-05): they jump from one step to the next (FALLBACK-07).
+    pub fn stand(&self, since: Duration, levels: &mut Levels) {
+        let (step, _) = fallback::now(&self.chain, since, |_| true);
+        let of_a_lamp = step.and_then(|step| self.chain[step].shows.as_ref());
+        // With `:count` it is what each of them shows (FALLBACK-11).
+        let given = of_a_lamp.into_iter().flat_map(|of| of.iter().cycle());
+        for (level, given) in levels[self.channels.clone()].iter_mut().zip(given) {
+            *level = given.unwrap_or(*level);
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -23,8 +61,13 @@ struct Lamp {
     /// give it more of them.
     stands: Box<Levels>,
     /// What it was given for later, each with its time.
-    coming: VecDeque<(i128, Vec<Option<u8>>)>,
+    coming: VecDeque<(i128, OfALamp)>,
+    /// How often it was given something until now.
+    given: u64,
 }
+
+/// The levels that lamps get, one for each channel; none for one that stays (DEVICE-99).
+type OfALamp = Vec<Option<u8>>;
 
 impl Lights {
     /// A tick with this time that begins at `begins` has given this value to this one of [`Outside::sinks`].
@@ -43,6 +86,7 @@ impl Lights {
         let lamp = lamp.or_insert_with(|| Lamp {
             stands: Box::new([0; 512]),
             coming: VecDeque::new(),
+            given: 0,
         });
         let given = match value {
             Value::List(each) => each.as_slice(),
@@ -72,14 +116,71 @@ impl Lights {
                 continue;
             };
             lamp.goes_on(now);
-            let (first, count) = device::channels(tree, outside.lamp(device, entry));
-            // The checker has seen that they lie in the universe (DEVICE-89).
-            let first = usize::try_from(first - 1).expect("from 1 on");
-            let count = usize::try_from(count).expect("at least one");
-            out[first..first + count].copy_from_slice(&lamp.stands[..count]);
+            let channels = channels(tree, outside.lamp(device, entry));
+            out[channels.clone()].copy_from_slice(&lamp.stands[..channels.len()]);
         }
         out
     }
+
+    /// From now on this version of the program says what a lamp falls back to.
+    pub(crate) fn fall_as(&mut self, version: &Version<'_>) -> Result<(), &'static str> {
+        let (tree, scoped) = (&version.tree, &version.scoped);
+        let outside = &scoped.outside;
+        self.chains.clear();
+        for sink in &outside.sinks {
+            // A chain with a hole says nothing yet, so the lamp stays (DEVICE-63).
+            let chain = |written| fallback::chain(tree, written, Of::Lamp);
+            let (Shows::Light { device, entry }, Some(chain)) =
+                (sink.shows, sink.fallback.and_then(chain))
+            else {
+                continue;
+            };
+            let mut post = Post::new(tree, scoped, 0)?;
+            let steps = chain.into_iter().map(|step| {
+                let shows = match step.shows {
+                    // That it does not fail, the checker has seen (FAIL-43), and what a hole shines nobody says.
+                    Shown::Value(x) => {
+                        let typed = &version.checked.typed;
+                        let value = compute::alone(tree, scoped, typed, x, &mut post)?;
+                        value.ok().as_ref().map(levels)
+                    }
+                    Shown::Last | Shown::Still(_) | Shown::Black => None,
+                };
+                let lasts = step.lasts;
+                Ok(Step { shows, lasts })
+            });
+            let entry = outside.lamp(device, entry);
+            self.chains.push(Falls {
+                device: outside.sources.devices[device].name.clone(),
+                entry: entry.word.clone(),
+                channels: channels(tree, entry),
+                given: 0,
+                chain: steps.collect::<Result<_, &'static str>>()?,
+            });
+        }
+        Ok(())
+    }
+
+    /// The lamps that have a chain, as they were asked for last.
+    pub(crate) fn falls(&self) -> Vec<Falls> {
+        let chains = self.chains.iter();
+        let lamps = chains.map(|of| {
+            let lamp = self.lamps.get(&format!("{}.{}", of.device, of.entry));
+            Falls {
+                given: lamp.map_or(0, |lamp| lamp.given),
+                ..of.clone()
+            }
+        });
+        lamps.collect()
+    }
+}
+
+/// Where the channels of the lamps of an entry lie, counted from 0. The checker has seen that they lie in the universe
+/// (DEVICE-89).
+fn channels(tree: &Tree<'_>, entry: &Entry) -> Range<usize> {
+    let (first, count) = device::channels(tree, entry);
+    let first = usize::try_from(first - 1).expect("from 1 on");
+    first..first + usize::try_from(count).expect("at least one")
 }
 
 impl Lamp {
@@ -91,13 +192,14 @@ impl Lamp {
             for (level, given) in self.stands.iter_mut().zip(given) {
                 *level = given.unwrap_or(*level);
             }
+            self.given += 1;
         }
     }
 }
 
 /// The levels that a lamp gets for an element (DEVICE-85 to DEVICE-87); none for a number that is not finite, where
 /// the channel stays (DEVICE-99).
-fn levels(of: &Value) -> Vec<Option<u8>> {
+fn levels(of: &Value) -> OfALamp {
     let parts = match of {
         Value::Int(level) => return vec![Some((*level).clamp(0, 255) as u8)],
         // A colour holds its channels multiplied with its opacity, and that comes last.
@@ -126,6 +228,7 @@ mod tests {
         let mut lamp = Lamp {
             stands: Box::new([7; 512]),
             coming: VecDeque::from([(3, given.iter().flat_map(levels).collect())]),
+            given: 0,
         };
         lamp.goes_on(2);
         assert_eq!(lamp.stands[..4], [7; 4]);
