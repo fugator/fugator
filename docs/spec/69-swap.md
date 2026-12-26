@@ -980,6 +980,8 @@ Ein Bild mit Rückkopplung, ein Pool auf der GPU und der Wert, auf den ein `read
 
 ![[SWAP-64]]
 
+![[SWAP-69]]
+
 ![[SWAP-65]]
 
 ## Der Swap
@@ -1242,7 +1244,7 @@ def version_after(s, trees, confirm):
                                              for held in (s.islands.letters, s.islands.went)]
     new.islands.saves = s.islands.saves
     new.islands.earlier = {n: (turn_of(s.islands, n, k, None), new.done[n], now) for n, k in s.done.items() if n in new.done}
-    lost, bare = False, Run({}, {}, size=s.size)
+    lost, sized, bare = False, [], Run({}, {}, size=s.size)
     for name, cells in s.cells.items():
         state = {c: v for c, v in cells.items() if not computed_anew(c, a) and not without_state(c, a)}
         if name not in new.cells:                        # an island by its name (SWAP-03)
@@ -1281,9 +1283,12 @@ def version_after(s, trees, confirm):
             waits = sizes_before(value, cell, there, top, s.islands.resized.get(name, {}).get(cell, ()), bare)
             if waits:
                 new.islands.resized.setdefault(name, {})[there] = waits
-                lost = lost or not confirm and cell not in light and gets_smaller(waits, cell, there, top, bare)
+                sized += [(waits, cell, there, top)] * (cell not in light)
         side_by_side(new.cells[name], b)
-    return new if confirm or not lost else None
+    smaller = [] if lost or confirm else [found for changed in sized for found in gets_smaller(*changed, bare)]
+    if smaller and True not in smaller:                  # none is surely lost, and of this one the model does not know it
+        raise smaller[0]
+    return new if confirm or not (lost or smaller) else None
 
 
 def side_by_side(cells, b):

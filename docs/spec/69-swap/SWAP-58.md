@@ -90,6 +90,45 @@ Was ein `readback` länger zurück sah, als es in der neuen Fassung blickt ([[GP
   (readback g 0.0 :delay 3))
 ```
 
+Liest es in der neuen Fassung einen Namen und vorher einen eigenen Ausdruck, hält es nicht mehr, was der zuletzt gab, denn jetzt blickt es auf den Namen zurück ([[PREV-02]]). Was es davor sah, gibt es noch; im Tick danach fehlt ihm ein Wert:
+
+```fuga clean value=0.0,0.0,1.0,2.0,0.0,4.0,5.0 size=2x1
+(let [t (+ (prev t 0.0) 1.0)]
+  (readback (mean (fill (rel 1.0) t) :else 0.0) 0.0 :delay 2))
+;; === swap 3
+(let [t (+ (prev t 0.0) 1.0)
+      h (mean (fill (rel 1.0) t) :else 0.0)]
+  (readback h 0.0 :delay 2))
+```
+
+Umgekehrt ebenso:
+
+```fuga clean value=[0.0|0.0],[1.0|0.0],[2.0|1.0],[3.0|2.0],[4.0|0.0],[5.0|4.0] size=2x1
+(let [t (+ (prev t 0.0) 1.0)
+      h (mean (fill (rel 1.0) t) :else 0.0)]
+  [(readback h 0.0) (readback h 0.0 :delay 2)])
+;; === swap 3
+(let [t (+ (prev t 0.0) 1.0)
+      h (mean (fill (rel 1.0) t) :else 0.0)]
+  [(readback h 0.0) (readback (mean (fill (rel 1.0) t) :else 0.0) 0.0 :delay 2)])
+```
+
+Auch ein weiterer Swap holt den Wert nicht zurück. Das zweite `readback` liest hier nur im dritten Tick `h`, und im vierten hat es wieder nichts gesehen:
+
+```fuga clean value=[0.0|0.0],[10.0|1.0],[20.0|20.0],[30.0|0.0],[40.0|4.0] size=2x1
+(let [t (+ (prev t 0.0) 1.0)
+      h (mean (fill (rel 1.0) (* 10.0 t)) :else 0.0)]
+  [(readback h 0.0) (readback (mean (fill (rel 1.0) t) :else 0.0) 0.0)])
+;; === swap 2
+(let [t (+ (prev t 0.0) 1.0)
+      h (mean (fill (rel 1.0) (* 10.0 t)) :else 0.0)]
+  [(readback h 0.0) (readback h 0.0)])
+;; === swap 3
+(let [t (+ (prev t 0.0) 1.0)
+      h (mean (fill (rel 1.0) (* 10.0 t)) :else 0.0)]
+  [(readback h 0.0) (readback (mean (fill (rel 1.0) t) :else 0.0) 0.0)])
+```
+
 Bleibt der Pool auf der GPU, zählt er weiter ([[SWAP-07]]):
 
 ```fuga clean value=gpu<1|1>,gpu<2|2>,gpu<30|30> size=2x1
@@ -268,6 +307,24 @@ Hält ein `every-when` ein Bild, gehört alles, was es sich dazu merkt, etwa die
   (fill (rel 1.0) (if (= t 3) 0.5 0.0)))
 ```
 
+Auch wo es noch keins hält. Hier scheitert das Bild in jedem Tick:
+
+```fuga finding=W-HINWEIS-30@2 value=2x1[3.0;3.0],2x1[3.0;3.0],2x1[4.0;4.0] size=2x1
+(let [t (+ (prev t 0) 1)]
+  (try (every-when (= t 9) (if (< t 9) (raise "x") (fill (rel 1.0) 2.0))) :else (fill (rel 1.0) 3.0)))
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  (fill (rel 1.0) (if (= t 3) 4.0 5.0)))
+```
+
+Im Wert eines `fill` liegt ein `GpuValue` ebenso auf der GPU wie daneben:
+
+```fuga clean value=2x1[1.0;1.0],2x1[2.0;2.0],2x1[9.0;9.0] size=2x1
+(fill (rel 1.0) (let [m (+ (prev m (mean (fill (rel 1.0) 0.0) :else 0.0)) 1.0)] m))
+;; === swap 2
+(fill (rel 1.0) 9.0)
+```
+
 Steht der flüchtige Zustand in einem Zweig, darf der Swap auch den löschen: Außer ihm fragt dort niemand, ob der Zweig lief ([[SWAP-34]]). Das gilt für eine Rückkopplung, ein `every-when`, ein `smooth` über ein Bild, ein `readback` und den Zustand eines Elements:
 
 ```fuga clean value=2x1[1.0;1.0],2x1[2.0;2.0],2x1[0.75;0.75] size=2x1
@@ -348,7 +405,7 @@ Fragt ein `(entered?)` nach dem Zweig, ist sein Verlust einer, und Fassung A lä
 
 ## Modell
 
-`of_cell` sagt, zu welcher Zelle eine andere gehört: Was eine Form sich neben ihrem Wert merkt, gehört zu ihm. `on_gpu` sagt, ob diese auf der GPU liegt; wo der Text und nicht der Wert es sagt, sieht `gives_gpu` nach, was die Aufrufe darum einer Typvariablen und einem Parameter geben. `transient` sagt, welche Zellen einer Island flüchtig sind, und `fleeting` dasselbe für den Text, auch für das, was noch nicht lief ([[SWAP-34]]); die übrigen auf der GPU nimmt [[SWAP-59]] aus.
+`of_cell` sagt, zu welcher Zelle eine andere gehört: Was eine Form sich neben ihrem Wert merkt, gehört zu ihm. `on_gpu` sagt, ob diese auf der GPU liegt; wo der Text und nicht der Wert es sagt, wie bei einem `every-when`, das noch nichts oder nichts mehr hält, sieht `gives_gpu` nach, was die Aufrufe darum einer Typvariablen und einem Parameter geben. `transient` sagt, welche Zellen einer Island flüchtig sind, und `fleeting` dasselbe für den Text, auch für das, was noch nicht lief ([[SWAP-34]]); die übrigen auf der GPU nimmt [[SWAP-59]] aus.
 
 ```python
 def of_cell(cell, side):
@@ -382,10 +439,11 @@ def gives_gpu(node, calls, side):
 
 def on_gpu(cell, state, side):
     """Does this cell lie on the GPU: a raster or a pool there, what an operator with state keeps to give one, what a readback
-    waits for, or anything in an element of such a pool?"""
+    waits for, what an every-when notes for one that it does not hold, or anything in an element of such a pool?"""
     own = of_cell(cell, side)
-    value = state.get(own)
+    value, form = state.get(own), side.nodes.get(site(own))
     return (isinstance(value, Raster) or isinstance(value, Pool) and value.gpu or within_gpu_body(own[0], side)
+            or value is None and head_of(form) == 'every-when' and gives_gpu(form, calls_around(own), side)
             or cell[1] in CELL_TYPES and gives_gpu(side.nodes[site(cell)], calls_around(cell), side)
             or own[1] is None and built_in(side.nodes[site(own)], side.facts) == 'readback')
 
@@ -400,9 +458,11 @@ def awaited(cell, side):
 
 
 def out_of_reach(cell, side):
-    """Is it what a readback saw longer ago than it looks back in this version (GPU-57)?"""
+    """Is it what a readback saw longer ago than it looks back in this version (GPU-57), or what its own expression gave,
+    where it reads the cell of a name in this one (PREV-02)?"""
     name = cell[1]
-    return isinstance(name, tuple) and name[0] == READBACK and name[-1] > delay_of(readback_parts(side.nodes[site(cell)])[2])
+    return (name is None and awaited(cell, side) is not None
+            or isinstance(name, tuple) and name[0] == READBACK and name[-1] > delay_of(readback_parts(side.nodes[site(cell)])[2]))
 
 
 def fleeting(side, island):

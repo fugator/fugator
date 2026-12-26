@@ -336,6 +336,19 @@ Und wo erst der Aufruf sagt, dass es ein Bild ist, auch in einem Zweig:
   (+ n 1000.0))
 ```
 
+Auch was ein `readback` von seinem eigenen Ausdruck zuletzt sah, ist ein Verlust, wenn es in der neuen Fassung einen Namen liest ([[SWAP-58]]) und die Logik damit rechnet:
+
+```fuga clean value=0.0,1.0,3.0,6.0 size=2x1
+(let [t (+ (prev t 0.0) 1.0)
+      n (+ (prev n 0.0) (readback (mean (fill (rel 1.0) t) :else 0.0) 0.0))]
+  n)
+;; === swap 2
+(let [t (+ (prev t 0.0) 1.0)
+      m (mean (fill (rel 1.0) t) :else 0.0)
+      n (+ (prev n 0.0) (readback m 0.0))]
+  (* 10.0 n))
+```
+
 ## Modell
 
 `read_back` sammelt, was über ein `readback` in die Logik fließen kann: Es beginnt bei jeder Zelle auf der CPU, jeder Nachricht und jedem `Save` und geht zurück durch alles, woraus deren Wert im Text kommt (`sources_of`), auch durch die Bedingungen darum. Hinter jedem `readback` auf diesem Weg liegt Zustand auf der GPU, der fest ist, auch der, auf den es selbst wartet. „Fließen kann“ liest das Modell so weit wie möglich: Hinter einem Feldpfad zählt der ganze Record, und `size-of` zählt wie jede andere Rechnung.

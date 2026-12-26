@@ -193,6 +193,41 @@ Ein `every-when` merkt sich auch weiter, welchen Eintritt es schon gesehen hat (
       (fill (rel 1.0) true))))
 ```
 
+Was ein `every-when` sich so merkt, bleibt flüchtig, auch wenn das Bild inzwischen nicht mehr da ist ([[SWAP-58]]). Der erste Swap trägt hier das Bild in den zweiten Schritt des Ablaufs, und nach dem dritten Tick hat der den Schritt verlassen; der zweite Swap braucht kein `confirm`:
+
+```fuga clean value=[2x1[2.0;2.0]|2x1[3.0;3.0]],[2x1[5.0;5.0]|2x1[2.0;2.0]],[2x1[5.0;5.0]|2x1[4.0;4.0]],[2x1[6.0;6.0]|2x1[4.0;4.0]] size=2x1
+(let [t (+ (prev t 0) 1)]
+  [(every-when (= t 1) (fill (rel 1.0) 2.0))
+   (sequence (stay (fill (rel 1.0) 3.0) :for 0.01) (stay (fill (rel 1.0) 3.0) :for 0.01) (stay (fill (rel 1.0) 4.0)))])
+;; === swap 1
+(let [t (+ (prev t 0) 1)]
+  [(fill (rel 1.0) 5.0)
+   (sequence (stay (fill (rel 1.0) 3.0) :for 0.01) (stay (every-when (= t 1) (fill (rel 1.0) 2.0)) :for 0.01) (stay (fill (rel 1.0) 4.0)))])
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  [(fill (rel 1.0) 6.0)
+   (sequence (stay (fill (rel 1.0) 3.0) :for 0.01) (stay (fill (rel 1.0) 3.0) :for 0.01) (stay (fill (rel 1.0) 4.0)))])
+```
+
+Ebenso, wo es in eine Schleife kommt, in der es sein Element nicht gibt:
+
+```fuga finding=W-KOSTEN-01@2,W-KOSTEN-01@3,W-KOSTEN-01@7,W-KOSTEN-01@8,W-KOSTEN-01@12,W-HINWEIS-01@13,W-KOSTEN-01@13 value=[[2x1[2.0;2.0]]|[2x1[3.0;3.0]]],[[2x1[4.0;4.0]]|[2x1[2.0;2.0]]],[[2x1[4.0;4.0]]|[2x1[2.0;2.0]]],[[2x1[5.0;5.0]]|[2x1[3.0;3.0]]] size=2x1
+(let [t (+ (prev t 0) 1)
+      a (for-each [x [1]] (every-when (= t 1) (fill (rel 1.0) 2.0)))
+      b (for-each [x [3]] (fill (rel 1.0) 3.0))]
+  [a b])
+;; === swap 1
+(let [t (+ (prev t 0) 1)
+      a (for-each [x [1]] (fill (rel 1.0) 4.0))
+      b (for-each [x [3] :key x] (every-when (= t 1) (fill (rel 1.0) 2.0)))]
+  [a b])
+;; === swap 3
+(let [t (+ (prev t 0) 1)
+      a (for-each [x [1]] (fill (rel 1.0) 5.0))
+      b (for-each [x [3] :key x] (fill (rel 1.0) 3.0))]
+  [a b])
+```
+
 Hat die Zelle in Fassung B schon einen Wert, weil sie zu einer anderen von A gehört, bleibt es dabei. Hier heißt `a` weiter `a` und rechnet jetzt, was vorher `b` war; `b` findet keinen Platz:
 
 ```fuga clean value=[2x1[1.0;1.0]|2x1[10.0;10.0]],[2x1[2.0;2.0]|2x1[20.0;20.0]],[2x1[12.0;12.0]] size=2x1

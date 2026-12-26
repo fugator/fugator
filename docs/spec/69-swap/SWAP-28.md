@@ -421,10 +421,12 @@ def calls_around(cell):
 
 
 def cell_sources(cell, side, is_pool):
-    """Where the pool in a cell may come from; of a value that only holds one, the expression of the cell."""
+    """Where the pool in a cell may come from, in one of a readback what it looks back at (GPU-71); of a value that only holds
+    one, the expression of the cell."""
     name, calls = cell[1], calls_around(cell)
     reads = [u.path for u in side.facts.uses if u.binding and (cell_place(u.binding, side.facts), u.binding.name) == (site(cell), name)]
     node = side.nodes[(reads or [site(cell)])[0]]
+    node = node.items[1] if built_in(node, side.facts) == 'readback' else node
     return pool_sources(node, calls, side, []) if is_pool else [(node, calls)]
 
 
