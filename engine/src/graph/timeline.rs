@@ -10,7 +10,7 @@ use crate::leaf::{self, Kind};
 use crate::read::Tree;
 use crate::timeline::time_on;
 
-/// How many characters are shown of a value, a source or a name.
+/// How many columns are shown of a value, a source or a name.
 const LONGEST: usize = 24;
 
 /// The latest time that has a place, in seconds.
@@ -33,7 +33,8 @@ pub struct Timeline {
     pub end: f64,
 }
 
-/// A track. It has Keys or Clips, and a text with an error may have both.
+/// A track. It has Keys or Clips, never both (LINE-05), and none of them stands before the one that the text has before it
+/// (LINE-06).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Track {
     pub name: String,
@@ -59,7 +60,7 @@ pub struct Key {
     pub at: f64,
     /// As it stands in the text.
     pub value: String,
-    /// The value, where that is a number in the text.
+    /// The value, where that is a number in the text, and one that a `Float` can be.
     pub number: Option<f64>,
     /// Whether it is written as a `Float`. One without a point may be one, too (NUM-10).
     is_a_float: bool,
@@ -97,6 +98,8 @@ pub struct Clip {
     pub from: f64,
     /// The time in the source with which it begins (LINE-16).
     pub starts: f64,
+    /// That as the text says it, where it does.
+    pub starts_as: Option<String>,
     /// Where it ends; none for one without an end (LINE-15).
     pub until: Option<f64>,
     /// How long it takes to come and to go (LINE-19).
@@ -133,7 +136,7 @@ impl Timeline {
         let mut out = Timeline::default();
         for &part in tree.children(node).get(2..).unwrap_or(&[]) {
             if out.takes(tree, part).is_none() {
-                out.others.push(short(&tree.text(part), 2 * LONGEST));
+                out.others.push(tree.text(part));
             }
         }
         let keys = out.tracks.iter().flat_map(|track| &track.keys);
@@ -183,26 +186,13 @@ impl Timeline {
                     clips: Vec::new(),
                     range,
                 };
-                let mut wrong = Vec::new();
-                let mut last = part;
-                for &piece in &rest[1..] {
-                    let clips = track.clips.len();
-                    if track.takes(tree, piece).is_none() {
-                        wrong.push(piece);
-                    } else if track.clips.len() > clips {
-                        last = piece;
+                for (k, &piece) in rest.iter().enumerate().skip(1) {
+                    if track.takes(tree, piece, k + 1 == rest.len()).is_none() {
+                        let text = format!("{}: {}", track.name, tree.text(piece));
+                        self.others.push(text);
                     }
                 }
                 track.ends();
-                // LINE-20: one without an end goes out nowhere.
-                let is_wrong = |of: &mut Clip| of.until.is_none() && of.fade_out > 0.0;
-                if track.clips.pop_if(is_wrong).is_some() {
-                    wrong.push(last);
-                }
-                self.others.extend(wrong.into_iter().map(|piece| {
-                    let text = format!("{}: {}", track.name, tree.text(piece));
-                    short(&text, 2 * LONGEST)
-                }));
                 self.tracks.push(track);
             }
             _ => return None,
@@ -212,7 +202,7 @@ impl Timeline {
 }
 
 impl Track {
-    fn takes(&mut self, tree: &Tree, piece: usize) -> Option<()> {
+    fn takes(&mut self, tree: &Tree, piece: usize, is_last: bool) -> Option<()> {
         let &[head, a, b, ref options @ ..] = tree.call_of(piece)? else {
             return None;
         };
@@ -244,8 +234,11 @@ impl Track {
             let of = time(name)?.unwrap_or_default();
             (of >= 0.0).then_some(of)
         };
+        let last = self.keys.last().map(|key| key.at);
+        let last = last.or(self.clips.last().map(|clip| clip.from));
+        let is_behind = |at: &f64| last.is_none_or(|last| last <= *at);
         match head {
-            "Key" => {
+            "Key" if self.clips.is_empty() => {
                 let ease = match option(":ease") {
                     None => Ease::Straight,
                     Some(of) => {
@@ -256,20 +249,29 @@ impl Track {
                 };
                 let number = tree.leaf(b).filter(|of| leaf::kind(of) == Kind::Number);
                 self.keys.push(Key {
-                    at: time_of(tree.leaf(a)?)?,
-                    number: number.and_then(|of| of.parse().ok()),
+                    at: time_of(tree.leaf(a)?).filter(is_behind)?,
+                    number: number
+                        .and_then(|of| of.parse().ok())
+                        .filter(|of: &f64| of.abs() <= f64::from(f32::MAX)),
                     is_a_float: number.is_some_and(|of| of.contains('.')),
                     value: short(&tree.text(b), LONGEST),
                     ease,
                     range,
                 });
             }
-            "Clip" => {
+            "Clip" if self.keys.is_empty() => {
+                let until = time(":until")?;
+                // LINE-20: one without an end goes out nowhere.
+                if is_last && until.is_none() && option(":fade-out").is_some() {
+                    return None;
+                }
+                let starts_as = option(":from").and_then(|of| tree.leaf(of));
                 self.clips.push(Clip {
                     source: short(name_of(tree, a)?, LONGEST),
-                    from: time_of(tree.leaf(b)?)?,
+                    from: time_of(tree.leaf(b)?).filter(is_behind)?,
                     starts: time(":from")?.unwrap_or_default(),
-                    until: time(":until")?,
+                    starts_as: starts_as.map(|of| short(of, LONGEST)),
+                    until,
                     fade_in: fade(":fade-in")?,
                     fade_out: fade(":fade-out")?,
                     range,

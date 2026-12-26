@@ -44,11 +44,19 @@ fn time(chance: &mut Chance, seconds: usize) -> (String, f64) {
 }
 
 /// Times that do not grow less, as a track has them (LINE-06).
-fn times(chance: &mut Chance, long: usize) -> Vec<usize> {
-    let mut times: Vec<usize> = (0..=chance.below(5)).map(|_| chance.below(long)).collect();
-    times.sort_unstable();
+fn times(chance: &mut Chance, long: usize) -> Vec<(String, f64)> {
+    let some = 0..=chance.below(5);
+    let times = some.map(|_| {
+        let seconds = chance.below(long);
+        time(chance, seconds)
+    });
+    let mut times: Vec<(String, f64)> = times.collect();
+    times.sort_by(|(_, a), (_, b)| a.total_cmp(b));
     times
 }
+
+/// The sources of the Clips by chance. A character of some scripts is as wide as two others.
+const SOURCES: [&str; 4] = ["film", "film", "ein-langer-name", "漢字漢字"];
 
 /// A `Timeline` by chance, with what is written in its tracks, its loops and its markers.
 fn timeline(chance: &mut Chance) -> (String, Vec<Written>, Vec<[f64; 2]>, Vec<f64>) {
@@ -60,8 +68,7 @@ fn timeline(chance: &mut Chance) -> (String, Vec<Written>, Vec<[f64; 2]>, Vec<f6
         let times = times(chance, long);
         if chance.below(2) == 0 {
             let mut keys = Vec::new();
-            for seconds in times {
-                let (at, of) = time(chance, seconds);
+            for (at, of) in times {
                 let value = chance.below(40) as f64 / 8.0 - 1.0;
                 // Beside a `Float` one without a point is one, too (LINE-07).
                 let is_short = value.fract() == 0.0 && chance.below(2) == 0;
@@ -77,12 +84,12 @@ fn timeline(chance: &mut Chance) -> (String, Vec<Written>, Vec<[f64; 2]>, Vec<f6
             tracks.push(Written::Keys(keys));
         } else {
             let mut clips = Vec::new();
-            for seconds in times {
-                let (at, of) = time(chance, seconds);
-                text += &format!(" (Clip film {at}");
+            for (at, of) in times {
+                let source = SOURCES[chance.below(SOURCES.len())];
+                text += &format!(" (Clip {source} {at}");
                 let mut until = None;
                 if chance.below(2) == 0 {
-                    let later = seconds + 1 + chance.below(long);
+                    let later = of as usize + 1 + chance.below(long);
                     let (at, of) = time(chance, later);
                     text += &format!(" :until {at}");
                     until = Some(of);
@@ -90,6 +97,9 @@ fn timeline(chance: &mut Chance) -> (String, Vec<Written>, Vec<[f64; 2]>, Vec<f6
                 let fade = chance.below(3) as f64 / 2.0;
                 if fade > 0.0 {
                     text += &format!(" :fade-in {fade:?}");
+                }
+                if chance.below(3) == 0 {
+                    text += &format!(" :from {}", ["0:00.04", "90", "1:02:03"][chance.below(3)]);
                 }
                 text += ")";
                 clips.push((of, until, fade));
@@ -289,7 +299,15 @@ fn nothing_is_lost() {
         "(Track licht (Clip lost 0:10 :until 0:20 :fade-in -1.0))",
         "(Track licht (Clip lost 0:10 :until 0:20 :fade-out -1.0))",
         "(Track licht (Clip lost 0:10 :fade-out 1.0))",
+        "(Track licht (Clip lost 0:10 :fade-out 0.0))",
+        "(Track licht (Clip film 0:10 :until 0:20 :from 0:30 :fade-in 1.0 :fade-out lost))",
         "(Track licht (Clip \"lost.mp4\" 0:10))",
+        // LINE-05: a track has either of them.
+        "(Track licht (Key 0:10 0.0) (Clip lost 0:20))",
+        "(Track licht (Clip film 0:10) (Key 0:20 lost))",
+        // LINE-06: a later one stands behind an earlier one.
+        "(Track licht (Clip film 0:10) (Clip lost 0:05))",
+        "(Track licht (Key 0:10 0.0) (Key 0:05 lost) (Key 0:10 1.0))",
         "(Track 7 (Key 0:10 lost))",
         "(Track lost)",
         "(Marker 7 lost)",
@@ -324,6 +342,31 @@ fn nothing_is_lost() {
         let (_, of) = layout.score(node).expect("it is open");
         assert!(of.width.is_finite() && of.height.is_finite());
     }
+}
+
+/// What one has not written to its end takes nothing with it that stands beside it (LINE-04): before it lies a Clip of
+/// which nobody knows yet where it ends, and so not where it goes out.
+#[test]
+fn an_unfinished_one_goes_alone() {
+    let track = |rest: &str| {
+        let text = format!("(Timeline s (Track v (Clip a 0:00 :fade-out 2.0){rest}))");
+        let graph = of_text(&text).expect("a text");
+        let (of, marks) = marks(&graph);
+        let (_, timeline) = score(&graph);
+        let clips = timeline.tracks[0].clips.len();
+        let slopes = lines(&of, &marks, 0).len();
+        (clips, timeline.others.clone(), slopes)
+    };
+    assert_eq!(track(" (Clip b 0:04)"), (2, Vec::new(), 1));
+    assert_eq!(
+        track(" (Clip b 0:4)"),
+        (1, vec!["v: (Clip b 0:4)".into()], 0)
+    );
+    // LINE-20: behind the last one nothing comes at which it could end.
+    assert_eq!(
+        track(""),
+        (0, vec!["v: (Clip a 0:00 :fade-out 2.0)".into()], 0)
+    );
 }
 
 /// The marks of the score that is the first node of this graph, and the places in it as they lie on the sheet.
@@ -366,7 +409,11 @@ fn words(marks: &[Mark]) -> Vec<(Rect, &str)> {
         _ => None,
     });
     let words = words.map(|word| {
-        let width = word.text.chars().count() as f64 * word.letters.wide;
+        let columns = word
+            .text
+            .chars()
+            .map(|c| if c < '\u{2E80}' { 1.0 } else { 2.0 });
+        let width = columns.sum::<f64>() * word.letters.wide;
         let x = word.at.x - if word.is_the_end { width } else { 0.0 };
         let (y, height) = (word.at.y - 7.0, 8.0);
         let at = Rect {
@@ -380,8 +427,19 @@ fn words(marks: &[Mark]) -> Vec<(Rect, &str)> {
     words.collect()
 }
 
+/// None of these words goes over the edge or lies on another one.
+fn stand_apart(text: &str, of: &Score, words: &[(Rect, &str)]) {
+    for (k, (at, word)) in words.iter().enumerate() {
+        assert!(at.x + at.width <= of.width + NEAR, "{word} in {text}");
+        let mut others = words[..k].iter();
+        let other = others.find(|(other, _)| lie_on(at, other));
+        assert!(other.is_none(), "{word} on {other:?} in {text}");
+    }
+}
+
 /// No word lies on another one or goes over the edge, and the line of no marker goes through a name above the tracks. A
-/// Clip has its name, or the beginning of it, where the next one leaves room for that.
+/// Clip has its name with the time from which it plays as the text says it, or the beginning of that, where the next one
+/// leaves room for it.
 #[test]
 fn each_word_can_be_read() {
     let mut chance = Chance(29);
@@ -392,12 +450,7 @@ fn each_word_can_be_read() {
         let (_, timeline) = score(&graph);
         let (of, marks) = marks(&graph);
         let words = words(&marks);
-        for (k, (at, word)) in words.iter().enumerate() {
-            assert!(at.x + at.width <= of.width + NEAR, "{word} in {text}");
-            let mut others = words[..k].iter();
-            let other = others.find(|(other, _)| lie_on(at, other));
-            assert!(other.is_none(), "{word} on {other:?} in {text}");
-        }
+        stand_apart(&text, &of, &words);
         let above = of.rows[0].y;
         for marker in &of.markers {
             let is_through = |at: &Rect| {
@@ -411,20 +464,106 @@ fn each_word_can_be_read() {
             for (k, (clip, bar)) in track.clips.iter().zip(bars).enumerate() {
                 let nexts = bars[k + 1..].iter().filter(|next| next.y == bar.y);
                 let end = nexts.map(|next| next.x).fold(f64::INFINITY, f64::min);
+                let written = &text[clip.range.clone()];
+                let starts = written.split_once(":from ").map(|(_, of)| of);
+                let starts = starts.map(|of| of.split([' ', ')']).next().unwrap());
+                let name = match starts {
+                    Some(starts) => format!("{} :from {starts}", clip.source),
+                    None => clip.source.clone(),
+                };
                 let is_its = |(at, word): &&(Rect, &str)| {
                     let begin = word.trim_end_matches('…');
                     let is_there = at.x > bar.x && at.x < bar.x + 5.0;
                     let is_there = is_there && at.y > bar.y && at.y < bar.y + bar.height;
-                    is_there && clip.source.starts_with(begin) && !begin.is_empty()
+                    let is_all = *word == name || word.ends_with('…');
+                    is_there && is_all && name.starts_with(begin)
                 };
-                let name = words.iter().find(is_its);
-                assert!(name.is_some() || end - bar.x < 20.0, "{clip:?} in {text}");
-                named += usize::from(name.is_some());
-                whole += usize::from(name.is_some_and(|(_, word)| *word == clip.source));
+                let found = words.iter().find(is_its);
+                assert!(found.is_some() || end - bar.x < 20.0, "{clip:?} in {text}");
+                named += usize::from(found.is_some());
+                whole += usize::from(found.is_some_and(|(_, word)| *word == name));
             }
         }
     }
     assert!(named > SCORES && whole * 10 > named * 9, "{named} {whole}");
+}
+
+/// The value of a Key stands beside its point, or the beginning of it where there is not more room, and that of the last
+/// one is always whole.
+#[test]
+fn each_value_is_seen_where_it_has_room() {
+    let values = [
+        "0.5",
+        "(Strophe :hell 0.5)",
+        "(* 2.0 k)",
+        "(漢字漢字 :hell 0.5)",
+        "(Aus)",
+    ];
+    let mut chance = Chance(41);
+    let (mut whole, mut cut) = (0, 0);
+    for _ in 0..SCORES {
+        let mut times: Vec<usize> = (0..=chance.below(7)).map(|_| chance.below(60)).collect();
+        times.sort_unstable();
+        let keys = times.iter().map(|at| {
+            let value = values[chance.below(values.len())];
+            format!(" (Key {at} {value})")
+        });
+        let text = format!("(Timeline s (Track t{}))", keys.collect::<String>());
+        let graph = of_text(&text).expect("a text");
+        let (_, timeline) = score(&graph);
+        let (of, marks) = marks(&graph);
+        let words = words(&marks);
+        stand_apart(&text, &of, &words);
+        let (row, points) = (&of.rows[0], &of.keys[0]);
+        for (k, (key, at)) in timeline.tracks[0].keys.iter().zip(points).enumerate() {
+            let is_its = |(of, word): &&(Rect, &str)| {
+                let begin = word.trim_end_matches('…');
+                let is_there = (of.x - at.x).abs() < 8.0 || (of.x + of.width - at.x).abs() < 8.0;
+                let is_all = *word == key.value || word.ends_with('…');
+                of.y > row.y && is_there && is_all && key.value.starts_with(begin)
+            };
+            // That of the one before may end here, too.
+            let found = words.iter().filter(is_its);
+            let found = found.max_by_key(|(_, word)| *word == key.value);
+            let Some(next) = points.get(k + 1) else {
+                assert!(found.is_some_and(|(_, word)| *word == key.value), "{text}");
+                continue;
+            };
+            assert!(found.is_some() || next.x - at.x < 32.0, "{key:?} in {text}");
+            whole += usize::from(found.is_some_and(|(_, word)| *word == key.value));
+            cut += usize::from(found.is_some_and(|(_, word)| *word != key.value));
+        }
+    }
+    assert!(whole > SCORES && cut > SCORES / 2, "{whole} {cut}");
+}
+
+/// Times and values that no program has, or not for long while one writes it, have a place all the same.
+#[test]
+fn a_place_is_always_a_number() {
+    let small = format!("0.{}1", "0".repeat(320));
+    let large = format!("{}.0", "9".repeat(400));
+    for part in [
+        "(Track t (Key 0 0.0) (Key 600000000 1.0))".to_string(),
+        "(Track t (Key -600000000 0.0) (Key 600000000 1.0))".to_string(),
+        format!("(Track t (Key 0 0.0) (Key {small} 1.0))"),
+        format!("(Track t (Key 0 {large}) (Key 0:10 0.5) (Key 0:20 -{large}))"),
+        "(Track t (Clip film 0 :until 0.0000001))".to_string(),
+        "(Marker m 0)".to_string(),
+    ] {
+        let text = format!("(Timeline s {part})");
+        let graph = of_text(&text).expect("a text");
+        let (_, timeline) = score(&graph);
+        let (of, marks) = marks(&graph);
+        assert!(of.width.is_finite() && of.height.is_finite());
+        for time in [timeline.begin, 0.0, timeline.end] {
+            assert!(of.x_of(time).is_finite(), "{text}");
+        }
+        for at in of.keys.iter().flatten() {
+            assert!(at.x.is_finite() && at.y.is_finite(), "{text}");
+        }
+        stand_apart(&text, &of, &words(&marks));
+        assert!(timeline.others.is_empty(), "{text}");
+    }
 }
 
 /// The lines in the row of a track that are no line of a time or a marker, which go through all rows.

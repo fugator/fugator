@@ -220,18 +220,21 @@ pub(super) fn of_a_fade() -> Ink {
 pub(super) fn of_a_way() -> Ink {
     Ink::line(SOURCE, 1.4, None)
 }
+
 /// The line where a `playhead` stands.
 pub(super) fn of_a_head_of_time() -> Ink {
     Ink::line(INK, 1.6, None)
 }
+
 pub(super) fn of_a_key() -> Ink {
     Ink::fill(INK)
 }
 
-/// The line of a time at the scale, a `Loop` above the tracks, and the line of a `Marker`.
 pub(super) fn of_a_key_without_a_height() -> Ink {
     Ink::line(SOURCE, 1.4, None)
 }
+
+/// The line of a time at the scale, a `Loop` above the tracks, and the line of a `Marker`.
 pub(super) fn of_a_time() -> Ink {
     Ink::line(FAINT, 0.7, None)
 }

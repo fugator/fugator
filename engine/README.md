@@ -1149,12 +1149,13 @@ wires and places as data. Without it the page goes to standard output.
   with `back-to` is dashed. Where a goal is computed, as in `(Stufe (+ n 1))`, the line says it in words, and
   one whose goal only shows while the program runs ends beside the boxes. Long words end with `…`.
 - A `Timeline` has its score in it (`src/graph/timeline.rs`, `src/graph/score.rs`): a row for each track over
-  one scale of time, which begins with 0 or with a Key before that, the loops as stretches above and a line for
-  each marker. Each Key whose value is a number in the text has a point at its height, and the value goes from
-  one to the next as it does in the program, in a line, with a curve or in steps; one whose value is computed or
-  is no number has a line over the whole row and no height. A Clip is a bar with its name, and one that ends
-  before its fade is done shows as much of that as there is. What is written in another way than the rules say
-  stands below as its text.
+  one scale of time, which begins with 0 or with the first time of all before that, the loops as stretches above
+  and a line for each marker. Each Key whose value is a number in the text has a point at its height, and the
+  value goes from one to the next as it does in the program, in a line, with a curve or in steps; one whose value
+  is computed or is no number has a line over the whole row and no height. A value stands beside its Key, and a
+  Clip is a bar with its name; where there is not enough room for them they end with `…`. A Clip that ends before
+  its fade is done shows as much of that as there is. What is written in another way than the rules say stands
+  below as its text, as does a Clip among Keys or one from before the Clip that the text has before it.
 - While a program runs, a host that looks into it (`Host::looks` in `src/play.rs`) gets with each tick what there is to
   see: which state each `states` holds, since when, and which line it took last, and where each `playhead` stands.
   Nobody gathers it where nobody looks. `src/graph/live.rs` makes marks of it that lie over the drawing: the box of
