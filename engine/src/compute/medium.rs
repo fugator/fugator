@@ -295,10 +295,21 @@ impl<'t> Walk<'t, '_, '_> {
             _ => self.size_of_reference(),
         };
         let onto = size.map(|size| Onto { size, fit });
-        // One that is not unpacked yet is as one that is not there (FILE-06, FILE-24).
-        let every = self.turn.clock.ticks_of_show();
+        // One that is not there yet is as one that never is (FILE-24), but where another one of the film stands
+        // (FILE-06).
         let picture = match (which, content) {
-            (Which::Of(number), Some(content)) => content.picture(number, onto?, every),
+            (Which::Of(number), Some(content)) => {
+                let (onto, every) = (onto?, self.turn.clock.ticks_of_show());
+                let finds = || content.stands(number, onto, every);
+                let stands = match content.names(number) {
+                    Some(name) => {
+                        let mut stands = self.turn.post.stands.borrow_mut();
+                        stands.instead_of(of, (name, number), finds)
+                    }
+                    None => finds(),
+                };
+                stands.map(|number| content.picture(number))
+            }
             _ => None,
         };
         Ok(ToShow {
