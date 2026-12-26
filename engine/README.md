@@ -59,14 +59,15 @@ in the first tick in which it is computed, where its condition holds, and in the
 `(every n k)` is that with `(pulse-every n)` as its condition (EVERY-14, REWRITE-02), and `:phase` moves the
 beat of a `pulse-every` (EVERY-23).
 
-**Native operators.** `delay` is the one that Fugator brings. It holds what it was given in each tick with the age of it
-(`src/compute/stateful.rs`), and gives the one that lies nearest to its time (NATIVE-06). An operator that a `defnative` declares is a `defop` whose body is the code behind `:crate` or `:wasm`
-(NATIVE-23), and so the reader writes it out (`src/read/native.rs`): its calls, its name as a value and its signature
-are those of a `defop`. The checker says what is wrong with it and where none of its kind may be reached: in a body on
-the GPU, in an exact island, beside a `:resume` (E-FORM-03, E-NATIV-02, E-REIN-06, E-GPU-07, E-EXAKT-01, E-EXAKT-02,
-W-NATIV-01; `src/check/native.rs`, `src/check/gpu.rs`). The code itself it neither has nor runs. By NATIVE-37 and
-NATIVE-38 each such operator would then be an `E-NATIV-01`; the model leaves that open, so the engine stops for
-`native operator` instead, after all other findings.
+**Native operators.** `delay` is the one that Fugator brings. It holds what it was given in each tick with the age
+of it (`src/compute/stateful.rs`), and gives the one that lies nearest to its time (NATIVE-06). An operator that a
+`defnative` declares is a `defop` whose body is the code behind `:crate` or `:wasm` (NATIVE-23), and so the reader
+writes it out (`src/read/native.rs`): its calls, its name as a value and its signature are those of a `defop`. The
+checker says what is wrong with it and where none of its kind may be reached: in a body on the GPU, in an exact
+island, beside a `:resume` (E-FORM-03, E-NATIV-02, E-REIN-06, E-GPU-07, E-EXAKT-01, E-EXAKT-02, W-NATIV-01;
+`src/check/native.rs`, `src/check/gpu.rs`). The code itself it neither has nor runs. By NATIVE-37 and NATIVE-38
+each such operator would then be an `E-NATIV-01`; the model leaves that open, so the engine stops for `native
+operator` instead, after all other findings.
 
 **Values that are missing.** In a tick an expression has a value or none (FAIL-01), and what needs one that lacks has
 none either (FAIL-02). Beside the column of a node its instance keeps in which lanes it is computed and has no value,
