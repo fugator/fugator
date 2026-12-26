@@ -421,3 +421,20 @@ fn a_hole_beside_others_has_their_type() {
         same(&of("_"), &of(value));
     }
 }
+
+/// The reason to stop at an unknown name is that name, also where a `fn` that nobody uses leaves open a type that a GPU
+/// body needs (#831).
+#[test]
+fn an_unknown_name_is_told_beside_a_function_that_nobody_uses() {
+    for [used, unused, image] in [
+        ["(* nobody q.x)", "(z q)", "(z p.uv)"],
+        ["q.x", "(* nobody (z q))", "(z p.uv)"],
+        ["q.x", "(z q)", "(* nobody (z p.uv))"],
+    ] {
+        let functions = format!("z (fn [q] {used}) w (fn [q] {unused})");
+        let text = format!("(let [{functions}] (generate (pixels 2 2) (fn [p] {image})))");
+        let outcome = outcome(&text);
+        let is_told = matches!(&outcome, Outcome::Stop { reason, .. } if *reason == "unknown name");
+        assert!(is_told, "{text}: {outcome:?}");
+    }
+}
