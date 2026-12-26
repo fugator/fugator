@@ -83,6 +83,17 @@ Ebenso behält, was von `q` kommt, seinen Typ, und mit ihm die Instanz, die ein 
   (for-each [e (append (pool R :capacity 1 :domain :gpu) [(R :b (B :n 1.0))])] (z e)))
 ```
 
+Ebenso das eigene Rechenzeichen, das zu diesen Typen gehört ([[SIGN-05]]):
+
+```fuga clean value=gpu<1.5> unfinished=5
+(defrecord B (n Float))
+(defrecord R (b B))
+(defop * [(a B) (b Float)] -> B (B :n (+ a.n b)))
+(let [z (fn [q] (let [c (* q.b (/ 1 2))] c.n))
+      w (z _)]
+  (for-each [e (append (pool R :capacity 1 :domain :gpu) [(R :b (B :n 1.0))])] (z e)))
+```
+
 Was `z` am Loch gibt, bleibt offen und kann auf der GPU liegen:
 
 ```fuga clean value=0.0 unfinished=2 size=2x1
