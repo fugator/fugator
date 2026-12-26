@@ -16,6 +16,7 @@ on:
     paths:
       - 'engine/window/**'
       - 'engine/gpu/**'
+      - 'engine/media/**'
       - 'engine/src/**'
       - 'engine/Cargo.*'
       - 'engine/deny.toml'
@@ -57,11 +58,11 @@ jobs:
           echo "Pull request head $(git rev-parse --short HEAD), $BASE now $(git rev-parse --short "origin/$BASE")"
           git -c user.name=engine -c user.email=engine@localhost merge --no-edit "origin/$BASE" ||
             { echo "::error::This branch conflicts with $BASE. Merge $BASE into it."; exit 1; }
-      - name: A GPU and a screen made of software
+      - name: A GPU and a screen made of software, and ALSA to build with
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq mesa-vulkan-drivers xvfb libxkbcommon-x11-0 fonts-dejavu-core
+          sudo apt-get install -y -qq mesa-vulkan-drivers xvfb libxkbcommon-x11-0 fonts-dejavu-core libasound2-dev
       - name: Install the Rust of engine/rust-toolchain.toml
         run: |
           rustup toolchain install

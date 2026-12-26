@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use super::{Action, Board, Cue, CueList, Does, What};
 use crate::Value;
-use crate::check::NON_FINITE;
+use crate::carried::same;
 use crate::compute::{self, ToMix};
 use crate::island::Clock;
 use crate::part::FAULT;
@@ -17,11 +17,14 @@ use crate::read::Tree;
 use crate::reading::mixed;
 use crate::scope::{Common, Declared, Scoped};
 use crate::session::Version;
-use crate::source::{Fader, OF_ITS_READERS, same};
+use crate::source::Fader;
 use crate::time::in_seconds;
 
 /// How long what a swap changes takes where the list does not say it, in seconds (CUE-53).
 const UPDATE: f32 = 0.5;
+
+/// The question what a `Go` does with a value of a cue or a preset that fails.
+const FAILS: &str = "NR-238";
 
 /// What the desk works with in a tick of `show`.
 pub(crate) struct Around<'t, 'v> {
@@ -128,17 +131,17 @@ impl Around<'_, '_> {
         in_seconds(Clock::SHOW.time(self.k - k))
     }
 
-    fn way_of(&self, control: usize) -> Result<Way<'_>, &'static str> {
+    fn way_of(&self, control: usize) -> Way<'_> {
         let Version {
             scoped, checked, ..
         } = self.version;
         let output = scoped.outside.sources.controls[control].output;
-        let of = checked.elements[output].as_ref().ok_or(OF_ITS_READERS)?;
-        Ok(match of {
-            _ if cases_of(scoped, of).is_some() => Way::Cases,
-            _ if scoped.has(Common::Lerp, of) => Way::Mixed(of),
+        // Without a `:default` a Control that nobody reads has no type.
+        match checked.elements[output].as_ref() {
+            Some(of) if cases_of(scoped, of).is_some() => Way::Cases,
+            Some(of) if scoped.has(Common::Lerp, of) => Way::Mixed(of),
             _ => Way::Jump,
-        })
+        }
     }
 }
 
@@ -181,7 +184,7 @@ impl Desk {
             } = version;
             let values = compute::each_alone(tree, scoped, &checked.typed, &new)?;
             for (node, value) in new.into_iter().zip(values) {
-                self.known.insert(node, value?);
+                self.known.insert(node, value?.map_err(|_| FAILS)?);
             }
         }
         Ok(nodes.iter().map(|node| self.known[node].clone()).collect())
@@ -326,7 +329,7 @@ impl Desk {
         let start = around.faders[control].stands()?.filter(|_| lasts > 0.0);
         let from = match start {
             None => None,
-            Some(start) => match around.way_of(control)? {
+            Some(start) => match around.way_of(control) {
                 Way::Jump => None,
                 Way::Mixed(_) => Some(Start::Value(start)),
                 Way::Cases => {
@@ -381,23 +384,20 @@ impl Desk {
         for &control in controls {
             let blend = &self.blends[&control];
             let seconds = around.seconds_since(blend.since);
-            let share = seconds / blend.lasts;
-            // The model asks for this share before it sees that the way is over, and so a time near zero stops it, too.
-            if !share.is_finite() {
-                return Err(NON_FINITE);
-            }
-            if seconds >= blend.lasts {
+            // A swap can take the `Lerp` of its type away (CUE-26).
+            let way = around.way_of(control);
+            if seconds >= blend.lasts || matches!(way, Way::Jump) {
                 there.push((control, blend.goal.clone()));
                 continue;
             }
+            let share = seconds / blend.lasts;
             match &blend.from {
                 Start::Cases(from) => {
                     let weights = weights_at(from, &blend.goal, share);
                     self.weights.insert(control, weights);
                 }
                 Start::Value(from) => {
-                    let Way::Mixed(of) = around.way_of(control)? else {
-                        // Since a swap its type has no `Lerp` any more.
+                    let Way::Mixed(of) = way else {
                         return Err(FAULT);
                     };
                     mixing.push(control);
@@ -606,7 +606,7 @@ impl Desk {
         } = version;
         let weights = self.weights.iter().map(|(&control, weights)| {
             let output = scoped.outside.sources.controls[control].output;
-            let of = checked.elements[output].as_ref().ok_or(OF_ITS_READERS)?;
+            let of = checked.elements[output].as_ref().ok_or(FAULT)?;
             let cases = cases_of(scoped, of).ok_or(FAULT)?;
             let mut placed = Vec::new();
             for (value, weight) in weights {

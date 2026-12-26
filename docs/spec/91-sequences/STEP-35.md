@@ -58,6 +58,25 @@ Stehen mehrere Abläufe im Programm, zählt für jeden sein eigener Weg; hier fe
   (sequence (let [f (wait-for (Some 8))] (wait 0.05) (send f -> p))))
 ```
 
+Ebenso zählt in einem `for-each` für jedes Element, was sein eigener Ablauf hält. Der des ersten hat eine Antwort für `y`, der des zweiten nicht; er beginnt von vorn und wartet noch:
+
+```fuga clean effects=-,-,-,-,4->p,-
+(let [n (+ (prev n -1) 1)]
+  (for-each [e [1 2] :key e]
+    (sequence
+      (if (= e 1)
+        (let [y (wait-for (= n 1) :timeout 1.0)] (wait 0.05 :step a))
+        (wait 0.05 :step b))
+      (send n -> p))))
+;; === swap 2 confirm
+(let [n (+ (prev n -1) 1)]
+  (for-each [e [1 2] :key e]
+    (sequence
+      (let [y (wait-for (= n 1) :timeout 1.0)]
+        (if (= e 1) (wait 0.05 :step a) (wait 0.05 :step b)))
+      (send n -> p))))
+```
+
 ## Modell
 
 ```python

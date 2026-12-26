@@ -95,8 +95,7 @@ def go_match(node, ago, env, run):
     value, branches = match_parts(node)
     inner = Env(dict(env.values), dict(env.places))
     if ago is None and not still_in(value, run):
-        k = next(k for k in range(len(branches)) if still_in(node.items[2:][k], run))
-        got = [run.cells[(branch_place(node, k), n.text)] for n in pattern_names(branches[k][0])]
+        k, got = next(k for k in range(len(branches)) if still_in(node.items[2:][k], run)), None
     else:
         end = go(value, ago, env, run)
         if isinstance(end, Stands):
@@ -107,8 +106,12 @@ def go_match(node, ago, env, run):
             return Stands(HOLE)
         (k, got), ago = fitting[0], end.ago
     pattern, e = branches[k]
-    for n, v in zip(pattern_names(pattern), got):
-        inner.places[n.text] = branch_place(node, k)
-        hold((branch_place(node, k), n.text), v, inner, run)
+    for i, n in enumerate(pattern_names(pattern)):
+        cell = (branch_place(node, k), n.text)
+        inner.places[n.text] = cell[0]
+        if got is None:
+            still_held(cell, inner, run)
+        else:
+            hold(cell, got[i], inner, run)
     return through([e], ago, inner, run)
 ```

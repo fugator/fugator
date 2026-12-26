@@ -158,3 +158,38 @@ fn a_chain_costs_what_its_calls_cost() {
         assert_eq!(hints(&program(chain)), hints(&program(calls)), "{chain}");
     }
 }
+
+/// INCR-17, INCR-21: a form that draws runs its slots, so it costs the same whichever of them reads the time, and
+/// what it costs where the elements themselves hang on it.
+#[test]
+fn a_drawing_runs_its_slots() {
+    let points = "(curve [(vec2 X 0.0) (vec2 1.0 0.0) (vec2 1.0 1.0) (vec2 2.0 1.0)])";
+    let slots = [
+        ("curve", points),
+        ("width", "X"),
+        ("color", "(rgb X 0.5 0.0)"),
+        ("pose", "(pose :scale X)"),
+    ];
+    let drawn = |ticking: &str| {
+        let slots = slots.map(|(name, body)| {
+            let x = if name == ticking {
+                "(seconds now)"
+            } else {
+                "0.5"
+            };
+            format!("\n:{name} (fn [e] {})", body.replace('X', x))
+        });
+        let element = if ticking.is_empty() {
+            "(seconds now)"
+        } else {
+            "0.5"
+        };
+        hints(&format!("(draw-strokes\n[{element}]{})", slots.concat()))
+    };
+    let of_the_form = |ticking: &str| drawn(ticking).into_iter().filter(|&line| line == 1).count();
+    let steady = of_the_form("none");
+    for (name, _) in slots {
+        assert_eq!(of_the_form(name), of_the_form(""), "{name}");
+        assert_ne!(of_the_form(name), steady, "{name}");
+    }
+}

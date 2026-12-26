@@ -7,8 +7,9 @@
 //! opacity (LIB-42), and a PNG holds them beside it as they are without. The README names the sentences
 //! this follows.
 
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
+use crate::medium::{self, Fit, Onto, Placed};
 use crate::{Texels, Value};
 
 /// A picture in greys or in colours, the first row on top.
@@ -17,56 +18,75 @@ pub struct Picture {
     width: u32,
     height: u32,
     /// The light of each texel, row by row, as the raster holds it: the greys, or the reds, the greens, the
-    /// blues and the opacities.
-    channels: Vec<Vec<f32>>,
+    /// blues and the opacities. Whoever keeps the same picture for longer shares it.
+    channels: Arc<Vec<Vec<f32>>>,
 }
 
 /// Why a value is no picture that is no raster, which the value shows by itself.
 pub(crate) const NO_RASTER: &str = "the value is no raster";
 
 impl Picture {
-    /// The picture that a value is: a raster of `Float` or `Color` with two axes and a texel. The error says
-    /// what another value lacks.
+    /// The picture that a value is, which stays as it is. [`Picture::try_from`] copies nothing.
     pub fn of(value: &Value) -> Result<Picture, String> {
-        let (size, texels) = match value {
-            Value::Raster { size, texels } if !size.is_empty() => (size.as_slice(), texels),
-            _ => return Err(NO_RASTER.to_string()),
-        };
-        let &[width, height] = size else {
-            let axes = size.len();
-            return Err(format!("the raster has {axes} axes, and a picture has two"));
-        };
-        if width == 0 || height == 0 {
-            return Err("the raster has no texel".to_string());
-        }
-        let channels = match texels {
-            Texels::Float(greys) => Ok(vec![greys.clone()]),
-            Texels::Int(_) => Err("Int"),
-            Texels::Bool(_) => Err("Bool"),
-            Texels::Vector(channels) => colours(channels).ok_or("of another type"),
-            Texels::Others(_) => Err("of another type"),
-        };
-        let channels = channels.map_err(|of| {
-            format!("the texels are {of}, and those of a picture are Float or Color")
-        })?;
-        Ok(Picture {
-            width,
-            height,
-            channels,
-        })
-    }
-
-    /// The same size, all black.
-    pub fn black(&self) -> Picture {
-        Picture {
-            channels: vec![vec![0.0; self.width as usize * self.height as usize]],
-            ..*self
-        }
+        Picture::try_from(value.clone())
     }
 
     /// How wide and how high it is.
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
+    }
+
+    /// Its light row by row, as the raster holds it: the greys, or the reds, the greens, the blues and the
+    /// opacities.
+    pub fn light(&self) -> &[Vec<f32>] {
+        &self.channels
+    }
+
+    /// One without any light.
+    pub(crate) fn black((width, height): (u32, u32)) -> Picture {
+        let texels = width as usize * height as usize;
+        Picture {
+            width,
+            height,
+            channels: Arc::new(vec![vec![0.0; texels]]),
+        }
+    }
+
+    /// What one sees while it goes over into another picture, of which there is so much already, from 0 to 1: the light
+    /// that a screen gives of both (DEVICE-68, DEVICE-70). It is as large as the other one, and lies there as a whole.
+    pub(crate) fn faded(&self, to: &Picture, share: f32) -> Picture {
+        let onto = Onto {
+            size: to.size().into(),
+            fit: Fit::Contain,
+        };
+        let laid = (self.size() != to.size()).then(|| Picture::from(&Placed::of(self, onto, 1)));
+        let from = laid.as_ref().unwrap_or(self);
+        let texels = to.width as usize * to.height as usize;
+        let mut channels = [(); 4].map(|()| Vec::with_capacity(texels));
+        for k in 0..texels {
+            let [from, to] = [from.seen(k), to.seen(k)];
+            for ((channel, from), to) in channels.iter_mut().zip(from).zip(to) {
+                channel.push(from + (to - from) * share);
+            }
+        }
+        channels[3].fill(1.0);
+        Picture {
+            channels: Arc::new(channels.into()),
+            ..*to
+        }
+    }
+
+    /// The light of a texel on a screen, where it stands on black, with an opacity of 1.
+    fn seen(&self, k: usize) -> [f32; 4] {
+        let texel = match self.channels.as_slice() {
+            [red, green, blue, opacity] => [red[k], green[k], blue[k], opacity[k]],
+            channels => [channels[0][k]; 4],
+        };
+        if !texel.iter().all(|of| of.is_finite()) {
+            return [0.0, 0.0, 0.0, 1.0];
+        }
+        let [red, green, blue, _] = texel.map(|light| light.clamp(0.0, 1.0));
+        [red, green, blue, 1.0]
     }
 
     /// What an output shows of it, row by row: red, green and blue in sRGB and an opacity of 255, each of 8
@@ -128,6 +148,66 @@ impl Picture {
     }
 }
 
+impl medium::Picture for Picture {
+    fn size(&self) -> [u32; 2] {
+        [self.width, self.height]
+    }
+
+    fn row(&self, y: u32, texels: &mut [[f32; 4]]) {
+        let from = y as usize * self.width as usize;
+        for (k, texel) in texels.iter_mut().enumerate() {
+            *texel = self.seen(from + k);
+        }
+    }
+}
+
+impl From<&Placed> for Picture {
+    fn from(placed: &Placed) -> Picture {
+        let [width, height] = placed.size();
+        let channels = placed.channels().map(|channel| channel.collect());
+        Picture {
+            width,
+            height,
+            channels: Arc::new(channels.into()),
+        }
+    }
+}
+
+impl TryFrom<Value> for Picture {
+    type Error = String;
+
+    /// The picture that a value is: a raster of `Float` or `Color` with two axes and a texel. The error says
+    /// what another value lacks.
+    fn try_from(value: Value) -> Result<Picture, String> {
+        let (size, texels) = match value {
+            Value::Raster { size, texels } if !size.is_empty() => (size, texels),
+            _ => return Err(NO_RASTER.to_string()),
+        };
+        let &[width, height] = size.as_slice() else {
+            let axes = size.len();
+            return Err(format!("the raster has {axes} axes, and a picture has two"));
+        };
+        if width == 0 || height == 0 {
+            return Err("the raster has no texel".to_string());
+        }
+        let channels = match texels {
+            Texels::Float(greys) => Ok(vec![greys]),
+            Texels::Int(_) => Err("Int"),
+            Texels::Bool(_) => Err("Bool"),
+            Texels::Vector(channels) => colours(channels).ok_or("of another type"),
+            Texels::Others(_) => Err("of another type"),
+        };
+        let channels = channels.map_err(|of| {
+            format!("the texels are {of}, and those of a picture are Float or Color")
+        })?;
+        Ok(Picture {
+            width,
+            height,
+            channels: Arc::new(channels),
+        })
+    }
+}
+
 /// From how much light on each grey is the nearest, but for the first (IEC 61966-2-1).
 static BEGINS: LazyLock<[f64; 255]> = LazyLock::new(|| {
     std::array::from_fn(|grey| {
@@ -139,6 +219,18 @@ static BEGINS: LazyLock<[f64; 255]> = LazyLock::new(|| {
         }
     })
 });
+
+/// The least light of each grey, but for the first: what makes [`Picture::rgba`] somewhere else finds the same
+/// greys with it.
+pub fn begins() -> [f32; 255] {
+    BEGINS.map(|begin| {
+        let near = begin as f32;
+        match f64::from(near) < begin {
+            true => near.next_up(),
+            false => near,
+        }
+    })
+}
 
 /// The grey of sRGB for this much light; what is no finite number is black.
 fn grey(light: f32) -> u8 {
@@ -158,13 +250,13 @@ fn in_file(picture: &Picture) -> Vec<u8> {
 }
 
 /// The channels of colours; none where these are no such channels.
-fn colours(channels: &[Texels]) -> Option<Vec<Vec<f32>>> {
-    let float = |channel: &Texels| match channel {
-        Texels::Float(of) => Some(of.clone()),
+fn colours(channels: Vec<Texels>) -> Option<Vec<Vec<f32>>> {
+    let float = |channel| match channel {
+        Texels::Float(of) => Some(of),
         _ => None,
     };
     match channels.len() {
-        4 => channels.iter().map(float).collect(),
+        4 => channels.into_iter().map(float).collect(),
         _ => None,
     }
 }
@@ -323,6 +415,29 @@ mod tests {
         assert_eq!(file.size(), (3, 2));
         assert_eq!(in_file(&file), [0, 188, 255, 255].repeat(6));
         assert_eq!(file.png()[24..26], [8, 6]);
+    }
+
+    /// What a screen shows of two pictures is what goes over from one into the other, texel by texel, and so is a smaller
+    /// one with its black edge.
+    #[test]
+    fn a_picture_goes_over_into_another() {
+        let light = [0.0, 0.25, 2.0, f32::NAN, 0.5, -1.0];
+        let grey = Picture::of(&raster(&[3, 2], Texels::Float(light.to_vec()))).unwrap();
+        let channels = [0.5, 0.0, 1.0, 0.25].map(|light| Texels::Float(vec![light; 6]));
+        let colour = Picture::of(&raster(&[3, 2], Texels::Vector(channels.to_vec()))).unwrap();
+        for (from, to) in [(&grey, &colour), (&colour, &grey), (&grey, &grey)] {
+            assert_eq!(from.faded(to, 0.0).rgba(), from.rgba());
+            assert_eq!(from.faded(to, 1.0).rgba(), to.rgba());
+            let half = from.faded(to, 0.5);
+            assert_eq!(half.rgba(), to.faded(from, 0.5).rgba());
+        }
+        let wide = Picture::black((6, 2));
+        let laid = colour.faded(&wide, 0.0).rgba();
+        assert_eq!((wide.size(), laid.len()), ((6, 2), 48));
+        assert_eq!(
+            (&laid[..4], &laid[8..12]),
+            (&[0, 0, 0, 255][..], &colour.rgba()[..4])
+        );
     }
 
     /// DEVICE-68, DEVICE-70: a grey is like a colour with that light in all channels, and a colour that is

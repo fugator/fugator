@@ -57,5 +57,6 @@ def eval_generate(node, env, run):
 
 def positions(size):
     """The places of a raster of this size in the order of the rows (RASTER-55): x within a row, then y, then z."""
+    texels_in(size)
     return [tuple(reversed(t)) for t in itertools.product(*[range(n) for n in reversed(size)])]
 ```

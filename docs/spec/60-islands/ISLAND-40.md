@@ -49,9 +49,9 @@ Die Zahl wird zur Zeit wie in `(seconds x)` ([[TIME-11]]). 0.1 ist in binary32 e
 [25401600000, 25401600379, 508032000000]
 ```
 
-Eine Zahl über 0 kann so klein sein, dass sie zur Dauer 0 wird. `tick-dt` ist dann null, und einen Kehrwert hat es nicht; wer dort `tick-rate` liest, bekommt vom Modell keinen Wert (Kasten `non-finite` in [[20-expressions]]):
+Eine Zahl über 0 kann so klein sein, dass sie zur Dauer 0 wird. `tick-dt` ist dann null und `tick-rate` Unendlich ([[ISLAND-30]]); der Port behält sein `:init` ([[PORT-53]]):
 
-```fuga finding=W-HINWEIS-09@1 open=non-finite ticks=2
+```fuga finding=W-HINWEIS-09@1 value=0.0,0.0,0.0
 (defisland a :tick 60 :max-dt 0.0000000000001 :out [(r Float :init 0.0)]
   (send tick-rate -> r))
 (port a r)

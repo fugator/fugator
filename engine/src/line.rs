@@ -3,6 +3,7 @@
 //! `run`: what the engine says to one program, computed for some ticks, and its pictures.
 //! `play`: the same program running on in time, while values come in.
 //! `mcp`: both for whoever speaks MCP, such as a language model.
+//! `graph`: the graph of a program, drawn from its text.
 
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -13,13 +14,14 @@ use std::time::{Duration, Instant};
 
 use crate::command::{
     Answer, At, CONFIRM, Changed, Keep, LOSS, Opens, Performance, Placed, Reason, Rehearsal, Shown,
-    State, Told, as_text, computes, in_short, perform, rehearse,
+    State, Taken, Told, as_text, computes, in_short, perform, rehearse,
 };
 use crate::files::{Record, Root, Watched, gathered, told};
+use crate::graph::draw;
 use crate::kernel::Device;
 use crate::mcp::{Apart, Server};
 use crate::media::Media;
-use crate::picture::Picture;
+use crate::mode::Mode;
 use crate::project::{File, Project};
 use crate::{Size, Value};
 
@@ -27,20 +29,25 @@ use crate::{Size, Value};
 const USAGE: &str = "\
 usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictures FOLDER] [--json]
        fugator play PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictures FOLDER] [--json]
-                    [--record FILE] [--confirm]
+                    [--record FILE] [--confirm] [--mode MODE]
        fugator mcp [FOLDER]
+       fugator graph PROGRAM [GRAPH]
 
   run                computes a program as fast as it goes; what happens outside, its lines ;; @ say
   play               lets it run on in time; what happens outside comes in on standard input, one
                      line each: a Control with its value, as in speed 1.5, a trigger, a cue, the
                      next one of a list as in (Go main) or this one as in (Go main :cue 3), a key
                      as in Desk (key :space), or (Panic); it opens the devices OscIn, OscOut and
-                     DmxOut of the program on the network, and reads and writes its files (File,
-                     CsvLog, Folder), which lie beside it; when the program or a module is saved,
-                     it goes on as the new one, with what it holds; the line ;; end ends it
+                     DmxOut of the program on the network and Serial at its port, and reads and
+                     writes its files (File, CsvLog, Folder), which lie beside it; when the
+                     program or a module is saved, it goes on as the new one, with what it holds;
+                     the line ;; end ends it
   mcp                does both for a client that speaks MCP on standard input and output; the
                      client can name the files of the folder
-  PROGRAM            a file, or - for standard input, which only run can read
+  graph              draws the nodes and wires of a program beside its text, without computing it
+  PROGRAM            a file, or - for standard input, which only run and graph can read
+  GRAPH              the file for the graph: a page as .html, a picture as .svg or data as .json;
+                     without it the page goes to standard output
   FILE, FOLDER       where the modules lie that the program uses; of a folder its files *.fuga
   --ticks N          how many ticks to compute; without it run computes four, and play goes on
   --size WxH         how large the picture of the program is, as in 640x360
@@ -49,6 +56,8 @@ usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictur
   --record FILE      writes the program and what came in to a new file, which run computes again
   --confirm          lets go what a new program has no place for; without it such a program waits
                      until the line ;; confirm comes in
+  --mode MODE        develop, rehearsal, show or installation, else develop; in the last two only
+                     a file with :watch true is read anew when it changes
 
 MEDIA
 
@@ -75,6 +84,8 @@ impl Engine {
         let args: Vec<String> = std::env::args().skip(1).collect();
         let result = match args.as_slice() {
             [mcp, folder @ ..] if mcp == "mcp" => self.serve(folder).map(|()| true),
+            [graph, program] if graph == "graph" => draw(program, None).map(|()| true),
+            [graph, program, to] if graph == "graph" => draw(program, Some(to)).map(|()| true),
             _ => Call::of(&args)
                 .map_err(|problem| problem.unwrap_or_else(|| self.usage()))
                 .and_then(|call| call.answered(self)),
@@ -174,6 +185,7 @@ struct Call {
     json: bool,
     record: Option<PathBuf>,
     confirm: bool,
+    mode: Mode,
 }
 
 impl Call {
@@ -181,6 +193,7 @@ impl Call {
     fn of(args: &[String]) -> Result<Call, Option<String>> {
         let (mut ticks, mut size) = (None, Size::Unknown);
         let (mut pictures, mut json, mut record, mut confirm) = (None, false, None, false);
+        let mut mode = None;
         let mut named = Vec::new();
         let mut args = args.iter();
         while let Some(arg) = args.next() {
@@ -203,12 +216,13 @@ impl Call {
                 "--json" => json = true,
                 "--record" => record = Some(PathBuf::from(args.next().ok_or(None)?)),
                 "--confirm" => confirm = true,
+                "--mode" => mode = Some(Mode::read(args.next().ok_or(None)?)?),
                 option if option.starts_with("--") => return Err(None),
                 name => named.push(name),
             }
         }
         let (plays, program, others) = match named.as_slice() {
-            ["run", program, others @ ..] if record.is_none() && !confirm => {
+            ["run", program, others @ ..] if record.is_none() && !confirm && mode.is_none() => {
                 (false, program, others)
             }
             // What comes in stands on standard input.
@@ -225,6 +239,7 @@ impl Call {
             json,
             record,
             confirm,
+            mode: mode.unwrap_or_default(),
         })
     }
 
@@ -240,15 +255,16 @@ impl Call {
             false => (self.project()?, None),
         };
         let project = project.with_media(engine.media.map(|media| media()));
+        let project = project.with_mode(self.mode);
         let mut device = engine.device.map(|opens| opens()).transpose()?;
         let show = if self.json { in_short } else { as_text };
         let mut write;
         let keep = match &self.pictures {
             Some(folder) => {
                 std::fs::create_dir_all(folder).map_err(|e| told(folder, &e))?;
-                write = |number: usize, picture: Picture| {
+                write = |number: usize, picture: Taken| {
                     let path = folder.join(format!("{number:06}.png"));
-                    std::fs::write(&path, picture.png()).map_err(|e| told(&path, &e))?;
+                    std::fs::write(&path, picture.seen().png()).map_err(|e| told(&path, &e))?;
                     Ok(Some(path.display().to_string()))
                 };
                 Some(&mut write as Keep<'_>)
@@ -309,6 +325,7 @@ impl Call {
                 record.hear(&of)?;
             }
             let printed = match (&of, self.json) {
+                (Told::Begins, _) => Ok(()),
                 (_, true) => writeln!(out, "{}", of.json()),
                 (Told::Findings(findings), _) => write!(out, "{}", listed(findings, many)),
                 (Told::Took { .. } | Told::Heard { .. } | Told::Moved { .. }, _) => Ok(()),
@@ -479,6 +496,7 @@ fn a_reason_for_no_picture_is_told_once() {
         picture: None,
         no_picture: why.map(str::to_string),
         is_dark: false,
+        given: None,
     };
     let mut pictures = Pictures::default();
     let ticks = [None, Some("a"), Some("a"), Some("b"), None, Some("b")];
@@ -553,6 +571,7 @@ mod tests {
     use super::{Call, Engine};
     use crate::command::{Opened, Opens};
     use crate::kernel::{Device, Given, Kernel, Outside, Refusal};
+    use crate::mode::Mode;
 
     /// How often [`Refuses`] was asked.
     static ASKED: AtomicUsize = AtomicUsize::new(0);
@@ -595,6 +614,26 @@ mod tests {
             name: "fugator",
             device,
             media: None,
+        }
+    }
+
+    #[test]
+    fn a_program_plays_in_a_mode() {
+        let call = |line: &str| {
+            let args: Vec<String> = line.split(' ').map(str::to_string).collect();
+            Call::of(&args)
+        };
+        assert_eq!(call("play a.fuga").unwrap().mode, Mode::Develop);
+        for (word, mode) in Mode::WORDS {
+            let line = format!("play --mode {word} a.fuga");
+            assert_eq!(call(&line).unwrap().mode, mode);
+        }
+        for line in [
+            "play --mode a.fuga",
+            "play a.fuga --mode",
+            "run --mode show a.fuga",
+        ] {
+            assert!(call(line).is_err(), "{line}");
         }
     }
 

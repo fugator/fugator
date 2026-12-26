@@ -70,8 +70,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.children(node, &walked, context);
     }
 
-    /// The edge rule (RASTER-42) and the filter (RASTER-48) that a `texel` or a `sample` writes; none for one
-    /// that no text names: a run stops there ([`SIGNATURES`]) as soon as it reads a texel.
+    /// The edge rule (RASTER-42) and the filter (RASTER-48) that a `texel` or a `sample` writes; none for what is no
+    /// word for one (DATA-47).
     fn reading(
         &mut self,
         head: &str,
@@ -89,13 +89,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             ("sample", Some(value)) => (word(value) == ":nearest").then_some(Filter::Nearest),
             _ => Some(Filter::None),
         };
-        let unnamed = [
-            at_edge.filter(|_| edge.is_none()),
-            at_filter.filter(|_| filter.is_none()),
-        ];
-        if let Some(first) = unnamed.into_iter().flatten().min() {
-            self.out.stops_at(first, SIGNATURES);
-        }
+        self.no_word(at_edge.filter(|_| edge.is_none()));
+        self.no_word(at_filter.filter(|_| filter.is_none()));
         (edge, filter)
     }
 
@@ -173,7 +168,8 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Each `(rel k)`, and each target that takes the size of reference: where there is none, those that `main` measures
     /// have a finding, which the types say ([`Scoped::unmeasured`]). An output gives `main` the size of its device
-    /// (RASTER-16), and where nobody says that one, a run stops at the first of them ([`OUTPUT_SIZE`]).
+    /// (RASTER-16), also one that may still come into a hole (FIND-17), and where nobody says that one, a run stops at the
+    /// first of them ([`OUTPUT_SIZE`]).
     fn without_a_size(&mut self) {
         let (is_without, is_unsaid) = match self.out.size {
             Size::Of(..) => (false, false),
@@ -194,9 +190,10 @@ impl<'t, 'a> Walk<'t, 'a> {
         let Some(&first) = each.first() else {
             return;
         };
-        if is_unsaid {
+        if is_unsaid || self.out.size == Size::Unknown {
             self.out.stops_at(first, OUTPUT_SIZE);
         }
+        self.out.lacks_an_output = self.out.size == Size::Unknown && !is_unsaid;
         if is_without {
             self.out.unmeasured = each;
         }

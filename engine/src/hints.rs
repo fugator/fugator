@@ -1,24 +1,26 @@
 //! The hint on a function that reads something of the context in which it stands and is called in
 //! another one (`W-HINWEIS-03`): `(entered?)` (FN-17, FN-18), `tick-dt` and `tick-rate` (FN-19), and
 //! `random` and `new-id` (FN-20). It stands at the call of a name that has the function, or the bare name of
-//! a `defop` (FN-16), for its value, and at the call of a `defop` that passes the function on and calls it in
-//! another context (FN-24).
+//! a `defop` (FN-16), for its value, and at the call of a `defop` or of a method that passes the function on and calls
+//! it in another context (FN-24, IFACE-42).
 //!
-//! A name has it by a `let`, also through further names and through what a `defop` or a `fn` gives back. So
-//! each place has at most one function for its value that way, and following all of them is as much work as
-//! there are places. A call has its hint once (FIND-06).
+//! A name has it by a `let`, also through further names and through what a `defop`, a `fn` or a method gives back.
+//! Which methods a call may run its type says, so the hints come once the types are known. A call has its hint once
+//! (FIND-06).
 
 use std::collections::{HashMap, HashSet};
 
-use crate::part::FAULT;
+use crate::meant::{self, Meant};
 use crate::read::Tree;
 use crate::scope::{Defop, Hole, Role, Scoped};
 use crate::time::Moment;
 
 /// Where the functions of a program stand, and where their values go.
-struct Program<'s, 'a> {
+pub(crate) struct Program<'s, 'a> {
     tree: &'s Tree<'a>,
     scoped: &'s Scoped,
+    /// Which functions each call runs.
+    meant: &'s Meant,
     /// For each node the innermost branch or body around it that is a context for `(entered?)` (FN-18).
     context: Vec<Option<usize>>,
     /// The leaves of the uses of each name.
@@ -26,11 +28,11 @@ struct Program<'s, 'a> {
     /// For each leaf that is a use, its binding.
     used: HashMap<usize, usize>,
     /// The name that a `let` binds to the value of an expression.
-    names: HashMap<usize, usize>,
+    pub(crate) names: HashMap<usize, usize>,
     /// The binding of each leaf that binds a name.
     bindings: HashMap<usize, usize>,
-    /// The number of the parameter that a `fn` or a `defop` gives back.
-    given_back: HashMap<usize, usize>,
+    /// Each parameter that its `fn`, `defop` or method gives back: the function and the number.
+    given_back: HashSet<(usize, usize)>,
 }
 
 /// What a function reads where it stands.
@@ -43,11 +45,11 @@ struct Reading<'r> {
     context: &'r [Option<usize>],
 }
 
-/// The function that a call calls, and the number of the parameter that one of its arguments goes to, if one does.
-struct GivenTo {
+/// The functions that a call may call, each with the number of the parameter that one of its arguments goes to, where it
+/// goes to one.
+pub(crate) struct GivenTo {
     call: usize,
-    function: usize,
-    number: Option<usize>,
+    pub(crate) parameters: Vec<(usize, usize)>,
 }
 
 /// Which parameters are called, by their bindings.
@@ -98,7 +100,7 @@ fn contexts(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Option<usize>> {
 }
 
 impl<'s, 'a> Program<'s, 'a> {
-    fn new(tree: &'s Tree<'a>, scoped: &'s Scoped) -> Program<'s, 'a> {
+    pub(crate) fn new(tree: &'s Tree<'a>, scoped: &'s Scoped, meant: &'s Meant) -> Program<'s, 'a> {
         let mut uses = vec![Vec::new(); scoped.bindings.len()];
         for used in &scoped.uses {
             uses[used.binding].push(used.node);
@@ -110,6 +112,7 @@ impl<'s, 'a> Program<'s, 'a> {
         let mut program = Program {
             tree,
             scoped,
+            meant,
             context: contexts(tree, scoped),
             uses,
             used: scoped.uses.iter().map(|of| (of.node, of.binding)).collect(),
@@ -117,7 +120,7 @@ impl<'s, 'a> Program<'s, 'a> {
                 .map(|(binding, of)| (of.expression, binding))
                 .collect(),
             bindings: leaves.map(|(binding, of)| (of.name, binding)).collect(),
-            given_back: HashMap::new(),
+            given_back: HashSet::new(),
         };
         program.given_back = program.all_given_back();
         program
@@ -128,71 +131,28 @@ impl<'s, 'a> Program<'s, 'a> {
         contexts[node].is_some_and(|around| of < around || of >= self.scoped.ends[around])
     }
 
-    /// The leaves of the parameters of a `fn` or of a `defop` that is no method.
-    fn params_of(&self, function: usize) -> &'s [usize] {
-        match &self.scoped.roles[function] {
-            Role::Fn { params, .. } => params,
-            Role::Defop(defop) => &self.scoped.defops[*defop].params,
-            _ => &[],
-        }
-    }
-
-    /// The function that a call calls, as far as the text shows it: a `defop` that is no method, or the `fn` to
-    /// which a `let` binds the name.
-    fn called_by(&self, call: usize) -> Option<usize> {
-        match self.scoped.roles[call] {
-            Role::Call { defop, .. } => {
-                let of = &self.scoped.defops[defop];
-                of.method.is_none().then_some(of.node)
-            }
-            Role::Apply(used) => {
-                let of = &self.scoped.bindings[self.scoped.uses[used].binding];
-                matches!(self.scoped.roles[of.expression], Role::Fn { .. }).then_some(of.expression)
-            }
-            _ => None,
-        }
-    }
-
-    /// The number of the parameter that this argument of a call goes to, also where the arguments do not fit the
-    /// parameters: then there may be none.
-    fn number_of(&self, args: &[usize], arg: usize, function: usize) -> Option<usize> {
-        let Role::Defop(defop) = self.scoped.roles[function] else {
-            return Some(arg);
-        };
-        let defop = &self.scoped.defops[defop];
-        match arg.checked_sub(defop.positional()) {
-            None => Some(arg),
-            Some(named) if named % 2 == 1 => defop.number_of(self.tree.keyword(args[arg - 1])?),
-            Some(_) => None,
-        }
-    }
-
     /// The argument that a call of the function gives to this parameter.
-    fn given_for(&self, call: usize, function: usize, number: usize) -> Option<usize> {
+    pub(crate) fn given_for(&self, call: usize, function: usize, number: usize) -> Option<usize> {
         let args = &self.tree.children(call)[1..];
         let mut numbers = 0..args.len();
-        let of = numbers.find(|&arg| self.number_of(args, arg, function) == Some(number));
+        let number_of = |arg| meant::number_of(self.tree, self.scoped, args, arg, function);
+        let of = numbers.find(|&arg| number_of(arg) == Some(number));
         of.map(|arg| args[arg])
     }
 
     /// The binding of the parameter with this number; `_` binds nothing (DEFOP-36).
-    fn param(&self, function: usize, number: usize) -> Option<usize> {
-        let leaf = self.params_of(function).get(number)?;
+    pub(crate) fn param(&self, function: usize, number: usize) -> Option<usize> {
+        let leaf = self.scoped.params_of(function).get(number)?;
         self.bindings.get(leaf).copied()
     }
 
     /// Where the value at this place goes, if it is an argument of a call.
-    fn given_to(&self, place: usize) -> Option<GivenTo> {
+    pub(crate) fn given_to(&self, place: usize) -> Option<GivenTo> {
         let call = self.tree.parent(place)?;
-        let function = self.called_by(call)?;
-        let args = &self.tree.children(call)[1..];
-        // The parts of a form stand in the order of their nodes.
-        let arg = args.binary_search(&place).ok()?;
-        let number = self.number_of(args, arg, function);
-        Some(GivenTo {
+        let is_an_argument = self.tree.children(call)[0] != place;
+        (is_an_argument && !self.meant.by(call).is_empty()).then(|| GivenTo {
             call,
-            function,
-            number,
+            parameters: self.meant.given_to(self.tree, self.scoped, call, place),
         })
     }
 
@@ -202,42 +162,46 @@ impl<'s, 'a> Program<'s, 'a> {
         matches!(call, Some(Role::Hole { args, of: Hole::Defop }) if args.contains(&place))
     }
 
+    /// Whether nobody knows yet whether the form around this place calls what stands there (FIND-17).
+    fn is_undecided_at(&self, place: usize) -> bool {
+        let up = self.tree.parent(place);
+        up.is_some_and(|up| self.meant.is_not_chosen(up))
+    }
+
     /// The place whose value a call of the function gives.
     fn end_of(&self, function: usize) -> Option<usize> {
         self.tree.children(function).last().copied()
     }
 
-    /// For each `fn` and `defop` that gives back one of its parameters, that parameter: the value of its body is
-    /// that of the parameter, through names, `let`, `do` and calls of others that give theirs back. One that
-    /// calls itself on the way gives nothing back.
-    fn all_given_back(&self) -> HashMap<usize, usize> {
-        let functions =
-            (0..self.scoped.roles.len()).filter(|&node| match self.scoped.roles[node] {
-                Role::Fn { .. } => true,
-                Role::Defop(defop) => self.scoped.defops[defop].method.is_none(),
-                _ => false,
-            });
+    /// The parameters that a `fn`, a `defop` or a method gives back: the value of its body is that of the parameter,
+    /// through names, `let`, `do` and calls of others that give theirs back. One that calls itself on the way gives
+    /// nothing back.
+    fn all_given_back(&self) -> HashSet<(usize, usize)> {
+        let functions = (0..self.scoped.roles.len())
+            .filter(|&node| matches!(self.scoped.roles[node], Role::Fn { .. } | Role::Defop(_)));
         let mut todo: Vec<(usize, usize)> = functions
             .filter_map(|function| Some((function, self.end_of(function)?)))
             .collect();
-        let mut back = HashMap::new();
+        let mut back = HashSet::new();
+        // The calls that give what these functions give back, each with the function it ends.
         let mut waiting: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+        let mut seen = HashSet::new();
         while let Some((function, mut place)) = todo.pop() {
             let inside = function..self.scoped.ends[function];
-            // A value that goes through more names than there are goes in a circle.
-            for _ in inside.clone() {
+            // A value may go in a circle through names.
+            while seen.insert((function, place)) {
                 if gives_its_last(self.tree, self.scoped, place) {
                     place = *self.tree.children(place).last().expect("the head");
                 } else if let Some(&binding) = self.used.get(&place) {
                     let of = &self.scoped.bindings[binding];
                     if of.form() == function {
-                        let mut params = self.params_of(function).iter();
+                        let mut params = self.scoped.params_of(function).iter();
                         let number = params
                             .position(|&param| param == of.name)
                             .expect("a parameter");
-                        back.insert(function, number);
-                        let waiting = waiting.remove(&function).into_iter().flatten();
-                        todo.extend(waiting.filter_map(|(caller, call)| {
+                        back.insert((function, number));
+                        let waiting = waiting.get(&function).into_iter().flatten();
+                        todo.extend(waiting.filter_map(|&(caller, call)| {
                             Some((caller, self.given_for(call, function, number)?))
                         }));
                         break;
@@ -248,16 +212,15 @@ impl<'s, 'a> Program<'s, 'a> {
                         break;
                     }
                     place = of.expression;
-                } else if let Some(called) = self.called_by(place) {
-                    let Some(&number) = back.get(&called) else {
-                        waiting.entry(called).or_default().push((function, place));
-                        break;
-                    };
-                    let Some(given) = self.given_for(place, called, number) else {
-                        break;
-                    };
-                    place = given;
                 } else {
+                    for &called in self.meant.by(place) {
+                        waiting.entry(called).or_default().push((function, place));
+                        let numbers = 0..self.scoped.params_of(called).len();
+                        let numbers = numbers.filter(|&number| back.contains(&(called, number)));
+                        todo.extend(numbers.filter_map(|number| {
+                            Some((function, self.given_for(place, called, number)?))
+                        }));
+                    }
                     break;
                 }
             }
@@ -280,8 +243,7 @@ impl<'s, 'a> Program<'s, 'a> {
             if let Some(&name) = self.names.get(&place) {
                 todo.extend(self.uses[name].iter().map(|&used| (used, used)));
             } else if let Some(to) = self.given_to(place)
-                && to.number.is_some()
-                && self.given_back.get(&to.function) == to.number.as_ref()
+                && to.parameters.iter().any(|of| self.given_back.contains(of))
             {
                 todo.push((used, to.call));
             }
@@ -300,7 +262,7 @@ impl<'s, 'a> Program<'s, 'a> {
 
     /// The parameters that are called, by the functions they belong to or by those that these pass them on to
     /// (FN-24). What else gets one counts as calling it there (FN-23), but what only gives it back does not, nor
-    /// does an operator that gets it as `_` or whose body the checker does not read.
+    /// does an operator that gets it as `_` or whose body the checker does not read, nor one that is not chosen yet.
     fn called(&self, contexts: &[Option<usize>]) -> Called {
         // For each parameter those that are passed on to it, and whether that happens in another context.
         let mut passed_on: HashMap<usize, Vec<(usize, bool)>> = HashMap::new();
@@ -309,7 +271,7 @@ impl<'s, 'a> Program<'s, 'a> {
             if !matches!(role, Role::Fn { .. } | Role::Defop(_)) {
                 continue;
             }
-            for number in 0..self.params_of(function).len() {
+            for number in 0..self.scoped.params_of(function).len() {
                 let Some(param) = self.param(function, number) else {
                     continue;
                 };
@@ -317,6 +279,7 @@ impl<'s, 'a> Program<'s, 'a> {
                     if self.names.contains_key(&place)
                         || self.end_of(function) == Some(place)
                         || self.is_unread_at(place)
+                        || self.is_undecided_at(place)
                     {
                         continue;
                     }
@@ -325,9 +288,10 @@ impl<'s, 'a> Program<'s, 'a> {
                         todo.push((param, is_away));
                         continue;
                     };
-                    let to = to.number.and_then(|number| self.param(to.function, number));
-                    if let Some(to) = to {
-                        passed_on.entry(to).or_default().push((param, is_away));
+                    for (function, number) in to.parameters {
+                        if let Some(to) = self.param(function, number) {
+                            passed_on.entry(to).or_default().push((param, is_away));
+                        }
                     }
                 }
             }
@@ -354,8 +318,14 @@ impl<'s, 'a> Program<'s, 'a> {
         }
     }
 
+    /// Whether this call runs a `fn`: what one passes on has a hint at a `defop` or a method alone (FN-24).
+    fn is_a_fn_called(&self, call: usize) -> bool {
+        let mut runs = self.meant.by(call).iter();
+        runs.any(|&of| matches!(self.scoped.roles[of], Role::Fn { .. }))
+    }
+
     /// The calls with a hint for what is read: those of a name that has the function for its value (FN-16,
-    /// FN-17), and those of a `defop` that pass it on (FN-24).
+    /// FN-17), and those of a `defop` or a method that pass it on (FN-24, IFACE-42).
     fn hints(&self, reading: &Reading<'_>) -> HashSet<usize> {
         let mut found = HashSet::new();
         // The function that stands at a place.
@@ -372,15 +342,16 @@ impl<'s, 'a> Program<'s, 'a> {
         let called = self.called(reading.context);
         for (&place, &of) in &arrived {
             if let Some(to) = self.given_to(place)
-                && let Some(param) = to.number.and_then(|number| self.param(to.function, number))
-                && matches!(self.scoped.roles[to.call], Role::Call { .. })
+                && !self.is_a_fn_called(to.call)
             {
                 let is_away = self.is_elsewhere(reading.context, to.call, of);
                 let by_place = match is_away {
                     true => &called.at_all,
                     false => &called.elsewhere,
                 };
-                if by_place.contains(&param) {
+                let mut parameters = to.parameters.into_iter();
+                let mut parameters = parameters.by_ref().filter_map(|(of, k)| self.param(of, k));
+                if parameters.any(|param| by_place.contains(&param)) {
                     found.insert(to.call);
                 }
             }
@@ -402,7 +373,7 @@ pub(crate) fn value_place(tree: &Tree<'_>, scoped: &Scoped, mut node: usize) -> 
 
 /// Whether the node is a `let` or a `do`: the program's own `do` is called like any other function (LET-08,
 /// DEFOP-08).
-fn gives_its_last(tree: &Tree<'_>, scoped: &Scoped, node: usize) -> bool {
+pub(crate) fn gives_its_last(tree: &Tree<'_>, scoped: &Scoped, node: usize) -> bool {
     match tree.head(node) {
         Some("let") => true,
         Some("do") => matches!(scoped.roles[node], Role::Body { .. }),
@@ -438,10 +409,11 @@ fn through_calls(
     reads
 }
 
-/// The `defop` without state that is called here (DEFOP-19).
+/// The `defop` without state that is called here (DEFOP-19), or whose bare name stands here for a `fn` that calls it
+/// (FN-05).
 fn pure_call(scoped: &Scoped, node: usize) -> Option<usize> {
     match scoped.roles[node] {
-        Role::Call { defop, .. } => {
+        Role::Call { defop, .. } | Role::Bare { defop, .. } => {
             let of = &scoped.defops[defop];
             (of.method.is_none() && !of.stateful).then_some(defop)
         }
@@ -481,13 +453,14 @@ fn reads_the_bit(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
     reads
 }
 
-/// Adds the hints to the findings of a program.
-pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
+/// The lines of the hints on a program in which each call runs these. None where the model finds one that
+/// the engine does not.
+pub(crate) fn hints(tree: &Tree<'_>, scoped: &Scoped, meant: &Meant) -> Option<Vec<u32>> {
     let is_a_function = |role: &Role| matches!(role, Role::Fn { .. } | Role::Bare { .. });
     if !scoped.roles.iter().any(is_a_function) {
-        return;
+        return Some(Vec::new());
     }
-    let program = Program::new(tree, scoped);
+    let program = Program::new(tree, scoped, meant);
     let count = scoped.roles.len();
     // FN-16, FN-17, FN-24.
     let bit = reads_the_bit(tree, scoped);
@@ -561,8 +534,7 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
             let either = itself_there.iter().zip(&in_types).map(|(a, b)| a | b);
             let misread = calls_of_those(either.collect());
             if !misread.is_subset(&(&found | &of_the_place)) {
-                scoped.unstated.get_or_insert(FAULT);
-                return;
+                return None;
             }
         }
         found.extend(of_the_place);
@@ -570,7 +542,6 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
 
     let mut found: Vec<usize> = found.into_iter().collect();
     found.sort_unstable();
-    for call in found {
-        scoped.found("W-HINWEIS-03", tree.nodes()[call].line);
-    }
+    let lines = found.into_iter().map(|call| tree.nodes()[call].line);
+    Some(lines.collect())
 }

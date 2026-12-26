@@ -147,21 +147,21 @@ def scan_defop(node, scope, owner, facts):
         facts.note('defop-names', (node, binding))
     if len(node.path) > 1:
         facts.note('nested-defops', node)
-        return nameless(node, facts)
+        return nameless(node, scope, facts)
     parts = defop_parts(node)
     if parts is None:
         facts.malformed.append((node.line, 'defop ist nicht als (defop name [(p Typ) …] -> Typ körper) geschrieben'))
-        return nameless(node, facts)
+        return nameless(node, scope, facts)
     name, params, result, body = parts
     if options_fault(body) is not None:
         line, text = options_fault(body)
         facts.malformed.append((line, f'defop {name.text}: {text}'))
-        return nameless(node, facts)
+        return nameless(node, scope, facts)
     if param_parts(params) is None:
         facts.malformed.append((node.line, f'die Parameter von {name.text} sind nicht als (p Typ) oder :p (p Typ :default wert) geschrieben'))
-        return nameless(node, facts)
+        return nameless(node, scope, facts)
     if any(fault(node, facts) for fault in DEFOP_FAULTS):
-        return nameless(node, facts)
+        return nameless(node, scope, facts)
     facts.note('defops', (node, binding or Binding(name.text, name.line, node.path, None)))    # a defop named _ too, whose binding no use finds (DEFOP-37)
     if split_options(body) is None:
         return unread(node, scope, facts, 'options', f'defop {name.text} in Zeile {node.line} hat Angaben, die das Modell nicht kennt')
@@ -188,6 +188,8 @@ def scan_defop(node, scope, owner, facts):
 
 ![[DEFOP-34]]
 
+![[DEFOP-42]]
+
 ![[NR-87]]
 
 ![[DEFOP-38]]
@@ -203,9 +205,14 @@ def scan_defop(node, scope, owner, facts):
 Für die Regeln unten sammelt der Prüfer die Aufrufe eines `defop` und die Orte im Programm, an denen eine Zelle entsteht oder der Kontext gelesen wird: `prev`, `every-when` und `(entered?)`. Ob ein solcher Ort im Körper eines `defop` liegt, fragt er auch durch die Aufrufe im Körper hindurch und durch die bloßen Namen dort, die für einen Aufruf stehen ([[FN-05]]). Was sonst liest, etwa `tick-rate` und `(control x)`, kennen erst spätere Kapitel; sie hängen es an `READERS` an ([[PORT-22]]).
 
 ```python
+def meant_operators(facts):
+    """The defop that a use of a name means, by the binding of the use. A name that is like a hole means none (FIND-12)."""
+    return {id(b): node for node, b in facts.notes.get('defops', []) if b.name not in facts.notes.get('like-holes', ())}
+
+
 def operator_calls(facts):
     """The calls of a defop on the top level: (call, the defop)."""
-    defops = {id(b): node for node, b in facts.notes.get('defops', [])}
+    defops = meant_operators(facts)
     return [(call, defops[id(head.binding)]) for call, head in facts.notes.get('calls', []) if id(head.binding) in defops]
 
 
@@ -365,7 +372,7 @@ Wie ein `fn` schreibt der bloße Name das Bit der obersten Ebene, wenn er ausgew
 ```python
 def operator_names(facts):
     """Each use of the name of a defop on the top level, at the head of a call or as a function value: (use, the defop)."""
-    defops = {id(b): node for node, b in facts.notes.get('defops', [])}
+    defops = meant_operators(facts)
     return [(use, defops[id(use.binding)]) for use in facts.uses if id(use.binding) in defops]
 
 
@@ -446,21 +453,64 @@ def passed(call, defop):
     return pairs + [(words[w.text], a) for w, a in zip(rest[::2], rest[1::2]) if is_keyword(w) and w.text in words]
 
 
-def parameter_given(path, facts):
+METHOD_CALLS = []         # functions(facts) -> [(call, the methods it may run)] for the calls of methods (59-interfaces)
+
+
+def uses_behind(head, facts):
+    """The use of a name at the head of a call and, where a let binds that name to another one, the use of that one, and so on."""
+    if 'standing' not in facts.notes:
+        facts.notes['standing'] = {value_place(u.path, facts): u for u in facts.uses}       # the name that gives a place its value
+    standing, uses = facts.notes['standing'], [head]
+    for use in uses:
+        bound = [b.place + (1, 2 * b.index + 1) for frame in facts.notes.get('lets', []) for b in frame.bindings if b is use.binding]
+        uses += [standing[place] for place in bound if place in standing and standing[place] not in uses]
+    return uses
+
+
+def meant_by(head, facts):
+    """The defop or the fn that the name at the head of a call stands for, also a second name; None where it is something else."""
+    last = uses_behind(head, facts)[-1].binding
+    fns = [fn for fn, owner in facts.notes.get('fns', []) if last is not None and let_binding(value_place(fn.path, facts), facts) is last]
+    return fns[0] if fns else meant_operators(facts).get(id(last))
+
+
+def named_calls(facts):
+    """The calls of a defop under any name: (call, the defop)."""
+    return [(call, form) for call, head in facts.notes.get('calls', []) for form in [meant_by(head, facts)] if form is not None and form.items[0].text == 'defop']
+
+
+def operators_written(facts):
+    """The defops and the methods of the instances, each as its form."""
+    return [node for node, b in facts.notes.get('defops', [])] + [m for node in facts.notes.get('instance-forms', []) for m in node.items[3:]]
+
+
+def forms_run(call, facts):
+    """The defop, the fn or the methods whose body this call may run, under any name; none where it calls anything else."""
+    form = next((meant_by(head, facts) for c, head in facts.notes.get('calls', []) if c is call), None)
+    return [form] if form is not None else [m for find in METHOD_CALLS for c, methods in find(facts) if c is call for m in methods]
+
+
+def calls_into(form, facts):
+    """The calls that run the body of this defop, this fn or this method, under any name."""
+    return ([call for call, head in facts.notes.get('calls', []) if meant_by(head, facts) is form]
+            + [call for find in METHOD_CALLS for call, methods in find(facts) if any(form is m for m in methods)])
+
+
+def parameters_given(path, facts):
     """The call that gets the expression at this path as an argument, and the parameter it goes to, where the call is one
-    of a defop or of a fn a let binds; else None for both."""
-    call, head, at = next(((call, head, k) for call, head in facts.notes.get('calls', [])
+    of a defop or of a fn a let binds, or one for each method that the call of a method may run (IFACE-42)."""
+    call, head, at = next(((call, head, k) for call, head in facts.notes.get('calls', [])    # a stage of a chain with what the chain puts in (DEFOP-31)
                            for k, e in enumerate(call.items[1:]) if e.path == path), (None, None, None))
     if call is None:
-        return None, None
-    for node, own in facts.notes.get('defops', []):
-        if head.binding is own and param_parts(defop_parts(node)[1]) is not None:
-            name = next((p for p, a in passed(call, node) if a.path == path), None)
-            return call, next((b for b in facts.bindings if b.place == node.path and b.name == name and b.index is not None), None)
-    for node, owner in facts.notes.get('fns', []):
-        if head.binding is not None and let_binding(node.path, facts) is head.binding:
-            return call, next((b for b in facts.bindings if b.place == node.path and b.index == at), None)
-    return None, None
+        return None, []
+    node = meant_by(head, facts)
+    if node is not None and node.items[0].text == 'defop':
+        name = next((p for p, a in passed(call, node) if a.path == path), None)
+        return call, [b for b in facts.bindings if b.place == node.path and b.name == name and b.index is not None]
+    if node is not None:
+        return call, [b for b in facts.bindings if b.place == node.path and b.index == at]
+    forms = [m for find in METHOD_CALLS for c, methods in find(facts) if c.path == call.path for m in methods]
+    return call if forms else None, [b for m in forms for b in facts.bindings if b.place == m.path and b.index == at]
 
 
 def body_end(param, facts):
@@ -470,17 +520,50 @@ def body_end(param, facts):
 
 def gives_back(path, facts):
     """The call that gives back the argument at this path: the value of its parameter arrives at the end of the body."""
-    call, param = parameter_given(path, facts)
-    if param is None:
-        return None
+    call, params = parameters_given(path, facts)
     known = facts.notes.setdefault('given-back', {})      # asked once for each parameter
-    if id(param) not in known:
-        known[id(param)] = False                          # an operator that calls itself on the way to the end gives nothing back
-        known[id(param)] = any(body_end(param, facts) in way_of(u.path, facts) for u in uses_of([param], facts))
-    return call if known[id(param)] else None
+    for param in params:
+        if id(param) not in known:
+            known[id(param)] = False                      # an operator that calls itself on the way to the end gives nothing back
+            known[id(param)] = any(body_end(param, facts) in way_of(u.path, facts) for u in uses_of([param], facts))
+    return call if any(known[id(param)] for param in params) else None
 
 
 GIVES_BACK.append(gives_back)
+
+
+def not_chosen(path, facts):
+    """May this form call what it gets, or leave it be (FIND-17)? One that is written wrong itself (FIND-12), and a call whose
+    operator is not chosen yet: with a hole at its head, with what is like one, with what such a call gives, or with a name
+    there that a let binds to one of them."""
+    apart = facts.notes.get('apart', {})
+    wrong = [use.path for use in facts.uses if use.name in facts.notes.get('like-holes', ()) and getattr(use.binding, 'index', None) is None]
+    places = [*(hole.path for hole in facts.notes.get('holes', [])), *apart, *wrong]
+    for place in places:
+        named = let_binding(value_place(place, facts), facts)
+        places += [use.path for use in facts.uses if use.binding is named is not None and use.path not in places]
+        if place[1:] and place[-1] == 0 and is_call(node_at(facts, place[:-1])):
+            places.append(place[:-1])                     # nor is what it gives
+    return path in places
+
+
+def functions_around(path, facts):
+    """The fns and the defops that this place stands in."""
+    return [form for form in (node_at(facts, path[:i]) for i in range(1, len(path))) if is_call(form) and form.items[0].text in ('fn', 'defop')]
+
+
+def naming_holes(function, facts):
+    """The holes whose content may name this function: a defop or a method from anywhere, a fn by the name that a let binds to it,
+    in that let."""
+    place = function.path
+    scope = () if function.items[0].text != 'fn' else place[:-2] if let_binding(place, facts) is not None else None
+    return [hole for hole in facts.notes.get('holes', []) if scope is not None and lies_in(hole.path, scope)]
+
+
+def calling_holes(function, facts, through=()):
+    """The holes whose content may call this function (FIND-17) from outside. A hole in one of the functions through which that
+    call would go on calls none of them first."""
+    return [hole for hole in naming_holes(function, facts) if not any(lies_in(hole.path, p) for p in (function.path, *through))]
 
 
 def called_elsewhere(param, facts, between, away, seen=()):
@@ -491,19 +574,21 @@ def called_elsewhere(param, facts, between, away, seen=()):
     if (id(param), away) in seen:
         return None
     node = node_at(facts, param.place)
-    own = node.items[1].text if node.items[0].text == 'defop' else f'der fn in Zeile {node.line}'
+    head = node.items[0].text
+    own = node.items[1].text if head == 'defop' else f'{"der fn" if head == "fn" else "die Methode"} in Zeile {node.line}'
     calls = {id(head): call for call, head in facts.notes.get('calls', [])}
     for use in uses_of([param], facts):
         for place in way_of(use.path, facts):
-            if let_binding(place, facts) is not None or place == body_end(param, facts):
+            if let_binding(place, facts) is not None or place == body_end(param, facts) or not_chosen(place[:-1], facts):
                 continue
-            to, its = parameter_given(place, facts)
-            if to is not None and its is None:           # a parameter _, or one of a defop whose body the checker does not read
+            to, its = parameters_given(place, facts)
+            if to is not None and not its:                # a parameter _, or one of a defop whose body the checker does not read
                 continue
-            call = calls.get(id(use), use) if its is None else to
+            call = to if its else calls.get(id(use), use)
             there = ' in einem anderen Kontext' if between(node, call, facts) else ''
-            if its is not None:
-                rest = called_elsewhere(its, facts, between, away or there != '', seen + ((id(param), away),))
+            if its:
+                rests = [called_elsewhere(p, facts, between, away or there != '', seen + ((id(param), away),)) for p in its]
+                rest = next((r for r in rests if r is not None), None)
                 if rest is not None:
                     return f'{own} übergibt {param.name} in Zeile {call.line}{there} an {to.items[0].text}, {rest}'
             elif away or there:
@@ -512,18 +597,16 @@ def called_elsewhere(param, facts, between, away, seen=()):
 
 
 def hints_at_passing(facts, reads, between):
-    """W-HINWEIS-03 at the call of a defop that passes a function which reads where it stands, a fn or the bare name of a
+    """W-HINWEIS-03 at the call of a defop or a method that passes a function which reads where it stands, a fn or the bare name of a
     defop, itself or under a name a let binds to it, to a parameter the defop calls in another context (FN-24); the hint
     names the way."""
     parts = [(fn, fn) for fn, owner in facts.notes.get('fns', [])] + bare_operator_names(facts)
     parts = [(at, what, arrivals(at.path, facts)) for at, part in parts for what in [reads(part)] if what is not None]
-    for call, defop in operator_calls(facts):
-        for name, arg in passed(call, defop):
-            param = parameter_given(arg.path, facts)[1]
-            if param is None:                             # the checker does not read the body of this defop (box options)
-                continue
+    for call in [call for find in [named_calls, *METHOD_CALLS] for call, _ in find(facts)] if parts else ():
+        for arg in call.items[1:]:
+            params = parameters_given(arg.path, facts)[1]
             ways = [(at, what, called_elsewhere(param, facts, between, away_from(at, call, facts, between)))
-                    for at, what, places in parts if arg.path in places]
+                    for at, what, places in parts if arg.path in places for param in params]
             ways = [w for w in ways if w[2] is not None]
             if ways:
                 at, what, way = ways[0]

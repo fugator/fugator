@@ -58,6 +58,16 @@ Wo ein Modul, das nicht im Programm steht, den Namen bringen kann, meldet der Pr
   a)
 ```
 
+Trägt ein anderes Modul einen `defop` `h`, den dieses hier nicht sieht, meldet der Prüfer den Namen hinter `Save` wie jeden anderen; das zweite `h` ist das Element ([[MOD-13]]):
+
+```fuga finding=E-SPEICHER-02@2
+(use m :as x)
+(for-each [h [1 2]] (Save h h))
+;; ---
+(module m)
+(defop h [] -> Int 2)
+```
+
 ## Modell
 
 ```python

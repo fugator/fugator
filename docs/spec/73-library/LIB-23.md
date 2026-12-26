@@ -23,5 +23,5 @@ Satz N23 zu Karte 2 ([[ADR-0088]]).
 ## Modell
 
 ```python
-SCALAR['fract'] = lambda x: float_result(x - SCALAR['floor'](x), f'fract mit {x}')
+SCALAR['fract'] = lambda x: float_result(x - SCALAR['floor'](x))
 ```

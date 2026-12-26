@@ -58,7 +58,12 @@ def start_value(reader, port, env, run):
     """What a reader reads before the first message: the :init at the reader, else the one at the port; the one at
     the port does not depend on where it is read (PORT-22), but it may call an operator."""
     if reader is not None:
-        return evaluate(reader, env, run)
+        return as_start(evaluate(reader, env, run))
     assert port is not None, 'a read without a start value; the checker must reject this'
-    return evaluate(port, defined_env(run.island.islands.trees), Run({}, {}, types=run.types, island=run.island))
+    return init_of(port, run.island, run.types)
+
+
+def init_of(port, turn, types):
+    """What the :init of a port gives, with the definitions of the program alone."""
+    return as_start(evaluate(port, defined_env(turn.islands.trees), Run({}, {}, types=types, island=turn)))
 ```

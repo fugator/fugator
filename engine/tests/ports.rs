@@ -146,7 +146,7 @@ fn the_last_of_all_is_the_latest() {
             let Some(Value::Events(all)) = &all.value else {
                 panic!("{clock}: {all:?}")
             };
-            if let Some(last) = all.last() {
+            if let Some(last) = all.values.last() {
                 assert_eq!(Some(last), latest.value.as_ref(), "{clock}");
                 read += 1;
             }

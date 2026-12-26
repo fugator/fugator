@@ -114,6 +114,7 @@ def raster_there(delegate, t):
     """Does the delegate make a texture or a volume and give that? That it makes one GPU-29 or GPU-83 reports."""
     fn = bound_expression(delegate, t.facts) if is_name(delegate) else delegate
     value = t.origin(fn.items[-1]) if is_call(fn) else delegate
-    return (shape(t.types.get(value.path, ANY)) in ('Texture', 'Volume')
-            and (built_in(value, t.facts) in ('generate', 'fill', *MADE) or any(value.path == n.path for n, items in t.lifts)))
+    made = built_in(value, t.facts)
+    return made in ('generate', 'fill') or shape(t.types.get(value.path, ANY)) in ('Texture', 'Volume') and (
+        made in MADE or any(value.path == n.path for n, items in t.lifts))
 ```

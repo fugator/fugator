@@ -231,7 +231,7 @@ def typed_over_rasters(typer):
         t.types.update(zip(places, whole))
         for path in places:
             del t.given[path]
-        only_beside_texels(whole, whole, node, t)
+        only_beside_texels(zip(whole, values_in(node)), whole, node, t)
         return per_texel(result, whole, node, t)
     return typed
 

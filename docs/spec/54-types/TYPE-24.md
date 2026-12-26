@@ -56,6 +56,23 @@ Auch wenn der Prüfer den Typ erst später erfährt, hat der Befund den Code und
   (f [1]))
 ```
 
+Der Befund steht an der Stelle, die den anderen Typ erwartet, nicht an einer, an der derselbe Wert nur weitergeht. Das Ergebnis des `fold` ist ein `Int`, und das `if` darin will einen `Bool`; das `match` nimmt ihn, wie er ist:
+
+```fuga finding=E-TYP-09@2
+(match (Some (fold 0 [1] (fn [x y]
+                           (if x y y))))
+  ((Some v) v)
+  ((None) 1))
+```
+
+Auch neben einem zweiten Zweig, der zum ersten passt, ist es die Stelle, an die der Wert nicht kann: hier die Zelle für die Größe einer Textur, in die das `prev` eine 1 schriebe:
+
+```fuga finding=E-TYP-05@2,E-TYP-05@3,W-ZUSTAND-03@2,W-ZUSTAND-03@3 unfinished=2,3
+(if true
+    (prev 1 (size-of _))
+    (prev 1 (size-of _)))
+```
+
 Ein Ausdruck kann an zwei Stellen nicht passen. Ein `Int` passt nicht in die Zelle für `Float`, und deren Wert passt nicht zu `-> Int`:
 
 ```fuga finding=E-TYP-05@1,E-TYP-09@1,W-ZUSTAND-03@1

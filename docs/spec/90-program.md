@@ -49,12 +49,12 @@ def check_text(text, size=None):
 
 
 def check_versions(text, size=None):
-    """A block with lines ;; ===: each version checked on its own with the lines of the block, and what is checked
-    between two versions (ADR-0076)."""
+    """A block with lines ;; ===: each version checked on its own with the lines of the block, what is checked between two
+    versions (ADR-0076), and the hints of each, seen from the version that runs (SWAP-44)."""
     texts = list(dict.fromkeys(v.text for v in versions(text)))
     seen = [check_text(t, size) for t in texts]
     between = [f for before, after in zip(texts, texts[1:]) for check_between in BETWEEN for f in check_between(before, after)]
-    return (sorted([f for findings, _ in seen for f in findings] + between, key=lambda f: (f.line, f.code)),
+    return (sorted([f for findings, _ in seen for f in findings] + between + hints_of_block(text, size), key=lambda f: (f.line, f.code)),
             [q for _, undetermined in seen for q in undetermined])
 ```
 

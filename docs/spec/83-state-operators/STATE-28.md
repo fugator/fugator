@@ -82,23 +82,32 @@ Pausiert der Kontext, steht die Zeit; im Körper eines `every-when` zählt sie a
 (debounce (fn [x] (+ x 1.0)) 1.0)
 ```
 
+War das Ergebnis der vorigen Aktivierung keine endliche Zahl, gilt das letzte, das es war ([[STATE-43]]). `x` ist 1.0, NaN, NaN, 3.0, 3.0, und ein Tick dauert länger als 0.01 Sekunden: In Tick 3 steht das NaN lange genug und geht durch, in Tick 4 steht die 3.0 noch nicht lange genug.
+
+```fuga clean value=1.0,1.0,NaN,1.0,3.0
+(let [t (+ (prev t 0) 1)
+      x (if (= t 1) 1.0 (if (< t 4) (/ 0.0 0.0) 3.0))]
+  (debounce x 0.01))
+```
+
 ## Modell
 
-Die Zelle hält den vorigen Wert, wie lange er schon steht, und das vorige Ergebnis.
+Die Zelle hält den vorigen Wert, wie er war, wie lange er schon steht, und das vorige Ergebnis wie eine Zelle ([[STATE-43]]).
 
 ```python
 def at_least(span, t):
-    """Is the span at least t seconds? Exactly, with the Float t as it is."""
-    num, den = t.as_integer_ratio()
-    return span.units * den >= num * SECOND
+    """Is the span at least t seconds?"""
+    return time_over(span.units, t)
 
 
 @state_operator(Signature('debounce', [Con('a'), FLOAT], {}, Con('a'), {'a': Con('a')}, function='E-FUNKTION-02'),
                 'hält den vorigen Wert und seit wann er steht')
 def step_debounce(before, node, run, x, t):
     compared(x, node)
-    last, stood, result = before or (x, NO_TIME, x)
+    last, stood, result = before or (x, NO_TIME, None)
     stood = longer(stood, node, run) if before and same_bits(last, x) else NO_TIME
-    result = x if before is None or at_least(stood, t) else result
-    return result, (x, stood, result)
+    if nothing_held(result) or at_least(stood, t):
+        return x, (x, stood, into_cell(x, result, run))
+    result = refilled(result, lambda: x, run)
+    return from_cell(result), (x, stood, result)
 ```

@@ -5,13 +5,11 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{
-    BufferSize, Device, ErrorKind, FromSample, I24, SampleFormat, SizedSample, Stream,
-    StreamConfig, SupportedBufferSize, SupportedStreamConfig,
-};
+use cpal::traits::{DeviceTrait, StreamTrait};
+use cpal::{Device, FromSample, I24, SampleFormat, SizedSample, Stream, SupportedStreamConfig};
 use fugator::media::{Output, Played, SECOND, Sounding, Speaker};
 
+use crate::device::{Held, OPENS, Way, config, device, fails, says, with_at_once};
 use crate::film::Film;
 use crate::locked;
 use crate::mixer::{self, Mixer, Source, Tick};
@@ -20,12 +18,10 @@ use crate::sound::{Heard, Sound};
 
 /// How many samples a device takes at once, if one may choose, at 48 000 of them in a second.
 const AT_ONCE: u64 = 512;
-/// How long a device may take to open.
-const OPENS: Duration = Duration::from_secs(4);
 /// How long it is until what still sounds has ended.
 const ENDS: Duration = Duration::from_millis(60);
 
-/// An output that is open. Its device belongs to a thread of its own.
+/// An output that is open.
 pub(crate) struct Loud {
     says: String,
     begun: Instant,
@@ -36,58 +32,29 @@ pub(crate) struct Loud {
     problem: Arc<Mutex<Option<String>>>,
     /// What turns the rate of a file into that of the device, for each of them.
     kernels: HashMap<u32, Arc<Kernel>>,
-    /// The thread ends when this is dropped, and says so.
-    closes: Option<Sender<()>>,
-    closed: Receiver<()>,
+    stream: Held,
 }
 
 /// Opens an output.
 pub(crate) fn speaks(of: &Output<'_>) -> Result<Box<dyn Speaker>, String> {
     let (ticks, coming) = channel();
-    let (opens, opened) = channel();
-    let (closes, over) = channel::<()>();
-    let (ended, closed) = channel();
     let problem = Arc::new(Mutex::new(None));
     let begun = Instant::now();
     let (named, channels, rate) = (of.device.map(str::to_string), of.channels, of.rate);
     let told = Arc::clone(&problem);
-    std::thread::spawn(move || {
-        // What a device does is up to its driver.
-        let stream = crate::guarded(|| {
-            let device = device(named.as_deref())?;
-            let config = config(&device, channels, rate)?;
-            let of = Playing {
-                mixer: Mixer::new(config.sample_rate()),
-                coming,
-                begun,
-                is_mono: channels == 1 || config.channels() == 1,
-                mixed: Vec::new(),
-            };
-            let stream = begins(&device, &config, of, &told)?;
-            let name = device.description().map_or_else(
-                |_| "an output without a name".to_string(),
-                |of| of.name().to_string(),
-            );
-            let (channels, rate) = (config.channels(), config.sample_rate());
-            let says = format!("{name}, {rate} samples in a second, {channels} channels");
-            Ok((stream, says, rate))
-        });
-        match stream {
-            Err(problem) => {
-                let _ = opens.send(Err(problem));
-            }
-            Ok((stream, says, rate)) => {
-                if opens.send(Ok((says, rate))).is_ok() {
-                    let _ = over.recv();
-                    std::thread::sleep(ENDS);
-                }
-                drop(stream);
-                let _ = ended.send(());
-            }
-        }
-    });
-    let opened = opened.recv_timeout(OPENS);
-    let (says, rate) = opened.map_err(|_| "it does not answer")??;
+    let (stream, (says, rate)) = Held::opens(ENDS, move || {
+        let device = device(Way::Out, named.as_deref())?;
+        let config = config(Way::Out, &device, channels, rate)?;
+        let of = Playing {
+            mixer: Mixer::new(config.sample_rate()),
+            coming,
+            begun,
+            is_mono: channels == 1 || config.channels() == 1,
+            mixed: Vec::new(),
+        };
+        let stream = begins(&device, &config, of, &told)?;
+        Ok((stream, (says(&device, &config), config.sample_rate())))
+    })?;
     Ok(Box::new(Loud {
         says,
         begun,
@@ -95,82 +62,8 @@ pub(crate) fn speaks(of: &Output<'_>) -> Result<Box<dyn Speaker>, String> {
         ticks,
         problem,
         kernels: HashMap::new(),
-        closes: Some(closes),
-        closed,
+        stream,
     }))
-}
-
-/// The output of this name, or the one that the system takes.
-fn device(named: Option<&str>) -> Result<Device, String> {
-    let host = cpal::default_host();
-    let Some(named) = named else {
-        let device = host.default_output_device();
-        return device.ok_or_else(|| "this computer has no output for sound".to_string());
-    };
-    let devices = host.output_devices();
-    let devices = devices.map_err(|problem| problem.to_string())?;
-    let mut names = Vec::new();
-    for device in devices {
-        let Ok(says) = device.description() else {
-            continue;
-        };
-        if says.name() == named {
-            return Ok(device);
-        }
-        names.push(format!("{:?}", says.name()));
-    }
-    names.dedup();
-    Err(match names.is_empty() {
-        true => "this computer has no output for sound".to_string(),
-        false => format!("there is none of this name, but {}", names.join(", ")),
-    })
-}
-
-/// How the device is to play: with this rate, if it can, and with at least so many channels.
-fn config(device: &Device, channels: u16, rate: u32) -> Result<SupportedStreamConfig, String> {
-    let all = device.supported_output_configs();
-    let all = all.map_err(|problem| problem.to_string())?;
-    let mut best = None;
-    for config in all {
-        let Some(fine) = fine(config.sample_format()) else {
-            continue;
-        };
-        let Some(with) = config.try_with_sample_rate(rate) else {
-            continue;
-        };
-        let more = config.channels().abs_diff(channels);
-        let is_less = config.channels() < channels;
-        let rank = (is_less, more, fine);
-        if best.as_ref().is_none_or(|(before, _)| rank < *before) {
-            best = Some((rank, with));
-        }
-    }
-    if let Some((_, best)) = best {
-        return Ok(best);
-    }
-    // Its own rate then: the sounds are turned into that.
-    let own = device.default_output_config();
-    let own = own.map_err(|problem| problem.to_string())?;
-    match fine(own.sample_format()) {
-        Some(_) => Ok(own),
-        None => Err(format!("it takes only {} samples", own.sample_format())),
-    }
-}
-
-/// Which kind of samples is taken first; none for one that is not known here.
-fn fine(of: SampleFormat) -> Option<u8> {
-    let all = [
-        SampleFormat::F32,
-        SampleFormat::I32,
-        SampleFormat::I24,
-        SampleFormat::F64,
-        SampleFormat::I16,
-        SampleFormat::U16,
-        SampleFormat::U8,
-        SampleFormat::I8,
-    ];
-    let place = all.iter().position(|one| *one == of);
-    place.map(|place| place as u8)
 }
 
 /// What the thread of the device needs.
@@ -209,11 +102,7 @@ fn begins_with<T: SizedSample + FromSample<f32> + Send + 'static>(
     told: Arc<Mutex<Option<String>>>,
 ) -> Result<Stream, String> {
     let channels = usize::from(config.channels());
-    let mut wanted: StreamConfig = config.config();
-    if let SupportedBufferSize::Range { min, max } = *config.buffer_size() {
-        let at_once = AT_ONCE * u64::from(config.sample_rate()) / 48_000;
-        wanted.buffer_size = BufferSize::Fixed((at_once as u32).clamp(min, max.max(min)));
-    }
+    let wanted = with_at_once(config, AT_ONCE);
     let plays = move |samples: &mut [T], _: &cpal::OutputCallbackInfo| {
         let mixed = of.mixes(samples.len() / channels);
         for (sample, both) in samples.chunks_exact_mut(channels).zip(mixed) {
@@ -223,17 +112,7 @@ fn begins_with<T: SizedSample + FromSample<f32> + Send + 'static>(
             }
         }
     };
-    let fails = move |problem: cpal::Error| {
-        // These it gets over by itself.
-        let kind = problem.kind();
-        if !matches!(
-            kind,
-            ErrorKind::Xrun | ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied
-        ) {
-            *locked(&told) = Some(problem.to_string());
-        }
-    };
-    let stream = device.build_output_stream(wanted, plays, fails, Some(OPENS));
+    let stream = device.build_output_stream(wanted, plays, fails(told), Some(OPENS));
     let stream = stream.map_err(|problem| problem.to_string())?;
     stream.play().map_err(|problem| problem.to_string())?;
     Ok(stream)
@@ -346,8 +225,7 @@ impl Speaker for Loud {
 impl Drop for Loud {
     fn drop(&mut self) {
         let _ = self.ticks.send(None);
-        self.closes = None;
-        let _ = self.closed.recv_timeout(2 * ENDS);
+        self.stream.closes();
     }
 }
 

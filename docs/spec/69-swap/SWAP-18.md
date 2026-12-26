@@ -79,6 +79,18 @@ Ebenso, wenn dort eine andere Form steht, etwa ein `every-when` statt eines `pre
   (+ t v))
 ```
 
+Ebenso, wenn dort nur noch eine Zahl steht; mit `confirm` gilt sie:
+
+```fuga finding=W-ZUSTAND-03@2 value=1,4,7,9,10,11
+(let [t (+ (prev t 0) 1)
+      v (prev (* 2 t) 0)]
+  (+ t v))
+;; === swap 3 confirm
+(let [t (+ (prev t 0) 1)
+      v 5]
+  (+ t v))
+```
+
 Und wo dort ein `prev` auf einen Namen steht, denn es liest die Zelle dieses Namens und hält keine eigene ([[PREV-02]]):
 
 ```fuga finding=W-ZUSTAND-03@2 value=1,4,7,10,13,16

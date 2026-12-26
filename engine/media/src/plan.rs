@@ -111,6 +111,15 @@ impl Plan {
         (seconds * pictures / lasts + 0.01).max(0.0) as usize
     }
 
+    /// The same so long after its begin, also behind its end: there it stands at its last picture, or begins again.
+    pub(crate) fn number_in(&self, seconds: f64, loops: bool) -> usize {
+        let number = self.number_at(seconds);
+        match loops {
+            true => number % self.count as usize,
+            false => number.min(self.count as usize - 1),
+        }
+    }
+
     /// The place of the picture of this number, counted from the first one that is shown.
     pub(crate) fn place(&self, number: usize) -> usize {
         match self.grid.is_empty() {

@@ -62,11 +62,11 @@ Eine Funktion steht in keiner Zelle ([[FN-27]]):
 (let [b (changed? 2)] b)
 ```
 
-NaN rechnet das Modell nicht (Kasten `non-finite` in [[20-expressions]]). Nach dem Satz gibt ein `x`, das 1.0, NaN, NaN, 2.0 ist, falsch, wahr, falsch, wahr: `changed?` behält den Wert, den `x` wirklich hatte. Mit einem `prev` geschrieben wäre es falsch, wahr, wahr, wahr, denn eine Zelle nimmt kein NaN an (kern 4.1 Nr. 8).
+Auch NaN zählt als Wert, mit immer denselben Bits ([[NUM-24]]): `changed?` behält, was `x` wirklich hatte, nicht was eine Zelle annähme ([[FINITE-05]]):
 
-```fuga clean open=non-finite ticks=2
+```fuga clean value=false,true,false,true
 (let [t (+ (prev t 0) 1)]
-  (changed? (if (< t 2) 1.0 (/ 0.0 0.0))))
+  (changed? (if (= t 1) 1.0 (if (< t 4) (/ 0.0 0.0) 2.0))))
 ```
 
 ## Modell
@@ -78,19 +78,17 @@ def same_bits(a, b):
 
 
 def with_gpu(value):
-    """Is the value one on the GPU, or does it hold one: a list, a case, a record, a pair or a map?"""
-    parts = (value.payload if isinstance(value, Case) else [v for name, v in value.fields] if isinstance(value, Record)
+    """Is the value one on the GPU, or does it hold one: a list, a case, a record, also one of rasters, a pair or a map?"""
+    parts = (value.payload if isinstance(value, Case) else [v for name, v in value.fields] if isinstance(value, (Record, Layers))
              else [value.first, value.second] if isinstance(value, PairValue) else [v for k, v in value.entries] if isinstance(value, MapValue)
              else value if isinstance(value, Items) else ())
     return isinstance(value, Raster) or isinstance(value, Pool) and value.gpu or any(with_gpu(v) for v in parts)
 
 
 def compared(x, node):
-    """What changed? and debounce compare lies on the CPU (STATE-07); elsewhere the text is silent (NR-121)."""
-    if isinstance(x, Raster):
-        not_modelled('raster-signatures', f'ein Raster in Zeile {node.line}, das der Text nicht zeigt')
+    """What changed? and debounce compare lies on the CPU (STATE-07, STATE-41)."""
     if with_gpu(x):
-        open_question('NR-121', f'{node.items[0].text} in Zeile {node.line} über einem Wert, in dem einer der GPU steckt')
+        not_modelled('raster-signatures', f'{node.items[0].text} in Zeile {node.line} über einem Wert der GPU, den der Text nicht zeigt')
     return kept(x, node)
 
 

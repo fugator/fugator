@@ -89,6 +89,12 @@ def failure(e):
     return f'{type(e).__name__} in {names[-1]}: {e}'
 
 
+def is_too_deep(stop):
+    """Did the stack of Python end where the checker computes a number of a Control (SRC-12)? Then an error elsewhere in the
+    program is not all that a rule says of it."""
+    return stop.split(':')[0] == 'depth'
+
+
 class Model:
     """The model of a checkout, loaded once per process, with what its drivers know about programs."""
 
@@ -144,6 +150,8 @@ class Model:
             given = sized(ns['check_text'], size) if example else ()
             findings, undetermined = ns['check_text'](program, *given)
             found = [[f.code, f.line] for f in findings]
+            if any(map(is_too_deep, undetermined)):
+                return ['open', 'depth', found]
             if any(ns['is_error'](f) for f in findings):
                 return ['error', found]
             if undetermined:
@@ -169,6 +177,8 @@ class Model:
         api, ns = self.api, self.ns
         findings, undetermined = api.check_text(text)
         found = [[f.code, f.line] for f in findings]
+        if any(map(is_too_deep, undetermined)):
+            return ['open', 'depth', found]
         if any(api.is_error(f) for f in findings):
             return ['error', found]
         if undetermined:
@@ -205,28 +215,35 @@ class Model:
 
     def judge_voices(self, text, ticks):
         """What the host does with the voices of a program in each tick, as voices_played says it, and in which place of
-        its sound the tick finds each: that is what followed, which it asks for each of them, says beside it."""
+        its sound the tick finds each: that is what followed, which it asks for each of them, says beside it. Behind that
+        stands what the program shows."""
         ns, places = self.ns, []
+        text, swaps = voices.versions(text)
         found = [[f.code, f.line] for f in self.api.check_text(text)[0]]
         if any(code.startswith('E-') for code, _ in found):
             return ['error', found]
-        played = ns['voices_played']
+        played, shown = ns['voices_played'], []
         names = played.__globals__                     # a chapter about swaps has another followed
-        followed = names['followed']
+        followed, next_instant = names['followed'], names['next_instant']
 
         def heard(*asked):
             done = followed(*asked)
             places.append(done[-1][1])
             return done
 
-        names['followed'] = heard
+        def seen(*asked):
+            given = next_instant(*asked)
+            shown.extend(ns['show_value'](value) for name, value, _ in given if name == 'main')
+            return given
+
+        names['followed'], names['next_instant'] = heard, seen
         try:
-            played = played(text, voices.OUTPUT, ticks)
+            played = played(text, voices.OUTPUT, ticks, swaps)
         finally:
-            names['followed'] = followed
+            names['followed'], names['next_instant'] = followed, next_instant
         places = iter(places)
         said = [', '.join(voice if voice.endswith(' endet') else f'{voice} {next(places)}' for voice in tick) for tick in played]
-        return ['values', found, [ns['show_value'](tick) for tick in said]]
+        return ['values', found, [ns['show_value'](' | '.join(tick)) for tick in zip(said, shown, strict=True)]]
 
     def text(self, node):
         """A type as it is written."""

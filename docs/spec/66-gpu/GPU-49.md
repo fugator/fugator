@@ -7,6 +7,7 @@ diagnostic: E-GPU-13
 decisions:
   - "[[ADR-0058]]"
   - "[[ADR-0080]]"
+  - "[[ADR-0161]]"
 ---
 # GPU-49 readback nur auf oberster Ebene, für die Kausalität wie prev
 

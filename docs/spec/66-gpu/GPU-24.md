@@ -63,12 +63,12 @@ Auch neben einem GPU-Körper, der sie nicht einfängt:
 ```python
 @rule('GPU-24')
 def captured_curve(facts):
-    """A name bound outside a GPU body that holds a curve or a mesh, used in it (DRAW-01, DRAW-16); a field path GPU-28 reports."""
+    """A name bound outside a GPU body that holds a curve, a mesh or a text that is set, used in it (DRAW-01, DRAW-16, LETTER-08); a field path GPU-28 reports."""
     t = typing(facts)
     lines = set()
     for use in facts.uses:
         typ = seen(t.types.get(use.path, ANY), t)
-        if use.binding is not None and not is_field_path(node_at(facts, use.path)) and isinstance(typ, Con) and typ.name in ('Curve', 'Mesh'):
+        if use.binding is not None and not is_field_path(node_at(facts, use.path)) and isinstance(typ, Con) and typ.name in ('Curve', 'Mesh', 'Layout'):
             lines |= {use.line if line is None else line for place, line in gpu_bodies(facts)
                       if lies_in(use.path, place) and not lies_in(use.binding.place, place)}
     for line in sorted(lines):

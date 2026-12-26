@@ -72,6 +72,16 @@ Ein Standbild nennt eine Datei, und ein Wert ist einer:
   (nebel Float :at 40 :fallback 0.0)])
 ```
 
+Mit einem Loch als Schritt kann es noch eine Kette werden, mit einem `if` als Schritt nicht, was immer in dessen Loch kommt ([[FIND-18]]):
+
+```fuga clean open=holes unfinished=1
+(DmxOut buehne :universe 0 :in [(nebel Float :at 40 :fallback [_ (value 0.0)])])
+```
+
+```fuga finding=E-GERAET-02@1
+(DmxOut buehne :universe 0 :in [(nebel Float :at 40 :fallback [(if _ :hold :black) (value 0.0)])])
+```
+
 ## Modell
 
 ```python

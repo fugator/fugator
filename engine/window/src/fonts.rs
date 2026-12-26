@@ -33,8 +33,24 @@ const CODE: &[&str] = &[
     "cour.ttf",
 ];
 
+/// The files with the bold letters of those for code, where a font has a file of its own for them.
+const BOLD: &[(&str, &str)] = &[
+    ("consola.ttf", "consolab.ttf"),
+    ("NotoSansMono-Regular.ttf", "NotoSansMono-Bold.ttf"),
+    ("DejaVuSansMono.ttf", "DejaVuSansMono-Bold.ttf"),
+    ("LiberationMono-Regular.ttf", "LiberationMono-Bold.ttf"),
+    ("UbuntuMono-R.ttf", "UbuntuMono-B.ttf"),
+    ("FreeMono.ttf", "FreeMonoBold.ttf"),
+    ("cour.ttf", "courbd.ttf"),
+];
+
 /// How deep the folders of fonts are read.
 const DEPTH: usize = 6;
+
+/// The bold letters for code; where the computer has none, they are the others.
+pub fn bold_code() -> FontFamily {
+    FontFamily::Name("bold".into())
+}
 
 /// The fonts of this computer, as egui takes them, or why there are none.
 pub fn of_this_computer() -> Result<FontDefinitions, String> {
@@ -50,16 +66,20 @@ pub fn of_this_computer() -> Result<FontDefinitions, String> {
         format!("there is no font in {}", folders.join(", "))
     })?;
     let code = chosen(&files, CODE).unwrap_or(text);
+    let bold = BOLD.iter().find(|(of, _)| code.ends_with(of));
+    let bold = bold.and_then(|(_, bold)| files.iter().find(|file| file.ends_with(bold)));
     let mut fonts = FontDefinitions::empty();
-    for (name, file) in [("text", text), ("code", code)] {
+    let bold = bold.unwrap_or(code);
+    for (name, file) in [("text", text), ("code", code), ("bold", bold)] {
         let read = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
         let read = Arc::new(FontData::from_owned(read));
         fonts.font_data.insert(name.to_string(), read);
     }
-    let named = |names: [&str; 2]| names.map(str::to_string).to_vec();
+    let named = |names: &[&str]| names.iter().map(|of| of.to_string()).collect();
     let families = &mut fonts.families;
-    families.insert(FontFamily::Proportional, named(["text", "code"]));
-    families.insert(FontFamily::Monospace, named(["code", "text"]));
+    families.insert(FontFamily::Proportional, named(&["text", "code"]));
+    families.insert(FontFamily::Monospace, named(&["code", "text"]));
+    families.insert(bold_code(), named(&["bold", "code", "text"]));
     Ok(fonts)
 }
 
@@ -102,7 +122,7 @@ fn gather(folder: &Path, depth: usize, files: &mut Vec<PathBuf>) {
 
 /// The best of these files, or else the first that holds a single font.
 fn chosen<'f>(files: &'f [PathBuf], best: &[&str]) -> Option<&'f PathBuf> {
-    let has_name = |file: &&PathBuf, name: &str| file.file_name().is_some_and(|of| of == name);
+    let has_name = |file: &&PathBuf, name: &str| file.ends_with(name);
     let mut best = best.iter();
     best.find_map(|name| files.iter().find(|file| has_name(file, name)))
         .or_else(|| files.iter().find(|file| ends_in(file, &["ttf", "otf"])))

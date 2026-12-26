@@ -27,7 +27,7 @@ Bei `IVec2` und `IVec3` geht [[DRAW-98]] vor: Dort ist `:over` `E-ZEICHNEN-03`. 
 >>> picture(feld.format(''), 2, 2) == picture(feld.format(':blend :replace'), 2, 2)
 True
 >>> picture(feld.format(''), 2, 2)
-'(:w 2x2[0.5;0.1875|0.1875;0.0])'
+'2x2[(Wert :w 0.5);(Wert :w 0.1875)|(Wert :w 0.1875);(Wert :w 0.0)]'
 ```
 
 Mit `:max` nimmt ein Feld aus `Float` je Probepunkt das Größere; auf dem leeren Ziel, das dort 0 hält, ist es der Wert des Dreiecks:
@@ -76,6 +76,6 @@ def blended(blend, kind, z, s):
     elif blend == ':add':
         out = [f_add(d, c) for c, d in zip(ss, zs)]
     else:                                                  # :max; no other comes so far (DRAW-96)
-        out = [max(c, d) for c, d in zip(ss, zs)]
+        out = [SCALAR['max'](c, d) for c, d in zip(ss, zs)]
     return like(z, out) if components(z) is not None else out[0]
 ```

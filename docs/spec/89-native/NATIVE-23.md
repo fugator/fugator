@@ -40,6 +40,13 @@ Satz N23 zu P8 ([[ADR-0131]]).
   (defnative n))
 ```
 
+Auch ein Feld darf so heißen:
+
+```fuga clean value=1
+(defrecord Teil (defnative Int))
+(let [t (Teil :defnative 1)] t.defnative)
+```
+
 **Die Parameter** sind positionell oder benannt, mit Vorgabewert oder ohne ([[DEFOP-22]] bis [[DEFOP-27]]):
 
 ```fuga clean open=native-code

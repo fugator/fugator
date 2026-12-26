@@ -8,17 +8,16 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::slice;
 
 use super::Walk;
-use super::collections::{aggregate, aggregate_of_vectors};
 use super::lifted::Texel;
 use crate::check::NON_FINITE;
 use crate::collection::Operation;
-use crate::column::{Column, Data, Raster};
+use crate::column::{Column, Data, Mask, Raster};
 use crate::half::in_format;
-use crate::library::Vector;
+use crate::library::{Generic, Vector};
 use crate::reading::{Edge, Filter, Reading, between, mixed, texel, under};
+use crate::row::{InRows, Row};
 use crate::scope::{Declared, Defined, Dimensions, Parts};
 use crate::{Texels, Value};
 
@@ -77,7 +76,7 @@ impl Aggregates {
 }
 
 /// In each direction the texel before a place, and how far that is on the way to the next one.
-type Corner = ([i64; 3], [f32; 3]);
+pub(super) type Corner = ([i64; 3], [f32; 3]);
 
 impl Walk<'_, '_, '_> {
     /// A vector of these components, or of this one number for all of them (LIB-31); over rasters a raster of
@@ -87,7 +86,7 @@ impl Walk<'_, '_, '_> {
         instance: usize,
         of: Vector,
         parts: &[usize],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         if let Some(rasters) = self.over_rasters(&Texel::Vector(of), (instance, parts), &active)? {
             return Ok(rasters);
@@ -102,7 +101,7 @@ impl Walk<'_, '_, '_> {
         instance: usize,
         [raster, place]: [usize; 2],
         how: Reading,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let texels = match how.filter {
             Filter::None | Filter::Nearest => 1,
@@ -167,7 +166,7 @@ impl Walk<'_, '_, '_> {
         id: usize,
         of: Operation,
         rasters: &[Raster],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let mut values: Vec<Option<Data>> = vec![None; active.len()];
         for lane in (0..active.len()).filter(|&lane| active[lane]) {
@@ -199,10 +198,7 @@ impl Walk<'_, '_, '_> {
         let texels = raster.texels();
         texels.bring()?;
         let all = [(0, texels.len())];
-        let given = match self.typed.vectors.get(&id) {
-            Some(&vector) => aggregate_of_vectors(of, (&all, texels), &[true], vector)?,
-            None => aggregate(of, (&all, texels), &[true], self.typed.floats[id]),
-        };
+        let given = self.aggregate(id, of, (&all, texels), &[true])?;
         let given = in_format(given, &[true]).ok_or(NON_FINITE)?;
         self.aggregates.borrow_mut().keep(of, raster, given.clone());
         Ok(given)
@@ -210,7 +206,7 @@ impl Walk<'_, '_, '_> {
 }
 
 /// The vector of these components, or of this one number for all of them, in each lane.
-pub(super) fn vector(of: Vector, parts: &[&Column], active: Vec<bool>) -> Column {
+pub(super) fn vector(of: Vector, parts: &[&Column], active: Mask) -> Column {
     let components = parts.iter().flat_map(|part| match &part.data {
         Data::Record(_) => part.data.fields().to_vec(),
         number => vec![number.clone()],
@@ -225,7 +221,7 @@ pub(super) fn vector(of: Vector, parts: &[&Column], active: Vec<bool>) -> Column
 
 /// What a filter gives in each lane: each `Float` in the texels mixed for itself, and anything else that of
 /// this one texel (RASTER-49).
-fn each_float(
+pub(super) fn each_float(
     rasters: &[&Data],
     at: &[Option<usize>],
     mixed: &dyn Fn(usize, &[f32]) -> f32,
@@ -253,7 +249,7 @@ fn each_float(
 }
 
 /// These texels of a raster, the neutral value where there is none.
-pub(super) fn read_of<T: Copy + Default>(texels: &[T], at: &[Option<usize>]) -> Vec<T> {
+pub(super) fn read_of<T: InRows + Default>(texels: &[T], at: &[Option<usize>]) -> Row<T> {
     let at = at.iter();
     at.map(|at| at.map_or(T::default(), |at| texels[at]))
         .collect()
@@ -298,7 +294,7 @@ fn corner(raster: &Raster, place: &[Data], lane: usize) -> Option<Corner> {
 }
 
 /// The nearest texels mixed, first in `x`, then in `y`, then in `z` (RASTER-49).
-fn filtered(raster: &Raster, texels: &[f32], (index, way): Corner, edge: Edge) -> f32 {
+pub(super) fn filtered(raster: &Raster, texels: &[f32], (index, way): Corner, edge: Edge) -> f32 {
     let directions = raster.size.sides().len();
     // The bits of a number say in which directions it is the next texel.
     let mut values = [0.0; 8];
@@ -335,10 +331,17 @@ pub(super) fn on_the_gpu(value: Value, of: &Declared, types: &[Defined]) -> Valu
             let values = values.into_iter();
             Value::List(values.map(|value| on_the_gpu(value, of, types)).collect())
         }
-        (Value::Case { name, payload }, Declared::Option(of)) => Value::Case {
-            name,
-            payload: all(payload, slice::from_ref(&**of)),
-        },
+        (Value::Case { name, payload }, of @ (Declared::Option(_) | Declared::Result(_))) => {
+            let case = Generic::of(&name).and_then(Generic::case);
+            let held = case.and_then(|(_, case)| of.held_in(case));
+            Value::Case {
+                payload: all(
+                    payload,
+                    held.expect("the checker gives it one of its cases"),
+                ),
+                name,
+            }
+        }
         (Value::Pair(parts), Declared::Pair(of)) => {
             let [first, second] = *parts;
             let parts = [(first, &of[0]), (second, &of[1])];

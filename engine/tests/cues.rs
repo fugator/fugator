@@ -5,7 +5,7 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::time::Duration;
 
-use fugator::command::{Rehearsal, in_short, rehearse};
+use fugator::command::{Rehearsal, Taken, in_short, rehearse};
 use fugator::media::{Does, Played, SECOND};
 use fugator::medium::{Inside, Medium};
 use fugator::picture::Picture;
@@ -456,26 +456,26 @@ fn panic_makes_the_picture_black_and_nothing_else() {
             limit: None,
         };
         let mut pictures = Vec::new();
-        let mut keep = |_, picture: Picture| {
-            pictures.push(picture);
+        let mut keep = |_, picture: Taken| {
+            pictures.push(picture.seen());
             Ok(None)
         };
         let answer = rehearse(&project, rehearsal, None, in_short, Some(&mut keep)).unwrap();
         assert!(answer.is_whole() && pictures.len() == 8);
         (answer.ticks, pictures)
     };
+    let is_black = |of: &Picture| of.light().iter().flatten().all(|light| *light == 0.0);
     let (dark, black) = given(&lines);
     let (bright, seen) = given(&lines[1..3]);
     for (k, (with, without)) in dark.iter().zip(&bright).enumerate() {
         assert_eq!(with.value, without.value, "tick {k}");
         assert_eq!(with.is_dark, (2..5).contains(&k), "tick {k}");
-        let expected = match with.is_dark {
-            true => seen[k].black(),
-            false => seen[k].clone(),
-        };
-        assert_eq!(black[k], expected, "tick {k}");
-        assert_eq!(seen[k].black().size(), seen[k].size());
-        assert_ne!(seen[k].black().rgba(), seen[k].rgba());
+        match with.is_dark {
+            true => assert!(is_black(&black[k]), "tick {k}"),
+            false => assert_eq!(black[k], seen[k], "tick {k}"),
+        }
+        assert_eq!(black[k].size(), seen[k].size());
+        assert!(!is_black(&seen[k]));
     }
 }
 

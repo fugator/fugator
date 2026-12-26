@@ -51,6 +51,40 @@ Braucht nichts den Namen, kann auch nichts seinen Typ festlegen:
   (let [a] 1))
 ```
 
+Auch in einer Definition an falscher Stelle ist `xs` ein Gebrauch, den der Prüfer nicht prüft:
+
+```fuga finding=E-FORM-04@2
+(let [xs (list)]
+  (defop f [(y Int)] -> Int (count xs)))
+```
+
+```fuga finding=E-FORM-04@2
+(let [xs (list)]
+  (defrecord R (n xs)))
+```
+
+```fuga finding=E-FORM-04@2
+(let [xs (list)]
+  (definterface I [t] (m [(x t)] -> xs)))
+```
+
+Einen Namen, den die Definition selbst gibt, als Parameter oder als Feld, gebraucht sie dort nicht:
+
+```fuga finding=E-TYP-01@1,E-FORM-04@2
+(let [xs (list)]
+  (defop f [(xs Int)] -> Int xs))
+```
+
+```fuga finding=E-TYP-01@1,E-FORM-04@2
+(let [xs (list)]
+  (defrecord R (xs Int)))
+```
+
+```fuga finding=E-TYP-01@1,E-FORM-04@2
+(let [f (list)]
+  (defop f [] -> Int 1))
+```
+
 Was schon feststeht, bleibt ein Fehler: `n` ist eine Zahl, was auch immer `(if n 2)` werden soll, und eine Zahl hat kein Feld ([[REC-04]]):
 
 ```fuga finding=E-FORM-02@2,E-TYP-11@3

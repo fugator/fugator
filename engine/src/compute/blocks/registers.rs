@@ -353,7 +353,7 @@ impl<const N: usize> Registers<N> {
                     match kind {
                         Kind::Int => each(&mut index, &self.ints[from.number], |x| texel(x.into())),
                         _ => each(&mut index, &self.floats[from.number], |x| {
-                            texel(reading::index(x, side))
+                            texel(reading::index(x))
                         }),
                     }
                 }

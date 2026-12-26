@@ -1,0 +1,19 @@
+; Ein Film mit seinem Ton, durch Wasser gesehen. Für einen eigenen die Datei hierher legen und ihren Namen eintragen.
+(Video film :file "6-film.mp4" :loop true)
+(AudioOut boxen)
+(Control wasser :default 0.3 :range [0.0 1.0] :slew 0.3)
+(Control hell   :default 1.0 :range [0.0 2.0] :slew 0.3)
+
+(let [t      (+ (prev t (seconds 0.0)) tick-dt)
+      bild   (texture film t)
+      phase  (seconds t)
+      stark  (* 0.05 (control wasser))
+      licht  (control hell)]
+  (do
+    (output boxen (* 0.5 (audio film t)))
+    (generate (rel 1.0)
+      (fn [p]
+        (let [x (+ p.uv.x (* stark (sin (+ (* 17.0 p.uv.y) (* 2.1 phase)))))
+              y (+ p.uv.y (* stark (sin (+ (* 13.0 p.uv.x) (* 1.7 phase)))))
+              c (sample bild (vec2 x y))]
+          (rgb (* licht c.r) (* licht c.g) (* licht c.b)))))))

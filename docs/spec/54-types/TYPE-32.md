@@ -53,6 +53,22 @@ Geht der Wert durch zwei Aufrufe, steht der Befund am ersten, bei dem Wert:
     true))
 ```
 
+Ein `fn`, das seinen Parameter nur weitergibt, sagt über dessen Typ nichts. Falsch ist auch hier das `true`, und nicht `y`:
+
+```fuga finding=E-TYP-07@4
+(let [f (fn [x] (count x))
+      g (fn [y] (f y))]
+  (f
+    true))
+```
+
+```fuga finding=E-TYP-07@4
+(let [f (fn [x] (sum x))
+      g (fn [z] (iterate z 2 (fn [y i] (f y))))]
+  (f
+    0.5))
+```
+
 Wo ein Operator eine Funktion erwartet und der Name des `fn` steht, ist es der Name:
 
 ```fuga finding=E-TYP-09@4

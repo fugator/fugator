@@ -5,7 +5,6 @@ title: "`pow` von 0 mit negativem Exponenten"
 status: decided
 decisions:
   - "[[ADR-0107]]"
-implementation: "Unendlich rechnet das Modell nicht; es hält am Kasten `non-finite` in [[20-expressions]] an."
 ---
 # MATH-18 `pow` von 0 mit negativem Exponenten
 
@@ -13,11 +12,11 @@ implementation: "Unendlich rechnet das Modell nicht; es hält am Kasten `non-fin
 
 Satz N50 zu P19 ([[ADR-0107]]). Eine Null mit Vorzeichen zählt wie die ohne ([[NUM-17]]); darin weicht der Satz von IEEE 754 ab, das für −0.0 und einen ungeraden ganzen Exponenten minus Unendlich gibt.
 
-```fuga clean open=non-finite
+```fuga clean value=inf
 (pow 0.0 -1.0)
 ```
 
-```fuga clean open=non-finite
+```fuga clean value=inf
 (pow -0.0 -3.0)
 ```
 
@@ -30,7 +29,9 @@ Mit einem positiven Exponenten hat die Funktion einen Wert:
 ## Modell
 
 ```python
-def zero_to_negative(node, x, y):
-    if x == 0.0 and y < 0.0:
-        no_real_number('pow', node, 'Unendlich')
+import math
+
+
+def zero_to_negative(x, y):
+    return math.inf if x == 0.0 and y < 0.0 else None
 ```

@@ -58,15 +58,14 @@ EQUALITY.append(collection_equality)
 
 @rule('DATA-38')
 def compared_on_the_gpu(facts):
-    """Whether a GPU body may compare a value that holds a list or a map, no decided text says (NR-123); of a list or a
-    map itself, its elements are asked."""
+    """A GPU body compares no value that holds a list or a map: it would read a list without bounded (DATA-46); of a list or
+    a map itself, its elements are asked."""
     t = typing(facts)
 
     def holds(typ):
         typ = resolved(typ)
-        return holds(typ.args[-1]) if getattr(typ, 'name', '') in ('List', 'Map') else with_collection(typ, t)
-    for interface, node, lines in asked_there(holds, facts):
-        if interface == 'Eq' and lines:
-            leave_open(facts, 'NR-123', f'der Vergleich in Zeile {node.line}')
-    return []
+        return with_collection(typ.args[-1] if getattr(typ, 'name', '') in ('List', 'Map') else typ, t)
+    asked = [lines for interface, _, lines in asked_there(holds, facts) if interface == 'Eq']
+    for line in sorted(set().union(*asked)):
+        yield Finding('E-GPU-03', line, 'in den Werten, die hier verglichen werden, steckt eine Liste oder eine Map; vor dem Körper vergleichen')
 ```

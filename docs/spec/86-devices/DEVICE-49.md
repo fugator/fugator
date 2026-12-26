@@ -102,6 +102,6 @@ def no_status(facts):
         if name in devices:
             if head != 'ok?' and DEVICES[devices[name].items[0].text].delivers is delivers_nothing:
                 yield Finding('E-GERAET-03', node.line, f'{name} liefert nichts; {head} gibt es nur an einem Gerät, das etwas liefert')
-        elif (declared_ is None or of_known_kind(name, facts)) and not from_outside(node, name, facts) and not (head == 'ok?' and is_shown_on(name, facts)):
+        elif (declared_ is None and not (head == 'ok?' and venue_unfinished(facts)) or of_known_kind(name, facts)) and not from_outside(node, name, facts) and not (head == 'ok?' and is_shown_on(name, facts)):
             yield Finding('E-GERAET-03', node.line, f'{name} ist kein Gerät')
 ```

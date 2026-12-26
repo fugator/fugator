@@ -111,5 +111,5 @@ def pool_beside(facts):
 
 
 def pool_and_list(kinds):
-    return {'pool', 'gpu-pool'} & {*kinds} and {'list', 'seq'} & {*kinds}
+    return POOLS & {*kinds} and {'list', 'seq'} & {*kinds}
 ```

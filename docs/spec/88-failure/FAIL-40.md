@@ -31,7 +31,7 @@ An einem Port, der einen Wert trägt, ist Halten genau das, was er ohnehin tut (
 (port a e)
 ```
 
-Auch durch einen Operator, einen Parameter und den Namen eines `for-each` geht er dorthin:
+Auch durch einen Operator, auch unter einem zweiten Namen, durch eine Methode, einen Parameter und den Namen eines `for-each` geht er dorthin:
 
 ```fuga finding=W-HINWEIS-33@2
 (defop lies [(i Int)] -> Int
@@ -39,6 +39,24 @@ Auch durch einen Operator, einen Parameter und den Namen eines `for-each` geht e
 (defisland a :tick 60 :out [(e (Events Int))]
   (let [i (+ (prev i 0) 1)]
     (send (lies i) -> e)))
+(port a e)
+```
+
+```fuga finding=W-HINWEIS-33@5
+(defop doppelt [(x Int)] -> Int (* 2 x))
+(defisland a :tick 60 :out [(e (Events Int))]
+  (let [i (+ (prev i 0) 1)
+        z doppelt]
+    (send (z (try (at! [1 2] i) :hold 0)) -> e)))
+(port a e)
+```
+
+```fuga finding=W-HINWEIS-33@5
+(definterface Doppelt [t] (doppelt [(x t)] -> t))
+(instance Doppelt Int (doppelt [x] (* 2 x)))
+(defisland a :tick 60 :out [(e (Events Int))]
+  (let [i (+ (prev i 0) 1)]
+    (send (doppelt (try (at! [1 2] i) :hold 0)) -> e)))
 (port a e)
 ```
 

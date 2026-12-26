@@ -34,5 +34,6 @@ def instances_in_order(instances, options, run, node):
     if ':order' not in options:
         return instances
     keyed = [(slot_value(options, ':order', [i], run, node), n) for n, i in enumerate(instances)]
-    return [instances[n] for k, n in sorted(keyed)]
+    numbers, others = sorted((k, n) for k, n in keyed if not is_nan(k)), [(k, n) for k, n in keyed if is_nan(k)]
+    return [instances[n] for k, n in numbers + others]    # NaN last (FINITE-22)
 ```

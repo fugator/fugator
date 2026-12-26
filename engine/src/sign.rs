@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use crate::leaf;
 use crate::op::Op;
 use crate::read::Tree;
 
@@ -47,7 +48,7 @@ impl Tree<'_> {
         let is_a_variable = |k: usize| {
             // One with a prefix is a type of a module (MOD-22).
             let name = self.name(k).filter(|name| !name.contains('/'));
-            name.is_some_and(|name| name.starts_with(char::is_lowercase))
+            name.is_some_and(leaf::begins_small)
         };
         let fits = (count == 2 || count == 1 && op == Op::Subtract)
             && parameters

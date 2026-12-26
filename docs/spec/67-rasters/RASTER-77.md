@@ -40,7 +40,7 @@ def held_anew(held, start, resize=None):
     it has in the start value of this tick, converted as RASTER-58 says or as :resize names it (RASTER-71, RASTER-72);
     with :reset the whole start value once any of them changed."""
     if isinstance(held, Raster) and isinstance(start, Raster) and held.size != start.size:
-        return start if resize == ':reset' else resized_nearest(held, start.size) if resize == ':nearest' else resized(held, start.size)
+        return start if resize == ':reset' else resized_nearest(held, start.size) if resize == ':nearest' else GUARD['resized'](held, start.size)
     if not (hasattr(held, 'fields') and type(held) is type(start)):
         return held
     fields = tuple((name, held_anew(v, s, resize)) for (name, v), (_, s) in zip(held.fields, start.fields))

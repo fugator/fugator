@@ -21,6 +21,19 @@ Ein Wert vom Typ `Int` rechnet weiter wie ohne das `defop` ([[DEFOP-08]]):
 (+ 1 2)
 ```
 
+Auch eines an falscher Stelle ([[DEFOP-06]]) nimmt seinem Modul das eingebaute nicht:
+
+```fuga finding=E-FORM-04@4,E-TYP-09@5
+(module haupt)
+(use fx)
+(defrecord Meter (wert Float))
+(let [z 1] (defop + [(a Meter) (b Meter)] -> Meter a))
+(+ 1 true)
+;; ---
+(module fx)
+(defop glow [(x Float)] -> Float x)
+```
+
 Zwei `defop` heißen `+` und sind keine zweite Definition desselben Namens ([[DEFOP-11]]):
 
 ```fuga clean value=1.5

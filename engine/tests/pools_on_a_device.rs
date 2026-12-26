@@ -105,7 +105,7 @@ fn a_swap_finds_what_the_elements_computed() {
 }
 
 /// The same for what was computed on the way to a start value that an element read (PORT-05), so that
-/// the changed body goes on or the engine stops as without a device; and nothing of it where a branch
+/// the changed body goes on as without a device; and nothing of it where a branch
 /// that no element takes reads the port.
 #[test]
 fn a_swap_finds_what_a_start_value_computed() {
@@ -134,13 +134,8 @@ fn a_swap_finds_what_a_start_value_computed() {
             let before = version(&body.replace("START", start));
             let text = format!("{before}\n;; === swap 4\n{}", version("(+ x 7)"));
             let (with, kernels) = on_a_device(&text, 6);
-            let outcome = run(&Program::new(&text), &Recording::ticks(6));
-            assert_eq!(with, shown(&outcome), "{text}");
+            assert_eq!(with, without(&text, 6), "{text}");
             assert!(!kernels.is_empty(), "{text}");
-            assert!(
-                matches!(outcome, Outcome::Values { .. }),
-                "{text}: {outcome:?}"
-            );
         }
     }
 }
@@ -257,8 +252,8 @@ fn what_is_not_finite_stops_where_an_element_needs_it() {
 }
 
 /// GPU-79, STATE-06: a body on the GPU reads a single value of the GPU as its number, and so compares what it makes of
-/// that like what it makes of a number from the CPU. In a value that comes from outside it is one of the GPU still
-/// (NR-121).
+/// that like what it makes of a number from the CPU. An operator that has to compare such a value itself, also in an
+/// `Option`, is an error (STATE-41).
 #[test]
 fn what_a_body_makes_of_a_value_on_the_gpu_is_compared() {
     let with = |body: &str, side: &str| {
@@ -273,25 +268,31 @@ fn what_a_body_makes_of_a_value_on_the_gpu_is_compared() {
         )
     };
     let cpu = ":domain :cpu";
-    for body in [
-        "(changed? (Some s))",
-        "(changed? (R :g s))",
-        "(changed? (if (< x 1.0) (Some s) (None)))",
-        "(let [o (Some s)] (if (changed? o) x 2.0))",
-        "(moved (* x s))",
-    ] {
+    for body in ["(changed? (R :g s))", "(moved s)", "(moved (* x s))"] {
         let outcome = without(&with(body, cpu), 5);
         assert_eq!(without(&with(body, ""), 5), outcome, "{body}");
         assert_eq!(on_a_device(&with(body, ""), 5).0, outcome, "{body}");
     }
-    for body in ["(changed? some)", "(moved some)"] {
+    for body in [
+        "(changed? (Some s))",
+        "(changed? (if (< x 1.0) (Some s) (None)))",
+        "(let [o (Some s)] (if (changed? o) x 2.0))",
+        "(changed? some)",
+    ] {
         let text = with(body, "");
-        assert!(shown(&run(&Program::new(&text), &Recording::ticks(5))).contains("Stop"));
-        assert!(on_a_device(&text, 5).0.contains("Stop"), "{text}");
+        let outcome = run(&Program::new(&text), &Recording::ticks(5));
+        assert!(matches!(outcome, Outcome::Error { .. }), "{outcome:?}");
+        assert_eq!(on_a_device(&text, 5).0, shown(&outcome), "{text}");
         assert_eq!(
             on_a_device(&with(body, cpu), 5).0,
             without(&with(body, cpu), 5)
         );
+    }
+    // What a type variable stands for there, the checker does not look at.
+    let text = with("(moved some)", "");
+    let outcome = run(&Program::new(&text), &Recording::ticks(5));
+    for outcome in [shown(&outcome), on_a_device(&text, 5).0] {
+        assert!(outcome.starts_with("Stop"), "{outcome}");
     }
 }
 
@@ -319,8 +320,8 @@ fn what_has_no_kernel_stops() {
     }
 }
 
-/// ADR-0054 sentence 2: so does a swap that asks what a kernel has not told of a `for-each` in the body:
-/// to which branches its elements came, and which of them the CPU goes on with.
+/// ADR-0054 sentence 2: so does a swap that asks what a kernel has not told of a `for-each` in the body: to which
+/// branches its elements came. Where the pool goes to the CPU, no element goes on (SWAP-65), so it does not ask.
 #[test]
 fn what_a_kernel_has_not_told_stops_a_swap() {
     let version = |side: &str, element: &str| {
@@ -329,17 +330,19 @@ fn what_a_kernel_has_not_told_stops_a_swap() {
                (for-each [x xs] (sum (for-each [y (range 2)] {element}))))"
         )
     };
-    for [before, after] in [
-        [version("", "(if (< x y) 1 0)"), version("", "1")],
-        [
-            version("", "y"),
-            version(":domain :cpu", "(let [n (+ (prev n 0) y)] n)"),
-        ],
-    ] {
+    let swapped = |after: String| {
+        let before = version("", "(if (< x y) 1 0)");
         let text = format!("{before}\n;; === swap 2\n{after}");
-        without(&text, 4);
-        let (outcome, _) = on_a_device(&text, 4);
-        assert!(outcome.contains("GPU body without a kernel"), "{outcome}");
+        (on_a_device(&text, 4).0, without(&text, 4))
+    };
+    let (outcome, _) = swapped(version("", "1"));
+    assert!(outcome.contains("GPU body without a kernel"), "{outcome}");
+    for element in [
+        "(let [n (+ (prev n 0) y)] n)",
+        "(if (< x y) (if (entered?) 5 6) 0)",
+    ] {
+        let (outcome, without) = swapped(version(":domain :cpu", element));
+        assert_eq!(outcome, without, "{element}");
     }
 }
 

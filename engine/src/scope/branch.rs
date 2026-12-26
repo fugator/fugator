@@ -26,6 +26,7 @@ impl Context {
     pub(super) fn in_a_step(self, place: usize) -> Context {
         Context {
             is_in_a_branch: true,
+            is_in_an_own_branch: true,
             ..self.inside(place)
         }
     }

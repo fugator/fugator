@@ -36,7 +36,7 @@ Aus Z1 ([[ADR-0074]], Satz N14). Die Befunde gibt der Prüfer wie jeden anderen 
 
 ## Modell
 
-`declare_stored` liest vor dem Rest des Programms den Typ jedes `Stored` aus seinem `:type`; einen Funktionstyp meldet es nach [[STORE-08]], `Events` nach [[STORE-07]], und an beiden Stellen gilt danach jeder Typ, damit kein zweiter Befund folgt.
+`declare_stored` liest vor dem Rest des Programms den Typ jedes `Stored` aus seinem `:type`; einen Funktionstyp meldet es nach [[STORE-08]], `Events` und was auf der GPU liegt nach [[STORE-07]], und an beiden Stellen gilt danach jeder Typ, damit kein zweiter Befund folgt.
 
 ```python
 def declare_stored(t):
@@ -52,8 +52,8 @@ def declare_stored(t):
         if has_function(typ):
             t.report('E-FUNKTION-02', node.line, f'der Typ des Stored {name} ist ein Funktionstyp')
             typ = ANY
-        elif has_events(typ):
-            t.report('E-SPEICHER-01', node.line, f'ein Stored hält keine Events: {text_of(written)}')
+        elif not_stored(typ, t):
+            t.report('E-SPEICHER-01', node.line, f'ein Stored hält nur Werte auf der CPU und keine Events, nicht {show_type(not_stored(typ, t))}')
             typ = ANY
         kinds.setdefault(name, typ)
         otherwise = option(pairs, ':else')

@@ -243,10 +243,11 @@ const READ: &[(&str, usize, usize)] = &[
     ("(size-of r)", 3, 0),
     ("(size-of (+ r 1.0))", 6, 0),
     ("(if (< h 0.0) r (+ r 1.0))", 6, 3),
-    // The one of the tick before, which nobody reads but the next kernel. The first of them is the start value.
+    // The one of the tick before, which nobody reads but the next kernel, and the start value: a delegate needs what it
+    // names from outside in each tick (FAIL-02).
     (
         "(let [s (generate (vox 3 1 1) (fn [p] (+ p.uvw.x (texel (prev s r) p.px))))] (count [s]))",
-        4,
+        6,
         0,
     ),
     // One of the first tick, which the CPU reads in each.
@@ -310,6 +311,39 @@ fn only_what_the_cpu_reads_comes_there() {
         );
         let counts = [&device.counts.kept, &device.counts.read].map(|of| of.get());
         assert_eq!(counts, [kept, read], "{text}");
+    }
+}
+
+/// INCR-06: a raster that reads nothing new stands there, too, and no kernel runs for it.
+#[test]
+fn a_raster_that_reads_nothing_new_is_computed_once() {
+    let ticks = 6;
+    for (of, kept) in [
+        ("(generate (vox 3 2 1) (fn [p] p.uvw.x))", 1),
+        ("(generate (vox 3 2 1) (fn [p] (* late p.uvw.x)))", 2),
+        ("(generate (vox 3 2 1) (fn [p] (+ (texel r p.px) late)))", 3),
+        (
+            "(generate (vox 3 2 1) (fn [p] (* (float n) p.uvw.x)))",
+            ticks,
+        ),
+        (
+            "(for-each [x [1.0 2.0]] (generate (vox 3 2 1) (fn [p] (* x late))))",
+            4,
+        ),
+    ] {
+        let text = format!(
+            "(let [n (+ (prev n 0) 1) late (if (< n 4) 1.0 2.0) \
+             r (generate (vox 3 2 1) (fn [p] (float p.px.y)))] {of})"
+        );
+        let program = Program::new(&text);
+        let recording = Recording::ticks(ticks);
+        let mut device = Keeps::default();
+        assert_eq!(
+            shown(&run_on(&program, &recording, &mut device)),
+            shown(&run(&program, &recording)),
+            "{text}"
+        );
+        assert_eq!(device.counts.kept.get(), kept, "{text}");
     }
 }
 

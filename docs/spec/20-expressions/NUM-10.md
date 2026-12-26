@@ -42,27 +42,31 @@ Ein Literal knapp über der größten Zahl in binary32 wird noch zu ihr gerundet
 340282356779733661637539395458142568447.0
 ```
 
-Ein Zahlliteral vom Typ `Float`, das ab der Mitte zwischen der größten Zahl in binary32 und 2¹²⁸ liegt, wird zu Unendlich gerundet, mit Punkt geschrieben oder ohne; so rundet IEEE 754. Es ist kein Fehler: Was dann geschieht, sagt `ne-abschluss.md` 6.5, im Tick ein gewöhnlicher Wert, als Startwert einer Zelle bei eingeschaltetem Schutz ein Fehler. Das Modell rechnet nicht mit Unendlich und kennt den Schutz an der Island nicht (Kasten `non-finite` in [[20-expressions]]); es hält bei einem solchen Literal an, wo immer es im Text steht, auch in einem Zweig, der nie läuft.
+Ein Zahlliteral vom Typ `Float`, das ab der Mitte zwischen der größten Zahl in binary32 und 2¹²⁸ liegt, wird zu Unendlich gerundet, mit Punkt geschrieben oder ohne; so rundet IEEE 754. Es ist kein Fehler: Im Tick ist Unendlich ein gewöhnlicher Wert ([[NUM-22]]); nur als Startwert einer Zelle mit Schutz meldet der Prüfer ein solches Literal ([[FINITE-19]]).
 
-```fuga clean open=non-finite
+```fuga clean value=inf
 340282356779733661637539395458142568448.0
 ```
 
-```fuga clean open=non-finite
+```fuga clean value=-inf
+(+ 0.0 -340282356779733661637539395458142568448)
+```
+
+```fuga clean value=0.0
 (if false 340282356779733661637539395458142568448.0 0.0)
 ```
 
-```fuga clean open=non-finite
+```fuga clean value=1.0
 (if true 1.0 340282356779733661637539395458142568448)
 ```
 
-```fuga clean open=non-finite
+```fuga clean value=0.0
 (if false (+ 340282356779733661637539395458142568448 0.0) 0.0)
 ```
 
 ## Modell
 
-Gerundet wird mit ganzen Zahlen, genau und langsam: `nearest` sucht das Bitmuster, dessen Wert ([[NUM-02]]) dem genauen Wert am nächsten liegt. Der Prüfer sieht sich jedes Literal an, das er liest, in jedem Zweig, eines ohne Punkt, sobald feststeht, dass es eine `Float` ist (`settle` in [[54-types]]).
+Gerundet wird mit ganzen Zahlen, genau und langsam: `nearest` sucht das Bitmuster, dessen Wert ([[NUM-02]]) dem genauen Wert am nächsten liegt. Liegt der genaue Wert näher an 2¹²⁸ als an der größten Zahl oder in der Mitte zwischen beiden, ist es das Bitmuster von Unendlich.
 
 ```python
 import math
@@ -82,16 +86,8 @@ def nearest(num, den):
     return low if below < above or (below == above and low % 2 == 0) else high
 
 
-def rounded(num, den, negative, what):
+def rounded(num, den, negative):
     """The Float for the exact value num/den (num >= 0, den > 0) with its sign; also for NUM-11."""
     bits = nearest(num, den)
-    if bits == INFINITY:
-        not_modelled('non-finite', f'{what} ergibt Unendlich')
-    return math.copysign(scaled(bits) / 2**149, -1.0 if negative else 1.0)
-
-
-def literal_finite(node, facts):
-    """A literal of type Float that rounds to infinity: no error, but the model does not compute with infinity."""
-    if nearest(*exact(node.text)[:2]) == INFINITY:
-        leave_open(facts, 'non-finite', f'das Literal {node.text} wird zu Unendlich gerundet')
+    return math.copysign(math.inf if bits == INFINITY else scaled(bits) / 2**149, -1.0 if negative else 1.0)
 ```

@@ -22,6 +22,7 @@ True
 
 ```python
 def distinct(xs):
+    xs = [v for v in xs if all_finite([place(v)])]        # FINITE-24
     return [v for k, v in enumerate(xs) if k == 0 or place(v) != place(xs[k - 1])]
 
 

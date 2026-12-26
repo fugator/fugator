@@ -11,7 +11,7 @@ diagnostic: E-NAME-04
 
 > Bindet ein Programm an irgendeiner Stelle den Namen einer der siebzehn Kernformen aus kern 1.1, auch als Namen eines `defop`, meldet der Prüfer `E-NAME-04` an der Bindung.
 
-Die siebzehn sind `module`, `use`, `defop`, `defrecord`, `defenum`, `definterface`, `instance`, `defisland`, `fn`, `let`, `if`, `match`, `for-each`, `prev`, `reset-when`, `every-when` und `catch` (kern 1.1 mit dem Nachtrag vom 02.12.2026). Die Meldung `E-NAME-04` ist neu; im Fehlerkorpus steht sie noch nicht. Eine achtzehnte Kernform, `sequence`, kam später dazu; dass auch ihr Name vergeben ist, sagt [[STEP-01]]. Jede der siebzehn gibt den Befund, in einem `let` gebunden:
+Die siebzehn sind `module`, `use`, `defop`, `defrecord`, `defenum`, `definterface`, `instance`, `defisland`, `fn`, `let`, `if`, `match`, `for-each`, `prev`, `reset-when`, `every-when` und `catch` (kern 1.1 mit dem Nachtrag vom 02.12.2026). Die Meldung `E-NAME-04` ist neu; im Fehlerkorpus steht sie noch nicht. Eine achtzehnte Kernform, `sequence`, kam später dazu; dass auch ihr Name vergeben ist, sagt [[STEP-01]], und zu einer neunzehnten, `states`, [[STATES-01]]. Jede der siebzehn gibt den Befund, in einem `let` gebunden:
 
 ```pycon
 >>> siebzehn = 'module use defop defrecord defenum definterface instance defisland fn let if match for-each prev reset-when every-when catch'.split()
@@ -136,12 +136,24 @@ In jedem Modul eines Programms gilt dasselbe ([[70-modules]]); `(if true 1 2)` i
 (defop if [(_ Int)] -> Int 1)
 ```
 
+In einer Form, in der der Prüfer nichts prüft ([[FIND-10]]), steht der Befund nicht:
+
+```fuga finding=E-FORM-03@1
+(for-each [x] (defop if [] -> Int 1))
+```
+
+Steht nur der `defop` selbst am falschen Ort, liest der Prüfer seinen Namen ([[FIND-11]]):
+
+```fuga finding=E-FORM-04@1,E-NAME-04@1
+(let [y (defop if [] -> Int 1)] 1)
+```
+
 ## Modell
 
 ```python
 @rule('LET-10')
 def binds_core_form(facts):
     for b in facts.bindings:
-        if b.name in CORE_FORMS:
+        if b.name in CORE_FORMS and not unchecked(node_at(facts, b.place), facts, False):
             yield Finding('E-NAME-04', b.line, f"'{b.name}' ist der Name einer Kernform; kein Programm bindet ihn")
 ```

@@ -29,3 +29,20 @@
 ;; Sekunden seit dem Eintritt in die Szene
 (defop alter [] -> Float
   (let [a (+ (prev a 0.0) (seconds tick-dt))] a))
+
+;; ---------- Die drei Bilder; bis zum Paket Cues rief das Programm sie nur (ADR-0170) ----------
+;; jede Eins dreht den Farbton um ein Viertel weiter
+(defop ton [(farbe Int)] -> Color
+  (shift-hue (rgb 1.0 0.2 0.1) (* 0.25 (float farbe))))
+
+;; Intro: ruhige Fläche, jeder Schlag hellt sie auf
+(defop intro-bild [(farbe Int) (hell Float)] -> (Texture Color)
+  (fill (rel 1.0) (* (+ 0.2 (* 0.3 hell)) (ton farbe))))
+
+;; Drop: baut sich in vier Sekunden auf, an seinem Alter zu sehen; jeder Schlag blitzt voll
+(defop drop-bild [(farbe Int) (hell Float) (alter Float)] -> (Texture Color)
+  (fill (rel 1.0) (* (+ hell (min 1.0 (* 0.25 alter))) (ton farbe))))
+
+;; Break: dunkel, nur noch ein Rest der Farbe
+(defop break-bild [(farbe Int)] -> (Texture Color)
+  (fill (rel 1.0) (* 0.1 (ton farbe))))

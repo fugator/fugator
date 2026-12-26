@@ -29,6 +29,25 @@ Ein Enum, das klein heißt, und einer seiner Fälle:
 (defenum modus (Ruhe) (wild))
 ```
 
+In einer Signatur steht ein solches Wort für jeden Typ ([[TYPE-08]]). Ob ein Typ ein Interface hat, fragt der Prüfer aber den, den die Definition gibt; `derive` gilt für ihn, und ohne `derive` fehlt es ihm:
+
+```fuga finding=E-NAME-04@1
+(defenum groesse (Klein) (Gross))
+(derive Ord groesse)
+(Control c :default (if (< (Klein) (Gross)) 1 2) :range [0 5])
+```
+
+```fuga finding=E-NAME-04@1,E-TYP-12@2
+(defrecord punkt (x Float))
+(= (punkt :x 1.0) (punkt :x 2.0))
+```
+
+```fuga finding=E-NAME-04@2,E-TYP-12@3
+(definterface Flaeche [t] (inhalt [(x t)] -> Float))
+(defrecord punkt (x Float))
+(inhalt (punkt :x 1.0))
+```
+
 Groß geschrieben ist beides gültig; der Wert ist 1.0:
 
 ```fuga clean value=1.0
@@ -51,6 +70,6 @@ Ein Interface, das klein heißt ([[59-interfaces]]):
 def type_named_capital(facts):
     """Records, enums, cases and interfaces are named with a capital letter first (N16)."""
     for name, kind, enum, line in type_names_of(facts):
-        if not name.text[:1].isupper():
+        if not capital(name.text):
             yield Finding('E-NAME-04', line, f'{name.text} beginnt nicht mit einem Großbuchstaben')
 ```

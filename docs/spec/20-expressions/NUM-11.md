@@ -46,9 +46,9 @@ Auch das Vorzeichen einer Null folgt IEEE 754: −0.0 hat andere Bits als 0.0.
 (/ 0.0 -1.0)
 ```
 
-Durch 0.0 geteilt ergibt sich nach IEEE 754 Unendlich oder NaN; das Modell hält an (Kasten `non-finite` in [[20-expressions]]).
+Durch 0.0 geteilt ergibt sich nach IEEE 754 Unendlich oder NaN ([[NUM-22]]):
 
-```fuga clean open=non-finite
+```fuga clean value=inf
 (/ 1.0 0.0)
 ```
 
@@ -60,7 +60,8 @@ Auf der GPU gilt für die Genauigkeit der Rechnungen, was WGSL zusagt; der Satz 
 import math
 
 
-def float_result(x, what):
-    """x, computed in binary64 from two Floats, rounded to binary32; for +, -, * and / rounding twice gives the same bits (53 >= 2 * 24 + 2)."""
-    return rounded(*abs(x).as_integer_ratio(), math.copysign(1.0, x) == -1.0, what)
+def float_result(x):
+    """x, computed in binary64 from two Floats, rounded to binary32; for +, -, * and / rounding twice gives the same bits (53 >= 2 * 24 + 2);
+    every NaN is the same (NUM-24)."""
+    return rounded(*abs(x).as_integer_ratio(), math.copysign(1.0, x) == -1.0) if math.isfinite(x) else x if x == x else math.nan
 ```

@@ -5,12 +5,11 @@ use super::defop::Reading;
 use super::{Context, Declared, Given, Role, Scoped, Step, Walk};
 use crate::collection::{Operation, PoolKind};
 use crate::leaf::{self, Kind};
-use crate::part;
 use crate::read::{Bracket, Item, Tree};
 
 /// The heads of the types that are written with others in brackets.
 const TYPE_HEADS: [&str; 15] = [
-    "List", "Fn", "Events", "Op", "Seq", "Texture", "Volume", "GpuValue", "Option", "Curve",
+    "List", "Fn", "Events", "Pool", "Seq", "Texture", "Volume", "GpuValue", "Option", "Curve",
     "Mesh", "Anim", "Pair", "Map", "Result",
 ];
 
@@ -31,18 +30,39 @@ impl Kinds {
     pub(crate) const POOL: Kinds = Kinds(4);
     /// A pool on the GPU (GPU-03).
     pub(crate) const GPU_POOL: Kinds = Kinds(8);
+    /// A pool on either side: a hole stands behind its `:domain` (FIND-17).
+    pub(crate) const EITHER_POOL: Kinds = Kinds(16);
     /// The text does not show one.
-    pub(crate) const UNKNOWN: Kinds = Kinds(16);
+    pub(crate) const UNKNOWN: Kinds = Kinds(32);
     /// It is like a hole (FIND-12), and so none that counts beside another.
     pub(crate) const NONE: Kinds = Kinds(0);
     /// How many there are.
-    const COUNT: usize = 5;
+    const COUNT: usize = 6;
 
     /// The one kind it has, where the text shows it.
     pub(crate) fn only(self) -> Option<Kinds> {
-        [Kinds::LIST, Kinds::SEQ, Kinds::POOL, Kinds::GPU_POOL]
-            .into_iter()
-            .find(|&kind| kind == self)
+        let known = [
+            Kinds::LIST,
+            Kinds::SEQ,
+            Kinds::POOL,
+            Kinds::GPU_POOL,
+            Kinds::EITHER_POOL,
+        ];
+        known.into_iter().find(|&kind| kind == self)
+    }
+
+    /// Whether it is a pool, on whichever side.
+    pub(crate) fn is_a_pool(self) -> bool {
+        [Kinds::POOL, Kinds::GPU_POOL, Kinds::EITHER_POOL].contains(&self)
+    }
+
+    /// Whether it lies on the GPU, where the text says it.
+    pub(crate) fn lies_there(self) -> Option<bool> {
+        match self {
+            Kinds::POOL => Some(false),
+            Kinds::GPU_POOL => Some(true),
+            _ => None,
+        }
     }
 
     pub(crate) fn holds(self, kind: Kinds) -> bool {
@@ -108,12 +128,10 @@ fn find_kinds(
     // An expression comes after what stands in it and after the bindings it can read.
     for &id in &scoped.order {
         of[id] = match &scoped.roles[id] {
-            Role::Apart(_) if tree.leaf(id).is_none() => Kinds::NONE,
-            Role::Prev { start: None, .. } => Kinds::NONE,
-            Role::Prev { .. } if scoped.miswritten.contains(&id) => Kinds::NONE,
+            // Any kind may come there.
+            _ if scoped.is_known_by_nobody(tree, id) => Kinds::NONE,
             Role::List(_) | Role::Empty(_) => Kinds::LIST,
-            Role::Pool { kind, .. } if kind.on_the_gpu => Kinds::GPU_POOL,
-            Role::Pool { .. } => Kinds::POOL,
+            Role::Pool { side, .. } => *side,
             Role::Operation { of: head, .. }
             | Role::Miscalled {
                 gives: Given::Of(head),
@@ -121,17 +139,16 @@ fn find_kinds(
             } => match (head, tree.children(id).get(1)) {
                 (Operation::Range | Operation::Bounded, _) => Kinds::SEQ,
                 (Operation::IterateAll, _) => Kinds::LIST,
+                // To a `Seq` nothing is appended (COLL-65).
+                (Operation::Append, Some(&k)) if of[k] == Kinds::NONE => Kinds::LIST,
                 (Operation::Filter | Operation::Append, Some(&k)) => of[k],
                 _ => Kinds::UNKNOWN,
             },
             // It lies on the GPU as far as its options are read (GPU-03).
             Role::Miscalled {
-                gives: Given::Pool { on_the_gpu, .. },
+                gives: Given::Pool { side, .. },
                 ..
-            } => match on_the_gpu {
-                true => Kinds::GPU_POOL,
-                false => Kinds::POOL,
-            },
+            } => *side,
             Role::Name(used) if is_plain(tree, id) => {
                 of[scoped.bindings[scoped.uses[*used].binding].expression]
             }
@@ -256,7 +273,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         init: Option<usize>,
         context: Context,
     ) {
-        self.inits.extend(init);
+        self.out.inits.extend(init);
         self.steps.push(Step::Leave(node));
         for &part in parts.iter().rev() {
             let is_an_init = init == Some(part);
@@ -294,7 +311,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn is_a_type(&self, node: usize) -> bool {
         match &self.tree.nodes()[node].item {
             Item::Leaf(text) => {
-                text.starts_with(char::is_uppercase)
+                leaf::begins_with_a_capital(text)
                     && leaf::kind(text) == Kind::Name
                     && self.sight.get(text).is_none_or(Vec::is_empty)
                     && self.is_no_value(text)
@@ -304,7 +321,11 @@ impl<'t, 'a> Walk<'t, 'a> {
                 children,
             } => {
                 let head = children.first().and_then(|&k| self.leaf(k));
-                head.is_some_and(|head| TYPE_HEADS.contains(&head))
+                head.is_some_and(|head| {
+                    TYPE_HEADS.contains(&head)
+                        && self.sight.get(head).is_none_or(Vec::is_empty)
+                        && !self.definitions.meanings.contains_key(head)
+                })
             }
             Item::Seq { .. } => false,
         }
@@ -327,6 +348,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         let unread = first.filter(|&k| self.is_a_type(k));
         let written = unread.filter(|&k| k == given[0]);
         let of = written.map(|written| self.type_written(written));
+        if given.first() == first.as_ref() {
+            first.map(|first| self.is_to_come(first));
+        }
         let option = |word: &str| {
             let (_, options) = parts.as_ref()?;
             let found = options.iter().find(|&&(k, _)| self.leaf(k) == Some(word));
@@ -335,7 +359,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         let (capacity, init) = (option(":capacity"), option(":init"));
         // A pool lies on the GPU unless it says otherwise (GPU-03, GPU-04).
         let domain = option(":domain").map(|k| self.leaf(k));
-        let on_the_gpu = domain != Some(Some(":cpu"));
+        let side = match domain {
+            Some(Some("_")) => Kinds::EITHER_POOL,
+            Some(Some(":cpu")) => Kinds::POOL,
+            _ => Kinds::GPU_POOL,
+        };
         let overflow = option(":overflow").map(|k| self.leaf(k));
         let fits = parts.as_ref().is_some_and(|(args, options)| {
             let is_known = |&(word, _): &(usize, usize)| {
@@ -345,11 +373,20 @@ impl<'t, 'a> Walk<'t, 'a> {
             args.len() == 1 && options.iter().all(is_known)
         });
         let words = [option(":domain"), option(":overflow")];
+        let is_a_domain = matches!(domain, None | Some(Some(":cpu" | ":gpu")));
+        let is_an_overflow = matches!(overflow, None | Some(Some(":ring")));
+        let no_words = [
+            words[0].filter(|_| !is_a_domain),
+            words[1].filter(|_| !is_an_overflow),
+        ];
+        for no_word in no_words {
+            self.no_word(no_word);
+        }
         let Some(capacity) = capacity.filter(|_| fits) else {
             let gives = Given::Pool {
                 of: of.unwrap_or(Declared::Untyped),
                 written,
-                on_the_gpu,
+                side,
                 is_read: parts.is_some(),
             };
             let rest = given.iter().copied();
@@ -369,12 +406,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             .into_iter()
             .chain(words.filter(|&k| self.keyword(k).is_none()))
             .collect();
-        // Which other words there are, the library says.
-        let is_known = matches!(domain, None | Some(Some(":cpu" | ":gpu")))
-            && matches!(overflow, None | Some(Some(":ring")));
-        if !is_known {
-            self.open_at(node, part::LIBRARY);
-        }
         let mut walked: Vec<usize> = [capacity]
             .into_iter()
             .chain(init)
@@ -388,8 +419,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             beside,
             kind: PoolKind {
                 ring: overflow.is_some(),
-                on_the_gpu,
+                on_the_gpu: side == Kinds::GPU_POOL,
             },
+            side,
         };
         self.children_with(node, &walked, init, context);
     }

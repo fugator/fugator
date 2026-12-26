@@ -41,5 +41,5 @@ In einem Volumen heißt das Feld `p.uvw`; `p.uv` hat es nicht:
 ```python
 def middle(i, n):
     """(i + 0.5) / n, rounded to the nearest number in binary32."""
-    return rounded(2 * i + 1, 2 * n, False, f'die Mitte des Texels {i} von {n}')
+    return rounded(2 * i + 1, 2 * n, False)
 ```

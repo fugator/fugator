@@ -129,3 +129,13 @@ Und der Schritt, dem sein Wert fehlt; was in ihm falsch ist, bleibt es:
 ```fuga finding=E-FORM-03@1,E-TYP-09@1
 (|> (+ 1 (not 1)))
 ```
+
+Auch `(|> 2 (count))` ist hier ein Schritt, und `(count)` in ihm ein Schritt, dem sein Wert noch fehlt, kein Aufruf:
+
+```fuga finding=E-FORM-03@1
+(|> (|> 2 (count)))
+```
+
+```fuga finding=E-FORM-03@1,E-TYP-09@1
+(|> (|> 2 (count (not 1))))
+```

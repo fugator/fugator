@@ -338,7 +338,7 @@ Ein Parameter eines `defop` hat den Typ, den er nennt, auch `Unit`:
   1)
 ```
 
-Wo der Prüfer den Typ nicht sieht, ist das Programm nicht bestimmt: beim Parameter eines `fn`, bei einem `prev` und bei einem Typ, den das Modell nicht kennt, wie `Font`.
+Wo der Prüfer den Typ nicht sieht, ist das Programm nicht bestimmt: beim Parameter eines `fn`, bei einem `prev` und bei einem Typ, den das Modell nicht kennt, wie `Block`.
 
 ```fuga clean value=1
 (let [f (fn [x] x 1)]
@@ -353,7 +353,7 @@ Wo der Prüfer den Typ nicht sieht, ist das Programm nicht bestimmt: beim Parame
 
 ```fuga clean open=library
 (defop f [(x Float)] -> Float x)
-(defop g [(v Font)] -> Unit v (nothing))
+(defop g [(v Block)] -> Unit v (nothing))
 (f 1.0)
 ```
 
@@ -402,7 +402,7 @@ FITS = (':stretch', ':contain', ':cover')
 def scan_output(node, scope, owner, facts):
     items = node.items
     if len(items) not in (3, 5) or is_keyword(items[2]) or not (is_name(items[1]) or begins_with_name(items[1])) or len(items) == 5 and not (
-            items[3].text == ':fit' and text_of(items[4]) in FITS):
+            text_of(items[3]) == ':fit' and text_of(items[4]) in FITS):
         leave_open(facts, 'signatures', f'output in Zeile {node.line} ist nicht (output ziel wert) oder (output ziel wert :fit art)')
         return                                           # what stands under it is not read
     facts.note('outputs', node)
@@ -439,6 +439,10 @@ Anders geschrieben kennt das Modell `output` nicht: ohne Wert, mit einem Ausdruc
 ```
 
 ```fuga clean open=signatures
+(output main 1.0 (+ 1 2) (+ 3 4))
+```
+
+```fuga clean open=signatures
 (output :gain 2)
 ```
 
@@ -468,6 +472,23 @@ def no_effect_may_stand(node, facts):
             or any(in_start_of(node.path, p) for p in facts.notes.get('prevs', []))
             or any(lies_in(node.path, d.path) and (':pure' in options_of(d) or recursive_calls(d, facts))
                    for d, _ in facts.notes.get('defops', [])))
+
+
+def may_act(hole, facts):
+    """May this hole become an effect? At the head of a call it becomes an operator (HOLE-03), and where a call asks for
+    something in the text, a number, a text, a type or a word (HOLE-05)."""
+    call = tree_at(facts, hole.path[:-1]) if len(hole.path) > 1 else None
+    if call is not None and is_call(call) and (hole is call.items[0] or hole.path in unwritten(call)):
+        return False
+    return not no_effect_may_stand(hole, facts)
+
+
+def acts_in_main(hole, facts):
+    """May this hole become an effect in an expression of main?"""
+    return any(hole.path[:1] == tree.path for tree in expressions(facts.top)) and may_act(hole, facts)
+
+
+ACTING.append(acts_in_main)
 
 
 def effect_where_no_effect(facts):
@@ -520,7 +541,7 @@ Hinter `:key` verlangt [[COLL-58]] `E-REIN-02` am `send` in Zeile 1, im Delegate
 ```
 
 ```fuga clean open=effect-purity
-(fold 0 [1 2] (do (send 1 -> p) +))
+(fold 0 [1 2] (let [u (send 1 -> p)] +))
 ```
 
 Ebenso im Delegate am `:init` eines Pools ([[COLL-14]]), auch wo er ein `let` ist, das einen `fn` liefert ([[FN-29]]):

@@ -99,6 +99,8 @@ library_calls('event-id', 'new-id', 'id-of')
 
 ![[ID-06]]
 
+![[ID-09]]
+
 ![[ID-07]]
 
 ## `hash` und `hash-float`
@@ -149,6 +151,8 @@ library_calls('random', 'random2', 'random3')
 
 ![[RAND-02]]
 
+![[RAND-10]]
+
 ![[RAND-09]]
 
 ![[RAND-03]]
@@ -197,7 +201,7 @@ def site_where_it_stands(part, facts, pure, seen=()):
     for node in calls_of(facts, lambda head: head in SITES):
         if lies_in(node.path, part.path):
             return f'{node.items[0].text} in Zeile {node.line}'
-    for call, callee in operator_calls(facts):
+    for call, callee in calls_and_names(facts):
         if lies_in(call.path, part.path) and id(call) in pure and id(callee) not in seen:
             rest = site_where_it_stands(callee, facts, pure, seen + (id(callee),))
             if rest is not None:

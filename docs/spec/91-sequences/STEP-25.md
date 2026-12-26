@@ -142,6 +142,14 @@ Das gilt auch durch einen Zweig, ein `let` und einen Aufruf hindurch, und für d
 (sequence (repeat (send 1 -> p) (pause)))
 ```
 
+Ebenso, wenn die falsch geschriebene Definition erst nach der richtigen kommt:
+
+```fuga finding=E-FORM-03@2,E-NAME-02@2
+(defop pause [] -> Unit (nothing))
+(defop pause)
+(sequence (repeat (pause)))
+```
+
 Was in einer Handlung nicht bekannt ist, macht aus ihr keinen Warteschritt:
 
 ```fuga finding=E-ABLAUF-02@1 open=library

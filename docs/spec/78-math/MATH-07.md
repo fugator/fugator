@@ -32,7 +32,7 @@ pi
 `math.pi` liegt weniger als 2⁻⁵¹ neben π und weit von der Mitte zwischen zwei Nachbarn in binary32; einmal gerundet gibt es die nächste `Float` zu π.
 
 ```python
-PI = float_result(math.pi, 'pi')
+PI = float_result(math.pi)
 NAMES['pi'] = lambda node, run: PI
 GIVEN['pi'] = FLOAT
 ```

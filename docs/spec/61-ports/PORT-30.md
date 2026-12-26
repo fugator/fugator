@@ -32,11 +32,17 @@ Aus F6, Folge 2 ([[ADR-0056]]), als Satz N15: Ohne `:init` am Leser ist es `E-PO
 ## Modell
 
 ```python
-@rule('PORT-30')
-def control_without_start(facts):
+def unstarted_controls(facts):
+    """(the name, the line) for each (control c) without an :init of a Control without a :default."""
     defaults = {c.items[1].text: option(read_parts(c, 1)[1], ':default') for c in reversed(facts.notes.get('controls', []))}
     for node in facts.notes.get('control-reads', []):
         (c,), pairs = read_parts(node, 1)
         if c.text in defaults and None is defaults[c.text] is option(pairs, ':init'):
-            yield Finding('E-PORT-02', node.line, f'(control {c.text}) hat vor der ersten Nachricht keinen Startwert')
+            yield c.text, node.line
+
+
+@rule('PORT-30')
+def control_without_start(facts):
+    for name, line in unstarted_controls(facts):
+        yield Finding('E-PORT-02', line, f'(control {name}) hat vor der ersten Nachricht keinen Startwert')
 ```

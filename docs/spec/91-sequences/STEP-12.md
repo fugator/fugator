@@ -49,9 +49,9 @@ Auf einen Trigger wartet man mit `(fired? t)`, auf ein Event eines Ports mit `co
   (send 1 -> p))
 ```
 
-Den Inhalt des Events gäbe `(first (port q n))` (P12), denn `first` gibt eine `Option`. Ob es Events nimmt, ist noch nicht entschieden, und das Modell hält daran an ([[61-ports]], Kasten `signatures` in [[20-expressions]]):
+Den Inhalt des Events gibt `(first (port q n))` (P12), denn `first` nimmt auch Events ([[COLL-74]]) und gibt eine `Option`:
 
-```fuga clean open=signatures
+```fuga clean effects=-,-,-,3->p,-
 (defisland a :tick 60 :out [(schlag (Events Int))]
   (let [k (+ (prev k 0) 1)]
     (when (= k 3) (send k -> schlag))))

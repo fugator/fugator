@@ -196,7 +196,7 @@ Eine Animation als Feld ist ebenso ein Feld wechselnder Größe ([[ANIM-24]], [[
 ```python
 def changes_size(node, t):
     """Is this a field path whose field holds a collection, also in a record in a field (COLL-15)?"""
-    return is_field_path(node) and unfixed(t.types.get(node.path, ANY), t, kinds=('List', 'Pool', 'Events', 'Map', 'Curve', 'Mesh')) is not None
+    return is_field_path(node) and unfixed(t.types.get(node.path, ANY), t, kinds=('List', 'Pool', 'Events', 'Map', 'Curve', 'Mesh', 'Layout')) is not None
 
 
 @rule('GPU-28')
@@ -204,7 +204,7 @@ def field_on_the_gpu(facts):
     """A field path in a GPU body whose field holds a collection."""
     t = typing(facts)
     bodies = gpu_bodies(facts)
-    bounded = {n.items[1].path for n in facts.notes.get('operations', []) if n.items[0].text == 'bounded' if len(n.items) == 3}
+    bounded = bounded_lists(facts)
     lines = set()
     for path, typ in t.types.items():
         node = node_at(facts, path)

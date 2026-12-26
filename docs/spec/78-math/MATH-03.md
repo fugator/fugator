@@ -5,7 +5,7 @@ title: "Kein Operator scheitert"
 status: decided
 decisions:
   - "[[ADR-0107]]"
-implementation: "Kein Code dieses Kapitels lässt einen Ausdruck scheitern. Wo ein Ergebnis NaN oder Unendlich ist ([[MATH-15]], [[MATH-18]], [[MATH-19]]), ist es ein Wert, den das Modell nicht rechnet; dort hält es am Kasten `non-finite` in [[20-expressions]] an."
+implementation: "Kein Code dieses Kapitels lässt einen Ausdruck scheitern. Wo ein Ergebnis NaN oder Unendlich ist ([[MATH-15]], [[MATH-18]], [[MATH-19]]), ist es ein Wert wie jeder andere."
 ---
 # MATH-03 Kein Operator scheitert
 
@@ -27,8 +27,8 @@ Außerhalb seines Bereichs gibt `gradient-map` die letzte Farbe ([[MATH-48]]):
 (let [c (gradient-map 2.0 (rgb 0 0 0) (rgb 1 1 1))] [c.r c.g c.b c.a])
 ```
 
-Ein NaN ist ein Wert, kein Scheitern ([[MATH-15]]); das Modell rechnet es nicht:
+Ein NaN ist ein Wert, kein Scheitern ([[MATH-15]], [[NUM-23]]):
 
-```fuga clean open=non-finite
+```fuga clean value=NaN
 (asin 2.0)
 ```

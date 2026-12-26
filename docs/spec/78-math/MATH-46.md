@@ -32,7 +32,7 @@ Satz N41 zu P14 ([[ADR-0107]]): die Leuchtdichte linearer Farben mit den Primär
 
 ```python
 fixed_name('luma', (COLOR,), FLOAT)
-LUMA = tuple(float_result(w, 'luma') for w in (0.2126, 0.7152, 0.0722))
+LUMA = tuple(float_result(w) for w in (0.2126, 0.7152, 0.0722))
 
 
 @form('luma')

@@ -6,9 +6,9 @@
 unpacks it into a new folder with a space and an umlaut in its name and looks at five things: whether a licence stands
 there for each crate; whether each program asks only for libraries that a bare Windows has; whether both commands
 compute every program of the folder; whether the window opens as at a double click, shows a program, takes a fader, a
-saved file, F11 and a closed window; and whether one is told where there is no such file, and where there is no window.
-With --pictures it writes what the screen showed. With --defects it builds defects
-into the folder and fails unless each is noticed. The last line is `Result: ok` or `Result: failed`.
+node of the graph, a saved file, F11 and a closed window, and shows a film; and whether one is told where there is no
+such file, and where there is no window. With --pictures it writes what the screen showed. With --defects it builds
+defects into the folder and fails unless each is noticed. The last line is `Result: ok` or `Result: failed`.
 
 It takes the mouse and the screen for a minute, so it is made for a computer that nobody uses, such as those of GitHub.
 Python 3.11 or newer, standard library only.
@@ -165,9 +165,10 @@ class Window:
 
     def steps(self):
         return [('double click', self.opens), ('a program of the first page', self.chooses), ('close', self.closes),
-                ('a program that is given to it', self.is_given), ('a fader', self.moves), ('a saved file', self.saves),
-                ('F11', self.fills), ('close with a recording', self.closes), ('a file that is not there', self.says),
-                ('no window', self.fails)]
+                ('a program that is given to it', self.is_given), ('a fader', self.moves),
+                ('a node of the graph', self.puts), ('a saved file', self.saves), ('F11', self.fills),
+                ('close with a recording', self.closes), ('a film', self.plays),
+                ('a file that is not there', self.says), ('no window', self.fails)]
 
     def starts(self, *parameters):
         self.ends()
@@ -216,7 +217,8 @@ class Window:
     def runs(self):
         """Whether something moves where the picture is."""
         left, top, width, height = desktop.inside(self.window)
-        area = left + width // 4, top + height // 3, width // 4, height // 4
+        # In the upper part of the right half; the graph fills the left one.
+        area = left + width * 5 // 8, top + height // 5, width // 4, height // 4
         last, changes = desktop.Shot(*area), 0
 
         def moves():
@@ -226,7 +228,9 @@ class Window:
             changes += last.differs(now)
             last = now
             return changes >= 5
-        self.waits(moves, 'nothing moves in the picture')
+        # A picture of the film stands for two ticks, and the slower ones of the computers at GitHub, which have no
+        # graphics card, may need more than 20 seconds for so many.
+        self.waits(moves, 'nothing moves in the picture', 60)
 
     def opens(self):
         desktop.sized(*SCREEN)
@@ -264,13 +268,28 @@ class Window:
         def line_of_a_fader():
             lines = self.recorded()
             return next((line for line in lines if line.startswith(';; @') and len(line.split()) == 5), None)
-        for down in range(30, height // 2, 9):
+        # Below the picture, whose area ends at three fifths, and below the tabs there.
+        for down in range(height * 3 // 5 + 30, height - 40, 9):
             desktop.drag(left + width - 240, top + down, left + width - 110, top + down)
             if self.soon(line_of_a_fader):
                 break
         line = self.waits(line_of_a_fader, 'no line of a fader comes', 5)
         self.shot('3-fader')
         return f'it writes {line!r}'
+
+    def puts(self):
+        """Where one puts a node stands in a file beside the program."""
+        left, top, width, height = desktop.inside(self.window)
+        places = self.program.with_suffix('.layout.json')
+        # The graph fills the left half, below its tab. Beside a node the mouse drags all of it, and it goes on.
+        for down in range(60, height * 3 // 4, 14):
+            desktop.drag(left + width // 4, top + down, left + width // 4 + 70, top + down + 20)
+            if self.soon(places.exists):
+                break
+        self.waits(places.exists, 'no file with places comes', 5)
+        moved = self.waits(lambda: moved_in(places), 'no node has a place in it', 5)
+        self.shot('3-node')
+        return f'{places.name} keeps the place of {moved!r}'
 
     def recorded(self):
         text = self.record.read_text(encoding='utf-8') if self.record.exists() else ''
@@ -303,12 +322,30 @@ class Window:
         self.process = None
         return 'it ends with 0'
 
+    def plays(self):
+        film = self.folder / 'beispiele' / '6-film.fuga'
+        self.starts(film)
+        self.waits(lambda: self.title() == film.name, 'it does not open the program')
+        self.runs()
+        self.shot('6-film')
+        self.closes()
+        # The water moves also where the film stands still. Without it only the film does.
+        text = film.read_text(encoding='utf-8')
+        still = re.sub(r'(\(Control wasser +:default) \S+', r'\1 0.0', text)
+        holds(still != text, 'there is no water in the program')
+        film.write_text(still, encoding='utf-8')
+        self.starts(film)
+        self.runs()
+        self.closes()
+        film.write_text(text, encoding='utf-8')
+        return 'it runs, also without the water'
+
     def says(self):
         """No program, and nobody who reads standard error: the window has to say it, and to stay."""
         self.starts(self.folder / 'fehlt.fuga')
         self.waits(lambda: self.title() == 'Fugator', 'the first page does not come')
         time.sleep(1)
-        self.shot('6-not-there')
+        self.shot('7-not-there')
         self.closes()
         return 'the first page comes, and stays'
 
@@ -323,7 +360,7 @@ class Window:
             return next((of for of in new if 'fugator-window' in of.title), None)
         there = self.waits(editor, 'no editor opens')
         time.sleep(1)
-        self.shot('7-editor')
+        self.shot('8-editor')
         desktop.close(there)
         return f'the editor opens {there.title!r}'
 
@@ -331,6 +368,14 @@ class Window:
         if self.process is not None:
             desktop.end(self.process)
             self.process = None
+
+
+def moved_in(places):
+    """The first node that someone has moved, as the file calls it; none while another file takes its place."""
+    try:
+        return next(iter(json.loads(places.read_text(encoding='utf-8'))['moved']), None)
+    except (OSError, ValueError):
+        return None
 
 
 def defects(folder):
@@ -365,6 +410,15 @@ def defects(folder):
     window.program.write_text('(generate (rel 1.0) (fn [p] 0.5))', encoding='utf-8')
     window.opens()
     passed.append(notices('a picture that stands still', window.chooses))
+    window.ends()
+    film = folder / 'beispiele' / '6-film.fuga'
+    text = film.read_text(encoding='utf-8')
+    film.write_text(text.replace('(texture film t)', '(texture film (seconds 0.0))'), encoding='utf-8')
+    passed.append(notices('a film that stands still', window.plays))
+    window.ends()
+    film.write_text(text, encoding='utf-8')
+    film.with_suffix('.mp4').unlink()
+    passed.append(notices('a film that is not there', window.plays))
     window.ends()
     program = bytearray((folder / 'Fugator.exe').read_bytes())
     # What Windows opens for it stands in its head: 2 is a window, 3 a console.

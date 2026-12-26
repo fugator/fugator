@@ -1,0 +1,118 @@
+---
+type: rule
+id: FAIL-43
+title: "Der Ersatz einer Lampe scheitert nicht"
+status: proposed
+decisions:
+  - "[[ADR-0168]]"
+diagnostic: E-GERAET-02
+---
+# FAIL-43 Der Ersatz einer Lampe scheitert nicht
+
+> Kann in `x` eines `(value x)` ein Aufruf scheitern oder läuft dort einer im Kreis, und fängt es kein `try` oder `catch` darin, meldet der Prüfer `E-GERAET-02`.
+
+Antwort 3 auf [[NR-165]] ([[ADR-0168]]). `(value x)` ist, was eine Lampe leuchtet, wenn das Programm nicht mehr rechnet ([[FALLBACK-11]]). Der Ersatz für den Notfall soll nicht selbst einen brauchen, und so fällt es vor der Show auf. Ob ein Aufruf scheitern kann, sagt [[FAIL-34]]; einer, der im Kreis läuft, kann die Grenze der Tiefe erreichen ([[PURE-29]]).
+
+Eine Nebelmaschine soll nach zwei Sekunden auf einen Wert aus einer Liste gehen, und die Liste hat ihn nicht:
+
+```fuga finding=E-GERAET-02@2
+(DmxOut buehne :universe 0 :in [(nebel Float :at 40
+  :fallback [:hold 2.0 (value (at! [1.0] 3))])])
+```
+
+Mit einem `try` steht fest, was sie tut:
+
+```fuga clean
+(DmxOut buehne :universe 0 :in [(nebel Float :at 40
+  :fallback [:hold 2.0 (value (try (at! [1.0] 3) :else 0.0))])])
+```
+
+Es zählt auch, was ein eigener Operator ruft:
+
+```fuga finding=E-GERAET-02@3
+(defop erster [(xs (List Float))] -> Float (first! xs))
+(DmxOut buehne :universe 0 :in [(nebel Float :at 40
+  :fallback [(value (erster [0.5]))])])
+```
+
+```fuga clean
+(defop erster [(xs (List Float))] -> Float (try (first! xs) :else 0.0))
+(DmxOut buehne :universe 0 :in [(nebel Float :at 40
+  :fallback [(value (erster [0.5]))])])
+```
+
+Ob ein Kreis endet, weiß der Prüfer nicht. Er meldet ihn auch dort, wo er hier enden würde:
+
+```fuga finding=E-GERAET-02@4
+(defop halb [(n Int)] -> Float (if (< n 1) 1.0 (* 0.5 (halb (- n 1)))))
+(defop viertel [] -> Float (halb 2))
+(DmxOut buehne :universe 0 :in [(nebel Float :at 40
+  :fallback [(value (viertel))])])
+```
+
+```fuga clean
+(defop halb [(n Int)] -> Float (if (< n 1) 1.0 (* 0.5 (halb (- n 1)))))
+(DmxOut buehne :universe 0 :in [(nebel Float :at 40
+  :fallback [(value (try (halb 2) :else 0.0))])])
+```
+
+Auch der Kreis selbst kann es fangen:
+
+```fuga clean
+(defop halb [(n Int)] -> Float (if (< n 1) 1.0 (* 0.5 (try (halb (- n 1)) :else 0.0))))
+(DmxOut buehne :universe 0 :in [(nebel Float :at 40
+  :fallback [(value (halb 2))])])
+```
+
+Läuft er durch eine Methode, ist es dasselbe. `teile` ruft hier `halb`, und `halb` ruft `teile`:
+
+```fuga finding=E-GERAET-02@5
+(definterface Teil [t] (teile [(x t)] -> Float))
+(defop halb [(n Int)] -> Float (if (< n 1) 1.0 (* 0.5 (teile (- n 1)))))
+(instance Teil Int (teile [x] (halb x)))
+(DmxOut buehne :universe 0 :in [(nebel Float :at 40
+  :fallback [(value (teile 2))])])
+```
+
+Ruft eine Methode die gleichnamige für einen anderen Typ, ist das kein Kreis:
+
+```fuga clean
+(definterface Teil [t] (teile [(x t)] -> Float))
+(instance Teil Float (teile [x] (* 0.5 x)))
+(instance Teil Int (teile [x] (teile (float x))))
+(DmxOut buehne :universe 0 :in [(nebel Float :at 40
+  :fallback [(value (teile 2))])])
+```
+
+Ein Ersatz, der einfach rechnet, bleibt richtig, und was anderswo im Programm scheitern kann, zählt nicht:
+
+```fuga clean
+(defop halb [(x Float)] -> Float (* 0.5 x))
+(DmxOut buehne :universe 0 :in [(nebel Float :at 40
+  :fallback [(value (halb 0.5))])])
+(at! [1.0] 0)
+```
+
+## Modell
+
+```python
+def reached(path, facts):
+    """The bodies of the defops and methods that what stands in this part of the program leads to, where no catch lies between."""
+    found, todo = [], [path]
+    for part in todo:                                     # it grows
+        new = [f.path for u in facts.uses if lies_in(u.path, part) and not caught(u.path, part, facts) for f in led_to(u, facts) if f.path not in found]
+        found += new
+        todo += new
+    return found
+
+
+@rule('FAIL-43')
+def fallback_fails(facts):
+    """What a lamp falls back to (NEEDED in 20-expressions; 86-devices puts it there)."""
+    found = failing(facts)
+    for x, what in (needed for needs in NEEDED for needed in needs(facts)):
+        why = [reason for q, (call, reason) in found.items() if lies_in(q, x.path) and not caught(q, x.path, facts)]
+        why += ['ein Kreis von Aufrufen' for part in reached(x.path, facts) if part in reached(part, facts)]
+        if why:
+            yield Finding('E-GERAET-02', x.line, f'{what}, kann selbst scheitern: {why[0]}')
+```

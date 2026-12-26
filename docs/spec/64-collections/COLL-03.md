@@ -6,6 +6,7 @@ status: decided
 diagnostic: E-TYP-06
 decisions:
   - "[[ADR-0052]]"
+  - "[[ADR-0161]]"
 ---
 # COLL-03 Der Code für eine Sammlung statt eines Elements
 

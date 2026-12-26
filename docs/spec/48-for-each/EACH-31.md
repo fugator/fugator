@@ -181,9 +181,9 @@ Ebenso ein `prev` außerhalb des Körpers:
   (for-each [x (port takt e)] (* x n)))
 ```
 
-Ob der Satz auch ein `prev` im Körper auf einen Namen von außerhalb meint, das dort keinen Zustand anlegt, ist offen ([[NR-201]]).
+Ein `prev` im Körper auf einen Namen von außerhalb legt dort keinen Zustand an und ist erlaubt ([[EACH-41]]).
 
-Über einem Loch hält das Modell nicht an: Es sagt nicht, ob es Events sind, und das ist kein Fehler ([[TYPE-07]]):
+Über einem Loch hält das Modell nicht an: Es sagt nicht, ob es Events sind, und das ist kein Fehler ([[TYPE-35]]):
 
 ```fuga clean value=_ unfinished=1
 (for-each [x _] (entered?))

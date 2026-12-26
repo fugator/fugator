@@ -67,23 +67,18 @@ impl Gpu {
     /// The GPU of this computer that a program computes on: a graphics card, else the graphics of the
     /// processor, and one made of software only where no other gives a device; or why there is none. It
     /// tells of each GPU that it passes over, as that one gives no device, by its name and the reason.
-    pub fn best(mut passed_over: impl FnMut(&str)) -> Result<Gpu, String> {
-        let adapters = best_first(adapters(), |adapter| adapter.get_info().device_type);
-        for adapter in &adapters {
-            match Gpu::on(adapter) {
-                Ok(gpu) => return Ok(gpu),
-                Err(Error::NoDevice(reason)) => {
-                    passed_over(&format!("{}: {reason}", adapter.get_info().name));
-                }
-                Err(Error::TooLarge | Error::Lost(_)) => {
-                    unreachable!("nothing was computed yet")
-                }
-            }
-        }
-        Err(match adapters.is_empty() {
-            true => "wgpu finds no GPU on this computer".to_string(),
-            false => "no GPU of this computer gives a device".to_string(),
-        })
+    pub fn best(passed_over: impl FnMut(&str)) -> Result<Gpu, String> {
+        let adapters = adapters();
+        let why = match adapters.is_empty() {
+            true => "wgpu finds no GPU on this computer",
+            false => "no GPU of this computer gives a device",
+        };
+        let on = |adapter: &wgpu::Adapter| match Gpu::on(adapter) {
+            Ok(gpu) => Ok(gpu),
+            Err(Error::NoDevice(reason)) => Err(reason),
+            Err(Error::TooLarge | Error::Lost(_)) => unreachable!("nothing was computed yet"),
+        };
+        first(adapters, on, passed_over).ok_or_else(|| why.to_string())
     }
 
     fn on(adapter: &wgpu::Adapter) -> Result<Gpu, Error> {
@@ -486,7 +481,26 @@ fn adapters() -> Vec<wgpu::Adapter> {
     wait(instance.enumerate_adapters(wgpu::Backends::PRIMARY))
 }
 
-/// The GPUs in the order in which [`Gpu::best`] tries them.
+/// What the first of these GPUs gives that gives something: a graphics card is tried before the graphics of the
+/// processor, and one made of software last. It tells of each that it passes over, by its name and the reason; the
+/// backend stands with the name, as one card can be there for each.
+pub fn first<T>(
+    gpus: Vec<wgpu::Adapter>,
+    mut on: impl FnMut(&wgpu::Adapter) -> Result<T, String>,
+    mut passed_over: impl FnMut(&str),
+) -> Option<T> {
+    let gpus = best_first(gpus, |gpu| gpu.get_info().device_type);
+    gpus.iter().find_map(|gpu| match on(gpu) {
+        Ok(of) => Some(of),
+        Err(reason) => {
+            let wgpu::AdapterInfo { name, backend, .. } = gpu.get_info();
+            passed_over(&format!("{name} ({backend}): {reason}"));
+            None
+        }
+    })
+}
+
+/// The GPUs in the order in which [`first`] tries them.
 fn best_first<T>(mut gpus: Vec<T>, kind: impl Fn(&T) -> wgpu::DeviceType) -> Vec<T> {
     gpus.sort_by_key(|gpu| match kind(gpu) {
         wgpu::DeviceType::DiscreteGpu => 0,
@@ -523,6 +537,28 @@ fn software_is_tried_last() {
     let kinds = vec![Cpu, Other, VirtualGpu, IntegratedGpu, DiscreteGpu];
     let kinds = best_first(kinds, |&kind| kind);
     assert_eq!((kinds[0], kinds[4]), (DiscreteGpu, Cpu));
+}
+
+/// A GPU that gives nothing is told and passed over, and after one that gives something none is tried.
+#[test]
+fn the_next_gpu_takes_the_place_of_one_that_gives_nothing() {
+    let gpu = adapters()
+        .pop()
+        .expect("this computer has a GPU, if only one made of software");
+    let gpus = vec![gpu.clone(), gpu.clone(), gpu.clone()];
+    let (mut tried, mut passed_over) = (0, Vec::new());
+    let on = |_: &wgpu::Adapter| {
+        tried += 1;
+        match tried {
+            2 => Ok(tried),
+            _ => Err("no".to_string()),
+        }
+    };
+    let given = first(gpus, on, |of| passed_over.push(of.to_string()));
+    let told = format!("{} ({}): no", gpu.get_info().name, gpu.get_info().backend);
+    assert_eq!((given, tried, passed_over), (Some(2), 2, vec![told]));
+    let none = |_: &wgpu::Adapter| Err::<(), _>("no".to_string());
+    assert_eq!(first(vec![gpu], none, |_| {}), None);
 }
 
 /// GPU-09: where the card has no more memory for the rasters that a program keeps, it stops with a reason.

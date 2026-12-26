@@ -31,9 +31,9 @@ Ein Programm, das malt, lässt den Punkt dann weg, wie einen, der die Ebene nich
   (_ 0.0))
 ```
 
-Der Punkt und die Pose werden auch dann gerechnet; hier hält das Modell an `/` an (Kasten `non-finite` in [[20-expressions]]):
+Auch eine Pose, deren Zahlen nicht endlich sind, ändert daran nichts:
 
-```fuga clean open=non-finite
+```fuga clean value=(None)
 (project (vec2 0.5 0.25) (pose :rot (turn (vec3 0.0 1.0 0.0) (/ 1.0 0.0))) :camera (camera :eye (vec3 0.0 0.0 8.0) :target (vec3 0.0 0.0 8.0) :up (vec3 0.0 1.0 0.0) :fov 14.25))
 ```
 

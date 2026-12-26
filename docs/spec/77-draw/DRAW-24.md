@@ -24,7 +24,7 @@ Ein Record aus Rastern ([[DRAW-38]]) mit einem Feld aus `Float`, einem aus `Bool
 ... (defrecord Probe (hell Float) (da Bool) (art Art))
 ... (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :blend :replace
 ...   :fragment (fn [f i] (Probe :hell 1.0 :da true :art (Voll))))''', 2, 2)
-'(:hell 2x2[1.0;0.375|0.375;0.0] :da 2x2[true;false|false;false] :art 2x2[(Voll);(Leer)|(Leer);(Leer)])'
+'2x2[(Probe :hell 1.0 :da true :art (Voll));(Probe :hell 0.375 :da false :art (Leer))|(Probe :hell 0.375 :da false :art (Leer));(Probe :hell 0.0 :da false :art (Leer))]'
 ```
 
 ## Modell

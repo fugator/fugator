@@ -55,13 +55,14 @@ Was eine Deklaration an einem solchen Blatt liest, sagt ihr Kapitel, wenn sie in
 (Rule :days [:sat :sun] :from 10:00 :to 18:00 :value :open)
 ```
 
-Auch geschachtelt, wie ein `Key` in der `Timeline` aus `korpus/10-video`:
+Auch geschachtelt, wie dort in ihrem `Schedule`:
 
 ```fuga clean open=library
-(Timeline stueck
-  (Track title-opacity
-    (Key 00:00:10:00 0.0)))
+(Schedule Betrieb
+  (Rule :days [:sat :sun] :from 10:00 :to 18:00 :value :open))
 ```
+
+Eine `Timeline` kennt das Modell, und an der Stelle einer Zeit liest sie `m:ss` ([[LINE-03]], [[LINE-04]]).
 
 Eine Deklaration `Control` kennt das Modell ([[61-ports]]), aber ihr Kapitel sagt nicht, ob sie an `:default` ein solches Blatt liest. Bis es das sagt, hält das Modell dort an wie an jeder Deklaration (Kasten `library`):
 

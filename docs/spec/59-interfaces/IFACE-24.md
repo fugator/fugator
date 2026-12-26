@@ -48,11 +48,11 @@ Von selbst hat ein Enum kein `Ord`:
 ## Modell
 
 ```python
-def case_less(a, b):
+def payload_in_order(a, b):
     if isinstance(a, Case) and isinstance(b, Case) and a.name in NUMBERS and b.name in NUMBERS:
-        return first_differing(a.payload, b.payload) if a.name == b.name else NUMBERS[a.name] < NUMBERS[b.name]
+        return (a.payload, b.payload) if a.name == b.name else ([NUMBERS[a.name]], [NUMBERS[b.name]])
     return None
 
 
-LESS.append(case_less)
+IN_THEIR_ORDER.append(payload_in_order)
 ```

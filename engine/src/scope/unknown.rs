@@ -8,12 +8,13 @@
 //! At a part that Fuga has and the engine lacks, the engine stops (`part.rs`): what the checker says around
 //! it depends on what the part means.
 
+use std::collections::HashSet;
+use std::ops::Range;
+
 use super::{CORE_FORMS, Context, Hole, Role, Step, Walk, rates};
-use crate::civil::{self, Dated};
+use crate::civil::Dated;
 use crate::effect::SIGNATURES;
-use crate::leaf::{self, Kind as Leaf};
-use crate::library::{Generic, Head};
-use crate::module::{self, Why};
+use crate::module;
 use crate::part;
 use crate::read::Tree;
 use crate::stateful::Stateful;
@@ -34,27 +35,61 @@ impl Walk<'_, '_> {
         self.apart_in(node, &parts);
     }
 
+    /// A definition of which the checker looks at nothing (FIND-10): what a name in it means that the definition gives
+    /// itself, its own or that of a parameter or of a field, stands nowhere else.
+    pub(super) fn unread_definition(&mut self, node: usize) {
+        let children = self.tree.children(node);
+        let mut own: HashSet<&str> = children
+            .get(1)
+            .and_then(|&name| self.leaf(name))
+            .into_iter()
+            .collect();
+        let is_an_operator = self.tree.head(node) == Some("defop");
+        for &child in children {
+            let entries = match self.square(child) {
+                Some(entries) => entries,
+                None if is_an_operator || self.leaf(child).is_some() => continue,
+                None => &[child][..],
+            };
+            let first = |&entry: &usize| (entry..self.out.ends[entry]).find_map(|k| self.leaf(k));
+            own.extend(entries.iter().filter_map(first));
+        }
+        self.apart_beside(node, &[], &own);
+    }
+
     /// The same with a context for each of the parts.
     pub(super) fn apart_in(&mut self, node: usize, parts: &[(usize, Context)]) {
+        self.apart_beside(node, parts, &HashSet::new());
+    }
+
+    fn apart_beside(&mut self, node: usize, parts: &[(usize, Context)], own: &HashSet<&str>) {
         self.out.roles[node] = Role::Apart(parts.iter().map(|of| of.0).collect());
         let mut at = node;
+        let mut has_a_hole = false;
         for &(part, _) in parts {
-            self.may_be_fixed_in(at..part);
+            has_a_hole |= self.may_be_fixed_in(at..part, own);
             at = self.out.ends[part];
         }
-        self.may_be_fixed_in(at..self.out.ends[node]);
+        has_a_hole |= self.may_be_fixed_in(at..self.out.ends[node], own);
+        if has_a_hole {
+            self.under_a_hole(node);
+        }
         self.steps.push(Step::Leave(node));
         for &(part, context) in parts.iter().rev() {
             self.steps.push(Step::Enter(part, context));
         }
     }
 
-    fn may_be_fixed_in(&mut self, nodes: std::ops::Range<usize>) {
+    /// Notes the names that stand there; whether a `_` does.
+    fn may_be_fixed_in(&mut self, nodes: Range<usize>, own: &HashSet<&str>) -> bool {
+        let mut has_a_hole = false;
         for node in nodes {
             if self.leaf(node).is_some() {
-                self.may_be_fixed(node);
+                self.may_be_fixed(node, own);
+                has_a_hole |= self.is_a_hole(node);
             }
         }
+        has_a_hole
     }
 
     /// A form that the model does not know (ADR-0010).
@@ -63,31 +98,98 @@ impl Walk<'_, '_> {
         self.apart(node, &[], Context::default());
     }
 
+    /// The same, and a value of any type may come of it. What stands in it says nothing of the type of a name.
+    pub(super) fn nobody_knows_its_type(&mut self, node: usize, reason: &'static str) {
+        self.open_at(node, reason);
+        self.out.roles[node] = Role::Apart(Vec::new());
+        self.out.of_any_type.insert(node);
+    }
+
     /// A form of the language that the engine lacks.
     pub(super) fn is_lacking(&mut self, node: usize, part: &'static str) {
         self.unstated_at(node, part);
         self.apart(node, &[], Context::default());
     }
 
-    /// Whether a `_` stands anywhere in this part of the program.
+    /// Whether a hole stands in this part of a declaration, as [`Walk::holes_in_declarations`] finds it: then nothing in
+    /// it is wrong yet.
     pub(super) fn holds_a_hole(&self, node: usize) -> bool {
-        (node..self.tree.end(node)).any(|k| self.is_a_hole(k))
+        self.is_a_hole(node) || self.holes_beside(vec![node]).next().is_some()
+    }
+
+    /// The holes among these parts of a declaration and in the parts of these. A `_` that binds nothing stands only in a
+    /// core form.
+    fn holes_beside(&self, mut todo: Vec<usize>) -> impl Iterator<Item = usize> {
+        std::iter::from_fn(move || {
+            while let Some(node) = todo.pop() {
+                let parts = self.tree.children(node);
+                let head = parts.first().and_then(|&head| self.leaf(head));
+                if !head.is_some_and(|head| CORE_FORMS.contains(&head)) {
+                    todo.extend(parts);
+                }
+                if self.is_a_hole(node) {
+                    return Some(node);
+                }
+            }
+            None
+        })
     }
 
     pub(super) fn is_a_hole(&self, node: usize) -> bool {
-        let text = self.leaf(node);
-        text.is_some_and(|text| leaf::kind(text) == Leaf::Blank)
+        self.tree.is_blank(node)
     }
 
-    /// The holes in the fields, the entries and the lists of a declaration, where no expression stands that the walk
-    /// read. A `_` that binds nothing stands only in a core form.
+    /// Whether this hole stands where a call wants something written in the text, a number, a string, a type or a word
+    /// (HOLE-05): what comes there is no effect (FIND-17).
+    pub(super) fn is_unwritten(&self, hole: usize) -> bool {
+        let Some(call) = self.tree.parent(hole) else {
+            return false;
+        };
+        let parts = self.tree.children(call);
+        let at = parts.iter().position(|&part| part == hole);
+        let at = at.expect("it stands in its form");
+        let is_behind = |word: &str| at > 0 && self.leaf(parts[at - 1]) == Some(word);
+        match self.tree.head(call) {
+            Some("pool") => at == 1 || is_behind(":domain") || is_behind(":overflow"),
+            Some("format" | "every") => at == 1,
+            Some("pulse-every") => at == 1 || is_behind(":phase"),
+            Some("format-time") => at == 2,
+            Some("readback") => is_behind(":delay"),
+            Some("history") => is_behind(":depth"),
+            Some("port" | "control") => is_behind(":read"),
+            Some("at" | "texel") => is_behind(":edge"),
+            Some("sample") => is_behind(":edge") || is_behind(":filter"),
+            Some("delay") => {
+                let is_most = |&part: &usize| self.leaf(part) == Some(":max");
+                is_behind(":max") || at == 2 && !parts.iter().any(is_most)
+            }
+            _ => false,
+        }
+    }
+
+    /// The holes in a declaration: those in its expressions that the walk read, and those in its fields, its entries
+    /// and its lists. A `_` that binds nothing stands only in a core form.
     pub(super) fn holes_in_declarations(&mut self) {
         let tree = self.tree;
+        for blank in self.out.blanks.clone() {
+            if self.in_a_declaration(blank) {
+                self.open_at(blank, part::HOLES);
+            }
+        }
         for &top in tree.tops() {
             if !declares(tree, top) || matches!(self.out.roles[top], Role::Apart(_)) {
                 continue;
             }
             let mut todo = tree.children(top)[1..].to_vec();
+            // An entry is no expression, also where its name is that of a form.
+            let mut devices = self.out.outside.sources.devices.iter();
+            let device = devices.find(|of| of.node == top);
+            let entries = device.and_then(|of| of.entries.as_ref()).into_iter();
+            todo.extend(
+                entries
+                    .flatten()
+                    .flat_map(|of| &tree.children(of.node)[1..]),
+            );
             while let Some(node) = todo.pop() {
                 if !matches!(self.out.roles[node], Role::Other) {
                     continue;
@@ -109,6 +211,11 @@ impl Walk<'_, '_> {
     /// A leaf, or a declaration, of which nobody knows what it gives.
     pub(super) fn hole(&mut self, node: usize, reason: &'static str) {
         self.open_at(node, reason);
+        self.no_value(node);
+    }
+
+    /// Nothing gives a value here.
+    pub(super) fn no_value(&mut self, node: usize) {
         self.out.roles[node] = Role::Hole {
             args: Vec::new(),
             of: Hole::Anything,
@@ -120,14 +227,9 @@ impl Walk<'_, '_> {
     /// the head of this call.
     pub(super) fn unknown_name(&mut self, node: usize, name: &str) {
         let part = part::of_head(name);
-        let word = self.tree.call_of(node).map_or(node, |call| call[0]);
-        let unseen = self.tree.nodes()[word].unseen();
-        if unseen.is_some_and(|unseen| unseen.why == Why::Head) {
-            self.unstated_at(node, part::FAULT);
-        }
-        // What a function that the engine calls is as a value, no rule says, as of one it does not know.
-        let is_called = name == "is" || Head::of(name).is_some() || Generic::of(name).is_some();
-        if part != part::UNKNOWN && !is_called {
+        // The engine has what the library brings. What such a name is as a value or as a declaration, no rule says, as
+        // of one that nobody knows.
+        if !matches!(part, part::UNKNOWN | part::LIBRARY) {
             return self.is_lacking(node, part);
         }
         let is_known = |name: &str| {
@@ -156,6 +258,7 @@ impl Walk<'_, '_> {
         match head {
             _ if super::source::is_source(head) => self.source_form(node, children, context),
             "Stored" => self.stored_form(node, children, context),
+            "Timeline" => self.timeline_form(node, context),
             // What it saves there, no rule says (TICK-05), and so neither in which ticks that is another value.
             "Save" if children.len() == 3 => {
                 let inside = children[2]..self.out.ends[children[2]];
@@ -168,9 +271,13 @@ impl Walk<'_, '_> {
                 self.hole(node, part::LIBRARY);
             }
             "Save" => self.nobody_knows(node, SIGNATURES),
-            // What the declaration of a case means, no rule says (REC-15).
-            "Some" | "None" => self.nobody_knows(node, part::LIBRARY),
-            _ if civil::weekday(head).is_some() => self.nobody_knows(node, part::LIBRARY),
+            // What the declaration of a case means, no rule says (REC-15), nor what that of a record of the library does.
+            "Some" | "None" | "Ok" | "Err" | "Error" => self.nobody_knows(node, part::LIBRARY),
+            _ if self.case_of_the_library(head).is_some()
+                || self.record_of_the_library(head).is_some() =>
+            {
+                self.nobody_knows(node, part::LIBRARY);
+            }
             _ => match part::of_declaration(head) {
                 Some(part) => self.is_lacking(node, part),
                 None => self.unknown_name(node, head),

@@ -141,15 +141,24 @@ Die Zeit ist eine Zahl in Sekunden, keine Dauer, und sie ist Pflicht:
 (smooth (generate (rel 1.0) (fn [p] p.px.x)) 0.5)
 ```
 
+Ist das Ergebnis der vorigen Aktivierung keine endliche Zahl, ist y das letzte, das es war ([[STATE-43]]); ein NaN im zweiten Tick bleibt also nicht hängen:
+
+```fuga clean value=1.0,NaN,1.0,1.0
+(let [t (+ (prev t 0) 1)
+      x (if (= t 2) (/ 0.0 0.0) 1.0)]
+  (smooth x 0.1))
+```
+
 ## Modell
 
 Der Typ entscheidet, wie gemischt wird, und welche Instanz das Programm schreibt, steht in `env`; darum bekommt ein Schritt, dessen Signatur ein Interface verlangt, auch `env` (`state_operator` in [[83-state-operators]]).
 
 ```python
 def covered(dt, t):
-    """How much of the way smooth covers in this time, each step a Float: exp as in MATH-12."""
+    """How much of the way smooth covers in this time, each step a Float: exp as in MATH-12; with a t so small that x is
+    -inf the whole of it (MATH-52)."""
     x = apply_operator('/', [apply_operator('-', [seconds(dt)]), t])
-    return apply_operator('-', [1.0, exactly_rounded('exp', lambda one: e_to(fixed(x, one), one))])
+    return 1.0 if x == -math.inf else apply_operator('-', [1.0, exactly_rounded(lambda one: e_to(fixed(x, one), one))])
 
 
 MIXING.append('smooth')
@@ -157,9 +166,9 @@ MIXING.append('smooth')
 
 @state_operator(Signature('smooth', [Con('t'), FLOAT], {}, Con('t'), {'t': Con('t')}, [('Lerp', 't')]), 'hält das vorige Ergebnis')
 def step_smooth(before, node, run, x, t, env):
-    values = [x, x, 1.0]                                           # STATE-25, STATE-26
-    if before is not None and t > 0.0:
-        values = [before[0], x, covered(tick_dt(node.path, run), t)]
+    values, (last,) = [x, x, 1.0], before or (None,)                # STATE-25, STATE-26
+    if not nothing_held(last) and t > 0.0:                    # a t that is NaN counts as 0.0 (STATE-42)
+        values = [from_cell(refilled(last, lambda: x, run)), x, covered(tick_dt(node.path, run), t)]
 
     def step(typ, values):
         if same_bits(*values[:2]):                                 # STATE-27
@@ -167,5 +176,5 @@ def step_smooth(before, node, run, x, t, env):
         made = interpolated(typ, *values, node, env, run)
         return over_texels([*values[:2], made], lambda v: v[1] if same_bits(*v[:2]) else v[2], 'smooth')    # STATE-27 at an own instance for a raster
     result = mixed(values, step, node, env, run, 'smooth')
-    return result, (result,)
+    return result, (into_cell(result, last, run),)
 ```

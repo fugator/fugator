@@ -38,16 +38,25 @@ Sagt eine andere Stelle, was für ein Fehler es ist, gilt die:
 (match (if true (Ok 1) (Err (KeinNetz))) ((Ok v) v) ((Err (KeinNetz)) 0))
 ```
 
+Ein Loch daneben kann es noch sagen ([[TYPE-35]]), hier mit `(Err (KeinNetz))`:
+
+```fuga clean value=1 unfinished=3
+(defenum Grund (KeinNetz))
+(let [r (if false (Ok 1) (Err (KeinNetz)))
+      n (prev r (if true (Ok 1) _))]
+  1)
+```
+
 ## Modell
 
 ```python
-def errors_left_open(t, types, waits):
+def errors_left_open(t, types, waits, free):
     """What nothing has fixed as the type of the error of a Result in these types is Error."""
     todo = [resolved(typ) for typ in types]
     while todo:
         typ = todo.pop()
         if isinstance(typ, Con):
-            if of_result(typ, t) and plain(resolved(typ.args[1])):
+            if of_result(typ, t) and plain(resolved(typ.args[1])) and resolved(typ.args[1]) not in free:
                 unify(typ.args[1], ERROR, t.trail)
             todo += [resolved(a) for a in typ.args]
 

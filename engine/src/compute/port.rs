@@ -6,13 +6,20 @@ use super::instances::TOP;
 use super::kernel::{At, Builder, NO_KERNEL};
 use super::outside::Type;
 use super::{Task, Walk};
-use crate::Value;
-use crate::column::{Column, Data};
-use crate::port::Read;
+use crate::carried;
+use crate::column::{Column, Data, Mask};
+use crate::device::Before;
+use crate::effect::SIGNATURES;
+use crate::port::{Owner, Read};
+use crate::row::Row;
 use crate::scope::Status;
+use crate::{Events, Value};
 
 /// The reason to stop where a tick reads more events than an `Int` counts.
 const MANY_EVENTS: &str = "more events than an Int counts";
+/// How many elements of a column take about as much memory as a number in an event does, which is a value of its own
+/// and has its place beside it.
+const AN_EVENT: usize = 16;
 
 /// A reader in a kernel for which there is no value. The kernel computes it for every texel, also where
 /// none of them needs it, and there the CPU would not stop.
@@ -32,6 +39,26 @@ impl Walk<'_, '_, '_> {
         self.turn.status(self.tree, self.scoped, of, status)
     }
 
+    /// What the tick reads from a port, none where that is the start value.
+    pub(super) fn read_from(
+        &self,
+        read: &Read,
+        active: &[bool],
+    ) -> Result<Option<Column>, &'static str> {
+        let there = self.turn.read(self.tree, self.scoped, read, active)?;
+        let of = &self.scoped.outside.outputs[read.output.expect("the checker saw the output")];
+        match (&of.before, of.owner) {
+            (Some(Before::NoPicture(size)), Owner::Device(device))
+                if there.is_none() && read.init.is_none() =>
+            {
+                let raster = self.no_picture(device, *size)?;
+                let rasters = Data::Raster(vec![raster; active.len()]);
+                Ok(Some(Column::new(rasters, active.to_vec())))
+            }
+            _ => Ok(there),
+        }
+    }
+
     /// Looks what the tick reads.
     pub(super) fn begin_read(
         &mut self,
@@ -40,7 +67,7 @@ impl Walk<'_, '_, '_> {
         active: &[bool],
     ) -> Result<bool, &'static str> {
         let read = &self.scoped.outside.reads[read];
-        let read = self.turn.read(self.tree, self.scoped, read, active)?;
+        let read = self.read_from(read, active)?;
         match (self.read.get_mut(&at), read) {
             (Some(held), Some(more)) => Column::keep(held, more),
             (Some(_), None) => {}
@@ -52,7 +79,7 @@ impl Walk<'_, '_, '_> {
     }
 
     /// The start value, where the tick reads that.
-    pub(super) fn needs_of_read(&self, at: Key, read: usize, active: &[bool]) -> Vec<Task> {
+    pub(super) fn needs_of_read(&self, at: Key, read: usize, active: &Mask) -> Vec<Task> {
         if self.read[&at].is_some() {
             return Vec::new();
         }
@@ -72,7 +99,7 @@ impl Walk<'_, '_, '_> {
         &mut self,
         at: Key,
         read: usize,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let (instance, id) = at;
         let read = &self.scoped.outside.reads[read];
@@ -93,19 +120,54 @@ impl Walk<'_, '_, '_> {
         };
         // The cell of an input runs in every tick (PREV-03).
         if let Some(name) = self.scoped.cell_of(id).filter(|_| read.is_input) {
-            self.written.push(((instance, name), value.clone()));
+            self.write((instance, name), value.clone());
         }
         Ok(value)
     }
 
     /// `(fired? t)`: whether the tick reads an event of the trigger (SRC-20).
-    pub(super) fn compute_fired(&self, at: Key, active: Vec<bool>) -> Column {
+    pub(super) fn compute_fired(&self, at: Key, active: Mask) -> Column {
         let Some(Data::Events(events)) = self.read[&at].as_ref().map(|read| &read.data) else {
             unreachable!("a trigger gives events")
         };
-        let fired = events.iter().map(|events| !events.is_empty()).collect();
-        Column::new(Data::Bool(fired), active)
+        let fired = events.iter().map(|events| !events.values.is_empty());
+        Column::new(Data::Bool(fired.collect()), active)
     }
+
+    /// `(merge a b)`: the events of all arguments in the order of their messages (EACH-33).
+    pub(super) fn compute_merge(
+        &mut self,
+        instance: usize,
+        args: &[usize],
+        active: Mask,
+    ) -> Result<Column, &'static str> {
+        let mut size = 0;
+        for &arg in args {
+            let Data::Events(events) = &self.computed((instance, arg)).data else {
+                return Err(SIGNATURES);
+            };
+            let lanes = events.iter().zip(&*active).filter(|&(_, &active)| active);
+            let values = lanes.flat_map(|(events, _)| &events.values);
+            size += values.map(carried::size).sum::<usize>();
+        }
+        self.more_elements(size)?;
+        let lanes = active.iter().enumerate().map(|(lane, &active)| {
+            let args = args.iter().filter(|_| active);
+            merged(args.map(|&arg| (&self.computed((instance, arg)).data, lane)))
+        });
+        let events = lanes.collect::<Result<_, _>>()?;
+        Ok(Column::new(Data::Events(events), active))
+    }
+}
+
+/// These values of the arguments of a `merge` in one place, one behind the other as EACH-33 says. What an argument
+/// gives that is no events, the model does not say.
+fn merged<'d>(args: impl Iterator<Item = (&'d Data, usize)>) -> Result<Events, &'static str> {
+    let events = args.map(|(data, lane)| match data {
+        Data::Events(events) => Ok(&events[lane]),
+        _ => Err(SIGNATURES),
+    });
+    Ok(Events::merged(&events.collect::<Result<Vec<_>, _>>()?))
 }
 
 /// The reason to stop at the first of these readers that a texel needs, by what the kernel says of the ones
@@ -120,9 +182,9 @@ pub(super) fn without_a_value(readers: &[Reader], needed: &[bool]) -> Option<&'s
 }
 
 /// How many events each lane has.
-pub(super) fn count(events: &[Vec<Value>]) -> Result<Data, &'static str> {
-    let count = |events: &Vec<Value>| i32::try_from(events.len()).ok();
-    let counts = events.iter().map(count).collect::<Option<Vec<i32>>>();
+pub(super) fn count(events: &[Events]) -> Result<Data, &'static str> {
+    let count = |events: &Events| i32::try_from(events.values.len()).ok();
+    let counts = events.iter().map(count).collect::<Option<Row<i32>>>();
     Ok(Data::Int(counts.ok_or(MANY_EVENTS)?))
 }
 
@@ -131,8 +193,7 @@ pub(super) fn count(events: &[Vec<Value>]) -> Result<Data, &'static str> {
 impl Builder<'_, '_, '_, '_> {
     /// What the tick reads there; none where that is the start value.
     fn message(&self, read: &Read) -> Result<Option<Data>, &'static str> {
-        let walk = self.walk;
-        let read = walk.turn.read(walk.tree, walk.scoped, read, &[true])?;
+        let read = self.walk.read_from(read, &[true])?;
         Ok(read.map(|column| column.data))
     }
 
@@ -214,7 +275,7 @@ impl Builder<'_, '_, '_, '_> {
     /// Any value that this reader can give, as a column of one lane; none where nobody knows its type.
     fn any_at(&mut self, node: usize, read: &Read) -> Result<Option<Data>, &'static str> {
         match self.type_of(node) {
-            _ if read.events => Ok(Some(Data::Events(vec![Vec::new()]))),
+            _ if read.events => Ok(Some(Data::Events(vec![Events::default()]))),
             Type::Of(of) => self.anything(of, 0),
             _ => Ok(None),
         }
@@ -226,7 +287,20 @@ impl Builder<'_, '_, '_, '_> {
             let Data::Events(events) = args[0] else {
                 unreachable!("a trigger gives events")
             };
-            Ok(Data::Bool(vec![!events[0].is_empty()]))
+            Ok(Data::Bool(vec![!events[0].values.is_empty()].into()))
+        })
+    }
+
+    /// `(merge a b)` (EACH-33).
+    pub(super) fn merge(&mut self, args: &[Held]) -> Result<Held, &'static str> {
+        self.computed_before(args, &mut |builder, args| {
+            let held = args.iter().filter_map(|data| match data {
+                Data::Events(events) => Some(&events[0].values),
+                _ => None,
+            });
+            builder.more_copied(AN_EVENT * held.flatten().map(carried::size).sum::<usize>())?;
+            let events = merged(args.iter().map(|&data| (data, 0)))?;
+            Ok(Data::Events(vec![events]))
         })
     }
 

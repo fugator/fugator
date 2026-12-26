@@ -51,7 +51,15 @@ Bei `:count` ist es der Wert einer Lampe, und er gilt für jede:
   :fallback [:hold 2.0 (value (list 0.0 0.0 0.0))])])
 ```
 
-Hat `x` selbst keinen Wert, sagt kein Satz, was die Lampe leuchtet ([[NR-165]]).
+Scheitern darf `x` nicht, sonst hätte die Lampe gerade dann keinen Wert ([[FAIL-43]]). Steht darin noch ein Loch, sagt kein Satz, was sie leuchtet:
+
+```pycon
+>>> islands = run_until('(DmxOut buehne :universe 0 :in [(nebel Float :at 1 :fallback [:hold 2.0 (value _)])])', 1)
+>>> channels(islands, 'buehne', SECOND * 2)
+Traceback (most recent call last):
+    ...
+NotModelled: holes: was nebel neben dem Loch in (value _) leuchtet
+```
 
 Fehlt der Typ des Eintrags, sagt der Prüfer nur das ([[DEVICE-82]]):
 
@@ -76,6 +84,9 @@ def value_not_free(facts):
             yield Finding('E-FREI-01', x.line, f'was {e.name.text} ohne neuen Wert leuchtet, liest, hat Zustand oder wirkt')
 
 
+NEEDED.append(lambda facts: [(x, f'was {e.name.text} ohne neuen Wert leuchtet') for e, x in values_of_chains(facts)])
+
+
 def types_of_chains(t):
     """What a lamp falls back to has its type."""
     for e, x in values_of_chains(t.facts):
@@ -94,6 +105,6 @@ def fallen_back(islands, sink, seconds):
         return None
     value = tried(evaluate, step.items[1], defined_env(islands.trees), Run({}, {}, types=types_of(islands.trees)))
     if isinstance(value, NoValue):
-        open_question('NR-165', f'{text_of(step)} an {sink.entry.name.text}')
+        not_modelled('holes', f'was {sink.entry.name.text} neben dem Loch in {text_of(step)} leuchtet')
     return levels_of(value)
 ```

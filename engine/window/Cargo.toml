@@ -20,9 +20,11 @@ egui_tiles = { version = "0.19.0", default-features = false }
 egui-winit = { version = "0.38.1", default-features = false }
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "vulkan", "dx12", "metal"] }
-# The engine, and the part of it that computes on the GPU.
+# The engine, the part of it that computes on the GPU, and the one that reads pictures, films and sounds and plays sound:
+# the crates that one brings are its own matter, and nothing here uses them (ADR-0160 sentence 3).
 fugator = { path = ".." }
 fugator-gpu = { path = "../gpu" }
+fugator-media = { path = "../media" }
 
 [lints.rust]
 unsafe_code = "forbid"          # ADR-0059 sentence 3: the build fails at every block unsafe

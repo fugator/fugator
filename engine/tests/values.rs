@@ -167,6 +167,7 @@ fn a_value_is_of_the_kind_of_its_operator() {
                     Value::Layers(_) => "rasters",
                     Value::Curve(_) => "Curve",
                     Value::Mesh(_) => "Mesh",
+                    Value::Anim(_) => "Anim",
                     Value::List(_) | Value::Pool { .. } => "a collection",
                     Value::Pair(_) => "Pair",
                     Value::Map(_) => "Map",

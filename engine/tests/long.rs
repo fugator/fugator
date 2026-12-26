@@ -27,6 +27,7 @@ fn both_ways(text: &str, ticks: usize, rounds: usize) -> Outcome {
                 threads: 1,
                 for_a_part,
                 rounds,
+                stands: true,
             };
             let with = run_in_blocks(&program, &recording, blocks);
             assert_eq!(shown(&with), shown(&without), "{text}");
@@ -52,8 +53,8 @@ fn long_loops_give_the_same() {
         "(fold h (range 200) (fn [a i] (+ (* 0.9 a) (* 0.01 (float i)))))",
         "(iterate (vec2 h 1.0) 200 (fn [v i] (vec2 (+ v.x (* 0.1 v.y)) (- v.y (* 0.1 v.x)))))",
         "(iterate-until h (fn [a i] (+ a 0.5)) (fn [a] (< 90.0 a)) :max 400)",
-        "(iterate h 200 (fn [a i] (if (< i 199) (* a 1.01) (- a bad))))",
-        "(iterate h 200 (fn [a i] (if (< i 900) (* a 1.01) (- a bad))))",
+        "(iterate h 200 (fn [a i] (if (< i 199) (* a 1.01) (- a (/ 1.0 zero)))))",
+        "(iterate h 200 (fn [a i] (if (< i 900) (* a 1.01) (- a (/ 1.0 zero)))))",
         "(let [late (* h 3.0)] (iterate h 200 (fn [a i] (if (< i 150) (* a 1.01) (- a late)))))",
         "(let [p (* h 3.0) q (* h 4.0)] (iterate h 90 (fn [a i] (if (= i 2) p (if (= i 5) q (* a 0.9))))))",
         "(for-each [k (range 3)] (iterate (+ h (float k)) (* 90 k) (fn [a i] (* 0.99 (+ a far)))))",
@@ -67,9 +68,8 @@ fn long_loops_give_the_same() {
          (generate (vox 3 2 1) (fn [p] (+ q (* p.uvw.x h)))))",
     ];
     for text in loops {
-        let text = format!(
-            "(let [h (+ (prev h 0.0) 0.25) zero 0.0 bad (/ 1.0 zero) far (if (< h 1.0) h (* h h))] {text})"
-        );
+        let text =
+            format!("(let [h (+ (prev h 0.0) 0.25) zero 0.0 far (if (< h 1.0) h (* h h))] {text})");
         let outcome = both_ways(&text, 5, Blocks::default().rounds);
         let is_known = matches!(outcome, Outcome::Values { .. } | Outcome::Stop { .. });
         assert!(is_known, "{text}: {outcome:?}");

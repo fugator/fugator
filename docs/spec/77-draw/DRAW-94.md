@@ -61,8 +61,7 @@ Ebenso, wo das Ziel aus einem Aufruf kommt:
 ```python
 @rule('DRAW-94')
 def three_axes(facts):
-    for node in calls_of(facts, lambda head: head in ('draw', 'draw-strokes')):
-        options = {} if call_parts(node) is None else call_parts(node)[1]
+    for node, options in with_target(facts):
         if ':size' in options and final_type(options[':size'], typing(facts)) == SIZES['Volume'] or ':into' in options and shown(options[':into'], facts) == 3:
             yield Finding('E-ZEICHNEN-09', node.line, f'{node.items[0].text} zeichnet nur in ein Raster mit zwei Achsen, nicht mit drei')
 ```

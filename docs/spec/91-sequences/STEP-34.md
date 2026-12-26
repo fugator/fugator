@@ -142,19 +142,19 @@ def before_it(whole, step):
     return [(n.path[len(whole.path):], n.open if isinstance(n, Seq) else n.text) for n in nodes_in(whole) if n.path < step.path]
 
 
-def keys_of_steps(place, side):
+def keys_of_steps(place, side, read=lambda node: node):
     """Each step of the sequence at this place, and what a form asks, by its place: its name, its text and what stands
-    before it, each of the last two beside what kind of step it is (STEP-42)."""
-    whole, found = side.nodes[place], {}
+    before it, each of the last two beside what kind of step it is (STEP-42) and as `read` gives it."""
+    whole, found = read(side.nodes[place]), {}
     for what, node in steps_at(place, side):
         q = node.path
-        found.setdefault(q, (what == 'waits' and step_name(node) or None, (what, text_of(side.nodes[q])), (what, before_it(whole, side.nodes[q]))))
+        found.setdefault(q, (what == 'waits' and step_name(node) or None, (what, text_of(read(side.nodes[q]))), (what, before_it(whole, side.nodes[q]))))
     return found
 
 
 def partners(old, new, p):
     """The partner in B of each step of a sequence of A that has one, by their places."""
-    olds, news = keys_of_steps(old, p.a), keys_of_steps(new, p.b)
+    olds, news = keys_of_steps(old, p.a, p.reads(p.a)), keys_of_steps(new, p.b, p.reads(p.b))
     pairs = {q: r for q, (name, text, (what, before)) in olds.items() if what == 'unknown'
              for r, others in news.items() if others[2][1] == before}      # a hole with what fills it (STEP-56)
     for k in range(3):                                    # the name, then the text, then the place
@@ -184,9 +184,9 @@ def in_sequence(place, p):
     old, new = here.node.path, there.node.path
     step = next((q for q in bodies(old, p.a) if lies_in(place, q)), None)
     if step is None:
-        return Pair(p.a, p.b, *[without_steps(side.nodes[q], bodies(q, side), side).items[1:] for q, side in ((old, p.a), (new, p.b))])
+        return Pair(p.a, p.b, *[without_steps(side.nodes[q], bodies(q, side), side).items[1:] for q, side in ((old, p.a), (new, p.b))], hints=p.hints)
     found_there = partners(old, new, p).get(step)
-    return found_there is not None and Pair(p.a, p.b, [p.a.nodes[step]], [p.b.nodes[found_there]], 'branch')
+    return found_there is not None and Pair(p.a, p.b, [p.a.nodes[step]], [p.b.nodes[found_there]], 'branch', hints=p.hints)
 
 
 def without_steps(node, steps, side):

@@ -396,9 +396,60 @@ Auch was der Aufruf ergibt, weiß er dann nicht, so wenig wie bei einem Namen, d
 (defop * [(m Meter) (ms (List Meter))] -> Meter m)
 (defop * [(m Meter) (ks (List Float))] -> Float m.wert)
 (let [x (* (Meter :wert 1.0) [_])]
+  (= x 1.0))
+```
+
+Eine `Float` und ein `Meter` zugleich ist es aber nie ([[TYPE-35]]), und ein `=` hat `Meter` hier auch nicht:
+
+```fuga finding=E-TYP-10@6,E-TYP-12@6 unfinished=4
+(defrecord Meter (wert Float))
+(defop * [(m Meter) (ms (List Meter))] -> Meter m)
+(defop * [(m Meter) (ks (List Float))] -> Float m.wert)
+(let [x (* (Meter :wert 1.0) [_])]
   (if (= x 1.0)
     (= x (Meter :wert 1.0))
     true))
+```
+
+Was ein eigenes Zeichen gibt, sagt seine Definition, auch bevor der Prüfer die Argumente kennt. Gibt es einen `Meter`, ist das keine Funktion, und falsch ist nur der Zweig daneben ([[TYPE-25]]):
+
+```fuga finding=E-TYP-09@4 unfinished=3
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter)] -> Meter a)
+(if true (+ _ (Meter :wert 1.0))
+  (fn [x] 1))
+```
+
+Gibt es eine Funktion, ist der Aufruf auch dort richtig, wo nur eine Funktion stehen darf, zwischen zwei Werten und vor einem:
+
+```fuga clean
+(defrecord Gerade (steigung Float))
+(defop + [(a Gerade) (b Gerade)] -> (Fn [Float] Float)
+  (fn [x] (* x (+ a.steigung b.steigung))))
+(defop bei-zwei [(f (Fn [Float] Float))] -> Float (f 2.0))
+(let [summe (fn [a b] (bei-zwei (+ a b)))]
+  1)
+```
+
+```fuga clean
+(defrecord Gerade (steigung Float))
+(defop - [(a Gerade)] -> (Fn [Float] Float)
+  (fn [x] (- 0.0 (* x a.steigung))))
+(defop bei-zwei [(f (Fn [Float] Float))] -> Float (f 2.0))
+(let [minus (fn [a] (bei-zwei (- a)))]
+  1)
+```
+
+Ebenso, wenn erst das Loch sagt, welche von zwei Definitionen gemeint ist:
+
+```fuga clean unfinished=7
+(defrecord Gerade (steigung Float))
+(defop + [(a Gerade) (b (List Int))] -> (Fn [Float] Float)
+  (fn [x] x))
+(defop + [(a Gerade) (b (List Bool))] -> (Fn [Float] Float)
+  (fn [x] (- 0.0 x)))
+(defop bei-zwei [(f (Fn [Float] Float))] -> Float (f 2.0))
+(bei-zwei (+ (Gerade :steigung 1.0) [_]))
 ```
 
 Mit `:gpu` am Zeichen hält das Modell an, wie an jedem `defop` damit (Kasten `options` in [[52-defop]]), und meldet am Aufruf nichts:
@@ -458,6 +509,17 @@ Fehlt das Zeichen für zwei Typen, ist das ein Fehler, und er hat einen Befund. 
      2.0))
 ```
 
+Legen zwei Definitionen dieselben Typen fest, ist nur das der Fehler ([[SIGN-03]]). Was der Aufruf ergibt, weiß der Prüfer dann nicht und meldet dort nichts:
+
+```fuga finding=E-NAME-02@3
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter)] -> Meter a)
+(defop + [(a Meter) (b Meter)] -> Float 1.0)
+(let [m (Meter :wert 1.0)
+      x (list (+ m m))]
+  (= x []))
+```
+
 Er nennt, was das Programm hat, oder die Zeile, die fehlt. Von mehr als zwei Argumenten nennt er den ersten Schritt, der nicht geht; was dieser ergäbe, weiß der Prüfer nicht ([[TYPE-31]]):
 
 ```pycon
@@ -481,7 +543,8 @@ def own_call(head, args, node, t):
     the rest becomes (FN-09). None where no argument has such a type."""
     if not any(is_record(seen(a, t), t) or is_enum(seen(a, t), t) for a in args):
         return None
-    if any(b.name.startswith(head) and node.path not in t.signatures for node, b in t.facts.notes.get('defop-names', [])):
+    if any(b.name == f'{head}()' or b.name.startswith(head) and node.path not in t.signatures for node, b in t.facts.notes.get('defop-names', [])):
+        t.facts.note('unread-signs', node.path)
         return ANY                                        # one with :gpu, which the checker does not read (box options), or one that is not written as it must be (FIND-12)
 
     def fitting():
@@ -491,6 +554,7 @@ def own_call(head, args, node, t):
         return no_sign(head, args, node, t)
     expect_float(head, args, node, t)
     out = t.var(node.line, left=WAITS)
+    out.valued = not any(has_function(sig.result) for sig in own_signatures(head, len(args), t))
     t.facts.notes.setdefault('own-waits', []).append((args, out))
 
     def check():

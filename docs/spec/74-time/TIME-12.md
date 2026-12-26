@@ -97,6 +97,6 @@ def eval_cycle(node, env, run):
     time, period = library_values(node, env, run)
     if period.units <= -period.units:                 # not greater than zero (TIME-13)
         return no_period()
-    share = rounded(time.units % period.units, period.units, False, f'cycle in Zeile {node.line}')
+    share = rounded(time.units % period.units, period.units, False)
     return below_one(share)                           # TIME-20
 ```

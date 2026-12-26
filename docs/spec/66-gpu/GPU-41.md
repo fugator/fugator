@@ -101,6 +101,17 @@ Der Fehler steht nur einmal da, wo die Liste entsteht, und nicht noch einmal, wo
       ((None) a))))))
 ```
 
+Ebenso ein `xfade`, auch mit Angaben vor seinen Zweigen; dass es Listen nicht mischt, meldet der Prüfer daneben ([[FADE-20]]):
+
+```fuga finding=E-TYP-12@4,E-GPU-04@5,E-GPU-04@6 size=2x1
+(defenum Look (Hell) (Dunkel))
+(let [xs (filter [0.5 1.0] (fn [x] (< 0.0 x)))]
+  (generate (rel 1.0) (fn [p] (sum
+    (xfade (Hell) :inactive :freeze
+      ((Hell) xs)
+      ((Dunkel) [1.0]))))))
+```
+
 Ebenso bei Listen, die der Körper selbst anlegt ([[GPU-29]]):
 
 ```fuga finding=E-GPU-04@2,E-GPU-04@3 size=2x1
@@ -556,9 +567,18 @@ Gibt ein anderer Zweig eine Liste ohne feste Länge, ist es ein Fehler, was die 
   (readback (mean (generate (rel 1.0) (fn [p] (sum ys))) :else 0.0) 0.75))
 ```
 
+Ebenso neben einem Loch. Was in ihm stehen wird, kann eine Liste fester Länge sein; das `if` darum hat auch dann keine ([[COLL-68]]):
+
+```fuga finding=E-GPU-04@3 unfinished=3
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.0))]
+  (for-each [t ps]
+    (let [xs (if true _ [2 3])]
+      (count xs))))
+```
+
 Eine Animation gilt im GPU-Körper wie eine Liste wechselnder Länge ([[ANIM-24]], [[ADR-0105]]).
 
-Ein Loch ist keine Liste, deren Länge wechselt ([[TYPE-07]]):
+Ein Loch ist keine Liste, deren Länge wechselt ([[TYPE-35]]):
 
 ```fuga clean value=_ size=3x1 unfinished=2
 (defop summe [(xs (List Float))] -> Float (sum xs))
@@ -568,6 +588,13 @@ Ein Loch ist keine Liste, deren Länge wechselt ([[TYPE-07]]):
 ```fuga clean value=_ size=3x1 unfinished=2
 (defop summe [(xs (List Float))] -> Float (sum xs))
 (let [xs _] (generate (rel 1.0) (fn [p] (summe xs))))
+```
+
+Eine Klammer ohne Namen am Kopf liest der Prüfer nicht (Kasten `values` in [[20-expressions]]); ob aus ihr eine Liste kommt, weiß er nicht. Hier meldet er nur die leere Liste, die im Körper angelegt wird ([[GPU-29]]), und dass eine Liste kein Texel ist:
+
+```fuga finding=E-TYP-09@1,E-GPU-04@2 open=values size=3x1
+(generate (rel 1.0) (fn [p]
+  (fold [] ((if true 1 2)) (fn [a x] x))))
 ```
 
 ## Modell
@@ -586,15 +613,20 @@ def lines_unbounded(node, facts):
     """Where a list that need not be a Seq arrives at this expression in a GPU body (COLL-69): its own line in the body itself,
     else the line of each call in a GPU body on a way to it. The model stops where that hangs on what the checker does not
     follow."""
-    found = following(facts)
+    found, inside = following(facts), [place for place in bodies_only(facts) if lies_in(node.path, place)]
     ways = found.at.get(node.path, {(): UNSEEN})
+
+    def may_call(hole):                                  # what stands in the GPU body calls no function that has one
+        return not any(lies_in(hole.path, place) for place in inside)
 
     def seq(way):                                        # what the way does not tell, each longer one tells
         longer = [w for w in ways if len(w) == len(way) + 1 and w[1:] == way]
         if not longer and False not in ways[way].kinds and found.lost(node, ways[way]):
             not_modelled('fn-flow', f'ob in Zeile {node.line} eine Seq ankommt')
+        if not longer and not ways[way].kinds and any(may_call(hole) for form in functions_around((*way, node.path)[0], facts) for hole in naming_holes(form, facts)):
+            return True                                  # nothing calls the function here yet, and what comes into a hole may (FIND-17)
         return ways[way].kinds == {True} or UNHEARD.kinds <= ways[way].kinds or longer != [] and all(seq(w) for w in longer)
-    if any(lies_in(node.path, place) for place in bodies_only(facts)):
+    if inside:
         return set() if seq(()) else {node.line}
     if any(lies_in((*way, node.path)[0], inst.path) for way in ways for inst in facts.notes.get('instance-forms', [])):
         not_modelled('fn-flow', f'was in Zeile {node.line} in einer Methode ankommt')
@@ -616,7 +648,7 @@ def gives_on(node, facts):
     if head == 'for-each':
         return [c for name, c in each_parts(node)[0]]
     if head in IN_PARENTHESES:
-        return [e.items[1] for e in args[1:]]
+        return [pair.items[1] for pair in (args[1:] if head == 'match' else xfade_parts(node)[2])]
     return args[-1:] if head == 'let' else args
 
 
@@ -640,12 +672,12 @@ def loose_lists(facts):
     """The function that gives the lines at which a list of no fixed length stands at a node in a GPU body, however it came
     there, other than under bounded (COLL-66 to COLL-68)."""
     bodies, t = gpu_bodies(facts), typing(facts)
-    bounded = {n.items[1].path for n in facts.notes.get('operations', []) if n.items[0].text == 'bounded' if len(n.items) == 3}
+    bounded = bounded_lists(facts)
 
     def loose(node):
         kind = collection_kind(node, facts)
-        if not named_there('List', node, facts) or node.path in bounded or fixed_length(node, facts) is not None:
-            return set()
+        if not named_there('List', node, facts) or node.path in bounded or not kinds_of(node, facts) or fixed_length(node, facts, unknown=math.inf) is not None:
+            return set()                                  # also where a hole may be a Seq (TYPE-35)
         return set(reported(node, bodies)) if kind == 'list' else set() if kind == 'seq' else lines_unbounded(node, facts)
     return loose
 
@@ -658,7 +690,7 @@ def list_on_the_gpu(facts):
     lines = set()
     for node in [node_at(facts, path) for path in t.types if any(lies_in(path, place) for place, line in bodies)]:
         with place(facts):
-            here = set() if is_field_path(node) or is_made(node, facts) else loose(node)
+            here = set() if is_blank(node) or is_field_path(node) or is_made(node, facts) else loose(node)
             if here and not out_of_field(node, facts) and not any(is_made(e, facts) or loose(e) for e in gives_on(node, facts)):
                 lines |= here
     for line in sorted(lines):

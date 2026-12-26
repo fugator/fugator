@@ -59,6 +59,7 @@ FENCE = '`' * 3
 SIZE = 4                                             # nodes of the small programs in every copy (ADR-0045)
 NUMBERED = 3                                         # nodes of those with a pattern of a block with a number (ADR-0061)
 STEPS = 2                                            # steps of the sequences in every copy (ADR-0134)
+LINES = 1                                            # lines of the automata in every copy (ADR-0145)
 
 
 class NotApplicable(Exception):
@@ -243,10 +244,12 @@ def small_world(root):
     """The small programs of the copy go up to SIZE nodes, or fewer where its small.py names fewer: then a
     small.py that names fewer nodes than a case needs still fails the self-test. Those with a pattern of a block
     with a number go up to NUMBERED nodes; small.py keeps them below the number of the block (ADR-0061). The
-    sequences of its sequences.py have up to STEPS steps, or fewer where it names fewer."""
+    sequences of its sequences.py have up to STEPS steps, or fewer where it names fewer, and the automata of its
+    states.py up to LINES lines."""
     sub(root / 'model' / 'drivers' / 'small.py', r'^SIZE = (\d+)', lambda m: f'SIZE = {min(SIZE, int(m.group(1)))}')
     sub(root / 'model' / 'drivers' / 'small.py', r'^NUMBERED = \w+', f'NUMBERED = {NUMBERED}')
     sub(root / 'model' / 'drivers' / 'sequences.py', r'^SIZE = (\d+)', lambda m: f'SIZE = {min(STEPS, int(m.group(1)))}')
+    sub(root / 'model' / 'drivers' / 'states.py', r'^SIZE = (\d+)', lambda m: f'SIZE = {min(LINES, int(m.group(1)))}')
 
 
 def append(path, text):
@@ -863,6 +866,11 @@ def script_word_unknown(root):
     sub(one(root, 'rule', r'^;; @ \d+ \w'), r'^;; @ (\d+) [^ ]+', r';; @ \1 nirgends')
 
 
+def script_source_unknown(root):
+    # a line ;; @ of a script with a source that its Bindings do not have (ADR-0170)
+    sub(one(root, 'rule', r'^;; @ \d+ \w+ \(midi-cc'), r'^(;; @ \d+ \w+) \(midi-cc \d+\)', r'\1 (midi-cc 127)')
+
+
 def versions_run_as_one(root):
     # small.py runs a block with versions as if it were one program (ADR-0076)
     sub(root / 'model' / 'drivers' / 'small.py', r"session = getattr\(api, 'run_session', None\)", 'session = None')
@@ -1023,6 +1031,11 @@ def round_too_many(root):
     sub(one(root, 'rule', r'^def go_repeat\('), r'^(        left, ago = end\.answer) - 1, ', r'\g<1>, ')
 
 
+def time_begins_late(root):
+    # a state behind :after begins in the tick, and not when its time ran out; the same automaton without a states does not
+    sub(one(root, 'chapter', r'^def eval_states\('), r'min\(holds\.time - length, self\.dt\)', '0')
+
+
 def islands_stop_planted(root):
     # a stop the automaton of two islands reaches: two messages that one tick sends carry the same send time. The order
     # of reading has no stop it reaches of its own since NR-16 was answered, so the case plants one at the fixture's question
@@ -1165,6 +1178,7 @@ DEFECTS = [
     ('the result of a share of the small programs goes missing', share_lost, ['the verdicts do not add up: of'], 'small.py'),
     ('a line ;; === with a word spec.py does not know', stage_word_unknown, ['CRASH'], False),
     ('a line ;; @ of a script that names nothing of the program', script_word_unknown, ['CRASH'], False),
+    ('a line ;; @ of a script with a source that its Bindings do not have', script_source_unknown, ['CRASH'], False),
     ('small.py runs a block with versions as one program', versions_run_as_one, ['does not hold:'], 'small.py'),
     ('a rule that finds an error in every program', error_everywhere, ['a program of the corpus gets an error'], True),
     ('a rule that gives an error case of the corpus another code', other_code, ['an error case of the corpus expects'], True),
@@ -1211,6 +1225,7 @@ DEFECTS = [
     ('a delivery to the tick of the receiver at the send time', same_tick_delivery, ['ZS-19 does not hold'], True),
     ('a step of the islands on which the model fails', islands_driver_crashes, ['IndexError with'], True),
     ('a sequence whose repeat goes one round too many', round_too_many, ['FOUND    sequences.py: (let [n'], 'sequences.py'),
+    ('a state behind :after whose time begins in the tick', time_begins_late, ['FOUND    states.py: (defrecord Seen'], 'states.py'),
 ]
 
 

@@ -53,6 +53,11 @@ Ein benannter Parameter zweimal, einer ohne Wert, ein Keyword, das kein Paramete
 
 ```fuga finding=E-AUFRUF-01@2
 (defop f [(x Float) :k (k Float)] -> Float (+ x k))
+(f 1.0 :k 2.0 :j (fn [y] y))
+```
+
+```fuga finding=E-AUFRUF-01@2
+(defop f [(x Float) :k (k Float)] -> Float (+ x k))
 (f 1.0 2.0 :k 2.0)
 ```
 

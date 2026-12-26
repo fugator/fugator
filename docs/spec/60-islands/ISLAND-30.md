@@ -50,7 +50,7 @@ Den Namen `tick-rate` liest das Modell, wo ihn kein `let` und kein Parameter bin
 
 ```python
 def tick_rate(node, run):
-    return rounded(SECOND, tick_dt(node.path, run), False, f'tick-rate in Zeile {node.line}')     # by zero: infinite, box non-finite
+    return rounded(SECOND, tick_dt(node.path, run), False)     # by zero: infinite (NUM-22)
 
 
 NAMES['tick-rate'] = tick_rate

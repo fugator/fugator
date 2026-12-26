@@ -162,3 +162,9 @@ Vier Zusagen sprechen über Läufe mit einem Swap oder einem Neustart ([[65-stor
 Ob die Runtime etwas stehen lässt oder neu rechnet, ändert nichts, was ein Programm gibt ([[71-incremental]]). Auch diese Zusage spricht über ganze Programme: Ihre Funktion rechnet `p` selbst zweimal, einmal alles und einmal mit dem, was stehen bleibt; das Urteil, das sie bekommt, sagt ihr nur, ob das Modell `p` Werte gibt.
 
 ![[ZS-30]]
+
+## Endlich
+
+NaN und Unendlich gibt es nur innerhalb eines Ticks ([[98-finite]]).
+
+![[ZS-32]]

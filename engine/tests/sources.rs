@@ -79,8 +79,18 @@ fn a_control_takes_no_message() {
             "(Control NAME :default 3)",
             "(Trigger NAME)",
         ] {
-            for name in ["st", "show", "system"] {
-                assert_eq!(answer(declared, name), first, "{declared} {name} {sent}");
+            assert_eq!(answer(declared, "st"), first, "{declared} {sent}");
+            // These two names no declaration may have (PORT-52).
+            for name in ["show", "system"] {
+                let Outcome::Error { mut findings } = answer(declared, name) else {
+                    panic!("{declared} {name} {sent}");
+                };
+                findings.retain(|of| of.code != "E-NAME-05");
+                assert_eq!(
+                    Outcome::Error { findings },
+                    first,
+                    "{declared} {name} {sent}"
+                );
             }
         }
     }

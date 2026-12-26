@@ -3,7 +3,7 @@ type: rule
 id: NATIVE-10
 title: "Solange `x` nie endlich war"
 status: decided
-implementation: "keiner: Eine Zahl, die nicht endlich ist, kennt das Modell nicht (Kasten `non-finite` in [[20-expressions]])"
+implementation: "`step_delay` in [[NATIVE-06]] lässt Einträge weg, die nichts halten (`nothing_held`)"
 decisions:
   - "[[ADR-0131]]"
 ---
@@ -15,9 +15,24 @@ Satz N10 zu P4 ([[ADR-0131]]). `delay` hebt auf wie eine Zelle ([[NATIVE-09]]), 
 
 Ist `x` in acht Ticks 1, 2, NaN, NaN, 5, 6, 7, 8, gibt `(delay x 0.05)` 1, 1, 1, 1, 2, 2, 2, 5. Ist es NaN, NaN, 5, 6, gibt es NaN, NaN, 5, 5: In den ersten zwei Ticks zählt nur die jetzige Aktivierung, und deren Wert kommt heraus, wie er ist. Ebenso gibt `(delay x 0)` ein NaN in seinem Tick weiter, wie `history` es tut.
 
-Das Modell rechnet nur mit endlichen Zahlen und hält vorher an (Kasten `non-finite` in [[20-expressions]]):
+```fuga clean value=1.0,1.0,1.0,1.0,2.0,2.0,2.0,5.0
+(let [t (+ (prev t 0) 1)]
+  (delay (if (or (= t 3) (= t 4)) (/ 0.0 0.0) (float t)) 0.05))
+```
 
-```fuga clean open=non-finite ticks=4
+```fuga clean value=NaN,NaN,5.0,5.0
+(let [t (+ (prev t 0) 1)]
+  (delay (if (< t 3) (/ 0.0 0.0) (+ 2.0 (float t))) 0.05))
+```
+
+```fuga clean value=1.0,2.0,NaN,4.0
+(let [t (+ (prev t 0) 1)]
+  (delay (if (= t 3) (/ 0.0 0.0) (float t)) 0))
+```
+
+`x` ist -0.5, -1.0, `inf`, 1.0; im vierten Tick ist die erste Aktivierung drei Ticks her:
+
+```fuga clean value=-0.5,-0.5,-0.5,-0.5
 (let [t (+ (prev t 0) 1)
       x (/ 1.0 (- (float t) 3.0))]
   (delay x 0.05))

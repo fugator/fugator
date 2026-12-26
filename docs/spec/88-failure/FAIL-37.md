@@ -58,6 +58,16 @@ In einem `defop` nennt er, was der Körper selbst hält. Was mit seinem Ergebnis
   (send (lies t) -> p))
 ```
 
+Unter einem zweiten Namen ist es derselbe Aufruf ([[FN-05]]):
+
+```fuga finding=W-HINWEIS-30@5 value=(),_ effects=1->p,-
+(defop lies [(i Int)] -> Int
+  (at! [1] i))
+(let [t (+ (prev t -1) 1)
+      z lies]
+  (send (z t) -> p))
+```
+
 Zwei Raster, von denen der Text nicht zeigt, dass sie gleich groß sind, können an ihrer Größe scheitern ([[RASTER-24]]). Der Port bleibt dann stehen:
 
 ```fuga finding=W-HINWEIS-30@5 value=_ effects=- size=4x2
@@ -81,6 +91,93 @@ Zeigt der Text, dass sie gleich groß sind, auch durch Namen hindurch, gibt es k
 (let [r (fill (pixels 2 1) 1.0)
       z (+ (prev z r) (gleich r))]
   z)
+```
+
+```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0]
+(defop gleich [(r (Texture Float))] -> (Texture Float) r)
+(let [r (fill (pixels 2 1) 1.0)
+      g gleich
+      z (+ (prev z r) (g r))]
+  z)
+```
+
+```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0]
+(defop plus [(a (Texture Float)) (b (Texture Float))] -> (Texture Float)
+  (+ a b))
+(let [r (fill (pixels 2 1) 1.0)
+      g plus
+      z (g (prev z r) r)]
+  z)
+```
+
+Ebenso durch eine Methode und durch einen `fn`; kommen mehrere Instanzen in Frage, müssen alle dieselbe Größe zeigen:
+
+```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0]
+(definterface Plus [t] (plus [(a t) (b t)] -> t))
+(instance Plus (Texture Float)
+  (plus [a b] (+ a b)))
+(let [r (fill (pixels 2 1) 1.0)
+      z (plus (prev z r) r)]
+  z)
+```
+
+```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0]
+(definterface Reicht [t] (reicht [(x t) (r (Texture Float))] -> (Texture Float)))
+(instance Reicht Int (reicht [x r] r))
+(let [r (fill (pixels 2 1) 1.0)
+      z (+ (prev z r) (reicht 1 r))]
+  z)
+```
+
+```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0]
+(let [r (fill (pixels 2 1) 1.0)
+      f (fn [a b] (+ a b))
+      g (fn [a] (f a r))
+      z (g (prev z r))]
+  z)
+```
+
+```fuga finding=W-HINWEIS-30@2 value=_,_
+(let [r (fill (pixels 2 1) 1.0)
+      f (fn [a b] (+ a b))
+      z (f (prev z r) (fill (pixels 1 1) 1.0))]
+  z)
+```
+
+Auch wenn der `fn` sein eigenes Ergebnis bekommt:
+
+```fuga clean value=2x1[0.5;0.5],2x1[0.375;0.375]
+(let [r (fill (pixels 2 1) 1.0)
+      f (fn [a] (* 0.5 a))
+      z (+ (f (f (prev z r))) (f (f r)))]
+  z)
+```
+
+```fuga finding=W-HINWEIS-30@3 value=_,_
+(let [r (fill (pixels 2 1) 1.0)
+      f (fn [a] (* 0.5 a))
+      z (+ (f (f (prev z r))) (f (f (fill (pixels 1 1) 1.0))))]
+  z)
+```
+
+Geht ein `fn` auch dorthin, wo der Text seine Argumente nicht zeigt, zählt nicht nur der Aufruf mit seinem Namen:
+
+```fuga finding=W-HINWEIS-30@2 value=_ effects=-
+(let [r (fill (pixels 2 1) 1.0)
+      f (fn [a b] (+ a b))
+      g (fn [h] (h r (fill (pixels 1 1) 1.0)))
+      s (f r r)]
+  (send (g f) -> p))
+```
+
+```fuga finding=W-HINWEIS-30@5 value=2x1[2.0;2.0],2x1[2.0;2.0]
+(definterface Reicht [t] (reicht [(x t) (r (Texture Float))] -> (Texture Float)))
+(instance Reicht Int (reicht [x r] r))
+(instance Reicht Bool (reicht [x r] (fill (pixels 1 1) 1.0)))
+(defop dazu [(x s) (r (Texture Float))] -> (Texture Float) :where [(Reicht s)]
+  (+ r (reicht x r)))
+(let [z (dazu 1 (fill (pixels 2 1) 1.0))]
+  (prev z z))
 ```
 
 ```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0]

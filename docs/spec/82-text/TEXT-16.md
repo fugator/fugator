@@ -50,6 +50,8 @@ Ein Literal ohne Punkt ist dort eine `Float` ([[NUM-08]]); ein `Int` ist keine:
 ```python
 def fixed(x, places):
     """The Float x rounded to so many places behind the point."""
+    if not math.isfinite(x):
+        return text_of_float(x)                          # TEXT-20
     d = rounded_to(x, places)
     s = str(d).rjust(places + 1, '0')
     text = s[:-places] + '.' + s[-places:] if places else s

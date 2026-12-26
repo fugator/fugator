@@ -21,9 +21,9 @@ Der Satz aus E8, wörtlich ([[ADR-0058]], Z1.56):
   (select (< 2.5 a) a 0.0))
 ```
 
-`finite` kommt mit NaN und Unendlich (Kasten `non-finite` in [[20-expressions]]); das Modell kennt es nicht:
+`finite` nimmt je Texel den Ersatz, wo er nicht endlich ist ([[FINITE-03]]):
 
-```fuga clean open=library size=2x2
-(let [a (generate (rel 1.0) (fn [p] 1.0))]
+```fuga clean value=2x1[0.0;3.0] size=2x1
+(let [a (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (/ 0.0 0.0) 3.0)))]
   (finite a 0.0))
 ```

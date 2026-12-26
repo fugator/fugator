@@ -45,5 +45,5 @@ def eval_abs(node, env, run):
     return one_number('abs', node, env, run)
 
 
-SCALAR['abs'] = lambda x: magnitude_int(x) if is_int(x) else math.fabs(x)
+SCALAR['abs'] = lambda x: magnitude_int(x) if is_int(x) else float_result(abs(x))
 ```

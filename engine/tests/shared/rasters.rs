@@ -158,6 +158,16 @@ const BODIES: &[&str] = &[
     "(= (rgb p.uvw.x 1.0 h) (rgba p.uvw.x 1.0 h (if (< p.uvw.y 0.5) 1.0 0.5)))",
     "(let [f (fn [c i] (+ c (* 0.25 (rgb p.uvw.x (float i) h)))) q (fold (rgb h 0.0 0.0) (range 3) f)] \
      (- q.r (* q.g q.a)))",
+    // Poses, which are records of vectors, and what a miss computed on its way.
+    "(let [q (place (pose :pos p.uvw :rot (turn (- p.uvw h) n) :scale h) (- p.uvw 0.5))] (- q.x (* q.y q.z)))",
+    "(let [q (place (pose :rot (turn (- p.uvw p.uvw) n) :scale p.uvw.x) (vec2 h p.uvw.y))] (+ q.x q.y))",
+    "(let [q (compose (pose :pos (vec3 h) :rot (turn (vec3 1.0 h p.uvw.y) p.uvw.x)) (pose :pos p.uvw :scale n))] \
+     (- (+ q.pos.x q.rot.w) (* q.scale q.pos.z q.rot.y)))",
+    "(let [q (invert (pose :pos p.uvw :rot (turn (vec3 0.0 h 1.0) p.uvw.x) :scale (- p.uvw.y 0.5)))] \
+     (- q.pos.x (* q.scale q.rot.z)))",
+    "(match (project (vec2 p.uvw.x h) (pose :pos (vec3 0.0 0.0 (* 9.0 p.uvw.y)) :rot (turn (vec3 h 1.0 0.0) n))) \
+     ((Some q) (+ q.scale (* q.pos.x q.pos.y))) (_ h))",
+    "(match (project (vec2 h p.uvw.y) (pose :scale (- p.uvw.x (if even 0.5 p.uvw.x)))) ((Some q) q.pos.y) (_ 2.0))",
     // They as salts, and vectors of random numbers.
     "(hash p.px p.uvw.y)",
     "(hash-float (rgb p.uvw.x h 0.2) (* p.uvw 2.0))",
@@ -263,6 +273,14 @@ const LOOPS: &[&str] = &[
     "(sum (for-each [i (range 5)] (sample a (vec3 (* h (float i)) p.uvw.y 0.5))))",
     // A loop that counts the elements it comes to, beside its value.
     "(fold p.px.x (bounded (filter (range 6) (fn [i] (< p.px.x i))) 2) (fn [s i] (+ (* s 3) i)))",
+    // One element of a list, also behind its ends, and whether a list has one.
+    "(+ (or-else (at (bounded xs 3) p.px.x) 9.0) (or-else (at (bounded xs 3) (- p.px.y 4) :edge :wrap) 7.0))",
+    "(or-else (at (bounded none 2) (- (* p.px.x 2) 1) :edge :clamp) p.px.y)",
+    "(or-else (at (range count :max 3) p.px.x) -1)",
+    "(is-none (at (bounded none 1) (- p.px.x 1)))",
+    "(if (contains? (bounded xs 2) (- (* p.uvw.x 3.5) 1.0)) h p.uvw.y)",
+    "(contains? (for-each [i (range 3)] (* i p.px.x)) p.px.y)",
+    "(+ (or-else (at (range 4) (- p.px.x 2) :edge :wrap) 7) p.px.y)",
     // The text of a keyword, with which no kernel computes.
     "(hash :a p.px.x)",
     "(hash (if (< p.px.x 2) :a :b) count)",
@@ -700,6 +718,10 @@ const OTHERS: &[(&str, &str)] = &[
         "s",
         "(S :c (rgba p.uvw.x 0.3 h 0.9) :n p.px.y :v (vec2 0.1 p.uvw.x))",
     ),
+    (
+        "o",
+        "(pose :pos p.uvw :rot (turn (vec3 h 1.0 p.uvw.x) p.uvw.y) :scale (- p.uvw.x h))",
+    ),
 ];
 
 /// Expressions over those rasters: they compute texel by texel, or over all texels of one.
@@ -718,6 +740,13 @@ const LIFTED_OTHERS: &[&str] = &[
     "(smooth v 0.05)",
     "(smooth (* -0.0 v) 0.05)",
     "(smooth (select m v (* v (if even 0.0 -0.0))) 0.05)",
+    // Poses in every texel, and one from outside (LIB-59).
+    "(place o v)",
+    "(place (pose :scale h) (vec3 v.x v.y f))",
+    "(compose o (pose :pos (vec3 h n 1.0) :rot (turn (vec3 0.0 1.0 h) n)))",
+    "(invert o)",
+    "(turn (vec3 v.x v.y 1.0) f)",
+    "(pose :rot o.rot :scale f)",
     // What a field path reads of each texel (RASTER-81).
     "v.y",
     "q.p.pos.x",
@@ -810,6 +839,10 @@ const READING_OTHERS: &[&str] = &[
     "(sample (if (< p.px.x 1) c s.c) (vec3 p.uvw.x 0.4 p.uvw.y))",
     "(fold (texel c p.px) (range 3) (fn [a k] (+ (* 0.6 a) (sample s.c (* p.uvw (+ 0.3 (float k)))))))",
     "(if (< p.uvw.x h) (sample c (vec3 0.4)) (* 0.3 (texel s.c p.px)))",
+    // Poses of one raster, one after the other.
+    "(fold (texel o p.px) (range 3) (fn [a k] (compose a (texel o (ivec3 k 0 0) :edge :clamp))))",
+    "(match (project (texel v p.px) (with (texel o p.px) :pos (vec3 0.0 h 0.0) :scale 2.0)) ((Some x) x.pos) \
+     (_ (vec2 9.0 h)))",
     // An argument that nobody reads and that is no finite number.
     "(only (texel c p.px) (/ h (- p.uvw.x p.uvw.x)))",
     "(only (texel c p.px) (/ h (+ p.uvw.x 0.1)))",

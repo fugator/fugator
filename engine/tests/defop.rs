@@ -122,21 +122,21 @@ fn a_letter_beyond_ascii_counts_like_one_of_ascii() {
     }
 }
 
-/// ADR-0054 sentence 5: where no rule says whether a letter is a capital or a small one, the engine
-/// stops for that reason, at a definition and at a declaration alike (#454).
+/// READ-26: what Unicode leads neither as a small letter nor as a capital is none of both, though it calls some of these
+/// small. A definition may not begin with it, as it may not with a capital.
 #[test]
-fn a_letter_no_rule_speaks_of_stops_the_program() {
-    for letter in ['ß', 'ª', 'µ', 'ς', 'ǅ', 'ⓐ', 'ⅻ', 'ʕ', '𝐀'] {
-        for program in [
-            format!("(defop {letter}x [(n Int)] -> Int n)\n({letter}x 1)"),
-            format!("({letter}x 1)"),
-        ] {
-            let outcome = run(&Program::new(&program), &Recording::ticks(TICKS));
-            assert!(
-                matches!(&outcome, Outcome::Stop { reason, .. } if *reason == "capital and small letters"),
-                "{program:?}: {outcome:?}"
-            );
-        }
+fn what_only_looks_like_a_letter_is_neither_small_nor_a_capital() {
+    let of = |name: &str| {
+        let program = format!("(defop {name} [(n Int)] -> Int n)\n1");
+        run(&Program::new(&program), &Recording::ticks(TICKS))
+    };
+    for small in ["ß", "µ", "ς", "𝐚"] {
+        assert_eq!(of(&format!("{small}x")), of("nx"), "{small}");
+    }
+    let capital = of("Nx");
+    assert!(matches!(capital, Outcome::Error { .. }), "{capital:?}");
+    for wrong in ["𝐀", "ª", "ǅ", "ⓐ", "ⅻ", "ʕ", "日"] {
+        assert_eq!(of(&format!("{wrong}x")), capital, "{wrong}");
     }
 }
 

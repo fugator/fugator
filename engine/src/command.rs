@@ -5,20 +5,23 @@ use std::ops::ControlFlow;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+use crate::audio::{Microphones, Speakers};
 use crate::disk::Disk;
 use crate::dmx::Levels;
 use crate::json::Json;
 use crate::kernel::Device;
+use crate::light::Falls;
+use crate::lighting::Devices;
 use crate::media::Played;
-use crate::network::Network;
+use crate::message::words;
 use crate::osc::Message;
 use crate::picture::{NO_RASTER, Picture};
 use crate::play::{
-    self, Change, Contents, Host, Incoming, New, Peripheral, Sent, Unreadable, begins_at,
+    self, Change, Contents, Host, Incoming, New, Peripheral, Seen, Sent, Unreadable, begins_at,
 };
 use crate::project::Project;
 use crate::shown::{readable_value, shortened_value, shown_value, tame};
-use crate::speakers::Speakers;
+use crate::zone::follows::{self, Follows};
 use crate::{Effect, Finding, Outcome, Place, Program, Recording, Size, Tick, Value, run_each};
 
 /// The most texels of a raster that an answer writes out.
@@ -112,13 +115,38 @@ pub struct Shown {
     pub picture: Option<String>,
     /// Why there is none, where one was to be taken.
     pub no_picture: Option<String>,
+    /// The output that got this picture in this tick, where one was to be taken: `main` for the value of a program that
+    /// gives nothing to an output. None where a picture of before still stands there.
+    pub given: Option<String>,
     /// Whether `Panic` is on, so that the picture is black (CUE-49).
     pub is_dark: bool,
 }
 
 /// What keeps the picture of a tick, by the number of the tick, counted from 1: it says where the
 /// picture is, if the answer is to name it, or why it cannot be kept.
-pub type Keep<'k> = &'k mut dyn FnMut(usize, Picture) -> Result<Option<String>, String>;
+pub type Keep<'k> = &'k mut dyn FnMut(usize, Taken) -> Result<Option<String>, String>;
+
+/// The picture of a tick.
+#[derive(Clone, Debug)]
+pub struct Taken {
+    picture: Picture,
+    is_dark: bool,
+}
+
+impl Taken {
+    /// What is to be seen of it: black while `Panic` is on (CUE-49).
+    pub fn seen(self) -> Picture {
+        match self.is_dark {
+            true => Picture::black(self.picture.size()),
+            false => self.picture,
+        }
+    }
+
+    /// The picture itself, for whoever knows of `Panic` and shows black in its place.
+    pub fn given(self) -> Picture {
+        self.picture
+    }
+}
 
 /// Opens the device on which the rasters and pools of a program compute in the place of the CPU, or says
 /// why there is none. What it lacks never moves to the CPU by itself (GPU-09).
@@ -199,20 +227,24 @@ pub fn rehearse(
 /// program, or the version that performs, gave something first.
 #[derive(Default)]
 struct Screen {
-    /// The name of the output and what it shows.
-    shows: Option<(String, Value)>,
+    /// The name of the output and what it shows, or why that is no picture.
+    shows: Option<(String, Result<Picture, String>)>,
     is_of_a_version_before: bool,
 }
 
 impl Screen {
-    fn is_given(&mut self, effects: &[Effect]) {
-        for Effect { target, value, .. } in effects.iter().filter(|of| of.is_shown) {
-            let is_of_it = self.shows.as_ref().is_none_or(|(name, _)| name == target);
+    /// Takes what a tick gives it, and says whether that is something.
+    fn is_given(&mut self, effects: Vec<Effect>) -> bool {
+        let mut is_given = false;
+        for Effect { target, value, .. } in effects.into_iter().filter(|of| of.is_shown) {
+            let is_of_it = self.shows.as_ref().is_none_or(|(name, _)| *name == target);
             if is_of_it || self.is_of_a_version_before {
-                self.shows = Some((target.clone(), value.clone()));
+                self.shows = Some((target, value.try_into()));
                 self.is_of_a_version_before = false;
+                is_given = true;
             }
         }
+        is_given
     }
 }
 
@@ -227,28 +259,40 @@ fn shown(
 ) -> Result<Shown, String> {
     let Tick {
         value,
+        lack,
         effects,
         is_dark,
     } = tick;
-    let (mut picture, mut no_picture) = (None, None);
+    // Before the pictures, which take the values with them: that way none is copied.
+    let mut shown = Shown {
+        value: match lack {
+            Some(_) => Some("_".to_string()),
+            None => value.as_ref().map(show),
+        },
+        effects: effects
+            .iter()
+            .map(|of| (show(&of.value), of.target.clone()))
+            .collect(),
+        picture: None,
+        no_picture: None,
+        given: None,
+        is_dark,
+    };
     if let Some(keep) = keep {
-        screen.is_given(&effects);
-        let given = screen.shows.as_ref().map(|(_, value)| value);
+        let is_new = screen.is_given(effects);
+        let output = screen.shows.as_ref().map(|(name, _)| name.clone());
+        let is_new = is_new || output.is_none();
+        let given = screen.shows.as_ref().map(|(_, picture)| picture.clone());
         let nothing = || Err("the program has no value".to_string());
-        match given.or(value.as_ref()).map_or_else(nothing, Picture::of) {
-            Ok(of) if is_dark => picture = keep(number, of.black())?,
-            Ok(of) => picture = keep(number, of)?,
-            Err(why) => no_picture = Some(why),
+        match given.unwrap_or_else(|| value.map_or_else(nothing, Picture::try_from)) {
+            Ok(picture) => {
+                shown.given = is_new.then(|| output.unwrap_or_else(|| "main".to_string()));
+                shown.picture = keep(number, Taken { picture, is_dark })?;
+            }
+            Err(why) => shown.no_picture = Some(why),
         }
     }
-    let effects = effects.into_iter();
-    Ok(Shown {
-        value: value.as_ref().map(show),
-        effects: effects.map(|of| (show(&of.value), of.target)).collect(),
-        picture,
-        no_picture,
-        is_dark,
-    })
+    Ok(shown)
 }
 
 /// A hint at each source of a program whose file is missing or cannot be read (FILE-72).
@@ -324,6 +368,8 @@ pub enum Told {
     /// What the checker says, once and before everything else. Where one is an error, nothing
     /// follows; else the performance begins.
     Findings(Vec<Placed>),
+    /// The show begins now, as all that it needs is there.
+    Begins,
     /// A line was taken in this tick of the island `show`, behind the tick of the program with this number,
     /// 0 where it had given none.
     Took { at: u64, after: usize, line: String },
@@ -331,8 +377,8 @@ pub enum Told {
     Refused { line: String, reason: String },
     /// How it is with a device from now on.
     Device { name: String, state: State },
-    /// What a device delivered in this tick of `show`, or that it went or came back, as [`Told::Took`] says it of a
-    /// line.
+    /// What a device delivered in this tick of `show`, that it went or came back, how the clock of the computer stood, or
+    /// that a picture was not there yet when a tick read it, as [`Told::Took`] says it of a line.
     Heard { at: u64, after: usize, line: String },
     /// The program takes nothing of a message for a device, for this reason. Of each address this is told once.
     Missed {
@@ -355,8 +401,7 @@ pub enum Told {
         /// The number of the first tick that it gives.
         from: usize,
         findings: Vec<Placed>,
-        /// Its text, the modules in it.
-        text: String,
+        project: Project,
         /// Whether a loss was confirmed.
         confirm: bool,
     },
@@ -396,6 +441,22 @@ pub fn perform(
     keep: Option<Keep<'_>>,
     hear: Hear<'_>,
 ) -> Result<(), String> {
+    perform_and_look(project, performance, device, show, keep, None, hear)
+}
+
+/// Takes what there is to see of the program behind a tick, before that is told.
+pub type Look<'l> = &'l mut dyn FnMut(Seen);
+
+/// [`perform`], and someone looks into the program meanwhile.
+pub fn perform_and_look(
+    project: &Project,
+    performance: &Performance<'_>,
+    device: Option<&mut (dyn Device + 'static)>,
+    show: fn(&Value) -> String,
+    keep: Option<Keep<'_>>,
+    look: Option<Look<'_>>,
+    hear: Hear<'_>,
+) -> Result<(), String> {
     let program = Program {
         text: project.text(),
         size: performance.size,
@@ -405,14 +466,17 @@ pub fn perform(
         performance,
         show,
         keep,
+        look,
         hear,
         begun: None,
         ticks: 0,
         coming: None,
         losing: None,
-        network: Network::default(),
+        network: Devices::of(project.lighting(), project.keyboard().cloned()),
         disk: Disk::of(project, performance.size, performance.writes),
         speakers: Speakers::of(project.media().cloned()),
+        microphones: Microphones::of(project.media().cloned()),
+        clock: WallClock::default(),
         screen: Screen::default(),
         failed: None,
     };
@@ -440,6 +504,9 @@ pub fn perform(
 /// The most lines that come in within one tick; those behind them wait for the next.
 const LINES: usize = 1000;
 
+/// How long the program waits before it begins for the devices that take a while to open.
+const PATIENCE: Duration = Duration::from_secs(5);
+
 /// How much of a message is told where the program takes nothing of it.
 const MESSAGE: usize = 200;
 
@@ -455,12 +522,76 @@ pub const LOSS: &str = "something that the program holds would get lost";
 /// How many ticks of `show` begin with each one of `main` (PORT-27, ISLAND-23).
 const OF_SHOW: u64 = 2;
 
+/// How the wall clock of a performance goes.
+#[derive(Default)]
+enum Goes {
+    /// No version so far can read it.
+    #[default]
+    Unread,
+    /// It is the one of the computer.
+    With(Follows),
+    /// A line from outside has set it, or the computer says no time zone: it goes on as it is.
+    Alone,
+}
+
+/// The wall clock of a performance. Only a program that can read it is told of it.
+#[derive(Default)]
+struct WallClock {
+    goes: Goes,
+    /// What the version that performs has to do with it.
+    now: follows::Says,
+    /// The same of the one that is on its way.
+    next: Option<follows::Says>,
+}
+
+impl WallClock {
+    /// This version of the program is on its way.
+    fn is_for(&mut self, text: &str) {
+        let next = follows::Says::of(text);
+        if matches!(self.goes, Goes::Unread) && next.reads {
+            self.goes = Goes::With(Follows::begin());
+        }
+        self.next = Some(next);
+    }
+
+    /// The version that was on its way performs now, or the one before still does.
+    fn is_decided(&mut self, performs: bool) {
+        if let Some(next) = self.next.take_if(|_| performs) {
+            self.now = next;
+        }
+        self.next = None;
+    }
+
+    /// The line that sets it with tick `k` of `show`, if one is to, or why the computer says no time zone.
+    fn line(&mut self, k: u64, begun: Instant) -> Option<Result<String, String>> {
+        let line = match &mut self.goes {
+            Goes::With(clock) if self.now.reads || self.next.is_some_and(|next| next.reads) => {
+                clock.line(k, begun)?
+            }
+            _ => return None,
+        };
+        if line.is_err() {
+            self.goes = Goes::Alone;
+        }
+        Some(line)
+    }
+
+    /// To the version that performs its name means something else. The one on its way can mean the clock by it.
+    fn is_refused(&mut self) {
+        self.now.reads = false;
+        if let Goes::With(clock) = &mut self.goes {
+            clock.is_refused();
+        }
+    }
+}
+
 /// Where a program performs.
-struct Stage<'s, 'k, 'h> {
+struct Stage<'s, 'k, 'l, 'h> {
     project: &'s Project,
     performance: &'s Performance<'s>,
     show: fn(&Value) -> String,
     keep: Option<Keep<'k>>,
+    look: Option<Look<'l>>,
     hear: Hear<'h>,
     begun: Option<Instant>,
     ticks: usize,
@@ -468,9 +599,11 @@ struct Stage<'s, 'k, 'h> {
     coming: Option<(Project, bool, Vec<Finding>)>,
     /// The one that was not taken because of a loss, and when that was told.
     losing: Option<(Project, Instant)>,
-    network: Network,
+    network: Devices,
     disk: Disk,
     speakers: Speakers,
+    microphones: Microphones,
+    clock: WallClock,
     screen: Screen,
     failed: Option<String>,
 }
@@ -484,7 +617,7 @@ pub(crate) fn in_part(mut message: String) -> String {
     message
 }
 
-impl Stage<'_, '_, '_> {
+impl Stage<'_, '_, '_, '_> {
     /// How long after its begin tick `k` of `show` is now.
     fn since(&self, k: u64) -> Duration {
         let begun = self.begun.map_or(Duration::ZERO, |begun| begun.elapsed());
@@ -506,21 +639,27 @@ impl Stage<'_, '_, '_> {
     }
 }
 
-impl Stage<'_, '_, '_> {
+impl Stage<'_, '_, '_, '_> {
     fn tell_all(&mut self, all: Vec<Told>) {
         let _ = all.into_iter().try_for_each(|told| self.tell(told));
     }
 
     /// Tells that a message is of no use for this reason, unless one with its address was told before.
-    fn miss(&mut self, device: &str, message: &Message, reason: &str) {
-        if !self.network.misses(device, &message.address) {
+    fn miss(&mut self, device: &str, address: &str, message: String, reason: &str) {
+        if !self.network.now().misses(device, address) {
             return;
         }
         let _ = self.tell(Told::Missed {
             device: device.to_string(),
-            message: in_part(message.to_string()),
+            message: in_part(message),
             reason: reason.to_string(),
         });
+    }
+
+    fn begins_now(&mut self) {
+        let now = Instant::now();
+        self.begun = Some(now);
+        self.disk.show.begins(now);
     }
 
     /// The lines that have come in until this moment; none after a problem, or behind the last one.
@@ -546,25 +685,33 @@ impl Stage<'_, '_, '_> {
     }
 }
 
-impl Host for Stage<'_, '_, '_> {
+impl Host for Stage<'_, '_, '_, '_> {
     fn begins(&mut self, findings: &[Finding]) {
         let missing = missing_files(self.project, self.performance.size, &mut self.disk);
         let findings = all_placed(self.project, findings, &missing);
         let _ = self.tell(Told::Findings(findings));
+        self.clock.is_for(self.project.text());
+        self.clock.is_decided(true);
         self.begun = Some(Instant::now());
     }
 
     fn opens(&mut self, devices: &[Peripheral]) {
-        let told = self.network.opens(devices);
+        let is_first = self.speakers.is_first();
+        // The first tick has the devices that are there; afterwards the show does not wait for one.
+        let patience = if is_first { PATIENCE } else { Duration::ZERO };
+        let told = self.network.opens(devices, patience);
         self.tell_all(told);
         let told = self.disk.opens(devices);
         self.tell_all(told);
-        let is_first = self.speakers.is_first();
         let told = self.speakers.opens(devices);
+        self.tell_all(told);
+        let told = self.microphones.opens(devices);
         self.tell_all(told);
         if is_first {
             // To open them takes a while, and the first tick is not to be late for that.
-            self.begun = Some(Instant::now());
+            self.begins_now();
+            self.network.now().show_begins();
+            let _ = self.tell(Told::Begins);
         }
         self.screen.is_of_a_version_before = true;
     }
@@ -577,7 +724,7 @@ impl Host for Stage<'_, '_, '_> {
         let loaded = self.disk.loaded(waits)?;
         if waits {
             // The show begins once everything is there.
-            self.begun = Some(Instant::now());
+            self.begins_now();
         }
         Some(loaded)
     }
@@ -592,11 +739,23 @@ impl Host for Stage<'_, '_, '_> {
         if self.performance.ticks.is_some_and(is_over) || self.failed.is_some() {
             return None;
         }
-        let mut incoming = self.lines_until(self.begun? + begins_at(k))?;
+        let begun = self.begun?;
+        let lines = self.lines_until(begun + begins_at(k))?;
+        let mut incoming = Vec::new();
+        match self.clock.line(k, begun) {
+            Some(Ok(line)) => incoming.push(Incoming::Clock(line)),
+            Some(Err(reason)) => {
+                let line = follows::WORD.to_string();
+                let _ = self.tell(Told::Refused { line, reason });
+            }
+            None => {}
+        }
+        incoming.extend(lines);
         let all = [
-            self.network.comes_in(),
+            self.network.now().comes_in(),
             self.disk.comes_in(),
             self.speakers.comes_in(),
+            self.microphones.comes_in(),
         ];
         for (come, told) in all {
             self.tell_all(told);
@@ -606,12 +765,27 @@ impl Host for Stage<'_, '_, '_> {
     }
 
     fn judged(&mut self, k: u64, of: &Incoming, line: &str, judged: Result<(), &'static str>) {
-        let (at, after, line) = (k, self.ticks, line.to_string());
+        let (at, after) = (k, self.ticks);
+        let sets_the_clock = |line: &str| line.split_whitespace().next() == Some(follows::WORD);
+        match (judged, of) {
+            (Ok(()), Incoming::Line(line)) if sets_the_clock(line) && !self.clock.now.names => {
+                self.clock.goes = Goes::Alone;
+            }
+            (Err(_), Incoming::Clock(_)) => return self.clock.is_refused(),
+            _ => {}
+        }
+        let line = line.to_string();
         let _ = self.tell(match (judged, of) {
             (Ok(()), Incoming::Line(_)) => Told::Took { at, after, line },
             (Ok(()), _) => Told::Heard { at, after, line },
             (Err(reason), Incoming::Message(device, message)) => {
-                return self.miss(device, message, reason);
+                return self.miss(device, &message.address, message.to_string(), reason);
+            }
+            (Err(reason), Incoming::Words(device, line)) => {
+                return self.miss(device, reason, tame(line).to_string(), reason);
+            }
+            (Err(reason), Incoming::Says(device, says)) => {
+                return self.miss(device, reason, says.clone(), reason);
             }
             (Err(reason), Incoming::File(..)) => Told::Refused {
                 line: in_part(line),
@@ -624,8 +798,24 @@ impl Host for Stage<'_, '_, '_> {
         });
     }
 
+    fn lacks(&mut self, k: u64, line: &str) {
+        let (at, after, line) = (k, self.ticks, line.to_string());
+        let _ = self.tell(Told::Heard { at, after, line });
+    }
+
     fn passes_by(&mut self, device: &str, message: &Message) {
-        self.miss(device, message, "no entry of the device takes it");
+        let reason = "no entry of the device takes it";
+        self.miss(device, &message.address, message.to_string(), reason);
+    }
+
+    fn leaves_out(&mut self, device: &str, line: &str) {
+        let reason = match words(line).count() {
+            0 => return,
+            1 => "its word does not fit the entries of the device".to_string(),
+            count => format!("its {count} words do not fit the entries of the device"),
+        };
+        // Once for each number of words: who sends one such line sends many.
+        self.miss(device, &reason, tame(line).to_string(), &reason);
     }
 
     fn reads(&mut self, source: &str, contents: &Contents, read: Result<(), Unreadable>) {
@@ -634,7 +824,7 @@ impl Host for Stage<'_, '_, '_> {
     }
 
     fn sends(&mut self, sent: Vec<Sent>) {
-        let told = self.network.sends(&sent);
+        let told = self.network.now().sends(&sent);
         self.tell_all(told);
         if let Some(begun) = self.begun {
             let told = self.disk.sends(sent, begun);
@@ -646,8 +836,8 @@ impl Host for Stage<'_, '_, '_> {
         self.speakers.plays(output, tick);
     }
 
-    fn shines(&mut self, lights: &[(&str, Levels)]) {
-        let told = self.network.shines(lights);
+    fn shines(&mut self, lamps: Vec<Falls>, lights: &[(&str, Levels)]) {
+        let told = self.network.now().gives(lamps, lights);
         self.tell_all(told);
     }
 
@@ -657,6 +847,20 @@ impl Host for Stage<'_, '_, '_> {
             value: shown_value(&value),
         });
         self.tell_all(moved.collect());
+    }
+
+    fn falls_back(&mut self, lamps: Vec<Falls>) {
+        self.network.now().falls_back(lamps);
+    }
+
+    fn looks(&self) -> bool {
+        self.look.is_some()
+    }
+
+    fn sees(&mut self, seen: Seen) {
+        if let Some(look) = &mut self.look {
+            look(seen);
+        }
     }
 
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
@@ -705,6 +909,7 @@ impl Host for Stage<'_, '_, '_> {
         match project {
             Ok(project) => {
                 let text = project.text().to_string();
+                self.clock.is_for(&text);
                 let missing = missing_files(&project, self.performance.size, &mut self.disk);
                 self.coming = Some((project, confirm, missing));
                 Some(New { text, confirm })
@@ -726,16 +931,18 @@ impl Host for Stage<'_, '_, '_> {
         if self.disk.has_unreadable() {
             missing = missing_files(&project, self.performance.size, &mut self.disk);
         }
-        if !matches!(change, Change::Swapped { .. }) {
+        let is_swapped = matches!(change, Change::Swapped { .. });
+        if !is_swapped {
             self.disk.stays();
         }
+        self.clock.is_decided(is_swapped);
         let findings = all_placed(&project, findings, &missing);
         let reason = match change {
             Change::Swapped { after } => {
                 let _ = self.tell(Told::Swapped {
                     from: usize::try_from(after + 1).unwrap_or(usize::MAX),
                     findings,
-                    text: project.text().to_string(),
+                    project,
                     confirm,
                 });
                 return;
@@ -865,6 +1072,7 @@ impl Told {
         let number = |n: u128| Json::Int(n.try_into().unwrap_or(i64::MAX));
         match self {
             Told::Findings(findings) => vec![("findings", Json::list(findings, Placed::json))],
+            Told::Begins => Vec::new(),
             Told::Took { at, after, line } => vec![
                 ("took", line.as_str().into()),
                 ("at", number((*at).into())),
@@ -921,5 +1129,46 @@ impl Told {
             }
             Told::Stops(reason) => reason.entries("stops"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// DEVICE-63: a picture stays until the same output gets another one, and only a new version may turn to
+    /// another output.
+    #[test]
+    fn a_screen_stays_with_its_output() {
+        let given = |target: &str, grey, is_shown| Effect {
+            target: target.to_string(),
+            value: Value::Raster {
+                size: vec![1, 1],
+                texels: crate::Texels::Float(vec![grey]),
+            },
+            is_shown,
+        };
+        let mut screen = Screen::default();
+        let mut then = |effects: Vec<Effect>| {
+            screen.is_given(effects);
+            let light = |of: &Result<Picture, String>| of.as_ref().unwrap().light()[0][0];
+            let shows = screen.shows.as_ref();
+            shows.map(|(name, picture)| (name.clone(), light(picture)))
+        };
+        let shows = |name: &str, grey| Some((name.to_string(), grey));
+        assert_eq!(then(vec![given("a", 0.1, false)]), None);
+        let both = vec![given("a", 0.2, true), given("b", 0.3, true)];
+        assert_eq!(then(both), shows("a", 0.2));
+        assert_eq!(then(vec![given("b", 0.4, true)]), shows("a", 0.2));
+        assert_eq!(then(vec![given("a", 0.5, true)]), shows("a", 0.5));
+
+        screen.is_of_a_version_before = true;
+        let mut then = |effects: Vec<Effect>| {
+            screen.is_given(effects);
+            screen.shows.as_ref().unwrap().0.clone()
+        };
+        assert_eq!(then(Vec::new()), "a");
+        assert_eq!(then(vec![given("b", 0.6, true)]), "b");
+        assert_eq!(then(vec![given("a", 0.7, true)]), "b");
     }
 }

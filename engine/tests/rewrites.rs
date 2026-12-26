@@ -181,25 +181,40 @@ fn those_in_each_other_do_not_grow() {
     assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
 }
 
-/// RAND-02: the place of a `random` or a `new-id` in a `hold-when` has the name of a binding that stands in no text,
-/// and no rule says which it is (#687); what only goes through a `hold-when` has its own place.
+/// RAND-10: a `random` or a `new-id` in a `hold-when` has the place it has in an `if` that stands there; what only
+/// goes through a `hold-when` has its own place.
 #[test]
-fn nobody_knows_the_place_of_what_is_made_in_a_hold_when() {
-    for of in [
-        "(hold-when true (random 1) :init 0.0)",
-        "(hold-when false 0.0 :init (random 1))",
-        "(let [a (hold-when true (new-id) :init (id-of 1))] (= a a))",
-        "(defop f [] -> Float (random 1))\n(hold-when true (f) :init 0.0)",
-    ] {
-        let outcome = answer(of);
-        assert!(matches!(outcome, Outcome::Stop { .. }), "{of}: {outcome:?}");
+fn a_hold_when_gives_a_place_the_name_of_its_branch_alone() {
+    for around in ["HERE", "(let [a HERE] a)", "(+ (random 1) HERE)"] {
+        for (held, chosen) in [
+            (
+                "(hold-when true (random 1) :init 0.0)",
+                "(if true (random 1) 0.0)",
+            ),
+            (
+                "(hold-when (< (random 1) 2.0) (random 1) :init 0.0)",
+                "(if (< (random 1) 2.0) (random 1) 0.0)",
+            ),
+            (
+                "(hold-when true (hold-when true (random 1) :init 0.0) :init 0.0)",
+                "(if true (if true (random 1) 0.0) 0.0)",
+            ),
+            ("(hold-when true (f) :init 0.0)", "(if true (f) 0.0)"),
+        ] {
+            let [held, chosen] = [held, chosen].map(|of| {
+                let of = around.replace("HERE", of);
+                answer(&format!("(defop f [] -> Float (random 1))\n{of}"))
+            });
+            assert!(matches!(held, Outcome::Values { .. }), "{held:?}");
+            assert_eq!(held, chosen, "{around}");
+        }
     }
     let beside = answer("(let [x (random 1)] (= x (hold-when true x :init 0.0)))");
     assert_eq!(beside, answer("(let [x (random 1)] (= x x))"));
 }
 
-/// NR-124: which value a `hold-when` has after a swap that puts another one around it, no text says; where a swap
-/// changes nothing between them, each keeps its own (SWAP-08).
+/// SWAP-53 says which value a `hold-when` has after a swap that puts another one around it, and the engine does not
+/// follow that yet (#827); where a swap changes nothing between them, each keeps its own (SWAP-08).
 #[test]
 fn a_swap_that_puts_a_hold_when_around_another_stops() {
     let of = |body: &str| format!("(let [t (+ (prev t 0) 1)] {body})");

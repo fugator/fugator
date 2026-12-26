@@ -131,6 +131,8 @@ Ein Swap behält die Zelle eines `every-when`, wo er sie zuordnet ([[69-swap]]).
 
 ![[EVERY-20]]
 
+![[EVERY-25]]
+
 ## Was das Modell noch nicht enthält
 
 ### Wirkungen

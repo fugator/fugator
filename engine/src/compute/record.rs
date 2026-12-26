@@ -2,7 +2,7 @@
 
 use super::Walk;
 use super::cells::Key;
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Mask};
 use crate::read::Item;
 
 impl Walk<'_, '_, '_> {
@@ -16,7 +16,7 @@ impl Walk<'_, '_, '_> {
         instance: usize,
         of: usize,
         values: &[(Option<usize>, usize)],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Column {
         let fields = values.iter().map(|&(_, value)| self.data(instance, value));
         let names = &self.scoped.types[of].names;
@@ -29,7 +29,7 @@ impl Walk<'_, '_, '_> {
         instance: usize,
         (of, case): (usize, usize),
         parts: &[usize],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Column {
         let payload = parts.iter().map(|&part| self.data(instance, part));
         let names = &self.scoped.types[of].names;
@@ -43,7 +43,7 @@ impl Walk<'_, '_, '_> {
         (instance, _): Key,
         record: usize,
         values: &[(Option<usize>, usize)],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Column {
         let new = values.iter().map(|&(word, value)| {
             let word = word.expect("the checker passes only pairs");

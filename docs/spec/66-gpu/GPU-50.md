@@ -27,3 +27,11 @@ Der Satz aus E10, wörtlich ([[ADR-0058]], Z1.49). „Fehlerstatus“ heißt hie
 ```
 
 Was bei einer verfehlten Frist geschieht (voriger Wert, Warnung, Protokoll), gibt es nur in Echtzeit; das Modell rechnet ohne ([[GPU-53]]).
+
+Was nicht endlich ist, kommt nicht an; der vorige Wert gilt dann ohne Warnung weiter ([[FINITE-05]]). Das Raster ist hier 1.0, NaN, 3.0:
+
+```fuga clean value=0.0,1.0,1.0,3.0 size=2x1
+(let [t (+ (prev t 0) 1)
+      x (if (= t 2) (/ 0.0 0.0) (float t))]
+  (readback (mean (generate (rel 1.0) (fn [p] x)) :else 0.0) 0.0 :latest))
+```

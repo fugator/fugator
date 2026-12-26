@@ -63,8 +63,8 @@ for interface in HAS:
     HAS[interface].append(of_both(interface))
 
 
-@LESS.append
-def pair_less(a, b):
+@IN_THEIR_ORDER.append
+def pair_in_order(a, b):
     """The first part first, then the second (IFACE-23)."""
-    return first_differing((a.first, a.second), (b.first, b.second)) if isinstance(a, PairValue) else None
+    return ((a.first, a.second), (b.first, b.second)) if isinstance(a, PairValue) else None
 ```

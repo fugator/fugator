@@ -19,6 +19,7 @@ const IN_BLOCKS: Blocks = Blocks {
     threads: 2,
     for_a_part: 0,
     rounds: 0,
+    stands: true,
 };
 
 /// What the comparison counted.

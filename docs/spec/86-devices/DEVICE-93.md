@@ -17,11 +17,9 @@ Satz N93 zu P7 ([[ADR-0124]]). Eine Note mit der Stärke 0 wäre ein Loslassen (
 [('note-on', 60, 127), ('note-on', 60, 1), ('note-off', 60, 0), ('note-off', 0, 0)]
 >>> [to_midi(Record('ControlChange', (('number', 7), ('value', x)))) for x in (0.0, 0.5, 2.0)]
 [('control', 7, 0), ('control', 7, 64), ('control', 7, 127)]
->>> to_midi(Case('NoteOn', (128, 1.0)))
-Traceback (most recent call last):
-    ...
-Unspecified: NR-155: die Nummer 128 an MIDI
 ```
+
+Eine Nummer über 127 kommt hier nicht an ([[MIDI-01]]).
 
 ## Modell
 
@@ -29,9 +27,7 @@ Unspecified: NR-155: die Nummer 128 an MIDI
 def to_midi(message):
     """The message of MIDI for a NoteEvent or a ControlChange: its kind and two numbers from 0 to 127."""
     kind = {'NoteOn': 'note-on', 'NoteOff': 'note-off', 'ControlChange': 'control'}[message.name]
-    number, *rest = message.payload if isinstance(message, Case) else [v for f, v in message.fields]
-    if not 0 <= number <= 127:
-        open_question('NR-155', f'die Nummer {number} an MIDI')
+    number, *rest = numbers_of(message)
     strength = nearest_int(single(127.0 * min(1.0, max(0.0, rest[0])))) if rest else 0
     return kind, number, max(1, strength) if kind == 'note-on' else strength
 ```

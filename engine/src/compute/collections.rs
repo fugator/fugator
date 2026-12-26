@@ -5,22 +5,30 @@
 //! step by step, as each step needs the one before it; each step is an instance over all lanes that
 //! make it, which is forgotten once its value is there. The functions have no state (FN-02).
 
+use std::array;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
 use super::cells::Key;
 use super::each::Each;
+use super::lacking::Lacks;
 use super::lists::Asking;
 use super::long::Long;
 use super::mixing::Mixing;
 use super::sequence::Running;
+use super::states::Turning;
 use super::{Task, Walk, port};
 use crate::arithmetic;
 use crate::check::NON_FINITE;
 use crate::collection::{Operation, PoolKind};
-use crate::column::{Column, Data, Function, Lists, Piece, Place, Pools, one_after_the_other};
+use crate::column::{
+    Column, Data, Function, Lists, Mask, Of, Piece, Place, Pools, one_after_the_other,
+};
 use crate::effect::SIGNATURES;
 use crate::library::Vector;
+use crate::part::HOLES;
+use crate::port::Position;
+use crate::row::Row;
 
 /// How many steps one tick makes before the engine stops, and how many elements its lists have
 /// together. A short program can ask for more than any computer does. To look at an element is a
@@ -48,7 +56,7 @@ pub(super) fn has_room(data: &Data, lanes: usize) -> Result<(), &'static str> {
 pub(super) enum Loop {
     /// A `filter`: whether each element of its lists stays is one lane of the call.
     Filter {
-        active: Vec<bool>,
+        active: Mask,
         lists: Lists,
         /// The pools whose elements these are, if it goes over one.
         pools: Option<Pools>,
@@ -57,7 +65,7 @@ pub(super) enum Loop {
     },
     /// A `retain`, an `added` or a `removed`: the key of each element is one lane of the call.
     Retain {
-        active: Vec<bool>,
+        active: Mask,
         lists: Lists,
         calls: usize,
     },
@@ -77,13 +85,40 @@ pub(super) enum Loop {
     Each(Each),
     /// A `sequence`.
     Sequence(Running),
+    /// A `states`.
+    States(Box<Turning>),
     /// A `lerp`, a `mix`, an `xfade` or a `smooth` in which methods of the program have a part.
     Mixing(Box<Mixing>),
 }
 
+impl Loop {
+    /// Where all lanes call at once and without state: for each call the lane that it is of. None for any other
+    /// loop.
+    pub(super) fn lanes_of_the_calls(&self) -> Option<Vec<usize>> {
+        let of_lists = |active: &[bool], lists: &Lists| {
+            let on = (0..active.len()).filter(|&lane| active[lane]);
+            on.flat_map(|lane| vec![lane; lists.length(lane)]).collect()
+        };
+        match self {
+            Loop::Filter { calls: 0, .. }
+            | Loop::Retain { calls: 0, .. }
+            | Loop::Pool { calls: 0, .. } => None,
+            Loop::Filter { active, lists, .. } | Loop::Retain { active, lists, .. } => {
+                Some(of_lists(active, lists))
+            }
+            Loop::Pool { lengths, .. } => {
+                let lanes = lengths.iter().enumerate();
+                Some(lanes.flat_map(|(lane, &n)| vec![lane; n]).collect())
+            }
+            Loop::Asking(asking) => asking.lanes_of_the_calls(),
+            _ => None,
+        }
+    }
+}
+
 /// A `fold` or a form of `iterate`.
 pub(super) struct Steps {
-    active: Vec<bool>,
+    active: Mask,
     /// What it has so far.
     value: Column,
     step: Vec<Function>,
@@ -110,7 +145,7 @@ enum Call {
 }
 
 /// The empty list in each lane.
-pub(super) fn empty_lists(active: Vec<bool>) -> Column {
+pub(super) fn empty_lists(active: Mask) -> Column {
     let lists = Lists::of_lengths(vec![0; active.len()], Data::joined(&[]));
     Column::new(Data::List(lists), active)
 }
@@ -131,19 +166,34 @@ pub(super) fn count(n: i32) -> usize {
 }
 
 /// Neighbours in pairs, level by level; a last one left over goes up a level unchanged
-/// (COLL-52).
-fn tree<T: Copy>(values: &[T], combine: impl Fn(T, T) -> T) -> Option<T> {
-    let mut level = values.to_vec();
-    while level.len() > 1 {
-        let pairs = level.chunks(2);
-        level = pairs
-            .map(|pair| match *pair {
-                [a, b] => combine(a, b),
-                _ => pair[0],
-            })
-            .collect();
+/// (COLL-52). So what comes of the first ones, as many of them as the largest power of two below all, meets
+/// what comes of the others only at the end, and each of the two can be computed by itself.
+fn tree<T: Copy>(values: &[T], combine: impl Fn(T, T) -> T + Copy) -> Option<T> {
+    match *values {
+        [] => None,
+        [one] => Some(one),
+        _ if values.len() == TOGETHER => {
+            let level = halves::<_, 32>(values, combine);
+            let level = halves::<_, 16>(&level, combine);
+            let level = halves::<_, 8>(&level, combine);
+            let level = halves::<_, 4>(&level, combine);
+            let [a, b] = halves(&level, combine);
+            Some(combine(a, b))
+        }
+        _ => {
+            let (first, others) = values.split_at(values.len().next_power_of_two() / 2);
+            Some(combine(tree(first, combine)?, tree(others, combine)?))
+        }
     }
-    level.first().copied()
+}
+
+/// So many values are combined level by level, so that the compiler makes several at once.
+const TOGETHER: usize = 64;
+
+/// The level above one of twice as many values.
+fn halves<T: Copy, const N: usize>(level: &[T], combine: impl Fn(T, T) -> T) -> [T; N] {
+    let level = &level[..2 * N];
+    array::from_fn(|k| combine(level[2 * k], level[2 * k + 1]))
 }
 
 impl Walk<'_, '_, '_> {
@@ -153,8 +203,8 @@ impl Walk<'_, '_, '_> {
             Data::List(lists) => lists.clone(),
             Data::Pool(pools) => pools.values.clone(),
             Data::Events(events) => {
-                let lengths = events.iter().map(Vec::len);
-                let values = events.iter().flatten();
+                let lengths = events.iter().map(|events| events.values.len());
+                let values = events.iter().flat_map(|events| &events.values);
                 let values = values.map(|value| Data::of(value, 1, &self.scoped.types));
                 let values: Vec<Data> = values.collect();
                 let pieces: Vec<Piece<'_>> = values.iter().map(|of| (of, 0, 1)).collect();
@@ -221,7 +271,7 @@ impl Walk<'_, '_, '_> {
         &mut self,
         instance: usize,
         items: &[usize],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let on = active.iter().filter(|&&a| a).count();
         self.more_elements(on * items.len())?;
@@ -246,7 +296,7 @@ impl Walk<'_, '_, '_> {
         &self,
         at: Key,
         nodes: impl Iterator<Item = usize>,
-        active: &[bool],
+        active: &Mask,
     ) -> Vec<Task> {
         let (instance, _) = at;
         match self.loops.get(&at) {
@@ -259,7 +309,9 @@ impl Walk<'_, '_, '_> {
             ) => Vec::new(),
             Some(Loop::Steps(Steps { call: None, .. }) | Loop::Given(_)) => Vec::new(),
             Some(Loop::Long(long)) => long.needs.clone(),
-            Some(Loop::Each(_) | Loop::Sequence(_)) => unreachable!("an operation is neither"),
+            Some(Loop::Each(_) | Loop::Sequence(_) | Loop::States(_)) => {
+                unreachable!("an operation is none of them")
+            }
             Some(Loop::Mixing(_)) => unreachable!("an operation mixes nothing"),
             Some(Loop::Steps(steps)) => self.needs_of_the_applied(at, &steps.running),
             Some(
@@ -333,11 +385,11 @@ impl Walk<'_, '_, '_> {
             _ => (arg(2), None),
         };
         let value = Column {
-            active: active.to_vec(),
+            active: active.into(),
             ..self.computed(arg(0)).clone()
         };
         let steps = Steps {
-            active: active.to_vec(),
+            active: active.into(),
             step: self.functions(step),
             done: done.map(|done| self.functions(done)),
             stages: (of == Operation::IterateAll).then(|| vec![value.clone()]),
@@ -369,7 +421,7 @@ impl Walk<'_, '_, '_> {
         let places = |lane| pools.as_ref().map_or(0, |pools| pools.places(lane).len());
         self.more_elements(on().map(places).sum())?;
         let calls = self.call_with_each(at, &lists, keep, active)?;
-        let active = active.to_vec();
+        let active = active.into();
         self.loops.insert(
             at,
             Loop::Filter {
@@ -443,7 +495,7 @@ impl Walk<'_, '_, '_> {
     }
 
     /// An empty pool, or one with a value in each place, filled in their order (COLL-14).
-    pub(super) fn compute_pool(&mut self, at: Key, kind: PoolKind, active: Vec<bool>) -> Column {
+    pub(super) fn compute_pool(&mut self, at: Key, kind: PoolKind, active: Mask) -> Column {
         let Some(Loop::Pool { lengths, calls }) = self.loops.remove(&at) else {
             unreachable!("it has begun")
         };
@@ -486,7 +538,7 @@ impl Walk<'_, '_, '_> {
             return Ok(());
         };
         let needed = self.needs_of_the_applied(at, &steps.running);
-        if needed.iter().any(|task| !self.has(task.at, &task.active)) {
+        if !self.are_there(&needed) {
             return Ok(());
         }
         let Some(Loop::Steps(mut steps)) = self.loops.remove(&at) else {
@@ -513,7 +565,7 @@ impl Walk<'_, '_, '_> {
                 steps.value = value;
                 if let Some(stages) = &mut steps.stages {
                     stages.push(Column {
-                        active: steps.running.clone(),
+                        active: steps.running.as_slice().into(),
                         ..steps.value.clone()
                     });
                 }
@@ -531,6 +583,29 @@ impl Walk<'_, '_, '_> {
         let steps = self.next_step(at, steps)?;
         self.loops.insert(at, Loop::Steps(steps));
         Ok(())
+    }
+
+    /// Why the call that a loop computes gives no value in each lane, where it gives none. Those lanes make no
+    /// more steps.
+    pub(super) fn lacks_in_the_steps(&mut self, at: Key) -> Lacks {
+        let Some(Loop::Steps(steps)) = self.loops.get(&at) else {
+            unreachable!("it makes steps")
+        };
+        if steps.call.is_none() {
+            return vec![None; steps.running.len()];
+        }
+        let why = self.lacks_of_the_applied(at, &steps.running);
+        let Some(Loop::Steps(steps)) = self.loops.get_mut(&at) else {
+            unreachable!("it is there")
+        };
+        for (running, why) in steps.running.iter_mut().zip(&why) {
+            *running &= why.is_none();
+        }
+        if !steps.running.contains(&true) {
+            steps.call = None;
+            self.leave(at);
+        }
+        why
     }
 
     /// Makes the next call of a loop, if a lane still makes one.
@@ -551,7 +626,7 @@ impl Walk<'_, '_, '_> {
         self.more_elements(lanes)?;
         let running = &steps.running;
         let so_far = Column {
-            active: running.clone(),
+            active: running.as_slice().into(),
             ..steps.value.clone()
         };
         let (functions, given) = match (first, &steps.lists) {
@@ -572,7 +647,7 @@ impl Walk<'_, '_, '_> {
             }
             (Call::Step, None) => {
                 let index = i32::try_from(steps.made).expect("far fewer steps");
-                let index = Data::Int(vec![index; running.len()]);
+                let index = Data::Int(Row::all(index, running.len()));
                 (
                     &steps.step,
                     vec![so_far, Column::new(index, running.clone())],
@@ -591,7 +666,7 @@ impl Walk<'_, '_, '_> {
         of: Operation,
         args: &[usize],
         options: &[(usize, usize)],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let (instance, id) = at;
         let option = options.first().map(|&(_, value)| (instance, value));
@@ -630,8 +705,8 @@ impl Walk<'_, '_, '_> {
                 };
                 Column::new(Data::List(lists), active)
             }
+            // Of events these two give a list (COLL-74).
             Operation::Bounded => {
-                self.no_events(first)?;
                 let mut lists = self.elements_in(first);
                 let most = self.ints((instance, args[1]));
                 for ((_, length), &n) in lists.spans.iter_mut().zip(most) {
@@ -640,7 +715,6 @@ impl Walk<'_, '_, '_> {
                 Column::new(Data::List(lists), active)
             }
             Operation::Append => {
-                self.no_events(first)?;
                 if let Data::Pool(pools) = &self.computed(first).data {
                     let pools = pools.clone();
                     let new = self.elements_in((instance, args[1]));
@@ -661,8 +735,14 @@ impl Walk<'_, '_, '_> {
                 Column::new(Data::List(lists), active)
             }
             Operation::Filter => {
-                self.no_events(first)?;
-                self.compute_filter(at)
+                let mut events = None;
+                if let Data::Events(of) = &self.computed(first).data {
+                    let text = self.computed(first).data.text();
+                    events = Some(of.iter().map(|of| of.at.clone()).collect());
+                    // Each event has a copy of its text.
+                    self.more_elements(text)?;
+                }
+                self.compute_filter(at, events)
             }
             Operation::Retain => {
                 let time = self.option(options, ":for");
@@ -699,7 +779,6 @@ impl Walk<'_, '_, '_> {
             }
             _ => {
                 let lists = self.elements_in(first);
-                let float = self.typed.floats[id];
                 let is_over_nothing = |lane: usize| active[lane] && lists.length(lane) == 0;
                 if self.typed.sums_of_anything.contains(&id)
                     && (0..active.len()).any(is_over_nothing)
@@ -710,12 +789,7 @@ impl Walk<'_, '_, '_> {
                     let on = (0..active.len()).filter(|&lane| active[lane]);
                     self.more_steps(on.map(|lane| lists.length(lane)).sum())?;
                 }
-                let data = match self.typed.vectors.get(&id) {
-                    Some(&vector) => {
-                        aggregate_of_vectors(of, (&lists.spans, &lists.of), &active, vector)?
-                    }
-                    None => aggregate(of, (&lists.spans, &lists.of), &active, float),
-                };
+                let data = self.aggregate(id, of, (&lists.spans, &lists.of), &active)?;
                 match option {
                     None => Column::new(data, active),
                     // The value of `:else` where the collection is empty (COLL-49).
@@ -731,8 +805,8 @@ impl Walk<'_, '_, '_> {
         })
     }
 
-    /// The elements that stay, in their order.
-    fn compute_filter(&mut self, at: Key) -> Column {
+    /// The elements that stay, in their order; of events where each of them stood among the messages.
+    fn compute_filter(&mut self, at: Key, events: Option<Vec<Vec<Position>>>) -> Column {
         let Some(Loop::Filter {
             active,
             lists,
@@ -743,7 +817,7 @@ impl Walk<'_, '_, '_> {
             unreachable!("it has begun")
         };
         let kept = match calls {
-            0 => Vec::new(),
+            0 => Row::default(),
             _ => match self.applied(at, &vec![true; calls]).data {
                 Data::Bool(kept) => kept,
                 _ => unreachable!("the checker gives a Bool"),
@@ -763,10 +837,23 @@ impl Walk<'_, '_, '_> {
             }
         }
         let lists = Lists::of_lengths(lengths, lists.of.pick(&stay));
-        let data = match pools {
-            None => Data::List(lists),
+        let data = match (pools, events) {
+            // Events stay events (COLL-75).
+            (_, Some(at)) => {
+                let mut kept = kept.iter();
+                let mut stays = |lane: usize, at: Vec<Position>| match active[lane] {
+                    true => at
+                        .into_iter()
+                        .filter(|_| *kept.next().expect("one for each element"))
+                        .collect(),
+                    false => Vec::new(),
+                };
+                let at = at.into_iter().enumerate();
+                lists.as_events(at.map(|(lane, at)| stays(lane, at)).collect())
+            }
+            (None, None) => Data::List(lists),
             // Places become empty, and none moves (COLL-36).
-            Some(pools) => {
+            (Some(pools), None) => {
                 let on = |lane: usize| {
                     if active[lane] {
                         pools.places(lane)
@@ -775,9 +862,9 @@ impl Walk<'_, '_, '_> {
                     }
                 };
                 let lengths = (0..active.len()).map(|lane| on(lane).len()).collect();
-                let mut kept = kept.into_iter();
+                let mut kept = kept.iter();
                 let mut stays = |place: &Place| Place {
-                    filled: place.filled && kept.next().expect("one for each element"),
+                    filled: place.filled && *kept.next().expect("one for each element"),
                     ..*place
                 };
                 let places = (0..active.len()).flat_map(on).map(&mut stays).collect();
@@ -845,8 +932,8 @@ impl Walk<'_, '_, '_> {
     }
 }
 
-/// What a `prev` reads of these pools: a place that a swap has brought holds what the start value has
-/// there, and is filled after the others (SWAP-32).
+/// What a `prev` reads of these pools: a place that a swap has brought holds what the start value has there, and is
+/// filled after the others (SWAP-32); where that has nothing there, the place is empty (SWAP-55).
 pub(super) fn begun(pools: &Pools, start: &Pools, active: &[bool]) -> Pools {
     let (mut lengths, mut filled) = (vec![0; active.len()], vec![0; active.len()]);
     let (mut places, mut pieces) = (Vec::new(), Vec::new());
@@ -867,7 +954,11 @@ pub(super) fn begun(pools: &Pools, start: &Pools, active: &[bool]) -> Pools {
             if let Some(k) = kept {
                 pieces.push((old, k, 1));
             }
-            if let Some(k) = begun.filter(|_| place.awaits) {
+            if !place.awaits {
+                continue;
+            }
+            place.awaits = false;
+            if let Some(k) = begun {
                 pieces.push((new, k, 1));
                 *place = Place {
                     filled: true,
@@ -884,9 +975,37 @@ pub(super) fn begun(pools: &Pools, start: &Pools, active: &[bool]) -> Pools {
     pools_of(lengths, places, values, pools.kinds.clone())
 }
 
+impl Walk<'_, '_, '_> {
+    /// An aggregate over the list of each lane, as [`aggregate`] and [`aggregate_of_vectors`] give it.
+    pub(super) fn aggregate(
+        &self,
+        id: usize,
+        of: Operation,
+        over: (&[(usize, usize)], &Data),
+        active: &[bool],
+    ) -> Result<Data, &'static str> {
+        let mut float = self.typed.floats[id];
+        let mut vector = self.typed.vectors.get(&id).copied();
+        if self.typed.open_aggregates.contains(&id) {
+            match over.1.here() {
+                Data::Float(_) => float = true,
+                Data::Record(of) if of.names().of == Of::Vector => {
+                    vector = Vector::named(&of.names().name);
+                }
+                Data::Int(_) => {}
+                _ => return Err(HOLES),
+            }
+        }
+        match vector {
+            Some(vector) => aggregate_of_vectors(of, over, active, vector),
+            None => Ok(aggregate(of, over, active, float)),
+        }
+    }
+}
+
 /// `sum` or `mean` over vectors: for each component by itself (COLL-71), over an empty list 0 in each
 /// (COLL-72).
-pub(super) fn aggregate_of_vectors(
+fn aggregate_of_vectors(
     of: Operation,
     (spans, elements): (&[(usize, usize)], &Data),
     active: &[bool],
@@ -908,7 +1027,7 @@ pub(super) fn aggregate_of_vectors(
 /// An aggregate over the list of each lane, which lies there among these elements (COLL-46). Over an
 /// empty list `sum` and `count` give 0, `any` false and `all` true (COLL-50); what the others give there
 /// has no meaning.
-pub(super) fn aggregate(
+fn aggregate(
     of: Operation,
     (spans, elements): (&[(usize, usize)], &Data),
     active: &[bool],
@@ -985,6 +1104,38 @@ pub(super) fn aggregate(
                 }
             };
             Data::Int(lanes.map(value).collect())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The tree as COLL-52 says it: each level from the one below.
+    fn level_by_level(mut level: Vec<u64>, combine: impl Fn(u64, u64) -> u64) -> Option<u64> {
+        while level.len() > 1 {
+            let pairs = level.chunks(2).map(|pair| match *pair {
+                [a, b] => combine(a, b),
+                _ => pair[0],
+            });
+            level = pairs.collect();
+        }
+        level.pop()
+    }
+
+    #[test]
+    fn a_tree_is_the_one_of_its_levels() {
+        // What comes of it says which values met, and in which order.
+        let combine = |a: u64, b: u64| (a.rotate_left(7) ^ b).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let lengths = (0..1100).chain([4095, 4096, 4097, 65_535, 65_537, 100_000]);
+        for length in lengths {
+            let values: Vec<u64> = (1..=length).collect();
+            assert_eq!(
+                tree(&values, combine),
+                level_by_level(values, combine),
+                "{length}"
+            );
         }
     }
 }

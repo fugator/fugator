@@ -26,3 +26,11 @@ Gab es noch nie einen Wert, bleibt der Startwert:
       x (if (< t 3) (raise "x") t)]
   (prev x 7))
 ```
+
+Ein Wert, den die Zelle nicht annimmt, weil er nicht endlich ist ([[FINITE-05]]), zählt dabei wie keiner. `x` ist 1.0 und NaN, hat in Tick 3 keinen Wert und ist danach 4.0:
+
+```fuga finding=W-HINWEIS-30@2 value=0.0,1.0,1.0,1.0,4.0
+(let [t (+ (prev t 0) 1)
+      x (if (= t 3) (raise "x") (if (= t 2) (/ 0.0 0.0) (float t)))]
+  (prev x 0.0))
+```

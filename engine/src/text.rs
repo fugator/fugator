@@ -4,6 +4,7 @@
 use std::rc::Rc;
 
 use crate::UNICODE;
+use crate::civil::Dated;
 use crate::leaf::{self, Kind};
 use crate::scope::Declared;
 use crate::unicode;
@@ -94,9 +95,11 @@ impl Text {
     }
 }
 
-/// Whether a call with this head goes over a text, and so is not small (INCR-17).
+/// Whether a call with this head makes a text or reads one, also of a time, and so is not small (INCR-17).
 pub(crate) fn goes_over_a_text(head: &str) -> bool {
-    head == "format" || Text::of(head).is_some()
+    matches!(head, "format" | "format-time")
+        || Text::of(head).is_some()
+        || Dated::of(head).is_some_and(Dated::reads_a_text)
 }
 
 /// A part of the pattern of a `format`, read from the left (TEXT-12).

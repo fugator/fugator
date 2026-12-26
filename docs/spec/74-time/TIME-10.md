@@ -25,5 +25,5 @@ Satz N67, die Antwort A auf Karte 1 ([[ADR-0088]]). Welche Richtung gilt, sagt d
 ```python
 def in_seconds(time):
     """Its seconds as a Float: from the exact fraction, rounded once (NUM-10)."""
-    return rounded(abs(time.units), SECOND, time.units < 0, f'seconds mit {time}')
+    return rounded(abs(time.units), SECOND, time.units < 0)
 ```

@@ -27,8 +27,8 @@ Satz N99 zu 6.5 Punkt 6 ([[ADR-0124]]). Ein Kanal bleibt bei seinem letzten Wert
 
 ```python
 def is_sent(message):
-    """Does the host send this message: not one with a number that is not finite."""
+    """Does the host send this message: not one with a number that is not finite, nor one MIDI does not have (MIDI-01)."""
     parts = message.arguments if isinstance(message, OscMessage) else message.payload if isinstance(message, Case) else [
         v for f, v in message.fields] if isinstance(message, Record) else ()
-    return all(math.isfinite(x) for x in parts if isinstance(x, float))
+    return all(math.isfinite(x) for x in parts if isinstance(x, float)) and not off_midi(message)
 ```

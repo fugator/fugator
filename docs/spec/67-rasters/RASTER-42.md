@@ -25,9 +25,9 @@ Der Satz aus E9 Regel 3, wörtlich ([[ADR-0058]], Z1.21). In den Beispielen zu d
   (texel r (ivec3 -1 0 0) :edge :zero))
 ```
 
-Was eine andere Randregel ist, sagt kein Text (Kasten `raster-signatures` in [[67-rasters]]):
+Eine andere Randregel ist `E-TYP-09` ([[DATA-47]]):
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@2
 (let [r (generate (vox 3 1 1) (fn [p] (* 10 (+ p.px.x 1))))]
   (texel r (ivec3 -1 0 0) :edge :frei))
 ```
@@ -55,10 +55,7 @@ Ein Volumen aus einem Texel liest außerhalb mit `:zero` die Null:
 ```python
 def edge_of(options, node):
     """The edge rule of a reading: :clamp without :edge."""
-    edge = text_of(options[':edge']) if ':edge' in options else ':clamp'
-    if edge not in EDGES:
-        not_modelled('raster-signatures', f'die Randregel {edge} in Zeile {node.line}')
-    return edge
+    return text_of(options[':edge']) if ':edge' in options else ':clamp'
 
 
 def texel_at(r, place, edge, run=None):

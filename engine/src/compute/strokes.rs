@@ -6,6 +6,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use super::draw::ascending;
+use super::spatial::placed;
 use super::vertex::{between, in_the_plane, names_of_a_stroke_point, numbers, places, vectors};
 use crate::column::Data;
 use crate::draw::{self, Band, Cuts, Hit, Passed, Point, Rays, Shape, Steps, Stroke, Watched};
@@ -13,7 +14,7 @@ use crate::library::Vector;
 use crate::scope::Says;
 
 /// The slots, in the order in which one needs what the others give; last that of a pixel.
-pub(super) const SLOTS: [Says; 8] = [
+pub(super) const SLOTS: [Says; 9] = [
     Says::Order,
     Says::Id,
     Says::Curve,
@@ -21,8 +22,13 @@ pub(super) const SLOTS: [Says; 8] = [
     Says::Color,
     Says::Grow,
     Says::Offset,
+    Says::Pose,
     Says::Fragment,
 ];
+
+/// How many plain values it takes to place a point, beside what stands for its element: the point, the pose and
+/// where it lies then.
+const A_PLACED_POINT: usize = 3 + 8 + 3;
 
 pub(super) struct Strokes {
     /// The elements in the order in which they are drawn, and how many they are.
@@ -67,6 +73,7 @@ impl Strokes {
                 _ => (0, 0),
             },
             Says::Grow => (self.whole.len(), of_an_element),
+            Says::Pose => (points(), of_an_element + A_PLACED_POINT),
             // The place, the share and the way.
             Says::Offset => (points(), of_an_element + 5),
             Says::Fragment => (points(), draw::PIECE),
@@ -90,7 +97,7 @@ impl Strokes {
     /// What a slot gets, and in how many lanes.
     pub(super) fn asks(&self, says: Says, steps: &Watched) -> (Vec<Data>, usize) {
         match says {
-            Says::Grow => (vec![self.elements.pick(&self.whole)], self.whole.len()),
+            Says::Grow | Says::Pose => (vec![self.elements.pick(&self.whole)], self.whole.len()),
             Says::Offset => {
                 let of: Vec<usize> = self
                     .each_point()
@@ -159,9 +166,31 @@ impl Strokes {
                     }
                 }
             }
+            Says::Pose => {
+                let of_the_whole = |name| self.elements.field(name).map(|of| of.pick(&self.whole));
+                if let Some(poses) = answer.or_else(|| of_the_whole("pose")) {
+                    self.place(&poses, steps);
+                }
+            }
             _ => unreachable!("it has no other slot"),
         }
         Ok(())
+    }
+
+    /// Lays each point of each curve into the world with the pose of its element (POSE-24).
+    fn place(&mut self, poses: &Data, steps: &Watched) {
+        let of: Vec<usize> = self.each_point().map(|(curve, _)| curve).collect();
+        if of.is_empty() {
+            return;
+        }
+        let points = self
+            .each_point()
+            .map(|(curve, n)| self.points[curve].0[n].place);
+        let points = vectors(Vector::VEC3, &points.collect::<Vec<_>>());
+        let mut placed = placed(poses.pick(&of), points, steps).into_iter();
+        for point in self.points.iter_mut().flat_map(|(points, _)| points) {
+            point.place = placed.next().expect("one for each point");
+        }
     }
 
     /// Cuts each curve up into straight pieces (DRAW-15): where their points lie, how wide the stroke is there and

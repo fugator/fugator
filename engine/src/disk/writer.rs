@@ -264,7 +264,7 @@ fn keeps_the_last(steps: &mut VecDeque<Step>) -> usize {
 /// Writes what there is to do until nothing comes any more.
 fn writes_lines(place: &Place, todo: &Todo<Step>, file: &Mutex<Health>) {
     let mut writing: Option<Writing<'_>> = None;
-    let mut zone = Zone::of_the_computer();
+    let zone = Zone::of_the_computer();
     let mut can_write = true;
     while let Some((steps, lost)) = todo.next(|items| {
         let lost = if can_write { 0 } else { keeps_the_last(items) };

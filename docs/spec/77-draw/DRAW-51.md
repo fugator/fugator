@@ -59,7 +59,7 @@ Im Kreis folgt er nicht; dort bleibt es beim Befund für den Kreis ([[CYCLE-01]]
   (draw m :into z :depth true :fragment (fn [f i] (rgb 1.0 0.0 0.0))))
 ```
 
-Auch hinter einem zweiten `let` kennt der Prüfer die Felder des Ziels aus seinem Typ; wo `:depth` erst im Lauf `true` oder `false` wird, hält das Modell an ([[NR-150]]):
+Auch hinter einem zweiten `let` kennt der Prüfer die Felder des Ziels aus seinem Typ; wo hinter `:depth` nicht `true` oder `false` steht, ist das der Fehler ([[LAYER-03]]):
 
 ```fuga finding=E-ZEICHNEN-07@3 size=2x2
 (let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
@@ -67,7 +67,7 @@ Auch hinter einem zweiten `let` kennt der Prüfer die Felder des Ziels aus seine
   (draw m :depth true :into z :fragment (fn [f i] (rgb 1.0 1.0 1.0))))
 ```
 
-```fuga clean open=NR-150 size=2x2
+```fuga finding=E-ZEICHNEN-07@2 size=2x2
 (let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
       z (draw m :depth (< 2.0 1.0) :fragment (fn [f i] (rgb 1.0 1.0 1.0)))]
   (draw m :depth true :into z :fragment (fn [f i] (rgb 1.0 1.0 1.0))))
@@ -113,10 +113,8 @@ Hat ein Raster aus Records das Feld ([[DRAW-91]]), geht es; eine Tiefe ist eine 
 @rule('DRAW-51')
 def into_without_depth(facts):
     t = typing(facts)
-    for node in calls_of(facts, lambda head: head in ('draw', 'draw-strokes')):
-        parts = call_parts(node)
-        depth = None if parts is None else parts[1].get(':depth')
-        target = None if depth is None or ':into' not in parts[1] else target_shown(parts[1][':into'], facts, t)
+    for node, options in with_target(facts):
+        target = None if ':depth' not in options or ':into' not in options else target_shown(options[':into'], facts, t)
         if target not in (None, ANY) and depth_true(node) and not (isinstance(target, dict) and target.get('depth') in (FLOAT, ANY)):
             yield Finding('E-ZEICHNEN-07', node.line, ':depth true mit :into auf ein Ziel ohne Feld depth')
 ```

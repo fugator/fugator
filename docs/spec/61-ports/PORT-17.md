@@ -187,7 +187,7 @@ Einen Port, dessen Typ eine Funktion ist, kennt das Modell nicht; dort hält es 
 0
 ```
 
-Sendet `main` ein Loch, trägt der Port einen Typ, den noch nichts festlegt; dann passt jeder Startwert ([[TYPE-07]]):
+Sendet `main` ein Loch, trägt der Port einen Typ, den noch nichts festlegt; dann passt jeder Startwert ([[TYPE-35]]):
 
 ```fuga clean value=0 unfinished=1
 (send _ -> p)
@@ -248,7 +248,11 @@ def value_type(entry, t):
 
 
 def read_type(port, pairs):
-    """What a read of a port of this type gives: a value of it, with :read :all events of it."""
+    """What a read of a port of this type gives: a value of it, with :read :all events of it; behind a word no reader
+    knows (DATA-47) any type."""
+    how = option(pairs, ':read')
+    if how is not None and text_of(how) not in (':latest', ':interpolated', ':all', '_'):
+        return ANY
     return Con('Events', (port,)) if all_read(pairs) and not of_events(port) else port
 
 

@@ -46,6 +46,13 @@ Steht an der ersten Stelle ein Loch, kann es beides werden. Steht es an der zwei
 (+ 1 (or-else (Some "a") _))
 ```
 
+Passt die erste nicht, ist das ein Befund, auch wo die zweite schon einen hat:
+
+```fuga finding=E-TYP-09@1,E-TYP-07@2
+(or-else 1
+  (filter 1 (fn [x] true)))
+```
+
 ```fuga finding=E-AUFRUF-01@1
 (or-else (Some 1))
 ```
@@ -59,9 +66,10 @@ def over_either(head, of_option, of_a_result):
         if misfit(of_option, node.items[1:]) is not None:
             return call_with(of_option, node, t)
         args, out = [(a, type_of(a, t)) for a in node.items[1:]], t.var(node.line, left=WAITS)
+        t.facts.notes.setdefault('follows', []).append(([got for a, got in args], out))    # what a hole here leaves open (TYPE-35)
 
         def check():
-            if seen(args[0][1], t) == ANY and t.unknown([got for a, got in args]):
+            if seen(args[0][1], t) == ANY and any_of([got for a, got in args], t):
                 return t.becomes(ANY, out, node)          # a hole there may be either
             t.given.update({a.path: got for a, got in args})
             sig = of_a_result if of_result(seen(args[0][1], t), t) else of_option

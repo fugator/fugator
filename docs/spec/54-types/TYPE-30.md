@@ -57,6 +57,19 @@ Bei der Bibliothek ebenso. `floor-int` gibt ein `Int` ([[LIB-24]]), `float` ein 
   (not b))
 ```
 
+`max` gibt einen seiner Werte ([[LIB-14]]). Zwei Funktionen vergleicht es nicht ([[FN-27]]), also nennt nichts den Typ, und dass der Wert von `main` eine Funktion wäre, kommt nicht dazu:
+
+```fuga finding=E-FUNKTION-04@1
+(max (fn [x] (not x))
+  (fn [x] false))
+```
+
+```fuga finding=E-FUNKTION-04@1
+(let [groesser (fn [a b] (max a b))]
+  (groesser (fn [x] (not x))
+    (fn [x] false)))
+```
+
 `seconds` macht aus einer Zahl eine Dauer und aus einer Dauer eine Zahl ([[TIME-09]]), `dot` gibt, was die Vektoren tragen ([[LIB-36]]). Ohne das Argument nennt nichts den Typ:
 
 ```fuga finding=E-TYP-09@1

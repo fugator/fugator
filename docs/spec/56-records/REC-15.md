@@ -24,6 +24,14 @@ Ebenso, wenn der Kopf ein Fall ist:
 (Kreis 1.0)
 ```
 
+Ebenso, wenn der Record heißt wie eine Deklaration der Sprache. Weil das Modell in Zeile 2 anhält, meldet es auch nicht, dass `(control tiefe)` ein Control läse, das es nicht gibt ([[PORT-18]], [[PORT-26]]):
+
+```fuga clean open=library
+(defrecord Control (z Int))
+(Control tiefe :default 3)
+(control tiefe)
+```
+
 In einem `let` ist es ein Ausdruck von `main`, und der Wert ist 0.5:
 
 ```fuga clean value=0.5

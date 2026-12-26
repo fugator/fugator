@@ -277,23 +277,26 @@ Der Satz fragt nicht, warum die Form in Fassung B keinen Platz hat. Heißt ihre 
   y)
 ```
 
+Zustand auf der GPU, den ein Swap ohne Bestätigung verlieren darf, macht auch die Form darum nicht zu einem Verlust; die Beispiele stehen in [[SWAP-58]].
+
 ## Modell
 
 ```python
-def holds_state(form, facts):
-    """Has this form state or an (entered?), itself or in an operator it calls? A prev on a name bound outside it reads the
-    cell there and is no state of the form (PURE-01)."""
+def holds_state(form, facts, light):
+    """Has this form state or an (entered?), itself or in an operator it calls, but for the state at the places in light? A
+    prev on a name bound outside it reads the cell there and is no state of the form (PURE-01)."""
     outside = [p.place for p in foreign_prevs(form, facts)]
-    return in_body(form, [place for place in state_places(facts) if place not in outside], facts)
+    return in_body(form, [place for place in state_places(facts) if place not in outside and place not in light], facts)
 
 
 def is_loss(cell, side, island):
     """Is it a loss that B has no place for this cell of A? The bit of a branch, an element or an island is one only where
-    the form it belongs to has state or an (entered?)."""
+    the form it belongs to has an (entered?) or state that a swap may not lose just so (SWAP-58)."""
     facts, (place, name) = side.facts, cell
     if name not in (ENTRY, ENTRIES):
         return True
     at = site(cell) if place and isinstance(place[-1], tuple) else site(cell)[:-1]
     forms = [node_at(facts, at)] if place else body_of(facts.top, island)
-    return any(holds_state(form, facts) for form in forms)
+    light = fleeting(side, island)
+    return any(holds_state(form, facts, light) for form in forms)
 ```

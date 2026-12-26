@@ -28,15 +28,20 @@ def stroke_part(s, view, canvas, options, run, node):
     without a full piece covers nothing (DRAW-10, DRAW-11)."""
     curve, width, color = (stroke_field(s, name, options, run, node) for name in ('curve', 'width', 'color'))
     points = stroke_points(curve, width, color)
-    if not points:
+    if not points or not finite_stroke(points):
         return Part(lambda x, y, e: False, None, None)
     total = points[-1][3]
     g = slot_value(options, ':grow', [s], run, node) if ':grow' in options else 1.0
     points = offset_points(grown(points, g), total, s, options, run, node)
     for placing in PLACING:
         points = placing(points, s, options, run, node)
-    pieces = [(p[0], q[0], p[1], q[1]) for p, q in zip(points, points[1:])]
+    pieces = [(p[0], q[0], p[1], q[1]) for p, q in zip(points, points[1:])] if finite_stroke(points) else []
     return Part(lambda x, y, e: any(meets(piece, view, e) for piece in pieces),
                 lambda e: stroke_depth(pieces, view, e),
                 stroke_value(points, pieces, total, s, view, canvas, options, run, node))
+
+
+def finite_stroke(points):
+    """Are the place and the width of every point finite (FINITE-21)?"""
+    return all_finite([(*p[0], p[1]) for p in points])
 ```

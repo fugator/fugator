@@ -25,15 +25,32 @@ Aus N19 Punkt 4, Satz 1 ([[ADR-0074]], Satz N28): Ein `Save` gilt, auch wenn ein
 ;; === restart 3
 ```
 
+Auch nach einem Swap, der einen gerechneten Block kürzt, bleibt, was die Island zuletzt gespeichert hat ([[STORE-03]]). Der alte Block hinterließ 32, die neue Fassung hat bis zum Neustart 16 Samples weitergezählt:
+
+```fuga clean value=0,7,39,48
+(Stored n :type Int :else 0)
+(defisland a :tick 480 :block 32 :out [(o Int :init 0)]
+  (let [v (stored n)] (Save n (+ v 1)) (send v -> o)))
+(port a o)
+;; === swap 1
+(Stored n :type Int :else 0)
+(defisland a :tick 480 :block 4 :out [(o Int :init 0)]
+  (let [v (stored n)] (Save n (+ v 1)) (send v -> o)))
+(port a o)
+;; === restart 3
+(Stored n :type Int :else 0)
+(stored n)
+```
+
 ## Modell
 
-`left` gibt, was jedes `Stored` nach einem Lauf hält: was es bei seinem Beginn hielt, dann jedes `Save` in seiner Folge. Ein Tick, der wieder aufgenommen wird, speichert nichts neu ([[STORE-27]]), und ein `Save` bleibt.
+`left` gibt, was jedes `Stored` nach einem Lauf hält: was es bei seinem Beginn hielt, dann jedes `Save` in der Folge, in der sie gerechnet sind. Ein Tick, der wieder aufgenommen wird, speichert nichts neu ([[STORE-27]]), und ein `Save` bleibt.
 
 ```python
 def left(islands):
     """What each Stored holds after a run."""
     kept = dict(islands.kept)
-    for s in in_order_letters(islands.saves):
+    for s in islands.saves:
         kept[s.port] = s.value
     return kept
 ```

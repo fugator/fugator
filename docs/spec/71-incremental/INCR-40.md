@@ -186,26 +186,75 @@ L S S S  [1]
 L S L S  (count ps)
 ```
 
+Ändert der Swap den Körper einer Methode, steht darin weiter, was der Swap wiederfindet, wie im Körper eines `defop`, auch wo der Aufruf danach an einer anderen Stelle steht:
+
+```pycon
+>>> report('''(defop plus [(a Int)] -> Int (+ a (count (range 3))))
+... (plus 1)
+... ;; === swap 2
+... (defop plus [(a Int)] -> Int (+ 1 (+ a (count (range 3)))))
+... (+ 1 (plus 1))''')
+L S S S  (count (range 3))  (im Aufruf (plus 1))
+L S S S  (range 3)  (im Aufruf (plus 1))
+L S L S  (plus 1)
+>>> report('''(definterface M [t] (plus [(a t)] -> t))
+... (instance M Int (plus [a] (+ a (count (range 3)))))
+... (plus 1)
+... ;; === swap 2
+... (definterface M [t] (plus [(a t)] -> t))
+... (instance M Int (plus [a] (+ 1 (+ a (count (range 3))))))
+... (+ 1 (plus 1))''')
+L S S S  (count (range 3))  (im Aufruf (plus 1))
+L S S S  (range 3)  (im Aufruf (plus 1))
+L S L S  (plus 1)
+```
+
+Ebenso in einer Instanz, mit der die Bibliothek mischt, bei jedem ihrer Aufrufe ([[INCR-19]]). Gibt es die Instanz in der neuen Fassung nicht mehr, endet, was in ihr stand:
+
+```pycon
+>>> kopf = '(defrecord S (n Float))\n'
+>>> summe = '(instance Lerp S (lerp [a b w] (S :n (sum [a.n b.n]))))\n'
+>>> mehr = '(instance Lerp S (lerp [a b w] (S :n (+ 1.0 (sum [a.n b.n])))))\n'
+>>> mischen = '(let [a (pair (S :n 1.0) (S :n 3.0)) m (mix a a 0.5)] m.second.n)'
+>>> report(kopf + summe + mischen + '\n;; === swap 2\n' + kopf + mehr + mischen)
+L S S S  (sum [a.n b.n])  (im Aufruf (mix a a 0.5))
+L S S S  (sum [a.n b.n])  (im Aufruf (mix a a 0.5) zum 2. Mal)
+L S S S  [a.n b.n]  (im Aufruf (mix a a 0.5))
+L S S S  [a.n b.n]  (im Aufruf (mix a a 0.5) zum 2. Mal)
+L S L S  (mix a a 0.5)
+>>> both_runs(kopf + summe + mischen + '\n;; === swap 2\n' + kopf + mehr + mischen)
+([(6.0, []), (6.0, []), (7.0, []), (7.0, [])], [(6.0, []), (6.0, []), (7.0, []), (7.0, [])])
+>>> report(kopf + summe + mischen + '\n;; === swap 2\n' + kopf + '(derive Lerp S)\n' + mischen)
+L S - -  (sum [a.n b.n])  (im Aufruf (mix a a 0.5))
+L S - -  (sum [a.n b.n])  (im Aufruf (mix a a 0.5) zum 2. Mal)
+L S - -  [a.n b.n]  (im Aufruf (mix a a 0.5))
+L S - -  [a.n b.n]  (im Aufruf (mix a a 0.5) zum 2. Mal)
+L S - -  (mix a a 0.5)
+```
+
 ## Modell
 
 ```python
 def swapped(report, trees):
     """What stands after a swap: each expression, and what the cells held in each tick, by their places in the new version."""
     a, b = side_of(report.trees), side_of(trees)
-    top = Pair(a, b, body_of(a.trees, 'main'), body_of(b.trees, 'main'))
+    top = pair_for(a, b, 'main')
     now, given = {}, {}
     for (contexts, place), key in report.now.items():
         there = tuple(expression_in_b(p, top) for p in contexts + (place,))
         if None not in there:
             now.setdefault((there[:-1], there[-1]), key)
     for u, cells in report.given.items():
-        given[u] = {there: v for c, v in cells.items() for there in [follows(c, top)] if there}
+        given[u] = {there: v for c, v in cells.items() for there in takers(c, top)}
     return now, given
 
 
 def expression_in_b(place, top):
     """The place in B of an expression of A that is not small, or of a call around it: an instance as the swap finds it
     (SWAP-04), another form as its state; None where the swap finds none."""
+    if isinstance(place[-1], tuple):
+        there = expression_in_b(place[:-1], top)
+        return there and there + place[-1:]                   # the how manieth call of an instance in a mix (INCR-19)
     f = frame(place, top)
     if f is None or f[2] not in f[0].old.at:
         return None

@@ -40,7 +40,7 @@ Ohne `:exact` oder ohne Zelle gibt es keinen:
 (port licht n)
 ```
 
-In die Zelle geht er auch durch das Ergebnis eines Operators, durch einen Parameter und durch den Namen eines Musters oder eines `for-each`:
+In die Zelle geht er auch durch das Ergebnis eines Operators, auch unter einem zweiten Namen, durch einen Parameter und durch den Namen eines Musters oder eines `for-each`:
 
 ```fuga finding=W-HINWEIS-32@2 value=0
 (defop lies [(i Int)] -> Int
@@ -48,6 +48,17 @@ In die Zelle geht er auch durch das Ergebnis eines Operators, durch einen Parame
 (defisland licht :tick 4 :replicate :exact :out [(n Int :init 0)]
   (let [i (+ (prev i 0) 1)
         s (+ (prev s 0) (lies i))]
+    (send s -> n)))
+(port licht n)
+```
+
+```fuga finding=W-HINWEIS-32@2 value=0
+(defop lies [(i Int)] -> Int
+  (try (at! [1 2] i) :else 0))
+(defisland licht :tick 4 :replicate :exact :out [(n Int :init 0)]
+  (let [i (+ (prev i 0) 1)
+        z lies
+        s (+ (prev s 0) (z i))]
     (send s -> n)))
 (port licht n)
 ```

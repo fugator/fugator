@@ -11,7 +11,7 @@ implementation: "`input_source` in [[61-ports]] gibt einem Eingang ohne `:from` 
 
 > Ein Eingang ohne `:from` liest, was die Show mit `Send` an ihn schickt; ihr Sender ist `show`.
 
-Aus P2 ([[ADR-0090]]), als Satz N8, mit ADR-0056 F1 Folge 3: „er bekommt dann nur, was Aktionen der Show an ihn senden“ ([[PORT-07]]), und B2: „`:then [(Send world cmd (Clear))]` im Projekt leert die Leinwand“. Im Modell schreibt das Drehbuch, was die Show schickt ([[ADR-0091]]); ein Cue tut nichts (Z6). Ohne Zeile kommt nichts an, und ein Wert-Eingang liest sein `:init` ([[PORT-06]]).
+Aus P2 ([[ADR-0090]]), als Satz N8, mit ADR-0056 F1 Folge 3: „er bekommt dann nur, was Aktionen der Show an ihn senden“ ([[PORT-07]]), und B2: „`:then [(Send world cmd (Clear))]` im Projekt leert die Leinwand“. Im Modell schreibt das Drehbuch, was die Show schickt ([[ADR-0091]]), oder eine Aktion eines Cues oder einer Taste tut es ([[CUE-33]], [[ADR-0170]]). Ohne Zeile kommt nichts an, und ein Wert-Eingang liest sein `:init` ([[PORT-06]]).
 
 `show` schickt in ihrem Tick 1 zweimal an `cmd`; `welt` liest beide Events in Tick 2:
 

@@ -24,6 +24,13 @@ decisions:
              (prev (* a 2) 0))))
 ```
 
+Fehlt der Zelle nur ein Teil, weil er nie endlich war, findet der Leser für diesen Teil keinen vorigen Wert, und der Startwert wird für ihn berechnet ([[FINITE-13]]):
+
+```fuga clean value=[5.0|6.0],[2.0|6.0],[2.0|6.0]
+(let [xs [2.0 (/ 0.0 0.0)]]
+  (prev xs [5.0 6.0]))
+```
+
 Auch eine Zelle mit Namen ist eigener Zustand, wenn der Name im Startwert selbst gebunden wird:
 
 ```fuga finding=E-REIN-05@3

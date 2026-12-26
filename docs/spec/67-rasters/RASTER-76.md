@@ -36,4 +36,4 @@ Trifft die Zelle auf nichts anderer Größe, behält sie ihre:
   (size-of s))
 ```
 
-Was mit einem Swap geschieht, sagt [[69-swap]].
+Was mit einem Swap geschieht, sagt [[SWAP-64]].

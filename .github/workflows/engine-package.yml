@@ -1,11 +1,11 @@
 # The folder with which Fugator starts on Windows at a double click: built, tried, and kept for whoever wants it.
 #
-# On a pull request that changes the folder, the window, what the commands say or this file, after each push to main
-# that changes the engine, and by hand: on Windows, engine/package/pack.py builds the three programs and packs them with
-# programs to open and the licences. Then engine/package/trial.py takes the zip as someone would who has only that: it
-# unpacks it, opens the window as at a double click, uses mouse, keys and a changed file, and closes it. That shows
-# neither how smoothly it runs, since the GPU here is made of software, nor what Windows says on another computer to a
-# program that carries no signature.
+# On a pull request that changes the folder, the window, the part for films, what the commands say or this file, after
+# each push to main that changes the engine, and by hand: on Windows, engine/package/pack.py builds the three programs
+# and packs them with programs to open and the licences. Then engine/package/trial.py takes the zip as someone would
+# who has only that: it unpacks it, opens the window as at a double click, uses mouse, keys and a changed file, and
+# closes it. That shows neither how smoothly it runs, since the GPU here is made of software, nor what Windows says on
+# another computer to a program that carries no signature.
 #
 # The folder lies at the run on GitHub, under "Artifacts": for 90 days from main, for 14 from a pull request. It is no
 # release. Whoever loads it needs an account there.
@@ -19,6 +19,7 @@ on:
     paths:
       - 'engine/package/**'
       - 'engine/window/**'
+      - 'engine/media/**'
       - 'engine/src/command.rs'     # what trial.py reads from the commands
       - 'engine/src/line.rs'
       - '.github/workflows/engine-package.yml'

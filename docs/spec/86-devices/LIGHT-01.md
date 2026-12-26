@@ -18,6 +18,16 @@ Johannes' Antwort vom 24.12.2026 ([[ADR-0152]]). DMX kommt über das Netz auf zw
 'sACN'
 ```
 
+Steht in seinen Angaben noch ein Loch, sagt kein Satz, was es sendet:
+
+```pycon
+>>> licht, = read('(DmxOut licht :universe 1 :protocol _ :in [(front Float :at 1)])')
+>>> protocol_of(licht)
+Traceback (most recent call last):
+    ...
+NotModelled: holes: was licht neben seinem Loch sendet
+```
+
 An dem, was ein Programm rechnet, ändert das Protokoll nichts:
 
 ```fuga clean value=true effects=0.5->licht.front
@@ -34,8 +44,7 @@ PROTOCOLS = {':sacn': 'sACN'}      # by what stands behind :protocol
 
 def protocol_of(tree):
     """The protocol with which a DmxOut sends."""
-    word = options_of(tree)[':protocol']
-    if word not in PROTOCOLS:
-        open_question('NR-220', f':protocol {word} an {given_name(tree)}')
-    return PROTOCOLS[word]
+    if '_' in options_of(tree).values():
+        not_modelled('holes', f'was {tree.items[1].text} neben seinem Loch sendet')
+    return PROTOCOLS[options_of(tree)[':protocol']]
 ```

@@ -20,6 +20,7 @@
 extern crate self as fugator;
 
 mod arithmetic;
+mod audio;
 mod block;
 mod calls;
 mod carried;
@@ -35,27 +36,37 @@ mod device;
 mod disk;
 pub mod dmx;
 mod draw;
+mod earlier;
 pub mod edit;
 mod effect;
 mod exact;
+mod fallback;
 pub mod files;
+pub mod graph;
 mod half;
 mod hints;
 mod identity;
 mod island;
 pub mod json;
 pub mod kernel;
+pub mod keys;
+mod late;
 pub mod leaf;
+mod level;
 mod library;
 mod light;
+pub mod lighting;
 pub mod line;
 pub mod mcp;
 mod meaning;
+mod meant;
 pub mod media;
 pub mod medium;
 mod message;
+pub mod mode;
 mod module;
 pub mod movable;
+mod native;
 mod network;
 mod nodes;
 mod noise;
@@ -68,19 +79,22 @@ mod port;
 pub mod project;
 pub mod read;
 pub mod reading;
+mod row;
 mod scope;
+mod serial;
 mod session;
 mod shelf;
 pub mod shown;
 mod sign;
 mod sound;
 mod source;
-mod speakers;
 mod stateful;
 mod stored;
 mod text;
 mod time;
+mod timeline;
 mod unicode;
+pub mod wall;
 mod zone;
 
 pub use civil::Civil;
@@ -99,7 +113,8 @@ use civil::Setting;
 use column::Names;
 use kernel::{Blocks, By};
 use medium::Medium;
-use port::Post;
+use native::DEFNATIVE;
+use port::{Position, Post};
 use read::{Item, Tree, apart};
 use session::Version;
 use source::{Halt, Script};
@@ -287,7 +302,7 @@ pub enum Value {
     /// What tells one thing from another (ID-01).
     Id(Id),
     /// The events that a tick reads from a port, in their order (PORT-05).
-    Events(Vec<Value>),
+    Events(Events),
     /// A size: how many texels it has in each direction (RASTER-04).
     Size(Vec<u32>),
     /// A raster (RASTER-01).
@@ -304,6 +319,8 @@ pub enum Value {
     Curve(Vec<Value>),
     /// A mesh: its vertices in their order, three for each triangle (DRAW-19).
     Mesh(Vec<Value>),
+    /// An animation: its keys in their order (ANIM-05).
+    Anim(Vec<Value>),
     /// Sound that is played as a whole (FILE-19): the voices that sound together, none for silence.
     Audio(Vec<Voice>),
     /// A message to a `Folder` (FILE-88).
@@ -348,6 +365,24 @@ pub enum Step {
     /// Which element of the `for-each` before it: its key, and how many before it have the same (EACH-12). So a voice
     /// goes with its element where that moves in its list.
     Element(Value, usize),
+    /// Which clip of the track of a `Timeline` that the `audio` before it reads (LINE-36).
+    Clip(usize),
+}
+
+/// Events, in the order in which a tick reads them (PORT-05). Two are equal where their values are, whatever messages
+/// these come from.
+#[derive(Clone, Debug, Default)]
+pub struct Events {
+    /// The value of each.
+    pub values: Vec<Value>,
+    /// Where each stands among the messages that a tick reads, by which `merge` orders them (EACH-33).
+    pub(crate) at: Vec<Position>,
+}
+
+impl PartialEq for Events {
+    fn eq(&self, other: &Self) -> bool {
+        self.values == other.values
+    }
 }
 
 /// The texels of a raster, all of one type (RASTER-09).
@@ -440,11 +475,26 @@ pub struct Effect {
     pub is_shown: bool,
 }
 
+/// Why an expression has no value in a tick.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lack {
+    /// The text of its `Error` (FAIL-17), `_` at a hole (FAIL-18).
+    pub text: Rc<str>,
+    /// Whether that began at a hole.
+    pub unfinished: bool,
+    /// Whether the limit of the depth lies in what it stands in (PURE-26): nothing there holds state or has an effect, so
+    /// what stands behind it need not be computed.
+    pub(crate) is_too_deep: bool,
+}
+
 /// What one tick gives: the value of the program and its effects in their order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tick {
-    /// The value of the program in this tick; none where `main` has no expression (TICK-04).
+    /// The value of the program in this tick; none where `main` has no expression (TICK-04), and where the last one
+    /// lacks a value.
     pub value: Option<Value>,
+    /// Why that lacks one (FAIL-01).
+    pub lack: Option<Lack>,
     /// The effects of this tick, in their order.
     pub effects: Vec<Effect>,
     /// Whether `Panic` is on in this tick: what an output for a picture shows is black, whatever the program gives it
@@ -708,10 +758,24 @@ fn at_a_line(text: &str, line: u32, reason: &'static str) -> Stopped {
 /// reason to stop.
 fn read_as_far(text: &str) -> Result<Result<read::Tree<'_>, Finding>, &'static str> {
     match read::read(text) {
-        Ok(tree) => module::without_chains(text, tree, None).map(Ok),
+        Ok(tree) => module::written_out(text, tree, None).map(Ok),
         Err(read::Failure::Error { line }) => Ok(Err(unreadable(line))),
         Err(read::Failure::Lines) => Err(LINES),
     }
+}
+
+/// The tree of a program with its rewrites written out, what its names mean and what is found in it, or the reason to
+/// stop. It may be a version among others.
+fn checked<'a>(
+    tree: read::Tree<'a>,
+    modules: &'a module::Modules,
+    size: Size,
+    are_many: bool,
+) -> Result<(read::Tree<'a>, scope::Scoped, check::Checked), &'static str> {
+    let (tree, mut scoped) = resolved(tree, modules, size)?;
+    scoped.versions = are_many;
+    let (scoped, checked) = check::check(&tree, modules, scoped);
+    Ok((tree, scoped, checked))
 }
 
 /// A program resolved and checked, or the reason to stop. Where it is a version among others, `names`
@@ -724,19 +788,29 @@ fn version<'b>(
     names: Option<&mut Vec<Rc<Names>>>,
 ) -> Result<Version<'b>, Stopped> {
     let written = program.tree(read);
-    let checked = |tree| -> Result<_, &'static str> {
-        let (tree, mut scoped) = resolved(tree, &program.modules, size)?;
-        scoped.versions = names.is_some();
-        let (scoped, checked) = check::check(&tree, &program.modules, scoped);
-        Ok((tree, scoped, checked))
-    };
-    let (tree, mut scoped, mut found) = checked(program.tree(read))?;
-    if let (Some(node), None) = (found.misread, found.unstated) {
+    let are_many = names.is_some();
+    let of_the_program = program.tree(read);
+    let (tree, mut scoped, mut found) = checked(of_the_program, &program.modules, size, are_many)?;
+    let natives = module::natives_to_the_model(read);
+    if found.unstated.is_none() && (found.misread.is_some() || !natives.is_empty()) {
         // It matters only where the model finds something else.
-        let (.., misread) = checked(program.tree(read).misread())?;
-        if misread.unstated.is_some() || misread.findings != found.findings {
-            scoped.stops_at(node, part::FAULT);
-            found.unstated = Some(part::FAULT);
+        let as_the_model = read.natives_written_out(&natives);
+        let program = module::read(text, &as_the_model, None)?;
+        let of_the_program = program.tree(&as_the_model).misread();
+        let (.., misread) = checked(of_the_program, &program.modules, size, are_many)?;
+        let differs = misread.unstated.is_some() || misread.findings != found.findings;
+        if differs || misread.typed != found.typed {
+            let lines: HashSet<u32> = natives.iter().map(|&of| read.nodes()[of].line).collect();
+            let is_one = |&node: &usize| {
+                tree.head(node) == Some(DEFNATIVE) && lines.contains(&tree.nodes()[node].line)
+            };
+            let node = found.misread.or_else(|| (0..tree.size()).find(is_one));
+            node.into_iter()
+                .for_each(|node| scoped.stops_at(node, part::FAULT));
+            match differs {
+                true => found.unstated = Some(part::FAULT),
+                false => _ = found.open.get_or_insert(part::FAULT),
+            }
         }
     }
     let checked = found;
@@ -848,7 +922,7 @@ fn value_beside(
     version: &Version<'_>,
     size: Size,
     value: &source::Written<'_>,
-    clock: Option<Setting>,
+    clock: Option<&Setting>,
 ) -> Result<Value, &'static str> {
     let source::Written {
         text: value,
@@ -862,7 +936,7 @@ fn value_beside(
     };
     let behind = format!("{text}\n{value}\n");
     let read = read::read(&behind).map_err(|_| source::NO_LINE)?;
-    let read = module::without_chains(&behind, read, Some(module))?;
+    let read = module::written_out(&behind, read, Some(module))?;
     let pairs = apart::Names::of(&read);
     let read = read.with_pairs_apart(&pairs);
     let program = module::read(&behind, &read, Some(module))?;
@@ -871,9 +945,13 @@ fn value_beside(
     let (tree, scoped) = resolved(tree, &program.modules, size)?;
     let (scoped, checked) = check::check(&tree, &program.modules, scoped);
     let node = tree.values()[0];
-    // What has a finding, reads, acts or has state is no value of a script.
+    // What has a finding, reads, acts or has state is no value of a script. That nothing fixes the type of a `Result`
+    // is none: the output that delivers it says it (FILE-89).
     let first = tree.nodes()[node].line;
-    if checked.findings.iter().any(|of| of.line >= first) {
+    let is_a_result = matches!(tree.head(node), Some("Ok" | "Err"));
+    let is_fixed = |of: &Finding| is_a_result && of.code == "E-TYP-01";
+    let mut findings = checked.findings.iter().filter(|of| of.line >= first);
+    if findings.any(|of| !is_fixed(of)) {
         return Err(source::NO_LINE);
     }
     if let Some(reason) = checked.unstated.or(checked.open) {
@@ -883,8 +961,9 @@ fn value_beside(
         return Err(source::NO_LINE);
     }
     let mut post = Post::new(&tree, &scoped, 0)?;
-    post.clock = clock;
-    compute::alone(&tree, &scoped, &checked.typed, node, &mut post)
+    post.clock = clock.cloned();
+    let value = compute::alone(&tree, &scoped, &checked.typed, node, &mut post)?;
+    value.map_err(|_| source::NO_LINE)
 }
 
 /// Whether no word of a value means something of the program, so that it is the same beside every other: each is a
@@ -893,7 +972,9 @@ fn value_beside(
 fn is_the_same_anywhere(value: &str, hides: Option<&HashSet<String>>) -> bool {
     let of_the_library = |word: &str| {
         let is_hidden = || hides.is_none_or(|hides| hides.contains(word));
-        matches!(word, "+" | "-") || message::WORDS.contains(&word) && !is_hidden()
+        // No definition hides the cases of a `Result` and its `Error` (MOD-31, FAIL-42).
+        matches!(word, "+" | "-" | "Ok" | "Err" | "Error")
+            || message::WORDS.contains(&word) && !is_hidden()
     };
     let is_one = |tree: Tree<'_>| {
         let mut leaves = tree.nodes().iter().filter_map(|node| match node.item {

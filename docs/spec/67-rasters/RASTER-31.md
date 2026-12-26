@@ -58,6 +58,14 @@ Ebenso bei einem Parameter oder einem Ergebnis, das kein Texel-Typ ist ([[RASTER
 (f (generate (rel 1.0) (fn [p] 1.0)) "a")
 ```
 
+Auch ein Schlüsselwort ist keiner; der Fehler steht am Raster, nicht an der Zahl daneben:
+
+```fuga finding=E-TYP-09@2 size=2x1
+(lerp :a
+  (generate (rel 1.0) (fn [p] 1.0))
+  0.5)
+```
+
 Ein Record aus Texel-Typen ist einer, ebenso ein Enum ohne Payload:
 
 ```fuga clean value=2x1[1.0;1.0] size=2x1

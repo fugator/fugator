@@ -75,7 +75,7 @@ def method_name(facts):
     methods = methods_of(facts)
     for k, method in enumerate(methods):
         name = method.items[0]
-        if not name.text[:1].islower() or name.text.startswith('def'):
+        if not small(name.text) or name.text.startswith('def'):
             yield Finding('E-NAME-04', method.line, f"Der Name der Methode '{name.text}' beginnt nicht mit einem Kleinbuchstaben oder beginnt mit def")
         if any(o.items[0].text == name.text for o in methods[:k]):
             yield Finding('E-NAME-02', method.line, f"die Methode '{name.text}' ist weiter oben schon definiert")

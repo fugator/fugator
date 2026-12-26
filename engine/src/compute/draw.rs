@@ -12,8 +12,9 @@ use super::target::{Painting, Target};
 use super::triangles::{self, Triangles};
 use super::{Task, Walk};
 use crate::check::NON_FINITE;
-use crate::column::{Column, Data, Piece};
+use crate::column::{Column, Data, Mask, Piece};
 use crate::draw::{Camera, Rays, Shape, V3, View, Watched};
+use crate::part::FAULT;
 use crate::scope::{Drawing, Says};
 
 /// After how many hits their values are computed and mixed, before the next shape.
@@ -167,18 +168,21 @@ impl<'t> Walk<'t, '_, '_> {
         active: &[bool],
     ) -> Result<bool, &'static str> {
         let (instance, _) = at;
+        // Also where another lane has drawn before.
+        let is_there = |&part: &usize| self.has((instance, part), active);
+        if !drawing.parts().iter().all(is_there) {
+            return Ok(false);
+        }
         let mut drawings = match self.drawn.remove(&at) {
             Some(drawings) => drawings,
-            None if drawing
-                .parts()
-                .iter()
-                .any(|&part| !self.has((instance, part), active)) =>
-            {
-                return Ok(false);
-            }
             // What computes on the device would stand still behind the CPU.
             None if self.turn.by.is_a_device() => return Err(NO_KERNEL),
-            None => Drawings::default(),
+            None => {
+                if self.mixes_in_no_way(instance, drawing, active) {
+                    return Ok(false);
+                }
+                Drawings::default()
+            }
         };
         drawings.given.resize(active.len(), None);
         loop {
@@ -274,7 +278,6 @@ impl<'t> Walk<'t, '_, '_> {
             let texels = rasters[lane].texels();
             return Ok((part(texels, 0, texels.len()), texels.len()));
         }
-        self.no_events(at)?;
         let lists = self.elements_in(at);
         let (instances, begin, count) = lists.piece(lane);
         Ok((part(instances, begin, count), count))
@@ -406,7 +409,13 @@ impl<'t> Walk<'t, '_, '_> {
         mut call: Call,
     ) -> Result<Answer, &'static str> {
         if call.now > 0 {
-            let part = self.applied(at, &vec![true; call.now]).data;
+            let lanes = vec![true; call.now];
+            // The model does not see that something can fail in a function that the slot gets as a value, or that a hole
+            // stands there (GPU-18, GPU-20).
+            if !self.has_applied(at, &lanes) {
+                return Err(FAULT);
+            }
+            let part = self.applied(at, &lanes).data;
             self.elements -= self.leave(at);
             self.more_steps(part.text())?;
             self.hold(current, part.size().saturating_mul(call.now))?;
@@ -435,7 +444,7 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// What a drawing needs: what a slot computes now, or its arguments and options.
-    pub(super) fn needs_of_draw(&self, at: Key, drawing: &Drawing, active: &[bool]) -> Vec<Task> {
+    pub(super) fn needs_of_draw(&self, at: Key, drawing: &Drawing, active: &Mask) -> Vec<Task> {
         let current = self
             .drawn
             .get(&at)
@@ -446,7 +455,7 @@ impl<'t> Walk<'t, '_, '_> {
         }
     }
 
-    pub(super) fn compute_draw(&self, at: Key, active: Vec<bool>) -> Column {
+    pub(super) fn compute_draw(&self, at: Key, active: Mask) -> Column {
         let given = &self.drawn[&at].given;
         // A lane that does not draw takes over a value of no meaning.
         let some = given.iter().flatten().next().expect("a lane draws");

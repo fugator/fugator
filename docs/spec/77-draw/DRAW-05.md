@@ -87,8 +87,11 @@ def type_over(node, t):
 
 @form('over')
 def eval_over(node, env, run):
+    return laid_over(*library_values(node, env, run))
+
+
+def laid_over(unten, oben):
     """oben + unten·(1 − oben.a), channel by channel, in Float (NUM-11)."""
-    unten, oben = library_values(node, env, run)
     rest = BASE['-'](1.0, oben.channels[3])
     return Color(tuple(BASE['+'](o, BASE['*'](u, rest)) for u, o in zip(unten.channels, oben.channels)))
 ```

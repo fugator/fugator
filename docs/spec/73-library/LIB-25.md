@@ -20,6 +20,10 @@ Satz N25 zu P9 ([[ADR-0088]]), wie die Zeile der Tabelle in `ne-abschluss.md` 6.
 (floor-int -30000000000.0)
 ```
 
+```fuga clean value=[2147483647|-2147483648]
+[(int (/ 1.0 0.0)) (round-int (/ -1.0 0.0))]
+```
+
 ## Modell
 
 ```python

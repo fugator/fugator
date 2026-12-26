@@ -6,7 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0099]]"
 diagnostic: E-ZUSTAND-01
-implementation: "`prev_over_events` in [[PREV-13]] meldet ein `prev`, dessen Ziel der Form nach Events sind (`has_events` in [[61-ports]]); sieht der Prüfer es der Form nicht an, hält das Modell zu Beginn eines Ticks an, wenn eine Zelle, die das `prev` liest, Events aus einem früheren trägt (`carried_events` in [[PORT-05]])"
+implementation: "`prev_over_events` in [[PREV-13]] meldet ein `prev`, dessen Ziel der Form oder dem Typ nach Events sind (`has_events` in [[61-ports]]); sieht der Prüfer es keinem von beiden an, hält das Modell zu Beginn eines Ticks an, wenn eine Zelle, die das `prev` liest, Events aus einem früheren trägt (`carried_events` in [[PORT-05]])"
 ---
 # PREV-13 `prev` über Events ist ein Fehler
 
@@ -45,33 +45,52 @@ Ein `prev` über die Zahl der Events ist gültig:
   (prev n 0))
 ```
 
-Hinter einem Aufruf sieht der Prüfer des Modells den Typ nicht ([[PORT-05]]). Dort meldet er nichts; das Modell hält zu Beginn des zweiten Ticks an, wenn die Zelle, die das `prev` liest, Events aus dem ersten trägt (Kasten `signatures` in [[20-expressions]]):
+Hinter einem Aufruf sagt es der Typ:
 
-```fuga open=signatures ticks=2
+```fuga finding=E-ZUSTAND-01@4
 (defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
 (let [f (fn [x] x)
       es (f (port takt e))]
   (count (prev es (list Int))))
 ```
 
-Ebenso, wo das `prev` nie rechnet, denn die Zelle von `es` schreibt das `let` in jedem Tick:
+Ebenso, wo das `prev` nie rechnet:
 
-```fuga open=signatures ticks=2
+```fuga finding=E-ZUSTAND-01@4
 (defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
 (let [f (fn [x] x)
       es (f (port takt e))]
   (if false (count (prev es (list Int))) 0))
 ```
 
-Und ebenso über einem Ausdruck ohne Namen, dessen Zelle das `prev` selbst schreibt:
+Und ebenso über einem Ausdruck ohne Namen, dessen Zelle das `prev` selbst schreibt, neben der Warnung zu diesem Ausdruck ([[PREV-09]]):
 
-```fuga open=signatures ticks=2
+```fuga finding=E-ZUSTAND-01@3,W-ZUSTAND-03@3
 (defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
 (let [f (fn [x] x)]
   (count (prev (f (port takt e)) (list Int))))
 ```
 
-Steht dieses `prev` über einem Ausdruck ohne Namen im Zweig eines `if`, der nicht läuft, schreibt niemand seine Zelle, und das Modell gibt einen Wert, wo der Satz `E-ZUSTAND-01` verlangt; ein bekannter Mangel ([[PORT-05]]).
+Was `merge` ergibt, hat für den Prüfer des Modells jeden Typ ([[73-library]]). Dort meldet er nichts; das Modell hält zu Beginn des zweiten Ticks an, wenn die Zelle, die das `prev` liest, Events aus dem ersten trägt (Kasten `signatures` in [[20-expressions]]):
+
+```fuga open=signatures ticks=2
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(let [es (merge (port takt e) (port takt e))]
+  (count (prev es (list Int))))
+```
+
+```fuga open=signatures ticks=2
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(let [es (merge (port takt e) (port takt e))]
+  (if false (count (prev es (list Int))) 0))
+```
+
+```fuga open=signatures ticks=2
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(count (prev (merge (port takt e) (port takt e)) (list Int)))
+```
+
+Steht ein solches `prev` über einem Ausdruck ohne Namen im Zweig eines `if`, der nicht läuft, schreibt niemand seine Zelle, und das Modell gibt einen Wert, wo der Satz `E-ZUSTAND-01` verlangt; ein bekannter Mangel ([[PORT-05]]).
 
 ## Modell
 

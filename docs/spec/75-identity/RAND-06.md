@@ -10,7 +10,7 @@ decisions:
 
 > `hash` mischt die Argumente als Wörter zu 32 Bit nacheinander ein, h ← pcg(h xor w) von h = 0 an, nach P12.
 
-Satz N49 ([[ADR-0092]]). P12 sagt, wie: s = w·747796405 + 2891336453, t = ((s >> ((s >> 28) + 4)) xor s)·277803737, pcg(w) = (t >> 22) xor t, alles modulo 2³² (Jarzynski und Olano 2020). Ein `Int` ist ein Wort; eine `Float` ihre 32 Bit, −0.0 wie 0.0; `true` 1, `false` 0; ein Vektor oder eine `Color` ihre Komponenten in ihrer Folge; ein `String` oder `Keyword` seine Länge in Bytes und dann seine Bytes in UTF-8, je vier zu einem Wort, das erste Byte unten, das letzte Wort mit Nullbytes aufgefüllt; ein Enum ohne Payload die Nummer seines Falls ab 0; eine `ShowTime` ihre vier Wörter, eine `Duration` ihre zwei, das unterste zuerst; ein Paar, was [[DATA-07]] sagt, und Uhrzeit und Datum, was [[TIME-48]] sagt. Jedes NaN zählt nach P12 wie 0x7FC00000; das Modell rechnet kein NaN (Kasten `non-finite` in [[20-expressions]]).
+Satz N49 ([[ADR-0092]]). P12 sagt, wie: s = w·747796405 + 2891336453, t = ((s >> ((s >> 28) + 4)) xor s)·277803737, pcg(w) = (t >> 22) xor t, alles modulo 2³² (Jarzynski und Olano 2020). Ein `Int` ist ein Wort; eine `Float` ihre 32 Bit, −0.0 wie 0.0; `true` 1, `false` 0; ein Vektor oder eine `Color` ihre Komponenten in ihrer Folge; ein `String` oder `Keyword` seine Länge in Bytes und dann seine Bytes in UTF-8, je vier zu einem Wort, das erste Byte unten, das letzte Wort mit Nullbytes aufgefüllt; ein Enum ohne Payload die Nummer seines Falls ab 0; eine `ShowTime` ihre vier Wörter, eine `Duration` ihre zwei, das unterste zuerst; ein Paar, was [[DATA-07]] sagt, und Uhrzeit und Datum, was [[TIME-48]] sagt. Jedes NaN zählt nach P12 wie 0x7FC00000, so wie überall, wo Bits zählen ([[NUM-24]]).
 
 Die Folge der Argumente zählt:
 
@@ -28,6 +28,12 @@ Die Folge der Argumente zählt:
 
 ```fuga clean value=129708002
 (hash 0.0)
+```
+
+0x7FC00000 ist 2143289344:
+
+```fuga clean value=true
+(= (hash (/ 0.0 0.0)) (hash 2143289344))
 ```
 
 `true` ist das Wort 1, wie die Zahl 1; das schadet nicht, weil `hash` nur eine Zahl gibt (P12):
@@ -79,7 +85,7 @@ def words(value, env):
     if is_int(value):
         return [value & MASK]
     if isinstance(value, float):
-        return [struct.unpack('<I', struct.pack('<f', 0.0 if value == 0 else value))[0]]
+        return [float_bits(0.0 if value == 0 else value)]
     if isinstance(value, (str, Keyword)):
         data = str(value).encode('utf-8')
         data += bytes(-len(data) % 4)

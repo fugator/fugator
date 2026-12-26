@@ -2,7 +2,7 @@
 ;; Zweck: Besucher schieben Karten mit dem Finger, tippen einen Namen ein, der Text wird gesetzt.
 ;; Trifft: Beruehrungen mit ID, Treffer im Bild, Geste als Automat, Texteingabe, Textsatz.
 ;; Form:   nach Gruppe 1.
-;; Heutige Fassung von korpus/36-bedienung.fuga (16.12.2026): ein eigener Modulname; :init an den Ports karten und name (PORT-07); seit ADR-0094 der Gruss oben in der Welt der Leinwand-Kamera; seit ADR-0124 held und pressed statt finger und unten, die Karte liegt am Finger (kein f.delta), und tipp kommt ohne :from.
+;; Heutige Fassung von korpus/36-bedienung.fuga (16.12.2026): ein eigener Modulname; :init an den Ports karten und name (PORT-07); seit ADR-0094 der Gruss oben in der Welt der Leinwand-Kamera; seit ADR-0124 held und pressed statt finger und unten, die Karte liegt am Finger (kein f.delta), und tipp kommt ohne :from; seit ADR-0161 :size in Einheiten der Welt, also am Gruss :size und :width und am Titel :size doppelt so gross.
 (module neu.bedienung)
 (use core input text)
 
@@ -53,10 +53,10 @@
       ;; BEFUND N36.5: Textsatz ist teuer und haengt nur am String und an der Breite. Ergebnis ist
       ;;               ein Wert wechselnder Groesse (Glyphen mit Lage), wie Curve bei den Strichen.
       ;;               Er darf nur bei Aenderung neu gerechnet werden (N25.1, N31.9).
-      gruss  (layout (format "Willkommen, {}" name) :font schrift :size 0.06 :width 0.8 :align :center)]
+      gruss  (layout (format "Willkommen, {}" name) :font schrift :size 0.12 :width 1.6 :align :center)]
   (output main
     (|> (draw-cards karten
-          :title (fn [k] (layout k.titel :font schrift :size 0.03 :width k.size.x)))   ; BEFUND N36.6: layout im
+          :title (fn [k] (layout k.titel :font schrift :size 0.06 :width k.size.x)))   ; BEFUND N36.6: layout im
         (over (draw-text gruss :at (vec2 0.0 0.8))))))                                 ;   Slot: CPU-Delegate, nicht GPU.
 ;; BEFUND N36.7: Zwei-Finger-Gesten (Drehen, Zoomen) sind ein Automat pro Karte ueber zwei Finger.
 ;;               Dafuer waere eine Bibliothek noetig; von Hand wie oben wird es schnell falsch.

@@ -47,9 +47,28 @@ Ein Wert mit null Dimensionen je Element kostet keine Textur, auch wenn eine Tex
   (* x (sum (generate (rel 1.0) (fn [p] 1.0)))))
 ```
 
+In einem `defop` mit einer Typvariablen sagt erst der Aufruf, ob es eine Textur ist ([[GPU-80]]), auch über einen zweiten `defop`:
+
+```fuga finding=W-KOSTEN-01@1 value=2 size=2x1
+(defop halb [(xs (List t))] -> (List t) :where [(Lerp t)] (for-each [x xs] (mix x x 0.5)))
+(defop vor [(xs (List u))] -> (List u) :where [(Lerp u)] (halb xs))
+(let [r (fill (rel 1.0) 1.0)] (count (vor [r r])))
+```
+
+```fuga clean value=2
+(defop halb [(xs (List t))] -> (List t) :where [(Lerp t)] (for-each [x xs] (mix x x 0.5)))
+(count (halb [1.0 2.0]))
+```
+
 ## Modell
 
 ```python
+def raster_there(node, facts):
+    """Is this a texture or a volume, by its own type or by what a call of the defop around it gives (GPU-80)?"""
+    typ = final_type(node, typing(facts))
+    return any(shape(there) in RASTERS[1:] for there in [typ] + [given for given, calls in at_calls(typ, node.path, facts)])
+
+
 @rule('GPU-68')
 def texture_per_element(facts):
     lines = set()
@@ -62,7 +81,7 @@ def texture_per_element(facts):
                 part = todo.pop()
                 if isinstance(part, Seq):
                     todo += part.items
-                    if is_call(part) and shows_raster(part, facts):
+                    if is_call(part) and raster_there(part, facts):
                         lines.add(part.line)
     for line in sorted(lines):
         yield Finding('W-KOSTEN-01', line, 'eine Textur je Element kostet')

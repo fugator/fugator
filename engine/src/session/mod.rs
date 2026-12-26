@@ -14,21 +14,22 @@
 mod live;
 mod swap;
 
-use std::collections::HashMap;
 use std::ops::ControlFlow;
 
 use crate::block::{Kind, Stage};
 use crate::check::Checked;
 use crate::compute::{self, Cells};
 use crate::device::Shows;
+use crate::earlier::{Before, Reads};
 use crate::effect::Goal;
 use crate::island::{Clock, MAX_DT};
 use crate::kernel::By;
 use crate::light::Lights;
 use crate::media::Played;
 use crate::module::Modules;
-use crate::port::{Owner, Post, Reads, Turn};
+use crate::port::{Owner, Post, Turn};
 use crate::read::Tree;
+use crate::row;
 use crate::scope::Scoped;
 use crate::sound::Sounds;
 use crate::source::{Halt, Happens, Show};
@@ -58,6 +59,15 @@ impl Version<'_> {
             .map(|node| &node.item)
             .eq(those.map(|node| &node.item))
     }
+
+    /// Whether it says the same, also where one of the two writes a chain with `|>`: a swap from one to the other
+    /// changes nothing (ZS-26), and each node has the same number in both.
+    fn says_the_same(&self, other: &Version<'_>) -> bool {
+        let (these, those) = (self.tree.nodes().iter(), other.tree.nodes().iter());
+        these
+            .map(|node| &node.item)
+            .eq(those.map(|node| &node.item))
+    }
 }
 
 /// One island in a run, `main` among them; `show` is a [`Show`].
@@ -77,6 +87,8 @@ struct Running {
     ticks: u64,
     /// It has gone on over a restart (STORE-23).
     resumed: bool,
+    /// What it was before the last swap.
+    before: Before,
     cells: Cells,
 }
 
@@ -89,6 +101,7 @@ impl Running {
         Reads {
             clock: self.clock,
             samples: self.samples,
+            before: self.before.clone(),
             begun: self.begun,
         }
     }
@@ -126,8 +139,6 @@ struct Session {
     show: Show,
     post: Post,
     lights: Lights,
-    /// The clock by which the island of each name has read what was sent, in one of the versions so far.
-    read_by: HashMap<String, Clock>,
     sounds: Sounds,
 }
 
@@ -212,6 +223,7 @@ impl Session {
             begun: Clock::DISPLAY.first_from(now),
             ticks: 0,
             resumed: false,
+            before: Before::Nothing,
             cells: Cells::new(keeps),
         };
         let mut running = vec![main];
@@ -228,6 +240,7 @@ impl Session {
                 begun: island.clock.first_from(now),
                 ticks: 0,
                 resumed: false,
+                before: Before::Nothing,
                 cells: Cells::new(keeps),
             });
         }
@@ -238,7 +251,6 @@ impl Session {
             show: Show::begin(tree, scoped, checked, now)?,
             post: Post::new(tree, scoped, now)?,
             lights: Lights::default(),
-            read_by: HashMap::new(),
             sounds: Sounds::default(),
         })
     }
@@ -292,6 +304,7 @@ impl Session {
                 out.heard.extend(heard);
             }
         }
+        let mut is_of_main = false;
         for island in running {
             while island.begins() == now {
                 let out = given.out.as_mut().map(|out| (&mut *sounds, out));
@@ -299,10 +312,15 @@ impl Session {
                 let tick = turn(version, *number, island, out, by.again(), show.is_dark())?;
                 if island.owner == Owner::Main {
                     given.ticks.push(tick);
+                    is_of_main = true;
                 }
             }
         }
-        post.pictures.forget(now);
+        post.pictures.get_mut().forget(now);
+        // An island can have a far quicker clock, and `main` needs its memory in its next tick again.
+        if is_of_main {
+            row::a_tick_is_over();
+        }
         Ok(())
     }
 
@@ -312,6 +330,7 @@ impl Session {
         let to_come = to_come.map(|clock| Reads {
             clock,
             samples: false,
+            before: Before::Nothing,
             begun: clock.first_from(self.now()).saturating_sub(1),
         });
         let islands = &self.running;
@@ -325,7 +344,7 @@ impl Session {
     fn restarted(self, version: &Version<'_>) -> Result<Self, &'static str> {
         let now = self.now();
         let mut session = Session::begin(version, self.number + 1, now, true)?;
-        session.post.store = self.post.store.left()?;
+        session.post.store = self.post.store.left();
         for (island, before) in session.running.iter_mut().zip(self.running) {
             let resumes = match island.owner {
                 Owner::Island(index) => {
@@ -336,6 +355,8 @@ impl Session {
             if resumes {
                 *island = before;
                 island.resumed = true;
+                // No message of the run before arrives.
+                island.before = Before::Nothing;
             } else if island.begins() != now {
                 // Where its ticks lie then, no sentence says.
                 return Err(TIME_VALUES);
@@ -373,6 +394,7 @@ fn turn(
         run,
         clock: island.clock,
         samples: island.samples,
+        before: &island.before,
         longest: island.longest,
         elements: &checked.elements,
         post,
@@ -387,6 +409,7 @@ fn turn(
     }
     let outside = &scoped.outside;
     let mut effects = Vec::new();
+    post.next_tick();
     for (goal, effect) in sent {
         let (sent, leaves) = (island.clock.time(k), island.clock.begins(k));
         let sink = match goal {
@@ -414,8 +437,13 @@ fn turn(
         }
         effects.push(effect);
     }
+    let (value, lack) = match value {
+        Some(Err(lack)) => (None, Some(lack)),
+        value => (value.and_then(Result::ok), None),
+    };
     Ok(Tick {
         value,
+        lack,
         effects,
         is_dark,
     })

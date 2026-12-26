@@ -206,16 +206,17 @@ def type_of_source(source, e, t):
 
     def names(typ):
         named = port_type(e, t)
-        fit = unify(typ, named, t.trail)
+        met = t.trail.met
+        fit = unify(typ, named, t.trail) and t.trail.met is met       # a T and a (GpuValue T) are two types here (GPU-79)
         if not fit:
-            t.unfit(typ, 'E-TYP-09', e.node.line, f'der Typ des Eingangs {e.name.text}: erwartet {show_type(typ)}, ist {show_type(named)}')
+            t.report('E-TYP-09', e.node.line, f'der Typ des Eingangs {e.name.text}: erwartet {show_type(typ)}, ist {show_type(named)}')
         return fit
 
     if sender == 'main':
         sent = lambda: t.facts.notes.get('main-port-types', {}).get(port)
         t.soon(lambda: names(sent()), lambda: sent() is not None and not open_vars(sent()))
     elif entry is not None and entry is not e and (sender not in heads_of(t) or own_output(heads_of(t)[sender], port) is not None):
-        return names(CONTROL_TYPES[0](port, t) or ANY if text_of(entry.type) == 'Control' else delivered(sender, entry, t))
+        return names(CONTROL_TYPES[0](port, t) if text_of(entry.type) == 'Control' else delivered(sender, entry, t))
     return True
 
 

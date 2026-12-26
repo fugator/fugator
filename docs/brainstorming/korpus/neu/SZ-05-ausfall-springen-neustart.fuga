@@ -3,9 +3,9 @@
 
 (Timecode tc :source :ltc :fps 25 :on-loss :freewheel)
 (Video    film :file "assets/film.hap")
-(Timeline Stueck :clock tc :length 00:03:00:00
-  (Track bild :kind :media (Clip film :at 00:00:00:00))
-  (Track wind (Key 00:00:00:00 0.0) (Key 00:02:00:00 1.0)))
+(Timeline stueck
+  (Track bild (Clip film 0:00))
+  (Track wind (Key 0:00 0.0) (Key 2:00 1.0)))
 (OscIn    sensor :port 9000 :out [(abstand Float :init 3.0)])   ; Abstand zum Publikum in Metern, 30 Werte je Sekunde
 (Stored   besucher :type Int :else 0)            ; überlebt jeden Neustart
 
@@ -28,10 +28,11 @@
     (send heute -> heute)))
 
 (let [dt     (seconds tick-dt)
-      t      (seconds (time-of Stueck))                   ; springt mit der Timeline
+      k      (position tc)                                ; die Stelle auf der Timeline, springt mit dem Timecode
+      t      (seconds k)
       wolken (generate (rel 1.0) (fn [p] (fbm (vec3 (* 3.0 p.uv) (* 0.1 t)))))
-      clip   (track Stueck bild :else (fill (rel 1.0) (rgb 0.0 0.0 0.0)))   ; fehlt der Film: sein Ersatz
-      sim    (on-seek Stueck :preroll 4.0 (funken (track Stueck wind) dt))]
+      clip   (over (fill (rel 1.0) (rgb 0.0 0.0 0.0)) (texture stueck.bild k))   ; fehlt der Film, ist es schwarz
+      sim    (on-seek k :preroll 4.0 (funken (track stueck.wind k) dt))]
   (output main
     (|> clip
         (over wolken)

@@ -52,7 +52,7 @@ Eine Liste, die ein `for-each` anlegt, ist kein Raster:
 (falling (generate (rel 1.0) (fn [p] (< 0.5 p.uv.x))))
 ```
 
-Was `changed?` und `debounce` über einem Pool auf der GPU geben und über einem Wert, in dem einer der GPU steckt, fragt [[NR-121]].
+Über einem Pool auf der GPU und über einem Wert, in dem ein Raster oder ein solcher Pool steckt, sind `changed?` und `debounce` derselbe Fehler ([[STATE-41]]).
 
 ## Modell
 

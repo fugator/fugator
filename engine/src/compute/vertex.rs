@@ -2,12 +2,13 @@
 //! what their fields give between them (DRAW-12, DRAW-13, DRAW-36) and at the handles of `fit-curve` (DRAW-80,
 //! DRAW-81).
 
-use super::Walk;
 use super::cells::Key;
+use super::{Walk, animation};
 use crate::check::NON_FINITE;
-use crate::column::{Column, Data, Lists, Names, Of, Piece};
+use crate::column::{Column, Data, Lists, Mask, Names, Of, Piece};
 use crate::draw::{self, Cuts, Unwatched, V3, Watched};
 use crate::library::Vector;
+use crate::row::Row;
 use crate::scope::{FIELDS_OF_A_CAMERA, Geometry};
 
 /// The numbers of a `Float`, a vector of them or a colour, for each component those of all lanes; none for
@@ -26,7 +27,11 @@ pub(super) fn numbers(of: &Data) -> Option<Vec<&[f32]>> {
 }
 
 /// Values of the type of `of` with these numbers.
-fn with_numbers(of: &Data, numbers: impl Iterator<Item = Vec<f32>>, lanes: usize) -> Data {
+pub(super) fn with_numbers(
+    of: &Data,
+    numbers: impl Iterator<Item = Row<f32>>,
+    lanes: usize,
+) -> Data {
     let mut components = numbers.map(Data::Float);
     match of.vector() {
         Some(names) => Data::record(names, components.collect(), lanes),
@@ -36,7 +41,11 @@ fn with_numbers(of: &Data, numbers: impl Iterator<Item = Vec<f32>>, lanes: usize
 
 /// Vertices of the type of these: each field, or the whole vertex where it is a vector, given by `made` from its
 /// name and its values.
-fn by_fields(vertices: &Data, lanes: usize, made: impl Fn(Option<&str>, &Data) -> Data) -> Data {
+pub(super) fn by_fields(
+    vertices: &Data,
+    lanes: usize,
+    made: impl Fn(Option<&str>, &Data) -> Data,
+) -> Data {
     match vertices {
         Data::Record(record) if vertices.vector().is_none() => {
             let names = record.names();
@@ -157,14 +166,14 @@ impl Walk<'_, '_, '_> {
         &self,
         instance: usize,
         given: &[(usize, usize)],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Column {
         let field = |(number, name): (usize, &&str)| {
             let mut given = given.iter();
             match (given.find(|(field, _)| *field == number), *name) {
                 (Some(&(_, value)), _) => self.computed((instance, value)).data.clone(),
-                (None, "near") => Data::Float(vec![draw::NEAR; active.len()]),
-                (None, _) => Data::Float(vec![draw::FAR; active.len()]),
+                (None, "near") => Data::Float(Row::all(draw::NEAR, active.len())),
+                (None, _) => Data::Float(Row::all(draw::FAR, active.len())),
             }
         };
         let fields = FIELDS_OF_A_CAMERA.iter().enumerate().map(field);
@@ -173,16 +182,18 @@ impl Walk<'_, '_, '_> {
     }
 
     /// DRAW-03, DRAW-19.
-    pub(super) fn compute_geometry(&self, of: Geometry, list: Key, active: Vec<bool>) -> Column {
+    pub(super) fn compute_geometry(&self, of: Geometry, list: Key, active: Mask) -> Column {
         let vertices = Data::List(self.elements_in(list));
         Column::new(Data::geometry(of, vertices, active.len()), active)
     }
 
+    /// What `fit-curve` or `fit-anim` gives.
     pub(super) fn compute_fit(
         &mut self,
+        of: Geometry,
         list: Key,
         tolerance: Key,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let lists = self.elements_in(list);
         let Data::Float(tolerance) = &self.computed(tolerance).data else {
@@ -196,14 +207,19 @@ impl Walk<'_, '_, '_> {
                 curves.push(Data::joined(&[]));
                 continue;
             }
-            // Each split looks at all vertices of its section again.
-            self.more_steps(length.saturating_mul(length))?;
+            // Each split looks at all vertices of its section again, and at each number of a key.
+            let numbers = match of {
+                Geometry::Anim => animation::along(vertices).len().max(1),
+                _ => 1,
+            };
+            let looks = length.saturating_mul(length);
+            self.more_steps(looks.saturating_mul(numbers))?;
             let steps = Watched::default();
-            let curve = fitted(
-                &vertices.part(begin..begin + length),
-                tolerance[lane],
-                &steps,
-            );
+            let vertices = vertices.part(begin..begin + length);
+            let curve = match of {
+                Geometry::Anim => animation::fitted(&vertices, tolerance[lane], &steps),
+                _ => fitted(&vertices, tolerance[lane], &steps),
+            };
             if !steps.sound() {
                 return Err(NON_FINITE);
             }
@@ -212,7 +228,7 @@ impl Walk<'_, '_, '_> {
         }
         let pieces: Vec<Piece<'_>> = curves.iter().map(|of| (of, 0, of.len())).collect();
         let curves = Lists::of_lengths(curves.iter().map(Data::len), Data::joined(&pieces));
-        let curves = Data::geometry(Geometry::Curve, Data::List(curves), active.len());
+        let curves = Data::geometry(of, Data::List(curves), active.len());
         Ok(Column::new(curves, active))
     }
 
@@ -220,7 +236,7 @@ impl Walk<'_, '_, '_> {
     pub(super) fn compute_length(
         &mut self,
         curve: Key,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let curves = self.computed(curve).data.vertices().clone();
         // Those with a full piece; the others have the length 0.
@@ -236,7 +252,7 @@ impl Walk<'_, '_, '_> {
             let (vertices, begin, count) = curves.piece(lane);
             lengths[lane] = length_of(vertices, begin, count).ok_or(NON_FINITE)?;
         }
-        Ok(Column::new(Data::Float(lengths), active))
+        Ok(Column::new(Data::Float(lengths.into()), active))
     }
 }
 

@@ -12,7 +12,7 @@ implementation: "kein eigener Code: Was niemand braucht, rechnet das Modell nich
 
 > Ein Fehler in etwas, das in diesem Tick niemand braucht, existiert in diesem Tick nicht.
 
-Der vierte Satz von kern 7 Nr. 13, wörtlich ([[ADR-0085]]). Er spricht vom Rechnen; was der Prüfer findet, meldet er auch dort, wo niemand den Wert braucht ([[IF-03]], [[ADR-0019]]). An einem Wert, der nicht endlich ist, hält das Modell an. In den Ticks 1 und 2 braucht niemand `x`, dessen Wert dort nicht endlich wäre; in Tick 3 und 4 braucht `main` ihn, und dort ist er endlich:
+Der vierte Satz von kern 7 Nr. 13, wörtlich ([[ADR-0085]]). Er spricht vom Rechnen; was der Prüfer findet, meldet er auch dort, wo niemand den Wert braucht ([[IF-03]], [[ADR-0019]]). In den Ticks 1 und 2 braucht niemand `x`, dessen Wert dort Unendlich wäre; in Tick 3 und 4 braucht `main` ihn, und dort ist er endlich:
 
 ```fuga clean value=0.0,0.0,3.4028234663852886e+38,3.4028234663852886e+38
 (let [n (+ (prev n 0) 1)

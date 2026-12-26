@@ -69,10 +69,16 @@ def without(ones, others):
     return Items(x for name, x in ones if name not in [other for other, y in others])
 
 
+def held_elements(now, before, run):
+    """What the cell holds of these elements: the value of each as a cell takes it, beside that of the same element before (STATE-45)."""
+    old = dict(before or ())
+    return tuple((name, into_cell(x, old.get(name), run)) for name, x in now)
+
+
 @state_operator(by_key('added'), 'hält die vorigen Elemente', keyed)
 def step_added(before, node, run, xs, f):
     now = named_elements(xs, f, node, run)
-    return without(now, now if before is None else before), now
+    return without(now, now if before is None else before), held_elements(now, before, run)
 
 
 HELD_TOO.update({'added': (3,), 'removed': (3,)})     # their cells hold what :key gives

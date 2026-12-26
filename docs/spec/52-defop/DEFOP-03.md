@@ -127,8 +127,7 @@ def parameters(inst, args, env, run):
     """What the body of an instance sees: the operators on the top level and the parameters, whose context is the instance."""
     inner = Env(dict(env.values), dict(env.places))
     for name, a in args.items():
-        inner.values[name] = a
         inner.places[name] = inst.path
-        run.fresh[(inst.path, name)] = a
+        inner.values[name] = kept_in((inst.path, name), a, run)
     return inner
 ```

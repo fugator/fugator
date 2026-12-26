@@ -65,8 +65,7 @@ Ebenso, wenn `main` es über ein anderes `defop` aufruft:
 ```python
 @rule('RASTER-17')
 def rel_without_size(facts):
-    # () : an example without size= (ADR-0062); None: no one names a size, and an output gives main its device's (RASTER-16)
-    if facts.size == () or facts.size is None and not facts.notes.get('outputs'):
+    if size_lacks(facts):
         for node in facts.notes.get('rel', []):
             if measured_at_main(node, facts):
                 yield Finding('E-GROESSE-02', node.line, '(rel k) braucht die Bezugsgröße der Island: :size oder einen Ausgang')

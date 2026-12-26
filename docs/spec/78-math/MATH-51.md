@@ -17,16 +17,24 @@ Satz N47 zu P16 ([[ADR-0107]]). In Höhen gemessen ist das Korn auf einem Bild 1
 [0.25, -0.5, 0.0, -0.5]
 >>> grain_at(3, (2, 2), 0.5) == noise_at(Vector((0.375, 0.375)), 0), grain_at(3, (2, 2), -0.5) == noise_at(Vector((-0.375, -0.375)), 0)
 (True, True)
->>> grain_at(0, (1920, 1080), 400.0) == noise_at(Vector((rounded(400, 2160, False, 'q'), rounded(400, 2160, False, 'q'))), 0)
+>>> grain_at(0, (1920, 1080), 400.0) == noise_at(Vector((rounded(400, 2160, False), rounded(400, 2160, False))), 0)
 True
+```
+
+Ein `:scale`, das NaN oder Unendlich ist, legt jedes q ins Unendliche oder nirgendwohin, und `noise2` gibt dort seine untere Grenze ([[MATH-37]]):
+
+```pycon
+>>> grain_at(0, (2, 2), math.inf), grain_at(0, (2, 2), -math.inf), grain_at(0, (2, 2), math.nan)
+(-1.0, -1.0, -1.0)
 ```
 
 ## Modell
 
 ```python
 def grain_at(i, size, s):
-    width, height = size
-    num, den = abs(s).as_integer_ratio()
-    q = [rounded((2 * p + 1) * num, 2 * den * height, s < 0, 'paper-grain') for p in (i % width, i // width)]
-    return noise_at(Vector(tuple(q)), 0)
+    q, (width, height) = (s, s), size
+    if math.isfinite(s):
+        num, den = abs(s).as_integer_ratio()
+        q = tuple(rounded((2 * p + 1) * num, 2 * den * height, s < 0) for p in (i % width, i // width))
+    return noise_at(Vector(q), 0)
 ```

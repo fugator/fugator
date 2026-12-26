@@ -74,8 +74,8 @@ Ist `c` selbst ein Loch, sagt der Gebrauch der Antwort, ob sie ein `Bool` oder e
       ((None) (send 0 -> p)))))
 ```
 
-Braucht niemand die Antwort, legt nichts ihren Typ fest; ihretwegen gibt es wie bei einem Loch keinen Befund ([[TYPE-13]]):
+Nimmt niemand die Antwort, ist das ein Fehler, was auch im Loch steht, denn `Unit` ist sie nie ([[TYPE-35]]):
 
-```fuga clean value=1,2,2 unfinished=1
+```fuga finding=E-TYP-08@1 unfinished=1
 (sequence (stay 1 :until _ :timeout 0.02) (stay 2))
 ```

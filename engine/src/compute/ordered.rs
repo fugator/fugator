@@ -20,9 +20,9 @@ impl Builder<'_, '_, '_, '_> {
     /// What an operator gives that asks for the order of these values; none where it asks for none of them, or
     /// compares numbers or the components of a vector (LIB-33).
     pub(super) fn ordered(&mut self, op: Op, args: &[Held]) -> Result<Option<Held>, &'static str> {
-        let is_one = match &args[0].what {
-            What::Record(of) => of.names.of != Of::Vector,
-            What::Case(_) => true,
+        let is_one = match args.first().map(|first| &first.what) {
+            Some(What::Record(of)) => of.names.of != Of::Vector,
+            Some(What::Case(_)) => true,
             _ => false,
         };
         let held = match (op, args) {

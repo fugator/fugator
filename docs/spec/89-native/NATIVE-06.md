@@ -56,8 +56,8 @@ Verglichen wird genau, mit der `Float`, die da steht, wie bei `debounce` ([[STAT
 ```pycon
 >>> tick = Duration(SECOND // 64)
 >>> held = ((3, Duration(2 * tick.units)), (4, tick), (5, NO_TIME))
->>> [held[nearest_age(held, t)][0] for t in (0.0078125, 0.007, 0.0234375, 1.0, 0.0, -1.0)]
-[4, 5, 3, 3, 5, 5]
+>>> [held[nearest_age(held, t)][0] for t in (0.0078125, 0.007, 0.0234375, 1.0, 0.0, -1.0, math.inf, -math.inf)]
+[4, 5, 3, 3, 5, 5, 3, 5]
 ```
 
 Die Zeit ist eine Zahl in Sekunden, keine Dauer, wie bei `smooth` ([[STATE-24]]):
@@ -86,7 +86,10 @@ Verzögern lässt sich alles, was `prev` halten darf (P5), auch ein Bild als Gan
 ```python
 def nearest_age(held, t):
     """The place of the activation whose age is nearest to t seconds, exactly, with the Float t as it is; held has the oldest
-    first, so of two equally near ones it is the older."""
+    first, so of two equally near ones it is the older. An infinite t is nearest to the oldest, one below 0 and NaN
+    (NATIVE-11) to the one of now."""
+    if not math.isfinite(t):
+        return 0 if t == math.inf else len(held) - 1
     num, den = t.as_integer_ratio()
     return min(range(len(held)), key=lambda k: abs(held[k][1].units * den - num * SECOND))
 
@@ -94,7 +97,9 @@ def nearest_age(held, t):
 @state_operator(Signature('delay', [Con('a'), FLOAT], {':max': (FLOAT, 'keine')}, Con('a'), {'a': Con('a')}, function='E-FUNKTION-02'),
                 'hält die Werte, die es noch geben kann')
 def step_delay(before, node, run, x, t, most=None):
-    held = tuple((v, longer(age, node, run)) for v, age in before or ()) + ((kept(x, node), NO_TIME),)     # NATIVE-07
+    older = [(refilled(v, lambda: x, run), longer(age, node, run)) for v, age in before or () if not nothing_held(v)]     # NATIVE-07, NATIVE-10
+    held = (*older, (into_cell(kept(x, node), older[-1][0] if older else None, run), NO_TIME))     # STATE-46
     t, most = (t, t) if most is None else (min(t, most), most)     # NATIVE-13
-    return held[nearest_age(held, t)][0], held[nearest_age(held, most):]     # NATIVE-15
+    k = nearest_age(held, t)
+    return x if k == len(older) else from_cell(held[k][0]), held[nearest_age(held, most):]     # NATIVE-15
 ```

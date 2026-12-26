@@ -26,6 +26,12 @@ Ist hz höher als die Tickrate, ist es in jedem Tick wahr, und einmal, auch wenn
 (pulse-rate 60.0)
 ```
 
+Wird die Zahl im Text zu Unendlich gerundet ([[NUM-10]]), sind es Vielfache von 0 Sekunden, also jeder Tick:
+
+```fuga clean value=true,true,true
+(pulse-rate 400000000000000000000000000000000000000.0)
+```
+
 Über lange Zeit, als Nummern der Ticks:
 
 ```pycon
@@ -64,7 +70,9 @@ Als Bedingung gibt es einem Körper seinen Takt:
 
 ```python
 def multiples(span, hz):
-    """How many multiples of 1/hz seconds the span has reached, exactly."""
+    """How many multiples of 1/hz seconds the span has reached, exactly; those of 0 seconds with every unit."""
+    if hz == math.inf:
+        return span.units
     num, den = hz.as_integer_ratio()
     return span.units * num // (den * SECOND)
 

@@ -30,6 +30,10 @@ Abseits der Achse gilt der genaue Winkel ([[NUM-20]]):
 (atan2 -0.0 -1.0)
 ```
 
+```fuga clean value=3.1415927410125732
+(atan2 -0.0 (/ -1.0 0.0))
+```
+
 ## Modell
 
 ```python

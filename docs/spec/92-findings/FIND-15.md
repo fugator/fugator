@@ -49,6 +49,15 @@ Ein `derive` in einer anderen Form steht am falschen Ort ([[REC-12]]); auch das 
   (= (Dot :id 1) (Dot :id 1)))
 ```
 
+Dass ein Vergleich die Werte vergleicht, bleibt dabei wahr, und ein `Id` darin ist im GPU-Körper ein Fehler ([[ID-08]]), auch wo ein `:where` nach `Eq` fragt:
+
+```fuga finding=E-FORM-03@2,E-GPU-17@4 size=2x1
+(defenum P (A Id) (B))
+(derive P)
+(defop f [(x t)] -> Bool :where [(Eq t)] (= x x))
+(let [q (A (id-of 1))] (generate (rel 1.0) (fn [p] (if (f q) 1.0 0.0))))
+```
+
 Ein Wort zu viel macht aus dem `derive` keines für einen anderen Typ:
 
 ```fuga finding=E-FORM-03@2

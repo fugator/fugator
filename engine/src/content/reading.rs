@@ -96,10 +96,12 @@ impl Reader<'_> {
 
     /// The fields of a record, each with the node behind its `:else`.
     fn fields(&self, record: usize) -> Vec<(&str, Option<usize>)> {
-        let node = self.scoped.types[record].node;
-        let children = self
-            .tree
-            .children(node.expect("the checker saw a record of the program"));
+        let Defined { node, names, .. } = &self.scoped.types[record];
+        let Some(node) = *node else {
+            // `Body`, the one of the library that a file can hold, needs each of them.
+            return names.parts.iter().map(|name| (&**name, None)).collect();
+        };
+        let children = self.tree.children(node);
         let written = children[2..].iter();
         let written = written.filter_map(|&field| self.tree.call_of(field));
         let fields = written.filter_map(|field| {

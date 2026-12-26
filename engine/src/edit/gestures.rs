@@ -7,7 +7,7 @@ use super::draft::{Draft, Key, Piece, does_something, words};
 use super::{Change, Gesture, Input, Place, Refusal};
 use crate::block;
 use crate::leaf::{self, Initial, Kind};
-use crate::meaning::{Home, Meaning, Meanings, Slot, before_the_point};
+use crate::meaning::{Home, Meaning, Meanings, Slot, before_the_point, defines_an_operator};
 use crate::read::{self, Tree};
 use crate::scope::CORE_FORMS;
 
@@ -58,7 +58,8 @@ fn name_of_a_definition(text: &str) -> Result<&str, Refusal> {
 /// (REC-14) or of an island or a declaration (MOD-15).
 fn declared<'t>(tree: &Tree<'t>, top: usize) -> Option<(bool, &'t str)> {
     let head = tree.head(top)?;
-    let defines = matches!(head, "defop" | "defrecord" | "defenum" | "definterface");
+    let defines =
+        defines_an_operator(head) || matches!(head, "defrecord" | "defenum" | "definterface");
     let declares = head == "defisland" || leaf::initial(head) == Initial::Capital;
     let name = tree.name(*tree.children(top).get(1)?)?;
     (defines || declares && !matches!(head, "Save" | "Keep" | "Moved")).then_some((defines, name))
@@ -567,7 +568,7 @@ impl Draft<'_, '_> {
         let slot = self.meanings.slot(node);
         let binder = if slot == Slot::Binder {
             node
-        } else if self.tree.head(node) == Some("defop") && slot == Slot::Form {
+        } else if self.tree.head(node).is_some_and(defines_an_operator) && slot == Slot::Form {
             let name = self.tree.children(node).get(1).copied();
             let is_bound = |&name: &usize| self.meanings.slot(name) == Slot::Binder;
             name.filter(is_bound).ok_or(Refusal::Place)?
@@ -681,7 +682,8 @@ impl Draft<'_, '_> {
         let Some(definition) = self.tree.around(vector) else {
             return;
         };
-        if self.meanings.slot(entry) != Slot::Part || self.tree.head(definition) != Some("defop") {
+        let is_an_operator = self.tree.head(definition).is_some_and(defines_an_operator);
+        if self.meanings.slot(entry) != Slot::Part || !is_an_operator {
             return;
         }
         let new = || vec![Piece::New(format!(":{to}"))];

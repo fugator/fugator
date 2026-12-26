@@ -24,3 +24,15 @@ Satz N17 zu P5, Antwort A ([[ADR-0052]]): „Payloads müssen Schlüssel sein“
 (for-each [x [1.5 2.5] :key (Hz x)]
   (prev x 0.0))
 ```
+
+Ebenso `Option` ([[LIB-44]]), auch wenn erst ein Aufruf den Typ festlegt:
+
+```fuga finding=W-HINWEIS-01@1 value=[1|2]
+(let [f (fn [a] (for-each [k [1 2] :key (Some (Some (+ k a)))] k))]
+  (f 1))
+```
+
+```fuga finding=W-HINWEIS-01@1,E-TYP-02@1
+(let [f (fn [a] (for-each [k [1 2] :key (Some (Some a))] k))]
+  (f 1.5))
+```

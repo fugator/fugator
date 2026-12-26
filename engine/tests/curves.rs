@@ -169,10 +169,10 @@ fn stop(expression: &str) -> String {
     }
 }
 
-/// What a wrong call gives is like a hole where nobody knows the type of an argument (FIND-03): the place around it
-/// says nothing, as at a function over lists.
+/// FIND-03: an unknown name as an argument is like a hole, and what the function gives has its type all the same
+/// (CURVE-01), so the place around the call says what it says beside a curve.
 #[test]
-fn a_wrong_call_beside_an_unknown_name_is_like_a_hole() {
+fn a_call_beside_an_unknown_name_has_its_type() {
     let findings = |expression: &str| match answer(expression) {
         Outcome::Error { findings } => findings,
         other => panic!("{expression}: {other:?}"),
@@ -180,10 +180,10 @@ fn a_wrong_call_beside_an_unknown_name_is_like_a_hole() {
     for head in ["points", "length-of"] {
         for around in ["(count CALL)", "(+ 1 CALL)", "(+ 1.0 CALL)", "(not CALL)"] {
             let with = |call: &str| findings(&around.replace("CALL", call));
-            let hole = with("(first nobody 1)");
+            let of_a_curve = with(&format!("({head} (curve [(vec2 0.0 1.0)]) 1)"));
             assert_eq!(
                 with(&format!("({head} nobody 1)")),
-                hole,
+                of_a_curve,
                 "{head}: {around}"
             );
         }

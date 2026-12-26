@@ -31,6 +31,14 @@ Ein Probepunkt, dessen Strahl bei `near` schon in der Röhre beginnt, hat die Ti
 True
 ```
 
+Ebenso, wo dort erst die Mitte des Stücks den Punkt deckt, und wo ein Stück ohne Länge nur an einem seiner Enden breit genug ist:
+
+```pycon
+>>> mitte, punkt = ((-3.0, 0.0, 7.5), (3.0, 0.0, 7.5), 1.0, 1.0), ((0.0, 0.0, 7.5), (0.0, 0.0, 7.5), 0.0, 2.0)
+>>> [piece_depth(p, CANVAS, (0.0, 0.0, -1.0)) == CANVAS.near for p in (mitte, punkt)]
+[True, True]
+```
+
 Deckung und Tiefe kommen aus derselben Rechnung (P21 in [[ADR-0094]]): Ein gerades Stück, das den Probepunkt nach [[DRAW-53]] nicht deckt, hat dort keine Tiefe; eines, das ihn deckt, hat die kleinste von `near`, wenn der Punkt bei `near` in der Röhre liegt, den Lösungen der drei Gleichungen zwischen `near` und `far` und dem t, an dem [[DRAW-53]] das Kleinste findet. Genau gerechnet ist das dieselbe Tiefe, denn jede Lösung und dieses t sind Punkte der Röhre; in binary32 hat so jeder Probepunkt, den ein Strich deckt, eine Tiefe. Ein Stück der Breite 0, das den Strahl nicht trifft, hat keine:
 
 ```pycon

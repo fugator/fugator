@@ -72,15 +72,19 @@ Mit `cos`:
 ## Modell
 
 ```python
+import math
+
 for head in ('sin', 'cos', 'tan'):
     fixed_name(head, (FLOAT,), FLOAT)
 
 
 def angle_function(head, x):
+    if not math.isfinite(x):
+        return math.nan                                   # MATH-52
     def value(one):
         c, s = circle(fixed(abs(x), one), one)
         return {'cos': c, 'sin': s, 'tan': s * one // c}[head]
-    exact = exactly_rounded(head, value)
+    exact = exactly_rounded(value)
     return exact if head == 'cos' else sign_of(x) * exact
 
 

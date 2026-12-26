@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::command::{Opens, Rehearsal, computes, in_short, rehearse};
+use crate::command::{Opens, Rehearsal, Taken, computes, in_short, rehearse};
 use crate::files::{Record, Root, files_of, gathered};
 use crate::json::Json;
 use crate::media::Media;
@@ -298,13 +298,13 @@ impl Server {
         let wanted: Option<Vec<i64>> = wanted.map(|of| of.iter().filter_map(Json::int).collect());
         // Those that are wanted, or the last one.
         let mut kept: Vec<(usize, Picture)> = Vec::new();
-        let mut keep = |number: usize, picture: Picture| {
+        let mut keep = |number: usize, picture: Taken| {
             match &wanted {
                 Some(wanted) if !wanted.contains(&(number as i64)) => return Ok(None),
                 Some(_) => {}
                 None => kept.clear(),
             }
-            kept.push((number, picture));
+            kept.push((number, picture.seen()));
             Ok(None)
         };
         let mut device = self.device.map(|opens| opens()).transpose()?;

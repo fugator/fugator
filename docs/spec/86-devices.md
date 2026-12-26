@@ -54,8 +54,10 @@ def hidden(text):
     return Atom(text, None)
 
 
-IMAGE, SOUND, STEREO = 'Bild{Farbe}', 'Ton{1}', 'Ton{2}'
-LIBRARY_TYPES.update({IMAGE: Con('Texture', (COLOR,)), SOUND: FLOAT, STEREO: ANY})
+IMAGE, SOUND, STEREO, EITHER = 'Bild{Farbe}', 'Ton{1}', 'Ton{2}', 'Ton{_}'
+SAMPLE = Con('Stereo')    # a sample for two loudspeakers (STEREO-56)
+LIBRARY_TYPES.update({IMAGE: Con('Texture', (COLOR,)), SOUND: FLOAT, STEREO: SAMPLE, EITHER: ANY})
+LEFT_OPEN[EITHER] = [FLOAT, SAMPLE]
 
 
 def number_option(tree, word):
@@ -78,13 +80,23 @@ def image_size(tree):
 
 
 def audio_type(tree):
-    return hidden(STEREO if number_option(tree, ':channels') == 2 else SOUND)
+    return hidden(EITHER if is_blank(option(read_parts(tree, 1)[1], ':channels')) else STEREO if number_option(tree, ':channels') == 2 else SOUND)
+
+
+def no_audio(tree):
+    """The start value of the audio of an AudioIn: silence, with two channels a form no program can write."""
+    return Seq('(', (hidden(STEREO),), None) if number_option(tree, ':channels') == 2 else '0.0'
+
+
+@form(STEREO)
+def eval_no_audio(node, env, run):
+    return SILENT
 
 
 def delivered_by(**outputs):
-    """As outputs_named (72-sources), where a type may be a function of the declaration."""
+    """As outputs_named (72-sources), where a type or a start value may be a function of the declaration."""
     def delivers(tree):
-        return outputs_named(**{port: (typ(tree) if callable(typ) else typ, *start) for port, (typ, *start) in outputs.items()})(tree)
+        return outputs_named(**{port: [said(tree) if callable(said) else said for said in both] for port, both in outputs.items()})(tree)
     return delivers
 
 
@@ -106,7 +118,7 @@ EVENTS_UNIT, EVENTS_STRING = ('(Events Unit)',), ('(Events String)',)
 MORE_DEVICES = {
     'OscIn': Kind((':port', ':out', ':timeout'), (':port',), (':port',), {}, ':out', (':at', ':init'), written_out),
     'Serial': Kind((':device', ':baud', ':out', ':timeout'), (':device',), (':device',), {':baud': '9600'}, ':out', (':init',), written_out, takes('messages')),
-    'AudioIn': Kind((':device', ':channels', ':rate', ':timeout'), left_out={':channels': '1', ':rate': '48000'}, delivers=delivered_by(level=('Float', '0.0'), audio=(audio_type, '0.0'))),
+    'AudioIn': Kind((':device', ':channels', ':rate', ':timeout'), left_out={':channels': '1', ':rate': '48000'}, delivers=delivered_by(level=('Float', '0.0'), audio=(audio_type, no_audio))),
     'MidiIn': Kind((':device', ':channel', ':timeout'), known_by=(':device', ':channel'),
                    delivers=outputs_named(notes=('(Events NoteEvent)',), controls=('(Events ControlChange)',))),
     'Gpio': Kind((':pin', ':invert', ':timeout'), (':pin',), (':pin',),
@@ -170,6 +182,35 @@ def device_stops(facts):
 
 
 AFTER.append(device_stops)
+```
+
+Ein Eintrag ist kein Ausdruck, auch wenn er heißt wie eine Form; ein Loch in ihm ist eines ([[HOLE-02]]):
+
+```fuga clean open=holes unfinished=1
+(OscIn s :port 9000 :out [(prev _ :init 1.0)])
+(port s prev)
+```
+
+```fuga clean open=holes unfinished=1
+(DmxOut b :universe 0 :in [(if Float :at _)])
+1
+```
+
+Wird er mit keinem Ausdruck im Loch zu einem Eintrag, steht der Fehler da ([[FIND-18]]), auch wenn das Loch tiefer liegt:
+
+```fuga finding=E-FORM-03@1
+(OscIn s :port 9000 :out [(prev _ 1.0)])
+(port s prev :init 1.0)
+```
+
+```fuga finding=E-FORM-03@1
+(OscIn s :port 9000 :out [(let [a _] 1.0)])
+(port s let :init 1.0)
+```
+
+```fuga finding=E-FORM-03@1
+(OscIn s :port 9000 :out [(x (if _ 1 2) 1.0)])
+(port s x :init 1.0)
 ```
 
 ```fuga clean open=signatures
@@ -324,7 +365,7 @@ Was der Host aus einer Nachricht macht, zeigt `delivered`: Aus der Adresse und d
 ![[DEVICE-22]]
 
 > [!missing] sound-types
-> `Stereo` und `Block`: die Typen, in denen eine Island zwei Kanäle oder einen ganzen Block auf einmal liest und ausgibt ([[DEVICE-20]], [[DEVICE-76]]). Das Modell kennt sie nicht; es rechnet Ton Sample für Sample mit einem Kanal und hält an zweien und an einer Island mit `:tick (block n :of f)` an. Sie kommen mit dem Paket zum Ton.
+> `Block`: der Typ, in dem eine Island einen ganzen Block Samples auf einmal liest und ausgibt ([[DEVICE-20]], [[DEVICE-76]]). Das Modell kennt ihn nicht; es rechnet Ton Sample für Sample und hält an einer Island mit `:tick (block n :of f)` an. Er kommt mit dem Paket zum Ton. Es hält auch an einem `audio` oder `silence` in einem Operator an, den eine Island im Sample-Takt und eine andere erreichen: Dort hat es zwei Typen ([[FILE-19]]), und der Prüfer der Typen liest einen Körper nur einmal.
 
 ### MIDI, Taster, Tasten und Finger
 
@@ -440,8 +481,8 @@ def last_arrived(turn, device, port):
     """The last letter of an output of a device that a tick of this island has read or reads now; None before the first.
     That a device delivered an event arrives with the event, on the sample clock a block later (ISLAND-33)."""
     letters = turn.islands.letters.get((device, port), [])
-    late = offset_of(turn.head, None) if port == HEARD else 0
-    return next((l for l in reversed(letters) if turn.islands.arrival(l, turn, late if l.value else 0) <= turn.k), None)
+    late = '' if port == HEARD else None
+    return next((l for l in reversed(letters) if turn.islands.arrival(l, turn, late if l.value else None) <= turn.k), None)
 
 
 def since_heard(turn, device):
@@ -487,6 +528,8 @@ def since_heard(turn, device):
 ![[DEVICE-42]]
 
 ![[DEVICE-43]]
+
+![[GONE-01]]
 
 ![[NR-218]]
 
@@ -627,11 +670,11 @@ def gave(islands, name, k, effects):
 TOLD.append(gave)
 
 
-def run_until(text, ticks):
+def run_until(text, ticks, size=None):
     """The islands of a program after the first ticks of main: what they gave stands there."""
     s = begin(read(text), {}, text=text)
     while s.done['main'] < ticks:
-        next_instant(s.islands, s.cells, s.done)
+        next_instant(s.islands, s.cells, s.done, size)
     return s.islands
 
 
@@ -701,7 +744,7 @@ Hier gibt `a` über `:to` an die Lampe aus und `main` sendet eine Zeile; ein Aus
 
 ### Ton
 
-Eine Island, die Samples rechnet, gibt sie selbst aus. In `main` und in jeder anderen Island gibt ein Programm den Ton eines Films oder einer Datei als Ganzes aus: `(audio q t)` ist dort ein Wert vom Typ `Audio` ([[FILE-19]]), eine Reihe von Stimmen. Jede sagt, welcher Ton ab welcher Stelle wie laut klingt; der Host spielt sie ([[87-files]]). In einem Beispiel steht ein solcher Wert als `Ton[0.5*film@1.0|gong@0.0]`: der Film ab 1 s halb so laut und der Gong von Anfang an; Stille ist `Ton[]`. Rechnen, Stille und Lautstärke sagen [[FILE-20]] bis [[FILE-23]].
+Eine Island, die Samples rechnet, gibt sie selbst aus. In `main` und in jeder anderen Island gibt ein Programm den Ton eines Films oder einer Datei als Ganzes aus: `(audio q t)` ist dort ein Wert vom Typ `Audio` ([[FILE-19]]), eine Reihe von Stimmen. Jede sagt, welcher Ton ab welcher Stelle wie laut klingt; der Host spielt sie ([[87-files]]). In einem Beispiel steht ein solcher Wert als `Ton[0.5*film@1.0|gong@0.0]`: der Film ab 1 s halb so laut und der Gong von Anfang an; Stille ist `Ton[]`. Rechnen, Stille und Lautstärke sagen [[FILE-20]] bis [[FILE-23]]. Hinter der Stelle steht in Klammern, wohin `pan` die Stimme gelegt hat ([[97-stereo]]), bei zweien hintereinander beide, die innere zuerst: `Ton[gong@1.0(0.5)(0.0)]`.
 
 ```python
 @dataclass(frozen=True)
@@ -711,9 +754,11 @@ class Voice:
     t: int                # in units since its beginning
     factor: float
     call: object
+    places: tuple = ()    # where each pan has put it, the inner first (97-stereo)
 
     def __str__(self):
-        return (f'{show_value(self.factor)}*' if self.factor != 1.0 else '') + f'{self.name}@{show_value(in_seconds(Duration(self.t)))}'
+        return (f'{show_value(self.factor)}*' if self.factor != 1.0 else '') + f'{self.name}@{show_value(in_seconds(Duration(self.t)))}' + ''.join(
+            f'({show_value(p)})' for p in self.places)
 
 
 @dataclass(frozen=True)
@@ -730,14 +775,39 @@ LIBRARY_TYPES['Audio'] = AUDIO
 HOLDS['Audio'] = lambda value, args, holds: isinstance(value, Audio)
 
 
+def clocks_at(node, facts):
+    """How each island ticks whose ticks reach this place (sample_clocked)."""
+    return {sample_clocked(name, facts) for name, places in islands_reaching(facts) if any(lies_in(node.path, p) for p in places)}
+
+
 def sound_where(node, t):
-    """The type of audio and silence where they stand (FILE-19): Audio; where an island that computes samples reaches them,
-    a type of the box sound-types, and the model stops."""
-    for name, places in islands_reaching(t.facts):
-        if sample_clocked(name, t.facts) and any(lies_in(node.path, p) for p in places):
-            leave_open(t.facts, 'sound-types', f'{text_of(node)} in Zeile {node.line}')
-            return ANY
-    return AUDIO
+    """The type of audio and silence where they stand (FILE-19): Audio, in an island on the sample clock Stereo; on the
+    block clock, and where islands of two kinds reach them, the model stops; where none does, any type is right."""
+    clocks = clocks_at(node, t.facts)
+    if 'block' in clocks or len(clocks) > 1:
+        leave_open(t.facts, 'sound-types', f'{text_of(node)} in Zeile {node.line}')
+        return ANY
+    return SAMPLE if 'sample' in clocks else AUDIO if clocks else ANY
+```
+
+Ein Sample für zwei Lautsprecher ist ein `Stereo` ([[STEREO-56]]). Im Modell ist jedes, das eine Island liest, still ([[ADR-0124]], T3; [[ADR-0161]], T4): Kein Beispiel sagt, was in einer Datei klingt.
+
+```python
+@dataclass(frozen=True)
+class Stereo:
+    """A sample for two loudspeakers: (left, right) (STEREO-56)."""
+    components: tuple
+
+    def __str__(self):
+        return '(' + ' '.join(show_value(c) for c in self.components) + ')'
+
+
+SILENT = Stereo((0.0, 0.0))
+
+
+def reads_samples(turn):
+    """Does this island compute on the sample clock (FILE-19)?"""
+    return turn.head is not None and clock_kind(turn.head) == 'sample'
 ```
 
 ![[DEVICE-76]]
@@ -788,7 +858,11 @@ Womit und wohin der Host die Kanäle sendet, sagen ihm `:protocol` und `:address
 
 ![[LIGHT-04]]
 
+![[LIGHT-07]]
+
 ![[NR-220]]
+
+![[NR-243]]
 
 ![[LIGHT-05]]
 
@@ -801,6 +875,8 @@ Womit und wohin der Host die Kanäle sendet, sagen ihm `:protocol` und `:address
 ![[DEVICE-92]]
 
 ![[DEVICE-93]]
+
+![[MIDI-01]]
 
 ![[NR-155]]
 

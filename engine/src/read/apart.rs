@@ -12,10 +12,6 @@ use super::write::Part;
 use super::{Bracket, Item, Tree};
 use crate::scope::CORE_FORMS;
 
-/// The reason to stop where the name of a pair that is taken apart counts, which no rule gives: in a call site
-/// (RAND-02) and in the place of a cell that a swap looks for (SWAP-08).
-pub(crate) const UNNAMED: &str = "NR-120";
-
 /// The names of the fields of each pair that a program takes apart, by the vector that does. The pair is called as
 /// the vector is written, which no leaf of a text is (READ-01), and a second one alike in the same form with a `#`
 /// and a number behind it.
@@ -50,6 +46,15 @@ impl Names {
         let fields = self.0.get(&vector)?;
         let (pair, _) = fields[0].split_once('.').expect("it names a field");
         Some((pair, fields.each_ref().map(String::as_str)))
+    }
+}
+
+/// A name without what tells two pairs apart that are taken apart alike: a call site names both as the vector is written
+/// (DATA-45).
+pub(crate) fn as_written(name: &str) -> &str {
+    match name.rfind(']') {
+        Some(end) if is_a_pair(name) => &name[..=end],
+        _ => name,
     }
 }
 

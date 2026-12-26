@@ -193,6 +193,31 @@ fn a_value_that_deepens_reaches_a_limit() {
     }
 }
 
+/// So can one that comes back through a port, as what an island hears lies in what it sends (PORT-17), also where `main`
+/// compares it.
+#[test]
+fn what_deepens_in_events_reaches_a_limit() {
+    let types = "(defenum T (A (Events (List T))) (B (List T)) (C Int))";
+    let ports = ":out [(n (Events (List T))) (m T :init (C 1))]";
+    let heard = "[(A (port i n))]";
+    let many = "(fold [(A (port i n))] (range 40) (fn [a q] [(B a)]))";
+    for (sent, ticks) in [(heard, [100, 700]), (many, [5, 40])] {
+        for read in [
+            "(count (port i n))",
+            "(port i n)",
+            "(port i m)",
+            "(changed? (port i m))",
+        ] {
+            let text = format!(
+                "{types}\n(defisland i :tick 60 {ports}\n  \
+                 (let [n (send {sent} -> n)] (send (A (port i n)) -> m)))\n{read}"
+            );
+            assert_eq!(stop(&text, ticks[0]), None, "{text}");
+            assert_eq!(stop(&text, ticks[1]).as_deref(), Some(VALUES), "{text}");
+        }
+    }
+}
+
 /// Lanes share what a value holds, but in the value of `main` it is written out for each.
 #[test]
 fn what_lanes_share_counts_for_each_in_the_value() {

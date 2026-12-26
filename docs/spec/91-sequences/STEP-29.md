@@ -31,6 +31,14 @@ Ein Ablauf mit Werten als Schritt ist ebenso einer: Er endet nie ([[STEP-20]]), 
 (sequence (sequence (stay 1)) (wait 1.0))
 ```
 
+Hat der Name noch eine zweite Definition, zeigt erst die Reparatur, welche gemeint ist ([[FIND-12]]); vorher meldet der Prüfer hier keinen Ablauf:
+
+```fuga finding=E-FORM-03@2,E-NAME-02@2
+(defop takt [] -> Int (sequence (repeat (stay 1 :for 0.05) (stay 0 :for 0.05))))
+(defop takt)
+(sequence (send (takt) -> p) (wait 1.0))
+```
+
 In einem `stay` darf einer stehen, denn dessen Körper läuft in jedem Tick:
 
 ```fuga clean value=1,1,0,0,1,7
