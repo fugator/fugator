@@ -498,6 +498,35 @@ Es zählt jeder Aufruf im GPU-Körper für sich; was ein Aufruf auf der CPU in d
        (summe a)))))
 ```
 
+Weiß der Prüfer von einem Aufruf nicht, welche Liste er übergibt, bleibt der Fehler eines anderen stehen, gleich in welcher Reihenfolge sie kommen. Hier gibt der innere Aufruf eine Liste ohne feste Länge, und der äußere, was die Methode `hell` gibt:
+
+```fuga finding=E-GPU-04@3
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell (List Int) (hell [x] x))
+(defop mk [(xs (List Int)) (n Int)] -> Int (let [t (generate (vox 2 1 1) (fn [p] (sum xs)))] n))
+(mk (hell [1]) (mk (append [1] [2]) 1))
+```
+
+```fuga finding=E-GPU-04@3
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell (List Int) (hell [x] x))
+(defop mk [(xs (List Int)) (n Int)] -> Int (let [t (generate (vox 2 1 1) (fn [p] (sum xs)))] n))
+(mk (append [1] [2]) (mk (hell [1]) 1))
+```
+
+Stehen die Aufrufe selbst im GPU-Körper, hat jeder seinen eigenen Fehler. Den in Zeile 7 meldet der Prüfer, und bei dem in Zeile 6 hält er an:
+
+```fuga finding=E-GPU-04@7,E-GPU-04@8 open=fn-flow
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell (List Int) (hell [x] x))
+(defop summe [(xs (List Int))] -> Int (sum xs))
+(let [a (hell [1])
+      b (append [1] [2])]
+  [(generate (vox 2 1 1) (fn [p] (summe a)))
+   (generate (vox 2 1 1) (fn [p] (summe
+                                   b)))])
+```
+
 Gibt ein Aufruf eine Liste, zeigt der Text ihre Länge nicht, auch wenn die Liste im Text steht:
 
 ```fuga finding=E-GPU-04@3 size=2x1
@@ -609,6 +638,17 @@ def entry(way, facts):
     return next((node_at(facts, call) for call in way if any(lies_in(call, place) for place in bodies_only(facts))), None)
 
 
+def asked(ask, things):
+    """What this says of each of these things, and the stops where the model does not know it."""
+    said, stops = [], []
+    for thing in things:
+        try:
+            said.append(ask(thing))
+        except Unspecified as stop:
+            stops.append(stop)
+    return said, stops
+
+
 def lines_unbounded(node, facts):
     """Where a list that need not be a Seq arrives at this expression in a GPU body (COLL-69): its own line in the body itself,
     else the line of each call in a GPU body on a way to it. The model stops where that hangs on what the checker does not
@@ -625,12 +665,24 @@ def lines_unbounded(node, facts):
             not_modelled('fn-flow', f'ob in Zeile {node.line} eine Seq ankommt')
         if not longer and not ways[way].kinds and any(may_call(hole) for form in functions_around((*way, node.path)[0], facts) for hole in naming_holes(form, facts)):
             return True                                  # nothing calls the function here yet, and what comes into a hole may (FIND-17)
-        return ways[way].kinds == {True} or UNHEARD.kinds <= ways[way].kinds or longer != [] and all(seq(w) for w in longer)
+        if ways[way].kinds == {True} or UNHEARD.kinds <= ways[way].kinds:
+            return True
+        said, stops = asked(seq, longer)
+        if stops and all(said):                          # a list that is none for sure counts, whatever the others are
+            raise stops[0]
+        return said != [] and all(said)
+
+    def line(way):
+        return None if entry(way, facts) is None or seq(way) else entry(way, facts).line
     if inside:
         return set() if seq(()) else {node.line}
     if any(lies_in((*way, node.path)[0], inst.path) for way in ways for inst in facts.notes.get('instance-forms', [])):
         not_modelled('fn-flow', f'was in Zeile {node.line} in einer Methode ankommt')
-    return {entry(way, facts).line for way in ways if entry(way, facts) is not None and not seq(way)}
+    said, stops = asked(line, ways)
+    if stops and not set(said) - {None}:
+        raise stops[0]
+    facts.undetermined.extend(map(str, stops))           # of these calls nobody knows it, the others stand (FIND-02)
+    return set(said) - {None}
 
 
 def value_matched(node, facts):
