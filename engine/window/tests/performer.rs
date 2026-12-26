@@ -11,6 +11,7 @@ use fugator::Size;
 use fugator::command::{self, Opened, Opens, State, Told, in_short};
 use fugator::files::Watched;
 use fugator::kernel::{Device, Given, Kernel, Outside, Refusal};
+use fugator::keys::Stroke;
 use fugator::media::Media;
 use fugator::picture::Picture;
 use fugator::{Outcome, Program, Recording, run};
@@ -139,6 +140,11 @@ fn rehearsed(record: &str, ticks: usize) -> Vec<Option<Picture>> {
     pictures.collect()
 }
 
+/// Whether it tells that a performance of this text begins.
+fn begins(news: &News, text: &str) -> bool {
+    matches!(news, News::Begins(of) if of.text() == text)
+}
+
 /// What the window shows is what a rehearsal of the recording gives in the same tick, also behind a line that came in.
 #[test]
 fn a_recording_computes_what_was_shown() {
@@ -150,7 +156,7 @@ fn a_recording_computes_what_was_shown() {
     let least = first.number + 4;
     let behind = performance.until(|_, latest| latest.is_some_and(|of| of.number > least));
     let behind = behind.unwrap();
-    assert_eq!(performance.news[0], News::Begins(PROGRAM.to_string()));
+    assert!(begins(&performance.news[0], PROGRAM));
     let record = performance.closed();
     let pictures = rehearsed(&record, behind.number);
     for of in [first, behind] {
@@ -182,7 +188,7 @@ fn a_program_with_an_error_waits_for_the_next() {
         performance.told(|of| matches!(of, Told::Findings(all) if all.iter().any(|of| of.error)))
     );
     performance.saves(PROGRAM);
-    performance.until(|news, _| news.contains(&News::Begins(PROGRAM.to_string())));
+    performance.until(|news, _| news.iter().any(|of| begins(of, PROGRAM)));
     let latest = performance.until(|_, latest| latest.is_some()).unwrap();
     let record = performance.closed();
     assert!(record.starts_with(PROGRAM));
@@ -200,7 +206,7 @@ fn after_a_stop_another_one_begins() {
     let mut performance = Performance::of("stops", &stops);
     performance.until(|news, _| matches!(news.last(), Some(News::Ended(_))));
     performance.saves(PROGRAM);
-    performance.until(|news, _| news.contains(&News::Begins(PROGRAM.to_string())));
+    performance.until(|news, _| news.iter().any(|of| begins(of, PROGRAM)));
     let latest = performance.until(|_, latest| latest.is_some()).unwrap();
     let second = performance.folder.join("record-2.fuga");
     let second = std::fs::read_to_string(second).unwrap();
@@ -221,7 +227,7 @@ fn a_program_begins_anew_when_asked() {
     performance.news.clear();
     performance.performer.again();
     performance.until(|news, _| matches!(news.last(), Some(News::Ended(_))));
-    assert_eq!(performance.news[0], News::Begins(stops));
+    assert!(begins(&performance.news[0], &stops));
     // It is read anew, so where its file is gone that is told, and it can still come back.
     std::fs::remove_file(&performance.call.program).unwrap();
     performance.news.clear();
@@ -389,4 +395,44 @@ fn what_cannot_begin_says_why() {
     call.record = Some(folder.join("b"));
     assert!(problem(&call).contains("there is a file already"));
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// DEVICE-28, DEVICE-52: the program hears the keys of the window as long as it has a `Keyboard`, also as another
+/// version and when it begins anew, and nobody else does.
+#[test]
+fn the_keys_of_the_window_are_for_a_keyboard() {
+    let stroke = |place: &str| Stroke::Down {
+        place: place.to_string(),
+        name: "a".to_string(),
+        text: "a".to_string(),
+        is_again: false,
+    };
+    let heard = |news: &[News]| {
+        let news = news.iter();
+        let heard = news.filter(|of| matches!(of, News::Told(Told::Heard { .. })));
+        heard.count()
+    };
+    let mut performance = Performance::of("keys", "(Keyboard t)\n(count (port t held))");
+    performance.until(|_, latest| latest.is_some());
+    // Whether a program hears it shows only after its first tick of `show`.
+    while !performance.performer.is_struck(stroke("KeyA")) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    performance.until(|news, _| heard(news) == 3);
+    performance.saves("(Keyboard t)\n(+ 1 (count (port t held)))");
+    let is_swapped = |of: &Told| matches!(of, Told::Swapped { .. });
+    performance.until(|news, _| {
+        let mut news = news.iter();
+        news.any(|of| matches!(of, News::Told(of) if is_swapped(of)))
+    });
+    // It holds that key still.
+    assert!(performance.performer.is_struck(stroke("KeyA")));
+    performance.until(|news, _| heard(news) == 4);
+    performance.saves("1");
+    let begun = Instant::now();
+    while performance.performer.is_struck(stroke("KeyB")) {
+        assert!(begun.elapsed() < PATIENCE);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    performance.closed();
 }

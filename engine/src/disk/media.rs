@@ -5,6 +5,7 @@ use std::fs::File;
 use std::io::{self, ErrorKind};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
@@ -12,7 +13,7 @@ use super::watch::{Look, Place, Reads, Seen, Watch};
 use super::{Loaded, is_now, path_of};
 use crate::Size;
 use crate::command::{State, Told};
-use crate::media::{Lies, Media, Opened, Opening};
+use crate::media::{Lies, Media, Opened, Opening, Show};
 use crate::medium::{Fit, Medium, in_order, is_a_picture};
 use crate::play::{Incoming, Peripheral};
 
@@ -55,12 +56,24 @@ pub(super) struct Reader {
     size: Option<[u32; 2]>,
     fit: Fit,
     loops: bool,
+    /// The name of the source.
+    source: String,
+    /// The clock of the show, and whether a film goes by it, as the version of the program that plays reads it.
+    show: Show,
+    goes_by_it: Arc<AtomicBool>,
     /// Whether it could be read the last time.
     was_read: bool,
+    /// Whether the program has it already, and this is about the next content.
+    is_again: bool,
 }
 
 impl Reader {
-    pub(super) fn of(of: &Peripheral, place: Place, media: &Arc<dyn Media>, size: Size) -> Reader {
+    pub(super) fn of(
+        of: &Peripheral,
+        place: Place,
+        media: &Arc<dyn Media>,
+        (size, show): (Size, &Show),
+    ) -> Reader {
         let word = |name: &str| of.options.get(name).map(String::as_str);
         Reader {
             media: Arc::clone(media),
@@ -74,7 +87,11 @@ impl Reader {
             },
             fit: word(":fit").and_then(Fit::of).unwrap_or_default(),
             loops: word(":loop") == Some("true"),
+            source: of.name.clone(),
+            show: show.clone(),
+            goes_by_it: Arc::new(AtomicBool::new(of.goes_by_the_clock)),
             was_read: true,
+            is_again: false,
         }
     }
 
@@ -103,14 +120,18 @@ impl Reads for Reader {
         let files = self.files()?;
         let path = self.place.whole();
         let lies: Arc<dyn Lies> = Arc::new(self.place.clone());
+        let is_by_the_clock = self.kind == "Video" && self.goes_by_it.load(Ordering::Relaxed);
         let opening = Opening {
             kind: self.kind,
+            source: &self.source,
             path: &path,
             lies: &lies,
             files: &files,
             size: self.size,
             fit: self.fit,
             loops: self.loops,
+            show: is_by_the_clock.then_some(&self.show),
+            is_again: self.is_again,
         };
         // What decodes a file comes from outside, and a broken file may find a fault in it.
         let read = catch_unwind(AssertUnwindSafe(|| self.media.opens(&opening)));
@@ -145,8 +166,12 @@ pub(super) struct Shown {
     /// The path as the program has it, for a message.
     path: String,
     watch: Option<Watch<Opened>>,
+    /// What the reader of the watch knows of the version that plays.
+    goes_by_the_clock: Arc<AtomicBool>,
     /// What stands in it, as long as it is there.
     medium: Option<Medium>,
+    /// Whether that came in this tick, so that none reads it before the next one (FILE-65).
+    is_new: bool,
     /// Whether it was told that it is there and can be read, and what was told of it then.
     is_open: bool,
     said: String,
@@ -167,7 +192,9 @@ impl Shown {
             of: of.clone(),
             path: path_of(of).unwrap_or_default(),
             watch: None,
+            goes_by_the_clock: Arc::default(),
             medium: None,
+            is_new: false,
             is_open: false,
             said: String::new(),
             waits: false,
@@ -178,7 +205,9 @@ impl Shown {
             Err(reason) => State::Gone(reason),
             Ok((mut reader, look, read)) => {
                 reader.was_read = !matches!(read, Some(Err(_)));
-                shown.watch = shown.is_watched().then(|| Watch::begins(*reader, look));
+                if shown.is_watched() {
+                    shown.watches(*reader, look);
+                }
                 match read {
                     None => State::Gone(shown.is_not_there()),
                     Some(Err(reason)) => State::Gone(shown.unreadable(&reason)),
@@ -191,6 +220,14 @@ impl Shown {
         };
         shown.tells(state, told);
         shown
+    }
+
+    /// The program reads it only behind the tick that begins now.
+    pub(super) fn comes_now(self) -> Shown {
+        Shown {
+            is_new: true,
+            ..self
+        }
     }
 
     /// Tells how it is now, but only once.
@@ -214,7 +251,9 @@ impl Shown {
             of: of.clone(),
             path: path_of(of).unwrap_or_default(),
             watch: None,
+            goes_by_the_clock: Arc::default(),
             medium: None,
+            is_new: false,
             is_open: is_there,
             said: String::new(),
             waits: true,
@@ -252,14 +291,22 @@ impl Shown {
         } else if self.of.options != of.options {
             self.of = of.clone();
             self.path = path_of(of).unwrap_or_default();
-            let reader = reader.ok().filter(|_| self.is_watched());
-            self.watch = reader.map(|mut reader| {
+            self.watch = None;
+            if let Some(mut reader) = reader.ok().filter(|_| self.is_watched()) {
                 reader.was_read = self.is_open;
                 let look = reader.look();
-                Watch::begins(reader, look)
-            });
+                self.watches(reader, look);
+            }
         }
+        self.goes_by_the_clock
+            .store(of.goes_by_the_clock, Ordering::Relaxed);
         self.of = of.clone();
+    }
+
+    fn watches(&mut self, mut reader: Reader, look: Look) {
+        reader.is_again = true;
+        self.goes_by_the_clock = Arc::clone(&reader.goes_by_it);
+        self.watch = Some(Watch::begins(reader, look));
     }
 
     fn is_watched(&self) -> bool {
@@ -302,6 +349,7 @@ impl Shown {
             let state = match seen {
                 Seen::Holds(Ok(opened), _) => {
                     self.takes(opened, told);
+                    self.is_new = true;
                     incoming.push(Incoming::Medium(name.clone(), self.medium.clone()));
                     self.state()
                 }
@@ -319,11 +367,14 @@ impl Shown {
             };
             self.tells(state, told);
         }
+        let is_new = std::mem::take(&mut self.is_new);
         let Some(medium) = &self.medium else { return };
         let Some(inside) = medium.inside() else {
             return;
         };
-        inside.ticks();
+        if !is_new {
+            inside.ticks();
+        }
         // What only turns out when a picture is unpacked.
         let unreadable = inside.unreadable();
         if unreadable.is_empty() {

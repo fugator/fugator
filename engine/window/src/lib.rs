@@ -1,5 +1,5 @@
 //! The part of the engine that opens a window (ADR-0153): it shows the picture of a program while it performs, and
-//! beside it the Controls and triggers with which one plays it.
+//! beside it its graph and the Controls and triggers with which one plays it.
 //!
 //! What the program gives is what `fugator play` gives: the window neither chooses its clock nor its size, and whoever
 //! moves a Control writes a line of a script (ADR-0091), so that a recording computes the same performance again.
@@ -8,10 +8,12 @@ pub mod areas;
 pub mod desk;
 mod fonts;
 pub mod kept;
+pub mod keys;
 pub mod light;
 pub mod paint;
 pub mod performer;
 pub mod report;
+pub mod sheet;
 mod shell;
 pub mod start;
 

@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use super::types::{ANY, Left, Shape, Type, Types};
+use super::types::{ANY, Left, Name, Shape, Type, Types};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Step};
 use crate::scope::{Declared, Role};
@@ -46,6 +46,10 @@ impl Checker<'_, '_> {
             return; // nobody knows what the parameters are: each use of them is on its own
         }
         for ((&param, &want), &default) in of.params.iter().zip(&types).zip(&of.defaults).rev() {
+            let want = match of.holes.contains(&param) {
+                true => self.hole(param),
+                false => want,
+            };
             self.bind(param, want);
             if let Some(default) = default {
                 self.steps.push(Step::Expect(want, default));
@@ -57,7 +61,7 @@ impl Checker<'_, '_> {
     pub(super) fn end(&mut self, defop: usize) {
         let of = &self.scoped.defops[defop];
         let given = self.body(&of.body);
-        if of.fits_anything {
+        if of.fits_anything || of.gives_anything {
             return;
         }
         let result = self.declared(&of.result);
@@ -156,13 +160,24 @@ impl Checker<'_, '_> {
         node: usize,
         out: Type,
     ) {
+        let values: Vec<(Type, bool)> = (values.iter())
+            .map(|&value| (value, self.types.has_any(value)))
+            .collect();
         let of = &self.scoped.interfaces[interface];
-        let has_one = |&value: &Type| match self.types.written(value) {
+        let mut rasters = of.instances.keys().filter_map(|of| match of {
+            Declared::Raster(of, _) => Some(Name::Raster(*of)),
+            _ => None,
+        });
+        let has_one = |&(value, is_open): &(Type, bool)| match self.types.written(value) {
             Some(value) => {
                 matches!(value, Declared::Raster(..)) && of.instances.contains_key(&value)
                     || (self.scoped).is_maybe_given(&of.name, &self.scoped.written(&value))
             }
-            None => self.scoped.is_maybe_given(&of.name, &of.name),
+            // What stands for a hole in it may be the one of an instance (TYPE-07).
+            None => {
+                is_open && rasters.any(|of| self.types.name(value) == Some(of))
+                    || self.scoped.is_maybe_given(&of.name, &of.name)
+            }
         };
         let lifts = !values.iter().any(has_one);
         let of = self.method_as(node, lifts);
@@ -189,8 +204,7 @@ impl Checker<'_, '_> {
                 wanted.push(declared);
             }
         }
-        for k in self.holes_last(&given) {
-            let ((mut got, arg), declared) = (given[k], wanted[k]);
+        for (&(mut got, arg), declared) in given.iter().zip(wanted) {
             let signed = self.declared(declared);
             let want = self.types.substituted(signed, &fresh);
             if lifts {

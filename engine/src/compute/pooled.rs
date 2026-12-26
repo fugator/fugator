@@ -401,7 +401,7 @@ impl Walk<'_, '_, '_> {
             match what {
                 Wrote::Cell(..) => {
                     let held = held.expect("some element ran it");
-                    self.written.push((here, Column::new(held, ran)));
+                    self.write(here, Column::new(held, ran));
                 }
                 Wrote::Reset => {
                     let ends = &self.scoped.ends;
@@ -979,8 +979,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
             let (body, node) = at;
             // The cells of parameters, or of binders, run with the body.
             let with_a_body = |callee: usize| {
-                let params = self.walk.params(self.bodies[callee].code.start).into_iter();
-                params.filter_map(move |k| {
+                let params = self.walk.params(self.bodies[callee].code.start);
+                params.into_owned().into_iter().filter_map(move |k| {
                     let name = scoped.cell_of(k)?;
                     Some((mark, (callee, name), None, (callee, k)))
                 })

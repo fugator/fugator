@@ -51,8 +51,8 @@ const OF_ANY_NUMBER: [&str; 14] = [
 ];
 
 /// The forms and the operators of the library at which a cell arises wherever they stand (PURE-01 to
-/// PURE-03, PURE-13, STEP-04, FADE-43).
-const KEEPERS: [&str; 8] = [
+/// PURE-03, PURE-13, STATES-05, STEP-04, FADE-43).
+const KEEPERS: [&str; 9] = [
     "readback",
     "every-when",
     "every",
@@ -61,6 +61,7 @@ const KEEPERS: [&str; 8] = [
     "retain",
     "sequence",
     "smooth",
+    "states",
 ];
 
 /// Whether a call with this head reads something from outside or of its place. A `texture` with a name that
@@ -328,14 +329,14 @@ impl<'a> Text<'a> {
             // STEP-37: whatever a `sequence` arrives at is a context.
             let is_a_step = form_of(meanings, around) == Some("sequence");
             let is_a_branch = match tree.around(around) {
-                // A branch of a `match` is a bracket of its form.
+                // A branch of a `match` is a bracket of its form, and so is a case of a `cond` (COND-03).
                 Some(form) if meanings.slot(around) == Slot::Part => {
-                    matches!(meanings.form(form), Some("match" | "xfade"))
+                    matches!(meanings.form(form), Some("match" | "xfade" | "cond"))
                 }
                 // EFFECT-18: `when` is an `if`.
                 _ => matches!(
                     meanings.form(around),
-                    Some("if" | "for-each" | "when" | "hold-when")
+                    Some("if" | "cond" | "for-each" | "when" | "hold-when")
                 ),
             };
             let is_a_body = matches!(meanings.slot(node), Slot::Body { .. });
@@ -417,7 +418,7 @@ fn is_a_cell(
 
 /// What this node reads from outside, as one says it at a call: the name of the Control, the port,
 /// the time.
-fn reading(tree: &Tree, meanings: &Meanings, node: usize) -> Option<String> {
+pub(super) fn reading(tree: &Tree, meanings: &Meanings, node: usize) -> Option<String> {
     if let Some(text) = tree.leaf(node) {
         // DEFOP-20: a `prev` on a name that nothing here binds reads it.
         let is_read = match meanings.slot(node) {

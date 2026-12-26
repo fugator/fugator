@@ -3,7 +3,7 @@
 use std::io::{self, Read, Write};
 use std::path::Path;
 
-use super::{Layout, json, of_text, page, svg};
+use super::{Opened, Places, beside, json, of_text, page, svg};
 use crate::files::told;
 use crate::read::Failure;
 
@@ -34,7 +34,15 @@ pub fn draw(program: &str, to: Option<&str>) -> Result<(), String> {
         Failure::Error { line } => format!("{program}: the text cannot be read at line {line}"),
         Failure::Lines => format!("{program}: the text has more lines than the engine counts"),
     })?;
-    let layout = Layout::of(&graph);
+    // Where one has put its nodes says a file beside it, which holds nothing up.
+    let places = match program {
+        "-" => Places::default(),
+        path => Places::of(&beside(Path::new(path))).unwrap_or_else(|problem| {
+            eprintln!("{problem}");
+            Places::default()
+        }),
+    };
+    let layout = Opened::of(&graph, &places).seen;
     let name = Path::new(program).file_name().unwrap_or_default();
     let out = match form {
         "svg" => svg(&graph, &layout),

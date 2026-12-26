@@ -20,6 +20,7 @@
 extern crate self as fugator;
 
 mod arithmetic;
+mod audio;
 mod block;
 mod calls;
 mod carried;
@@ -45,7 +46,10 @@ mod identity;
 mod island;
 pub mod json;
 pub mod kernel;
+pub mod keys;
+mod late;
 pub mod leaf;
+mod level;
 mod library;
 mod light;
 pub mod line;
@@ -69,13 +73,13 @@ pub mod project;
 pub mod read;
 pub mod reading;
 mod scope;
+mod serial;
 mod session;
 mod shelf;
 pub mod shown;
 mod sign;
 mod sound;
 mod source;
-mod speakers;
 mod stateful;
 mod stored;
 mod text;
@@ -863,7 +867,7 @@ fn value_beside(
     version: &Version<'_>,
     size: Size,
     value: &source::Written<'_>,
-    clock: Option<Setting>,
+    clock: Option<&Setting>,
 ) -> Result<Value, &'static str> {
     let source::Written {
         text: value,
@@ -898,7 +902,7 @@ fn value_beside(
         return Err(source::NO_LINE);
     }
     let mut post = Post::new(&tree, &scoped, 0)?;
-    post.clock = clock;
+    post.clock = clock.cloned();
     compute::alone(&tree, &scoped, &checked.typed, node, &mut post)
 }
 
