@@ -47,6 +47,11 @@ Die beiden Namen in einem Vektor, der ein Paar zerlegt, sind Binder wie jeder an
 (for-each [[k v] [(pair 1 2)] :index k] v)
 ```
 
+```fuga finding=E-NAME-02@2
+(defrecord Vec2 (x Int))
+(for-each [[Vec2 v] [(pair 1 2)] :index Vec2] v)
+```
+
 ## Modell
 
 ```python
