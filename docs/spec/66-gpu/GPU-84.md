@@ -93,6 +93,35 @@ Kann der Prüfer nicht sagen, ob eine andere Regel dort einen Code nennt, hält 
   (generate (rel 1.0) (fn [p] (range 2))))
 ```
 
+Ebenso, wo er die Liste einer Methode erst an einem Aufruf sieht, hier an `(f p)`:
+
+```fuga clean open=fn-flow
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell (List Int) (hell [x] x))
+(defop f [(p a)] -> (List Int) (hell (range 2)))
+(let [a (generate (vox 2 1 1) f)
+      b (generate (vox 2 1 1) (fn [p] (sum (f p))))]
+  1)
+```
+
+Ebenso ohne einen solchen Aufruf, wenn der Delegate der Name des Operators ist:
+
+```fuga clean open=fn-flow
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell (List Int) (hell [x] x))
+(defop f [(p a)] -> (List Int) (hell (range 2)))
+(generate (vox 2 1 1) f)
+```
+
+Bekommt eine Methode anderswo im Programm eine `Seq`, ändert das nichts an einer Liste, die sicher nicht von ihr kommt:
+
+```fuga finding=E-TYP-09@4 size=2x1
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell (List Int) (hell [x] x))
+(defop f [(p a)] -> (List Int) (let [g (fn [q] q)] (g (range 2))))
+(let [z (hell (range 2))] (generate (vox 2 1 1) f))
+```
+
 Nicht jede Liste hat im GPU-Körper einen Fehler: Eine mit fester Länge ist dort lesbar, und `range` ist eine Folge. Als Texel bleibt sie `E-TYP-09`:
 
 ```fuga finding=E-TYP-09@1 size=2x1
@@ -152,9 +181,16 @@ def texel_given(delegate, facts):
 def has_a_code(node, facts):
     """Does another rule report the String or the list that this expression in a GPU body gives: GPU-41 a String and a list
     of no fixed length, GPU-28 a field, GPU-29 what is made there?"""
-    made = behind_names(node, facts)
-    return (final_type(node, typing(facts)) == STRING or is_field_path(node) or loose_lists(facts)(node) != set()
-            or is_made(made, facts) and reported(made, gpu_bodies(facts)) != [])
+    made, unknown = behind_names(node, facts), []
+    if (final_type(node, typing(facts)) == STRING or is_field_path(node) or loose_lists(facts, unknown)(node) != set()
+            or is_made(made, facts) and reported(made, gpu_bodies(facts)) != []):
+        return True
+    if unknown:
+        raise unknown[0]                                 # whether GPU-41 reports it, nobody knows
+    found = following(facts)
+    if any(found.lost(node, shape) for shape in found.arriving(node).values()):
+        not_modelled('fn-flow', f'ob in Zeile {node.line} eine Seq ankommt')     # nor in the defop whose bare name the delegate is
+    return False
 
 
 @rule('GPU-84')

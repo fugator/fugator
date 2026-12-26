@@ -215,6 +215,8 @@ def type_of_source(source, e, t):
     if sender == 'main':
         sent = lambda: t.facts.notes.get('main-port-types', {}).get(port)
         t.soon(lambda: names(sent()), lambda: sent() is not None and not open_vars(sent()))
+        if port in t.facts.notes.get('open-outputs', ()):    # what no send says and no reader, an input does: two are the same (TYPE-35)
+            t.at_end.append(lambda: names(sent()) if any(not v.number for v in open_vars(sent())) else None)
     elif entry is not None and entry is not e and (sender not in heads_of(t) or own_output(heads_of(t)[sender], port) is not None):
         return names(CONTROL_TYPES[0](port, t) if text_of(entry.type) == 'Control' else delivered(sender, entry, t))
     return True

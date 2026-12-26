@@ -491,6 +491,14 @@ def has(interface, whole, node, t):
     return False
 
 
+def again_once_known(check, whole, t):
+    """A pair may have an interface as long as nothing says what a part of it is (DATA-07): the check runs again once
+    something says it."""
+    waits = open_vars(whole)
+    if waits:
+        t.soon(check, lambda: any(not isinstance(seen(v, t), Var) for v in waits))
+
+
 def named_in_where(interface, whole, node, t):
     """Whether the defop the node stands in names the interface for this type variable in its :where, as written."""
     return any(lies_in(node.path, d.path) and any(i.text == interface and v.text == whole.name
@@ -715,12 +723,10 @@ def lifted_calls(trees):
 def types_at(path, trees):
     """What the type variables stand for around a place in the run: each call on the way from main to the place fixed
     those of what it calls (Z4), and the type variables of a defop stand for what its call gave."""
-    uses, parts, bindings = instances_in(trees)[0], [[]], {}
-    for k in path:
-        parts[-1:] = [parts[-1], []] if k == AT else [parts[-1] + [k]]
-    for call in parts[:-1]:
-        if tuple(call) in uses:                          # an element of a for-each is no use: there they stand for what they stood for
-            bindings = {n: substituted(typ, bindings) for n, typ in uses[tuple(call)].items()}
+    uses, bindings = instances_in(trees)[0], {}
+    for call in way_to(path)[:-1]:
+        if call in uses:                                 # an element of a for-each is no use: there they stand for what they stood for
+            bindings = {n: substituted(typ, bindings) for n, typ in uses[call].items()}
     return bindings
 
 
@@ -842,20 +848,37 @@ def instances_taken(path, trees):
             if m.items[0].text == named_there(node).text or named_there(node).text not in sigs[interface][1]]
 
 
+class Called(str):
+    """The step AT from the place of a function into its body, for a call that has the function as a value. It is the same
+    step to everyone who asks for a place; only it knows the place of the function and that of the call."""
+
+
+def into_body(function, call):
+    """The place in the run of the body of the function at this place, at this call."""
+    step = Called(AT)
+    step.function, step.caller = function, call
+    return function + (step,)
+
+
 def place_beside(path, place):
     """The place in the run of what stands at this written place in the body the path lies in: of the program, of a defop or
-    of a method."""
-    return path[:len(path) - len(written(path))] + place
+    of a method; from the body of a fn also what stands around the fn."""
+    around = path[:len(path) - len(written(path))]
+    if around and isinstance(around[-1], Called) and not lies_in(place, written(around[-1].function)):
+        return place_beside(around[-1].function, place)
+    return around + place
 
 
 @dataclass(eq=False)
 class Code:
     """The code that computes at some places of the run: the text(place) of what stands there, and what each call in it
-    leads to, also through that. calls(place) names them: the place where each is written, and the place it leads to."""
+    leads to, also through that. calls(place) names them: the place where each is written, and the place it leads to.
+    apart(place) gives the written place, with what else tells the code there from that of another call."""
     places: list
     text: object
     calls: object
     trees: tuple
+    apart: object = written
 
     def called(self, place):
         """What is called there, in the order in which it is written, beside where in the text the call stands."""
@@ -871,7 +894,7 @@ class Code:
             if [call for call, p in mine] != [call for call, p in theirs]:
                 return False
             for p, q in zip([p for call, p in mine], [q for call, q in theirs]):
-                here = [(written(at), told_apart(types_at(at, side.trees), side.trees)) for at, side in ((p, self), (q, other))]
+                here = [(side.apart(at), told_apart(types_at(at, side.trees), side.trees)) for at, side in ((p, self), (q, other))]
                 if here not in seen:
                     seen.append(here)
                     if self.text(p) != other.text(q):
