@@ -240,7 +240,7 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// E-GPU-07 where a native operator computes for each element on the GPU: in a GPU body, or in the delegate of a `filter`
     /// over a pool there, which is none (GPU-05, GPU-35); and where one that the program declares computes for each place of
-    /// such a pool, in the delegate behind its `:init` (GPU-88). A `delay` there has state, which has a finding (COLL-58).
+    /// such a pool, in the delegate behind its `:init` (GPU-88). Which functions those are says [`super::elements`]. A `delay` there has state, which has a finding (COLL-58).
     fn native_operators_there(&mut self) {
         let scoped = self.scoped;
         let roles = scoped.roles.iter().enumerate();
@@ -270,11 +270,10 @@ impl<'t, 'a> Checker<'t, 'a> {
         let inits = scoped.inits.iter().copied();
         let inits = inits.filter(|&init| self.tree.parent(init).is_some_and(is_a_pool_there));
         let inits: Vec<usize> = inits.collect();
-        let (mut bodies, _) = self.with_called(self.bodies_at(&filters), None);
-        bodies.extend(&self.places.bodies);
+        let there = [&self.places.written.bodies[..], &filters].concat();
+        let [bodies, of_inits] = self.per_element([&there, &inits]);
         self.found_in("E-GPU-07", self.lines_in(&bodies, &native));
-        let (bodies, _) = self.with_called(self.bodies_at(&inits), None);
-        self.found_in("E-GPU-07", self.lines_in(&bodies, &declared));
+        self.found_in("E-GPU-07", self.lines_in(&of_inits, &declared));
     }
 
     /// A finding in each line where a GPU body has a node that is `wanted`.

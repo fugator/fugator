@@ -21,6 +21,7 @@
 //! - [`text`]: the functions over text and `format` (`82-text`);
 //! - [`raster`]: the forms of rasters and what comes back from the GPU (`66-gpu`, `67-rasters`);
 //!   [`texels`]: what computes over texels as over values; [`places`]: which bodies compute on the GPU;
+//!   [`elements`]: what computes per element there, once for each way in which it is called;
 //!   [`gpu`] and [`sizes`]: what is wrong there, and with a raster;
 //! - [`failing`]: what can fail, and the hints on it (`88-failure`); [`loose`]: the rasters whose sizes only the run
 //!   tells;
@@ -47,6 +48,7 @@ mod civil;
 mod collections;
 mod draw;
 mod each;
+mod elements;
 mod failing;
 mod following;
 mod function;

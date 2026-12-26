@@ -14,7 +14,6 @@ use std::ops::Range;
 use super::{CORE_FORMS, Context, Hole, Role, Step, Walk, rates};
 use crate::civil::Dated;
 use crate::effect::SIGNATURES;
-use crate::leaf::{self, Kind as Leaf};
 use crate::module;
 use crate::part;
 use crate::read::Tree;
@@ -137,7 +136,7 @@ impl Walk<'_, '_> {
     }
 
     pub(super) fn is_a_hole(&self, node: usize) -> bool {
-        is_blank(self.tree, node)
+        self.tree.is_blank(node)
     }
 
     /// The holes in a declaration: those in its expressions that the walk read, and those in its fields, its entries
@@ -263,10 +262,4 @@ impl Walk<'_, '_> {
 /// its head is a name with a capital letter first.
 pub(super) fn declares(tree: &Tree<'_>, top: usize) -> bool {
     module::is_a_declaration(tree, top)
-}
-
-/// Whether a `_` stands at this node.
-pub(super) fn is_blank(tree: &Tree<'_>, node: usize) -> bool {
-    let text = tree.leaf(node);
-    text.is_some_and(|text| leaf::kind(text) == Leaf::Blank)
 }

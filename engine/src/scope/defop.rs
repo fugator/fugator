@@ -351,6 +351,12 @@ impl Defop {
 }
 
 impl Tree<'_> {
+    /// Whether a `_` stands at this node.
+    pub(crate) fn is_blank(&self, node: usize) -> bool {
+        let text = self.leaf(node);
+        text.is_some_and(|text| leaf::kind(text) == Kind::Blank)
+    }
+
     /// Whether a leaf may be the name of a definition or of a parameter, which `_` stands for too.
     pub(crate) fn is_name_or_blank(&self, node: usize) -> bool {
         self.leaf(node)

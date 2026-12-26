@@ -12,7 +12,6 @@ use super::definitions::Sort;
 use super::defop::Declared;
 use super::events::Paths;
 use super::timeline::{Reader, TimelineRead};
-use super::unknown::is_blank;
 use super::{Context, Role, Step, Walk};
 use crate::calls::LARGE;
 use crate::device::{
@@ -174,7 +173,7 @@ impl<'a> Walk<'_, 'a> {
                 Ports::Outputs | Ports::Words => add(Output {
                     events: entry.events,
                     is_unread: entry.is_unread,
-                    is_of_a_hole: is_blank(self.tree, entry.of),
+                    is_of_a_hole: self.tree.is_blank(entry.of),
                     init: entry.init,
                     ..Output::new(owner, &entry.word)
                 }),

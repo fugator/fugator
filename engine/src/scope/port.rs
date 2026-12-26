@@ -8,7 +8,6 @@ use super::defop::{Declared, Reading};
 use super::device::is_a_declaration;
 use super::events::Paths;
 use super::source::is_source;
-use super::unknown::is_blank;
 use super::{Context, Role, Step, Walk};
 use crate::calls::LARGE;
 use crate::device::Ports;
@@ -90,7 +89,7 @@ impl<'a> Walk<'_, 'a> {
             let output = Output {
                 events: entry.events,
                 is_unread: entry.is_unread,
-                is_of_a_hole: is_blank(self.tree, entry.of),
+                is_of_a_hole: self.tree.is_blank(entry.of),
                 init: entry.init,
                 ..Output::new(owner, &entry.word)
             };

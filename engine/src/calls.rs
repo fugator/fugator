@@ -119,8 +119,6 @@ pub(crate) struct Runs<'s, 'a> {
     ways: Rc<Ways>,
     /// The functions that compute on the top level, too, each with the calls that lead there ([`Ways`]).
     on_top: HashSet<Run>,
-    /// The forms of which nobody knows whether they call what they get, and where.
-    not_chosen: HashSet<usize>,
 }
 
 /// A function, with the calls of the operators around the name of a method through which its type comes, from the
@@ -140,10 +138,9 @@ impl<'s, 'a> Runs<'s, 'a> {
         lifted: HashSet<usize>,
         mut written: Vec<bool>,
     ) -> Result<Runs<'s, 'a>, &'static str> {
-        let not_chosen = meant::not_chosen(tree, scoped);
         // An operator that is not chosen yet may make a GPU body of what it gets (FIND-17).
         for (node, role) in scoped.roles.iter().enumerate() {
-            let may_be_one = |up: usize| not_chosen.contains(&up);
+            let may_be_one = |up: usize| meant.is_not_chosen(up);
             if matches!(role, Role::Fn { .. }) && tree.parent(node).is_some_and(may_be_one) {
                 written[node..scoped.ends[node]].fill(true);
             }
@@ -169,7 +166,6 @@ impl<'s, 'a> Runs<'s, 'a> {
             around,
             ways,
             on_top: HashSet::new(),
-            not_chosen,
         };
         let functions = (0..scoped.roles.len()).filter(|&node| is_a_function(node));
         let mut found: Vec<Run> = functions.map(|function| (function, Vec::new())).collect();
@@ -288,9 +284,9 @@ impl<'s, 'a> Runs<'s, 'a> {
     /// nobody knows whether it is called there (FIND-17).
     pub(crate) fn goes_to(&mut self, node: usize) -> Vec<usize> {
         let (mut places, others) = self.program.goes_to(node, &mut Vec::new());
-        let is_open = |place: usize| self.not_chosen.contains(&place);
-        let is_known = |&place: &usize| !(self.program.tree.parent(place).is_some_and(is_open));
-        places.extend(others.into_iter().filter(is_known));
+        let (tree, meant) = (self.program.tree, &self.program.meant);
+        let is_open = |&place: &usize| tree.parent(place).is_some_and(|up| meant.is_not_chosen(up));
+        places.extend(others.into_iter().filter(|place| !is_open(place)));
         places
     }
 

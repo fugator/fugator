@@ -16,6 +16,8 @@ pub(crate) struct Meant {
     runs: HashMap<usize, Vec<usize>>,
     /// For each function its calls, in reading order.
     calls: HashMap<usize, Vec<usize>>,
+    /// The forms of which nobody knows whether they call what they get ([`not_chosen`]).
+    not_chosen: HashSet<usize>,
 }
 
 impl Meant {
@@ -28,6 +30,7 @@ impl Meant {
         let mut meant = Meant {
             runs: HashMap::new(),
             calls: HashMap::new(),
+            not_chosen: not_chosen(tree, scoped),
         };
         let of_the_name = |defop: usize, at: usize| match scoped.defops[defop].method {
             Some(_) => methods.get(&at).cloned().unwrap_or_default(),
@@ -63,6 +66,11 @@ impl Meant {
     /// The calls that run this function.
     pub(crate) fn calls_of(&self, function: usize) -> &[usize] {
         self.calls.get(&function).map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether nobody knows yet whether this form calls what it gets, or leaves it be (FIND-17).
+    pub(crate) fn is_not_chosen(&self, form: usize) -> bool {
+        self.not_chosen.contains(&form)
     }
 
     /// The parameters to which this argument of a call goes, each as its function and its number.
@@ -142,7 +150,7 @@ impl Scoped {
 /// The forms that may call what they get, or leave it be (FIND-17): one that is written wrong itself (FIND-12), and a
 /// call whose operator is not chosen yet, with a hole at its head, with what is like one, with what such a call gives,
 /// or with a name that a `let` binds to one of them.
-pub(crate) fn not_chosen(tree: &Tree<'_>, scoped: &Scoped) -> HashSet<usize> {
+fn not_chosen(tree: &Tree<'_>, scoped: &Scoped) -> HashSet<usize> {
     let mut uses: HashMap<usize, Vec<usize>> = HashMap::new();
     for used in &scoped.uses {
         uses.entry(used.binding).or_default().push(used.node);
@@ -152,8 +160,7 @@ pub(crate) fn not_chosen(tree: &Tree<'_>, scoped: &Scoped) -> HashSet<usize> {
     let bound: HashMap<usize, usize> = bound.map(|(k, of)| (of.expression, k)).collect();
     let is_open = |&node: &usize| {
         let is_a_form = tree.leaf(node).is_none() && scoped.is_known_by_nobody(tree, node);
-        let is_a_hole = |leaf| leaf::kind(leaf) == Kind::Blank;
-        tree.leaf(node).is_some_and(is_a_hole) || scoped.is_of_a_definition(node) || is_a_form
+        tree.is_blank(node) || scoped.is_of_a_definition(node) || is_a_form
     };
     let mut todo: Vec<usize> = (0..scoped.roles.len()).filter(is_open).collect();
     let mut found: HashSet<usize> = todo.iter().copied().collect();

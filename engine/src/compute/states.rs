@@ -815,7 +815,7 @@ impl<'t> Walk<'t, '_, '_> {
     /// tick (STATES-21). What a step of a `sequence` has bound goes on without its `states` (STEP-22): no rule says the
     /// time then.
     pub(super) fn compute_state_time(
-        &self,
+        &mut self,
         instance: usize,
         timing: Timing,
         active: Mask,

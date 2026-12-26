@@ -357,15 +357,7 @@ impl Checker<'_, '_> {
                         if self.types.has_variable(typ) {
                             continue; // what the calls give for them comes beside
                         }
-                        let by_texel = match self.over_raster(typ) {
-                            true => {
-                                let written = self.types.written(typ);
-                                !instances.iter().any(|of| {
-                                    of.interface == "Lerp" && Some(&of.of) == written.as_ref()
-                                })
-                            }
-                            false => self.is_lifted(node),
-                        };
+                        let by_texel = self.mixes_by_texel(typ, node, &instances);
                         let taken = self.instances_at(typ, &instances);
                         let mut forms = of.forms.clone();
                         forms.retain(|&form| taken.contains(&instance(form)));
@@ -419,6 +411,77 @@ impl Checker<'_, '_> {
             is_unsaid: here != there,
             of: here,
         }
+    }
+
+    /// The operator or the methods to which the name at this node leads where the type variables around it are worth that
+    /// (IFACE-11), and the methods with which the library mixes there (IFACE-28); or only of what it mixes texel by texel.
+    pub(super) fn leads_where(
+        &mut self,
+        node: usize,
+        worth: &HashMap<usize, Type>,
+        by_texel: bool,
+    ) -> Vec<usize> {
+        let (tree, scoped) = (self.tree, self.scoped);
+        if let Some(operator) = Ways::of_an_operator(scoped, node) {
+            return vec![operator];
+        }
+        let ways = self.ways.clone();
+        let Some(of) = ways.uses.get(&node) else {
+            return Vec::new();
+        };
+        if !of.mixes && of.forms.len() < 2 {
+            return of.forms.clone();
+        }
+        let interface = match scoped.roles[node] {
+            Role::Call { defop, .. } | Role::Bare { defop, .. } => {
+                let of = &scoped.defops[defop];
+                of.method
+                    .map(|(interface, _)| (interface, of.variables.start))
+            }
+            _ => None,
+        };
+        let typ = match interface {
+            Some((_, variable)) => {
+                let fresh = self.instantiated.get(&node);
+                fresh.and_then(|fresh| fresh.get(&variable)).copied()
+            }
+            None => self.mixed.get(&node).copied(),
+        };
+        let Some(typ) = typ.filter(|_| !of.is_open) else {
+            return Vec::new();
+        };
+        let typ = self.types.substituted(typ, worth);
+        let taken = match interface {
+            Some((interface, _)) => {
+                let written = self.types.written(self.types.off_the_gpu(typ));
+                let forms = scoped.interfaces[interface].forms.iter();
+                let forms = forms.filter(|&(of, _)| Some(of) == written.as_ref());
+                forms.map(|(_, &form)| form).collect()
+            }
+            None => {
+                let instances = self.instances_written();
+                if by_texel && !self.mixes_by_texel(typ, node, &instances)
+                    || self.types.has_variable(typ)
+                {
+                    return Vec::new();
+                }
+                self.instances_at(typ, &instances)
+            }
+        };
+        let forms = of.forms.iter().copied();
+        let forms = forms.filter(|&form| tree.parent(form).is_some_and(|of| taken.contains(&of)));
+        forms.collect()
+    }
+
+    /// Whether the library mixes values of this type texel by texel there: those of a raster without an instance of its
+    /// own, or in a call that is lifted (FADE-52).
+    fn mixes_by_texel(&self, typ: Type, node: usize, instances: &[Instance]) -> bool {
+        if !self.over_raster(typ) {
+            return self.is_lifted(node);
+        }
+        let written = self.types.written(typ);
+        let mut instances = instances.iter();
+        !instances.any(|of| of.interface == "Lerp" && Some(&of.of) == written.as_ref())
     }
 
     /// For each call of a method and for each bare name of one those that it may run: that of the instance for its type,

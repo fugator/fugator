@@ -326,6 +326,10 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         let Some(form) = tree.parent(node) else {
             return (Vec::new(), stays); // Nobody needs the value of `main` (TICK-01).
         };
+        // What comes there may need no value from it (FIND-17).
+        if self.checker.meant.is_not_chosen(form) {
+            return (Vec::new(), stays);
+        }
         let of_the_form = self.of_a_form.get(&form).copied().unwrap_or_default();
         let on = |form: usize| vec![Place::Node(form)];
         let children = tree.children(form);
@@ -515,15 +519,20 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         found
     }
 
-    /// The parts that a call of a definition runs: its body and the defaults of what the call does not give, or the
-    /// method, each one that it may be; for a bare name all of it (FAIL-34).
+    /// The parts that a call of a definition runs, under whichever name: its body and the defaults of what the call does not
+    /// give, or the method, each one that it may be; for a bare name all of it (FAIL-34).
     fn computed_at(&self, node: usize) -> Vec<usize> {
-        let scoped = self.checker.scoped;
-        if let Role::Call { defop, .. } = scoped.roles[node]
-            && !scoped.defops[defop].free
-            && scoped.defops[defop].method.is_none()
-        {
-            let of = &scoped.defops[defop];
+        let (tree, scoped) = (self.checker.tree, self.checker.scoped);
+        let behind = match scoped.roles[node] {
+            Role::Apply(used) => scoped.function_behind(tree, used),
+            Role::Call { .. } => Some(node),
+            _ => None,
+        };
+        let called = behind.and_then(|behind| match scoped.roles[behind] {
+            Role::Call { defop, .. } | Role::Bare { defop, .. } => Some(&scoped.defops[defop]),
+            _ => None,
+        });
+        if let Some(of) = called.filter(|of| !of.free && of.method.is_none()) {
             let defaults = of.defaults.iter().enumerate();
             let left_out = defaults.filter_map(|(number, default)| {
                 let given = self.names.given_for(node, of.node, number);
@@ -531,7 +540,9 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
             });
             return of.body.iter().copied().chain(left_out).collect();
         }
-        self.checker.ways.leads_by_its_place(scoped, node)
+        self.checker
+            .ways
+            .leads_by_its_place(scoped, behind.unwrap_or(node))
     }
 
     /// The function that a call runs which gets the value of this expression: the `fn` or the operator, also behind names.
@@ -590,7 +601,7 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
             let is_of_the_language = tree
                 .head(node)
                 .is_some_and(|head| KERN_FORMS.contains(&head) || head == "for-each");
-            let is_defined = matches!(role, Role::Call { .. });
+            let is_defined = matches!(role, Role::Call { .. } | Role::Apply(_));
             let mut parts = self.computed_at(node);
             if !is_defined && !parts.is_empty() || is_defined && is_of_the_language {
                 // Where the library mixes, an instance can fail; and an operator can have the name of a form.
@@ -657,7 +668,11 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
             if lacks {
                 first.push(node);
             }
-            let parts = self.computed_at(node);
+            let parts = match role {
+                // What a second name stands for comes with the name.
+                Role::Apply(_) => Vec::new(),
+                _ => self.computed_at(node),
+            };
             if parts.is_empty() {
                 let is_a_method = |defop: usize| scoped.defops[defop].method.is_some();
                 if matches!(*role, Role::Call { defop, .. } if is_a_method(defop)) {

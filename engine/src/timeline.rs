@@ -185,7 +185,7 @@ struct Reader<'r, 'a> {
 
 impl Reader<'_, '_> {
     fn is_blank(&self, node: usize) -> bool {
-        self.tree.leaf(node).map(leaf::kind) == Some(Kind::Blank)
+        self.tree.is_blank(node)
     }
 
     fn fits(&self, node: usize, place: Place) -> bool {

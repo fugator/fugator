@@ -24,7 +24,7 @@ const MOST_REACHED: usize = 10_000;
 #[derive(Default)]
 pub(super) struct Written {
     /// The bodies that the text writes (GPU-05).
-    bodies: Vec<usize>,
+    pub(super) bodies: Vec<usize>,
     /// The calls that are lifted over a raster.
     lifted: Vec<usize>,
 }
