@@ -138,7 +138,7 @@ Ebenso, wenn der Swap den Typ des Parameters ändert und die 1 damit ein `Float`
 
 Ein Loch ist kein Literal, also ist die Form mit `_` hier eine andere als die beiden davor. Unverändert ist nur die mit 10 und 1, und die Zahlen neben dem Loch sind im Lauf `Int` ([[TYPE-39]]) wie zuvor:
 
-```fuga clean value=[10|0],[1|0],[0|1],[0|1] unfinished=6
+```fuga clean value=[10|0],[1|0],[0|1],[0|1] unfinished=5
 (let [n (+ (prev n 0) 1)]
   (list (if (< 0 n) (if (entered?) 10 1) 0) (if (< 5 n) (if (entered?) 20 2) 0)))
 ;; === swap 2
