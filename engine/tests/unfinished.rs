@@ -392,10 +392,6 @@ fn a_sequence_comes_to_what_goes_out_only_past_what_stands_before() {
             3,
         ),
         (
-            "(sequence (let [x (do (send 1 -> p) 1)] (sequence (stay (when (= x 2) (nothing)) :for\n _))))",
-            3,
-        ),
-        (
             "(sequence (reset-when (pulse-every 2) (sequence (send 1 -> p) (wait\n _))))",
             3,
         ),
@@ -477,7 +473,8 @@ fn what_nothing_hangs_on_may_be_unfinished_everywhere() {
         "(sequence (send 1 -> p) (stay (nothing) :for _))",
         "(sequence (sequence (send 1 -> p) (wait _)))",
         "(sequence (let [x 1] (sequence (send x -> p) (wait _))))",
-        "(defop s [] -> Unit (nothing) (sequence (send 1 -> p) (wait _)))\n(sequence (s))",
+        "(sequence (let [x (do (send 1 -> p) 1)] (sequence (stay (when (= x 2) (nothing)) :for _))))",
+        "(defop s [] -> Unit (nothing) (sequence (output main (fill (rel 1.0) 0.5)) (wait _)))\n(sequence (s))",
         "(sequence (send 1 -> p) (match (Calm) ((Calm) (wait 0.0))))",
         "(sequence (stay _ :for 0.0) (send 1 -> p))",
         "(sequence (together (wait _) (do (wait 0.0) (send 1 -> p))))",
