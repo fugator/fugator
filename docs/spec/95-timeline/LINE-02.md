@@ -39,6 +39,15 @@ In zwei Timelines darf derselbe Name stehen, und eine Spur darf heißen wie ihre
 (let [k (seconds 0.0)] (+ (track a.a k) (track b.film k)))
 ```
 
+Zwei Löcher an der Stelle des Namens haben keinen gleichen, denn jedes kann noch ein anderer werden ([[HOLE-02]]):
+
+```fuga clean open=holes unfinished=2,3
+(Timeline stueck
+  (Track _ (Key 0:00 1.0))
+  (Track _ (Key 0:00 2.0)))
+1
+```
+
 Die Meldung nennt beide:
 
 ```pycon
