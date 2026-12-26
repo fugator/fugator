@@ -24,9 +24,11 @@
 //!   block; to it the name of an operator is bound in its own body; what a `|>` writes into a step stands before that
 //!   (STEP-34); a cell whose type is a type variable is one of the logic to it, also where a raster lies there
 //!   (SWAP-58, #848), and so is a value on the GPU in a `fill`; it does not see that what a call hands to a parameter
-//!   comes back through a `readback` (SWAP-59); and where the value of an `every-when` goes by its content, it leaves
-//!   behind what that has seen (SWAP-60; all #857). What only decides whether something may be lost is a reason to stop
-//!   only without a word that confirms the swap ([`Firm::Disputed`]).
+//!   comes back through a `readback` (SWAP-59); where the value of an `every-when` goes by its content, it leaves behind
+//!   what that has seen (SWAP-60); a raster still waits for its new size in a cell that has begun anew since (SWAP-64);
+//!   and where one raster surely loses something and the text does not show whether another one does, it says no to the
+//!   swap or stops, by which cell comes first (all #857). What only decides whether something may be lost is a reason to
+//!   stop only without a word that confirms the swap ([`Firm::Disputed`]).
 
 mod alike;
 mod body;
@@ -591,6 +593,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         // ENTER-13: the top level is a context that stays.
         swap.to.ticks = from.ticks;
         swap.to.dropped = from.dropped;
+        swap.to.lists_read = from.lists_read;
         let mut todo = vec![Pair {
             instances: [TOP; 2],
             codes: [Whose::Island; 2],
@@ -815,13 +818,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             return Ok(false);
         }
         let places = [(from, leaf), (to, at)];
-        self.notes_sizes(
-            pair,
-            [Of::Name(name), Of::Name(other)],
-            places,
-            cells,
-            column,
-        )?;
+        self.notes_sizes(pair, [Of::Name(name), Of::Name(other)], places, column)?;
         let column = self.refitted(
             pair,
             Of::Name(name),
@@ -949,7 +946,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             return Ok(false);
         }
         if let Some(column) = column {
-            self.notes_sizes(pair, nodes.map(Of::Form), [key, at], cells, column)?;
+            self.notes_sizes(pair, nodes.map(Of::Form), [key, at], column)?;
             let is_an_every = matches!(here.roles[node], Role::EveryWhen { .. });
             let anew = match is_an_every {
                 true => self.changed(pair, [key, at], &column.active)?,

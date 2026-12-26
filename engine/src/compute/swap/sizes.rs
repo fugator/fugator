@@ -11,9 +11,9 @@ use super::fleeting::{Firm, Of};
 use super::{Key, NEW, OLD, Pair, Side, Swap, active};
 use crate::check::shown_behind;
 use crate::column::{Column, Data, Extent, Raster};
-use crate::compute::cells::Cells;
 use crate::compute::kernel::fields_of;
 use crate::compute::resized::{Sizes, Unread};
+use crate::part::FAULT;
 use crate::scope::{Role, Target};
 
 /// What a cell begins with in a version.
@@ -72,7 +72,6 @@ impl<'v> Swap<'v, '_> {
         pair: &Pair,
         of: [Of; 2],
         at: [Key; 2],
-        cells: &Cells,
         column: &Column,
     ) -> Result<(), &'static str> {
         let lanes = active(column);
@@ -96,16 +95,16 @@ impl<'v> Swap<'v, '_> {
                 }
             }
         }
-        let earlier = cells.unread.get(&at[OLD]);
         let mut changed = Vec::new();
         for (&fields, now) in &sizes[NEW] {
             let read = column.data.behind(fields_of(fields));
             let before = Rc::new(sizes[OLD].get(fields).cloned().unwrap_or_default());
             for &lane in &lanes {
                 for raster in rasters_in(&read, lane) {
-                    let mut earlier = earlier.into_iter().flatten();
-                    let earlier = earlier.find(|of| of.is_this(fields, lane, &raster));
-                    let sizes = match earlier {
+                    let mut earlier = self.whole.waiting((at[OLD], lane), fields);
+                    let sizes = match earlier.find(|of| of.raster.is(&raster)) {
+                        // By the rules none that lay there at the swap (#857).
+                        Some(of) if of.is_over => return Err(FAULT),
                         Some(of) => {
                             let texts = of.sizes.texts.iter();
                             let texts = texts.map(|of| self.codes.of_a_lasting(of));
@@ -170,6 +169,8 @@ impl<'v> Swap<'v, '_> {
             true => HashMap::new(),
             false => self.codes.lasting(codes.into_iter()),
         };
+        self.to.resized = changed.iter().map(|&(at, _)| at).collect();
+        let around = self.to.around();
         let mut told: HashMap<*const Begun, Rc<Sizes>> = HashMap::new();
         for (at, of) in changed {
             let sizes = told.entry(Rc::as_ptr(&of.sizes)).or_insert_with(|| {
@@ -187,13 +188,16 @@ impl<'v> Swap<'v, '_> {
                 fields: of.fields.into(),
                 by_a_field: of.by_a_field,
                 lane: of.lane,
+                keys: self.to.keys_around(&around, (at.0, of.lane)),
+                is_over: false,
                 raster: of.raster.identity(),
                 sizes: Rc::clone(sizes),
+                anew: None,
             };
             self.to.unread.entry(at).or_default().push(unread);
         }
         // Once something is lost, the model asks no more of the cells behind it. Which of them comes first, no rule
-        // says.
+        // says (#857).
         let asks = untold && self.lost != Firm::Yes;
         let others = lost.max(cut);
         self.lost = match asks && others != Firm::No {

@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use super::Walk;
 use super::blocks::middle;
-use super::cells::Key;
+use super::cells::{ElementKey, Key};
 use super::instances::Lanes;
 use super::kernel::fields_of;
 use super::lifted::one_of;
@@ -28,8 +28,15 @@ pub(super) struct Unread {
     /// That path leads into its texels.
     pub(super) by_a_field: bool,
     pub(super) lane: usize,
+    /// Whose cell that lane is ([`super::cells::Cells::keys_around`]).
+    pub(super) keys: Vec<(ElementKey, usize)>,
+    /// The state of that lane has begun anew since, or its element has ended: then no raster waits there any more by the
+    /// rules (RESET-02, EACH-18). To the model it does where the same one comes into that cell again (#857).
+    pub(super) is_over: bool,
     pub(super) raster: Identity,
     pub(super) sizes: Rc<Sizes>,
+    /// What it became when it was read last, in this size: it stays in its cell as long as nothing takes its place.
+    pub(super) anew: Option<(Extent, How, Raster)>,
 }
 
 /// The sizes that the start values had for a raster when it came into its cell.
@@ -41,16 +48,6 @@ pub(super) struct Sizes {
 }
 
 impl Unread {
-    /// Whether a form that reads its cell behind this field path in this lane reads it.
-    fn is_read_by(&self, path: &str, lane: usize) -> bool {
-        self.lane == lane && *self.fields == *path
-    }
-
-    /// Whether it is this raster, read behind this field path in this lane.
-    pub(super) fn is_this(&self, path: &str, lane: usize, raster: &Raster) -> bool {
-        self.is_read_by(path, lane) && self.raster.is(raster)
-    }
-
     /// Whether it lies in this value in this lane.
     fn lies_in(&self, value: &Data, lane: usize) -> bool {
         let is_it = |data: &Data, lanes: &[usize], _: Option<&_>| match data {
@@ -72,7 +69,7 @@ struct Begun<'d> {
 
 /// How a raster gets its new size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum How {
+pub(super) enum How {
     Filtered,
     Nearest,
     /// It begins anew (RASTER-72).
@@ -113,6 +110,23 @@ fn are_as_large([held, begun]: [&Data; 2], lanes: [usize; 2]) -> bool {
     }
 }
 
+/// The same with another one for each raster to which only lists lead; none where no list leads to one. Of a record in a
+/// list the model takes only that anew, and not what stands in it.
+fn with_other_rasters(data: &Data) -> Option<Data> {
+    match data {
+        Data::Raster(rasters) => Some(Data::Raster(
+            rasters.iter().map(Raster::as_another).collect(),
+        )),
+        Data::List(lists) => with_other_rasters(&lists.of).map(|of| {
+            Data::List(Lists {
+                spans: lists.spans.clone(),
+                of: Rc::new(of),
+            })
+        }),
+        _ => None,
+    }
+}
+
 /// The values of these lanes, where there are some in their place.
 fn with_these(data: &Data, others: &[Option<Data>]) -> Data {
     let pieces = others.iter().enumerate().map(|(lane, other)| match other {
@@ -140,10 +154,10 @@ impl Walk<'_, '_, '_> {
 
     /// Whether such a raster lies in this lane of the cell.
     pub(super) fn waits_in(&self, at: Key, lane: usize, path: &str) -> bool {
-        let Some(all) = self.cells.unread.get(&at) else {
+        if !self.cells.unread.contains_key(&at) {
             return false;
-        };
-        let mut all = all.iter().filter(|of| of.is_read_by(path, lane));
+        }
+        let mut all = self.cells.waiting((at, lane), path);
         let cell = self.cells.values.get(&at);
         cell.filter(|cell| cell.active.get(lane) == Some(&true))
             .is_some_and(|cell| all.any(|of| of.lies_in(&cell.data.behind(fields_of(path)), lane)))
@@ -210,12 +224,19 @@ impl Walk<'_, '_, '_> {
         given: usize,
         active: &[bool],
     ) -> Result<(), &'static str> {
+        let held = self.cells.values.get(&at).map(|cell| cell.data.clone());
+        self.cells.lists_read |= match &held {
+            Some(Data::List(lists)) if of == Stateful::History => {
+                matches!(&*lists.of, Data::List(_))
+            }
+            held => matches!(held, Some(Data::List(_))),
+        };
         let waits = self.waits_for_a_size(&(at, None), "", active);
         if !waits.contains(&true) {
             return Ok(());
         }
         let begun = self.computed((at.0, given)).data.clone();
-        let held = self.cells.values[&at].data.clone();
+        let held = held.expect("it holds one");
         let mut others = vec![None; active.len()];
         for lane in (0..active.len()).filter(|&lane| waits[lane]) {
             let begun = Begun {
@@ -256,46 +277,60 @@ impl Walk<'_, '_, '_> {
         (held, k): (&Data, usize),
         begun: Begun<'_>,
     ) -> Result<Option<Data>, &'static str> {
-        let all = self.cells.unread.get(&at).into_iter().flatten();
-        let mut waiting = all.filter(|of| of.is_read_by(path, lane) && of.lies_in(held, k));
-        let Some(first) = waiting.next() else {
+        let mut waiting = self.cells.waiting((at, lane), path);
+        let Some(first) = waiting.find(|of| of.lies_in(held, k)) else {
             return Ok(None);
         };
+        let (before, kept) = (first.sizes.one, first.anew.clone());
+        let is_at_fault = first.by_a_field || first.is_over;
+        drop(waiting);
         if is_listed(begun.value, begun.lane) {
             return Err(GPU_STATE);
         }
         match (held, begun.value) {
             (Data::Raster(held), Data::Raster(start)) => {
                 let (held, start) = (held[k].clone(), &start[begun.lane]);
-                let (before, by_a_field) = (first.sizes.one, first.by_a_field);
                 let read = if held.size == start.size || before == Some(start.size) {
                     // Once read, it is one of the new version.
                     held.as_another()
-                } else if by_a_field {
+                } else if is_at_fault {
                     return Err(FAULT);
                 } else if before.is_none() {
                     return Err(GPU_STATE);
                 } else if begun.how == How::Reset {
                     start.clone()
                 } else {
-                    self.converted(&held, start.size, begun.how)?
+                    let (size, how) = (start.size, begun.how);
+                    match kept {
+                        Some((of, by, anew)) if (of, by) == (size, how) => anew.as_another(),
+                        _ => {
+                            let anew = self.converted(&held, size, how)?;
+                            self.keeps((at, lane), path, &held, (size, how, anew.clone()));
+                            anew
+                        }
+                    }
                 };
                 Ok(Some(Data::Raster(vec![read])))
             }
-            // Of a list each value is another one then.
-            (Data::List(lists), _) if matches!(&*lists.of, Data::Raster(_)) => {
-                let (Data::Raster(rasters), first, length) = lists.piece(k) else {
-                    unreachable!("a list of rasters")
-                };
-                let others = rasters[first..first + length]
-                    .iter()
-                    .map(Raster::as_another);
-                let others = Lists::of_lengths([length], Data::Raster(others.collect()));
-                Ok(Some(Data::List(others)))
-            }
+            (Data::List(_), _) => Ok(with_other_rasters(&Data::joined(&[(held, k, 1)]))),
             // Which size the start value of the old version had for each of them, the model does not know.
             _ if !are_as_large([held, begun.value], [k, begun.lane]) => Err(GPU_STATE),
             _ => Ok(None),
+        }
+    }
+
+    /// Keeps what a raster that waits in this lane became, for as long as it waits there.
+    fn keeps(
+        &mut self,
+        (at, lane): (Key, usize),
+        path: &str,
+        held: &Raster,
+        anew: (Extent, How, Raster),
+    ) {
+        let mut all = self.cells.unread.get_mut(&at).into_iter().flatten();
+        let is_it = |of: &&mut Unread| of.lane == lane && *of.fields == *path && of.raster.is(held);
+        if let Some(of) = all.find(is_it) {
+            of.anew = Some(anew);
         }
     }
 

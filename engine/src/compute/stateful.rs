@@ -48,7 +48,7 @@ impl Walk<'_, '_, '_> {
         if of.compares_lists() {
             return self.compute_compared(at, of);
         }
-        if self.cells.unread.contains_key(&at) {
+        if self.cells.resized.contains(&at) {
             self.goes_on_after_a_swap(at, of, args[0], &active)?;
         }
         let (instance, _) = at;

@@ -436,7 +436,9 @@ the devices say themselves which one it is, as `device`. The reasons are:
 - `hint for a swap` (#827): what a `Moved` or a `Keep` tells a swap (SWAP-35 to SWAP-52, SWAP-56, SWAP-67);
 - `a hold-when at a swap` (#827): a swap that puts one `hold-when` or `try` with `:hold` around another, or takes it
   away (SWAP-53);
-- `fn-flow` (#798): a function that comes out of a form over a collection;
+- `structure` (#874): a swap where a form could go to two places, by whether a literal counts there, which no rule says
+  (SWAP-27): the engine stops also where that form holds no state and nothing asks for its place;
+- `fn-flow` (#863): a function that comes out of a form over a collection;
 - `tick-rate beyond binary32` (#452): the reciprocal of ISLAND-30 is no number a `Float` can hold (NUM-02),
   as at `:tick 165`, and the model gives it in 64 bits;
 - `fault of the model` (#796): the model says something else than a rule. The issue names the faults, each with the
@@ -448,8 +450,11 @@ the devices say themselves which one it is, as `device`. The reasons are:
   `readback` reads a name after a swap and its own expression before it, or the other way round, and what it read before
   comes back, where a cell in the value of a `fill`, or a `prev` that a parameter leads to the logic, goes away
   without the word `confirm` (SWAP-58, SWAP-59, SWAP-63), where a `prev` reads one field of each texel of a raster
-  that gets another size (SWAP-64), and where an `every-when` goes away without that word whose value an earlier swap
-  brought to an element or a step that has gone since (SWAP-58; all #857); where it
+  that gets another size, or a raster that came into its cell again after a reset or with an element that came back,
+  where a list is written that such a `prev` has read, and where of two rasters one surely loses something with its new
+  size and the text does not show whether the other one does (SWAP-64, SWAP-59), and where an `every-when` goes away
+  without that word whose value an earlier swap brought to an element or a step that has gone since (SWAP-58; all
+  #857); where it
   hangs on a function whether the body of an `every-when` runs again after a swap, and the model loses that function, as
   in `(id (id f))` or behind a `Some`, or counts one that nobody calls (EVERY-20, EVERY-25, #837;
   `src/compute/swap/called.rs` follows them as the rules say, `handed.rs` as the model does); and in a program of

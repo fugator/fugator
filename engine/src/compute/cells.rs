@@ -8,7 +8,7 @@
 //! order.
 
 use std::collections::btree_map::Entry as At;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
@@ -283,8 +283,13 @@ pub(crate) struct Cells {
     pub(super) forced: BTreeMap<Key, Vec<bool>>,
     /// The highest generation of a place of a pool that fell away with a swap (SWAP-31).
     pub(super) dropped: u32,
-    /// The rasters in the cells whose size a swap changed, as long as nothing has read them since (SWAP-64).
+    /// The rasters in the cells whose size the last swap changed, as long as they are anywhere (SWAP-64).
     pub(super) unread: BTreeMap<Key, Vec<Unread>>,
+    /// All cells in which it changed the size of one.
+    pub(super) resized: BTreeSet<Key>,
+    /// Whether anything has read a list from such a cell, after this swap or an earlier one: that is no list to the model any
+    /// more, and it writes it in another way (#857).
+    pub(super) lists_read: bool,
     /// What stands (`71-incremental`). It is no state: without it the next tick computes the same anew.
     pub(super) stood: BTreeMap<Key, Stood>,
     /// What was found changed each time.
@@ -335,6 +340,48 @@ impl Cells {
             .iter()
             .map(|(&way, &callee)| (callee, way))
             .collect()
+    }
+
+    /// The elements of the `for-each` around this lane of an instance, the innermost first, by their keys and their ranks;
+    /// `around` leads to them ([`Cells::around`]).
+    pub(super) fn keys_around(
+        &self,
+        around: &HashMap<usize, Way>,
+        (mut instance, mut lane): (usize, usize),
+    ) -> Vec<(ElementKey, usize)> {
+        let mut keys = Vec::new();
+        loop {
+            let element = self
+                .elements
+                .get(&instance)
+                .and_then(|of| of.get(lane)?.as_ref());
+            if let Some(element) = element {
+                keys.push((element.key.clone(), element.rank));
+                lane = element.around;
+            }
+            let Some(&(outside, _)) = around.get(&instance) else {
+                return keys;
+            };
+            instance = outside;
+        }
+    }
+
+    /// The rasters in this lane of a cell that have waited since a swap for a `prev` that reads them behind this field path.
+    pub(super) fn waiting<'c>(
+        &'c self,
+        (at, lane): (Key, usize),
+        path: &'c str,
+    ) -> impl Iterator<Item = &'c Unread> {
+        let all = self.unread.get(&at).map_or(&[][..], |all| all);
+        let is_over = all.iter().any(|of| of.is_over);
+        let keys = is_over.then(|| self.keys_around(&self.around(), (at.0, lane)));
+        all.iter().filter(move |of| {
+            *of.fields == *path
+                && match of.is_over {
+                    true => keys.as_ref() == Some(&of.keys),
+                    false => of.lane == lane,
+                }
+        })
     }
 
     /// The lanes in which a form or a name holds something at this place.
@@ -415,10 +462,6 @@ impl Cells {
                 [self.forced.entry(at).or_default(), &mut forced.clone()],
                 &lanes,
             );
-        }
-        if let Some(unread) = other.unread.get(&at) {
-            let unread = unread.iter().filter(|of| lanes.get(of.lane) == Some(&true));
-            self.unread.entry(at).or_default().extend(unread.cloned());
         }
         for of in other.fades.get(&at).into_iter().flatten() {
             let mine = self.fades.entry(at).or_default();
@@ -557,6 +600,13 @@ impl Cells {
             }
             let range = (instance, range.start)..(instance, range.end);
             self.take_away(range.clone(), &lanes);
+            for of in self
+                .unread
+                .range_mut(range.clone())
+                .flat_map(|(_, all)| all)
+            {
+                of.is_over |= lanes.get(of.lane) == Some(&true);
+            }
             if end {
                 self.stood
                     .extract_if(range, |_, stood| stood.ends_in(&lanes))
@@ -851,14 +901,11 @@ impl Cells {
                 take(standing, from);
             }
             for (_, unread) in self.unread.range_mut(range) {
-                let there = |(to, &lane): (usize, &usize)| {
-                    let of = unread.iter().filter(move |of| of.lane == lane);
-                    of.map(move |of| Unread {
-                        lane: to,
-                        ..of.clone()
-                    })
-                };
-                *unread = from.iter().enumerate().flat_map(there).collect();
+                unread.retain_mut(|of| {
+                    let there = from.iter().position(|&lane| lane == of.lane);
+                    of.lane = there.unwrap_or(of.lane);
+                    of.is_over || there.is_some()
+                });
             }
             let contexts = ((instance, 0), (0, 0))..((instance + 1, 0), (0, 0));
             for (_, seen) in self.seen.range_mut(contexts) {

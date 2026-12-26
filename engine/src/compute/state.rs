@@ -124,7 +124,7 @@ impl Walk<'_, '_, '_> {
         let is_one = self.tree.fields(name.node).is_empty() && cell.active == *active;
         // The places of a pool may wait for their start value, a raster for its size.
         let is_one = is_one && !matches!(cell.data, Data::Pool(_));
-        let is_one = is_one && !self.cells.unread.contains_key(&(owner, place));
+        let is_one = is_one && !self.cells.resized.contains(&(owner, place));
         let is_one = is_one && !self.typed.gpu_values.contains_key(&node);
         is_one.then(|| Rc::clone(cell))
     }
@@ -151,17 +151,24 @@ impl Walk<'_, '_, '_> {
             }
         };
         let begin = start.expect("the checker passes no prev without a start value");
-        let start = self.column((instance, begin));
         // `:resize` names what a new size of the island changes (RASTER-70), which no tick brings (RASTER-76), but a swap
         // does.
+        let resized = (!self.cells.resized.is_empty()).then(|| match target {
+            Target::Name(used) => self.cell_of_name(instance, used),
+            Target::Expression(_) | Target::Unsaid(_) => (at, None),
+        });
+        let resized = resized.filter(|(place, _)| self.cells.resized.contains(place));
+        let start = self.column((instance, begin));
+        if resized.is_some() {
+            // The start value counts, too, where that is what it reads.
+            let read = cell.as_ref().or(start);
+            self.cells.lists_read |= read.is_some_and(|read| matches!(read.data, Data::List(_)));
+        }
         let Some(mut cell) = cell else {
+            let start = self.column((instance, begin));
             return Ok(start.expect("computed before").clone());
         };
-        if !self.cells.unread.is_empty() {
-            let place = match target {
-                Target::Name(used) => self.cell_of_name(instance, used),
-                Target::Expression(_) | Target::Unsaid(_) => (at, None),
-            };
+        if let Some(place) = resized {
             let path = self.path_behind(target).to_string();
             self.read_after_a_swap(at, begin, &place, &path, &mut cell, active)?;
         }
