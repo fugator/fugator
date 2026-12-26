@@ -624,7 +624,11 @@ mod tests {
             let line = format!("play --mode {word} a.fuga");
             assert_eq!(call(&line).unwrap().mode, mode);
         }
-        for line in ["play --mode a.fuga", "play a.fuga --mode", "run --mode show a.fuga"] {
+        for line in [
+            "play --mode a.fuga",
+            "play a.fuga --mode",
+            "run --mode show a.fuga",
+        ] {
             assert!(call(line).is_err(), "{line}");
         }
     }
