@@ -1390,22 +1390,28 @@ def turn_of(islands, name, k, body):
     return Turn(name, k, clock, tick_dt_of(clock, k, head), body, head, islands)
 
 
+def input_of(islands, port):
+    """The input of an island where show writes (island, input) as the port; None for any other port of show."""
+    head = islands.heads.get(port[0]) if isinstance(port, tuple) else None
+    return next((e for e in entries(head, ':in') if e.name.text == port[1]), None) if head else None
+
+
 def compute(islands, name, k, cells, size=None):
     """Tick k of the island: its value, its cells afterwards and its effects; what it sends to its outputs leaves now."""
-    clock = islands.clock(name)
+    clock, turn = islands.clock(name), turn_of(islands, name, k, None)
     if name == 'show':
         value, effects, sent = None, [], [(port, v, None) for port, v in SHOW_SENDS[0](islands, k)]
     else:
-        head, turn = islands.heads.get(name), turn_of(islands, name, k, None)
+        head = islands.heads.get(name)
         value, cells, sent = tick(islands.trees, cells, replace(turn, body=head.body if head else None), size)
         outputs, effects = {e.name.text: e for e in entries(head, ':out')} if head else islands.heads.main, []
     numbers = itertools.count()
     for port, v, line in sent:
+        out = input_of(islands, port) if name == 'show' else not isinstance(port, Shown) and outputs.get(port)
+        v = GUARD['sent'](turn, port, out, v) if out else v
+        if v is None:                                     # nothing of it goes out (PORT-53, PORT-55)
+            continue
         if name != 'show':
-            out = not isinstance(port, Shown) and outputs.get(port)
-            v = GUARD['sent'](turn, out, v) if out else v
-            if v is None:                                 # nothing of it goes out (PORT-53, PORT-55)
-                continue
             effects.append((port, v, line))
         if name == 'show' or out:
             islands.post(Letter(Message(name, k, next(numbers), clock.time(k)), port, v, clock.begins(k)))
