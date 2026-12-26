@@ -37,6 +37,8 @@ SCHEDULE = []             # how the islands of a program run side by side: funct
 EMPTIED = object()        # what a tick writes into a cell that holds nothing from then on
 CARRIED = []              # what a tick may not read from an earlier one: function(run) that stops the model there (61-ports: events)
 
+KEEPING = []              # what a tick may not leave in a cell: function(run) that stops the model there (64-collections: a pool of the other side)
+
 
 def tick(trees, cells, island=None, size=None):
     island = island or ALONE[0]
@@ -49,6 +51,8 @@ def tick(trees, cells, island=None, size=None):
     body = expressions(trees) if island.body is None else island.body
     value = tried(evaluate_body, body, env, run)         # the expressions of main, or the body of an island, are a body (TICK-06)
     island.leave(run)                                    # which cells it computed (SWAP-67)
+    for keeping in KEEPING:
+        keeping(run)
     kept = {cell: v for cell, v in cells.items() if not any(lies_in(cell[0], part) for part in run.anew)}
     after = {cell: v for cell, v in {**kept, **run.fresh}.items() if v is not EMPTIED}      # a cell is (place, name)
     return value, after, run.effects
