@@ -184,6 +184,35 @@ def device_stops(facts):
 AFTER.append(device_stops)
 ```
 
+Ein Eintrag ist kein Ausdruck, auch wenn er heißt wie eine Form; ein Loch in ihm ist eines ([[HOLE-02]]):
+
+```fuga clean open=holes unfinished=1
+(OscIn s :port 9000 :out [(prev _ :init 1.0)])
+(port s prev)
+```
+
+```fuga clean open=holes unfinished=1
+(DmxOut b :universe 0 :in [(if Float :at _)])
+1
+```
+
+Wird er mit keinem Ausdruck im Loch zu einem Eintrag, steht der Fehler da ([[FIND-18]]), auch wenn das Loch tiefer liegt:
+
+```fuga finding=E-FORM-03@1
+(OscIn s :port 9000 :out [(prev _ 1.0)])
+(port s prev :init 1.0)
+```
+
+```fuga finding=E-FORM-03@1
+(OscIn s :port 9000 :out [(let [a _] 1.0)])
+(port s let :init 1.0)
+```
+
+```fuga finding=E-FORM-03@1
+(OscIn s :port 9000 :out [(x (if _ 1 2) 1.0)])
+(port s x :init 1.0)
+```
+
 ```fuga clean open=signatures
 (AudioIn mic :channels zwei)
 (port mic level)

@@ -134,8 +134,8 @@ def atoms(node):
 
 
 def with_hole(node):
-    """Does a hole stand in this part of a declaration? Then nothing in it is wrong yet (kern 2 Nr. 13)."""
-    return any(is_blank(a) for a in atoms(node))
+    """Does a hole stand in this part of a declaration, as holes_beside finds it? Then nothing in it is wrong yet (kern 2 Nr. 13)."""
+    return any(holes_beside([node], ()))
 ```
 
 Spätere Kapitel hängen sich an sechs Stellen ein: wie ein Name gefunden wird (`LOOKUPS`), in welchem Aufruf eines Namens, den nichts bindet und der keine Kernform nennt, der Prüfer nichts liest (`WAITING`, [[70-modules]]), was die oberste Ebene um jeden Baum legt (`AROUND`), was sich den ganzen Gang ansieht, wenn er fertig ist (`AFTER`), welche Klammer ohne Kopf ein Wert ist (`BRACKETS`, [[64-collections]]) und was der Prüfer an jedem Aufruf eines Operators ableitet, den das Programm definiert (`DERIVED`): ob der Operator Zustand hat und ob er an der Stelle des Aufrufs liest, jeweils mit dem Weg dorthin ([[DEFOP-19]], [[DEFOP-17]]). Die Regeln über Startwert und `fn` stehen in früheren Kapiteln als die Operatoren und fragen deshalb hier.
