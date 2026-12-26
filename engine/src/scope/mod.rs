@@ -112,7 +112,6 @@ use crate::reading::{Edge, Filter};
 use crate::stateful::Stateful;
 use crate::text::{Part, Text};
 use crate::time::{Moment, Timed};
-use crate::unfinished::Written;
 use crate::{Finding, Size};
 use definitions::{Definitions, Meaning};
 use effect::Effects;
@@ -854,10 +853,10 @@ pub(crate) struct Scoped {
     /// The holes: each `_` where an expression may stand, or where a call wants something written in the text
     /// (HOLE-03, HOLE-05).
     pub(crate) blanks: BTreeSet<usize>,
+    /// The holes in the fields, the entries and the lists of a declaration, where no expression stands.
+    pub(crate) blank_fields: BTreeSet<usize>,
     /// The calls that lack what they want written in the text: nothing in them runs (HOLE-05).
     pub(crate) unfinished: HashSet<usize>,
-    /// The holes in their texts, each with what such a call wants there.
-    pub(crate) to_come: HashMap<usize, Written>,
     /// Each `prev` with something behind its start value that may not stand there (PREV-16).
     pub(crate) miswritten: HashSet<usize>,
     /// The records and enums, in reading order, and behind them those that are built in and those of the library.
@@ -1123,6 +1122,8 @@ struct Walk<'t, 'a> {
     wrong: HashMap<usize, Vec<u32>>,
     /// What stands where only certain words may stand, and is none of them ([`Walk::no_word`]).
     no_words: Vec<usize>,
+    /// The calls of what nobody knows.
+    of_nobody: HashSet<usize>,
     /// For each instance, its methods.
     methods: HashMap<usize, Vec<usize>>,
     /// The `instance` that gives an interface to a type.
@@ -1635,8 +1636,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 scales: HashMap::new(),
                 resizes: HashMap::new(),
                 blanks: BTreeSet::new(),
+                blank_fields: BTreeSet::new(),
                 unfinished: HashSet::new(),
-                to_come: HashMap::new(),
                 miswritten: HashSet::new(),
                 unbound: HashSet::new(),
                 types: Vec::new(),
@@ -1655,6 +1656,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             definitions: Definitions::default(),
             wrong: HashMap::new(),
             no_words: Vec::new(),
+            of_nobody: HashSet::new(),
             methods: HashMap::new(),
             given: HashMap::new(),
             unknown: HashSet::new(),

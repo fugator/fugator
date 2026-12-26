@@ -2,8 +2,9 @@
 //! each `xfade` with the cases that it has no branch for (MATCH-06, FADE-12). None of it is an error or a hint: what does
 //! not need a value from there computes.
 
-use crate::session::Version;
-use crate::{Program, apart, block, check, module, read_as_far, version};
+use std::fmt;
+
+use crate::{Program, apart, block, check, module, part, read_as_far, resolved};
 
 /// Something in a program that is not there yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,6 +21,8 @@ pub enum Lacking {
     Expression(Expected),
     /// The operator of a call: a hole stands at its head (HOLE-03), and the place of the call expects this.
     Operator(Expected),
+    /// A part of a declaration that is no expression, such as its name or the number behind `:port`.
+    Field,
     /// Branches of a form with patterns.
     Branches {
         /// `match` or `xfade`.
@@ -54,6 +57,38 @@ pub enum Written {
     Word,
 }
 
+impl fmt::Display for Lacking {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Lacking::Expression(of) => write!(out, "_, {of}"),
+            Lacking::Operator(of) => write!(out, "_ at the head of a call, for the call {of}"),
+            Lacking::Field => write!(out, "_, a part of a declaration"),
+            Lacking::Branches { form, cases } => write!(out, "{form} lacks {}", cases.join(", ")),
+        }
+    }
+}
+
+impl fmt::Display for Expected {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let written = match self {
+            Expected::Anything => return write!(out, "expected: any type"),
+            Expected::Type(of) => return write!(out, "expected: {of}"),
+            Expected::Unsaid(why) => {
+                return write!(
+                    out,
+                    "of which the engine does not say what is expected: {why}"
+                );
+            }
+            Expected::Written(Written::Int) => "an Int",
+            Expected::Written(Written::Float) => "a Float",
+            Expected::Written(Written::String) => "a String",
+            Expected::Written(Written::Type) => "the name of a type",
+            Expected::Written(Written::Word) => "a word",
+        };
+        write!(out, "expected: {written} written in the text")
+    }
+}
+
 /// What is unfinished in each version of a program, by its line; or why the engine cannot say it. Of a version that
 /// cannot be read there is nothing to say: that is a finding.
 pub fn unfinished(program: &Program<'_>) -> Result<Vec<Unfinished>, String> {
@@ -76,7 +111,10 @@ fn of_a_version(text: &str, program: &Program<'_>) -> Result<Vec<Unfinished>, &'
     let pairs = apart::Names::of(&tree);
     let tree = tree.with_pairs_apart(&pairs);
     let written = module::read(text, &tree, None)?;
-    let version = version(text, &tree, &written, program.size, None);
-    let Version { tree, scoped, .. } = version.map_err(|of| of.reason)?;
-    check::unfinished(&tree, &scoped)
+    let (tree, scoped) = resolved(written.tree(&tree), &written.modules, program.size)?;
+    // Of a part of the language that the engine does not know yet it does not know the holes either.
+    match scoped.unstated.filter(|&reason| reason != part::FAULT) {
+        Some(reason) => Err(reason),
+        None => check::unfinished(&tree, &scoped),
+    }
 }

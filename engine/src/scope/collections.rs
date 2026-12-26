@@ -6,7 +6,6 @@ use super::{Context, Declared, Given, Role, Scoped, Step, Walk};
 use crate::collection::{Operation, PoolKind};
 use crate::leaf::{self, Kind};
 use crate::read::{Bracket, Item, Tree};
-use crate::unfinished::Written;
 
 /// The heads of the types that are written with others in brackets.
 const TYPE_HEADS: [&str; 15] = [
@@ -333,7 +332,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         let written = unread.filter(|&k| k == given[0]);
         let of = written.map(|written| self.type_written(written));
         if given.first() == first.as_ref() {
-            first.map(|first| self.is_to_come(first, Some(Written::Type)));
+            first.map(|first| self.is_to_come(first));
         }
         let option = |word: &str| {
             let (_, options) = parts.as_ref()?;

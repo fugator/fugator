@@ -12,6 +12,7 @@ use super::types::{
 };
 use super::waiting::FoundIn;
 use super::{Checker, Fault};
+use crate::leaf::{self, Kind};
 use crate::library::Vector;
 use crate::part::FAULT;
 use crate::scope::{Dimensions, Geometry};
@@ -49,7 +50,11 @@ impl Checker<'_, '_> {
         let given: Vec<Type> = args.iter().map(|&arg| self.typ(arg)).collect();
         self.holes.extend(given);
         let of = self.hole(id);
-        if let Some(listed) = &mut self.listed {
+        let word = self.tree.leaf(id).or_else(|| self.tree.head(id));
+        // A name that nobody knows is no hole of the program: no place says what it is.
+        if let Some(listed) = &mut self.listed
+            && word.is_none_or(|word| leaf::kind(word) == Kind::Blank)
+        {
             listed.holes.insert(id, of);
             self.raised.push(of);
         }

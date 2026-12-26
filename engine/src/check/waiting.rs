@@ -383,10 +383,12 @@ struct Tried<'a> {
     looked_at: Vec<i64>,
     /// How many of the first in the list of an open type are among them already.
     noted: HashMap<u32, usize>,
-    /// What they noted for the first time: of a place that mixes, of a call of an own sign, or of one that is like a hole.
+    /// What they noted for the first time: of a place that mixes, of a call of an own sign, of one that is like a hole,
+    /// or of a form with patterns that lacks a branch.
     mixed: Vec<usize>,
     own_calls: Vec<(usize, usize)>,
     of_unread_signs: Vec<usize>,
+    lacking: Vec<usize>,
 }
 
 /// Where a trial began, with what the checker had found by then.
@@ -732,6 +734,14 @@ impl<'a> Checker<'_, 'a> {
         }
     }
 
+    /// This form with patterns lacks a branch; with it the cases in its patterns that are of no enum.
+    pub(super) fn note_lacking(&mut self, form: usize, of_no_enum: Vec<usize>) {
+        let is_new = self.lacking.insert(form, of_no_enum).is_none();
+        if let Some(tried) = self.waiting.tried.as_mut().filter(|_| is_new) {
+            tried.lacking.push(form);
+        }
+    }
+
     /// What was tried holds.
     pub(super) fn keep(&mut self, trial: Trial) {
         self.waiting.tried = None;
@@ -767,6 +777,9 @@ impl<'a> Checker<'_, 'a> {
         }
         for node in tried.of_unread_signs {
             self.of_unread_signs.remove(&node);
+        }
+        for form in tried.lacking {
+            self.lacking.remove(&form);
         }
         (self.open, self.place) = (trial.open, trial.place);
         let found = std::mem::replace(&mut self.found, trial.found);

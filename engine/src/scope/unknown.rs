@@ -95,6 +95,9 @@ impl Walk<'_, '_> {
 
     /// A form that the model does not know (ADR-0010).
     pub(super) fn nobody_knows(&mut self, node: usize, reason: &'static str) {
+        if reason != SIGNATURES {
+            self.of_nobody.insert(node);
+        }
         self.open_at(node, reason);
         self.apart(node, &[], Context::default());
     }
@@ -122,8 +125,8 @@ impl Walk<'_, '_> {
         text.is_some_and(|text| leaf::kind(text) == Leaf::Blank)
     }
 
-    /// The holes in a declaration: those in its expressions that the walk read, and those in its fields, its entries
-    /// and its lists. A `_` that binds nothing stands only in a core form.
+    /// The holes in a declaration: those in its expressions that the walk read, and those in its fields, its entries,
+    /// its lists and in calls of what nobody knows. A `_` that binds nothing stands only in a core form.
     pub(super) fn holes_in_declarations(&mut self) {
         let tree = self.tree;
         for blank in self.out.blanks.clone() {
@@ -132,16 +135,22 @@ impl Walk<'_, '_> {
             }
         }
         for &top in tree.tops() {
-            if !declares(tree, top) || matches!(self.out.roles[top], Role::Apart(_)) {
+            let is_read = !matches!(self.out.roles[top], Role::Apart(_));
+            let is_known = is_read || tree.head(top).is_some_and(is_declared);
+            if !declares(tree, top) || !is_known {
                 continue;
             }
             let mut todo = tree.children(top)[1..].to_vec();
             while let Some(node) = todo.pop() {
-                if !matches!(self.out.roles[node], Role::Other) {
+                let is_read_there = !matches!(self.out.roles[node], Role::Other);
+                if is_read_there && !self.of_nobody.contains(&node) {
                     continue;
                 }
                 if self.is_a_hole(node) {
-                    self.open_at(node, part::HOLES);
+                    self.out.blank_fields.insert(node);
+                    if is_read {
+                        self.open_at(node, part::HOLES);
+                    }
                 }
                 let head = tree
                     .children(node)
@@ -229,6 +238,11 @@ impl Walk<'_, '_> {
             },
         }
     }
+}
+
+/// Whether the checker looks for holes in a declaration with this head also where it is not written as its chapter says.
+fn is_declared(head: &str) -> bool {
+    super::source::is_source(head) || head == "Save" || part::of_declaration(head).is_some()
 }
 
 /// Whether a form on the top level is a declaration, which is no expression of `main` (TICK-05):

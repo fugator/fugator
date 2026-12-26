@@ -345,6 +345,12 @@ impl<'a> Walk<'_, 'a> {
         }
     }
 
+    /// What stands behind `:read` and is none of its words (DATA-47). A hole there leaves no call unfinished: only what an
+    /// operator wants written in the text does (HOLE-05), and the reader of an output is none.
+    pub(super) fn no_way(&mut self, value: Option<usize>) {
+        self.no_word(value.filter(|&value| !self.is_a_hole(value)));
+    }
+
     pub(super) fn number(&self, node: usize) -> Option<&'a str> {
         self.leaf(node).filter(|t| leaf::kind(t) == Kind::Number)
     }
@@ -363,7 +369,7 @@ impl<'a> Walk<'_, 'a> {
         };
         let options = reader_options(self.tree, &pairs, &[":read", ":init", ":offset"]);
         self.open_options(node, &options);
-        self.no_word(options.no_word);
+        self.no_way(options.no_word);
         self.of_a_source(node, (children[1], children[2]), false);
         self.reader(node, node, (source, port), &options, None);
         self.steps.push(Step::Leave(node));
@@ -384,7 +390,7 @@ impl<'a> Walk<'_, 'a> {
         let of = &self.out.outside.islands[island];
         let (name, entry) = (of.name.clone(), of.inputs[k].clone());
         self.open_options(entry.node, &entry.options);
-        self.no_word(entry.options.no_word);
+        self.no_way(entry.options.no_word);
         let source = entry.from.map(|from| self.leaf(from).unwrap_or(""));
         let outside = &self.out.outside;
         let is_a_trigger = |source: &str| outside.sources.triggers.contains_key(source);

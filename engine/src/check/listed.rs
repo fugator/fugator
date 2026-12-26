@@ -9,13 +9,13 @@ use std::collections::{BTreeMap, HashMap};
 
 use super::matching::MOST_LOOKED_AT;
 use super::types::{Name, Type, Types};
-use super::{Checker, LARGE_TYPES};
+use super::{Checker, Fault, LARGE_TYPES};
 use crate::leaf::{self, Kind};
 use crate::module::without_a_number;
 use crate::part::FAULT;
 use crate::read::Tree;
-use crate::scope::{Declared, Scoped};
-use crate::unfinished::{Expected, Lacking, Unfinished};
+use crate::scope::{Declared, Role, Scoped};
+use crate::unfinished::{Expected, Lacking, Unfinished, Written};
 
 /// How deep and how long a type may be that the engine writes out.
 const DEEPEST: usize = 64;
@@ -39,18 +39,48 @@ pub(crate) fn unfinished(
     tree: &Tree<'_>,
     scoped: &Scoped,
 ) -> Result<Vec<Unfinished>, &'static str> {
-    let checker = Checker {
-        listed: Some(Listed::default()),
-        ..Checker::new(tree, scoped, None, Types::new(), HashMap::new())
+    let look = |fault: Option<Fault>| {
+        let checker = Checker {
+            listed: Some(Listed::default()),
+            fault,
+            ..Checker::new(tree, scoped, None, Types::new(), HashMap::new())
+        };
+        let mut checker = checker.rounds();
+        let listed = checker.listed.take().unwrap_or_default();
+        (checker, listed)
     };
-    let mut checker = checker.rounds();
+    let (checker, listed) = look(None);
     if checker.types.is_large() {
         return Err(LARGE_TYPES);
     }
-    let listed = checker.listed.take().unwrap_or_default();
-    let holes = scoped.blanks.iter().map(|&hole| Unfinished {
+    let fields = scoped.blank_fields.difference(&scoped.blanks);
+    let fields = fields.map(|&hole| match checker.is_passed_over(hole) {
+        true => (hole, checker.missing_at(hole, &listed.holes)),
+        false => (hole, Lacking::Field),
+    });
+    let holes = scoped.blanks.iter();
+    let mut holes: Vec<(usize, Lacking)> = holes
+        .map(|&hole| (hole, checker.missing_at(hole, &listed.holes)))
+        .chain(fields)
+        .collect();
+    // Where a fault of the model makes a difference to what a place expects, the engine does not say it.
+    for &fault in &checker.felt {
+        let (other, others) = look(Some(fault));
+        if other.types.is_large() || others.cases != listed.cases {
+            return Err(FAULT);
+        }
+        for (hole, what) in &mut holes {
+            let is_the_same =
+                *what == Lacking::Field || *what == other.missing_at(*hole, &others.holes);
+            if !is_the_same {
+                *what = Lacking::Expression(Expected::Unsaid(FAULT.to_string()));
+            }
+        }
+    }
+    holes.sort_by_key(|of| of.0);
+    let holes = holes.into_iter().map(|(hole, what)| Unfinished {
         line: checker.line(hole),
-        what: checker.missing_at(hole, &listed.holes),
+        what,
     });
     let mut found: Vec<Unfinished> = holes.collect();
     for (form, cases) in listed.cases {
@@ -69,9 +99,12 @@ pub(crate) fn unfinished(
 impl Checker<'_, '_> {
     /// What is missing where this `_` stands, with the types of the holes.
     fn missing_at(&self, hole: usize, types: &HashMap<usize, Type>) -> Lacking {
-        let (tree, scoped) = (self.tree, self.scoped);
-        if let Some(&wants) = scoped.to_come.get(&hole) {
-            return Lacking::Expression(Expected::Written(wants));
+        let tree = self.tree;
+        if let Some(wanted) = self.wanted_in_the_text(hole) {
+            return Lacking::Expression(Expected::Written(wanted));
+        }
+        if self.is_passed_over(hole) {
+            return Lacking::Expression(Expected::Unsaid(FAULT.to_string()));
         }
         let expected = |node: usize| {
             let of = types.get(&node);
@@ -80,14 +113,56 @@ impl Checker<'_, '_> {
         if let Some(call) = tree.headed_by(hole) {
             return Lacking::Operator(expected(call));
         }
-        // An argument of a call with a hole at its head may be of any type (HOLE-03), and behind `:resize` stands a word
-        // (RASTER-70). The model says of the one what the place of the call expects, and of the other that any type fits.
+        // An argument of a call with a hole at its head may be of any type (HOLE-03). The model says of it what the place of
+        // the call expects.
         let around = tree.parent(hole).and_then(|call| tree.head(call));
-        let is_beside_one = around.is_some_and(|head| leaf::kind(head) == Kind::Blank);
-        if is_beside_one || scoped.resizes.values().any(|&how| how == hole) {
+        if around.is_some_and(|head| leaf::kind(head) == Kind::Blank) {
             return Lacking::Expression(Expected::Unsaid(FAULT.to_string()));
         }
         Lacking::Expression(expected(hole))
+    }
+
+    /// Whether it stands behind `:resize` (RASTER-70) or behind `:size` at the head of an island (RASTER-67). There the
+    /// checker of the model does not look at the types, and says that any fits.
+    fn is_passed_over(&self, hole: usize) -> bool {
+        let scoped = self.scoped;
+        let sizes = scoped.outside.islands.iter().filter_map(|of| of.size);
+        let mut unseen = scoped.resizes.values().copied().chain(sizes);
+        unseen.any(|of| (of..scoped.ends[of]).contains(&hole))
+    }
+
+    /// What the call around a hole wants written in its place in the text (HOLE-05), also where the call is not written as
+    /// its chapter says; none where it takes any expression there, and where the program binds its name itself.
+    fn wanted_in_the_text(&self, hole: usize) -> Option<Written> {
+        let tree = self.tree;
+        let call = tree.parent(hole)?;
+        let role = &self.scoped.roles[call];
+        let is_broken = matches!(
+            role,
+            Role::Apart(_) | Role::Miscalled { .. } | Role::Prev { .. }
+        );
+        if !is_broken && !self.scoped.unfinished.contains(&call) {
+            return None;
+        }
+        let parts = tree.call_of(call)?;
+        let place = parts.iter().position(|&part| part == hole)?;
+        let option = tree.keyword(parts[place.checked_sub(1)?]);
+        Some(match (tree.head(call)?, place, option) {
+            ("every" | "pulse-every", 1, _)
+            | ("pulse-every", _, Some(":phase"))
+            | ("history", _, Some(":depth"))
+            | ("readback", _, Some(":delay")) => Written::Int,
+            ("delay", _, Some(":max")) => Written::Float,
+            ("delay", 2, _) if parts.iter().all(|&k| tree.leaf(k) != Some(":max")) => {
+                Written::Float
+            }
+            ("format", 1, _) | ("format-time", 2, _) => Written::String,
+            ("pool", 1, _) => Written::Type,
+            ("pool", _, Some(":domain" | ":overflow"))
+            | ("at" | "texel" | "sample", _, Some(":edge"))
+            | ("sample", _, Some(":filter")) => Written::Word,
+            _ => return None,
+        })
     }
 
     fn expected(&self, of: Type) -> Expected {
@@ -161,7 +236,7 @@ impl Checker<'_, '_> {
 
     /// Notes the cases of a value of this type that none of the patterns of a form fits, if this look is for the list.
     pub(super) fn list_cases(&mut self, form: usize, patterns: &[usize], of: &Declared) {
-        if self.listed.is_none() {
+        if self.listed.is_none() || self.is_trying() {
             return;
         }
         let rows = patterns.iter().map(|&of| vec![self.case_at(of)]).collect();

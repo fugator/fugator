@@ -3,7 +3,6 @@
 use super::{Context, Role, Walk};
 use crate::leaf::{self, Kind};
 use crate::text::{self, Text};
-use crate::unfinished::Written;
 
 impl Walk<'_, '_> {
     /// Whether a call with this head at `node` is one of those functions, whose arguments the walk reads like
@@ -27,7 +26,7 @@ impl Walk<'_, '_> {
                 match written.and_then(|text| text::pattern(&leaf::string_of(text))) {
                     Some(parts) => parts,
                     None => {
-                        if !self.is_to_come(pattern, Some(Written::String)) {
+                        if !self.is_to_come(pattern) {
                             self.found("E-FORM-03", self.line(pattern));
                         }
                         return self.apart(node, &children[1..], context);

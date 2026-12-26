@@ -206,7 +206,8 @@ impl Checker<'_, '_> {
 
     /// Whether a branch fits every value of the type: where one is missing, the form has a hole.
     pub(super) fn covered(&mut self, id: usize, of: Type, cases: Option<Type>) {
-        if self.types.is_any(of) {
+        let is_known = !self.types.is_any(of);
+        if !is_known && cases.is_none() {
             return;
         }
         let (value, branches) = match &self.scoped.roles[id] {
@@ -220,7 +221,7 @@ impl Checker<'_, '_> {
             |checker: &Self, of: Type| checker.enum_of(&checker.with_cases(of)).is_some();
         let of = match cases {
             // Weights and a value of an enum are what an `xfade` takes.
-            Some(_) if !is_an_enum(self, of) => {
+            Some(_) if is_known && !is_an_enum(self, of) => {
                 let (line, _) = self.blamed(value, MISFIT);
                 self.report(MISFIT, line);
                 self.give_up(&[of]);
@@ -246,7 +247,7 @@ impl Checker<'_, '_> {
             Some(false) => {
                 self.list_cases(id, &patterns, &of);
                 let of_no_enum = self.of_no_enum(&patterns, &of);
-                self.lacking.insert(id, of_no_enum);
+                self.note_lacking(id, of_no_enum);
             }
             None => _ = self.unstated.get_or_insert(super::LARGE_TYPES),
         }

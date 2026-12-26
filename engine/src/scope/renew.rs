@@ -2,7 +2,6 @@
 //! `44-every-when`, `46-entered`): RESET-01, EVERY-01, EVERY-14, EVERY-21, ENTER-01, DEFOP-34.
 
 use super::{Context, Given, Role, Step, Walk};
-use crate::unfinished::Written;
 
 impl<'t, 'a> Walk<'t, 'a> {
     /// `reset-when` and `every-when` have a condition and a body (RESET-01, EVERY-01, FORM-01).
@@ -80,7 +79,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         let counts = match *args {
             [count] => Some((self.counted_or_to_come(count), Some(0))),
             [count, word, phase] if self.leaf(word) == Some(":phase") => {
-                let first = match self.is_to_come(phase, Some(Written::Int)) {
+                let first = match self.is_to_come(phase) {
                     true => Some(0),
                     false => self.whole(phase),
                 };

@@ -13,8 +13,8 @@ use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
 use std::time::{Duration, Instant};
 
 use crate::command::{
-    Answer, At, CONFIRM, Changed, Keep, LOSS, Opens, Performance, Placed, Reason, Rehearsal, Shown,
-    State, Told, as_text, computes, in_short, perform, rehearse,
+    Answer, At, CONFIRM, Changed, Gap, Keep, LOSS, Opens, Performance, Placed, Reason, Rehearsal,
+    Shown, State, Told, as_text, computes, in_short, perform, rehearse,
 };
 use crate::files::{Record, Root, Watched, gathered, told};
 use crate::graph::draw;
@@ -505,11 +505,21 @@ fn a_reason_for_no_picture_is_told_once() {
     assert_eq!(is_told, [false, true, false, true, false, true]);
 }
 
-/// The answer as text: one line for each finding, then one for the value and the effects of each
-/// tick or one for the stop. A finding names its file where the program has several. A tick with a
+/// The answer as text: one line for each finding and for each thing that is unfinished, then one for the value and the
+/// effects of each tick or one for the stop. A finding names its file where the program has several. A tick with a
 /// picture shows where that is and not its texels, also before a stop, as the picture is there.
 fn lines(answer: &Answer, many: bool) -> String {
     let mut out = listed(&answer.findings, many);
+    for Gap { file, line, lacks } in &answer.unfinished {
+        let file = if many {
+            format!("{file} ")
+        } else {
+            String::new()
+        };
+        out += &format!("unfinished  {file}line {line}: {lacks}\n");
+    }
+    let unlisted = answer.unlisted.iter();
+    out.extend(unlisted.map(|why| format!("unfinished  not listed: {why}\n")));
     let mut pictures = Pictures::default();
     for (k, of) in answer.ticks.iter().enumerate() {
         out += &pictures.why_none(k + 1, of).unwrap_or_default();
