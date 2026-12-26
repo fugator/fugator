@@ -78,6 +78,7 @@ def type_read(node, t):
         port = CONTROL_TYPES[0](names[-1].text, t)
     elif island == 'main' and names[-1].text in t.facts.notes.get('open-outputs', ()):
         port = output_type(names[-1].text, t.var(node.line), t)
+        t.facts.note('typed-like-names', node.path)       # for a cell that starts with it (PREV-07)
         if init is None and not events:                   # without an :init the reader has its finding (PORT-07)
             t.at_end.append(lambda: t.give_up(port))
     if port is None:

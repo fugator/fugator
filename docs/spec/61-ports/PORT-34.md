@@ -70,6 +70,30 @@ Ein Zahlliteral ohne Punkt ist wie überall ein `Float`, wo der Typ einer ist ([
 (port main z :init 0)
 ```
 
+Eine Zelle, deren Startwert ihn liest, bekommt seinen Typ wie den eines Namens ([[PREV-07]]):
+
+```fuga finding=E-TYP-09@4
+(let [s (port main z :init 0)
+      c (prev c s)]
+  (send s -> z)
+  (not c))
+```
+
+```fuga clean value=0.0,1.0,1.0 effects=0.0->z;1.5->z,1.5->z;1.5->z,1.5->z;1.5->z
+(let [s (port main z :init 0)
+      x 1
+      c (prev x s)]
+  (send s -> z)
+  (send 1.5 -> z)
+  c)
+```
+
+```fuga finding=W-ZUSTAND-03@2 value=0.5,0.5 effects=0.0->z,0.0->z ticks=2
+(send (port main z :init 0) -> z)
+(let [c (prev 1 (port main z :init 0))]
+  (+ 0.5 (port main z :init 0)))
+```
+
 Eine Liste aus dem, was der Ausgang liefert, ist nie vom selben Typ wie dieser:
 
 ```fuga finding=E-TYP-06@1
@@ -135,6 +159,13 @@ Ebenso zwei Eingänge, die einen anderen Typ nennen:
 (defisland a :tick 60 :in [(p Int :from main :init 0)] :out [(n Int :init 0)] (send p -> n))
 (defisland b :tick 60 :in [(p String :from main :init "a")] :out [(m String :init "")] (send p -> m))
 (send _ -> p)
+```
+
+Was das Modell an einem Ausgang von `main` nicht prüfen kann, hält es auch hier an ([[PORT-17]]):
+
+```fuga clean open=signatures unfinished=1
+(send _ -> p)
+(count (port main p :init [1 2]))
 ```
 
 Passt alles zusammen, bleibt das Programm ohne Befund:
