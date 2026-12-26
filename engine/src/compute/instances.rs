@@ -468,24 +468,12 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// What this calls computes on the GPU, and so does what that calls (GPU-05).
-    pub(super) fn calls_on_the_gpu(&mut self, at: Key) -> Result<(), &'static str> {
+    pub(super) fn calls_on_the_gpu(&mut self, at: Key) {
         let applied = self.applied.get(&at).into_iter().flatten();
         let called = self.called.get(&at).copied().into_iter();
         for callee in called.chain(applied.map(|part| part.callee)) {
             let frame = self.frames.get_mut(&callee).expect("it has begun");
             frame.on_the_gpu = true;
-            let base = frame.base;
-            self.runs_on_the_gpu(base)?;
-        }
-        Ok(())
-    }
-
-    /// Stops at a function in which a hole stands: a kernel that has one never runs (GPU-20), but the model does not see
-    /// it in a function that the kernel gets as a value.
-    fn runs_on_the_gpu(&self, function: usize) -> Result<(), &'static str> {
-        match self.typed.unfinished.functions.contains(&function) {
-            true => Err(FAULT),
-            false => Ok(()),
         }
     }
 
@@ -647,9 +635,6 @@ impl<'t> Walk<'t, '_, '_> {
             return Err(FAULT);
         }
         let on_the_gpu = self.is_on_the_gpu(at);
-        if on_the_gpu {
-            self.runs_on_the_gpu(base)?;
-        }
         let stateless = frame.stateless || of.stateless;
         let outward = of.around.as_ref().map_or(0, |_| frame.outward + 1);
         let columns = vec![None; scoped.ends[base] - base];

@@ -127,6 +127,7 @@ use crate::effect::Goal;
 use crate::half::in_format;
 use crate::library::{Generic, Head};
 use crate::op::Op;
+use crate::part::FAULT;
 use crate::port::{Owner, Post, Turn};
 use crate::read::{Item, Tree};
 use crate::reading::Reading;
@@ -823,6 +824,9 @@ impl<'t> Walk<'t, '_, '_> {
         let (instance, id) = at;
         if self.typed.unfinished.kernels.contains(&id) {
             return Ok(self.fails(&active, &Lack::hole()));
+        }
+        if self.typed.unfinished.doubtful.contains(&id) {
+            return Err(FAULT);
         }
         Ok(match &self.scoped.roles[id] {
             Role::Literal => {

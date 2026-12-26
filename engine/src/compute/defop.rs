@@ -125,7 +125,7 @@ impl<'t> Walk<'t, '_, '_> {
         let mut written = args.iter().filter(|&&k| !self.scoped.is_default(k));
         if self.typed.lifted.contains(&id) && written.any(|k| self.typed.gpu_values.contains_key(k))
         {
-            self.calls_on_the_gpu(at)?;
+            self.calls_on_the_gpu(at);
         }
         Ok(true)
     }

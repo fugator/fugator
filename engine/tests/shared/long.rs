@@ -10,7 +10,7 @@ const TYPES: &str = "(defenum E (A Float) (B)) (defrecord S (x Float) (n Int) (e
 
 /// The names around them. Some of them say which others a loop needs.
 const OUTSIDE: &str = "count (+ (prev count 0) 1) zero 0.0 h (* 0.25 (float count)) on (< zero 1.0) \
-     bad (/ 1.0 zero) none (list Float) xs (if (< count 3) [0.5 h 2.0] [h]) is (range (+ 2 count)) \
+     none (list Float) xs (if (< count 3) [0.5 h 2.0] [h]) is (range (+ 2 count)) \
      rows (generate (vox 3 2 1) (fn [q] (+ h q.uvw.x))) far (generate (vox 2 2 1) (fn [q] (* 2.0 q.uvw.y))) \
      e (if on (A h) (B)) s (S :x h :n count :e e) word (if on :one :two) half (fn [x] (* x 0.5)) \
      t (if (< count 3) (Leaf h) (Node [(Leaf h) (Node (list T))])) \
@@ -30,7 +30,7 @@ const LOOPS: &[&str] = &[
     // Their rounds: no more than a limit, until something holds, over a list, one in another.
     "(iterate h (* 2 count) (fn [a i] (+ a 1.0)) :max 5)",
     "(iterate-until h (fn [a i] (* a 1.7)) (fn [a] (< 3.0 a)) :max 9)",
-    "(iterate-until h (fn [a i] bad) (fn [a] true) :max 9)",
+    "(iterate-until h (fn [a i] (/ 1.0 zero)) (fn [a] true) :max 9)",
     "(iterate-until h (fn [a i] (- a 1.0)) (fn [a] (< 3.0 a)) :max count)",
     "(fold 0.0 xs (fn [a x] (max (- a x) x)))",
     "(fold 0.0 (bounded xs 2) (fn [a x] (- x (* 0.5 a))))",
@@ -45,8 +45,8 @@ const LOOPS: &[&str] = &[
     "(fold 0.0 (range 4) (fn [a i] (+ a (hash-float i count))))",
     "(fold 0.0 (match t ((Leaf x) (list T)) ((Node m) m)) (fn [a q] (match q ((Leaf x) (+ a x)) ((Node m) 9.0))))",
     // What only some rounds need, or none (IF-02).
-    "(fold h (range 5) (fn [a i] (if on (+ a 1.0) bad)))",
-    "(fold h (range 5) (fn [a i] (if (< i 9) (+ a 1.0) bad)))",
+    "(fold h (range 5) (fn [a i] (if on (+ a 1.0) (/ 1.0 zero))))",
+    "(fold h (range 5) (fn [a i] (if (< i 9) (+ a 1.0) (/ 1.0 zero))))",
     "(fold h (range 5) (fn [a i] (if (< i 3) (+ a 1.0) (/ a zero))))",
     "(fold h (range 5) (fn [a i] (if (< a 1.5) (+ a (float s.n)) (- a (float count)))))",
     "(let [q (iterate (vec2 h 1.0) 3 (fn [v i] (vec2 (/ v.x zero) v.y)))] q.y)",
@@ -64,9 +64,9 @@ const LOOPS: &[&str] = &[
 /// Loops that none computes, or not all of them: they make no round, or what they keep, or what is in their
 /// rounds, only the walk knows, or a number is not finite.
 const OTHERS: &[&str] = &[
-    "(iterate h 0 (fn [a i] bad))",
-    "(iterate h (- 0 count) (fn [a i] bad))",
-    "(fold h none (fn [a x] bad))",
+    "(iterate h 0 (fn [a i] (/ 1.0 zero)))",
+    "(iterate h (- 0 count) (fn [a i] (/ 1.0 zero)))",
+    "(fold h none (fn [a x] (/ 1.0 zero)))",
     "(texel (iterate rows 3 (fn [r i] (if (= i 1) far r))) (ivec3 1 0 0))",
     "(texel (iterate far 3 (fn [r i] rows)) (ivec3 1 0 0))",
     "(iterate rows 3 (fn [r i] (generate (vox 2 1 1) (fn [q] (+ q.uvw.x (texel r q.px))))))",
@@ -81,7 +81,7 @@ const OTHERS: &[&str] = &[
     "(match (iterate t 3 (fn [a i] (Node [a t]))) ((Leaf x) x) ((Node m) (sum (for-each [q m] h))))",
     "(iterate-all h 4 (fn [a i] (* a 0.5)))",
     "(iterate h 4 (fn [a i] (/ a zero)))",
-    "(iterate h 4 (fn [a i] (if (< i 2) a bad)))",
+    "(iterate h 4 (fn [a i] (if (< i 2) a (/ 1.0 zero))))",
     "(for-each [k (range 3)] (fold h (range k) (fn [a i] (/ a (float (- 1 i))))))",
 ];
 

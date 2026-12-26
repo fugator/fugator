@@ -440,7 +440,7 @@ impl<'t> Walk<'t, '_, '_> {
             .map(|of| Column::new(of.part(texels.clone()), active.clone()));
         self.apply(at, &functions, given.collect(), &active)?;
         if says.is_on_the_gpu() {
-            self.calls_on_the_gpu(at)?;
+            self.calls_on_the_gpu(at);
         }
         Ok(Answer::Waits(call))
     }

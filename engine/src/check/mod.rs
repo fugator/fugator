@@ -212,8 +212,8 @@ pub(crate) struct Unfinished {
     pub(crate) calls: HashSet<usize>,
     /// The calls of a kernel, in which nothing fails alone: their arguments run, and they have no value (GPU-20).
     pub(crate) kernels: HashSet<usize>,
-    /// Where something computes on the GPU, the functions in which a hole stands, or which reach one.
-    pub(crate) functions: HashSet<usize>,
+    /// Those that may have something of this kind in a function that they get as a value.
+    pub(crate) doubtful: HashSet<usize>,
 }
 
 /// How many literals, names and calls that waited for the types of their arguments the walk had met at a place.

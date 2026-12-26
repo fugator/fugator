@@ -255,8 +255,10 @@ fn rasters_of_two_sizes_are_never_computed_together() {
         let written = of("(rel 1.0)", "(rel 0.5)");
         assert!(matches!(written, Outcome::Error { .. }), "{written:?}");
         for (x, y) in [("(rel 1.0)", "(rel k)"), ("(vox n 1 1)", "(vox 1 n 1)")] {
-            let different = of(x, y);
-            assert!(matches!(different, Outcome::Stop { .. }), "{different:?}");
+            let Outcome::Values { ticks, .. } = of(x, y) else {
+                panic!("{call}: {x} and {y}")
+            };
+            assert!(ticks.iter().all(|tick| tick.value.is_none()), "{ticks:?}");
             let equal = of(x, x);
             assert!(matches!(equal, Outcome::Values { .. }), "{equal:?}");
         }

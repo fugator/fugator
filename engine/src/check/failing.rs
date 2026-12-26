@@ -119,7 +119,7 @@ impl Checker<'_, '_> {
 }
 
 /// Whether it is a `raise` or an operator with `!` (FAIL-34), also one that is not called as it must be.
-fn fails(role: &Role) -> bool {
+pub(super) fn fails(role: &Role) -> bool {
     let (Role::Generic { of, .. }
     | Role::Miscalled {
         gives: Given::Generic(of),
