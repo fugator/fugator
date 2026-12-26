@@ -258,7 +258,7 @@ impl Stage {
                         shown,
                         picture: taken.take(),
                         late: lateness,
-                        seen: looked.take(),
+                        seen: looked.borrow().clone(),
                         version: self.versions.get(),
                     };
                     *held(&self.latest) = Some(latest);
