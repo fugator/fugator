@@ -10,6 +10,7 @@ needs:
   - "[[30-names]]"
   - "[[35-if]]"
   - "[[40-state]]"
+  - "[[61-ports]]"
   - "[[65-stored]]"
   - "[[69-swap]]"
   - "[[72-sources]]"
@@ -22,16 +23,22 @@ Die zwei Eingänge, die das Werkzeug und die Treiber benutzen. Dieses Kapitel en
 
 ## Prüfen
 
-Das Urteil über ein Programm hat zwei Teile: die Befunde und die Fragen, an denen der Prüfer nicht weiterkam. Beide gelten nebeneinander ([[FIND-01]]). An einer Frage hält er beim Gang an oder in einer Regel; die schreibt den Halt auf und prüft die anderen Stellen weiter ([[FIND-02]]).
+Das Urteil über ein Programm hat zwei Teile: die Befunde und die Fragen, an denen der Prüfer nicht weiterkam. Beide gelten nebeneinander ([[FIND-01]]). An einer Frage hält er beim Gang an oder in einer Regel; die schreibt den Halt auf und prüft die anderen Stellen weiter ([[FIND-02]]). Hängt an dem Typ dessen, was `main` sendet, ein Trigger auslöst oder `merge` gibt, was eine Regel sagt, fragt er sie mit diesem Typ ein zweites Mal ([[61-ports]]).
 
 Beide Eingänge nehmen die Bezugsgröße von `main` mit ([[ADR-0062]]): `(B, H)`, wo ein Beispiel sie mit `size=` nennt; `()` für ein Beispiel ohne das Attribut, in dem `main` keine Bezugsgröße hat; nichts, wo niemand eine Größe nennt, wie in den Treibern. Was daraus folgt, sagt [[RASTER-17]].
 
 ```python
 def check(trees, size=None):
-    facts = gather(trees)
-    facts.size = size
-    findings = [finding for fn in RULES.values() for finding in fn(facts)]
+    facts, findings = said_by_rules(trees, size)
+    if 'other-types' in facts.notes:
+        findings = said_with_types(facts, findings, said_by_rules(trees, size, {'given-types': facts.notes['other-types']}))
     return sorted(once_a_line(findings), key=lambda f: (f.line, f.code)), list(facts.undetermined)
+
+
+def said_by_rules(trees, size, notes=()):
+    facts = gather(trees, notes)
+    facts.size = size
+    return facts, [finding for fn in RULES.values() for finding in fn(facts)]
 
 
 def check_text(text, size=None):
