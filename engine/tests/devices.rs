@@ -5,6 +5,10 @@
 
 #[path = "devices/files.rs"]
 mod files;
+#[path = "devices/keys.rs"]
+mod keys;
+#[path = "devices/serial.rs"]
+mod serial;
 
 use std::net::UdpSocket;
 use std::ops::ControlFlow;
@@ -36,6 +40,8 @@ struct Rehearsed {
     refused: Vec<(String, &'static str)>,
     /// The addresses of the messages that no entry took.
     missed: Vec<String>,
+    /// The lines that the entries of a `Serial` did not take.
+    left_out: Vec<String>,
     opened: Vec<Vec<Peripheral>>,
     /// For each tick of `show` where the lamps stand.
     lights: Vec<Vec<(String, Levels)>>,
@@ -66,6 +72,10 @@ impl Host for Rehearsed {
 
     fn passes_by(&mut self, _: &str, message: &Message) {
         self.missed.push(message.address.clone());
+    }
+
+    fn leaves_out(&mut self, _: &str, line: &str) {
+        self.left_out.push(line.to_string());
     }
 
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
@@ -1204,6 +1214,16 @@ fn performed(
     text: &str,
     ticks: usize,
     changes: Vec<Changed>,
+    hears: impl FnMut(&Told),
+) -> Vec<Told> {
+    performed_as(&project(text), ticks, changes, hears)
+}
+
+/// Performs a project on the network for so many ticks, and gives what was told.
+fn performed_as(
+    project: &Project,
+    ticks: usize,
+    changes: Vec<Changed>,
     mut hears: impl FnMut(&Told),
 ) -> Vec<Told> {
     let (_send, lines) = channel();
@@ -1222,8 +1242,7 @@ fn performed(
         told.push(of);
         Ok(())
     };
-    let project = project(text);
-    perform(&project, &performance, None, in_short, None, &mut hear).unwrap();
+    perform(project, &performance, None, in_short, None, &mut hear).unwrap();
     told
 }
 

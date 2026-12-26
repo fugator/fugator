@@ -525,10 +525,9 @@ impl<'a> Walk<'_, 'a> {
             if !self.fits_an_entry_of(of, entry) && !self.holds_a_hole(entry.of) {
                 found.push(("E-GERAET-02", entry.node));
             }
-            if of.kind.ports == Ports::Words {
-                continue;
-            }
-            if self.has_a_list_before_a_field(entry.of, &mut Vec::new()) {
+            if of.kind.ports != Ports::Words
+                && self.has_a_list_before_a_field(entry.of, &mut Vec::new())
+            {
                 found.push(("E-GERAET-02", entry.node));
             }
             // DEVICE-17.
