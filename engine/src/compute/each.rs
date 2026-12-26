@@ -84,8 +84,11 @@ impl Each {
     /// The key of each element. Without one of the program or of a pool it is its place in the collection (EACH-26).
     fn keys(&self) -> Rc<[ElementKey]> {
         let of_the_place = || {
-            let places = self.lengths.iter().flat_map(|&length| 0..length);
-            places.map(|k| ElementKey::Int(in_an_int(k))).collect()
+            let mut keys = Vec::with_capacity(self.around.len());
+            for &length in &*self.lengths {
+                keys.extend((0..in_an_int(length)).map(ElementKey::Int));
+            }
+            keys.into()
         };
         self.keys.clone().unwrap_or_else(of_the_place)
     }
