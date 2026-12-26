@@ -28,9 +28,7 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
 - the machines of `states` (`94-states`; #812), a `Timeline` (`95-timeline`; #813), lettering (`96-lettering`; #828)
   and stereo (`97-stereo`; #829);
 - a swap that gives a raster in a cell another size (`69-swap`, SWAP-64; #847), and what a `Moved` or a `Keep` tells a
-  swap (SWAP-35 to SWAP-52, SWAP-56, SWAP-67; #827);
-- the clock of the computer and the time zone in which it stands (`74-time`, TIME-22, TIME-23; #733): what
-  `wall-clock` shows, only a line of a script or one that comes in while a program plays says so far.
+  swap (SWAP-35 to SWAP-52, SWAP-56, SWAP-67; #827).
 
 It checks a program, gives the findings, and computes `main` for each tick (`20-expressions`, "Der
 Tick"); where `main` has no expression, a tick has no value (TICK-04). It computes a binding only where
@@ -153,10 +151,10 @@ TIME-12). A call site (RAND-02) is found before the run, the way of calls to it 
 (TIME-21), and `src/civil.rs` counts them as the Gregorian calendar does. A line `;; @ k wall-clock t` sets
 the clock at tick `k` of `show`; from there it goes on with the show, and the zone of the line is that of the
 computer (`74-time`). Behind commas it may name the points at which clocks are changed, each with the zone from then on
-(TIME-34). What reads the clock or its zone where no line has set them stops for
-`wall-clock`, but only where it is computed. Which nodes read the zone, only their types say, as at `t.date`
-and at the text of a `WallTime` (TIME-23, TIME-43); so the names of a program with such a node are looked
-through twice.
+(TIME-34, `src/zone.rs`). `fugator play` takes both from the computer, below. What reads the clock or its zone where no
+line has set them stops for `wall-clock`, but only where it is computed. Which nodes read the zone, only their types
+say, as at `t.date` and at the text of a `WallTime` (TIME-23, TIME-43); so the names of a program with such a node are
+looked through twice.
 
 **Devices.** The engine has every kind of device but `MidiIn`, `MidiOut`, `Touch` and `Camera` (#801), with `ok?`,
 `ready?` and `age` (`86-devices`). What a device delivers, and that it goes or comes back, happens at `show` like
@@ -603,6 +601,8 @@ src/stateful.rs       the operators with state of the library and what each take
 src/island.rs         the clocks of the islands
 src/civil.rs          days, times of day and the points of the wall clock: how they are counted, what a
                       text says of them, and the patterns of format-time
+src/zone.rs           a time zone with the changes of its clocks, and the line of a script that names it; in zone/
+                      the one of the computer, and how a program that plays follows its clock
 src/session/          the run of all islands beside each other, its restarts and its swaps, also one that plays
 src/stored.rs         what a program declares as Stored, and what each holds in a run
 src/port.rs           the outputs, their messages and what a tick reads of them
@@ -635,7 +635,6 @@ src/sound.rs          the voices that a program gives to its outputs, from tick 
 src/media.rs          what the engine asks for a file and for an output for sound: `media/` answers
 src/audio.rs          the outputs for sound and the microphones of a program that plays
 src/level.rs          how loud it is at a microphone in each tick of `show`
-src/zone.rs           the time zone of the computer
 src/mcp.rs, src/mcp/  the commands for a client of MCP
 src/meaning.rs        what each node of a text is and what each name in it means, also of a program
                       with errors, for the tools that show or change a text
@@ -834,9 +833,8 @@ goes on: `fugator-gpu` at a body that has no kernel yet and at a raster that is 
 `fugator play show.fuga lib/ --size 64x36 --record evening.fuga` lets the program run on in time, until
 the line `;; end` comes in, or for as many ticks as `--ticks` says. The files, `--size`, `--pictures` and `--json`
 are those of `run`. What happens outside comes in on standard input, one line each: what a line `;; @` of
-a script says behind its tick (ADR-0091), so `speed 1.5` for a Control, `flash` for a trigger, `world
-cmd 7` for an input without `:from`, and `wall-clock 2026-12-24T18:29:50+01:00` for the clock, which the
-engine does not yet take from the computer itself (#733).
+a script says behind its tick (ADR-0091), so `speed 1.5` for a Control, `flash` for a trigger, and `world
+cmd 7` for an input without `:from`.
 
 - A tick of `main` begins every sixtieth of a second and one of `show` every 120th (ISLAND-23, PORT-27),
   and none of them begins before its time; the ticks of a faster island are computed together, with the
@@ -862,6 +860,15 @@ engine does not yet take from the computer itself (#733).
   gives the same run again, to the bit (ZS-10); what `fugator-gpu` has recorded, `fugator-gpu` gives again
   on the same GPU. In this way a film of an evening can be computed the day
   after with `--pictures`.
+- A program in which `wall-clock`, `wall-time`, `parse-wall-time` or `WallTime` stands gets the clock of the computer
+  and the time zone that it is set to (TIME-22, TIME-23): a line `wall-clock 2026-12-24T18:29:50+01:00, …` with the
+  first tick, and again once the two clocks lie more than 20 milliseconds apart, because someone has set that of the
+  computer, or the computer is in another zone. The recording holds these lines, so `run` gives the same (ZS-10).
+  Behind the comma stands every change of the clocks from 1970 to 2099, as far as the computer knows it, so the first
+  line is long. Whoever types such a line sets the clock, and from then on it goes on from there, for a rehearsal of
+  New Year's Eve in October. The zone is that of the variable `TZ` or of the file `/etc/localtime`, and on Windows that
+  of the settings. Where the computer names none, the command says so once, and the program has no wall clock: it stops
+  where it reads the clock, unless a line has set it before.
 - The lines `;; @` of the file itself are the comments that they are for Fuga: they belong to a
   rehearsal. A file of several versions, with lines `;; ===`, is only rehearsed.
 - No tick is left out. One that was done only after the next was to begin says how `late` it was, and
@@ -898,9 +905,8 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   `(module …)` (#804).
 - An entry takes a `Date` and a `TimeOfDay` from a text, and a `WallTime` also from a number, but not from one of
   32 bits (TIME-40, TIME-41, DEVICE-96). A program names such a point only by what the clock of the computer shows
-  at it (TIME-33), and so does the line that delivers it, `sensor seit (wall-time 2026-12-24 18:29:50)`. The engine
-  has to know the time zone for that: until a line `wall-clock` says it (#733), a message with a `WallTime` is lost,
-  and the command says why.
+  at it (TIME-33), and so does the line that delivers it, `sensor seit (wall-time 2026-12-24 18:29:50)`, with
+  `(+ … (seconds 3600.0))` around it for the second of two (TIME-34).
 - `OscOut` sends each message in a packet of its own over UDP, in the order in which the program sends them and
   after the tick of `show` with which it does (DEVICE-90). An `Int` goes out as `i`, a `Float` as `f`, a `String`
   as `s` and a `Bool` as `T` or `F`. The address is one of IPv4, as the engine asks no server for a name. What is
@@ -1084,10 +1090,10 @@ its name: the first piece can be a version by itself, and with `--confirm` it le
 needs.
 
 `--record` writes each version behind a line `;; === swap k`, with `confirm` where a loss was let go. If
-nothing came in meanwhile, `run` computes the recording again. With lines `;; @` as well it does not yet, as
-ADR-0091 refuses a script beside several versions; the recording holds both all the same. While it plays,
-the recording is none of the modules in a folder that was named, but the next time it is one like any other
-`*.fuga`, so it belongs in another folder.
+nothing came in meanwhile, `run` computes the recording again. With lines `;; @` as well, also those that set the
+wall clock, it does not yet, as ADR-0091 refuses a script beside several versions (#810); the recording holds both
+all the same. While it plays, the recording is none of the modules in a folder that was named, but the next time it
+is one like any other `*.fuga`, so it belongs in another folder.
 
 #### What is told
 
@@ -1109,8 +1115,9 @@ With `--json` each thing that is told is one line of data, in the order it happe
 `findings` stands first and once; where one is an error, nothing follows. `at` is the tick of `show`, 120 in
 a second, and `after` the number of the last tick of `main` before it, 0 before the first. `device` is the
 name of one, with what it is `open` as, why it is `gone`, or that the program no longer has it, `closed`.
-`heard` is a line that came from a device, or one that says that a picture was not there in time, as `took` is one that
-was typed, and `missed` a message that nothing was taken of. `tick` is the number of the tick of `main`, counted from 1, 60 in a second, and `late`
+`heard` is a line that came from a device or from the clock of the computer, or one that says that a picture was not there
+in time, as `took` is one that was typed, and `missed` a message that nothing was taken of. `tick` is the number of the
+tick of `main`, counted from 1, 60 in a second, and `late`
 stands there in milliseconds, only where the tick was late. `swapped` is the number of the first tick of a new version and `kept` the reason
 why the old one plays on; the findings beside them are those of the new one, and `where` is a place in it.
 Without `--json` the ticks are the lines that `run` prints, and what was refused, missed, swapped, kept or
