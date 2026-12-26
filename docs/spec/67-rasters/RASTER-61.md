@@ -40,5 +40,5 @@ Ein anderer Filter ist `E-TYP-09` ([[DATA-47]]):
 
 ```python
 def nearest_place(uv, size):
-    return tuple(math.floor(float_result(u * n, 'sample')) for u, n in zip(uv, size))
+    return tuple(place_of(float_result(u * n)) for u, n in zip(uv, size))
 ```

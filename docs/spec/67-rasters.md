@@ -297,6 +297,8 @@ def reference_size(node, run):
 
 ![[RASTER-18]]
 
+![[RASTER-94]]
+
 ![[RASTER-19]]
 
 ![[RASTER-20]]
@@ -337,6 +339,17 @@ Ein Texel-Operator, der Raster bekommt, rechnet Texel für Texel über ihre geme
 
 ```python
 FORMATS = {}              # the class of a value -> function giving it as a raster holds it; any other keeps its bits (RASTER-50; 76-camera: Color)
+
+
+MOST_TEXELS = 8192 * 8192
+
+
+def texels_in(size):
+    """How many texels a raster of this size has; where it is too large for the model, it stops (box raster-limits)."""
+    n = math.prod(size)
+    if n > MOST_TEXELS:
+        not_modelled('raster-limits', f'ein Raster mit {n} Texeln')
+    return n
 
 
 def raster(size, texels):
@@ -896,6 +909,31 @@ Was dieses Kapitel den kleinen Programmen des Treibers beisteuert (`{}` steht f�
 ```
 
 ## Was das Modell noch nicht enthält
+
+> [!missing] raster-limits
+> Wie groß ein Raster werden darf. Nach `ne-abschluss.md` 6.6 Punkt 9 gilt: „Ein einzelner Wert über der Größengrenze entsteht nicht, und der Ausdruck scheitert“; wie hoch die Grenze liegt, sagt kein Text. Reicht dagegen nur der Speicher der Grafikkarte nicht, wartet der Kernel (6.4 L2). Das Modell kennt weder die Grenze noch den Speicher und hält an, wo ein Raster mehr als 8192 mal 8192 Texel hätte, etwa bei `(rel k)` mit einem k, das Unendlich ist.
+
+```fuga open=raster-limits size=2x1
+(generate (rel (/ 1.0 0.0)) (fn [p] 1.0))
+```
+
+```fuga open=raster-limits size=2x1
+(fill (rel 100000.0) 1.0)
+```
+
+```pycon
+>>> texels_in((8192, 8192))
+67108864
+>>> texels_in((8193, 8192))
+Traceback (most recent call last):
+NotModelled: raster-limits: ein Raster mit 67117056 Texeln
+```
+
+Die Größe allein gibt es auch dann ([[RASTER-18]]):
+
+```fuga clean value=2147483647x2147483647 size=2x1
+(rel (/ 1.0 0.0))
+```
 
 > [!missing] raster-signatures
 > Angaben, die kein Text nennt: ein Schlüsselwort, das eine Form dieses Kapitels nicht kennt, und an `readback` eine Angabe, die [[66-gpu]] nicht nennt. Welcher Fehler das ist, sagt kein entschiedener Text; für ein unbekanntes Wort hinter einer Angabe sagt es [[DATA-47]]. Dazu `:format`: [[RASTER-50]] nennt es, aber nicht, welche Formate es gibt. Und ein Raster unter `changed?` oder `debounce`, das dort nur eine Typvariable nennt: Der Prüfer sieht es nicht und kann [[STATE-07]] nicht melden. Das Modell hält an ihnen an.

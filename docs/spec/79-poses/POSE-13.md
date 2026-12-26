@@ -22,10 +22,10 @@ Satz N12 ([[ADR-0105]], F2). Die Pose, die zurücklegt, was `e` legt: `compose` 
 '(Quat :w 0.0 :x -0.0 :y -1.0 :z -0.0)'
 ```
 
-Die Größe 0 gibt die Größe 1/0, unendlich (P7); mit Unendlich rechnet das Modell nicht (Kasten `non-finite` in [[20-expressions]]):
+Die Größe 0 gibt die Größe 1/0, unendlich (P7), und als Lage 0 mal Unendlich, also NaN ([[NUM-22]]):
 
-```fuga clean open=non-finite
-(invert (pose :scale 0.0))
+```fuga clean value=[NaN|NaN|NaN|inf]
+(let [p (invert (pose :scale 0.0))] [p.pos.x p.pos.y p.pos.z p.scale])
 ```
 
 ## Modell

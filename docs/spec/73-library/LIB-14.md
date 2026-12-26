@@ -10,7 +10,7 @@ decisions:
 
 > `(min a b)` ist `b`, wenn `(< b a)` gilt oder `a` NaN ist, und sonst `a`.
 
-Satz N14 zu P4 ([[ADR-0088]]). Bei Gleichstand kommt das erste Argument heraus, wie bei `min-of` ([[COLL-62]]). `min` nimmt zwei Werte eines Typs, an dem `<` rechnet; NaN rechnet das Modell nicht (Kasten `non-finite` in [[20-expressions]]).
+Satz N14 zu P4 ([[ADR-0088]]). Bei Gleichstand kommt das erste Argument heraus, wie bei `min-of` ([[COLL-62]]). `min` nimmt zwei Werte eines Typs, an dem `<` rechnet.
 
 ```fuga clean value=1
 (min 1 2)
@@ -18,6 +18,10 @@ Satz N14 zu P4 ([[ADR-0088]]). Bei Gleichstand kommt das erste Argument heraus, 
 
 ```fuga clean value=2.5
 (min 4 2.5)
+```
+
+```fuga clean value=[1.0|1.0]
+(let [x (/ 0.0 0.0)] [(min x 1.0) (min 1.0 x)])
 ```
 
 ```fuga finding=E-AUFRUF-01@1

@@ -49,18 +49,19 @@ Die Folge der Felder ist die ihrer Definition, nicht die des Aufrufs ([[REC-10]]
 ## Modell
 
 ```python
-LESS = []                 # functions(a, b) -> whether a stands before b, for values that are no numbers and no times; None where not theirs (chapter 85)
+IN_THEIR_ORDER = []                # functions(a, b) -> the parts of a and those of b by whose first difference they stand in their order, for values that are no numbers and no times; None where not theirs (chapter 85)
 
 
 def ordered_by(original):
     """< at the values of the types with Ord: at a number or a time as before (NUM-07, TIME-05)."""
     def apply(a, b):
-        for f in LESS:
-            got = f(a, b)
-            if got is not None:
-                return got
-        return original(a, b)
+        parts = parts_in_order(a, b)
+        return original(a, b) if parts is None else first_differing(*parts, is_less)
     return apply
+
+
+def parts_in_order(a, b):
+    return next((got for got in (f(a, b) for f in IN_THEIR_ORDER) if got is not None), None)
 
 
 number_of_arguments, less = OPERATORS['<']
@@ -71,11 +72,11 @@ def is_less(a, b):
     return apply_operator('<', [a, b])
 
 
-def first_differing(xs, ys):
+def first_differing(xs, ys, before):
     """By the first place at which one stands before the other."""
     for x, y in zip(xs, ys):
-        if is_less(x, y) or is_less(y, x):
-            return is_less(x, y)
+        if before(x, y) or before(y, x):
+            return before(x, y)
     return False
 
 
@@ -97,11 +98,11 @@ def know_numbers(trees, env):
 DEFINED.append(know_numbers)
 
 
-def record_less(a, b):
+def fields_in_order(a, b):
     if isinstance(a, Record) and isinstance(b, Record) and a.name == b.name and a.name in NUMBERS:
-        return first_differing([v for f, v in a.fields], [v for f, v in b.fields])
+        return [v for f, v in a.fields], [v for f, v in b.fields]
     return None
 
 
-LESS.append(record_less)
+IN_THEIR_ORDER.append(fields_in_order)
 ```

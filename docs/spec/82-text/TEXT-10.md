@@ -36,6 +36,8 @@ Satz N14 zu P4 ([[ADR-0112]]).
 
 ```python
 def text_of_float(x):
+    if not math.isfinite(x):
+        return show_value(x)                             # TEXT-11
     d, p = shortest(abs(x)) if x else (0, 0)
     digits_of = str(d) + '0' * p if p > 0 else str(d).rjust(1 - p, '0')
     whole, fraction = (digits_of, '0') if p >= 0 else (digits_of[:p], digits_of[p:])

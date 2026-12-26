@@ -43,5 +43,5 @@ def whole(x):
 
 
 def as_float(n):
-    return rounded(abs(n), ONE, n < 0, 'die Lage in einem gesetzten Text')
+    return rounded(abs(n), ONE, n < 0)
 ```

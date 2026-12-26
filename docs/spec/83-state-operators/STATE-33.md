@@ -107,6 +107,8 @@ GATHER = Signature('gather', [BOOL, Con('Events', (Con('a'),))], {}, list_type(C
 
 @state_operator(GATHER, 'hält die gesammelten Events')
 def step_gather(before, node, run, c, events):
-    so_far = (before or ()) + tuple(events)
-    return Items(so_far), () if c else so_far
+    def lasting(events):                                  # STATE-47
+        return tuple(e for e in events if GUARD['lasts'](e, run))
+    so_far = lasting(before or ()) + tuple(events)
+    return Items(so_far), () if c else lasting(so_far)
 ```
