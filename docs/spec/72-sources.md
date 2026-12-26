@@ -328,17 +328,22 @@ def with_merges(t):
 
 
 def computing_for(places, facts, t):
-    """These places, the bodies they reach (52-defop), but for a fn that nobody uses, and each instance and derive that
-    something there asks for, again for those."""
+    """These places, the bodies they reach (52-defop), but for a fn that nobody uses, each instance and derive that
+    something there asks for and what it reads in a declaration (READ_THERE), again for those."""
     places = reached(places, facts, t.exempt)
-    more = {place for interface, typ in asked_at(places, t) for place in givers(interface, typ, t)} - {None, *places}
+    more = {place for interface, typ in asked_at(places, t) for place in givers(interface, typ, t)}
+    more = more.union(*(read(places, facts) for read in READ_THERE)) - {None, *places}
     return computing_for(places + sorted(more), facts, t) if more else places
 
 
+FIXED = []                # heads of declarations whose values hang on nothing but the definitions (95-timeline)
+READ_THERE = []           # functions(places, facts) -> the places in such declarations that something at these places reads (95-timeline)
+
+
 def by_itself(nodes, facts):
-    """These declarations beside the definitions alone, each part of them all on a line of its own: what else is wrong in
-    the program or stops the checker there does not matter, not even in the same line (FIND-02)."""
-    lines, given = itertools.count(), [t for t in facts.top if is_definition(t, facts.top)]
+    """These declarations beside the definitions and what is FIXED alone, each part of them all on a line of its own: what
+    else is wrong in the program or stops the checker there does not matter, not even in the same line (FIND-02)."""
+    lines, given = itertools.count(), [t for t in facts.top if is_definition(t, facts.top) or is_call(t) and t.items[0].text in FIXED]
     trees = tuple(placed(on_own_lines(t, lines), (k,)) for k, t in enumerate(given + nodes))
     return trees[len(given):], gather(trees)
 

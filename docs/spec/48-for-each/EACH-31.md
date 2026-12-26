@@ -192,3 +192,57 @@ Ein `prev` im Körper auf einen Namen von außerhalb legt dort keinen Zustand an
 ```fuga clean value=_ unfinished=1
 (for-each [x (filter _ (fn [y] true)) :key x] (prev x 0))
 ```
+
+Ebenso über einem Wert, der erst aus dem Loch kommt, wie hier das Element `x`:
+
+```fuga clean value=_,_ unfinished=1
+(for-each [x _]
+  (for-each [z x :key z] (prev z 0)))
+```
+
+```fuga clean value=_,_ unfinished=2
+(let [n 1]
+  (for-each [x _] (for-each [z x :key z] (prev z n))))
+```
+
+Auch durch eine Funktion, die ihr Argument gibt; was sie daneben noch nimmt, zählt nicht:
+
+```fuga clean value=_,_ unfinished=2
+(let [id (fn [a] a)]
+  (for-each [x _] (for-each [z (id x) :key z] (prev z 0))))
+```
+
+```fuga clean value=_,_ unfinished=3
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(let [erstes (fn [a b] a)]
+  (for-each [x (erstes _ (port takt e)) :key x] (prev x 0)))
+```
+
+```fuga finding=E-ZUSTAND-01@3 unfinished=3
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(let [zweites (fn [a b] b)]
+  (for-each [x (zweites _ (port takt e)) :key x] (prev x 0)))
+```
+
+Nimmt ein Operator der Bibliothek neben dem Loch Events, sagt der Text nicht, ob er sie weitergibt, und das Modell hält an:
+
+```fuga clean open=signatures unfinished=2
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(for-each [x (or-else _ (port takt e)) :key x] (prev x 0))
+```
+
+Ebenso, wo nicht ein Loch, sondern ein Operator, den das Modell nicht kennt, den Typ offen lässt:
+
+```fuga clean open=signatures
+(let [xs [] y (punkte xs)]
+  (for-each [r xs :key 1] (for-each [x r.l :key x] (prev x 0))))
+```
+
+Steht das Loch woanders, sagt es über die Sammlung nichts, und das Modell hält an wie ohne es:
+
+```fuga clean open=signatures unfinished=2
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(let [k _
+      xs (for-each [y (merge (port takt e) (port takt e))] 1)]
+  (for-each [x xs :key x] (prev x 0)))
+```

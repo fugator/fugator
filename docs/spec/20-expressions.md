@@ -259,7 +259,7 @@ def resolve(atom, scope, owner, in_prev=False):
 def under_a_hole(hole, scope, facts):
     """An expression in a hole here may fix the type of every name it can use, but not of one in whose value the hole
     stands (TYPE-35)."""
-    facts.notes.setdefault('under-unknown', []).extend(b for b in in_sight(scope) if not lies_in(hole.path, b.place + (1, 2 * b.index + 1)))
+    facts.notes.setdefault('beside-holes', []).extend(b for b in in_sight(scope) if not lies_in(hole.path, b.place + (1, 2 * b.index + 1)))
 
 
 def in_sight(scope):
@@ -285,8 +285,9 @@ def scanned(trees):
     return facts
 
 
-def gather(trees):
+def gather(trees, notes=()):
     facts = scanned(trees)
+    facts.notes.update(notes)
     for after in AFTER:
         after(facts)
     return facts
@@ -772,6 +773,7 @@ class Run:
     size: tuple = None                            # the reference size of the island, where the run names one (chapter 67)
     on_gpu: bool = False                          # does a GPU body compute: then a value on the GPU is its texel (chapter 67)
     calls: tuple = ()                             # the places of the instances around this one, the outermost first; more than PURE-30 allows, only those in a circle
+    begun: list = field(default_factory=list)     # (prev, cell, start value) for each prev that read its start value in this tick (chapter 64)
     lost: list = field(default_factory=list)      # the errors of what stands before the last expression of a body (FAIL-04; chapter 91 asks)
 
 
@@ -800,7 +802,7 @@ def types_of(trees):
     return {place: name for typed in TYPED for place, name in typed(trees).items()}
 ```
 
-Ein Teil des Programms kann an mehreren Stellen rechnen: der Körper eines `defop` an jeder Stelle, die ihn aufruft ([[52-defop]]). Jede solche Instanz liegt an einem eigenen Ort, und ihre Zellen liegen in ihr. Ihr Ort ist der Ort der Stelle, dann `AT`, dann der Ort, an dem der Teil geschrieben steht. Was am geschriebenen Programm hängt und nicht an der Instanz, fragt nach dem geschriebenen Ort ([[FN-06]]).
+Ein Teil des Programms kann an mehreren Stellen rechnen: der Körper eines `defop` an jeder Stelle, die ihn aufruft ([[52-defop]]). Jede solche Instanz liegt an einem eigenen Ort, und ihre Zellen liegen in ihr. Ihr Ort ist der Ort der Stelle, dann `AT`, dann der Ort, an dem der Teil geschrieben steht. Was am geschriebenen Programm hängt und nicht an der Instanz, fragt nach dem geschriebenen Ort ([[FN-06]]). Der Weg zu einer Instanz ist ihr Ort, Aufruf für Aufruf; nur in einer Rekursion ist er länger ([[DEFOP-03]]).
 
 ```python
 AT = 'at'                 # no child has this way: an instance lies at the place of its call, then AT, then its written place
@@ -809,6 +811,22 @@ AT = 'at'                 # no child has this way: an instance lies at the place
 def written(path):
     """The place as it is written: in an instance, what comes after the last AT."""
     return path[len(path) - path[::-1].index(AT):] if AT in path else path
+
+
+class Again(str):
+    """The step AT into an instance. It is the same step to everyone who asks for a place; only it knows the call it comes
+    from, which does not lie in front of it where the instance computes at the place of one around it (DEFOP-03)."""
+
+
+def way_to(path):
+    """The way to this place in the run, from outside in: the place of every call and of every element on it, each in the
+    instance it lies in, and last the place itself."""
+    parts = []
+    while AT in path:
+        parts.append(written(path))
+        step = -len(parts[-1]) - 1
+        path = getattr(path[step], 'call', path[:step])
+    return [path, *reversed(parts)]
 ```
 
 ![[TICK-01]]
