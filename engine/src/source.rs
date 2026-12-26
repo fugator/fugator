@@ -1030,8 +1030,12 @@ fn is_delivered(
 
 /// Whether it is a picture that is not as large as those of the camera (DEVICE-35).
 fn is_of_another_size(output: usize, value: &Value, scoped: &Scoped) -> bool {
-    match (value, &scoped.outside.outputs[output].before) {
-        (Value::Raster { size, .. }, Some(Before::NoPicture(of))) => size[..] != of[..],
+    let Some(Before::NoPicture(of)) = &scoped.outside.outputs[output].before else {
+        return false;
+    };
+    match value {
+        Value::Raster { size, .. } => size[..] != of[..],
+        Value::Medium(picture) => picture.size() != *of,
         _ => false,
     }
 }

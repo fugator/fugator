@@ -1,0 +1,356 @@
+//! The devices for MIDI of a program that plays (`86-devices`): what comes from the instruments of a `MidiIn` (DEVICE-23
+//! to DEVICE-26), and what goes to a `MidiOut` (DEVICE-92, DEVICE-93, DEVICE-99, MIDI-01). A note that began there ends
+//! at the latest when an island that sends to it has not computed for a second or has lacked a value for it so long
+//! (FALLBACK-13), and when the device closes.
+
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::{Duration, Instant};
+
+use crate::Value;
+use crate::beside::{Beside, Devices, named, number};
+use crate::command::Told;
+use crate::media::{Instruments, Media, Midi, Synth};
+use crate::message::written;
+use crate::play::{Computed, Incoming, Peripheral, Sent};
+
+/// How long a note goes on without the island that sends to its device (FALLBACK-13).
+const HOLDS: Duration = Duration::from_secs(1);
+/// How often whoever keeps the notes looks whether they are to end.
+const PAUSE: Duration = Duration::from_millis(20);
+
+/// What a message says, above the four bits of its channel.
+const NOTE_OFF: u8 = 0x80;
+const NOTE_ON: u8 = 0x90;
+const CONTROL: u8 = 0xB0;
+/// The largest number that MIDI has.
+const MOST: u8 = 127;
+
+/// Each `MidiIn` of the program that plays.
+pub(crate) type Keys = Devices<Played>;
+/// Each `MidiOut`.
+pub(crate) type Synths = Devices<Voices>;
+
+/// The channel behind `:channel`, counted from 0.
+fn channel(of: &Peripheral) -> Option<u8> {
+    let written = number(of, ":channel").and_then(|n| u8::try_from(n).ok());
+    written.and_then(|n| n.checked_sub(1)).filter(|n| *n < 16)
+}
+
+/// The instruments of a `MidiIn`, and what is held on them.
+pub(crate) struct Played {
+    on: Box<dyn Instruments>,
+    /// The only channel that counts, if the program names one.
+    channel: Option<u8>,
+    /// The notes that are held: each on which instrument, on which channel, and its number.
+    held: BTreeSet<(u32, u8, u8)>,
+}
+
+impl Beside for Played {
+    const KIND: &'static str = "MidiIn";
+
+    fn missing(name: &str) -> String {
+        format!(
+            "this program opens no device for MIDI: the line `{name} :back` says that it is there, and then lines say \
+             what is played"
+        )
+    }
+
+    fn opens(media: &dyn Media, of: &Peripheral) -> Result<Self, String> {
+        Ok(Played {
+            on: media.is_played_on(named(of)?.as_deref())?,
+            channel: channel(of),
+            held: BTreeSet::new(),
+        })
+    }
+
+    fn says(&self) -> String {
+        self.on.says()
+    }
+
+    fn problem(&mut self) -> Option<String> {
+        self.on.problem()
+    }
+
+    /// What was played last, and the end of each note: one that is held on two instruments began twice (DEVICE-42).
+    fn ends(&mut self) -> Vec<String> {
+        let mut says = self.hears();
+        says.extend(self.lets_go(|_| true));
+        says
+    }
+}
+
+impl Played {
+    /// What the device delivers of what has come, as a line of a script has it behind the name.
+    fn hears(&mut self) -> Vec<String> {
+        let mut says = Vec::new();
+        for midi in self.on.hears() {
+            match midi {
+                Midi::Message { from, bytes } => says.extend(self.delivers(from, bytes)),
+                Midi::Gone { from } => {
+                    // The declaration stays, and lets go of what was held on this one (DEVICE-26).
+                    says.extend(self.lets_go(|on| on == from));
+                }
+            }
+        }
+        says
+    }
+
+    /// Ends the notes that are held on these instruments.
+    fn lets_go(&mut self, of: impl Fn(u32) -> bool) -> Vec<String> {
+        let held = self.held.extract_if(.., |held| of(held.0));
+        held.map(|(.., note)| delivered(note, None)).collect()
+    }
+
+    /// What the device delivers of a message; nothing of one that is neither a note nor a control, and of one on another
+    /// channel.
+    fn delivers(&mut self, from: u32, [kind, number, value]: [u8; 3]) -> Option<String> {
+        let (kind, on) = (kind & 0xF0, kind & 0x0F);
+        let is_heard = self.channel.is_none_or(|only| only == on);
+        if !is_heard || number > MOST || value > MOST {
+            return None;
+        }
+        match kind {
+            // A note of strength 0 is one that ends (DEVICE-24).
+            NOTE_ON if value > 0 => {
+                self.held.insert((from, on, number));
+                Some(delivered(number, Some(value)))
+            }
+            NOTE_ON | NOTE_OFF => {
+                self.held.remove(&(from, on, number));
+                Some(delivered(number, None))
+            }
+            CONTROL => Some(format!(
+                "controls (ControlChange :number {number} :value {})",
+                part(value)
+            )),
+            _ => None,
+        }
+    }
+}
+
+/// The event of a note: it begins as strong as this, or it ends.
+fn delivered(note: u8, strength: Option<u8>) -> String {
+    match strength {
+        Some(strength) => format!("notes (NoteOn {note} {})", part(strength)),
+        None => format!("notes (NoteOff {note})"),
+    }
+}
+
+/// A number of MIDI as a part of the largest (DEVICE-25), as a program writes it.
+fn part(value: u8) -> String {
+    written(&Value::Float(f32::from(value) / f32::from(MOST)))
+}
+
+impl Keys {
+    /// What has happened to them since the last tick of `show`, and what was played on them.
+    pub(crate) fn comes_in(&mut self) -> (Vec<Incoming>, Vec<Told>) {
+        let (mut incoming, told) = self.turns();
+        for (name, played) in self.open() {
+            let says = played.hears().into_iter();
+            incoming.extend(says.map(|says| Incoming::Says(name.to_string(), says)));
+        }
+        (incoming, told)
+    }
+}
+
+/// A `MidiOut` that is open. Whoever keeps its notes has it too.
+pub(crate) struct Voices(Arc<Mutex<Ringing>>);
+
+/// What a `MidiOut` was given.
+struct Ringing {
+    synth: Box<dyn Synth>,
+    channel: u8,
+    /// The notes that began and have not ended.
+    held: BTreeSet<u8>,
+    /// The islands that have sent something to it.
+    senders: HashMap<String, Sender>,
+}
+
+/// An island that has sent something to a `MidiOut`.
+struct Sender {
+    /// Its last tick.
+    computes: Lasts,
+    /// The last one that did not lack a value for the device.
+    has_all: Lasts,
+}
+
+/// Something that lasts from tick to tick.
+struct Lasts {
+    since: Instant,
+    /// The notes have ended because it was over.
+    is_over: bool,
+}
+
+impl Lasts {
+    fn from(since: Instant) -> Lasts {
+        Lasts {
+            since,
+            is_over: false,
+        }
+    }
+
+    /// Whether it has just been over for so long that the notes end.
+    fn ends(&mut self, now: Instant) -> bool {
+        let is_new = !self.is_over && now.saturating_duration_since(self.since) >= HOLDS;
+        self.is_over |= is_new;
+        is_new
+    }
+}
+
+impl Beside for Voices {
+    const KIND: &'static str = "MidiOut";
+
+    fn missing(_: &str) -> String {
+        "this program opens no device for MIDI".to_string()
+    }
+
+    fn opens(media: &dyn Media, of: &Peripheral) -> Result<Self, String> {
+        let ringing = Arc::new(Mutex::new(Ringing {
+            synth: media.plays_on(&named(of)?.unwrap_or_default())?,
+            channel: channel(of).unwrap_or(0),
+            held: BTreeSet::new(),
+            senders: HashMap::new(),
+        }));
+        // The notes also end where the program does not come to its next tick.
+        let kept = Arc::downgrade(&ringing);
+        std::thread::spawn(move || {
+            while let Some(ringing) = Weak::upgrade(&kept) {
+                locked(&ringing).goes_on(Instant::now());
+                drop(ringing);
+                std::thread::sleep(PAUSE);
+            }
+        });
+        Ok(Voices(ringing))
+    }
+
+    fn says(&self) -> String {
+        locked(&self.0).synth.says()
+    }
+
+    fn problem(&mut self) -> Option<String> {
+        locked(&self.0).synth.problem()
+    }
+}
+
+/// Whoever plays there no more leaves no note behind.
+impl Drop for Voices {
+    fn drop(&mut self) {
+        locked(&self.0).ends();
+    }
+}
+
+impl Ringing {
+    /// Sends a message of this island, unless MIDI has none like it.
+    fn sends(&mut self, island: &str, message: &Value, now: Instant) {
+        let sender = || Sender {
+            computes: Lasts::from(now),
+            has_all: Lasts::from(now),
+        };
+        self.senders
+            .entry(island.to_string())
+            .or_insert_with(sender);
+        let Some((kind, number, value)) = sent(message) else {
+            return;
+        };
+        match kind {
+            NOTE_ON => _ = self.held.insert(number),
+            NOTE_OFF => _ = self.held.remove(&number),
+            _ => {}
+        }
+        self.synth.sends([kind | self.channel, number, value]);
+    }
+
+    /// An island has computed a tick, and has lacked a value for it or not.
+    fn computes(&mut self, island: &str, lacks: bool, now: Instant) {
+        if let Some(sender) = self.senders.get_mut(island) {
+            sender.computes = Lasts::from(now);
+            if !lacks {
+                sender.has_all = Lasts::from(now);
+            }
+        }
+    }
+
+    /// Ends the notes where one of the islands has not computed for so long, or has lacked a value (FALLBACK-13): once,
+    /// as another one may play on.
+    fn goes_on(&mut self, now: Instant) {
+        let mut ends = false;
+        for sender in self.senders.values_mut() {
+            ends |= sender.computes.ends(now) | sender.has_all.ends(now);
+        }
+        if ends {
+            self.ends();
+        }
+    }
+
+    fn ends(&mut self) {
+        for note in std::mem::take(&mut self.held) {
+            self.synth.sends([NOTE_OFF | self.channel, note, 0]);
+        }
+    }
+}
+
+/// What a message is for MIDI, with its two numbers; none for one that does not go out: with a number that MIDI does not
+/// have (MIDI-01), or one that is not finite (DEVICE-99).
+fn sent(message: &Value) -> Option<(u8, u8, u8)> {
+    let within = |number: &Value| match number {
+        Value::Int(n) => u8::try_from(*n).ok().filter(|n| *n <= MOST),
+        _ => None,
+    };
+    // It lies between 0.0 and 1.0 (DEVICE-93).
+    let of_most = |part: &Value| match part {
+        Value::Float(x) if x.is_finite() => {
+            Some((f32::from(MOST) * x.clamp(0.0, 1.0)).round_ties_even() as u8)
+        }
+        _ => None,
+    };
+    match message {
+        Value::Case { name, payload } => match (name.as_str(), payload.as_slice()) {
+            // A note of strength 0 would be one that ends.
+            ("NoteOn", [note, strength]) => {
+                Some((NOTE_ON, within(note)?, of_most(strength)?.max(1)))
+            }
+            ("NoteOff", [note]) => Some((NOTE_OFF, within(note)?, 0)),
+            _ => None,
+        },
+        Value::Record { fields, .. } => match fields.as_slice() {
+            [(_, number), (_, value)] => Some((CONTROL, within(number)?, of_most(value)?)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+impl Synths {
+    /// What has happened to them since the last tick of `show`.
+    pub(crate) fn comes_in(&mut self) -> (Vec<Incoming>, Vec<Told>) {
+        self.turns()
+    }
+
+    /// Sends the messages to those of them that are there; what is for another one is lost (DEVICE-75).
+    pub(crate) fn sends(&mut self, sent: &[Sent]) {
+        let now = Instant::now();
+        for (name, voices) in self.open() {
+            let mut ringing = locked(&voices.0);
+            for of in sent.iter().filter(|of| of.device == name) {
+                ringing.sends(&of.island, &of.message, now);
+            }
+        }
+    }
+
+    /// The islands have computed these ticks.
+    pub(crate) fn compute(&mut self, ticks: &[Computed]) {
+        let now = Instant::now();
+        for (name, voices) in self.open() {
+            let mut ringing = locked(&voices.0);
+            for of in ticks {
+                let lacks = of.lacks.iter().any(|device| device == name);
+                ringing.computes(&of.island, lacks, now);
+            }
+        }
+    }
+}
+
+fn locked(of: &Mutex<Ringing>) -> MutexGuard<'_, Ringing> {
+    of.lock().unwrap_or_else(PoisonError::into_inner)
+}

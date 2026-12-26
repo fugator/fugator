@@ -21,6 +21,7 @@ src/areas.rs        its areas, and where one has put them
 src/kept.rs         what it still knows of them after a restart
 src/performer.rs    the program that performs, on a thread of its own
 src/keys.rs         what happens to a key, as a `Keyboard` hears it
+src/touch.rs        what a finger does on the picture, as a `Touch` hears it
 src/paint.rs        the piece between egui and wgpu
 src/light.rs        the light of a picture, made into the numbers of a screen by the GPU
 src/fonts.rs        the fonts, which are those of the computer
@@ -47,11 +48,12 @@ cargo run --release --locked -- tests/rings.fuga
 ```
 
 builds it and opens the window with rings that run outwards, three sliders, a box and a button. `--help`, as any call it
-cannot read, says what else it takes. On Linux it needs the library ALSA of the system to build (`libasound2-dev` on
-Debian and Ubuntu). What computes is what `fugator-gpu` takes, a graphics card before all others, and standard error
-says which one it is (`../gpu/README.md`, "The command"). The window is drawn by the first in the same order that can
-draw into it; that and each one passed over for it stand there, too. It ends with 0 when the window is closed, and with
-2 where it cannot open one, or where the program of the call cannot begin and someone reads standard error.
+cannot read, says what else it takes. On Linux it needs the library ALSA of the system and libclang to build
+(`libasound2-dev` and `libclang-dev` on Debian and Ubuntu). What computes is what `fugator-gpu` takes, a graphics card
+before all others, and standard error says which one it is (`../gpu/README.md`, "The command"). The window is drawn by
+the first in the same order that can draw into it; that and each one passed over for it stand there, too. It ends with 0
+when the window is closed, and with 2 where it cannot open one, or where the program of the call cannot begin and
+someone reads standard error.
 
 **Without a program**, as at a double click, it begins with a page: the programs (`*.fuga`) that lie beside
 `fugator-window` or in a folder there, each with the comment of its first line. A click opens one, and "programs" at the
@@ -155,6 +157,11 @@ window lets go of every key. `pressed` and `released` have the names that the W3
 `"Shift"`, `"ArrowLeft"` or `" "`; `text` has what is typed, but neither Enter nor what is pressed together with Control
 or the key of the system. A key that was down before the window came to the front counts from when it is pressed anew.
 What of this holds asks #823. The window hears all keyboards as one, so a `Keyboard` with a `:device` of its own is gone.
+
+**The fingers on the picture** are for the `Touch` of the program, if it has one (DEVICE-32, DEVICE-33). One that begins
+on the picture counts until it is lifted, also where it has left the picture; one that begins elsewhere is for the window,
+as a mouse is. A mouse is no finger. The window does not learn from the system whether there is a touch screen, so a
+`Touch` is there in every window, nor does it tell two screens apart; and macOS says nothing of fingers.
 
 **When a file is saved**, the program goes on as the new one, with what it holds, as `play` does it. Where the new one
 has an error or something would get lost, the one before plays on, and below stands why; for a loss there is a button

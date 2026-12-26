@@ -277,6 +277,8 @@ struct Walk<'t, 'a, 'r> {
     /// For a reader what it reads; none where that is its start value.
     read: BTreeMap<Key, Option<Column>>,
     acts: Vec<Act>,
+    /// Where each `send` goes whose value is missing.
+    unsent: Vec<Goal>,
     /// How much is in the values of the effects, written out.
     sent: usize,
     /// How many steps it has made, and how many elements of lists.
@@ -324,8 +326,8 @@ struct Walk<'t, 'a, 'r> {
 }
 
 /// What a tick gives: its value or why it has none, nothing where there is no expression (TICK-04), and its
-/// effects in their order, each with where it goes.
-pub(crate) type Given = (Option<Result<Value, Lack>>, Vec<(Goal, Effect)>);
+/// effects in their order, each with where it goes, and where each `send` would go that has no value to send.
+pub(crate) type Given = (Option<Result<Value, Lack>>, Vec<(Goal, Effect)>, Vec<Goal>);
 
 /// The value of `main` in one tick, that of the last of these expressions, and the effects; or the
 /// reason to stop. An island has effects only: no one reads its value, which may be a function. The program has
@@ -377,6 +379,7 @@ pub(crate) fn tick(
         drawn: BTreeMap::new(),
         read: BTreeMap::new(),
         acts: Vec::new(),
+        unsent: Vec::new(),
         sent: 0,
         steps: 0,
         elements: 0,
@@ -426,8 +429,9 @@ pub(crate) fn tick(
     });
     let value = value.transpose()?;
     let effects = effect::in_order(std::mem::take(&mut walk.acts));
+    let unsent = std::mem::take(&mut walk.unsent);
     walk.end();
-    Ok((value, effects))
+    Ok((value, effects, unsent))
 }
 
 /// The value of an expression of the top level that reads nothing, has no state and does not act:
@@ -440,7 +444,7 @@ pub(crate) fn alone(
     post: &mut Post,
 ) -> Result<Result<Value, Lack>, &'static str> {
     let (mut cells, mut turn) = (Cells::default(), Turn::of_show(post));
-    let (value, _) = tick(tree, scoped, typed, &[node], &mut cells, &mut turn)?;
+    let (value, ..) = tick(tree, scoped, typed, &[node], &mut cells, &mut turn)?;
     Ok(value.expect("it has one expression"))
 }
 

@@ -15,14 +15,17 @@ use std::time::{Duration, Instant};
 use crate::Value;
 use crate::command::{State, Told, in_part};
 use crate::dmx::{Levels, Protocol, Sender, Universe};
-use crate::keys::{Ears, Held, Keyboard};
-use crate::leaf::string_of;
+use crate::inlet::Ears;
+use crate::keys::{Held, Stroke};
+use crate::leaf::text_of;
 use crate::light::Falls;
 use crate::message::written;
 use crate::nodes::{ASKS, Nodes, Ports};
 use crate::osc::{self, Argument, Message};
 use crate::play::{Incoming, Peripheral, Sent};
+use crate::project::Project;
 use crate::serial::{Opening, Port};
+use crate::touch::{self, Fingers, Touched};
 
 /// How long the engine waits before it tries again to open a device.
 const AGAIN: Duration = Duration::from_secs(1);
@@ -53,7 +56,8 @@ pub(crate) struct Network {
     /// Who takes light as Art-Net, as long as a device of the program goes to whoever does.
     nodes: Option<Nodes>,
     ports: Ports,
-    ears: Ears,
+    ears: Ears<Stroke>,
+    skin: Ears<Touched>,
     /// The device and the address of the messages that no entry took or that did not go out; without one, a packet
     /// that was no message.
     missed: HashSet<(String, Option<String>)>,
@@ -116,6 +120,8 @@ enum Link {
     Opening(Opening),
     /// The keys that are held.
     Keys(Held),
+    /// The fingers on the picture.
+    Fingers(Fingers),
 }
 
 /// How a device is opened.
@@ -130,6 +136,8 @@ enum Plan {
     Serial(String, u32),
     /// What happens to the keys comes in from the window.
     Keys,
+    /// The fingers on the picture of the window come in, or only those on the picture of the output of this name.
+    Fingers(Option<String>),
 }
 
 /// To whom light goes.
@@ -196,6 +204,7 @@ impl Default for Network {
                 only: None,
             },
             ears: Ears::default(),
+            skin: Ears::default(),
             missed: HashSet::new(),
             gone: Vec::new(),
             light: Light::default(),
@@ -206,9 +215,10 @@ impl Default for Network {
 }
 
 impl Network {
-    /// Another program performs from now on, in a window with this keyboard or without one.
-    pub(crate) fn begins(&mut self, keyboard: Option<Keyboard>) {
-        self.ears = Ears::of(keyboard);
+    /// Another program performs from now on, in a window or without one.
+    pub(crate) fn begins(&mut self, project: &Project) {
+        self.ears = Ears::of(project.keyboard().map(|of| of.0.clone()));
+        self.skin = Ears::of(project.touch_screen().map(|of| of.0.clone()));
         self.missed.clear();
         self.gone.clear();
         self.performs = true;
@@ -221,6 +231,7 @@ impl Network {
     /// The program has performed. Its lamps shine on, and what becomes of them nobody hears.
     pub(crate) fn ends(&mut self) {
         self.ears = Ears::default();
+        self.skin = Ears::default();
         self.performs = false;
         self.untold.clear();
         let shines = |open: &Open| matches!(open.plan, Ok(Plan::Light(..)));
@@ -243,8 +254,8 @@ impl Network {
     /// unless it takes a while to open.
     pub(crate) fn opens(&mut self, devices: &[Peripheral]) -> Vec<Told> {
         // What a program does not say enough of it does not have to read as one that is missing (W-HINWEIS-23).
-        let has_keys = self.ears.are_there();
-        let planned = |of: &Peripheral| Plan::of(of, has_keys).filter(|_| of.is_set_up);
+        let is_in_a_window = [self.ears.are_there(), self.skin.are_there()];
+        let planned = |of: &Peripheral| Plan::of(of, is_in_a_window).filter(|_| of.is_set_up);
         let mut before = std::mem::take(&mut self.devices);
         let names = before.iter().map(|open| &open.of.name);
         let closed = names.filter(|&name| {
@@ -322,9 +333,11 @@ impl Network {
         let (mut incoming, mut told) = (Vec::new(), std::mem::take(&mut self.untold));
         self.gone.clear();
         told.extend(self.asks(now));
-        let mut links = self.devices.iter().map(|open| &open.link);
-        let has_a_keyboard = links.any(|link| matches!(link, Some(Link::Keys(_))));
+        let mut links = self.devices.iter().filter_map(|open| open.link.as_ref());
+        let has_a_keyboard = links.clone().any(|link| matches!(link, Link::Keys(_)));
         let strokes = self.ears.hear(has_a_keyboard);
+        let has_a_screen = links.any(|link| matches!(link, Link::Fingers(_)));
+        let touched = self.skin.hear(has_a_screen);
         for open in &mut self.devices {
             while let Some(state) = open.is_opened() {
                 told.extend(open.tells(state));
@@ -349,6 +362,10 @@ impl Network {
                 (Some(Link::Keys(held)), _) => {
                     let come = strokes.iter().flat_map(|stroke| held.hears(name, stroke));
                     Some(Ok((come.collect(), None)))
+                }
+                (Some(Link::Fingers(fingers)), Ok(Plan::Fingers(output))) => {
+                    let come = fingers.hear(name, output.as_deref(), &touched);
+                    Some(Ok((come, None)))
                 }
                 _ => None,
             };
@@ -605,7 +622,7 @@ impl Open {
     fn is_open(&self) -> bool {
         matches!(
             self.link,
-            Some(Link::Socket(_) | Link::Port(_) | Link::Keys(_))
+            Some(Link::Socket(_) | Link::Port(_) | Link::Keys(_) | Link::Fingers(_))
         )
     }
 
@@ -701,7 +718,10 @@ impl Drop for Open {
 
 impl Plan {
     /// How the engine opens a device, or why it cannot; none where it opens no device of the kind.
-    fn of(device: &Peripheral, has_keys: bool) -> Option<Result<Plan, String>> {
+    fn of(
+        device: &Peripheral,
+        [has_keys, has_a_screen]: [bool; 2],
+    ) -> Option<Result<Plan, String>> {
         let option = |word: &str| device.options.get(word).map(String::as_str);
         let number = |word: &str, from: u16, to: u16| {
             let text = option(word).unwrap_or_default();
@@ -716,27 +736,37 @@ impl Plan {
             })),
             "DmxOut" => Some(Plan::light(option, number)),
             "Serial" => Some(Plan::serial(option)),
-            "Keyboard" if has_keys => Some(match option(":device") {
-                None | Some(":default") => Ok(Plan::Keys),
-                Some(other) => Err(format!(
-                    ":device {other}: the window does not tell one keyboard from another"
-                )),
-            }),
-            "Keyboard" => Some(Err(format!(
-                "a Keyboard is there where the program performs in a window; here the line `{} :back` says that it is \
-                 there, and then lines say what it delivers",
-                device.name
-            ))),
-            "MidiOut" => Some(Err(
-                "the engine does not open a MidiOut itself: what the program sends to it goes nowhere".to_string(),
-            )),
+            "Keyboard" => {
+                let is_there = Plan::is_of_the_window(device, "keyboard", has_keys);
+                Some(is_there.map(|()| Plan::Keys))
+            }
+            "Touch" => {
+                let is_there = Plan::is_of_the_window(device, "touch screen", has_a_screen);
+                Some(is_there.map(|()| Plan::Fingers(touch::output(device))))
+            }
             // For the sensor of a `Tracker` it has nothing yet (TRACK-03 to TRACK-06).
-            "Gpio" | "MidiIn" | "Touch" | "Camera" | "Tracker" => Some(Err(format!(
+            "Gpio" | "Tracker" => Some(Err(format!(
                 "the engine does not open a {} itself: the line `{} :back` says that it is there, and then \
                  lines say what it delivers",
                 device.kind, device.name
             ))),
             _ => None,
+        }
+    }
+
+    /// Whether a device is there that belongs to the window, which has one of the kind or none.
+    fn is_of_the_window(device: &Peripheral, what: &str, is_there: bool) -> Result<(), String> {
+        let named = device.options.get(":device").map(String::as_str);
+        match named.filter(|named| *named != ":default") {
+            _ if !is_there => Err(format!(
+                "a {} is there where the program performs in a window; here the line `{} :back` says that it is there, \
+                 and then lines say what it delivers",
+                device.kind, device.name
+            )),
+            None => Ok(()),
+            Some(other) => Err(format!(
+                ":device {other}: the window does not tell one {what} from another"
+            )),
         }
     }
 
@@ -768,13 +798,12 @@ impl Plan {
 
     fn serial<'o>(option: impl Fn(&str) -> Option<&'o str>) -> Result<Plan, String> {
         let written = option(":device").unwrap_or_default();
-        if !written.starts_with('"') {
-            return Err(format!(":device {written} is no name of a serial port"));
-        }
+        let port = text_of(written)
+            .ok_or_else(|| format!(":device {written} is no name of a serial port"))?;
         let baud = option(":baud").unwrap_or_default();
         let rate = baud.parse().ok().filter(|&baud| baud > 0);
         let rate = rate.ok_or_else(|| format!(":baud {baud} is no number of bits a second"))?;
-        Ok(Plan::Serial(string_of(written), rate))
+        Ok(Plan::Serial(port, rate))
     }
 
     /// What it is open through. The devices that send to whoever answers share one, on which the answers come in.
@@ -787,6 +816,7 @@ impl Plan {
             }
             Plan::Serial(name, baud) => return Ok(Link::Opening(Opening::begin(name, *baud))),
             Plan::Keys => return Ok(Link::Keys(Held::default())),
+            Plan::Fingers(_) => return Ok(Link::Fingers(Fingers::default())),
             Plan::Light(_, To::Answering(..)) => {
                 let nodes = match nodes {
                     Some(nodes) => nodes,
@@ -813,6 +843,8 @@ impl Plan {
             Plan::Osc(port) => format!("OSC on port {port}"),
             Plan::Messages(to) => format!("OSC to {to}"),
             Plan::Keys => "the keyboard of the window".to_string(),
+            Plan::Fingers(None) => "the picture of the window".to_string(),
+            Plan::Fingers(Some(output)) => format!("the picture of {output} in the window"),
             Plan::Serial(name, baud) => format!("the serial port {name} at {baud} baud"),
             Plan::Light(universe, To::This(to)) => format!("{universe} to {}", to.ip()),
             Plan::Light(universe, To::Answering(to, problems)) => match to.as_deref() {
@@ -832,8 +864,7 @@ impl Plan {
 
 /// The address behind `:address`: four numbers, and no name that a server would have to be asked for.
 fn address(written: &str) -> Result<Ipv4Addr, String> {
-    let is_a_text = written.starts_with('"');
-    let address = is_a_text.then(|| string_of(written).parse().ok()).flatten();
+    let address = text_of(written).and_then(|text| text.parse().ok());
     address.ok_or_else(|| format!(r#"{written} is no address such as "10.0.0.7""#))
 }
 
@@ -895,6 +926,7 @@ mod tests {
     use std::net::SocketAddr;
 
     use super::*;
+    use crate::project::File;
 
     fn light(more: &[(&str, &str)]) -> Peripheral {
         let options = [&[(":universe", "1")], more].concat();
@@ -948,7 +980,7 @@ mod tests {
     /// than one.
     #[test]
     fn light_says_how_it_goes_out_and_to_whom() {
-        let plan = |more: &[(&str, &str)]| match Plan::of(&light(more), false).unwrap() {
+        let plan = |more: &[(&str, &str)]| match Plan::of(&light(more), [false; 2]).unwrap() {
             Ok(Plan::Light(universe, to)) => Ok((universe.to_string(), to)),
             Ok(_) => panic!("light goes out as light"),
             Err(why) => Err(why),
@@ -982,7 +1014,11 @@ mod tests {
             },
             ..Network::default()
         };
-        network.begins(None);
+        let file = File {
+            name: "a.fuga".to_string(),
+            text: String::new(),
+        };
+        network.begins(&Project::new(file, Vec::new()).unwrap());
         let told = network.opens(&[light(&[(":protocol", ":art-net")])]);
         assert!(matches!(
             &told[..],

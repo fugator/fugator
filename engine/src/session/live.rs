@@ -3,13 +3,13 @@
 
 use std::ops::ControlFlow;
 
-use super::{Given, Out, Running, Session, Told, Version};
+use super::{Given, Out, Running, Session, Ticked, Told, Version};
 use crate::device::{self, Declaration, Ports, Shows};
 use crate::dmx::Levels;
 use crate::island::Clock;
 use crate::kernel::By;
 use crate::medium::Look;
-use crate::play::{self, Change, Host, Incoming, Peripheral, Sent, Unreadable};
+use crate::play::{self, Change, Computed, Host, Incoming, Peripheral, Sent, Unreadable};
 use crate::scope::{Declared, Role};
 use crate::source::Show;
 use crate::{Finding, Outcome, Stopped};
@@ -139,6 +139,7 @@ pub(crate) fn play<'v>(
                 Incoming::Message(name, _)
                 | Incoming::Words(name, _)
                 | Incoming::Says(name, _)
+                | Incoming::Picture(name, _)
                 | Incoming::Held(name, _) => is_opened_anew(name),
                 Incoming::Line(_) | Incoming::Clock(_) => false,
             };
@@ -201,11 +202,16 @@ pub(crate) fn play<'v>(
         }
         let lights = session.lights(&version, end - 1);
         host.shines(session.lights.falls(), &lights);
-        let Out { told, heard } = out.unwrap_or_default();
+        let Out {
+            told,
+            ticked,
+            heard,
+        } = out.unwrap_or_default();
         for (output, tick) in heard {
             host.sounds(&output, tick);
         }
         host.sends(version.sent(told));
+        host.computes(version.computed(ticked));
         if waiting.is_none()
             && let Some(new) = host.changes()
         {
@@ -293,18 +299,40 @@ impl Version<'_> {
 
     /// What was sent to devices that take messages, each with the name of its device.
     fn sent(&self, told: Vec<Told>) -> Vec<Sent> {
-        let outside = &self.scoped.outside;
-        let sent = told.into_iter().filter_map(|(sink, at, message)| {
-            let Shows::Messages(device) = outside.sinks[sink].shows else {
-                return None;
-            };
+        let sent = told.into_iter().filter_map(|of| {
             Some(Sent {
-                device: outside.sources.devices[device].name.clone(),
-                at: play::lasts(at),
-                message,
+                device: self.takes_messages(of.sink)?.to_string(),
+                island: of.island,
+                at: play::lasts(of.leaves),
+                message: of.message,
             })
         });
         sent.collect()
+    }
+
+    /// The ticks of the islands, each with the names of the devices for which a value was missing.
+    fn computed(&self, ticked: Vec<Ticked>) -> Vec<Computed> {
+        let computed = ticked.into_iter().map(|of| {
+            let lacks = of
+                .lacks
+                .iter()
+                .filter_map(|&sink| self.takes_messages(sink));
+            Computed {
+                lacks: lacks.map(str::to_string).collect(),
+                island: of.island,
+            }
+        });
+        computed.collect()
+    }
+
+    /// The name of the device that takes the messages of this one of [`Outside::sinks`](crate::port::Outside); none
+    /// where it takes something else.
+    fn takes_messages(&self, sink: usize) -> Option<&str> {
+        let outside = &self.scoped.outside;
+        match outside.sinks[sink].shows {
+            Shows::Messages(device) => Some(&outside.sources.devices[device].name),
+            _ => None,
+        }
     }
 
     /// The devices, each with its number, of two with one name the first.

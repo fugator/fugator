@@ -1,16 +1,17 @@
 # engine/media
 
 The part of the engine that reads the pictures, films and sounds of a program that plays, that plays its sound
-(`87-files`) and that listens at a microphone (`86-devices`). It is the only one that depends on the crates image, moxcms, rust_h264, symphonia and cpal
-([ADR-0160](../../docs/decisions/ADR-0160.md)), and a workspace of its own with its own `Cargo.lock`, so the
-engine in the folder above builds and runs without a crate from outside.
+(`87-files`), and that opens its microphones, instruments for MIDI and cameras (`86-devices`). It is the only one that
+depends on the crates image, moxcms, rust_h264, symphonia and cpal ([ADR-0160](../../docs/decisions/ADR-0160.md)) and on
+midir and nokhwa ([ADR-0173](../../docs/decisions/ADR-0173.md)), and a workspace of its own with its own `Cargo.lock`, so
+the engine in the folder above builds and runs without a crate from outside.
 
-What a program computes, the engine alone says. It asks this part for what stands in a file and gives it the
-voices of each tick (`fugator::media`, `fugator::medium::Inside`), and nothing here changes a value, but which
-picture of a film stands until the next one is unpacked (FILE-06).
+What a program computes, the engine alone says. It asks this part for what stands in a file or comes from a device and
+gives it the voices and messages of each tick (`fugator::media`, `fugator::medium::Inside`), and nothing here changes a
+value, but which picture of a film stands until the next one is unpacked (FILE-06).
 
 ```
-Cargo.toml          the five crates; no other one without a decision (ADR-0059 sentence 2)
+Cargo.toml          the seven crates; no other one without a decision (ADR-0059 sentence 2)
 src/lib.rs          Files: what the engine and the window are given, and what is done where a crate breaks off
 src/main.rs         the command fugator-media
 src/still.rs        a picture out of a file, upright (FILE-39)
@@ -27,6 +28,9 @@ src/mixer.rs        voices as samples for a device
 src/device.rs       the devices for sound of this computer
 src/speaker.rs      its outputs
 src/microphone.rs   its microphones, and what else gives sound to it
+src/midi.rs         its instruments for MIDI, and what it plays on them
+src/camera.rs       its cameras: which way each delivers, and its pictures on the raster of the program
+src/held.rs         a device that stays on the thread that has opened it
 tests/media/        what it reads, as the engine asks for it; tests/files/ holds small files, and says how
                     they were made
 ../deny.toml        the licences a crate may carry (ADR-0083)
@@ -42,7 +46,8 @@ say which are missing or cannot be read, and only `play` shows and plays them. I
 cargo run --release --locked -- play ../show.fuga --size 1280x720
 ```
 
-builds and starts it. On Linux that needs the library ALSA of the system (`libasound2-dev` on Debian and Ubuntu).
+builds and starts it. On Linux that needs the library ALSA of the system and, for the cameras, libclang (`libasound2-dev`
+and `libclang-dev` on Debian and Ubuntu).
 It computes on the CPU, and it has no window: `--pictures` writes what the program shows, so far only rasters of
 `Float`. [../window/](../window/README.md) has this part, too, and the GPU beside it.
 
@@ -119,13 +124,40 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
   nothing has come for three seconds, not even silence, is gone, also where the system does not say so (#823).
 - What an island in the clock of samples gives to an `AudioOut`, no one plays yet: only voices of `audio`.
 
+## Instruments and cameras
+
+- **MIDI.** A `:device` is the name that the system gives the instrument, whole; where it finds none of this one, `play`
+  says which there are (#912). Linux writes the name of the box and that of its port with a `:` between, and
+  numbers behind both that change when it is plugged in again: there the name counts without the numbers, and also that
+  of the box alone. A thread looks once a second what has come and gone. The engine does not hear its own `MidiOut`, but
+  another program that gives notes counts as an instrument.
+- With Windows a device for MIDI belongs to one program, and in it to one declaration: a second one is told that it cannot
+  be opened. On macOS an instrument that is plugged in while the program plays may stay unseen until the next start.
+- **A camera.** A `:device` is its name, whole; of several with this name, or without a `:device`, the first that can be
+  opened counts, in the order of the system. A camera delivers in some ways, each with a size, a rate and a format. The
+  one that is taken has pictures at least as large as `:size` if there is one, then as many in a second as `:fps` says, or
+  30, then as few texels as possible. So `:fps` is a wish: `play` says which size and rate it has become.
+- Its pictures come in YUYV, NV12 or as JPEG (MJPEG); a camera that has none of these, such as one with H.264 alone, is
+  gone, and `play` says why. Their numbers count as those of a film with the differences of BT.601 and the primaries of
+  sRGB, as a camera for a computer has them where it says nothing (#912). What a system says otherwise is not read.
+- One thread takes the pictures and another one lays the newest on the raster, so that none waits for one before it. For
+  one of 1920 x 1080 texels that took 30 to 50 ms on four processors that had other work as well; a camera that is faster
+  than that has pictures left out.
+- A camera that delivers nothing for five seconds counts as gone, and so does one that says so. It is opened again as soon
+  as it is there. On macOS one that is pulled out stays open until the program ends, and a second one of its name is then
+  not found.
+- **macOS asks a person** whether a program may see. From a terminal the terminal has that permission; whoever makes an
+  app of the engine needs `NSCameraUsageDescription` in its `Info.plist`. Until someone has said yes, the camera is gone,
+  and `play` says that.
+
 ## What is checked
 
 `tests/files/README.md` says what the small files of the tests hold: pictures and tones that are known, so the
 tests compare numbers. The mixer is tested at a device that is only computed, with ticks that come late or not at
 all and with a clock that runs faster or slower. Beyond that, films, pictures and sounds in all these formats were
 compared with what FFmpeg 6.1 gives: H.264 differs by at most 1 of 255 before the light is computed, HAP by at most
-3, a sound by less than a hundred-thousandth, and a WAV or FLAC not at all. No test here hears a real device.
+3, a sound by less than a hundred-thousandth, and a WAV or FLAC not at all. No test here hears a real device, sees with
+a camera or plays an instrument: what comes from them is made by the test, and nobody has tried real ones yet.
 
 ```
 cargo fmt --check

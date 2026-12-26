@@ -1,0 +1,257 @@
+//! The devices for MIDI: what is played on the instruments comes in, and what a program sends goes to the synthesizer.
+
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use fugator::command::State;
+use fugator::media::Midi;
+
+use super::{Next, Room, heard, is_as_recorded, states, values};
+
+const NOTE_ON: u8 = 0x90;
+const NOTE_OFF: u8 = 0x80;
+const CONTROL: u8 = 0xB0;
+
+/// Counts the notes that are held, and says which control was turned last.
+const HELD: &str = "(MidiIn tasten)\n\
+    (defisland klang :tick 60 :out [(offen Int :init 0)]\n\
+      (let [offen (fold (prev offen 0) (port tasten notes)\n\
+                (fn [n e] (match e ((NoteOn _ _) (+ n 1)) ((NoteOff _) (- n 1)))))]\n\
+        (send offen -> offen)))\n\
+    [(port klang offen) (count (port tasten controls))]";
+
+/// DEVICE-23 to DEVICE-25: what is played there comes in, a note of strength 0 as one that ends, and strengths and values as
+/// parts of the largest. What else an instrument sends does not come in.
+#[test]
+fn what_is_played_comes_in() {
+    let room = Room::default();
+    let told = room.performed(HELD, |ticks, _| {
+        match ticks {
+            5 => {
+                room.plays(0, [NOTE_ON | 2, 60, 127]);
+                room.plays(0, [NOTE_ON | 2, 64, 1]);
+                room.plays(1, [CONTROL, 7, 0]);
+            }
+            10 => {
+                room.plays(0, [NOTE_ON | 2, 60, 0]);
+                room.plays(0, [NOTE_OFF | 2, 64, 90]);
+                // A key that is held harder, a wheel, and a number that MIDI does not have.
+                room.plays(0, [0xA0, 60, 1]);
+                room.plays(0, [0xE0, 60, 1]);
+                room.plays(0, [NOTE_ON, 128, 1]);
+            }
+            20 => return Next::Ends,
+            _ => {}
+        }
+        Next::Plays
+    });
+    assert_eq!(*room.asked.lock().unwrap(), [None]);
+    assert!(matches!(states(&told, "tasten")[..], [State::Open(says)] if says == "the room"));
+    let part = 1.0_f32 / 127.0;
+    let is = [
+        "tasten notes (NoteOn 60 1.0)".to_string(),
+        format!("tasten notes (NoteOn 64 {part})"),
+        "tasten controls (ControlChange :number 7 :value 0.0)".to_string(),
+        "tasten notes (NoteOff 60)".to_string(),
+        "tasten notes (NoteOff 64)".to_string(),
+    ];
+    assert_eq!(heard(&told), is);
+    // As many are held in the end as before.
+    assert_eq!(values(&told).first(), values(&told).last());
+    is_as_recorded(HELD, &told);
+}
+
+/// DEVICE-23: with a `:channel` only that one is heard, and with a `:device` only that instrument is asked for.
+#[test]
+fn only_what_is_named_is_heard() {
+    let room = Room::default();
+    let text = HELD.replace("tasten)\n", "tasten :device \"K3\" :channel 3)\n");
+    let told = room.performed(&text, |ticks, _| {
+        if ticks == 5 {
+            for channel in 0..16 {
+                room.plays(0, [NOTE_ON | channel, 60 + channel, 127]);
+            }
+        }
+        if ticks == 10 { Next::Ends } else { Next::Plays }
+    });
+    assert_eq!(*room.asked.lock().unwrap(), [Some("K3".to_string())]);
+    assert_eq!(heard(&told), ["tasten notes (NoteOn 62 1.0)"]);
+    is_as_recorded(&text, &told);
+}
+
+/// DEVICE-26, DEVICE-42: what was held on an instrument that is gone is held no more, also while another one is still
+/// there.
+#[test]
+fn what_is_gone_holds_no_note() {
+    let room = Room::default();
+    let told = room.performed(HELD, |ticks, told| {
+        let is_gone = states(told, "tasten").len() > 1;
+        match ticks {
+            5 => {
+                room.plays(0, [NOTE_ON, 60, 127]);
+                room.plays(1, [NOTE_ON, 60, 127]);
+                room.plays(0, [NOTE_ON | 1, 72, 127]);
+            }
+            10 => room.played.lock().unwrap().push(Midi::Gone { from: 0 }),
+            20 => {
+                assert_ne!(values(told).first(), values(told).last());
+                room.is_empty.store(true, Ordering::Relaxed);
+                *room.problem.lock().unwrap() = Some("pulled out".to_string());
+            }
+            _ if ticks > 30 && is_gone => return Next::Ends,
+            _ => {}
+        }
+        Next::Plays
+    });
+    let ends = heard(&told).into_iter().filter(|of| of.contains("NoteOff"));
+    assert_eq!(
+        ends.collect::<Vec<_>>(),
+        [
+            "tasten notes (NoteOff 60)",
+            "tasten notes (NoteOff 72)",
+            "tasten notes (NoteOff 60)"
+        ]
+    );
+    assert_eq!(heard(&told).last(), Some(&"tasten :gone"));
+    assert!(matches!(
+        states(&told, "tasten")[..],
+        [State::Open(_), State::Gone(then), ..] if then == "pulled out"
+    ));
+    // As many are held in the end as before.
+    assert_eq!(values(&told).first(), values(&told).last());
+    is_as_recorded(HELD, &told);
+}
+
+/// DEVICE-92, DEVICE-93, MIDI-01: what is sent goes out in its order on the channel of the declaration, with
+/// strengths between 0 and 127, and what MIDI does not have does not. When the program ends, no note goes on.
+#[test]
+fn what_is_sent_goes_out() {
+    let text = "(MidiOut synth :device \"K3\" :channel 16)\n\
+        (let [n (+ (prev n 0) 1)] (every-when (= n 1) (do\n\
+          (send (NoteOn 60 1.0) -> synth)\n\
+          (send (NoteOn 61 0.000001) -> synth)\n\
+          (send (NoteOn 62 7.5) -> synth)\n\
+          (send (NoteOn 128 1.0) -> synth)\n\
+          (send (NoteOn -1 1.0) -> synth)\n\
+          (send (NoteOff 60) -> synth)\n\
+          (send (ControlChange :number 7 :value 0.5) -> synth))))";
+    let room = Room::default();
+    let told = room.performed(text, |ticks, _| match ticks {
+        20 => Next::Ends,
+        _ => Next::Plays,
+    });
+    assert_eq!(*room.asked.lock().unwrap(), [Some("K3".to_string())]);
+    assert!(matches!(states(&told, "synth")[..], [State::Open(_)]));
+    let (on, off) = (NOTE_ON | 15, NOTE_OFF | 15);
+    let sent = [
+        [on, 60, 127],
+        // It is hardly to be heard, but a note of strength 0 is one that ends.
+        [on, 61, 1],
+        [on, 62, 127],
+        [off, 60, 0],
+        [CONTROL | 15, 7, 64],
+        // These were still held.
+        [off, 61, 0],
+        [off, 62, 0],
+    ];
+    assert_eq!(room.sent(), sent);
+}
+
+/// How long the first note was held that the synthesizer got.
+fn lasted(room: &Room) -> Option<Duration> {
+    let sent = room.sent.lock().unwrap();
+    let begins = sent.iter().find(|of| of.1[0] == NOTE_ON)?;
+    let ends = sent
+        .iter()
+        .find(|of| of.1[0] == NOTE_OFF && of.1[1] == begins.1[1])?;
+    Some(ends.0 - begins.0)
+}
+
+/// How far the end of a note may be from the second for which it goes on, on a computer that does other things too.
+const ABOUT: Duration = Duration::from_millis(400);
+
+fn is_a_second(lasted: Duration) -> bool {
+    lasted.abs_diff(Duration::from_secs(1)) < ABOUT
+}
+
+/// FALLBACK-13: a note ends a second after the last tick in which its island had a value for the device.
+#[test]
+fn a_note_ends_where_a_value_is_missing() {
+    let text = "(MidiOut synth :device \"K3\")\n\
+        (let [n (+ (prev n 0) 1)]\n\
+          (send (if (= n 1) (NoteOn 60 0.5) (raise \"kaputt\")) -> synth))\n\
+        0";
+    let room = Room::default();
+    let told = room.performed(text, |ticks, _| {
+        let is_over = lasted(&room).is_some() && ticks > 150;
+        if is_over { Next::Ends } else { Next::Plays }
+    });
+    assert!(is_a_second(lasted(&room).unwrap()), "{:?}", room.sent);
+    // It ends once.
+    assert_eq!(room.sent().len(), 2);
+    assert!(values(&told).len() > 150);
+}
+
+/// FALLBACK-13: one that sends nothing, as there is nothing to play, holds its note.
+#[test]
+fn a_long_note_goes_on() {
+    let text = "(MidiOut synth :device \"K3\")\n\
+        (defisland lied :tick 60\n\
+          (let [n (+ (prev n 0) 1)] (every-when (= n 1) (send (NoteOn 60 0.5) -> synth))))\n\
+        0";
+    let room = Room::default();
+    room.performed(text, |ticks, _| match ticks {
+        120 => {
+            assert_eq!(lasted(&room), None);
+            Next::Ends
+        }
+        _ => Next::Plays,
+    });
+    assert!(lasted(&room).unwrap() > Duration::from_secs(1));
+}
+
+/// FALLBACK-13: where another version has the island no more, or it computes too seldom, its note ends.
+#[test]
+fn a_note_ends_where_its_island_does_not_compute() {
+    let text = "(MidiOut synth :device \"K3\")\n\
+        (defisland lied :tick 60\n\
+          (let [n (+ (prev n 0) 1)] (every-when (= n 1) (send (NoteOn 60 0.5) -> synth))))\n\
+        0";
+    let without = "(MidiOut synth :device \"K3\")\n0";
+    let room = Room::default();
+    room.performed(text, |ticks, _| match ticks {
+        10 => Next::Swaps(without.to_string()),
+        _ if lasted(&room).is_some() => Next::Ends,
+        _ => Next::Plays,
+    });
+    assert_eq!(room.asked.lock().unwrap().len(), 1);
+    let lasted = lasted(&room).unwrap();
+    assert!(
+        is_a_second(lasted - Duration::from_millis(200)),
+        "{lasted:?}"
+    );
+}
+
+/// DEVICE-75: what is sent to one that is not there is lost, and it is looked for until it is there.
+#[test]
+fn one_that_is_not_there_gets_nothing() {
+    let text = "(MidiOut synth :device \"K3\")\n\
+        (let [n (+ (prev n 0) 1)] (send (ControlChange :number 7 :value (/ (float n) 127.0)) -> synth))";
+    let room = Room::default();
+    room.is_empty.store(true, Ordering::Relaxed);
+    let told = room.performed(text, |ticks, told| {
+        if ticks == 30 {
+            assert!(matches!(states(told, "synth")[..], [State::Gone(_)]));
+            assert_eq!(room.sent(), [[0; 3]; 0]);
+            room.is_empty.store(false, Ordering::Relaxed);
+        }
+        let is_open = matches!(states(told, "synth").last(), Some(State::Open(_)));
+        if is_open && !room.sent().is_empty() {
+            return Next::Ends;
+        }
+        Next::Plays
+    });
+    assert!(values(&told).len() > 30);
+    // The first one that went out is from a tick after those that were lost.
+    assert!(room.sent()[0][2] > 30, "{:?}", room.sent());
+}

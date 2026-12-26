@@ -109,6 +109,10 @@ impl Declared {
                     && channels.len() == Vector::COLOR.count
                     && channels.all(|channel| matches!(channel, Texels::Float(_)))
             }
+            // It stands for a raster of colours.
+            (Declared::Raster(Dimensions::Two, of), Value::Medium(picture)) => {
+                **of == Declared::Vector(Vector::COLOR) && picture.is_seen()
+            }
             (Declared::List(of), Value::List(values)) => values
                 .iter()
                 .all(|value| of.has_the_value(value, types, at_a_port)),
@@ -344,6 +348,7 @@ const _: () = assert!(NUMBERS_IN_A_VALUE * size_of::<f32>() <= size_of::<Value>(
 pub(crate) fn load(value: &Value) -> usize {
     match value {
         Value::Raster { texels, .. } => 1 + room(texels),
+        Value::Medium(picture) => 1 + picture.numbers().div_ceil(NUMBERS_IN_A_VALUE),
         _ => size(value),
     }
 }

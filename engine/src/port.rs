@@ -33,7 +33,7 @@ use crate::scope::{Declared, Scoped, Spelled, Status};
 use crate::source::Sources;
 use crate::stored::{Declarations, SHAPES, Store};
 use crate::time;
-use crate::{Events, Texels, Value};
+use crate::{Events, Value};
 
 /// The reason to stop at an `:offset` of more samples than the engine counts.
 const FAR: &str = "later events than the engine counts";
@@ -254,6 +254,12 @@ pub(crate) struct Outside {
 }
 
 impl Outside {
+    /// Whether the program declares a `MidiOut`.
+    pub(crate) fn has_instruments(&self) -> bool {
+        let mut devices = self.sources.devices.iter();
+        devices.any(|of| of.kind.ports == device::Ports::Midi)
+    }
+
     /// The output `port` of `source`; of two islands with one name the first is meant (ISLAND-16).
     pub(crate) fn output(&self, source: &str, port: &str) -> Option<usize> {
         let key = (source.to_string(), port.to_string());
@@ -573,17 +579,26 @@ impl Post {
         Ok(())
     }
 
-    /// The texels of the picture that this message has brought to an output.
-    fn texels_of(&self, output: usize, number: u64, texels: &Texels) -> Rc<Data> {
+    /// The picture that this message has brought to an output, if it is one.
+    fn picture_of(&self, output: usize, letter: &Letter) -> Option<Raster> {
+        let size = match &letter.value {
+            Value::Raster { size, .. } => Extent::of(size),
+            Value::Medium(picture) if picture.is_seen() => Extent::of(&picture.size()),
+            _ => return None,
+        };
         let mut last = self.texels.borrow_mut();
-        match last.get(&output) {
-            Some((of, texels)) if *of == number => Rc::clone(texels),
-            _ => {
-                let texels = Rc::new(Data::of_texels(texels));
-                last.insert(output, (number, Rc::clone(&texels)));
-                texels
-            }
+        if let Some((of, texels)) = last.get(&output)
+            && *of == letter.number
+        {
+            return Some(Raster::new(size, Rc::clone(texels)));
         }
+        let texels = match &letter.value {
+            Value::Raster { texels, .. } => Rc::new(Data::of_texels(texels)),
+            Value::Medium(picture) => picture.texels()?,
+            _ => return None,
+        };
+        last.insert(output, (letter.number, Rc::clone(&texels)));
+        Some(Raster::new(size, texels))
     }
 
     /// Whether a device is there when the program begins.
@@ -1058,14 +1073,13 @@ impl Turn<'_> {
             if !is_seen {
                 return Err(TYPE_AT_A_PORT);
             }
-            return Ok(Some(match (last, value) {
-                (Some(last), Value::Raster { size, texels }) => {
-                    let texels = self.post.texels_of(output, letters[last].number, texels);
-                    let raster = Raster::new(Extent::of(size), texels);
+            let picture = last.and_then(|last| self.post.picture_of(output, &letters[last]));
+            return Ok(Some(match picture {
+                Some(raster) => {
                     let rasters = Data::Raster(vec![raster; active.len()]);
                     Column::new(rasters, active.to_vec())
                 }
-                _ => Column::of(value, active, &scoped.types),
+                None => Column::of(value, active, &scoped.types),
             }));
         }
         // ISLAND-33: on the sample clock the events of a port come a block later, or as many

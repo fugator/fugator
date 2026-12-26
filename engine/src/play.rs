@@ -26,12 +26,13 @@ use std::time::Duration;
 
 use crate::civil::Setting;
 use crate::content::reading::{Fails, value_in_file};
+use crate::device::PICTURE;
 use crate::dmx::Levels;
 use crate::island::{Clock, SECOND};
 use crate::kernel::{By, Device};
 pub use crate::light::Falls;
 use crate::media::Played;
-use crate::medium::Medium;
+use crate::medium::{Medium, Placed};
 use crate::message::Heard;
 use crate::mode::Mode;
 use crate::osc::Message;
@@ -91,19 +92,30 @@ pub enum Incoming {
     Words(String, String),
     /// What the device of this name says, as a line of a script has it behind the name.
     Says(String, String),
-    /// These keys are held at the `Keyboard` of this name (DEVICE-28).
-    Held(String, Vec<String>),
+    /// This is held at the device of this name (DEVICE-28, DEVICE-32).
+    Held(String, Holds),
     /// The device of this name has gone (DEVICE-52).
     Gone(String),
     /// It has come back.
     Back(String),
     /// A line that sets the wall clock as the computer has it.
     Clock(String),
+    /// The camera of this name has delivered this picture, which is as large as the program says (DEVICE-35).
+    Picture(String, Arc<Placed>),
     /// Something new stands in the file of the `File` of this name.
     File(String, Contents),
     /// This stands from now on in the picture, the film, the sound or the folder of this name; none where no one can
     /// read what stands there now.
     Medium(String, Option<Medium>),
+}
+
+/// What is held at a device.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Holds {
+    /// The names of the keys, at a `Keyboard`.
+    Keys(Vec<String>),
+    /// The fingers on the picture, at a `Touch`: each with its `id`, and where it is.
+    Fingers(Vec<(i64, [f32; 2])>),
 }
 
 /// What stands in the file of a source, as the host has read it.
@@ -133,9 +145,20 @@ pub struct Unreadable {
 pub struct Sent {
     /// The name of the device.
     pub device: String,
+    /// The name of the island that sends it.
+    pub island: String,
     /// How long after the begin of the run the tick begins that sends it.
     pub at: Duration,
     pub message: Value,
+}
+
+/// A tick of an island in a program with a `MidiOut`: where one that sends to it computes no more, or lacks a value for
+/// it, the notes there are to end (FALLBACK-13).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Computed {
+    pub island: String,
+    /// The names of the devices to which it has a `send` without a value in this tick.
+    pub lacks: Vec<String>,
 }
 
 /// A device that the program declares.
@@ -229,6 +252,9 @@ pub trait Host {
     /// What the program has sent to devices that take messages, in its order, after each tick of `show`.
     fn sends(&mut self, _sent: Vec<Sent>) {}
 
+    /// The ticks that the islands of a program with a `MidiOut` have computed, after each tick of `show`.
+    fn computes(&mut self, _ticks: Vec<Computed>) {}
+
     /// Another version of the program, if there is one. It is asked for behind the ticks that begin with
     /// one of `show`, so that the version is read and checked in what is left until the next; and not
     /// while one waits for its tick.
@@ -318,13 +344,17 @@ pub fn play(
         let (name, says) = match incoming {
             Incoming::Line(line) | Incoming::Clock(line) => return one(line.clone()),
             Incoming::Says(name, says) => return one(format!("{name} {says}")),
-            Incoming::Held(name, keys) => return one(message::held(version, name, keys)),
+            Incoming::Held(name, holds) => return one(message::held(version, name, holds)),
             Incoming::Gone(name) => return one(format!("{name} :gone")),
             Incoming::Back(name) => return one(format!("{name} :back")),
             Incoming::Message(name, message) => (name, Ok(message)),
             Incoming::Words(name, line) => (name, Err(line)),
             Incoming::File(name, contents) => {
                 let judged = stands(version, size, show, k, (name, contents));
+                return judged.unwrap_or(Judged::PassesBy);
+            }
+            Incoming::Picture(name, picture) => {
+                let judged = sees(version, show, k, (name, picture));
                 return judged.unwrap_or(Judged::PassesBy);
             }
             Incoming::Medium(name, medium) => {
@@ -540,6 +570,30 @@ fn shows(
     let happens = Happens::stands(k, number, content, value);
     let judged = show.take(happens, &version.scoped, &version.checked);
     Some(Judged::Lines(vec![(format!("{name} {says}"), judged)]))
+}
+
+/// What comes of a picture that a camera has delivered, with a line that lets one come there; none where the program has
+/// no camera of this name. No line says what stands in the picture, so that of the recording is transparent.
+fn sees(
+    version: &Version<'_>,
+    show: &mut Show,
+    k: u64,
+    (name, picture): (&str, &Arc<Placed>),
+) -> Option<Judged> {
+    let mut devices = version.scoped.outside.sources.devices.iter();
+    let number = devices.position(|of| of.name == name)?;
+    let output = version.scoped.outside.sources.devices[number].brings(PICTURE)?;
+    let line = message::seen(version, name, picture.size());
+    let judged = line.and_then(|line| {
+        let value = Value::Medium(Arc::new(Medium::seen(Arc::clone(picture))));
+        let happens = Happens::delivered(k, number, output, value);
+        show.take(happens, &version.scoped, &version.checked)?;
+        Ok(line)
+    });
+    Some(Judged::Lines(vec![match judged {
+        Ok(line) => (line, Ok(())),
+        Err(reason) => (format!("{name} {PICTURE}"), Err(reason)),
+    }]))
 }
 
 /// What has come in as a line of a script, for this tick of `show`; none where it is more than one

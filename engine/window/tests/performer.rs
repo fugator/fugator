@@ -17,6 +17,7 @@ use fugator::lighting::Lighting;
 use fugator::media::Media;
 use fugator::mode::Mode;
 use fugator::picture::Picture;
+use fugator::touch::{Place, Touched};
 use fugator::{Outcome, Program, Recording, run};
 use fugator_media::Files;
 use fugator_window::performer::{Call, Latest, News, Parts, Performer};
@@ -459,6 +460,38 @@ fn the_keys_of_the_window_are_for_a_keyboard() {
         assert!(begun.elapsed() < PATIENCE);
         std::thread::sleep(Duration::from_millis(1));
     }
+    performance.closed();
+}
+
+/// DEVICE-32: the program hears the fingers on the picture of the output that the window shows, as long as it has a
+/// `Touch`.
+#[test]
+fn the_fingers_on_the_picture_are_for_a_touch() {
+    let down = |output: String| Touched::Down {
+        finger: 1,
+        output,
+        at: Place {
+            at: [1.0, 1.0],
+            size: [2, 2],
+        },
+    };
+    let program = format!("(Touch t)\n{PHOTO}");
+    let parts = Parts {
+        media: Some(files),
+        ..Parts::default()
+    };
+    let mut performance = Performance::in_mode(Mode::Develop, "finger", &program, true, parts);
+    performance.until(|_, latest| latest.is_some_and(|of| of.sees.is_some()));
+    let output = performance.performer.output().unwrap();
+    // Whether a program hears it shows only after its first tick of `show`.
+    while !performance.performer.is_touched(down(output.clone())) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let is_pressed = |of: &News| match of {
+        News::Told(Told::Heard { line, .. }) => line.starts_with("t pressed"),
+        _ => false,
+    };
+    performance.until(|news, _| news.iter().any(is_pressed));
     performance.closed();
 }
 

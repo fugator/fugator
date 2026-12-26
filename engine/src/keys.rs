@@ -1,15 +1,11 @@
 //! The keyboard, as far as whoever has a window hears it: what happens to its keys comes in here, and each `Keyboard`
 //! of the program that performs delivers it (DEVICE-28 to DEVICE-31).
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-
 use crate::Value;
-use crate::play::Incoming;
+use crate::inlet::Inlet;
+use crate::play::{Holds, Incoming};
 use crate::shown::shown_value;
 use crate::unicode::normal::composed;
-
-/// How many strokes wait at most for a program that takes none; behind them no more keys go down.
-const WAITING: usize = 1000;
 
 /// What happens to a key.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,73 +29,14 @@ pub enum Stroke {
 
 /// The keyboard of a window. Whoever has the window says here what happens to its keys, and a project that has it
 /// ([`crate::project::Project::with_keyboard`]) hears that when it performs.
-#[derive(Clone, Debug, Default)]
-pub struct Keyboard(Arc<Mutex<Waiting>>);
-
-#[derive(Debug, Default)]
-struct Waiting {
-    strokes: Vec<Stroke>,
-    /// Whether the program that performs has a `Keyboard` that is open.
-    is_heard: bool,
-}
-
-impl PartialEq for Keyboard {
-    fn eq(&self, other: &Keyboard) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-impl Eq for Keyboard {}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Keyboard(pub(crate) Inlet<Stroke>);
 
 impl Keyboard {
     /// A stroke for the program that performs. Says whether one hears it.
     pub fn is_struck(&self, stroke: Stroke) -> bool {
-        let mut waiting = self.waiting();
-        // One that lets go always gets through, so that no key hangs.
-        let has_room = waiting.strokes.len() < WAITING || !matches!(stroke, Stroke::Down { .. });
-        if waiting.is_heard && has_room {
-            waiting.strokes.push(stroke);
-        }
-        waiting.is_heard
-    }
-
-    /// What has happened since the last time. From now on strokes wait only if someone hears them.
-    fn takes(&self, is_heard: bool) -> Vec<Stroke> {
-        let mut waiting = self.waiting();
-        waiting.is_heard = is_heard;
-        std::mem::take(&mut waiting.strokes)
-    }
-
-    fn waiting(&self) -> MutexGuard<'_, Waiting> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-/// What a performance hears of the keyboard of its window, if it has one. When it is over, nobody hears that.
-#[derive(Default)]
-pub(crate) struct Ears(Option<Keyboard>);
-
-impl Ears {
-    pub(crate) fn of(keyboard: Option<Keyboard>) -> Ears {
-        Ears(keyboard)
-    }
-
-    pub(crate) fn are_there(&self) -> bool {
-        self.0.is_some()
-    }
-
-    /// What has happened to the keys since the last time, if a device was open then to hear it.
-    pub(crate) fn hear(&self, is_open: bool) -> Vec<Stroke> {
-        self.0
-            .as_ref()
-            .map(|of| of.takes(is_open))
-            .unwrap_or_default()
-    }
-}
-
-impl Drop for Ears {
-    fn drop(&mut self) {
-        self.hear(false);
+        let lets_go = !matches!(stroke, Stroke::Down { .. });
+        self.0.takes(stroke, lets_go)
     }
 }
 
@@ -157,6 +94,6 @@ impl Held {
 
     fn all(&self, device: &str) -> Incoming {
         let names = self.0.iter().map(|(_, name)| name.clone());
-        Incoming::Held(device.to_string(), names.collect())
+        Incoming::Held(device.to_string(), Holds::Keys(names.collect()))
     }
 }

@@ -21,6 +21,7 @@ use fugator::media::Media;
 use fugator::mode::Mode;
 use fugator::picture::Picture;
 use fugator::project::Project;
+use fugator::touch::{TouchScreen, Touched};
 use fugator::wall::{Outputs, Wall};
 
 use crate::report;
@@ -82,6 +83,7 @@ pub struct Performer {
     lines: Sender<Result<String, String>>,
     changes: Sender<Changed>,
     keyboard: Keyboard,
+    touch_screen: TouchScreen,
     news: Receiver<News>,
     latest: Arc<Mutex<Option<Latest>>>,
     wall: Arc<Mutex<Wall>>,
@@ -116,6 +118,7 @@ impl Performer {
         let is_over = Arc::new(AtomicBool::new(false));
         watched.tells(changes.clone(), call.confirm);
         let keyboard = Keyboard::default();
+        let touch_screen = TouchScreen::default();
         let stage = Stage {
             call: call.clone(),
             parts,
@@ -123,6 +126,7 @@ impl Performer {
             lines: lines_in,
             changes: changes_in,
             keyboard: keyboard.clone(),
+            touch_screen: touch_screen.clone(),
             news: news_out,
             latest: Arc::clone(&latest),
             wall: Arc::clone(&wall),
@@ -135,6 +139,7 @@ impl Performer {
             lines,
             changes,
             keyboard,
+            touch_screen,
             news,
             latest,
             wall,
@@ -153,6 +158,16 @@ impl Performer {
     /// Lets a key do this. Says whether a `Keyboard` of the program hears it.
     pub fn is_struck(&self, stroke: Stroke) -> bool {
         self.keyboard.is_struck(stroke)
+    }
+
+    /// Lets a finger do this. Says whether a `Touch` of the program hears it.
+    pub fn is_touched(&self, touched: Touched) -> bool {
+        self.touch_screen.is_touched(touched)
+    }
+
+    /// The name of the output whose picture is to be seen; none before the first picture.
+    pub fn output(&self) -> Option<String> {
+        held(&self.wall).output().map(str::to_string)
     }
 
     /// Lets the version come that waits because something would get lost.
@@ -212,6 +227,7 @@ struct Stage {
     lines: Receiver<Result<String, String>>,
     changes: Receiver<Changed>,
     keyboard: Keyboard,
+    touch_screen: TouchScreen,
     news: Sender<News>,
     latest: Arc<Mutex<Option<Latest>>>,
     wall: Arc<Mutex<Wall>>,
@@ -230,6 +246,7 @@ impl Stage {
             self.begins_anew.store(false, Ordering::Relaxed);
             self.tell(News::Begins(project.clone()));
             project = project.with_keyboard(Some(self.keyboard.clone()));
+            project = project.with_touch_screen(Some(self.touch_screen.clone()));
             project = project.with_lighting(Some(self.lighting.clone()));
             // Whatever breaks down in the engine, the window stays, and the program can begin anew.
             let performance = AssertUnwindSafe(|| {

@@ -191,7 +191,7 @@ the model`, #876). A reader may name another picture behind `:init`, of any size
 be as large as `:size` says, the sizes count as unknown. A picture takes the room of its numbers, one of 1920 × 1080 a
 sixth of all that a run keeps, and it waits for every island. So one of this size may come for each tick of `main` where
 no island is slower; in `play` a second one for the same tick of `show` and a larger one do not come in (`more messages
-than the engine keeps`), until the engine opens a camera itself (#883).
+than the engine keeps`), and neither does one of a camera that the engine has opened, whose texels weigh the same.
 
 **Files.** `Image`, `Images`, `Video`, `Sound` and `File` are devices whose hidden output is what stands in the
 file (`src/medium.rs`, `src/scope/file.rs`): it comes in at `show` like a message, so a recording holds it
@@ -659,7 +659,12 @@ src/wall.rs           what the output for a picture shows, with what it falls ba
 src/mode.rs           the mode in which a program performs
 src/network.rs        the devices that a program opens on the network and at a serial port while it plays
 src/serial/           a serial port: lines of text come in and go out; how each system opens one
+src/beside.rs         the devices of one kind that are open beside a program, and when each is tried again
+src/midi.rs           what is played on a `MidiIn`, and what a `MidiOut` plays
+src/camera.rs         the pictures of a `Camera`
+src/inlet.rs          what happens at a window waits here for the program that performs
 src/keys.rs           what a `Keyboard` hears of the keys of a window
+src/touch.rs          what a `Touch` hears of the fingers on its picture
 src/nodes.rs          who in the network answers that it takes light as Art-Net
 src/effect.rs, src/time.rs, src/identity.rs
                       what the three folders share of effects, of times and of ids and `random`
@@ -1014,13 +1019,34 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
 - What a `Pen` does the engine does not see; it comes in as lines.
 - A `Keyboard` is there where the program performs in a window, such as that of [`window/`](window/README.md): whoever has
   one says what happens to its keys (`src/keys.rs`). A command has none.
-- An `AudioIn` is there where the command knows the devices for sound of the computer, as `fugator-media` does (see
-  "Pictures, films and sound").
-- A `Gpio` the engine does not open itself (#802), nor the sensor of a `Tracker` (TRACK-03 to TRACK-06), a `MidiIn`, a
-  `Touch` or a `Camera` (#883). So each is gone in the beginning, as is a `Keyboard` without a window or an `AudioIn` at
-  a command that knows no sound, and the command says so. The line `knopf :back` says that it is there, and then lines
-  say what it delivers, such as `knopf pressed` or `tasten notes (NoteOn 60 0.5)`. What a program gives to a `MidiOut`
-  goes nowhere as yet (#883).
+- A `Touch` is there in a window, too (`src/touch.rs`). Each finger on the picture of the program has an `id` that no
+  other one gets as long as the version performs, and where it is counts in the world of the camera without options
+  (DEVICE-33): the middle of the picture is (0, 0), and its height goes from -1 to 1. With `:output` only the picture of
+  that output counts, without it whichever the window shows. Which one that is where there are several, and what a name
+  means that no output has, no rule says (#912).
+- An `AudioIn`, a `MidiIn`, a `MidiOut` and a `Camera` are there where the command knows the devices of the computer, as
+  `fugator-media` does (see "Pictures, films and sound"). One that is not there, or goes, is gone for the program, and
+  every second the engine looks for it.
+- **MIDI** (`src/midi.rs`). A `MidiIn` without `:device` hears every instrument (DEVICE-26), one with it those of this
+  name, and with `:channel`, from 1 to 16, only what comes on it. Of what they send notes and controls count. When an
+  instrument is pulled out, the notes that were held on it end, and all of them do so when the `MidiIn` closes
+  (DEVICE-42). A note that is held on two instruments begins twice and ends twice (#912).
+
+  A `MidiOut` sends after the tick of `show` with which the program does. A `NoteOn` of strength 0 goes out with the
+  smallest strength of MIDI, as one of 0 would be an end (DEVICE-93), and what has a number that MIDI does not have
+  goes nowhere (MIDI-01).
+  Every note that began there ends once an island that sends to the device has not come to a tick for a second, or has
+  lacked a value for it so long (FALLBACK-13), and when the program ends or no longer has the device; a program that the
+  system breaks off leaves its notes.
+- **A camera** (`src/camera.rs`). Of what it has delivered since the last tick of `show` the newest picture counts, laid on
+  a raster of `:size` that it fills (DEVICE-36). A recording does not hold these pictures: where one came in stands the
+  line `kamera image (generate (pixels 640 480) (fn [p] (rgba 0.0 0.0 0.0 0.0)))`, a transparent one of the same size. So
+  `run` gives each tick with the same `ready?`, but not what a program computes from the picture (#912). Where a
+  program gives `generate`, `pixels` or `rgba` a meaning of its own, no line can stand there, and no picture comes in.
+- A `Gpio` the engine does not open itself (#802), nor the sensor of a `Tracker` (TRACK-03 to TRACK-06). So each is gone
+  in the beginning, as is a `Keyboard` or a `Touch` without a window or an instrument at a command that knows none, and
+  the command says so. The line `knopf :back` says that it is there, and then lines say what it delivers, such as
+  `knopf pressed` or `tasten notes (NoteOn 60 0.5)`.
 - `run` opens nothing. What `main` gives a lamp stands among the effects of its ticks, as in the model; what
   another island gives one `run` does not say.
 
@@ -1075,7 +1101,8 @@ The paths of a program count from the folder in which its file lies (FILE-74):
 
 `fugator` itself reads no picture, no film and no sound: `play` says so of each source, and the program goes on as
 without the file. `fugator-media`, built in [media/](media/README.md), takes the same commands and reads them,
-plays what the program gives to an `AudioOut` and hears what an `AudioIn` does. What the engine does with them is the same for whoever reads them:
+plays what the program gives to an `AudioOut`, hears what an `AudioIn` does, and opens the instruments for MIDI and the
+cameras. What the engine does with them is the same for whoever reads them:
 
 - `Image`, `Images`, `Video` and `Sound` are read before the first tick, those with `:preload :on-use` or `:on-cue`
   as soon as the program reads them (FILE-40), and again when they change, like a `File` above. A line of a script
@@ -1113,7 +1140,7 @@ plays what the program gives to an `AudioOut` and hears what an `AudioIn` does. 
   again. The recording holds each `level`, 120 lines in a second (ZS-10). The output
   `audio` is for an island in the clock of samples (DEVICE-21) and silent as yet.
 - `play` says of each source whether it is open, how large and how long it is, or why it cannot be read, and of
-  each output for sound and each microphone, which device it is and how it goes.
+  each output for sound, microphone, instrument and camera, which device it is and how it goes.
 
 #### In which mode
 
@@ -1135,7 +1162,6 @@ plays what the program gives to an `AudioOut` and hears what an `AudioIn` does. 
 
 A lamp follows its `:fallback` in every mode (FALLBACK-10). Of what else hangs on a mode, one thing is not there yet: a
 lost GPU is opened again (GPU-87), where the engine stops now in every mode.
-That a note ends when nothing comes any more (FALLBACK-13) comes once the engine opens a `MidiOut` itself (#883).
 
 #### Changing it while it plays
 

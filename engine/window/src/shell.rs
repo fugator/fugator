@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use egui::{FontDefinitions, ViewportId};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
-use winit::event::{StartCause, WindowEvent};
+use winit::event::{StartCause, Touch, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
@@ -27,7 +27,7 @@ use crate::kept::{Kept, on_this_computer};
 use crate::paint::{Painter, Target, is_lost};
 use crate::performer::{Call, News, Parts, Performer};
 use crate::start::{Start, is_program};
-use crate::{fonts, keys, report};
+use crate::{fonts, keys, report, touch};
 
 /// How large the window is at first, in points.
 const SIZE: LogicalSize<f64> = LogicalSize::new(1280.0, 720.0);
@@ -587,6 +587,16 @@ impl Shell {
         }
     }
 
+    /// Lets the program hear what a finger does on its picture.
+    fn is_touched(&self, touch: &Touch) {
+        if let (Some(Stage { desk, performer }), Some(drawing)) = (&self.stage, &self.drawing)
+            && let Some(output) = performer.output()
+            && let Some(touched) = touch::touched(touch, desk, &drawing.context, &output)
+        {
+            performer.is_touched(touched);
+        }
+    }
+
     fn opens_a_gpu(&mut self, window: &Arc<Window>) -> Result<(), String> {
         let lost = self.lost.as_ref();
         let lost = lost.filter(|(_, since)| since.elapsed() < PATIENCE);
@@ -642,6 +652,9 @@ impl ApplicationHandler<()> for Shell {
         };
         if self.strikes(&event) {
             return;
+        }
+        if let WindowEvent::Touch(touch) = &event {
+            self.is_touched(touch);
         }
         let drawing = self.drawing.as_mut();
         let answer = drawing.map(|of| of.input.on_window_event(&window, &event));

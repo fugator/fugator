@@ -6,6 +6,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use crate::audio::{Microphones, Speakers};
+use crate::camera::Cameras;
 use crate::disk::Disk;
 use crate::dmx::Levels;
 use crate::json::Json;
@@ -14,11 +15,12 @@ use crate::light::Falls;
 use crate::lighting::Devices;
 use crate::media::Played;
 use crate::message::words;
+use crate::midi::{Keys, Synths};
 use crate::mode::Mode;
 use crate::osc::Message;
 use crate::picture::{NO_RASTER, NO_VALUE, Picture};
 use crate::play::{
-    self, Change, Contents, Host, Incoming, New, Peripheral, Sent, Unreadable, begins_at,
+    self, Change, Computed, Contents, Host, Incoming, New, Peripheral, Sent, Unreadable, begins_at,
 };
 use crate::project::Project;
 use crate::shown::{readable_value, shortened_value, tame};
@@ -456,10 +458,13 @@ pub fn perform(
         ticks: 0,
         coming: None,
         losing: None,
-        network: Devices::of(project.lighting(), project.keyboard().cloned()),
+        network: Devices::of(project),
         disk: Disk::of(project, performance.size, performance.writes),
         speakers: Speakers::of(project.media().cloned()),
         microphones: Microphones::of(project.media().cloned()),
+        cameras: Cameras::of(project.media().cloned()),
+        keys: Keys::of(project.media().cloned()),
+        synths: Synths::of(project.media().cloned()),
         clock: WallClock::default(),
         screen: Screen::default(),
         failed: None,
@@ -586,6 +591,9 @@ struct Stage<'s, 'k, 'h> {
     disk: Disk,
     speakers: Speakers,
     microphones: Microphones,
+    cameras: Cameras,
+    keys: Keys,
+    synths: Synths,
     clock: WallClock,
     screen: Screen,
     failed: Option<String>,
@@ -694,6 +702,12 @@ impl Host for Stage<'_, '_, '_> {
         self.tell_all(told);
         let told = self.microphones.opens(devices);
         self.tell_all(told);
+        let told = self.cameras.opens(devices);
+        self.tell_all(told);
+        let told = self.keys.opens(devices);
+        self.tell_all(told);
+        let told = self.synths.opens(devices);
+        self.tell_all(told);
         if is_first {
             // To open them takes a while, and the first tick is not to be late for that.
             self.begins_now();
@@ -743,6 +757,9 @@ impl Host for Stage<'_, '_, '_> {
             self.disk.comes_in(),
             self.speakers.comes_in(),
             self.microphones.comes_in(),
+            self.cameras.comes_in(),
+            self.keys.comes_in(),
+            self.synths.comes_in(),
         ];
         for (come, told) in all {
             self.tell_all(told);
@@ -773,6 +790,9 @@ impl Host for Stage<'_, '_, '_> {
             }
             (Err(reason), Incoming::Says(device, says)) => {
                 return self.miss(device, reason, says.clone(), reason);
+            }
+            (Err(reason), Incoming::Picture(device, _)) => {
+                return self.miss(device, reason, "a picture".to_string(), reason);
             }
             (Err(reason), Incoming::File(..)) => Told::Refused {
                 line: in_part(line),
@@ -813,10 +833,15 @@ impl Host for Stage<'_, '_, '_> {
     fn sends(&mut self, sent: Vec<Sent>) {
         let told = self.network.now().sends(&sent);
         self.tell_all(told);
+        self.synths.sends(&sent);
         if let Some(begun) = self.begun {
             let told = self.disk.sends(sent, begun);
             self.tell_all(told);
         }
+    }
+
+    fn computes(&mut self, ticks: Vec<Computed>) {
+        self.synths.compute(&ticks);
     }
 
     fn sounds(&mut self, output: &str, tick: Played) {

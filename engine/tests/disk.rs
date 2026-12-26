@@ -549,6 +549,25 @@ fn a_file_that_is_missing_is_a_hint() {
     assert_eq!(hints(&rehearsed_in(&project)), [4]);
 }
 
+/// FILE-72: what is no text names no file, so none is missing, and there are the findings of the program alone.
+#[test]
+fn what_is_no_path_names_no_file() {
+    let folder = Folder::new("no-path");
+    for word in ["3", "bild"] {
+        for source in [
+            "(File a :file _ :type Int :else 0)",
+            "(Image a :file _)",
+            "(Images a :folder _)",
+            "(Folder a :folder _)",
+        ] {
+            let text = format!("{}\n0", source.replace('_', word));
+            let findings = rehearsed_in(&folder.project(&text));
+            assert!(!findings.is_empty(), "{text}");
+            assert_eq!(findings, rehearsed_in(&project(&text)), "{text}");
+        }
+    }
+}
+
 /// FILE-72 with FILE-44, FILE-56 and FILE-58: so is one at a file that does not hold what the program takes it for.
 /// Of a program with an error only a missing file is said.
 #[test]

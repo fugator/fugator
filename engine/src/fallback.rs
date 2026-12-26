@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use crate::leaf::{self, Kind as Leaf, string_of};
+use crate::leaf::{self, text_of};
 use crate::read::Tree;
 
 /// A step of a chain.
@@ -85,10 +85,7 @@ fn step(tree: &Tree<'_>, item: usize, of: Of) -> Option<Shown> {
         return None;
     };
     match (of, tree.leaf(head)?) {
-        (Of::Picture, "still") => {
-            let text = tree.leaf(inner)?;
-            (leaf::kind(text) == Leaf::String).then(|| Shown::Still(string_of(text)))
-        }
+        (Of::Picture, "still") => Some(Shown::Still(text_of(tree.leaf(inner)?)?)),
         (Of::Lamp, "value") => Some(Shown::Value(inner)),
         _ => None,
     }

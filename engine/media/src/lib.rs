@@ -1,15 +1,19 @@
-//! What reads the pictures, films and sounds of a program that plays, what plays its sound (`87-files`) and what listens
-//! for it (`86-devices`): the part of the engine that rests on the crates of ADR-0160.
+//! What reads the pictures, films and sounds of a program that plays, what plays its sound (`87-files`), and what listens
+//! for it and opens the cameras and the devices for MIDI (`86-devices`): the part of the engine that rests on the crates
+//! of ADR-0160 and ADR-0173.
 //!
 //! [`Files`] is given to the engine as its [`Media`]. `README.md` says which files it reads.
 
+mod camera;
 mod colours;
 mod container;
 mod device;
 mod film;
 mod h264;
 mod hap;
+mod held;
 mod microphone;
+mod midi;
 mod mixer;
 mod pictures;
 mod plan;
@@ -22,9 +26,11 @@ use std::num::NonZero;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use fugator::media::{Input, Media, Microphone, Opened, Opening, Output, Speaker};
+use fugator::media::{
+    Camera, Input, Instruments, Media, Microphone, Opened, Opening, Output, Sight, Speaker, Synth,
+};
 
-/// Reads files, and opens the outputs for sound and the microphones of this computer.
+/// Reads files, and opens the outputs for sound, the microphones, the cameras and the devices for MIDI of this computer.
 #[derive(Debug, Default)]
 pub struct Files {
     folders: pictures::Folders,
@@ -39,7 +45,8 @@ It reads
   Sound              WAV, FLAC, MP3, Ogg with Vorbis, and AAC in MP4, M4A or ADTS, with one or two
                      channels; also beside a film
 and play gives the sound of the program to its AudioOut, a device of this computer, and an AudioIn
-hears how loud it is at a microphone.";
+hears how loud it is at a microphone. A Camera sees with one of this computer, a MidiIn hears what
+is played on its instruments, and a MidiOut plays on one.";
 
 impl Media for Files {
     fn about(&self) -> &'static str {
@@ -62,6 +69,18 @@ impl Media for Files {
 
     fn listens(&self, of: &Input<'_>) -> Result<Box<dyn Microphone>, String> {
         microphone::listens(of)
+    }
+
+    fn looks(&self, of: &Sight<'_>) -> Result<Box<dyn Camera>, String> {
+        camera::looks(of)
+    }
+
+    fn is_played_on(&self, device: Option<&str>) -> Result<Box<dyn Instruments>, String> {
+        midi::is_played_on(device)
+    }
+
+    fn plays_on(&self, device: &str) -> Result<Box<dyn Synth>, String> {
+        midi::plays_on(device)
     }
 }
 

@@ -103,9 +103,22 @@ impl Running {
     }
 }
 
-/// What was sent to a device that takes messages: which of [`Outside::sinks`](crate::port::Outside) it is, when the tick
-/// began that sent it, and the message.
-type Told = (usize, i128, Value);
+/// What was sent to a device that takes messages.
+struct Told {
+    /// Which of [`Outside::sinks`](crate::port::Outside) it is.
+    sink: usize,
+    /// The island that sent it, and when its tick began.
+    island: String,
+    leaves: i128,
+    message: Value,
+}
+
+/// A tick of an island in a program that sends to a `MidiOut`.
+struct Ticked {
+    island: String,
+    /// The devices, each one of [`Outside::sinks`](crate::port::Outside), to which it has a `send` without a value.
+    lacks: Vec<usize>,
+}
 
 /// What the ticks give beside what goes on within the run.
 #[derive(Default)]
@@ -121,6 +134,8 @@ struct Given {
 struct Out {
     /// What was sent to them, in its order.
     told: Vec<Told>,
+    /// The ticks of the islands, in their order, where a `MidiOut` is to know that they compute.
+    ticked: Vec<Ticked>,
     /// What the outputs for sound get from each tick that can give something there, in its order.
     heard: Vec<(String, Played)>,
 }
@@ -383,11 +398,25 @@ fn turn(
     island.ticks += 1;
     let cells = &mut island.cells;
     let typed = &checked.typed;
-    let (value, sent) = compute::tick(tree, scoped, typed, &island.roots, cells, &mut turn)?;
+    let (value, sent, unsent) =
+        compute::tick(tree, scoped, typed, &island.roots, cells, &mut turn)?;
     if let Some((sounds, out)) = &mut out {
         out.heard.extend(sounds.hear((tree, scoped), &turn, &sent));
     }
     let outside = &scoped.outside;
+    if let Some((_, out)) = &mut out
+        && outside.has_instruments()
+    {
+        let lacks = unsent.into_iter().filter_map(|goal| match goal {
+            Goal::Main(output) | Goal::Own(output) => outside.outputs[output].to,
+            Goal::Told(sink) => Some(sink),
+            Goal::Shown(_) | Goal::Stored(_) | Goal::None => None,
+        });
+        out.ticked.push(Ticked {
+            island: island.name.clone(),
+            lacks: lacks.collect(),
+        });
+    }
     let mut effects = Vec::new();
     for (goal, effect) in sent {
         let (sent, leaves) = (island.clock.time(k), island.clock.begins(k));
@@ -408,7 +437,12 @@ fn turn(
         match sink {
             Some(sink) if matches!(outside.sinks[sink].shows, Shows::Messages(_)) => {
                 if let Some((_, out)) = &mut out {
-                    out.told.push((sink, leaves, effect.value.clone()));
+                    out.told.push(Told {
+                        sink,
+                        island: island.name.clone(),
+                        leaves,
+                        message: effect.value.clone(),
+                    });
                 }
             }
             Some(sink) => lights.give((sent, leaves), outside, sink, &effect.value),

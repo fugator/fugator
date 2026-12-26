@@ -1,0 +1,279 @@
+//! The devices of a program that plays which the engine opens beside its ticks (`86-devices`), in a room with a camera
+//! before which the test holds pictures, instruments on which it plays, and a synthesizer that writes down what it gets.
+//! What a program gives is not stated here (AGENTS.md rule 30): it is held against a rehearsal of the recording (ZS-10).
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::channel;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use fugator::Size;
+use fugator::command::{
+    Changed, END, Performance, Rehearsal, State, Told, in_short, perform, rehearse,
+};
+use fugator::media::{
+    Camera, Input, Instruments, Media, Microphone, Midi, Opened, Opening, Output, Sight, Speaker,
+    Synth,
+};
+use fugator::medium::Placed;
+use fugator::play::script_line;
+use fugator::project::{File, Project};
+
+#[path = "room/cameras.rs"]
+mod cameras;
+#[path = "room/midi.rs"]
+mod midi;
+
+const SIZE: Size = Size::Of(4, 2);
+/// For a test that waits for something: it does not come for ever.
+const LONG: usize = 60 * 20;
+
+/// A room with a camera and with instruments for MIDI.
+#[derive(Clone, Debug, Default)]
+struct Room {
+    /// What was played and not heard yet.
+    played: Arc<Mutex<Vec<Midi>>>,
+    /// The newest picture that the camera saw and that nobody took yet.
+    seen: Arc<Mutex<Option<Arc<Placed>>>>,
+    /// The names that were asked for.
+    asked: Arc<Mutex<Vec<Option<String>>>>,
+    /// How large the pictures were to be, and how many there were to be in a second.
+    sights: Arc<Mutex<Vec<Sighted>>>,
+    /// None of it is in it.
+    is_empty: Arc<AtomicBool>,
+    /// Why what is open is gone.
+    problem: Arc<Mutex<Option<String>>>,
+    /// What the synthesizer got, and when.
+    sent: Arc<Mutex<Vec<Sent>>>,
+}
+
+/// When a message came to the synthesizer, and its bytes.
+type Sent = (Instant, [u8; 3]);
+
+/// How large the pictures of a camera are to be, and how many are to come in a second.
+type Sighted = ([u32; 2], Option<f32>);
+
+impl Room {
+    fn opens(&self, device: Option<&str>) -> Result<Box<Room>, String> {
+        self.asked.lock().unwrap().push(device.map(str::to_string));
+        match self.is_empty.load(Ordering::Relaxed) {
+            true => Err("nothing is there".to_string()),
+            false => Ok(Box::new(self.clone())),
+        }
+    }
+
+    fn plays(&self, from: u32, bytes: [u8; 3]) {
+        let midi = Midi::Message { from, bytes };
+        self.played.lock().unwrap().push(midi);
+    }
+
+    fn sent(&self) -> Vec<[u8; 3]> {
+        self.sent.lock().unwrap().iter().map(|of| of.1).collect()
+    }
+
+    fn project(&self, text: &str) -> Project {
+        let project = project(text);
+        project.with_media(Some(Arc::new(self.clone())))
+    }
+
+    /// Performs a program, and does after each tick of `show` what this says, which gets how many there were and what was
+    /// told so far. Gives what was told.
+    fn performed(&self, text: &str, mut goes_on: impl FnMut(usize, &[Told]) -> Next) -> Vec<Told> {
+        let (send, lines) = channel();
+        let (change, changes) = channel();
+        let performance = Performance {
+            size: SIZE,
+            ticks: Some(LONG),
+            lines: &lines,
+            writes: false,
+            changes: Some(&changes),
+        };
+        let mut told = Vec::new();
+        let mut hear = |of: Told| {
+            let is_refused = |of: &Told| match of {
+                Told::Findings(of) => of.iter().any(|of| of.error),
+                _ => false,
+            };
+            assert!(!is_refused(&of), "{of:?}");
+            let is_a_tick = matches!(of, Told::Tick { .. });
+            told.push(of);
+            if is_a_tick {
+                match goes_on(values(&told).len(), &told) {
+                    Next::Plays => {}
+                    Next::Swaps(text) => {
+                        let version = Changed::Version {
+                            project: Ok(self.project(&text)),
+                            confirm: true,
+                        };
+                        change.send(version).unwrap();
+                    }
+                    Next::Ends => _ = send.send(Ok(END.to_string())),
+                }
+            }
+            Ok(())
+        };
+        perform(
+            &self.project(text),
+            &performance,
+            None,
+            in_short,
+            None,
+            &mut hear,
+        )
+        .unwrap();
+        told
+    }
+}
+
+/// What comes after a tick.
+enum Next {
+    Plays,
+    Swaps(String),
+    Ends,
+}
+
+impl Media for Room {
+    fn about(&self) -> &'static str {
+        "a camera and MIDI"
+    }
+
+    fn opens(&self, _: &Opening<'_>) -> Result<Opened, String> {
+        Err("it reads no files".to_string())
+    }
+
+    fn speaks(&self, _: &Output<'_>) -> Result<Box<dyn Speaker>, String> {
+        Err("it is silent".to_string())
+    }
+
+    fn listens(&self, _: &Input<'_>) -> Result<Box<dyn Microphone>, String> {
+        Err("it hears nothing".to_string())
+    }
+
+    fn looks(&self, of: &Sight<'_>) -> Result<Box<dyn Camera>, String> {
+        self.sights.lock().unwrap().push((of.size, of.rate));
+        Ok(self.opens(of.device)?)
+    }
+
+    fn is_played_on(&self, device: Option<&str>) -> Result<Box<dyn Instruments>, String> {
+        Ok(self.opens(device)?)
+    }
+
+    fn plays_on(&self, device: &str) -> Result<Box<dyn Synth>, String> {
+        Ok(self.opens(Some(device))?)
+    }
+}
+
+impl Camera for Room {
+    fn says(&self) -> String {
+        "the room".to_string()
+    }
+
+    fn sees(&mut self) -> Option<Arc<Placed>> {
+        self.seen.lock().unwrap().take()
+    }
+
+    fn problem(&mut self) -> Option<String> {
+        self.problem.lock().unwrap().take()
+    }
+}
+
+impl Instruments for Room {
+    fn says(&self) -> String {
+        "the room".to_string()
+    }
+
+    fn hears(&mut self) -> Vec<Midi> {
+        std::mem::take(&mut self.played.lock().unwrap())
+    }
+
+    fn problem(&mut self) -> Option<String> {
+        self.problem.lock().unwrap().take()
+    }
+}
+
+impl Synth for Room {
+    fn says(&self) -> String {
+        "the room".to_string()
+    }
+
+    fn sends(&mut self, bytes: [u8; 3]) {
+        self.sent.lock().unwrap().push((Instant::now(), bytes));
+    }
+
+    fn problem(&mut self) -> Option<String> {
+        self.problem.lock().unwrap().take()
+    }
+}
+
+fn project(text: &str) -> Project {
+    let file = File {
+        name: "a.fuga".to_string(),
+        text: text.to_string(),
+    };
+    Project::new(file, Vec::new()).unwrap()
+}
+
+/// How it was with a device, one state after the other.
+fn states<'t>(told: &'t [Told], device: &str) -> Vec<&'t State> {
+    let states = told.iter().filter_map(|of| match of {
+        Told::Device { name, state } if name == device => Some(state),
+        _ => None,
+    });
+    states.collect()
+}
+
+fn values(told: &[Told]) -> Vec<&str> {
+    let values = told.iter().filter_map(|of| match of {
+        Told::Tick { shown, .. } => shown.value.as_deref(),
+        _ => None,
+    });
+    values.collect()
+}
+
+/// What came in, each as the line that stands for it in a recording.
+fn heard(told: &[Told]) -> Vec<&str> {
+    let heard = told.iter().filter_map(|of| match of {
+        Told::Heard { line, .. } => Some(line.as_str()),
+        _ => None,
+    });
+    heard.collect()
+}
+
+/// ZS-10: what came in, as the lines of a script behind the program, gives the same ticks.
+fn is_as_recorded(text: &str, told: &[Told]) {
+    let mut recording = text.to_string();
+    for of in told {
+        if let Told::Heard { at, line, .. } = of {
+            recording += "\n";
+            recording += &script_line(*at, line).unwrap();
+        }
+    }
+    let rehearsal = Rehearsal {
+        ticks: values(told).len(),
+        size: SIZE,
+        limit: None,
+    };
+    let answer = rehearse(&project(&recording), rehearsal, None, in_short, None).unwrap();
+    assert_eq!(answer.stops, None, "{recording}");
+    let rehearsed = answer.ticks.into_iter().map(|tick| tick.value.unwrap());
+    assert_eq!(rehearsed.collect::<Vec<_>>(), values(told), "{recording}");
+}
+
+/// DEVICE-52: what stands behind `:device` and is no text names no device, so none is opened, and the program plays on.
+#[test]
+fn what_is_no_name_opens_nothing() {
+    for word in ["0", "tasten"] {
+        for kind in ["Camera", "MidiIn", "MidiOut", "AudioIn", "AudioOut"] {
+            let room = Room::default();
+            let text = format!("({kind} geraet :device {word})\n(ok? geraet)");
+            let told = room.performed(&text, |ticks, _| match ticks {
+                0..3 => Next::Plays,
+                _ => Next::Ends,
+            });
+            let says =
+                matches!(states(&told, "geraet")[..], [State::Gone(why)] if why.contains(word));
+            assert!(says, "{kind} {word}: {told:?}");
+            assert!(room.asked.lock().unwrap().is_empty());
+        }
+    }
+}
