@@ -10,7 +10,7 @@ decisions:
 
 > Die Lage eines `TouchPoint` steht in der Welt, die die Kamera ohne Angabe zeigt.
 
-Satz N33 zu P6 ([[ADR-0124]]). Die Mitte ist (0, 0), y geht nach oben, die Höhe reicht von −1 bis 1 ([[CAM-08]]). So liegt, was man an `t.pos` zeichnet, unter dem Finger. `:output` nennt die Fläche, ohne Angabe ist es der erste Ausgang.
+Satz N33 zu P6 ([[ADR-0124]]). Die Mitte ist (0, 0), y geht nach oben, die Höhe reicht von −1 bis 1 ([[CAM-08]]). So liegt, was man an `t.pos` zeichnet, unter dem Finger. `:output` nennt die Fläche ([[PLUG-08]]), ohne Angabe ist es jede, die zu sehen ist ([[PLUG-07]]).
 
 ```pycon
 >>> [str(in_world(x, y, 1920, 1080)) for x, y in ((960, 540), (960, 0), (0, 1080), (1500, 270))]

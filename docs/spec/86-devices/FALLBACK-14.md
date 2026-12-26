@@ -37,16 +37,11 @@ An einer Wand ebenso:
 ...     return [shown_after(venue, 'wand', s, modus, dateien) for s in zeiten]
 >>> wand('[:black]', 0.0, 0.2, 0.25), wand('[(still "pause.png") 5.0 :black]', 0.2, 1.0, 5.2, 5.25)
 ([':last-frame', ':last-frame', ':black'], [':last-frame', '(still "pause.png")', '(still "pause.png")', ':black'])
-```
-
-Steht das Halten schon da, gilt seine Dauer, auch eine kürzere, und in `:develop` hält eine Wand immer ([[FALLBACK-09]]):
-
-```pycon
->>> def wand(kette, *zeiten, modus=':show'):
-...     return [shown_after(f'(Venue Foyer (Output wand :display 1 :fallback {kette}))', 'wand', s, modus) for s in zeiten]
 >>> wand('[:last-frame 0.125 :black]', 0.1, 0.125), wand('[:black]', 60.0, modus=':develop')
 ([':last-frame', ':black'], [':last-frame'])
 ```
+
+Steht das Halten schon da, gilt also seine Dauer, auch eine kürzere, und in `:develop` hält eine Wand immer ([[FALLBACK-09]]).
 
 ## Modell
 

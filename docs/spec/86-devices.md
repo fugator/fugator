@@ -35,8 +35,8 @@ Welche Angaben eine Art kennt, was der Host braucht, um das Gerät zu öffnen, u
 | `MidiIn` | `:device`, `:channel` | keine; ohne `:device` alle | `:device`, `:channel` |
 | `Gpio` | `:pin`, `:invert` | `:pin` | `:pin` |
 | `Keyboard` | `:device` | keine | `:device` |
-| `Touch` | `:device`, `:output` | keine | `:device` |
-| `Camera` | `:device`, `:size`, `:fps` | keine | `:device` |
+| `Touch` | `:device`, `:output` | keine; ohne `:output` jedes Bild ([[PLUG-07]]) | `:device` |
+| `Camera` | `:device`, `:size`, `:fps` | keine; ohne `:device` das Standardgerät | `:device` |
 | `Tracker` | `:api`, `:device`, `:filter` | keine; ohne `:api` der erste Sensor, den der Host findet | `:api`, `:device` |
 | `Pen` | `:device`, `:api`, `:filter`, `:fit` ([[SRC-03]]) | keine | `:device` |
 | `AudioOut` | `:device`, `:channels` (sonst 2), `:rate` (sonst 48000) | keine | `:device` |
@@ -44,7 +44,7 @@ Welche Angaben eine Art kennt, was der Host braucht, um das Gerät zu öffnen, u
 | `OscOut` | `:address`, `:port` | beide | beide |
 | `MidiOut` | `:device`, `:channel` (sonst 1) | `:device` | `:device`, `:channel` |
 
-Kein `:device` und `:device :default` sind dasselbe. Ein DMX-Kanal hält seinen letzten Wert ([[DEVICE-63]]). Hängt daran etwas, was gefährlich ist, wenn es stehen bleibt, etwa Nebel, gehört ein `:fallback` an den Eintrag ([[FALLBACK-01]]).
+Kein `:device` und `:device :default` sind dasselbe. Ein Text dahinter ist der Name eines Geräts oder ein Teil davon ([[PLUG-01]], [[PLUG-02]]), eine Zahl zählt die Geräte der Art ([[PLUG-04]]). Ein DMX-Kanal hält seinen letzten Wert ([[DEVICE-63]]). Hängt daran etwas, was gefährlich ist, wenn es stehen bleibt, etwa Nebel, gehört ein `:fallback` an den Eintrag ([[FALLBACK-01]]).
 
 Was eine Angabe wie `:baud` tut, tut der Host; das Modell liest ihren Wert nicht. Drei Typen, die ein Gerät liefert, schreibt das Modell mit Namen, die kein Programm schreiben kann: das Bild einer Kamera, denn einen Rastertyp an einem Port kennt es noch nicht (Kasten `island-rasters` in [[67-rasters]]), und den Ton an `audio`, weil sein Typ vom Takt des Lesers abhängt ([[DEVICE-20]]).
 
