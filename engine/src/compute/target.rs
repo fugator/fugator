@@ -117,7 +117,7 @@ impl Walk<'_, '_, '_> {
             Some(_) => unreachable!("the checker gives it the type Bool"),
             None => false,
         };
-        let drawn = &self.typed.drawn[&id];
+        let (drawn, record) = &self.typed.drawn[&id];
         let target = match given(Says::Into) {
             Some(target) => Target::with_the_content(target, lane, has_depth, drawn, blend),
             None => {
@@ -138,7 +138,8 @@ impl Walk<'_, '_, '_> {
                     None => FAR,
                 });
                 let empty = |kind| self.empty(kind);
-                Target::new(size, far, drawn, blend, empty)
+                let record = record.map(|of| &self.scoped.types[of].names);
+                Target::new(size, far, (drawn, record), blend, empty)
             }
         };
         for _ in 0..target.fields.len() + usize::from(target.depths.is_some()) {
@@ -150,13 +151,13 @@ impl Walk<'_, '_, '_> {
     /// The value of an empty texel (DRAW-24), in one lane.
     fn empty(&self, kind: Kind) -> Data {
         match kind {
-            Kind::Float => Data::Float(vec![0.0]),
-            Kind::Int => Data::Int(vec![0]),
-            Kind::Bool => Data::Bool(vec![false]),
+            Kind::Float => Data::Float(vec![0.0].into()),
+            Kind::Int => Data::Int(vec![0].into()),
+            Kind::Bool => Data::Bool(vec![false].into()),
             Kind::Vector(of) => {
                 let component = match of.of_int {
-                    true => Data::Int(vec![0]),
-                    false => Data::Float(vec![0.0]),
+                    true => Data::Int(vec![0].into()),
+                    false => Data::Float(vec![0.0].into()),
                 };
                 Data::record(&of.names(), vec![component; of.count], 1)
             }
@@ -169,7 +170,7 @@ impl Target {
     fn new(
         size: Extent,
         far: Option<f32>,
-        drawn: &[FieldDrawn],
+        (drawn, record): (&[FieldDrawn], Option<&Rc<Names>>),
         blend: Blend,
         empty: impl Fn(Kind) -> Data,
     ) -> Target {
@@ -187,16 +188,18 @@ impl Target {
         let fields: Vec<Field> = drawn.iter().map(field).collect();
         let names = fields.iter().filter_map(|field| field.name.clone());
         let names = far.map(|_| DEPTH.to_string()).into_iter().chain(names);
-        let gives = match is_a_raster {
-            true => Gives::Raster,
-            false => Gives::Rasters(Rc::new(Names {
+        let gives = match record {
+            _ if is_a_raster => Gives::Raster,
+            // LAYER-01.
+            Some(record) if far.is_none() => Gives::Records(Rc::clone(record)),
+            _ => Gives::Rasters(Rc::new(Names {
                 name: String::new(),
                 parts: names.collect(),
                 of: Of::Rasters,
             })),
         };
         let depths = far.map(|far| Depths {
-            before: Before::All(Data::Float(vec![far])),
+            before: Before::All(Data::Float(vec![far].into())),
             after: Vec::new(),
         });
         Target::of(size, blend, fields, depths, Vec::new(), gives)
@@ -348,7 +351,7 @@ impl Target {
             let Data::Float(depths) = depths.before.part(texels) else {
                 unreachable!("the checker gives it the type Float (DRAW-51)")
             };
-            depths.into_iter().map(|depth| [depth; PROBES]).collect()
+            depths.iter().map(|&depth| [depth; PROBES]).collect()
         });
         let band = Band {
             width: self.width,
@@ -450,7 +453,7 @@ impl Target {
 
     /// What comes out once all bands are drawn, in one lane.
     pub(super) fn done(self) -> Data {
-        let mut depths = self.depths.map(|depths| Data::Float(depths.after));
+        let mut depths = self.depths.map(|depths| Data::Float(depths.after.into()));
         let size = self.size;
         let mut fields: Vec<(Option<String>, Raster)> = self
             .fields

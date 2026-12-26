@@ -1,4 +1,4 @@
-:root{color-scheme:dark;--ground:#17181c;--bar:#1e2025;--rule:#33373f;--ink:#e8eaed;--quiet:#9aa1ac;--on:#4c9dff}
+:root{color-scheme:dark;--bar:#1e2025;--rule:#33373f;--ink:#e8eaed;--quiet:#9aa1ac}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
 body{display:grid;grid-template:auto 1fr auto/minmax(0,1fr);background:var(--ground);color:var(--ink);font:14px/1.45 system-ui,"Segoe UI",sans-serif}
@@ -19,9 +19,9 @@ main{display:flex;min-height:0}
 #graph.moves{cursor:grabbing;user-select:none}
 #graph svg{display:block}
 #graph text{pointer-events:none}
-.fuga-graph .n:not(.main){cursor:pointer}
-.fuga-graph .on>.box{stroke:var(--on);stroke-width:2.5;stroke-opacity:1}
-.fuga-graph .w.on{stroke:var(--on);stroke-width:2.5}
+#graph .n:not(.main){cursor:pointer}
+#graph .on>.box{stroke:var(--on);stroke-width:var(--thick);stroke-opacity:1}
+#graph .w.on{stroke:var(--on);stroke-width:var(--thick)}
 ::highlight(on){background:#24508a;color:#fff}
 .key{display:flex;flex-wrap:wrap;gap:4px 14px;margin-left:auto}
 .key span::before{content:"";display:inline-block;width:10px;height:10px;margin-right:6px;border:1.5px solid var(--is);border-radius:3px;vertical-align:-1px}

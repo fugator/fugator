@@ -12,8 +12,14 @@
 
 use std::collections::HashMap;
 
-use super::face::{self, Face};
-use super::{Carries, End, Entry, Graph, Kind, Wire};
+use super::diagram::Diagram;
+use super::face::{self, Face, Shown};
+use super::places::{By, Places, Spot};
+use super::room;
+use super::score::Score;
+use super::settle::Lot;
+use super::ways::Ways;
+use super::{Carries, End, Entry, Graph, Kind, Node, Wire};
 
 /// How often the rows are put in order, and how often the boxes are moved to and fro.
 const ORDERINGS: usize = 12;
@@ -60,6 +66,21 @@ pub struct Rect {
     pub height: f64,
 }
 
+impl Rect {
+    pub(super) fn corner(&self) -> Point {
+        let &Rect { x, y, .. } = self;
+        Point { x, y }
+    }
+
+    pub(super) fn right(&self) -> f64 {
+        self.x + self.width
+    }
+
+    pub(super) fn bottom(&self) -> f64 {
+        self.y + self.height
+    }
+}
+
 /// The way of a wire.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Path {
@@ -84,6 +105,9 @@ pub struct Layout {
     pub paths: Vec<Path>,
     /// For each node its words.
     pub(super) faces: Vec<Face>,
+    /// For each region of which one node has a place the point from which their places are counted, and at last that
+    /// of the sheet.
+    points: Vec<Option<Point>>,
 }
 
 /// What lies in a row.
@@ -142,6 +166,8 @@ struct Inside {
     pins: Vec<(usize, f64)>,
     output: Option<f64>,
     paths: Vec<(usize, Path)>,
+    /// The point from which the places in it are counted, if it has some.
+    point: Option<Point>,
 }
 
 /// What is known of a box from outside.
@@ -156,8 +182,46 @@ struct Box {
 }
 
 impl Layout {
-    /// Lays out a graph.
+    /// Lays out a graph of which nobody has put anything anywhere.
     pub fn of(graph: &Graph) -> Layout {
+        Layout::with(graph, &Places::default())
+    }
+
+    /// Lays out a graph whose nodes lie where these places say it, as far as they have one.
+    pub fn with(graph: &Graph, places: &Places) -> Layout {
+        Layout::by(graph, &places.spots(graph), None)
+    }
+
+    /// Lays out a graph of which some nodes are open as in this layout, in which none is: where one has grown the others
+    /// make room, and so do those beside the region in which it lies.
+    pub(super) fn opened(graph: &Graph, closed: &Layout) -> Layout {
+        let nodes = &graph.nodes;
+        let mut grows = vec![false; nodes.len()];
+        for k in (0..nodes.len()).filter(|&k| nodes[k].is_open) {
+            let around = std::iter::successors(nodes[k].parent, |&k| nodes[k].parent);
+            around.for_each(|region| grows[region] = true);
+        }
+        let spots = (0..nodes.len()).map(|k| {
+            let region = nodes[k].parent;
+            if !region.is_none_or(|of| grows[of]) && closed.point_of(region).is_none() {
+                return None;
+            }
+            let from = match nodes[k].with {
+                Some(other) => closed.boxes[other].corner(),
+                None => room::point(closed, region),
+            };
+            let at = closed.boxes[k].corner();
+            let at = Point {
+                x: at.x - from.x,
+                y: at.y - from.y,
+            };
+            let by = By::Itself;
+            Some(Spot { at, by })
+        });
+        Layout::by(graph, &spots.collect::<Vec<_>>(), Some(closed))
+    }
+
+    fn by(graph: &Graph, spots: &[Option<Spot>], closed: Option<&Layout>) -> Layout {
         let count = graph.nodes.len();
         let faces: Vec<Face> = graph.nodes.iter().map(face::of).collect();
         let mut wires: Vec<Vec<usize>> = vec![Vec::new(); count];
@@ -186,10 +250,13 @@ impl Layout {
                 };
                 continue;
             }
-            let inside = Inside::of(graph, node, &wires[node], &boxes, face);
+            let inside =
+                Inside::arranged(graph, node, &wires[node], (&boxes, face), (spots, closed));
+            let inside =
+                inside.unwrap_or_else(|| Inside::of(graph, node, &wires[node], &boxes, face));
             let width = face.width.max(inside.width + 2.0 * WITHIN);
-            // Where wires come in at the words, the inside keeps to the left as they do.
-            let x = match face.pinned > 0.0 {
+            // Where wires come in at the words, the inside keeps to the left as they do, and so do places.
+            let x = match face.pinned > 0.0 || inside.point.is_some() {
                 true => WITHIN,
                 false => (width - inside.width) / 2.0,
             };
@@ -211,9 +278,11 @@ impl Layout {
             pins: vec![Vec::new(); count],
             outputs: vec![None; count],
             paths: vec![Path::default(); graph.wires.len()],
+            points: vec![None; count + 1],
             ..Layout::default()
         };
         out.on_the_sheet(graph, &boxes);
+        out.arrange_the_sheet(graph, spots, closed);
         for node in 0..count {
             let (of, at) = (&boxes[node], out.boxes[node]);
             let pins = of.pins.iter();
@@ -230,6 +299,10 @@ impl Layout {
                 continue;
             };
             let (x, y) = (at.x + of.inside.x, at.y + of.inside.y);
+            out.points[node] = inside.point.map(|point| Point {
+                x: x + point.x,
+                y: y + point.y,
+            });
             for (child, place) in inside.children {
                 out.boxes[child] = Rect {
                     x: x + place.x,
@@ -281,6 +354,227 @@ impl Layout {
             self.height = y + high + 2.0 * SHEET;
         }
     }
+
+    /// Puts the forms of the sheet where they have their places, if one of them has one.
+    fn arrange_the_sheet(
+        &mut self,
+        graph: &Graph,
+        spots: &[Option<Spot>],
+        closed: Option<&Layout>,
+    ) {
+        let tops = (0..self.boxes.len()).filter(|&k| graph.nodes[k].parent.is_none());
+        let tops: Vec<usize> = tops.collect();
+        let corners: Vec<Point> = tops.iter().map(|&k| self.boxes[k].corner()).collect();
+        let lot = Lot {
+            nodes: tops
+                .iter()
+                .map(|&k| (k, [self.boxes[k].width, self.boxes[k].height]))
+                .collect(),
+            closed: closed.map(|of| of.sizes(&tops)),
+            with: vec![None; tops.len()],
+            spots: tops.iter().map(|&k| spots[k]).collect(),
+            links: Vec::new(),
+            apart: [SHEET; 2],
+            by_itself: &|| corners.clone(),
+        };
+        if !lot.is_arranged() {
+            return;
+        }
+        let mut boxes = lot.settled();
+        let first = to_the_corner(&mut boxes);
+        for (k, at) in tops.into_iter().zip(boxes) {
+            self.boxes[k] = Rect {
+                x: SHEET + at.x,
+                y: SHEET + at.y,
+                ..at
+            };
+        }
+        let rights = self.boxes.iter().map(Rect::right);
+        let bottoms = self.boxes.iter().map(Rect::bottom);
+        self.width = rights.fold(0.0, f64::max) + SHEET;
+        self.height = bottoms.fold(0.0, f64::max) + SHEET;
+        *self.points.last_mut().expect("that of the sheet") = Some(Point {
+            x: SHEET - first.x,
+            y: SHEET - first.y,
+        });
+    }
+
+    /// How wide and high each of these nodes is.
+    fn sizes(&self, nodes: &[usize]) -> Vec<[f64; 2]> {
+        let boxes = nodes.iter().map(|&k| self.boxes[k]);
+        boxes.map(|of| [of.width, of.height]).collect()
+    }
+
+    /// The point from which the places in a region are counted, or on the sheet; none where nothing in it has one.
+    pub(super) fn point_of(&self, region: Option<usize>) -> Option<Point> {
+        match region {
+            Some(region) => self.points[region],
+            None => *self.points.last()?,
+        }
+    }
+
+    /// The places in a region, or on the sheet, are counted from this point.
+    pub(super) fn counts_from(&mut self, region: Option<usize>, point: Point) {
+        let k = region.unwrap_or(self.boxes.len());
+        self.points[k] = Some(point);
+    }
+
+    /// What is seen in a node that is open, with the place of its upper left corner.
+    pub(super) fn shown(&self, node: usize) -> Option<(Point, &Shown)> {
+        let (Point { x, y }, shown) = self.faces[node].shown.as_ref()?;
+        let at = self.boxes[node];
+        let (x, y) = (at.x + x, at.y + y);
+        Some((Point { x, y }, shown))
+    }
+
+    /// The row in which a `states` says what it holds, and how many characters that has.
+    pub(super) fn row_for_a_state(&self, node: usize) -> Option<(Point, usize)> {
+        let (Point { x, y }, longest) = self.faces[node].row_for_a_state()?;
+        let at = self.boxes[node];
+        let (x, y) = (at.x + x, at.y + y);
+        Some((Point { x, y }, longest))
+    }
+
+    /// The diagram of a `states` that is open.
+    pub fn diagram(&self, node: usize) -> Option<(Point, &Diagram)> {
+        match self.shown(node)? {
+            (at, Shown::States(diagram)) => Some((at, diagram)),
+            _ => None,
+        }
+    }
+
+    /// The score of a `Timeline` that is open.
+    pub fn score(&self, node: usize) -> Option<(Point, &Score)> {
+        match self.shown(node)? {
+            (at, Shown::Timeline(score)) => Some((at, score)),
+            _ => None,
+        }
+    }
+
+    /// Where one opens a node that has a diagram in it, and closes it again.
+    pub fn opener(&self, graph: &Graph, node: usize) -> Option<Rect> {
+        let at = self.boxes[node];
+        graph.nodes[node].opens.is_some().then_some(Rect {
+            x: at.right() - face::OPENER - 4.0,
+            y: at.y + 4.0,
+            width: face::OPENER,
+            height: face::OPENER,
+        })
+    }
+
+    /// Where one takes a node to move it: all of it, but of a region only its words above what lies in it.
+    pub fn head(&self, graph: &Graph, node: usize) -> Rect {
+        let at = self.boxes[node];
+        match graph.nodes[node].region {
+            true => Rect {
+                height: self.faces[node].height,
+                ..at
+            },
+            false => at,
+        }
+    }
+
+    /// The same, but this node lies that far away from where it lay, with what lies with it and all that is in it.
+    /// Its wires follow; everything else stays, also the edge of the region around it.
+    pub fn moved(&self, graph: &Graph, node: usize, by: Point) -> Layout {
+        let mut out = self.clone();
+        let mut goes = vec![false; graph.nodes.len()];
+        goes[node] = true;
+        // What lies with another one may stand before it.
+        for k in 0..goes.len() {
+            let mut at = k;
+            while let Some(with) = graph.nodes[at].with.filter(|_| !goes[at]) {
+                at = with;
+            }
+            goes[k] = goes[at];
+        }
+        let region = graph.nodes[node].parent;
+        let beside: Vec<usize> = (0..goes.len())
+            .filter(|&k| graph.nodes[k].parent == region)
+            .collect();
+        // What lies in a region stands behind it.
+        for k in 0..goes.len() {
+            goes[k] |= graph.nodes[k].parent.is_some_and(|parent| goes[parent]);
+        }
+        let go = |at: &mut Point| (at.x, at.y) = (at.x + by.x, at.y + by.y);
+        for k in (0..goes.len()).filter(|&k| goes[k]) {
+            (out.boxes[k].x, out.boxes[k].y) = (out.boxes[k].x + by.x, out.boxes[k].y + by.y);
+            out.pins[k].iter_mut().flatten().for_each(go);
+            out.outputs[k].iter_mut().for_each(go);
+            // What lies in it stays where it is in it, and so do the places there.
+            out.points[k].iter_mut().for_each(go);
+        }
+        let mut ways = Ways::new(
+            beside.iter().map(|&k| out.boxes[k]).collect(),
+            f64::NEG_INFINITY,
+        );
+        for (k, wire) in graph.wires.iter().enumerate() {
+            let Some(around) = graph.region_of(wire) else {
+                continue;
+            };
+            if goes[around] {
+                out.paths[k].points.iter_mut().for_each(go);
+                continue;
+            }
+            let is_moved = |end: End| match end {
+                End::Input(node, _) | End::Output(node) => goes[node],
+            };
+            let points = &self.paths[k].points;
+            let (true, Some(&first), Some(&last)) = (
+                is_moved(wire.from) || is_moved(wire.to),
+                points.first(),
+                points.last(),
+            ) else {
+                continue;
+            };
+            let from = match wire.from {
+                End::Output(node) => out.outputs[node].unwrap_or(first),
+                // It comes in at the edge of the region.
+                End::Input(..) => first,
+            };
+            let to = match wire.to {
+                End::Input(node, input) => out.pins[node][input].unwrap_or(last),
+                End::Output(_) => last,
+            };
+            out.paths[k] = ways.way(from, to);
+        }
+        out
+    }
+}
+
+/// Moves boxes together so that the first of them lie at the left and the upper edge, and gives how far away that was.
+fn to_the_corner(boxes: &mut [Rect]) -> Point {
+    let first = Point {
+        x: boxes.iter().map(|of| of.x).fold(f64::INFINITY, f64::min),
+        y: boxes.iter().map(|of| of.y).fold(f64::INFINITY, f64::min),
+    };
+    for of in boxes {
+        (of.x, of.y) = (of.x - first.x, of.y - first.y);
+    }
+    first
+}
+
+/// The inputs of a region that stand at its upper edge inside, each with how wide and high its words are: first those
+/// that have a name inside, in the order of the text, and then those through which something from outside goes in.
+fn captions(node: &Node) -> Vec<(usize, [f64; 2])> {
+    let mut out = Vec::new();
+    for named in [true, false] {
+        for (k, input) in node.inputs.iter().enumerate() {
+            let is_it = match input.of {
+                Entry::Named => named,
+                Entry::Through => !named,
+                _ => false,
+            };
+            if is_it {
+                let name = input.name.as_deref().unwrap_or_default();
+                let lines = [name, &input.written].map(face::small);
+                let wide = lines[0].max(lines[1]);
+                let lines = 1.0 + f64::from(u8::from(!input.written.is_empty()));
+                out.push((k, [wide.max(2.0 * PIN), CAPTIONS * lines]));
+            }
+        }
+    }
+    out
 }
 
 impl Inside {
@@ -296,6 +590,193 @@ impl Inside {
         rows.order();
         rows.place();
         rows.finished()
+    }
+
+    /// The inside of a region of which one node has a place; none where none has one.
+    fn arranged(
+        graph: &Graph,
+        region: usize,
+        wires: &[usize],
+        (boxes, face): (&[Box], &Face),
+        (spots, closed): (&[Option<Spot>], Option<&Layout>),
+    ) -> Option<Inside> {
+        let node = &graph.nodes[region];
+        let mut number = HashMap::new();
+        for (k, &child) in node.inner.iter().enumerate() {
+            number.insert(child, k);
+        }
+        let ends = |wire: &Wire| match (wire.from, wire.to) {
+            (End::Output(from), End::Input(to, _)) if wire.carries != Carries::Before => {
+                Some([*number.get(&from)?, *number.get(&to)?])
+            }
+            _ => None,
+        };
+        let lot = Lot {
+            nodes: node
+                .inner
+                .iter()
+                .map(|&k| (k, [boxes[k].width, boxes[k].height]))
+                .collect(),
+            closed: closed.map(|of| of.sizes(&node.inner)),
+            with: node
+                .inner
+                .iter()
+                .map(|&k| number.get(&graph.nodes[k].with?).copied())
+                .collect(),
+            spots: node.inner.iter().map(|&k| spots[k]).collect(),
+            links: wires
+                .iter()
+                .filter_map(|&k| ends(&graph.wires[k]))
+                .collect(),
+            apart: [BESIDE, BETWEEN],
+            by_itself: &|| {
+                let inside = Inside::of(graph, region, wires, boxes, face);
+                let mut out = vec![Point::default(); node.inner.len()];
+                for (child, at) in inside.children {
+                    out[number[&child]] = at;
+                }
+                out
+            },
+        };
+        if !lot.is_arranged() {
+            return None;
+        }
+        let mut places = lot.settled();
+        let first = to_the_corner(&mut places);
+        let place = |child: usize| places[number[&child]];
+        let right = places.iter().map(Rect::right).fold(0.0, f64::max);
+
+        // What comes in stands above, each as near to what it goes to as it can.
+        let captions = captions(node);
+        let high = captions.iter().map(|(_, [_, high])| *high);
+        let high = high.fold(0.0, f64::max);
+        let goes_to = |input: usize| {
+            let mut wires = wires.iter().map(|&k| graph.wires[k]);
+            wires.find_map(|wire| match wire.to {
+                End::Input(to, k) if wire.from == End::Input(region, input) => {
+                    Some(place(to).x + boxes[to].pins.get(k).copied().flatten()? - PIN)
+                }
+                _ => None,
+            })
+        };
+        let mut captions: Vec<(usize, [f64; 2], f64)> = captions
+            .into_iter()
+            .map(|(k, size)| (k, size, goes_to(k).unwrap_or(0.0)))
+            .collect();
+        let is_free = |(k, ..): &(usize, [f64; 2], f64)| node.inputs[*k].of == Entry::Through;
+        let named = captions.iter().filter(|of| !is_free(of)).count();
+        captions[named..].sort_by(|a, b| a.2.total_cmp(&b.2));
+        let mut end = match face.pinned > 0.0 {
+            true => face.pinned - WITHIN + BESIDE,
+            false => 0.0,
+        };
+        let mut pins = HashMap::new();
+        for (k, [width, height], at) in captions {
+            let x = at.max(end);
+            pins.insert(k, (x, height));
+            end = x + width + BESIDE;
+        }
+
+        // Down from here the nodes lie; what comes in ends above that.
+        let is_open = face.pinned > 0.0 || !pins.is_empty();
+        let ends = |wire: &Wire| {
+            let (mut before, mut from) = (None, Point::default());
+            match wire.from {
+                End::Output(k) => {
+                    let at = *number.get(&k).map(|&k| &places[k])?;
+                    (from.x, from.y) = (at.x + boxes[k].output, at.bottom());
+                }
+                End::Input(k, input) if k == region => {
+                    let (x, height) = match pins.get(&input) {
+                        Some((x, height)) => (x + PIN, *height),
+                        // It goes on under the words at which it comes in.
+                        None => (face.pins.get(input).copied().flatten()? - WITHIN, 0.0),
+                    };
+                    let y = -BETWEEN;
+                    before = Some(Point {
+                        x,
+                        y: y - high + height,
+                    });
+                    from = Point { x, y };
+                }
+                End::Input(..) => return None,
+            }
+            let to = match wire.to {
+                End::Input(k, input) => {
+                    let at = *number.get(&k).map(|&k| &places[k])?;
+                    Some(Point {
+                        x: at.x + boxes[k].pins.get(input).copied().flatten()?,
+                        y: at.y,
+                    })
+                }
+                End::Output(_) => None,
+            };
+            Some((before, from, to))
+        };
+        let mut ways = Ways::new(places.clone(), 0.0);
+        let mut out = Inside::default();
+        let mut put = |ways: &mut Ways, wire, before: Option<Point>, from, to| {
+            let mut path = ways.way(from, to);
+            if let Some(before) = before.filter(|of| of.y < from.y) {
+                path.points.insert(0, before);
+            }
+            out.paths.push((wire, path));
+        };
+        let all: Vec<_> = wires
+            .iter()
+            .filter_map(|&k| Some((k, ends(&graph.wires[k])?)))
+            .collect();
+        for &(k, (before, from, to)) in &all {
+            if let Some(to) = to {
+                put(&mut ways, k, before, from, to);
+            }
+        }
+        let bottom = places.iter().map(Rect::bottom).fold(0.0, f64::max);
+        let [upper, lower] = ways.reach().unwrap_or([0.0, bottom]);
+        let mut bottom = bottom.max(lower);
+        let mut output = None;
+        for &(k, (before, from, to)) in &all {
+            if to.is_none() {
+                bottom = if output.is_none() {
+                    bottom + BETWEEN
+                } else {
+                    bottom
+                };
+                let to = Point {
+                    x: output.unwrap_or(from.x),
+                    y: bottom,
+                };
+                output = Some(to.x);
+                put(&mut ways, k, before, from, to);
+            }
+        }
+        let top = match is_open {
+            true => high + BETWEEN,
+            false => WITHIN.max(LANE - upper),
+        };
+        for point in out.paths.iter_mut().flat_map(|(_, path)| &mut path.points) {
+            point.y += top;
+        }
+        let reached = out.paths.iter().flat_map(|(_, path)| &path.points);
+        let reached = reached.map(|point| point.x).fold(right, f64::max);
+        out.width = reached.max(end - BESIDE);
+        out.height = top + bottom + if output.is_some() { 0.0 } else { WITHIN };
+        out.children = node
+            .inner
+            .iter()
+            .zip(&places)
+            .map(|(&k, at)| {
+                let y = at.y + top;
+                (k, Point { x: at.x, y })
+            })
+            .collect();
+        out.pins = pins.into_iter().map(|(k, (x, _))| (k, x + PIN)).collect();
+        out.output = output;
+        out.point = Some(Point {
+            x: -first.x,
+            y: top - first.y,
+        });
+        Some(out)
     }
 }
 
@@ -333,21 +814,8 @@ impl Rows {
         if face.pinned > 0.0 {
             put(Of::Face, (face.pinned - WITHIN).max(1.0), 0.0, false);
         }
-        for named in [true, false] {
-            for (k, input) in node.inputs.iter().enumerate() {
-                let is_it = match input.of {
-                    Entry::Named => named,
-                    Entry::Through => !named,
-                    _ => false,
-                };
-                if is_it {
-                    let name = input.name.as_deref().unwrap_or_default();
-                    let lines = [name, &input.written].map(face::small);
-                    let wide = lines[0].max(lines[1]);
-                    let lines = 1.0 + f64::from(u8::from(!input.written.is_empty()));
-                    put(Of::Pin(k), wide.max(2.0 * PIN), CAPTIONS * lines, false);
-                }
-            }
+        for (k, [width, height]) in captions(node) {
+            put(Of::Pin(k), width, height, false);
         }
         let first = items.len();
         let through = |k: &usize| node.inputs[*k].of == Entry::Through;

@@ -4,7 +4,7 @@
 
 use super::Walk;
 use super::cells::Key;
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Mask};
 use crate::library::{Generic, SOME};
 
 impl Walk<'_, '_, '_> {
@@ -13,11 +13,11 @@ impl Walk<'_, '_, '_> {
         at: Key,
         of: Generic,
         args: &[usize],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let (instance, _) = at;
-        if of.takes_no_events() {
-            for &arg in args {
+        for (place, &arg) in args.iter().enumerate() {
+            if of.takes_no_events(place) {
                 self.no_events((instance, arg))?;
             }
         }

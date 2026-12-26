@@ -7,7 +7,7 @@ use super::held::Held;
 use super::kernel::{Around, At, Builder, Caller, NO_KERNEL};
 use super::lifted::Texel;
 use crate::Value;
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Mask};
 use crate::identity::{Hash, Id, Made, Maker};
 use crate::kernel::{Scalar, Step};
 use crate::library::Vector;
@@ -29,7 +29,7 @@ impl Walk<'_, '_, '_> {
     /// The text of the place of this call.
     fn site(&self, id: usize) -> Result<&str, &'static str> {
         let site = self.scoped.sites.get(&id).ok_or(CALL_SITES)?;
-        site.as_deref().map_err(|&reason| reason)
+        Ok(site)
     }
 
     /// The call site whose last parts are these, from the inside out, behind those of the calls that
@@ -127,7 +127,7 @@ impl Walk<'_, '_, '_> {
         &mut self,
         at: Key,
         maker: Maker,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let (instance, id) = at;
         let nodes = self.arguments(id);
@@ -155,7 +155,7 @@ impl Walk<'_, '_, '_> {
         at: Key,
         maker: Maker,
         args: &[&Column],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let values = |lane: usize| -> Vec<Value> { args.iter().map(|of| of.value(lane)).collect() };
         let mixed = |mut hash: Hash, lane: usize| {
@@ -169,7 +169,7 @@ impl Walk<'_, '_, '_> {
             }
             // The number of a component is its last salt (RAND-01).
             Maker::RandomVector(count) => {
-                let salted = each(&active, |lane| mixed(before, lane));
+                let salted: Vec<_> = each(&active, |lane| mixed(before, lane));
                 let component = |k: usize| {
                     Data::Float(
                         salted
@@ -291,7 +291,7 @@ impl Builder<'_, '_, '_, '_> {
 }
 
 /// One value for each lane; a lane that does not compute has that of one that does.
-fn each<T: Clone>(active: &[bool], value: impl Fn(usize) -> T) -> Vec<T> {
+fn each<T: Clone, V: FromIterator<T>>(active: &[bool], value: impl Fn(usize) -> T) -> V {
     let first = active.iter().position(|&a| a).expect("a lane computes");
     let any = value(first);
     let lanes = active.iter().enumerate();

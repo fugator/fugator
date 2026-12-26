@@ -1,3 +1,5 @@
 KeyError in value_at #796
-AttributeError in scan_output #796
-AssertionError in at #796
+TypeError in bit_of_fn #817
+KeyError in eval_state_time #817
+AttributeError in gives_on #837
+TypeError in events_read #837

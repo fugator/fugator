@@ -29,6 +29,7 @@ use crate::media::Played;
 use crate::module::Modules;
 use crate::port::{Owner, Post, Reads, Turn};
 use crate::read::Tree;
+use crate::row;
 use crate::scope::Scoped;
 use crate::sound::Sounds;
 use crate::source::{Halt, Happens, Show};
@@ -54,6 +55,15 @@ impl Version<'_> {
     /// Whether it is the same program, wherever its lines stand.
     fn is_the_same(&self, other: &Version<'_>) -> bool {
         let (these, those) = (self.written.nodes().iter(), other.written.nodes().iter());
+        these
+            .map(|node| &node.item)
+            .eq(those.map(|node| &node.item))
+    }
+
+    /// Whether it says the same, also where one of the two writes a chain with `|>`: a swap from one to the other
+    /// changes nothing (ZS-26), and each node has the same number in both.
+    fn says_the_same(&self, other: &Version<'_>) -> bool {
+        let (these, those) = (self.tree.nodes().iter(), other.tree.nodes().iter());
         these
             .map(|node| &node.item)
             .eq(those.map(|node| &node.item))
@@ -286,6 +296,7 @@ impl Session {
         if show.begins() == now {
             show.turn(post, &version.scoped, &version.checked)?;
         }
+        let mut is_of_main = false;
         for island in running {
             while island.begins() == now {
                 let out = given.out.as_mut().map(|out| (&mut *sounds, out));
@@ -293,10 +304,15 @@ impl Session {
                 let tick = turn(version, *number, island, out, by.again())?;
                 if island.owner == Owner::Main {
                     given.ticks.push(tick);
+                    is_of_main = true;
                 }
             }
         }
         post.pictures.get_mut().forget(now);
+        // An island can have a far quicker clock, and `main` needs its memory in its next tick again.
+        if is_of_main {
+            row::a_tick_is_over();
+        }
         Ok(())
     }
 

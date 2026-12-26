@@ -16,7 +16,7 @@ use crate::module::Modules;
 use crate::part;
 use crate::port::Post;
 use crate::read::Tree;
-use crate::scope::{Hole, Role, Scoped, has_the_name_of_an_island, resolve};
+use crate::scope::{Hole, Role, Scoped, resolve};
 use crate::source::Control;
 use crate::{compute, source};
 
@@ -76,15 +76,21 @@ pub(super) fn add_findings(
         return;
     }
     let controls = &scoped.outside.sources.controls;
-    // One with the name of an island that every program has is open (NR-156).
-    let has_numbers = |of: &&Control| {
-        let is_open = has_the_name_of_an_island(&of.name);
-        !is_open && of.default.is_some() && (of.has_range || of.slew.is_some())
-    };
+    let has_numbers = |of: &&Control| of.default.is_some() && (of.has_range || of.slew.is_some());
     let is_whole = checked.open.is_none() && !checked.findings.iter().any(Finding::is_error);
     let mut numbers: HashMap<usize, Found> = match is_whole {
         true => {
-            let codes = |of: &Control| (of.node, codes_of_numbers(tree, scoped, checked, of));
+            let codes = |of: &Control| {
+                let found = match codes_of_numbers(tree, scoped, checked, of) {
+                    Ok(codes) if codes.is_empty() => Ok(codes),
+                    // A fault of the model (#865), which computes them where only the definitions are, and no `Timeline`.
+                    _ if reads_a_timeline(tree, scoped, of.node) => {
+                        Err(Stop::Unstated(part::FAULT))
+                    }
+                    found => found,
+                };
+                (of.node, found)
+            };
             controls.iter().filter(has_numbers).map(codes).collect()
         }
         false => beside_definitions(tree, modules, scoped, controls.iter().filter(has_numbers)),
@@ -206,6 +212,18 @@ fn definitions_of(tree: &Tree<'_>, about: &HashMap<&str, Vec<usize>>, top: usize
         }
     }
     used.into_iter().collect()
+}
+
+/// Whether this form on the top level reads a `Timeline`, or a definition does that it can use.
+fn reads_a_timeline(tree: &Tree<'_>, scoped: &Scoped, top: usize) -> bool {
+    let reads = |top: usize| {
+        let roles = &scoped.roles[top..scoped.ends[top]];
+        roles.iter().any(|role| matches!(role, Role::Reads(_)))
+    };
+    reads(top)
+        || definitions_of(tree, &about(tree), top)
+            .into_iter()
+            .any(reads)
 }
 
 /// The codes of the findings on the numbers of a Control (SRC-12, SRC-13).
