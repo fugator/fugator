@@ -27,3 +27,12 @@ Der Satz aus W7 Regel 2, wörtlich ([[ADR-0058]], Z1.6). `(if (< 0.5 (mean a :el
       y 2]
   (if (< 0.5 (readback (mean a :else 0.0) 0.0)) x y))
 ```
+
+Auch wo ein Wert der GPU an einen Parameter `_` geht, rechnet der Aufruf dort ([[RASTER-31]]), selbst wenn dieser Wert gerade ausfällt, denn der Operator braucht ihn nicht ([[DEFOP-36]]):
+
+```fuga clean value=gpu[2.0],gpu[2.0],gpu[2.0]
+(defop weiss [(_ Float) (b Float)] -> Float (* 2.0 b))
+(let [n (+ (prev n 0) 1)
+      g (sum (pool Float :capacity 1 :domain :gpu :init (fn [i] 0.5)))]
+  (weiss (if (= n 2) (raise "x") g) 1.0))
+```
