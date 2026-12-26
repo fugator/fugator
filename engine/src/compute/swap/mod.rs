@@ -181,7 +181,7 @@ struct Swap<'v, 'c> {
     /// The old version of the island is one with `:replicate :exact`.
     exact: bool,
     lost: Firm,
-    /// Whether a pool that finds its place loses something there (SWAP-29).
+    /// Whether a pool or a `readback` that finds its place loses something there (SWAP-29).
     cut: Firm,
     resized: Resized<'v>,
     /// Whether it is untold that something is lost.
