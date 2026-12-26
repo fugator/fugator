@@ -1201,14 +1201,17 @@ def sent_typed(s, trees):
         was, now = before[k], after[k]
         if sender != 'main' or ANY.name not in words_in(f'{was} {now}'):
             same = was == now and named_definitions(old, was) == named_definitions(trees, was)
-            if same and sender == 'main' and port in read:       # a message may be older than the type of its port
+            said = f'hat den Typ {was}, der Port in der neuen Fassung einen anderen'
+            if same and sender == 'main' and port in read:
                 same = all(has_type(letter.value, now, trees) is not False for letter in letters)
+                said = f'ist älter als der Typ des Ports und hat ihn nicht: {now}'
         elif port in read and ANY.name in words_in(was) and port not in {n.text for n in read_of_main(old)}:
-            same = False                                 # nothing says what they are for who reads them now
+            same, said = False, 'kommt von einem Ausgang, den niemand las und dessen Typ ein Loch offen ließ'
         else:
             same = port not in read or all(fits_main(typ, port, old, trees) for typ in types_in(letters, trees))
+            said = f'passt nicht zur neuen Fassung, oder das Modell kennt ihren Typ nicht; der Port hat dort den Typ {now}'
         if not same:
-            raise Unspecified('shapes', f'eine Nachricht an {port} kommt aus einem Port vom Typ {was} in einen vom Typ {now}')
+            raise Unspecified('shapes', f'eine Nachricht an {port} {said}')
 
 
 def types_in(letters, trees):
