@@ -942,6 +942,13 @@ impl Read {
             None => (0, at_port().expect("the checker saw a start value")),
         }
     }
+
+    /// Whether its start value counts like that of a cell with a guard (FINITE-18). No rule says so of what stands behind
+    /// the `:else` of a `File`.
+    pub(crate) fn has_a_guard(&self, scoped: &Scoped) -> bool {
+        let outputs = &scoped.outside.outputs;
+        self.output.is_none_or(|of| outputs[of].name != CONTENT)
+    }
 }
 
 /// The tick of an island that computes.

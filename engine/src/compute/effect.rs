@@ -43,6 +43,8 @@ enum Outside<'e> {
 pub(super) struct Act {
     place: Place,
     goal: Goal,
+    /// The node whose value it is.
+    node: usize,
     effect: Effect,
 }
 
@@ -54,10 +56,13 @@ impl Walk<'_, '_, '_> {
         let mut acts = std::mem::take(&mut self.acts);
         acts.sort_by(|a, b| a.place.cmp(&b.place));
         let mut out: Vec<(Goal, Effect)> = Vec::with_capacity(acts.len());
-        for Act {
-            goal, mut effect, ..
-        } in acts
-        {
+        for act in acts {
+            let Act {
+                goal,
+                node,
+                mut effect,
+                ..
+            } = act;
             if !is_finite(&effect.value) {
                 match goal {
                     Goal::Main(output) | Goal::Own(output) => {
@@ -67,7 +72,7 @@ impl Walk<'_, '_, '_> {
                         let before = out.iter().rev().find(|(to, _)| *to == goal);
                         let before = before.map(|(_, effect)| &effect.value);
                         match self.sent_to(output, &effect.value, before)? {
-                            Some(value) => effect.value = value,
+                            Some(value) => effect.value = self.as_it_lies(node, value)?,
                             None => continue,
                         }
                     }
@@ -220,10 +225,6 @@ impl Walk<'_, '_, '_> {
         active: Mask,
     ) -> Result<Column, &'static str> {
         let (instance, id) = at;
-        let from_the_gpu = match self.typed.on_the_gpu.get(&value) {
-            Some(of) => Some(of.as_ref().ok_or(LARGE_TYPES)?),
-            None => None,
-        };
         self.turn.carries(goal)?;
         let given = self.computed((instance, value));
         // A picture that stays where it is given is no message, and all who hold it share its texels.
@@ -233,29 +234,40 @@ impl Walk<'_, '_, '_> {
         if self.sent > MOST_IN_LETTERS {
             return Err(MANY_LETTERS);
         }
-        let value = self.computed((instance, value));
-        self.can_be_written(&value.data, &active)?;
-        value.data.bring_in(&active)?;
-        let sent = |lane: usize| match from_the_gpu {
-            Some(of) => on_the_gpu(value.value(lane), of, &self.scoped.types),
-            None => value.value(lane),
-        };
+        let given = self.computed((instance, value));
+        self.can_be_written(&given.data, &active)?;
+        given.data.bring_in(&active)?;
         let target = target_of(self.tree, id).unwrap_or_default();
         let sinks = &self.scoped.outside.sinks;
         let is_shown = matches!(goal, Goal::Shown(sink) if sinks[sink].shows == Shows::Picture);
         let places = self.places(at, active.len()).into_iter().enumerate();
         let acts = places.filter(|&(lane, _)| active[lane]);
-        let acts = acts.map(|(lane, place)| Act {
-            place,
-            goal,
-            effect: Effect {
-                target: target.to_string(),
-                value: sent(lane),
-                is_shown,
-            },
+        let acts = acts.map(|(lane, place)| {
+            Ok(Act {
+                place,
+                goal,
+                node: value,
+                effect: Effect {
+                    target: target.to_string(),
+                    value: self.as_it_lies(value, given.value(lane))?,
+                    is_shown,
+                },
+            })
         });
-        let acts: Vec<Act> = acts.collect();
+        let acts: Vec<Act> = acts.collect::<Result<_, &'static str>>()?;
         self.acts.extend(acts);
         Ok(self.compute_nothing(active))
+    }
+
+    /// The value of this node with what lies on the GPU as that.
+    fn as_it_lies(&self, node: usize, value: Value) -> Result<Value, &'static str> {
+        Ok(match self.typed.on_the_gpu.get(&node) {
+            Some(of) => on_the_gpu(
+                value,
+                of.as_ref().ok_or(LARGE_TYPES)?,
+                &self.scoped.types,
+            ),
+            None => value,
+        })
     }
 }

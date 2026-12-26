@@ -612,7 +612,8 @@ pub(super) fn sent(
     let goes = settled(beside(How::Filled, &taken, start.as_ref()));
     let is_nothing_new = match last.as_ref().or(start.as_ref()) {
         Some(known) => carried::same(&goes.value(0), &known.value(0)),
-        None => holds_nothing(&taken, 0),
+        // A single value on the GPU is a raster with one texel, and that there is one is new.
+        None => !matches!(new, Value::Raster { .. }) && holds_nothing(&taken, 0),
     };
     (!is_nothing_new || has_a_finite_part(new)).then(|| goes.value(0))
 }

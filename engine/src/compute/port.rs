@@ -94,8 +94,9 @@ impl Walk<'_, '_, '_> {
                 };
                 let start = Column { active, ..start };
                 start.bring()?;
-                // FINITE-18.
-                let start = match is_finite(&start.data, &start.active) {
+                let stays =
+                    is_finite(&start.data, &start.active) || !read.has_a_guard(self.scoped);
+                let start = match stays {
                     true => start,
                     false => Column {
                         data: as_a_start(&start.data),
@@ -245,7 +246,13 @@ impl Builder<'_, '_, '_, '_> {
         let walk = self.walk;
         let start = read.start(walk.scoped, TOP);
         match walk.column(start).filter(|column| column.active[0]) {
-            Some(there) => self.held_outside(&as_a_start(&there.data), 0, self.type_of(node)),
+            Some(there) => {
+                let start = match read.has_a_guard(walk.scoped) {
+                    true => as_a_start(&there.data),
+                    false => there.data.clone(),
+                };
+                self.held_outside(&start, 0, self.type_of(node))
+            }
             None => {
                 let active = vec![true];
                 let task = Task {

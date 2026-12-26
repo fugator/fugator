@@ -2,7 +2,7 @@
 //! direction, which its coordinates and the seed give, and between the corners the values are mixed.
 //!
 //! Each step is one of the rules, rounded to binary32. At a finite place none of them leaves the finite
-//! numbers.
+//! numbers; at any other the sum is NaN, and the bounds of MATH-37 give the lower one for it (LIB-16).
 
 use crate::identity::Hash;
 
@@ -46,7 +46,8 @@ pub(crate) fn noise<const N: usize>(place: [f32; N], seed: i32) -> f32 {
         3 => values[0] / 1.5,
         _ => values[0],
     }
-    .clamp(-1.0, 1.0)
+    .max(-1.0)
+    .min(1.0)
 }
 
 /// How much the upper corner counts at this place between the two.

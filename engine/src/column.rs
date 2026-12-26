@@ -1230,14 +1230,10 @@ impl Data {
                 let payload = payload.iter().map(|of| Data::of(of, lanes, types));
                 Data::case(names, case, payload.collect(), lanes)
             }
-            Value::List(values) => {
-                let elements: Vec<Data> = values.iter().map(|of| Data::of(of, 1, types)).collect();
-                let pieces: Vec<Piece<'_>> = elements.iter().map(|of| (of, 0, 1)).collect();
-                Data::List(Lists {
-                    spans: vec![(0, elements.len()); lanes],
-                    of: Rc::new(Data::joined(&pieces)),
-                })
-            }
+            Value::List(values) => Data::List(Lists {
+                spans: vec![(0, values.len()); lanes],
+                of: Rc::new(Data::one_by_one(values, types)),
+            }),
             Value::Audio(voices) => Data::Audio(vec![voices.as_slice().into(); lanes]),
             Value::ToWrite { name, content } => {
                 let one = Rc::new((name.clone(), (**content).clone()));
@@ -1265,10 +1261,70 @@ impl Data {
                 let list = Data::of(&Value::List(vertices.clone()), lanes, types);
                 Data::geometry(of, list, lanes)
             }
-            Value::Pool { .. } => unreachable!("a port or a `Stored` has no pool"),
-            Value::Size(_) | Value::Raster { .. } | Value::Layers(_) => {
-                unreachable!("the engine stops at a raster in a message or a `Stored`")
+            Value::Pool { places, on_the_gpu } => {
+                let place = |place: &Option<Value>| Place {
+                    filled: place.is_some(),
+                    ..Place::default()
+                };
+                let kind = PoolKind {
+                    on_the_gpu: *on_the_gpu,
+                    ..PoolKind::default()
+                };
+                Data::Pool(Pools {
+                    values: Lists {
+                        spans: vec![(0, places.iter().flatten().count()); lanes],
+                        of: Rc::new(Data::one_by_one(places.iter().flatten(), types)),
+                    },
+                    spans: vec![(0, places.len()); lanes],
+                    places: Rc::new(places.iter().map(place).collect()),
+                    kinds: vec![kind; lanes],
+                })
             }
+            Value::Size(sides) => Data::Size(vec![Extent::of(sides); lanes]),
+            // A single value on the GPU is one like any other here (RASTER-33).
+            Value::Raster { size, texels } if size.is_empty() => {
+                Data::of(&texels.value(0), lanes, types)
+            }
+            Value::Raster { size, texels } => {
+                let texels = Rc::new(Data::of_texels(texels, types));
+                Data::Raster(vec![Raster::new(Extent::of(size), texels); lanes])
+            }
+            Value::Layers(fields) => {
+                let names = Rc::new(Names {
+                    name: String::new(),
+                    parts: fields.iter().map(|(name, _)| name.clone()).collect(),
+                    of: Of::Rasters,
+                });
+                let fields = fields.iter().map(|(_, of)| Data::of(of, lanes, types));
+                Data::record(&names, fields.collect(), lanes)
+            }
+        }
+    }
+
+    /// Each of these values in a lane of its own.
+    fn one_by_one<'v>(values: impl IntoIterator<Item = &'v Value>, types: &[Defined]) -> Data {
+        let values = values.into_iter().map(|of| Data::of(of, 1, types));
+        let values: Vec<Data> = values.collect();
+        let pieces: Vec<Piece<'_>> = values.iter().map(|of| (of, 0, 1)).collect();
+        Data::joined(&pieces)
+    }
+
+    /// Each of the texels in a lane of its own.
+    fn of_texels(texels: &Texels, types: &[Defined]) -> Data {
+        match texels {
+            Texels::Int(texels) => Data::Int(texels.clone().into()),
+            Texels::Float(texels) => Data::Float(texels.clone().into()),
+            Texels::Bool(texels) => Data::Bool(texels.clone().into()),
+            Texels::Vector(components) => {
+                let lanes = texels.len();
+                let of = Vector {
+                    of_int: matches!(components[0], Texels::Int(_)),
+                    count: components.len(),
+                };
+                let components = components.iter().map(|of| Data::of_texels(of, types));
+                Data::record(&of.names(), components.collect(), lanes)
+            }
+            Texels::Others(values) => Data::one_by_one(values, types),
         }
     }
 
