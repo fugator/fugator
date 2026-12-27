@@ -5,7 +5,7 @@
 (AudioIn mic :device :default :channels 1)
 (Control tempo :default 120.0 :range [60 180])
 
-(let [schlag (* (/ (control tempo) 60.0) (seconds now))
+(let [schlag (time-scaled (/ (control tempo) 60.0))
       pegel  (nachleuchten (port mic level) 0.9)
       blitz  (nachleuchten (strobe schlag) 0.5)
       hell   (glow (max pegel blitz) 0.3)]

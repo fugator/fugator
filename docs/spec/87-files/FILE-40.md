@@ -20,7 +20,7 @@ Satz N40 zu N14 (c) ([[ADR-0133]]). Mit `:at-start` ist eine Datei, die da ist, 
 [None, None, None, 25.0]
 ```
 
-```fuga clean open=signatures
+```fuga clean open=signatures size=1x1
 (Video finale :file "finale.mp4" :preload :spaeter)
 (texture finale)
 ```

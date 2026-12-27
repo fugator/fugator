@@ -18,7 +18,7 @@
   (let [ringe  5
         mitte  (/ ringe 2)                                   ; der hervorgehobene Ring: 2
         pegel  (glatt (port mic level) 0.5)
-        phase  (* (smooth (control tempo) 0.1) (seconds now))
+        phase  (seconds (time-scaled (smooth (control tempo) 0.1)))
         spur   (+ (* (prev spur (fill (rel 1.0) (rgb 0.0 0.0 0.0))) 0.96)
                   (draw-rings ringe :highlight mitte :phase phase))]
     (* spur (+ 0.5 pegel))))
