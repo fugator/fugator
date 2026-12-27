@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use fugator::media::{Instruments, Midi, Synth};
@@ -189,6 +189,85 @@ impl<D: Desk> Open<D> {
     }
 }
 
+/// One that listens to a device: under which number, and where to.
+struct Ear {
+    from: u32,
+    hears: Sender<Midi>,
+}
+
+type Ears = Arc<Mutex<Vec<Arc<Ear>>>>;
+
+/// A device that is open.
+struct Shared<L> {
+    ears: Ears,
+    /// Closes it when this is dropped.
+    _link: Mutex<L>,
+}
+
+/// The devices that are open, each by what it is known by. With Windows a device belongs to whoever has opened it first,
+/// so all that listen to one in this program share it.
+struct Common<L>(Mutex<Vec<(String, Weak<Shared<L>>)>>);
+
+/// The last one that is dropped closes the device.
+struct Listener<'c, L> {
+    ear: Arc<Ear>,
+    to: Option<Arc<Shared<L>>>,
+    among: &'c Common<L>,
+}
+
+impl<L> Common<L> {
+    /// Listens to the device that is known by this, and opens it if nobody listens to it yet.
+    fn listens(
+        &self,
+        id: &str,
+        ear: Ear,
+        opens: impl FnOnce(Ears) -> Result<L, String>,
+    ) -> Result<Listener<'_, L>, String> {
+        let ear = Arc::new(ear);
+        let mut open = locked(&self.0);
+        open.retain(|(_, of)| of.strong_count() > 0);
+        let is_it = |of: &&(String, Weak<Shared<L>>)| of.0 == id;
+        let to = match open.iter().find(is_it).and_then(|(_, of)| of.upgrade()) {
+            Some(to) => {
+                locked(&to.ears).push(Arc::clone(&ear));
+                to
+            }
+            None => {
+                let ears = Arc::new(Mutex::new(vec![Arc::clone(&ear)]));
+                let link = Mutex::new(opens(Arc::clone(&ears))?);
+                let to = Arc::new(Shared { ears, _link: link });
+                open.push((id.to_string(), Arc::downgrade(&to)));
+                to
+            }
+        };
+        Ok(Listener {
+            ear,
+            to: Some(to),
+            among: self,
+        })
+    }
+}
+
+impl<L> Drop for Listener<'_, L> {
+    fn drop(&mut self) {
+        // Nobody opens the device again before it is closed.
+        let _open = locked(&self.among.0);
+        if let Some(to) = self.to.take() {
+            locked(&to.ears).retain(|ear| !Arc::ptr_eq(ear, &self.ear));
+        }
+    }
+}
+
+/// All of them hear this.
+fn all_hear(ears: &Ears, bytes: [u8; 3]) {
+    for Ear { from, hears } in locked(ears).iter().map(|ear| &**ear) {
+        // Who does not listen any more is about to go.
+        let _ = hears.send(Midi::Message { from: *from, bytes });
+    }
+}
+
+static OPEN: Common<MidiInputConnection<()>> = Common(Mutex::new(Vec::new()));
+
 /// The devices of this computer.
 struct Computer(MidiInput);
 
@@ -201,7 +280,7 @@ impl Computer {
 }
 
 impl Desk for Computer {
-    type Link = MidiInputConnection<()>;
+    type Link = Listener<'static, MidiInputConnection<()>>;
 
     fn there(&self) -> Result<Vec<Port>, String> {
         let ports = self.0.ports().into_iter().filter_map(|port| {
@@ -214,18 +293,19 @@ impl Desk for Computer {
     }
 
     fn listens(&self, to: &Port, from: u32, hears: Sender<Midi>) -> Result<Self::Link, String> {
-        // One of them has one device.
-        let mut input = MidiInput::new(OURS).map_err(|problem| problem.to_string())?;
-        input.ignore(Ignore::All);
-        let port = input.find_port_by_id(&to.id).ok_or("it is gone")?;
-        let hears = move |_: u64, message: &[u8], (): &mut ()| {
-            if let Ok(bytes) = message.try_into() {
-                // Who does not listen any more is about to close it.
-                let _ = hears.send(Midi::Message { from, bytes });
-            }
-        };
-        let link = input.connect(&port, OURS, hears, ());
-        link.map_err(|problem| refusal(problem.kind()))
+        OPEN.listens(&to.id, Ear { from, hears }, |ears| {
+            // One of them has one device.
+            let mut input = MidiInput::new(OURS).map_err(|problem| problem.to_string())?;
+            input.ignore(Ignore::All);
+            let port = input.find_port_by_id(&to.id).ok_or("it is gone")?;
+            let hears = move |_: u64, message: &[u8], (): &mut ()| {
+                if let Ok(bytes) = message.try_into() {
+                    all_hear(&ears, bytes);
+                }
+            };
+            let link = input.connect(&port, OURS, hears, ());
+            link.map_err(|problem| refusal(problem.kind()))
+        })
     }
 }
 
@@ -412,6 +492,7 @@ impl Drop for Voices {
 mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
 
@@ -515,6 +596,60 @@ mod tests {
             ids(Some("K")).unwrap_err(),
             r#"there is none of this name, but "K3:K3 MIDI 1", "K3:K3 MIDI 2""#
         );
+    }
+
+    /// A `MidiIn` and a desk can listen to one device, which with Windows can be open only once: all of them hear it, and
+    /// it closes with the last.
+    #[test]
+    fn a_device_is_open_once_for_all_that_listen() {
+        struct Link<'t>(&'t AtomicUsize);
+        impl Drop for Link<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::Relaxed);
+            }
+        }
+        let (common, is_open) = (Common(Mutex::default()), AtomicUsize::new(0));
+        let device = Mutex::new(Ears::default());
+        let listens = |id: &str, from: u32| {
+            let (hears, heard) = channel();
+            let listener = common.listens(id, Ear { from, hears }, |ears| {
+                assert_eq!(is_open.fetch_add(1, Ordering::Relaxed), 0);
+                *locked(&device) = ears;
+                Ok(Link(&is_open))
+            });
+            (listener.unwrap(), heard)
+        };
+        let plays = |note: u8| all_hear(&locked(&device), [0x90, note, 1]);
+        let heard = |of: &Receiver<Midi>| of.try_iter().collect::<Vec<_>>();
+        let note = |from, note| Midi::Message {
+            from,
+            bytes: [0x90, note, 1],
+        };
+        let (first, first_heard) = listens("1", 0);
+        let (second, second_heard) = listens("1", 7);
+        plays(60);
+        assert_eq!(heard(&first_heard), [note(0, 60)]);
+        assert_eq!(heard(&second_heard), [note(7, 60)]);
+        drop(first);
+        plays(61);
+        assert_eq!(heard(&first_heard), []);
+        assert_eq!(heard(&second_heard), [note(7, 61)]);
+        assert_eq!(is_open.load(Ordering::Relaxed), 1);
+        drop(second);
+        assert_eq!(is_open.load(Ordering::Relaxed), 0);
+        // The next one opens it again.
+        let (_third, third_heard) = listens("1", 2);
+        plays(62);
+        assert_eq!(heard(&third_heard), [note(2, 62)]);
+        let refused = common.listens(
+            "2",
+            Ear {
+                from: 0,
+                hears: channel().0,
+            },
+            |_| Err("no".to_string()),
+        );
+        assert_eq!(refused.err().as_deref(), Some("no"));
     }
 
     /// One that another program has does not keep the others from being heard, and is tried again.

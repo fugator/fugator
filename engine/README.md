@@ -228,8 +228,9 @@ CUE-30). The values in cues and presets are computed outside a tick (CUE-12), ea
 engine stops with the model (NR-238). `Panic` changes nothing of
 what is computed: the tick only says that it is on (`Tick::is_dark`), and whoever shows its picture shows black, and
 every voice at an output for sound goes on without being heard (CUE-49, CUE-50). At an `Output` with a `:role`, which
-would stay bright, the engine stops (`library`). A control of MIDI that a `Bind` names comes in as a line so far: the
-engine opens no device for it yet.
+would stay bright, the engine stops (`library`). Where a `Bindings` names a control of MIDI, `play` opens every
+instrument for it (`src/midi.rs`), and what the control says becomes such a line; one that no `Bind` names says nothing
+(CUE-39).
 
 **Files.** `Image`, `Images`, `Video`, `Sound` and `File` are devices whose hidden output is what stands in the
 file (`src/medium.rs`, `src/scope/file.rs`): it comes in at `show` like a message, so a recording holds it
@@ -773,7 +774,7 @@ src/mode.rs           the mode in which a program performs
 src/network.rs        the devices that a program opens on the network and at a serial port while it plays
 src/serial/           a serial port: lines of text come in and go out; how each system opens one
 src/beside.rs         the devices of one kind that are open beside a program, and when each is tried again
-src/midi.rs           what is played on a `MidiIn`, and what a `MidiOut` plays
+src/midi.rs           what is played on a `MidiIn`, what the controls of a desk say, and what a `MidiOut` plays
 src/camera.rs         the pictures of a `Camera`
 src/inlet.rs          what happens at a window waits here for the program that performs
 src/keys.rs           what a `Keyboard` hears of the keys of a window
@@ -1155,6 +1156,10 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   name, and with `:channel`, from 1 to 16, only what comes on it. Of what they send notes and controls count. When an
   instrument is pulled out, the notes that were held on it end, and all of them do so when the `MidiIn` closes
   (DEVICE-42). A note that is held on two instruments begins twice and ends twice (#912).
+
+  A `Bindings` with a control of MIDI hears every instrument on every channel, beside each `MidiIn` (CUE-39). The command
+  says under its name which ones are there, or that none is; the program hears nothing of that, as a `Bindings` is no
+  device. The instruments stay open when another version binds other controls.
 
   A `MidiOut` sends after the tick of `show` with which the program does. A `NoteOn` of strength 0 goes out with the
   smallest strength of MIDI, as one of 0 would be an end (DEVICE-93), and what has a number that MIDI does not have

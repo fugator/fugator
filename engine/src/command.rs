@@ -15,7 +15,7 @@ use crate::light::Falls;
 use crate::lighting::Devices;
 use crate::media::Played;
 use crate::message::words;
-use crate::midi::{Keys, Synths};
+use crate::midi::{Desks, Keys, Synths};
 use crate::mode::Mode;
 use crate::osc::Message;
 use crate::picture::{NO_RASTER, NO_VALUE, Picture};
@@ -512,6 +512,7 @@ pub fn perform_and_look(
         microphones: Microphones::of(project.media().cloned()),
         cameras: Cameras::of(project.media().cloned()),
         keys: Keys::of(project.media().cloned()),
+        desks: Desks::of(project.media().cloned()),
         synths: Synths::of(project.media().cloned()),
         clock: WallClock::default(),
         screen: Screen::default(),
@@ -642,6 +643,7 @@ struct Stage<'s, 'k, 'l, 'h> {
     microphones: Microphones,
     cameras: Cameras,
     keys: Keys,
+    desks: Desks,
     synths: Synths,
     clock: WallClock,
     screen: Screen,
@@ -755,6 +757,8 @@ impl Host for Stage<'_, '_, '_, '_> {
         self.tell_all(told);
         let told = self.keys.opens(devices);
         self.tell_all(told);
+        let told = self.desks.opens(devices);
+        self.tell_all(told);
         let told = self.synths.opens(devices);
         self.tell_all(told);
         if is_first {
@@ -808,6 +812,7 @@ impl Host for Stage<'_, '_, '_, '_> {
             self.microphones.comes_in(),
             self.cameras.comes_in(),
             self.keys.comes_in(),
+            self.desks.comes_in(),
             self.synths.comes_in(),
         ];
         for (come, told) in all {
@@ -839,6 +844,9 @@ impl Host for Stage<'_, '_, '_, '_> {
             }
             (Err(reason), Incoming::Says(device, says)) => {
                 return self.miss(device, reason, says.clone(), reason);
+            }
+            (Err(reason), Incoming::Turns(device, ..)) => {
+                return self.miss(device, reason, line, reason);
             }
             (Err(reason), Incoming::Picture(device, _)) => {
                 return self.miss(device, reason, "a picture".to_string(), reason);

@@ -26,6 +26,7 @@ use std::time::Duration;
 
 use crate::civil::Setting;
 use crate::content::reading::{Fails, value_in_file};
+use crate::desk;
 use crate::device::PICTURE;
 use crate::dmx::Levels;
 use crate::island::{Clock, SECOND};
@@ -92,6 +93,8 @@ pub enum Incoming {
     Words(String, String),
     /// What the device of this name says, as a line of a script has it behind the name.
     Says(String, String),
+    /// The control of this number stands at this place between 0 and 1, for the `Bindings` of this name (CUE-39).
+    Turns(String, u8, f32),
     /// This is held at the device of this name (DEVICE-28, DEVICE-32).
     Held(String, Holds),
     /// The device of this name has gone (DEVICE-52).
@@ -195,7 +198,7 @@ pub struct Held {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Peripheral {
     pub name: String,
-    /// Such as `OscIn`.
+    /// Such as `OscIn`, and `Bindings` where a declaration for the desk names a control of MIDI (CUE-39).
     pub kind: &'static str,
     /// The options by which the host opens it, as they are written: a version that says the same of the device
     /// takes it over as it is, open or not (DEVICE-54).
@@ -389,6 +392,16 @@ pub fn play(
         let (name, says) = match incoming {
             Incoming::Line(line) | Incoming::Clock(line) => return one(line.clone()),
             Incoming::Says(name, says) => return one(format!("{name} {says}")),
+            Incoming::Turns(name, control, at) => {
+                if !version
+                    .binds(name)
+                    .any(|of| *of == desk::Source::Turns(*control))
+                {
+                    return Judged::PassesBy;
+                }
+                let at = message::written(&Value::Float(*at));
+                return one(format!("{name} (midi-cc {control}) {at}"));
+            }
             Incoming::Held(name, holds) => return one(message::held(version, name, holds)),
             Incoming::Gone(name) => return one(format!("{name} :gone")),
             Incoming::Back(name) => return one(format!("{name} :back")),

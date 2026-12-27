@@ -134,8 +134,8 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
   instrument.
 - A thread looks ten times a second what has come and gone, as one that comes back can look as if it had never been away.
   `play` says it again when a `MidiIn` stands for others than before, and of one that cannot be opened why.
-- With Windows a device for MIDI belongs to one program, and in it to one declaration: a second one is told that it cannot
-  be opened. On macOS an instrument that is plugged in while the program plays may stay unseen until the next start.
+- With Windows a device for MIDI belongs to one program. In it an instrument is open once for all that listen to it, such
+  as a `MidiIn` and a `Bindings`; a second `MidiOut` to one device is told that it cannot be opened. On macOS an instrument that is plugged in while the program plays may stay unseen until the next start.
 - **A camera.** A `:device` is its name, whole; of several with this name, or without a `:device`, the first that can be
   opened counts, in the order of the system. A camera delivers in some ways, each with a size, a rate and a format. The
   one that is taken has pictures at least as large as `:size` if there is one, then as many in a second as `:fps` says, or

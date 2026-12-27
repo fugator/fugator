@@ -1,6 +1,6 @@
 //! The devices for MIDI of a program that plays (`86-devices`): what comes from the instruments of a `MidiIn` (DEVICE-23
-//! to DEVICE-26), and what goes to a `MidiOut` (DEVICE-92, DEVICE-93, DEVICE-99, MIDI-01). A note that began there ends
-//! at the latest when an island that sends to it has not computed for a second or has lacked a value for it so long
+//! to DEVICE-26) and from the controls that a `Bind` names (`99-cues`, CUE-39), and what goes to a `MidiOut` (DEVICE-92,
+//! DEVICE-93, DEVICE-99, MIDI-01). A note that began there ends at the latest when an island that sends to it has not computed for a second or has lacked a value for it so long
 //! (FALLBACK-13), and when the device closes.
 
 use std::collections::{BTreeSet, HashMap};
@@ -28,6 +28,8 @@ const MOST: u8 = 127;
 
 /// Each `MidiIn` of the program that plays.
 pub(crate) type Keys = Devices<Played>;
+/// What the controls of each `Bindings` stand on.
+pub(crate) type Desks = Devices<Turned>;
 /// Each `MidiOut`.
 pub(crate) type Synths = Devices<Voices>;
 
@@ -122,7 +124,7 @@ impl Played {
             }
             CONTROL => Some(format!(
                 "controls (ControlChange :number {number} :value {})",
-                part(value)
+                written(&Value::Float(part(value)))
             )),
             _ => None,
         }
@@ -132,14 +134,17 @@ impl Played {
 /// The event of a note: it begins as strong as this, or it ends.
 fn delivered(note: u8, strength: Option<u8>) -> String {
     match strength {
-        Some(strength) => format!("notes (NoteOn {note} {})", part(strength)),
+        Some(strength) => {
+            let strength = written(&Value::Float(part(strength)));
+            format!("notes (NoteOn {note} {strength})")
+        }
         None => format!("notes (NoteOff {note})"),
     }
 }
 
-/// A number of MIDI as a part of the largest (DEVICE-25), as a program writes it.
-fn part(value: u8) -> String {
-    written(&Value::Float(f32::from(value) / f32::from(MOST)))
+/// A number of MIDI as a part of the largest (DEVICE-25).
+fn part(value: u8) -> f32 {
+    f32::from(value) / f32::from(MOST)
 }
 
 impl Keys {
@@ -149,6 +154,52 @@ impl Keys {
         for (name, played) in self.open() {
             let says = played.hears().into_iter();
             incoming.extend(says.map(|says| Incoming::Says(name.to_string(), says)));
+        }
+        (incoming, told)
+    }
+}
+
+/// Every instrument, as the controls of a `Bindings` may be on any one (CUE-39).
+pub(crate) struct Turned(Box<dyn Instruments>);
+
+impl Beside for Turned {
+    const KIND: &'static str = "Bindings";
+
+    fn missing(name: &str) -> String {
+        format!(
+            "this program opens no device for MIDI: a line such as `{name} (midi-cc 1) 0.5` says that a control turns"
+        )
+    }
+
+    fn opens(media: &dyn Media, _: &Peripheral) -> Result<Self, String> {
+        Ok(Turned(media.is_played_on(None)?))
+    }
+
+    fn says(&self) -> String {
+        self.0.says()
+    }
+
+    fn problem(&mut self) -> Option<String> {
+        self.0.problem()
+    }
+}
+
+impl Desks {
+    /// What has happened to them since the last tick of `show`, and the controls that have turned on any channel. That no
+    /// instrument is there is nothing that the program hears: a `Bindings` is no device.
+    pub(crate) fn comes_in(&mut self) -> (Vec<Incoming>, Vec<Told>) {
+        let (_, told) = self.turns();
+        let mut incoming = Vec::new();
+        for (name, Turned(on)) in self.open() {
+            incoming.extend(on.hears().into_iter().filter_map(|midi| match midi {
+                Midi::Message {
+                    bytes: [kind, number, value],
+                    ..
+                } if kind & 0xF0 == CONTROL && number <= MOST && value <= MOST => {
+                    Some(Incoming::Turns(name.to_string(), number, part(value)))
+                }
+                _ => None,
+            }));
         }
         (incoming, told)
     }

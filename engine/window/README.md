@@ -109,7 +109,8 @@ fader stands, also while a cue moves it, not what `show` sends on its way there 
 the next picture (CUE-41). It is called as browsers call it, in lower case, whatever Shift does to it, and one that is held
 counts once. The window then does nothing else with it: Escape is `Panic` where the program says so and does not leave the
 whole screen, which F11 always does. While one types a text or a number, a key is a letter of that. As long as `Panic` is
-on, the picture is black, and a line below says why (CUE-49).
+on, the picture is black, and a line below says why (CUE-49). A control of a MIDI device that a `Bind` names moves its
+fader, too (CUE-39).
 
 **The graph** is that of the text that performs, as `fugator graph` draws it (`../README.md`, "The graph of a program").
 Until one moves it, all of it is seen, or its upper part where the words would be too small else. The mouse drags the

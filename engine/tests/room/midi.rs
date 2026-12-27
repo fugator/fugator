@@ -3,7 +3,7 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use fugator::command::State;
+use fugator::command::{State, Told};
 use fugator::media::Midi;
 
 use super::{Next, Room, heard, is_as_recorded, states, values};
@@ -296,4 +296,117 @@ fn one_that_is_not_there_gets_nothing() {
     assert!(values(&told).len() > 30);
     // The first one that went out is from a tick after those that were lost.
     assert!(room.sent()[0][2] > 30, "{:?}", room.sent());
+}
+
+/// A desk with two controls, the second in a declaration of its own.
+const DESK: &str = "(Control w :default 0.25 :range [0 1])\n\
+    (Control h :default 2.0 :range [2 4])\n\
+    (Bindings Desk (Bind (midi-cc 1) w) (Bind (key :p) (Panic)))\n\
+    (Bindings Rand (Bind (midi-cc 7) h))\n\
+    [(control w) (control h)]";
+
+/// CUE-39, CUE-40: a control of any instrument on any channel moves the fader that a `Bind` names, and nothing else that is
+/// played does.
+#[test]
+fn a_control_of_the_desk_moves_its_fader() {
+    let room = Room::default();
+    let told = room.performed(DESK, |ticks, told| {
+        match ticks {
+            5 => room.plays(0, [CONTROL | 3, 1, 127]),
+            10 => {
+                assert_ne!(values(told).first(), values(told).last());
+                // A control that no `Bind` names, a note, a wheel, and a number that MIDI does not have.
+                room.plays(1, [CONTROL, 2, 64]);
+                room.plays(1, [NOTE_ON, 1, 127]);
+                room.plays(1, [0xE0, 1, 1]);
+                room.plays(1, [CONTROL, 1, 128]);
+            }
+            15 => {
+                room.plays(1, [CONTROL, 7, 1]);
+                room.plays(1, [CONTROL, 1, 0]);
+            }
+            20 => return Next::Ends,
+            _ => {}
+        }
+        Next::Plays
+    });
+    let part = 1.0_f32 / 127.0;
+    let is = [
+        "Desk (midi-cc 1) 1.0",
+        "Desk (midi-cc 1) 0.0",
+        &format!("Rand (midi-cc 7) {part}"),
+    ];
+    assert_eq!(heard(&told), is);
+    assert!(
+        !told
+            .iter()
+            .any(|of| matches!(of, Told::Missed { .. } | Told::Refused { .. }))
+    );
+    for desk in ["Desk", "Rand"] {
+        assert!(matches!(states(&told, desk)[..], [State::Open(says)] if says == "the room"));
+    }
+    is_as_recorded(DESK, &told);
+}
+
+/// CUE-39: an instrument that goes is told, and one that comes back is heard again. The program hears neither.
+#[test]
+fn a_desk_waits_for_its_instrument() {
+    let room = Room::default();
+    let told = room.performed(DESK, |ticks, told| {
+        match ticks {
+            5 => {
+                room.is_empty.store(true, Ordering::Relaxed);
+                *room.problem.lock().unwrap() = Some("pulled out".to_string());
+            }
+            20 => room.is_empty.store(false, Ordering::Relaxed),
+            _ => {}
+        }
+        // The room says it once, to the first of the two that asks.
+        let desk = states(told, "Desk");
+        if desk.len() > 1 && matches!(desk.last(), Some(State::Open(_))) {
+            if !heard(told).is_empty() {
+                return Next::Ends;
+            }
+            room.plays(0, [CONTROL, 1, 127]);
+        }
+        Next::Plays
+    });
+    assert!(matches!(
+        states(&told, "Desk")[..],
+        [State::Open(_), State::Gone(then), .., State::Open(_)] if then == "pulled out"
+    ));
+    let lines = heard(&told);
+    assert!(!lines.is_empty() && lines.iter().all(|line| *line == "Desk (midi-cc 1) 1.0"));
+    is_as_recorded(DESK, &told);
+}
+
+/// CUE-39: the instruments stay open where another version binds another control, and are closed where none does. Without
+/// one, no instrument is asked for.
+#[test]
+fn a_desk_that_changes_keeps_its_instruments() {
+    let one =
+        "(Control w :default 0.25 :range [0 1])\n(Bindings Desk (Bind (midi-cc 1) w))\n(control w)";
+    let another = one.replace("midi-cc 1", "midi-cc 2");
+    let none = one.replace("(midi-cc 1) w", "(key :p) (Panic)");
+    let room = Room::default();
+    let told = room.performed(one, |ticks, told| match ticks {
+        5 => Next::Swaps(another.clone()),
+        15 => {
+            room.plays(0, [CONTROL, 1, 0]);
+            room.plays(0, [CONTROL, 2, 127]);
+            Next::Plays
+        }
+        25 => {
+            assert_eq!(states(told, "Desk").len(), 1);
+            Next::Swaps(none.clone())
+        }
+        40 => Next::Ends,
+        _ => Next::Plays,
+    });
+    assert_eq!(*room.asked.lock().unwrap(), [None]);
+    assert_eq!(heard(&told), ["Desk (midi-cc 2) 1.0"]);
+    assert!(matches!(
+        states(&told, "Desk")[..],
+        [State::Open(_), State::Closed]
+    ));
 }
