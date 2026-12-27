@@ -679,13 +679,15 @@ def handed_on(node, bound, facts):
         return node.items[2:]
     if head == 'match':                                  # what it matches comes through the names of a pattern
         return [branch.items[1] for branch in node.items[2:]]
+    b = bound.get(node.items[0].path) if is_call(node) else None
+    if is_call(node) and (is_blank(node.items[0]) or b is not None and not names_definition(b, facts)):
+        return node.items[:1]                            # what it gives, says only the function, which nobody knows here
     pool = getattr(final_type(node, typing(facts)), 'name', '') == 'Pool'      # its elements say nothing about where it lies
     if head == 'for-each':
         return [each_parts(node)[0][0][1], node.items[-1]][:2 - pool]
     if head in ('filter', 'append') and pool:
         return node.items[1:2]
-    known = is_call(node) and not is_blank(node.items[0]) and bound.get(node.items[0].path) is None      # a form, or a name the language gives
-    return node.items[known:]
+    return node.items[is_call(node) and b is None:]      # of a form or a name that the language gives, not its head
 
 
 def pool_kind(node, facts):
@@ -916,6 +918,51 @@ Der Prüfer folgt dem Loch auch durch ein `for-each`, dessen Körper nichts dar�
 (let [qs _
       f (fn [ps] (if (= 0 (count ps)) 1 2))]
   (+ (f qs) (f (pool Int :capacity 2))))
+```
+
+Was der Körper eines `for-each` über einem Pool rechnet, und was `append` anhängt, sagt nicht, wo das Ergebnis liegt:
+
+```fuga clean value=_ unfinished=1
+(let [qs _
+      y (if true qs (pool Vec2 :capacity 2))
+      f (fn [ps] (range (count (for-each [p ps] (+ p (sum y))))))]
+  (f qs))
+```
+
+```fuga clean value=0 unfinished=1
+(let [qs _
+      y (if true qs (pool Vec2 :capacity 2 :domain :cpu))]
+  (readback (count (append qs [(sum y)])) 0))
+```
+
+Aus einer Liste kommt der Pool, den der Körper in sie bringt:
+
+```fuga clean value=_ unfinished=1
+(let [qs _
+      y (if true qs (pool Int :capacity 2))]
+  (for-each [p (for-each [i [1]] qs)] (range (count p))))
+```
+
+Ruft das Programm etwas auf, das erst in ein Loch kommt, weiß niemand, was der Aufruf gibt. Er bringt nicht den Pool, den er bekommt:
+
+```fuga clean value=_ unfinished=1
+(let [z (_ (pool Int :capacity 2))
+      y (if true z (pool Int :capacity 2))]
+  (range (count z)))
+```
+
+```fuga clean value=_ unfinished=1
+(let [z _
+      y (if true (z (pool Int :capacity 2)) (pool Int :capacity 2))]
+  (range (count (z (pool Int :capacity 2)))))
+```
+
+Ebenso eine Form, die falsch geschrieben ist ([[FIND-12]]):
+
+```fuga finding=E-FORM-02@1
+(let [z (if (pool Int :capacity 2))
+      y (if true z (pool Int :capacity 2))]
+  (range (count z)))
 ```
 
 Führt der Text zu dem Pool, weiß der Prüfer es auch dann, durch `for-each`, `filter`, `append`, `prev`, `if` und `let`:
