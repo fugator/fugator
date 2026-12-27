@@ -2,7 +2,7 @@
 
 use super::types::{ANY, Name, Type};
 use super::{Checker, MISFIT};
-use crate::library::SOME;
+use crate::library::{BuiltIn, ERR, SOME};
 use crate::scope::{Declared, Parts};
 
 impl<'t> Checker<'t, '_> {
@@ -155,6 +155,11 @@ impl<'t> Checker<'t, '_> {
             let held = self.types.var(line);
             let payload = Vec::from_iter((case == SOME).then_some(held));
             return (self.option(held), payload);
+        }
+        if of == self.scoped.built_in(BuiltIn::Result) {
+            let [value, error] = [0; 2].map(|_| self.types.var(line));
+            let held = if case == ERR { error } else { value };
+            return (self.a_result(value, error), vec![held]);
         }
         let Parts::Enum(cases) = &self.scoped.types[of].parts else {
             return (ANY, Vec::new());

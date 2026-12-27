@@ -125,6 +125,7 @@ fn run_answers_as_the_command_does() {
         "(sequence)",
         "(not 1)",
         "(send 1 -> a)",
+        "(+ 1 _)",
     ] {
         let file = File {
             name: "program".to_string(),
@@ -158,9 +159,12 @@ fn run_answers_as_the_command_does() {
             arguments.extend(numbers.map(|of| ("pictures", of)));
             let (data, images) = given(&mut server, "run", Json::object(arguments));
             let whole = answer.json();
-            for name in ["findings", "stops", "where"] {
+            for name in ["findings", "unfinished", "stops", "where"] {
                 assert_eq!(data.get(name), whole.get(name), "{program}");
             }
+            // What a program with a hole lacks stands beside its ticks (HOLE-02), and at no other one.
+            let is_unfinished = data.get("unfinished").is_some();
+            assert_eq!(is_unfinished, program.contains('_'), "{program}");
             let ticks = each_tick(&data);
             let of_the_command = whole.get("ticks").and_then(Json::items).unwrap();
             assert_eq!(ticks.len(), of_the_command.len(), "{program}");

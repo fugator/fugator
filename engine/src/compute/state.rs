@@ -1,6 +1,7 @@
 //! `prev` (`40-state`): it reads what its cell held when the tick began, and what a tick writes
 //! comes to the cells at its end (TICK-02).
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use super::cells::Key;
@@ -50,15 +51,26 @@ impl Walk<'_, '_, '_> {
                 ((at, None), Task::each(instance, [k], active))
             }
         };
-        // The start value only where no value is held (PREV-06), and where a pool has new places (SWAP-32).
+        // The start value only where no value is held (PREV-06), where a pool has new places (SWAP-32), and where a raster
+        // gets its size anew (SWAP-64).
         if let Some(start) = start {
+            let cell = (place, lanes);
+            let waits = self.waits_for_a_size(&cell, self.path_behind(target), active);
+            let (place, lanes) = cell;
+            if let Some(how) = self.resize_of(at.1) {
+                needs.push(Task {
+                    at: (instance, how),
+                    active: waits.clone().into(),
+                });
+            }
             let held = |lane: usize| {
                 let there = lanes.as_ref().map_or(lane, |lanes| lanes[lane]);
                 let cell = self.cells.values.get(&place);
                 cell.is_some_and(|cell| cell.active[there] && !awaits(cell, there))
             };
             let active = active.iter().enumerate();
-            let active = active.map(|(lane, &on)| on && !held(lane)).collect();
+            let active = active.map(|(lane, &on)| on && (!held(lane) || waits[lane]));
+            let active = active.collect();
             needs.push(Task {
                 at: (instance, start),
                 active,
@@ -67,27 +79,40 @@ impl Walk<'_, '_, '_> {
         needs
     }
 
+    /// The field path behind which a `prev` over this reads its cell.
+    fn path_behind(&self, target: Target) -> &str {
+        match target {
+            Target::Name(used) => self.tree.fields(self.scoped.uses[used].node),
+            Target::Expression(_) | Target::Unsaid(_) => "",
+        }
+    }
+
     /// What the cell of this name holds, or the fields behind it that stand there. What they give of a point of the
-    /// wall clock rests on the time zone, which matters only in these lanes.
+    /// wall clock rests on the time zone, which matters only in these lanes. Beside it, whether it is a field of the texels
+    /// of a raster.
     pub(super) fn held_by_name(
         &self,
         instance: usize,
         used: usize,
         active: &[bool],
-    ) -> Result<Option<Column>, &'static str> {
+    ) -> Result<Option<(Column, bool)>, &'static str> {
         let Some(mut held) = self.cell(&self.cell_of_name(instance, used)) else {
             return Ok(None);
         };
         let path = self.tree.fields(self.scoped.uses[used].node);
-        held.data = match civil_on(&held.data, path) {
+        let (data, is_of_texels) = match civil_on(&held.data, path) {
             Some((time, names)) => {
                 let lanes = held.active.iter().zip(active);
                 let lanes: Vec<bool> = lanes.map(|(&there, &on)| there && on).collect();
-                self.parts_of_a_time(time.clone(), names, &lanes)?
+                (self.parts_of_a_time(time.clone(), names, &lanes)?, false)
             }
-            None => held.data.behind(fields_of(path)).into_owned(),
+            None => match held.data.behind(fields_of(path)) {
+                Cow::Borrowed(data) => (data.clone(), false),
+                Cow::Owned(data) => (data, true),
+            },
         };
-        Ok(Some(held))
+        held.data = data;
+        Ok(Some((held, is_of_texels)))
     }
 
     /// The cell itself, where that is the value of a `prev` on the name in just these lanes.
@@ -103,8 +128,9 @@ impl Walk<'_, '_, '_> {
         };
         let cell = self.cells.values.get(&(owner, place))?;
         let is_one = self.tree.fields(name.node).is_empty() && cell.active == *active;
-        // The places of a pool may wait for their start value.
+        // The places of a pool may wait for their start value, a raster for its size.
         let is_one = is_one && !matches!(cell.data, Data::Pool(_));
+        let is_one = is_one && !self.cells.resized.contains(&(owner, place));
         let is_one = is_one && !self.typed.gpu_values.contains_key(&node);
         is_one.then(|| Rc::clone(cell))
     }
@@ -117,25 +143,51 @@ impl Walk<'_, '_, '_> {
         active: &[bool],
     ) -> Result<Column, &'static str> {
         let (instance, _) = at;
+        let mut is_of_texels = false;
         let cell = match target {
             Target::Name(used) => {
                 let (place, lanes) = self.cell_of_name(instance, used);
                 if let (Some(cell), Some(lanes)) = (self.cells.values.get(&place), lanes) {
                     has_room(&cell.data, lanes.len())?;
                 }
-                self.held_by_name(instance, used, active)?
+                let held = self.held_by_name(instance, used, active)?;
+                held.map(|(held, of_texels)| {
+                    is_of_texels = of_texels;
+                    held
+                })
             }
             Target::Expression(k) | Target::Unsaid(k) => {
                 self.write_the_value(at, (instance, k));
                 self.cell(&(at, None))
             }
         };
-        let start = start.expect("the checker passes no prev without a start value");
-        let start = self.column((instance, start));
-        // `:resize` names what a new size of the island changes (RASTER-70), which no tick brings (RASTER-76).
+        let begin = start.expect("the checker passes no prev without a start value");
+        // `:resize` names what a new size of the island changes (RASTER-70), which no tick brings (RASTER-76), but a swap
+        // does.
+        let resized = (!self.cells.resized.is_empty()).then(|| match target {
+            Target::Name(used) => self.cell_of_name(instance, used),
+            Target::Expression(_) | Target::Unsaid(_) => (at, None),
+        });
+        let resized = resized.filter(|(place, _)| self.cells.resized.contains(place));
+        let start = self.column((instance, begin));
+        if resized.is_some() {
+            // The start value counts, too, where that is what it reads.
+            let read = cell.as_ref().or(start);
+            self.cells.lists_read |= read.is_some_and(|read| matches!(read.data, Data::List(_)));
+        }
         let Some(mut cell) = cell else {
+            let start = self.column((instance, begin));
             return Ok(start.expect("computed before").clone());
         };
+        if let Some(place) = resized {
+            let path = self.path_behind(target).to_string();
+            self.read_after_a_swap(at, begin, &place, &path, &mut cell, active)?;
+        }
+        if let Some(others) = is_of_texels.then(|| cell.data.as_others()).flatten() {
+            // Each read of a field gives it anew (RASTER-08).
+            cell.data = others;
+        }
+        let start = self.column((instance, begin));
         let new: Vec<bool> = (0..active.len())
             .map(|lane| active[lane] && cell.active[lane] && awaits(&cell, lane))
             .collect();

@@ -291,3 +291,35 @@ fn a_named_argument_goes_to_its_name() {
     same(&call("1 :a 2 :b 3"), &call("1 :b 3 :a 2"));
     same(&call("1 :a 2"), &call("1 :a 2 :b 7"));
 }
+
+/// TYPE-02, LET-07: a loop that hands its vector on as it is gives that vector, and its fields are the same ones. The type of
+/// such a value comes from the name that it goes to: the checker finds an end there.
+#[test]
+fn a_vector_that_a_loop_hands_on_has_its_fields() {
+    let vector = "(vec2 q 2.5)";
+    let program = |given: &str, field: &str| {
+        format!(
+            "(let [n (+ (prev n 0.5) 1.0) f (fn [q] (let [w {given}] (- w.{field} (* 3.0 w.y))))]
+               (f n))"
+        )
+    };
+    for handed_on in [
+        "(fold VECTOR (range 3) (fn [a i] a))",
+        "(iterate VECTOR 3 (fn [a i] a))",
+        "(let [v (fold VECTOR (range 3) (fn [a i] a))] (iterate v 2 (fn [b i] b)))",
+        // Several types stand in the circle, and one name goes there by another.
+        "(iterate VECTOR 2 (fn [a i] (let [l a] l)))",
+        "(let [v VECTOR u (iterate v 2 (fn [a i] a)) x u.x] (fold u (range 2) (fn [b i] (if (< x 99.0) b v))))",
+    ] {
+        let handed_on = handed_on.replace("VECTOR", vector);
+        same(&program(&handed_on, "x"), &program(vector, "x"));
+        let without = |given: &str| {
+            let text = program(given, "q");
+            match run(&Program::new(&text), &Recording::ticks(TICKS)) {
+                Outcome::Error { findings, .. } => findings,
+                other => panic!("no finding for {text}: {other:?}"),
+            }
+        };
+        assert_eq!(without(&handed_on), without(vector), "{handed_on}");
+    }
+}

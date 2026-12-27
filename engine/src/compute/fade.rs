@@ -14,7 +14,7 @@ use super::{Task, Walk, add, both};
 use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Mask, Raster};
 use crate::part::FAULT;
-use crate::time;
+use crate::{Lack, time};
 
 /// The box of the model for what the show has to say on an `xfade`: here an effect in a branch beside
 /// another that runs (FADE-39).
@@ -62,8 +62,14 @@ impl Walk<'_, '_, '_> {
         let mut shares = self.shares.remove(&at).unwrap_or_default();
         let mut taking = vec![vec![false; active.len()]; branches.len()];
         for entry in entries {
-            for (branch, lanes) in self.branches_of(instance, &entry.value, branches, &entry.lanes)
-            {
+            let taken = self.branches_of(instance, &entry.value, branches, &entry.lanes);
+            let fits = |lane: usize| taken.iter().any(|(_, lanes)| lanes[lane]);
+            let lost = (0..active.len()).map(|lane| entry.lanes[lane] && !fits(lane));
+            let lost: Vec<bool> = lost.collect();
+            if lost.contains(&true) {
+                add(self.lost.entry(at).or_default(), &lost);
+            }
+            for (branch, lanes) in taken {
                 let k = branches.iter().position(|&of| of == branch);
                 let takes = &mut taking[k.expect("one of them")];
                 let share = match shares.iter_mut().position(|of| of.branch == branch) {
@@ -172,7 +178,8 @@ impl Walk<'_, '_, '_> {
                 .map(|lane| active[lane] && of[lane] == fading.case)
                 .collect();
             if given.contains(&true) {
-                fading.value.data = Data::select(&given, &value, &fading.value.data);
+                let held = Data::select(&given, &value, &fading.value.data);
+                fading.value.data = held.laid(self.cells.ticks).unwrap_or(held);
             }
         }
         held.retain(|fading| fading.value.active.contains(&true));
@@ -214,23 +221,55 @@ impl Walk<'_, '_, '_> {
             .collect()
     }
 
+    /// The branches of an `xfade` that run, each with its lanes.
+    pub(super) fn running(&self, at: Key) -> impl Iterator<Item = (usize, &Vec<bool>)> {
+        let shares = self.shares.get(&at).into_iter().flatten();
+        shares.map(|share| (share.branch, &share.lanes))
+    }
+
+    /// Beside another branch that runs, a branch has no effect, also where one of them has no value.
+    pub(super) fn acts_alone(&self, at: Key, active: &[bool]) -> Result<(), &'static str> {
+        let running = self.running(at);
+        let running = running.map(|(branch, lanes)| (branch, both(lanes, active)));
+        let running: Vec<_> = running.collect();
+        let count = |lane: usize| running.iter().filter(|(_, on)| on[lane]).count();
+        let beside: Vec<bool> = (0..active.len()).map(|lane| count(lane) > 1).collect();
+        if !beside.contains(&true) {
+            return Ok(());
+        }
+        for (branch, on) in &running {
+            let nodes = *branch..self.scoped.ends[*branch];
+            if self.acts_in(at, nodes, &both(on, &beside)) {
+                return Err(SHOW_ENGINE);
+            }
+        }
+        Ok(())
+    }
+
     /// The mean of the branches that run, in the order of the text: the first, and with each further
-    /// one `(lerp m v (/ g s))` (FADE-17). One alone gives its value as it is.
-    pub(super) fn compute_fade(&mut self, at: Key, active: Mask) -> Result<Column, &'static str> {
+    /// one `(lerp m v (/ g s))` (FADE-17). One alone gives its value as it is. It has none where an entry of the
+    /// weights fits no branch (FADE-12).
+    pub(super) fn compute_fade(
+        &mut self,
+        at: Key,
+        mut active: Mask,
+    ) -> Result<Column, &'static str> {
         let (instance, _) = at;
         let lanes = active.len();
-        let shares = self.shares[&at].iter();
-        let shares = shares.map(|share| (share.branch, both(&share.lanes, &active)));
-        let running: Vec<_> = shares.filter(|(_, on)| on.contains(&true)).collect();
-        // Beside another branch that runs, no effect.
-        let count = |lane: usize| running.iter().filter(|(_, on)| on[lane]).count();
-        let beside: Vec<bool> = (0..lanes).map(|lane| count(lane) > 1).collect();
-        if beside.contains(&true) {
-            for (branch, on) in &running {
-                let nodes = *branch..self.scoped.ends[*branch];
-                if self.acts_in(at, nodes, &both(on, &beside)) {
-                    return Err(SHOW_ENGINE);
-                }
+        self.acts_alone(at, &active)?;
+        let running = self.running(at);
+        let running = running.filter(|(_, on)| both(on, &active).contains(&true));
+        let running: Vec<usize> = running.map(|(branch, _)| branch).collect();
+        for branch in running {
+            self.write_the_names(instance, branch);
+        }
+        if let Some(lost) = self.lost.get(&at) {
+            let lost = both(lost, &active);
+            let kept = active.iter().zip(&lost);
+            active = kept.map(|(&on, &lost)| on && !lost).collect();
+            let none = self.fails(&lost, &Lack::hole());
+            if !active.contains(&true) {
+                return Ok(none);
             }
         }
         let portions = self.portions_of_the_branches(at, &active);
@@ -245,9 +284,6 @@ impl Walk<'_, '_, '_> {
                 mean(&portions, &parts, lanes)
             }
         };
-        for (branch, _) in running {
-            self.write_the_names(instance, branch);
-        }
         Ok(Column::new(mean, active))
     }
 
@@ -288,7 +324,9 @@ impl Walk<'_, '_, '_> {
         active: &[bool],
     ) -> Result<Data, &'static str> {
         let mut rasters = vec![Raster::none(); active.len()];
-        for lane in (0..active.len()).filter(|&lane| active[lane]) {
+        let values: Vec<&Column> = portions.iter().map(|of| &of.value).collect();
+        let fits = self.of_one_size(&values, active);
+        for lane in (0..active.len()).filter(|&lane| fits[lane]) {
             let here = portions.iter().filter(|of| of.lanes()[lane]);
             let (shares, values): (Vec<f32>, Vec<&Column>) =
                 here.map(|of| (of.of_the_lanes()[lane], &of.value)).unzip();
@@ -329,5 +367,5 @@ fn mean(portions: &[Portion], parts: &[&Data], lanes: usize) -> Data {
         }
         add(&mut begun, of.lanes());
     }
-    Data::Float(mean)
+    Data::Float(mean.into())
 }
