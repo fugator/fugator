@@ -1,6 +1,8 @@
 //! What a graph looks like, for the picture and for the window: every colour, line and letter stands here
 //! and nowhere else. How large the nodes are and how far apart they lie stands in `face` and `layout`.
 
+use std::time::Duration;
+
 use super::face::Role;
 use super::{Carries, Entry, Kind, Node};
 
@@ -18,6 +20,7 @@ pub const THICK: f64 = 2.5;
 const BOX: Colour = Colour(0x2a, 0x2e, 0x36);
 const REGION: Colour = Colour(0x1e, 0x20, 0x25);
 const HEAD: Colour = Colour(0x26, 0x29, 0x30);
+const STATE: Colour = Colour(0x35, 0x3a, 0x45);
 const EDGE: Colour = Colour(0x6d, 0x74, 0x80);
 /// The edge of a form that is no program.
 const FAINT: Colour = Colour(0x42, 0x46, 0x4e);
@@ -166,6 +169,125 @@ pub(super) fn of_a_word(role: Role, kind: Kind) -> Letters {
         Role::Line if kind == Kind::Divider => small(INK),
         Role::Caption | Role::Line | Role::Point | Role::Hole => small(QUIET),
     }
+}
+
+/// The box of a state, or that around several.
+pub(super) fn of_a_state(is_around: bool) -> Ink {
+    let (fill, edge) = match is_around {
+        true => (REGION, FAINT),
+        false => (STATE, EDGE),
+    };
+    Ink {
+        fill: Some(fill),
+        ..Ink::line(edge, 1.0, None)
+    }
+}
+
+/// The name of a state, and what stands in the row of a line.
+pub(super) fn of_a_title() -> Letters {
+    of_a_word(Role::Head, Kind::Form)
+}
+
+pub(super) fn of_a_condition() -> Letters {
+    Letters {
+        colour: INK,
+        ..of_a_word(Role::Line, Kind::Form)
+    }
+}
+
+/// The point at the state with which a `states` begins.
+pub(super) fn of_a_start() -> Ink {
+    Ink::fill(INK)
+}
+
+/// The row of a track, and in it the bar of a Clip, the slope where that comes or goes, the way of the values between
+/// Keys, where they go or stay, and the point of a Key.
+pub(super) fn of_a_row() -> Ink {
+    Ink::fill(REGION)
+}
+
+pub(super) fn of_a_clip() -> Ink {
+    Ink {
+        fill: Some(STATE),
+        ..Ink::line(EDGE, 1.0, None)
+    }
+}
+
+pub(super) fn of_a_fade() -> Ink {
+    Ink::line(QUIET, 1.0, None)
+}
+
+pub(super) fn of_a_way() -> Ink {
+    Ink::line(SOURCE, 1.4, None)
+}
+
+/// The line where a `playhead` stands.
+pub(super) fn of_a_head_of_time() -> Ink {
+    Ink::line(INK, 1.6, None)
+}
+
+pub(super) fn of_a_key() -> Ink {
+    Ink::fill(INK)
+}
+
+pub(super) fn of_a_key_without_a_height() -> Ink {
+    Ink::line(SOURCE, 1.4, None)
+}
+
+/// The line of a time at the scale, a `Loop` above the tracks, and the line of a `Marker`.
+pub(super) fn of_a_time() -> Ink {
+    Ink::line(FAINT, 0.7, None)
+}
+
+pub(super) fn of_a_loop() -> Ink {
+    Ink {
+        fill: Some(HEAD),
+        ..Ink::line(KEEPS, 1.0, None)
+    }
+}
+
+pub(super) fn of_a_marker() -> Ink {
+    Ink::line(NAME, 1.0, None)
+}
+
+/// A word that stands back behind the others.
+pub(super) fn of_a_quiet_word() -> Letters {
+    of_a_word(Role::Line, Kind::Form)
+}
+
+/// The sign at which one opens a node.
+pub(super) fn of_an_opener() -> Ink {
+    Ink::line(INK, 1.6, None)
+}
+
+/// The arrow of a line, which may lead back to where a state was left.
+pub(super) fn of_an_arrow(is_back: bool) -> Ink {
+    Ink::line(WIRE, 1.2, is_back.then_some([4.0, 3.0]))
+}
+
+/// The line around the box of the state that holds, and what is said of it.
+pub(super) fn of_a_state_that_holds() -> Ink {
+    Ink::line(KEEPS, 2.0, None)
+}
+
+pub(super) fn of_what_holds() -> Letters {
+    Letters {
+        colour: KEEPS,
+        ..of_a_word(Role::Line, Kind::Form)
+    }
+}
+
+/// How long an arrow stays bright after its line was taken, in seconds.
+const BRIGHT: f32 = 0.8;
+
+/// The arrow of a line that was taken so long ago: bright at first, and none where it looks like the others again.
+pub(super) fn of_a_taken_arrow(ago: Duration, is_back: bool) -> Option<Ink> {
+    let left = 1.0 - ago.as_secs_f32() / BRIGHT;
+    let mixed = |a: u8, b: u8| (f32::from(a) + left * (f32::from(b) - f32::from(a))) as u8;
+    let (Colour(r, g, b), Colour(red, green, blue)) = (WIRE, KEEPS);
+    let colour = Colour(mixed(r, red), mixed(g, green), mixed(b, blue));
+    let dash = is_back.then_some([4.0, 3.0]);
+    (left > 0.0).then(|| Ink::line(colour, 1.2 + 1.2 * f64::from(left), dash))
 }
 
 /// The number of an effect beside its node.

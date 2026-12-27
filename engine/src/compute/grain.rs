@@ -11,13 +11,14 @@ use super::Walk;
 use super::composed::{Lanes, Steps};
 use super::held::Held;
 use super::kernel::Builder;
-use super::lifted::Texel;
+use super::lifted::{Texel, common_size};
 use super::outside::Shape;
 use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Extent, Raster};
 use crate::kernel::{Field, Read, Scalar, Step};
 use crate::noise::noise;
 use crate::reading::Edge;
+use crate::row::Row;
 
 /// How many of the noises lie above one another where the call does not say it (MATH-51).
 const UNSAID: f32 = 400.0;
@@ -33,13 +34,13 @@ impl Walk<'_, '_, '_> {
     ) -> Result<Column, &'static str> {
         let args = [picture, strength].map(|k| self.computed((instance, k)).clone());
         let scales = match scale.map(|k| &self.computed((instance, k)).data) {
-            None => vec![UNSAID; active.len()],
+            None => Row::all(UNSAID, active.len()),
             Some(Data::Float(scales)) => scales.clone(),
             Some(_) => unreachable!("the checker gives a scale the type Float"),
         };
         let mut rasters = vec![Raster::none(); active.len()];
         for lane in (0..active.len()).filter(|&lane| active[lane]) {
-            let size = self.common_size([&args[0]].into_iter(), lane)?;
+            let size = common_size(&[&args[0]], lane);
             let places = places(size, scales[lane]).ok_or(NON_FINITE)?;
             rasters[lane] = self.raster_over(&Texel::Grain(places), &[&args[0], &args[1]], lane)?;
         }
@@ -60,7 +61,7 @@ fn places(size: Extent, scale: f32) -> Option<[Raster; 2]> {
             let twice = f64::from(scale) * f64::from(2 * k + 1);
             (twice / (2.0 * f64::from(high))) as f32
         };
-        let places: Vec<f32> = (0..side).map(place).collect();
+        let places: Row<f32> = (0..side).map(place).collect();
         let is_finite = places.iter().all(|place| place.is_finite());
         is_finite.then(|| Raster::new(Extent::of(&[side, 1]), Rc::new(Data::Float(places))))
     };
@@ -68,7 +69,7 @@ fn places(size: Extent, scale: f32) -> Option<[Raster; 2]> {
 }
 
 /// The noise of these texels of the picture.
-pub(super) fn noises(places: &[Raster; 2], texels: Range<usize>) -> Vec<f32> {
+pub(super) fn noises(places: &[Raster; 2], texels: Range<usize>) -> Row<f32> {
     let [columns, rows] = places.each_ref().map(|places| match places.texels() {
         Data::Float(places) => &places[..],
         _ => unreachable!("a place is a Float"),
@@ -78,7 +79,7 @@ pub(super) fn noises(places: &[Raster; 2], texels: Range<usize>) -> Vec<f32> {
 }
 
 /// What it gives for each of these texels, with these noises.
-pub(super) fn over_lanes(args: &[&Column], noises: Vec<f32>) -> Column {
+pub(super) fn over_lanes(args: &[&Column], noises: Row<f32>) -> Column {
     let active = vec![true; noises.len()];
     let noise = Column::new(Data::Float(noises), active.clone());
     let Ok(column) = darker(&mut Lanes(&active), args[0], args[1], &noise);

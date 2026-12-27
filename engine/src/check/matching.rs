@@ -5,14 +5,14 @@
 use super::types::{ANY, BOOL, FLOAT, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Step};
+use crate::library::BuiltIn;
 use crate::scope::{Common, Declared, Parts, Role};
+use std::borrow::Cow;
+use std::collections::HashMap;
 use std::rc::Rc;
 
-/// The reason to stop where a value may fit no branch (box `holes` of `20-expressions`).
-const HOLES: &str = "holes";
-
 /// How many patterns the engine looks at to tell whether every value fits a branch.
-const MOST_LOOKED_AT: usize = 1 << 22;
+pub(super) const MOST_LOOKED_AT: usize = 1 << 22;
 
 /// The patterns of the branches, column by column: the parts of a value and the type of each.
 struct Rows {
@@ -206,7 +206,8 @@ impl Checker<'_, '_> {
 
     /// Whether a branch fits every value of the type: where one is missing, the form has a hole.
     pub(super) fn covered(&mut self, id: usize, of: Type, cases: Option<Type>) {
-        if self.types.is_any(of) {
+        let is_known = !self.types.is_any(of);
+        if !is_known && cases.is_none() {
             return;
         }
         let (value, branches) = match &self.scoped.roles[id] {
@@ -220,7 +221,7 @@ impl Checker<'_, '_> {
             |checker: &Self, of: Type| checker.enum_of(&checker.with_cases(of)).is_some();
         let of = match cases {
             // Weights and a value of an enum are what an `xfade` takes.
-            Some(_) if !is_an_enum(self, of) => {
+            Some(_) if is_known && !is_an_enum(self, of) => {
                 let (line, _) = self.blamed(value, MISFIT);
                 self.report(MISFIT, line);
                 self.give_up(&[of]);
@@ -231,47 +232,120 @@ impl Checker<'_, '_> {
             None => of,
         };
         let of = self.with_cases(of);
-        let row = |&branch: &usize| match self.scoped.roles[branch] {
-            Role::Branch { pattern, .. } => vec![self.case_at(pattern)],
+        let pattern = |&branch: &usize| match self.scoped.roles[branch] {
+            Role::Branch { pattern, .. } => pattern,
             _ => unreachable!("a branch"),
         };
+        let patterns: Vec<usize> = branches.iter().map(pattern).collect();
         let rows = Rows {
-            rows: branches.iter().map(row).collect(),
-            types: vec![of],
+            rows: patterns.iter().map(|&of| vec![self.case_at(of)]).collect(),
+            types: vec![of.clone()],
             met: Vec::new(),
         };
         match self.every_value_fits(rows) {
             Some(true) => {}
-            Some(false) => self.leave_open(HOLES),
+            Some(false) => {
+                self.list_cases(id, &patterns, &of);
+                let of_no_enum = self.of_no_enum(&patterns, &of);
+                self.note_lacking(id, of_no_enum);
+            }
             None => _ = self.unstated.get_or_insert(super::LARGE_TYPES),
         }
     }
 
-    /// The case that stands in a pattern at this place; none for a name or `_`.
-    fn case_at(&self, node: usize) -> Option<usize> {
-        matches!(self.scoped.roles[node], Role::Pattern { .. }).then_some(node)
+    /// The cases in these patterns for a value of this type that stand where nothing says what enum the value is of.
+    fn of_no_enum(&self, patterns: &[usize], of: &Declared) -> Vec<usize> {
+        let mut todo: Vec<(usize, Declared)> = Vec::new();
+        todo.extend(patterns.iter().rev().map(|&pattern| (pattern, of.clone())));
+        let mut found = Vec::new();
+        while let Some((pattern, of)) = todo.pop() {
+            let Role::Pattern { case, parts, .. } = &self.scoped.roles[pattern] else {
+                continue;
+            };
+            let Some(cases) = self.enum_of(&of).map(|number| self.payloads(&of, number)) else {
+                found.push(pattern);
+                continue;
+            };
+            let payload = cases.get(*case).into_iter().flatten().cloned();
+            todo.extend(parts.iter().copied().zip(payload));
+        }
+        found
+    }
+
+    /// What each case of this enum holds, for a value of this type.
+    pub(super) fn payloads(&self, value: &Declared, of: usize) -> Cow<'_, [Vec<Declared>]> {
+        match (value.off_the_gpu(), &self.scoped.types[of].parts) {
+            (Declared::Option(held), _) => vec![vec![Declared::clone(held)], Vec::new()].into(),
+            (Declared::Result(held), _) => held.iter().map(|held| vec![held.clone()]).collect(),
+            (_, Parts::Enum(cases)) => cases.into(),
+            _ => unreachable!("an enum"),
+        }
+    }
+
+    /// The case that stands in a pattern at this place, also one that nobody knows; none for a name or `_`.
+    pub(super) fn case_at(&self, node: usize) -> Option<usize> {
+        let role = &self.scoped.roles[node];
+        matches!(role, Role::Pattern { .. } | Role::Hole { .. }).then_some(node)
+    }
+
+    /// The cases in a pattern for this case of this enum with so many parts; none where it is another one.
+    pub(super) fn cases_in(
+        &self,
+        pattern: usize,
+        case: (usize, usize),
+        count: usize,
+    ) -> Option<Vec<Option<usize>>> {
+        match &self.scoped.roles[pattern] {
+            Role::Pattern {
+                of,
+                case: number,
+                parts,
+            } if (*of, *number) == case && parts.len() == count => {
+                Some(parts.iter().map(|&part| self.case_at(part)).collect())
+            }
+            _ => None,
+        }
     }
 
     /// The type as a signature names it, as far as there may be cases in it: those of a value on the GPU are
     /// those of its texel (GPU-79).
-    fn with_cases(&self, of: Type) -> Declared {
-        let (mut at, mut options) = (self.types.off_the_gpu(of), 0);
-        while self.types.name(at) == Some(Name::Option) {
-            at = self.types.off_the_gpu(self.types.args(at)[0]);
-            options += 1;
+    pub(super) fn with_cases(&self, of: Type) -> Declared {
+        // Each type once all that it holds is known, those of one that several hold together.
+        let mut known: HashMap<Type, Declared> = HashMap::new();
+        let mut todo = vec![of];
+        while let Some(&next) = todo.last() {
+            let at = self.types.off_the_gpu(next);
+            let name = self.types.name(at);
+            let held = match name {
+                Some(Name::Option | Name::Result) => self.types.args(at),
+                _ => &[],
+            };
+            let lacks = held.iter().filter(|of| !known.contains_key(of));
+            let lacks: Vec<Type> = lacks.copied().collect();
+            if !lacks.is_empty() {
+                todo.extend(lacks);
+                continue;
+            }
+            let of = match (name, held) {
+                (Some(Name::Defined(of)), _) => Declared::Named(of),
+                (Some(Name::Option), &[held]) => Declared::Option(Rc::new(known[&held].clone())),
+                (Some(Name::Result), &[value, error]) => {
+                    Declared::Result(Rc::new([value, error].map(|of| known[&of].clone())))
+                }
+                _ => Declared::Untyped,
+            };
+            known.insert(next, of);
+            todo.pop();
         }
-        let held = match self.types.name(at) {
-            Some(Name::Defined(of)) => Declared::Named(of),
-            _ => Declared::Untyped,
-        };
-        (0..options).fold(held, |held, _| Declared::Option(Rc::new(held)))
+        known.remove(&of).expect("the last of them")
     }
 
     /// The enum that a type is, if it is one.
-    fn enum_of(&self, declared: &Declared) -> Option<usize> {
+    pub(super) fn enum_of(&self, declared: &Declared) -> Option<usize> {
         match declared.off_the_gpu() {
             Declared::Named(of) => self.scoped.types[*of].is_an_enum().then_some(*of),
             Declared::Option(_) => Some(self.scoped.option),
+            Declared::Result(_) => Some(self.scoped.built_in(BuiltIn::Result)),
             _ => None,
         }
     }
@@ -309,31 +383,11 @@ impl Checker<'_, '_> {
             if rows.is_empty() && met.contains(&of) {
                 return Some(false);
             }
-            let of_the_library;
-            let cases = match (first.off_the_gpu(), &self.scoped.types[of].parts) {
-                (Declared::Option(held), _) => {
-                    of_the_library = [vec![Declared::clone(held)], Vec::new()];
-                    &of_the_library[..]
-                }
-                (_, Parts::Enum(cases)) => cases,
-                _ => unreachable!("an enum"),
-            };
-            for (number, payload) in cases.iter().enumerate() {
+            for (number, payload) in self.payloads(first, of).iter().enumerate() {
                 let fitting = rows.iter().filter_map(|row| {
                     let mut parts = match row[0] {
                         None => vec![None; payload.len()],
-                        Some(node) => match &self.scoped.roles[node] {
-                            Role::Pattern {
-                                of: enum_of,
-                                case,
-                                parts,
-                            } if (*enum_of, *case) == (of, number)
-                                && parts.len() == payload.len() =>
-                            {
-                                parts.iter().map(|&part| self.case_at(part)).collect()
-                            }
-                            _ => return None,
-                        },
+                        Some(node) => self.cases_in(node, (of, number), payload.len())?,
                     };
                     parts.extend(&row[1..]);
                     Some(parts)

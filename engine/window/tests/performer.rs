@@ -1,20 +1,23 @@
 //! A program that performs beside a window. What it gives is not stated here (AGENTS.md rule 30): it is held against a
 //! rehearsal of the recording (ZS-10).
 
+use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use fugator::Size;
 use fugator::command::{self, Opened, Opens, State, Told, in_short};
 use fugator::files::Watched;
 use fugator::kernel::{Device, Given, Kernel, Outside, Refusal};
 use fugator::keys::Stroke;
+use fugator::lighting::Lighting;
 use fugator::media::Media;
+use fugator::mode::Mode;
 use fugator::picture::Picture;
 use fugator::{Outcome, Program, Recording, run};
+use fugator::{Size, Value};
 use fugator_media::Files;
 use fugator_window::performer::{Call, Latest, News, Parts, Performer};
 
@@ -24,6 +27,9 @@ const PROGRAM: &str = "\
 (let [n (+ (prev n 0) 1) l (control light)]
   (generate (rel 1.0) (fn [p] (* l (+ p.uv.x (* 0.0001 (float n)))))))";
 
+/// The picture in the file `foto.png`.
+const PHOTO: &str = "(generate (rel 1.0) (fn [p] p.uv.x))";
+
 /// How long a test waits for what is to come.
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -31,6 +37,8 @@ const PATIENCE: Duration = Duration::from_secs(20);
 struct Performance {
     folder: PathBuf,
     call: Call,
+    /// As the window has it.
+    lighting: Lighting,
     performer: Performer,
     woken: Receiver<()>,
     news: Vec<News>,
@@ -51,6 +59,16 @@ impl Performance {
 
     /// With the files of [`WITH_FILES`] where it is to have them.
     fn with(name: &str, program: &str, has_files: bool, parts: Parts) -> Performance {
+        Performance::in_mode(Mode::Develop, name, program, has_files, parts)
+    }
+
+    fn in_mode(
+        mode: Mode,
+        name: &str,
+        program: &str,
+        has_files: bool,
+        parts: Parts,
+    ) -> Performance {
         let folder = format!("fugator-window-{}-{name}", std::process::id());
         let folder = std::env::temp_dir().join(folder);
         std::fs::create_dir(&folder).unwrap();
@@ -60,6 +78,7 @@ impl Performance {
             size: SIZE,
             record: Some(folder.join("record.fuga")),
             confirm: false,
+            mode,
         };
         std::fs::write(&call.program, program).unwrap();
         if has_files {
@@ -68,17 +87,19 @@ impl Performance {
             for file in ["steady.mp4", "tone.ogg"] {
                 std::fs::copy(from.join(file), folder.join(file)).unwrap();
             }
-            let photo = rehearsed("(generate (rel 1.0) (fn [p] p.uv.x))", 1).remove(0);
+            let photo = rehearsed(PHOTO, 1).remove(0);
             std::fs::write(folder.join("foto.png"), photo.unwrap().png()).unwrap();
         }
         let (wake, woken) = channel();
-        let performer = Performer::of(&call, parts, move || {
+        let lighting = Lighting::default();
+        let performer = Performer::of(&call, parts, &lighting, move || {
             let _ = wake.send(());
         });
         let performer = performer.unwrap();
         Performance {
             folder,
             call,
+            lighting,
             performer,
             woken,
             news: Vec::new(),
@@ -177,6 +198,38 @@ fn a_saved_file_comes_in() {
     performance.until(|_, latest| latest.is_some());
     assert!(!performance.told(|of| matches!(of, Told::Stops(_))));
     assert!(performance.closed().contains(";; === swap"));
+}
+
+/// With each tick comes what the program holds, and which of the versions that were told about it does.
+#[test]
+fn what_it_holds_comes_with_the_tick() {
+    let program = "(defenum Weg (Hier) (Dort))
+(states (Hier) ((Hier) (to (Dort) :after 0.05)) ((Dort) (to (Hier) :after 0.05)))";
+    let mut performance = Performance::of("holds", program);
+    let next = format!("\n\n{program}");
+    for (version, text) in [(1, program), (2, &next)] {
+        if version > 1 {
+            performance.saves(text);
+        }
+        let mut number = 0;
+        for _ in 0..5 {
+            let is_later = |of: &Latest| of.version == version && of.number > number;
+            let latest = performance.until(|_, latest| latest.is_some_and(is_later));
+            let latest = latest.unwrap();
+            number = latest.number;
+            let [held] = &latest.seen.states[..] else {
+                panic!("{latest:?}");
+            };
+            assert_eq!(Some(held.at), text.find("(states"));
+            let Value::Case { name, .. } = &held.state else {
+                panic!("{held:?}");
+            };
+            assert!(latest.shown.value.unwrap().contains(name));
+        }
+    }
+    let versions = performance.news.iter().filter(|of| of.is_another_version());
+    assert_eq!(versions.count(), 2);
+    performance.closed();
 }
 
 /// Where the first program has an error, the next one that is saved begins, and only that is recorded.
@@ -387,8 +440,12 @@ fn what_cannot_begin_says_why() {
         size: SIZE,
         record: None,
         confirm: false,
+        mode: Mode::Develop,
     };
-    let problem = |call: &Call| Performer::of(call, Parts::default(), || {}).err().unwrap();
+    let problem = |call: &Call| {
+        let performer = Performer::of(call, Parts::default(), &Lighting::default(), || {});
+        performer.err().unwrap()
+    };
     assert!(problem(&call).contains("a.fuga"));
     std::fs::write(&call.program, PROGRAM).unwrap();
     std::fs::write(folder.join("b"), "").unwrap();
@@ -435,4 +492,157 @@ fn the_keys_of_the_window_are_for_a_keyboard() {
         std::thread::sleep(Duration::from_millis(1));
     }
     performance.closed();
+}
+
+/// FALLBACK-05: where a program computes but gives no picture, what stands behind `:fallback` stays to be seen with each of
+/// its ticks. While someone works on it that is its value, also where the version before was a picture.
+#[test]
+fn a_program_without_a_picture_shows_what_it_falls_back_to() {
+    let venue =
+        "(Venue saal (Output wand :display 1 :fallback [:last-frame 0.1 (still \"foto.png\")]))";
+    let parts = Parts {
+        media: Some(files),
+        ..Parts::default()
+    };
+    let program = format!("{venue}\n1");
+    let mut performance = Performance::in_mode(Mode::Show, "leer", &program, true, parts);
+    let still = rehearsed(PHOTO, 1).remove(0).unwrap();
+    shown_until(&performance.performer, &still.rgba());
+    for _ in 0..5 {
+        let last = performance.until(|_, latest| latest.is_some()).unwrap();
+        assert_eq!((last.sees, last.picture), (Some(still.size()), None));
+    }
+    performance.closed();
+
+    let mut performance = Performance::in_mode(Mode::Develop, "wert", PHOTO, true, parts);
+    performance.until(|_, latest| latest.is_some_and(|of| of.sees.is_some()));
+    performance.saves("1");
+    performance.until(|_, latest| {
+        latest.is_some_and(|of| of.shown.value.as_deref() == Some("1") && of.sees.is_none())
+    });
+    performance.closed();
+}
+
+/// What the window shows one after the other until this is to be seen, and when each came.
+fn shown_until(performer: &Performer, last: &[u8]) -> Vec<(Instant, Vec<u8>)> {
+    let ends = Instant::now() + PATIENCE;
+    let mut shown: Vec<(Instant, Vec<u8>)> = Vec::new();
+    while shown.last().is_none_or(|(_, of)| of != last) {
+        assert!(Instant::now() < ends, "it did not come: {shown:?}");
+        let picture = performer.shows().map(|of| (Instant::now(), of.rgba()));
+        shown.extend(picture);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    shown
+}
+
+/// FALLBACK-04, FALLBACK-06 to FALLBACK-09: where a program has ended, whatever the reason, the wall goes to what stands
+/// behind `:fallback`, and back when there are pictures again. A version with an error performs nothing and so changes
+/// nothing of that. While someone works on it, the last picture stays.
+#[test]
+fn a_wall_without_new_pictures_falls_back() {
+    let of = |light: &str| {
+        format!(
+            "(Venue saal (Output wand :display 1 :fallback
+              [:last-frame 0.4 (still \"fehlt.png\") 9.0 (still \"foto.png\") 0.8 :black]))
+            (let [n (+ (prev n 0) 1)] (output wand (generate (rel 1.0) (fn [p] {light}))))"
+        )
+    };
+    let parts = Parts {
+        media: Some(files),
+        ..Parts::default()
+    };
+    let stops = of("(if (> n 9) (/ 1.0 0.0) 1.0)");
+    let mut performance = Performance::in_mode(Mode::Show, "wall", &stops, true, parts);
+    let shown = |of: &str| rehearsed(of, 1).remove(0).unwrap().rgba();
+    let [white, black] =
+        ["1.0", "0.0"].map(|light| shown(&format!("(generate (rel 1.0) (fn [p] {light}))")));
+    let still = shown(PHOTO);
+    shown_until(&performance.performer, &white);
+    let ended = Instant::now();
+    let has_ended = |news: &[News], _: Option<&Latest>| matches!(news.last(), Some(News::Ended(_)));
+    performance.until(has_ended);
+    performance.saves(&(of("1.0") + "("));
+    let performer = &performance.performer;
+    let to_still = shown_until(performer, &still);
+    let to_black = shown_until(performer, &black);
+    for (shown, at) in [(&to_still, 0.9), (&to_black, 1.7)] {
+        assert!(shown.len() > 10, "it fades");
+        let (last, _) = shown.last().unwrap();
+        let after = last.duration_since(ended).as_secs_f64();
+        assert!((at - 0.05..at + 1.0).contains(&after), "{after}");
+    }
+    performance.saves(&of("1.0"));
+    assert!(shown_until(&performance.performer, &white).len() > 10);
+    performance.closed();
+
+    let mut performance = Performance::in_mode(Mode::Develop, "desk", &stops, true, parts);
+    performance.until(has_ended);
+    shown_until(&performance.performer, &white);
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(
+        performance.performer.shows().is_none() && performance.performer.shows_again().is_none()
+    );
+    performance.closed();
+}
+
+/// FILE-66: while someone rehearses, the picture of a file that the wall falls back to is read anew when it changes, also
+/// where the program has ended.
+#[test]
+fn a_still_is_read_anew_when_its_file_changes() {
+    let parts = Parts {
+        media: Some(files),
+        ..Parts::default()
+    };
+    let program =
+        "(Venue saal (Output wand :display 1 :fallback [:last-frame 0.1 (still \"foto.png\")]))\n1";
+    let performance = Performance::in_mode(Mode::Rehearsal, "still", program, true, parts);
+    let other = "(generate (rel 1.0) (fn [p] (- 1.0 p.uv.x)))";
+    let [first, second] = [PHOTO, other].map(|of| rehearsed(of, 1).remove(0).unwrap());
+    shown_until(&performance.performer, &first.rgba());
+    performance.saves("(");
+    std::fs::write(performance.folder.join("foto.png"), second.png()).unwrap();
+    shown_until(&performance.performer, &second.rgba());
+    performance.closed();
+}
+
+/// FALLBACK-04: the light goes on also where the window has left the program, until it is closed itself.
+#[test]
+fn the_light_goes_on_without_the_program() {
+    let receiver = {
+        let begun = Instant::now();
+        loop {
+            match UdpSocket::bind(("127.0.0.1", 5568)) {
+                // The tests of the engine hear light there too.
+                Err(_) if begun.elapsed() < PATIENCE => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                bound => break bound.unwrap(),
+            }
+        }
+    };
+    receiver.set_read_timeout(Some(PATIENCE)).unwrap();
+    // The first channel of the next packet for universe 77 of which this holds.
+    let next = |holds: fn(u8, bool) -> bool| {
+        let begun = Instant::now();
+        let mut packet = [0; 1000];
+        loop {
+            assert!(begun.elapsed() < PATIENCE, "it did not come");
+            receiver.recv(&mut packet).unwrap();
+            let is_last = packet[112] == 0x40;
+            if packet[113..115] == [0, 77] && holds(packet[126], is_last) {
+                break;
+            }
+        }
+    };
+    let lamps = "(DmxOut s :universe 77 :address \"127.0.0.1\" :in ";
+    let program =
+        format!("{lamps}[(a Int :at 1 :fallback [:hold 0.3 (value 4)])])\n(output s.a 200)");
+    let performance = Performance::of("light", &program);
+    next(|level, _| level == 200);
+    let lighting = performance.lighting.clone();
+    performance.closed();
+    next(|level, is_last| level == 4 && !is_last);
+    drop(lighting);
+    next(|_, is_last| is_last);
 }

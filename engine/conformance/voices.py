@@ -13,6 +13,7 @@ import random
 
 TICKS = 16
 PROGRAMS = 60                   # for each round
+ON_A_TIMELINE = 30              # and so many more, whose sounds also come from the tracks of a Timeline (LINE-36)
 OUTPUT = 'boxen'
 SWAP = ';; === swap '           # what stands before another version, with how many ticks of main lie before it
 HEAD = '''(Sound a :file "a.wav")
@@ -20,6 +21,11 @@ HEAD = '''(Sound a :file "a.wav")
 (Images e :folder "e" :size :original)
 (AudioOut boxen :channels 1)
 '''
+TIMELINE = '''(Timeline s
+  (Track v (Clip a 0:00 :from 0.25 :until 1 :fade-out 0.3) (Clip b 0:00.5 :fade-in 0.1) (Clip a 1.2))
+  (Track w (Clip b 0:00) (Clip b 0:00.6 :from 0.6) (Clip a 0:01 :fade-in 0.5)))
+'''
+SOURCES, TRACKS = ('a', 'b'), ('s.v', 's.w')
 SCRIPT = ''';; @ 0 a (Sound :duration 1.5)
 ;; @ 0 b (Video :fps 25 :duration 4.0 :size 2 1)
 ;; @ 0 e (Images :size 2 1 :names "a.png" "b.png" "a.png")
@@ -29,41 +35,42 @@ ANEW = ''';; @ 0 a (Sound :duration 0.75)
 ;; @ 0 e (Images :size 2 1 :names "c.png" "b.png")
 '''
 FILES = (('"a.wav"', '"z.wav"'), ('"b.mp4"', '"z.mp4"'), ('"e"', '"z"'))
+CLIPS = ((':from 0.25', ':from 0.3'), ('0:00.5 ', '0:00.4 '), ('(Clip b 0:00)', '(Clip a 0:00)'), ('w (Clip', 'x (Clip a 0:00)) (Track w (Clip'))
 # Two times and two numbers from 0 to 1, each of which has a value of its own in every tick.
 TIMES = ('(seconds p)', '(seconds q)', '(+ (seconds p) (seconds 0.5))')
 # How far a time goes from one tick to the next beside the tick itself, in seconds: 40 ms are the border (FILE-08).
 STEPS = (0.0, 0.0, 0.0, 0.0, 0.001, -0.004, 0.039, -0.039, 0.04, -0.04, 0.041, -0.041, 0.3, -0.7)
 
 
-def voice(draw):
+def voice(draw, sources):
     """An expression of the type Audio."""
-    kind, of, t = draw.randrange(9), draw.choice('ab'), draw.choice(TIMES)
-    if kind < 3:
+    kind, of, t = draw.randrange(9), draw.choice(sources), draw.choice(TIMES)
+    if kind < 3 or kind == 3 and of in TRACKS:          # a track is read at a place (LINE-10)
         return f'(audio {of} {t})'
     if kind == 3:
         return f'(audio {of})'
     if kind == 4:
-        return f'(* {voice(draw)} 0.5)'
+        return f'(* {voice(draw, sources)} 0.5)'
     if kind == 5:
-        return f'(+ {voice(draw)} {voice(draw)})'
+        return f'(+ {voice(draw, sources)} {voice(draw, sources)})'
     if kind == 6:
-        return f'(if (< {draw.choice("xy")} 0.5) {voice(draw)} {draw.choice(("(silence)", voice(draw)))})'
+        return f'(if (< {draw.choice("xy")} 0.5) {voice(draw, sources)} {draw.choice(("(silence)", voice(draw, sources)))})'
     if kind == 7:
         return f'(let [f (fn [t] (audio {of} t))] (+ (f {t}) (f {draw.choice(TIMES)})))'
     return f'(let [g (audio {of} {t})] (+ g g))'
 
 
-def given(draw):
+def given(draw, sources):
     """What gives a sound to the output, or none in some ticks."""
-    kind, sound = draw.randrange(6), voice(draw)
+    kind, sound = draw.randrange(6), voice(draw, sources)
     if kind == 0:
         return f'(when (< {draw.choice("xy")} 0.5) (output {OUTPUT} {sound}))'
     if kind == 1:
-        return f'(output {OUTPUT} {sound})\n(output {OUTPUT} {voice(draw)})'
+        return f'(output {OUTPUT} {sound})\n(output {OUTPUT} {voice(draw, sources)})'
     if kind == 2:
         return f'(for-each [t [0.0 0.25]] (output {OUTPUT} (+ {sound} (audio a (seconds t)))))'
     if kind == 3:                                   # one sound that two places of the program give in turn
-        of = draw.choice('ab')
+        of = draw.choice(sources)
         two = [f'(audio {of} {draw.choice(TIMES)})' for _ in range(2)]
         return f'(output {OUTPUT} (if (< {draw.choice("xy")} 0.5) {" ".join(two)}))'
     return f'(output {OUTPUT} {sound})'
@@ -82,23 +89,23 @@ def value(draw):
     return draw.choice((f'(ok? {of})', f'(ready? {of})', f'(age {of})'))
 
 
-def another(draw, body):
+def another(draw, head, sources, body):
     """What a program looks like after someone has worked on it."""
-    head, (counts, sound, shown) = HEAD, body
+    counts, sound, shown = body
     kind = draw.randrange(6)
     if kind == 0:                                   # it says the same, once with a chain
         chain = sound.replace(f'(output {OUTPUT} ', f'(|> {OUTPUT} (output ', 1) + ')'
         is_one = sound.startswith('(output') and '\n' not in sound
         body = counts, chain if is_one and draw.random() < 0.5 else sound, shown
-        return written(HEAD.replace('\n', '  ; as before\n'), body)
+        return written(head.replace('\n', '  ; as before\n'), body)
     if kind == 1:
-        sound = f'(output {OUTPUT} {voice(draw)})'
+        sound = f'(output {OUTPUT} {voice(draw, sources)})'
     elif kind == 2:
-        sound = given(draw)
+        sound = given(draw, sources)
     elif kind == 3:
         shown = value(draw)
     if kind > 2:
-        for old, new in FILES:
+        for old, new in FILES + CLIPS * (sources != SOURCES):
             head = head.replace(old, new) if draw.random() < 0.5 else head
     return written(head, (counts, sound, shown))
 
@@ -116,8 +123,9 @@ def in_parts(draw, parts, swap):
     return ''.join(f'(if (< n {k}.0) {of} ' for k, of in zip(begins, before[::-1])) + last + ')' * len(begins)
 
 
-def program(seed, number):
-    draw = random.Random(f'{seed} {number}')
+def program(seed, number, on_a_timeline=False):
+    draw = random.Random(f'{seed} {number}' + ' Timeline' * on_a_timeline)
+    head, sources = (HEAD + TIMELINE, SOURCES + TRACKS) if on_a_timeline else (HEAD, SOURCES)
     swap = draw.randrange(1, TICKS)
     # In each part a time goes on with the ticks, stands still or goes on a little faster or slower, and from one part to
     # the next it may jump.
@@ -137,10 +145,10 @@ def program(seed, number):
         for name in ('a.png', 'b.png'):
             if draw.random() < 0.2:
                 lines.append(f';; @ {2 * k} e :late "{name}"')
-    body = counts, given(draw), value(draw)
-    text = written(HEAD, body) + SCRIPT + '\n'.join(lines) + '\n'
+    body = counts, given(draw, sources), value(draw)
+    text = written(head, body) + SCRIPT + '\n'.join(lines) + '\n'
     if draw.random() < 0.75:
-        text += f'{SWAP}{swap}\n{another(draw, body)}{ANEW}'
+        text += f'{SWAP}{swap}\n{another(draw, head, sources, body)}{ANEW}'
     return text
 
 
@@ -151,4 +159,5 @@ def versions(text):
 
 
 def programs(seed, rounds):
-    return [program(seed, number) for number in range(PROGRAMS * rounds)]
+    alone = [program(seed, number) for number in range(PROGRAMS * rounds)]
+    return alone + [program(seed, number, on_a_timeline=True) for number in range(ON_A_TIMELINE * rounds)]
