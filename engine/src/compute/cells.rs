@@ -550,6 +550,12 @@ impl Cells {
         *self.ways.entry(way).or_insert(next)
     }
 
+    /// The way that leads to this instance; none to the top level.
+    pub(super) fn way_to(&self, instance: usize) -> Option<Way> {
+        let mut ways = self.ways.iter();
+        ways.find_map(|(&way, &callee)| (callee == instance).then_some(way))
+    }
+
     /// The number of the instance at the end of this way, if it has one.
     pub(super) fn called_at(&self, way: Way) -> Option<usize> {
         self.ways.get(&way).copied()

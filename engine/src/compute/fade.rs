@@ -335,7 +335,8 @@ impl Walk<'_, '_, '_> {
             let (shares, values): (Vec<f32>, Vec<&Column>) =
                 here.map(|of| (of.of_the_lanes()[lane], &of.value)).unzip();
             rasters[lane] = match (&values[..], values.first().map(|value| &value.data)) {
-                ([_], Some(Data::Raster(rasters))) => rasters[lane].clone(),
+                // It is a new one, also where one branch alone hands it on (SWAP-69).
+                ([_], Some(Data::Raster(rasters))) => rasters[lane].as_another(),
                 _ => {
                     let mean = Texel::Mean(shares, self.way_of_the_texels(at));
                     self.raster_over(&mean, &values, lane)?
