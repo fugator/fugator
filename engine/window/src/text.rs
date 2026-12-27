@@ -55,6 +55,8 @@ pub struct Text {
     /// Whether it still has to come into sight.
     goes_there: bool,
     painted: Option<Painted>,
+    /// Where it stands; none where it is not seen.
+    place: Option<Rect>,
 }
 
 /// A piece of a file of the program.
@@ -91,9 +93,20 @@ impl Text {
         }
     }
 
+    /// Nobody sees it, as long as it is not shown again.
+    pub fn hides(&mut self) {
+        self.place = None;
+    }
+
+    /// Where it stands in the window; none where it is not seen.
+    pub fn place(&self) -> Option<Rect> {
+        self.place
+    }
+
     /// Shows the file that is open. The findings are those of the program that was judged last, and `kept` is where the
     /// engine says why that does not perform.
     pub fn show(&mut self, ui: &mut Ui, findings: &[Placed], kept: Option<(&At, &str)>) {
+        self.place = Some(ui.available_rect_before_wrap());
         let now = ui.input(|input| input.time);
         ui.ctx().request_repaint_after_secs(page::PATIENCE as f32);
         for page in &mut self.pages {
