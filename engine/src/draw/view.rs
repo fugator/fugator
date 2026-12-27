@@ -164,7 +164,8 @@ impl Rays {
     }
 
     /// How many texels of the target one unit is wide that lies in a plane from one of these points to the other, where it
-    /// is seen as widest between these corners.
+    /// is seen as widest between these corners, if it lies across the view there. One that leads away from the camera at
+    /// the edge of a wide view is wider.
     pub(crate) fn texels(&self, [zero, one]: [V3; 2], corners: &[V3]) -> f64 {
         let depths = corners.iter().map(|&corner| self.view.depth(corner));
         let near = depths.fold(f32::INFINITY, f32::min).max(self.view.near);

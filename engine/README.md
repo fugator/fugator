@@ -315,10 +315,12 @@ signs may join otherwise than with those behind them.
 
 The curves of a picture are drawn as lines (`src/draw/flat.rs`), as many as it takes for how large one sees that sign:
 what is drawn lies beside the contours of the font by an eighth of a texel at most, half of the way between two probes,
-as long as no curve of it is some hundred thousand texels long. A sign that lies wholly beside what one sees has no
-corners, so that a long text may pass right by the camera. Where the corners of a drawing would take more than half of
-the elements that the tick may still have, as in a font with thousands of them in each sign, they lie twice as far beside
-the contours, and so on up to two texels; only then the tick stops at the limit below.
+as long as no curve of it is some hundred thousand texels long. For a text that leads away from the camera it can be
+half as much again at the edge of a view of 60 degrees, and more than three times as much at one of 120. A sign that
+lies wholly beside what one sees has no corners, so that a long text may pass right by the camera. Where the corners of
+a drawing would take more than half of the elements that the tick may still have, as in a font with thousands of them in
+each sign, they lie twice as far beside the contours, and so on up to two texels; only then the tick stops at one of the
+limits below.
 
 **Animations.** `anim`, `anim-at` and `fit-anim` (`81-animation`) are curves over the time: a key is mixed from
 four like a vertex, and only how far a time lies between two keys comes from the whole numbers of the times,
