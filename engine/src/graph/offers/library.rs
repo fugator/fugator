@@ -275,7 +275,7 @@ pub(super) const LEFT_OUT: [(&str, &str); 7] = [
         "a definition or a declaration",
         "module use defop defrecord defenum definterface instance defisland derive Tracker Control Trigger Pen \
          Stored Font Image Images Video Sound Timeline File Folder CsvLog OscIn Serial AudioIn MidiIn Gpio \
-         Keyboard Touch AudioOut DmxOut OscOut MidiOut Venue",
+         Keyboard Touch AudioOut DmxOut OscOut MidiOut Venue Cues Presets Bindings",
     ),
     (
         "it reads a declaration of the program, which its name says",
@@ -283,7 +283,8 @@ pub(super) const LEFT_OUT: [(&str, &str); 7] = [
     ),
     (
         "it stands for something else, or the engine does not know it yet",
-        "tick-rate event-id id-of new-id silence stereo pan layout text extent draw-text hud",
+        "tick-rate event-id id-of new-id silence stereo pan layout text extent draw-text hud is-nan finite? \
+         finite",
     ),
 ];
 
