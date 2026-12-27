@@ -3,6 +3,8 @@
 //! bits. Only a GPU made of software has to: a graphics card may round otherwise (AN-03), and there
 //! the tests say how many texels differ.
 
+#[path = "../../tests/shared/drawings.rs"]
+mod drawings;
 #[path = "shared/gpus.rs"]
 mod gpus;
 #[path = "../../tests/shared/rasters.rs"]
@@ -272,6 +274,37 @@ fn a_shader_goes_as_deep_as_the_engine_counts() {
             }
         }
         assert!(!compared.differs(), "{}", compared.counted());
+    }
+}
+
+/// DRAW-50, LETTER-43, GPU-09: the CPU draws into what the GPU has computed, and the GPU reads the picture. Where a card
+/// rounds otherwise, the test says how many texels differ.
+#[test]
+fn a_drawing_goes_from_the_gpu_and_back() {
+    for gpu in gpus() {
+        let mut compared = Compared::on(gpu);
+        for text in drawings::programs() {
+            let program = Program {
+                text: &text,
+                size: Size::Of(64, 36),
+            };
+            let recording = Recording::ticks(3);
+            let before = compared.rasters;
+            let with = run_on(&program, &recording, &mut compared);
+            let without = run(&program, &recording);
+            assert!(
+                matches!(without, Outcome::Values { .. }),
+                "{text}: {without:?}"
+            );
+            assert_eq!(format!("{with:?}"), format!("{without:?}"), "{text}");
+            assert!(compared.rasters > before, "{text} has a raster");
+        }
+        assert!(
+            !compared.differs() || !is_exact(compared.gpu()),
+            "{}",
+            compared.counted()
+        );
+        println!("{}", compared.counted());
     }
 }
 

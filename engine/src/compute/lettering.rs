@@ -5,7 +5,6 @@ use std::rc::Rc;
 
 use super::Walk;
 use super::cells::Key;
-use super::kernel::NO_KERNEL;
 use super::lacking::Lacks;
 use super::target::Target;
 use super::texts::Texts;
@@ -152,9 +151,6 @@ impl Walk<'_, '_, '_> {
         [picture, text]: [usize; 2],
         active: Mask,
     ) -> Result<Column, &'static str> {
-        if self.turn.by.is_a_device() {
-            return Err(NO_KERNEL);
-        }
         let before = self.computed((instance, picture)).data.clone();
         let mut given: Vec<Option<Data>> = vec![None; active.len()];
         for lane in (0..active.len()).filter(|&lane| active[lane]) {
@@ -192,7 +188,7 @@ impl Walk<'_, '_, '_> {
             &Fonts::new(None, self.scoped.faces.brought.clone()),
         )?;
         let color = (None, Some(Kind::Vector(Vector::COLOR)));
-        let target = Target::with_the_content(before, lane, false, &[color], Blend::Over);
+        let target = Target::with_the_content(before, lane, false, &[color], Blend::Over)?;
         let rays = target.rays(View::CANVAS);
         let at = [FROM_THE_EDGE - rays.aspect(), 1.0 - FROM_THE_EDGE, 0.0];
         let [width, height] = text.extent;

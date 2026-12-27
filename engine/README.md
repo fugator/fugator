@@ -291,8 +291,10 @@ which lists, records and cells hold like any other; there `points` gives the ver
 `length-of` its length (DATA-40). What a drawing costs counts as steps of the engine, and what it holds on
 the way, such as the vertices of all instances and the points of all strokes, as elements, before it arises;
 so one that is too much stops at one of these two limits, with about a million points of strokes in one
-drawing. There is no window and no pen; what a program draws comes out as a value or as a picture in a file,
-below.
+drawing. There is no pen yet. Where a device computes the rasters, in the window and in `fugator-gpu`, the CPU
+draws all the same, as no kernel does (ADR-0119 sentence 3, ADR-0153 sentence 3): what is drawn into comes from the
+device before that, and so does a raster that a slot reads, and the picture goes to the device where a kernel reads it.
+That way costs time for each picture; [gpu/README.md](gpu/README.md) says how much.
 
 **Text in a picture.** `layout` sets a text (`96-lettering`): it cuts it into signs as Unicode does, ends its lines
 at `:width`, orders the signs of each line from left to right (LETTER-25), and gives each its box, with every place
@@ -444,8 +446,7 @@ Nothing falls back to the CPU in silence (GPU-09). With a device the engine stop
 without one it computes. Such a reason stands in `conformance/device.txt` once a compared program
 needs it:
 
-- for `GPU body without a kernel` (#564) at `draw` and `draw-strokes`, which no kernel computes yet
-  (ADR-0119 sentence 3); at a time that a texel, a round or an element computes, as in
+- for `GPU body without a kernel` (#564) at a time that a texel, a round or an element computes, as in
   `(seconds (seconds p.uv.x))`, reads from a list of times or gets from `tick-dt` in an `every-when` in the
   body, since a kernel computes with `Int` and `Float` only; at a source of which each texel, round or element
   asks for another picture ("Pictures, films and sound" below), or which is on a raster of the size of reference
