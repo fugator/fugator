@@ -110,6 +110,68 @@ impl Way {
     }
 }
 
+impl Way {
+    /// How far it passes from a point.
+    pub fn distance(&self, at: Point) -> f64 {
+        let points = self.points();
+        let far = points.windows(2).map(|ends| {
+            let [a, b] = [ends[0], ends[1]];
+            let (x, y) = (b.x - a.x, b.y - a.y);
+            let length = x * x + y * y;
+            let along = ((at.x - a.x) * x + (at.y - a.y) * y) / length.max(f64::MIN_POSITIVE);
+            let along = along.clamp(0.0, 1.0);
+            (a.x + along * x - at.x).hypot(a.y + along * y - at.y)
+        });
+        far.fold(f64::INFINITY, f64::min)
+    }
+
+    /// The point in its middle.
+    pub fn middle(&self) -> Point {
+        let points = self.points();
+        let length = |ends: &[Point]| (ends[1].x - ends[0].x).hypot(ends[1].y - ends[0].y);
+        let mut rest = points.windows(2).map(length).sum::<f64>() / 2.0;
+        for ends in points.windows(2) {
+            let own = length(ends);
+            if own >= rest && own > 0.0 {
+                let of = rest / own;
+                return between(ends[0], ends[1], of);
+            }
+            rest -= own;
+        }
+        self.from
+    }
+
+    /// Points on it, so near to one another that the straight lines between them are nearly the way.
+    fn points(&self) -> Vec<Point> {
+        const STEPS: usize = 12;
+        let mut points = vec![self.from];
+        for piece in &self.pieces {
+            let from = points[points.len() - 1];
+            let steps = (1..=STEPS).map(|k| k as f64 / STEPS as f64);
+            match *piece {
+                Piece::To(to) => points.push(to),
+                Piece::Around(corner, to) => points.extend(
+                    steps.map(|of| between(between(from, corner, of), between(corner, to, of), of)),
+                ),
+                Piece::Curve(a, b, to) => points.extend(steps.map(|of| {
+                    let [first, second, third] =
+                        [(from, a), (a, b), (b, to)].map(|(a, b)| between(a, b, of));
+                    between(between(first, second, of), between(second, third, of), of)
+                })),
+            }
+        }
+        points
+    }
+}
+
+/// The point that lies so far on the way from the one to the other, of 1.
+fn between(a: Point, b: Point, of: f64) -> Point {
+    Point {
+        x: a.x + of * (b.x - a.x),
+        y: a.y + of * (b.y - a.y),
+    }
+}
+
 /// What is to be drawn of a graph.
 pub fn drawing(graph: &Graph, layout: &Layout) -> Vec<Step> {
     let mut out = Vec::new();

@@ -65,10 +65,17 @@ fn declared<'t>(tree: &Tree<'t>, top: usize) -> Option<(bool, &'t str)> {
     (defines || declares && !matches!(head, "Save" | "Keep" | "Moved")).then_some((defines, name))
 }
 
-/// Where a wire goes in: a hole in the text of a new node.
-fn hole(tree: &Tree<'_>, meanings: &Meanings<'_, '_>) -> Option<usize> {
-    let is_one = |&k: &usize| tree.leaf(k) == Some("_") && meanings.is_an_expression(k);
-    (0..tree.size()).find(is_one)
+/// The bytes of a new node, and those of the hole with this number in it, where a wire goes in; none where the node is
+/// nothing but a hole.
+fn hole(text: &str, tree: &Tree<'_>, number: usize) -> Option<(Range<usize>, usize)> {
+    // On the top level a word that a capital leads declares something, and in a `let` it is a value.
+    let within = format!("(let [] {text})");
+    let within = read::read(&within).ok()?;
+    let meanings = Meanings::of(&within);
+    let first = within.size() - tree.size();
+    let is_one = |&k: &usize| tree.leaf(k) == Some("_") && meanings.is_an_expression(first + k);
+    let hole = (1..tree.size()).filter(is_one).nth(number)?;
+    Some((tree.nodes()[hole].range(), hole))
 }
 
 impl Draft<'_, '_> {
@@ -102,8 +109,16 @@ impl Draft<'_, '_> {
                 self.put(to, wire)
             }
             Gesture::Disconnect { at } => self.put(&Input::At(at.clone()), vec![Piece::new("_")]),
-            Gesture::Add { at, name, node } => self.add(at, name.as_deref(), node),
-            Gesture::Insert { at, node } => self.insert(at, node),
+            Gesture::Add { at, name, node } => {
+                self.add(at, name.as_deref(), node, vec![typed(node)?])
+            }
+            Gesture::Grow {
+                from,
+                at,
+                node,
+                hole,
+            } => self.grow(from, at, node, *hole),
+            Gesture::Insert { at, node, hole } => self.insert(at, node, *hole),
             Gesture::Delete { node, through } => self.delete(node, *through),
             Gesture::Name { node, name } => self.rename(node, name),
             Gesture::Unname { node } => self.unname(node),
@@ -404,7 +419,14 @@ impl Draft<'_, '_> {
 
     // Nodes.
 
-    fn add(&mut self, at: &Place, wanted: Option<&str>, text: &str) -> Result<(), Refusal> {
+    /// A new node of this text, which goes into it as these pieces.
+    fn add(
+        &mut self,
+        at: &Place,
+        wanted: Option<&str>,
+        text: &str,
+        pieces: Vec<Piece>,
+    ) -> Result<(), Refusal> {
         let place = self.node(at)?;
         let new = one(text)?;
         self.words.extend(words(&new));
@@ -417,7 +439,7 @@ impl Draft<'_, '_> {
                 Some(&last) if is_a_let => last,
                 _ => self.in_a_body(self.expression(at)?)?,
             };
-            return self.act(node, false, vec![typed(text)?]);
+            return self.act(node, false, pieces);
         }
         let home = match is_a_let {
             true => Home::Let {
@@ -442,7 +464,19 @@ impl Draft<'_, '_> {
             None => self.name_for(&new, 0),
         };
         let key = self.key();
-        self.bind(home, Piece::Name(name, key), vec![typed(text)?])
+        self.bind(home, Piece::Name(name, key), pieces)
+    }
+
+    fn grow(&mut self, from: &Place, at: &Place, text: &str, number: usize) -> Result<(), Refusal> {
+        let new = one(text)?;
+        let (at_hole, _) =
+            hole(text, &new, number).ok_or_else(|| Refusal::Text(text.to_string()))?;
+        let own = new.nodes()[0].range();
+        self.words.extend(words(&new));
+        let mut pieces = vec![Piece::new(&text[own.start..at_hole.start])];
+        pieces.extend(self.source(from, None)?);
+        pieces.push(Piece::new(&text[at_hole.end..own.end]));
+        self.add(at, None, text, pieces)
     }
 
     /// An expression of the body in which a node stands.
@@ -458,15 +492,12 @@ impl Draft<'_, '_> {
         }
     }
 
-    fn insert(&mut self, at: &Place, text: &str) -> Result<(), Refusal> {
+    fn insert(&mut self, at: &Place, text: &str, number: usize) -> Result<(), Refusal> {
         let node = self.expression(at)?;
         let new = one(text)?;
-        let meanings = Meanings::of(&new);
-        let hole = hole(&new, &meanings).ok_or_else(|| Refusal::Text(text.to_string()))?;
-        let (own, hole_at) = (new.nodes()[0].range(), new.nodes()[hole].range());
-        if hole == 0 {
-            return Err(Refusal::Text(text.to_string()));
-        }
+        let (hole_at, hole) =
+            hole(text, &new, number).ok_or_else(|| Refusal::Text(text.to_string()))?;
+        let own = new.nodes()[0].range();
         let is_first = new.around(hole) == Some(0) && new.number(hole) == 1;
         if self.is_a_stage(node) && self.whole(node) == node && is_first {
             // DEFOP-29: a stage gets the value before it as its first argument.

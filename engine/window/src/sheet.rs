@@ -3,6 +3,7 @@
 //! file beside the program keeps (ADR-0158), and the program stays as it is. One takes a wire by its end, or a new one at
 //! a pin, and lets it go over an input; that changes the text (`written`).
 
+mod list;
 mod wire;
 mod written;
 
@@ -24,6 +25,7 @@ use egui::{
 use fugator::edit::{Change, Refusal};
 use fugator::graph::drawing::{Mark, Piece, Step, Way, Word, drawing};
 use fugator::graph::look::{CHOSEN, Colour, GROUND, Ink, KEY, Letters, THICK, WRONG};
+use fugator::graph::offers::Spot;
 use fugator::graph::{
     self, End, Faults, Graph, Kind, Layout, Opened, Places, Point, live, of_text, rename, same,
     wrong,
@@ -33,6 +35,7 @@ use fugator::project::Project;
 use fugator::{Program, Size};
 
 use crate::fonts::bold_code;
+use list::{List, Picked};
 use wire::{Done, Drags, Naming, Typed, reach};
 use written::{Before, Comes, Written};
 
@@ -97,6 +100,8 @@ pub struct Sheet {
     gesture: Option<Arc<Gesture>>,
     /// The name that one can type for the node that has just got one.
     naming: Option<Naming>,
+    /// The list from which one takes a new node.
+    list: Option<List>,
     /// Why the last gesture is none, until one presses something.
     refused: Option<String>,
     /// What stays where one sees it when the next graph comes; none where that is what one looks at.
@@ -127,6 +132,9 @@ struct Gesture {
     graph: Graph,
     layout: Opened,
     change: Change,
+    /// Where its new node comes to lie, with the middle of its upper edge so far from the corner of this other one; none
+    /// where it lies as the graph lays it out.
+    puts: Option<(usize, Vec2)>,
 }
 
 /// The file that keeps the places.
@@ -176,6 +184,8 @@ struct Drawn {
     open: HashSet<String>,
     /// For each node which one it was before the gesture behind which it was laid out, if it was one.
     same: Option<Vec<Option<usize>>>,
+    /// The node that the gesture has put into the text.
+    new: Option<usize>,
 }
 
 /// A node that one holds, as it is seen until one lets it go.
@@ -236,7 +246,26 @@ impl Drawn {
         for (node, name) in graph.nodes.iter_mut().zip(&names) {
             node.is_open = open.contains(name);
         }
-        let layout = Opened::of(&graph, &places);
+        let mut layout = Opened::of(&graph, &places);
+        let mut new = None;
+        if let Some(Gesture { change, puts, .. }) = gesture
+            && let Some((other, from)) = puts
+            && let Some(same) = &same
+            && let Some(other) = same.iter().position(|old| old == &Some(*other))
+        {
+            let is_it = |of: &graph::Node| change.named.iter().any(|at| of.named_at.contains(at));
+            new = graph.nodes.iter().position(is_it);
+            if let Some(node) = new {
+                let (at, beside) = (&layout.seen.boxes[node], &layout.seen.boxes[other]);
+                let by = Point {
+                    x: beside.x + f64::from(from.x) - at.x - at.width / 2.0,
+                    y: beside.y + f64::from(from.y) - at.y,
+                };
+                let held = layout.seen.moved(&graph, node, by);
+                places = layout.put(&graph, &places, held, node);
+                layout = Opened::of(&graph, &places);
+            }
+        }
         Ok(Drawn {
             project,
             version,
@@ -245,6 +274,7 @@ impl Drawn {
             places: layout.after(&graph, &places),
             open,
             same,
+            new,
             graph,
             layout,
         })
@@ -296,6 +326,31 @@ impl Drawn {
         let nodes = self.names.iter().zip(&self.layout.seen.boxes);
         let nearest = nodes.min_by(|a, b| far(a).total_cmp(&far(b)));
         nearest.map(|(name, _)| name)
+    }
+
+    /// Whether something of the graph is at this place of the sheet, if only the ground of `main`.
+    fn reaches(&self, at: Pos2) -> bool {
+        let mut boxes = self.layout.seen.boxes.iter();
+        boxes.any(|of| on_the_sheet(of).contains(at))
+    }
+
+    /// The node in this region that lies nearest to this place of the sheet.
+    fn near(&self, region: usize, at: Pos2) -> Option<usize> {
+        let far =
+            |node: &usize| on_the_sheet(&self.layout.seen.boxes[*node]).distance_sq_to_pos(at);
+        let nodes = 0..self.graph.nodes.len();
+        let nodes = nodes.filter(|&node| self.graph.nodes[node].parent == Some(region));
+        nodes.min_by(|a, b| far(a).total_cmp(&far(b)))
+    }
+
+    /// The wire that passes nearest to this place of the sheet, if it is so near.
+    fn wire_at(&self, at: Pos2, near: f64) -> Option<usize> {
+        let ways = self.steps.iter().filter_map(|step| match step {
+            Step::Mark(Mark::Wire(k, way, _)) => Some((way.distance(point(at)), *k)),
+            _ => None,
+        });
+        let nearest = ways.min_by(|a, b| a.0.total_cmp(&b.0));
+        nearest.filter(|(far, _)| *far <= near).map(|(_, k)| k)
     }
 
     /// The node that is called so.
@@ -449,6 +504,8 @@ impl Sheet {
     }
 
     fn lays_out(&mut self) {
+        // What fits was said of the graph before.
+        self.list = None;
         let Some((project, version)) = self.written.shown() else {
             return;
         };
@@ -548,6 +605,37 @@ impl Sheet {
         Some(view.of(place, Point { x, y }))
     }
 
+    /// The names of the nodes in the list, as far as what is typed leaves them there; none where it is not open, or not known
+    /// yet what fits.
+    pub fn offers(&self) -> Option<Vec<&str>> {
+        self.list.as_ref()?.names()
+    }
+
+    /// Where one takes this node in the window from the list, if one sees it there.
+    pub fn offer_of(&self, name: &str) -> Option<Rect> {
+        self.list.as_ref()?.place_of(name)
+    }
+
+    /// Whether the list is open from which one takes a node.
+    pub fn is_offering(&self) -> bool {
+        self.list.is_some()
+    }
+
+    /// The middle of the wire that goes into this input of the node that is the first with this title.
+    pub fn wire_of(&self, title: &str, input: usize) -> Option<Pos2> {
+        let Some(Ok(drawn)) = &self.drawn else {
+            return None;
+        };
+        let (view, place) = (self.view?, self.place?);
+        let node = drawn.graph.nodes.iter().position(|of| of.title == title)?;
+        let wire = drawn.graph.wire_into(End::Input(node, input))?;
+        let mut ways = drawn.steps.iter().filter_map(|step| match step {
+            Step::Mark(Mark::Wire(k, way, _)) if *k == wire => Some(way.middle()),
+            _ => None,
+        });
+        Some(view.of(place, ways.next()?))
+    }
+
     /// Takes what is known by now of what is wrong.
     fn hears(&mut self, ui: &Ui) {
         let Some((version, judged)) = &self.judged else {
@@ -599,6 +687,9 @@ impl Sheet {
         let held = self.held.take();
         self.held = held.and_then(|of| Some(drawn.held(same(of.node)?, of.from, of.by)));
         // Where one has put nodes somewhere, what one looks at stays where one sees it.
+        if let Some(node) = drawn.new {
+            self.chosen = Some(drawn.chosen(node));
+        }
         let stays = self.stays.take().or_else(|| {
             let is_arranged = !(before.places.is_empty() && drawn.places.is_empty());
             self.in_the_middle(&before).filter(|_| is_arranged)
@@ -683,7 +774,19 @@ impl Sheet {
 
     /// Writes a gesture into the text, or says why there is none. This node of the graph stays where one sees it.
     fn changes(&mut self, change: Result<Change, Refusal>, node: Option<usize>) {
-        let Some(Ok(drawn)) = &self.drawn else { return };
+        self.changes_with(change, node, None);
+    }
+
+    /// The same, for a gesture whose new node is to lie at this place of the sheet, on the ground of this region.
+    fn changes_with(
+        &mut self,
+        change: Result<Change, Refusal>,
+        node: Option<usize>,
+        puts: Option<(usize, Pos2)>,
+    ) {
+        let Some(Ok(drawn)) = &mut self.drawn else {
+            return;
+        };
         let change = match change {
             Ok(change) if change.splices.is_empty() => return,
             Ok(change) => change,
@@ -704,13 +807,26 @@ impl Sheet {
             [at] => Some(Naming::of(&change.text, at.clone())),
             _ => None,
         };
+        let places = self.places.clone();
+        // All that lies in the region stays where one sees it, and the new one lies beside that.
+        let beside = puts.and_then(|(region, at)| Some((drawn.near(region, at)?, at)));
+        let puts = beside.map(|(other, at)| {
+            let seen = drawn.layout.seen.clone();
+            self.places = drawn.layout.put(&drawn.graph, &places, seen, other);
+            (
+                other,
+                at - on_the_sheet(&drawn.layout.seen.boxes[other]).min,
+            )
+        });
+        let node = node.or(beside.map(|(other, _)| drawn.names[other].clone()));
         self.gesture = Some(Arc::new(Gesture {
             graph: drawn.graph.clone(),
             layout: drawn.layout.clone(),
             change,
+            puts,
         }));
         self.can_have_back(Back {
-            places: self.places.clone(),
+            places,
             node: node.clone(),
             text: Some((text, self.open.clone())),
         });
@@ -916,8 +1032,20 @@ impl Sheet {
         if let Some(at) = clicked.filter(|_| opens.is_none()) {
             let node = drawn.at(on_the_sheet(view, at));
             self.chosen = node.map(|node| drawn.chosen(node));
-            if node.is_none() && hand.double_clicked() {
-                self.fits = Fits::Whole;
+            if hand.double_clicked() {
+                let at = on_the_sheet(view, at);
+                let seen = &drawn.layout.seen;
+                let wire = drawn.wire_at(at, near).map(|k| drawn.graph.wires[k].to);
+                let ground = drawn.graph.ground_at(seen, point(at));
+                let is_beside = !drawn.reaches(at);
+                let spot = wire.map(Spot::Before).or(ground.map(Spot::Free));
+                if let Some(spot) = spot.filter(|_| is_ready) {
+                    let size = self.size.unwrap_or(Size::Unknown);
+                    self.list = Some(List::of(drawn, size, spot, at, None));
+                    (self.chosen, self.naming) = (None, None);
+                } else if is_beside {
+                    self.fits = Fits::Whole;
+                }
                 ui.ctx().request_repaint();
             }
         }
@@ -964,12 +1092,22 @@ impl Sheet {
         if let Some(drags) = &self.drags {
             drags.draws(drawn, &brush);
         }
+        let picked = match &mut self.list {
+            Some(list) if is_ready => {
+                if let Some(loose) = &list.loose {
+                    loose.draws(drawn, &brush);
+                }
+                list.shows(view.of(place, point(list.at)), place, ui)
+            }
+            _ => Picked::Not,
+        };
         let typed = match &mut self.naming {
             Some(naming) if is_ready => drawn.named(naming, &brush, ui),
             _ => Typed::Not,
         };
         self.lets_go(&hand, ui);
         self.is_named(typed);
+        self.is_picked(picked);
         if let Some(name) = opens {
             self.opens(name, view);
             ui.ctx().request_repaint();
@@ -1005,6 +1143,28 @@ impl Sheet {
         }
     }
 
+    /// The node that one has taken from the list goes where that was opened.
+    fn is_picked(&mut self, picked: Picked) {
+        let offer = match picked {
+            Picked::Not => return,
+            Picked::Nothing(why) => {
+                self.list = None;
+                self.refused = why.or(self.refused.take());
+                return;
+            }
+            Picked::Node(offer) => offer,
+        };
+        let (Some(list), Some(Ok(drawn))) = (self.list.take(), &self.drawn) else {
+            return;
+        };
+        let change = drawn.graph.take(drawn.project.written(), list.spot, &offer);
+        let (node, puts) = match list.spot {
+            Spot::Free(region) | Spot::Behind(_, region) => (None, Some((region, list.at))),
+            Spot::Before(End::Input(node, _) | End::Output(node)) => (Some(node), None),
+        };
+        self.changes_with(change, node, puts);
+    }
+
     /// Writes what one has done with a wire.
     fn wires(&mut self, done: Done) {
         let Some(Ok(drawn)) = &self.drawn else { return };
@@ -1029,9 +1189,14 @@ impl Sheet {
                 && let Some(Ok(drawn)) = &self.drawn
             {
                 let done = drags.done(drawn);
-                self.drags = None;
+                let spot = drags.spot(drawn).filter(|_| done.is_none());
+                let drags = self.drags.take();
                 if let Some(done) = done {
                     self.wires(done);
+                } else if let (Some(spot), Some(drags)) = (spot, drags) {
+                    let size = self.size.unwrap_or(Size::Unknown);
+                    let at = drags.at;
+                    self.list = Some(List::of(drawn, size, spot, at, Some(drags)));
                 }
                 ui.ctx().request_repaint();
             }
@@ -1116,6 +1281,13 @@ impl InHand {
 }
 
 /// A rectangle of the graph, on the sheet as egui counts.
+fn point(at: Pos2) -> Point {
+    Point {
+        x: at.x.into(),
+        y: at.y.into(),
+    }
+}
+
 fn on_the_sheet(of: &graph::Rect) -> Rect {
     Rect::from_min_size(
         Pos2::new(of.x as f32, of.y as f32),

@@ -17,13 +17,13 @@ const PROGRAM: &str = "\
   (+ a (tan 0.75)))";
 
 /// A program in its file, and the graph of it.
-struct Desk {
+pub struct Desk {
     file: PathBuf,
-    table: Table,
+    pub table: Table,
 }
 
 impl Desk {
-    fn new(name: &str, program: &str) -> Desk {
+    pub fn new(name: &str, program: &str) -> Desk {
         let file = folder(name).join("show.fuga");
         std::fs::write(&file, program).unwrap();
         Desk::of(file, &[])
@@ -39,7 +39,7 @@ impl Desk {
         Desk { file, table }
     }
 
-    fn text(&self) -> String {
+    pub fn text(&self) -> String {
         std::fs::read_to_string(&self.file).unwrap()
     }
 
@@ -49,13 +49,13 @@ impl Desk {
         self.table.performs(project);
     }
 
-    fn end(&self, title: &str, input: Option<usize>) -> Pos2 {
+    pub fn end(&self, title: &str, input: Option<usize>) -> Pos2 {
         let end = self.table.sheet.end_of(title, input);
         end.unwrap_or_else(|| panic!("no such end of {title}"))
     }
 
     /// Takes a wire here and lets it go there.
-    fn draws(&mut self, from: Pos2, to: Pos2) {
+    pub fn draws(&mut self, from: Pos2, to: Pos2) {
         self.table.drags(from, to);
         self.table.settles();
     }
@@ -65,16 +65,16 @@ impl Desk {
         self.draws(from, to);
     }
 
-    fn types(&mut self, text: &str) {
+    pub fn types(&mut self, text: &str) {
         self.table.frame(vec![Event::Text(text.to_string())]);
         self.table.frame(Vec::new());
     }
 
-    fn presses(&mut self, key: Key) {
+    pub fn presses(&mut self, key: Key) {
         self.table.presses(Modifiers::NONE, key);
     }
 
-    fn takes_back(&mut self) {
+    pub fn takes_back(&mut self) {
         // The key counts where the mouse is.
         let at = self.beside();
         self.table.frame(vec![Event::PointerMoved(at)]);
@@ -100,7 +100,7 @@ impl Desk {
 }
 
 /// How the text reads after this has been put in the place of that.
-fn with(text: &str, that: &str, this: &str) -> String {
+pub fn with(text: &str, that: &str, this: &str) -> String {
     assert_eq!(text.matches(that).count(), 1, "{that} in\n{text}");
     text.replacen(that, this, 1)
 }

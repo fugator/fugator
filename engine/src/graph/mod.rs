@@ -25,6 +25,7 @@ mod layout;
 mod live;
 pub mod look;
 pub mod machine;
+pub mod offers;
 mod page;
 mod places;
 mod prefixes;

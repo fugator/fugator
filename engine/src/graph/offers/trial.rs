@@ -1,0 +1,370 @@
+//! Which nodes fit where a new one is to go.
+//!
+//! The checker says it of each of them, with the node in the program: one fits if no error comes with it. It is asked
+//! only of those whose types can go there. What a node takes and gives it says of its call with a hole at each input.
+
+use std::collections::BTreeMap;
+use std::panic::resume_unwind;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+
+use super::{Item, Offer, Spot, library};
+use crate::edit::{Change, Refusal};
+use crate::leaf::{self, Initial, initial};
+use crate::read::{self, Tree};
+use crate::unfinished::Expected;
+use crate::{Program, Size, findings_and_types, findings_of};
+
+/// How many nodes stand in one text at most. What the checker does with holes takes longer the more of them there are.
+const AT_ONCE: usize = 16;
+
+/// On how many threads at most.
+const THREADS: usize = 8;
+
+/// The name of what stands in the program only for a question to the checker.
+const PROBE: &str = "probe";
+
+/// The nodes of the library, with the types of what they take and give.
+pub(super) fn library() -> &'static [Item] {
+    static LIBRARY: OnceLock<Vec<Item>> = OnceLock::new();
+    LIBRARY.get_or_init(|| {
+        let topics = library::TOPICS.iter();
+        let lines = topics.flat_map(|&(topic, lines)| lines.lines().map(move |line| (topic, line)));
+        let items = lines.map(|(topic, line)| Item::of_the_library(topic, line));
+        let mut items: Vec<Item> = items.collect();
+        find_types(&mut items, Size::Unknown, PROBE, |node| {
+            Some(node.to_string())
+        });
+        items
+    })
+}
+
+/// Writes to each of these nodes what the checker knows of the types of its inputs and of what it gives. `put` gives the
+/// text of a program with a node in it.
+fn find_types(items: &mut [Item], size: Size, name: &str, put: impl Fn(&str) -> Option<String>) {
+    for items in items.chunks_mut(AT_ONCE) {
+        let mut node = "(let [".to_string();
+        let mut places = Vec::new();
+        for (k, item) in items.iter().enumerate() {
+            let (text, holes) = item.with_all();
+            node += &format!("{name}-{k} ");
+            let at = node.len();
+            places.push(at..at + text.len());
+            places.extend(holes.into_iter().map(|hole| at + hole..at + hole + 1));
+            node += &format!("{text} ");
+        }
+        node += "] 0)";
+        let known = || {
+            let text = put(&node)?;
+            let begin = text.find(&node)?;
+            let places = places.iter();
+            let places = places.map(|of| of.start + begin..of.end + begin);
+            let mut types = Vec::new();
+            let program = Program { text: &text, size };
+            findings_and_types(&program, |_| (places.collect(), &mut types))?;
+            Some(types)
+        };
+        let known = known().unwrap_or_default();
+        let mut known = known.into_iter().map(|of| of.and_then(written));
+        for item in items {
+            let gives = known.next().flatten();
+            item.gives = item.gives.take().or(gives);
+            let needs = item.needs.iter_mut().map(|need| &mut need.input);
+            for input in needs.chain(item.more.iter_mut().map(|more| &mut more.0)) {
+                let of = known.next().flatten();
+                input.of = input.of.take().or(of);
+            }
+        }
+    }
+}
+
+fn written(of: Expected) -> Option<String> {
+    match of {
+        Expected::Type(of) if of != "?" => Some(of),
+        _ => None,
+    }
+}
+
+/// The nodes that fit there, in the order of the list. `put` writes a node there whose hole of this number gets the wire.
+pub(super) fn fitting(
+    program: &Program<'_>,
+    mut own: Vec<Item>,
+    spot: Spot,
+    put: impl Fn(&str, Option<usize>) -> Result<Change, Refusal> + Sync,
+) -> Result<Vec<Offer>, Refusal> {
+    let mut name = PROBE.to_string();
+    while program.text.contains(&name) {
+        name += PROBE;
+    }
+    let size = program.size;
+    find_types(&mut own, size, &name, |node| {
+        Some(put(node, None).ok()?.text)
+    });
+    let of_the_library = library().iter();
+    let of_the_library = of_the_library.filter(|of| own.iter().all(|own| own.name != of.name));
+    let items: Vec<Item> = own.iter().chain(of_the_library).cloned().collect();
+    of_these(program, &items, spot, &name, put)
+}
+
+/// Those of these nodes that fit there.
+fn of_these(
+    program: &Program<'_>,
+    items: &[Item],
+    spot: Spot,
+    name: &str,
+    put: impl Fn(&str, Option<usize>) -> Result<Change, Refusal> + Sync,
+) -> Result<Vec<Offer>, Refusal> {
+    let size = program.size;
+    let place = Place::of(program, spot, name, &put)?;
+    let Some(errors) = errors(program) else {
+        // The engine does not know all of the program, and so not what fits.
+        let offers = items.iter().filter_map(|item| match spot {
+            Spot::Free(_) => Some(item.offer(None)),
+            _ => Some(item.offer(Some(*item.takes().first()?))),
+        });
+        return Ok(offers.collect());
+    };
+    let is_right = |node: &str, hole: Option<usize>| {
+        let then = put(node, hole).ok()?;
+        let then = self::errors(&Program {
+            text: &then.text,
+            size,
+        })?;
+        let is_new =
+            |(code, count): (&String, &usize)| errors.get(code).is_none_or(|had| had < count);
+        (!then.iter().any(is_new)).then_some(())
+    };
+    let offers = on_threads(items.len(), |k| {
+        let tries = place.tries(&items[k]).into_iter();
+        let mut offers = tries.map(|wire| items[k].offer(wire));
+        let offer = offers.find(|offer| is_right(&offer.node, offer.hole).is_some())?;
+        Some(place.with_types(offer))
+    });
+    Ok(offers.into_iter().flatten().collect())
+}
+
+/// Where the new node goes.
+struct Place {
+    /// Whether a wire has to go into the node.
+    has_a_wire: bool,
+    /// Whether the node can come in the place of what stands there.
+    gives_way: bool,
+    /// The type of what the wire carries, as far as it is known.
+    carries: Option<String>,
+}
+
+impl Place {
+    fn of(
+        program: &Program<'_>,
+        spot: Spot,
+        name: &str,
+        put: impl Fn(&str, Option<usize>) -> Result<Change, Refusal>,
+    ) -> Result<Place, Refusal> {
+        if matches!(spot, Spot::Free(_)) {
+            return Ok(Place {
+                has_a_wire: false,
+                gives_way: true,
+                carries: None,
+            });
+        }
+        let front = format!("(let [{name} ");
+        let text = put(&format!("{front}_] 0)"), Some(0))?.text;
+        let begin = text.find(&front).ok_or(Refusal::Place)? + front.len();
+        let end = begin + text[begin..].find("] 0)").ok_or(Refusal::Place)?;
+        let mut types = Vec::new();
+        let size = program.size;
+        findings_and_types(&Program { text: &text, size }, |_| {
+            (vec![begin..end], &mut types)
+        });
+        let carries = types.into_iter().next().flatten().and_then(written);
+        let is_before = matches!(spot, Spot::Before(_));
+        let is_a_value = leaf::is_value(&text[begin..end]);
+        let is_a_hole = &text[begin..end] == "_";
+        Ok(Place {
+            has_a_wire: !is_a_hole,
+            gives_way: is_before && (is_a_value || is_a_hole),
+            // A number of the text can be of more than one type.
+            carries: carries.filter(|_| !is_a_value),
+        })
+    }
+
+    /// The inputs of a node into which the wire can go by its type, in the order in which they are tried; none among them
+    /// is the node without a wire.
+    fn tries(&self, item: &Item) -> Vec<Option<usize>> {
+        let takes = item.takes().into_iter().filter(|_| self.has_a_wire);
+        let takes = takes.filter(|&input| can_be(&self.carries, &item.input(input).of));
+        let without = self.gives_way.then_some(None);
+        takes.map(Some).chain(without).collect()
+    }
+
+    /// An offer with what is known of the types only here.
+    fn with_types(&self, mut offer: Offer) -> Offer {
+        if let Some(wire) = offer.wire {
+            let of = &mut offer.inputs[wire].of;
+            *of = of.take().or(self.carries.clone());
+        }
+        offer
+    }
+}
+
+/// How often the checker finds each error in a program; none where the engine does not know all of it.
+fn errors(program: &Program<'_>) -> Option<BTreeMap<String, usize>> {
+    let mut errors = BTreeMap::new();
+    let found = findings_of(program)?.into_iter();
+    for of in found.filter(|of| of.is_error()) {
+        *errors.entry(of.code).or_default() += 1;
+    }
+    Some(errors)
+}
+
+/// What a function gives for each number up to this one, some of them at once.
+fn on_threads<T: Send>(count: usize, of: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let numbers = std::iter::repeat_with(|| next.fetch_add(1, Ordering::Relaxed));
+        let own = numbers.take_while(|&k| k < count).map(|k| (k, of(k)));
+        own.collect::<Vec<_>>()
+    };
+    let threads = thread::available_parallelism().map_or(1, |of| of.get());
+    let threads = threads.min(THREADS).min(count);
+    let mut found = thread::scope(|scope| {
+        let others: Vec<_> = (1..threads).map(|_| scope.spawn(work)).collect();
+        let mut found = work();
+        for other in others {
+            match other.join() {
+                Ok(of) => found.extend(of),
+                Err(panic) => resume_unwind(panic),
+            }
+        }
+        found
+    });
+    found.sort_by_key(|of| of.0);
+    found.into_iter().map(|of| of.1).collect()
+}
+
+/// Whether a value of the one type may go where the other is taken, before the checker says it. What is not known may be
+/// any, and so may a `?`, a variable of a signature, and an `Error`, which a `Result` has only where nothing else is
+/// said. A node can take a picture and a list where it takes one of their values, and a number of the text that is an
+/// `Int` can be a `Float`.
+fn can_be(a: &Option<String>, b: &Option<String>) -> bool {
+    let (Some(a), Some(b)) = (a, b) else {
+        return true;
+    };
+    let (Ok(a), Ok(b)) = (read::read(a), read::read(b)) else {
+        return true;
+    };
+    at_its_core(&a, 0, &b, 0)
+}
+
+/// The types that hold values of another one.
+const HOLDS: [&str; 6] = ["GpuValue", "Texture", "Volume", "List", "Events", "Option"];
+
+fn at_its_core(a: &Tree<'_>, mut x: usize, b: &Tree<'_>, mut y: usize) -> bool {
+    for (tree, node) in [(a, &mut x), (b, &mut y)] {
+        while tree.head(*node).is_some_and(|head| HOLDS.contains(&head)) {
+            *node = tree.children(*node)[1];
+        }
+    }
+    let is_any = |of: &str| {
+        let is_a_variable = initial(of) != Initial::Capital;
+        is_a_variable || of == "Error"
+    };
+    // Another module can have a prefix before the name.
+    let own = |of: &str| of.rsplit('/').next().unwrap_or(of).to_string();
+    // Which function goes there the checker says.
+    if (a.head(x), b.head(y)) == (Some("Fn"), Some("Fn")) {
+        return true;
+    }
+    match (a.leaf(x).map(own), b.leaf(y).map(own)) {
+        (Some(of), _) | (_, Some(of)) if is_any(&of) => true,
+        (Some(x), Some(y)) => x == y || x == "Int" && y == "Float",
+        (None, None) => {
+            let (x, y) = (a.children(x), b.children(y));
+            let mut both = x.iter().zip(y);
+            x.len() == y.len() && both.all(|(&x, &y)| at_its_core(a, x, b, y))
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Spot, own};
+    use super::{Item, PROBE, library, of_these};
+    use crate::graph::{End, Entry, Graph, of_text};
+    use crate::{Program, Size};
+
+    /// Programs with wires of many types: numbers, a colour, pictures, lists, state, a body on the GPU, an operator of the
+    /// program with a variable, a record and events.
+    const PROGRAMS: [&str; 3] = [
+        "(Control hell :default 0.5)
+(defop heller [(b Color) :um (um Float :default 0.1)] -> Color (over b (rgba 1.0 1.0 1.0 um)))
+(let [w (* 2 (control hell))
+      p (vec2 w (smooth 0.5 w))]
+  (generate (rel 1.0) (fn [q] (heller (rgb (length p) q.uv.x _)))))",
+        "(defrecord Punkt (ort Vec2) (kraft Float))
+(defop erstes [(xs (List t)) (sonst t)] -> t (or-else (first xs) sonst))
+(let [punkte (for-each [k (range 5)] (Punkt :ort (vec2 (float k) 0.5) :kraft (random k)))
+      stark (filter punkte (fn [p] (> p.kraft 0.5)))
+      einer (erstes stark (Punkt :ort (vec2 0.0 0.0) :kraft 1.0))]
+  (+ einer.kraft (mean (for-each [p punkte] p.kraft))))",
+        "(let [bild (fill (px 8 8) (rgb 0.1 0.2 0.3))
+      alt (prev bild (fill (px 8 8) (rgb 0.0 0.0 0.0)))
+      takt (every 0.5 (seconds now))]
+  (over (fade alt 0.9) (shift-hue bild 0.1)))",
+    ];
+
+    fn spots(graph: &Graph) -> Vec<Spot> {
+        let mut spots = Vec::new();
+        for (k, node) in graph.nodes.iter().enumerate() {
+            spots.extend(node.region.then_some(Spot::Free(k)));
+            let inputs = node.inputs.iter().enumerate();
+            let inputs = inputs.filter(|(_, of)| matches!(of.of, Entry::Hole | Entry::Value));
+            spots.extend(inputs.map(|(n, _)| Spot::Before(End::Input(k, n))));
+        }
+        for wire in &graph.wires {
+            let region = graph.region_of(wire).expect("a wire lies in a region");
+            spots.extend([Spot::Before(wire.to), Spot::Behind(wire.from, region)]);
+        }
+        spots
+    }
+
+    /// The types only spare the checker questions: without them the list has the same nodes. The names in it are those of
+    /// the nodes with which no error comes, as each of them is asked for by itself.
+    #[test]
+    fn the_types_hide_nothing() {
+        let mut found = 0;
+        for text in PROGRAMS {
+            let (program, graph) = (
+                Program {
+                    text,
+                    size: Size::Unknown,
+                },
+                of_text(text).unwrap(),
+            );
+            for spot in spots(&graph) {
+                let Ok(offers) = graph.offers(text, Size::Unknown, spot) else {
+                    continue;
+                };
+                let at = graph.at(spot).unwrap().start;
+                let mut items = own::items(text, at);
+                items.extend_from_slice(library());
+                let without = |of: &mut Item| {
+                    of.gives = None;
+                    of.needs.iter_mut().for_each(|need| need.input.of = None);
+                    of.more.iter_mut().for_each(|more| more.0.of = None);
+                };
+                items.iter_mut().for_each(without);
+                let put = |node: &str, hole: Option<usize>| graph.put(text, spot, node, hole);
+                let all = of_these(&program, &items, spot, PROBE, put).unwrap();
+                let names = |of: &[super::Offer]| -> Vec<(String, Option<usize>)> {
+                    of.iter().map(|of| (of.name.clone(), of.wire)).collect()
+                };
+                assert_eq!(names(&offers), names(&all), "{spot:?} in\n{text}");
+                found += offers.len();
+            }
+        }
+        assert!(found > 2000, "{found}");
+    }
+}

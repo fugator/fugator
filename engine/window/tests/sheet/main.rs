@@ -1,6 +1,7 @@
 //! The graph on its sheet without a window: someone's mouse goes in, and what is drawn comes out. What the graph of a
 //! text has is no concern of these tests (`../../../tests/graph.rs`), nor what a program gives (AGENTS.md rule 30).
 
+mod nodes;
 mod wires;
 
 use std::path::{Path, PathBuf};
@@ -140,6 +141,15 @@ impl Table {
     fn clicks(&mut self, at: Pos2) {
         self.drags(at, at);
         self.settles();
+    }
+
+    fn clicks_twice(&mut self, at: Pos2) {
+        // Long enough after the click before.
+        (0..60).for_each(|_| self.frame(Vec::new()));
+        for pressed in [true, false, true, false] {
+            self.frame(vec![button(at, pressed)]);
+        }
+        self.frame(Vec::new());
     }
 
     /// Takes a node in its middle and lets it go that far away.
@@ -453,7 +463,7 @@ fn there_is_room_for_the_buttons() {
     }
 }
 
-/// Two buttons show the whole of it and its own size again, and so does a double click for the whole.
+/// Two buttons show the whole of it and its own size again, and so does a double click beside all of it for the whole.
 #[test]
 fn there_is_a_way_back_to_the_whole() {
     let mut table = Table::new(PROGRAM);
@@ -461,18 +471,12 @@ fn there_is_a_way_back_to_the_whole() {
     let corner = whole.right_bottom() - Vec2::new(4.0, 4.0);
     let line = MouseWheelUnit::Line;
     for double in [false, true] {
-        table.turns(line, Vec2::new(0.0, 2.0), corner);
+        let by = if double { -2.0 } else { 2.0 };
+        table.turns(line, Vec2::new(0.0, by), corner);
         assert!(!is_near(table.node("main"), whole));
         match double {
             false => table.clicks(table.word("whole").center()),
-            true => {
-                // Long enough after the click before.
-                (0..60).for_each(|_| table.frame(Vec::new()));
-                for pressed in [true, false, true, false] {
-                    table.frame(vec![button(corner, pressed)]);
-                }
-                table.frame(Vec::new());
-            }
+            true => table.clicks_twice(table.node("main").right_bottom() + Vec2::splat(20.0)),
         }
         assert!(is_near(table.node("main"), whole), "{double}");
     }

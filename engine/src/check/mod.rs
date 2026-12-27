@@ -107,7 +107,7 @@ use types::{ANY, BOOL, FLOAT, INT, KEYWORD, Left, Name, STRING, Type, Types, UNI
 use waiting::{FoundIn, Later, Waiting};
 pub(crate) use ways::{Counted, Ways};
 
-pub(crate) use listed::unfinished;
+pub(crate) use listed::{expected_at, unfinished};
 pub(crate) use result::{FromOutside, check};
 pub(crate) use signs::own_calls;
 pub(crate) use sizes::shown_behind;

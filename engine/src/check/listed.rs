@@ -101,6 +101,23 @@ pub(crate) fn unfinished(
     Ok(found)
 }
 
+/// What the checker knows of these expressions: of a hole what its place expects, of any other its type.
+pub(crate) fn expected_at(tree: &Tree<'_>, scoped: &Scoped, nodes: &[usize]) -> Vec<Expected> {
+    let checker = Checker {
+        listed: Some(Listed::default()),
+        ..Checker::new(tree, scoped, None, Types::new(), HashMap::new())
+    };
+    let mut checker = checker.rounds();
+    let holes = checker.listed.take().unwrap_or_default().holes;
+    let is_large = checker.types.is_large();
+    let at = |&node: &usize| match checker.missing_at(node, &holes) {
+        _ if is_large => Expected::Unsaid(LARGE_TYPES.to_string()),
+        Lacking::Expression(of) if scoped.blanks.contains(&node) => of,
+        _ => checker.expected(checker.typ(node)),
+    };
+    nodes.iter().map(at).collect()
+}
+
 impl Checker<'_, '_> {
     /// What is missing where this `_` stands, with the types of the holes.
     fn missing_at(&self, hole: usize, types: &HashMap<usize, Type>) -> Lacking {
