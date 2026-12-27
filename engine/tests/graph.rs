@@ -2133,3 +2133,109 @@ fn the_command_writes_the_graph() {
     let still = std::fs::read_to_string(at("a.fuga")).expect("the program");
     assert_eq!(still, text);
 }
+
+/// What a graph says but for its texts and the prefixes `m/` and `f/` in the titles of its nodes.
+fn without_prefixes(text: &str) -> String {
+    let graph = of_text(text).expect("a text");
+    let nodes = graph.nodes.iter().map(|node| {
+        let title = node.title.replace("m/", "").replace("f/", "");
+        let inputs: Vec<_> = node.inputs.iter().map(|of| (&of.name, of.of)).collect();
+        let opens = node.opens.as_ref().map(|of| match of {
+            Inside::Timeline(of) => format!("{} {:?}", of.tracks.len(), of.others),
+            Inside::States(of) => format!("{}", of.states.len()),
+        });
+        let (kind, inner, state) = (node.kind, &node.inner, node.state);
+        let (reads, effect) = (&node.reads, node.effect);
+        format!("{kind:?} {title} {state} {reads:?} {effect:?} {inner:?} {inputs:?} {opens:?}\n")
+    });
+    nodes.collect::<String>() + &format!("{:?}", graph.wires)
+}
+
+/// A word of the library is the same word behind the prefix that a `use` gives its module (MOD-22), but where that leaves it
+/// out (MOD-53). Its node is called as the text writes it.
+#[test]
+fn a_prefix_changes_no_graph() {
+    let program = |used: &str, [m, f]: [&str; 2]| {
+        format!(
+            "{used}
+({m}Timeline stueck (Track wind (Key 0:00 0.0) (Key 0:10 1.0)) (Marker sturm 0:05))
+({m}Video film :file \"wal.mp4\")
+(defop weich [x] (smooth x 0.5))
+(let [kopf ({m}playhead stueck)
+      bild ({m}texture film)
+      text ({f}draw-text \"wal\")
+      da (states (Aus) ((Aus) (to (An) :when ({m}passed? stueck.sturm kopf))))]
+  (list (weich ({m}track stueck.wind kopf)) bild text da))"
+        )
+    };
+    let both = "(use media :as m) (use text :as f)";
+    let without = without_prefixes(&program(both, ["", ""]));
+    assert_eq!(without_prefixes(&program(both, ["m/", "f/"])), without);
+    for other in [
+        "(use media :as n) (use text :as f)",
+        "(use text :as m) (use text :as f)",
+        "(use technik :as m) (use text :as f)",
+        "(use media :only [Video] :as m) (use text :as f)",
+        "(use media :as) (use text :as f)",
+    ] {
+        assert_ne!(
+            without_prefixes(&program(other, ["m/", "f/"])),
+            without,
+            "{other}"
+        );
+    }
+    let graph = of_text(&program(both, ["m/", "f/"])).expect("a text");
+    for title in ["m/Timeline stueck", "m/playhead", "m/track", "f/draw-text"] {
+        assert!(
+            graph.nodes.iter().any(|node| node.title == title),
+            "{title}"
+        );
+    }
+}
+
+/// Behind a prefix stands no word of the library where a module of the program has the name of that one (MOD-21), nor for
+/// the graph where the text gives the name alone to something else: it says as little of the word then as behind a prefix
+/// that no `use` gives.
+#[test]
+fn a_prefix_stands_for_no_other_word_of_the_same_name() {
+    let is_known = |text: &str| {
+        let without = text.replacen(":as m", ":as n", 1);
+        without_prefixes(text) != without_prefixes(&without)
+    };
+    let film = "(m/texture film)";
+    let tone = "(use core :as m) (m/smooth 1.0 0.5)";
+    let used = "(use media :as m)";
+    // Each version has its own modules.
+    let versions = format!("{used} {film}\n;; === swap 3\n(module a)\n;; ---\n(module media)");
+    for text in [
+        &format!("{used} {film}"),
+        &format!("{used} {film}\n;; ---\n(module technik)"),
+        &versions,
+        &format!("{used} (Control texture 1.0) {film}"),
+        &format!("{used} (list (let [texture 1] texture) {film})"),
+        &format!("(use fx) {tone}\n;; ---\n(module fx) (defop hart [] 1)"),
+    ] {
+        assert!(is_known(text), "{text}");
+    }
+    for text in [
+        &format!("{used} {film}\n;; ---\n(module media)"),
+        &format!("{used} (let [texture 1] (list texture {film}))"),
+        &format!("{used} (for-each [texture [1 2]] {film})"),
+        &format!("{used} (defop texture [x] x) {film}"),
+        &format!("{used} (defenum Art (Video) (Ton)) (m/Video film :file \"a.mp4\")"),
+        &format!("(definterface Weich [t] (smooth [(x t)] -> Float)) {tone}"),
+        &format!("(use fx) {tone}\n;; ---\n(module fx) (defop smooth [x] x)"),
+    ] {
+        assert!(!is_known(text), "{text}");
+    }
+    // What has such a name itself stays apart from the word without it.
+    let bound = "(use core :as m) (let [m/max 1] (max 1 2))";
+    let wires = of_text(bound).expect("a text").wires;
+    assert_eq!(
+        wires.len(),
+        of_text(&bound.replace("m/max", "hoch"))
+            .expect("a text")
+            .wires
+            .len()
+    );
+}
