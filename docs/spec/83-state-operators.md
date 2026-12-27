@@ -116,6 +116,16 @@ Was `merge` ergibt, hat für den Prüfer des Modells jeden Typ ([[73-library]]);
 (changed? (merge (port ohr beat) (port ohr beat)))
 ```
 
+Ebenso, wo eine Typvariable die Events verbirgt, auch hinter einem `do`:
+
+```fuga clean open=signatures ticks=2
+(defisland ohr :tick 60
+  :out [(beat (Events Int))]
+  (send 1 -> beat))
+(defop neu [(x a)] -> Bool (changed? (do x)))
+(neu (port ohr beat))
+```
+
 Ebenso hält es an einem Raster unter `changed?` und `debounce` an, das nur eine Typvariable nennt (Kasten `raster-signatures` in [[67-rasters]]):
 
 ```fuga clean open=raster-signatures size=2x1

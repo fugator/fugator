@@ -63,6 +63,9 @@ const STAY: &[&str] = &[
     "(let [s (+ r (texel r (ivec3 1 1 0)))] (+ s (sum (prev s r))))",
     "(let [m (readback (sum r) 1.0)] (+ r m))",
     "(let [m (readback (mean r :else 0.0) 1.0 :delay 3)] (+ r m))",
+    // Of many ticks before, always the same or another one in each tick (NATIVE-06, NATIVE-13).
+    "(- (* 2.0 r) (delay (+ r 1.0) 0.03))",
+    "(let [a (delay r (if (= (mod t 3) 0) 0.02 0.06) :max 0.05)] (+ (* 2.0 a) (prev a r)))",
     // Many that live at the same time.
     "(for-each [i (range 6)] (+ r (float i)))",
     "(for-each [i (range 3)] (let [s (+ (prev s r) (float i))] s))",
@@ -104,6 +107,7 @@ const SWAPPED: &[[&str; 2]] = &[
         "(let [m (readback (mean r :else 0.0) 1.0 :delay 3)] (+ r m))",
         "(let [m (readback (mean r :else 0.0) 1.0 :delay 2)] (* r m))",
     ],
+    ["(+ r (delay r 0.06))", "(- r (* 2.0 (delay r 0.02)))"],
 ];
 
 fn whole(body: &str) -> String {
@@ -225,6 +229,7 @@ fn only_what_the_cpu_needs_travels() {
         ),
         ("(let [s (+ (prev s r) r)] (count [s]))", 0),
         ("(let [s (+ (prev s r) r)] (size-of s))", 0),
+        ("(count [(delay r 0.03)])", 0),
         ("(let [s (+ (prev s r) r)] (texel s (ivec2 1 1)))", 1),
         (
             "(let [v (generate (rel 1.0) (fn [p] (vec3 (texel r p.px) h h)))] v.x)",

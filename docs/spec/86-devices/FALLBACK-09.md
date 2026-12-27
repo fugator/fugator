@@ -40,7 +40,7 @@ IN_AN_INSTALLATION = [(hidden(':last-frame'), 30.0), (hidden(':black'), None)]
 def chain_in(mode, sink):
     """The chain that holds in a mode at an output for a picture or at a lamp (FALLBACK-10); without one it holds what came last (DEVICE-63)."""
     if sink.what == 'light':
-        return chain_of(sink.entry.get(':fallback'), 'DmxOut') or [(hidden(':hold'), None)]
-    written = chain_of(option(read_parts(sink.node, 1)[1], ':fallback'), 'Output') if sink.node is not None else None
+        return held_first(chain_of(sink.entry.get(':fallback'), 'DmxOut'), ':hold') or [(hidden(':hold'), None)]
+    written = held_first(chain_of(option(read_parts(sink.node, 1)[1], ':fallback'), 'Output'), ':last-frame') if sink.node is not None else None
     return LAST_FRAME if mode == ':develop' else written or (IN_AN_INSTALLATION if mode == ':installation' else LAST_FRAME)
 ```

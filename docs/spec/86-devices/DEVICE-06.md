@@ -41,12 +41,7 @@ def filled_from_text(entry, word):
         return word
     if text_of(carried(entry)) in CALENDAR:
         return as_time(word, text_of(carried(entry)))
-    if '_' in word or not word.isascii():                  # Python reads 1_0 and digits of other scripts as a number
-        return None
-    try:
-        number = float(word) if '.' in word or 'e' in word.lower() else int(word)
-    except ValueError:
-        return None
-    whole = all_filled((carried(entry),), [number], Defined())
+    number = written_number(word)                          # PLUG-09
+    whole = None if number is None else all_filled((carried(entry),), [number], Defined())
     return None if whole is None else whole[0]
 ```

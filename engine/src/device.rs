@@ -7,12 +7,15 @@ use std::rc::Rc;
 
 use crate::Value;
 use crate::compute::Side;
+use crate::fallback::{self, Of, Shown};
 use crate::leaf::string_of;
 use crate::leaf::{self, Kind as Leaf};
+use crate::library::{Input, Vector};
 use crate::port::{Entry, Outside, Owner};
 use crate::read::Tree;
-use crate::scope::Declared;
+use crate::scope::{Declared, Dimensions, Role, Scoped};
 use crate::time;
+use crate::unicode;
 
 /// The outputs of a device that no program reads by name, as it holds no colon: whether it is there
 /// (DEVICE-51), that it delivered something, with whether that was an event (DEVICE-46), and what stands in the
@@ -27,8 +30,14 @@ const FALLING: [&str; 4] = [HELD, "level", SAMPLES, "bodies"];
 /// What is held at a device, and what it delivers for each of it that it lets go (DEVICE-42).
 pub(crate) const HELD: &str = "held";
 pub(crate) const RELEASED: &str = "released";
+/// The output that brings the notes of an instrument, of which it lets go, too (DEVICE-42).
+pub(crate) const NOTES: &str = "notes";
 /// The output of a microphone that brings its samples (DEVICE-20).
 pub(crate) const SAMPLES: &str = "audio";
+/// The output of a camera that brings its picture (DEVICE-34).
+pub(crate) const PICTURE: &str = "image";
+/// How large that is where the declaration does not say it (DEVICE-35).
+const OF_A_PICTURE: [u32; 2] = [1920, 1080];
 
 /// The options that a swap may change without the host opening the device again (DEVICE-54).
 const KEEPS_OPEN: [&str; 3] = [":out", ":in", ":timeout"];
@@ -36,8 +45,9 @@ const KEEPS_OPEN: [&str; 3] = [":out", ":in", ":timeout"];
 /// The options behind which a path stands (FILE-73).
 pub(crate) const PATHS: [&str; 2] = [":file", ":folder"];
 
-/// What another package brings to a device.
-pub(crate) const FALLBACK: [&str; 3] = [":fallback", ":guard", ":arm"];
+/// What another package brings to a device or to one of its entries; the entries of a `DmxOut` know the first
+/// (FALLBACK-01).
+pub(crate) const ELSEWHERE: [&str; 3] = [":fallback", ":guard", ":arm"];
 
 /// A kind of device.
 #[derive(Debug)]
@@ -71,10 +81,13 @@ enum Carries {
     Level,
     /// The samples of a microphone: of one channel each is a `Float` (DEVICE-20).
     Samples,
+    Picture,
     String,
     Strings,
-    /// The persons that a tracker sees (TRACK-01).
-    Bodies,
+    /// A value of the module `input`.
+    One(Input),
+    /// A list of them.
+    Each(Input),
 }
 
 const fn events(name: &'static str, carries: Carries) -> Brought {
@@ -99,9 +112,14 @@ impl Brought {
         self.carries == Carries::Strokes
     }
 
-    /// The type of its values, at a device with these options; none where the engine does not know it. `body` is the
-    /// number of the type of a person.
-    pub(crate) fn declared(&self, channels: Option<f64>, body: usize) -> Option<Declared> {
+    /// The type of its values, at a device with these options; none where the engine does not know it. `number` says
+    /// which one a type of the module `input` is.
+    pub(crate) fn declared(
+        &self,
+        channels: Option<f64>,
+        number: impl Fn(Input) -> usize,
+    ) -> Option<Declared> {
+        let named = |of: Input| Declared::Named(number(of));
         Some(match self.carries {
             Carries::Strokes => return None,
             Carries::Unit => Declared::Unit,
@@ -109,22 +127,71 @@ impl Brought {
             // `Stereo` is a type that the model does not know, either.
             Carries::Samples if channels == Some(2.0) => Declared::Untyped,
             Carries::Level | Carries::Samples => Declared::Float,
+            Carries::Picture => {
+                Declared::Raster(Dimensions::Two, Rc::new(Declared::Vector(Vector::COLOR)))
+            }
             Carries::String => Declared::String,
             Carries::Strings => Declared::List(Rc::new(Declared::String)),
-            Carries::Bodies => Declared::List(Rc::new(Declared::Named(body))),
+            Carries::One(of) => named(of),
+            Carries::Each(of) => Declared::List(Rc::new(named(of))),
         })
     }
 
-    /// What holds there before the first message (DEVICE-37); none at events.
-    pub(crate) fn start(&self) -> Option<Value> {
+    /// What holds there before the first message (DEVICE-37), at a device with a picture of this size; none at events.
+    pub(crate) fn start(&self, size: [u32; 2]) -> Option<Before> {
         let start = match self.carries {
+            Carries::Picture => return Some(Before::NoPicture(size)),
             Carries::Bool => Value::Bool(false),
             Carries::Level | Carries::Samples => Value::Float(0.0),
-            Carries::Strings | Carries::Bodies => Value::List(Vec::new()),
-            Carries::Strokes | Carries::Unit | Carries::String => return None,
+            Carries::Strings | Carries::Each(_) => Value::List(Vec::new()),
+            Carries::Strokes | Carries::Unit | Carries::String | Carries::One(_) => return None,
         };
-        (!self.events).then_some(start)
+        (!self.events).then_some(Before::Value(start))
     }
+}
+
+/// What holds at an output of a device before the first message.
+#[derive(Clone, Debug)]
+pub(crate) enum Before {
+    Value(Value),
+    /// A transparent picture of this size.
+    NoPicture([u32; 2]),
+}
+
+/// How large the picture of a camera with these options is (DEVICE-35); none where no width and height stand there.
+pub(crate) fn size_of_the_picture(tree: &Tree<'_>, written: Option<usize>) -> Option<[u32; 2]> {
+    let Some(written) = written else {
+        return Some(OF_A_PICTURE);
+    };
+    in_digits(tree, tree.square(written)?)
+}
+
+/// Width and height, where both stand there in digits and neither is zero.
+fn in_digits(tree: &Tree<'_>, sides: &[usize]) -> Option<[u32; 2]> {
+    let side = |node: usize| {
+        let text = tree.leaf(node)?;
+        let is_a_number = text.bytes().all(|digit| digit.is_ascii_digit());
+        // No raster is as large as one that does not fit.
+        let side = is_a_number.then(|| text.parse().unwrap_or(u32::MAX))?;
+        (side > 0).then_some(side)
+    };
+    match *sides {
+        [width, height] => Some([side(width)?, side(height)?]),
+        _ => None,
+    }
+}
+
+/// Whether width and height stand there in digits, but not only in those of a number.
+pub(crate) fn is_in_any_digits(tree: &Tree<'_>, written: Option<usize>) -> bool {
+    let sides = written.and_then(|written| tree.square(written));
+    let is_a_digit = |node: &usize| {
+        let text = tree.leaf(*node);
+        text.is_some_and(|text| text.chars().all(unicode::is_digit))
+    };
+    sides.is_some_and(|sides| {
+        let is_plain = |&side: &usize| tree.text(side).is_ascii();
+        sides.iter().all(is_a_digit) && !sides.iter().all(is_plain)
+    })
 }
 
 /// What goes in or out of a device.
@@ -150,6 +217,8 @@ pub(crate) enum Ports {
     Files(&'static str),
     /// It takes messages for the network (DEVICE-90).
     Osc,
+    /// It takes notes and controllers (DEVICE-92).
+    Midi,
 }
 
 impl Ports {
@@ -158,7 +227,7 @@ impl Ports {
         match self {
             Ports::Outputs => Some((":out", &[":at", ":init"])),
             Ports::Words => Some((":out", &[":init"])),
-            Ports::Lamps => Some((":in", &[":at", ":count"])),
+            Ports::Lamps => Some((":in", &[":at", ":count", ":fallback"])),
             _ => None,
         }
     }
@@ -167,12 +236,12 @@ impl Ports {
     pub(crate) fn takes_messages(self) -> bool {
         matches!(
             self,
-            Ports::Words | Ports::Lines | Ports::Files(_) | Ports::Osc
+            Ports::Words | Ports::Lines | Ports::Files(_) | Ports::Osc | Ports::Midi
         )
     }
 }
 
-static KINDS: [Kind; 17] = [
+static KINDS: [Kind; 21] = [
     Kind {
         name: "Pen",
         options: &[":device", ":api", ":filter", ":fit", ":timeout"],
@@ -209,6 +278,17 @@ static KINDS: [Kind; 17] = [
         ]),
     },
     Kind {
+        name: "MidiIn",
+        options: &[":device", ":channel", ":timeout"],
+        needed: &[],
+        known_by: &[":device", ":channel"],
+        left_out: &[],
+        ports: Ports::Brings(&[
+            events(NOTES, Carries::One(Input::NoteEvent)),
+            events("controls", Carries::One(Input::ControlChange)),
+        ]),
+    },
+    Kind {
         name: "Gpio",
         options: &[":pin", ":invert", ":timeout"],
         needed: &[":pin"],
@@ -234,12 +314,32 @@ static KINDS: [Kind; 17] = [
         ]),
     },
     Kind {
+        name: "Touch",
+        options: &[":device", ":output", ":timeout"],
+        needed: &[],
+        known_by: &[":device"],
+        left_out: &[],
+        ports: Ports::Brings(&[
+            events("pressed", Carries::One(Input::TouchPoint)),
+            events(RELEASED, Carries::One(Input::TouchPoint)),
+            values(HELD, Carries::Each(Input::TouchPoint)),
+        ]),
+    },
+    Kind {
+        name: "Camera",
+        options: &[":device", ":size", ":fps", ":timeout"],
+        needed: &[],
+        known_by: &[":device"],
+        left_out: &[],
+        ports: Ports::Brings(&[values(PICTURE, Carries::Picture)]),
+    },
+    Kind {
         name: "Tracker",
         options: &[":api", ":device", ":filter", ":timeout"],
         needed: &[],
         known_by: &[":api", ":device"],
         left_out: &[],
-        ports: Ports::Brings(&[values("bodies", Carries::Bodies)]),
+        ports: Ports::Brings(&[values("bodies", Carries::Each(Input::Body))]),
     },
     Kind {
         name: "DmxOut",
@@ -264,6 +364,14 @@ static KINDS: [Kind; 17] = [
         known_by: &[":address", ":port"],
         left_out: &[],
         ports: Ports::Osc,
+    },
+    Kind {
+        name: "MidiOut",
+        options: &[":device", ":channel"],
+        needed: &[":device"],
+        known_by: &[":device", ":channel"],
+        left_out: &[(":channel", "1")],
+        ports: Ports::Midi,
     },
     Kind::of_a_file(
         "Image",
@@ -327,7 +435,7 @@ impl Kind {
     pub(crate) fn delivers(&self) -> bool {
         !matches!(
             self.ports,
-            Ports::Lamps | Ports::Sound | Ports::Lines | Ports::Osc
+            Ports::Lamps | Ports::Sound | Ports::Lines | Ports::Osc | Ports::Midi
         )
     }
 
@@ -385,6 +493,25 @@ impl Declaration {
         options.find(|of| of.0 == word).map(|of| of.1)
     }
 
+    /// The expression of each `(value x)` in the chains of its lamps (FALLBACK-02).
+    pub(crate) fn values_of_chains(
+        &self,
+        tree: &Tree<'_>,
+    ) -> impl Iterator<Item = (&Entry, usize)> {
+        let lamps = self.entries.iter().flatten();
+        let lamps = lamps.filter(|_| self.kind.ports == Ports::Lamps);
+        lamps.flat_map(|lamp| {
+            let chain = lamp
+                .fallback
+                .and_then(|of| fallback::chain(tree, of, Of::Lamp));
+            let steps = chain.into_iter().flatten();
+            steps.filter_map(move |step| match step.shows {
+                Shown::Value(value) => Some((lamp, value)),
+                Shown::Last | Shown::Still(_) | Shown::Black => None,
+            })
+        })
+    }
+
     pub(crate) fn output(&self, name: &str) -> Option<usize> {
         let mut outputs = self.outputs.iter();
         outputs.find(|of| of.0 == name).map(|of| of.1)
@@ -403,17 +530,17 @@ impl Declaration {
         entries.find(|entry| entry.word == name)
     }
 
-    /// The type of what the kind brings at the output of this name, where the record `Body` of the library has this
-    /// number.
+    /// The type of what the kind brings at the output of this name; `number` says which one a type of the module `input`
+    /// is.
     pub(crate) fn type_brought(
         &self,
         tree: &Tree<'_>,
         name: &str,
-        body: usize,
+        number: impl Fn(Input) -> usize,
     ) -> Option<Declared> {
         let mut brought = self.kind.brings().iter();
         let brought = brought.find(|output| output.name == name)?;
-        brought.declared(self.channels(tree), body)
+        brought.declared(self.channels(tree), number)
     }
 
     /// What it delivers last when it goes (DEVICE-43): the outputs that its kind brings and that then have their start
@@ -488,14 +615,15 @@ impl Declaration {
         self.kind.ports == Ports::Content
     }
 
-    /// What the host tells it apart by from the others of its kind; without a `:device` it is that of the
-    /// computer (DEVICE-59).
+    /// What the host tells it apart by from the others of its kind; an option left out counts as what holds
+    /// without it (DEVICE-59).
     pub(crate) fn identity(&self, tree: &Tree<'_>) -> Vec<Option<String>> {
         let words = self.kind.known_by.iter();
         let identity = words.map(|&word| {
             let mut options = self.options.iter().rev();
             let written = options.find(|of| of.0 == word).map(|of| tree.text(of.1));
-            let left_out = (word == ":device").then(|| ":default".to_string());
+            let mut left_out = [(":device", ":default")].iter().chain(self.kind.left_out);
+            let left_out = left_out.find(|of| of.0 == word).map(|of| of.1.to_string());
             written.or(left_out)
         });
         identity.collect()
@@ -546,6 +674,11 @@ pub(crate) fn is_whole(tree: &Tree<'_>, node: usize) -> bool {
     text.is_some_and(|text| leaf::kind(text) == Leaf::Number && !text.contains('.'))
 }
 
+/// Whether the entry has a type that a lamp can have (DEVICE-82).
+pub(crate) fn is_a_lamp(tree: &Tree<'_>, entry: &Entry) -> bool {
+    !entry.events && matches!(tree.leaf(entry.of), Some("Float" | "Color" | "Int"))
+}
+
 /// The channels of the lamps that an entry stands for (DEVICE-83, DEVICE-86): the first one and how many
 /// there are, both as whole numbers of any size are held.
 pub(crate) fn channels(tree: &Tree<'_>, entry: &Entry) -> (i32, i32) {
@@ -563,6 +696,8 @@ pub(crate) struct Sink {
     /// As the program names it: a name, or the device, a point and the entry (PORT-47).
     pub(crate) name: String,
     pub(crate) shows: Shows,
+    /// What stands behind `:fallback` at a picture or a lamp.
+    pub(crate) fallback: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -611,6 +746,35 @@ pub(crate) fn stay([old, new]: [Side<'_>; 2]) -> Result<Vec<Option<usize>>, &'st
         Ok(is_one.then_some(place))
     });
     last.collect()
+}
+
+impl Scoped {
+    /// How large the picture of the camera is that this place reads (DEVICE-35), if it reads one. A picture behind `:init`
+    /// stands there until the first one comes (DEVICE-37): where the text does not show that it is as large, there is none.
+    pub(crate) fn picture_read(&self, tree: &Tree<'_>, node: usize) -> Option<[u32; 2]> {
+        let Role::Read(read) = self.roles[node] else {
+            return None;
+        };
+        let read = &self.outside.reads[read];
+        let Some(Before::NoPicture(size)) = self.outside.outputs[read.output?].before else {
+            return None;
+        };
+        let is_as_large = |init| self.size_in_the_text(tree, init) == Some(size);
+        read.init.is_none_or(is_as_large).then_some(size)
+    }
+
+    /// The width and height of the raster that this expression gives, where a `generate` or a `fill` has both in digits.
+    fn size_in_the_text(&self, tree: &Tree<'_>, node: usize) -> Option<[u32; 2]> {
+        let (Role::Generate { size, .. } | Role::Fill { size, .. }) =
+            self.roles[self.behind_names(node)]
+        else {
+            return None;
+        };
+        match self.roles[self.behind_names(size)] {
+            Role::Sides(ref sides) => in_digits(tree, sides),
+            _ => None,
+        }
+    }
 }
 
 impl Outside {

@@ -2,14 +2,15 @@
 type: rule
 id: SWAP-31
 title: "Welche Plätze ein kleinerer Pool behält"
-status: interpretation
-source: "Auslegung von N15 Punkt 1 in `nd-abschluss.md`: Verloren gehen können nur Plätze jenseits der kleineren Kapazität"
+status: decided
+decisions:
+  - "[[ADR-0176]]"
 ---
 # SWAP-31 Welche Plätze ein kleinerer Pool behält
 
 > Wird die Kapazität eines Pools kleiner, fallen die Plätze jenseits der neuen weg, und die übrigen bleiben.
 
-Kein entschiedener Text sagt das als Satz. N15 Punkt 1 nennt als möglichen Verlust „belegte Plätze jenseits einer kleineren Kapazität“ (`nd-abschluss.md`); was vor der Grenze liegt, ist danach kein Verlust. Hier bleiben die ersten zwei Plätze mit ihren Werten, und `:overflow :ring` ersetzt weiter den ältesten:
+Satz aus [[ADR-0176]], so wie er bis dahin als Auslegung stand. N15 Punkt 1 nennt als möglichen Verlust „belegte Plätze jenseits einer kleineren Kapazität“ (`nd-abschluss.md`); was vor der Grenze liegt, ist danach kein Verlust. Hier bleiben die ersten zwei Plätze mit ihren Werten, und `:overflow :ring` ersetzt weiter den ältesten:
 
 ```fuga clean value=<1|_|_>,<1|2|_>,<1|2|3>,<4|2>,<4|5>
 (let [t (+ (prev t 0) 1)

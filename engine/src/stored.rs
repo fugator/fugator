@@ -117,7 +117,7 @@ impl Store {
         (sent, leaves): (i128, i128),
         value: &Value,
     ) -> Result<(), &'static str> {
-        let size = carried::size(value);
+        let size = carried::load(value);
         self.held.take(size)?;
         let saves = self.saves.entry(into.name.clone()).or_default();
         saves.mixed |= saves.all.last().is_some_and(|last| last.sender != sender);

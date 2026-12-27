@@ -29,9 +29,11 @@ use crate::content::reading::{Fails, value_in_file};
 use crate::dmx::Levels;
 use crate::island::{Clock, SECOND};
 use crate::kernel::{By, Device};
+pub use crate::light::Falls;
 use crate::media::Played;
 use crate::medium::Medium;
 use crate::message::Heard;
+use crate::mode::Mode;
 use crate::osc::Message;
 use crate::port::Load;
 use crate::read::apart;
@@ -47,6 +49,11 @@ use crate::{
 /// The reason to stop at a program with lines `;; ===`: when it changes to the next version, a
 /// rehearsal says by its ticks. It is no reason of the list of the comparison, which only rehearses.
 pub const VERSIONS: &str = "a program of several versions is only rehearsed";
+
+/// The reason not to perform a program, or not to go over to a version: something that it gives to the outside hangs on
+/// a hole, or on a form that lacks a case, and only in `develop` that may be (MATCH-08). It is no reason of that list
+/// either: a rehearsal of a script has no mode.
+pub const UNFINISHED: &str = "what goes out hangs on something unfinished";
 
 /// Another version of the program that plays.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,6 +138,36 @@ pub struct Sent {
     pub message: Value,
 }
 
+/// What there is to see of a program while it runs, for a host that looks into it ([`Host::looks`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Seen {
+    pub states: Vec<Held>,
+    pub heads: Vec<Head>,
+}
+
+/// Where a `playhead` stands in one of the contexts in which it runs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Head {
+    /// Where its `Timeline` begins in the text of the program.
+    pub at: usize,
+    /// In seconds from the beginning of that one (LINE-21). It may stand before it (LINE-22).
+    pub time: f64,
+}
+
+/// What a `states` holds in one of the contexts in which it runs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Held {
+    /// Where the form begins in the text of the program.
+    pub at: usize,
+    /// The state: the cases, and the single values in them. Anything else that lies in it is `…`.
+    pub state: Value,
+    /// For how long it holds, as `state-time` says it (STATES-20).
+    pub time: Duration,
+    /// Where the line begins in the text that it took last, and how long ago that was; none where it has taken none yet,
+    /// or none since another version of the program took it over.
+    pub taken: Option<(usize, Duration)>,
+}
+
 /// A device that the program declares.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Peripheral {
@@ -150,6 +187,11 @@ pub struct Peripheral {
 
 /// What stands around a program that plays: it has the clock, and it knows what happens outside.
 pub trait Host {
+    /// The mode in which the program performs.
+    fn mode(&self) -> Mode {
+        Mode::Develop
+    }
+
     /// The program has no error, only these hints, and begins now.
     fn begins(&mut self, findings: &[Finding]);
 
@@ -197,13 +239,28 @@ pub trait Host {
     /// it still holds. The lines that say so were judged before.
     fn reads(&mut self, _source: &str, _contents: &Contents, _read: Result<(), Unreadable>) {}
 
+    /// Whether someone looks into the program while it runs. If not, nobody gathers for [`Host::sees`] what there is to
+    /// see; what the program gives is the same.
+    fn looks(&self) -> bool {
+        false
+    }
+
+    /// What there is to see behind the ticks that are given next, of what runs in several contexts once for each, in an
+    /// order that stays.
+    fn sees(&mut self, _seen: Seen) {}
+
     /// What `main` gives in a tick, as soon as it is computed. The run ends where the host breaks
     /// off.
     fn gives(&mut self, tick: Tick) -> ControlFlow<()>;
 
+    /// The lamps that show something else once nothing new comes for them (FALLBACK-01), as they are when the program
+    /// begins to perform.
+    fn falls_back(&mut self, _lamps: Vec<Falls>) {}
+
     /// Where the 512 channels of each device with lamps stand from now on, by its name (DEVICE-88), after each
-    /// tick of `show`; of two with one name the first.
-    fn shines(&mut self, _lights: &[(&str, Levels)]) {}
+    /// tick of `show`; of two with one name the first. What a lamp falls back to is not in it, and the lamps that do so
+    /// stand beside it as they are now.
+    fn shines(&mut self, _lamps: Vec<Falls>, _lights: &[(&str, Levels)]) {}
 
     /// What the output for sound of this name plays in a tick that can give something there (FILE-12): it is said after
     /// the tick of `show`, in the order of the ticks. What was heard there before goes on until then (FILE-11).
@@ -241,7 +298,7 @@ pub fn play(
     device: Option<&mut (dyn Device + 'static)>,
     host: &mut dyn Host,
 ) -> Outcome {
-    let size = program.size;
+    let (size, mode) = (program.size, host.mode());
     let (texts, pairs, modules) = (Shelf::new(), Shelf::new(), Shelf::new());
     let mut names = Vec::new();
     // The program, or the version that comes after another one, with its findings.
@@ -262,12 +319,16 @@ pub fn play(
         let read = read.with_pairs_apart(pairs);
         let program = modules.keep(module::read(text, &read, None).map_err(nothing)?);
         let version = crate::version(text, &read, program, size, Some(&mut names));
-        let version = version.map_err(|of| crate::stop(of, Vec::new()))?;
+        let mut version = version.map_err(|of| crate::stop(of, Vec::new()))?;
         let mut findings = version.checked.findings.clone();
         if let Some(before) = before {
             findings.extend(crate::renamed([before, &version]).map_err(nothing)?);
         }
         let findings = crate::passed(std::slice::from_ref(&version), findings)?;
+        if let Some(node) = version.checked.hanging.filter(|_| mode != Mode::Develop) {
+            version.scoped.stops_at(node, UNFINISHED);
+            return Err(crate::stop(version.stopped(UNFINISHED), findings));
+        }
         Ok((version, findings))
     };
     let (version, findings) = match load(program.text.to_string(), None) {
@@ -375,7 +436,7 @@ impl Source<'_> {
         let (path, of) = device.path(tree).zip(device.file.as_ref())?;
         let value = value_of(self.version, self.size, (&path, &of.declared), None, bytes);
         Some(value.is_ok_and(|value| {
-            let can_come = Load::can_come(carried::size(&value), source::BESIDE_CONTENT);
+            let can_come = Load::can_come(carried::load(&value), source::BESIDE_CONTENT);
             can_come && message::written_as(&value, &of.declared, self.version, None).is_ok()
         }))
     }

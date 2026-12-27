@@ -25,7 +25,7 @@ use crate::stateful::Stateful;
 
 /// The forms whose state a spot may fail to tell apart (SWAP-20), beside the operators with state of the
 /// library.
-const HOLDING: [&str; 9] = [
+const HOLDING: [&str; 12] = [
     "let",
     "if",
     "when",
@@ -35,6 +35,9 @@ const HOLDING: [&str; 9] = [
     "every-when",
     "pulse-every",
     "retain",
+    "states",
+    "playhead",
+    "passed?",
 ];
 
 /// The reason to stop where a swap changes how many `hold-when` stand around another at a binding (SWAP-53).
