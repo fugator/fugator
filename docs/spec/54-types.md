@@ -1064,17 +1064,22 @@ def fields_meet(t):
     todo, own = [e for e in t.facts.notes.get('field-of', []) if e[3].path in t.use_at], {}      # own: what a use of a field was -> the type of all its uses, of which there may be a field again
     while todo:
         whole = [resolved(own.get(id(got)) or t.own.get(t.use_at[node.path].binding, got)) for got, out, name, node in todo]
-        first, name, node = whole[0], *todo[0][2:]
-        waits = isinstance(first, Var) and first.left == WAITS and first not in map(resolved, own.values())      # what the library gives says more once its arguments are known
-        new = isinstance(first, Var) and not waits and may_be(first.texel or first, NEW, t)      # a record of the program, or a raster of such: of what is none, its type says what the field is
-        same = [new and typ is first and e[2] == name for typ, e in zip(whole, todo)]
-        if same[0]:
+        first, (_, out, name, node) = whole[0], todo[0]
+        one = resolved(first.texel) if isinstance(first, Var) and first.texel else first      # the value, or that of a raster
+        parts = map(resolved, [*own.values(), *t.facts.notes.get('elements', [])])      # may be of any type; what else comes of another type (WAITS) says more once that one is known
+        same = [k == 0 or typ is first and e[2] == name for k, (typ, e) in enumerate(zip(whole, todo))]
+        if isinstance(one, Var) and one.number:
+            t.report('E-TYP-11', node.line, f'eine Zahl hat kein Feld {name}', node)
+            t.give_up(out)
+        elif isinstance(one, Var) and (not only_waits(first, t) or first in parts) and may_be(one, NEW, t):     # else its type says what the field is
             b = replace(t.use_at[node.path].binding, name=text_of(node), at=(*node.path, name))
-            t.own[b], t.wanted[b] = t.var(node.line, left=WAITS), [(out, at) for (_, out, _, at), one in zip(todo, same) if one]
+            t.own[b], t.wanted[b] = t.var(node.line, left=WAITS), [(use, at) for (_, use, _, at), it in zip(todo, same) if it]
             own.update((id(use), t.own[b]) for use, at in t.wanted[b])
             meet(b, t)
             waiting(t)
-        todo = [e for e, one in zip(todo[1:], same[1:]) if not one]
+            todo = [e for e, it in zip(todo, same) if not it]
+            continue
+        todo = todo[1:]
 
 
 def may_be(open, typ, t):
@@ -1110,8 +1115,9 @@ def settle(t):
     open_there = {v for typ in under for v in open_vars(typ)}
     beside_hole = {node.path: whole(own, t) for node, own, cell, written in t.cells if open_there & {*open_vars(own)} and whole(own, t) != ANY}
     for node, own, cell, written in t.cells:             # what does not fit now, no use in a hole makes fit (TYPE-35)
-        if open_there & {*open_vars(own)} and not fits(own, written, t.trail):
+        if open_there & {*open_vars(own)} and not may_be(own, written, t):
             fits_cell(own, written, node.items[1], t)
+            waiting(t)
     either_number(under + alone, t)
     floats_there(around + alone, t)
     on_both_sides(under + alone, t)
@@ -2087,6 +2093,7 @@ def element_of(collection, node, t, out):
         if not kind:
             t.report('E-TYP-07', t.origin(node).line, f'{text_of(node)} ist keine Sammlung' + by_entries('E-TYP-07', whole))
         t.give_up(out, *getattr(whole, 'args', ()))
+    t.facts.notes.setdefault('elements', []).append(out)
     t.soon(check, lambda: collection_kind_of(collection, t) is not None)
     return out
 
