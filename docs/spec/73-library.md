@@ -879,7 +879,7 @@ def operators_called(trees):
         return trees
     facts = scanned(trees)
     bare = {path: node_at(facts, path) for path in bare_names(facts)}
-    several = [name for name in bare.values() if len(numbers_right(name.text)) > 1]
+    several = [name for name in bare.values() for first, *more in [numbers_right(name.text)] if more]
     wanted = numbers_wanted(trees, several)
     fns = {path: calling(name, next((n for n in wanted.get(path, ()) if may_have(name.text, n)), numbers_right(name.text)[0]))
            for path, name in bare.items() if len(wanted.get(path, ())) < 2}
