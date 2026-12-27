@@ -26,6 +26,7 @@ pub mod look;
 pub mod machine;
 mod page;
 mod places;
+mod prefixes;
 mod room;
 pub mod score;
 mod settle;
