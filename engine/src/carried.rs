@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 
+use crate::identity::bits;
 use crate::library::{ERR, Generic, OK, Vector};
 use crate::scope::{Declared, Defined, Dimensions, Parts};
 use crate::{Events, Step, Texels, Value};
@@ -168,7 +169,7 @@ impl Declared {
 /// from which messages they come.
 pub(crate) fn same(a: &Value, b: &Value) -> bool {
     match (a, b) {
-        (Value::Float(a), Value::Float(b)) => a.to_bits() == b.to_bits(),
+        (Value::Float(a), Value::Float(b)) => bits(*a) == bits(*b),
         (Value::List(a), Value::List(b))
         | (Value::Vector(a), Value::Vector(b))
         | (Value::Curve(a), Value::Curve(b))
@@ -212,7 +213,7 @@ pub(crate) fn same(a: &Value, b: &Value) -> bool {
                 _ => a == b,
             };
             (&a.name, a.time) == (&b.name, b.time)
-                && a.factor.to_bits() == b.factor.to_bits()
+                && bits(a.factor) == bits(b.factor)
                 && all(&a.call, &b.call, is_one)
         }),
         (Value::Layout(a), Value::Layout(b)) => a.is_the_same(b),
@@ -279,7 +280,7 @@ fn same_part((name, a): &(String, Value), (other, b): &(String, Value)) -> bool 
 
 fn same_texels(a: &Texels, b: &Texels) -> bool {
     match (a, b) {
-        (Texels::Float(a), Texels::Float(b)) => all(a, b, |a, b| a.to_bits() == b.to_bits()),
+        (Texels::Float(a), Texels::Float(b)) => all(a, b, |a, b| bits(*a) == bits(*b)),
         (Texels::Vector(a), Texels::Vector(b)) => all(a, b, same_texels),
         (Texels::Others(a), Texels::Others(b)) => all(a, b, same),
         _ => a == b,

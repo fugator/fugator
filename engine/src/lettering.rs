@@ -7,7 +7,6 @@
 
 mod order;
 
-use crate::check::NON_FINITE;
 use crate::draw::exact_sum;
 use crate::text::clusters;
 
@@ -56,6 +55,10 @@ impl Layout {
             })
     }
 }
+
+/// The reason to stop where no rule says how a text is set whose size or whose way from line to line is infinite, or
+/// whose way from line to line is NaN (NR-227).
+pub(crate) const ENDLESS: &str = "infinite text";
 
 /// The keywords behind an option of `layout`; the first holds where the option does not stand.
 pub(crate) type Choice = [&'static str];
@@ -155,14 +158,16 @@ impl Setting {
     /// How many of the signs, from the first on, fit into a line of this width.
     fn fitting(self, signs: &[Placed<'_>], width: f32) -> usize {
         let mut halves = 0;
+        // Nothing fits into a width that is NaN.
+        let holds = |wide: f32| wide <= width;
         let goes_out = |sign: &Placed<'_>| {
             halves += self.halves(sign.text);
             // Space at the end adds nothing.
-            !is_space(sign.text) && rounded(self.size, 2 * halves, 0, 0.0) > width
+            !is_space(sign.text) && !holds(rounded(self.size, 2 * halves, 0, 0.0))
         };
         let first = signs.iter().position(goes_out);
         // Without any width not even space fits.
-        match width < 0.0 && !signs.is_empty() {
+        match !holds(0.0) && !signs.is_empty() {
             true => 0,
             false => first.unwrap_or(signs.len()),
         }
@@ -208,13 +213,22 @@ fn without_controls(text: &str) -> String {
 /// The text as `layout` sets it, or the reason to stop.
 pub(crate) fn set(text: &str, setting: Setting) -> Result<Layout, &'static str> {
     let size = setting.size;
-    // LETTER-28, LETTER-29.
-    if size <= 0.0 {
+    // LETTER-28, LETTER-29; NaN is not greater than 0 either (NUM-18).
+    if size.is_nan() || size <= 0.0 {
         return Ok(Layout {
             size,
             signs: Vec::new(),
             extent: [0.0; 2],
         });
+    }
+    // LETTER-64.
+    let line = if setting.line < 0.0 {
+        0.0
+    } else {
+        setting.line
+    };
+    if !size.is_finite() || !line.is_finite() {
+        return Err(ENDLESS);
     }
     let text = without_controls(text);
     let mut parts = Vec::new();
@@ -222,8 +236,8 @@ pub(crate) fn set(text: &str, setting: Setting) -> Result<Layout, &'static str> 
         parts.push(order::with_levels(&clusters(part)?)?);
     }
     let lines: Vec<&[Placed<'_>]> = parts.iter().flat_map(|part| setting.broken(part)).collect();
-    // From one line to the next (LETTER-19, LETTER-20, LETTER-64): binary64 holds the product of two `Float`.
-    let step = f64::from(size) * f64::from(setting.line.max(0.0));
+    // From one line to the next (LETTER-19, LETTER-20): binary64 holds the product of two `Float`.
+    let step = f64::from(size) * f64::from(line);
     let steps = i32::try_from(lines.len() - 1).expect("a text has fewer lines");
     let widest = lines.iter().map(|line| setting.wide(line)).max();
     let widest = widest.expect("a text has a line");
@@ -231,10 +245,6 @@ pub(crate) fn set(text: &str, setting: Setting) -> Result<Layout, &'static str> 
         rounded(size, 2 * widest, 0, 0.0),
         rounded(size, 4, 2 * steps, step),
     ];
-    // No place in the text lies farther from its zero point.
-    if !extent.iter().all(|side| side.is_finite()) {
-        return Err(NON_FINITE);
-    }
     let above = i32::from(setting.above);
     let mut signs = Vec::new();
     for (line, n) in lines.iter().zip(0i32..) {

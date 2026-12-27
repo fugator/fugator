@@ -10,8 +10,8 @@ use super::cells::{Fading, Key};
 use super::lifted::Texel;
 use super::mixing::Portion;
 use super::operators::zip;
+use super::taken::{is_finite, lies_never, settled, taken};
 use super::{Task, Walk, add, both};
-use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Mask, Raster};
 use crate::part::FAULT;
 use crate::{Lack, time};
@@ -62,7 +62,7 @@ impl Walk<'_, '_, '_> {
         let mut shares = self.shares.remove(&at).unwrap_or_default();
         let mut taking = vec![vec![false; active.len()]; branches.len()];
         for entry in entries {
-            let taken = self.branches_of(instance, &entry.value, branches, &entry.lanes);
+            let taken = self.branches_of(instance, &entry.value, branches, &entry.lanes)?;
             let fits = |lane: usize| taken.iter().any(|(_, lanes)| lanes[lane]);
             let lost = (0..active.len()).map(|lane| entry.lanes[lane] && !fits(lane));
             let lost: Vec<bool> = lost.collect();
@@ -143,6 +143,11 @@ impl Walk<'_, '_, '_> {
                 held.insert(k, fading);
             }
         }
+        // What a cell takes of a value depends on what it holds of the case (STATE-43).
+        let before = match self.is_guarded && !is_finite(&value, active) {
+            true => held.iter().map(|fading| fading.value.clone()).collect(),
+            false => Vec::new(),
+        };
         for lane in on() {
             let ran = held.iter().any(|fading| fading.value.active[lane]);
             // Without a time, and the first time, the case of the value has it all.
@@ -150,9 +155,6 @@ impl Walk<'_, '_, '_> {
                 true => time::in_seconds(length[lane]) / time[lane],
                 false => 1.0,
             };
-            if !step.is_finite() {
-                return Err(NON_FINITE);
-            }
             for fading in &mut held {
                 let (has, weight) = (
                     &mut fading.value.lanes_mut()[lane],
@@ -173,12 +175,27 @@ impl Walk<'_, '_, '_> {
             }
         }
         // Each case has the last value it was given.
-        for fading in &mut held {
-            let given: Vec<bool> = (0..lanes)
-                .map(|lane| active[lane] && of[lane] == fading.case)
-                .collect();
+        let given = |fading: &Fading| -> Vec<bool> {
+            let lanes = active.iter().zip(of);
+            lanes
+                .map(|(&on, &case)| on && case == fading.case)
+                .collect()
+        };
+        for (k, fading) in held.iter_mut().enumerate() {
+            let given = given(fading);
             if given.contains(&true) {
-                let held = Data::select(&given, &value, &fading.value.data);
+                let taken = match before.get(k) {
+                    Some(before) => {
+                        let new = Column::new(value.clone(), given.clone());
+                        taken(&new, || Some(before))?
+                    }
+                    None => None,
+                };
+                if taken.as_ref().is_some_and(lies_never) {
+                    self.cells.partly.insert(at);
+                }
+                let taken = taken.as_ref().unwrap_or(&value);
+                let held = Data::select(&given, taken, &fading.value.data);
                 fading.value.data = held.laid(self.cells.ticks).unwrap_or(held);
             }
         }
@@ -192,8 +209,16 @@ impl Walk<'_, '_, '_> {
                 sum[lane] += fading.weight[lane];
             }
         }
+        let is_as_held = before.is_empty() && !self.cells.partly.contains(&at);
         let entries = held.iter().map(|fading| Entry {
-            value: fading.value.data.clone(),
+            value: match is_as_held {
+                true => fading.value.data.clone(),
+                // The case of now gives its value as it is.
+                false => {
+                    let held = settled(fading.value.data.clone());
+                    Data::select(&given(fading), &value, &held)
+                }
+            },
             lanes: both(&fading.value.active, active),
             weight: zip(&fading.weight, &sum, |weight, sum| weight / sum),
         });
@@ -279,6 +304,10 @@ impl Walk<'_, '_, '_> {
             None if portions.iter().any(Portion::is_a_raster) => {
                 self.mean_of_rasters(at, &portions, &active)?
             }
+            // Beside a hole the type of the branches may be one that does not fade (FADE-20, FIND-17).
+            None if !portions.iter().all(|of| fades(&of.value.data)) => {
+                return alone(&portions, &active);
+            }
             None => {
                 let parts: Vec<&Data> = portions.iter().map(|of| &of.value.data).collect();
                 mean(&portions, &parts, lanes)
@@ -340,6 +369,38 @@ impl Walk<'_, '_, '_> {
         }
         Ok(Data::Raster(rasters))
     }
+}
+
+/// Whether a value like this has a mean with another one (LIB-40, IFACE-28).
+fn fades(data: &Data) -> bool {
+    match data {
+        Data::Record(of) => of.fields().iter().all(fades),
+        data => matches!(data, Data::Float(_)),
+    }
+}
+
+/// The value of the one branch that runs in each lane, as it is (FADE-17). The model takes a mean of any numbers (#940).
+fn alone(portions: &[Portion], active: &[bool]) -> Result<Column, &'static str> {
+    let mut all: Option<Column> = None;
+    let mut taken = vec![false; active.len()];
+    for of in portions {
+        if of
+            .lanes()
+            .iter()
+            .zip(&taken)
+            .any(|(&on, &before)| on && before)
+        {
+            return Err(FAULT);
+        }
+        add(&mut taken, of.lanes());
+        all = Some(Column::select(
+            of.lanes(),
+            Some(&of.value),
+            all.as_ref(),
+            active,
+        ));
+    }
+    Ok(all.expect("a branch runs"))
 }
 
 /// The mean of these parts of what the branches give, for each `Float` in them by itself (LIB-40, IFACE-28).

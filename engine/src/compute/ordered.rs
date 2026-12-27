@@ -28,15 +28,15 @@ impl Builder<'_, '_, '_, '_> {
         let held = match (op, args) {
             _ if !is_one => return Ok(None),
             (Op::Less, [a, b]) => Held::of_step(self.order(a, b)?.less),
-            // LIB-11 to LIB-13. Of two values one stands before the other, or they are equal.
+            // LIB-11 to LIB-13. Beside NaN neither value may stand before the other, and they are not equal.
             (Op::Library(Head::Greater), [a, b]) => Held::of_step(self.order(a, b)?.greater),
             (Op::Library(Head::AtMost), [a, b]) => {
-                let greater = self.order(a, b)?.greater;
-                Held::of_step(self.push(Step::Call(Op::Not, vec![greater]))?)
+                let less = self.order(a, b)?.less;
+                self.or_equal(less, args)?
             }
             (Op::Library(Head::AtLeast), [a, b]) => {
-                let less = self.order(a, b)?.less;
-                Held::of_step(self.push(Step::Call(Op::Not, vec![less]))?)
+                let greater = self.order(a, b)?.greater;
+                self.or_equal(greater, args)?
             }
             (Op::Library(Head::Min), [a, b]) => self.smaller(a, b)?,
             (Op::Library(Head::Max), [a, b]) => self.larger(a, b)?,
@@ -49,6 +49,18 @@ impl Builder<'_, '_, '_, '_> {
         };
         self.with(held, args.iter().filter_map(|arg| arg.step))
             .map(Some)
+    }
+
+    /// Whether this holds or the two values are equal.
+    fn or_equal(&mut self, stands: usize, args: &[Held]) -> Result<Held, &'static str> {
+        let equal = self.operator(Op::Equal, args)?;
+        let either = Op::Library(Head::Or);
+        match equal.step {
+            Some(equal) => self
+                .push(Step::Call(either, vec![stands, equal]))
+                .map(Held::of_step),
+            None => Ok(equal),
+        }
     }
 
     /// LIB-14: the first one where neither stands before the other.

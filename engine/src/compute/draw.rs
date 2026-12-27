@@ -15,9 +15,8 @@ use super::texts::{self, Texts};
 use super::triangles::{self, Triangles};
 use super::{Task, Walk};
 use crate::Lack;
-use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Mask, Piece};
-use crate::draw::{Camera, Rays, Shape, V3, View, Watched};
+use crate::draw::{Camera, Rays, Shape, V3, View};
 use crate::part::FAULT;
 use crate::scope::{Drawing, Draws, Says};
 
@@ -39,7 +38,6 @@ struct Current {
     lane: usize,
     target: Target,
     rays: Rays,
-    steps: Watched,
     scene: Scene,
     /// How many slots have answered.
     slots: usize,
@@ -76,14 +74,14 @@ enum Answer {
     Is(Data),
 }
 
-/// The order of these numbers from the least on, equal ones as they come (DRAW-27).
+/// The order of these numbers from the least on, equal ones as they come (DRAW-27), and NaN last (FINITE-22).
 pub(super) fn ascending(numbers: &Data) -> Vec<usize> {
     let mut order: Vec<usize> = (0..numbers.len()).collect();
     match numbers {
         Data::Int(of) => order.sort_by_key(|&lane| of[lane]),
         Data::Float(of) => order.sort_by(|&a, &b| {
-            let order = of[a].partial_cmp(&of[b]);
-            order.expect("the engine stops where a slot gives no number")
+            let by_nan = of[a].is_nan().cmp(&of[b].is_nan());
+            of[a].partial_cmp(&of[b]).unwrap_or(by_nan)
         }),
         _ => unreachable!("the checker gives an order numbers"),
     }
@@ -123,15 +121,15 @@ impl Current {
     fn asks(&self, says: Says) -> Call {
         let (given, lanes) = match (&self.scene, &self.painting) {
             (Scene::Mesh(of), Some(painting)) => {
-                let given = of.fragments(&painting.band, &self.shapes, &self.rays, &self.steps);
+                let given = of.fragments(&painting.band, &self.shapes, &self.rays);
                 (given, painting.band.hits.len())
             }
             (Scene::Strokes(of), Some(painting)) => {
-                let given = of.fragments(&painting.band, &self.shapes, &self.rays, &self.steps);
+                let given = of.fragments(&painting.band, &self.shapes, &self.rays);
                 (given, painting.band.hits.len())
             }
             (Scene::Mesh(of), None) => of.asks(says),
-            (Scene::Strokes(of), None) => of.asks(says, &self.steps),
+            (Scene::Strokes(of), None) => of.asks(says),
             (Scene::Texts(of), _) => of.asks(),
         };
         Call {
@@ -158,24 +156,21 @@ impl Current {
     fn painted(&mut self, values: Option<Data>) -> Result<bool, &'static str> {
         let mut painting = self.painting.take().expect("it paints");
         if !painting.band.hits.is_empty() {
-            let (band, shapes, rays, steps) =
-                (&painting.band, &self.shapes, &self.rays, &self.steps);
+            let (band, shapes, rays) = (&painting.band, &self.shapes, &self.rays);
             let values = values.unwrap_or_else(|| match &self.scene {
-                Scene::Mesh(of) => {
-                    Triangles::without_a_slot(&of.fragments(band, shapes, rays, steps))
-                }
-                Scene::Strokes(_) => Strokes::without_a_slot(band, shapes, rays, steps),
+                Scene::Mesh(of) => Triangles::without_a_slot(&of.fragments(band, shapes, rays)),
+                Scene::Strokes(_) => Strokes::without_a_slot(band, shapes, rays),
                 Scene::Texts(of) => of.colors(&band.hits),
             });
             let hits = std::mem::take(&mut painting.band.hits);
-            self.target.mix(&mut painting, &hits, &values, steps);
+            self.target.mix(&mut painting, &hits, &values);
         }
         if painting.shapes < self.shapes.len() {
             self.painting = Some(painting);
             return Ok(false);
         }
         let next = painting.band.rows.end;
-        self.target.take(painting, &self.steps)?;
+        self.target.take(painting)?;
         self.painting = self.target.paint_from(next);
         Ok(self.painting.is_none())
     }
@@ -245,9 +240,8 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Result<Current, &'static str> {
         let (instance, _) = at;
         let target = self.target(at, drawing, lane)?;
-        let steps = Watched::default();
         let view = match drawing.option(Says::Camera) {
-            Some(camera) => View::of(&self.camera_in((instance, camera), lane), &steps),
+            Some(camera) => View::of(&self.camera_in((instance, camera), lane)),
             None => Some(View::CANVAS),
         };
         let of = (instance, drawing.args[0]);
@@ -293,9 +287,8 @@ impl<'t> Walk<'t, '_, '_> {
         let mut current = Current {
             lane,
             // Without a view nothing is drawn, and no slot computes (CAM-09).
-            rays: target.rays(view.unwrap_or(View::CANVAS), &steps),
+            rays: target.rays(view.unwrap_or(View::CANVAS)),
             target,
-            steps,
             scene,
             slots: 0,
             call: None,
@@ -319,14 +312,12 @@ impl<'t> Walk<'t, '_, '_> {
         texts: Texts,
         target: Target,
         rays: Rays,
-        steps: Watched,
     ) -> Result<Data, &'static str> {
         let elements = self.room_for(target.probes())?;
         let mut current = Current {
             lane: 0,
             target,
             rays,
-            steps,
             scene: Scene::Texts(texts),
             slots: 0,
             call: None,
@@ -343,10 +334,7 @@ impl<'t> Walk<'t, '_, '_> {
             }
         }
         self.elements -= current.elements;
-        match current.steps.sound() {
-            true => Ok(current.target.done()),
-            false => Err(NON_FINITE),
-        }
+        Ok(current.target.done())
     }
 
     /// The instances of `draw` in the order of their collection (DRAW-26 to DRAW-29), and how many they are.
@@ -418,9 +406,6 @@ impl<'t> Walk<'t, '_, '_> {
                 }
                 (Some(slot), _) => {
                     let call = call.unwrap_or_else(|| current.asks(says));
-                    if !current.steps.sound() {
-                        return Err(NON_FINITE);
-                    }
                     match self.go_on((at, slot), says, current, call)? {
                         Answer::Is(values) => Some(values),
                         Answer::Waits(call) => {
@@ -442,20 +427,17 @@ impl<'t> Walk<'t, '_, '_> {
                     true
                 }
                 (Scene::Strokes(of), _) => {
-                    of.answered(says, answer, &current.steps)?;
+                    of.answered(says, answer)?;
                     true
                 }
                 (Scene::Texts(of), _) => {
-                    of.answered(says, answer, &current.steps);
+                    of.answered(says, answer);
                     true
                 }
             };
             current.slots += usize::from(is_over);
         }
-        match current.steps.sound() {
-            true => Ok(true),
-            false => Err(NON_FINITE),
-        }
+        Ok(true)
     }
 
     /// Counts what a drawing makes and holds while it goes on, before it makes it.
@@ -476,9 +458,9 @@ impl<'t> Walk<'t, '_, '_> {
             self.hold(current, current.scene.makes(Says::Fragment))?;
             current.lasting = current.elements;
             current.shapes = match &mut current.scene {
-                Scene::Mesh(of) => of.shapes(&current.rays, &current.steps),
+                Scene::Mesh(of) => of.shapes(&current.rays),
                 Scene::Strokes(of) => of.shapes(&current.rays),
-                Scene::Texts(of) => of.shapes(&current.rays, &current.steps),
+                Scene::Texts(of) => of.shapes(&current.rays),
             };
             current.painting = current.target.paint_from(0);
         }
@@ -491,7 +473,7 @@ impl<'t> Walk<'t, '_, '_> {
             self.more_steps(painting.band.work(&current.rays, shape))?;
             painting
                 .band
-                .cover(&current.rays, painting.shapes as u32, shape, &current.steps);
+                .cover(&current.rays, painting.shapes as u32, shape);
             painting.shapes += 1;
         }
         let hits = painting.band.hits.iter();

@@ -169,24 +169,30 @@ fn no_raster_is_one_of_an_earlier_tick() {
             let with = run_on(&program, &recording, &mut brings.0);
             let brought = run_on(&program, &recording, &mut brings);
             assert_eq!(shown(&with), shown(&brought), "{text}");
-            if brings.0.is_software() {
+            if brings.0.is_software() && !stops_a_gpu(text) {
                 assert_eq!(shown(&with), shown(&without), "{text}");
             }
         }
     }
 }
 
-/// They are programs that go on for all their ticks, but for one that is there to stop.
+/// Whether it is the program that is there to stop: in its third tick no number is finite (#657).
+fn stops_a_gpu(text: &str) -> bool {
+    text.contains("(- h 3.0)")
+}
+
+/// They are programs that go on for all their ticks, on a GPU all but one.
 #[test]
 fn the_programs_give_values() {
+    let gives = |outcome: &Outcome| matches!(outcome, Outcome::Values { .. });
     for text in programs() {
-        let outcome = run(&of_size(&text, [6, 4]), &Recording::of_block(&text, 7));
-        let stops = text.contains("(- h 3.0)");
-        assert_eq!(
-            !stops,
-            matches!(outcome, Outcome::Values { .. }),
-            "{text}: {outcome:?}"
-        );
+        let (program, recording) = (of_size(&text, [6, 4]), Recording::of_block(&text, 7));
+        let without = run(&program, &recording);
+        assert!(gives(&without), "{text}: {without:?}");
+        for mut gpu in gpus() {
+            let with = run_on(&program, &recording, &mut gpu);
+            assert_eq!(gives(&with), !stops_a_gpu(&text), "{text}: {with:?}");
+        }
     }
 }
 
@@ -257,10 +263,10 @@ fn only_what_the_cpu_needs_travels() {
     }
 }
 
-/// GPU-09: a number that is not finite (box `non-finite` of `20-expressions`) stops the program in the tick
-/// of its kernel, also where the CPU never reads the raster.
+/// GPU-09: a number that is not finite stops a program with a GPU in the tick of its kernel (#657), also where the CPU
+/// never reads the raster. Without a GPU it stops nothing (FINITE-01).
 #[test]
-fn a_number_that_nobody_reads_still_stops_the_program() {
+fn a_number_that_nobody_reads_still_stops_a_gpu() {
     let raster = "(generate (rel 1.0) (fn [p] (/ 1.0 (- h (float p.px.x)))))";
     for body in [
         format!("(size-of {raster})"),
@@ -273,11 +279,20 @@ fn a_number_that_nobody_reads_still_stops_the_program() {
         for (ticks, stops) in [(2, false), (3, true), (5, true)] {
             let recording = Recording::ticks(ticks);
             let without = run(&program, &recording);
-            let stopped =
-                matches!(&without, Outcome::Stop { reason, .. } if reason == "non-finite");
-            assert_eq!(stopped, stops, "{text}: {without:?}");
+            assert!(
+                matches!(without, Outcome::Values { .. }),
+                "{text}: {without:?}"
+            );
             for mut gpu in gpus() {
-                assert_eq!(run_on(&program, &recording, &mut gpu), without, "{text}");
+                let with = run_on(&program, &recording, &mut gpu);
+                if stops {
+                    assert!(
+                        matches!(&with, Outcome::Stop { reason, .. } if reason == "non-finite"),
+                        "{text}: {with:?}"
+                    );
+                } else {
+                    assert_eq!(with, without, "{text}");
+                }
             }
         }
     }

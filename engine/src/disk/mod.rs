@@ -8,15 +8,16 @@ mod media;
 mod watch;
 mod writer;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::command::{State, Told};
+use crate::command::{State, Told, in_part};
 use crate::content::log::Log;
 use crate::device::{PATHS, leaves_the_project, plain};
+use crate::finite::is_finite;
 use crate::leaf::text_of;
 use crate::media::{Media, Opened, Show};
 use crate::mode::Mode;
@@ -45,7 +46,8 @@ pub(crate) struct Disk {
     /// Whether anything is written.
     writes: bool,
     mode: Mode,
-    /// What reads pictures, films and sounds, if there is something, and how large the picture of the program is.
+    /// What reads pictures, films, sounds and fonts, if there is something, and how large the picture of the program
+    /// is.
     media: Option<Arc<dyn Media>>,
     size: Size,
     /// The clock of the show.
@@ -68,6 +70,8 @@ pub(crate) struct Disk {
     past_folders: Vec<Written<Folder>>,
     /// What the folders deliver of the files that nothing even tries to write (FILE-89).
     refused: Vec<Incoming>,
+    /// The logs of which it was told that they do not take a record with a number that is not finite.
+    unsent: HashSet<String>,
     /// Writes down what was read last.
     keeper: Option<Files>,
 }
@@ -282,6 +286,7 @@ impl Disk {
             past_logs: Vec::new(),
             past_folders: Vec::new(),
             refused: Vec::new(),
+            unsent: HashSet::new(),
             keeper: None,
         }
     }
@@ -487,8 +492,8 @@ impl Disk {
         Some(self.coming.iter().filter_map(Loaded::comes_in).collect())
     }
 
-    /// Whether one of the pictures, films and sounds that were read for the version to come cannot be read: that was
-    /// not known before.
+    /// Whether one of the pictures, films, sounds and fonts that were read for the version to come cannot be read: that
+    /// was not known before.
     pub(crate) fn has_unreadable(&self) -> bool {
         let is_unreadable = |loaded: &Loaded| match &loaded.what {
             Read::Medium(Ok((_, _, read))) => matches!(read, Some(Err(_))),
@@ -825,6 +830,14 @@ impl Disk {
         } in sent
         {
             if let Some(log) = self.logs.iter().find(|log| log.of.name == device) {
+                // DEVICE-99.
+                if !is_finite(&message) {
+                    if self.unsent.insert(device) {
+                        let reason = "a number in it is not finite";
+                        told.push(log.misses(in_part(shown_value(&message)), reason));
+                    }
+                    continue;
+                }
                 // The clock on the wall can be set while the show time goes on.
                 let ago = begun.elapsed().saturating_sub(at);
                 let moment = SystemTime::now() - ago;

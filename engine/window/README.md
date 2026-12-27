@@ -4,8 +4,8 @@ The part of the engine that opens a window ([ADR-0153](../../docs/decisions/ADR-
 depends on egui, egui-winit and winit ([ADR-0154](../../docs/decisions/ADR-0154.md)) and on egui_tiles
 ([ADR-0163](../../docs/decisions/ADR-0163.md)). It shows the picture of a program while it performs, and beside it the
 Controls and triggers with which one plays it and the graph of its text. Its rasters a GPU computes
-([../gpu/](../gpu/README.md)), and its pictures, films and sounds [../media/](../media/README.md) reads and plays, whose
-crates nothing here uses. Painting comes after that; so far there is none.
+([../gpu/](../gpu/README.md)), and its pictures, films, sounds and fonts [../media/](../media/README.md) reads and
+plays, whose crates nothing here uses. Painting comes after that; so far there is none.
 
 It is a workspace of its own with its own `Cargo.lock`, so the engine in the folder above and the parts for the GPU
 and for pictures, films and sound build without it.

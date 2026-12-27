@@ -33,6 +33,8 @@ pub(crate) const NATIVE: &str = "native operator";
 pub(crate) const STEREO: &str = "stereo";
 /// What tells a swap what a place of the version before is now (`69-swap`, SWAP-35 on).
 pub(crate) const HINTS: &str = "hint for a swap";
+/// Cues, presets, the keys at the desk and Panic (`99-cues`).
+pub(crate) const CUES: &str = "cues";
 /// What a name of the library is where no rule says it, though the engine has the name: one that stands where a
 /// value does, a declaration of it, or what an operator does at values that are no numbers.
 pub(crate) const LIBRARY: &str = "library";
@@ -46,12 +48,18 @@ pub(crate) const ISLAND_RASTERS: &str = "island-rasters";
 /// The reason to stop where the model gives something that a rule excludes.
 pub(crate) const FAULT: &str = "fault of the model";
 
+/// The part that a declaration with this head needs and the engine lacks.
+pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
+    matches!(head, "Cues" | "Presets" | "Bindings").then_some(CUES)
+}
+
 /// The part that a call with this head needs and the engine lacks; [`LIBRARY`] for a name of the library, which the
 /// engine has, and [`UNKNOWN`] for one that names none.
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
         "Stereo" | "stereo" | "pan" => STEREO,
         "Moved" | "Keep" => HINTS,
+        "Cue" | "Preset" | "Bind" | "Panic" => CUES,
         ">" | ">=" | "<=" | "not=" | "and" | "or" | "abs" | "min" | "max" | "clamp" | "fract"
         | "round" | "ceil" | "floor" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
         | "mix" | "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "exp"
@@ -63,11 +71,11 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "TouchPoint" | "Some" | "None" | "or-else" | "is" | "first" | "last" | "find"
         | "find-last" | "take" | "take-last" | "drop-last" | "remove-where" | "update-where"
         | "flatten" | "merge" | "event-id" | "random2" | "random3" | "pair" | "get" | "entries"
-        | "keys" | "values" | "put" | "remove" | "from-entries" | "group-by" | "sort-by"
-        | "sort" | "reverse" | "drop" | "set-at" | "contains?" | "distinct" | "points"
-        | "length-of" | "is-none" | "at" | "at!" | "raise" | "Ok" | "Err" | "Error" | "oks"
-        | "and-then" | "first!" | "last!" | "get!" | "Layout" | "layout" | "text" | "extent"
-        | "draw-text" | "hud" => LIBRARY,
+        | "keys" | "values" | "put" | "remove" | "is-nan" | "finite?" | "finite"
+        | "from-entries" | "group-by" | "sort-by" | "sort" | "reverse" | "drop" | "set-at"
+        | "contains?" | "distinct" | "points" | "length-of" | "is-none" | "at" | "at!"
+        | "raise" | "Ok" | "Err" | "Error" | "oks" | "and-then" | "first!" | "last!" | "get!"
+        | "Layout" | "layout" | "text" | "extent" | "draw-text" | "hud" => LIBRARY,
         // The model takes each on the top level for a declaration, which gives no value (TICK-01, TICK-05).
         "WriteText" | "WriteImage" => FAULT,
         _ => UNKNOWN,

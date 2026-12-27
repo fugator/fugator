@@ -74,7 +74,7 @@ pub struct Engine {
     pub name: &'static str,
     /// Where its rasters and pools compute; without it on the CPU.
     pub device: Option<Opens>,
-    /// What reads its pictures, films and sounds and plays its sound; without it nothing does.
+    /// What reads its pictures, films, sounds and fonts and plays its sound; without it nothing does.
     pub media: Option<fn() -> Arc<dyn Media>>,
 }
 

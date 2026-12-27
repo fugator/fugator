@@ -1,6 +1,6 @@
 # engine/media
 
-The part of the engine that reads the pictures, films and sounds of a program that plays, that plays its sound
+The part of the engine that reads the pictures, films, sounds and fonts of a program that plays, that plays its sound
 (`87-files`), and that opens its microphones, instruments for MIDI and cameras (`86-devices`). It is the only one that
 depends on the crates image, moxcms, rust_h264, symphonia and cpal ([ADR-0160](../../docs/decisions/ADR-0160.md)) and on
 midir and nokhwa ([ADR-0173](../../docs/decisions/ADR-0173.md)), and a workspace of its own with its own `Cargo.lock`, so

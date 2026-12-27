@@ -6,7 +6,7 @@ use super::draw::ascending;
 use super::spatial::placed;
 use super::vertex::{numbers, places, vectors};
 use crate::column::Data;
-use crate::draw::{self, Hit, Letters, Rays, Shape, Steps, V3, Watched};
+use crate::draw::{self, Hit, Letters, Rays, Shape, V3};
 use crate::lettering::Layout;
 use crate::library::{Spatial, Vector};
 use crate::scope::Says;
@@ -114,7 +114,7 @@ impl Texts {
 
     /// Goes on with what a slot gives or what stands there for each element, or without it. A field of the element of the
     /// same name stands where there is no slot (LETTER-31).
-    pub(super) fn answered(&mut self, says: Says, answer: Option<Data>, steps: &Watched) {
+    pub(super) fn answered(&mut self, says: Says, answer: Option<Data>) {
         let or_field = |name| {
             answer
                 .clone()
@@ -142,7 +142,7 @@ impl Texts {
                         .as_ref()
                         .map(|of| [0, 1, 2, 3].map(|k| of[k][lane]));
                     // LETTER-42.
-                    steps.times(color.unwrap_or([1.0; 4]), self.opacity)
+                    draw::times(color.unwrap_or([1.0; 4]), self.opacity)
                 };
                 self.colors = (0..self.count).map(of).collect();
             }
@@ -161,12 +161,12 @@ impl Texts {
         }
     }
 
-    pub(super) fn shapes(&self, rays: &Rays, steps: &Watched) -> Vec<Shape> {
+    pub(super) fn shapes(&self, rays: &Rays) -> Vec<Shape> {
         let mut points: Vec<V3> = Vec::new();
         let mut of: Vec<usize> = Vec::new();
         for (element, (at, boxes)) in self.places.iter().zip(&self.boxes).enumerate() {
             // LETTER-34.
-            let point = |x: f32, y: f32| steps.plus(*at, [x, y, 0.0]);
+            let point = |x: f32, y: f32| draw::plus(*at, [x, y, 0.0]);
             // Of its plane.
             points.extend([point(0.0, 0.0), point(1.0, 0.0), point(0.0, 1.0)]);
             for &[[left, right], [low, high]] in boxes {
@@ -181,7 +181,7 @@ impl Texts {
         }
         // LETTER-35.
         if let Some(poses) = self.poses.as_ref().filter(|_| !points.is_empty()) {
-            points = placed(poses.pick(&of), vectors(Vector::VEC3, &points), steps);
+            points = placed(poses.pick(&of), vectors(Vector::VEC3, &points));
         }
         let mut rest = &points[..];
         let shape = |boxes: &Vec<Field>| {
@@ -189,7 +189,7 @@ impl Texts {
             rest = others;
             let (plane, corners) = of_it.split_at(3);
             let plane = [plane[0], plane[1], plane[2]];
-            Shape::Letters(Letters::new(plane, corners.as_chunks::<4>().0, rays, steps))
+            Shape::Letters(Letters::new(plane, corners.as_chunks::<4>().0, rays))
         };
         self.boxes.iter().map(shape).collect()
     }

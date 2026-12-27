@@ -12,7 +12,7 @@ use super::texts::Texts;
 use crate::Lack;
 use crate::check::BLENDS;
 use crate::column::{Column, Data, Mask, Piece};
-use crate::draw::{Blend, Kind, Steps, View, Watched};
+use crate::draw::{Blend, Kind, View};
 use crate::lettering::{ALIGN, ANCHOR, Layout, Setting, set};
 use crate::library::Vector;
 use crate::scope::{Drawing, Lettering, Says, Sets};
@@ -183,20 +183,12 @@ impl Walk<'_, '_, '_> {
         let text = set(&text, setting)?;
         let color = (None, Some(Kind::Vector(Vector::COLOR)));
         let target = Target::with_the_content(before, lane, false, &[color], Blend::Over);
-        let steps = Watched::default();
-        let rays = target.rays(View::CANVAS, &steps);
-        let at = [
-            steps.sub(FROM_THE_EDGE, rays.aspect()),
-            steps.sub(1.0, FROM_THE_EDGE),
-            0.0,
-        ];
+        let rays = target.rays(View::CANVAS);
+        let at = [FROM_THE_EDGE - rays.aspect(), 1.0 - FROM_THE_EDGE, 0.0];
         let [width, height] = text.extent;
-        let field = [
-            [-AROUND, steps.add(width, AROUND)],
-            [-steps.add(height, AROUND), AROUND],
-        ];
+        let field = [[-AROUND, width + AROUND], [-(height + AROUND), AROUND]];
         let boxes = text.signs.iter().map(|sign| [sign.across, sign.up]);
         let groups = vec![(vec![field], FIELD), (boxes.collect(), WHITE)];
-        self.paints_boxes(Texts::of_boxes(at, groups), target, rays, steps)
+        self.paints_boxes(Texts::of_boxes(at, groups), target, rays)
     }
 }
