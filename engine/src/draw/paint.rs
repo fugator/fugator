@@ -113,20 +113,37 @@ impl Band {
     }
 
     fn cover_by_letters(&mut self, rays: &Rays, shape: u32, letters: &Letters, steps: &Watched) {
-        let mut there = vec![0; self.rows.len() * self.width];
+        let [across, down] = self.reached(rays, letters);
+        let mut there = vec![0; across.len() * down.len()];
         for seen in &letters.seen {
             let [columns, rows] = seen.reach(rays);
-            for row in shared(&rows, &self.rows) {
+            for row in shared(&rows, &down) {
                 for column in columns.clone() {
-                    let probes = &mut there[self.place([column, row])];
+                    let place = (row - down.start) * across.len() + column - across.start;
+                    let probes = &mut there[place];
                     *probes |= covered(seen, rays, [column, row], self.wanted & !*probes);
                 }
             }
         }
         for (place, probes) in there.into_iter().enumerate().filter(|(_, of)| *of != 0) {
-            let texel = [place % self.width, self.rows.start + place / self.width];
+            let texel = [
+                across.start + place % across.len(),
+                down.start + place / across.len(),
+            ];
             self.hit(rays, shape, &letters.plane, texel, probes, steps);
         }
+    }
+
+    /// The columns and the rows of the band in which all signs of a text lie.
+    fn reached(&self, rays: &Rays, letters: &Letters) -> [Range<usize>; 2] {
+        let here = letters.seen.iter().map(|seen| {
+            let [columns, rows] = seen.reach(rays);
+            [columns, shared(&rows, &self.rows)]
+        });
+        let here = here.filter(|sides| sides.iter().all(|side| !side.is_empty()));
+        let both = |a: Range<usize>, b: Range<usize>| a.start.min(b.start)..a.end.max(b.end);
+        let all = here.reduce(|[a, b], [c, d]| [both(a, c), both(b, d)]);
+        all.unwrap_or([0..0, 0..0])
     }
 
     fn cover_by_strokes(&mut self, rays: &Rays, shape: u32, strokes: &[Stroke], steps: &Watched) {
@@ -220,7 +237,8 @@ impl Band {
         match shape {
             Shape::Triangle(triangle) => of_a_polygon(&triangle.seen),
             Shape::Letters(letters) => {
-                let texels = self.rows.len() * self.width;
+                let [across, down] = self.reached(rays, letters);
+                let texels = 1 + across.len() * down.len();
                 let work = letters.seen.iter().map(of_a_polygon);
                 work.fold(texels, usize::saturating_add)
             }

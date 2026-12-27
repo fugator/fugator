@@ -47,7 +47,7 @@ pub(super) fn over_all(head: Head, args: &[&Data], lanes: usize) -> Data {
             channels.push(Data::clone(a));
             (Vector::COLOR, channels)
         }
-        // LETTER-15.
+        // LETTER-27.
         (Head::Extent, [Data::Layout(texts)]) => {
             let side = |k: usize| Data::Float(texts.iter().map(|text| text.extent[k]).collect());
             (Vector::VEC2, vec![side(0), side(1)])

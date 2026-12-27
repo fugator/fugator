@@ -3363,3 +3363,5 @@
 ["(defop reicht [(n Int) (g (Fn [] Bool))] -> z(Fn [] Bool) g)\n(defop reicht)\n(let [f (fn [] (entered?))]\n  (if true (let [h (reicht 1 f)] (h)) false))", "one that hands a function on (W-HINWEIS-03)"]
 ["(defop f [] -> Int 1 (defop f [] -> Int 2))\n(let [a (f)] (generate (pixels 2 2) (fn [p] 1.0)))", "a second operator of the name in the first one, and a GPU body that does not call it (DEFOP-06)"]
 ["(defop f [] -> Float 1.0 (defop f [] -> Float 2.0))\n(generate (pixels 2 2) (fn [p] (f)))", "the same with one that calls it"]
+["(layout \"a\" :size 0.0000000000000000000000000000000000000000000014)", "a place that rounds to zero from below had lost its sign (LETTER-63, #828)"]
+["(layout \"א(a[ב)1]a) (12:ב]\" :size 1.0 :width 6.0)", "brackets that cross and stay open on a line with both directions (LETTER-25, #828)"]

@@ -362,11 +362,11 @@ impl Disk {
         })
     }
 
-    /// What reads a picture, a film, a sound or a folder of the program, or why nothing does.
+    /// What reads a picture, a film, a sound, a font or a folder of the program, or why nothing does.
     fn reader(&self, of: &Peripheral) -> Result<Reader, String> {
         let place = self.place(of)?;
         let media = self.media.as_ref();
-        let media = media.ok_or("this program reads no pictures, films and sounds")?;
+        let media = media.ok_or("this program reads no pictures, films, sounds and fonts")?;
         Ok(Reader::of(
             of,
             place,

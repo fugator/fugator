@@ -108,7 +108,10 @@ fn the_extent_is_that_of_the_whole() {
     }
     assert_eq!(extent(":size 0.0"), extent(":size -2.0 :line 3.0"));
     assert_ne!(first, extent(":size 0.2"));
-    assert!(layouts("(layout satz :size -1.0)")[0].signs.is_empty());
+    assert_eq!(
+        bits("(layout satz :size -1.0)"),
+        bits("(layout \"\" :size -1.0)")
+    );
 }
 
 /// LETTER-17, LETTER-18: all signs move together, to the side by `:align` where there is one line, and up by `:anchor`.
@@ -185,7 +188,7 @@ fn a_text_is_drawn_as_the_rules_say() {
             "(draw-text worte :text (layout \"da\" :size 0.5) :color (rgb zeit 1.0 0.0))",
             "(draw-text worte :text (fn [w] (layout \"da\" :size 0.5)) :color (fn [w] (rgb zeit 1.0 0.0)))",
         ),
-        // LETTER-30, DRAW-30: of equal numbers the first is drawn first.
+        // LETTER-30, DRAW-27: of equal numbers the first is drawn first.
         (
             "(draw-text zeilen :order (fn [z] z.rang))",
             "(draw-text [(at! zeilen 1) (at! zeilen 0) (at! zeilen 2)])",

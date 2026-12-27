@@ -281,6 +281,6 @@ fn rounded(size: f32, quarters: i32, halves: i32, step: f64) -> f32 {
         false if (rest > 0.0) == (sum > 0.0) => f64::from_bits(sum.to_bits() + 1),
         false => f64::from_bits(sum.to_bits() - 1),
     };
-    // Without the sign of a zero.
-    odd as f32 + 0.0
+    // Only an exact zero has no sign: a place below it that rounds to zero keeps its own.
+    if odd == 0.0 { 0.0 } else { odd as f32 }
 }

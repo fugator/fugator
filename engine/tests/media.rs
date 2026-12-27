@@ -572,7 +572,7 @@ fn a_file_that_no_one_can_read_is_told() {
         (
             "a.png",
             false,
-            "this program reads no pictures, films and sounds",
+            "this program reads no pictures, films, sounds and fonts",
         ),
     ] {
         let text = format!("(Image x :file \"{file}\")\n[(texture x)]");

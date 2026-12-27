@@ -103,7 +103,7 @@ impl Engine {
     fn usage(self) -> String {
         let media = self.media.map(|media| media().about());
         let media = media.unwrap_or(
-            "Pictures, films and sounds (Image, Images, Video, Sound) are not read here, and no sound is played.",
+            "Pictures, films, sounds and fonts (Image, Images, Video, Sound, Font) are not read here, and no sound is played.",
         );
         let usage = USAGE.replace("fugator", self.name);
         usage.replace("MEDIA", media)

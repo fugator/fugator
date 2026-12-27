@@ -168,17 +168,31 @@ fn directions(signs: &[&str], mut classes: Vec<Class>, around: Class) -> Vec<Cla
             _ => {}
         }
     }
-    // N0: two brackets stand like what stands in them.
-    for (open, close) in brackets(signs) {
-        let inside = classes[open..close].iter().copied().filter_map(side);
-        let inside: Vec<Class> = inside.collect();
-        if !inside.is_empty() {
-            let of = match inside.contains(&around) {
-                true => around,
-                false => beside(classes[..open].iter().rev(), around),
-            };
-            (classes[open], classes[close]) = (of, of);
+    // N0: two brackets stand like what stands in them. A bracket between them has no direction yet, so that how many signs
+    // of each one stand before a place says it all.
+    let pairs = brackets(signs);
+    let count_of = |of: Class| -> Vec<usize> {
+        let counts = classes.iter().scan(0, |before, &class| {
+            Some(std::mem::replace(
+                before,
+                *before + usize::from(side(class) == Some(of)),
+            ))
+        });
+        counts.collect()
+    };
+    let counts = [Class::Left, Class::Right].map(count_of);
+    // The direction of the last sign before that has one, also of a bracket.
+    let mut last = around;
+    for open in 0..count {
+        if let Some(close) = pairs[open] {
+            let [left, right] = counts.each_ref().map(|before| before[open] < before[close]);
+            let is_around = if around == Class::Left { left } else { right };
+            if left || right {
+                let of = if is_around { around } else { last };
+                (classes[open], classes[close]) = (of, of);
+            }
         }
+        last = side(classes[open]).unwrap_or(last);
     }
     // N1, N2: what has no direction stands like both its neighbours, and where they differ like the whole.
     let mut k = 0;
@@ -210,21 +224,31 @@ fn beside<'c>(mut classes: impl Iterator<Item = &'c Class>, around: Class) -> Cl
     classes.find_map(|&class| side(class)).unwrap_or(around)
 }
 
-/// The places of the two brackets of each pair (BD16), in the order in which they open.
-fn brackets(signs: &[&str]) -> Vec<(usize, usize)> {
-    let mut opened: Vec<(usize, &str)> = Vec::new();
-    let mut found = Vec::new();
+/// For each sign that opens a pair of brackets the place of the one that closes it (BD16).
+fn brackets(signs: &[&str]) -> Vec<Option<usize>> {
+    let mut pairs = vec![None; signs.len()];
+    // Those that are open, each with its kind, and how many there are of each kind: where none is open of the kind that
+    // closes, nobody looks through the others.
+    let mut opened: Vec<(usize, usize)> = Vec::new();
+    let mut open = [0; PAIRS.len()];
     for (k, sign) in signs.iter().enumerate() {
         let sign = &sign[..first(sign).len_utf8()];
-        if let Some((_, close)) = PAIRS.iter().find(|(open, _)| *open == sign) {
-            opened.push((k, close));
-        } else if let Some(at) = opened.iter().rposition(|(_, close)| *close == sign) {
-            found.push((opened[at].0, k));
-            opened.truncate(at);
+        if let Some(kind) = PAIRS.iter().position(|(open, _)| *open == sign) {
+            opened.push((k, kind));
+            open[kind] += 1;
+        }
+        let closes = PAIRS.iter().position(|(_, close)| *close == sign);
+        if let Some(kind) = closes.filter(|&kind| open[kind] > 0) {
+            while let Some((from, of)) = opened.pop() {
+                open[of] -= 1;
+                if of == kind {
+                    pairs[from] = Some(k);
+                    break;
+                }
+            }
         }
     }
-    found.sort_unstable();
-    found
+    pairs
 }
 
 /// The signs of a line from left to right (L2): from the highest level down each run of signs of at least that level is
