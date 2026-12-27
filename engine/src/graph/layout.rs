@@ -13,9 +13,10 @@
 use std::collections::HashMap;
 
 use super::diagram::Diagram;
-use super::face::{self, Face};
+use super::face::{self, Face, Shown};
 use super::places::{By, Places, Spot};
 use super::room;
+use super::score::Score;
 use super::settle::Lot;
 use super::ways::Ways;
 use super::{Carries, End, Entry, Graph, Kind, Node, Wire};
@@ -418,12 +419,28 @@ impl Layout {
         self.points[k] = Some(point);
     }
 
-    /// The diagram of a node that is open, with the place of its upper left corner.
-    pub fn diagram(&self, node: usize) -> Option<(Point, &Diagram)> {
-        let (Point { x, y }, diagram) = self.faces[node].diagram.as_ref()?;
+    /// What is seen in a node that is open, with the place of its upper left corner.
+    pub(super) fn shown(&self, node: usize) -> Option<(Point, &Shown)> {
+        let (Point { x, y }, shown) = self.faces[node].shown.as_ref()?;
         let at = self.boxes[node];
         let (x, y) = (at.x + x, at.y + y);
-        Some((Point { x, y }, diagram))
+        Some((Point { x, y }, shown))
+    }
+
+    /// The diagram of a `states` that is open.
+    pub fn diagram(&self, node: usize) -> Option<(Point, &Diagram)> {
+        match self.shown(node)? {
+            (at, Shown::States(diagram)) => Some((at, diagram)),
+            _ => None,
+        }
+    }
+
+    /// The score of a `Timeline` that is open.
+    pub fn score(&self, node: usize) -> Option<(Point, &Score)> {
+        match self.shown(node)? {
+            (at, Shown::Timeline(score)) => Some((at, score)),
+            _ => None,
+        }
     }
 
     /// Where one opens a node that has a diagram in it, and closes it again.

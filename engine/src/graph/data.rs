@@ -2,7 +2,8 @@
 
 use super::layout::Point;
 use super::machine::Machine;
-use super::{Carries, End, Entry, Graph, Layout, Node};
+use super::timeline::{Timeline, Track};
+use super::{Carries, End, Entry, Graph, Inside, Layout, Node};
 use crate::json::Json;
 
 /// The graph with its places: the nodes in the order of the text, each named by its number in the
@@ -69,8 +70,10 @@ fn node(number: usize, of: &Node, layout: &Layout) -> Json {
         ("state", Json::Bool(of.state)),
         ("reads", Json::list(&of.reads, |name| text(name))),
     ];
-    if let Some(machine) = &of.opens {
-        entries.push(("states", states(machine)));
+    match &of.opens {
+        Some(Inside::States(machine)) => entries.push(("states", states(machine))),
+        Some(Inside::Timeline(timeline)) => entries.push(("timeline", score(timeline))),
+        None => {}
     }
     if let Some(number) = of.effect {
         entries.push(("effect", Json::Int(number.into())));
@@ -123,6 +126,58 @@ fn states(of: &Machine) -> Json {
             }),
         ),
         ("start", number(of.start)),
+    ])
+}
+
+/// The score of a `Timeline`, its times in seconds, and `null` where a Clip has no end. `others` is the text of what is
+/// written in another way than the rules say.
+fn score(of: &Timeline) -> Json {
+    let time = |of: f64| Json::Number(format!("{of:?}"));
+    let track = |track: &Track| {
+        Json::object([
+            ("name", text(&track.name)),
+            (
+                "keys",
+                Json::list(&track.keys, |key| {
+                    Json::object([
+                        ("at", time(key.at)),
+                        ("value", text(&key.value)),
+                        ("ease", text(key.ease.word())),
+                        ("from", count(key.range.start)),
+                        ("to", count(key.range.end)),
+                    ])
+                }),
+            ),
+            (
+                "clips",
+                Json::list(&track.clips, |clip| {
+                    Json::object([
+                        ("source", text(&clip.source)),
+                        ("at", time(clip.from)),
+                        ("until", clip.until.map_or(Json::Null, time)),
+                        ("starts", time(clip.starts)),
+                        ("fadeIn", time(clip.fade_in)),
+                        ("fadeOut", time(clip.fade_out)),
+                        ("from", count(clip.range.start)),
+                        ("to", count(clip.range.end)),
+                    ])
+                }),
+            ),
+        ])
+    };
+    Json::object([
+        ("tracks", Json::list(&of.tracks, track)),
+        (
+            "loops",
+            Json::list(&of.loops, |of| Json::List(vec![time(of.from), time(of.to)])),
+        ),
+        (
+            "markers",
+            Json::list(&of.markers, |of| {
+                Json::object([("name", text(&of.name)), ("at", time(of.at))])
+            }),
+        ),
+        ("others", Json::list(&of.others, |of| text(of))),
     ])
 }
 
