@@ -48,6 +48,16 @@ Es ist eine Zeit wie `now`, und was mit `now` geht, geht mit ihr. `(cycle t (sec
 (time-scaled (seconds 2.0))
 ```
 
+Auch wer live die Zahl im Text ändert, versetzt sie nicht:
+
+```fuga clean value=0.0,0.03333333507180214,0.06666667014360428,0.13333334028720856
+(let [takt (time-scaled 2.0)]
+  (seconds takt))
+;; === swap 3
+(let [takt (time-scaled 4.0)]
+  (seconds takt))
+```
+
 Mit einem negativen `f` läuft sie rückwärts, mit 0.0 steht sie:
 
 ```fuga clean value=0.0,0.01666666753590107,0.01666666753590107,0.0,-0.01666666753590107

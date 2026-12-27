@@ -71,6 +71,24 @@ Der Faktor darf den Regler auch über einen Namen oder einen Aufruf lesen, so wi
   (f (control tempo) (seconds now)))
 ```
 
+```fuga finding=W-HINWEIS-38@2
+(Control tempo :default 1.0 :range [0 4])
+(let [f (fn [t v] (* v t))]
+  (f (seconds now) (control tempo)))
+```
+
+```fuga clean
+(Control hell :default 1.0 :range [0 4])
+(let [f (fn [v k t] (+ k (* v t)))]
+  (f 0.5 (control hell) (seconds now)))
+```
+
+```fuga finding=W-HINWEIS-38@3
+(Control tempo :default 1.0 :range [0 4])
+(+ 1.0 (let [v (control tempo)]
+         (* v (seconds now))))
+```
+
 Ebenso über einen Namen aus einem `match` oder einem `for-each`:
 
 ```fuga finding=W-HINWEIS-38@5
@@ -209,8 +227,7 @@ def value_given(use, calls, facts):
         runs = [(call, ()) for call in calls_into(form, facts)] if k is None else [(calls[k], calls[:k])]
         return [(a, before) for call, before in runs for a in ([a for name, a in passed(call, form) if name == b.name] if head == 'defop'
                                                                else call.items[1 + b.index:][:1])]
-    over = node_at(facts, use.path[:-1]) if len(use.path) > 1 else None
-    inside = entered(calls, over) if is_call(over) and use.path[-1] == 0 else calls
+    inside = entered(calls, node_at(facts, use.path[:-1])) if use.path[-1] == 0 else calls      # the head of a call
     value = form if b.index is None else form.items[1] if head == 'for-each' else let_value(b, facts)
     if value is None and len(b.place) > 1:                # a case: the form around it compares its first argument
         value = node_at(facts, b.place[:-1]).items[1]

@@ -47,6 +47,13 @@ Wird die Zahl im Text zu Unendlich gerundet ([[NUM-10]]), sind es Vielfache von 
 
 0.7 ist in binary32 ein wenig kleiner als 0.7. Der siebte Puls nach dem ersten fiele mit 0.7 genau auf Tick 601; er kommt in Tick 602.
 
+Beim ersten Puls ist noch keine Zeit vergangen:
+
+```pycon
+>>> step_pulse_rate(None, None, None, 30.0)
+(True, ShowTime(units=0))
+```
+
 In einem Zweig, der pausiert, steht die Zeit ([[EVERY-13]]); hier fehlen die Ticks 2 und 3:
 
 ```fuga clean value=true,false,false,false,true,false,true
