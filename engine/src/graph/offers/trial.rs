@@ -302,8 +302,8 @@ fn on_threads<T: Send>(count: usize, of: impl Fn(usize) -> T + Sync) -> Vec<T> {
 
 /// Whether a value of the one type may go where the other is taken, before the checker says it. What is not known may be
 /// any, and so may a `?`, a variable of a signature, and an `Error`, which a `Result` has only where nothing else is
-/// said. A node can take a picture and a list where it takes one of their values, and a number of the text that is an
-/// `Int` can be a `Float`.
+/// said. A node can take a picture and a list where it takes one of their values. An `Int` and a `Float` can be each other:
+/// of a number that can still be both the checker says `Int` where a function without its end stands in the program.
 fn can_be(a: &Option<String>, b: &Option<String>) -> bool {
     let (Some(a), Some(b)) = (a, b) else {
         return true;
@@ -327,6 +327,7 @@ fn at_its_core(a: &Tree<'_>, mut x: usize, b: &Tree<'_>, mut y: usize) -> bool {
         let is_a_variable = initial(of) != Initial::Capital;
         is_a_variable || of == "Error"
     };
+    let is_a_number = |of: &str| matches!(of, "Int" | "Float");
     // Another module can have a prefix before the name.
     let own = |of: &str| of.rsplit('/').next().unwrap_or(of).to_string();
     // Which function goes there the checker says.
@@ -335,7 +336,7 @@ fn at_its_core(a: &Tree<'_>, mut x: usize, b: &Tree<'_>, mut y: usize) -> bool {
     }
     match (a.leaf(x).map(own), b.leaf(y).map(own)) {
         (Some(of), _) | (_, Some(of)) if is_any(&of) => true,
-        (Some(x), Some(y)) => x == y || x == "Int" && y == "Float",
+        (Some(x), Some(y)) => x == y || is_a_number(&x) && is_a_number(&y),
         (None, None) => {
             let (x, y) = (a.children(x), b.children(y));
             let mut both = x.iter().zip(y);
