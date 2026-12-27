@@ -456,10 +456,10 @@ needs it:
   68 719 476 736 of these steps. That is more than a tick has on the CPU, which therefore stops at
   programs that a device computes, also for `more elements than the engine counts`; what compares them
   is the same kernel over fewer texels;
-- for `non-finite` (#657) where a texel, a round or an element needs a number that is not finite: a device computes
-  with finite numbers only, and with a cell that holds another one in no lane. So it does in place of `signatures` at
-  a `sum` over nothing of which no one knows whether it is `0` or `0.0`, because a kernel says there what it says of
-  a number that is not finite;
+- for `non-finite` (#657) where a texel, a round or an element needs a number that is not finite, and where one comes to
+  them from outside, needed or not: a device computes with finite numbers only, and with a cell that holds another one
+  in no lane. So it does in place of `signatures` at a `sum` over nothing of which no one knows whether it is `0` or
+  `0.0`, because a kernel says there what it says of a number that is not finite;
 - for `larger sizes than the engine counts` also at a raster that the device does not take, and where
   it takes each raster that one kernel gets, but not all of them in one buffer (`gpu/README.md`);
 - for `lost GPU` where the device goes while it computes or before the CPU has the texels that it needs, as
@@ -1150,7 +1150,8 @@ The paths of a program count from the folder in which its file lies (FILE-74):
 - A `CsvLog` writes its lines behind those that its file has already, within a quarter of a second (FILE-83). A file with
   other columns, or one that is no table, is renamed to `besuch-1.csv` first (FILE-82, FILE-97). While it cannot
   write, or the disk has not answered for two seconds, `ok?` is false, and it holds the last 10 000 lines and tries
-  again once a second (FILE-86); the command says how many went before them. Lines that wait are written also where a
+  again once a second (FILE-86); the command says how many went before them. A message with a number that is not finite
+  comes into no line (DEVICE-99), and the command says so once for each log. Lines that wait are written also where a
   swap gives the log another file or takes it away. The column `time` is the clock of the computer in its own time
   zone, or in the one that the variable `TZ` names.
 - A `Folder` writes a text or a PNG, which takes the place of the old file only once it is all there (FILE-90). The
