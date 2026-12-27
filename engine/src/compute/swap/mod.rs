@@ -21,14 +21,10 @@
 //!   elements it had.
 //! - [`LARGE_TYPES`]: the type of a cell is deeper or larger than what the engine writes to compare it.
 //! - [`FAULT`]: the model does not do what the rules say. It tells modules apart by their numbers in the
-//!   block; to it the name of an operator is bound in its own body; what a `|>` writes into a step stands before that
-//!   (STEP-34); a cell whose type is a type variable is one of the logic to it, also where a raster lies there
-//!   (SWAP-58, #848), and so is a value on the GPU in a `fill`; it does not see that what a call hands to a parameter
-//!   comes back through a `readback` (SWAP-59); where the value of an `every-when` goes by its content, it leaves behind
-//!   what that has seen (SWAP-60); a raster still waits for its new size in a cell that has begun anew since (SWAP-64);
-//!   and where one raster surely loses something and the text does not show whether another one does, it says no to the
-//!   swap or stops, by which cell comes first (all #857). What only decides whether something may be lost is a reason to
-//!   stop only without a word that confirms the swap ([`Firm::Disputed`]).
+//!   block; to it the name of an operator is bound in its own body; it takes over a cell whose type variable stands for
+//!   another type now (SWAP-11), and loses the function of a `Some` (EVERY-25; both #837); what a `|>` writes into a step
+//!   stands before that (STEP-34); and a `prev` over a hole has a cell to it (HOLE-04, #876). What only decides whether
+//!   something may be lost is a reason to stop only without a word that confirms the swap ([`Firm::Disputed`]).
 
 mod alike;
 mod body;

@@ -314,6 +314,21 @@ fn a_clip_shows_its_source() {
     assert_eq!(of("(texture t.v k)"), of(by_hand));
 }
 
+/// LINE-17, RASTER-50: clips that lie over each other, each at some share, give a raster of colours as every other
+/// one: times one it stays the same.
+#[test]
+fn clips_over_each_other_lie_in_a_raster() {
+    let of = |form: &str| {
+        ticks(&format!(
+            "{FILES}(Timeline t (Track v (Clip f 0 :fade-in 3.0) (Clip i 0 :fade-in 7.0) (Clip f 0.0625 :from 1 :fade-in 0.7)))
+             (let [k (playhead t)] {form}){SCRIPT}"
+        ))
+    };
+    let shown = of("(texture t.v k)");
+    assert_eq!(shown, of("(* 1.0 (texture t.v k))"));
+    assert_ne!(shown[1].value, shown[8].value, "the clips fade in");
+}
+
 /// The voices of each tick, without the `audio` that gives each: name, time and factor.
 fn voices(text: &str) -> Vec<Vec<(String, i128, u32)>> {
     let of = |effect: &Effect| match &effect.value {
