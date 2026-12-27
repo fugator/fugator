@@ -109,6 +109,7 @@ impl Room {
                         };
                         change.send(version).unwrap();
                     }
+                    Next::Hears(line) => send.send(Ok(line.to_string())).unwrap(),
                     Next::Ends => _ = send.send(Ok(END.to_string())),
                 }
             }
@@ -131,6 +132,8 @@ impl Room {
 enum Next {
     Plays,
     Swaps(String),
+    /// This line comes in.
+    Hears(&'static str),
     Ends,
 }
 
