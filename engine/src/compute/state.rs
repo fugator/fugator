@@ -179,6 +179,7 @@ impl Walk<'_, '_, '_> {
         });
         let resized = resized.filter(|(place, _)| self.cells.resized.contains(place));
         let Some(mut cell) = cell else {
+            self.begins(at, target, begin, active.iter().copied());
             let start = self.column((instance, begin));
             return Ok(start.expect("computed before").clone());
         };
@@ -203,7 +204,10 @@ impl Walk<'_, '_, '_> {
             let begun = Data::Pool(begun(pools, first, &new));
             cell.data = Data::select(&new, &begun, &cell.data);
         }
-        Ok(Column::select(&cell.active, Some(&cell), start, active))
+        let given = Column::select(&cell.active, Some(&cell), start, active);
+        let begins = active.iter().zip(&*cell.active);
+        self.begins(at, target, begin, begins.map(|(&on, &there)| on && !there));
+        Ok(given)
     }
 
     /// At the start of a tick no cell that a `prev` reads, whether it runs or not, may hold events of an

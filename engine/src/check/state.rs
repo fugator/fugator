@@ -7,6 +7,7 @@ use std::rc::Rc;
 use super::types::{ANY, KEYWORD, Name, Type};
 use super::waiting::Later;
 use super::{Before, Cell, Checker, MISFIT, Step};
+use crate::collection::CHANGES_SIDES;
 use crate::scope::{self, Cases, Kinds, Role, Target};
 
 impl Checker<'_, '_> {
@@ -258,7 +259,7 @@ impl Checker<'_, '_> {
         // What the `prev` itself brings back there says nothing.
         let without = scope::sides_of_pools(self.tree, self.scoped, Some(id));
         if without[target].on_the_sides() != Kinds::NONE {
-            self.leave_open_at(id, "NR-247");
+            self.leave_open_at(id, CHANGES_SIDES);
         }
     }
 

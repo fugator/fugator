@@ -8,9 +8,8 @@ use std::collections::{HashMap, HashSet};
 use super::collections::is_of_collections;
 use super::matching::{branches_of_a_match, fading_of};
 use super::names::circles;
-use super::{GpuBody, Hole, MANY_FINDINGS, Role, Scoped, TOP_LEVEL_FORMS};
+use super::{GpuBody, Hole, MANY_FINDINGS, Role, Scoped};
 use crate::check::Ways;
-use crate::civil;
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
 use crate::library::Generic;
@@ -70,32 +69,16 @@ const NO: Stands = 2;
 /// Only an instance knows it.
 const UNKNOWN: Stands = 4;
 
-/// Whether a call with this head can be an expression that the text describes. None is one of a type or a
-/// declaration, of a form that stands elsewhere, or of a name that has a value; of `catch`, `frame`, `try` and
-/// `hold-when` the text says only what they are called, and so it is of a `cond` that is still there: it is not written
-/// as it must be (COND-05).
+/// Whether the text describes what a call with this head computes, also where it is not written as it must be (FIND-09). It
+/// does not of a type, of a declaration and of a name that has a value.
 fn is_of_an_expression(head: &str) -> bool {
     let is_none = matches!(
         head,
-        "catch"
-            | "cond"
-            | "frame"
-            | "try"
-            | "hold-when"
-            | "wait"
-            | "wait-for"
-            | "stay"
-            | "repeat"
-            | "together"
-            | "now"
-            | "tick-dt"
-            | "tick-rate"
-            | "wall-clock"
+        "frame" | "now" | "tick-dt" | "tick-rate" | "wall-clock"
     );
     module::is_given(head)
         && !is_none
         && (matches!(head, "Some" | "None") || !leaf::begins_with_a_capital(head))
-        && !TOP_LEVEL_FORMS.contains(&head)
 }
 
 /// Where each function is named: a `defop` by its name, the `fn` that a `let` binds by the bound name, any other
@@ -459,9 +442,6 @@ impl<'x, 'a> Small<'x, 'a> {
                     continue;
                 }
             };
-            if self.is_a_miswritten_chain_with_work(id) {
-                return Err(part::FAULT);
-            }
             match self.size_of(id)? {
                 Size::Small => {}
                 Size::NotSmall => return Ok(true),
@@ -481,15 +461,6 @@ impl<'x, 'a> Small<'x, 'a> {
             }
         }
         Ok(false)
-    }
-
-    /// Whether this is a chain that has no form (DEFOP-01), and a list or a map is written out in it, or something runs
-    /// over a collection. The model takes these for small in the body of an operator, which INCR-17 does not say.
-    fn is_a_miswritten_chain_with_work(&self, id: usize) -> bool {
-        let runs =
-            |part| self.is_a_loop(part) && !matches!(self.size_of(part), Ok(Size::OfThese(_)));
-        self.tree.head(id) == Some("|>")
-            && (id..self.out.ends[id]).any(|part| self.is_a_vector(part) || runs(part))
     }
 
     /// Whether a list or a map is written out here.
@@ -559,16 +530,8 @@ impl<'x, 'a> Small<'x, 'a> {
             Role::Hole { of, .. } if *of != Hole::Builder && self.tree.leaf(id).is_none() => {
                 return Err(INSTANCES);
             }
-            // What these compute, no rule says yet.
-            _ if self
-                .tree
-                .head(id)
-                .is_some_and(|head| head == "event-id" || civil::weekday(head).is_some()) =>
-            {
-                return Err(part::LIBRARY);
-            }
             // Whether what nobody knows is small, nobody knows either, also where the checker does not look.
-            Role::Waits(_) | Role::Repeat { .. } | Role::Together(_) | Role::Line(_) => {
+            Role::Line(_) => {
                 return Err(part::LIBRARY);
             }
             Role::Apart(_) | Role::Other

@@ -109,6 +109,7 @@ mod resized;
 mod retain;
 mod same;
 mod sequence;
+mod sides;
 mod spatial;
 mod stands;
 mod state;
@@ -247,6 +248,8 @@ struct Walk<'t, 'a, 'r> {
     parts: usize,
     /// What the cells hold once the tick has ended.
     written: Vec<(Key, Rc<Column>)>,
+    /// The `prev`s that gave a start value with a pool in it.
+    begun: Vec<sides::Begun>,
     /// What each `readback` holds then.
     read_back: Vec<readback::Written>,
     /// How many instances without state it has made.
@@ -366,6 +369,7 @@ pub(crate) fn tick(
         places: 0,
         parts: 0,
         written: Vec::new(),
+        begun: Vec::new(),
         read_back: Vec::new(),
         stateless: 0,
         runs: BTreeMap::new(),
@@ -432,6 +436,7 @@ pub(crate) fn tick(
     });
     let value = value.transpose()?;
     let effects = effect::in_order(std::mem::take(&mut walk.acts));
+    walk.pools_stay_on_their_side()?;
     walk.end();
     Ok((value, effects))
 }
