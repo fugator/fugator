@@ -19,7 +19,6 @@ use super::sequence::Running;
 use super::states::Turning;
 use super::{Task, Walk, port};
 use crate::arithmetic;
-use crate::check::NON_FINITE;
 use crate::collection::{Operation, PoolKind};
 use crate::column::{
     Column, Data, Function, Lists, Mask, Of, Piece, Place, Pools, one_after_the_other,
@@ -998,10 +997,10 @@ impl Walk<'_, '_, '_> {
                 _ => return Err(HOLES),
             }
         }
-        match vector {
+        Ok(match vector {
             Some(vector) => aggregate_of_vectors(of, over, active, vector),
-            None => Ok(aggregate(of, over, active, float)),
-        }
+            None => aggregate(of, over, active, float),
+        })
     }
 }
 
@@ -1012,18 +1011,15 @@ fn aggregate_of_vectors(
     (spans, elements): (&[(usize, usize)], &Data),
     active: &[bool],
     vector: Vector,
-) -> Result<Data, &'static str> {
+) -> Data {
     let components = (0..vector.count).map(|k| {
         let elements = match elements {
             Data::Record(_) => &elements.fields()[k],
             nothing => nothing,
         };
-        let sums = aggregate(of, (spans, elements), active, !vector.of_int);
-        let column = Column::new(sums, active.to_vec());
-        column.is_finite().then_some(column.data).ok_or(NON_FINITE)
+        aggregate(of, (spans, elements), active, !vector.of_int)
     });
-    let components = components.collect::<Result<_, _>>()?;
-    Ok(Data::record(&vector.names(), components, active.len()))
+    Data::record(&vector.names(), components.collect(), active.len())
 }
 
 /// An aggregate over the list of each lane, which lies there among these elements (COLL-46). Over an
@@ -1065,13 +1061,15 @@ fn aggregate(
         ),
         Operation::Any => Data::Bool(lanes.map(|lane| bools(lane).contains(&true)).collect()),
         Operation::All => Data::Bool(lanes.map(|lane| !bools(lane).contains(&false)).collect()),
-        // The first of those that are equal.
+        // The first of those that are equal, and not NaN beside a number (COLL-77).
         Operation::MinOf if float => {
-            let least = |lane| tree(floats(lane), |a, b| if b < a { b } else { a });
+            let less = |a: f32, b: f32| if b < a || a.is_nan() { b } else { a };
+            let least = |lane| tree(floats(lane), less);
             Data::Float(lanes.map(|lane| least(lane).unwrap_or(0.0)).collect())
         }
         Operation::MaxOf if float => {
-            let most = |lane| tree(floats(lane), |a, b| if b > a { b } else { a });
+            let more = |a: f32, b: f32| if b > a || a.is_nan() { b } else { a };
+            let most = |lane| tree(floats(lane), more);
             Data::Float(lanes.map(|lane| most(lane).unwrap_or(0.0)).collect())
         }
         Operation::MinOf => {

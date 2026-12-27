@@ -266,7 +266,12 @@ impl Checker<'_, '_> {
     }
 
     /// What an entry names: one that says a wrong type fits every other.
-    fn type_of_a_port(&mut self, declared: &Declared, events: bool, is_unread: bool) -> Type {
+    pub(super) fn type_of_a_port(
+        &mut self,
+        declared: &Declared,
+        events: bool,
+        is_unread: bool,
+    ) -> Type {
         let value = self.value_of_a_port(declared);
         match events {
             true if is_unread => ANY,

@@ -6,7 +6,8 @@
 use std::collections::{BTreeMap, HashSet};
 
 use super::cells::{Key, off};
-use super::{Task, Walk};
+use super::taken::{lanes_with_never, settled};
+use super::{Task, Walk, add, both};
 use crate::column::{Column, Data, Mask};
 use crate::scope::Target;
 
@@ -186,7 +187,14 @@ impl Walk<'_, '_, '_> {
         if let Some(start) = start {
             let held = self.cells.readbacks.get(&at);
             let active = match held.and_then(|held| held.start.as_ref()) {
-                Some(held) => without(active, &held.active),
+                Some(held) => {
+                    let mut needs = without(active, &held.active);
+                    if self.cells.partly.contains(&at) {
+                        let held = lanes_with_never(&held.data, &both(&held.active, active));
+                        add(&mut needs, &held);
+                    }
+                    needs
+                }
                 None => active.to_vec(),
             };
             needs.push(Task {
@@ -207,19 +215,33 @@ impl Walk<'_, '_, '_> {
     ) -> Result<Column, &'static str> {
         let (instance, _) = at;
         // Of a name it holds the whole value, also where it reads a field of it (SWAP-58).
-        let read = match target {
-            Target::Name(used) => self.cell(&self.cell_of_name(instance, used)),
+        let (cell, read) = match target {
+            Target::Name(used) => {
+                let cell = self.cell_of_name(instance, used);
+                (cell.0, self.cell(&cell))
+            }
             Target::Expression(k) | Target::Unsaid(k) => {
                 self.write_the_value(at, (instance, k));
-                self.cells.values.get(&at).map(|cell| Column::clone(cell))
+                let held = self.cells.values.get(&at);
+                (at, held.map(|cell| Column::clone(cell)))
             }
         };
+        if self.cells.partly.contains(&cell) {
+            self.cells.partly.insert(at);
+        }
+        let is_partly = self.cells.partly.contains(&at);
         let start = start.expect("the checker passes no readback without a start value");
         let start = self.column((instance, start));
         let held = self.cells.readbacks.get(&at);
         let start = match held.and_then(|held| held.start.as_ref()) {
-            Some(held) => Column::select(&held.active, Some(held), start, active),
-            None => start.expect("computed before").clone(),
+            Some(held) => {
+                let mut kept = Column::select(&held.active, Some(held), start, active);
+                if let Some(start) = start.filter(|_| is_partly) {
+                    kept.data = settled(self.filled_in(&kept.data, start)?);
+                }
+                self.as_the_guard_has_it(&kept)
+            }
+            None => self.as_the_guard_has_it(start.expect("computed before")),
         };
         // The value of the last tick is in the cell of what it reads, and those before it here.
         let places = delay - 1;
@@ -261,6 +283,9 @@ impl Walk<'_, '_, '_> {
                 read
             });
             older.push((place, lanes, goes));
+        }
+        if is_partly {
+            given.data = settled(self.filled_in(&given.data, &start)?);
         }
         self.more_steps((1 + older.len()) * active.len())?;
         self.more_elements(places.saturating_mul(VALUE * active.len()))?;

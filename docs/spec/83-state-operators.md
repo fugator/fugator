@@ -41,7 +41,7 @@ def activated(step, node, run, *values):
     holds then, from what it held: None at the first activation and after a reset."""
     cell = (node.path, STATE)
     before = run.cells.get(cell)
-    before = before and after_swap(before, cell, (), lambda: (values[0], None), node, run)       # SWAP-64
+    before = before and after_swap(before, cell, (), lambda: values[0], node, run)       # SWAP-64
     value, run.fresh[cell] = step(before, node, run, *values)
     return value
 
@@ -114,6 +114,16 @@ Was `merge` ergibt, hat für den Prüfer des Modells jeden Typ ([[73-library]]);
   :out [(beat (Events Int))]
   (send 1 -> beat))
 (changed? (merge (port ohr beat) (port ohr beat)))
+```
+
+Ebenso, wo eine Typvariable die Events verbirgt, auch hinter einem `do`:
+
+```fuga clean open=signatures ticks=2
+(defisland ohr :tick 60
+  :out [(beat (Events Int))]
+  (send 1 -> beat))
+(defop neu [(x a)] -> Bool (changed? (do x)))
+(neu (port ohr beat))
 ```
 
 Ebenso hält es an einem Raster unter `changed?` und `debounce` an, das nur eine Typvariable nennt (Kasten `raster-signatures` in [[67-rasters]]):

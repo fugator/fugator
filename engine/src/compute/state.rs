@@ -9,7 +9,8 @@ use super::civil::civil_on;
 use super::collections::{begun, has_room};
 use super::instances::Lanes;
 use super::kernel::fields_of;
-use super::{Task, Walk};
+use super::taken::{has_never, lanes_with_never, settled};
+use super::{Task, Walk, both};
 use crate::column::{Column, Data, Mask};
 use crate::effect::SIGNATURES;
 use crate::scope::{Role, Target};
@@ -26,6 +27,23 @@ impl Walk<'_, '_, '_> {
         let name = self.scoped.bindings[self.scoped.uses[used].binding].name;
         let (owner, lanes) = self.owner(instance, name);
         ((owner, name), lanes)
+    }
+
+    /// The lanes in which something lies in this cell behind this path that was never finite there: a `prev` reads it from
+    /// its start value (FINITE-13). None where that is so in no lane of the cell.
+    fn waits_for_a_part(
+        &self,
+        cell: &(Key, Option<Lanes>),
+        path: &str,
+        active: &[bool],
+    ) -> Option<Vec<bool>> {
+        let is_partly = self.cells.partly.contains(&cell.0);
+        let held = is_partly.then(|| self.cell(cell)).flatten()?;
+        let active = both(&held.active, active);
+        Some(lanes_with_never(
+            &held.data.behind(fields_of(path)),
+            &active,
+        ))
     }
 
     /// What the cell holds, seen from these lanes.
@@ -56,6 +74,7 @@ impl Walk<'_, '_, '_> {
         if let Some(start) = start {
             let cell = (place, lanes);
             let waits = self.waits_for_a_size(&cell, self.path_behind(target), active);
+            let without_a_part = self.waits_for_a_part(&cell, self.path_behind(target), active);
             let (place, lanes) = &cell;
             let held = |lane: usize| {
                 let there = lanes.as_ref().map_or(lane, |lanes| lanes[lane]);
@@ -63,7 +82,9 @@ impl Walk<'_, '_, '_> {
                 cell.is_some_and(|cell| cell.active[there] && !awaits(cell, there))
             };
             let lanes = active.iter().enumerate();
-            let begins = lanes.map(|(lane, &on)| on && (!held(lane) || waits[lane]));
+            let without_a_part = |lane: usize| without_a_part.as_ref().is_some_and(|of| of[lane]);
+            let needs_it = |lane: usize| !held(lane) || waits[lane] || without_a_part(lane);
+            let begins = lanes.map(|(lane, &on)| on && needs_it(lane));
             needs.push(Task {
                 at: (instance, start),
                 active: begins.collect(),
@@ -152,6 +173,7 @@ impl Walk<'_, '_, '_> {
         // The places of a pool may wait for their start value, a raster for its size.
         let is_one = is_one && !matches!(cell.data, Data::Pool(_));
         let is_one = is_one && !self.cells.resized.contains(&(owner, place));
+        let is_one = is_one && !self.cells.partly.contains(&(owner, place));
         let is_one = is_one && !self.typed.gpu_values.contains_key(&node);
         is_one.then(|| Rc::clone(cell))
     }
@@ -192,8 +214,8 @@ impl Walk<'_, '_, '_> {
         let resized = resized.filter(|(place, _)| self.cells.resized.contains(place));
         let Some(mut cell) = cell else {
             self.begins(at, target, begin, active.iter().copied());
-            let start = self.column((instance, begin));
-            return Ok(start.expect("computed before").clone());
+            let start = self.column((instance, begin)).expect("computed before");
+            return Ok(self.as_the_guard_has_it(start));
         };
         if let Some(place) = resized {
             let path = self.path_behind(target).to_string();
@@ -216,10 +238,17 @@ impl Walk<'_, '_, '_> {
             let begun = Data::Pool(begun(pools, first, &new));
             cell.data = Data::select(&new, &begun, &cell.data);
         }
-        let given = Column::select(&cell.active, Some(&cell), start, active);
         let begins = active.iter().zip(&*cell.active);
-        self.begins(at, target, begin, begins.map(|(&on, &there)| on && !there));
-        Ok(given)
+        let begins: Vec<bool> = begins.map(|(&on, &there)| on && !there).collect();
+        let begun = start.filter(|_| begins.contains(&true));
+        let begun = begun.map(|start| self.as_the_guard_has_it(start));
+        let mut read = Column::select(&cell.active, Some(&cell), begun.as_ref().or(start), active);
+        let is_partly = !self.cells.partly.is_empty() && has_never(&read.data, active);
+        if let Some(start) = start.filter(|_| is_partly) {
+            read.data = settled(self.filled_in(&read.data, start)?);
+        }
+        self.begins(at, target, begin, begins.into_iter());
+        Ok(read)
     }
 
     /// At the start of a tick no cell that a `prev` reads, whether it runs or not, may hold events of an

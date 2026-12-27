@@ -160,9 +160,10 @@ impl<'t> Walk<'t, '_, '_> {
                     continue;
                 };
                 let active = both(&cell.active, active).into();
+                // A part that was never finite is the neutral one from now on (STEP-60).
                 let held = Column {
                     active,
-                    ..Column::clone(cell)
+                    ..Column::clone(&self.of_a_cell((instance, leaf), cell))
                 };
                 let frame = self.frames.get_mut(&instance).expect("it computes");
                 frame.set(expression, held);
@@ -463,7 +464,7 @@ impl<'t> Walk<'t, '_, '_> {
                 let mut ended = visit.lanes.clone();
                 off(&mut ended, &stands);
                 visit.stays = Some(stands);
-                self.answer(place, ended, answer);
+                self.answer(place, ended, answer)?;
                 if is_a_stay {
                     running.visit = Some(visit);
                     return Ok(());
@@ -513,7 +514,7 @@ impl<'t> Walk<'t, '_, '_> {
                 }
                 if let Some(value) = self.column((visit.callee, visit.node)) {
                     let value = value.data.clone();
-                    self.answer(place, ended, value);
+                    self.answer(place, ended, value)?;
                 }
                 None
             }
@@ -521,15 +522,16 @@ impl<'t> Walk<'t, '_, '_> {
         let mut stands = visit.stays.take().expect("it is known by now");
         let mut ended = visit.lanes.clone();
         off(&mut ended, &stands);
+        // Before a branch that is missing it comes to the value again, and what that does has happened (STEP-30).
+        self.take_back(&visit, &before);
         if ended.contains(&true) {
-            let lost = self.take_branches(at, running, visit.node, &ended);
+            let lost = self.take_branches(at, running, visit.node, &ended)?;
             for lane in on(&lost) {
                 (before[lane], stands[lane]) = (true, true);
                 lacks[lane] = Some(Lack::hole());
             }
             off(&mut ended, &lost);
         }
-        self.take_back(&visit, &before);
         let left: Vec<bool> = ended.iter().zip(&before).map(|(&a, &b)| a || b).collect();
         self.leave_behind(place, visit.callee, &left, visit.before);
         for lane in on(&before) {
@@ -615,11 +617,18 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// The answer of what has ended in some lanes: the names of a `let` have it from here on, and a form finds it
     /// there that asks for it.
-    fn answer(&mut self, (instance, node): Key, ended: Vec<bool>, data: Data) {
+    fn answer(
+        &mut self,
+        (instance, node): Key,
+        ended: Vec<bool>,
+        data: Data,
+    ) -> Result<(), &'static str> {
         if ended.contains(&true) {
+            let column = self.shows((instance, node), Rc::new(Column::new(data, ended)))?;
             let frame = self.frames.get_mut(&instance).expect("it computes");
-            frame.set(node, Column::new(data, ended));
+            frame.set(node, column);
         }
+        Ok(())
     }
 
     /// The state in what has ended in these lanes ends with it (STEP-18), also what the tick has written there.
@@ -636,15 +645,12 @@ impl<'t> Walk<'t, '_, '_> {
         if self.written.len() > written || self.read_back.len() > read_back {
             let gone = self.cells.within(callee, ended);
             let kept = self.written.split_off(written);
-            let kept = kept
-                .into_iter()
-                .filter_map(|((instance, place), mut column)| {
-                    if let Some(gone) = gone.get(&instance) {
-                        off(Rc::make_mut(&mut column).lanes_mut(), gone);
-                    }
-                    let is_any = column.active.contains(&true);
-                    is_any.then_some(((instance, place), column))
-                });
+            let kept = kept.into_iter().filter_map(|mut of| {
+                if let Some(gone) = gone.get(&of.place.0) {
+                    off(Rc::make_mut(&mut of.column).lanes_mut(), gone);
+                }
+                of.column.active.contains(&true).then_some(of)
+            });
             self.written.extend(kept);
             let mut kept = self.read_back.split_off(read_back);
             kept.retain_mut(|of| of.without(&gone));
@@ -662,21 +668,21 @@ impl<'t> Walk<'t, '_, '_> {
         running: &mut Running,
         node: usize,
         ended: &[bool],
-    ) -> Vec<bool> {
+    ) -> Result<Vec<bool>, &'static str> {
         let mut lost = vec![false; ended.len()];
         let first = on(ended).next().expect("a lane");
         let level = running.threads[first]
             .as_ref()
             .and_then(|of| of.levels.last());
         let Some(&Level::Choice(form)) = level else {
-            return lost;
+            return Ok(lost);
         };
         let Role::Match { branches, .. } = &self.scoped.roles[form] else {
-            return lost;
+            return Ok(lost);
         };
         lost.copy_from_slice(ended);
         let value = self.computed((instance, node)).data.clone();
-        for (branch, lanes) in self.branches_of(instance, &value, branches, ended) {
+        for (branch, lanes) in self.branches_of(instance, &value, branches, ended)? {
             let way = branches.iter().position(|&of| of == branch);
             for lane in on(&lanes) {
                 let thread = running.threads[lane].as_mut().expect("it has asked");
@@ -684,7 +690,7 @@ impl<'t> Walk<'t, '_, '_> {
                 lost[lane] = false;
             }
         }
-        lost
+        Ok(lost)
     }
 
     /// Each of these lanes goes on until it comes to an expression, stands, or is at its end. The value is what the

@@ -12,7 +12,6 @@ use super::medium::{Which, of_the_film, silence, time_of};
 use super::operators::apply;
 use super::vertex::numbers;
 use super::{Task, Walk};
-use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Extent, Mask, Piece, Raster};
 use crate::half::in_format;
 use crate::library::{Head as Name, Vector};
@@ -58,7 +57,7 @@ fn over_each_other(
     }
     let channels = below.map(Data::Float).into();
     let colours = Data::record(&Vector::COLOR.names(), channels, texels);
-    let texels = in_format(colours, &vec![true; texels]).ok_or(NON_FINITE)?;
+    let texels = in_format(colours, &vec![true; texels]);
     Ok(Raster::new(Extent::of(&size), Rc::new(texels)))
 }
 
@@ -416,9 +415,6 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 }
             }
             let value = walk.track_at(track, &[place], [true].into());
-            if !value.is_finite() {
-                return Err(NO_KERNEL);
-            }
             builder.held_outside(&value.data, 0, of)
         })
     }

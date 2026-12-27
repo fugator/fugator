@@ -94,6 +94,57 @@ pub(super) enum Name {
     Unbuilt(&'static str),
 }
 
+impl Name {
+    /// How a program writes it, without the types that it is made of. One that no program writes stands here by what it
+    /// is, and one of the program by its kind: only the program knows its name.
+    pub(super) fn word(self) -> &'static str {
+        match self {
+            Name::Any => "?",
+            Name::Int => "Int",
+            Name::Float => "Float",
+            Name::Bool => "Bool",
+            Name::String => "String",
+            Name::Keyword => "Keyword",
+            Name::Unit => "Unit",
+            Name::Id => "Id",
+            Name::StrokeId => "StrokeId",
+            Name::ShowTime => "ShowTime",
+            Name::Duration => "Duration",
+            Name::Audio => "Audio",
+            Name::ToWrite { is_a_picture: true } => "WriteImage",
+            Name::ToWrite {
+                is_a_picture: false,
+            } => "WriteText",
+            Name::OscMessage => "OscMessage",
+            Name::Civil(of) => of.name(),
+            Name::Vector(of) => of.name(),
+            Name::Function => "Fn",
+            Name::List => "List",
+            Name::Pool => "Pool",
+            Name::Option => "Option",
+            Name::Result => "Result",
+            Name::Pair => "Pair",
+            Name::Map => "Map",
+            Name::Events => "Events",
+            Name::Retained => "Retained",
+            Name::Defined(_) => "a type of the program",
+            Name::Rigid(_) => "a type variable",
+            Name::Size(Dimensions::Three) => "the size of a Volume",
+            Name::Size(_) => "the size of a Texture",
+            Name::Place(Dimensions::Three) => "a place in a Volume",
+            Name::Place(_) => "a place in a Texture",
+            Name::Raster(of) => of.name(),
+            Name::Geometry(of) => of.name(),
+            Name::Camera => "Camera",
+            Name::StrokePoint => "StrokePoint",
+            Name::Layers(_) => "the rasters of a draw",
+            Name::SomeNumber => "a number",
+            Name::New => "another type",
+            Name::Unbuilt(name) => name,
+        }
+    }
+}
+
 /// A type with a name.
 #[derive(Clone, Copy)]
 struct Con {

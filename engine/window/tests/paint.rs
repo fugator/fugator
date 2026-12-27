@@ -54,6 +54,7 @@ fn drawn(
             effects: Vec::new(),
             picture: None,
             no_picture: None,
+            is_dark: false,
             given: None,
         },
         sees: of.as_ref().map(Picture::size),

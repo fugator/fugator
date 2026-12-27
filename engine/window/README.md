@@ -3,7 +3,7 @@
 The part of the engine that opens a window ([ADR-0153](../../docs/decisions/ADR-0153.md)), and the only one that
 depends on egui, egui-winit and winit ([ADR-0154](../../docs/decisions/ADR-0154.md)) and on egui_tiles
 ([ADR-0163](../../docs/decisions/ADR-0163.md)). It shows the picture of a program while it performs, and beside it the
-Controls and triggers with which one plays it and the graph of its text. Its rasters a GPU computes
+Controls, triggers and lists of cues with which one plays it and the graph of its text. Its rasters a GPU computes
 ([../gpu/](../gpu/README.md)), and its pictures, films and sounds [../media/](../media/README.md) reads and plays, whose
 crates nothing here uses. Painting comes after that; so far there is none.
 
@@ -20,7 +20,7 @@ src/sheet.rs        the graph of the program, laid on a sheet that one moves and
 src/areas.rs        its areas, and where one has put them
 src/kept.rs         what it still knows of them after a restart
 src/performer.rs    the program that performs, on a thread of its own
-src/keys.rs         what happens to a key, as a `Keyboard` hears it
+src/keys.rs         what happens to a key, as a `Keyboard` hears it, and how the desk calls it
 src/paint.rs        the piece between egui and wgpu
 src/light.rs        the light of a picture, made into the numbers of a screen by the GPU
 src/fonts.rs        the fonts, which are those of the computer
@@ -98,9 +98,16 @@ be saved (#757).
 **Whoever moves a Control** writes the line that `play` takes on standard input, such as `speed 1.5`, so with
 `--record evening.fuga` a performance can be computed again (ADR-0091); one that begins anew writes `evening-2.fuga`.
 A Control of `Float` or `Int` with a `:range` is a slider, without one a number to drag, a `Bool` is a box, and for
-every other type one types an expression and Enter. A number can be typed, too, and counts with Enter. A trigger is a
-button. Where the engine does not take a line, the fader goes back and the reason stands below. A Control shows where
-its fader stands, not what `show` sends on its way there under `:slew`.
+every other type one types an expression and Enter; above that field stands where a line or a cue took it last. A
+number can be typed, too, and counts with Enter. A trigger is a button, and so is each list of cues: `(Go l)` goes on in
+it. Where the engine does not take a line, the fader goes back and the reason stands below. A Control shows where its
+fader stands, also while a cue moves it, not what `show` sends on its way there under `:slew`.
+
+**A key** that the program names in its `Bindings` writes its line, such as `Desk (key :space)`, at once and not only with
+the next picture (CUE-41). It is called as browsers call it, in lower case, whatever Shift does to it, and one that is held
+counts once. The window then does nothing else with it: Escape is `Panic` where the program says so and does not leave the
+whole screen, which F11 always does. While one types a text or a number, a key is a letter of that. As long as `Panic` is
+on, the picture is black, and a line below says why (CUE-49).
 
 **The graph** is that of the text that performs, as `fugator graph` draws it (`../README.md`, "The graph of a program").
 Until one moves it, all of it is seen, or its upper part where the words would be too small else. The mouse drags the
@@ -159,7 +166,7 @@ and stays as it is until something is moved, as a later version may have written
 graph, the graph comes to the left of what it says.
 
 **F11** makes the picture fill the screen on which the window is, without the pointer, and F11 brings everything back to
-where it was; Escape does the latter too.
+where it was; Escape does the latter too, unless the program takes that key.
 
 **The keys of the window** are for the `Keyboard` of the program, if it has one (DEVICE-28 to DEVICE-31), and then do
 nothing else in the window: a space does not press the button that was used last. F11, and Escape while the picture fills
@@ -207,5 +214,5 @@ window can only be pasted there.
 ## Not there yet
 
 Changing the program in its graph, a field for the text, which becomes an area like the
-others, painting with mouse or pen, a window of its own for a projector or for an area on a second screen, and a cue
-list.
+others, painting with mouse or pen, a window of its own for a projector or for an area on a second screen, and a view
+of a list of cues that says which one is active.

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use fugator::Size;
 use fugator::command::{
-    Changed, Opened, Opens, Performance, Shown, Told, computes, in_short, perform_and_look,
+    Changed, Opened, Opens, Performance, Shown, Taken, Told, computes, in_short, perform_and_look,
 };
 use fugator::files::{Record, Watched};
 use fugator::keys::{Keyboard, Stroke};
@@ -76,7 +76,7 @@ pub struct Latest {
     /// Its number, counted from 1.
     pub number: usize,
     pub shown: Shown,
-    /// None where its value is no picture.
+    /// None where its value is no picture. While `Panic` is on it is the one that would be seen without.
     pub picture: Option<Picture>,
     /// How large the picture is that is to be seen with it: its own, or what the output for the picture shows without one.
     /// None where its value is to be seen.
@@ -281,8 +281,8 @@ impl Stage {
             changes: Some(&self.changes),
         };
         let taken = RefCell::new(None);
-        let mut keep = |_, picture| {
-            taken.replace(Some(picture));
+        let mut keep = |_, picture: Taken| {
+            taken.replace(Some(picture.given()));
             Ok(None)
         };
         let looked = RefCell::new(Arc::<Seen>::default());
@@ -301,6 +301,7 @@ impl Stage {
                     lateness += usize::from(late.is_some());
                     let picture = taken.take();
                     let mut wall = held(&self.wall);
+                    wall.is_put_out(shown.is_dark);
                     if let Some((output, picture)) = shown.given.as_ref().zip(picture.clone()) {
                         wall.takes(output, picture, Instant::now());
                     }

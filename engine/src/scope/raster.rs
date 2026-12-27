@@ -108,6 +108,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         let islands = self.out.outside.islands.iter();
         let sizes: Vec<usize> = islands.filter_map(|island| island.size).collect();
         for size in sizes {
+            let holes = (size..self.tree.end(size)).filter(|&node| self.is_a_hole(node));
+            let holes: Vec<usize> = holes.collect();
+            self.out.blank_fields.extend(holes);
             let mut of = size;
             while let Some("size-of" | "generate" | "fill") = self.tree.head(of)
                 && let Some(&first) = self.tree.children(of).get(1)
@@ -147,7 +150,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// that is no number, or a form other than one of a size.
     fn holds_a_finding_of_its_own(&self, size: usize) -> bool {
         (size..self.tree.end(size)).any(|node| match self.leaf(node) {
-            Some(text) => leaf::kind(text) == Kind::NoNumber || leaf::is_beyond_a_float(text),
+            Some(text) => leaf::kind(text) == Kind::NoNumber,
             None => {
                 let is_a_list = matches!(
                     &self.tree.nodes()[node].item,

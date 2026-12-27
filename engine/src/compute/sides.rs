@@ -110,23 +110,24 @@ impl Walk<'_, '_, '_> {
     /// At the end of a tick, before the cells take over what it wrote.
     pub(super) fn pools_stay_on_their_side(&self) -> Result<(), &'static str> {
         let has_place = |column: &Column| has_place_for_a_pool(&column.data);
-        for (place, new) in self.written.iter().filter(|(_, new)| has_place(new)) {
-            let Some(before) = self.cells.values.get(place) else {
+        for written in self.written.iter().filter(|of| has_place(&of.column)) {
+            let (place, new) = (written.place, &written.column);
+            let Some(before) = self.cells.values.get(&place) else {
                 continue;
             };
             let lanes = before.active.iter().zip(&*new.active).enumerate();
             let mut lanes = lanes.filter(|(_, (there, on))| **there && **on);
             let differs = |lane| is_on_the_other_side((&before.data, lane), (&new.data, lane));
-            if lanes.any(|(lane, _)| differs(lane)) && self.is_looked_back_at(*place) {
+            if lanes.any(|(lane, _)| differs(lane)) && self.is_looked_back_at(place) {
                 return Err(CHANGES_SIDES);
             }
         }
         for begun in &self.begun {
             let (place, lanes) = &begun.cell;
-            for (_, new) in self.written.iter().filter(|(of, _)| of == place) {
+            for written in self.written.iter().filter(|of| of.place == *place) {
                 let new = match lanes {
-                    None => Column::clone(new),
-                    Some(lanes) => new.over(lanes),
+                    None => Column::clone(&written.column),
+                    Some(lanes) => written.column.over(lanes),
                 };
                 let new = match begun.used {
                     Some(used) => self.behind_a_path(new, used, &begun.lanes)?.0,

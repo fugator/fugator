@@ -13,8 +13,9 @@ use super::kernel::fields_of;
 use super::lifted::one_of;
 use super::raster::AT_ONCE;
 use super::reading::{Corner, each_float, filtered};
+use super::stateful::delayed;
 use super::swap::{GPU_STATE, Lasting};
-use crate::check::NON_FINITE;
+use super::taken::{as_the_first, lies_never};
 use crate::column::{Column, Data, Extent, Identity, Lists, Piece, Raster};
 use crate::reading::{Edge, between, texel, under};
 use crate::scope::{Role, Target};
@@ -125,6 +126,19 @@ fn with_these(data: &Data, others: &[Option<Data>]) -> Data {
         None => (data, lane, 1),
     });
     Data::joined(&pieces.collect::<Vec<Piece<'_>>>())
+}
+
+/// The values that a `history` or a `delay` has kept (NATIVE-18); none for an operator that keeps only one.
+fn kept_values(of: Stateful, held: &Data) -> Option<&Lists> {
+    let kept = match of {
+        Stateful::History => held,
+        Stateful::Delay => &held.fields()[0],
+        _ => return None,
+    };
+    let Data::List(kept) = kept else {
+        unreachable!("they are kept as a list")
+    };
+    Some(kept)
 }
 
 impl Walk<'_, '_, '_> {
@@ -244,7 +258,7 @@ impl Walk<'_, '_, '_> {
             let held = (&held.data, lane);
             others[lane] = self.after_a_swap((*at, there), path, held, (lying, there), begun)?;
         }
-        held.data = with_these(&held.data, &others);
+        held.data = self.anew(with_these(&held.data, &others));
         Ok(())
     }
 
@@ -270,55 +284,47 @@ impl Walk<'_, '_, '_> {
                 lane,
                 how: How::Filtered,
             };
-            others[lane] = match &held {
+            others[lane] = match kept_values(of, &held) {
                 // Each value that it has kept goes on by itself.
-                Data::List(lists) if of == Stateful::History => {
-                    let values = self.each_after_a_swap((at, lane), lists, begun)?;
-                    Some(Data::List(values))
+                Some(kept) => {
+                    let (values, first, length) = kept.piece(lane);
+                    let anew = (first..first + length).map(|k| (values, k));
+                    let anew = anew.map(|of| self.after_a_swap((at, lane), "", of, of, begun));
+                    let anew: Vec<Option<Data>> = anew.collect::<Result<_, _>>()?;
+                    let pieces = anew.iter().enumerate().map(|(k, of)| match of {
+                        Some(of) => (of, 0, 1),
+                        None => (values, first + k, 1),
+                    });
+                    let values = Data::joined(&pieces.collect::<Vec<_>>());
+                    let values = Data::List(Lists::of_lengths([length], values));
+                    Some(match of {
+                        Stateful::Delay => {
+                            let ages = Data::joined(&[(&held.fields()[1], lane, 1)]);
+                            delayed([values, ages], 1)
+                        }
+                        _ => values,
+                    })
                 }
-                Data::Record(kept) if of == Stateful::Delay => {
-                    let [Data::List(values), ages] = held.fields() else {
-                        unreachable!("it keeps its values and their ages")
-                    };
-                    let values = self.each_after_a_swap((at, lane), values, begun)?;
-                    let ages = Data::joined(&[(ages, lane, 1)]);
-                    Some(Data::record(
-                        kept.names(),
-                        vec![Data::List(values), ages],
-                        1,
-                    ))
-                }
-                held => {
-                    let of = (held, lane);
+                None => {
+                    let of = (&held, lane);
                     self.after_a_swap((at, lane), "", of, of, begun)?
                 }
             };
         }
+        others.resize(self.cells.values[&at].active.len(), None);
+        let anew = self.anew(with_these(&held, &others));
         let cell = self.cells.values.get_mut(&at).expect("it holds one");
         let cell = Rc::make_mut(cell);
-        let lanes = cell.active.len();
-        others.resize(lanes, None);
-        cell.data = with_these(&held, &others);
+        cell.data = anew;
         Ok(())
     }
 
-    /// The values that an operator with state keeps in this lane, each in the size of what it is given.
-    fn each_after_a_swap(
-        &mut self,
-        (at, lane): (Key, usize),
-        lists: &Lists,
-        begun: Begun<'_>,
-    ) -> Result<Lists, &'static str> {
-        let (values, first, length) = lists.piece(lane);
-        let anew = (first..first + length).map(|k| (values, k));
-        let anew = anew.map(|of| self.after_a_swap((at, lane), "", of, of, begun));
-        let anew: Vec<Option<Data>> = anew.collect::<Result<_, _>>()?;
-        let pieces = anew.iter().enumerate().map(|(k, of)| match of {
-            Some(of) => (of, 0, 1),
-            None => (values, first + k, 1),
-        });
-        let values = Data::joined(&pieces.collect::<Vec<_>>());
-        Ok(Lists::of_lengths([length], values))
+    /// What was in a cell and has another size now, as a new cell takes it.
+    fn anew(&self, data: Data) -> Data {
+        match self.is_guarded {
+            true => as_the_first(data),
+            false => data,
+        }
     }
 
     /// The same for an `added` or a `removed` that compares these elements with those of now.
@@ -425,8 +431,7 @@ impl Walk<'_, '_, '_> {
         }
     }
 
-    /// The raster in this size: each texel reads the old one at its place `p.uv` with `:clamp`, a `Float` with the
-    /// filter if it is `Filtered`, and anything else the texel that lies there (RASTER-58, RASTER-71).
+    /// The raster in this size.
     fn converted(
         &mut self,
         raster: &Raster,
@@ -436,36 +441,57 @@ impl Walk<'_, '_, '_> {
         self.count(size)?;
         let old = raster.texels();
         old.bring()?;
-        let count = size.texels() as usize;
-        self.more_texels(old.size(), count)?;
-        let sides = size.sides();
-        let mut parts = Vec::new();
-        for first in (0..count).step_by(AT_ONCE) {
-            let part = first..count.min(first + AT_ONCE);
-            let (mut at, mut corners) = (Vec::new(), Vec::new());
-            for mut k in part.clone() {
-                let (mut nearest, mut corner) = ([0; 3], Corner::default());
-                for (d, &side) in sides.iter().enumerate() {
-                    let u = middle((k % side as usize) as u32, side);
-                    k /= side as usize;
-                    nearest[d] = under(u, raster.size.sides()[d]).ok_or(NON_FINITE)?;
-                    (corner.0[d], corner.1[d]) =
-                        between(u, raster.size.sides()[d]).ok_or(NON_FINITE)?;
-                }
-                at.push(texel(nearest, raster.size.sides(), Edge::Clamp));
-                corners.push(corner);
-            }
-            let texels = vec![old; part.len()];
-            parts.push(match how {
-                How::Filtered => {
-                    let mixed = |lane: usize, texels: &[f32]| {
-                        filtered(raster, texels, corners[lane], Edge::Clamp)
-                    };
-                    each_float(&texels, &at, &mixed)
-                }
-                _ => Data::texels_at(&texels, &at),
-            });
-        }
-        Raster::held(size, one_of(parts)).ok_or(NON_FINITE)
+        self.more_texels(old.size(), size.texels() as usize)?;
+        Ok(in_a_cell(raster, size, how))
     }
+}
+
+/// The raster of a cell in this size. A part that was never finite there is no number, and what is mixed with it was
+/// not finite either.
+fn in_a_cell(raster: &Raster, size: Extent, how: How) -> Raster {
+    let anew = convert(raster, size, how);
+    match lies_never(raster.texels()) {
+        true => Raster::new(size, Rc::new(as_the_first(anew.texels().clone()))),
+        false => anew,
+    }
+}
+
+/// The raster in this size as a `prev` reads it (RASTER-58).
+pub(super) fn in_size(raster: &Raster, size: Extent) -> Raster {
+    in_a_cell(raster, size, How::Filtered)
+}
+
+/// The raster in this size: each texel reads the old one at its place `p.uv` with `:clamp`, a `Float` with the
+/// filter if it is `Filtered`, and anything else the texel that lies there (RASTER-58, RASTER-71).
+fn convert(raster: &Raster, size: Extent, how: How) -> Raster {
+    let old = raster.texels();
+    let count = size.texels() as usize;
+    let sides = size.sides();
+    let mut parts = Vec::new();
+    for first in (0..count).step_by(AT_ONCE) {
+        let part = first..count.min(first + AT_ONCE);
+        let (mut at, mut corners) = (Vec::new(), Vec::new());
+        for mut k in part.clone() {
+            let (mut nearest, mut corner) = ([0; 3], Corner::default());
+            for (d, &side) in sides.iter().enumerate() {
+                let u = middle((k % side as usize) as u32, side);
+                k /= side as usize;
+                nearest[d] = under(u, raster.size.sides()[d]);
+                (corner.0[d], corner.1[d]) = between(u, raster.size.sides()[d]);
+            }
+            at.push(texel(nearest, raster.size.sides(), Edge::Clamp));
+            corners.push(corner);
+        }
+        let texels = vec![old; part.len()];
+        parts.push(match how {
+            How::Filtered => {
+                let mixed = |lane: usize, texels: &[f32]| {
+                    filtered(raster, texels, corners[lane], Edge::Clamp)
+                };
+                each_float(&texels, &at, &mixed)
+            }
+            _ => Data::texels_at(&texels, &at),
+        });
+    }
+    Raster::held(size, one_of(parts))
 }

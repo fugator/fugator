@@ -24,6 +24,8 @@ pub struct Picture {
 
 /// Why a value is no picture that is no raster, which the value shows by itself.
 pub(crate) const NO_RASTER: &str = "the value is no raster";
+/// The same where there is no value, as the program has none or it is lacking in this tick.
+pub(crate) const NO_VALUE: &str = "the program has no value";
 
 impl Picture {
     /// The picture that a value is, which stays as it is. [`Picture::try_from`] copies nothing.
@@ -232,6 +234,9 @@ pub fn begins() -> [f32; 255] {
     })
 }
 
+/// What stands for a colour that is not finite.
+const BLACK: [u8; 4] = [0, 0, 0, 255];
+
 /// The grey of sRGB for this much light; what is no finite number is black.
 fn grey(light: f32) -> u8 {
     curved(f64::from(light))
@@ -261,8 +266,12 @@ fn colours(channels: Vec<Texels>) -> Option<Vec<Vec<f32>>> {
     }
 }
 
-/// The four numbers of a colour: its light as it is without its opacity, and that as a share of 255.
+/// The four numbers of a colour: its light as it is without its opacity, and that as a share of 255. One that is not finite
+/// is black, as on a screen (FILE-92).
 fn colour(channels: [f32; 4]) -> [u8; 4] {
+    if !channels.iter().all(|of| of.is_finite()) {
+        return BLACK;
+    }
     let [red, green, blue, opacity] = channels.map(f64::from);
     let opacity = opacity.clamp(0.0, 1.0);
     let light = |channel: f64| match opacity > 0.0 {
@@ -281,7 +290,7 @@ fn on_screen(channels: [f32; 4]) -> [u8; 4] {
             let [red, green, blue, _] = channels.map(grey);
             [red, green, blue, 255]
         }
-        false => [0, 0, 0, 255],
+        false => BLACK,
     }
 }
 
@@ -406,6 +415,14 @@ mod tests {
         assert_eq!(colour([0.0; 4]), [0; 4]);
         assert_eq!(colour([0.5, -1.0, 2.0, 3.0]), [188, 0, 255, 255]);
         assert_eq!(colour([0.5, 0.5, 0.5, -1.0]), [0; 4]);
+        // FILE-92, DEVICE-97: it is what a screen shows.
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            for channel in 0..4 {
+                let mut channels = [0.5; 4];
+                channels[channel] = bad;
+                assert_eq!(colour(channels), on_screen(channels));
+            }
+        }
         let places = Texels::Vector(vec![Texels::Float(vec![0.5]); 3]);
         assert!(Picture::of(&raster(&[1, 1], places)).is_err());
         let numbers = Texels::Vector(vec![Texels::Int(vec![1]); 4]);

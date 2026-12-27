@@ -288,9 +288,12 @@ impl Checker<'_, '_> {
         self.functions_elsewhere();
         self.no_function_is_sent();
         self.sounds();
+        self.of_the_desk();
     }
 
     fn what_counts(&self) -> Counts {
+        let mut there = self.there.clone();
+        there.sort_unstable();
         let instances = self.instances().into_iter().filter(|&(id, _)| {
             let (Role::Call { defop, .. } | Role::Bare { defop, .. }) = self.scoped.roles[id]
             else {
@@ -302,7 +305,7 @@ impl Checker<'_, '_> {
         });
         Counts {
             found: self.found.iter().copied().collect(),
-            there: self.there.clone(),
+            there,
             open: self.open,
             units: self.each_of_units(),
             floats: self.floats(),
@@ -624,6 +627,7 @@ impl Checker<'_, '_> {
         let blanks = self.scoped.blanks.iter().copied();
         let open_blanks = blanks.filter(|&k| self.types.is_any(self.typ(k)));
         let open_blanks = open_blanks.collect();
+        let hanging = self.hanging();
         Checked {
             findings,
             unstated: self.unstated,
@@ -669,6 +673,7 @@ impl Checker<'_, '_> {
             meant: self.meant.clone(),
             open_numbers,
             seen: None,
+            hanging,
         }
     }
 }

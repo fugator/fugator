@@ -4,7 +4,19 @@ title: "PRD"
 ---
 # Fugator: Anforderungen an das Produkt
 
-Wozu es Fugator gibt, für wen, und woran es gemessen wird. Geschrieben aus Blueprint v4 (`brainstorming/blueprint-v4.md`), Abschnitt 1 "Zweck und Leitentscheidungen" und Abschnitt 15 "MVP, Spikes und Roadmap", dazu seinen Abschnitten 7, 8 und 14; aus Spezifikation v0.2 (`brainstorming/spec-v0.2.md`), "Zweck und Leitprinzipien" und "Betrieb, Rollen, Inhalte und Sicherheit"; aus `brainstorming/nd-abschluss.md` und `brainstorming/ne-abschluss.md`; und aus Johannes' Antworten auf Karten vom 15. und 16.12.2026. Seit dem 22.12.2026 steht Fuga als allgemeine Sprache vorn ([[ADR-0120]]). In Klammern steht, woher ein Satz kommt. Entscheidungen stehen unter `decisions/`, Regeln unter `spec/`.
+Wozu es Fugator gibt, für wen, und woran es gemessen wird. Geschrieben aus Blueprint v4 (`brainstorming/blueprint-v4.md`), Abschnitt 1 "Zweck und Leitentscheidungen" und Abschnitt 15 "MVP, Spikes und Roadmap", dazu seinen Abschnitten 7, 8 und 14; aus Spezifikation v0.2 (`brainstorming/spec-v0.2.md`), "Zweck und Leitprinzipien" und "Betrieb, Rollen, Inhalte und Sicherheit"; aus `brainstorming/nd-abschluss.md` und `brainstorming/ne-abschluss.md`; und aus Johannes' Antworten auf Karten vom 15. und 16.12.2026. Seit dem 22.12.2026 steht Fuga als allgemeine Sprache vorn ([[ADR-0120]]). Die ersten beiden Absätze des Leitbilds kommen aus Johannes' Nachricht im Projekt-Chat vom 26.12.2026. In Klammern steht, woher ein Satz kommt. Entscheidungen stehen unter `decisions/`, Regeln unter `spec/`.
+
+## Leitbild
+
+Fuga und seine UIs sind ein Werkzeugkasten für so ziemlich alle möglichen Medieninstallationen: von Projection Painting live mit Orchester über Dauerinstallationen, interaktive Installationen und Touchtables bis hin zu Spielen. Fugator ist ein "Artist Tool", um den perfekten Workflow für das jeweilige Szenario zu finden.
+
+Man baut sich damit eine Art Workflow. Manchmal ist die Timeline eher so etwas wie ein Log, manchmal plant man die gesamte Show darin. Dazu kommen Cue-System, Presets und State Machine, und alles lässt sich in funktionaler Manier beliebig miteinander kombinieren. Ein LLM kann dabei helfen, den passenden Workflow zu finden und Fehler zu suchen, oder sogar selbst ganze Shows entwickeln.
+
+So hat Johannes es am 26.12.2026 um 21:42:35 UTC im Projekt-Chat beschrieben, hier fast in seinen Worten, nur umgestellt.
+
+Das Leitbild sagt, wohin es geht, nicht was heute schon gilt. Was Fuga und Fugator sind, steht unter "Zweck", was sich womit kombinieren lässt, in den Regeln unter `spec/`, und was zuerst gebaut wird, unter "Zuschnitt des MVP".
+
+Beim Entwerfen hilft eine Frage, ein Vorschlag von Claude aus demselben Gespräch und keine Regel: Lässt sich ein neuer Baustein frei mit allen anderen kombinieren?
 
 ## Zweck
 

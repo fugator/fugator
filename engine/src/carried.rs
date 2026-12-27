@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use crate::identity::bits;
 use crate::library::{ERR, Generic, OK, Vector};
 use crate::port::TYPE_AT_A_PORT;
 use crate::scope::{Declared, Defined, Dimensions, Parts};
@@ -153,9 +154,7 @@ impl Declared {
         };
         Some(match (self, other) {
             (Declared::Untyped, of) | (of, Declared::Untyped) => of.clone(),
-            (Declared::List(a), Declared::List(b)) => {
-                Declared::List(Rc::new(a.together_with(b)?))
-            }
+            (Declared::List(a), Declared::List(b)) => Declared::List(Rc::new(a.together_with(b)?)),
             (Declared::Option(a), Declared::Option(b)) => {
                 Declared::Option(Rc::new(a.together_with(b)?))
             }
@@ -235,9 +234,12 @@ impl Declared {
                 let Parts::Record(of) = parts else {
                     return false;
                 };
-                let mut each = of.iter().zip(fields);
+                let mut each = of.iter().zip(&names.parts).zip(fields);
                 names.name == *name
-                    && each.all(|(of, (_, value))| of.has_the_value(value, types, at_a_port))
+                    && of.len() == fields.len()
+                    && each.all(|((of, part), (field, value))| {
+                        part == field && of.has_the_value(value, types, at_a_port)
+                    })
             }
             (Declared::Named(k), Value::Case { name, payload }) => {
                 let Defined { names, parts, .. } = &types[*k];
@@ -247,7 +249,8 @@ impl Declared {
                 let case = names.parts.iter().position(|case| case == name);
                 case.is_some_and(|case| {
                     let mut each = cases[case].iter().zip(payload);
-                    each.all(|(of, value)| of.has_the_value(value, types, at_a_port))
+                    cases[case].len() == payload.len()
+                        && each.all(|(of, value)| of.has_the_value(value, types, at_a_port))
                 })
             }
             _ => false,
@@ -259,7 +262,7 @@ impl Declared {
 /// from which messages they come.
 pub(crate) fn same(a: &Value, b: &Value) -> bool {
     match (a, b) {
-        (Value::Float(a), Value::Float(b)) => a.to_bits() == b.to_bits(),
+        (Value::Float(a), Value::Float(b)) => bits(*a) == bits(*b),
         (Value::List(a), Value::List(b))
         | (Value::Vector(a), Value::Vector(b))
         | (Value::Curve(a), Value::Curve(b))
@@ -303,7 +306,7 @@ pub(crate) fn same(a: &Value, b: &Value) -> bool {
                 _ => a == b,
             };
             (&a.name, a.time) == (&b.name, b.time)
-                && a.factor.to_bits() == b.factor.to_bits()
+                && bits(a.factor) == bits(b.factor)
                 && all(&a.call, &b.call, is_one)
         }),
         (
@@ -368,7 +371,7 @@ fn same_part((name, a): &(String, Value), (other, b): &(String, Value)) -> bool 
 
 fn same_texels(a: &Texels, b: &Texels) -> bool {
     match (a, b) {
-        (Texels::Float(a), Texels::Float(b)) => all(a, b, |a, b| a.to_bits() == b.to_bits()),
+        (Texels::Float(a), Texels::Float(b)) => all(a, b, |a, b| bits(*a) == bits(*b)),
         (Texels::Vector(a), Texels::Vector(b)) => all(a, b, same_texels),
         (Texels::Others(a), Texels::Others(b)) => all(a, b, same),
         _ => a == b,

@@ -6,10 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use fugator::command::{Rehearsal, in_short, rehearse};
+use fugator::command::{Rehearsal, Taken, in_short, rehearse};
 use fugator::json::Json;
 use fugator::mcp::{Apart, Server};
-use fugator::picture::Picture;
 use fugator::project::{File, Project};
 use fugator::{Recording, Size};
 
@@ -125,6 +124,7 @@ fn run_answers_as_the_command_does() {
         "(sequence)",
         "(not 1)",
         "(send 1 -> a)",
+        "(+ 1 _)",
     ] {
         let file = File {
             name: "program".to_string(),
@@ -133,13 +133,13 @@ fn run_answers_as_the_command_does() {
         let project = Project::new(file, Vec::new()).unwrap();
         for wanted in [None, Some(vec![]), Some(vec![2, 5, 9]), Some(vec![1])] {
             let mut pictures = Vec::new();
-            let mut keep = |number: usize, picture: Picture| {
+            let mut keep = |number: usize, picture: Taken| {
                 let is_wanted = match &wanted {
                     Some(wanted) => wanted.contains(&(number as i64)),
                     None => number == 5,
                 };
                 Ok(is_wanted.then(|| {
-                    pictures.push(picture.png());
+                    pictures.push(picture.seen().png());
                     format!("image {}", pictures.len())
                 }))
             };
@@ -158,9 +158,12 @@ fn run_answers_as_the_command_does() {
             arguments.extend(numbers.map(|of| ("pictures", of)));
             let (data, images) = given(&mut server, "run", Json::object(arguments));
             let whole = answer.json();
-            for name in ["findings", "stops", "where"] {
+            for name in ["findings", "unfinished", "stops", "where"] {
                 assert_eq!(data.get(name), whole.get(name), "{program}");
             }
+            // What a program with a hole lacks stands beside its ticks (HOLE-02), and at no other one.
+            let is_unfinished = data.get("unfinished").is_some();
+            assert_eq!(is_unfinished, program.contains('_'), "{program}");
             let ticks = each_tick(&data);
             let of_the_command = whole.get("ticks").and_then(Json::items).unwrap();
             assert_eq!(ticks.len(), of_the_command.len(), "{program}");
@@ -352,7 +355,7 @@ fn a_picture_belongs_to_its_tick() {
 #[test]
 fn a_program_that_ends_by_itself_says_why() {
     let mut server = Server::default();
-    let later = "(let [n (+ (prev n 0) 1)] (sqrt (- 2.0 (float n))))";
+    let later = "(let [n (+ (prev n 0) 1)] (count (flatten [(range (if (< n 3) 1 2000000000))])))";
     for (program, name) in [("(", "findings"), ("(Pen)", "stops"), (later, "stops")] {
         let play = Json::object([("program", text(program))]);
         let mut data = given(&mut server, "play", play).0;

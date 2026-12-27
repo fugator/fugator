@@ -107,6 +107,8 @@ pub(crate) struct Roots<'v> {
     /// The `defisland`, whose inputs its body sees; none for `main`.
     pub(crate) head: Option<usize>,
     pub(crate) body: &'v [usize],
+    /// Its cells take no number that is not finite: it is without `:nan-guard false` (ISLAND-43).
+    pub(crate) is_guarded: bool,
 }
 
 /// The two versions, the old one first.
@@ -439,7 +441,9 @@ pub(crate) fn define_the_same(sides: [Side<'_>; 2], of: &Declared) -> Result<boo
     };
     let [old, new] = [(OLD, &was), (NEW, &is)].map(|(side, named)| {
         let Side { tree, modules, .. } = sides[side];
-        sides[side].scoped.spelled(tree, modules, String::new(), named)
+        sides[side]
+            .scoped
+            .spelled(tree, modules, String::new(), named)
     });
     old.is(&new)
 }
@@ -476,6 +480,11 @@ pub(crate) fn carried(
             return Err(FAULT);
         }
     }
+    let mut cells = swap.to;
+    let [was, is] = roots.map(|of| of.is_guarded);
+    if !was || !from.partly.is_empty() {
+        cells.go_on(sides[NEW].scoped, is && !was);
+    }
     let mut lost = swap.lost;
     if lost == Firm::No && sides[OLD].looks_back_at_a_hole() {
         // The model takes that for state against HOLE-04, and so it may see a loss.
@@ -486,7 +495,7 @@ pub(crate) fn carried(
         lost = as_with_a_cell.lost.min(Firm::Disputed);
     }
     Ok(Carried {
-        cells: swap.to,
+        cells,
         lost,
         untold: swap.untold.then_some(GPU_STATE),
     })

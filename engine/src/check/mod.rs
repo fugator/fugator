@@ -25,6 +25,8 @@
 //!   [`gpu`] and [`sizes`]: what is wrong there, and with a raster;
 //! - [`failing`]: what can fail, and the hints on it (`88-failure`); [`loose`]: the rasters whose sizes only the run
 //!   tells;
+//! - [`listed`]: what is unfinished in a program, as `check` lists it;
+//! - [`hanging`]: whether something that goes out hangs on that;
 //! - [`unfinished`]: what a hole leaves without a value beyond its own place (`88-failure`);
 //! - [`swap`]: the types that a swap compares (`69-swap`);
 //! - [`types`]: the types themselves, and how two become one;
@@ -46,6 +48,7 @@
 
 mod civil;
 mod collections;
+mod desk;
 mod draw;
 mod each;
 mod elements;
@@ -54,8 +57,10 @@ mod following;
 mod function;
 mod generic;
 mod gpu;
+mod hanging;
 mod holes;
 mod interface;
+mod listed;
 mod loose;
 mod matching;
 mod medium;
@@ -71,6 +76,7 @@ mod sequence;
 mod signs;
 mod sizes;
 mod sources;
+mod starts;
 mod state;
 mod stateful;
 mod states;
@@ -108,13 +114,16 @@ use waiting::{FoundIn, Later, Waiting};
 pub(crate) use ways::{Counted, Ways};
 
 pub(crate) use each::DOMAINS;
+pub(crate) use listed::unfinished;
 pub(crate) use result::{FromOutside, check, takes_from_main};
 pub(crate) use signs::own_calls;
 pub(crate) use sizes::shown_behind;
 pub(crate) use swap::{LiesThere, Written};
 pub(crate) use types::LARGE_TYPES;
 
-pub(crate) use crate::part::NON_FINITE;
+/// The reason to stop where a device would have to compute with a number that is not finite (`98-finite`), which none does
+/// yet (#657), and where such a number is what a lamp falls back to (#895).
+pub(crate) const NON_FINITE: &str = "non-finite";
 
 /// The box of the model where no decided text gives a type (`20-expressions`).
 const SIGNATURES: &str = "signatures";
@@ -160,6 +169,8 @@ pub(crate) struct Checked {
     pub(crate) open_numbers: HashSet<usize>,
     /// The types of the values as far as the rules say them, where the engine knows more.
     pub(crate) seen: Option<HashMap<usize, Written>>,
+    /// The first unfinished thing on which something hangs that the program gives to the outside (MATCH-08).
+    pub(crate) hanging: Option<usize>,
 }
 
 /// What a `changed?` or a `debounce` compares, where a value on the GPU can lie in it.
@@ -507,6 +518,8 @@ struct Checker<'t, 'a> {
     zone_reads: ZoneReads,
     /// The types of the names of which a use was wrong: it might have fixed what they leave open.
     spoiled: Vec<Type>,
+    /// What is unfinished, where this is a look for the list of it.
+    listed: Option<listed::Listed>,
     unstated: Option<&'static str>,
     open: Option<&'static str>,
     place: Option<(&'static str, usize)>,
@@ -619,6 +632,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             unmet: Unmet::default(),
             zone_reads: ZoneReads::new(),
             spoiled: Vec::new(),
+            listed: None,
             unstated: scoped.unstated,
             open: scoped.open,
             place: None,
@@ -652,6 +666,9 @@ impl<'t, 'a> Checker<'t, 'a> {
             };
             checker = checker.next_round(Some(Rc::new(open)));
         }
+        if checker.listed.is_some() {
+            return checker;
+        }
         if checker.alone.is_none() {
             checker.at_last();
         }
@@ -667,6 +684,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             felt: self.felt,
             alone: self.alone,
             open_outputs: open.or(self.open_outputs),
+            listed: self.listed.map(|_| listed::Listed::default()),
             ..Checker::new(self.tree, self.scoped, self.known, types, starts)
         };
         next.round();
@@ -684,6 +702,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.states_without_a_way();
         self.events_in_states();
         let is_wrong = !self.found.is_empty();
+        self.endless_starts();
         for &value in self.tree.values() {
             if self.types.has_function(self.typ(value)) {
                 self.report("E-FUNKTION-02", self.line(value));
@@ -758,6 +777,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             return self.settle();
         }
         self.walk_outside();
+        self.walk_desk();
         let main = self.scoped.main(self.tree);
         self.walk_these(main.iter().copied());
         self.body(&main);
@@ -1716,7 +1736,11 @@ impl<'t, 'a> Checker<'t, 'a> {
         let under = self.scoped.under_unknown.iter().chain(&self.unseen);
         let mut holes: Vec<Type> = under.map(|&k| self.own[k].unwrap_or(ANY)).collect();
         holes.extend(&self.holes);
-        let under = self.under_with_the_missed(holes);
+        let under = match self.listed {
+            // There nothing is left to an expression that is still to come.
+            Some(_) => Vec::new(),
+            None => self.under_with_the_missed(holes),
+        };
         let unplaced = self.unplaced.iter().filter_map(|&k| self.of[k]);
         let free: Vec<Type> = under.iter().copied().chain(unplaced).collect();
         self.whatever_there(&free);
@@ -1742,9 +1766,6 @@ impl<'t, 'a> Checker<'t, 'a> {
         for (&(id, of), number) in literals.iter().zip(numbers) {
             let text = self.tree.leaf(id).expect("a literal is a leaf");
             match self.types.now(of) {
-                FLOAT if !text.parse::<f32>().is_ok_and(f32::is_finite) => {
-                    self.leave_open_at(id, NON_FINITE); // NUM-10
-                }
                 INT if text.parse::<i32>().is_err() => {
                     self.report("E-TYP-09", self.line(id)); // NUM-19
                 }

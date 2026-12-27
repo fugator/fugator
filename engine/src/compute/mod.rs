@@ -118,6 +118,7 @@ mod states;
 mod stored;
 mod strokes;
 mod swap;
+mod taken;
 mod target;
 mod text;
 mod time;
@@ -128,10 +129,10 @@ mod vertex;
 
 use std::cell::{Cell, RefCell};
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
-use crate::check::{LARGE_TYPES, NON_FINITE, Typed};
+use crate::check::{LARGE_TYPES, Typed};
 use crate::column::{Column, Data, Mask, Pools};
 use crate::effect::Goal;
 use crate::half::in_format;
@@ -160,11 +161,12 @@ use raster::Generated;
 use reading::{Aggregates, on_the_gpu};
 use sequence::Lasting;
 use stands::{Next, Opens};
+use taken::{has_never, lies_never, taken};
 
 pub(crate) use cells::Cells;
-pub(crate) use swap::{
-    Firm, Roots, Side, carried, define_the_same, ended, is_one_open, same_type,
-};
+pub(crate) use mixing::{ToMix, mixed_alone};
+pub(crate) use swap::{Firm, Roots, Side, carried, define_the_same, ended, is_one_open, same_type};
+pub(crate) use taken::a_start_of;
 pub use trace::Traced;
 
 /// Of how many plain values a value may be made before the engine stops: records that hold a value
@@ -234,6 +236,14 @@ impl Todo {
     }
 }
 
+/// What a tick writes to a cell.
+struct Written {
+    place: Key,
+    column: Rc<Column>,
+    /// The cell holds just this: whoever wrote it down has looked which numbers are finite.
+    is_taken: bool,
+}
+
 /// The walk over one tick, and what it has found out so far.
 struct Walk<'t, 'a, 'r> {
     tree: &'t Tree<'a>,
@@ -248,8 +258,13 @@ struct Walk<'t, 'a, 'r> {
     places: usize,
     /// How many parts of values it has made and compared.
     parts: usize,
+    /// Whether its cells keep what they hold where a number is not finite: without `:nan-guard false` (ISLAND-43).
+    is_guarded: bool,
     /// What the cells hold once the tick has ended.
-    written: Vec<(Key, Rc<Column>)>,
+    written: Vec<Written>,
+    /// The expressions whose names have not shown what these gave alone, but also what their cells hold (FINITE-16):
+    /// they do not stand.
+    strays: BTreeSet<Key>,
     /// The `prev`s that gave a start value with a pool in it.
     begun: Vec<sides::Begun>,
     /// What each `readback` holds then.
@@ -354,62 +369,7 @@ pub(crate) fn tick(
     cells: &mut Cells,
     turn: &mut Turn<'_>,
 ) -> Result<Given, &'static str> {
-    let lets_stand = match &turn.by {
-        By::Cpu(blocks) => blocks.stands,
-        By::Device(_) => true,
-    };
-    cells.known.resize(tree.nodes().len(), Known::Nothing);
-    let mut frames = std::mem::take(&mut cells.frames);
-    frames.begin(tree.nodes().len());
-    let mut walk = Walk {
-        tree,
-        scoped,
-        typed,
-        cells,
-        turn,
-        frames,
-        places: 0,
-        parts: 0,
-        written: Vec::new(),
-        begun: Vec::new(),
-        read_back: Vec::new(),
-        stateless: 0,
-        runs: BTreeMap::new(),
-        taken: BTreeMap::new(),
-        shares: BTreeMap::new(),
-        entering: BTreeMap::new(),
-        since: BTreeMap::new(),
-        lengths: BTreeMap::new(),
-        applied: BTreeMap::new(),
-        outlived: BTreeMap::new(),
-        loops: BTreeMap::new(),
-        generated: BTreeMap::new(),
-        lasting: BTreeMap::new(),
-        drawn: BTreeMap::new(),
-        read: BTreeMap::new(),
-        acts: Vec::new(),
-        sent: 0,
-        steps: 0,
-        elements: 0,
-        on_the_device: 0,
-        in_blocks: blocks::MOST_STEPS,
-        of_elements: blocks::MOST_STEPS,
-        to_look_at: Cell::new(usize::MAX),
-        without_a_kernel: BTreeMap::new(),
-        texels: Cell::new(0),
-        aggregates: RefCell::default(),
-        strangers: RefCell::default(),
-        makers: RefCell::default(),
-        lost: BTreeMap::new(),
-        lacks_any: false,
-        reaches_the_limit: false,
-        failed: None,
-        left_open: Vec::new(),
-        lets_stand,
-        opens: Opens::default(),
-        looks: 0,
-        numbers: Vec::new(),
-    };
+    let mut walk = Walk::new(tree, scoped, typed, cells, turn);
     walk.no_events_from_before()?;
     walk.walk(roots)?;
     let is_an_island = matches!(walk.turn.owner, Owner::Island(_));
@@ -437,9 +397,9 @@ pub(crate) fn tick(
         }))
     });
     let value = value.transpose()?;
-    let effects = effect::in_order(std::mem::take(&mut walk.acts));
+    let effects = walk.leaving()?;
     walk.pools_stay_on_their_side()?;
-    walk.end();
+    walk.end()?;
     Ok((value, effects))
 }
 
@@ -457,13 +417,125 @@ pub(crate) fn alone(
     Ok(value.expect("it has one expression"))
 }
 
+/// The value of an expression or what it lacks, or the reason to stop at it.
+pub(crate) type Alone = Result<Result<Value, Lack>, &'static str>;
+
+/// The values of expressions of the top level that read nothing, have no state and do not act, as those are that
+/// the host computes for the desk (CUE-12).
+pub(crate) fn each_alone(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    typed: &Typed,
+    nodes: &[usize],
+) -> Result<Vec<Alone>, &'static str> {
+    let post = &mut Post::new(tree, scoped, 0)?;
+    let (mut cells, mut turn) = (Cells::default(), Turn::of_show(post));
+    let mut walk = Walk::new(tree, scoped, typed, &mut cells, &mut turn);
+    // One tick has a place for each expression of the program, so all of them share one.
+    let mut values = Vec::new();
+    for &node in nodes {
+        match walk.walk(&[node]) {
+            Ok(()) => values.push(Some(match walk.lack((TOP, node), 0) {
+                Some(lack) => Err(lack),
+                None => Ok(walk.computed((TOP, node)).value(0)),
+            })),
+            Err(_) => break,
+        }
+    }
+    values.resize(nodes.len(), None);
+    let values = values.into_iter().zip(nodes);
+    let values = values.map(|(value, &node)| match value {
+        Some(value) => Ok(value),
+        // What stops the engine there may be only that all of them together are too much for a tick.
+        None => alone(tree, scoped, typed, node, post),
+    });
+    Ok(values.collect())
+}
+
+impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
+    /// The walk over a tick in which nothing is computed yet.
+    fn new(
+        tree: &'t Tree<'a>,
+        scoped: &'t Scoped,
+        typed: &'t Typed,
+        cells: &'t mut Cells,
+        turn: &'t mut Turn<'r>,
+    ) -> Walk<'t, 'a, 'r> {
+        let lets_stand = match &turn.by {
+            By::Cpu(blocks) => blocks.stands,
+            By::Device(_) => true,
+        };
+        let is_guarded = match turn.owner {
+            Owner::Island(island) => !scoped.outside.islands[island].takes_everything(tree),
+            _ => true,
+        };
+        cells.known.resize(tree.nodes().len(), Known::Nothing);
+        let mut frames = std::mem::take(&mut cells.frames);
+        frames.begin(tree.nodes().len());
+        Walk {
+            tree,
+            scoped,
+            typed,
+            cells,
+            turn,
+            frames,
+            places: 0,
+            parts: 0,
+            is_guarded,
+            written: Vec::new(),
+            strays: BTreeSet::new(),
+            begun: Vec::new(),
+            read_back: Vec::new(),
+            stateless: 0,
+            runs: BTreeMap::new(),
+            taken: BTreeMap::new(),
+            shares: BTreeMap::new(),
+            entering: BTreeMap::new(),
+            since: BTreeMap::new(),
+            lengths: BTreeMap::new(),
+            applied: BTreeMap::new(),
+            outlived: BTreeMap::new(),
+            loops: BTreeMap::new(),
+            generated: BTreeMap::new(),
+            lasting: BTreeMap::new(),
+            drawn: BTreeMap::new(),
+            read: BTreeMap::new(),
+            acts: Vec::new(),
+            sent: 0,
+            steps: 0,
+            elements: 0,
+            on_the_device: 0,
+            in_blocks: blocks::MOST_STEPS,
+            of_elements: blocks::MOST_STEPS,
+            to_look_at: Cell::new(usize::MAX),
+            without_a_kernel: BTreeMap::new(),
+            texels: Cell::new(0),
+            aggregates: RefCell::default(),
+            strangers: RefCell::default(),
+            makers: RefCell::default(),
+            lost: BTreeMap::new(),
+            lacks_any: false,
+            reaches_the_limit: false,
+            failed: None,
+            left_open: Vec::new(),
+            lets_stand,
+            opens: Opens::default(),
+            looks: 0,
+            numbers: Vec::new(),
+        }
+    }
+}
+
 impl<'t> Walk<'t, '_, '_> {
     /// Computes these expressions of the top level, in their order, and all they need.
     fn walk(&mut self, roots: &[usize]) -> Result<(), &'static str> {
-        // What is still to compute, the next on top; each needs what is put above it.
-        let roots = Task::each(TOP, roots.iter().rev().copied(), &[true].into());
+        self.compute_these(Task::each(TOP, roots.iter().rev().copied(), &[true].into()))
+    }
+
+    /// Computes what is still to compute, the next on top; each needs what is put above it.
+    fn compute_these(&mut self, first: Vec<Task>) -> Result<(), &'static str> {
         let mut todo: Vec<Todo> = Vec::new();
-        todo.extend(roots.into_iter().map(|task| Todo::new(task, 0, 0)));
+        todo.extend(first.into_iter().map(|task| Todo::new(task, 0, 0)));
         let mut needs = Vec::new();
         while let Some(next) = todo.last_mut() {
             let (at, by, mut part_of) = (next.task.at, next.by, next.part_of);
@@ -567,6 +639,7 @@ impl<'t> Walk<'t, '_, '_> {
                 match self.compute_formula(at, &formula, &active)? {
                     Some(column) => {
                         self.weigh(at, &column)?;
+                        let column = self.shows(at, column.into())?;
                         let frame = self.frames.get_mut(&at.0).expect("it computes");
                         frame.set(at.1, column);
                         if !self.reaches_the_limit {
@@ -588,6 +661,7 @@ impl<'t> Walk<'t, '_, '_> {
                     Role::Prev { .. } => self.more_elements(column.data.entries(true))?,
                     _ => {}
                 }
+                let column = self.shows(at, column)?;
                 let frame = self.frames.get_mut(&instance).expect("it computes");
                 frame.share(id, column);
                 if may_stand {
@@ -622,11 +696,9 @@ impl<'t> Walk<'t, '_, '_> {
             let column = self.in_its_format(at, column)?;
             // What it has copied.
             self.more_steps(column.data.entries(false))?;
-            if !column.is_finite() {
-                return Err(NON_FINITE);
-            }
             self.weigh(at, &column)?;
             let (instance, id) = at;
+            let column = self.shows(at, column.into())?;
             let frame = self.frames.get_mut(&instance).expect("it computes");
             frame.set(id, column);
             if may_stand {
@@ -647,6 +719,7 @@ impl<'t> Walk<'t, '_, '_> {
         literal: Rc<Column>,
     ) -> Result<(), &'static str> {
         self.more_steps(EXPRESSION + 1)?;
+        let literal = self.shows((instance, node), literal)?;
         let frame = self.frames.get_mut(&instance).expect("it computes");
         frame.share(node, literal);
         Ok(())
@@ -789,7 +862,7 @@ impl<'t> Walk<'t, '_, '_> {
                 then,
                 otherwise,
             } => self.begin_if(at, *condition, [*then, *otherwise], active),
-            Role::Match { value, branches } => self.begin_match(at, *value, branches, active),
+            Role::Match { value, branches } => self.begin_match(at, *value, branches, active)?,
             Role::Fade {
                 value,
                 time,
@@ -1137,7 +1210,7 @@ impl<'t> Walk<'t, '_, '_> {
                 match &self.computed((instance, args[0])).data {
                     // What is on the GPU gives a value there (GPU-61), also to a GPU body.
                     Data::Pool(pools) if of.is_aggregate() && is_there(pools) => {
-                        let data = in_format(column.data, &column.active).ok_or(NON_FINITE)?;
+                        let data = in_format(column.data, &column.active);
                         Column::new(data, column.active)
                     }
                     _ => column,
@@ -1233,16 +1306,29 @@ impl<'t> Walk<'t, '_, '_> {
         };
         match self.stands_for(at.0, of) {
             Declared::Raster(Dimensions::Zero, _) => {
-                let data = in_format(column.data, &column.active).ok_or(NON_FINITE)?;
+                let data = in_format(column.data, &column.active);
                 Ok(Column::new(data, column.active))
             }
             _ => Ok(column),
         }
     }
 
-    /// Writes down what a cell holds once the tick has ended.
+    /// Writes down what a cell takes once the tick has ended.
     fn write(&mut self, place: Key, column: impl Into<Rc<Column>>) {
-        self.written.push((place, column.into()));
+        self.written.push(Written {
+            place,
+            column: column.into(),
+            is_taken: false,
+        });
+    }
+
+    /// The same where whoever writes it down has taken each part of it as a cell does.
+    fn write_as_it_is(&mut self, place: Key, column: impl Into<Rc<Column>>) {
+        self.written.push(Written {
+            place,
+            column: column.into(),
+            is_taken: true,
+        });
     }
 
     /// The same for the value of this node.
@@ -1254,15 +1340,42 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// The tick has ended: the cells take over what it wrote (TICK-02).
-    fn end(mut self) {
+    fn end(mut self) -> Result<(), &'static str> {
         self.keep_readbacks();
-        for (place, column) in self.written {
+        for Written {
+            place,
+            mut column,
+            is_taken,
+        } in self.written
+        {
+            let mut is_partly = is_taken && has_never(&column.data, &column.active);
+            if self.is_guarded && !is_taken {
+                let held = || self.cells.values.get(&place).map(|cell| &**cell);
+                if let Some(data) = taken(&column, held)? {
+                    let active = Rc::clone(&column.active);
+                    is_partly = has_never(&data, &active);
+                    column = Rc::new(Column { data, active });
+                }
+            }
+            if is_partly {
+                self.cells.partly.insert(place);
+            }
             let column = column.laid(self.cells.ticks);
             match self.cells.values.entry(place) {
                 Entry::Vacant(cell) => {
                     cell.insert(column);
                 }
-                Entry::Occupied(mut cell) => Column::keep_in(cell.get_mut(), column),
+                Entry::Occupied(mut cell) => {
+                    Column::keep_in(cell.get_mut(), column);
+                    // Also what a `readback` holds in the lines before lies at its place.
+                    if !is_partly
+                        && self.cells.partly.contains(&place)
+                        && !self.cells.readbacks.contains_key(&place)
+                        && !lies_never(&cell.get().data)
+                    {
+                        self.cells.partly.remove(&place);
+                    }
+                }
             }
         }
         self.cells.unread.retain(|_, all| {
@@ -1271,6 +1384,7 @@ impl<'t> Walk<'t, '_, '_> {
         });
         self.cells.ticks += 1;
         self.cells.frames = self.frames.at_the_end();
+        Ok(())
     }
 
     /// The column of a node of the code of this instance, if it has been computed in any lane.

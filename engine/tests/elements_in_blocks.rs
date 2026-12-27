@@ -87,6 +87,35 @@ fn elements_have_their_effects() {
     }
 }
 
+/// FAIL-02, FAIL-12: where a value from outside lacks, only the elements that need it lack theirs, and what they keep stays.
+#[test]
+fn elements_lack_what_they_need_from_outside() {
+    let mut outcomes = Vec::new();
+    for outside in [
+        "(if (= (mod n 3) 1) (raise \"x\") n)",
+        "(if (< n 4) _ n)",
+        "(if (> n 4) (raise \"x\") n)",
+        "(+ n _)",
+    ] {
+        for body in [
+            "(+ a x)",
+            "(if (= (mod x 2) 0) (+ a x) x)",
+            "(let [h (+ (prev h x) a)] h)",
+            "(let [h (+ (prev h x) (if (< x 20) a 1))] h)",
+            "(let [h (+ (prev h a) 1)] h)",
+            "(or-else (Some x) a)",
+        ] {
+            for gives in ["(sum xs)", "(last! xs)", "(at! xs 3)", "(count xs)"] {
+                let text = format!(
+                    "(let [n (+ (prev n 0) 1) a {outside} xs (for-each [x (range 60)] {body})] (try {gives} :else -1))"
+                );
+                outcomes.push(every_way(&text, 8));
+            }
+        }
+    }
+    most_give_values(outcomes);
+}
+
 /// SWAP-01: another version takes over the state that the blocks have written down, and the walk what they have.
 #[test]
 fn another_version_finds_the_state() {
@@ -110,7 +139,7 @@ fn another_version_finds_the_state() {
 }
 
 /// The same where there are so many elements that the engine takes the blocks by itself, and the walk again where
-/// there are fewer, where something in them stands and where a number is not finite. It goes over more ticks than one
+/// there are fewer, where something in them stands and where a cell does not take a number. It goes over more ticks than one
 /// of the two ways is taken without a look.
 #[test]
 fn many_elements_take_the_way_that_is_worth_it() {
@@ -132,10 +161,39 @@ fn many_elements_take_the_way_that_is_worth_it() {
         "(+ (still x) (let [h (mod (+ (prev h x) n) 97)] h))",
         "(+ (still (if on x n)) (int (* 9.0 (cos (* t (cos (float x)))))))",
         "(int (sin (+ (cos t) (/ 1.0 (float (- (+ x n) 2550))))))",
+        "(let [h (+ (* 0.5 (prev h 1.0)) (/ 1.0 (float (- (+ x n) 2550))))] (int (* 1000.0 h)))",
+        "(let [h (+ (* 0.5 (prev h (/ 1.0 0.0))) (float x))] (int h))",
     ] {
         let outcome = every_way(&program(body), 90);
-        let stops = matches!(&outcome, Outcome::Stop { reason, .. } if reason == "non-finite");
-        let gives = matches!(outcome, Outcome::Values { .. });
-        assert!(stops == body.contains('/') && gives != stops, "{outcome:?}");
+        assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+    }
+}
+
+/// FINITE-05: what is written down together with a cell does not hide that it would get a number that is not finite.
+#[test]
+fn a_cell_beside_others_takes_no_number_that_is_not_finite() {
+    let program = |caught: &str, body: &str| {
+        format!(
+            "(defenum Lamp (On (a Float) (b Float)) (Off))
+             (let [n (+ (prev n 0) 1) odd (if (= n 3) (/ 1.0 0.0) 1.0)]
+               (for-each [i (range 5)]
+                 (let [x (float i) l (if (< (mod (+ i n) 4) 2) (On {caught}) (Off))]
+                   {body})))"
+        )
+    };
+    let read = "((On a b) (vec2 (prev a 1.0) (prev b 2.0))) (_ (vec2 x x))";
+    for body in [
+        format!("(match l {read})"),
+        format!("(xfade l :time 0.05 {read})"),
+        format!("(xfade l :time 0.05 :inactive :reset {read})"),
+        "(xfade l :time 0.05 ((On a b) (vec2 a b)) (_ (vec2 x x)))".into(),
+    ] {
+        for caught in ["(* odd x) x", "x (* odd x)"] {
+            let outcome = every_way(&program(caught, &body), 8);
+            assert!(
+                matches!(outcome, Outcome::Values { .. }),
+                "{caught} {body} {outcome:?}"
+            );
+        }
     }
 }

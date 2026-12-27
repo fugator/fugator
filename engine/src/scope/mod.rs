@@ -28,6 +28,7 @@
 //! - [`port`]: `port`, and what goes in and out of an island (`61-ports`);
 //! - [`events`]: where a value is events (`61-ports`);
 //! - [`source`]: Controls and triggers, `control` and `fired?` (`72-sources`);
+//! - [`desk`]: `Presets`, `Cues` and `Bindings` (`99-cues`);
 //! - [`device`]: devices, the outputs for a picture, `ok?`, `ready?` and `age` (`86-devices`);
 //! - [`stored`]: `Stored`, `stored` and `Save` (`65-stored`);
 //! - [`stateful`]: the operators with state of the library, such as `rising` (`83-state-operators`);
@@ -50,6 +51,7 @@ mod collections;
 mod cond;
 mod definitions;
 mod defop;
+mod desk;
 mod device;
 mod draw;
 mod each;
@@ -95,7 +97,6 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
-use crate::check::NON_FINITE;
 use crate::civil::{self, Dated, Language, ZoneReads};
 use crate::collection::{Operation, PoolKind};
 use crate::column::Names;
@@ -125,6 +126,7 @@ pub(crate) use cond::Cases;
 pub(crate) use defop::{Declared, Defop};
 pub(crate) use device::{SOUND_TYPES, Status};
 pub(crate) use draw::{Drawing, FIELDS_OF_A_CAMERA, Geometry, Says};
+pub(crate) use effect::top_of;
 pub(crate) use events::{Elsewhere, Shown};
 pub(crate) use gpu::{GpuBody, makes_a_collection, most};
 pub(crate) use interface::{Common, Interface, Variable};
@@ -728,8 +730,10 @@ pub(crate) struct Binding {
     /// Its `let`, the `fn` or `defop` whose parameter it is, the `for-each` whose binder, or the branch
     /// of a `match` or an `xfade`, the group or the line of a `states` whose pattern it stands in.
     form: usize,
-    /// A `prev` looks back at it: it has a cell.
+    /// A `prev` or a `readback` looks back at it: it has a cell.
     pub(crate) looked: bool,
+    /// A `prev` does: so it shows what its cell holds after the tick (FINITE-16).
+    pub(crate) shows_its_cell: bool,
     /// Its expression; for a parameter or a name in a pattern its leaf, which gets its value.
     pub(crate) expression: usize,
     /// What it reads: its expression, or for a name in a pattern the value that is matched, in a `states` that form.
@@ -839,8 +843,8 @@ pub(crate) struct Scoped {
     /// For each node the place after the last node in it: the nodes are numbered in reading
     /// order, so what lies in a node is a range.
     pub(crate) ends: Vec<usize>,
-    /// For the expression of a binding with a cell, the leaf of its name.
-    cell_names: Vec<Option<usize>>,
+    /// For the expression of a binding with a cell, the leaf of its name, and whether it shows what that holds.
+    cell_names: Vec<Option<(usize, bool)>>,
     /// Each `states` whose time a `(state-time)` says.
     pub(crate) timed: HashSet<usize>,
     /// For each `for-each`, whether its elements have state; empty where there is none.
@@ -892,6 +896,8 @@ pub(crate) struct Scoped {
     /// The holes: each `_` where an expression may stand, or where a call wants something written in the text
     /// (HOLE-03, HOLE-05).
     pub(crate) blanks: BTreeSet<usize>,
+    /// The holes in the fields, the entries and the lists of a declaration, where no expression stands.
+    pub(crate) blank_fields: BTreeSet<usize>,
     /// The calls that lack what they want written in the text: nothing in them runs (HOLE-05).
     pub(crate) unfinished: HashSet<usize>,
     /// Each `prev` with something behind its start value that may not stand there (PREV-16).
@@ -1124,7 +1130,13 @@ impl Scoped {
     /// The place of the cell that the value of this expression goes into: the name it is bound
     /// to, where a `prev` looks back at that name.
     pub(crate) fn cell_of(&self, expression: usize) -> Option<usize> {
-        self.cell_names[expression]
+        self.cell_names[expression].map(|(name, _)| name)
+    }
+
+    /// The same where the name shows what its cell holds after the tick (FINITE-16).
+    pub(crate) fn shown_cell_of(&self, expression: usize) -> Option<usize> {
+        let of = self.cell_names[expression];
+        of.filter(|&(_, shows)| shows).map(|(name, _)| name)
     }
 }
 
@@ -1208,6 +1220,8 @@ struct Walk<'t, 'a> {
     wrong: HashMap<usize, Vec<u32>>,
     /// What stands where only certain words may stand, and is none of them ([`Walk::no_word`]).
     no_words: Vec<usize>,
+    /// The calls of what nobody knows.
+    of_nobody: HashSet<usize>,
     /// For each instance, its methods.
     methods: HashMap<usize, Vec<usize>>,
     /// The `instance` that gives an interface to a type.
@@ -1281,24 +1295,6 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn open(&mut self, reason: &'static str) {
         self.opened += 1;
         self.out.open(reason);
-    }
-
-    /// Whether this node stands in what a cell, a port, a Control or a `Stored` begins with (FINITE-18).
-    fn begins_a_cell(&self, node: usize) -> bool {
-        let tree = self.tree;
-        let mut upward = std::iter::successors(Some((node, tree.parent(node))), |&(_, up)| {
-            up.map(|up| (up, tree.parent(up)))
-        });
-        upward.any(|(node, up)| {
-            let Some(up) = up else {
-                return false;
-            };
-            let parts = tree.children(up);
-            let place = parts.iter().position(|&part| part == node);
-            let word = place.and_then(|place| tree.keyword(*parts.get(place.checked_sub(1)?)?));
-            matches!(tree.head(up), Some("prev" | "readback")) && place >= Some(2)
-                || matches!(word, Some(":init" | ":default" | ":else"))
-        })
     }
 
     /// The same as `unstated`, because of this node.
@@ -1602,13 +1598,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.found("E-BLATT-01", self.line(node));
                 return self.apart(node, &[], context);
             }
-            kind => {
-                if leaf::is_beyond_every_float(text) && self.begins_a_cell(node) {
-                    // FINITE-19 has a finding there.
-                    self.unstated_at(node, NON_FINITE);
-                } else if kind == Kind::Number && leaf::is_beyond_a_float(text) {
-                    self.open_at(node, NON_FINITE);
-                }
+            _ => {
                 self.out.roles[node] = Role::Literal;
                 return self.out.order.push(node);
             }
@@ -1774,6 +1764,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 scales: HashMap::new(),
                 resizes: HashMap::new(),
                 blanks: BTreeSet::new(),
+                blank_fields: BTreeSet::new(),
                 unfinished: HashSet::new(),
                 miswritten: HashSet::new(),
                 unbound: HashSet::new(),
@@ -1793,6 +1784,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             definitions: Definitions::default(),
             wrong: HashMap::new(),
             no_words: Vec::new(),
+            of_nobody: HashSet::new(),
             methods: HashMap::new(),
             given: HashMap::new(),
             unknown: HashSet::new(),
@@ -1844,6 +1836,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.stateful_in_branches();
         self.readers();
         self.sources();
+        self.desk();
         self.devices();
         self.types_at_devices();
         self.holes_in_declarations();
@@ -1858,7 +1851,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         out.eager = eager::eager(tree, &out);
         out.captures = function::captures(&out);
         for binding in out.bindings.iter().filter(|binding| binding.looked) {
-            out.cell_names[binding.expression] = Some(binding.name);
+            out.cell_names[binding.expression] = Some((binding.name, binding.shows_its_cell));
         }
         out
     }

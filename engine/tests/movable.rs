@@ -47,6 +47,7 @@ fn a_program_says_what_one_can_move() {
             control("later", None, None),
         ],
         triggers: vec!["flash".to_string(), "bang".to_string()],
+        ..Movable::default()
     };
     assert_eq!(movable(text), Some(expected));
     assert_eq!(movable("1.0"), Some(Movable::default()));
@@ -58,6 +59,32 @@ fn a_program_says_what_one_can_move() {
         of("(let [[a b] (pair 1 2)] (+ (control speed) (float a)))"),
         own
     );
+}
+
+/// The lists of cues and the keys come with their names (CUE-02, CUE-41, CUE-42).
+#[test]
+fn a_program_says_which_keys_it_takes() {
+    let text = "\
+(Trigger flash)
+(Control w :default 0.5 :range [0 1])
+(Cues Evening (Cue 1 :set {w 1.0}))
+(Cues Side (Cue 1 :set {w 0.0}))
+(Bindings Desk (Bind (key :space) (Go Evening)) (Bind (midi-cc 7) w))
+(Bindings Stage (Bind (key :f) flash) (Bind (key :escape) (Panic)))
+(if (fired? flash) 0.0 (control w))";
+    let movable = movable(text).unwrap();
+    assert_eq!(movable.lists, ["Evening", "Side"]);
+    let keys: Vec<(&str, &str)> = movable
+        .keys
+        .iter()
+        .map(|(key, line)| (key.as_str(), line.as_str()))
+        .collect();
+    let expected = [
+        ("escape", "Stage (key :escape)"),
+        ("f", "Stage (key :f)"),
+        ("space", "Desk (key :space)"),
+    ];
+    assert_eq!(keys, expected);
 }
 
 /// Where nothing plays there is nothing to move.
@@ -107,12 +134,25 @@ fn a_line_with_the_name_moves_it() {
 (module other)
 (Control a :default 1.0)
 (defop half [] -> Float (* 0.5 (control a)))",
+        "\
+(module here)
+(use other)
+(Bindings Desk (Bind (key :g) (Go List)) (Bind (key :p) (Panic)))
+(half)
+;; ---
+(module other)
+(Control a :default 1.0)
+(Cues List (Cue 1 :set {a 0.5}))
+(defop half [] -> Float (* 0.5 (control a)))",
     ];
     for text in texts {
         let movable = movable(text).unwrap();
         let controls = movable.controls.iter();
         let controls = controls.map(|of| format!("{} 2.0", of.name));
-        let lines: Vec<String> = controls.chain(movable.triggers).collect();
+        let lists = movable.lists.iter().map(|of| format!("(Go {of})"));
+        let keys = movable.keys.into_values();
+        let lines = controls.chain(movable.triggers).chain(lists).chain(keys);
+        let lines: Vec<String> = lines.collect();
         assert!(!lines.is_empty(), "{text}");
         let taken: Vec<_> = lines.iter().map(|line| (line.clone(), Ok(()))).collect();
         let mut host = Moves {

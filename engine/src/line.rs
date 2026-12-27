@@ -13,8 +13,8 @@ use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
 use std::time::{Duration, Instant};
 
 use crate::command::{
-    Answer, At, CONFIRM, Changed, Keep, LOSS, Opens, Performance, Placed, Reason, Rehearsal, Shown,
-    State, Told, as_text, computes, in_short, perform, rehearse,
+    Answer, At, CONFIRM, Changed, Gap, Keep, LOSS, Opens, Performance, Placed, Reason, Rehearsal,
+    Shown, State, Taken, Told, as_text, computes, in_short, perform, rehearse,
 };
 use crate::files::{Record, Root, Watched, gathered, told};
 use crate::graph::draw;
@@ -22,7 +22,6 @@ use crate::kernel::Device;
 use crate::mcp::{Apart, Server};
 use crate::media::Media;
 use crate::mode::Mode;
-use crate::picture::Picture;
 use crate::project::{File, Project};
 use crate::{Size, Value};
 
@@ -36,11 +35,13 @@ usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictur
 
   run                computes a program as fast as it goes; what happens outside, its lines ;; @ say
   play               lets it run on in time; what happens outside comes in on standard input, one
-                     line each: a Control with its value, as in speed 1.5, or a trigger; it opens
-                     the devices OscIn, OscOut and DmxOut of the program on the network and Serial
-                     at its port, and reads and writes its files (File, CsvLog, Folder), which lie
-                     beside it; when the program or a module is saved, it goes on as the new one,
-                     with what it holds; the line ;; end ends it
+                     line each: a Control with its value, as in speed 1.5, a trigger, a cue, the
+                     next one of a list as in (Go main) or this one as in (Go main :cue 3), a key
+                     as in Desk (key :space), or (Panic); it opens the devices OscIn, OscOut and
+                     DmxOut of the program on the network and Serial at its port, and reads and
+                     writes its files (File, CsvLog, Folder), which lie beside it; when the
+                     program or a module is saved, it goes on as the new one, with what it holds;
+                     the line ;; end ends it
   mcp                does both for a client that speaks MCP on standard input and output; the
                      client can name the files of the folder
   graph              draws the nodes and wires of a program beside its text, without computing it
@@ -55,8 +56,9 @@ usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictur
   --record FILE      writes the program and what came in to a new file, which run computes again
   --confirm          lets go what a new program has no place for; without it such a program waits
                      until the line ;; confirm comes in
-  --mode MODE        develop, rehearsal, show or installation, else develop; in the last two only
-                     a file with :watch true is read anew when it changes
+  --mode MODE        develop, rehearsal, show or installation, else develop; only in develop something
+                     may go out that hangs on a hole _ or on a match or an xfade that lacks a case, and
+                     in the last two only a file with :watch true is read anew when it changes
 
 MEDIA
 
@@ -261,9 +263,9 @@ impl Call {
         let keep = match &self.pictures {
             Some(folder) => {
                 std::fs::create_dir_all(folder).map_err(|e| told(folder, &e))?;
-                write = |number: usize, picture: Picture| {
+                write = |number: usize, picture: Taken| {
                     let path = folder.join(format!("{number:06}.png"));
-                    std::fs::write(&path, picture.png()).map_err(|e| told(&path, &e))?;
+                    std::fs::write(&path, picture.seen().png()).map_err(|e| told(&path, &e))?;
                     Ok(Some(path.display().to_string()))
                 };
                 Some(&mut write as Keep<'_>)
@@ -327,7 +329,7 @@ impl Call {
                 (Told::Begins, _) => Ok(()),
                 (_, true) => writeln!(out, "{}", of.json()),
                 (Told::Findings(findings), _) => write!(out, "{}", listed(findings, many)),
-                (Told::Took { .. } | Told::Heard { .. }, _) => Ok(()),
+                (Told::Took { .. } | Told::Heard { .. } | Told::Moved { .. }, _) => Ok(()),
                 (Told::Device { name, state }, _) => {
                     match state {
                         State::Open(how) => eprintln!("open     {name}: {how}"),
@@ -494,6 +496,7 @@ fn a_reason_for_no_picture_is_told_once() {
         effects: Vec::new(),
         picture: None,
         no_picture: why.map(str::to_string),
+        is_dark: false,
         given: None,
     };
     let mut pictures = Pictures::default();
@@ -505,11 +508,21 @@ fn a_reason_for_no_picture_is_told_once() {
     assert_eq!(is_told, [false, true, false, true, false, true]);
 }
 
-/// The answer as text: one line for each finding, then one for the value and the effects of each
-/// tick or one for the stop. A finding names its file where the program has several. A tick with a
+/// The answer as text: one line for each finding and for each thing that is unfinished, then one for the value and the
+/// effects of each tick or one for the stop. A finding names its file where the program has several. A tick with a
 /// picture shows where that is and not its texels, also before a stop, as the picture is there.
 fn lines(answer: &Answer, many: bool) -> String {
     let mut out = listed(&answer.findings, many);
+    for Gap { file, line, lacks } in &answer.unfinished {
+        let file = if many {
+            format!("{file} ")
+        } else {
+            String::new()
+        };
+        out += &format!("unfinished  {file}line {line}: {lacks}\n");
+    }
+    let unlisted = answer.unlisted.iter();
+    out.extend(unlisted.map(|why| format!("unfinished  not listed: {why}\n")));
     let mut pictures = Pictures::default();
     for (k, of) in answer.ticks.iter().enumerate() {
         out += &pictures.why_none(k + 1, of).unwrap_or_default();

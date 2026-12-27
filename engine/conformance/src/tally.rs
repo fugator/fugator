@@ -9,7 +9,7 @@ use fugator::{Finding, Outcome, Program, Recording, run_in_blocks, run_on};
 use crate::compare::{Case, Judgement, Said, TOO_DEEP, judge};
 use crate::device;
 use crate::lists::Lists;
-use crate::{files, voices};
+use crate::{files, unfinished, voices};
 
 /// The CPU computes the texels of a raster in one of two ways, by its size. Here it computes each program
 /// in both of them: without blocks, and every raster in blocks, however small it is, and every loop as a
@@ -75,10 +75,13 @@ impl Tally {
             catch_unwind(AssertUnwindSafe(|| match case.source.as_str() {
                 "files" => files::answer(&program, &case.case),
                 "voices" => voices::answer(&program, case.ticks),
+                "unfinished" => unfinished::answer(&program),
                 _ => run_in_blocks(&program, &recording, blocks),
             }))
         });
-        let may_have_a_kernel = WITH_A_KERNEL.iter().any(|word| program.text.contains(word));
+        let is_run = case.source != "unfinished";
+        let may_have_a_kernel =
+            is_run && WITH_A_KERNEL.iter().any(|word| program.text.contains(word));
         if let (Ok(outcome), true) = (&answers[0], may_have_a_kernel) {
             match on_a_device(&program, &recording, outcome, &lists.device) {
                 Ok(OnADevice::Same { kernel }) => self.on_a_device += usize::from(kernel),
@@ -197,7 +200,7 @@ fn broken(source: &str) -> bool {
 mod tests {
     use super::*;
     use crate::lists::list_of;
-    use fugator::run;
+    use fugator::{Tick, Value, run};
 
     #[test]
     fn a_device_may_only_say_the_same_or_stop_for_a_reason_of_its_list() {
@@ -232,6 +235,26 @@ mod tests {
         ] {
             let shown = format!("{with:?}");
             assert!(beside(with, &without, &list).is_err(), "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_device_gives_nan_and_each_infinity_as_the_cpu_does() {
+        let gives = |x: f32| Outcome::Values {
+            findings: Vec::new(),
+            ticks: vec![Tick {
+                value: Some(Value::Float(x)),
+                lack: None,
+                effects: Vec::new(),
+                is_dark: false,
+            }],
+        };
+        let all = [f32::NAN, f32::INFINITY, -f32::INFINITY, f32::MAX];
+        for (k, &with) in all.iter().enumerate() {
+            for (l, &without) in all.iter().enumerate() {
+                let same = beside(Some(gives(with)), &gives(without), &BTreeMap::new());
+                assert_eq!(same.is_ok(), k == l, "{with} against {without}");
+            }
         }
     }
 

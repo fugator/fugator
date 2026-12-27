@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::command::{Opens, Rehearsal, computes, in_short, rehearse};
+use crate::command::{Opens, Rehearsal, Taken, computes, in_short, rehearse};
 use crate::files::{Record, Root, files_of, gathered};
 use crate::json::Json;
 use crate::media::Media;
@@ -63,8 +63,10 @@ const TOOLS: [Tool; 6] = [
         reads_only: true,
         says: "Checks a program and, if it has no error, computes it as fast as it goes. What happens \
                outside, the lines ;; @ of the program say, such as ;; @ 12 speed 1.5 for tick 12 of \
-               the island show, which has 120 in a second. Gives \"findings\", and \"ticks\" with the \
-               value and the effects of each tick, and pictures. An entry with \"times\" stands for so many \
+               the island show, which has 120 in a second. Gives \"findings\", \"unfinished\" where the \
+               program has holes (_) or a match lacks cases, with the type that the place of each hole \
+               expects, and \"ticks\" with the value and the effects of each tick, _ where one hangs on a \
+               hole, and pictures. An entry with \"times\" stands for so many \
                ticks one after the other whose entries read the same; where a value is cut short with …, \
                as that of a large raster is, what is left out can differ.",
         takes: &["program", "file", "others", "size", "ticks", "pictures"],
@@ -90,9 +92,11 @@ const TOOLS: [Tool; 6] = [
         name: "send",
         reads_only: false,
         says: "Sends lines to the program that plays, each a Control with its value, such as speed \
-               1.5, or a trigger. In a program of several modules a value calls what one of them \
-               defines by its name, as in speed (technik/half); the Control itself stands without \
-               one. Gives which it took, with the tick \"at\" of show, 120 in a second, and \
+               1.5, a trigger, a cue, the next one of a list such as (Go main) or this one such as \
+               (Go main :cue 3), a key such as Desk (key :space), or (Panic), which makes the \
+               picture black and the sound silent, or brings both back. In a program of several \
+               modules a value calls what one of them defines by its name, as in speed \
+               (technik/half); the Control itself stands without one. Gives which it took, with the tick \"at\" of show, 120 in a second, and \
                \"after\", the number of the tick before it as look counts them, 60 in a second; and \
                which it refused, with the reason.",
         takes: &["lines"],
@@ -296,13 +300,13 @@ impl Server {
         let wanted: Option<Vec<i64>> = wanted.map(|of| of.iter().filter_map(Json::int).collect());
         // Those that are wanted, or the last one.
         let mut kept: Vec<(usize, Picture)> = Vec::new();
-        let mut keep = |number: usize, picture: Picture| {
+        let mut keep = |number: usize, picture: Taken| {
             match &wanted {
                 Some(wanted) if !wanted.contains(&(number as i64)) => return Ok(None),
                 Some(_) => {}
                 None => kept.clear(),
             }
-            kept.push((number, picture));
+            kept.push((number, picture.seen()));
             Ok(None)
         };
         let mut device = self.device.map(|opens| opens()).transpose()?;

@@ -12,7 +12,7 @@
 //! ([`crate::carried`]).
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -301,6 +301,14 @@ impl Outside {
         !self.hidden.contains(source) && self.islands.iter().any(|i| i.name == source)
     }
 
+    /// The input of this name that an island has.
+    pub(crate) fn input(&self, island: &str, port: &str) -> Option<&Entry> {
+        let is_there = |_: &&Island| self.is_an_island(island);
+        let of = self.islands.iter().find(|of| of.name == island);
+        let mut inputs = of.filter(is_there)?.inputs.iter();
+        inputs.find(|entry| entry.word == port)
+    }
+
     /// The type of an output of an island, or of what the show sends to an input without `:from`, as the head of the
     /// island writes it.
     fn entry_of(&self, output: &Output) -> Option<usize> {
@@ -504,10 +512,16 @@ struct Opened {
     loaded: Option<Value>,
 }
 
+/// When a message was sent, and which one of its tick it is.
+type Sent = (i128, u64);
+
 /// What a run keeps of the ports: the messages of each output that may still be read, in the order
 /// they were sent; what it knows of the devices, and what the `Stored` hold.
 pub(crate) struct Post {
     letters: Vec<VecDeque<Letter>>,
+    /// Of the Controls with an enum that a cue has moved, by their outputs, the messages with the weights of its
+    /// cases (CUE-27): each a list of the values with their weights.
+    weights: BTreeMap<usize, VecDeque<Letter>>,
     /// The outputs with a message that was sent earlier than another one and left later: a swap has shortened the block
     /// of their island.
     mixed: HashSet<usize>,
@@ -523,11 +537,13 @@ pub(crate) struct Post {
     pub(crate) pictures: RefCell<Pictures>,
     /// Which of them were not there in this tick of `show`.
     pub(crate) stands: RefCell<Stands>,
-    /// For each output of a camera the texels of the last picture that a tick has read there, with the number of its
-    /// message: a tick after it reads them where they lie.
-    texels: RefCell<HashMap<usize, (u64, Rc<Data>)>>,
+    /// For each output of a camera the texels of the last picture that a tick has read there, with its message: a tick
+    /// after it reads them where they lie.
+    texels: RefCell<HashMap<usize, (Sent, Rc<Data>)>>,
     /// How the wall clock is set, once something has set it.
     pub(crate) clock: Option<Setting>,
+    /// What an output for values of an island that goes on over a restart has sent last before that (PORT-53).
+    went: HashMap<usize, Value>,
     /// The events that found no place in the program at a swap and may in one to come, as none is lost, by the
     /// names of who sent them and of the output.
     gone: HashMap<(String, String), Gone>,
@@ -558,6 +574,7 @@ impl Post {
         });
         Ok(Post {
             letters: vec![VecDeque::new(); scoped.outside.outputs.len()],
+            weights: BTreeMap::new(),
             mixed: HashSet::new(),
             sent: 0,
             heard: RefCell::default(),
@@ -567,6 +584,7 @@ impl Post {
             texels: RefCell::default(),
             stands: RefCell::default(),
             clock: None,
+            went: HashMap::new(),
             gone: HashMap::new(),
             asked: RefCell::default(),
             latest,
@@ -612,14 +630,39 @@ impl Post {
         Ok(())
     }
 
+    /// `show` sends the weights of the cases of the Control with this output, where they are others than those it
+    /// sent last (CUE-27).
+    pub(crate) fn weigh(
+        &mut self,
+        output: usize,
+        at: i128,
+        weights: &Value,
+    ) -> Result<(), &'static str> {
+        let letters = self.weights.entry(output).or_default();
+        if letters.back().is_some_and(|last| last.value == *weights) {
+            return Ok(());
+        }
+        let size = carried::load(weights);
+        self.held.take(size)?;
+        letters.push_back(Letter {
+            number: 0,
+            sent: at,
+            leaves: at,
+            value: weights.clone(),
+            size,
+        });
+        Ok(())
+    }
+
     /// The texels of the picture that this message has brought to an output.
-    fn texels_of(&self, output: usize, number: u64, texels: &Texels) -> Rc<Data> {
+    fn texels_of(&self, output: usize, letter: &Letter, texels: &Texels) -> Rc<Data> {
+        let of_this = (letter.sent, letter.number);
         let mut last = self.texels.borrow_mut();
         match last.get(&output) {
-            Some((of, texels)) if *of == number => Rc::clone(texels),
+            Some((of, texels)) if *of == of_this => Rc::clone(texels),
             _ => {
-                let texels = Rc::new(Data::of_texels(texels));
-                last.insert(output, (number, Rc::clone(&texels)));
+                let texels = Rc::new(Data::of_texels(texels, &[]));
+                last.insert(output, (of_this, Rc::clone(&texels)));
                 texels
             }
         }
@@ -699,7 +742,8 @@ impl Post {
             is_behind
         };
         let gone = self.gone.values_mut().map(|of| &mut of.letters);
-        for letters in self.letters.iter_mut().chain(gone) {
+        let weights = self.weights.values_mut();
+        for letters in self.letters.iter_mut().chain(gone).chain(weights) {
             let read = read_by_all(letters.len(), |k| letters[k].times(), &mut behind);
             letters.drain(..read);
         }
@@ -802,9 +846,10 @@ impl Post {
     /// A message keeps the type of its port (box `shapes`).
     pub(crate) fn fits(&self, sides: [Side<'_>; 2]) -> Result<(), &'static str> {
         let [old, new] = sides.map(|side| &side.scoped.outside);
-        for (from, letters) in old.outputs.iter().zip(&self.letters) {
+        for (number, (from, letters)) in old.outputs.iter().zip(&self.letters).enumerate() {
             let to = new.output(old.name_of(from.owner), &from.name);
-            let Some(to) = to.filter(|_| !letters.is_empty()) else {
+            let Some(to) = to.filter(|_| !letters.is_empty() || self.went.contains_key(&number))
+            else {
                 continue;
             };
             let at = to;
@@ -915,6 +960,9 @@ impl Post {
                 _ if letters.is_empty() => {}
                 // A device begins with what stands under its `:init` (DEVICE-55).
                 Some(to) if matches!(there.outputs[to].owner, Owner::Device(_)) => {}
+                // What a Control had is no event of a trigger that comes in its place.
+                Some(to)
+                    if from.owner == Owner::Show && !from.events && there.outputs[to].events => {}
                 Some(to) => self.letters[to] = letters.clone(),
                 // No event is lost (ZS-25); a value begins with what stands under `:init` (SWAP-03).
                 None if from.events => {
@@ -928,6 +976,17 @@ impl Post {
                 None => {}
             }
         }
+        for (&from, letters) in &before.weights {
+            if let Some(to) = there.output("show", &here.outputs[from].name) {
+                self.weights.insert(to, letters.clone());
+            }
+        }
+        for (&from, last) in &before.went {
+            let of = &here.outputs[from];
+            if let Some(to) = there.output(here.name_of(of.owner), &of.name) {
+                self.went.insert(to, last.clone());
+            }
+        }
         let outputs = 0..self.letters.len();
         self.mixed = outputs.filter(|&k| is_mixed(&self.letters[k])).collect();
         self.held = self.load();
@@ -936,8 +995,25 @@ impl Post {
 
     fn load(&self) -> Load {
         let gone = self.gone.values().map(|of| &of.letters);
-        let letters = self.letters.iter().chain(gone).flatten();
+        let letters = self.letters.iter().chain(gone);
+        let letters = letters.chain(self.weights.values()).flatten();
         Load::of(letters.map(|letter| letter.size))
+    }
+
+    /// What went out last at an output for values, also before a restart that its island has gone on over.
+    pub(crate) fn went(&self, output: usize) -> Option<&Value> {
+        self.last(output).or_else(|| self.went.get(&output))
+    }
+
+    /// The outputs of these islands go on over a restart after what has gone out there last (PORT-53); its messages do not
+    /// arrive (STORE-28).
+    pub(crate) fn goes_on(&mut self, before: &Post, outside: &Outside, islands: &[Owner]) {
+        for (output, of) in outside.outputs.iter().enumerate() {
+            let is_one = !of.events && islands.contains(&of.owner);
+            if let Some(last) = before.went(output).filter(|_| is_one) {
+                self.went.insert(output, last.clone());
+            }
+        }
     }
 
     /// Whether of each output at most one message is left that left before this time, and this island has read it.
@@ -1084,6 +1160,13 @@ impl Read {
             Some(init) => (instance, init),
             None => (0, at_port().expect("the checker saw a start value")),
         }
+    }
+
+    /// Whether its start value counts like that of a cell with a guard (FINITE-18). No rule says so of what stands behind
+    /// the `:else` of a `File`.
+    pub(crate) fn has_a_guard(&self, scoped: &Scoped) -> bool {
+        let outputs = &scoped.outside.outputs;
+        self.output.is_none_or(|of| outputs[of].name != CONTENT)
     }
 }
 
@@ -1245,7 +1328,7 @@ impl Turn<'_> {
             }
             return Ok(Some(match (last, value) {
                 (Some(last), Value::Raster { size, texels }) => {
-                    let texels = self.post.texels_of(output, letters[last].number, texels);
+                    let texels = self.post.texels_of(output, &letters[last], texels);
                     let raster = Raster::new(Extent::of(size), texels);
                     let rasters = Data::Raster(vec![raster; active.len()]);
                     Column::new(rasters, active.to_vec())
@@ -1273,6 +1356,22 @@ impl Turn<'_> {
         };
         let events = Data::Events(vec![here; active.len()]);
         Ok(Some(Column::new(events, active.to_vec())))
+    }
+
+    /// The weights of its cases that this tick reads beside the value of a Control with an enum, each a pair of a value
+    /// and its weight (CUE-29); none where no cue has moved it so far.
+    pub(crate) fn weights(&self, scoped: &Scoped, read: &Read) -> Option<&[Value]> {
+        let output = read.output?;
+        if read.is_input || scoped.outside.outputs[output].owner != Owner::Show {
+            return None;
+        }
+        let letters = self.post.weights.get(&output)?;
+        let arrives = |letter: &Letter| self.clock.arrival(letter.sent, letter.leaves, 0);
+        let last = letters.partition_point(|letter| arrives(letter) <= self.k);
+        match &letters[last.checked_sub(1)?].value {
+            Value::List(weights) => Some(weights),
+            _ => None,
+        }
     }
 
     /// A start value is computed at every read (PORT-40) and has the type of its port (PORT-17). An output of
@@ -1401,6 +1500,7 @@ impl Turn<'_> {
 fn a_message_for_a_version_to_come_takes_no_room() {
     let mut post = Post {
         letters: vec![VecDeque::new(); 2],
+        weights: BTreeMap::new(),
         mixed: HashSet::new(),
         sent: 0,
         heard: RefCell::default(),
@@ -1410,6 +1510,7 @@ fn a_message_for_a_version_to_come_takes_no_room() {
         texels: RefCell::default(),
         stands: RefCell::default(),
         gone: HashMap::new(),
+        went: HashMap::new(),
         asked: RefCell::default(),
         latest: 0,
         behind: None,
