@@ -94,7 +94,7 @@ def answer_type(until, waited, options, t):
         start = len(t.trail)
         for node, own, cell, written in t.cells:         # a cell that begins with the answer, too (PREV-07)
             unify(own, cell, t.trail)
-        if ':timeout' in options and ':for' not in options:
+        if ':timeout' in options:
             unify(out, waited, t.trail)
         whole = resolved(out)
         if isinstance(whole, Con):
