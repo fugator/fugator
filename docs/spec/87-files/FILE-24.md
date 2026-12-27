@@ -47,7 +47,7 @@ Lässt sich eine neue Fassung nicht lesen, bleibt die alte: „ein fehlgeschlage
 
 Was hinter `:else` steht, rechnet der Tick immer, wie jedes Argument ([[LIB-45]]); ein Wert, der kein Raster ist, ist `E-TYP-09`.
 
-```fuga finding=E-TYP-09@2
+```fuga finding=E-TYP-09@2 size=1x1
 (Video film :file "wal.mp4")
 (texture film :else 0.5)
 ```
