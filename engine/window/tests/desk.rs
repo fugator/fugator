@@ -1,6 +1,7 @@
 //! The desk without a window: someone's mouse and keys go in, lines come out, and what the engine says about them
 //! comes back. What a program gives is not stated here (AGENTS.md rule 30).
 
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -8,10 +9,11 @@ use std::time::{Duration, Instant};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
 use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told};
 use fugator::picture::Picture;
-use fugator::play::{Held, Seen};
+use fugator::play::{Held, Host, Incoming, Seen, play};
 use fugator::project::{File, Project};
+use fugator::shown::shown_value;
 use fugator::touch::Touched;
-use fugator::{Size, Texels, Value};
+use fugator::{Finding, Program, Size, Texels, Tick, Value};
 use fugator_window::areas::Areas;
 use fugator_window::desk::{ALONE, Asked, DARK, Desk};
 use fugator_window::kept::Kept;
@@ -346,6 +348,70 @@ fn a_case_is_chosen_with_one_press() {
     });
     assert_eq!(press(&mut table, "Dawn"), Vec::<String>::new());
     assert_eq!(press(&mut table, "Storm"), ["sky (Storm)"]);
+}
+
+/// The button of the value is lit to which a cue has moved the Control, also where a line names the cases by their module.
+#[test]
+fn a_cue_lights_the_case() {
+    let file = |name: &str, text: &str| File {
+        name: name.to_string(),
+        text: text.to_string(),
+    };
+    let show = "\
+(module show)
+(use sky :as s)
+(Control sky :default (s/Storm))
+(Cues l (Cue 1 :set {sky (s/Dawn)}))
+(control sky)";
+    let sky = file(
+        "sky.fuga",
+        "(module sky)\n(defenum Sky (Night) (Storm) (Dawn))",
+    );
+    let project = Project::new(file("a.fuga", show), vec![sky]).unwrap();
+    let project = project.performing();
+    let mut table = Table::new("1.0");
+    table.desk.hears(News::Begins(project.clone()));
+    table.settles();
+    let mut moved = Moved::default();
+    play(&Program::new(project.text()), None, &mut moved);
+    let [value] = &moved.0[..] else {
+        panic!("{:?}", moved.0);
+    };
+    table.is_told(Told::Moved {
+        control: "sky".to_string(),
+        value: shown_value(value),
+    });
+    let press = |table: &mut Table, case: &str| {
+        let place = table.place(case).center();
+        lines(&table.clicks(place))
+    };
+    assert_eq!(press(&mut table, "Dawn"), Vec::<String>::new());
+    assert_eq!(press(&mut table, "Storm").len(), 1);
+}
+
+/// The values to which the cues of a program move its Controls once one goes on in the list `l`.
+#[derive(Default)]
+struct Moved(Vec<Value>);
+
+impl Host for Moved {
+    fn begins(&mut self, _: &[Finding]) {}
+
+    fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
+        let go = (k == 1).then(|| Incoming::Line("(Go l)".to_string()));
+        (k < 8).then(|| go.into_iter().collect())
+    }
+
+    fn judged(&mut self, _: u64, _: &Incoming, line: &str, judged: Result<(), &'static str>) {
+        assert_eq!(judged, Ok(()), "{line}");
+    }
+
+    fn moves(&mut self, faders: Vec<(&str, Value)>) {
+        self.0.extend(faders.into_iter().map(|(_, value)| value));
+    }
+
+    fn gives(&mut self, _: Tick) -> ControlFlow<()> {
+        ControlFlow::Continue(())
+    }
 }
 
 /// What the engine does not take moves nothing: the fader goes back to where it stood.

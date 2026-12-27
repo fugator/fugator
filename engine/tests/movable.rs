@@ -3,9 +3,10 @@
 
 use std::ops::ControlFlow;
 
-use fugator::movable::{Control, Movable};
+use fugator::movable::{Choice, Control, Movable};
 use fugator::play::{Host, Incoming, play};
 use fugator::project::{File, Project};
+use fugator::shown::shown_value;
 use fugator::{Finding, Program, Tick, Value};
 
 fn movable(text: &str) -> Option<Movable> {
@@ -107,6 +108,8 @@ struct Moves {
     judged: Vec<(String, Result<(), &'static str>)>,
     /// The value of the last tick.
     value: Option<Value>,
+    /// To what cues have moved a Control.
+    moved: Vec<Value>,
 }
 
 impl Moves {
@@ -116,6 +119,7 @@ impl Moves {
             lines,
             judged: Vec::new(),
             value: None,
+            moved: Vec::new(),
         };
         play(&Program::new(text), None, &mut host);
         host
@@ -133,6 +137,11 @@ impl Host for Moves {
 
     fn judged(&mut self, _: u64, _: &Incoming, line: &str, judged: Result<(), &'static str>) {
         self.judged.push((line.to_string(), judged));
+    }
+
+    fn moves(&mut self, faders: Vec<(&str, Value)>) {
+        self.moved
+            .extend(faders.into_iter().map(|(_, value)| value));
     }
 
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
@@ -223,6 +232,34 @@ fn the_cases_of_an_enum_are_choices() {
             assert_eq!(host.judged, [(line, Ok(()))], "{text}");
             assert_eq!(host.value.as_ref(), Some(&of.value), "{text}");
         }
+    }
+}
+
+/// What is told of a cue that moves it is shown like one of its choices, also where a module names its enum.
+#[test]
+fn a_cue_moves_it_to_one_of_its_choices() {
+    let programs: [&[&str]; 2] = [
+        &[
+            "(defenum Sky (Night) (Dawn))\n(Control sky :default (Night))\n(Cues l (Cue 1 :set {sky (Dawn)}))\n(control sky)",
+        ],
+        &[
+            "(module show)\n(use a :as a)\n(Control sky :default (a/Night))\n(Cues l (Cue 1 :set {sky (a/Dawn)}))\n(control sky)",
+            "(module a)\n(defenum Sky (Night) (Dawn))",
+        ],
+    ];
+    for files in programs {
+        let project = performing(files);
+        let text = project.text();
+        let movable = movable(text).unwrap();
+        let host = Moves::of(text, vec![format!("(Go {})", movable.lists[0])]);
+        let [told] = &host.moved[..] else {
+            panic!("{text}: {:?}", host.moved);
+        };
+        let sky = &movable.controls[0];
+        let is_told = |of: &&Choice| shown_value(&of.value) == shown_value(told);
+        let it: Vec<&Choice> = sky.choices.iter().filter(is_told).collect();
+        assert_eq!(it.len(), 1, "{text}");
+        assert_ne!(Some(&it[0].value), sky.default.as_ref(), "{text}");
     }
 }
 

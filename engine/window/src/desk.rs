@@ -122,8 +122,9 @@ impl Fader {
             Value::Bool(_) => value.parse().ok().map(Value::Bool),
             _ => {
                 let mut choices = self.control.choices.iter();
-                let said = choices.find(|of| of.text == value)?;
-                Some(said.value.clone())
+                // Where a cue has moved it the engine says the value, and not how a line names that.
+                let said = choices.find(|of| of.text == value || shown_value(&of.value) == value);
+                Some(said?.value.clone())
             }
         }
     }
