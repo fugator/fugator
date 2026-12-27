@@ -137,19 +137,20 @@ else, such as the next pin, and Escape leaves the name of the tool. A name that 
 that is none, is red while one types and is not taken: with Enter one types on, and elsewhere the name of the tool
 stays.
 
-A new node comes from a list. Two clicks on free ground between the nodes, or in a region, open it there, two clicks on
-a wire open it for that wire, and a new wire that one lets go of on free ground opens it for this one. It holds the
+A new node comes from a list. Two clicks on free ground between the nodes, or in a region, open it there, two clicks
+on a wire open it for that wire, and a new wire that one lets go of on free ground opens it for this one. It holds the
 nodes of the library by topic and the `defop` of the program and its modules, each with its inputs, and below the list
 stand the types of the marked one and the comment above its definition. One types to search, goes through it with the
 arrows, and takes one with Enter or a click; Escape or a click beside it closes it. For a wire it holds only the nodes
 with which the checker finds no new error at this place, and the input that the wire goes into is bright. To find that
-out takes tens of milliseconds, and in a large program some tenths of a second up to one; meanwhile one can type, and
-half of the processor stays for the program that performs.
+out takes some tenths of a second, and in the largest programs up to two seconds on four slow cores; meanwhile one can
+type, and half of the processor stays for the program that performs.
 
 The node goes where the list was opened, with a hole `_` at each other input, and what lay there makes room. On a wire
 it goes between the two nodes, and into an input with a value it takes that along. On free ground it gets a name from
 the tool that one can type over at once, as with a wire; within a wire it needs none. A wire that leads through the
-edge of a region, or into a `prev`, takes no node: there no list opens, and the line below says so.
+edge of a region, or into a `prev`, takes no node, and neither does the ground of a region that has no body of its
+own, such as beside the branches in it: there no list opens, and the line below says so.
 
 A `states` is a small node with a sign at the right of its head, and a `Timeline` is its text with one. A click there
 opens it, so that one sees the states and the lines between them, or the tracks over their scale of time
