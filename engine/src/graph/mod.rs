@@ -19,6 +19,7 @@ mod data;
 pub mod diagram;
 pub mod drawing;
 mod face;
+mod hand;
 mod known;
 mod layout;
 mod live;
@@ -28,11 +29,14 @@ mod page;
 mod places;
 mod prefixes;
 mod room;
+mod same;
 pub mod score;
 mod settle;
 mod svg;
 pub mod timeline;
+mod touch;
 mod ways;
+mod wrong;
 
 use std::ops::Range;
 
@@ -42,12 +46,16 @@ use timeline::Timeline;
 pub use build::of_text;
 pub use command::draw;
 pub use data::json;
+pub use hand::rename;
 pub use layout::{Layout, Point, Rect};
 pub use live::live;
 pub use page::page;
 pub use places::{Places, beside, names};
 pub use room::Opened;
+pub use same::same;
 pub use svg::svg;
+pub use touch::Loose;
+pub use wrong::{Faults, Wrong, wrong};
 
 /// The graph of a text.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -59,7 +67,7 @@ pub struct Graph {
 }
 
 /// What a node is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     /// A line that divides a block, into modules (`;; ---`) or versions (`;; ===`).
     Divider,
@@ -128,6 +136,8 @@ pub struct Node {
     pub title: String,
     /// The names that the text gives its value.
     pub names: Vec<String>,
+    /// The bytes of each of them where it is bound.
+    pub named_at: Vec<Range<usize>>,
     /// The node of its region with which it lies, if it has no name itself: the one in whose text it stands
     /// (ADR-0158).
     pub with: Option<usize>,
@@ -150,6 +160,10 @@ pub struct Node {
     pub line: u32,
     /// The bytes of the text it stands for.
     pub range: Range<usize>,
+    /// The bytes of the expression whose value leaves a region at its lower edge; none where it has no such.
+    pub result: Option<Range<usize>>,
+    /// Whether it takes one more input behind those that it has, as `+` does.
+    pub takes_more: bool,
     /// Its place in the tree of its part of the text (`read::Tree::place`); empty where it has none,
     /// as `main`.
     pub place: Vec<usize>,
@@ -179,6 +193,13 @@ pub struct Input {
     pub written: String,
     /// The bytes of the text it stands for.
     pub range: Range<usize>,
+    /// The bytes of the expression in it that gives the value: `x` where a `(let […] x)` stands there.
+    pub last: Range<usize>,
+    /// The bytes of the name that it binds inside, if it does.
+    pub binds: Option<Range<usize>>,
+    /// Whether a wire can neither be drawn to it nor be taken off it. It stands for several places of the text, which read
+    /// the same name in a node that shows its text or a diagram, or for the whole node, such as for a chain.
+    pub fixed: bool,
 }
 
 /// How an input gets its value.

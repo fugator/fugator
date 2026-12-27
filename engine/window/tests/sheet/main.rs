@@ -1,5 +1,7 @@
 //! The graph on its sheet without a window: someone's mouse goes in, and what is drawn comes out. What the graph of a
-//! text has is no concern of these tests (`../tests/graph.rs`), nor what a program gives (AGENTS.md rule 30).
+//! text has is no concern of these tests (`../../../tests/graph.rs`), nor what a program gives (AGENTS.md rule 30).
+
+mod wires;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -34,6 +36,8 @@ struct Table {
     words: Vec<(String, Rect)>,
     /// How many boxes and wires stand out, one with dashes as many times as it has some.
     lit: usize,
+    /// The same of those that are red.
+    wrong: usize,
     /// How many shapes it is made of.
     shapes: usize,
     /// How long it waits for the next frame where nothing asks for one before.
@@ -55,6 +59,7 @@ impl Table {
             area,
             words: Vec::new(),
             lit: 0,
+            wrong: 0,
             shapes: 0,
             waits: Duration::MAX,
             cursor: CursorIcon::Default,
@@ -110,7 +115,11 @@ impl Table {
             all.show(ui, |ui| self.sheet.show(ui));
         });
         self.words.clear();
-        self.lit = output.shapes.iter().filter(|of| is_lit(&of.shape)).count();
+        let Colour(r, g, b) = CHOSEN;
+        [self.lit, self.wrong] = [Color32::from_rgb(r, g, b), wires::red()].map(|colour| {
+            let shapes = output.shapes.iter();
+            shapes.filter(|of| has_line(&of.shape, colour)).count()
+        });
         self.shapes = output.shapes.len();
         self.waits = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         self.cursor = output.platform_output.cursor_icon;
@@ -224,14 +233,12 @@ fn words(shape: &Shape, into: &mut Vec<(String, Rect)>) {
     }
 }
 
-/// Whether a box or a wire has the colour of the node one has chosen.
-fn is_lit(shape: &Shape) -> bool {
-    let Colour(red, green, blue) = CHOSEN;
-    let chosen = Color32::from_rgb(red, green, blue);
+/// Whether a box or a wire has this colour.
+fn has_line(shape: &Shape, colour: Color32) -> bool {
     match shape {
-        Shape::Rect(of) => of.stroke.color == chosen,
-        Shape::Path(of) => of.stroke.color == ColorMode::Solid(chosen),
-        Shape::LineSegment { stroke, .. } => stroke.color == chosen,
+        Shape::Rect(of) => of.stroke.color == colour,
+        Shape::Path(of) => of.stroke.color == ColorMode::Solid(colour),
+        Shape::LineSegment { stroke, .. } => stroke.color == colour,
         _ => false,
     }
 }

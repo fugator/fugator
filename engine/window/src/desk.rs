@@ -176,10 +176,12 @@ impl Fader {
 impl Desk {
     /// The desk of a program that is called so, before anything was told of it. Its picture has this size.
     pub fn new(name: String, size: Size) -> Desk {
+        let mut sheet = Sheet::default();
+        sheet.judges(size);
         Desk {
             name,
             size,
-            sheet: Sheet::default(),
+            sheet,
             versions: 0,
             faders: Vec::new(),
             triggers: Vec::new(),

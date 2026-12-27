@@ -17,6 +17,7 @@ src/shell.rs        the window, as the system gives it
 src/start.rs        the page on which one chooses a program
 src/desk.rs         what stands in it and what one does there
 src/sheet.rs        the graph of the program, laid on a sheet that one moves and enlarges
+src/sheet/          the wires that one draws in it, and the text that they change
 src/areas.rs        its areas, and where one has put them
 src/kept.rs         what it still knows of them after a restart
 src/performer.rs    the program that performs, on a thread of its own
@@ -27,7 +28,7 @@ src/fonts.rs        the fonts, which are those of the computer
 src/report.rs       what went wrong, told where nobody reads standard error
 tests/desk.rs       a mouse and keys at the desk, and the lines that come out
 tests/keys.rs       the names of the keys, and what is typed with them
-tests/sheet.rs      a mouse and a trackpad over the graph
+tests/sheet/        a mouse and a trackpad over the graph
 tests/kept.rs       what is kept, and files that nobody can read
 tests/start.rs      the page on which one chooses a program
 tests/paint.rs      the window drawn into a texture by each GPU, and the texels of the picture in it
@@ -109,7 +110,21 @@ pinch where the system tells it from a wheel, as macOS does; with Windows two fi
 "whole", or two clicks beside every node, shows all of it until one moves it again, and "100%" makes it as large as it
 is meant to be read. A click on a node lights it with the wires at it, and below stand its line, with the name of its
 file where there are several, what it keeps, reads and does, and its text. When a file is saved, the graph follows as
-soon as the new version performs, and a sheet that was moved stays where it is. One cannot change the text there yet.
+soon as the new version performs, and a sheet that was moved stays where it is.
+
+One draws a wire from a pin to another one, in either direction, or lets go of it on a value that stands in a node, or
+on the node itself, where it goes to the first input that is open or is one more, as with `+`. Where a wire goes in
+already one takes that off, and lets go of it at another end, or beside every node, so that a hole `_` stays. Under the
+hand the wire is bright where it would go in. Each such gesture changes the text at once and writes it into its file
+(`../README.md`, "A gesture in the text"), and the program goes on as when a file is saved. The graph shows it before
+that, also where the version before plays on because the new one has an error: then the wires and nodes at which the
+errors stand are red, and the line below the graph says their codes once one has clicked on the node. Nothing is written
+where the file holds another text by now than the graph shows, and that line says so.
+
+A node that needs a name for its new wire gets one from the tool, and that stands in a field at once, marked, so that
+one types over it (ADR-0157). What is typed counts everywhere in the text with Enter or with a click somewhere else, and
+Escape leaves the name of the tool. A name that something else has there already, or that is none, is red while one
+types and is not taken: with Enter one types on, and elsewhere the name of the tool stays.
 
 A `states` is a small node with a sign at the right of its head, and a `Timeline` is its text with one. A click there
 opens it, so that one sees the states and the lines between them, or the tracks over their scale of time
@@ -129,8 +144,10 @@ else (ADR-0158). A node without a name goes with the one in whose text it stands
 `(weich ziel)` in it, too. Where it is dropped it stays, and what lies under it makes room. Until one has moved the
 first node of a region, all in it are laid out anew with each version of the text; from then on they stay where they
 are, and a new one comes beside what it belongs to. Escape takes a node out of the hand again. The button "undo", or
-Ctrl+Z over the graph, takes back the last move, up to a hundred of them until the program begins anew, and "tidy" lets
-the whole graph lay itself out again, which "undo" takes back, too. A line of the text that goes for a while has its
+Ctrl+Z over the graph, takes back the last move or gesture, up to a hundred of them until the program begins anew, and
+"tidy" lets the whole graph lay itself out again, which "undo" takes back, too. A gesture goes back in its file; where
+someone has written another text there meanwhile, those before it cannot be taken back any more. What the program held
+and lost with a gesture does not come back with that. A line of the text that goes for a while has its
 nodes where they lay when it comes back, or near there where something else lies there by now. That goes by the name, so
 another thing that gets it lies there, too; "tidy" forgets all names that are gone.
 
@@ -206,6 +223,6 @@ window can only be pasted there.
 
 ## Not there yet
 
-Changing the program in its graph, a field for the text, which becomes an area like the
-others, painting with mouse or pen, a window of its own for a projector or for an area on a second screen, and a cue
-list.
+In the graph: adding a node, on a wire too, deleting one, and typing its values and any name. Beside it a field for the
+text, which becomes an area like the others, painting with mouse or pen, a window of its own for a projector or for an
+area on a second screen, and a cue list.

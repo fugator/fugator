@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use fugator::edit::{Change, Gesture, Input, Place, Refusal, change};
+use fugator::edit::{Change, Gesture, Input, Place, Refusal, change, change_at};
 use fugator::read::{Item, Tree, read};
 use fugator::{Outcome, Program, Recording, Value, run};
 
@@ -76,8 +76,8 @@ fn comments(text: &str) -> Vec<&str> {
     out
 }
 
-/// What holds for every change: the text can be read, all between its splices is as it was, and the
-/// ways of what moved lead to nodes.
+/// What holds for every change: the text can be read, all between its splices is as it was, the ways of
+/// what moved lead to nodes, and a name that the tool chose is bound where the change says it.
 fn keeps(old: &str, change: &Change) {
     let (mut again, mut at) = (String::new(), 0);
     for splice in &change.splices {
@@ -99,6 +99,20 @@ fn keeps(old: &str, change: &Change) {
             let nodes = tree(text);
             assert!(nodes.nodes().iter().any(|n| n.range() == *range), "{way:?}");
         }
+    }
+    let mut at = 0;
+    for kept in &change.kept {
+        assert!(at <= kept.to, "{:?}", change.kept);
+        at = kept.to + kept.from.len();
+        assert_eq!(old[kept.from.clone()], change.text[kept.to..at]);
+    }
+    let new = tree(&change.text);
+    for range in &change.named {
+        let binder = new.nodes().iter().position(|n| n.range() == *range);
+        let binder = new.place(binder.expect("a node"));
+        let name = &change.text[range.clone()];
+        assert!(binder.len() > 1, "{name} is bound in\n{}", change.text);
+        assert!(!tree(old).nodes().iter().any(|n| &old[n.range()] == name));
     }
 }
 
@@ -153,6 +167,13 @@ fn set(marked: &'static str, new: &'static str) -> Step {
 fn connect(from: &'static str, to: &'static str) -> Step {
     step(move |text| Gesture::Connect {
         from: at(text, from),
+        to: input(text, to),
+    })
+}
+
+fn moves(from: &'static str, to: &'static str) -> Step {
+    step(move |text| Gesture::Move {
+        at: at(text, from),
         to: input(text, to),
     })
 }
@@ -1498,7 +1519,7 @@ fn any(text: &str, chance: &mut Chance) -> Gesture {
         _ => None,
     });
     let types = names.map(|name| (name.to_string(), "Float".to_string()));
-    match chance.below(14) {
+    match chance.below(15) {
         0 => Gesture::Set {
             input: to,
             text: "(f 1.0 ; so\n   b)".into(),
@@ -1536,10 +1557,153 @@ fn any(text: &str, chance: &mut Chance) -> Gesture {
             result: "Float".into(),
         },
         12 => Gesture::Dissolve { call: node },
+        13 => Gesture::Move { at: node, to },
         _ => Gesture::Remark {
             node,
             text: "so".into(),
         },
+    }
+}
+
+/// A wire that is taken off one input goes in at another one with all that it takes of the value, and what was nested at
+/// the first is a node with a name afterwards. A `prev` looks back at whatever has a name, also at a later one (LET-03).
+#[test]
+fn a_wire_goes_from_one_input_to_another() {
+    let text = "(let [a (vec2 0.5 0.25)\n      b (* a.x (cos 0.5)) ; so\n      c (prev d 0.0)\n      d (+ b _)]\n  d)";
+    let case = |name, pieces: &[_], step| case(name, pieces, vec![step]);
+    holds(
+        text,
+        vec![
+            case(
+                "with what it takes",
+                &[("a.x", "_"), ("+ b _", "+ b a.x")],
+                moves("(* «a.x»", "(+ b «_»)"),
+            ),
+            case(
+                "over another one",
+                &[("a.x", "_"), ("+ b _", "+ a.x _")],
+                moves("(* «a.x»", "(+ «b» _)"),
+            ),
+            case(
+                "a nested node",
+                &[
+                    (
+                        "b (* a.x (cos 0.5)) ; so",
+                        "cos1 (cos 0.5)\n      b (* a.x _) ; so",
+                    ),
+                    ("+ b _", "+ b cos1"),
+                ],
+                moves("«(cos 0.5)»", "(+ b «_»)"),
+            ),
+            case(
+                "to a `prev`",
+                &[("+ b _", "+ _ _"), ("prev d", "prev b")],
+                moves("(+ «b» _)", "(prev «d» 0.0)"),
+            ),
+            case(
+                "off a `prev`",
+                &[("+ b _", "+ b d"), ("prev d", "prev _")],
+                moves("(prev «d» 0.0)", "(+ b «_»)"),
+            ),
+            case(
+                "a new wire to a `prev`, from a node without a name",
+                &[
+                    ("prev d", "prev cos1"),
+                    ("(cos 0.5)) ; so", "cos1) ; so"),
+                    ("\n      b", "\n      cos1 (cos 0.5)\n      b"),
+                ],
+                connect("«(cos 0.5)»", "(prev «d» 0.0)"),
+            ),
+        ],
+    );
+    // Nothing else than a name can stand there.
+    let field = moves("(* «a.x»", "(prev «d» 0.0)")(text);
+    assert_eq!(change(text, &field), Err(Refusal::Name("a.x".into())));
+    // The name goes, and what only stood for it has a hole.
+    let text = "(let [a (cos 0.5)\n      b a]\n  (+ b _))";
+    let of_a_name = moves("b «a»", "(+ b «_»)")(text);
+    let new = change(text, &of_a_name).expect("a change");
+    assert_eq!(
+        new.text,
+        text.replace("b a", "b _").replace("+ b _", "+ b a")
+    );
+}
+
+/// A value that one draws to where it stands stays there, without a name.
+#[test]
+fn what_is_there_already_changes_nothing() {
+    let text = "(+ (sin 1.0) _)";
+    for marked in ["(+ «(sin 1.0)»", "«_»)"] {
+        for gesture in [connect(marked, marked), moves(marked, marked)] {
+            let change = change(text, &gesture(text)).expect("a change");
+            assert_eq!((&change.text[..], change.splices.len()), (text, 0));
+        }
+    }
+}
+
+/// A name that nothing in the text binds, such as one of a `Control`, means the same where a wire takes it. Where another
+/// thing has that name, the gesture is refused.
+#[test]
+fn a_name_from_outside_is_not_caught() {
+    let text = "(list (+ licht 1) (let [licht 2] (+ _ licht)) (+ _ 3))";
+    let to = |end| connect("(+ «licht» 1)", end)(text);
+    let caught = change(text, &to("(+ «_» licht)"));
+    assert_eq!(caught, Err(Refusal::Taken("licht".into())));
+    let free = change(text, &to("(+ «_» 3)")).expect("a change");
+    assert_eq!(free.text, text.replace("(+ _ 3)", "(+ licht 3)"));
+}
+
+/// A gesture in one module of a text is the gesture in that module alone: the others stay as they are, and all that the
+/// change names stands in the whole text. In a text of several versions nothing is written.
+#[test]
+fn a_gesture_counts_in_its_module() {
+    let modules = [
+        "(module a)\n(defop f [(x Float)] -> Float (sin x)) ; ä\n",
+        LIGHT,
+        "(sin (cos 0.5))",
+    ];
+    let text = modules.join("\n;; ---\n");
+    let mut chance = Chance(3);
+    let (mut written, mut named) = (0, 0);
+    for (k, module) in modules.iter().enumerate() {
+        let begins: usize = modules[..k]
+            .iter()
+            .map(|of| of.len() + "\n;; ---\n".len())
+            .sum();
+        for _ in 0..200 {
+            let gesture = any(module, &mut chance);
+            let within = begins + chance.below(module.len());
+            let (alone, whole) = (change(module, &gesture), change_at(&text, within, &gesture));
+            let (alone, whole) = match (alone, whole) {
+                (Ok(alone), Ok(whole)) => (alone, whole),
+                (alone, whole) => {
+                    assert_eq!(alone, whole);
+                    continue;
+                }
+            };
+            let mut others = modules.map(String::from);
+            others[k].clone_from(&alone.text);
+            // What a gesture puts behind the last line of a module stands before the line between the two.
+            assert_eq!(
+                whole.text.replace("\n\n;; ---", "\n;; ---"),
+                others.join("\n;; ---\n").replace("\n\n;; ---", "\n;; ---")
+            );
+            keeps(&text, &whole);
+            assert_eq!(ways(module, &alone), ways(&text, &whole));
+            let names = |of: &Change| {
+                let names = of.named.iter().map(|at| of.text[at.clone()].to_string());
+                names.collect::<Vec<_>>()
+            };
+            assert_eq!(names(&alone), names(&whole));
+            named += whole.named.len();
+            written += 1;
+        }
+    }
+    assert!(written > 150 && named > 20, "{written} {named}");
+    let versions = text.replacen(";; ---", ";; === swap 3", 1);
+    let gesture = Gesture::Disconnect { at: vec![0, 1] };
+    for at in [0, versions.len() - 1] {
+        assert_eq!(change_at(&versions, at, &gesture), Err(Refusal::Several));
     }
 }
 

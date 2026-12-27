@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use super::{Change, Refusal, Splice, ways};
+use super::{Change, Kept, Refusal, Splice, ways};
 use crate::leaf::{self, Kind};
 use crate::meaning::{Home, Meaning, Meanings, Slot, before_the_point};
 use crate::read::{self, Item, Tree};
@@ -102,6 +102,8 @@ pub(super) struct Draft<'t, 'a> {
     cuts: Vec<Cut>,
     bindings: Vec<Binding>,
     named: HashMap<usize, Named>,
+    /// The names that the tool chose.
+    chosen: Vec<String>,
     keys: Key,
 }
 
@@ -133,6 +135,7 @@ impl<'t, 'a> Draft<'t, 'a> {
             cuts: Vec::new(),
             bindings: Vec::new(),
             named: HashMap::new(),
+            chosen: Vec::new(),
             keys: text.len(),
         }
     }
@@ -179,6 +182,7 @@ impl<'t, 'a> Draft<'t, 'a> {
             .find(|name| !self.words.contains(name))
             .expect("there are more numbers than words");
         self.words.insert(name.clone());
+        self.chosen.push(name.clone());
         name
     }
 
@@ -819,11 +823,25 @@ impl<'t, 'a> Draft<'t, 'a> {
             text: drawn.text[new.clone()].to_string(),
         });
         let splices = splices.collect();
+        let kept = drawn.runs.iter().filter(|run| !run.copied);
+        let kept = kept.map(|run| Kept {
+            from: run.old..run.old + run.length,
+            to: run.new,
+        });
+        let kept = kept.filter(|of| !of.from.is_empty()).collect();
+        let binder = |name: &String| {
+            let is_it = |&k: &usize| tree.leaf(k) == Some(name) && meanings.slot(k) == Slot::Binder;
+            let binder = (0..tree.size()).find(is_it)?;
+            Some(tree.nodes()[binder].range())
+        };
+        let named = self.chosen.iter().filter_map(binder).collect();
         drop(meanings);
         drop(tree);
         Ok(Change {
             splices,
+            kept,
             moved,
+            named,
             text: drawn.text,
         })
     }

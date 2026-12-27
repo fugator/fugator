@@ -850,23 +850,24 @@ says happens at the Controls, triggers and open inputs, so that a run can be com
 ## A gesture in the text
 
 `fugator::edit::change(text, gesture)` writes what someone does in the graph of a program into its
-text: a value at an input, a wire, a node added, deleted, copied or dropped on a wire, a name given
-or taken, nodes put into a `defop` and one dissolved, a comment. It gives the new text, the pieces
-of the old one that it replaces, and which expression became which, so that a swap can leave its
-state with it. `src/edit/mod.rs` lists the gestures and why one is refused.
+text: a value at an input, a wire that is drawn, taken off or put in somewhere else, a node added,
+deleted, copied or dropped on a wire, a name given or taken, nodes put into a `defop` and one
+dissolved, a comment. It gives the new text, the pieces of the old one that it replaces and those it
+keeps, which expression became which, so that a swap can leave its state with it, and where the names
+stand that it chose itself. `src/edit/mod.rs` lists the gestures and why one is refused.
 
 - Every byte outside of these pieces stays, and every comment. What moves takes its lines and the
   comments at it along.
 - It computes and checks nothing. An open input is a hole `_`, a node that nobody reads is a binding
   that nobody uses, and a wrong wire is written as it is drawn; the checker says what is wrong.
-- Every name it does not touch goes on to mean what it meant (`src/meaning.rs`), else the gesture
-  is refused.
+- Every name it does not touch goes on to mean what it meant (`src/meaning.rs`), and a wire that is a
+  name means the same at its new end, else the gesture is refused.
 - A node without a name that needs one is called after its operator, with a number: `weich1`
   (`Draft::free_name` in `src/edit/draft.rs`).
 - The names in a vector that takes a pair apart go along like parameters, and the node behind the
   vector has no name that a wire could take: such a wire is refused.
-- It takes one module at a time. It deletes no definition and no declaration, and renames no
-  declaration and no port.
+- It takes one module at a time, `edit::change_at` that of a text of several in which a place stands. It
+  deletes no definition and no declaration, and renames no declaration and no port.
 - It does not know types: who puts nodes into a `defop` says those of its parameters and its
   result, and who dissolves one has to look at where its signature made a `Float` of an `Int`,
   because the copy does not.
@@ -1374,6 +1375,14 @@ wires and places as data. Without it the page goes to standard output.
 - A call of an operator says whether state is kept in it (DEFOP-19) and what it reads from outside
   (PURE-51), and each effect has its number in the order of its definition or island (EFFECT-14). Of an
   operator that is called by a name from a `let` or a parameter it says none of this.
+- It says what a hand can do there, for whoever shows it, such as the window: which end of a wire lies at a point
+  and where one can let go of it (`src/graph/touch.rs`), what of the text that changes (`src/graph/hand.rs`), and
+  which node of the graph after a gesture is which of the one before (`src/graph/same.rs`), so that each stays where
+  someone has put it. A wire goes in where its value is seen, in the region where it is computed or one within
+  that. It goes in nowhere at the names that a `states`, or a node that stands as its text, reads in several places.
+- It says where each error of the checker stands in it (`src/graph/wrong.rs`): at the wire that comes in there, at
+  those of a circle (CYCLE-01), or at a node. The checker names a line, so it is asked about a text in which each
+  expression begins a line of its own.
 - Of a block with several modules or versions it draws each by itself, one under the other.
 - An expression stands as its text in one node where 80 others lie around it, and so does a definition
   where an expression belongs.

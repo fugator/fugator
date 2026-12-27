@@ -1,8 +1,14 @@
-//! The graph of the program that performs, on a sheet that one moves and enlarges with the mouse. What it shows is what
-//! the text says, and how it looks says `fugator::graph::look`. One takes a node by its head and puts it somewhere else;
-//! where it lies a file beside the program keeps (ADR-0158), and the program stays as it is.
+//! The graph of the program, on a sheet that one moves and enlarges with the mouse. What it shows is what the text says,
+//! and how it looks says `fugator::graph::look`. One takes a node by its head and puts it somewhere else; where it lies a
+//! file beside the program keeps (ADR-0158), and the program stays as it is. One takes a wire by its end, or a new one at
+//! a pin, and lets it go over an input; that changes the text (`written`).
 
-use std::collections::{HashMap, HashSet};
+mod wire;
+mod written;
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::Range;
+use std::panic::catch_unwind;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -15,13 +21,20 @@ use egui::{
     MouseWheelUnit, Painter, PointerButton, Pos2, Rect, Response, RichText, Sense, Shape, Stroke,
     StrokeKind, Ui, Vec2,
 };
+use fugator::edit::{Change, Refusal};
 use fugator::graph::drawing::{Mark, Piece, Step, Way, Word, drawing};
-use fugator::graph::look::{CHOSEN, Colour, GROUND, Ink, KEY, Letters, THICK};
-use fugator::graph::{self, Graph, Kind, Layout, Opened, Places, Point, live, of_text};
+use fugator::graph::look::{CHOSEN, Colour, GROUND, Ink, KEY, Letters, THICK, WRONG};
+use fugator::graph::{
+    self, End, Faults, Graph, Kind, Layout, Opened, Places, Point, live, of_text, rename, same,
+    wrong,
+};
 use fugator::play::Seen;
 use fugator::project::Project;
+use fugator::{Program, Size};
 
 use crate::fonts::bold_code;
+use wire::{Done, Drags, Naming, Typed, reach};
+use written::{Before, Comes, Written};
 
 /// How small and how large one makes it with the wheel, and how small it is at first: below that nobody reads its words.
 const LEAST: f32 = 0.05;
@@ -49,7 +62,7 @@ const ROOM: f32 = 30.0;
 /// How often it looks whether a graph has been laid out, while nothing else asks for a frame.
 const PATIENCE: Duration = Duration::from_millis(20);
 
-/// How often one can take back what one has put somewhere.
+/// How often one can take back what one has done.
 const TAKEN_BACK: usize = 100;
 
 /// How long after it could not write the places it tries again, in seconds.
@@ -58,33 +71,62 @@ const AGAIN: f64 = 2.0;
 /// The sheet with the graph of a program.
 #[derive(Default)]
 pub struct Sheet {
-    /// The program that performs, and which of all those that did it is.
-    project: Option<Project>,
-    version: usize,
-    /// What there is to see of it.
+    /// The program that it shows, and the one that performs.
+    written: Written,
+    /// What there is to see of the one that performs.
     seen: Arc<Seen>,
     /// The graph of the last program that was laid out, or why it has none.
     drawn: Option<Result<Drawn, &'static str>>,
-    /// Where the graph of the program comes from that performs now, as long as that is not laid out.
+    /// Where the graph of the program comes from that it shows, as long as that is not laid out.
     coming: Option<Receiver<Result<Drawn, &'static str>>>,
+    /// How large the picture of the program is, without which nobody can say what is wrong with it.
+    size: Option<Size>,
+    /// What is wrong with the program of this number.
+    faults: (usize, Faults),
+    /// Where that comes from, as long as it is not known, and for which program.
+    judged: Option<(usize, Receiver<Faults>)>,
     fits: Fits,
     /// The view of the last frame; none before the graph is seen for the first time.
     view: Option<View>,
     chosen: Option<Chosen>,
     /// The node that one holds.
     held: Option<InHand>,
+    /// The wire whose end one holds.
+    drags: Option<Drags>,
+    /// The gesture behind which the graph is not laid out yet.
+    gesture: Option<Arc<Gesture>>,
+    /// The name that one can type for the node that has just got one.
+    naming: Option<Naming>,
+    /// Why the last gesture is none, until one presses something.
+    refused: Option<String>,
     /// What stays where one sees it when the next graph comes; none where that is what one looks at.
     stays: Option<Stays>,
     /// The nodes that are open, by their names.
     open: HashSet<String>,
     /// Where the nodes lie that one has put somewhere.
     places: Places,
-    /// The places before that one can have back, the latest last, each with the name of the node that one has put
-    /// somewhere then; none where it was all of them.
-    before: Vec<(Places, Option<String>)>,
+    /// What one can have back, the latest last.
+    before: Vec<Back>,
     kept: Kept,
     /// Where it stands; none where it is not seen.
     place: Option<Rect>,
+}
+
+/// What one can have back.
+struct Back {
+    /// Where the nodes lay before.
+    places: Places,
+    /// The name of the node with which one has done something; none where it was all of them.
+    node: Option<String>,
+    /// The text before, and the nodes that were open, if it was a gesture that has changed the text.
+    text: Option<(Before, HashSet<String>)>,
+}
+
+/// A gesture, as the graph has to know it to find each node again behind it.
+struct Gesture {
+    graph: Graph,
+    layout: Opened,
+    change: Change,
 }
 
 /// The file that keeps the places.
@@ -130,6 +172,10 @@ struct Drawn {
     steps: Vec<Step>,
     /// The places by which it is laid out, those of the nodes among them that had to find one.
     places: Places,
+    /// The nodes that are open, by their names.
+    open: HashSet<String>,
+    /// For each node which one it was before the gesture behind which it was laid out, if it was one.
+    same: Option<Vec<Option<usize>>>,
 }
 
 /// A node that one holds, as it is seen until one lets it go.
@@ -170,22 +216,35 @@ enum Asked {
 impl Drawn {
     fn of(
         (project, version): (Project, usize),
-        places: &Places,
-        open: &HashSet<String>,
+        mut places: Places,
+        mut open: HashSet<String>,
+        gesture: Option<&Gesture>,
     ) -> Result<Drawn, &'static str> {
         let none = "The text cannot be read, so it has no graph.";
         let mut graph = of_text(project.written()).map_err(|_| none)?;
         let names = graph::names(&graph);
+        let same = gesture.map(|gesture| {
+            let before = &gesture.graph;
+            let same = same(before, &graph, &gesture.change);
+            places = places.follow((before, &gesture.layout), &graph, &same);
+            let was = graph::names(before);
+            let stays = names.iter().zip(&same);
+            let stays = stays.filter(|(_, old)| old.is_some_and(|old| open.contains(&was[old])));
+            open = stays.map(|(name, _)| name.clone()).collect();
+            same
+        });
         for (node, name) in graph.nodes.iter_mut().zip(&names) {
             node.is_open = open.contains(name);
         }
-        let layout = Opened::of(&graph, places);
+        let layout = Opened::of(&graph, &places);
         Ok(Drawn {
             project,
             version,
             names,
             steps: drawing(&graph, &layout.seen),
-            places: layout.after(&graph, places),
+            places: layout.after(&graph, &places),
+            open,
+            same,
             graph,
             layout,
         })
@@ -239,21 +298,26 @@ impl Drawn {
         nearest.map(|(name, _)| name)
     }
 
-    /// Where on the sheet it stands.
-    fn stands(&self, of: &Stays) -> Option<Pos2> {
+    /// The node that is called so.
+    fn called(&self, of: &Stays) -> Option<usize> {
         let (Stays::Node(name) | Stays::Ground(name)) = of;
-        let node = self.names.iter().position(|of| of == name)?;
-        Some(match of {
+        self.names.iter().position(|of| of == name)
+    }
+
+    /// Where on the sheet it stands, for this node.
+    fn stands(&self, of: &Stays, node: usize) -> Pos2 {
+        match of {
             Stays::Node(_) => on_the_sheet(&self.layout.seen.boxes[node]).min,
             Stays::Ground(_) => {
                 let Point { x, y } = self.layout.ground(&self.graph, node);
                 Pos2::new(x as f32, y as f32)
             }
-        })
+        }
     }
 
-    /// What there is to say about a node: first the line in its file where it begins, and last what stands there.
-    fn says(&self, node: usize) -> String {
+    /// What there is to say about a node: first the line in its file where it begins, then what is wrong with it and what
+    /// comes in, and last what stands there.
+    fn says(&self, node: usize, faults: &Faults) -> String {
         let of = &self.graph.nodes[node];
         let (file, line) = self.project.place(of.line);
         let file = match self.project.files().count() {
@@ -267,7 +331,14 @@ impl Drawn {
             words.push('…');
         }
         let says = self.graph.says(node).join(", ");
-        let says = [format!("{file}line {line}:"), says, words];
+        let comes_in =
+            |k: &usize| matches!(self.graph.wires[*k].to, End::Input(of, _) if of == node);
+        let wires = faults.wires.iter().filter(|(k, _)| comes_in(k));
+        let codes = wires.map(|(_, codes)| codes);
+        let codes = codes.chain(faults.nodes.get(&node)).flatten();
+        let codes: BTreeSet<&str> = codes.map(String::as_str).collect();
+        let codes = codes.into_iter().collect::<Vec<_>>().join(", ");
+        let says = [format!("{file}line {line}:"), codes, says, words];
         let says = says.into_iter().filter(|says| !says.is_empty());
         says.collect::<Vec<_>>().join("  ")
     }
@@ -328,8 +399,17 @@ impl Sheet {
         self.kept.file = Some(file);
     }
 
+    /// The picture of the program has this size: from now on one sees where something is wrong.
+    pub fn judges(&mut self, size: Size) {
+        self.size = Some(size);
+    }
+
     /// This program begins. Its nodes lie where its file says it.
     pub fn begins(&mut self, project: Project) {
+        if self.written.is_ahead() && self.written.comes(&project) != Comes::Another {
+            // It ended before it had taken a gesture, and that is what begins.
+            return self.has(project);
+        }
         let read = self.kept.file.as_deref().map(Places::of);
         let (places, problem) = match read {
             Some(Ok(places)) => (places, None),
@@ -340,15 +420,26 @@ impl Sheet {
         (self.kept.places, self.kept.problem) = (places, problem);
         self.before.clear();
         self.open.clear();
-        self.has(project);
+        self.seen = Arc::default();
+        self.written.begins(project);
+        self.is_another();
     }
 
-    /// This program performs from now on, another version of the one before. As long as its graph is not laid out, one
-    /// sees the one before.
+    /// This program performs from now on, another version of the one before. It is shown, unless it is a gesture that is
+    /// shown already, or one on whose heels another one follows. As long as its graph is not laid out, one sees the one
+    /// before.
     pub fn has(&mut self, project: Project) {
-        self.project = Some(project);
-        self.version += 1;
         self.seen = Arc::default();
+        if self.written.performs(project) == Comes::Another {
+            // Nothing in the text is as those gestures have left it.
+            self.before.retain(|of| of.text.is_none());
+            self.is_another();
+        }
+    }
+
+    /// The text of the graph has become another one than that of the last gesture.
+    fn is_another(&mut self) {
+        (self.gesture, self.naming, self.drags) = (None, None, None);
         self.lays_out();
     }
 
@@ -358,22 +449,43 @@ impl Sheet {
     }
 
     fn lays_out(&mut self) {
-        let Some(project) = self.project.clone() else {
+        let Some((project, version)) = self.written.shown() else {
             return;
         };
-        let program = (project, self.version);
-        let places = self.places.clone();
-        let open = self.open.clone();
+        let program = (project.clone(), version);
+        let (places, open) = (self.places.clone(), self.open.clone());
+        let gesture = self.gesture.clone();
         let (out, coming) = channel();
+        let is_judged =
+            self.faults.0 == version || matches!(self.judged, Some((of, _)) if of == version);
+        let size = self.size.filter(|_| !is_judged);
+        let judges = size.map(|size| {
+            let (judges, judged) = channel();
+            self.judged = Some((version, judged));
+            (size, judges)
+        });
         // That of a long program takes longer than a frame.
         std::thread::spawn(move || {
-            // Nobody waits for it any more where another program performs meanwhile.
-            let _ = out.send(Drawn::of(program, &places, &open));
+            let text = program.0.text().to_string();
+            // Nobody waits for it any more where another program is shown meanwhile.
+            let drawn = Drawn::of(program, places, open, gesture.as_deref());
+            let graph = drawn.as_ref().ok().map(|drawn| drawn.graph.clone());
+            let _ = out.send(drawn);
+            if let (Some(graph), Some((size, judges))) = (graph, judges) {
+                // What breaks down in here breaks down in the performance, too, which says so.
+                let wrong = catch_unwind(|| wrong(&Program { text: &text, size }));
+                let _ = judges.send(graph.faults(&wrong.unwrap_or_default()));
+            }
         });
         self.coming = Some(coming);
     }
 
-    /// Whether the graph is that of the program that performs.
+    /// Whether it is known what is wrong with the program that it shows.
+    pub fn is_judged(&self) -> bool {
+        self.judged.is_none()
+    }
+
+    /// Whether the graph is that of the program that it shows.
     pub fn is_ready(&self) -> bool {
         self.coming.is_none()
     }
@@ -405,6 +517,24 @@ impl Sheet {
         Some(Rect::from_min_size(view.of(place, corner), size))
     }
 
+    /// Where one takes a wire at the node that is the first with this title, or lets it go: at its input of this number,
+    /// or else at its output.
+    pub fn end_of(&self, title: &str, input: Option<usize>) -> Option<Pos2> {
+        let Some(Ok(drawn)) = &self.drawn else {
+            return None;
+        };
+        let (view, place) = (self.view?, self.place?);
+        let node = drawn.graph.nodes.iter().position(|of| of.title == title)?;
+        let end = input.map_or(End::Output(node), |k| End::Input(node, k));
+        let seen = &drawn.layout.seen;
+        let middle = |of: graph::Rect| Point {
+            x: of.x + of.width / 2.0,
+            y: of.y + of.height / 2.0,
+        };
+        let slot = || seen.slot(node, input?).map(middle);
+        Some(view.of(place, seen.pin(end).or_else(slot)?))
+    }
+
     /// Where one opens the node that is the first with this title, or closes it.
     pub fn opener_of(&self, title: &str) -> Option<Pos2> {
         let Some(Ok(drawn)) = &self.drawn else {
@@ -418,7 +548,22 @@ impl Sheet {
         Some(view.of(place, Point { x, y }))
     }
 
+    /// Takes what is known by now of what is wrong.
+    fn hears(&mut self, ui: &Ui) {
+        let Some((version, judged)) = &self.judged else {
+            return;
+        };
+        let faults = match judged.try_recv() {
+            Ok(faults) => faults,
+            Err(TryRecvError::Empty) => return ui.ctx().request_repaint_after(PATIENCE),
+            Err(TryRecvError::Disconnected) => Faults::default(),
+        };
+        self.faults = (*version, faults);
+        self.judged = None;
+    }
+
     fn takes(&mut self, ui: &Ui) {
+        self.hears(ui);
         let Some(coming) = &self.coming else {
             return self.keeps_again(ui);
         };
@@ -427,20 +572,28 @@ impl Sheet {
             Err(TryRecvError::Empty) => return ui.ctx().request_repaint_after(PATIENCE),
             Err(TryRecvError::Disconnected) => Err("The graph of this program cannot be drawn."),
         };
-        self.coming = None;
+        (self.coming, self.gesture) = (None, None);
         let before = self.drawn.replace(drawn);
         let (Some(Ok(before)), Some(Ok(drawn))) = (before, &self.drawn) else {
             (self.chosen, self.held, self.stays) = (None, None, None);
+            self.drags = None;
             return self.keeps(ui);
         };
-        // Its nodes have other numbers, but one that is called the same is the same.
+        self.open.clone_from(&drawn.open);
+        // Its nodes have other numbers. A gesture says which is which, and else one that is called the same is the same.
         let numbers = drawn.names.iter().zip(0..);
         let numbers: HashMap<&String, usize> = numbers.collect();
         let same = |node: usize| {
+            if let Some(same) = &drawn.same {
+                return same.iter().position(|of| *of == Some(node));
+            }
             let now = *numbers.get(&before.names[node])?;
             let title = |of: &Drawn, node: usize| of.graph.nodes[node].title.clone();
             (title(&before, node) == title(drawn, now)).then_some(now)
         };
+        if before.version != drawn.version {
+            self.drags = None;
+        }
         let chosen = self.chosen.take().and_then(|of| same(of.node));
         self.chosen = chosen.map(|node| drawn.chosen(node));
         let held = self.held.take();
@@ -452,8 +605,10 @@ impl Sheet {
         });
         if let Fits::Moved(view) = &mut self.fits
             && let Some(stays) = stays
-            && let (Some(was), Some(is)) = (before.stands(&stays), drawn.stands(&stays))
+            && let Some(old) = before.called(&stays)
+            && let Some(new) = (drawn.same.as_ref()).map_or(drawn.called(&stays), |_| same(old))
         {
+            let (was, is) = (before.stands(&stays, old), drawn.stands(&stays, new));
             view.at -= view.scale * (is - was);
             if let Some(held) = &mut self.held {
                 held.from += is - was;
@@ -512,13 +667,67 @@ impl Sheet {
     /// The nodes lie by these places from now on, and one can have those before back. The name is that of the node that
     /// one has put somewhere, if it was one.
     fn puts(&mut self, places: Places, name: Option<String>) {
-        let before = std::mem::replace(&mut self.places, places);
-        self.before.push((before, name.clone()));
+        let places = std::mem::replace(&mut self.places, places);
+        let (node, text) = (name.clone(), None);
+        self.can_have_back(Back { places, node, text });
         self.stays = name.map(Stays::Node);
+        self.lays_out();
+    }
+
+    fn can_have_back(&mut self, of: Back) {
+        self.before.push(of);
         if self.before.len() > TAKEN_BACK {
             self.before.remove(0);
         }
+    }
+
+    /// Writes a gesture into the text, or says why there is none. This node of the graph stays where one sees it.
+    fn changes(&mut self, change: Result<Change, Refusal>, node: Option<usize>) {
+        let Some(Ok(drawn)) = &self.drawn else { return };
+        let change = match change {
+            Ok(change) if change.splices.is_empty() => return,
+            Ok(change) => change,
+            Err(refusal) => {
+                self.refused = Some(refusal.to_string());
+                return;
+            }
+        };
+        let text = match self.written.changes(&change) {
+            Ok(text) => text,
+            Err(why) => {
+                self.refused = Some(why);
+                return;
+            }
+        };
+        let node = node.map(|node| drawn.names[node].clone());
+        self.naming = match change.named.as_slice() {
+            [at] => Some(Naming::of(&change.text, at.clone())),
+            _ => None,
+        };
+        self.gesture = Some(Arc::new(Gesture {
+            graph: drawn.graph.clone(),
+            layout: drawn.layout.clone(),
+            change,
+        }));
+        self.can_have_back(Back {
+            places: self.places.clone(),
+            node: node.clone(),
+            text: Some((text, self.open.clone())),
+        });
+        self.stays_for(node);
         self.lays_out();
+    }
+
+    /// What one looks at stays where it is when the text becomes another one: this node, or that in the middle.
+    fn stays_for(&mut self, node: Option<String>) {
+        if let Some(view) = self.view {
+            self.fits = Fits::Moved(view);
+        }
+        let middle = || match &self.drawn {
+            Some(Ok(drawn)) => self.in_the_middle(drawn),
+            _ => None,
+        };
+        self.stays = node.map(Stays::Node).or_else(middle);
     }
 
     /// Opens a node, so that one sees the diagram in it, or closes it. It stays where one sees it, and the places stay as
@@ -532,14 +741,30 @@ impl Sheet {
         self.lays_out();
     }
 
-    /// Takes back the last time that one has put a node somewhere.
+    /// Takes back what one has done last: a node that one has put somewhere, or a gesture that has changed the text.
     fn takes_back(&mut self) {
-        if let Some((places, name)) = self.before.pop() {
-            // One sees the node go back, and not all others go away from it.
-            self.stays = name.map(Stays::Ground);
-            self.places = places;
-            self.lays_out();
+        // The graph is laid out by what one has done before, and not by what comes back meanwhile.
+        if self.coming.is_some() {
+            return;
         }
+        let Some(Back { places, node, text }) = self.before.pop() else {
+            return;
+        };
+        self.naming = None;
+        let Some((before, open)) = text else {
+            // One sees the node go back, and not all others go away from it.
+            self.stays = node.map(Stays::Ground);
+            self.places = places;
+            return self.lays_out();
+        };
+        if let Err(why) = self.written.has_back(&before) {
+            self.refused = Some(why);
+            let text = Some((before, open));
+            return self.before.push(Back { places, node, text });
+        }
+        self.stays_for(node);
+        (self.places, self.open) = (places, open);
+        self.lays_out();
     }
 
     /// Shows it, and below it what there is to say about the node that is chosen, or else what the colours mean.
@@ -574,18 +799,25 @@ impl Sheet {
                     asked = Some(Asked::Before);
                 }
                 let left = egui::Layout::left_to_right(egui::Align::Center);
-                ui.with_layout(left, |ui| match (&self.chosen, &self.kept.problem) {
-                    (Some(of), _) => drop(ui.add(egui::Label::new(drawn.says(of.node)).truncate())),
-                    (None, Some(problem)) => {
-                        let problem = RichText::new(problem).color(ui.visuals().warn_fg_color);
-                        ui.add(egui::Label::new(problem).truncate());
-                    }
-                    (None, None) => {
-                        for (is, what) in KEY {
-                            // Beyond the room there is they would lie over the buttons.
-                            if ui.available_width() > ROOM {
-                                let what = RichText::new(what).small().color(colour(is));
-                                ui.add(egui::Label::new(what).truncate());
+                let problem = self.refused.as_ref();
+                let chosen = self.chosen.as_ref().filter(|_| problem.is_none());
+                ui.with_layout(left, |ui| {
+                    match (chosen, problem.or(self.kept.problem.as_ref())) {
+                        (Some(of), _) => {
+                            let says = drawn.says(of.node, self.faults());
+                            ui.add(egui::Label::new(says).truncate());
+                        }
+                        (None, Some(problem)) => {
+                            let problem = RichText::new(problem).color(ui.visuals().warn_fg_color);
+                            ui.add(egui::Label::new(problem).truncate());
+                        }
+                        (None, None) => {
+                            for (is, what) in KEY {
+                                // Beyond the room there is they would lie over the buttons.
+                                if ui.available_width() > ROOM {
+                                    let what = RichText::new(what).small().color(colour(is));
+                                    ui.add(egui::Label::new(what).truncate());
+                                }
                             }
                         }
                     }
@@ -593,6 +825,20 @@ impl Sheet {
             });
         });
         asked
+    }
+
+    /// What is wrong with the program whose graph one sees, as far as that is known.
+    fn faults(&self) -> &Faults {
+        static NONE: Faults = Faults {
+            nodes: BTreeMap::new(),
+            wires: BTreeMap::new(),
+        };
+        let version = match &self.drawn {
+            Some(Ok(drawn)) => drawn.version,
+            _ => return &NONE,
+        };
+        let (of, faults) = &self.faults;
+        if *of == version { faults } else { &NONE }
     }
 
     fn shows(&mut self, ui: &mut Ui, asked: Option<Asked>) {
@@ -626,14 +872,29 @@ impl Sheet {
         let on_the_sheet =
             |view: View, at: Pos2| ((at - place.min - view.at) / view.scale).to_pos2();
         let is_primary = hand.dragged_by(PointerButton::Primary);
-        if hand.drag_started_by(PointerButton::Primary)
-            && let Some(from) = pressed.map(|at| on_the_sheet(before, at))
+        // A gesture begins where the graph is that of the text.
+        let is_ready = drawn.version == self.written.version();
+        let near = reach(before.scale);
+        let from = pressed.filter(|_| hand.drag_started_by(PointerButton::Primary));
+        let from = from.map(|at| on_the_sheet(before, at));
+        let drags = from.filter(|_| is_ready);
+        if ui.input(|input| input.pointer.any_pressed()) {
+            self.refused = None;
+        }
+        if let Some(drags) = drags.and_then(|from| Drags::from(drawn, from, near)) {
+            self.drags = Some(drags);
+            (self.chosen, self.naming) = (None, None);
+            self.fits = Fits::Moved(before);
+        } else if let Some(from) = from
             && let Some(node) = drawn.head_at(from)
         {
             self.held = Some(drawn.held(node, from, Vec2::ZERO));
             self.chosen = Some(drawn.chosen(node));
             self.fits = Fits::Moved(before);
-        } else if self.held.is_none() && (is_primary || hand.dragged_by(PointerButton::Middle)) {
+        } else if self.held.is_none()
+            && self.drags.is_none()
+            && (is_primary || hand.dragged_by(PointerButton::Middle))
+        {
             // It begins to be dragged only when the hand has moved some way.
             view.at += match hand.drag_started() {
                 true => hand.total_drag_delta().unwrap_or_default(),
@@ -663,10 +924,16 @@ impl Sheet {
         if let (Some(held), Some(at)) = (&mut self.held, at) {
             held.goes_to(on_the_sheet(view, at), drawn);
         }
+        if let (Some(drags), Some(at)) = (&mut self.drags, at) {
+            drags.goes_to(drawn, on_the_sheet(view, at), near);
+        }
         let is_over_a_head = |at: Pos2| drawn.head_at(on_the_sheet(view, at)).is_some();
         let is_over_an_opener = |at: Pos2| drawn.opener_at(on_the_sheet(view, at)).is_some();
-        if self.held.is_some() {
+        let is_over_a_pin = |at: Pos2| Drags::from(drawn, on_the_sheet(view, at), near).is_some();
+        if self.held.is_some() || self.drags.is_some() {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        } else if hand.hover_pos().is_some_and(is_over_a_pin) {
+            ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
         } else if hand.hover_pos().is_some_and(is_over_an_opener) {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         } else if hand.hover_pos().is_some_and(is_over_a_head) {
@@ -679,17 +946,30 @@ impl Sheet {
             bold: bold_code(),
             wide: ui.fonts_mut(|of| of.glyph_width(&FontId::monospace(MEASURE), 'm')) / MEASURE,
         };
-        brush.draws(drawn, self.held.as_ref(), self.chosen.as_ref());
-        if drawn.version == self.version {
+        let stands_out = StandsOut {
+            chosen: self.chosen.as_ref(),
+            faults: self.faults(),
+            off: self.drags.as_ref().and_then(|of| of.loose.off),
+        };
+        brush.draws(drawn, self.held.as_ref(), &stands_out);
+        if is_ready && self.written.plays() {
             let layout = self.held.as_ref().map(|of| &of.layout);
             let marks = live(
                 &drawn.graph,
                 layout.unwrap_or(&drawn.layout.seen),
                 &self.seen,
             );
-            marks.iter().for_each(|mark| brush.draw(mark, false));
+            marks.iter().for_each(|mark| brush.draw(mark, None));
         }
+        if let Some(drags) = &self.drags {
+            drags.draws(drawn, &brush);
+        }
+        let typed = match &mut self.naming {
+            Some(naming) if is_ready => drawn.named(naming, &brush, ui),
+            _ => Typed::Not,
+        };
         self.lets_go(&hand, ui);
+        self.is_named(typed);
         if let Some(name) = opens {
             self.opens(name, view);
             ui.ctx().request_repaint();
@@ -701,10 +981,62 @@ impl Sheet {
         }
     }
 
-    /// Puts the node that one holds where it is when one lets it go, but not with the key that takes it back. With
-    /// another key it takes back what one has put somewhere before.
+    /// The node that has just got a name is called as one has typed it.
+    fn is_named(&mut self, typed: Typed) {
+        let (name, is_entered) = match typed {
+            Typed::Not => return,
+            Typed::Nothing => {
+                self.naming = None;
+                return;
+            }
+            Typed::Name { name, is_entered } => (name, is_entered),
+        };
+        let (Some(mut naming), Some(Ok(drawn))) = (self.naming.take(), &self.drawn) else {
+            return;
+        };
+        let node = drawn.named_at(&naming.at);
+        let change = rename(drawn.project.written(), &naming.at, &name);
+        let is_none = change.is_err();
+        self.changes(change, node);
+        if is_none && is_entered {
+            // One has it under the hand to type another one.
+            naming.again();
+            self.naming = Some(naming);
+        }
+    }
+
+    /// Writes what one has done with a wire.
+    fn wires(&mut self, done: Done) {
+        let Some(Ok(drawn)) = &self.drawn else { return };
+        let (graph, text) = (&drawn.graph, drawn.project.written());
+        let (change, end) = match done {
+            Done::New(from, to) => (graph.connect(text, from, to), to),
+            Done::Moved(at, to) => (graph.move_wire(text, at, to), to),
+            Done::Off(at) => (graph.disconnect(text, at), at),
+        };
+        let (End::Input(node, _) | End::Output(node)) = end;
+        self.changes(change, Some(node));
+    }
+
+    /// Puts the node that one holds where it is when one lets it go, or the wire, but not with the key that takes it back.
+    /// With another key it takes back what one has done before.
     fn lets_go(&mut self, hand: &Response, ui: &Ui) {
         let is_pressed = |modifiers, key| ui.input_mut(|input| input.consume_key(modifiers, key));
+        if let Some(drags) = &self.drags {
+            if is_pressed(Modifiers::NONE, Key::Escape) {
+                self.drags = None;
+            } else if !hand.dragged()
+                && let Some(Ok(drawn)) = &self.drawn
+            {
+                let done = drags.done(drawn);
+                self.drags = None;
+                if let Some(done) = done {
+                    self.wires(done);
+                }
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
         if self.held.is_none() {
             let is_free = ui.memory(|of| of.focused().is_none());
             if hand.contains_pointer() && is_free && is_pressed(Modifiers::COMMAND, Key::Z) {
@@ -736,6 +1068,21 @@ impl Drawn {
             node,
             wires: self.graph.wires_of(node),
         }
+    }
+
+    /// The node whose name is bound at these bytes of the text.
+    fn named_at(&self, at: &Range<usize>) -> Option<usize> {
+        let mut nodes = self.graph.nodes.iter();
+        nodes.position(|of| of.named_at.contains(at))
+    }
+
+    /// Shows the field for the name of a node, where that is there.
+    fn named(&self, naming: &mut Naming, brush: &Brush, ui: &mut Ui) -> Typed {
+        let Some(node) = self.named_at(&naming.at) else {
+            return Typed::Nothing;
+        };
+        let at = brush.rect(&self.layout.seen.boxes[node]);
+        naming.shows(self.project.written(), at, brush.view.scale, ui)
     }
 
     fn held(&self, node: usize, from: Pos2, by: Vec2) -> InHand {
@@ -826,6 +1173,36 @@ struct Inked {
     dash: Option<[f32; 2]>,
 }
 
+/// What stands out in a graph.
+struct StandsOut<'d> {
+    chosen: Option<&'d Chosen>,
+    faults: &'d Faults,
+    /// The wire that one has taken off.
+    off: Option<usize>,
+}
+
+impl StandsOut<'_> {
+    /// The colour of a mark that stands out, in this node: what is wrong stays red also where one has chosen it.
+    fn colour(&self, mark: &Mark, node: Option<usize>) -> Option<Colour> {
+        let (is_wrong, is_chosen) = match mark {
+            Mark::Box(..) => (
+                node.is_some_and(|of| self.faults.nodes.contains_key(&of)),
+                self.chosen.is_some_and(|of| Some(of.node) == node),
+            ),
+            Mark::Wire(k, ..) => (
+                self.faults.wires.contains_key(k),
+                self.chosen.is_some_and(|of| of.wires.contains(k)),
+            ),
+            _ => (false, false),
+        };
+        match (is_wrong, is_chosen) {
+            (true, _) => Some(WRONG),
+            (false, true) => Some(CHOSEN),
+            (false, false) => None,
+        }
+    }
+}
+
 /// What draws the marks of a graph.
 struct Brush {
     painter: Painter,
@@ -838,7 +1215,7 @@ struct Brush {
 }
 
 impl Brush {
-    fn draws(&self, drawn: &Drawn, held: Option<&InHand>, chosen: Option<&Chosen>) {
+    fn draws(&self, drawn: &Drawn, held: Option<&InHand>, stands_out: &StandsOut) {
         let (layout, steps) = match held {
             Some(held) => (&held.layout, &held.steps),
             None => (&drawn.layout.seen, &drawn.steps),
@@ -874,14 +1251,8 @@ impl Brush {
                         }
                     }
                 }
-                Step::Mark(mark) => {
-                    let is_chosen = match mark {
-                        Mark::Box(..) => chosen.is_some_and(|of| Some(of.node) == node),
-                        Mark::Wire(k, ..) => chosen.is_some_and(|of| of.wires.contains(k)),
-                        _ => false,
-                    };
-                    self.draw(mark, is_chosen);
-                }
+                Step::Mark(Mark::Wire(k, ..)) if Some(*k) == stands_out.off => {}
+                Step::Mark(mark) => self.draw(mark, stands_out.colour(mark, node)),
                 Step::Out => {}
             }
         }
@@ -897,12 +1268,12 @@ impl Brush {
         Rect::from_min_size(self.at(&corner), self.view.scale * size)
     }
 
-    fn draw(&self, mark: &Mark, is_chosen: bool) {
+    fn draw(&self, mark: &Mark, stands_out: Option<Colour>) {
         match mark {
             Mark::Box(at, corner, ink) | Mark::Plate(at, corner, ink) => {
                 let (at, corner) = (self.rect(at), self.view.scale * *corner as f32);
                 let round = CornerRadius::from(corner);
-                let Inked { fill, stroke, dash } = self.inked(ink, is_chosen);
+                let Inked { fill, stroke, dash } = self.inked(ink, stands_out);
                 let Some(dash) = dash else {
                     let kind = StrokeKind::Middle;
                     self.painter.rect(at, round, fill, stroke, kind);
@@ -913,18 +1284,18 @@ impl Brush {
             }
             Mark::Dot(at, radius, ink) => {
                 let radius = self.view.scale * *radius as f32;
-                let Inked { fill, stroke, .. } = self.inked(ink, false);
+                let Inked { fill, stroke, .. } = self.inked(ink, None);
                 self.painter.circle(self.at(at), radius, fill, stroke);
             }
             Mark::Wire(_, way, ink) => {
-                let (points, inked) = (self.along(way), self.inked(ink, is_chosen));
+                let (points, inked) = (self.along(way), self.inked(ink, stands_out));
                 match inked.dash {
                     Some(dash) => self.dashed(&points, inked.stroke, dash),
                     None => drop(self.painter.add(Shape::line(points, inked.stroke))),
                 }
             }
             Mark::Line(way, ink) | Mark::Opener(way, ink) => {
-                let (points, inked) = (self.along(way), self.inked(ink, false));
+                let (points, inked) = (self.along(way), self.inked(ink, None));
                 match inked.dash {
                     Some(dash) => self.dashed(&points, inked.stroke, dash),
                     None => drop(self.painter.add(Shape::line(points, inked.stroke))),
@@ -934,7 +1305,7 @@ impl Brush {
         }
     }
 
-    fn inked(&self, ink: &Ink, is_chosen: bool) -> Inked {
+    fn inked(&self, ink: &Ink, stands_out: Option<Colour>) -> Inked {
         let fill = ink.fill.map_or(Color32::TRANSPARENT, colour);
         let Some(line) = ink.line else {
             let (stroke, dash) = (Stroke::NONE, None);
@@ -942,9 +1313,9 @@ impl Brush {
         };
         // Even from far away a line stays a line, and dashes do not run into each other.
         let scale = self.view.scale;
-        let (width, of) = match is_chosen {
-            true => ((scale * THICK as f32).max(1.5), CHOSEN),
-            false => ((scale * line.width as f32).max(0.7), line.colour),
+        let (width, of) = match stands_out {
+            Some(colour) => ((scale * THICK as f32).max(1.5), colour),
+            None => ((scale * line.width as f32).max(0.7), line.colour),
         };
         let dash = line.dash;
         Inked {

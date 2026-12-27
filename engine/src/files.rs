@@ -5,9 +5,11 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, SystemTime};
 
+use crate::block;
 use crate::command::{Changed, Told};
+use crate::edit::Splice;
 use crate::play::{recorded, script_line, swap_line};
-use crate::project::{File, Project};
+use crate::project::{File, Project, replaced};
 
 /// Where the program itself comes from.
 #[derive(Clone, Debug)]
@@ -262,6 +264,77 @@ pub const NOTHING_IN_IT: &str = "there is nothing in it";
 /// A problem with a file, as one line.
 pub fn told(path: &Path, problem: &io::Error) -> String {
     format!("{}: {problem}", path.display())
+}
+
+/// Writes a gesture into a file: these pieces are replaced in the text that the graph shows of it. It gives what stood in
+/// the file and what stands there now. Where the file holds another text by now, it stays as it is, and the error says so.
+pub fn rewrite(path: &Path, shown: &str, splices: &[Splice]) -> Result<(String, String), String> {
+    let before = std::fs::read_to_string(path).map_err(|e| told(path, &e))?;
+    let after = if before == shown {
+        replaced(&before, splices)
+    } else if block::undivided(&before) == shown {
+        // Of a module in a file of its own the graph shows a line that would divide a block as an empty comment.
+        let own = splices.iter().map(|of| Splice {
+            range: at_the_same(shown, &before, of.range.start)
+                ..at_the_same(shown, &before, of.range.end),
+            text: of.text.clone(),
+        });
+        replaced(&before, &own.collect::<Vec<_>>())
+    } else {
+        return Err(format!("{}: {ANOTHER_TEXT}", path.display()));
+    };
+    writes_whole(path, &after).map_err(|e| told(path, &e))?;
+    Ok((before, after))
+}
+
+/// Puts a text back into a file where one stands that a gesture made of it.
+pub fn put_back(path: &Path, from: &str, to: &str) -> Result<(), String> {
+    let now = std::fs::read_to_string(path).map_err(|e| told(path, &e))?;
+    if now != from {
+        return Err(format!("{}: {ANOTHER_TEXT}", path.display()));
+    }
+    writes_whole(path, to).map_err(|e| told(path, &e))
+}
+
+/// Why a gesture is not written into a file.
+pub const ANOTHER_TEXT: &str = "the file holds another text by now, so this is not written into it";
+
+/// The place in a text at the same line and as far in it as this one in another text, where a line can be longer.
+fn at_the_same(text: &str, other: &str, at: usize) -> usize {
+    let line = text[..at].matches('\n').count();
+    let begins = |text: &str| {
+        let lines = text.split_inclusive('\n').take(line);
+        lines.map(str::len).sum::<usize>()
+    };
+    let (own, begin) = (begins(text), begins(other));
+    let end = |text: &str, from: usize| text[from..].find('\n').map_or(text.len(), |k| from + k);
+    match at == end(text, own) {
+        true => end(other, begin),
+        false => begin + at - own,
+    }
+}
+
+/// Puts a file with this text in the place of the one that is there, which stays until the new one is all there; a link to
+/// one stays a link, and one that nobody may write stays as it is. That it has come to the disk is not waited for: a
+/// picture would come too late for it.
+pub(crate) fn writes_whole(file: &Path, text: &str) -> io::Result<()> {
+    let real = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+    let permissions = std::fs::metadata(&real).ok().map(|of| of.permissions());
+    if permissions.as_ref().is_some_and(|of| of.readonly()) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let name = real.file_name().unwrap_or_default().to_string_lossy();
+    let part = real.with_file_name(format!(".{name}.{}.part", std::process::id()));
+    let written = std::fs::write(&part, text);
+    let written = written.and_then(|()| match permissions {
+        Some(of) => std::fs::set_permissions(&part, of),
+        None => Ok(()),
+    });
+    let written = written.and_then(|()| std::fs::rename(&part, &real));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    written
 }
 
 /// A recording on its way into a file.

@@ -10,10 +10,12 @@
 //! block is the comment that it is for Fuga (READ-02).
 
 use std::collections::{HashSet, VecDeque};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::block;
+use crate::edit::Splice;
 use crate::keys::Keyboard;
 use crate::leaf::{self, Kind};
 use crate::lighting::Lighting;
@@ -36,6 +38,16 @@ pub struct File {
     /// What an answer calls it.
     pub name: String,
     pub text: String,
+}
+
+/// A project after a gesture (`edit`).
+#[derive(Clone, Debug)]
+pub struct After {
+    pub project: Project,
+    /// The number of the file that is another one now, among the [files](Project::files) of the project.
+    pub file: usize,
+    /// What is replaced in the text of that file.
+    pub splices: Vec<Splice>,
 }
 
 /// What reads the pictures, films and sounds of a project.
@@ -135,15 +147,70 @@ impl Project {
         for mut file in reached.iter().filter_map(|&k| files[k].take()) {
             if !project.files.is_empty() {
                 file = one_module(file)?;
-                project.text += BETWEEN;
             }
-            let before = project.text.matches('\n').count();
-            let first = u32::try_from(before + 1).map_err(|_| "too many lines".to_string())?;
-            project.text += &file.text;
-            project.files.push((first, file));
+            project.has_one_more(file)?;
         }
-        project.written = project.text.len();
         Ok(project)
+    }
+
+    /// Puts a file behind those that are there.
+    fn has_one_more(&mut self, file: File) -> Result<(), String> {
+        if !self.files.is_empty() {
+            self.text += BETWEEN;
+        }
+        let before = self.text.matches('\n').count();
+        let first = u32::try_from(before + 1).map_err(|_| "too many lines".to_string())?;
+        self.text += &file.text;
+        self.written = self.text.len();
+        self.files.push((first, file));
+        Ok(())
+    }
+
+    /// The project after a gesture that replaces these pieces of what is [written](Project::written); none where they
+    /// stand in several files or in none.
+    pub fn after(&self, splices: &[Splice]) -> Option<After> {
+        let first = splices.first()?.range.start;
+        let mut begins = 0;
+        let own = self.files().map(|file| {
+            let own = begins..begins + file.text.len();
+            begins = own.end + BETWEEN.len();
+            own
+        });
+        let own: Vec<Range<usize>> = own.collect();
+        let file = own.partition_point(|own| own.end + BETWEEN.len() <= first);
+        let own = own.get(file)?;
+        // What comes behind the last line of a file stands before the line between it and the next one.
+        let within = |at: usize| {
+            let at = at.checked_sub(own.start)?;
+            (at < own.len() + BETWEEN.len()).then_some(at.min(own.len()))
+        };
+        let splices = splices.iter().map(|of| {
+            Some(Splice {
+                range: within(of.range.start)?..within(of.range.end)?,
+                text: of.text.clone(),
+            })
+        });
+        let splices = splices.collect::<Option<Vec<_>>>()?;
+        let mut project = Project {
+            text: String::new(),
+            files: Vec::new(),
+            ..self.clone()
+        };
+        for (k, of) in self.files().enumerate() {
+            let mut of = of.clone();
+            if k == file {
+                of.text = replaced(&of.text, &splices);
+            }
+            project.has_one_more(of).ok()?;
+        }
+        if self.text.len() > self.written {
+            project = project.performing();
+        }
+        Some(After {
+            project,
+            file,
+            splices,
+        })
     }
 
     /// The project as it performs. What comes in is read by the last module of a text, behind which it stands in a
@@ -287,6 +354,17 @@ fn unused(name: &str, is_taken: impl Fn(&str) -> bool) -> String {
     names
         .find(|name| !is_taken(name))
         .expect("there are more numbers than names")
+}
+
+/// A text with these pieces of it replaced.
+pub(crate) fn replaced(text: &str, splices: &[Splice]) -> String {
+    let (mut out, mut at) = (String::new(), 0);
+    for Splice { range, text: new } in splices {
+        out += &text[at..range.start];
+        out += new;
+        at = range.end;
+    }
+    out + &text[at..]
 }
 
 /// The first module, which is the root, and those that a `use` reaches from it (MOD-33), in the order of the text.

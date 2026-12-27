@@ -759,6 +759,21 @@ fn read_as_far(text: &str) -> Result<Result<read::Tree<'_>, Finding>, &'static s
     }
 }
 
+/// What the checker finds in a program of one version, without computing anything; none where the engine
+/// cannot say all of it.
+fn findings_of(program: &Program<'_>) -> Option<Vec<Finding>> {
+    let Program { text, size } = *program;
+    let tree = match read_as_far(text).ok()? {
+        Ok(tree) => tree,
+        Err(finding) => return Some(vec![finding]),
+    };
+    let pairs = apart::Names::of(&tree);
+    let tree = tree.with_pairs_apart(&pairs);
+    let written = module::read(text, &tree, None).ok()?;
+    let version = version(text, &tree, &written, size, None).ok()?;
+    Some(version.checked.findings)
+}
+
 /// The tree of a program with its rewrites written out, what its names mean and what is found in it, or the reason to
 /// stop. It may be a version among others.
 fn checked<'a>(

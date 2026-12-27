@@ -75,8 +75,24 @@ impl Draft<'_, '_> {
     fn gesture(&mut self, gesture: &Gesture) -> Result<(), Refusal> {
         match gesture {
             Gesture::Set { input, text } => self.set(input, text),
+            // The value stands there already, or goes back in where it was.
+            Gesture::Connect { from, to } | Gesture::Move { at: from, to }
+                if *to == Input::At(from.clone()) =>
+            {
+                Ok(())
+            }
             Gesture::Connect { from, to } => {
-                let wire = self.source(from, Some(to))?;
+                let wire = self.source(from, self.reader(to))?;
+                self.put(to, wire)
+            }
+            Gesture::Move { at, to } => {
+                let node = self.expression(at).ok();
+                let wire = match node.filter(|&node| self.is_a_name(node)) {
+                    // Also where it is all that another name stands for, which has a hole then.
+                    Some(name) => self.name_as_a_wire(name, self.reader(to))?,
+                    None => self.source(at, self.reader(to))?,
+                };
+                self.put(&Input::At(at.clone()), vec![Piece::new("_")])?;
                 self.put(to, wire)
             }
             Gesture::Back { from, to, start } => {
@@ -152,16 +168,27 @@ impl Draft<'_, '_> {
         range.start..range.start + length
     }
 
-    /// A name or a field path as a wire: what it is known by is the name before its point.
+    /// A name or a field path as a wire: what it is known by is the name before its point. One that nothing binds is a
+    /// copy, which may not mean anything else where it goes in.
     fn read_again(&self, node: usize) -> Piece {
-        let text = &self.text[self.range(node)];
+        let range = self.range(node);
         match self.meanings.means(node) {
-            Meaning::Bound(binder) => Piece::Name(text.to_string(), self.range(binder).start),
-            _ => Piece::new(text),
+            Meaning::Bound(binder) => {
+                Piece::Name(self.text[range].to_string(), self.range(binder).start)
+            }
+            _ => Piece::Copy(range, Vec::new()),
         }
     }
 
     // Wires.
+
+    /// The input, where it needs the value of this tick, so that the binding it reads comes before it.
+    fn reader<'i>(&self, to: &'i Input) -> Option<&'i Input> {
+        let is_back =
+            |place| self.tree.at(place).map(|node| self.meanings.slot(node)) == Some(Slot::Back);
+        // LET-03: a `prev` looks back at a later name, too.
+        (!matches!(to, Input::At(place) if is_back(place))).then_some(to)
+    }
 
     /// What a wire from a node writes at its end; it gives the node a name where it has none. Where
     /// the end is said, the binding is put before the one that reads it.
@@ -180,22 +207,13 @@ impl Draft<'_, '_> {
                     return Ok(vec![self.read_again(place)]);
                 }
             },
+            // What a `prev` looks back at is read here in this tick.
+            Slot::Back if self.tree.leaf(place).map(leaf::kind) == Some(Kind::Name) => place,
             _ => self.whole(self.expression(from)?),
         };
         let bound = self.meanings.slot(node) == Slot::Bound;
-        if !bound
-            && matches!(
-                self.tree.leaf(node).map(leaf::kind),
-                Some(Kind::Name | Kind::FieldPath)
-            )
-        {
-            if let Some(to) = to
-                && let Meaning::Bound(binder) = self.meanings.means(node)
-                && let Some((form, number)) = self.binding_with(binder)
-            {
-                self.before_its_reader(form, Some(number), node, to)?;
-            }
-            return Ok(vec![self.read_again(node)]);
+        if !bound && self.is_a_name(node) {
+            return self.name_as_a_wire(node, to);
         }
         let (name, key) = self.name(node, None, None)?;
         if let Some(to) = to
@@ -204,6 +222,23 @@ impl Draft<'_, '_> {
             self.before_its_reader(form, bound.then_some(binding), node, to)?;
         }
         Ok(vec![Piece::Name(name, key)])
+    }
+
+    /// Whether a name or a field path stands there.
+    fn is_a_name(&self, node: usize) -> bool {
+        let kind = self.tree.leaf(node).map(leaf::kind);
+        matches!(kind, Some(Kind::Name | Kind::FieldPath))
+    }
+
+    /// What a name that stands somewhere writes at another end.
+    fn name_as_a_wire(&mut self, node: usize, to: Option<&Input>) -> Result<Vec<Piece>, Refusal> {
+        if let Some(to) = to
+            && let Meaning::Bound(binder) = self.meanings.means(node)
+            && let Some((form, number)) = self.binding_with(binder)
+        {
+            self.before_its_reader(form, Some(number), node, to)?;
+        }
+        Ok(vec![self.read_again(node)])
     }
 
     /// Puts a binding, and those it needs, before the one with the input that will read it. Where
@@ -276,6 +311,18 @@ impl Draft<'_, '_> {
             // The value of a name is the node itself, not an input of one.
             return Err(Refusal::Place);
         }
+        if self.meanings.slot(node) == Slot::Back {
+            // LET-03: nothing else than a name can stand there.
+            let is_a_name = |text: &str| text == "_" || leaf::kind(text) == Kind::Name;
+            let text = match &pieces[..] {
+                [Piece::Name(text, _) | Piece::New(text)] => text,
+                [Piece::Copy(range, _)] => &self.text[range.clone()],
+                _ => return Err(Refusal::Place),
+            };
+            if !is_a_name(text) {
+                return Err(Refusal::Name(text.to_string()));
+            }
+        }
         if self.holds_a_node(node) || self.got_a_name(node) {
             self.name(node, None, Some(pieces))?;
         } else {
@@ -307,7 +354,8 @@ impl Draft<'_, '_> {
         match input {
             Input::At(place) => {
                 let node = self.node(place)?;
-                let is_one = self.meanings.is_an_expression(node);
+                let is_one =
+                    self.meanings.is_an_expression(node) || self.meanings.slot(node) == Slot::Back;
                 is_one.then_some(Some(node)).ok_or(Refusal::Place)
             }
             Input::Named { node, word } => {

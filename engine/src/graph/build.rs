@@ -101,6 +101,7 @@ fn node(kind: Kind, title: &str, range: Range<usize>) -> Node {
         region: false,
         title: title.to_string(),
         names: Vec::new(),
+        named_at: Vec::new(),
         with: None,
         inputs: Vec::new(),
         lines: Vec::new(),
@@ -110,6 +111,8 @@ fn node(kind: Kind, title: &str, range: Range<usize>) -> Node {
         effect: None,
         line: 0,
         range,
+        result: None,
+        takes_more: false,
         place: Vec::new(),
         opens: None,
         is_open: false,
@@ -151,6 +154,9 @@ enum Takes {
     /// As many as have a name stand by their number, and pairs follow (DEFOP-25).
     First,
 }
+
+/// A name that an expression reads: where it is bound, the text that reads it, and whether a `prev` looks back at it.
+type Read<'t> = (usize, &'t str, bool);
 
 /// A wire whose beginning is not there yet.
 struct Waiting {
@@ -286,7 +292,7 @@ impl<'t, 'a> Builder<'t, 'a> {
 
     /// An input of a node, with a wire where one comes in.
     fn give(&mut self, node: usize, name: Option<String>, of: usize, gives: Gives) {
-        let range = self.span(of);
+        let (range, last) = (self.span(of), self.span(self.last_of(of)));
         let (entry, written) = match &gives {
             Gives::Text(text) => (Entry::Value, text.clone()),
             Gives::From { field, .. } | Gives::Later { field, .. } => (Entry::Wire, field.clone()),
@@ -297,6 +303,9 @@ impl<'t, 'a> Builder<'t, 'a> {
             of: entry,
             written,
             range,
+            last,
+            binds: None,
+            fixed: false,
         });
         let to = End::Input(node, self.graph.nodes[node].inputs.len() - 1);
         if let Some(region) = self.graph.nodes[node].parent {
@@ -356,7 +365,10 @@ impl<'t, 'a> Builder<'t, 'a> {
                 name: Some(name.to_string()),
                 of: Entry::Through,
                 written: String::new(),
+                last: range.clone(),
                 range,
+                binds: None,
+                fixed: false,
             });
             let pin = End::Input(inner, self.graph.nodes[inner].inputs.len() - 1);
             self.wire(end, pin, carries);
@@ -540,13 +552,17 @@ impl<'t, 'a> Builder<'t, 'a> {
 
     /// An input of a region that has a name inside.
     fn named(&mut self, node: usize, name: usize, written: String, of: usize, carries: Carries) {
-        let range = self.span(of);
+        let (range, last) = (self.span(of), self.span(self.last_of(of)));
         let called = self.written(name).to_string();
+        let binds = Some(self.span(name));
         self.graph.nodes[node].inputs.push(Input {
             name: Some(called),
             of: Entry::Named,
             written,
+            last,
             range,
+            binds,
+            fixed: false,
         });
         let end = End::Input(node, self.graph.nodes[node].inputs.len() - 1);
         self.bound.insert(name, (end, carries));
@@ -621,16 +637,27 @@ impl<'t, 'a> Builder<'t, 'a> {
                     Some(gives)
                 } else {
                     // A field of a value, or a hole, needs a node to stand on.
-                    let node = self.add(last, Kind::Value, "", Some(region));
-                    self.give(node, None, last, gives);
+                    let node = self.passes_on(last, gives, region);
                     Some(from(End::Output(node)))
                 }
             }
         };
         self.graph.nodes[region].gives = gives.is_some();
         if let Some(gives) = gives {
+            self.graph.nodes[region].result = Some(self.span(self.last_of(last)));
             self.lead(gives, End::Output(region), region);
         }
+    }
+
+    /// The expression whose value a `let` or a `do` gives, through all that stand in one another.
+    fn last_of(&self, mut node: usize) -> usize {
+        while matches!(self.meanings.form(node), Some("let" | "do"))
+            && let &[_, .., last] = self.tree.children(node)
+            && self.meanings.is_an_expression(last)
+        {
+            node = last;
+        }
+        node
     }
 
     /// An expression whose value nothing takes: it is there all the same, also where it makes no node
@@ -661,10 +688,19 @@ impl<'t, 'a> Builder<'t, 'a> {
                 ..
             } if node >= count && field.is_empty() => {}
             gives => {
-                let out = self.add(of, Kind::Value, "", Some(region));
-                self.give(out, None, of, gives);
+                self.passes_on(of, gives, region);
             }
         }
+    }
+
+    /// A node for an expression that only passes on what it gets.
+    fn passes_on(&mut self, of: usize, gives: Gives, region: usize) -> usize {
+        let node = self.add(of, Kind::Value, "", Some(region));
+        self.give(node, None, of, gives);
+        // What a chain gives is no input of it.
+        let is_a_name = self.tree.leaf(self.last_of(of)).is_some();
+        self.graph.nodes[node].inputs[0].fixed = !is_a_name;
+        node
     }
 
     /// Whether what comes from there is no value but the end of an effect.
@@ -741,14 +777,14 @@ impl<'t, 'a> Builder<'t, 'a> {
     }
 
     /// An expression that a node shows as text belongs to that: it says what the expression reads and keeps, and a wire
-    /// comes in for each name that is bound outside, or a field of it, and for one that a `prev` looks back at, but for
-    /// those it has met.
+    /// comes in for each name that is bound outside, or a field of it, and for one that a `prev` looks back at. For those
+    /// it has met there is the input already.
     fn takes_in(
         &mut self,
         out: usize,
         node: usize,
         region: usize,
-        met: &mut Vec<(usize, &'t str, bool)>,
+        met: &mut Vec<(Read<'t>, usize)>,
     ) {
         let within = node..self.tree.end(node);
         for leaf in within.clone() {
@@ -760,10 +796,12 @@ impl<'t, 'a> Builder<'t, 'a> {
                 && !self.known.is_a_definition(binder)
             {
                 let is_back = self.meanings.slot(leaf) == Slot::Back;
-                if met.contains(&(binder, text, is_back)) {
+                let read = (binder, text, is_back);
+                if let Some(&(_, input)) = met.iter().find(|(other, _)| *other == read) {
+                    self.graph.nodes[out].inputs[input].fixed = true;
                     continue;
                 }
-                met.push((binder, text, is_back));
+                met.push((read, self.graph.nodes[out].inputs.len()));
                 let name = Some(self.tree.leaf(binder).unwrap_or_default().to_string());
                 if is_back {
                     self.give_from_before(out, name, leaf, region);
@@ -810,6 +848,7 @@ impl<'t, 'a> Builder<'t, 'a> {
                 "{ }" => Takes::First,
                 _ => Takes::ByNumber,
             };
+            self.graph.nodes[out].takes_more = title == "[ ]";
             self.arguments(out, children, 0, takes, &[], region);
             return from(End::Output(out));
         }
@@ -869,7 +908,6 @@ impl<'t, 'a> Builder<'t, 'a> {
             let count = self.graph.nodes.len();
             let gives = self.expression(value, region);
             let is_a_name = self.meanings.slot(name) == Slot::Binder;
-            let written = self.written(name).to_string();
             let (end, carries) = match gives {
                 // The node this binding made, which gets the name.
                 Gives::From {
@@ -877,12 +915,12 @@ impl<'t, 'a> Builder<'t, 'a> {
                     carries,
                     field,
                 } if node >= count && field.is_empty() => {
-                    self.graph.nodes[node].names.push(written);
+                    self.is_named(node, name);
                     (end, carries)
                 }
                 Gives::Text(text) => {
                     let node = self.add(value, Kind::Value, &text, Some(region));
-                    self.graph.nodes[node].names.push(written);
+                    self.is_named(node, name);
                     (End::Output(node), Carries::Value)
                 }
                 gives => {
@@ -890,9 +928,8 @@ impl<'t, 'a> Builder<'t, 'a> {
                         Gives::From { carries, .. } => carries,
                         _ => Carries::Value,
                     };
-                    let node = self.add(value, Kind::Value, "", Some(region));
-                    self.give(node, None, value, gives);
-                    self.graph.nodes[node].names.push(written);
+                    let node = self.passes_on(value, gives, region);
+                    self.is_named(node, name);
                     (End::Output(node), carries)
                 }
             };
@@ -910,6 +947,14 @@ impl<'t, 'a> Builder<'t, 'a> {
             self.unused(node, region);
         }
         self.expression(last, region)
+    }
+
+    /// A node has the name that stands there.
+    fn is_named(&mut self, node: usize, name: usize) {
+        let (written, range) = (self.written(name).to_string(), self.span(name));
+        let of = &mut self.graph.nodes[node];
+        of.names.push(written);
+        of.named_at.push(range);
     }
 
     /// What a binding made since there were so many nodes stands in the text of the node it names. An inner
@@ -970,7 +1015,10 @@ impl<'t, 'a> Builder<'t, 'a> {
             name,
             of,
             written,
+            last: range.clone(),
             range,
+            binds: None,
+            fixed: false,
         });
     }
 
@@ -1251,8 +1299,7 @@ impl<'t, 'a> Builder<'t, 'a> {
             // EACH-08: it speaks of an element of the first collection.
             let gives = self.expression(key, out);
             let node = self.add(key, Kind::Value, "", Some(out));
-            let word = self.written(word).to_string();
-            self.graph.nodes[node].names.push(word);
+            self.is_named(node, word);
             self.graph.nodes[node].gives = false;
             self.give(node, None, key, gives);
         }
@@ -1353,6 +1400,7 @@ impl<'t, 'a> Builder<'t, 'a> {
             }
         } else if is_free && takes_any_number(title) {
             takes = Takes::ByNumber;
+            self.graph.nodes[out].takes_more = true;
         } else if let Some(fields) = self.known.fields(title)
             && is_free
         {
