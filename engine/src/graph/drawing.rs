@@ -71,7 +71,7 @@ pub struct Word {
 
 impl Mark {
     /// The same, so far to the right and down.
-    fn moved(self, by: Point) -> Mark {
+    pub(super) fn moved(self, by: Point) -> Mark {
         let go = |at: Point| Point {
             x: at.x + by.x,
             y: at.y + by.y,

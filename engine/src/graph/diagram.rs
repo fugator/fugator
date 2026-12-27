@@ -5,9 +5,9 @@
 //! goal the text does not say ends beside the boxes.
 
 use super::drawing::{Mark, Piece, Way, Word};
-use super::face::{LINE, SMALL_LINE, headline, small};
+use super::face::{LINE, SMALL_LINE, headline, short, small};
 use super::layout::{Point, Rect};
-use super::look;
+use super::look::{self, SMALL};
 use super::machine::Machine;
 
 /// From the edge of a box to its words, and from one box to the next.
@@ -38,6 +38,9 @@ pub struct Diagram {
     /// For each line the place of its words.
     rows: Vec<Point>,
 }
+
+/// The room for how long a state has held, at the end of the line of its title.
+const TIME: f64 = 60.0;
 
 /// An arrow, before it has a lane.
 struct Lane {
@@ -97,7 +100,7 @@ impl Diagram {
         y = out.closes(&mut open, None, y);
         out.height = y;
         // Each box is as wide as the widest needs it, and one in another ends before that does.
-        let title = |k: usize| headline(&states[k].title) + 2.0 * EDGE + 2.0 * START;
+        let title = |k: usize| headline(&states[k].title) + 2.0 * EDGE + 2.0 * START + TIME;
         let titles = (0..states.len()).map(|k| title(k) + 2.0 * EDGE * depths[k] as f64);
         let words = machine.lines.iter().map(|line| {
             let depth = line.from.map_or(0, |from| depths[from]) as f64;
@@ -254,6 +257,24 @@ impl Diagram {
             }));
         }
         out
+    }
+}
+
+impl Diagram {
+    /// What lies over the box of a state while that holds, with how long it does.
+    pub(super) fn lit(&self, state: usize, time: &str) -> [Mark; 2] {
+        let at = self.boxes[state];
+        let word = Word {
+            at: Point {
+                x: at.right() - EDGE,
+                y: at.y + LINE - 5.0,
+            },
+            is_the_end: true,
+            letters: look::of_what_holds(),
+            text: short(time, (TIME / SMALL) as usize),
+        };
+        let edge = Mark::Plate(at, BOX, look::of_a_state_that_holds());
+        [edge, Mark::Word(word)]
     }
 }
 
