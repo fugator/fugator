@@ -1245,19 +1245,23 @@ What a program saves in a `Stored` is there again when `play` begins the next ti
   takes the place of the old one only once it is all there, so that a crash leaves the old one or the new one. What
   was saved is written at once, and where a program saves again and again, once a second.
 - The command says for each `Stored` that it has `found` something and in which file, and what is `left` there that no
-  `Stored` of the program reads: perhaps it has another name now, and `:was` is missing (STORE-17, STORE-18). It stays
-  there. What lies under a name counts, in whichever file (STORE-10): with another `:file` it moves there, and goes
-  from the old one when the program begins the next time.
-- `:else` holds only where nothing lies (STORE-16). So a program does not begin where a file cannot be read, or where
-  a value of another type lies there, such as a record that has got one more field since; it stops at the `Stored`,
-  changes nothing, and the command names the file. Who takes that file away begins with `:else`. A version that comes
-  while the program plays is not taken in this case, and the old one plays on.
-- Where a file cannot be written, as the disk is full, the command says so once and tries again each second. When the
-  run ends, it waits up to three seconds, and says what could not be written (`missed`). A program without a folder
-  and `run` keep nothing; one that a language model plays begins with what lies there and writes nothing.
+  `Stored` of the program reads: perhaps it has another name now, and `:was` is missing (STORE-17, STORE-18). What
+  lies under a name counts, in whichever file, and of two what was saved last (STORE-10): with another `:file` it goes
+  on there. The engine takes nothing away, so the old file stays, as does one that no program needs any more, or a
+  copy that someone has made.
+- `:else` holds only where nothing lies (STORE-16). So a program does not begin where a file or a folder cannot be
+  read in which a `Stored` lies, or where a value of another type lies there, such as a record that has got one more
+  field since; it stops at the `Stored`, changes nothing, and the command names the file and what is wrong with it.
+  Who takes that file away begins with `:else`. A version that comes while the program plays is not taken in this
+  case, and the old one plays on; so a type changes only together with the name.
+- Where a file cannot be written, as the disk is full, the command says so once and tries again each second. The same
+  holds for a file that the next run would not find: behind a link to a folder, or in more than eight folders. When
+  the run ends, it waits up to three seconds, and says what could not be written (`missed`). A program without a
+  folder and `run` keep nothing; one that a language model plays begins with what lies there and writes nothing.
 - The state of an island with `:resume true` or `:replicate :exact` begins anew with each run (STORE-22, STORE-24):
   the engine does not keep it yet, and says so for each. Neither does it keep a picture, a sound, a text that is set,
-  or a pool in a `Stored`: that counts as a file that cannot be written.
+  a pool, a message of OSC or what a `Folder` takes: a file with one in it cannot be written, and what else lies there
+  with the same `:file` neither.
 - A recording does not say what lay there when it began, as no rule says how a script does: `run` gives the evening
   again with each `Stored` at its `:else`. The command says so at what it has found.
 
@@ -1353,7 +1357,7 @@ the reason, and the next time a file is saved is the next try:
   (`messages that the engine has dropped`). The run keeps what was sent in the last second at least, as long
   as that is no more than half a million messages; so this takes a longer `:offset`, a slower island, or very
   many messages.
-- It brings a `Stored` that finds something of a run before that it cannot take ("What it keeps from one run to the
+- It brings a `Stored` that finds something that it cannot take, of this run or of one before ("What it keeps from one run to the
   next").
 
 The run itself reads and checks a version, between two ticks, and computes its first tick before it takes it.
@@ -1395,9 +1399,9 @@ With `--json` each thing that is told is one line of data, in the order it happe
 a second, and `after` the number of the last tick of `main` before it, 0 before the first. `device` is the
 name of one, with what it is `open` as, why it is `gone`, or that the program no longer has it, `closed`.
 `heard` is a line that came from a device or from the clock of the computer, or one that says that a picture was not there
-in time, as `took` is one that was typed. `found` is the name of a `Stored` with the `file` in which a run before has left
-something for it, `left` one that the program does not have, and `missed` a message that nothing was taken of. `tick` is the number of the
-tick of `main`, counted from 1, 60 in a second, and `late`
+in time, as `took` is one that was typed. `found` is the name of a `Stored` with the `file` in which a run before has
+left something for it, `left` one that the program does not have, and `missed` a message that nothing was taken of.
+`tick` is the number of the tick of `main`, counted from 1, 60 in a second, and `late`
 stands there in milliseconds, only where the tick was late. `swapped` is the number of the first tick of a new version and `kept` the reason
 why the old one plays on; the findings beside them are those of the new one, and `where` is a place in it.
 Without `--json` the ticks are the lines that `run` prints, and what was refused, missed, swapped, kept or

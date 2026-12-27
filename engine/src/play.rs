@@ -239,8 +239,8 @@ pub trait Host {
     /// another name now, and `:was` is missing (STORE-17).
     fn leaves(&mut self, _stored: &str, _file: &str) {}
 
-    /// What lies in this file no `Stored` of the program or of the version to come can take, for this reason. So the
-    /// program does not play, and such a version does not take the place of the one that does.
+    /// What lies in this file, or in this folder, cannot be read or taken for this reason. Where a `Stored` of the program
+    /// looks there, the program does not play, and a version to come does not take the place of the one that does.
     fn cannot_take(&mut self, _file: &str, _why: &str) {}
 
     /// The state of the island of this name is to be there again when the program begins the next time (STORE-22,

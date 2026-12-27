@@ -1,8 +1,7 @@
 //! What the `Stored` of a program hold (`65-stored`), in the data folder of its project: read once before the first tick,
 //! and written beside the ticks whenever something was saved.
 
-use std::collections::{BTreeMap, HashMap};
-use std::fs;
+use std::collections::BTreeMap;
 use std::io::{self, ErrorKind};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -10,7 +9,7 @@ use std::time::Duration;
 
 use super::watch::Place;
 use super::writer::{Todo, writes_whole};
-use crate::device::{leaves_the_project, plain};
+use crate::device::leaves_the_project;
 use crate::kept::File;
 
 /// How often at most a file is written where something is saved again and again, or where it cannot be written.
@@ -18,45 +17,102 @@ const PAUSE: Duration = Duration::from_secs(1);
 /// How deep folders may lie in one another.
 const DEEPEST: usize = 8;
 
-/// All files that lie in this folder, each with its path in it.
+/// All files that lie in this folder, each with its path in it, and what in it cannot be read.
 pub(super) fn reads_all(folder: &Place) -> Vec<File> {
-    let mut paths = Vec::new();
+    let mut files = Vec::new();
     if folder.is_in_reach() {
-        finds(folder, "", DEEPEST, &mut paths);
+        finds(folder, "", DEEPEST, &mut files);
+    } else if folder.whole().exists() {
+        let why = "a link leads out of the folder of the program".to_string();
+        files.push(File::shut(String::new(), why));
     }
-    paths.sort();
-    let files = paths.into_iter().filter_map(|path| {
-        let text = folder.beside(format!("{}/{path}", folder.path)).read()?;
-        let text = text.and_then(|bytes| {
-            String::from_utf8(bytes).map_err(|_| "it is no text in UTF-8".to_string())
-        });
-        Some(match text {
-            Ok(text) => File::read(path, &text),
-            Err(problem) => File::unreadable(path, problem),
-        })
-    });
-    files.collect()
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    files
 }
 
-/// Finds the files behind this path, and those in its folders, but for what was not yet all there when a program broke
-/// off.
-fn finds(folder: &Place, behind: &str, deep: usize, paths: &mut Vec<String>) {
-    let Ok(entries) = folder.whole().join(behind).read_dir() else {
-        return;
+/// Reads the files in the folder at this path, and those in its folders, but for what was not yet all there when a program
+/// broke off.
+fn finds(folder: &Place, path: &str, deep: usize, files: &mut Vec<File>) {
+    let entries = folder.whole().join(path).read_dir();
+    let entries = entries.and_then(|entries| entries.collect::<io::Result<Vec<_>>>());
+    let entries = match entries {
+        Ok(entries) => entries,
+        Err(problem) => {
+            let is_none = matches!(
+                problem.kind(),
+                ErrorKind::NotFound | ErrorKind::NotADirectory
+            );
+            if !is_none {
+                files.push(File::shut(path.to_string(), problem.to_string()));
+            }
+            return;
+        }
     };
-    for entry in entries.flatten() {
-        let Ok(name) = entry.file_name().into_string() else {
+    for entry in entries {
+        // No program names a file whose name is no text.
+        let (Ok(name), Ok(of)) = (entry.file_name().into_string(), entry.file_type()) else {
             continue;
         };
-        let path = format!("{behind}{name}");
-        // A link to a folder is none, so that there is an end.
-        let is_a_folder = entry.file_type().is_ok_and(|of| of.is_dir());
-        let is_a_part = name.starts_with('.') && name.ends_with(".part");
-        match is_a_folder {
-            true if deep > 0 => finds(folder, &format!("{path}/"), deep - 1, paths),
-            false if !is_a_part => paths.push(path),
-            _ => {}
+        let path = match path {
+            "" => name,
+            _ => format!("{path}/{name}"),
+        };
+        // A folder behind a link could lie in itself.
+        let is_a_way = of.is_symlink() && entry.path().is_dir();
+        if of.is_dir() && deep > 0 {
+            finds(folder, &path, deep - 1, files);
+        } else if is_a_way {
+            files.push(File::shut(path, A_LINK.to_string()));
+        } else if (of.is_file() || of.is_symlink()) && !is_a_part(&path) {
+            files.extend(reads(folder, path));
         }
+    }
+}
+
+const A_LINK: &str = "the engine keeps nothing behind a link to a folder";
+
+/// Whether a file of this name is one that is not yet all there.
+fn is_a_part(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.starts_with('.') && name.ends_with(".part")
+}
+
+/// The file at this path; none where it has just gone.
+fn reads(folder: &Place, path: String) -> Option<File> {
+    let place = folder.beside(format!("{}/{path}", folder.path));
+    let text = match place.read() {
+        Some(Ok(bytes)) => {
+            String::from_utf8(bytes).map_err(|_| "it is no text in UTF-8".to_string())
+        }
+        Some(Err(problem)) => Err(problem),
+        None if place.whole().symlink_metadata().is_err() => return None,
+        None => Err("a link leads to nothing that can be read".to_string()),
+    };
+    Some(match text {
+        Ok(text) => File::read(path, &text),
+        Err(problem) => File::unreadable(path, problem),
+    })
+}
+
+/// Why the next run would not find a file at this path.
+fn is_out_of_sight(folder: &Place, path: &str) -> Option<&'static str> {
+    let is_a_link = |end: usize| {
+        let on_the_way = folder.whole().join(&path[..end]);
+        on_the_way
+            .symlink_metadata()
+            .is_ok_and(|of| of.is_symlink())
+    };
+    let mut folders = path.match_indices('/').map(|(end, _)| end);
+    if path.is_empty() {
+        Some("this is no name of a file")
+    } else if leaves_the_project(path) {
+        Some("it leads out of the folder of what is stored")
+    } else if is_a_part(path) {
+        Some("a file is only called so until it is all there")
+    } else if folders.clone().count() > DEEPEST {
+        Some("more folders in one another than the engine looks into")
+    } else {
+        folders.any(is_a_link).then_some(A_LINK)
     }
 }
 
@@ -65,8 +121,10 @@ pub(super) struct Keeper {
     todo: Arc<Todo<File>>,
     /// What became of each that was tried.
     tried: Receiver<(String, Result<(), String>)>,
-    /// Whether it was told that a file cannot be written.
+    /// The files of which it was told that they cannot be written, and why.
     fails: BTreeMap<String, String>,
+    /// Whether it was told that the disk does not answer.
+    hangs: bool,
 }
 
 impl Keeper {
@@ -79,25 +137,33 @@ impl Keeper {
             todo,
             tried,
             fails: BTreeMap::new(),
+            hangs: false,
         }
     }
 
+    /// Each of these files is to stand there as it is now, whatever was still to be written of it.
     pub(super) fn takes(&self, files: Vec<File>) {
-        for file in files {
-            self.todo.adds(file);
-        }
+        self.todo.change(|held| {
+            for file in files {
+                held.items.retain(|before| before.path != file.path);
+                held.items.push_back(file);
+            }
+        });
     }
 
-    /// The files that cannot be written since the last time, each with the reason, or that can be again.
+    /// The files that cannot be written since the last time, each with the reason, or that can be again. The folder itself
+    /// has no path.
     pub(super) fn changes(&mut self) -> Vec<(String, Result<(), String>)> {
         let mut changed = Vec::new();
-        let answers = match self.todo.held().hangs() {
-            true => Err("the disk does not answer".to_string()),
-            false => Ok(()),
-        };
-        // The folder itself has no path.
-        let folder = std::iter::once((String::new(), answers));
-        for (path, result) in folder.chain(self.tried.try_iter()) {
+        let hangs = self.todo.held().hangs();
+        if hangs != std::mem::replace(&mut self.hangs, hangs) {
+            let answers = match hangs {
+                true => Err("the disk does not answer".to_string()),
+                false => Ok(()),
+            };
+            changed.push((String::new(), answers));
+        }
+        for (path, result) in self.tried.try_iter() {
             let was = match &result {
                 Ok(()) => self.fails.remove(&path),
                 Err(reason) => self.fails.insert(path.clone(), reason.clone()),
@@ -117,9 +183,7 @@ impl Keeper {
     /// The files in which the last does not stand, once all are tried or after this time.
     pub(super) fn left(&self, within: Duration) -> Vec<String> {
         let held = self.todo.waits(within, |held| held.is_done);
-        let mut left: Vec<String> = held.items.iter().map(|file| file.path.clone()).collect();
-        left.dedup();
-        left
+        held.items.iter().map(|file| file.path.clone()).collect()
     }
 }
 
@@ -130,42 +194,24 @@ impl Drop for Keeper {
 }
 
 fn writes(folder: &Place, todo: &Todo<File>, tells: &Sender<(String, Result<(), String>)>) {
-    // How each file was written last.
-    let mut last: HashMap<String, File> = HashMap::new();
+    // A file is one that is still to be written until it is.
     while let Some(files) = todo.next(|items| {
-        let mut files: Vec<File> = Vec::new();
-        for file in items.drain(..) {
-            // Of each only what is to stand there in the end.
-            files.retain(|before| before.path != file.path);
-            files.push(file);
-        }
+        let files: Vec<File> = items.iter().cloned().collect();
         let many = files.len();
         (files, many)
     }) {
-        let mut left = Vec::new();
-        for file in files {
-            if last
-                .get(&file.path)
-                .is_some_and(|last| last.holds_the_same(&file))
-            {
-                continue;
+        for file in &files {
+            let result = write(folder, file);
+            if result.is_ok() {
+                // What came meanwhile is newer.
+                todo.change(|held| held.items.retain(|left| !left.is(file)));
             }
-            let result = write(folder, &file);
-            let _ = tells.send((file.path.clone(), result.clone()));
-            match result {
-                Ok(()) => drop(last.insert(file.path.clone(), file)),
-                Err(_) => left.push(file),
-            }
+            let _ = tells.send((file.path.clone(), result));
         }
         let is_over = todo.change(|held| {
             held.at_work = None;
-            for file in left.into_iter().rev() {
-                // What came meanwhile is newer.
-                if held.items.iter().all(|new| new.path != file.path) {
-                    held.items.push_front(file);
-                    held.is_done = held.is_last;
-                }
-            }
+            let was_tried = |left: &File| files.iter().any(|file| file.is(left));
+            held.is_done = held.is_last && held.items.iter().all(was_tried);
             held.is_done
         });
         if is_over {
@@ -175,19 +221,12 @@ fn writes(folder: &Place, todo: &Todo<File>, tells: &Sender<(String, Result<(), 
     }
 }
 
-/// Puts this file in the place of the one that is there, or takes that away where nothing is left in it.
+/// Puts this file in the place of the one that is there.
 fn write(folder: &Place, file: &File) -> Result<(), String> {
-    if leaves_the_project(&file.path) {
-        return Err("it leads out of the folder of what is stored".to_string());
+    if let Some(why) = is_out_of_sight(folder, &file.path) {
+        return Err(why.to_string());
     }
-    let place = folder.beside(format!("{}/{}", folder.path, plain(&file.path)));
-    let gone = |result: io::Result<()>| match result {
-        Err(problem) if problem.kind() != ErrorKind::NotFound => Err(problem),
-        _ => Ok(()),
-    };
-    let written = match file.text() {
-        Some(text) => writes_whole(&place, text?.as_bytes()),
-        None => gone(fs::remove_file(place.whole())),
-    };
+    let place = folder.beside(format!("{}/{}", folder.path, file.path));
+    let written = writes_whole(&place, file.text()?.as_bytes());
     written.map_err(|problem| problem.to_string())
 }

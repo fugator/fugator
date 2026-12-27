@@ -16,8 +16,9 @@ use std::fmt::Write;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::civil::Civil;
+use crate::civil::{Civil, DAY};
 use crate::device::{leaves_the_project, plain};
+use crate::finite::is_finite;
 use crate::identity::{Id, Made};
 use crate::library::{Generic, Vector};
 use crate::message::written;
@@ -29,13 +30,15 @@ use crate::stored::{Declarations, Held, Store, Stored};
 use crate::{Value, carried};
 
 /// Why a program does not play, or not go over to a version, whose `Stored` finds what it cannot take.
-pub const UNREADABLE: &str = "what a run before has left in this Stored cannot be read";
-pub const ANOTHER_TYPE: &str = "what a run before has left in this Stored is of another type";
+pub const UNREADABLE: &str = "what was saved in this Stored before cannot be read";
+pub const ANOTHER_TYPE: &str = "what was saved in this Stored before is of another type";
 
 /// How deep values may lie in one another: twice as deep as those that a program computes, as an `Id` holds more.
 const DEEPEST: usize = 1 << 10;
 /// How long the text of a value may be. An `Id` that is made of two others, again and again, has no end.
 const LONGEST: usize = 1 << 28;
+/// The greatest number that a file may give to what was saved: no program saves so often.
+const LATEST: u64 = 1 << 62;
 
 /// The first line of every file.
 const HEAD: &str =
@@ -45,15 +48,16 @@ const HEAD: &str =
 const TOO_LARGE: &str = "it is too large to be kept";
 const NO_TEXT: &str = "the engine keeps no value of its type yet";
 
-/// A file in the data folder of a project (STORE-10).
+/// A file in the data folder of a project (STORE-10), or a folder in it that nobody can read.
 #[derive(Clone, Debug, Default)]
 pub struct File {
-    /// Its path in that folder, with `/` between its parts.
+    /// Its path in that folder, with `/` between its parts; none for the data folder itself.
     pub path: String,
     /// What lies in each `Stored` of it, by its name.
     entries: BTreeMap<String, Entry>,
     /// Why nobody can read it.
     problem: Option<String>,
+    is_a_folder: bool,
 }
 
 /// What lies in a `Stored`.
@@ -77,7 +81,7 @@ impl File {
             Ok(entries) => File {
                 path,
                 entries,
-                problem: None,
+                ..File::default()
             },
             Err(problem) => File::unreadable(path, problem),
         }
@@ -87,19 +91,38 @@ impl File {
     pub fn unreadable(path: String, problem: String) -> File {
         File {
             path,
-            entries: BTreeMap::new(),
             problem: Some(problem),
+            ..File::default()
         }
     }
 
-    /// What is to stand in it, or why it has no text; none where nothing is left in it, so that it is to go.
-    pub fn text(&self) -> Option<Result<String, &'static str>> {
-        if self.entries.is_empty() {
-            return None;
+    /// The folder at this path, in which nobody can see for this reason what lies there.
+    pub fn shut(path: String, problem: String) -> File {
+        File {
+            is_a_folder: true,
+            ..File::unreadable(path, problem)
         }
+    }
+
+    /// Whether this is what lies at a path, or a folder on the way to it.
+    fn is_on_the_way_to(&self, path: &str) -> bool {
+        let behind = path.strip_prefix(&self.path);
+        behind.is_some_and(|behind| match self.is_a_folder {
+            true => self.path.is_empty() || behind.is_empty() || behind.starts_with('/'),
+            false => behind.is_empty(),
+        })
+    }
+
+    /// Whether the same lies in both: whatever is saved in a file gets a greater number than all before.
+    pub fn is(&self, other: &File) -> bool {
+        let last = |file: &File| file.entries.values().map(|entry| entry.number).max();
+        self.path == other.path && last(self) == last(other)
+    }
+
+    /// What is to stand in it, or why it has no text.
+    pub fn text(&self) -> Result<String, &'static str> {
         let mut out = HEAD.to_string();
-        let mut entries = self.entries.iter();
-        let written = entries.try_for_each(|(name, Entry { number, of, value })| {
+        for (name, Entry { number, of, value }) in &self.entries {
             let text = |text: &String| shown_value(&Value::String(text.clone()));
             let types: Vec<String> = of.definitions.iter().map(text).collect();
             let (of, types) = (text(&of.text), types.join(" "));
@@ -109,20 +132,8 @@ impl File {
             );
             writes(value, &mut out)?;
             out.push_str(")\n");
-            Ok(())
-        });
-        Some(written.map(|()| out))
-    }
-
-    /// Whether the same lies in each `Stored`, to the bit, whenever it was saved.
-    pub fn holds_the_same(&self, other: &File) -> bool {
-        let is_same = |(a, b): ((&String, &Entry), (&String, &Entry))| {
-            a.0 == b.0 && a.1.of == b.1.of && {
-                Arc::ptr_eq(&a.1.value, &b.1.value) || carried::same(&a.1.value, &b.1.value)
-            }
-        };
-        self.entries.len() == other.entries.len()
-            && self.entries.iter().zip(&other.entries).all(is_same)
+        }
+        Ok(out)
     }
 }
 
@@ -130,10 +141,10 @@ impl File {
 #[derive(Debug, Default)]
 pub(crate) struct Kept {
     files: BTreeMap<String, File>,
+    /// Those that nobody can read, and such folders.
+    unreadable: Vec<File>,
     /// In which file each name lies, as it was saved last.
     lies: HashMap<String, String>,
-    /// The files in which something else is to stand than there does.
-    changed: BTreeSet<String>,
     /// How often something was saved, over all runs.
     number: u64,
 }
@@ -151,27 +162,40 @@ pub(crate) struct Unfit {
 impl Kept {
     pub(crate) fn of(files: Vec<File>) -> Kept {
         let mut kept = Kept::default();
-        let mut last: HashMap<String, (u64, String)> = HashMap::new();
         for file in files {
+            if file.problem.is_some() {
+                kept.unreadable.push(file);
+                continue;
+            }
             for (name, entry) in &file.entries {
                 kept.number = kept.number.max(entry.number);
-                let is_later = last.get(name).is_none_or(|last| last.0 < entry.number);
+                let is_later = match kept.lies.get(name) {
+                    Some(path) => {
+                        // Of two alike, such as a copy that someone has made, its own file counts.
+                        let is_its_own = |path: &String| *path == path_of(name);
+                        let last = kept.files[path].entries[name].number;
+                        (entry.number, is_its_own(&file.path)) > (last, is_its_own(path))
+                    }
+                    None => true,
+                };
                 if is_later {
-                    last.insert(name.clone(), (entry.number, file.path.clone()));
+                    kept.lies.insert(name.clone(), file.path.clone());
                 }
             }
             kept.files.insert(file.path.clone(), file);
         }
-        let lies = last.into_iter().map(|(name, (_, path))| (name, path));
-        kept.lies = lies.collect();
-        for (path, file) in &mut kept.files {
-            let many = file.entries.len();
-            file.entries.retain(|name, _| kept.lies[name] == *path);
-            if file.entries.len() < many {
-                kept.changed.insert(path.clone());
-            }
-        }
         kept
+    }
+
+    /// What was saved last under this name, and in which file it lies: of two alike in this one.
+    fn last(&self, name: &str, own: &str) -> Option<(&str, &Entry)> {
+        let of = |path: &str| {
+            let (path, file) = self.files.get_key_value(path)?;
+            Some((path.as_str(), file.entries.get(name)?))
+        };
+        let last = of(self.lies.get(name)?)?;
+        let own = of(own).filter(|own| own.1.number == last.1.number);
+        Some(own.unwrap_or(last))
     }
 
     /// The number of the run that begins now: no `Id` that lies here was made in it (ID-03).
@@ -189,7 +213,9 @@ impl Kept {
         store: &mut Store,
         version: &Version<'_>,
     ) -> Result<Vec<(String, String)>, Unfit> {
-        let mut found = Vec::new();
+        let mut found: Vec<(String, String)> = Vec::new();
+        // In which file the names lay that come into the store now.
+        let mut come: HashMap<&String, &str> = HashMap::new();
         for stored in &version.scoped.outside.stored.all {
             let unfit = |reason, file: &str, why: String| Unfit {
                 node: stored.node,
@@ -197,45 +223,63 @@ impl Kept {
                 file: file.to_string(),
                 why,
             };
+            let own = stored.path();
             let names = || [&stored.name].into_iter().chain(&stored.was);
-            let paths = [stored.path()]
-                .into_iter()
-                .chain(names().map(|name| path_of(name)));
-            for path in paths {
-                if let Some(File {
-                    problem: Some(why), ..
-                }) = self.files.get(&path)
-                {
-                    return Err(unfit(UNREADABLE, &path, why.clone()));
+            for path in std::iter::once(own.clone()).chain(names().map(|name| path_of(name))) {
+                let mut unreadable = self.unreadable.iter();
+                if let Some(file) = unreadable.find(|file| file.is_on_the_way_to(&path)) {
+                    let why = file.problem.clone().unwrap_or_default();
+                    return Err(unfit(UNREADABLE, &file.path, why));
                 }
             }
-            // Of what this run has saved itself the tick that reads it judges.
-            let mut names = names().take_while(|name| !store.has(name));
-            let Some((name, path)) = names.find_map(|name| Some((name, self.lies.get(name)?)))
-            else {
-                continue;
-            };
-            let entry = &self.files[path].entries[name];
-            if entry.of != *stored.spelled.by_module() {
-                let was = &entry.of.text;
-                let why = match *was == stored.spelled.by_module().text {
-                    true => format!("{name} was saved with another definition of its type {was}"),
-                    false => format!("{name} is a value of the type {was} there"),
+            // It reads the first of its names under which something is there (STORE-18).
+            for name in names() {
+                if let Some(held) = store.held(name) {
+                    let path = self.last(name, &own).map_or(own.as_str(), |last| last.0);
+                    let is_so = held.of.is(&stored.spelled).map_err(|reason| {
+                        let why = format!(
+                            "a module of the type of {name} has another place in the program or another name"
+                        );
+                        unfit(reason, path, why)
+                    })?;
+                    if !is_so {
+                        let why = of_another_type(name, held.of.by_module(), stored);
+                        return Err(unfit(ANOTHER_TYPE, path, why));
+                    }
+                    let path = come.get(name);
+                    found.extend(path.map(|path| (stored.name.clone(), path.to_string())));
+                    break;
+                }
+                let Some((path, entry)) = self.last(name, &own) else {
+                    continue;
                 };
-                return Err(unfit(ANOTHER_TYPE, path, why));
+                if entry.of != *stored.spelled.by_module() {
+                    let why = of_another_type(name, &entry.of, stored);
+                    return Err(unfit(ANOTHER_TYPE, path, why));
+                }
+                // No `Save` leaves a number that is not finite (STORE-32).
+                let value = fitted(&entry.value, &stored.of, &version.scoped).filter(is_finite);
+                let Some(value) = value else {
+                    let why = format!("{name} is no value of the type {}", entry.of.text);
+                    return Err(unfit(UNREADABLE, path, why));
+                };
+                let held = Held {
+                    of: Rc::clone(&stored.spelled),
+                    value: Arc::new(value),
+                };
+                store.begins_with(name, held);
+                come.insert(name, path);
+                found.push((stored.name.clone(), path.to_string()));
+                break;
             }
-            let Some(value) = fitted(&entry.value, &stored.of, &version.scoped) else {
-                let why = format!("{name} is no value of the type {}", entry.of.text);
-                return Err(unfit(UNREADABLE, path, why));
-            };
-            let held = Held {
-                of: Rc::clone(&stored.spelled),
-                value: Arc::new(value),
-            };
-            store.begins_with(name, held);
-            found.push((stored.name.clone(), path.clone()));
         }
         Ok(found)
+    }
+
+    /// What nobody can read, each with the reason.
+    pub(crate) fn unreadable(&self) -> impl Iterator<Item = (&str, &str)> {
+        let all = self.unreadable.iter();
+        all.map(|file| (file.path.as_str(), file.problem.as_deref().unwrap_or("")))
     }
 
     /// What lies here under a name that no `Stored` of a version reads, each with its file.
@@ -252,29 +296,43 @@ impl Kept {
     }
 
     /// The files that are to change after what was saved since the last time, each as a whole. What lies in another file from
-    /// now on stays in the old one until the next run, which finds it in both and takes the later one: so it always lies
-    /// somewhere, also where only one of the two can be written.
+    /// now on stays in the old one, too, where the later one counts: so it always lies somewhere, also where only one of the
+    /// two can be written, and nothing goes that someone has laid there.
     pub(crate) fn takes(&mut self, stored: &Declarations, store: &mut Store) -> Vec<File> {
+        let mut changed = BTreeSet::new();
         for (name, held) in store.news() {
             let Some(of) = stored.of(name) else { continue };
-            let path = stored.all[of].path();
+            let (path, of) = (stored.all[of].path(), held.of.by_module());
+            let lies = self.lies.get(name).filter(|lies| **lies == path);
+            let last = lies.map(|path| &self.files[path].entries[name]);
+            if last.is_some_and(|last| last.of == *of && carried::same(&last.value, &held.value)) {
+                continue;
+            }
             self.number += 1;
             let entry = Entry {
                 number: self.number,
-                of: Arc::clone(held.of.by_module()),
+                of: Arc::clone(of),
                 value: Arc::clone(&held.value),
             };
             let file = self.files.entry(path.clone()).or_default();
             file.path.clone_from(&path);
             file.entries.insert(name.to_string(), entry);
             self.lies.insert(name.to_string(), path.clone());
-            self.changed.insert(path);
+            changed.insert(path);
         }
-        let changed = std::mem::take(&mut self.changed);
-        changed
-            .iter()
-            .map(|path| self.files[path].clone())
-            .collect()
+        let files = changed.iter().map(|path| self.files[path].clone());
+        files.collect()
+    }
+}
+
+/// Why this `Stored` cannot take what was saved under this name.
+fn of_another_type(name: &str, was: &Spelling, stored: &Stored) -> String {
+    match was.text == stored.spelled.by_module().text {
+        true => format!(
+            "{name} was saved with another definition of its type {}",
+            was.text
+        ),
+        false => format!("{name} is a value of the type {} there", was.text),
     }
 }
 
@@ -598,6 +656,9 @@ impl<'t> Text<'t> {
             let name = self.leaf()?.to_string();
             self.expects(&Word::Leaf(":saved"))?;
             let number = self.number()?;
+            if number > LATEST {
+                return Err(self.wrong("a number behind :saved that is too large"));
+            }
             self.expects(&Word::Leaf(":type"))?;
             let text = self.text()?;
             self.expects(&Word::Leaf(":types"))?;
@@ -671,7 +732,7 @@ impl<'t> Text<'t> {
             "false" => Some(Value::Bool(false)),
             _ if leaf.len() > 1 && leaf.starts_with(':') => Some(Value::Keyword(leaf.to_string())),
             _ if leaf.contains('.') => leaf.parse().ok().map(Value::Float),
-            // Numbers that are not finite stand in an `Id` alone (STORE-32).
+            // Only in an `Id` numbers are not finite.
             "inf" | "-inf" | "NaN" => leaf.parse().ok().map(Value::Float),
             _ => leaf.parse().ok().map(Value::Int),
         };
@@ -685,13 +746,12 @@ impl<'t> Text<'t> {
             Word::Leaf(word) => word,
             other => return Err(self.wrong(&format!("{other:?} where a word belongs"))),
         };
-        let one = |of: Civil| move |count| Value::Civil(of, count);
         Ok(Next::Begins(match word {
             "show-time" => return self.one(Value::ShowTime),
             "duration" => return self.one(Value::Duration),
-            "wall-time" => return self.one(one(Civil::WallTime)),
-            "date" => return self.one(one(Civil::Date)),
-            "time-of-day" => return self.one(one(Civil::TimeOfDay)),
+            "wall-time" => return self.civil(Civil::WallTime),
+            "date" => return self.civil(Civil::Date),
+            "time-of-day" => return self.civil(Civil::TimeOfDay),
             "vec2" | "vec3" | "ivec2" | "ivec3" | "color" => What::Vector(word),
             "curve" => What::Curve,
             "mesh" => What::Mesh,
@@ -714,6 +774,21 @@ impl<'t> Text<'t> {
         let value = of(self.number()?);
         self.expects(&Word::Of(')'))?;
         Ok(Next::Is(value))
+    }
+
+    fn civil(&mut self, of: Civil) -> Result<Next<'t>, String> {
+        let count: i64 = self.number()?;
+        let is_one = match of {
+            Civil::WallTime => true,
+            // A day of which some point of time is.
+            Civil::Date => count.unsigned_abs() <= (i64::MAX / DAY).unsigned_abs() + 1,
+            Civil::TimeOfDay => (0..DAY).contains(&count),
+        };
+        if !is_one {
+            return Err(self.wrong(&format!("{count} is no {}", of.name())));
+        }
+        self.expects(&Word::Of(')'))?;
+        Ok(Next::Is(Value::Civil(of, count)))
     }
 
     /// Where an `Id` was made, if it was by `new-id`.
@@ -938,7 +1013,7 @@ mod tests {
         File {
             path: "a/b".to_string(),
             entries: entries.collect(),
-            problem: None,
+            ..File::default()
         }
     }
 
@@ -955,6 +1030,15 @@ mod tests {
             name: name.to_string(),
             fields: fields.map(|(name, of)| (name.to_string(), of)).collect(),
         }
+    }
+
+    /// Whether the same lies in each `Stored`, to the bit.
+    fn hold_the_same(a: &File, b: &File) -> bool {
+        let is_same = |((name, a), (other, b)): ((&String, &Entry), (&String, &Entry))| {
+            let is_so = name == other && a.number == b.number && a.of == b.of;
+            is_so && carried::same(&a.value, &b.value)
+        };
+        a.entries.len() == b.entries.len() && a.entries.iter().zip(&b.entries).all(is_same)
     }
 
     fn all() -> Vec<Value> {
@@ -1039,15 +1123,15 @@ mod tests {
     fn what_is_written_is_read_again() {
         for value in all() {
             let file = file(vec![value]);
-            let text = file.text().unwrap().unwrap();
+            let text = file.text().unwrap();
             let again = File::read(file.path.clone(), &text);
             assert!(again.problem.is_none(), "{text}{:?}", again.problem);
-            assert!(again.holds_the_same(&file), "{text}{again:?}");
-            assert_eq!(again.text().unwrap().unwrap(), text);
+            assert!(hold_the_same(&again, &file), "{text}{again:?}");
+            assert_eq!(again.text().unwrap(), text);
         }
         let file = file(all());
-        let again = File::read(file.path.clone(), &file.text().unwrap().unwrap());
-        assert!(again.holds_the_same(&file));
+        let again = File::read(file.path.clone(), &file.text().unwrap());
+        assert!(hold_the_same(&again, &file));
         assert!(
             file.entries
                 .iter()
@@ -1058,7 +1142,7 @@ mod tests {
     /// What broke off, or what someone has changed, is no other value in silence and ends nothing.
     #[test]
     fn what_is_broken_is_said() {
-        let whole = file(all()).text().unwrap().unwrap();
+        let whole = file(all()).text().unwrap();
         // One word after the other is missing, or stands there twice.
         let mut ends: Vec<usize> = whole.char_indices().map(|(at, _)| at).collect();
         ends.retain(|at| whole[*at..].starts_with([' ', ')', '"', ']', ':']));
@@ -1084,9 +1168,9 @@ mod tests {
             ] {
                 let read = File::read(String::new(), &changed);
                 assert_eq!(read.problem.is_some(), read.entries.is_empty());
-                if let Some(text) = read.text() {
-                    let again = File::read(String::new(), &text.unwrap());
-                    assert!(again.holds_the_same(&read), "{changed}");
+                if let Ok(text) = read.text() {
+                    let again = File::read(String::new(), &text);
+                    assert!(hold_the_same(&again, &read), "{changed}");
                 }
             }
         }
@@ -1117,9 +1201,9 @@ mod tests {
             file(vec![deep])
         };
         let last = deep(DEEPEST);
-        let text = last.text().unwrap().unwrap();
-        assert!(File::read(String::new(), &text).holds_the_same(&last));
-        assert_eq!(deep(DEEPEST + 1).text().unwrap(), Err(TOO_LARGE));
+        let text = last.text().unwrap();
+        assert!(hold_the_same(&File::read(String::new(), &text), &last));
+        assert_eq!(deep(DEEPEST + 1).text(), Err(TOO_LARGE));
         for opens in [
             "[",
             "(Some ",

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use fugator::Size;
 use fugator::command::{Changed, Performance, Rehearsal, State, Told, in_short, perform, rehearse};
+use fugator::kept::ANOTHER_TYPE;
 use fugator::project::{File, Project};
 
 /// A new folder for one test, which goes with it.
@@ -70,8 +71,12 @@ impl Drop for Folder {
 }
 
 fn project(text: &str) -> Project {
+    called("a.fuga", text)
+}
+
+fn called(name: &str, text: &str) -> Project {
     let file = File {
-        name: "a.fuga".to_string(),
+        name: name.to_string(),
         text: text.to_string(),
     };
     Project::new(file, Vec::new()).unwrap()
@@ -290,10 +295,122 @@ fn another_name_and_another_file_lose_nothing() {
     let files = ["a", "b", "c"].map(|name| (name, format!("{data}/{name}.fuga")));
     let files = files.each_ref().map(|(name, file)| (*name, file.as_str()));
     assert_eq!((&found[..], &left[..]), (&[][..], &files[..]));
-    // What lay in another file before lies in one from the next run on.
+    // Nothing goes that lay there.
     let names: Vec<String> = folder.files().into_iter().map(|(name, _)| name).collect();
-    assert_eq!(names, ["a.fuga", "b.fuga", "c.fuga"]);
-    assert!(!folder.data().join("x/Y ü.txt").exists());
+    assert_eq!(names, ["a.fuga", "b.fuga", "c.fuga", "z"]);
+    assert!(folder.data().join("x/Y ü.txt").exists());
+}
+
+/// STORE-20: what was saved last counts, also where the same was saved in that file before, and a copy that someone has
+/// made changes nothing.
+#[test]
+fn what_was_saved_last_counts_in_whichever_file() {
+    let folder = Folder::new("last");
+    // Each version saves its own number, and once it is there the next one comes.
+    let holds = |number: usize, file: &str| {
+        format!(
+            "(Stored a :type Int :else 0{file})\n(let [v (stored a)] (when (not (= v {number})) (Save a {number})) v)"
+        )
+    };
+    let versions = [
+        (7, " :file \"x\""),
+        (8, " :file \"y\""),
+        (7, " :file \"x\""),
+    ];
+    let versions =
+        versions.map(|(number, file)| project(&holds(number, file)).in_folder(&folder.0));
+    let mut next = 1;
+    performed(&versions[0], 240, true, |told, change| {
+        let ticks: Vec<String> = told.iter().filter_map(value).collect();
+        if matches!(told.last(), Some(Told::Tick { .. })) && ticks.len() == 70 * next && next < 3 {
+            let version = Changed::Version {
+                project: Ok(versions[next].clone()),
+                confirm: true,
+            };
+            change.send(version).unwrap();
+            next += 1;
+        }
+    });
+    let files = folder.files();
+    assert_eq!(files.len(), 2, "{files:?}");
+    let reads = |file: &str| format!("(Stored a :type Int :else 0{file})(stored a)");
+    let expected = rehearsed(&[holds(7, ""), reads("")], 2);
+    for file in ["", " :file \"x\"", " :file \"y\""] {
+        let told = folder.performed(&reads(file), 1);
+        assert_eq!(told.iter().find_map(value).as_ref(), expected.last());
+    }
+
+    let folder = Folder::new("copies");
+    folder.performed(&counts("a", ""), 5);
+    let [(name, text)] = &folder.files()[..] else {
+        panic!("{:?}", folder.files());
+    };
+    for copy in ["a-copy.fuga", "zz"] {
+        fs::write(folder.data().join(copy), text).unwrap();
+    }
+    let changed = text.replace(":value 5", ":value 1000");
+    assert_ne!(changed, *text);
+    fs::write(folder.data().join(name), changed).unwrap();
+    let told = folder.performed(&counts("a", ""), 2);
+    assert_eq!(found(&told)[0], [("a", ".fugator/stored/a.fuga/a.fuga")]);
+    let files = folder.files();
+    assert!(files[0].1 == *text && files[2].1 == *text && files[1].1.contains(":value 1002"));
+}
+
+/// A program does not begin where it cannot see what lies there, and does not write what the next one would not see.
+#[test]
+fn what_lies_out_of_sight_is_told() {
+    let folder = Folder::new("sight");
+    for file in ["", ".", "../x", "x/.a.part", "1/2/3/4/5/6/7/8/9/x"] {
+        let both = format!(
+            "(Stored a :type Int :else 0 :file \"{file}\")\n(Stored b :type Int :else 0)\n\
+             (let [v (stored b)] (do (Save a v) (Save b (+ v 1))) v)"
+        );
+        let told = folder.performed(&both, 90);
+        let gone = |of: &&Told| {
+            matches!(
+                of,
+                Told::Device {
+                    state: State::Gone(_),
+                    ..
+                }
+            )
+        };
+        assert_eq!(told.iter().filter(gone).count(), 1, "{file} {told:?}");
+        let open = |of: &Told| {
+            matches!(
+                of,
+                Told::Device {
+                    state: State::Open(_),
+                    ..
+                }
+            )
+        };
+        assert!(!told.iter().any(open), "{file} {told:?}");
+        let missed = told.iter().filter(|of| matches!(of, Told::Missed { .. }));
+        assert_eq!(missed.count(), 1, "{file} {told:?}");
+    }
+    // Beside them the other one goes on from run to run.
+    let texts = vec![counts("b", ""); 6];
+    let last = folder.performed(&texts[0], 1).iter().find_map(value);
+    assert_eq!(last.as_ref(), rehearsed(&texts, 90).get(5 * 90));
+}
+
+/// The same for what lies behind a link to a folder.
+#[cfg(unix)]
+#[test]
+fn behind_a_link_to_a_folder_lies_nothing() {
+    let folder = Folder::new("link");
+    folder.performed(&counts("b", ""), 2);
+    fs::create_dir(folder.0.join("elsewhere")).unwrap();
+    std::os::unix::fs::symlink(folder.0.join("elsewhere"), folder.data().join("data")).unwrap();
+    let told = folder.performed(&counts("a", " :file \"data/x\""), 2);
+    assert!(matches!(told.last(), Some(Told::Stops(_))), "{told:?}");
+    // One that reads nothing of it plays, and is told of it.
+    let told = folder.performed(&counts("b", ""), 2);
+    assert_eq!(found(&told)[0].len(), 1);
+    let gone = |of: &Told| matches!(of, Told::Device { name, state: State::Gone(_) } if name.ends_with("/data"));
+    assert!(told.iter().any(gone), "{told:?}");
 }
 
 /// The types of a module are those of its name, wherever it stands in the program, and what lies there is not taken for a
@@ -392,23 +509,57 @@ fn what_cannot_be_read_is_no_start() {
             .replace("Int", "Float")
             .replace(['0', '1'], "1.0"),
     );
+    // Also where only a later tick would read it, and another one has found it before.
+    let late = "(Stored b :type Int :else 0 :was [a])\n(Stored a :type Float :else 0.5)\n\
+                (let [n (+ (prev n 0) 1)] (if (< n 9) (stored b) (if (= (stored a) 0.5) 1 2)))";
+    does_not_begin(late);
     let half = &text[..text.len() / 2];
+    let number = text.split(' ').skip_while(|word| *word != ":saved").nth(1);
     for broken in [
         "",
         half,
         "7",
         &text.replace(":saved", ":SAVED"),
         &format!("{text}{text}"),
+        &text.replace(
+            &format!(":saved {}", number.unwrap()),
+            ":saved 18446744073709551615",
+        ),
     ] {
         fs::write(&path, broken).unwrap();
         does_not_begin(&counts("a", ""));
-        // One that reads nothing of it plays.
+        // One that reads nothing of it plays, and is told of it.
         let told = folder.performed("0", 1);
         assert!(told.iter().any(|of| value(of).is_some()), "{told:?}");
+        let is_told = |of: &Told| {
+            matches!(
+                of,
+                Told::Device {
+                    state: State::Gone(_),
+                    ..
+                }
+            )
+        };
+        assert!(told.iter().any(is_told), "{told:?}");
     }
     fs::write(&path, [0xff]).unwrap();
     let told = folder.performed(&counts("a", ""), 2);
     assert!(matches!(told.last(), Some(Told::Stops(_))), "{told:?}");
+    // A value that no program has.
+    for (of, start, value) in [
+        ("Float", "0.5", "inf"),
+        ("(List Float)", "[]", "[0.5 NaN]"),
+        ("Date", "2026-12-27", "(date 9223372036854775807)"),
+        ("TimeOfDay", "08:30", "(time-of-day -1)"),
+        ("Vec2", "(vec2 0.0 0.0)", "(vec2 1.0)"),
+    ] {
+        let kept = text.replace("\"Int\"", &format!("\"{of}\""));
+        let (before, _) = kept.split_once(":value").unwrap();
+        fs::write(&path, format!("{before}:value {value})\n")).unwrap();
+        does_not_begin(&format!(
+            "(Stored a :type {of} :else {start})(let [v (stored a)] 1)"
+        ));
+    }
     // Who takes the file away begins anew.
     fs::remove_file(&path).unwrap();
     let anew = [counts("a", "")];
@@ -450,6 +601,60 @@ fn a_swap_finds_what_lies_there() {
     let expected = rehearsed(&both, 5);
     assert_eq!(values[..5], expected[5..]);
     assert_eq!(found(behind)[0].len(), 1);
+}
+
+/// A version with another type for a `Stored` of which this run has saved something does not come: the old one plays on, and
+/// no later tick ends the show.
+#[test]
+fn a_swap_changes_no_type() {
+    let folder = Folder::new("retyped");
+    let unfit = "(Stored a :type Float :else 0.5)\n\
+                 (let [n (+ (prev n 0) 1)] (if (< n 9) 0 (if (= (stored a) 0.5) 1 2)))";
+    let program = project(&counts("a", "")).in_folder(&folder.0);
+    let told = performed(&program, 40, true, |told, change| {
+        if told.iter().filter_map(value).count() == 5
+            && matches!(told.last(), Some(Told::Tick { .. }))
+        {
+            let version = Changed::Version {
+                project: Ok(project(unfit).in_folder(&folder.0)),
+                confirm: true,
+            };
+            change.send(version).unwrap();
+        }
+    });
+    assert!(
+        told.iter()
+            .any(|of| matches!(of, Told::Kept { reason, .. } if reason.says == ANOTHER_TYPE)),
+        "{told:?}"
+    );
+    let values: Vec<String> = told.iter().filter_map(value).collect();
+    assert_eq!(values, rehearsed(&[counts("a", "")], 40));
+}
+
+/// Each `Stored` that finds something is told, also where two find the same (STORE-18).
+#[test]
+fn each_that_finds_something_is_told() {
+    let folder = Folder::new("both");
+    folder.performed(&counts("a", ""), 2);
+    let both = "(Stored b :type Int :else 0 :was [a])\n(Stored c :type Int :else 0 :was [b a])\n\
+                (Stored a :type Int :else 0)\n[(stored a) (stored b) (stored c)]";
+    let told = folder.performed(both, 1);
+    let names: Vec<&str> = found(&told)[0].iter().map(|found| found.0).collect();
+    assert_eq!(names, ["b", "c", "a"]);
+}
+
+/// A program finds what it has saved wherever the command is given from.
+#[test]
+fn the_way_to_a_program_changes_nothing() {
+    let (folder, text) = (Folder::new("way"), counts("a", ""));
+    let ways = ["a.fuga", "show/a.fuga", "../show/a.fuga"];
+    let values = ways.iter().flat_map(|name| {
+        let project = called(name, &text).in_folder(&folder.0);
+        let told = performed(&project, 2, true, |_, _| {});
+        told.iter().filter_map(value).collect::<Vec<_>>()
+    });
+    let values: Vec<String> = values.collect();
+    assert_eq!(values, rehearsed(&[text.clone(), text.clone(), text], 2));
 }
 
 /// A program that is not to write reads what lies there and leaves it as it is, and one without a folder says once that

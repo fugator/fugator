@@ -76,6 +76,9 @@ pub(crate) fn play<'v>(
     let mut loaded = host.loaded(true).unwrap_or_default();
     host.opens(&version.peripherals());
     host.falls_back(session.lights.falls());
+    for (file, why) in kept.unreadable() {
+        host.cannot_take(file, why);
+    }
     for (stored, file) in kept.unread(&version) {
         host.leaves(&stored, &file);
     }

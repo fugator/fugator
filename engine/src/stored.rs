@@ -210,9 +210,10 @@ impl Store {
         self.held = Load::of(saves.map(|save| save.size));
     }
 
-    /// Whether something lies under this name.
-    pub(crate) fn has(&self, name: &str) -> bool {
-        self.kept.contains_key(name) || self.saves.contains_key(name)
+    /// What lies under this name, as it was saved last.
+    pub(crate) fn held(&self, name: &str) -> Option<&Held> {
+        let last = self.saves.get(name).and_then(|saves| saves.all.last());
+        last.map(|save| &save.held).or_else(|| self.kept.get(name))
     }
 
     /// This lies under this name from the begin of the run on.

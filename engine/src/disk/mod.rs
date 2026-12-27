@@ -425,7 +425,8 @@ impl Disk {
 
     /// The data folder of the program.
     fn stored(&self) -> Option<Place> {
-        let program = self.program.replace('%', "%25").replace(['/', '\\'], "%2F");
+        // It is called by the way to it from wherever the command was given.
+        let program = self.program.rsplit(['/', '\\']).next()?;
         Some(Place {
             folder: self.folder.clone()?,
             path: format!("{STORED}/{program}"),
