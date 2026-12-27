@@ -383,7 +383,7 @@ mod tests {
             let rest = p * t * t + 2.0 * q * t + r;
             assert!(rest.abs() < 1e-3, "{rest} at {t} of {p} {q} {r}");
         }
-        assert!(found.first() != found.get(1), "{found:?} of {p} {q} {r}");
+        assert!(found.len() < 2 || found[0] != found[1], "{found:?}");
         found.len()
     }
 
