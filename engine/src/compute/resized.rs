@@ -13,6 +13,7 @@ use super::kernel::fields_of;
 use super::lifted::one_of;
 use super::raster::AT_ONCE;
 use super::reading::{Corner, each_float, filtered};
+use super::stateful::delayed;
 use super::swap::{GPU_STATE, Lasting};
 use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Extent, Identity, Lists, Piece, Raster};
@@ -134,6 +135,19 @@ fn with_these(data: &Data, others: &[Option<Data>]) -> Data {
     Data::joined(&pieces.collect::<Vec<Piece<'_>>>())
 }
 
+/// The values that a `history` or a `delay` has kept (NATIVE-18); none for an operator that keeps only one.
+fn kept_values(of: Stateful, held: &Data) -> Option<&Lists> {
+    let kept = match of {
+        Stateful::History => held,
+        Stateful::Delay => &held.fields()[0],
+        _ => return None,
+    };
+    let Data::List(kept) = kept else {
+        unreachable!("they are kept as a list")
+    };
+    Some(kept)
+}
+
 impl Walk<'_, '_, '_> {
     /// The lanes in which a `prev` reads a raster that has waited since a swap: there it needs its start value.
     pub(super) fn waits_for_a_size(
@@ -223,11 +237,10 @@ impl Walk<'_, '_, '_> {
         active: &[bool],
     ) -> Result<(), &'static str> {
         let held = self.cells.values.get(&at).map(|cell| cell.data.clone());
-        self.cells.lists_read |= match &held {
-            Some(Data::List(lists)) if of == Stateful::History => {
-                matches!(&*lists.of, Data::List(_))
-            }
-            held => matches!(held, Some(Data::List(_))),
+        let kept = held.as_ref().and_then(|held| kept_values(of, held));
+        self.cells.lists_read |= match kept {
+            Some(kept) => matches!(&*kept.of, Data::List(_)),
+            None => matches!(held, Some(Data::List(_))),
         };
         let waits = self.waits_for_a_size(&(at, None), "", active);
         if !waits.contains(&true) {
@@ -242,10 +255,10 @@ impl Walk<'_, '_, '_> {
                 lane,
                 how: How::Filtered,
             };
-            others[lane] = match &held {
+            others[lane] = match kept_values(of, &held) {
                 // Each value that it has kept goes on by itself.
-                Data::List(lists) if of == Stateful::History => {
-                    let (values, first, length) = lists.piece(lane);
+                Some(kept) => {
+                    let (values, first, length) = kept.piece(lane);
                     let anew = (first..first + length)
                         .map(|k| self.after_a_swap((at, lane), "", (values, k), begun));
                     let anew: Vec<Option<Data>> = anew.collect::<Result<_, _>>()?;
@@ -254,9 +267,16 @@ impl Walk<'_, '_, '_> {
                         None => (values, first + k, 1),
                     });
                     let values = Data::joined(&pieces.collect::<Vec<_>>());
-                    Some(Data::List(Lists::of_lengths([length], values)))
+                    let values = Data::List(Lists::of_lengths([length], values));
+                    Some(match of {
+                        Stateful::Delay => {
+                            let ages = Data::joined(&[(&held.fields()[1], lane, 1)]);
+                            delayed([values, ages], 1)
+                        }
+                        _ => values,
+                    })
                 }
-                held => self.after_a_swap((at, lane), "", (held, lane), begun)?,
+                None => self.after_a_swap((at, lane), "", (&held, lane), begun)?,
             };
         }
         let cell = self.cells.values.get_mut(&at).expect("it holds one");

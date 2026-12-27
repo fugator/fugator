@@ -532,7 +532,7 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
             });
             return of.body.iter().copied().chain(left_out).collect();
         }
-        self.checker.ways.may_lead(scoped, node)
+        self.checker.ways.leads_by_its_place(scoped, node)
     }
 
     /// The function that a call runs which gets the value of this expression: the `fn` or the operator, also behind names.
@@ -627,8 +627,10 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         first.extend(&scoped.blanks);
         let mut from = From::new();
         let mut unsaid = Vec::new();
-        // What the rules say: sizes that may differ, and a circle of calls.
+        // What the rules say: sizes that may differ, a circle of calls, and a native operator that does not say that it
+        // cannot fail (NATIVE-29).
         let mut by_the_rules = sizes.by_the_rules.clone();
+        by_the_rules.extend(scoped.all(|role| matches!(role, Role::Native(of) if !of.total)));
         // The model takes a case that the program defines for what a parameter calls, and so a method without an instance.
         let is_built = |role: &Role| matches!(*role, Role::Case { of, .. } if of < scoped.option);
         let mut called: Vec<usize> = scoped.all(is_built);

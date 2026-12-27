@@ -6,6 +6,7 @@
 
 pub(crate) mod apart;
 mod cond;
+mod native;
 mod rewrite;
 mod write;
 

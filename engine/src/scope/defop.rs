@@ -19,6 +19,7 @@ use crate::civil::Civil;
 use crate::leaf::{self, Kind};
 use crate::library::{Input, SOME, Vector};
 use crate::module;
+use crate::native::{self, DEFNATIVE, Native};
 use crate::op::Op;
 use crate::part;
 use crate::read::Tree;
@@ -854,7 +855,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// The lines of the findings on a `defop` that is not written as one (DEFOP-01, DEFOP-21, IFACE-06,
-    /// IFACE-17); none where it is. What stands wrong in its options is found at the option.
+    /// IFACE-17, NATIVE-22); none where it is. What stands wrong in its options is found at the option.
     pub(super) fn wrong_lines(&self, node: usize, children: &[usize]) -> Vec<u32> {
         let form = vec![self.line(node)];
         if !self.tree.is_a_defop(children) {
@@ -866,6 +867,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         let Some(parameters) = self.tree.parameters(children[2]) else {
             return form;
         };
+        if let Some(options) = native::options(self.tree, children)
+            && let Err(wrong) = Native::read(self.tree, options)
+        {
+            return vec![wrong.map_or(form[0], |option| self.line(option))];
+        }
         let Some(bounds) = self.options(children).bounds else {
             return Vec::new();
         };
@@ -982,13 +988,14 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// the walk begins anew. Of any other the value and what the steps hold are read, but nothing in a step that binds
     /// names (FIND-10).
     pub(super) fn chain(&mut self, node: usize, context: Context) {
-        // LET-10, LET-11: a core form is never bound, the head of a rewrite may be.
-        let is_a_form = |head: &str| {
-            let is_bound = || {
-                self.definitions.meanings.contains_key(head)
-                    || self.sight.get(head).is_some_and(|of| !of.is_empty())
-            };
-            KERN_FORMS.contains(&head) && (CORE_FORMS.contains(&head) || !is_bound())
+        let is_bound = |head: &str| {
+            self.definitions.meanings.contains_key(head)
+                || self.sight.get(head).is_some_and(|of| !of.is_empty())
+        };
+        // LET-10, LET-11: a core form is never bound, the head of a rewrite may be. No definition hides `defnative`.
+        let is_a_form = |head: &str| match head {
+            DEFNATIVE => !self.has_a_binding(head),
+            _ => KERN_FORMS.contains(&head) && (CORE_FORMS.contains(&head) || !is_bound(head)),
         };
         if self.tree.is_a_chain(node, is_a_form) {
             self.out.chains.push(node);
@@ -1024,6 +1031,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                     parts.push((*condition, context));
                     let each = branches.iter();
                     parts.extend(each.map(|&of| (of, self.branch_of(node, of, context))));
+                }
+                Some((Some(DEFNATIVE), _)) if !self.has_a_binding(DEFNATIVE) => {
+                    self.out.natives.push(node);
                 }
                 Some((Some(_), call)) => parts.extend(call[1..].iter().map(|&of| (of, context))),
                 _ => parts.push((node, context)),

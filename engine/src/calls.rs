@@ -32,6 +32,15 @@ pub(crate) const LARGE: &str = "more calls than the hints follow";
 /// The box of the model where the value of a `fn` goes another way to its calls (63-transitions).
 const FN_FLOW: &str = "fn-flow";
 
+/// What a condition reads of the state of a body.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StateRead {
+    Nothing,
+    /// Only a `prev` over a hole, which lays no cell (HOLE-04).
+    AHole,
+    State,
+}
+
 /// Where the functions of a program go, and what belongs to its bodies.
 pub(crate) struct Program<'s, 'a> {
     tree: &'s Tree<'a>,
@@ -620,18 +629,18 @@ impl<'s, 'a> Program<'s, 'a> {
         }
     }
 
-    /// Whether this holds, asked as the rules say where a value comes from. None where the model says something else
+    /// What this answers, asked as the rules say where a value comes from. None where the model says something else
     /// for a name in a `states`: a fault of the model ([`FAULT`]).
-    fn says(&mut self, holds: impl Fn(&mut Self) -> bool) -> Option<bool> {
+    fn says<T: PartialEq>(&mut self, asked: impl Fn(&mut Self) -> T) -> Option<T> {
         self.has_met_a_state = false;
-        let it_does = holds(self);
+        let answer = asked(self);
         if !self.has_met_a_state {
-            return Some(it_does);
+            return Some(answer);
         }
         self.is_misread = true;
-        let the_model_says = holds(self);
+        let the_model_says = asked(self);
         self.is_misread = false;
-        (it_does == the_model_says).then_some(it_does)
+        (answer == the_model_says).then_some(answer)
     }
 
     /// Whether `(entered?)` at `node`, or a call that reads it there, reads the bit of a context
@@ -658,12 +667,13 @@ impl<'s, 'a> Program<'s, 'a> {
     }
 
     /// Whether a condition reads state that lies inside, itself or through a name (RESET-05).
-    fn reads_state(&mut self, places: &[usize], inside: &Inside) -> bool {
+    fn reads_state(&mut self, places: &[usize], inside: &Inside) -> StateRead {
+        let mut read = StateRead::Nothing;
         for &place in places {
             for node in place..self.scoped.ends[place] {
                 self.visited += 1;
                 if self.visited > MOST_VISITED {
-                    return false;
+                    return StateRead::Nothing;
                 }
                 let (cell, bit) = match self.scoped.roles[node] {
                     Role::Prev { target, delay, .. } => match target {
@@ -671,7 +681,12 @@ impl<'s, 'a> Program<'s, 'a> {
                             let binding = &self.scoped.bindings[self.scoped.uses[used].binding];
                             (inside.holds(binding.form()), false)
                         }
-                        Target::Unsaid(_) => (false, false),
+                        Target::Unsaid(leaf) => {
+                            if self.tree.name(leaf).is_none() {
+                                read = StateRead::AHole;
+                            }
+                            (false, false)
+                        }
                         _ => (true, false),
                     },
                     Role::EveryWhen { .. } => (true, false),
@@ -683,11 +698,11 @@ impl<'s, 'a> Program<'s, 'a> {
                     ref role => (role.cells() > 0, false),
                 };
                 if cell || bit && self.bit_inside(node, inside) {
-                    return true;
+                    return StateRead::State;
                 }
             }
         }
-        false
+        read
     }
 
     /// Whether the node is a part of the form around it that has an own bit of `entered?` (ENTER-01, ENTER-06,
@@ -801,6 +816,7 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     }
     // Each has its hints once in a line (FIND-06).
     let mut found = HashSet::new();
+    let mut only_by_a_hole = HashSet::new();
     let mut is_misread = false;
     // RESET-05: a beat in what a cue lets begin anew. What belongs to another such body says nothing more:
     // there is no state that only the inner one holds.
@@ -822,13 +838,15 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
             if program.is_large() || found.contains(&hint) {
                 continue;
             }
-            let is_found = program.says(|program| {
+            let read = program.says(|program| {
                 let places = program.read_by(condition, &inside).0;
                 program.reads_state(&places, &inside)
             });
-            is_misread |= is_found.is_none();
-            if is_found == Some(true) {
-                found.insert(hint);
+            match read {
+                Some(StateRead::State) => drop(found.insert(hint)),
+                Some(StateRead::AHole) => drop(only_by_a_hole.insert(hint)),
+                Some(StateRead::Nothing) => {}
+                None => is_misread = true,
             }
         }
         for (root, end) in inside.roots {
@@ -898,7 +916,8 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     if program.is_large() {
         scoped.unstated.get_or_insert(LARGE);
     }
-    if is_misread {
+    // The model gives the hint at a hole, too, against HOLE-04.
+    if is_misread || !only_by_a_hole.is_subset(&found) {
         scoped.unstated.get_or_insert(FAULT);
     }
     for (code, line) in found {
