@@ -388,7 +388,7 @@ impl<'t> Walk<'t, '_, '_> {
             rasters: &rasters,
         };
         // It says so only of a number that it computes itself.
-        if !outside.is_finite() {
+        if !ready.kernel.starts_from_finite_numbers(outside) {
             return Err(NON_FINITE);
         }
         let given = match stay {
