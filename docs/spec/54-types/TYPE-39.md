@@ -86,6 +86,17 @@ Die Grenzen selbst sind noch ein `Int`:
   n)
 ```
 
+Auch ohne Namen steht eine Zahl so neben einem Loch, hier im anderen Zweig eines `if`, dessen Typ das Loch offen lässt; dann ist jede Zahl dieses Typs ein `Float`, auch die in `(/ 7 2)`:
+
+```fuga clean value=6000000000.0 unfinished=2
+(if true (+ 3000000000 3000000000)
+  (sum _))
+```
+
+```fuga clean value=3.5 unfinished=1
+(if true (/ 7 2) (if false 3000000000 (sum _)))
+```
+
 Auch eine Zelle hat den Typ ihres Startwerts ([[PREV-07]]), und was der `prev` in sie schreibt, hat ihn auch:
 
 ```fuga clean value=3000000000.0,8.0,8.0 unfinished=1

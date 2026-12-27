@@ -1084,7 +1084,8 @@ def settle(t):
         check()
         waiting(t)
     unknown, near = ([t.own.get(b, ANY) for b in bs] for bs in (t.facts.notes.get('under-unknown', []) + t.unseen, t.facts.notes.get('beside-holes', [])))
-    under = beside([] if 'expected' in t.facts.notes else unknown + near + t.holes, t)
+    around = beside(unknown + near + t.holes, t)
+    under = [] if 'expected' in t.facts.notes else around
     alone = [t.types[node.path] for node in t.unplaced if node.path in t.types]
     whatever_there(under + alone, t)
     open_there = {v for typ in under for v in open_vars(typ)}
@@ -1093,7 +1094,7 @@ def settle(t):
         if open_there & {*open_vars(own)} and not fits(own, written, t.trail):
             fits_cell(own, written, node.items[1], t)
     either_number(under + alone, t)
-    floats_there(under + alone, t)
+    floats_there(around + alone, t)
     on_both_sides(under + alone, t)
     waits, other = {path: seen(typ, t) for path, typ in t.types.items() if isinstance(seen(typ, t), Var)}, set()
     given_up = lambda: {path for path in waits if seen(t.types[path], t) == ANY}
@@ -1126,12 +1127,14 @@ def settle(t):
 
 def beside(types, t):
     """These types, and with them those of each call that still waits for one of them: what fixes the one may fix the others;
-    and those of the fields of one of them, but a field does not say what it is a field of."""
+    those of the fields of one of them, but a field does not say what it is a field of; and that of a cell which begins with
+    one of them (PREV-07)."""
     found, more = [], types
     while more:
         found, there = found + more, {id(v) for typ in found + more for v in open_vars(typ)}
         more = [typ for call in waiting_calls(t) if any(id(v) in there for a in call for v in open_vars(a)) for typ in call if any(id(v) not in there for v in open_vars(typ))]
         more += [out for got, out in t.facts.notes.get('field-of', []) if {*map(id, open_vars(got))} & there and {*map(id, open_vars(out))} - there]
+        more += [cell for node, own, cell, written in t.cells if {*map(id, open_vars(own))} & there and {*map(id, open_vars(cell))} - there]
     return found
 
 
@@ -1247,11 +1250,13 @@ def either_number(types, t):
 
 
 def floats_there(types, t):
-    """A number in these types that is too big for an Int is a Float: only that makes the program right (TYPE-39)."""
-    there = open_numbers(types)
-    for node, v in t.literals:
-        if resolved(v) in there and not INT_MIN <= integer(node.text) <= INT_MAX:
-            unify(v, FLOAT, t.trail)
+    """A number that what stands beside a hole leaves open, and that is too big for an Int, is a Float: only that makes the
+    program right (TYPE-39)."""
+    big = [v for node, v in t.literals if isinstance(resolved(v), Var) and not INT_MIN <= integer(node.text) <= INT_MAX]
+    left = []
+    findings_now(t, lambda: (leave(types, t), left.extend(v for v in big if resolved(v) == ANY)))
+    for v in left:
+        unify(v, FLOAT, t.trail)
 
 
 def on_both_sides(types, t):
