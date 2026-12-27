@@ -358,6 +358,9 @@ enum Fault {
     /// It passes over a name that an expression in a hole can use, and finds that nothing fixes its type
     /// ([`Scoped::missed_there`]).
     PassesOver,
+    /// What `finite` gives is a `Float` to it where a hole leaves the type of its first argument open, also where the other
+    /// one or what the call is used for says that it is a vector or a colour (#937).
+    TakesFloats,
 }
 
 /// The walk over one program, and what it has found out so far.
