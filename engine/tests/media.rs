@@ -962,6 +962,61 @@ fn a_file_is_loaded_on_use() {
     assert!(matches!(states[..], [State::Open(_), State::Open(_)]));
 }
 
+/// LINE-16 to LINE-18: a clip plays what stands in its file, as `texture` and `audio` read it.
+#[test]
+fn a_clip_plays_its_file() {
+    let folder = Folder::new("clip");
+    folder.write("a.mp4", "Video 2 2 25 100");
+    folder.write("a.wav", "Sound 1.5");
+    for (source, of_the_clip, of_the_source) in [
+        (
+            "(Video x :file \"a.mp4\")",
+            "[(texture t.a (seconds 0.5))]",
+            "[(texture x (seconds 1.25))]",
+        ),
+        (
+            "(Sound x :file \"a.wav\")",
+            "[(audio t.a (seconds 0.5))]",
+            "[(audio x (seconds 1.25))]",
+        ),
+    ] {
+        let text =
+            |reads| format!("{source}\n(Timeline t (Track a (Clip x 0:00.25 :from 1)))\n{reads}");
+        let told = folder.performed(&text(of_the_clip), 2);
+        assert_eq!(
+            values(&told),
+            values(&folder.performed(&text(of_the_source), 2))
+        );
+        assert_ne!(values(&told), rehearsed(&text(of_the_clip), 2));
+        is_as_recorded(&text(of_the_clip), &told);
+    }
+}
+
+/// LINE-15, FILE-40: with `:preload :on-use` the file of a clip is loaded once the clip holds, and not before.
+#[test]
+fn the_file_of_a_clip_is_loaded_on_use() {
+    let folder = Folder::new("clip-on-use");
+    folder.write("a.wav", "Sound 1.5");
+    let text = "(Control an :default 0.0)\n(Sound x :file \"a.wav\" :preload :on-use)\n\
+                (Timeline t (Track a (Clip x 0:01)))\n[(audio t.a (seconds (control an)))]";
+    let opened = || folder.media.opened.load(Ordering::Relaxed);
+    let mut before = 0;
+    let told = folder.performed_with(text, LONG, |told, lines, _| match told.last() {
+        Some(Told::Tick { .. }) if values(told).len() == 5 => {
+            before = opened();
+            lines.send(Ok("an 1.0".to_string())).unwrap();
+        }
+        Some(Told::Heard { .. }) => lines.send(Ok(END.to_string())).unwrap(),
+        _ => {}
+    });
+    // For the hint before the show it is read once.
+    assert_eq!((before, opened()), (1, 2));
+    assert!(matches!(
+        states(&told, "x")[..],
+        [State::Open(_), State::Open(_)]
+    ));
+}
+
 /// The outputs that were opened and closed, one after the other.
 fn outputs(folder: &Folder) -> Vec<String> {
     folder.media.outputs.lock().unwrap().clone()

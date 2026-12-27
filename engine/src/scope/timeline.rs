@@ -1,0 +1,286 @@
+//! `Timeline` (`95-timeline`): how its declaration is written, what the forms name that read one, and what the checker
+//! finds on both without types.
+//!
+//! The model is not determined at a `Timeline` without a name or below the top level, and at a reader with a hole in
+//! place of the name (box `library`).
+
+use super::{Context, Role, Walk};
+use crate::leaf::{self, Kind};
+use crate::part;
+use crate::time::LONG;
+use crate::timeline::{Timeline, Track};
+
+/// The kinds of sources that a `Clip` shows (LINE-30).
+const CLIPS: [&str; 3] = ["Image", "Video", "Sound"];
+
+/// A form that reads a `Timeline`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reader {
+    /// `(track t.s k)` (LINE-09).
+    Track,
+    /// `(texture t.s k)` (LINE-17).
+    Texture,
+    /// `(audio t.s k)` (LINE-18).
+    Audio,
+    /// `(playhead t :run c :to x :leave c)` (LINE-21).
+    Playhead,
+    /// `(passed? t.m k)` (LINE-26).
+    Passed,
+}
+
+impl Reader {
+    /// One that reads nothing else.
+    pub(super) fn of(head: &str) -> Option<Reader> {
+        Some(match head {
+            "track" => Reader::Track,
+            "playhead" => Reader::Playhead,
+            "passed?" => Reader::Passed,
+            _ => return None,
+        })
+    }
+
+    /// Whether it reads what comes from outside, as from a source, and not only what the `Timeline` says (PURE-49).
+    pub(super) fn is_like_a_source(self) -> bool {
+        matches!(self, Reader::Texture | Reader::Audio)
+    }
+
+    /// Whether it holds a place until the next tick.
+    pub(crate) fn has_state(self) -> bool {
+        matches!(self, Reader::Playhead | Reader::Passed)
+    }
+}
+
+/// What such a form reads, and where.
+#[derive(Clone, Debug)]
+pub(crate) struct TimelineRead {
+    pub(crate) by: Reader,
+    /// The `Timeline` among [`Outside::timelines`](crate::port::Outside), and the number of its track or its marker; none
+    /// where the form names nothing that it can read.
+    pub(crate) of: Option<(usize, usize)>,
+    /// The expressions behind the name.
+    pub(crate) args: Vec<usize>,
+    /// Those of them that stand behind `:run`, `:to` and `:leave` of a `playhead`.
+    pub(crate) run: Option<usize>,
+    pub(crate) to: Option<usize>,
+    pub(crate) leave: Option<usize>,
+    /// Whether they are those that it takes.
+    pub(crate) fits: bool,
+}
+
+impl Walk<'_, '_> {
+    /// Notes a `Timeline` on the top level before the walk begins.
+    pub(super) fn timeline(&mut self, node: usize, children: &[usize]) {
+        let Some(name) = children.get(1).and_then(|&name| self.name(name)) else {
+            return;
+        };
+        let timeline = Timeline::read(self.tree, node, name);
+        self.out.outside.timelines.push(timeline);
+    }
+
+    /// `(Timeline name part…)` on the top level where the walk meets it: the values of its Keys are expressions there.
+    pub(super) fn timeline_form(&mut self, node: usize, context: Context) {
+        let timelines = &self.out.outside.timelines;
+        let Some(timeline) = timelines.iter().position(|of| of.node == node) else {
+            return self.hole(node, part::LIBRARY);
+        };
+        let of = &timelines[timeline];
+        let name = of.name.clone();
+        let values = of.tracks.iter().flat_map(|track| &track.keys);
+        let values: Vec<usize> = values.map(|key| key.value).collect();
+        let (faults, twice, is_beyond) = (of.faults.clone(), of.twice.clone(), of.is_beyond);
+        let clips = of.tracks.iter().flat_map(|track| &track.clips);
+        let sources: Vec<usize> = clips.map(|clip| clip.source).collect();
+        for fault in faults {
+            self.found("E-TIMELINE-01", self.line(fault));
+        }
+        for part in twice {
+            match self.is_a_hole(self.tree.children(part)[1]) {
+                // A hole is no name (HOLE-02), and the model compares it with another one.
+                true => self.unstated_at(part, part::FAULT),
+                false => self.found("E-NAME-02", self.line(part)),
+            }
+        }
+        if is_beyond {
+            self.unstated_at(node, LONG);
+        }
+        for source in sources {
+            self.source_of_a_clip(source);
+        }
+        self.out.outside.sources.declared.push((node, name));
+        self.out.roles[node] = Role::Source(None);
+        self.children(node, &values, context);
+    }
+
+    /// LINE-30.
+    fn source_of_a_clip(&mut self, source: usize) {
+        let Some(name) = self.name(source) else {
+            return;
+        };
+        let outside = &self.out.outside;
+        let kind = outside.sources.device(name).map(|of| of.kind.name);
+        if kind.is_some_and(|kind| CLIPS.contains(&kind)) {
+            return;
+        }
+        match outside.declared.get(name) {
+            // Nobody knows what it brings.
+            Some(false) => self.open_at(source, part::LIBRARY),
+            _ if !self.may_be_brought(source) => {
+                let clip = self.tree.parent(source).expect("a clip");
+                self.found("E-DATEI-03", self.line(clip));
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether `texture` or `audio` reads a `Timeline` here, and not a source (LINE-38).
+    pub(super) fn is_meant_on_a_timeline(&self, name: usize) -> bool {
+        let Some(text) = self.leaf(name) else {
+            return false;
+        };
+        if !matches!(leaf::kind(text), Kind::Name | Kind::FieldPath) {
+            return false;
+        }
+        let (name, part) = text.split_once('.').unwrap_or((text, ""));
+        let mut timelines = self.out.outside.timelines.iter();
+        (!part.is_empty() || timelines.any(|of| of.name == name)) && !self.has_a_binding(name)
+    }
+
+    /// A form that reads a `Timeline`.
+    pub(super) fn reads_a_timeline(
+        &mut self,
+        node: usize,
+        by: Reader,
+        children: &[usize],
+        context: Context,
+    ) {
+        let name = children.get(1).copied();
+        let given = children.get(2..).unwrap_or_default();
+        let is_a_hole = name.is_some_and(|name| self.is_a_hole(name));
+        if is_a_hole {
+            self.open_at(node, part::LIBRARY);
+        }
+        let of = name.and_then(|name| self.read_by(by, &self.tree.text(name)));
+        // LINE-28.
+        if of.is_none() && !is_a_hole && !self.may_be_brought(name.unwrap_or(node)) {
+            self.found("E-TIMELINE-02", self.line(node));
+        }
+        // LINE-10.
+        let has_no_place = given.is_empty() && !by.has_state();
+        if of.is_some() && has_no_place {
+            self.found("E-FORM-03", self.line(node));
+        }
+        let options = match by {
+            Reader::Playhead => self.options_of_a_playhead(given),
+            _ => (has_no_place || given.len() == 1).then(Default::default),
+        };
+        let fits = options.is_some();
+        let args: Vec<usize> = match (by, options) {
+            // A keyword that stands where a value does is one, which has the wrong type.
+            (Reader::Playhead, Some(options)) if of.is_some() => {
+                let mut args: Vec<usize> = options.into_iter().flatten().collect();
+                args.sort_unstable();
+                args
+            }
+            (_, Some(_)) if of.is_some() => given.to_vec(),
+            _ => {
+                let args = given.iter().copied();
+                args.filter(|&arg| self.keyword(arg).is_none()).collect()
+            }
+        };
+        let [run, to, leave] = options.unwrap_or_default();
+        self.out.roles[node] = Role::Reads(TimelineRead {
+            by,
+            of,
+            args: args.clone(),
+            run,
+            to,
+            leave,
+            fits,
+        });
+        if by.has_state() {
+            self.site(node, context);
+        }
+        self.children(node, &args, context);
+    }
+
+    /// What stands behind `:run`, `:to` and `:leave` of a `playhead`; none where it takes something of it not (DEFOP-34).
+    fn options_of_a_playhead(&self, given: &[usize]) -> Option<[Option<usize>; 3]> {
+        let mut options = [None; 3];
+        for (word, value) in self.tree.pairs(given)? {
+            let place = [":run", ":to", ":leave"]
+                .iter()
+                .position(|of| *of == word)?;
+            if options[place].replace(value).is_some() {
+                return None;
+            }
+        }
+        Some(options)
+    }
+
+    /// The `Timeline` and the part of it that this form can read under this name (LINE-28).
+    fn read_by(&self, by: Reader, text: &str) -> Option<(usize, usize)> {
+        let (name, part) = text.split_once('.').unwrap_or((text, ""));
+        let timelines = self.out.outside.timelines.iter().enumerate();
+        let mut named = timelines.filter(|(_, of)| match by {
+            Reader::Playhead => of.name == text,
+            _ => of.name == name && text.contains('.'),
+        });
+        named.find_map(|(k, of)| {
+            let part = match by {
+                Reader::Playhead => Some(0),
+                Reader::Passed => of.markers.iter().position(|marker| marker.0 == part),
+                _ => {
+                    let reads = |track: &Track| track.name == part && self.can_read(by, track);
+                    of.tracks.iter().position(reads)
+                }
+            };
+            Some((k, part?))
+        })
+    }
+
+    /// Whether a form reads such a track: `track` one of Keys, `texture` one of pictures and `audio` one of sounds.
+    fn can_read(&self, by: Reader, track: &Track) -> bool {
+        let gives: &[&str] = match by {
+            Reader::Texture => &["Image", "Video"],
+            Reader::Audio => &["Video", "Sound"],
+            _ => return !track.has_a_clip,
+        };
+        let sources = &self.out.outside.sources;
+        !track.has_a_key
+            && track.clips.iter().all(|clip| {
+                let device = self.name(clip.source).and_then(|name| sources.device(name));
+                let kind = device.map(|of| of.kind.name);
+                kind.is_none_or(|kind| !CLIPS.contains(&kind) || gives.contains(&kind))
+            })
+    }
+
+    /// What the whole program shows of the Keys: a value that is not free of its surroundings (LINE-08), and one that
+    /// reads a track (LINE-37).
+    pub(super) fn values_of_keys(&mut self) {
+        let timelines = self.out.outside.timelines.iter();
+        let tracks = timelines.flat_map(|of| &of.tracks);
+        let keys = tracks.flat_map(|track| &track.keys);
+        let keys: Vec<(usize, usize)> = keys.map(|key| (key.node, key.value)).collect();
+        if keys.is_empty() {
+            return;
+        }
+        let reading = self.reading_or_acting();
+        let is_a_track = |role: &Role| matches!(role, Role::Reads(of) if of.by == Reader::Track);
+        let on_a_track = self.out.reaching(|_, role| is_a_track(role));
+        let mut found = Vec::new();
+        for (key, value) in keys {
+            if self.is_bound_outside(value, &reading) {
+                found.push(key);
+            }
+            let mut inside = value..self.out.ends[value];
+            if inside.any(|k| {
+                is_a_track(&self.out.roles[k]) || self.named_at(k).is_some_and(|of| on_a_track[of])
+            }) {
+                found.push(key);
+            }
+        }
+        for key in found {
+            self.found("E-FREI-01", self.line(key));
+        }
+    }
+}
