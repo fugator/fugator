@@ -172,6 +172,40 @@ impl Rays {
         f64::from(unit) * self.height as f64 / f64::from(near * self.view.k)
     }
 
+    /// Whether one sees nothing of what lies between these points: they all lie before the view, behind it, or beyond the
+    /// same side of the target, by a texel at least.
+    pub(crate) fn passes_by(&self, points: &[V3]) -> bool {
+        let View {
+            eye,
+            right,
+            up,
+            k,
+            near,
+            far,
+            ..
+        } = self.view;
+        let sides = [self.width, self.height].map(|side| 0.5 + 1.0 / side as f64);
+        let is_out = |&q: &V3| {
+            let depth = self.view.depth(q);
+            let high = f64::from(depth) * f64::from(k);
+            let ends = [high * f64::from(self.aspect) * sides[0], high * sides[1]];
+            let v = vector::minus(q, eye);
+            let [x, y] = [right, up].map(|along| f64::from(vector::dot(v, along)));
+            // Each of these is a half of space, so that what lies between points of it lies in it, too.
+            [
+                depth < near,
+                depth > far,
+                x > ends[0],
+                -x > ends[0],
+                y > ends[1],
+                -y > ends[1],
+            ]
+        };
+        let out = points.iter().map(is_out);
+        let out = out.reduce(|a, b| std::array::from_fn(|n| a[n] && b[n]));
+        out.is_some_and(|out| out.contains(&true))
+    }
+
     /// The columns of the probes, and the rows of them: of each texel those of its field, or its middle.
     pub(super) fn across(&self, is_middle: bool) -> Along<'_, (f32, V3)> {
         Along::new(&self.across, |of| of.0, is_middle)

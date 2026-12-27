@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::fmt::{self, Debug, Formatter};
-use std::hash::{DefaultHasher, Hasher};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
 use std::ops::Range;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -30,8 +30,9 @@ const LARGEST: u64 = 1 << 28;
 /// The units that the field of a sign can have by the format.
 const UNITS: Range<u16> = 16..16_385;
 
-/// How many signs, pictures and runs are kept, each on its own: a text on a wall has far fewer.
-const KEPT: usize = 1 << 12;
+/// How many answers of a font are kept, and of how many parts together, such as the signs of the runs: a text on a wall
+/// has far fewer.
+const KEPT: [usize; 2] = [1 << 12, 1 << 20];
 
 const NO_FONT: &str = "this is no font in the format TrueType or OpenType";
 
@@ -73,6 +74,43 @@ pub(crate) fn brought_along() -> Face {
 /// The signs of a run in one, whether it goes from right to left, and whether all digits are to be equally wide.
 type Named = (String, bool, bool);
 
+/// What a font has answered, by what it was asked for.
+struct Kept<K, V> {
+    answers: HashMap<K, V>,
+    /// Of how many parts all of them are.
+    parts: usize,
+}
+
+impl<K, V> Default for Kept<K, V> {
+    fn default() -> Kept<K, V> {
+        Kept {
+            answers: HashMap::new(),
+            parts: 0,
+        }
+    }
+}
+
+impl<K: Eq + Hash, V: Clone> Kept<K, V> {
+    /// The answer to this, or what this makes, with how many parts it has, which is kept from then on.
+    fn ask(of: &Mutex<Self>, name: K, make: impl FnOnce(&K) -> (V, usize)) -> V {
+        if let Some(answer) = locked(of).answers.get(&name) {
+            return answer.clone();
+        }
+        let (answer, parts) = make(&name);
+        // One that is larger than all that may be kept is made each time.
+        if parts <= KEPT[1] {
+            let mut of = locked(of);
+            if of.answers.len() >= KEPT[0] || of.parts + parts > KEPT[1] {
+                *of = Kept::default();
+            }
+            if of.answers.insert(name, answer.clone()).is_none() {
+                of.parts += parts;
+            }
+        }
+        answer
+    }
+}
+
 /// A font out of a file.
 struct OfAFile {
     number: u64,
@@ -83,9 +121,9 @@ struct OfAFile {
     /// How wide the picture for a sign is that it does not have.
     wide: i32,
     /// Whether it has pictures for a sign.
-    has: Mutex<HashMap<String, bool>>,
-    runs: Mutex<HashMap<Named, Arc<[Joined]>>>,
-    outlines: Mutex<HashMap<u32, Arc<Outline>>>,
+    has: Mutex<Kept<String, bool>>,
+    runs: Mutex<Kept<Named, Arc<[Joined]>>>,
+    outlines: Mutex<Kept<u32, Arc<Outline>>>,
 }
 
 impl Debug for OfAFile {
@@ -125,24 +163,6 @@ impl OfAFile {
 
     fn font(&self) -> FontRef<'_> {
         FontRef::new(&self.bytes).expect("it was read before")
-    }
-
-    /// What is kept under this name, or what this makes, which is kept from then on.
-    fn kept<K: Eq + std::hash::Hash, V: Clone>(
-        of: &Mutex<HashMap<K, V>>,
-        name: K,
-        make: impl FnOnce(&K) -> V,
-    ) -> V {
-        if let Some(kept) = locked(of).get(&name) {
-            return kept.clone();
-        }
-        let made = make(&name);
-        let mut kept = locked(of);
-        if kept.len() >= KEPT {
-            kept.clear();
-        }
-        kept.insert(name, made.clone());
-        made
     }
 
     /// The pictures for these signs, as they join.
@@ -204,7 +224,7 @@ impl Typeface for OfAFile {
     }
 
     fn has(&self, sign: &str) -> bool {
-        OfAFile::kept(&self.has, sign.to_string(), |sign| {
+        Kept::ask(&self.has, sign.to_string(), |sign| {
             let run = Run {
                 signs: &[sign],
                 is_from_the_right: false,
@@ -220,7 +240,7 @@ impl Typeface for OfAFile {
                         && !self.is_coloured(picture)
                 }))
             });
-            has.unwrap_or(false)
+            (has.unwrap_or(false), sign.len())
         })
     }
 
@@ -231,8 +251,10 @@ impl Typeface for OfAFile {
             run.is_from_the_right,
             run.has_fixed_digits,
         );
-        let joined = OfAFile::kept(&self.runs, name, |_| {
-            guarded(|| self.shape(run)).unwrap_or_default().into()
+        let joined = Kept::ask(&self.runs, name, |(signs, ..)| {
+            let joined = guarded(|| self.shape(run)).unwrap_or_default();
+            let parts = joined.len().max(signs.len());
+            (joined.into(), parts)
         });
         joined.to_vec()
     }
@@ -242,7 +264,7 @@ impl Typeface for OfAFile {
     }
 
     fn outline(&self, picture: u32) -> Arc<Outline> {
-        OfAFile::kept(&self.outlines, picture, |&picture| {
+        Kept::ask(&self.outlines, picture, |&picture| {
             let outline = guarded(|| {
                 let mut lines = Lines::default();
                 if let Some(of) = self.font().outline_glyphs().get(GlyphId::new(picture)) {
@@ -252,7 +274,9 @@ impl Typeface for OfAFile {
                 }
                 Ok(lines.outline())
             });
-            Arc::new(outline.unwrap_or_default())
+            let outline = outline.unwrap_or_default();
+            let parts = outline.contours.iter().map(|of| of.parts.len()).sum();
+            (Arc::new(outline), parts)
         })
     }
 }
@@ -364,5 +388,31 @@ mod tests {
         assert_eq!(parts("1. ab, \u{416}\u{416} 2c"), [0..7, 7..11, 11..12]);
         assert_eq!(parts("1 2").len(), 1);
         assert!(parts("").is_empty());
+    }
+
+    #[test]
+    fn a_font_keeps_only_so_many_answers() {
+        let kept = Mutex::new(Kept::default());
+        let mut made = 0;
+        let mut ask = |name: usize, parts: usize| {
+            let answer = Kept::ask(&kept, name, |&name| {
+                made += 1;
+                (name * 2, parts)
+            });
+            assert_eq!(answer, name * 2);
+            made
+        };
+        assert_eq!([ask(1, 1), ask(1, 1)], [1; 2]);
+        // One that is too large is made each time, and those before it stay.
+        assert_eq!([ask(2, KEPT[1] + 1), ask(2, KEPT[1] + 1)], [2, 3]);
+        assert_eq!(ask(1, 1), 3);
+        for name in 3..3 + 3 * KEPT[0] {
+            ask(name, KEPT[1] / 1000);
+            assert!(locked(&kept).parts <= KEPT[1]);
+        }
+        for name in 0..3 * KEPT[0] {
+            ask(name, 0);
+            assert!(locked(&kept).answers.len() <= KEPT[0]);
+        }
     }
 }
