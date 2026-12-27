@@ -146,6 +146,14 @@ Ebenso jeder Delegate, dessen Funktion der Text am `generate` nicht zeigt:
   (h (fn [p] "a")))
 ```
 
+Ist der Delegate der Name eines Operators, zählt, was dessen Aufruf gibt, nicht das `:default` seines Parameters. Den String meldet auch hier [[GPU-41]], einmal:
+
+```fuga finding=E-GPU-04@3 size=2x1
+(defop matt [(p a) :k (k Float :default 1.0)] -> String
+  "a")
+(generate (rel 1.0) matt)
+```
+
 Aus Texel-Typen geht beides:
 
 ```fuga clean value=gpu[0]

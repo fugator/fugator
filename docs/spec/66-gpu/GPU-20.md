@@ -102,6 +102,15 @@ Das Loch kann auch in einer Funktion stehen, die erst ein Aufruf hineingibt. Hie
 (hell (fn [x] _))
 ```
 
+Eine Funktion mit einem Loch, die nur daneben steht, nimmt der Rechnung den Wert nicht:
+
+```fuga clean value=gpu<2.0|2.0> unfinished=1
+(let [h (fn [x] (if (< x 0.0) _ x))
+      xs (for-each [x (pool Float :capacity 2 :init (fn [i] 1.0))] (* x 2.0))
+      k (h 1.0)]
+  xs)
+```
+
 Mit einer anderen Funktion rechnet derselbe Operator:
 
 ```fuga clean value=2x1[2.0;2.0] size=2x1 unfinished=4
