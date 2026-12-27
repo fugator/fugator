@@ -24,6 +24,7 @@ use crate::compute::{self, Side};
 use crate::device::{self, CONTENT, Declaration, Sink, Sounding};
 use crate::earlier::{self, Before, Mail, Offsets, Reader, Reads, Times};
 use crate::effect::Goal;
+use crate::finite::is_finite;
 use crate::island::{Clock, Island};
 use crate::kernel::{Blocks, By};
 use crate::late::Stands;
@@ -1340,6 +1341,25 @@ impl Turn<'_> {
             // Nothing is sent there yet.
             None if of.may_come => Ok(()),
             _ => Err(TYPE_AT_A_PORT),
+        }
+    }
+
+    /// Whether the model takes this start value where the reader has one of its own: at the samples of a microphone it
+    /// takes none that is finite, as the port carries a sound to it, and the reader has samples (FILE-19).
+    pub(crate) fn hears(
+        &self,
+        scoped: &Scoped,
+        read: &Read,
+        start: &Column,
+    ) -> Result<(), &'static str> {
+        let output = read.output.expect("the checker saw the output");
+        if read.init.is_none() || !scoped.outside.sources.is_a_microphone(output) {
+            return Ok(());
+        }
+        let mut lanes = 0..start.active.len();
+        match lanes.any(|lane| start.active[lane] && is_finite(&start.value(lane))) {
+            true => Err(FAULT),
+            false => Ok(()),
         }
     }
 

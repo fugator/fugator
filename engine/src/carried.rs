@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use crate::identity::bits;
 use crate::library::{ERR, Generic, OK, Vector};
 use crate::scope::{Declared, Defined, Dimensions, Parts};
+use crate::sound;
 use crate::{Events, Step, Texels, Value};
 
 impl Declared {
@@ -387,7 +388,7 @@ pub(crate) fn size(value: &Value) -> usize {
         } => 1 + values.iter().map(size).sum::<usize>(),
         Value::Record { fields, .. } => 1 + fields.iter().map(|(_, of)| size(of)).sum::<usize>(),
         Value::Events(events) => 1 + events.values.iter().map(size).sum::<usize>(),
-        Value::Audio(voices) => 1 + voices.len(),
+        Value::Audio(voices) => sound::size(voices),
         Value::Layout(text) => text.elements(),
         Value::ToWrite { name, content } => 1 + name.len() + size(content),
         Value::Raster { size, .. } => size.iter().map(|&side| side as usize).product(),

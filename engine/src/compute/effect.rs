@@ -15,14 +15,14 @@ use super::collections::Loop;
 use super::each::Each;
 use super::instances::TOP;
 use super::reading::on_the_gpu;
-use super::taken::sent;
+use super::taken::{has_a_sound_for_samples, sent};
 use crate::check::LARGE_TYPES;
 use crate::column::{Column, Data, Mask};
 use crate::device::Shows;
 use crate::effect::{Goal, target_of};
 use crate::finite::is_finite;
 use crate::part::FAULT;
-use crate::port::{MANY_LETTERS, MOST_IN_LETTERS, TYPE_AT_A_PORT};
+use crate::port::{MANY_LETTERS, MOST_IN_LETTERS};
 use crate::{Effect, Step, Value};
 
 /// Where an effect of a tick comes from: each call, `for-each` and `sequence` around its `send` with its
@@ -107,16 +107,16 @@ impl Walk<'_, '_, '_> {
             }
             None => None,
         };
-        // A sound where the output has samples, or the other way round.
-        let element = self.turn.elements[output].as_ref();
-        let is_another = |start: &Data| {
-            element.is_some_and(|of| !of.is_type_of(&start.value(0), &self.scoped.types))
-        };
-        if start.as_ref().is_some_and(is_another) {
-            return Err(TYPE_AT_A_PORT);
+        // To the model `(silence)` is a sound in the start value of an output, also where that has samples (FILE-19). It
+        // is of another type than the port then (PORT-17), and the model takes it until someone reads it.
+        let types = &self.scoped.types;
+        if let Some(start) = &start
+            && has_a_sound_for_samples(&Data::of(value, 1, types), start)
+        {
+            return Err(FAULT);
         }
         let last = before.or_else(|| self.turn.post.went(output));
-        Ok(sent(value, last, start.as_ref(), &self.scoped.types))
+        Ok(sent(value, last, start.as_ref(), types))
     }
 
     /// The place of the effect of this node in each lane.

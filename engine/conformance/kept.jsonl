@@ -3472,3 +3472,7 @@
 ["[(sum [(stereo 1.0 2.0)]) (mean [(stereo 2.0 4.0)] :else (stereo 0.0 0.0))]", "`sum` and `mean` add numbers, vectors and colours, and no samples (COLL-71)"]
 ["(count (append (pool Stereo :capacity 2) [(stereo 1.0 2.0)]))", "a pool holds no samples (COLL-15, COLL-73)"]
 ["(OscIn tisch :port 9000 :out [(ort Stereo :init (stereo 0.0 0.0)) (orte (List Stereo) :init (list Stereo))])\n(let [o (port tisch ort)] o.left)", "no message of OSC fills a sample, also not in a list (DEVICE-08)"]
+["(defisland k :tick 60 :out [(o (Curve Vec2) :init (curve [(vec2 0.0 0.0) (vec2 1.0 0.0)])) (z Int :init 0)]\n  (do (send (curve [(vec2 (/ 0.0 0.0) 0.0) (vec2 1.0 0.0)]) -> o) (send 1 -> z)))\n(port k z)", "an output keeps a curve whole where one with NaN is sent (PORT-53, FINITE-10)"]
+["(defisland k :tick 6000 :block 32 :out [(o Stereo :init (silence)) (z Int :init 0)]\n  (do (send (stereo (/ 0.0 0.0) 0.5) -> o) (send 1 -> z)))\n(port k z)", "the model has a sound as the start value of an output of samples, and the engine stops where it counts"]
+["(AudioIn m :channels 2)\n(defisland k :tick 6000 :block 32 :in [(audio Stereo :from m :init (stereo 0.1 0.1))] :out [(z Stereo :init (stereo 0.3 0.3))]\n  (send (+ audio 0.1) -> z))\n(port k z)", "a start value of its own at the samples of a microphone, which the model does not take"]
+["(AudioIn m)\n(defisland k :tick 6000 :block 32 :out [(z Float :init 0.3)]\n  (send (let [x (/ 0.0 0.0)] (port m audio :init x)) -> z))\n(port k z)", "the same with one that is not finite: there it is silent (FINITE-18)"]

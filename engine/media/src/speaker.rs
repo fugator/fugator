@@ -173,6 +173,20 @@ impl Loud {
     }
 }
 
+/// What the mixer hears of a voice that plays this.
+fn mixed(of: &Sounding, source: Option<Source>) -> mixer::Sounding {
+    let is_mono = source.as_ref().is_some_and(|of| of.sound.shape.is_mono);
+    mixer::Sounding {
+        voice: of.voice,
+        source,
+        does: of.does,
+        time: time(of),
+        behind: seconds(of.time - of.place),
+        factor: of.factor,
+        sides: of.sides(is_mono),
+    }
+}
+
 /// Which time the program names for a voice, in seconds; of a sound that begins again one of its first turn. That turn
 /// may be no whole number of samples, so it is counted here, where nothing is rounded.
 fn time(of: &Sounding) -> f64 {
@@ -195,17 +209,7 @@ impl Speaker for Loud {
         let came = self.begun.elapsed().as_secs_f64();
         let mut voices = Vec::with_capacity(tick.voices.len());
         for voice in &tick.voices {
-            let source = self.source(voice);
-            let is_mono = source.as_ref().is_some_and(|of| of.sound.shape.is_mono);
-            let voice = mixer::Sounding {
-                voice: voice.voice,
-                source,
-                does: voice.does,
-                time: time(voice),
-                behind: seconds(voice.time - voice.place),
-                factor: voice.factor,
-                sides: voice.sides(is_mono),
-            };
+            let voice = mixed(voice, self.source(voice));
             voice.wants();
             voices.push(voice);
         }
@@ -231,7 +235,37 @@ impl Drop for Loud {
 
 #[cfg(test)]
 mod tests {
+    use fugator::media::Does;
+
     use super::*;
+    use crate::mixer::tests::sound;
+
+    /// STEREO-48, STEREO-49: beside a file with two channels one with a single one is quieter in the middle.
+    #[test]
+    fn a_pan_hears_how_many_channels_a_file_has() {
+        let sides = |channels: u16| {
+            let sound = sound(channels, 48_000, &[0.5; 96]);
+            let kernel = Arc::new(Kernel::of(48_000, 48_000));
+            let voice = Sounding {
+                voice: 1,
+                name: String::new(),
+                of: None,
+                loops: false,
+                does: Does::Plays,
+                place: 0,
+                time: 0,
+                factor: [1.0; 2],
+                places: [vec![0.0], vec![-1.0]],
+            };
+            mixed(&voice, Some(Source::of(sound, kernel, 48.0, false))).sides
+        };
+        // What a file with a sample on each side gives there.
+        let hears = |[left, right]: [[f32; 2]; 2]| [0, 1].map(|side| left[side] + right[side]);
+        let [middle, left] = sides(1).map(hears);
+        assert!((middle[0] - 0.5_f32.sqrt()).abs() < 1e-6 && middle[0] == middle[1]);
+        assert_eq!(left, [1.0, 0.0]);
+        assert_eq!(sides(2).map(hears), [[1.0, 1.0], [2.0, 0.0]]);
+    }
 
     #[test]
     fn a_device_plays_nothing_beyond_what_it_can() {
