@@ -65,7 +65,7 @@ def control_read(node):
 
 def weighed(node, value, env, run):
     """The cases an xfade without :time gets of its first argument: of a control the weights show sent last."""
-    name, turn = control_read(node) if is_call(node) and form_here(node.items[0].text, env) else None, run.island
+    name, turn = control_read(node) if form_here(node, env) else None, run.island
     letter = last_arrived(turn, 'show', (name, WEIGHTS)) if name is not None else None
     return READ[0](((value, 1.0),) if letter is None else letter.value, run)
 

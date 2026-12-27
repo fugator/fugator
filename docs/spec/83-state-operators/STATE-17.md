@@ -85,6 +85,14 @@ Kein Hinweis, wo nichts ersetzt ist, wo etwas anderes abweicht, und an einem Fel
   (and p.an (not (prev p.an false))))
 ```
 
+Auch hier nicht, denn `pi` ist ein eigener Name und `x/pi` einer der Bibliothek ([[MOD-21]]):
+
+```fuga clean value=false,false,false
+(use core :as x)
+(let [t (+ (prev t 0.0) 1.0) pi (+ t 1.0)]
+  (and (> (* t pi) 3.0) (not (> (* (prev t 0.0) x/pi) 3.0))))
+```
+
 Wo ein `and` oder ein `not` des Programms den Namen trägt, meint er nicht das der Sprache:
 
 ```fuga clean value=false,true
@@ -104,11 +112,11 @@ Wo ein `and` oder ein `not` des Programms den Namen trägt, meint er nicht das d
 ```python
 def looks_back(a, b):
     """Is a name x of a a (prev x s) in b, with an s that is neither x nor a hole? None where b differs from a in anything else."""
-    if text_of(a) == text_of(b):
+    if as_code(a) == as_code(b):
         return False
     if is_name(a):
-        back = is_call(b) and [text_of(i) for i in b.items[:2]] == ['prev', a.text] and len(b.items) == 3
-        return True if back and text_of(b.items[2]) not in (a.text, '_') else None
+        back = is_call(b) and [as_code(i) for i in b.items[:2]] == ['prev', as_code(a)] and len(b.items) == 3
+        return True if back and as_code(b.items[2]) not in (as_code(a), '_') else None
     if isinstance(a, Seq) and isinstance(b, Seq) and a.open == b.open and len(a.items) == len(b.items):
         found = [looks_back(x, y) for x, y in zip(a.items, b.items)]
         return None if None in found else any(found)
