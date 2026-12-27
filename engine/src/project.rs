@@ -385,7 +385,7 @@ fn reached(modules: &[Named]) -> Vec<usize> {
     (0..modules.len()).filter(|&k| found[k]).collect()
 }
 
-/// The file as one module: each of its lines that would divide a block is an empty comment. The
+/// The file as one module: each of its lines that would divide a block is a comment that does not. The
 /// error names a string that has such a line in it.
 fn one_module(file: File) -> Result<File, String> {
     let text = block::undivided(&file.text);

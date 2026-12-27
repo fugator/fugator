@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use super::{Change, Kept, Refusal, Splice, ways};
+use crate::block::divides;
 use crate::leaf::{self, Kind};
 use crate::meaning::{Home, Meaning, Meanings, Slot, before_the_point};
 use crate::read::{self, Item, Tree};
@@ -813,6 +814,10 @@ impl<'t, 'a> Draft<'t, 'a> {
                 self.cut(at..at, pieces);
             }
             drawn = self.drawn();
+        }
+        let dividers = |text: &str| text.split('\n').filter(|line| divides(line)).count();
+        if dividers(&drawn.text) != dividers(self.text) {
+            return Err(Refusal::Divides);
         }
         let tree = read::read(&drawn.text).map_err(|_| Refusal::Unread)?;
         let meanings = Meanings::of(&tree);

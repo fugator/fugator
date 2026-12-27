@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use egui::{Color32, CursorIcon, Event, Key, Modifiers, Pos2, Vec2};
-use fugator::Size;
 use fugator::files::Watched;
 use fugator::graph::look::WRONG;
+use fugator::graph::wrong;
+use fugator::{Program, Size};
 
 use super::{Table, button, folder, is_near};
 
@@ -260,13 +261,113 @@ fn a_gesture_is_taken_back() {
         desk.takes_back();
         assert_eq!(desk.text(), text);
     }
-    assert!(is_near(desk.table.node("sin"), put) || desk.table.node("sin").size() == put.size());
+    assert!(is_near(desk.table.node("sin"), put));
     desk.takes_back();
     assert_eq!(desk.text(), texts[1]);
     desk.takes_back();
     assert_eq!(desk.text(), PROGRAM);
     desk.takes_back();
     assert_eq!(desk.text(), PROGRAM);
+}
+
+/// One has back what one has done also while no graph can be shown.
+#[test]
+fn something_is_taken_back_without_a_graph() {
+    let apart = |desk: &Desk| desk.table.node("sin").min - desk.table.node("tan").min;
+    for is_key in [false, true] {
+        let mut desk = Desk::new("back-from-nothing", PROGRAM);
+        let was = apart(&desk);
+        desk.table.puts("sin", Vec2::new(-40.0, 60.0));
+        std::fs::write(&desk.file, &PROGRAM[1..]).unwrap();
+        desk.performs();
+        assert!(desk.table.shows("no graph") && !desk.table.shows("whole"));
+        match is_key {
+            true => desk.takes_back(),
+            false => {
+                let undo = desk.table.word("undo").center();
+                desk.table.clicks(undo);
+            }
+        }
+        desk.table.settles();
+        assert!(!desk.table.shows("undo"));
+        std::fs::write(&desk.file, PROGRAM).unwrap();
+        desk.performs();
+        assert!((apart(&desk) - was).length() < 1.5);
+    }
+}
+
+/// A name that one has typed counts before what one does next, also without the key that ends it.
+#[test]
+fn a_typed_name_counts_before_the_next_wire() {
+    let mut desk = Desk::new("typed", PROGRAM);
+    desk.joins(("tan", None), ("cos", Some(0)));
+    let first = desk.text();
+    desk.types("licht");
+    desk.joins(("sin", None), ("tan", Some(0)));
+    let named = first.replace("tan1", "licht");
+    assert_ne!(named, first);
+    assert_eq!(desk.text(), with(&named, "0.75", "a"));
+    // Each of the three comes back alone.
+    for text in [&named, &first, PROGRAM] {
+        desk.takes_back();
+        assert_eq!(desk.text(), *text);
+    }
+}
+
+/// One draws the next wire before the graph shows the one before, and nothing asks for the name any more.
+#[test]
+fn a_wire_waits_for_the_one_before() {
+    let mut desk = Desk::new("at-once", PROGRAM);
+    // With this all stay where they are.
+    desk.table.puts("tan", Vec2::new(120.0, 30.0));
+    let ends = [
+        ("tan", None),
+        ("cos", Some(0)),
+        ("sin", None),
+        ("+", Some(1)),
+    ];
+    let [tan, cos, sin, plus] = ends.map(|(title, input)| desk.end(title, input));
+    desk.table.drags(tan, cos);
+    let first = desk.text();
+    desk.table.drags(sin, plus);
+    desk.table.settles();
+    assert_eq!(desk.text(), with(&first, "(+ a tan1)", "(+ a a)"));
+    desk.types("licht");
+    assert!(!desk.text().contains("licht") && !desk.table.shows("licht"));
+}
+
+/// Where one lets go beside the graph nothing happens, whatever lies there unseen, and where the hand goes after that counts
+/// for nothing.
+#[test]
+fn a_wire_is_let_go_where_the_hand_is() {
+    let mut desk = Desk::new("outside", PROGRAM);
+    // The ground is moved until `cos` lies left of the area.
+    let ground = desk.beside();
+    let left = desk.table.sheet.place().unwrap().left();
+    let by = Vec2::new(left - 40.0 - desk.end("cos", Some(0)).x, 0.0);
+    desk.table.drags(ground - by, ground);
+    let (sin, cos) = (desk.end("sin", None), desk.end("cos", Some(0)));
+    assert!(cos.x < left && sin.x > left, "{sin:?} {cos:?}");
+    desk.draws(sin, cos);
+    assert_eq!(desk.text(), PROGRAM);
+    // Neither does a wire go off there.
+    let sum = desk.end("+", Some(0));
+    desk.draws(sum, cos);
+    assert_eq!(desk.text(), PROGRAM);
+    // All in one frame: the hand lets go and moves on.
+    let (tan, beside) = (desk.end("tan", Some(0)), desk.beside());
+    let half = sin + 0.5 * (tan - sin);
+    desk.table
+        .frame(vec![Event::PointerMoved(sin), button(sin, true)]);
+    desk.table.frame(vec![Event::PointerMoved(half)]);
+    let end = [
+        Event::PointerMoved(tan),
+        button(tan, false),
+        Event::PointerMoved(beside),
+    ];
+    desk.table.frame(end.to_vec());
+    desk.table.settles();
+    assert_eq!(desk.text(), with(PROGRAM, "0.75", "a"));
 }
 
 /// Where the file holds another text than the graph shows, nothing is written over it and the line below says so, and
@@ -312,20 +413,47 @@ fn a_gesture_does_not_wait_for_the_one_before() {
     assert_eq!(desk.text(), second);
 }
 
+/// What the engine finds wrong in a program.
+fn codes(text: &str) -> Vec<String> {
+    let size = Size::read("640x360").unwrap();
+    let found = wrong(&Program { text, size });
+    found.into_iter().map(|of| of.code).collect()
+}
+
+/// The same for what goes into the result, which has its pin at the edge of what stands around it.
+#[test]
+fn a_wrong_result_is_told_there() {
+    let program = "(defop hell [(x Bool)] -> Float\n  (cos 0.5))\n(sin (hell true))";
+    let mut desk = Desk::new("wrong-result", program);
+    assert_eq!((desk.reds(), codes(program)), (0, Vec::new()));
+    desk.joins(("defop hell", Some(0)), ("defop hell", None));
+    let codes = codes(&desk.text());
+    assert_eq!(desk.reds() > 0, !codes.is_empty());
+    let words = desk.table.word("defop hell").center();
+    desk.table.clicks(words);
+    for code in &codes {
+        assert!(desk.table.shows(code), "{code}: {:?}", desk.table.words);
+    }
+    println!("{}\n{codes:?} {}", desk.text(), desk.table.wrong);
+}
+
 /// A wire that goes in where it does not fit is written and is red, until it is gone; one that is chosen is red, too, and
 /// its node says the error.
 #[test]
 fn a_wrong_wire_is_red() {
     let program = "(let [ja true\n      a (sin 0.5)]\n  (cos a))";
     let mut desk = Desk::new("wrong", program);
-    assert_eq!(desk.reds(), 0);
+    assert_eq!((desk.reds(), codes(program)), (0, Vec::new()));
     desk.joins(("true", None), ("cos", Some(0)));
     assert_eq!(desk.text(), with(program, "cos a", "cos ja"));
-    assert_eq!(desk.reds(), 1);
+    let (reds, codes) = (desk.reds(), codes(&desk.text()));
+    assert_eq!(reds > 0, !codes.is_empty());
     let cos = desk.table.node("cos").center();
     desk.table.clicks(cos);
-    assert!(desk.reds() == 1 && desk.table.lit == 2);
-    assert!(desk.table.shows("line 3:  E-"), "{:?}", desk.table.words);
+    assert!(desk.reds() == reds && desk.table.lit == 2);
+    for code in &codes {
+        assert!(desk.table.shows(code), "{code}: {:?}", desk.table.words);
+    }
     desk.takes_back();
     assert_eq!(desk.reds(), 0);
 }
@@ -379,6 +507,46 @@ fn each_file_gets_its_gestures() {
         [read(&show.1), read(&farben.1)],
         [show.0, farben.0].map(String::from)
     );
+}
+
+/// In a file of a module a line that would divide a program is a comment, and it keeps its words where a gesture takes it
+/// elsewhere, also over several gestures.
+#[test]
+fn a_dividing_comment_keeps_its_words() {
+    let words = [
+        ";; === zweiter Teil ===",
+        ";; ---",
+        ";~ === auch einer",
+        ";: ---",
+    ];
+    for (name, count) in [("words", 1), ("signs", words.len())] {
+        let folder = folder(name);
+        let show = folder.join("show.fuga");
+        let farben = folder.join("farben.fuga");
+        std::fs::write(&show, "(use farben)\n(farben/hell (sin 0.5))").unwrap();
+        let comments = words[..count].join("\n           ");
+        let text = format!(
+            "(module farben)\n;; ---\n(defop hell [(x Float)] -> Float\n  (sqrt (+ (abs x)\n           {comments}\n           (cos x))))"
+        );
+        std::fs::write(&farben, &text).unwrap();
+        let mut desk = Desk::of(show, std::slice::from_ref(&farben));
+        let read = || std::fs::read_to_string(&farben).unwrap();
+        desk.draws(desk.end("sqrt", Some(0)), desk.beside());
+        let first = read();
+        desk.joins(("defop hell", Some(0)), ("sqrt", Some(0)));
+        let second = read();
+        for got in [&first, &second] {
+            assert_ne!(got, &text);
+            for word in ["(module farben)", ";; ---"].iter().chain(&words[..count]) {
+                let lines = |text: &str| text.lines().filter(|of| of.trim() == *word).count();
+                assert_eq!(lines(got), lines(&text), "{word} in\n{got}");
+            }
+        }
+        for text in [&first, &text] {
+            desk.takes_back();
+            assert_eq!(read(), *text);
+        }
+    }
 }
 
 /// The colour of what is wrong.

@@ -924,6 +924,42 @@ fn the_cases_of_a_cond_are_changed_as_they_are_written() {
     holds(SCENES, table);
 }
 
+/// A comment behind an expression that is gone stays in a line of its own. Where it would divide the text there, the
+/// gesture is refused, since nobody could read the text after it.
+#[test]
+fn no_comment_comes_to_divide_the_text() {
+    for (comment, is_refused) in [
+        (";; so", false),
+        (";;;; ===", false),
+        (";; ---- ", false),
+        (";; --- so", false),
+        (";; ---", true),
+        (";; ===", true),
+        (";;  === zweiter Teil ===", true),
+        (";; === swap 3", true),
+    ] {
+        let text = format!(
+            "(let [a (abs [0.5 {comment}\n              1.0])\n      b (cos 1.0)]\n  (list a b))"
+        );
+        let gesture = Gesture::Connect {
+            from: at(&text, "«(cos 1.0)»"),
+            to: input(&text, &format!("«[0.5 {comment}\n              1.0]»")),
+        };
+        match change(&text, &gesture) {
+            Ok(change) => {
+                assert!(!is_refused, "{}", change.text);
+                assert!(
+                    change
+                        .text
+                        .lines()
+                        .any(|line| line.trim() == comment.trim())
+                );
+            }
+            Err(why) => assert!(is_refused && why == Refusal::Divides, "{comment}: {why}"),
+        }
+    }
+}
+
 /// A gesture that would change what another name means, or that no text says, is refused.
 #[test]
 fn what_cannot_be_written_is_refused() {

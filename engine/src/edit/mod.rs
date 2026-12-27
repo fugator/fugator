@@ -273,6 +273,9 @@ pub enum Refusal {
     Chain,
     /// The arguments of the call do not fit the parameters of the definition.
     Arguments,
+    /// A comment behind an expression would come to stand alone in its line, and divide the text there into versions or
+    /// modules.
+    Divides,
 }
 
 impl fmt::Display for Refusal {
@@ -296,6 +299,7 @@ impl fmt::Display for Refusal {
             Refusal::Type(name) => write!(f, "the type of this name is not given: {name}"),
             Refusal::Chain => write!(f, "this cannot be written into a chain"),
             Refusal::Arguments => write!(f, "the arguments do not fit the definition"),
+            Refusal::Divides => write!(f, "a comment there would divide the text"),
         }
     }
 }
