@@ -161,6 +161,14 @@ Wo weder der Text noch der Typ zeigt, ob die Sammlung Events sind, hält das Mod
   (for-each [x xs :key x] (prev x 0)))
 ```
 
+Ebenso, wo erst der Aufruf eines `fn` ein Loch bringt, denn an dem Aufruf steht keines:
+
+```fuga clean unfinished=1 open=signatures
+(let [f  (fn [] _)
+      es (f)]
+  (for-each [x es :key x] (prev x 0)))
+```
+
 Eine Liste, an die `append` Events hängt, ist eine Liste, und dort ist Zustand erlaubt:
 
 ```fuga clean value=[],[0],[1]

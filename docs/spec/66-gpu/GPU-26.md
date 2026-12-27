@@ -28,12 +28,27 @@ Ohne `:key` geht es:
   (for-each [t ps] t))
 ```
 
+Bringt erst ein Loch den Pool, ist das `:key` auch über einem auf der CPU ein Fehler, `E-SAMMLUNG-03` ([[COLL-19]]). Darum bleibt neben einem Pool auf der GPU dieser hier ([[FIND-18]]), und neben einem auf der CPU jener:
+
+```fuga finding=E-GPU-01@3 unfinished=1
+(let [qs _
+      y (if true qs (pool Int :capacity 2))]
+  (for-each [q qs :key q] (prev q 0)))
+```
+
+```fuga finding=E-SAMMLUNG-03@3 unfinished=1
+(let [qs _
+      y (if true qs (pool Int :capacity 2 :domain :cpu))]
+  (for-each [q qs :key q] (prev q 0)))
+```
+
 ## Modell
 
 ```python
 @rule('GPU-26')
 def key_on_the_gpu(facts):
+    on_the_gpu = {'gpu-pool', 'either-pool'} | ({'some-pool'} if pool_kinds(facts) == {'gpu-pool'} else set())      # on the CPU it is E-SAMMLUNG-03 (FIND-18)
     for node in facts.notes.get('for-eachs', []):
-        if ':key' in each_parts(node)[1] and pools_in_each(node, facts)[0] in ('gpu-pool', 'either-pool'):      # on the CPU it is E-SAMMLUNG-03 (FIND-18)
+        if ':key' in each_parts(node)[1] and pools_in_each(node, facts)[0] in on_the_gpu:
             yield Finding('E-GPU-01', node.line, ':key über einem Pool auf der GPU; dort gelten Platz und Generation')
 ```

@@ -96,6 +96,18 @@ An der Stelle eines Lochs könnte ebenfalls einer stehen, aber nur auf dem Weg, 
 (sequence (stay 1 :for 0.02) (if true (stay 2 :for 0.02) _))
 ```
 
+```fuga finding=E-ABLAUF-03@1 unfinished=1
+(sequence (stay 1 :for 0.02) (if true _ (send 1 -> p)))
+```
+
+```fuga finding=E-ABLAUF-03@1 unfinished=1
+(sequence (stay 1 :for 0.02) (when true _))
+```
+
+```fuga clean value=1,1,1,_ unfinished=1
+(sequence (stay 1 :for 0.05) (if true _ (stay 2)))
+```
+
 Ist das Loch der Wert, sagt, wer ihn nimmt, ob `()` daraus werden darf ([[TYPE-35]]):
 
 ```fuga clean value=_,(),() unfinished=1
@@ -123,7 +135,7 @@ def never_ends(node, facts, hole=False, seen=()):
     """Does every way through this step come to a (stay k) or a repeat without :times, behind which nothing comes? hole is
     the answer at a step that is like a hole."""
     what = role(node, facts)
-    if what == 'unknown':
+    if what == 'unknown' and ways(node, facts) is None:
         return hole
     if what == 'waits':
         return node.items[0].text == 'stay' and not {':for', ':until'} & set(waiting_parts(node)[1])

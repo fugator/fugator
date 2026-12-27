@@ -88,6 +88,32 @@ Auch `or-else` und `and-then` sagen es: Sie nehmen eine `Option` oder ein `Resul
     (send (and-then e (fn [x] (Some 2))) -> p)))
 ```
 
+Ebenso sagt es ein `prev`, das mit der Antwort beginnt, denn seine Zelle hat ihren Typ ([[PREV-07]]):
+
+```fuga clean effects=-,3->p,- unfinished=2
+(sequence
+  (let [e (wait-for _ :timeout 0.02)]
+    (send (or-else (prev e e) 3) -> p)))
+```
+
+```fuga clean effects=-,0->p,- unfinished=2
+(sequence
+  (let [e (wait-for _ :timeout 0.02)]
+    (match (prev e e)
+      ((Some x) (send x -> p))
+      ((None) (send 0 -> p)))))
+```
+
+Und mit Frist hat die Antwort den Typ von `c`, also sagt es auch, was `c` sonst noch nimmt:
+
+```fuga clean effects=-,(None)->p,- unfinished=1
+(let [c _
+      d (or-else c 1)]
+  (sequence
+    (let [x (wait-for c :timeout 0.02)]
+      (send x -> p))))
+```
+
 Nimmt niemand die Antwort, ist das ein Fehler, was auch im Loch steht, denn `Unit` ist sie nie ([[TYPE-35]]):
 
 ```fuga finding=E-TYP-08@1 unfinished=1

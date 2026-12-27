@@ -91,10 +91,19 @@ def answer_type(until, waited, options, t):
     def used():                                          # what uses the answer may say which of the two it is, also beside a hole
         if not isinstance(resolved(out), Var):
             return
-        if resolved(out).texel:
-            t.types[step] = resolved(out).texel
-        elif any(resolved(out) is resolved(typ) for typ in t.facts.notes.get('taken-apart', [])):
+        start = len(t.trail)
+        for node, own, cell, written in t.cells:         # a cell that begins with the answer, too (PREV-07)
+            unify(own, cell, t.trail)
+        if ':timeout' in options:
+            unify(out, waited, t.trail)
+        whole = resolved(out)
+        if isinstance(whole, Con):
+            t.types[step] = Con(whole.name, (ANY,) * len(whole.args))
+        elif whole.texel:
+            t.types[step] = resolved(whole.texel)
+        elif any(whole is resolved(typ) for typ in t.facts.notes.get('taken-apart', [])):
             t.types[step] = Con(OPTION, (ANY,))            # an Option or a Result, and a Result it is never
+        undo(t.trail, start)
 
     def check():
         whole = seen(waited, t)

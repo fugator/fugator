@@ -9,6 +9,7 @@ needs:
   - "[[50-fn]]"
   - "[[52-defop]]"
   - "[[61-ports]]"
+  - "[[63-transitions]]"
 ---
 # Sammlungen und Schleifen
 
@@ -624,17 +625,87 @@ def side_of(node, facts):
     return next(iter(sides), None)
 
 
+def arriving_here(node, facts):
+    """What may arrive here in a program with a hole: 'hole', what will stand in one, 'pool', one that the program makes, and
+    None where nobody knows where a value comes from. It goes back from here to each expression that the value may come from,
+    through names, calls and what a form gets."""
+    if not (facts.notes.get('holes') or facts.notes.get('apart')):
+        return set()
+    bound, t, seen, todo, found = {u.path: u.binding for u in facts.uses}, typing(facts), set(), [node], set()
+    while todo:
+        n = todo.pop()
+        if n.path in seen or n.path in t.types and final_type(n, t) in (INT, FLOAT, BOOL, STRING):
+            continue
+        seen.add(n.path)
+        what = 'hole' if nobody_knows(n, facts) else 'pool' if built_in(n, facts) == 'pool' else None
+        if what or built_in(n, facts) == 'port':         # a hole in main may become a send to it
+            found.add(what)
+            continue
+        parts = comes_from(bound.get(n.path), facts) if isinstance(n, Atom) else handed_on(n, bound, facts)
+        found |= {None} if parts is None else set()
+        todo += parts or []
+    return found
+
+
+def from_a_hole(node, facts):
+    """Can what will stand in a hole of the program arrive here? It says yes also wherever it does not know that."""
+    return bool(arriving_here(node, facts) & {'hole', None})
+
+
+def comes_from(b, facts):
+    """The expressions that the value of this name may come from; None where nobody knows all of them."""
+    if b is None:
+        return []                                        # a literal, or a name the language gives
+    binder, operators = node_at(facts, b.place), operators_written(facts)
+    head, operator = binder.items[0].text if is_call(binder) else None, any(binder is f for f in operators)
+    if names_definition(b, facts):
+        return [] if head in ('defrecord', 'defenum') else None
+    if head == 'fn':
+        known = calls_of_fn(binder, facts) is not None
+    else:                                                # what an island or a states binds, its cells and ports hold
+        known = operator or head in ('let', 'for-each') or len(b.place) > 1 and node_at(facts, b.place[:-1]).items[0].text == 'match'
+    defaults = [p.items[3] for word, p in param_parts(defop_parts(binder)[1])[1] if len(p.items) == 4] if head == 'defop' else []
+    return known and [node_at(facts, q) for q in value_places(b, [()], facts)] + defaults or None
+
+
+def handed_on(node, bound, facts):
+    """The expressions in this one that may give its value, or bring what lies in it."""
+    head, bodies = built_in(node, facts), forms_run(node, facts)
+    if bodies:
+        return [f.items[-1] for f in bodies]             # its parameters lead to the arguments
+    if head in ('let', 'fn', *LAST):
+        return node.items[-1:]
+    if head == 'if':
+        return node.items[2:]
+    if head == 'match':                                  # what it matches comes through the names of a pattern
+        return [branch.items[1] for branch in node.items[2:]]
+    b = bound.get(node.items[0].path) if is_call(node) else None
+    if is_call(node) and (is_blank(node.items[0]) or b is not None and not names_definition(b, facts)):
+        return node.items[:1]                            # what it gives, says only the function, which nobody knows here
+    pool = getattr(final_type(node, typing(facts)), 'name', '') == 'Pool'      # its elements say nothing about where it lies
+    if head == 'for-each':
+        return [each_parts(node)[0][0][1], node.items[-1]][:2 - pool]
+    if head in ('filter', 'append') and pool:
+        return node.items[1:2]
+    return node.items                                    # the name of a form, or one that the language gives, brings nothing
+
+
 def pool_kind(node, facts):
     """The kind of the pool here (side_of), also where only its type says that it is one; None for what is none, 'some-pool'
-    where the text does not show the side and a hole of the program may bring a pool of either (FIND-17)."""
+    where the text does not show the side and a hole may bring a pool of either here (FIND-17)."""
     if getattr(final_type(node, typing(facts)), 'name', '') == 'Pool':
-        sides, holes = pool_sides(node, facts), facts.notes.get('holes') or facts.notes.get('apart')
-        return 'some-pool' if not sides or None in sides and holes else side_of(node, facts)
+        sides = pool_sides(node, facts)
+        return 'some-pool' if not sides or None in sides and from_a_hole(node, facts) else side_of(node, facts)
     kind = collection_kind(node, facts)                    # beside an error the type may be missing
     return kind if kind in POOLS else None
 
 
-POOL_KINDS.append(lambda node, t: {'pool': False, 'gpu-pool': True}.get(side_of(node, t.facts)))
+def lies_on_the_gpu(node, t):
+    """Does the pool here lie on the GPU? None where only a hole can bring it: then nobody knows (FIND-17)."""
+    return None if arriving_here(node, t.facts) == {'hole'} else {'pool': False, 'gpu-pool': True}.get(side_of(node, t.facts))
+
+
+POOL_KINDS.append(lies_on_the_gpu)
 
 
 def on_one_side(original):
@@ -810,6 +881,88 @@ Steht hinter `:domain` noch ein Loch, kann es jeder von beiden sein, und der Pr�
 
 ```fuga clean value=_ unfinished=1
 (for-each [p (do (append (pool Int :capacity 2 :domain _) [1 2]))] (entered?))
+```
+
+Bringt erst ein Loch den Pool, weiß auch niemand, wo er liegt. Über einem auf der GPU gibt `count` einen Wert der GPU ([[GPU-61]]), und der ist in `range` ein Fehler; über einem auf der CPU ist es ein `Int`:
+
+```fuga clean value=_ unfinished=1
+(let [qs _
+      y (if true qs (pool Int :capacity 2))]
+  (range (count qs)))
+```
+
+```fuga clean value=[0|1|2]
+(let [qs (pool Int :capacity 3 :domain :cpu :init (fn [i] i))
+      y (pool Int :capacity 2)]
+  (range (count (if true qs qs))))
+```
+
+Umgekehrt nimmt `readback` nur einen Wert der GPU:
+
+```fuga clean value=0 unfinished=1
+(let [qs _
+      y (if true qs (pool Int :capacity 2 :domain :cpu))]
+  (readback (count qs) 0))
+```
+
+Der Prüfer folgt dem Loch auch durch ein `for-each`, dessen Körper nichts darüber sagt, und durch einen Parameter. Gibt ein anderer Aufruf dort einen Pool des Programms, ist der Fehler sicher ([[FIND-18]]):
+
+```fuga clean value=_ unfinished=1
+(let [qs _
+      y (if true qs (pool Int :capacity 2))
+      f (fn [ps] (range (count (for-each [p ps] (+ p (count [y]))))))]
+  (f qs))
+```
+
+```fuga finding=E-LIFT-01@2 unfinished=1
+(let [qs _
+      f (fn [ps] (if (= 0 (count ps)) 1 2))]
+  (+ (f qs) (f (pool Int :capacity 2))))
+```
+
+Was der Körper eines `for-each` über einem Pool rechnet, und was `append` anhängt, sagt nicht, wo das Ergebnis liegt:
+
+```fuga clean value=_ unfinished=1
+(let [qs _
+      y (if true qs (pool Vec2 :capacity 2))
+      f (fn [ps] (range (count (for-each [p ps] (+ p (sum y))))))]
+  (f qs))
+```
+
+```fuga clean value=0 unfinished=1
+(let [qs _
+      y (if true qs (pool Vec2 :capacity 2 :domain :cpu))]
+  (readback (count (append qs [(sum y)])) 0))
+```
+
+Aus einer Liste kommt der Pool, den der Körper in sie bringt:
+
+```fuga clean value=_ unfinished=1
+(let [qs _
+      y (if true qs (pool Int :capacity 2))]
+  (for-each [p (for-each [i [1]] qs)] (range (count p))))
+```
+
+Ruft das Programm etwas auf, das erst in ein Loch kommt, weiß niemand, was der Aufruf gibt. Er bringt nicht den Pool, den er bekommt:
+
+```fuga clean value=_ unfinished=1
+(let [z (_ (pool Int :capacity 2))
+      y (if true z (pool Int :capacity 2))]
+  (range (count z)))
+```
+
+```fuga clean value=_ unfinished=1
+(let [z _
+      y (if true (z (pool Int :capacity 2)) (pool Int :capacity 2))]
+  (range (count (z (pool Int :capacity 2)))))
+```
+
+Ebenso eine Form, die falsch geschrieben ist ([[FIND-12]]):
+
+```fuga finding=E-FORM-02@1
+(let [z (if (pool Int :capacity 2))
+      y (if true z (pool Int :capacity 2))]
+  (range (count z)))
 ```
 
 Führt der Text zu dem Pool, weiß der Prüfer es auch dann, durch `for-each`, `filter`, `append`, `prev`, `if` und `let`:

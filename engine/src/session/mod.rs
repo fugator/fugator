@@ -29,6 +29,7 @@ use crate::media::Played;
 use crate::module::Modules;
 use crate::port::{Owner, Post, Reads, Turn};
 use crate::read::Tree;
+use crate::row;
 use crate::scope::Scoped;
 use crate::sound::Sounds;
 use crate::source::{Halt, Happens, Show};
@@ -295,6 +296,7 @@ impl Session {
         if show.begins() == now {
             show.turn(post, &version.scoped, &version.checked)?;
         }
+        let mut is_of_main = false;
         for island in running {
             while island.begins() == now {
                 let out = given.out.as_mut().map(|out| (&mut *sounds, out));
@@ -302,10 +304,15 @@ impl Session {
                 let tick = turn(version, *number, island, out, by.again())?;
                 if island.owner == Owner::Main {
                     given.ticks.push(tick);
+                    is_of_main = true;
                 }
             }
         }
         post.pictures.get_mut().forget(now);
+        // An island can have a far quicker clock, and `main` needs its memory in its next tick again.
+        if is_of_main {
+            row::a_tick_is_over();
+        }
         Ok(())
     }
 
@@ -416,5 +423,13 @@ fn turn(
         }
         effects.push(effect);
     }
-    Ok(Tick { value, effects })
+    let (value, lack) = match value {
+        Some(Err(lack)) => (None, Some(lack)),
+        value => (value.and_then(Result::ok), None),
+    };
+    Ok(Tick {
+        value,
+        lack,
+        effects,
+    })
 }

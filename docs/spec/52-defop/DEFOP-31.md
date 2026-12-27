@@ -308,6 +308,11 @@ Auch ein Glied ist dann ein Aufruf, und was in ihm steht, prüft `check` auch in
   (|> 1 (derive (not 1)) 5))
 ```
 
+```fuga finding=E-FORM-03@2,E-TYP-09@2
+(let [cond (fn [a b] a)]
+  (|> 1 (cond (not 1)) 5))
+```
+
 ```fuga finding=E-FORM-03@1
 (|> 1 (derive (not 1)) 5)
 ```
@@ -359,8 +364,8 @@ def expressions_in_chain(node, form):
     value = node.items[1:2] if len(node.items) > 2 else ()        # one alone may be the value or a step
     out = list(value)
     for e in node.items[1 + len(value):]:
-        head = e.items[0].text if is_call(e) else None
-        out += ([e] if head is None else [] if head in (*BINDING, *DEFINITIONS) and form(e) else expressions_in_cond(e) if head == 'cond'
+        head = e.items[0].text if is_call(e) and form(e) else None
+        out += ([e] if not is_call(e) else [] if head in (*BINDING, *DEFINITIONS) else expressions_in_cond(e) if head == 'cond'
                 else expressions_in_chain(e, form) if head == '|>' else e.items[1:])
     return tuple(out)
 

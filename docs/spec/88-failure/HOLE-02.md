@@ -36,6 +36,13 @@ Den Typ sagt die Stelle, auch über einen Namen: Hier ist `x` ein `Float`, weil 
 [(2, '_, erwartet: Int')]
 ```
 
+Ist eine Zahl für ein `Int` zu groß, ist sie ein `Float` ([[TYPE-39]]), und das Loch daneben auch:
+
+```pycon
+>>> unfinished_in(read('(let [n 3000000000\n      a (+ n _)]\n  n)'))
+[(2, '_, erwartet: Float')]
+```
+
 An einem Port sagt ihn das `:out` der Island, am `:init` und am `send` ([[PORT-17]]); an einem Ausgang von `main` sagen ihn die anderen `send` ([[PORT-35]]):
 
 ```pycon

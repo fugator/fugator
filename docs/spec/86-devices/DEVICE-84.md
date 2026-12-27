@@ -47,6 +47,7 @@ def channels(islands, device, time):
             fallen = fallen_back(islands, sink, (time - last) / SECOND)
             if fallen is not None:                                   # each lamp of the entry gets the same (FALLBACK-11)
                 for k, c in enumerate(channels_of(sink.entry)):
-                    out[c - 1] = fallen[k % len(fallen)]
+                    x = fallen[k % len(fallen)]
+                    out[c - 1] = out[c - 1] if x is None else x      # as above (DEVICE-99)
     return out
 ```
