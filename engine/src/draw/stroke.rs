@@ -2,22 +2,25 @@
 //! with one depth (DRAW-72), and what `:fragment` learns of it where a ray passes (DRAW-65).
 
 use super::curve::{Point, share};
+use super::tree::Tree;
 use super::tube::Tube;
 use super::vector::{self, V3};
-use super::view::{MIDDLE, Rays, View};
+use super::view::{MIDDLE, Rays};
 
 /// The points of a stroke in the world, after `:grow` and `:offset`, and their tubes.
 #[derive(Clone, Debug)]
 pub(crate) struct Stroke {
     points: Vec<Point>,
     pub(super) tubes: Vec<Tube>,
+    /// Where they lie, if every step with them gives a number.
+    tree: Option<Tree>,
     /// The length of the whole curve, before `:grow` ended it.
     whole: f32,
 }
 
 /// The place on the centre line of a stroke that belongs to a ray: the straight piece, where on it, and
 /// the point of the ray towards which the normal stands (DRAW-66, DRAW-68).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Passed {
     piece: usize,
     s: f32,
@@ -26,42 +29,65 @@ pub(crate) struct Passed {
 
 impl Stroke {
     pub(crate) fn new(points: Vec<Point>, whole: f32, rays: &Rays) -> Stroke {
-        let tubes = points
-            .windows(2)
+        let pairs = points.windows(2);
+        let tubes: Vec<Tube> = pairs
             .map(|pair| Tube::new(&pair[0], &pair[1], rays))
             .collect();
+        let tree = Tree::new(&tubes);
         Stroke {
             points,
             tubes,
+            tree,
             whole,
         }
     }
 
-    /// The depth where the ray through a probe of a texel meets it, the least of its tubes.
-    pub(super) fn depth(&self, texel: [usize; 2], view: &View, ray: V3) -> Option<f32> {
-        let [column, row] = texel;
-        let there = self
-            .tubes
-            .iter()
-            .filter(|t| t.columns.contains(&column) && t.rows.contains(&row));
-        there
-            .filter_map(|tube| tube.depth(view, ray))
-            .reduce(|a, b| if b < a { b } else { a })
-    }
-
     /// The place on its centre line that belongs to the ray through the middle of a texel. None for a
     /// stroke without a piece.
-    pub(crate) fn passed(&self, texel: [usize; 2], rays: &Rays) -> Option<Passed> {
+    pub(super) fn passed(&self, texel: [usize; 2], rays: &Rays) -> Option<Passed> {
+        let Some(tree) = &self.tree else {
+            return self.passed_by_each(texel, rays);
+        };
         let view = &rays.view;
         let ray = rays.ray(texel, MIDDLE);
-        let tubes = self.tubes.iter().enumerate();
-        if let Some(depth) = self.depth(texel, view, ray) {
+        let (mut first, mut least) = (0, None);
+        for piece in tree.at(&self.tubes, texel) {
+            match self.tubes[piece].depth(view, ray) {
+                Some(depth) if least.is_none_or(|least| depth < least) => {
+                    (first, least) = (piece, Some(depth));
+                }
+                None if least.is_none() => first = piece,
+                _ => {}
+            }
+        }
+        Some(if let Some(depth) = least {
             let at = view.point(ray, depth);
-            let near = tubes.map(|(piece, tube)| (tube.nearest_to(at), piece));
+            let (piece, s) = tree.nearest_to(&self.tubes, first, at);
+            Passed { piece, s, at }
+        } else {
+            let (piece, (s, depth)) = tree.nearest_to_ray(&self.tubes, first, (view, ray));
+            Passed {
+                piece,
+                s,
+                at: view.point(ray, depth),
+            }
+        })
+    }
+
+    /// The same, asking each piece.
+    pub(super) fn passed_by_each(&self, texel: [usize; 2], rays: &Rays) -> Option<Passed> {
+        let view = &rays.view;
+        let ray = rays.ray(texel, MIDDLE);
+        let tubes = || self.tubes.iter().enumerate();
+        let depths = tubes().filter_map(|(_, tube)| tube.depth(view, ray));
+        // The depth where the ray meets the stroke is the least of its tubes (DRAW-72).
+        if let Some(depth) = depths.reduce(|a, b| if b < a { b } else { a }) {
+            let at = view.point(ray, depth);
+            let near = tubes().map(|(piece, tube)| (tube.nearest_to(at), piece));
             let ((_, s), piece) = near.reduce(|a, b| if b.0.0 < a.0.0 { b } else { a })?;
             return Some(Passed { piece, s, at });
         }
-        let near = tubes.map(|(piece, tube)| (tube.nearest_to_ray(view, ray), piece));
+        let near = tubes().map(|(piece, tube)| (tube.nearest_to_ray(view, ray), piece));
         let ((_, s, depth), piece) = near.reduce(|a, b| if b.0.0 < a.0.0 { b } else { a })?;
         Some(Passed {
             piece,

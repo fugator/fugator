@@ -7,14 +7,24 @@ use crate::library::Vector;
 /// `x` rounded to the nearest number of binary16, at a tie to the one with an even last digit; infinity where that
 /// would be beyond the largest.
 pub(crate) fn half(x: f32) -> f32 {
-    // The place of the last of eleven digits, or that of the smallest number of binary16.
-    let last = ((x.to_bits() >> 23 & 0xff) as i32 - 127).max(-14) - 10;
-    let part = f32::from_bits(((127 + last) as u32) << 23);
+    if x.abs() < LARGEST {
+        return from_bits(nearest(x));
+    }
+    // The place of the last of its eleven digits.
+    let part = f32::from_bits((x.to_bits() & 0x7f80_0000) - (10 << 23));
     let rounded = (x / part).round_ties_even() * part;
     match rounded.abs() > LARGEST {
         true => f32::INFINITY.copysign(x),
         false => rounded,
     }
+}
+
+/// Whether `x` is a number of binary16: 0, or one that is neither as small that it has fewer digits there nor infinite.
+/// Of the small ones it does not know.
+pub(crate) fn is_half(x: f32) -> bool {
+    let size = x.to_bits() & 0x7fff_ffff;
+    let is_common = (size >= 113 << 23) & (size <= LARGEST.to_bits());
+    (size == 0) | (is_common & (size & 0x1fff == 0))
 }
 
 /// The sixteen bits of the number of binary16 that is nearest to `x`, at a tie of the one with an even last digit, and of
@@ -78,8 +88,38 @@ fn has_a_colour(values: &Data) -> bool {
 mod tests {
     use super::*;
 
+    /// Of the numbers of binary16 [`is_half`] knows all but the smallest, and no other; and sixteen times one of them has
+    /// it as its mean, step by step.
+    #[test]
+    fn a_number_of_binary16_is_the_mean_of_itself() {
+        for bits in 0..=u16::MAX {
+            let power = bits >> 10 & 0x1f;
+            let is_one = power < 0x1f && (power > 0 || bits & 0x3ff == 0);
+            // Infinity and NaN have no number here.
+            let x = if power < 0x1f {
+                from_bits(bits)
+            } else {
+                f32::NAN
+            };
+            assert_eq!(is_half(x), is_one, "{x}");
+            assert!(!is_one || x == 0.0 || !is_half(x.next_up()), "{x}");
+            if is_one {
+                assert_eq!(half(crate::draw::mean(&[x; 16])).to_bits(), x.to_bits());
+            }
+        }
+        assert!(!is_half(f32::INFINITY) && !is_half(65536.0));
+    }
+
+    /// `x` rounded in units of its last place.
+    fn by_division(x: f32) -> f32 {
+        // The place of the last of eleven digits, or that of the smallest number of binary16.
+        let last = ((x.to_bits() >> 23 & 0xff) as i32 - 127).max(-14) - 10;
+        let part = f32::from_bits(((127 + last) as u32) << 23);
+        (x / part).round_ties_even() * part
+    }
+
     /// Each finite number of binary16 has its own bits, those of the standard, and what lies between two of them becomes
-    /// the one that `half` says.
+    /// the nearest one.
     #[test]
     fn the_bits_are_those_of_the_nearest() {
         let known = [1.0, 2f32.powi(-24), -LARGEST];
@@ -93,7 +133,9 @@ mod tests {
             }
             let middle = (x + from_bits(bits + 1)) / 2.0;
             for x in [middle.next_down(), middle, middle.next_up()] {
-                assert_eq!(from_bits(nearest(x)).to_bits(), half(x).to_bits(), "{x}");
+                let [given, rounded] = [half(x), from_bits(nearest(x))];
+                assert_eq!(given.to_bits(), by_division(x).to_bits(), "{x}");
+                assert_eq!(given.to_bits(), rounded.to_bits(), "{x}");
             }
         }
         for x in [65519.0, 65520.0, 1e9, f32::INFINITY] {

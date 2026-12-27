@@ -14,7 +14,7 @@ use crate::scope::{FIELDS_OF_A_CAMERA, Geometry};
 /// values of any other type.
 pub(super) fn numbers(of: &Data) -> Option<Vec<&[f32]>> {
     fn component(of: &Data) -> Option<&[f32]> {
-        match of {
+        match of.here() {
             Data::Float(numbers) => Some(numbers),
             _ => None,
         }

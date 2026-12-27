@@ -281,10 +281,13 @@ nobody goes over its texels afterwards.
 **Drawing.** `draw` and `draw-strokes` compute on the CPU what a picture shows (`77-draw`): the triangles
 of a mesh, once for each instance, and the tubes around curves, seen by a camera (`76-camera`), each texel
 with its sixteen probes and one in its middle (DRAW-40, DRAW-44). Every step over `Float` is the one that the
-rules write, rounded for itself (`src/draw/steps.rs`). What is left out is only what cannot change a bit: the
-texels that a shape does not reach, found with bounds wide enough for every rounding, and the probes of a
-texel that lies wholly inside or outside a triangle. A target is painted in bands of rows, so that no more
-than a band of probes lies in memory. A slot is a function like others: `:order`, `:width`, `:color`, `:pose`
+rules write, rounded for itself (`src/draw/vector.rs`). What is left out is only what cannot change a bit: the
+texels that a shape does not reach, the probes of a texel that lies wholly inside or outside a triangle or the tube of
+a stroke, and the pieces of a stroke that are farther away than another. The bounds for this are wide enough for every
+rounding (`src/draw/bound.rs`, `src/draw/tree.rs`); where they say nothing, each probe and each piece is asked. A texel
+has probes of its own only once a shape covers a part of it. A target is painted in bands of rows, so that only the
+probes of a few bands lie in memory; where it is much work, the shapes cover several bands at once, on as many threads
+as the computer has processors for, with the same bits. A slot is a function like others: `:order`, `:width`, `:color`, `:pose`
 and `:grow` compute for each instance, `:vertex` and `:offset` for each vertex or point, and `:fragment` for
 each texel that a shape covers (DRAW-29, DRAW-59). `curve`, `mesh` and `fit-curve` give values of the CPU,
 which lists, records and cells hold like any other; there `points` gives the vertices of a curve (DATA-39) and

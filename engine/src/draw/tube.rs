@@ -8,15 +8,16 @@
 
 use std::ops::Range;
 
+use super::bound::{Bound, Certain, bound, is_certain};
 use super::curve::Point;
 use super::vector::{self, V3, clamp};
 use super::view::{Rays, View};
 
 /// A straight piece: its ends and the widths there.
 #[derive(Clone, Copy, Debug)]
-struct Piece {
-    ends: [V3; 2],
-    widths: [f32; 2],
+pub(super) struct Piece {
+    pub(super) ends: [V3; 2],
+    pub(super) widths: [f32; 2],
 }
 
 /// What of the gap is the same for every ray.
@@ -151,8 +152,9 @@ pub(super) struct Tube {
     piece: Piece,
     fixed: Fixed,
     /// The texels outside of which no ray meets it.
-    pub(super) columns: Range<usize>,
-    pub(super) rows: Range<usize>,
+    columns: [u32; 2],
+    rows: [u32; 2],
+    bound: Bound,
 }
 
 impl Tube {
@@ -162,17 +164,36 @@ impl Tube {
             ends: [a.place, b.place],
             widths: [a.width, b.width],
         };
-        let [columns, rows] = if is_certain(&piece, rays) {
-            reach(&piece, rays)
-        } else {
-            [0..rays.width, 0..rays.height]
+        let ([columns, rows], bound) = match is_certain(&piece, rays) {
+            true => bound(&piece, rays),
+            false => ([0..rays.width, 0..rays.height], Bound::NONE),
         };
+        let ends = |of: Range<usize>| [of.start as u32, of.end as u32];
         Tube {
             piece,
             fixed: piece.fixed(view),
-            columns,
-            rows,
+            columns: ends(columns),
+            rows: ends(rows),
+            bound,
         }
+    }
+
+    pub(super) fn columns(&self) -> Range<usize> {
+        self.columns[0] as usize..self.columns[1] as usize
+    }
+
+    pub(super) fn rows(&self) -> Range<usize> {
+        self.rows[0] as usize..self.rows[1] as usize
+    }
+
+    /// The places of its ends, and whether every step with it gives a number.
+    pub(super) fn ends(&self) -> ([V3; 2], bool) {
+        (self.piece.ends, self.bound.is_there())
+    }
+
+    /// What the ray through the middle of a texel says of the probes of this texel.
+    pub(super) fn certain(&self, view: &View, middle: V3) -> Option<Certain> {
+        self.bound.certain(&self.piece, view, middle)
     }
 
     /// Whether a ray meets it (DRAW-53).
@@ -250,126 +271,6 @@ impl Tube {
         let least = line.least(&line.fixed(view).gap(ray), view, ray);
         (least.gap, least.s, least.t)
     }
-}
-
-/// Bounds for [`is_certain`]: of the places and widths, of the depths, of the parts of a ray, and the
-/// least square of the length of a piece that is not a point.
-const PLACES: f32 = 16384.0;
-const DEPTHS: f32 = 1048576.0;
-const SLOPES: f64 = 64.0;
-const SQUARE: f32 = 1.0 / 1125899906842624.0;
-
-/// Whether every step to the least gap of a piece gives a number, for every ray of a target: only then [`reach`]
-/// can say which rays do not meet it.
-///
-/// No sum and no product comes near the largest `Float`: places go up to 2¹⁴, depths to 2²⁰, the parts
-/// of a ray to 2⁶. What remains are the divisions. That by tt is one by the square of a ray whose part
-/// along the view is about 1. The others are by ss and by ss·tt − st², only where these are above 0;
-/// with l the length of the piece, at least 2⁻²⁵, and e that of the ray, both are differences of two
-/// rounded numbers, so ss is at least 2⁻²⁴·l² and the second at least 2⁻⁴⁹·l²·e². What is divided is
-/// at most 2²⁸·l in the first case, and 2¹⁹·l·e² or 2¹⁹·l²·e in the second, as half the growth of the
-/// width is below l where ss is above 0. So no quotient reaches 2¹⁰⁰.
-fn is_certain(piece: &Piece, rays: &Rays) -> bool {
-    let view = &rays.view;
-    let [a, b] = piece.ends;
-    let mut places = a.iter().chain(&b).chain(&view.eye).chain(&piece.widths);
-    let slopes = slopes(rays);
-    if !places.all(|x| x.abs() <= PLACES)
-        || ![view.near, view.far].iter().all(|x| x.abs() <= DEPTHS)
-        || slopes.is_nan()
-        || slopes > SLOPES
-        || dual(view).is_none()
-    {
-        return false;
-    }
-    let along = vector::minus(b, a);
-    let square = vector::dot(along, along);
-    square == 0.0 || square >= SQUARE
-}
-
-/// A bound of the parts of the rays of a target.
-fn slopes(rays: &Rays) -> f64 {
-    1.0 + f64::from(rays.view.k) * (1.0 + f64::from(rays.aspect)) / 2.0
-}
-
-/// The directions by which the products with a point give its parts along the view, to the right and up:
-/// these three are at right angles only as far as their steps were exact. None where they hardly span
-/// the space.
-fn dual(view: &View) -> Option<[[f64; 3]; 3]> {
-    let [f, r, u] = [view.forward, view.right, view.up].map(|v| v.map(f64::from));
-    let cross = |a: [f64; 3], b: [f64; 3]| {
-        [
-            a[1] * b[2] - a[2] * b[1],
-            a[2] * b[0] - a[0] * b[2],
-            a[0] * b[1] - a[1] * b[0],
-        ]
-    };
-    let across = [cross(r, u), cross(u, f), cross(f, r)];
-    let whole = dot(f, across[0]);
-    (whole.abs() >= 0.5).then(|| across.map(|v| v.map(|x| x / whole)))
-}
-
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-/// The columns and the rows of the texels outside of which no ray meets a piece, in spite of all
-/// rounding: those of the two balls around its ends, both as wide as the wider one and a little wider,
-/// and of all that lies between them.
-fn reach(piece: &Piece, rays: &Rays) -> [Range<usize>; 2] {
-    let view = &rays.view;
-    let whole = [0..rays.width, 0..rays.height];
-    let Some(dual) = dual(view) else { return whole };
-    let size = |v: V3| v.iter().map(|x| f64::from(x.abs())).sum::<f64>();
-    let [a, b] = piece.ends;
-    let half = f64::from(piece.widths[0].abs().max(piece.widths[1].abs())) / 2.0;
-    // Each step is off by at most 2⁻²⁴ of what it computes with, and below 2⁻⁷⁵ a square is lost.
-    let off = (size(a) + size(b) + size(view.eye) + half) * slopes(rays) / 262144.0 + 1e-21;
-    let wide = half + off;
-    let reaches = dual.map(|v| wide * dot(v, v).sqrt());
-    let parts = piece.ends.map(|end| {
-        let to: [f64; 3] = std::array::from_fn(|n| f64::from(end[n]) - f64::from(view.eye[n]));
-        dual.map(|v| dot(v, to))
-    });
-    if parts
-        .iter()
-        .all(|part| part[0] + reaches[0] < f64::from(view.near))
-    {
-        return [0..0, 0..0];
-    }
-    if parts.iter().any(|part| part[0] <= reaches[0]) {
-        return whole;
-    }
-    let k = f64::from(view.k);
-    let scales = [k * f64::from(rays.aspect), -k];
-    if scales.iter().any(|scale| scale.abs() < 1e-20) {
-        return whole;
-    }
-    let sides = [rays.width, rays.height];
-    std::array::from_fn(|n| {
-        let slopes = parts.iter().flat_map(|part| {
-            [-1.0, 1.0].into_iter().flat_map(move |by| {
-                [-1.0, 1.0]
-                    .map(|deep| (part[n + 1] + by * reaches[n + 1]) / (part[0] + deep * reaches[0]))
-            })
-        });
-        let places = slopes.map(|slope| 0.5 + slope / scales[n]);
-        let (least, greatest) = places.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, g), x| {
-            (l.min(x), g.max(x))
-        });
-        texels(least, greatest, sides[n])
-    })
-}
-
-/// The columns or rows of texels with a probe between two places, and one more on each side.
-pub(super) fn texels(least: f64, greatest: f64, side: usize) -> Range<usize> {
-    if least.is_nan() || greatest.is_nan() {
-        return 0..side;
-    }
-    // A number under 0 becomes 0, and one beyond the last texel the end.
-    let first = (least * side as f64).floor() - 1.0;
-    let end = (greatest * side as f64).floor() + 2.0;
-    (first as usize).min(side)..(end as usize).min(side)
 }
 
 #[cfg(test)]

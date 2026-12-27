@@ -3,6 +3,7 @@
 //! (`triangles.rs`, `strokes.rs`, `texts.rs`), and in the end, band by band of the target (`target.rs`), what is in
 //! the pixels that the shapes cover. The numbers in between come from `crate::draw`.
 
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 use super::cells::Key;
@@ -15,12 +16,16 @@ use super::triangles::{self, Triangles};
 use super::{Task, Walk};
 use crate::Lack;
 use crate::column::{Column, Data, Mask, Piece};
-use crate::draw::{Camera, Rays, Shape, V3, View};
+use crate::draw::{self, Camera, Rays, Shape, V3, View};
+use crate::kernel::{Blocks, By};
 use crate::part::FAULT;
 use crate::scope::{Drawing, Draws, Says};
 
-/// After how many hits their values are computed and mixed, before the next shape.
-const HITS: usize = 1 << 16;
+/// How many steps of the engine that shapes cover with are worth a thread of its own: to start one takes far less.
+const WORTH_A_THREAD: usize = 1 << 21;
+
+/// How many bands each thread covers before their values are computed, so that the threads end at about the same time.
+const BANDS_OF_A_THREAD: usize = 4;
 
 /// How many steps count for each element that a drawing makes.
 const STEPS_OF_AN_ELEMENT: usize = 16;
@@ -43,7 +48,10 @@ struct Current {
     /// The slot that computes.
     call: Option<Call>,
     shapes: Vec<Shape>,
-    painting: Option<Painting>,
+    /// The bands that are painted, once there are shapes: the first one now, the others after it.
+    bands: VecDeque<Painting>,
+    /// On how many threads the shapes cover them.
+    threads: usize,
     /// How many of the elements of the tick it holds, and how many of these until all its shapes are drawn.
     elements: usize,
     lasting: usize,
@@ -118,13 +126,13 @@ impl Scene {
 impl Current {
     /// What a slot gets.
     fn asks(&self, says: Says) -> Call {
-        let (given, lanes) = match (&self.scene, &self.painting) {
+        let (given, lanes) = match (&self.scene, self.bands.front()) {
             (Scene::Mesh(of), Some(painting)) => {
                 let given = of.fragments(&painting.band, &self.shapes, &self.rays);
                 (given, painting.band.hits.len())
             }
             (Scene::Strokes(of), Some(painting)) => {
-                let given = of.fragments(&painting.band, &self.shapes, &self.rays);
+                let given = of.fragments(&painting.band, &self.shapes);
                 (given, painting.band.hits.len())
             }
             (Scene::Mesh(of), None) => of.asks(says),
@@ -151,27 +159,45 @@ impl Current {
         }
     }
 
+    /// Adds the bands behind the first one that several threads cover with it.
+    fn look_ahead(&mut self) {
+        let many = if self.threads > 1 {
+            BANDS_OF_A_THREAD * self.threads
+        } else {
+            1
+        };
+        while self.bands.len() < many {
+            let last = self.bands.back().expect("there is the first");
+            let Some(next) = self.target.paint_from(last.band.rows.end) else {
+                break;
+            };
+            self.bands.push_back(next);
+        }
+    }
+
     /// Mixes the values of the hits; whether the whole target is painted then.
     fn painted(&mut self, values: Option<Data>) -> Result<bool, &'static str> {
-        let mut painting = self.painting.take().expect("it paints");
+        let mut painting = self.bands.pop_front().expect("it paints");
         if !painting.band.hits.is_empty() {
             let (band, shapes, rays) = (&painting.band, &self.shapes, &self.rays);
             let values = values.unwrap_or_else(|| match &self.scene {
                 Scene::Mesh(of) => Triangles::without_a_slot(&of.fragments(band, shapes, rays)),
-                Scene::Strokes(_) => Strokes::without_a_slot(band, shapes, rays),
+                Scene::Strokes(_) => Strokes::without_a_slot(band, shapes),
                 Scene::Texts(of) => of.colors(&band.hits),
             });
-            let hits = std::mem::take(&mut painting.band.hits);
+            let hits = painting.band.take_hits();
             self.target.mix(&mut painting, &hits, &values);
         }
-        if painting.shapes < self.shapes.len() {
-            self.painting = Some(painting);
+        if painting.band.shapes < self.shapes.len() {
+            self.bands.push_front(painting);
             return Ok(false);
         }
         let next = painting.band.rows.end;
-        self.target.take(painting)?;
-        self.painting = self.target.paint_from(next);
-        Ok(self.painting.is_none())
+        self.target.take(painting);
+        if self.bands.is_empty() {
+            self.bands.extend(self.target.paint_from(next));
+        }
+        Ok(self.bands.is_empty())
     }
 }
 
@@ -292,13 +318,14 @@ impl<'t> Walk<'t, '_, '_> {
             slots: 0,
             call: None,
             shapes: Vec::new(),
-            painting: None,
+            bands: VecDeque::new(),
+            threads: 1,
             elements,
             lasting: 0,
             why: None,
         };
         if view.is_none() {
-            current.painting = current.target.paint_from(0);
+            current.bands.extend(current.target.paint_from(0));
             current.slots = current.scene.slots().len();
             while !current.painted(None)? {}
         }
@@ -321,7 +348,8 @@ impl<'t> Walk<'t, '_, '_> {
             slots: 0,
             call: None,
             shapes: Vec::new(),
-            painting: None,
+            bands: VecDeque::new(),
+            threads: 1,
             elements,
             lasting: 0,
             why: None,
@@ -453,7 +481,7 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// Lets the next shapes cover the band.
     fn shapes_cover(&mut self, current: &mut Current) -> Result<(), &'static str> {
-        if current.painting.is_none() {
+        if current.bands.is_empty() {
             if let Scene::Texts(of) = &mut current.scene {
                 of.is_seen_by(&current.rays);
             }
@@ -464,25 +492,38 @@ impl<'t> Walk<'t, '_, '_> {
                 Scene::Strokes(of) => of.shapes(&current.rays),
                 Scene::Texts(of) => of.shapes(&current.rays),
             };
-            current.painting = current.target.paint_from(0);
+            current.bands.extend(current.target.paint_from(0));
+            current.threads = self.threads_for(current);
         }
-        // Until enough texels wait for their values.
-        let Some(painting) = &mut current.painting else {
+        let Some(painting) = current.bands.front() else {
             return Ok(());
         };
-        while painting.shapes < current.shapes.len() && painting.band.hits.len() < HITS {
-            let shape = &current.shapes[painting.shapes];
-            self.more_steps(painting.band.work(&current.rays, shape))?;
-            painting
-                .band
-                .cover(&current.rays, painting.shapes as u32, shape);
-            painting.shapes += 1;
+        if painting.band.covered.is_none() {
+            if painting.band.shapes == 0 {
+                current.look_ahead();
+            }
+            let bands = current.bands.iter_mut().map(|painting| &mut painting.band);
+            let what = (&current.rays, &current.shapes[..]);
+            draw::cover(bands.collect(), what, self.steps_left(), current.threads);
         }
-        let hits = painting.band.hits.iter();
-        let work = hits.map(|hit| current.shapes[hit.shape as usize].work_of_a_hit(hit.part));
-        self.more_steps(work.fold(0, usize::saturating_add))?;
+        let painting = &current.bands[0];
+        self.more_steps(painting.band.covered.expect("it is covered"))?;
         let hits = painting.band.hits.len();
         self.hold(current, hits.saturating_mul(current.scene.of_a_hit()))
+    }
+
+    /// How many threads are worth the shapes of a drawing.
+    fn threads_for(&self, current: &Current) -> usize {
+        let threads = match &self.turn.by {
+            By::Cpu(blocks) => blocks.threads,
+            By::Device(_) => Blocks::default().threads,
+        };
+        let Some(first) = current.bands.front().filter(|_| threads > 1) else {
+            return 1;
+        };
+        let (rays, height) = (&current.rays, current.target.height);
+        let work = first.band.work_of_all(height, rays, &current.shapes);
+        threads.min(work / WORTH_A_THREAD + 1)
     }
 
     /// Takes over what a slot has given in the lanes that it computed, and lets it compute the next ones.

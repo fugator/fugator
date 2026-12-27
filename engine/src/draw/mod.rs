@@ -7,6 +7,7 @@
 //! texels to which a shape does not reach.
 
 mod angle;
+mod bound;
 mod curve;
 mod edge;
 mod fit;
@@ -14,6 +15,7 @@ mod letters;
 mod outline;
 mod paint;
 mod stroke;
+mod tree;
 mod triangle;
 mod tube;
 mod vector;
@@ -32,7 +34,7 @@ pub(crate) use curve::{
 };
 pub(crate) use fit::{Piece, fit, handles};
 pub(crate) use letters::{Letters, Seen};
-pub(crate) use paint::{Band, Blend, Hit, MANY, ONE, Shape, least, mean};
+pub(crate) use paint::{Band, Blend, Depths, Hit, MANY, ONE, Shape, Touched, cover, mean};
 pub(crate) use stroke::{Passed, Stroke};
 pub(crate) use triangle::Triangle;
 pub(crate) use vector::{V3, plus, times};
@@ -41,7 +43,7 @@ pub(crate) use view::{Camera, FAR, MIDDLE, NEAR, PROBES, Rays, View};
 /// For how many of the elements of a tick a point of a stroke, a straight piece of one, a triangle, the box of a sign,
 /// a picture of a font and a corner of it count: for one in every sixteen bytes that they take.
 pub(crate) const POINT: usize = elements_in::<Point>();
-pub(crate) const PIECE: usize = elements_in::<Tube>();
+pub(crate) const PIECE: usize = (size_of::<Tube>() + tree::OF_A_PIECE).div_ceil(16);
 pub(crate) const TRIANGLE: usize = elements_in::<Triangle>() + 3 * elements_in::<Edge>();
 pub(crate) const BOX: usize = elements_in::<Polygon>() + 4 * elements_in::<Edge>();
 pub(crate) const OUTLINE: usize = elements_in::<Region>();
