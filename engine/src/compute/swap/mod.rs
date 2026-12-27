@@ -919,8 +919,9 @@ impl<'v, 'c> Swap<'v, 'c> {
         let (of, nodes) = (Of::Form(node), [node, other]);
         let column = cells.values.get(&key);
         let column = column.filter(|column| column.active.contains(&true));
-        // Of a film or a sound the time since the last event (FILE-17), and nothing of what it shows.
-        if let (Role::Look { .. }, Some(column)) = (&here.roles[node], column) {
+        // Of a film or a sound the time since the last event (FILE-17), and nothing of what it shows; and a place on a
+        // `Timeline`, whatever that is now (LINE-21, LINE-26).
+        if let (Role::Look { .. } | Role::Reads(_), Some(column)) = (&here.roles[node], column) {
             let at = self.moved(key, at);
             self.to.values.insert(at, Rc::clone(column));
             return Ok(true);

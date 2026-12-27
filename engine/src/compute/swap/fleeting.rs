@@ -133,9 +133,11 @@ impl<'v> Swap<'v, '_> {
         };
         match role {
             Some(Role::Prev { delay: Some(_), .. }) => return Side::There,
-            // Of a film the cell is a time, and the weights of an `xfade` and what a `retain` keeps are values of
-            // the CPU.
-            Some(Role::Look { .. } | Role::Fade { .. } | Role::Operation { .. }) => {
+            // Of a film and of a `playhead` or a `passed?` the cell is a time, and the weights of an `xfade` and what a
+            // `retain` keeps are values of the CPU.
+            Some(
+                Role::Look { .. } | Role::Fade { .. } | Role::Operation { .. } | Role::Reads(_),
+            ) => {
                 return Side::Here;
             }
             _ => {}
