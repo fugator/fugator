@@ -273,11 +273,10 @@ pub fn rewrite(path: &Path, shown: &str, splices: &[Splice]) -> Result<(String, 
     let after = if before == shown {
         replaced(&before, splices)
     } else if block::undivided(&before) == shown {
-        // Of a module in a file of its own the graph shows a line that would divide a block as an empty comment.
+        // Of a module in a file of its own the graph shows a line that would divide a block with another sign.
         let own = splices.iter().map(|of| Splice {
-            range: at_the_same(shown, &before, of.range.start)
-                ..at_the_same(shown, &before, of.range.end),
-            text: of.text.clone(),
+            range: of.range.clone(),
+            text: block::divided(&of.text, &before),
         });
         replaced(&before, &own.collect::<Vec<_>>())
     } else {
@@ -298,21 +297,6 @@ pub fn put_back(path: &Path, from: &str, to: &str) -> Result<(), String> {
 
 /// Why a gesture is not written into a file.
 pub const ANOTHER_TEXT: &str = "the file holds another text by now, so this is not written into it";
-
-/// The place in a text at the same line and as far in it as this one in another text, where a line can be longer.
-fn at_the_same(text: &str, other: &str, at: usize) -> usize {
-    let line = text[..at].matches('\n').count();
-    let begins = |text: &str| {
-        let lines = text.split_inclusive('\n').take(line);
-        lines.map(str::len).sum::<usize>()
-    };
-    let (own, begin) = (begins(text), begins(other));
-    let end = |text: &str, from: usize| text[from..].find('\n').map_or(text.len(), |k| from + k);
-    match at == end(text, own) {
-        true => end(other, begin),
-        false => begin + at - own,
-    }
-}
 
 /// Puts a file with this text in the place of the one that is there, which stays until the new one is all there; a link to
 /// one stays a link, and one that nobody may write stays as it is. That it has come to the disk is not waited for: a

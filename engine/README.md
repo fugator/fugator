@@ -857,7 +857,8 @@ keeps, which expression became which, so that a swap can leave its state with it
 stand that it chose itself. `src/edit/mod.rs` lists the gestures and why one is refused.
 
 - Every byte outside of these pieces stays, and every comment. What moves takes its lines and the
-  comments at it along.
+  comments at it along. A comment behind an expression that goes comes into a line of its own; where it
+  would divide the text there, as `;; ===` does, the gesture is refused.
 - It computes and checks nothing. An open input is a hole `_`, a node that nobody reads is a binding
   that nobody uses, and a wrong wire is written as it is drawn; the checker says what is wrong.
 - Every name it does not touch goes on to mean what it meant (`src/meaning.rs`), and a wire that is a

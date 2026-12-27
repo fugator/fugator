@@ -117,11 +117,42 @@ pub(crate) fn divides(line: &str) -> bool {
     line.trim_matches(is_space) == ";; ---" || is_stage(line)
 }
 
-/// The text with an empty comment in the place of each line that divides a block.
+/// The text without a line that divides a block: each of them stays the comment that it is, but has another sign in the
+/// place of its second `;`. So all stands where it stood, and [`divided`] finds them again.
 pub(crate) fn undivided(text: &str) -> String {
-    let lines = text.split('\n');
-    let lines = lines.map(|line| if divides(line) { ";;" } else { line });
+    let own = format!(";{}", sign(text));
+    let lines = text.split('\n').map(|line| match divides(line) {
+        true => line.replacen(";;", &own, 1),
+        false => line.to_string(),
+    });
     lines.collect::<Vec<_>>().join("\n")
+}
+
+/// A piece of what [`undivided`] has made of this text, with each comment as it stands in the text.
+pub(crate) fn divided(piece: &str, text: &str) -> String {
+    let own = format!(";{}", sign(text));
+    let lines = piece.split('\n').map(|line| match divider(line, &own) {
+        Some(at) => format!("{};;{}", &line[..at], &line[at + own.len()..]),
+        None => line.to_string(),
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// The sign that stands in the lines of this text that would divide it; none of its own comments begins as such a line
+/// does with it.
+fn sign(text: &str) -> char {
+    let is_free = |sign: &char| {
+        let own = format!(";{sign}");
+        !text.split('\n').any(|line| divider(line, &own).is_some())
+    };
+    let signs = ['~', ':', '.', '-', '+', '*', '#', '%'];
+    signs.into_iter().find(is_free).unwrap_or('~')
+}
+
+/// Where in a line a comment begins with these signs that would divide a block with `;;`.
+fn divider(line: &str, signs: &str) -> Option<usize> {
+    let mut begins = line.match_indices(signs).map(|(at, _)| at);
+    begins.find(|at| divides(&format!(";;{}", &line[at + signs.len()..])))
 }
 
 /// The versions of a block (ADR-0076), none where no line divides it; or the first line at which the engine

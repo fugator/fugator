@@ -114,17 +114,19 @@ soon as the new version performs, and a sheet that was moved stays where it is.
 
 One draws a wire from a pin to another one, in either direction, or lets go of it on a value that stands in a node, or
 on the node itself, where it goes to the first input that is open or is one more, as with `+`. Where a wire goes in
-already one takes that off, and lets go of it at another end, or beside every node, so that a hole `_` stays. Under the
-hand the wire is bright where it would go in. Each such gesture changes the text at once and writes it into its file
-(`../README.md`, "A gesture in the text"), and the program goes on as when a file is saved. The graph shows it before
-that, also where the version before plays on because the new one has an error: then the wires and nodes at which the
-errors stand are red, and the line below the graph says their codes once one has clicked on the node. Nothing is written
-where the file holds another text by now than the graph shows, and that line says so.
+already one takes that off, and lets go of it at another end, or where it goes in nowhere, so that a hole `_` stays.
+Under the hand the wire is bright where it would go in. With Escape, and where one lets go outside of the graph, all
+stays as it was. Each such gesture changes the text at once and writes it into its file (`../README.md`, "A gesture in
+the text"), and the program goes on as when a file is saved. The graph shows it before that, also where the version
+before plays on because the new one has an error: then the wires and nodes at which the errors stand are red, and the
+line below the graph says their codes once one has clicked on the node. Nothing is written where the file holds another
+text by now than the graph shows, and that line says so.
 
 A node that needs a name for its new wire gets one from the tool, and that stands in a field at once, marked, so that
-one types over it (ADR-0157). What is typed counts everywhere in the text with Enter or with a click somewhere else, and
-Escape leaves the name of the tool. A name that something else has there already, or that is none, is red while one
-types and is not taken: with Enter one types on, and elsewhere the name of the tool stays.
+one types over it (ADR-0157). What is typed counts everywhere in the text with Enter or as soon as one presses something
+else, such as the next pin, and Escape leaves the name of the tool. A name that something else has there already, or
+that is none, is red while one types and is not taken: with Enter one types on, and elsewhere the name of the tool
+stays.
 
 A `states` is a small node with a sign at the right of its head, and a `Timeline` is its text with one. A click there
 opens it, so that one sees the states and the lines between them, or the tracks over their scale of time

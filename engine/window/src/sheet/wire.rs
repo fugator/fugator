@@ -6,7 +6,7 @@ use egui::text::{CCursor, CCursorRange};
 use egui::{FontId, Id, Key, Pos2, Rect, Response, Stroke, StrokeKind, TextEdit, Ui, Vec2};
 use fugator::graph::look::{CHOSEN, Colour, THICK, WRONG};
 use fugator::graph::offers::Spot;
-use fugator::graph::{End, Loose, rename};
+use fugator::graph::{End, Graph, Loose, rename};
 
 use super::{Brush, Drawn, colour, on_the_sheet, point};
 
@@ -34,6 +34,10 @@ pub(super) struct Drags {
     pub at: Pos2,
     /// The wire there is once one lets it go here; none where it goes in nowhere.
     goes: Option<(End, End)>,
+    /// The hand has left the area of the graph, where nobody sees what lies there.
+    is_outside: bool,
+    /// One has let it go, and it waits for the graph of the gesture before.
+    pub is_let_go: bool,
 }
 
 /// What one has done with a wire once one has let it go.
@@ -52,14 +56,61 @@ impl Drags {
     pub fn from(drawn: &Drawn, at: Pos2, near: f64) -> Option<Drags> {
         let seen = &drawn.layout.seen;
         let loose = drawn.graph.loose_at(seen, point(at), near)?;
-        let goes = None;
-        Some(Drags { loose, at, goes })
+        Some(Drags {
+            loose,
+            at,
+            goes: None,
+            is_outside: false,
+            is_let_go: false,
+        })
+    }
+
+    /// The same wire in the graph after a gesture, in which the nodes have these numbers; none where one of its ends is
+    /// gone.
+    pub fn follows(
+        self,
+        before: &Graph,
+        after: &Graph,
+        same: impl Fn(usize) -> Option<usize>,
+    ) -> Option<Drags> {
+        let end = |end| match end {
+            End::Input(node, k) => {
+                let node = same(node)?;
+                let of = &after.nodes[node];
+                let is_there = k < of.inputs.len() + usize::from(of.takes_more);
+                is_there.then_some(End::Input(node, k))
+            }
+            End::Output(node) => same(node).map(End::Output),
+        };
+        let off = match self.loose.off {
+            Some(k) => {
+                let to = end(before.wires[k].to)?;
+                Some(after.wires.iter().position(|of| of.to == to)?)
+            }
+            None => None,
+        };
+        let goes = match self.goes {
+            Some((from, to)) => Some((end(from)?, end(to)?)),
+            None => None,
+        };
+        let at = end(self.loose.at)?;
+        let loose = Loose { at, off };
+        Some(Drags {
+            loose,
+            goes,
+            ..self
+        })
     }
 
     pub fn goes_to(&mut self, drawn: &Drawn, at: Pos2, near: f64) {
-        self.at = at;
+        (self.at, self.is_outside) = (at, false);
         let seen = &drawn.layout.seen;
         self.goes = drawn.graph.wire_at(seen, &self.loose, point(at), near);
+    }
+
+    /// The hand is there, outside of the area of the graph: whoever lets go there leaves all as it was.
+    pub fn leaves(&mut self, at: Pos2) {
+        (self.at, self.goes, self.is_outside) = (at, None, true);
     }
 
     /// Whether it goes in where one holds it.
@@ -71,6 +122,7 @@ impl Drags {
     pub fn done(&self, drawn: &Drawn) -> Option<Done> {
         let off = self.loose.off.map(|k| drawn.graph.wires[k].to);
         match (off, self.goes) {
+            _ if self.is_outside => None,
             (None, goes) => goes.map(|(from, to)| Done::New(from, to)),
             (Some(off), Some((_, to))) => (off != to).then_some(Done::Moved(off, to)),
             (Some(off), None) => Some(Done::Off(off)),
@@ -80,7 +132,7 @@ impl Drags {
     /// Where a new node goes that one takes for a new wire, where the hand is over free ground.
     pub fn spot(&self, drawn: &Drawn) -> Option<Spot> {
         let seen = &drawn.layout.seen;
-        let is_new = self.loose.off.is_none();
+        let is_new = self.loose.off.is_none() && !self.is_outside;
         let spot = || drawn.graph.spot_for(seen, self.loose.at, point(self.at));
         is_new.then(spot)?
     }
@@ -158,6 +210,11 @@ impl Naming {
         }
     }
 
+    /// Whether nobody has seen the field yet.
+    pub fn is_new(&self) -> bool {
+        !self.is_there
+    }
+
     /// One is to type it again.
     pub fn again(&mut self) {
         self.is_there = false;
@@ -193,7 +250,15 @@ impl Naming {
             state.store(ui.ctx(), id);
             return Typed::Not;
         }
-        if response.has_focus() {
+        // It counts as soon as one presses something else, so that the wire one draws next finds it in the text.
+        let is_left = ui.input(|of| {
+            let from = of.pointer.press_origin();
+            let is_pressed = of.pointer.any_pressed() || of.pointer.any_down();
+            is_pressed && from.is_some_and(|at| !place.contains(at))
+        });
+        if is_left {
+            response.surrender_focus();
+        } else if response.has_focus() {
             return Typed::Not;
         }
         let (is_out, is_entered) = ui

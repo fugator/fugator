@@ -94,6 +94,8 @@ pub struct Sheet {
     chosen: Option<Chosen>,
     /// The node that one holds.
     held: Option<InHand>,
+    /// The wire on whose end one has pressed, until one drags it.
+    pressed: Option<Drags>,
     /// The wire whose end one holds.
     drags: Option<Drags>,
     /// The gesture behind which the graph is not laid out yet.
@@ -386,8 +388,10 @@ impl Drawn {
             words.push('…');
         }
         let says = self.graph.says(node).join(", ");
-        let comes_in =
-            |k: &usize| matches!(self.graph.wires[*k].to, End::Input(of, _) if of == node);
+        let comes_in = |k: &usize| {
+            let (End::Input(of, _) | End::Output(of)) = self.graph.wires[*k].to;
+            of == node
+        };
         let wires = faults.wires.iter().filter(|(k, _)| comes_in(k));
         let codes = wires.map(|(_, codes)| codes);
         let codes = codes.chain(faults.nodes.get(&node)).flatten();
@@ -680,7 +684,12 @@ impl Sheet {
             (title(&before, node) == title(drawn, now)).then_some(now)
         };
         if before.version != drawn.version {
-            self.drags = None;
+            // It goes on where a gesture says which end is which.
+            let same = |node: usize| drawn.same.as_ref().and_then(|_| same(node));
+            for wire in [&mut self.pressed, &mut self.drags] {
+                let of = wire.take();
+                *wire = of.and_then(|of| of.follows(&before.graph, &drawn.graph, same));
+            }
         }
         let chosen = self.chosen.take().and_then(|of| same(of.node));
         self.chosen = chosen.map(|node| drawn.chosen(node));
@@ -896,20 +905,20 @@ impl Sheet {
     /// The line below the graph. It gives the view that one asks for there.
     fn says(&self, ui: &mut Ui) -> Option<Asked> {
         let mut asked = None;
-        let Some(Ok(drawn)) = &self.drawn else {
-            return None;
-        };
+        let drawn = self.drawn.as_ref()?.as_ref().ok();
         ui.horizontal(|ui| {
             let right = egui::Layout::right_to_left(egui::Align::Center);
             ui.with_layout(right, |ui| {
-                if ui.small_button("whole").clicked() {
-                    asked = Some(Asked::Whole);
-                }
-                if ui.small_button("100%").clicked() {
-                    asked = Some(Asked::OwnSize);
-                }
-                if !self.places.is_empty() && ui.small_button("tidy").clicked() {
-                    asked = Some(Asked::ByItself);
+                if drawn.is_some() {
+                    if ui.small_button("whole").clicked() {
+                        asked = Some(Asked::Whole);
+                    }
+                    if ui.small_button("100%").clicked() {
+                        asked = Some(Asked::OwnSize);
+                    }
+                    if !self.places.is_empty() && ui.small_button("tidy").clicked() {
+                        asked = Some(Asked::ByItself);
+                    }
                 }
                 if !self.before.is_empty() && ui.small_button("undo").clicked() {
                     asked = Some(Asked::Before);
@@ -918,8 +927,8 @@ impl Sheet {
                 let problem = self.refused.as_ref();
                 let chosen = self.chosen.as_ref().filter(|_| problem.is_none());
                 ui.with_layout(left, |ui| {
-                    match (chosen, problem.or(self.kept.problem.as_ref())) {
-                        (Some(of), _) => {
+                    match (drawn.zip(chosen), problem.or(self.kept.problem.as_ref())) {
+                        (Some((drawn, of)), _) => {
                             let says = drawn.says(of.node, self.faults());
                             ui.add(egui::Label::new(says).truncate());
                         }
@@ -927,6 +936,7 @@ impl Sheet {
                             let problem = RichText::new(problem).color(ui.visuals().warn_fg_color);
                             ui.add(egui::Label::new(problem).truncate());
                         }
+                        (None, None) if drawn.is_none() => {}
                         (None, None) => {
                             for (is, what) in KEY {
                                 // Beyond the room there is they would lie over the buttons.
@@ -961,11 +971,19 @@ impl Sheet {
         let place = ui.available_rect_before_wrap();
         self.place = Some(place);
         let hand = ui.allocate_rect(place, Sense::click_and_drag());
+        if ui.input(|input| input.pointer.any_pressed()) {
+            self.refused = None;
+        }
         let drawn = match &self.drawn {
             Some(Ok(drawn)) => drawn,
             Some(Err(why)) => {
                 let middle = Rect::from_center_size(place.center(), 0.8 * place.size());
                 ui.put(middle, egui::Label::new(RichText::new(*why).weak()));
+                // What one has done before comes back also from here.
+                self.lets_go(&hand, ui);
+                if let Some(Asked::Before) = asked {
+                    self.takes_back();
+                }
                 return;
             }
             None => return,
@@ -991,15 +1009,34 @@ impl Sheet {
         // A gesture begins where the graph is that of the text.
         let is_ready = drawn.version == self.written.version();
         let near = reach(before.scale);
-        let from = pressed.filter(|_| hand.drag_started_by(PointerButton::Primary));
+        // Where one lets go of something, not where the hand is when the frame comes.
+        let released = ui.input(|input| {
+            let mut events = input.events.iter().rev();
+            events.find_map(|event| match event {
+                egui::Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: false,
+                    ..
+                } => Some(*pos),
+                _ => None,
+            })
+        });
+        let begins = hand.drag_started_by(PointerButton::Primary);
+        let from = pressed.filter(|_| begins);
         let from = from.map(|at| on_the_sheet(before, at));
-        let drags = from.filter(|_| is_ready);
-        if ui.input(|input| input.pointer.any_pressed()) {
-            self.refused = None;
+        if begins && self.naming.as_ref().is_some_and(Naming::is_new) {
+            // One has gone on before the tool could ask for a name.
+            self.naming = None;
         }
-        if let Some(drags) = drags.and_then(|from| Drags::from(drawn, from, near)) {
+        if ui.input(|input| input.pointer.primary_pressed()) {
+            // The graph can be another one before the hand has moved far enough to drag it.
+            let wire = |at| Drags::from(drawn, on_the_sheet(before, at), near);
+            self.pressed = pressed.and_then(wire);
+        }
+        if let Some(drags) = self.pressed.take_if(|_| begins) {
             self.drags = Some(drags);
-            (self.chosen, self.naming) = (None, None);
+            self.chosen = None;
             self.fits = Fits::Moved(before);
         } else if let Some(from) = from
             && let Some(node) = drawn.head_at(from)
@@ -1025,7 +1062,7 @@ impl Sheet {
             self.fits = Fits::Moved(view);
         }
         self.view = Some(view);
-        let at = hand.interact_pointer_pos();
+        let at = released.or(hand.interact_pointer_pos());
         let clicked = at.filter(|_| hand.clicked());
         let opener = clicked.and_then(|at| drawn.opener_at(on_the_sheet(view, at)));
         let opens = opener.map(|node| drawn.names[node].clone());
@@ -1052,8 +1089,13 @@ impl Sheet {
         if let (Some(held), Some(at)) = (&mut self.held, at) {
             held.goes_to(on_the_sheet(view, at), drawn);
         }
-        if let (Some(drags), Some(at)) = (&mut self.drags, at) {
-            drags.goes_to(drawn, on_the_sheet(view, at), near);
+        if let (Some(drags), Some(at)) = (&mut self.drags, at)
+            && !drags.is_let_go
+        {
+            match place.contains(at) {
+                true => drags.goes_to(drawn, on_the_sheet(view, at), near),
+                false => drags.leaves(on_the_sheet(view, at)),
+            }
         }
         let is_over_a_head = |at: Pos2| drawn.head_at(on_the_sheet(view, at)).is_some();
         let is_over_an_opener = |at: Pos2| drawn.opener_at(on_the_sheet(view, at)).is_some();
@@ -1105,9 +1147,9 @@ impl Sheet {
             Some(naming) if is_ready => drawn.named(naming, &brush, ui),
             _ => Typed::Not,
         };
-        self.lets_go(&hand, ui);
         self.is_named(typed);
         self.is_picked(picked);
+        self.lets_go(&hand, ui);
         if let Some(name) = opens {
             self.opens(name, view);
             ui.ctx().request_repaint();
@@ -1182,12 +1224,17 @@ impl Sheet {
     /// With another key it takes back what one has done before.
     fn lets_go(&mut self, hand: &Response, ui: &Ui) {
         let is_pressed = |modifiers, key| ui.input_mut(|input| input.consume_key(modifiers, key));
-        if let Some(drags) = &self.drags {
+        if let Some(drags) = &mut self.drags {
             if is_pressed(Modifiers::NONE, Key::Escape) {
                 self.drags = None;
             } else if !hand.dragged()
                 && let Some(Ok(drawn)) = &self.drawn
             {
+                drags.is_let_go = true;
+                // A gesture is one in the graph of the text.
+                if drawn.version != self.written.version() {
+                    return;
+                }
                 let done = drags.done(drawn);
                 let spot = drags.spot(drawn).filter(|_| done.is_none());
                 let drags = self.drags.take();
