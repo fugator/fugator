@@ -7,8 +7,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::types::{
-    ANY, AUDIO, BOOL, DATE, DURATION, FLOAT, ID, INT, KEYWORD, Left, Name, SHOW_TIME, STRING,
-    TIME_OF_DAY, Type, UNIT, WALL_TIME,
+    ANY, AUDIO, BOOL, DATE, DURATION, FLOAT, ID, INT, KEYWORD, LAYOUT, Left, Name, SHOW_TIME,
+    STRING, TIME_OF_DAY, Type, UNIT, WALL_TIME,
 };
 use super::waiting::{FoundIn, Later};
 use super::{Checker, Fault};
@@ -100,7 +100,13 @@ impl Checker<'_, '_> {
     /// like a hole (FIND-12).
     pub(super) fn apart(&mut self, id: usize, parts: &[usize]) -> Type {
         self.unplaced.extend(parts);
-        self.hole(id)
+        let of = self.hole(id);
+        // What begins like a number and is none may be of any type, as an expression in a hole.
+        let word = self.tree.leaf(id);
+        if self.listed.is_some() && word.is_some_and(|word| leaf::kind(word) == Kind::NoNumber) {
+            self.raised.push(of);
+        }
+        of
     }
 
     /// Whether one of these types is any: then the call is not checked further, and what that one turns out to be may
@@ -451,7 +457,7 @@ impl Checker<'_, '_> {
         for name in ["Quat", "Pose", "Hit", "Stereo"] {
             atoms.push(self.types.atom(Name::Unbuilt(name)));
         }
-        atoms.push(AUDIO);
+        atoms.extend([AUDIO, LAYOUT]);
         let to_write = [false, true].map(|is_a_picture| Name::ToWrite { is_a_picture });
         let places = [Name::Size, Name::Place].into_iter();
         let places = places.flat_map(|of| [Dimensions::Two, Dimensions::Three].map(of));

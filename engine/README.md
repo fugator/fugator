@@ -9,7 +9,7 @@ value, no effect and no finding the model does not give. Beside it, [gpu/](gpu/R
 on the GPU what this part already computes on the CPU
 ([ADR-0119](../docs/decisions/ADR-0119.md)): so far the texels of a raster and the elements of a pool.
 [window/](window/README.md) shows a program that performs in a window, with its Controls and triggers
-([ADR-0153](../docs/decisions/ADR-0153.md)). [media/](media/README.md) reads the pictures, films and sounds of a
+([ADR-0153](../docs/decisions/ADR-0153.md)). [media/](media/README.md) reads the pictures, films, sounds and fonts of a
 program that plays, and plays its sound ([ADR-0160](../docs/decisions/ADR-0160.md)).
 [package/](package/README.md) makes a folder of it that starts on Windows with a double click.
 
@@ -21,7 +21,7 @@ to 30, and its work comes as issues of the kind `engine`.
 
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
-- lettering (`96-lettering`; #828) and stereo (`97-stereo`; #829);
+- stereo (`97-stereo`; #829);
 - what a `Moved` or a `Keep` tells a swap (`69-swap`, SWAP-35 to SWAP-52, SWAP-56, SWAP-67; #827).
 
 It checks a program, gives the findings, and computes `main` for each tick (`20-expressions`, "Der
@@ -215,7 +215,7 @@ the model`, #876). A reader may name another picture behind `:init`, of any size
 be as large as `:size` says, the sizes count as unknown. A picture takes the room of its numbers, one of 1920 × 1080 a
 sixth of all that a run keeps, and it waits for every island. So one of this size may come for each tick of `main` where
 no island is slower; in `play` a second one for the same tick of `show` and a larger one do not come in (`more messages
-than the engine keeps`), until the engine opens a camera itself (#883).
+than the engine keeps`), and neither does one of a camera that the engine has opened, whose texels weigh the same.
 
 **Cues.** `Presets`, `Cues` and `Bindings` (`99-cues`) belong to `show`, like the Controls that they move
 (`src/desk.rs`): a cue moves faders as a hand does, and the last one to move a fader wins (CUE-23, CUE-32). What
@@ -228,7 +228,8 @@ CUE-30). The values in cues and presets are computed outside a tick (CUE-12), ea
 engine stops with the model (NR-238). `Panic` changes nothing of
 what is computed: the tick only says that it is on (`Tick::is_dark`), and whoever shows its picture shows black, and
 every voice at an output for sound goes on without being heard (CUE-49, CUE-50). At an `Output` with a `:role`, which
-would stay bright, the engine stops (`library`). It hears no controls of MIDI by itself yet (#883).
+would stay bright, the engine stops (`library`). A control of MIDI that a `Bind` names comes in as a line so far: the
+engine opens no device for it yet.
 
 **Files.** `Image`, `Images`, `Video`, `Sound` and `File` are devices whose hidden output is what stands in the
 file (`src/medium.rs`, `src/scope/file.rs`): it comes in at `show` like a message, so a recording holds it
@@ -306,6 +307,15 @@ the way, such as the vertices of all instances and the points of all strokes, as
 so one that is too much stops at one of these two limits, with about a million points of strokes in one
 drawing. There is no window and no pen; what a program draws comes out as a value or as a picture in a file,
 below.
+
+**Text in a picture.** `layout` sets a text (`96-lettering`): it cuts it into signs as Unicode does, ends its lines
+at `:width`, orders the signs of each line from left to right (LETTER-25), and gives each its box, with every place
+rounded once from what is exact (LETTER-63). `draw-text`, `text` and `hud` draw such boxes like `draw`, each text in a
+plane of the world of its own, seen by the camera, and a probe that several signs of one text cover mixes once
+(LETTER-38). A `Layout` is a value like others: lists, records, cells and ports hold it, and it is the same as another
+where its bits are (STATE-06). How wide a sign is and what one sees of it only the font says (LETTER-19, LETTER-24), and
+the engine has no real one yet: it sets every text with that of the model, whose signs are filled boxes. A `Font` it
+reads as far as to say whether it is there and whether it is one (LETTER-03), and no text looks different with it.
 
 **Animations.** `anim`, `anim-at` and `fit-anim` (`81-animation`) are curves over the time: a key is mixed from
 four like a vertex, and only how far a time lies between two keys comes from the whole numbers of the times,
@@ -541,8 +551,7 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 - `value of a broken operator` (#435): a Control whose numbers call an operator that has a finding, or in
   which something stands that no rule explains; the model computes it all the same;
 - `island-rasters` (#773): a size at the head of an island, in which the model finds errors though it stops there;
-- `lettering` (#828), and `stereo` and `sound-types` (#829): the names of `96-lettering`, a `Stereo` and what else
-  `97-stereo` brings;
+- `stereo` and `sound-types` (#829): a `Stereo` and what else `97-stereo` brings;
 - `hint for a swap` (#827): what a `Moved` or a `Keep` tells a swap (SWAP-35 to SWAP-52, SWAP-56, SWAP-67);
 - `a hold-when at a swap` (#827): a swap that puts one `hold-when` or `try` with `:hold` around another, or takes it
   away (SWAP-53);
@@ -763,7 +772,12 @@ src/wall.rs           what the output for a picture shows, with what it falls ba
 src/mode.rs           the mode in which a program performs
 src/network.rs        the devices that a program opens on the network and at a serial port while it plays
 src/serial/           a serial port: lines of text come in and go out; how each system opens one
+src/beside.rs         the devices of one kind that are open beside a program, and when each is tried again
+src/midi.rs           what is played on a `MidiIn`, and what a `MidiOut` plays
+src/camera.rs         the pictures of a `Camera`
+src/inlet.rs          what happens at a window waits here for the program that performs
 src/keys.rs           what a `Keyboard` hears of the keys of a window
+src/touch.rs          what a `Touch` hears of the fingers on its picture
 src/nodes.rs          who in the network answers that it takes light as Art-Net
 src/effect.rs, src/time.rs, src/identity.rs
                       what the three folders share of effects, of times and of ids and `random`
@@ -799,7 +813,7 @@ conformance/          the comparison with the model, on whole and on broken prog
                       reasons to stop
 gpu/                  the part that computes on the GPU, a workspace of its own (ADR-0117)
 window/               the part that opens a window, a workspace of its own too (ADR-0154)
-media/                the part that reads pictures, films and sounds and plays sound, a workspace of its own as
+media/                the part that reads pictures, films, sounds and fonts and plays sound, a workspace of its own as
                       well (ADR-0160); only these three have crates from outside
 deny.toml             the licences those crates may carry (ADR-0083)
 ```
@@ -839,6 +853,7 @@ which matches the head or the role of a node and calls into the file of its part
 | interfaces, instances, `derive` | `interface.rs` | `interface.rs` | |
 | rasters, and what is lifted over them | `raster.rs`, `texel.rs` | `raster.rs`, `texels.rs`, `sizes.rs` | `raster.rs`, `lifted.rs`, `reading.rs` |
 | `camera`, `curve`, `mesh`, `fit-curve`, `draw`, `draw-strokes` | `draw.rs` | `draw.rs` | `draw.rs` and the files below |
+| `layout`, `draw-text`, `text`, `hud`, `:font` | `lettering.rs`, `draw.rs` | `lettering.rs`, `draw.rs` | `lettering.rs`, `draw.rs`, `texts.rs` |
 | `anim`, `anim-at`, `fit-anim` | `draw.rs` | `draw.rs` | `vertex.rs`, `animation.rs` |
 | `readback` | `state.rs` | `raster.rs` | `readback.rs` |
 | what computes on the GPU | `gpu.rs` | `places.rs`, `gpu.rs` | `kernel.rs` and the files below |
@@ -872,8 +887,10 @@ Beside them:
   `called.rs` what the body of an `every-when` calls, with `handed.rs` for how the model reads that, in
   `fleeting.rs` what of the state on the GPU may be lost, in `content.rs` where it goes by its content, and in
   `readbacks.rs` what a `readback` waits for.
-- `compute/vertex.rs` makes numbers of vertices, `compute/triangles.rs` and `compute/strokes.rs` what
-  `src/draw/` covers of them, and `compute/target.rs` holds the raster that is painted.
+- `compute/vertex.rs` makes numbers of vertices, `compute/triangles.rs`, `compute/strokes.rs` and `compute/texts.rs`
+  what `src/draw/` covers of them, and `compute/target.rs` holds the raster that is painted.
+- `src/lettering.rs` sets a text without knowing of anything else, with `src/lettering/order.rs` for the order of its
+  signs from left to right.
 - `compute/kernel.rs` builds kernels, with loops and lists in `compute/loops.rs`, what comes from outside in
   `compute/outside.rs`, the elements of a pool and their state in `compute/pooled.rs` and what all texels share
   in `compute/same.rs`, and what orders records and enums in `compute/ordered.rs`; `compute/held.rs` says what a
@@ -1126,13 +1143,34 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
 - What a `Pen` does the engine does not see; it comes in as lines.
 - A `Keyboard` is there where the program performs in a window, such as that of [`window/`](window/README.md): whoever has
   one says what happens to its keys (`src/keys.rs`). A command has none.
-- An `AudioIn` is there where the command knows the devices for sound of the computer, as `fugator-media` does (see
-  "Pictures, films and sound").
-- A `Gpio` the engine does not open itself (#802), nor the sensor of a `Tracker` (TRACK-03 to TRACK-06), a `MidiIn`, a
-  `Touch` or a `Camera` (#883). So each is gone in the beginning, as is a `Keyboard` without a window or an `AudioIn` at
-  a command that knows no sound, and the command says so. The line `knopf :back` says that it is there, and then lines
-  say what it delivers, such as `knopf pressed` or `tasten notes (NoteOn 60 0.5)`. What a program gives to a `MidiOut`
-  goes nowhere as yet (#883).
+- A `Touch` is there in a window, too (`src/touch.rs`). Each finger on the picture of the program has an `id` that no
+  other one gets as long as the version performs, and where it is counts in the world of the camera without options
+  (DEVICE-33): the middle of the picture is (0, 0), and its height goes from -1 to 1. With `:output` only the picture of
+  that output counts, without it whichever the window shows. Which one that is where there are several, and what a name
+  means that no output has, no rule says (#912).
+- An `AudioIn`, a `MidiIn`, a `MidiOut` and a `Camera` are there where the command knows the devices of the computer, as
+  `fugator-media` does (see "Pictures, films and sound"). One that is not there, or goes, is gone for the program, and
+  every second the engine looks for it, or every half minute where it did not answer at all.
+- **MIDI** (`src/midi.rs`). A `MidiIn` without `:device` hears every instrument (DEVICE-26), one with it those of this
+  name, and with `:channel`, from 1 to 16, only what comes on it. Of what they send notes and controls count. When an
+  instrument is pulled out, the notes that were held on it end, and all of them do so when the `MidiIn` closes
+  (DEVICE-42). A note that is held on two instruments begins twice and ends twice (#912).
+
+  A `MidiOut` sends after the tick of `show` with which the program does. A `NoteOn` of strength 0 goes out with the
+  smallest strength of MIDI, as one of 0 would be an end (DEVICE-93), and what has a number that MIDI does not have
+  goes nowhere (MIDI-01).
+  Every note that began there ends once an island that sends to the device has not come to a tick for a second, or has
+  lacked a value for it so long (FALLBACK-13), and when the program ends or no longer has the device; a program that the
+  system breaks off leaves its notes.
+- **A camera** (`src/camera.rs`). Of what it has delivered since the last tick of `show` the newest picture counts, laid on
+  a raster of `:size` that it fills (DEVICE-36). A recording does not hold these pictures: where one came in stands the
+  line `kamera image (generate (pixels 640 480) (fn [p] (rgba 0.0 0.0 0.0 0.0)))`, a transparent one of the same size. So
+  `run` gives each tick with the same `ready?`, but not what a program computes from the picture (#912). Where a
+  program gives `generate`, `pixels` or `rgba` a meaning of its own, no line can stand there, and no picture comes in.
+- A `Gpio` the engine does not open itself (#802), nor the sensor of a `Tracker` (TRACK-03 to TRACK-06). So each is gone
+  in the beginning, as is a `Keyboard` or a `Touch` without a window or an instrument at a command that knows none, and
+  the command says so. The line `knopf :back` says that it is there, and then lines say what it delivers, such as
+  `knopf pressed` or `tasten notes (NoteOn 60 0.5)`.
 - `run` opens nothing. What `main` gives a lamp stands among the effects of its ticks, as in the model; what
   another island gives one `run` does not say.
 
@@ -1188,7 +1226,8 @@ The paths of a program count from the folder in which its file lies (FILE-74):
 
 `fugator` itself reads no picture, no film and no sound: `play` says so of each source, and the program goes on as
 without the file. `fugator-media`, built in [media/](media/README.md), takes the same commands and reads them,
-plays what the program gives to an `AudioOut` and hears what an `AudioIn` does. What the engine does with them is the same for whoever reads them:
+plays what the program gives to an `AudioOut`, hears what an `AudioIn` does, and opens the instruments for MIDI and the
+cameras. What the engine does with them is the same for whoever reads them:
 
 - `Image`, `Images`, `Video` and `Sound` are read before the first tick, those with `:preload :on-use` or `:on-cue`
   as soon as the program reads them (FILE-40), and again when they change, like a `File` above. A line of a script
@@ -1226,7 +1265,7 @@ plays what the program gives to an `AudioOut` and hears what an `AudioIn` does. 
   again. The recording holds each `level`, 120 lines in a second (ZS-10). The output
   `audio` is for an island in the clock of samples (DEVICE-21) and silent as yet.
 - `play` says of each source whether it is open, how large and how long it is, or why it cannot be read, and of
-  each output for sound and each microphone, which device it is and how it goes.
+  each output for sound, microphone, instrument and camera, which device it is and how it goes.
 
 #### In which mode
 
@@ -1250,7 +1289,6 @@ plays what the program gives to an `AudioOut` and hears what an `AudioIn` does. 
 
 A lamp follows its `:fallback` in every mode (FALLBACK-10). Of what else hangs on a mode, one thing is not there yet: a
 lost GPU is opened again (GPU-87), where the engine stops now in every mode.
-That a note ends when nothing comes any more (FALLBACK-13) comes once the engine opens a `MidiOut` itself (#883).
 
 #### Changing it while it plays
 

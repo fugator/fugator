@@ -239,6 +239,8 @@ pub enum Head {
     Compose,
     /// `invert`
     Invert,
+    /// `extent`
+    Extent,
     /// `project`
     Project {
         /// Whether a `:camera` follows the point and the pose.
@@ -254,7 +256,7 @@ pub enum Head {
     GradientMap,
 }
 
-/// A record that the library brings (POSE-02, POSE-05, POSE-14).
+/// A record that the library brings (POSE-02, POSE-05, POSE-14, LETTER-32).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Spatial {
     /// A turn.
@@ -263,11 +265,14 @@ pub(crate) enum Spatial {
     Pose,
     /// Where the ray of `project` meets a plane.
     Hit,
+    /// What `draw-text` draws where a `Layout` stands for a collection; no program can write its name.
+    Text,
 }
 
 impl Spatial {
     /// All of them, in the order of their numbers.
-    pub(crate) const ALL: [Spatial; 3] = [Spatial::Quat, Spatial::Pose, Spatial::Hit];
+    pub(crate) const ALL: [Spatial; 4] =
+        [Spatial::Quat, Spatial::Pose, Spatial::Hit, Spatial::Text];
 
     /// The one of this name.
     pub(crate) fn named(name: &str) -> Option<Spatial> {
@@ -279,6 +284,7 @@ impl Spatial {
             Spatial::Quat => "Quat",
             Spatial::Pose => "Pose",
             Spatial::Hit => "Hit",
+            Spatial::Text => "OneText{}",
         }
     }
 
@@ -288,6 +294,7 @@ impl Spatial {
             Spatial::Quat => &["w", "x", "y", "z"],
             Spatial::Pose => &["pos", "rot", "scale"],
             Spatial::Hit => &["pos", "scale"],
+            Spatial::Text => &["text"],
         };
         Rc::new(Names {
             name: self.name().to_string(),
@@ -394,6 +401,7 @@ impl Head {
             "place" => Head::Place,
             "compose" => Head::Compose,
             "invert" => Head::Invert,
+            "extent" => Head::Extent,
             _ => return None,
         })
     }
@@ -446,6 +454,7 @@ impl Head {
             | Head::UnitCircle
             | Head::AngleOf
             | Head::Invert
+            | Head::Extent
             | Head::IsNan
             | Head::IsFinite
             | Head::Luma => count == 1,
@@ -510,6 +519,7 @@ impl Head {
                     | Head::Rgb
                     | Head::Rgba
                     | Head::Over
+                    | Head::Extent
             )
     }
 }

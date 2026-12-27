@@ -21,8 +21,10 @@ extern crate self as fugator;
 
 mod arithmetic;
 mod audio;
+mod beside;
 mod block;
 mod calls;
+mod camera;
 mod carried;
 mod check;
 mod civil;
@@ -47,12 +49,14 @@ pub mod graph;
 mod half;
 mod hints;
 mod identity;
+mod inlet;
 mod island;
 pub mod json;
 pub mod kernel;
 pub mod keys;
 mod late;
 pub mod leaf;
+pub mod lettering;
 mod level;
 mod library;
 mod light;
@@ -64,6 +68,7 @@ mod meant;
 pub mod media;
 pub mod medium;
 mod message;
+mod midi;
 pub mod mode;
 mod module;
 pub mod movable;
@@ -94,6 +99,7 @@ mod stored;
 mod text;
 mod time;
 mod timeline;
+pub mod touch;
 pub mod unfinished;
 mod unicode;
 pub mod wall;
@@ -114,6 +120,7 @@ use block::Versions;
 use civil::Setting;
 use column::Names;
 use kernel::{Blocks, By};
+use lettering::Layout;
 use medium::Medium;
 use native::DEFNATIVE;
 use port::{Position, Post};
@@ -325,6 +332,8 @@ pub enum Value {
     Anim(Vec<Value>),
     /// Sound that is played as a whole (FILE-19): the voices that sound together, none for silence.
     Audio(Vec<Voice>),
+    /// A text that is set (LETTER-08).
+    Layout(Layout),
     /// A message to a `Folder` (FILE-88).
     ToWrite {
         /// The name of the file.
