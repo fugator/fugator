@@ -311,6 +311,14 @@ Steht der Aufruf des Operators im GPU-Körper, zählen nur die Typen dieses Aufr
   (generate (rel 1.0) (fn [p] (if (gleich 1) 1.0 2.0))))
 ```
 
+Ebenso, wenn sein bloßer Name der Delegate ist:
+
+```fuga clean value=2x1[1.0;1.0] size=2x1
+(defop eins [(x t)] -> Float (let [y x] 1.0))
+(let [k (eins "a")]
+  (generate (rel 1.0) eins))
+```
+
 Ruft er sich selbst mit einem anderen Typ, zählen auch die Typen dieses Aufrufs:
 
 ```fuga finding=E-GPU-04@2 size=2x1

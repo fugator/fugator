@@ -98,6 +98,14 @@ Steht die Zelle in einem Operator, den der Körper aufruft, steht der Fehler am 
   (for-each [p ps] (hell-seit p)))
 ```
 
+Die Zelle für einen Parameter gehört zum Körper seines Operators, also ist es auch hier der Fehler:
+
+```fuga finding=E-TYP-09@3
+(defop vorher [(d Duration)] -> Float (seconds (prev d (seconds 0))))
+(for-each [p (pool Float :capacity 2)]
+  (vorher tick-dt))
+```
+
 ## Modell
 
 ```python
@@ -120,7 +128,7 @@ def timed_on_the_gpu(facts):
         if any(typ == time or carries(typ, time, t) for time in (DURATION, SHOW_TIME)):
             found.append((node, head, place))
     for node, head, place in found:
-        for line in reported(node, [body for body in gpu_bodies(facts) if lies_in(place, body[0])]):
+        for line in reported(node, [body for body in gpu_bodies(facts) if binds_in(place, body[0], facts)]):
             lines.setdefault(line, f'{head} hält eine Zeit in einem GPU-Körper; dort zählt ein Float mit (seconds tick-dt)')
     for line, text in sorted(lines.items()):
         if ('E-TYP-09', line) not in t.found:

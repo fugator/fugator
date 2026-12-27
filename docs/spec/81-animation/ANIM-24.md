@@ -41,6 +41,16 @@ Ebenso hinter `Some`:
 (let [w (Wind :a (None))] (generate (rel 1.0) (fn [p] (if (is w.a None) p.uv.x 0.0))))
 ```
 
+Reicht der GPU-Körper sie an einen Operator, steht der Fehler einmal da, wo er sie einfängt:
+
+```fuga finding=E-GPU-04@5 size=2x1
+(defrecord Schwung (t Duration) (winkel Float))
+(defop halb [(a (Anim Schwung)) (x Float)] -> Float (let [b a] (* 0.5 x)))
+(let [wind (anim (list (Schwung :t (seconds 0) :winkel 0.1)))]
+  (generate (rel 1.0) (fn [p] (halb
+    wind p.uv.x))))
+```
+
 Ein Feld fester Größe daneben liest der GPU-Körper ([[GPU-28]]); was eine Animation gibt, rechnet ein Programm vorher auf der CPU, wie SZ-17 die Pose jedes Strichs ([[POSE-23]]):
 
 ```fuga clean value=2x1[1.25;1.75] size=2x1
@@ -62,7 +72,7 @@ def anim_on_the_gpu(facts):
         typ = seen(t.types.get(use.path, ANY), t)
         if use.binding is not None and not is_field_path(node_at(facts, use.path)) and isinstance(typ, Con) and typ.name == ANIM:
             captured |= {use.line if line is None else line for place, line in bodies
-                         if lies_in(use.path, place) and not lies_in(use.binding.place, place)}
+                         if lies_in(use.path, place) and not binds_in(use.binding.place, place, facts)}
     for path, typ in t.types.items():
         node = node_at(facts, path)
         if is_field_path(node) and unfixed(typ, t, kinds=(ANIM,)) is not None:

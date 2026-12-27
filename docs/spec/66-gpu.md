@@ -595,7 +595,13 @@ def bodies_per_element(nodes, facts, also=(), beside=None):
         there = [worth for place, worth in bodies_computed(facts) if lies_in(node.path, place)]
         begun = [(*body, function[2]) for worth in there for function in functions_from(node.path, worth, facts) for body in bodies_of(function, facts)]
         found += begun or [(node.path, worth, None) for worth in there]
-    return [(place, line) for place, worth, line in bodies_reached(list(dict.fromkeys(found)), facts, beside)]
+    return [(place, line) for place, worth, line in bodies_reached([entry for entry in dict.fromkeys(found) if entry[0][:-1] != beside], facts, beside)]
+
+
+def binds_in(place, body, facts):
+    """Does what stands at this place, which binds a name or holds a state, belong to this body: in it, or as the function
+    whose body it is, for its parameters?"""
+    return lies_in(place, body) or place == body[:-1] and any(form.path == place for form in functions(facts))
 
 
 def calls_of(facts, wanted):

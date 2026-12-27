@@ -6,7 +6,7 @@ status: decided
 source: "NF Schritt 1 Nr. 8"
 decisions:
   - "[[ADR-0058]]"
-implementation: "list_on_the_gpu in [[GPU-41]] für Listen, captured_curve hier für Kurven; called_from in [[66-gpu]] folgt einem fn, dessen Namen ein let bindet."
+implementation: "list_on_the_gpu in [[GPU-41]] für Listen, captured_curve hier für Kurven; functions_from in [[66-gpu]] folgt einem fn, dessen Namen ein let bindet oder ein Aufruf übergibt."
 ---
 # GPU-24 Was nicht lesbar ist, ist auch eingefangen ein Fehler
 
@@ -50,6 +50,15 @@ Ein Mesh ist Geometrie wie eine Kurve ([[DRAW-16]], [[ADR-0094]]); fängt der Sl
   (draw m :fragment (fn [f i] (let [g m] (rgb 1.0 1.0 1.0)))))
 ```
 
+Reicht der Delegate eine Kurve an einen Operator, fängt er sie ein; der Parameter des Operators fängt nichts ein, und der Fehler steht einmal da:
+
+```fuga finding=E-GPU-03@4 size=2x1
+(defop halb [(c (Curve Vec2)) (x Float)] -> Float (let [d c] (* 0.5 x)))
+(let [k (curve [(vec2 1.0 2.0)])]
+  (generate (rel 1.0) (fn [p] (halb
+    k p.uv.x))))
+```
+
 Auch neben einem GPU-Körper, der sie nicht einfängt:
 
 ```fuga clean value=2x1[0.25;0.75] size=2x1
@@ -70,7 +79,7 @@ def captured_curve(facts):
         typ = seen(t.types.get(use.path, ANY), t)
         if use.binding is not None and not is_field_path(node_at(facts, use.path)) and isinstance(typ, Con) and typ.name in ('Curve', 'Mesh', 'Layout'):
             lines |= {use.line if line is None else line for place, line in gpu_bodies(facts)
-                      if lies_in(use.path, place) and not lies_in(use.binding.place, place)}
+                      if lies_in(use.path, place) and not binds_in(use.binding.place, place, facts)}
     for line in sorted(lines):
         yield Finding('E-GPU-03', line, 'Geometrie im GPU-Körper, auch eingefangen; der Ausweg sind die Slots von draw')
 ```

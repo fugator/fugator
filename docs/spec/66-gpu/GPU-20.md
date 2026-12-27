@@ -160,6 +160,62 @@ Und in einem Slot von `draw`:
   (h (fn [x] _)))
 ```
 
+Ein Slot, den die CPU rechnet, gehört nicht zum Kernel. Hier erreicht `:order` sein Loch nicht ([[HOLE-01]]):
+
+```fuga clean value=2x1[2.0;2.0] size=2x1 unfinished=2
+(draw (mesh [(vec2 -2.0 1.0) (vec2 6.0 1.0) (vec2 -2.0 -7.0)])
+  :instances [1.0 2.0] :order (fn [i] (if (< i 5.0) i _)) :fragment (fn [f i] i))
+```
+
+Heißt im Kernel etwas anderes so wie eine Funktion mit einem Loch, die außerhalb steht, hat er seinen Wert:
+
+```fuga clean value=gpu<1.0|1.0> unfinished=1
+(let [f (fn [x] _)]
+  (for-each [x (pool Float :capacity 2 :init (fn [i] 1.0))]
+    (let [f (fn [y] y)] (f x))))
+```
+
+Eine Angabe mit einem Loch, die der Aufruf ersetzt, rechnet niemand:
+
+```fuga clean value=2x1[1.25;1.75] size=2x1 unfinished=1
+(defop plus [(x Float) :k (k Float :default _)] -> Float (+ x k))
+(let [bild (fn [f] (generate (rel 1.0) (fn [p] (f p.uv.x))))]
+  (bild (fn [x] (plus x :k 1.0))))
+```
+
+Und was der Delegate schon gerechnet einfängt, rechnete eine Funktion mit einem Loch auf der CPU, ohne es zu erreichen:
+
+```fuga clean value=2x1[1.0;1.0] size=2x1 unfinished=2
+(generate (rel 1.0)
+  (let [h (fn [x] (if (< x 5.0) x _)) k (h 1.0)] (fn [p] k)))
+```
+
+In einem Operator mit Typvariablen zählt die Instanz, die sein Aufruf nimmt. Nehmen zwei Aufrufe verschiedene und hat nur eine ein Loch, hält das Modell an (Kasten `signatures` in [[59-interfaces]]):
+
+```fuga clean value=2x1[2.0;2.0] size=2x1 unfinished=3
+(definterface Mt [t] (mt [(x t)] -> Float))
+(instance Mt Float (mt [x] x))
+(instance Mt Int (mt [x] (if (< x 5) 1.0 _)))
+(defop bild [(x t)] -> (Texture Float) :where [(Mt t)] (generate (rel 1.0) (fn [p] (mt x))))
+(bild 2.0)
+```
+
+```fuga clean value=_ size=2x1 unfinished=3
+(definterface Mt [t] (mt [(x t)] -> Float))
+(instance Mt Float (mt [x] x))
+(instance Mt Int (mt [x] (if (< x 5) 1.0 _)))
+(defop bild [(x t)] -> (Texture Float) :where [(Mt t)] (generate (rel 1.0) (fn [p] (mt x))))
+(bild 1)
+```
+
+```fuga clean open=signatures size=2x1 unfinished=3
+(definterface Mt [t] (mt [(x t)] -> Float))
+(instance Mt Float (mt [x] x))
+(instance Mt Int (mt [x] (if (< x 5) 1.0 _)))
+(defop bild [(x t)] -> (Texture Float) :where [(Mt t)] (generate (rel 1.0) (fn [p] (mt x))))
+(let [a (bild 2.0)] (bild 1))
+```
+
 ## Modell
 
 ```python
@@ -169,27 +225,39 @@ KERNEL = 'kernel'         # the run's types name each call with a GPU body in wh
 @functools.lru_cache(maxsize=32)
 def unfinished_kernels(trees):
     """For the run: the calls with a GPU body, or one it reaches, in which a hole stands or a case is missing; such functions
-    too, for one of them may come to a GPU body as a value; and of a body that is no fn which functions it reads from outside."""
+    too, for one of them may come to a GPU body as a value; and of a body that is no fn which functions it reads from outside.
+    Where only some of the calls of a generic defop lead to a hole, nobody knows which one it is."""
     facts = typing(facts_of(trees)).facts                # the typing notes the cases that are missing
     holes = [node.path for node in facts.notes.get('holes', [])] + list(facts.notes.get('missing-cases', {}))
-    behind = [(node, behind_names(node, facts)) for hook in GPU_BODIES for node in hook(facts)]
-    kernels = [(node.path[:-1], fn.path) for node, fn in behind]
-    kernels += [(call.path, form.path) for call, head in facts.notes.get('calls', []) if lifts(call.path, facts) for form in one_way(head, facts)]
-    kernels += [(use.path[:-1], form.path) for use in mixes(facts) for form in one_way(use, facts, True)]
-
-    def reached(place):
-        found = [place]
-        for at in found:                                 # it grows while it is read
-            found += [body for body, line in called_from(at, facts) if body not in found]
-        return found
-    forms = [form for form, _ in (*facts.notes.get('fns', []), *facts.notes.get('defops', []))]
-    forms += [m for node in facts.notes.get('instance-forms', []) for m in node.items[3:]]
-    t, reads = facts.notes['typing'], {}
+    if not holes:
+        return {}
+    found = {}
+    for place, there, bodies in computing(facts):
+        types = {frozenset(pair for pair in worth if isinstance(pair[0], str)) for around, worth in bodies_computed(facts) if lies_in(there, around)}      # which functions come, their values say
+        met = {any(lies_in(hole, at) for at, worth, line in bodies_reached([(*body, None) for body in bodies(worth)], facts) for hole in holes)
+               for worth in types - {frozenset()} or {frozenset()}}
+        if True in met:
+            found[KERNEL, place] = len(met) == 1
+    t, elements = facts.notes['typing'], [node.path for hook in GPU_BODIES for node in hook(facts)]
     for u in facts.uses:
-        for call, body in kernels:
-            if lies_in(body, call) and lies_in(u.path, body) and is_function(resolved(t.own.get(u.binding, ANY))):
-                reads.setdefault((CAPTURED, call), []).append(u.name)
-    return {(KERNEL, call): True for call, body in [*kernels, *((form.path, form.path) for form in forms)] if any(lies_in(hole, at) for at in reached(body) for hole in holes)} | reads
+        for body in elements:
+            if lies_in(u.path, body) and u.binding is not None and not lies_in(u.binding.place, body) and is_function(resolved(t.own.get(u.binding, ANY))):
+                found.setdefault((CAPTURED, body[:-1]), []).append(u.name)
+    return found
+
+
+def computing(facts):
+    """Each call with a GPU body and each function: its place, a place in what it computes, and a function that gives the
+    bodies it computes where the names are worth that."""
+    for node in [node for hook in GPU_BODIES for node in hook(facts)]:
+        yield node.path[:-1], node.path, lambda worth: [body for f in functions_from(node.path, worth, facts) for body in bodies_of(f, facts)] or [(node.path, worth)]
+    for call, head in facts.notes.get('calls', []):
+        if lifts(call.path, facts):
+            yield call.path, call.path, lambda worth: [body for f in functions_from(head.path, worth, facts) for body in bodies_of(f, facts, call)]
+    for use in mixes(facts):
+        yield use.path[:-1], use.path, lambda worth: [body for form in ways_led(use, worth, facts, True) for body in bodies_of((form.path, frozenset(), None), facts)]
+    for form in functions(facts):
+        yield form.path, form.items[-1].path, lambda worth: bodies_of((form.path, worth, None), facts)
 
 
 TYPED.append(unfinished_kernels)
@@ -197,8 +265,16 @@ TYPED.append(unfinished_kernels)
 
 def whole_kernel(call, run, *given):
     """A call with such a GPU body has no value, whatever its other arguments are; nor one that such a function comes to."""
-    if run.types.get((KERNEL, written(call.path))) or any(unfinished(value, run) for value in given):
+    if unfinished_there(call, run) or any(unfinished(value, run) for value in given):
         raise Missing(HOLE)
+
+
+def unfinished_there(node, run):
+    """Does a hole stand in what this call or this function computes?"""
+    met = run.types.get((KERNEL, written(node.path)))
+    if met is False:
+        not_modelled('signatures', f'welche Instanz der GPU-Körper in Zeile {node.line} nimmt')
+    return met is not None
 
 
 def unfinished(value, run):
@@ -209,12 +285,13 @@ def unfinished(value, run):
     if form is None:                                     # no function, or one of the library
         return False
     place = written(form.path)
-    return (KERNEL, place) in run.types or any(unfinished(read, run) for read in read_there(place, value.env, run))
+    return unfinished_there(form, run) or any(unfinished(read, run) for read in read_there(place, value.env, run))
 
 
 def read_there(place, env, run):
-    """The values of the names that what stands at this place reads from outside."""
-    return [env.values[name] for name in run.types.get((CAPTURED, place), ()) if name in env.values]
+    """The values of the names that what stands at this place reads from outside, but for the operators: what these compute
+    says the text."""
+    return [env.values[name] for name in run.types.get((CAPTURED, place), ()) if not isinstance(env.values.get(name), (Operator, type(None)))]
 
 
 def as_one_kernel(original):
