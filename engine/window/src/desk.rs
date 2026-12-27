@@ -97,7 +97,7 @@ struct Fader {
     control: Control,
     /// Where the engine last took it to; none where nothing has moved it, so that it stands on its `:default`.
     taken: Option<Value>,
-    /// The same in words for a Control that has neither a slider nor a box nor choices.
+    /// The same in words for a Control that has neither a slider nor a box.
     words: Option<String>,
     /// What is typed at a Control that has neither a slider nor a box nor choices: an expression of Fuga.
     typed: String,
@@ -137,15 +137,35 @@ impl Fader {
         let Some(value) = line.strip_prefix(&self.control.name) else {
             return;
         };
-        let has_a_slider_or_a_box = matches!(
-            self.control.default,
-            Some(Value::Float(_) | Value::Int(_) | Value::Bool(_))
-        );
-        if let Some(value) = self.moved(line) {
-            self.taken = Some(value);
-        } else if value.starts_with(' ') && !has_a_slider_or_a_box {
+        let moved = self.moved(line);
+        if value.starts_with(' ') && !self.has_a_slider_or_a_box() {
             self.words = Some(value.trim().to_string());
         }
+        self.taken = moved.or(self.taken.take());
+    }
+
+    fn has_a_slider_or_a_box(&self) -> bool {
+        matches!(
+            self.control.default,
+            Some(Value::Float(_) | Value::Int(_) | Value::Bool(_))
+        )
+    }
+
+    /// The same fader in another version, which can have its Control in another way: with choices where one has typed, or
+    /// the other way round.
+    fn goes_on(self, control: Control) -> Fader {
+        let mut fader = Fader { control, ..self };
+        if fader.has_a_slider_or_a_box() {
+            fader.words = None;
+        } else if !fader.control.choices.is_empty() {
+            let line = fader.words.as_ref();
+            let line = line.map(|words| format!("{} {words}", fader.control.name));
+            fader.taken = line.and_then(|line| fader.moved(&line));
+            if fader.taken.is_none() {
+                fader.words = None;
+            }
+        }
+        fader
     }
 
     /// Shows the fader where it stands, and gives the line where someone moves it.
@@ -423,7 +443,7 @@ impl Desk {
         let faders = movable.controls.into_iter().map(|control| {
             let stood = before.iter().position(|of| of.control.name == control.name);
             match stood.map(|k| before.swap_remove(k)) {
-                Some(stood) => Fader { control, ..stood },
+                Some(stood) => stood.goes_on(control),
                 None => Fader::of(control),
             }
         });
