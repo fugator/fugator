@@ -55,11 +55,11 @@ jobs:
           echo "Pull request head $(git rev-parse --short HEAD), $BASE now $(git rev-parse --short "origin/$BASE")"
           git -c user.name=engine -c user.email=engine@localhost merge --no-edit "origin/$BASE" ||
             { echo "::error::This branch conflicts with $BASE. Merge $BASE into it."; exit 1; }
-      - name: The library for sound of Linux
+      - name: The library for sound of Linux, and libclang for the cameras
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libasound2-dev
+          sudo apt-get install -y -qq libasound2-dev libclang-dev
       - name: Install the Rust of engine/rust-toolchain.toml
         run: |
           rustup toolchain install

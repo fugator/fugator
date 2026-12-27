@@ -25,7 +25,12 @@ impl Walk<'_, '_, '_> {
         op: Op,
         active: Mask,
     ) -> Result<Column, &'static str> {
-        let instance = at.0;
+        let (instance, id) = at;
+        if self.typed.unread.contains(&id) {
+            // No rule says what comes of two Int, but the one that reads it has no value (TYPE-35).
+            let first = self.computed((instance, nodes[0])).data.clone();
+            return Ok(Column::new(first, active));
+        }
         if let Some(mean) = self.all_mixed(at) {
             return Ok(Column::new(mean, active));
         }

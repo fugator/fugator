@@ -124,6 +124,12 @@ impl Scoped {
     /// The `fn` or the bare name of an operator for which the name of this use stands (FN-05), also through further
     /// names and through what stands last in a `let` or a `do`.
     pub(crate) fn function_behind(&self, tree: &Tree<'_>, used: usize) -> Option<usize> {
+        let place = self.place_behind(tree, used)?;
+        matches!(self.roles[place], Role::Fn { .. } | Role::Bare { .. }).then_some(place)
+    }
+
+    /// The place behind a name that a `let` binds, also where it binds one name to another: the last that is no name.
+    pub(crate) fn place_behind(&self, tree: &Tree<'_>, used: usize) -> Option<usize> {
         let mut seen = HashSet::new();
         let mut binding = self.uses[used].binding;
         while seen.insert(binding) {
@@ -136,11 +142,10 @@ impl Scoped {
                 place = *tree.children(place).last().expect("the head");
             }
             match self.roles[place] {
-                Role::Fn { .. } | Role::Bare { .. } => return Some(place),
                 Role::Name(used) if leaf::kind(tree.leaf(place)?) == Kind::Name => {
                     binding = self.uses[used].binding;
                 }
-                _ => return None,
+                _ => return Some(place),
             }
         }
         None

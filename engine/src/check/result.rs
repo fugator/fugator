@@ -77,6 +77,20 @@ fn first(tree: &Tree<'_>, scoped: &Scoped) -> First {
     }
 }
 
+/// The same type, with [`Declared::Untyped`] for each number in it that can be mixed: a hole left its type open.
+fn without_open_numbers(of: &Declared) -> Declared {
+    match of {
+        Declared::Int => Declared::Untyped,
+        Declared::Pair(parts) => {
+            Declared::Pair(Rc::new([0, 1].map(|k| without_open_numbers(&parts[k]))))
+        }
+        Declared::Raster(dimensions, texel) => {
+            Declared::Raster(*dimensions, Rc::new(without_open_numbers(texel)))
+        }
+        _ => of.clone(),
+    }
+}
+
 /// Checks the definitions that a Control uses together with it, but not its numbers.
 pub(super) fn alone(tree: &Tree<'_>, modules: &Modules, scoped: Scoped) -> (Scoped, Checked) {
     with_the_zone(tree, modules, scoped, |scoped| first(tree, scoped).checked)
@@ -407,9 +421,34 @@ impl Checker<'_, '_> {
         let mixed = self.mixed.iter().filter(|&(&node, _)| mixes(node));
         let mixed =
             mixed.filter_map(|(&node, &of)| self.types.written(of).map(|written| (node, written)));
-        mixed
-            .filter(|(_, of)| has_an_own || has_fields(of))
-            .collect()
+        let mixed = mixed.filter(|(_, of)| has_an_own || has_fields(of));
+        let open = self.mixed_beside_a_hole.iter();
+        let open = open.filter(|&(&node, _)| mixes(node) && !self.is_for_nobody(node));
+        let open = open.filter_map(|(&node, &of)| {
+            let written = self.types.written_so_far(of)?;
+            Some((node, without_open_numbers(&written)))
+        });
+        // The later one of two for a place holds.
+        mixed.chain(open).collect()
+    }
+
+    /// Whether nobody asks what this operator gives: one around it has a hole among its arguments, and so no value
+    /// (TYPE-35), and between the two stand only operators.
+    fn is_for_nobody(&self, node: usize) -> bool {
+        let (tree, scoped) = (self.tree, self.scoped);
+        let is_an_operator = |&node: &usize| matches!(scoped.roles[node], Role::Operator(_));
+        let from = Some(node).filter(is_an_operator);
+        let mut up = std::iter::successors(from, |&at| tree.parent(at).filter(is_an_operator));
+        up.any(|at| {
+            let mut args = tree.children(at)[1..].iter();
+            at != node && args.any(|&arg| scoped.is_a_written_hole(tree, arg))
+        })
+    }
+
+    /// The operators that mix a number whose type a hole leaves open, for nobody ([`Typed::unread`]).
+    fn mixed_for_nobody(&self) -> HashSet<usize> {
+        let open = self.mixed_beside_a_hole.keys().copied();
+        open.filter(|&node| self.is_for_nobody(node)).collect()
     }
 
     /// For the last expression of `main`, and for each that is sent, its type if a value on the GPU lies in it.
@@ -644,6 +683,7 @@ impl Checker<'_, '_> {
                 endless: std::mem::take(&mut self.sequences.endless),
                 options: std::mem::take(&mut self.sequences.options),
                 mixed: self.mixed_types(),
+                unread: self.mixed_for_nobody(),
                 units: self.each_of_units(),
                 lifted: self.lifts.clone(),
                 sizing: self

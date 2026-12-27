@@ -84,6 +84,7 @@ mod identity;
 mod instances;
 mod kernel;
 mod lacking;
+mod lettering;
 mod library;
 mod lifted;
 mod lists;
@@ -121,6 +122,7 @@ mod swap;
 mod taken;
 mod target;
 mod text;
+mod texts;
 mod time;
 mod timeline;
 mod trace;
@@ -144,7 +146,7 @@ use crate::port::{Owner, Post, Turn};
 use crate::read::{Item, Tree};
 use crate::reading::Reading;
 use crate::row::Row;
-use crate::scope::{Declared, Dimensions, RASTER_SIGNATURES, Role, Scoped, Target};
+use crate::scope::{Declared, Dimensions, OUTPUT_SIZE, RASTER_SIGNATURES, Role, Scoped, Target};
 use crate::stateful::Stateful;
 use crate::{Effect, Lack, Value};
 use cells::{ElementKey, Key};
@@ -301,6 +303,8 @@ struct Walk<'t, 'a, 'r> {
     /// For a reader what it reads; none where that is its start value.
     read: BTreeMap<Key, Option<Column>>,
     acts: Vec<Act>,
+    /// Where each `send` goes whose value is missing.
+    unsent: Vec<Goal>,
     /// How much is in the values of the effects, written out.
     sent: usize,
     /// How many steps it has made, and how many elements of lists.
@@ -350,8 +354,8 @@ struct Walk<'t, 'a, 'r> {
 }
 
 /// What a tick gives: its value or why it has none, nothing where there is no expression (TICK-04), and its
-/// effects in their order, each with where it goes.
-pub(crate) type Given = (Option<Result<Value, Lack>>, Vec<(Goal, Effect)>);
+/// effects in their order, each with where it goes, and where each `send` would go that has no value to send.
+pub(crate) type Given = (Option<Result<Value, Lack>>, Vec<(Goal, Effect)>, Vec<Goal>);
 
 /// The value of `main` in one tick, that of the last of these expressions, and the effects; or the
 /// reason to stop. An island has effects only: no one reads its value, which may be a function. The program has
@@ -399,8 +403,9 @@ pub(crate) fn tick(
     let value = value.transpose()?;
     let effects = walk.leaving()?;
     walk.pools_stay_on_their_side()?;
+    let unsent = std::mem::take(&mut walk.unsent);
     walk.end()?;
-    Ok((value, effects))
+    Ok((value, effects, unsent))
 }
 
 /// The value of an expression of the top level that reads nothing, has no state and does not act:
@@ -413,7 +418,7 @@ pub(crate) fn alone(
     post: &mut Post,
 ) -> Result<Result<Value, Lack>, &'static str> {
     let (mut cells, mut turn) = (Cells::default(), Turn::of_show(post));
-    let (value, _) = tick(tree, scoped, typed, &[node], &mut cells, &mut turn)?;
+    let (value, ..) = tick(tree, scoped, typed, &[node], &mut cells, &mut turn)?;
     Ok(value.expect("it has one expression"))
 }
 
@@ -501,6 +506,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             drawn: BTreeMap::new(),
             read: BTreeMap::new(),
             acts: Vec::new(),
+            unsent: Vec::new(),
             sent: 0,
             steps: 0,
             elements: 0,
@@ -828,6 +834,10 @@ impl<'t> Walk<'t, '_, '_> {
     /// makes its instance. In each lane once in the tick.
     fn begin(&mut self, at: Key, active: &Mask) -> Result<(), &'static str> {
         let role = &self.scoped.roles[at.1];
+        // It asks for the size of reference before anything else (RASTER-18).
+        if matches!(role, Role::Rel(_)) && self.scoped.size == crate::Size::Unknown {
+            return Err(OUTPUT_SIZE);
+        }
         if asks_once(role) || matches!(role, Role::Literal | Role::Prev { .. }) {
             return Ok(());
         }
@@ -1039,6 +1049,8 @@ impl<'t> Walk<'t, '_, '_> {
                 needs.unwrap_or_else(|| Task::each(instance, [*size, *delegate], active))
             }
             Role::Draw(drawing) => self.needs_of_draw(at, drawing, active),
+            Role::Layout(of) => Task::each(instance, of.parts(), active),
+            Role::Hud { picture, text } => Task::each(instance, [*picture, *text], active),
             Role::Camera(fields) => {
                 Task::each(instance, fields.iter().map(|&(_, value)| value), active)
             }
@@ -1227,6 +1239,8 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Generate { .. } => self.compute_generate(at, active),
             Role::Fill { size, value } => self.compute_fill(instance, [*size, *value], active)?,
             Role::Draw(_) => self.compute_draw(at, active),
+            Role::Layout(of) => self.compute_layout(at, of, active)?,
+            &Role::Hud { picture, text } => self.compute_hud(instance, [picture, text], active)?,
             Role::Camera(fields) => self.compute_camera(instance, fields, active),
             Role::Geometry { of, list } => self.compute_geometry(*of, (instance, *list), active),
             Role::Fit {
@@ -1490,6 +1504,7 @@ fn asks_once(role: &Role) -> bool {
         | Role::Is { .. }
         | Role::Fill { .. }
         | Role::Camera(_)
+        | Role::Layout(_)
         | Role::Geometry { .. }
         | Role::Fit { .. }
         | Role::AnimAt { .. }

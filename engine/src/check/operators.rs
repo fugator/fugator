@@ -9,10 +9,10 @@
 //! of the texel of each argument, and what they give for one texel each is lifted ([`super::texels`]).
 
 use super::types::{
-    ANY, BOOL, DURATION, FLOAT, INT, Left, Name, SHOW_TIME, TIME_OF_DAY, Type, WALL_TIME,
+    ANY, BOOL, DURATION, FLOAT, INT, LAYOUT, Left, Name, SHOW_TIME, TIME_OF_DAY, Type, WALL_TIME,
 };
 use super::waiting::Later;
-use super::{Checker, MISFIT};
+use super::{Checker, Fault, MISFIT};
 use crate::library::{Head, Noise, Spatial, Vector};
 use crate::op::Op;
 use crate::scope::Common;
@@ -98,7 +98,7 @@ impl Checker<'_, '_> {
                     let hit = self.spatial(Spatial::Hit);
                     self.option(hit)
                 }
-                Head::UnitCircle | Head::Rotate => self.of_vectors(Vector::VEC2),
+                Head::UnitCircle | Head::Rotate | Head::Extent => self.of_vectors(Vector::VEC2),
                 _ => ANY,
             },
             _ => ANY,
@@ -228,6 +228,14 @@ impl Checker<'_, '_> {
                 return FLOAT;
             }
             return self.per_texel_of(FLOAT, FLOAT, &whole, id);
+        }
+        // It takes no texel, and so does not go over rasters (LIB-59).
+        if let Op::Library(Head::Extent) = op {
+            match op.takes(whole.len()) {
+                true => self.each_is(LAYOUT, &whole),
+                false => self.miscalled(id, nodes),
+            }
+            return self.always(op, &whole);
         }
         let args = self.seen_as_texels(&whole);
         let of = if !op.takes(args.len()) {
@@ -366,6 +374,8 @@ impl Checker<'_, '_> {
     pub(super) fn computes(&mut self, call: &Call, out: Type) {
         let of = if self.is_wrong_now(call) && self.wrong_ones(call) {
             self.refused(call)
+        } else if matches!(call.what, What::OfFloats(Head::Finite)) && self.unknown(&call.args) {
+            self.finite_beside_a_hole(call, out)
         } else {
             self.typed_call(call)
         };
@@ -408,6 +418,7 @@ impl Checker<'_, '_> {
                     | Name::Duration
                     | Name::Civil(_)
                     | Name::Audio
+                    | Name::Layout
                     | Name::Option
             )
         )
@@ -858,6 +869,33 @@ impl Checker<'_, '_> {
             true => FLOAT,
             false => ANY,
         }
+    }
+
+    /// `finite` where a hole leaves open what one of its arguments is, or both: what it gives has the type of the other one,
+    /// or that of what stands in the hole, so a `Float`, a vector or a colour of them and never anything else (FINITE-04,
+    /// TYPE-35).
+    fn finite_beside_a_hole(&mut self, call: &Call, out: Type) -> Type {
+        let first = call.args[0].0;
+        if !self.types.is_any(first) {
+            return self.types.now(first);
+        }
+        let mut args = call.args.iter().map(|&(of, _)| of);
+        let of = match args.find(|&of| !self.types.is_any(of)) {
+            Some(other) => self.types.now(other),
+            None if self.leaves_only_a_float(out) => FLOAT,
+            None => ANY,
+        };
+        if of == FLOAT || self.fault == Some(Fault::TakesFloats) {
+            return FLOAT;
+        }
+        self.felt.insert(Fault::TakesFloats);
+        of
+    }
+
+    /// Whether the use of what `finite` gives leaves only a `Float` for it: it is known, and no vector or colour of them.
+    fn leaves_only_a_float(&self, out: Type) -> bool {
+        let is_open = self.types.is_any(out) || self.types.is_plain(out);
+        self.types.now(out) == FLOAT || !is_open && !self.is_of_floats(out)
     }
 
     /// `dot`, `length`, `distance` and `normalize` over vectors, two of one type (LIB-36 to LIB-39), and

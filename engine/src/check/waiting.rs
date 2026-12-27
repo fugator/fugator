@@ -2,7 +2,7 @@
 //! once something has fixed a type, those that wait for it run in the order in which they came.
 
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::operators::Call;
@@ -10,7 +10,7 @@ use super::raster::ByRaster;
 use super::types::{Shape, Type, Types, UNIT};
 use super::{Checker, MISFIT};
 use crate::library::Generic;
-use crate::scope::{Dimensions, Geometry, Limited};
+use crate::scope::{Common, Dimensions, Geometry, Limited, Says};
 
 /// A check that may have to wait for a type.
 #[derive(Clone)]
@@ -320,6 +320,27 @@ pub(super) enum Later<'a> {
         node: usize,
         wants: [Type; 2],
     },
+    /// What `draw-text` draws one by one.
+    Texts {
+        got: Type,
+        item: usize,
+        out: Type,
+    },
+    /// A value or a function in a slot of a text, the fields of its element, and its place.
+    Slot {
+        says: Says,
+        got: Type,
+        element: Type,
+        node: usize,
+    },
+    Lettered {
+        element: Type,
+        node: usize,
+    },
+    At {
+        got: Type,
+        node: usize,
+    },
     /// A target from `:into`, and a new one for such a value.
     Target {
         got: Type,
@@ -472,6 +493,10 @@ impl Later<'_> {
                 | Later::Vertex { .. }
                 | Later::Instance { .. }
                 | Later::Stroke { .. }
+                | Later::Texts { .. }
+                | Later::Slot { .. }
+                | Later::Lettered { .. }
+                | Later::At { .. }
                 | Later::Target { .. }
                 | Later::Drawn { .. }
                 | Later::OverEither { .. }
@@ -536,6 +561,10 @@ impl<'a> Checker<'_, 'a> {
             | Later::Vertex { of, .. }
             | Later::Instance { got: of, .. }
             | Later::Stroke { element: of, .. }
+            | Later::Texts { got: of, .. }
+            | Later::Slot { got: of, .. }
+            | Later::Lettered { element: of, .. }
+            | Later::At { got: of, .. }
             | Later::Target { got: of, .. }
             | Later::Drawn { value: of, .. } => root(&mut self.types, *of),
             // In an `Option` or a `Result` also what stands in it.
@@ -758,6 +787,29 @@ impl<'a> Checker<'_, 'a> {
                 tried.mixed.push(node);
             }
         }
+    }
+
+    /// The places that mix values of a type that is not known yet, each with this type and with what is open in it.
+    pub(super) fn open_where_it_mixes(&mut self) -> Vec<(usize, Type, HashSet<u32>)> {
+        let lerp = self.scoped.common(Common::Lerp);
+        let checks = self.waiting.checks.values();
+        let waiting = checks.filter_map(|(check, _)| match *check {
+            Later::Needs {
+                interface,
+                of,
+                node,
+            } if interface == lerp => Some((node, of)),
+            _ => None,
+        });
+        // Of rasters the texels wait once the place is noted.
+        let waiting = waiting.filter(|(node, _)| !self.mixed.contains_key(node));
+        let noted = self.mixed.iter().map(|(&node, &of)| (node, of));
+        let mixed: Vec<(usize, Type)> = noted.chain(waiting).collect();
+        let mixed = mixed.into_iter().map(|(node, of)| {
+            let open: HashSet<u32> = self.types.open(of).into_iter().collect();
+            (node, of, open)
+        });
+        mixed.filter(|(.., open)| !open.is_empty()).collect()
     }
 
     /// This step of a call is one of the own sign that is this form on the top level.
@@ -1037,6 +1089,15 @@ impl<'a> Checker<'_, 'a> {
                 node,
                 wants,
             } => self.stroke(element, node, wants),
+            Later::Texts { got, item, out } => self.text_or_texts(got, item, out),
+            Later::Slot {
+                says,
+                got,
+                element,
+                node,
+            } => self.slot_of_a_text(says, got, element, node),
+            Later::Lettered { element, node } => self.fields_of_a_text(element, node),
+            Later::At { got, node } => self.place_of_a_text(got, node),
             Later::Target {
                 got,
                 item,

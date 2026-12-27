@@ -6,12 +6,16 @@ use std::collections::{BTreeMap, VecDeque};
 use std::panic::catch_unwind;
 use std::path::PathBuf;
 
-use egui::{Align, Color32, CursorIcon, Event, Frame, Key, Layout, Rect, RichText, Ui, Vec2};
+use egui::{
+    Align, Color32, Context, CursorIcon, Event, Frame, Key, LayerId, Layout, Pos2, Rect, RichText,
+    Ui, Vec2,
+};
 use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told};
 use fugator::movable::{Control, Movable};
 use fugator::picture::Picture;
 use fugator::project::Project;
 use fugator::shown::shown_value;
+use fugator::touch::Place;
 use fugator::{Program, Size, Value};
 
 use crate::areas::{Area, Areas};
@@ -70,6 +74,8 @@ pub struct Desk {
     latest: Option<Seen>,
     /// How large the picture is that is to be seen, in texels.
     picture: Option<[u32; 2]>,
+    /// Where it stands in the window, and in which layer of that; none while another area lies over it.
+    stands: Option<(Rect, LayerId)>,
     /// Whether nothing is seen but the picture.
     is_alone: bool,
     rate: Rate,
@@ -222,6 +228,7 @@ impl Desk {
             has_ended: false,
             latest: None,
             picture: None,
+            stands: None,
             is_alone: false,
             rate: Rate::default(),
         }
@@ -269,6 +276,25 @@ impl Desk {
     /// The output for the picture shows this, which need not be from the last tick.
     pub fn shows(&mut self, picture: &Picture) {
         self.picture = Some(picture.size().into());
+    }
+
+    /// Where a place of the window lies on the picture, or beside it; none while no picture is to be seen.
+    pub fn on_the_picture(&self, at: Pos2) -> Option<Place> {
+        let ((stands, _), size) = (self.stands?, self.picture?);
+        let at = (at - stands.min) / stands.size() * Vec2::from(size.map(|side| side as f32));
+        Some(Place {
+            at: [at.x, at.y].map(f64::from),
+            size,
+        })
+    }
+
+    /// Whether the picture is what one sees at this place of the window.
+    pub fn is_picture(&self, at: Pos2, context: &Context) -> bool {
+        let is_there = |(stands, layer): (Rect, LayerId)| {
+            // Nothing lies over the panels where no layer has the place.
+            stands.contains(at) && context.layer_id_at(at).is_none_or(|top| top == layer)
+        };
+        self.stands.is_some_and(is_there)
     }
 
     /// Hears what the performance tells.
@@ -392,6 +418,7 @@ impl Desk {
             self.is_alone = !self.is_alone;
         }
         self.sheet.hides();
+        self.stands = None;
         let mut asked = Vec::new();
         if self.is_alone {
             let central = egui::CentralPanel::default().frame(Frame::NONE);
@@ -428,6 +455,7 @@ impl Desk {
             let place = fitted(size, place, ui.pixels_per_point());
             let whole = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
             ui.painter().image(PICTURE, place, whole, Color32::WHITE);
+            self.stands = Some((place, ui.layer_id()));
         } else if let Some(shown) = self.latest.as_ref().map(|of| &of.shown)
             && let Some(value) = shown.value.as_ref().filter(|_| !shown.is_dark)
         {

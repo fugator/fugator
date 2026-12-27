@@ -185,6 +185,7 @@ impl Declared {
             | (Declared::ShowTime, Value::ShowTime(_))
             | (Declared::Duration, Value::Duration(_))
             | (Declared::Audio, Value::Audio(_))
+            | (Declared::Layout, Value::Layout(_))
             | (Declared::OscMessage, Value::OscMessage { .. })
             | (Declared::Id, Value::Id(_)) => true,
             (Declared::ToWrite { is_a_picture }, Value::ToWrite { content, .. }) => {
@@ -203,6 +204,10 @@ impl Declared {
                     && **of == Declared::Vector(Vector::COLOR)
                     && channels.len() == Vector::COLOR.count
                     && channels.all(|channel| matches!(channel, Texels::Float(_)))
+            }
+            // It stands for a raster of colours.
+            (Declared::Raster(Dimensions::Two, of), Value::Medium(picture)) => {
+                **of == Declared::Vector(Vector::COLOR) && picture.is_seen()
             }
             (Declared::List(of), Value::List(values)) => values
                 .iter()
@@ -309,6 +314,7 @@ pub(crate) fn same(a: &Value, b: &Value) -> bool {
                 && bits(a.factor) == bits(b.factor)
                 && all(&a.call, &b.call, is_one)
         }),
+        (Value::Layout(a), Value::Layout(b)) => a.is_the_same(b),
         (
             Value::ToWrite { name, content },
             Value::ToWrite {
@@ -353,6 +359,7 @@ pub(crate) fn same(a: &Value, b: &Value) -> bool {
             | Value::Case { .. }
             | Value::Raster { .. }
             | Value::Audio(_)
+            | Value::Layout(_)
             | Value::ToWrite { .. }
             | Value::OscMessage { .. },
             _,
@@ -418,7 +425,7 @@ fn each_part<'v>(value: &'v Value, see: &mut dyn FnMut(&'v Value)) {
         }),
         Value::ToWrite { content, .. } => see(content),
         // What they hold cannot hold one of them.
-        Value::Raster { .. } | Value::Audio(_) => {}
+        Value::Raster { .. } | Value::Audio(_) | Value::Layout(_) => {}
         Value::Int(_)
         | Value::Float(_)
         | Value::Bool(_)
@@ -443,6 +450,7 @@ const _: () = assert!(NUMBERS_IN_A_VALUE * size_of::<f32>() <= size_of::<Value>(
 pub(crate) fn load(value: &Value) -> usize {
     match value {
         Value::Raster { texels, .. } => 1 + room(texels),
+        Value::Medium(picture) => 1 + picture.numbers().div_ceil(NUMBERS_IN_A_VALUE),
         _ => size(value),
     }
 }
@@ -472,6 +480,7 @@ pub(crate) fn size(value: &Value) -> usize {
         Value::Record { fields, .. } => 1 + fields.iter().map(|(_, of)| size(of)).sum::<usize>(),
         Value::Events(events) => 1 + events.values.iter().map(size).sum::<usize>(),
         Value::Audio(voices) => 1 + voices.len(),
+        Value::Layout(text) => 1 + text.signs.len(),
         Value::ToWrite { name, content } => 1 + name.len() + size(content),
         Value::Raster { size, .. } => size.iter().map(|&side| side as usize).product(),
         Value::OscMessage { address, arguments } => {

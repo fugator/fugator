@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use super::collections::is_of_collections;
 use super::matching::{branches_of_a_match, fading_of};
 use super::names::circles;
+use super::rates::something_ticks;
 use super::{GpuBody, Hole, MANY_FINDINGS, Role, Scoped};
 use crate::check::Ways;
 use crate::collection::Operation;
@@ -17,6 +18,7 @@ use crate::medium::Look;
 use crate::read::{Bracket, Item, Tree};
 use crate::stateful::Stateful;
 use crate::text::goes_over_a_text;
+use crate::time::Moment;
 use crate::{module, part};
 
 /// The box of the model where only a call knows which function a value names (INCR-18).
@@ -188,6 +190,7 @@ pub(super) fn is_a_word_for_a_loop(head: &str) -> bool {
     head == "generate"
         || is_over_a_collection(head)
         || goes_over_a_text(head)
+        || matches!(head, "layout" | "hud")
         || Stateful::of(head).is_some_and(Stateful::is_not_small)
         || matches!(
             head,
@@ -206,6 +209,8 @@ fn is_over_a_collection(head: &str) -> bool {
                 | "mesh"
                 | "draw"
                 | "draw-strokes"
+                | "draw-text"
+                | "text"
                 | "anim"
                 | "fit-anim"
         )
@@ -686,23 +691,68 @@ impl<'x, 'a> Small<'x, 'a> {
 
     /// Whether it matters that the model follows a name that two definitions define to the first `defop` of that name, or
     /// to the methods of that name in all instances: no rule says to which one it leads (TYPE-33). So it does where a
-    /// GPU body may run it, and where a call of it is not small.
+    /// GPU body may run it, where it sends something or writes it into a `Stored`, and where a call of it is not small and
+    /// something asks that: what runs in every tick (INCR-28), or what stands for an element (COLL-56). It may where the
+    /// program has something of which a finding says from where it is reached ([`Small::is_looked_for`]), for the engine
+    /// looks there only as the rules say.
     pub(crate) fn follows_one_of_two(&self) -> bool {
-        let is_met = |node: usize| {
-            let word = self.tree.children(node).first().copied().unwrap_or(node);
-            let name = self.tree.leaf(word).map(module::without_fields);
-            let forms = self.out.defops.iter().map(|of| of.node);
-            let mut forms = forms.filter(|&form| {
-                let word = self
-                    .tree
-                    .children(form)
-                    .get(usize::from(self.tree.head(form) == Some("defop")));
-                word.and_then(|&word| self.tree.leaf(word)) == name
-            });
-            forms.any(|form| !self.bodies.is_empty() || self.is_large(form) != Ok(false))
+        let is_keyed = |role: &Role| matches!(role, Role::ForEach { key: Some(_), .. });
+        let asks = something_ticks(self) || self.out.roles.iter().any(is_keyed);
+        let is_looked_for = self.is_looked_for();
+        let is_in = |body: usize, node: usize| node <= body && body < self.out.ends[node];
+        let sends = |form: usize| {
+            let mut roles = self.out.roles[form..self.out.ends[form]].iter();
+            roles.any(|role| matches!(role, Role::Save { .. } | Role::Send { .. }))
         };
-        let two = self.out.of_holes.iter().filter(|&(_, &has_two)| has_two);
-        two.into_iter().any(|(&node, _)| is_met(node))
+        let matters = |form: usize| sends(form) || asks && self.is_large(form) != Ok(false);
+        let is_met = |node: usize| {
+            let followed = self.out.followed_by_the_model(node).iter();
+            let mut followed = followed.map(|&of| self.out.defops[of].node);
+            if followed.len() == 0 {
+                return false;
+            }
+            if self.out.has_two_definitions(node) {
+                let is_there = is_looked_for || !self.bodies.is_empty();
+                return is_there || self.defined_as(node).any(matters);
+            }
+            // A second definition stands in the first one: a body there gets what the call hands over.
+            let is_there = |form: usize| {
+                let mut bodies = self.bodies.iter().map(|body| body.node);
+                bodies.any(|body| is_in(node, body) || is_in(body, form))
+            };
+            is_looked_for || followed.any(|form| matters(form) || is_there(form))
+        };
+        (0..self.out.roles.len()).any(is_met)
+    }
+
+    /// The operators and methods with the name that stands here.
+    fn defined_as(&self, node: usize) -> impl Iterator<Item = usize> {
+        let tree = self.tree;
+        let word = tree.children(node).first().copied().unwrap_or(node);
+        let name = tree.leaf(word).map(module::without_fields);
+        let forms = self.out.defops.iter().map(|of| of.node);
+        forms.filter(move |&form| {
+            let word = tree
+                .children(form)
+                .get(usize::from(tree.head(form) == Some("defop")));
+            word.and_then(|&word| tree.leaf(word)) == name
+        })
+    }
+
+    /// Whether something stands in the program that has a finding only where something reaches it: what needs a size of
+    /// reference (E-GROESSE-02), a native operator beside a GPU body (E-GPU-07), what reads where it stands (FN-18 to
+    /// FN-20), and a function that a call may hand on.
+    fn is_looked_for(&self) -> bool {
+        let mut roles = self.out.roles.iter();
+        !self.out.unmeasured.is_empty()
+            || roles.any(|role| match role {
+                Role::Entered { .. } | Role::ResetWhen { .. } | Role::EveryWhen { .. } => true,
+                Role::Moment(of) => matches!(of, Moment::TickDt | Moment::TickRate),
+                Role::Make(maker) => maker.reads_its_place(),
+                Role::Native(_) => !self.bodies.is_empty(),
+                Role::Fn { .. } => true,
+                _ => false,
+            })
     }
 
     /// Whether a call of this operator or method is not small.
@@ -848,20 +898,30 @@ impl<'x, 'a> Small<'x, 'a> {
             _ if is_in_a_body() => return Err(GPU_WORK),
             _ => return Ok(None),
         };
+        self.computed_by(delegate).map(Some)
+    }
+
+    /// Whether something that is not small stands in this function, which native code calls for each element (INCR-31).
+    pub(crate) fn costs_each_element(&self, function: usize) -> Result<bool, &'static str> {
+        self.is_not_small(&self.computed_by(function)?)
+    }
+
+    /// What a function computes that a form gets: the body of the `fn` there, or of the function that its name names.
+    fn computed_by(&self, delegate: usize) -> Result<Vec<usize>, &'static str> {
         let body = |of: &Role| match of {
             Role::Fn { body, .. } => body.clone(),
             Role::Defop(defop) => self.out.defops[*defop].body.clone(),
             _ => Vec::new(),
         };
         let role = &self.out.roles[delegate];
-        Ok(Some(match role {
+        Ok(match role {
             Role::Fn { .. } => body(role),
             Role::Bare { .. } | Role::Name(_) => {
                 let function = self.function_named(delegate)?;
                 body(&self.out.roles[function])
             }
             _ => Vec::new(),
-        }))
+        })
     }
 
     /// The function that the name at the head of a call, or a name alone, means: a `defop`, or what a `let`

@@ -176,7 +176,7 @@ pub struct Server {
     limit: Duration,
     /// Where the rasters and pools of the programs compute; without it on the CPU.
     device: Option<Opens>,
-    /// What reads their pictures, films and sounds.
+    /// What reads their pictures, films, sounds and fonts.
     media: Option<Arc<dyn Media>>,
     performing: Option<Performing>,
 }
@@ -216,7 +216,7 @@ impl Server {
         Server { device, ..self }
     }
 
-    /// This reads the pictures, films and sounds of its programs, and plays their sound.
+    /// This reads the pictures, films, sounds and fonts of its programs, and plays their sound.
     pub fn reading(self, media: Option<Arc<dyn Media>>) -> Server {
         Server { media, ..self }
     }
