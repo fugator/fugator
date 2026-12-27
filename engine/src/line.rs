@@ -329,6 +329,18 @@ impl Call {
                 (_, true) => writeln!(out, "{}", of.json()),
                 (Told::Findings(findings), _) => write!(out, "{}", listed(findings, many)),
                 (Told::Took { .. } | Told::Heard { .. }, _) => Ok(()),
+                (Told::Found { stored, file }, _) => {
+                    let missing = match record.is_some() {
+                        true => "; the recording does not have it",
+                        false => "",
+                    };
+                    eprintln!("found    {stored} in {file}{missing}");
+                    Ok(())
+                }
+                (Told::Left { stored, file }, _) => {
+                    eprintln!("left     {stored} in {file}: no Stored of the program reads it");
+                    Ok(())
+                }
                 (Told::Device { name, state }, _) => {
                     match state {
                         State::Open(how) => eprintln!("open     {name}: {how}"),

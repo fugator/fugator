@@ -1,0 +1,1152 @@
+//! What the `Stored` of a program hold from one run to the next (STORE-16, STORE-18, STORE-20, STORE-28): the files of
+//! text in which a host keeps it, and what a run makes of them.
+//!
+//! In a file stands for each `Stored` its name, a number that grows with every change, how its type is written, and the
+//! value, much as a program writes it:
+//!
+//! ```text
+//! (Stored werke :saved 12 :type "(List Werk)" :types ["(defrecord Werk (name String))"] :value [(Werk :name "A")])
+//! ```
+//!
+//! No word in a value means something of the program, so that it can be read whatever the program defines, and a list
+//! takes no longer to read than it is long.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt::Write;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use crate::civil::Civil;
+use crate::device::{leaves_the_project, plain};
+use crate::identity::{Id, Made};
+use crate::library::{Generic, Vector};
+use crate::message::written;
+use crate::module::without_a_number;
+use crate::scope::{Declared, Geometry, Parts, Scoped, Spelling};
+use crate::session::Version;
+use crate::shown::shown_value;
+use crate::stored::{Declarations, Held, Store, Stored};
+use crate::{Value, carried};
+
+/// Why a program does not play, or not go over to a version, whose `Stored` finds what it cannot take.
+pub const UNREADABLE: &str = "what a run before has left in this Stored cannot be read";
+pub const ANOTHER_TYPE: &str = "what a run before has left in this Stored is of another type";
+
+/// How deep values may lie in one another: twice as deep as those that a program computes, as an `Id` holds more.
+const DEEPEST: usize = 1 << 10;
+/// How long the text of a value may be. An `Id` that is made of two others, again and again, has no end.
+const LONGEST: usize = 1 << 28;
+
+/// The first line of every file.
+const HEAD: &str =
+    ";; What a Stored holds, kept by fugator. Without this file it begins with its :else.\n";
+
+/// Why a value has no text.
+const TOO_LARGE: &str = "it is too large to be kept";
+const NO_TEXT: &str = "the engine keeps no value of its type yet";
+
+/// A file in the data folder of a project (STORE-10).
+#[derive(Clone, Debug, Default)]
+pub struct File {
+    /// Its path in that folder, with `/` between its parts.
+    pub path: String,
+    /// What lies in each `Stored` of it, by its name.
+    entries: BTreeMap<String, Entry>,
+    /// Why nobody can read it.
+    problem: Option<String>,
+}
+
+/// What lies in a `Stored`.
+#[derive(Clone, Debug)]
+struct Entry {
+    /// Of two for one name the one with the greater number counts.
+    number: u64,
+    of: Arc<Spelling>,
+    value: Arc<Value>,
+}
+
+impl File {
+    /// The file at this path with this text in it.
+    pub fn read(path: String, text: &str) -> File {
+        match (Text {
+            left: text,
+            line: 1,
+        })
+        .entries()
+        {
+            Ok(entries) => File {
+                path,
+                entries,
+                problem: None,
+            },
+            Err(problem) => File::unreadable(path, problem),
+        }
+    }
+
+    /// The file at this path, which nobody can read for this reason.
+    pub fn unreadable(path: String, problem: String) -> File {
+        File {
+            path,
+            entries: BTreeMap::new(),
+            problem: Some(problem),
+        }
+    }
+
+    /// What is to stand in it, or why it has no text; none where nothing is left in it, so that it is to go.
+    pub fn text(&self) -> Option<Result<String, &'static str>> {
+        if self.entries.is_empty() {
+            return None;
+        }
+        let mut out = HEAD.to_string();
+        let mut entries = self.entries.iter();
+        let written = entries.try_for_each(|(name, Entry { number, of, value })| {
+            let text = |text: &String| shown_value(&Value::String(text.clone()));
+            let types: Vec<String> = of.definitions.iter().map(text).collect();
+            let (of, types) = (text(&of.text), types.join(" "));
+            let _ = write!(
+                out,
+                "(Stored {name} :saved {number} :type {of} :types [{types}] :value "
+            );
+            writes(value, &mut out)?;
+            out.push_str(")\n");
+            Ok(())
+        });
+        Some(written.map(|()| out))
+    }
+
+    /// Whether the same lies in each `Stored`, to the bit, whenever it was saved.
+    pub fn holds_the_same(&self, other: &File) -> bool {
+        let is_same = |(a, b): ((&String, &Entry), (&String, &Entry))| {
+            a.0 == b.0 && a.1.of == b.1.of && {
+                Arc::ptr_eq(&a.1.value, &b.1.value) || carried::same(&a.1.value, &b.1.value)
+            }
+        };
+        self.entries.len() == other.entries.len()
+            && self.entries.iter().zip(&other.entries).all(is_same)
+    }
+}
+
+/// What lies in the data folder while a program plays.
+#[derive(Debug, Default)]
+pub(crate) struct Kept {
+    files: BTreeMap<String, File>,
+    /// In which file each name lies, as it was saved last.
+    lies: HashMap<String, String>,
+    /// The files in which something else is to stand than there does.
+    changed: BTreeSet<String>,
+    /// How often something was saved, over all runs.
+    number: u64,
+}
+
+/// A `Stored` that finds what it cannot take.
+pub(crate) struct Unfit {
+    /// The node of its declaration.
+    pub(crate) node: usize,
+    pub(crate) reason: &'static str,
+    /// The file, and what is wrong with it.
+    pub(crate) file: String,
+    pub(crate) why: String,
+}
+
+impl Kept {
+    pub(crate) fn of(files: Vec<File>) -> Kept {
+        let mut kept = Kept::default();
+        let mut last: HashMap<String, (u64, String)> = HashMap::new();
+        for file in files {
+            for (name, entry) in &file.entries {
+                kept.number = kept.number.max(entry.number);
+                let is_later = last.get(name).is_none_or(|last| last.0 < entry.number);
+                if is_later {
+                    last.insert(name.clone(), (entry.number, file.path.clone()));
+                }
+            }
+            kept.files.insert(file.path.clone(), file);
+        }
+        let lies = last.into_iter().map(|(name, (_, path))| (name, path));
+        kept.lies = lies.collect();
+        for (path, file) in &mut kept.files {
+            let many = file.entries.len();
+            file.entries.retain(|name, _| kept.lies[name] == *path);
+            if file.entries.len() < many {
+                kept.changed.insert(path.clone());
+            }
+        }
+        kept
+    }
+
+    /// The number of the run that begins now: no `Id` that lies here was made in it (ID-03).
+    pub(crate) fn run(&self) -> u64 {
+        match self.number {
+            0 => 0,
+            last => last + 1,
+        }
+    }
+
+    /// Lets the `Stored` of a version begin with what lies here, unless this run knows better, and says in which file each
+    /// has found something.
+    pub(crate) fn fills(
+        &self,
+        store: &mut Store,
+        version: &Version<'_>,
+    ) -> Result<Vec<(String, String)>, Unfit> {
+        let mut found = Vec::new();
+        for stored in &version.scoped.outside.stored.all {
+            let unfit = |reason, file: &str, why: String| Unfit {
+                node: stored.node,
+                reason,
+                file: file.to_string(),
+                why,
+            };
+            let names = || [&stored.name].into_iter().chain(&stored.was);
+            let paths = [stored.path()]
+                .into_iter()
+                .chain(names().map(|name| path_of(name)));
+            for path in paths {
+                if let Some(File {
+                    problem: Some(why), ..
+                }) = self.files.get(&path)
+                {
+                    return Err(unfit(UNREADABLE, &path, why.clone()));
+                }
+            }
+            // Of what this run has saved itself the tick that reads it judges.
+            let mut names = names().take_while(|name| !store.has(name));
+            let Some((name, path)) = names.find_map(|name| Some((name, self.lies.get(name)?)))
+            else {
+                continue;
+            };
+            let entry = &self.files[path].entries[name];
+            if entry.of != *stored.spelled.by_module() {
+                let was = &entry.of.text;
+                let why = match *was == stored.spelled.by_module().text {
+                    true => format!("{name} was saved with another definition of its type {was}"),
+                    false => format!("{name} is a value of the type {was} there"),
+                };
+                return Err(unfit(ANOTHER_TYPE, path, why));
+            }
+            let Some(value) = fitted(&entry.value, &stored.of, &version.scoped) else {
+                let why = format!("{name} is no value of the type {}", entry.of.text);
+                return Err(unfit(UNREADABLE, path, why));
+            };
+            let held = Held {
+                of: Rc::clone(&stored.spelled),
+                value: Arc::new(value),
+            };
+            store.begins_with(name, held);
+            found.push((stored.name.clone(), path.clone()));
+        }
+        Ok(found)
+    }
+
+    /// What lies here under a name that no `Stored` of a version reads, each with its file.
+    pub(crate) fn unread(&self, version: &Version<'_>) -> Vec<(String, String)> {
+        let all = &version.scoped.outside.stored.all;
+        let reads = |of: &Stored, name: &String| of.name == *name || of.was.contains(name);
+        let names = self.lies.iter();
+        let unread = names.filter(|(name, _)| !all.iter().any(|of| reads(of, name)));
+        let mut unread: Vec<_> = unread
+            .map(|(name, path)| (name.clone(), path.clone()))
+            .collect();
+        unread.sort_unstable();
+        unread
+    }
+
+    /// The files that are to change after what was saved since the last time, each as a whole. What lies in another file from
+    /// now on stays in the old one until the next run, which finds it in both and takes the later one: so it always lies
+    /// somewhere, also where only one of the two can be written.
+    pub(crate) fn takes(&mut self, stored: &Declarations, store: &mut Store) -> Vec<File> {
+        for (name, held) in store.news() {
+            let Some(of) = stored.of(name) else { continue };
+            let path = stored.all[of].path();
+            self.number += 1;
+            let entry = Entry {
+                number: self.number,
+                of: Arc::clone(held.of.by_module()),
+                value: Arc::clone(&held.value),
+            };
+            let file = self.files.entry(path.clone()).or_default();
+            file.path.clone_from(&path);
+            file.entries.insert(name.to_string(), entry);
+            self.lies.insert(name.to_string(), path.clone());
+            self.changed.insert(path);
+        }
+        let changed = std::mem::take(&mut self.changed);
+        changed
+            .iter()
+            .map(|path| self.files[path].clone())
+            .collect()
+    }
+}
+
+impl Stored {
+    /// The file in which it lies (STORE-10).
+    fn path(&self) -> String {
+        match &self.file {
+            // Who writes it says that it is none.
+            Some(file) if leaves_the_project(file) => file.clone(),
+            Some(file) => plain(file),
+            None => path_of(&self.name),
+        }
+    }
+}
+
+/// The file of the `Stored` of this name that names none: on every system one that no other name has, also where capital
+/// and small letters are alike.
+fn path_of(name: &str) -> String {
+    // What Windows takes for a device, whatever stands behind the point.
+    let is_reserved = match name {
+        "con" | "prn" | "aux" | "nul" => true,
+        _ => name
+            .strip_prefix("com")
+            .or(name.strip_prefix("lpt"))
+            .is_some_and(|of| of.len() == 1 && of.bytes().all(|byte| byte.is_ascii_digit())),
+    };
+    let mut path = String::new();
+    for (k, byte) in name.bytes().enumerate() {
+        match byte {
+            b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' if k > 0 || !is_reserved => {
+                path.push(char::from(byte));
+            }
+            _ => {
+                let _ = write!(path, "%{byte:02X}");
+            }
+        }
+    }
+    path + ".fuga"
+}
+
+/// What is still to write of a value.
+enum Step<'v> {
+    /// A value in so many others, with a blank before it or without.
+    Value(&'v Value, usize, bool),
+    /// The name of a field.
+    Field(&'v str),
+    Closes(char),
+}
+
+/// Writes a value, or says why it has no text. It holds what is left in a list, so that a thread with a small stack writes
+/// a deep value, too.
+fn writes(value: &Value, out: &mut String) -> Result<(), &'static str> {
+    let mut left = vec![Step::Value(value, 0, false)];
+    while let Some(step) = left.pop() {
+        match step {
+            Step::Value(value, depth, has_a_blank) => {
+                if depth > DEEPEST || out.len() > LONGEST {
+                    return Err(TOO_LARGE);
+                }
+                if has_a_blank {
+                    out.push(' ');
+                }
+                begins(value, depth + 1, out, &mut left)?;
+            }
+            Step::Field(name) => {
+                let _ = write!(out, " :{name}");
+            }
+            Step::Closes(closes) => out.push(closes),
+        }
+    }
+    Ok(())
+}
+
+/// Writes a value up to the first one in it, and leaves the rest as steps, the last one first.
+fn begins<'v>(
+    value: &'v Value,
+    depth: usize,
+    out: &mut String,
+    left: &mut Vec<Step<'v>>,
+) -> Result<(), &'static str> {
+    let mut all = |(opens, word, closes): (char, &str, char), values: &'v [Value]| {
+        out.push(opens);
+        *out += word;
+        left.push(Step::Closes(closes));
+        let values = values.iter().enumerate().rev();
+        left.extend(values.map(|(k, value)| Step::Value(value, depth, k > 0 || !word.is_empty())));
+    };
+    match value {
+        Value::Int(_)
+        | Value::Float(_)
+        | Value::Bool(_)
+        | Value::String(_)
+        | Value::Keyword(_)
+        | Value::Unit => *out += &written(value),
+        Value::ShowTime(units) => one("show-time", units, out),
+        Value::Duration(units) => one("duration", units, out),
+        Value::Civil(of, count) => one(word_of(*of), count, out),
+        Value::List(values) => all(('[', "", ']'), values),
+        Value::Vector(values) => all(('(', of_a_vector(values), ')'), values),
+        Value::Curve(values) => all(('(', "curve", ')'), values),
+        Value::Mesh(values) => all(('(', "mesh", ')'), values),
+        Value::Anim(values) => all(('(', "anim", ')'), values),
+        Value::Pair(parts) => all(('(', "pair", ')'), &parts[..]),
+        Value::Map(entries) => {
+            out.push('{');
+            left.push(Step::Closes('}'));
+            for (k, (key, value)) in entries.iter().enumerate().rev() {
+                left.push(Step::Value(value, depth, true));
+                left.push(Step::Value(key, depth, k > 0));
+            }
+        }
+        Value::Case { name, payload } => {
+            // A keyword behind the name is that of a field.
+            let is_a_field = matches!(payload.first(), Some(Value::Keyword(_)));
+            let name = match is_plain(name) && !is_a_field {
+                true => name.clone(),
+                false => format!("case {}", shown_value(&Value::String(name.clone()))),
+            };
+            all(('(', &name, ')'), payload);
+        }
+        Value::Record { name, fields } => {
+            out.push('(');
+            match is_plain(name) && !fields.is_empty() {
+                true => *out += name,
+                false => {
+                    *out += "record ";
+                    *out += &shown_value(&Value::String(name.clone()));
+                }
+            }
+            left.push(Step::Closes(')'));
+            for (field, value) in fields.iter().rev() {
+                left.push(Step::Value(value, depth, true));
+                left.push(Step::Field(field));
+            }
+        }
+        Value::Id(id) => {
+            let (made, from) = id.parts();
+            let made = made.map_or_else(String::new, |made| {
+                let site = shown_value(&Value::String(made.site.clone()));
+                format!("{} {site} {} {}", made.run, made.tick, made.elements)
+            });
+            all(('(', &format!("id [{made}]"), ')'), from);
+        }
+        Value::Pool { .. }
+        | Value::Events(_)
+        | Value::Size(_)
+        | Value::Raster { .. }
+        | Value::Layers(_)
+        | Value::Audio(_)
+        | Value::Layout(_)
+        | Value::ToWrite { .. }
+        | Value::OscMessage { .. }
+        | Value::Medium(_) => return Err(NO_TEXT),
+    }
+    Ok(())
+}
+
+fn one(word: &str, number: impl std::fmt::Display, out: &mut String) {
+    let _ = write!(out, "({word} {number})");
+}
+
+/// Whether a name stands for itself: what a module defines has a number behind it, which an `Id` keeps.
+fn is_plain(name: &str) -> bool {
+    name.starts_with(|c: char| !c.is_lowercase()) && !name.contains(is_an_end)
+}
+
+/// The word for a vector with these components.
+fn of_a_vector(components: &[Value]) -> &'static str {
+    match Vector::of_these(components).name() {
+        "Vec2" => "vec2",
+        "Vec3" => "vec3",
+        "IVec2" => "ivec2",
+        "IVec3" => "ivec3",
+        // Its channels are multiplied with its opacity (RASTER-53).
+        _ => "color",
+    }
+}
+
+fn word_of(of: Civil) -> &'static str {
+    match of {
+        Civil::WallTime => "wall-time",
+        Civil::Date => "date",
+        Civil::TimeOfDay => "time-of-day",
+    }
+}
+
+/// Whether this character parts words, as in a program.
+fn is_blank(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\r')
+}
+
+/// Whether a word ends before this character.
+fn is_an_end(c: char) -> bool {
+    is_blank(c) || "()[]{}\";".contains(c)
+}
+
+/// What is left to read of a text, and in which line that begins.
+#[derive(Clone, Copy)]
+struct Text<'t> {
+    left: &'t str,
+    line: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Word<'t> {
+    /// A bracket.
+    Of(char),
+    Quoted(String),
+    Leaf(&'t str),
+    /// The text is over.
+    End,
+}
+
+impl<'t> Text<'t> {
+    fn wrong(&self, why: &str) -> String {
+        format!("line {}: {why}", self.line)
+    }
+
+    fn next(&mut self) -> Result<Word<'t>, String> {
+        loop {
+            let left = self.left.trim_start_matches(is_blank);
+            let blank = &self.left[..self.left.len() - left.len()];
+            self.line += blank.matches('\n').count();
+            self.left = left;
+            match left.starts_with(';') {
+                true => self.left = &left[left.find('\n').unwrap_or(left.len())..],
+                false => break,
+            }
+        }
+        let Some(first) = self.left.chars().next() else {
+            return Ok(Word::End);
+        };
+        if first == '"' {
+            return self.quoted().map(Word::Quoted);
+        }
+        let end = match is_an_end(first) {
+            true => first.len_utf8(),
+            false => self.left.find(is_an_end).unwrap_or(self.left.len()),
+        };
+        let (word, left) = self.left.split_at(end);
+        self.left = left;
+        Ok(match is_an_end(first) {
+            true => Word::Of(first),
+            false => Word::Leaf(word),
+        })
+    }
+
+    /// The text in quotes that begins here, as [`shown_value`] writes it.
+    fn quoted(&mut self) -> Result<String, String> {
+        let mut text = String::new();
+        let mut signs = self.left.char_indices().skip(1);
+        while let Some((at, sign)) = signs.next() {
+            match sign {
+                '"' => {
+                    self.line += self.left[..at].matches('\n').count();
+                    self.left = &self.left[at + 1..];
+                    return Ok(text);
+                }
+                '\\' => text.push(match signs.next() {
+                    Some((_, 'n')) => '\n',
+                    Some((_, 'r')) => '\r',
+                    Some((_, 't')) => '\t',
+                    Some((_, sign @ ('"' | '\\'))) => sign,
+                    _ => return Err(self.wrong("a sign behind a \\ that no text has")),
+                }),
+                sign => text.push(sign),
+            }
+        }
+        Err(self.wrong("a text without an end"))
+    }
+
+    /// The next word, which is this one.
+    fn expects(&mut self, word: &Word<'_>) -> Result<(), String> {
+        let next = self.next()?;
+        match next == *word {
+            true => Ok(()),
+            false => Err(self.wrong(&format!("{next:?} where {word:?} belongs"))),
+        }
+    }
+
+    fn leaf(&mut self) -> Result<&'t str, String> {
+        match self.next()? {
+            Word::Leaf(leaf) => Ok(leaf),
+            other => Err(self.wrong(&format!("{other:?} where a word belongs"))),
+        }
+    }
+
+    fn text(&mut self) -> Result<String, String> {
+        match self.next()? {
+            Word::Quoted(text) => Ok(text),
+            other => Err(self.wrong(&format!("{other:?} where a text belongs"))),
+        }
+    }
+
+    fn number<N: std::str::FromStr>(&mut self) -> Result<N, String> {
+        let leaf = self.leaf()?;
+        let number = leaf.parse();
+        number.map_err(|_| self.wrong(&format!("{leaf} is not the number that belongs there")))
+    }
+
+    /// Takes this bracket if it comes next.
+    fn takes(&mut self, bracket: char) -> Result<bool, String> {
+        let before = *self;
+        let is_it = self.next()? == Word::Of(bracket);
+        if !is_it {
+            *self = before;
+        }
+        Ok(is_it)
+    }
+
+    /// Everything in a file.
+    fn entries(&mut self) -> Result<BTreeMap<String, Entry>, String> {
+        let mut entries = BTreeMap::new();
+        loop {
+            match self.next()? {
+                Word::End => break,
+                Word::Of('(') => {}
+                other => return Err(self.wrong(&format!("{other:?} where a Stored belongs"))),
+            }
+            self.expects(&Word::Leaf("Stored"))?;
+            let name = self.leaf()?.to_string();
+            self.expects(&Word::Leaf(":saved"))?;
+            let number = self.number()?;
+            self.expects(&Word::Leaf(":type"))?;
+            let text = self.text()?;
+            self.expects(&Word::Leaf(":types"))?;
+            self.expects(&Word::Of('['))?;
+            let mut definitions = BTreeSet::new();
+            while !self.takes(']')? {
+                definitions.insert(self.text()?);
+            }
+            self.expects(&Word::Leaf(":value"))?;
+            let value = Arc::new(self.value()?);
+            self.expects(&Word::Of(')'))?;
+            let of = Arc::new(Spelling { text, definitions });
+            if let Some(_twice) = entries.insert(name, Entry { number, of, value }) {
+                return Err(self.wrong("a second value for one Stored"));
+            }
+        }
+        match entries.is_empty() {
+            true => Err("there is nothing in it".to_string()),
+            false => Ok(entries),
+        }
+    }
+
+    /// The next value. What has begun waits in a list, so that a thread with a small stack reads a deep value, too.
+    fn value(&mut self) -> Result<Value, String> {
+        let mut open: Vec<Begun<'t>> = Vec::new();
+        loop {
+            if open.len() > DEEPEST {
+                return Err(self.wrong("more values in one another than the engine reads"));
+            }
+            let word = self.next()?;
+            let of_a_field = open.last_mut().filter(|begun| begun.waits_for_a_field());
+            if let Some(begun) = of_a_field
+                && word != Word::Of(')')
+            {
+                let field = match word {
+                    Word::Leaf(leaf) => leaf.strip_prefix(':'),
+                    _ => None,
+                };
+                let field = field.ok_or_else(|| self.wrong("a value where a field belongs"))?;
+                begun.fields.push(field.to_string());
+                continue;
+            }
+            let next = match word {
+                Word::Quoted(text) => Next::Is(Value::String(text)),
+                Word::Leaf(leaf) => Next::Is(self.plain(leaf)?),
+                Word::Of('[') => Next::Begins(What::List),
+                Word::Of('{') => Next::Begins(What::Map),
+                Word::Of('(') => self.behind_a_bracket()?,
+                other => match open.pop() {
+                    Some(begun) if other == Word::Of(begun.what.closes()) => {
+                        Next::Is(begun.whole().map_err(|why| self.wrong(why))?)
+                    }
+                    _ => return Err(self.wrong(&format!("{other:?} where a value belongs"))),
+                },
+            };
+            match (next, open.last_mut()) {
+                (Next::Begins(what), _) => open.push(Begun {
+                    what,
+                    values: Vec::new(),
+                    fields: Vec::new(),
+                }),
+                (Next::Is(value), Some(begun)) => begun.values.push(value),
+                (Next::Is(value), None) => return Ok(value),
+            }
+        }
+    }
+
+    fn plain(&self, leaf: &str) -> Result<Value, String> {
+        let value = match leaf {
+            "true" => Some(Value::Bool(true)),
+            "false" => Some(Value::Bool(false)),
+            _ if leaf.len() > 1 && leaf.starts_with(':') => Some(Value::Keyword(leaf.to_string())),
+            _ if leaf.contains('.') => leaf.parse().ok().map(Value::Float),
+            // Numbers that are not finite stand in an `Id` alone (STORE-32).
+            "inf" | "-inf" | "NaN" => leaf.parse().ok().map(Value::Float),
+            _ => leaf.parse().ok().map(Value::Int),
+        };
+        value.ok_or_else(|| self.wrong(&format!("{leaf} is no value")))
+    }
+
+    /// What stands in round brackets, up to the first value in it.
+    fn behind_a_bracket(&mut self) -> Result<Next<'t>, String> {
+        let word = match self.next()? {
+            Word::Of(')') => return Ok(Next::Is(Value::Unit)),
+            Word::Leaf(word) => word,
+            other => return Err(self.wrong(&format!("{other:?} where a word belongs"))),
+        };
+        let one = |of: Civil| move |count| Value::Civil(of, count);
+        Ok(Next::Begins(match word {
+            "show-time" => return self.one(Value::ShowTime),
+            "duration" => return self.one(Value::Duration),
+            "wall-time" => return self.one(one(Civil::WallTime)),
+            "date" => return self.one(one(Civil::Date)),
+            "time-of-day" => return self.one(one(Civil::TimeOfDay)),
+            "vec2" | "vec3" | "ivec2" | "ivec3" | "color" => What::Vector(word),
+            "curve" => What::Curve,
+            "mesh" => What::Mesh,
+            "anim" => What::Anim,
+            "pair" => What::Pair,
+            "id" => What::Id(self.made()?),
+            "record" => What::Record(self.text()?),
+            "case" => What::Case(self.text()?),
+            name => {
+                let mut ahead = *self;
+                match ahead.next()? {
+                    Word::Leaf(leaf) if leaf.starts_with(':') => What::Record(name.to_string()),
+                    _ => What::Case(name.to_string()),
+                }
+            }
+        }))
+    }
+
+    fn one<N: std::str::FromStr>(&mut self, of: impl Fn(N) -> Value) -> Result<Next<'t>, String> {
+        let value = of(self.number()?);
+        self.expects(&Word::Of(')'))?;
+        Ok(Next::Is(value))
+    }
+
+    /// Where an `Id` was made, if it was by `new-id`.
+    fn made(&mut self) -> Result<Option<Made>, String> {
+        self.expects(&Word::Of('['))?;
+        if self.takes(']')? {
+            return Ok(None);
+        }
+        let made = Made {
+            run: self.number()?,
+            site: self.text()?,
+            tick: self.number()?,
+            elements: self.number()?,
+        };
+        self.expects(&Word::Of(']'))?;
+        Ok(Some(made))
+    }
+}
+
+/// What a word gives: a value, or one that has others in it.
+enum Next<'t> {
+    Is(Value),
+    Begins(What<'t>),
+}
+
+enum What<'t> {
+    List,
+    Map,
+    /// By its word.
+    Vector(&'t str),
+    Curve,
+    Mesh,
+    Anim,
+    Pair,
+    Case(String),
+    Record(String),
+    Id(Option<Made>),
+}
+
+/// A value that waits for those in it.
+struct Begun<'t> {
+    what: What<'t>,
+    values: Vec<Value>,
+    /// The names of those of a record.
+    fields: Vec<String>,
+}
+
+impl What<'_> {
+    fn closes(&self) -> char {
+        match self {
+            What::List => ']',
+            What::Map => '}',
+            _ => ')',
+        }
+    }
+}
+
+impl Begun<'_> {
+    fn waits_for_a_field(&self) -> bool {
+        matches!(self.what, What::Record(_)) && self.fields.len() == self.values.len()
+    }
+
+    /// The value, as all of those in it are there.
+    fn whole(self) -> Result<Value, &'static str> {
+        let Begun {
+            what,
+            values,
+            fields,
+        } = self;
+        Ok(match what {
+            What::List => Value::List(values),
+            What::Map => {
+                if values.len() % 2 > 0 {
+                    return Err("a key without a value");
+                }
+                let mut values = values.into_iter();
+                let entries = std::iter::from_fn(|| Some((values.next()?, values.next()?)));
+                Value::Map(entries.collect())
+            }
+            What::Vector(word) => {
+                let is_number = |of: &Value| match word.starts_with('i') {
+                    true => matches!(of, Value::Int(_)),
+                    false => matches!(of, Value::Float(_)),
+                };
+                let is_one = (2..=4).contains(&values.len())
+                    && values.iter().all(is_number)
+                    && of_a_vector(&values) == word;
+                match is_one {
+                    true => Value::Vector(values),
+                    false => return Err("a vector without the numbers that it has"),
+                }
+            }
+            What::Curve => Value::Curve(values),
+            What::Mesh => Value::Mesh(values),
+            What::Anim => Value::Anim(values),
+            What::Pair => {
+                let parts = <[Value; 2]>::try_from(values);
+                Value::Pair(Box::new(parts.map_err(|_| "a pair has two parts")?))
+            }
+            What::Case(name) => Value::Case {
+                name,
+                payload: values,
+            },
+            What::Record(name) => {
+                if fields.len() > values.len() {
+                    return Err("a field without a value");
+                }
+                Value::Record {
+                    name,
+                    fields: fields.into_iter().zip(values).collect(),
+                }
+            }
+            What::Id(made) => Value::Id(Id::new(made, values)),
+        })
+    }
+}
+
+/// The value as one of this type, whose records and cases have the names that the program knows them by; none where it
+/// is not of the type. The walk is as deep as the value.
+fn fitted(value: &Value, of: &Declared, scoped: &Scoped) -> Option<Value> {
+    let types = &scoped.types;
+    let fit = |values: &[Value], of: &Declared| -> Option<Vec<Value>> {
+        let values = values.iter().map(|value| fitted(value, of, scoped));
+        values.collect()
+    };
+    let each = |values: &[Value], of: &[Declared]| -> Option<Vec<Value>> {
+        let values = values.iter().zip(of);
+        let fitted: Option<Vec<Value>> = values
+            .map(|(value, of)| fitted(value, of, scoped))
+            .collect();
+        fitted.filter(|fitted| fitted.len() == of.len())
+    };
+    Some(match (of, value) {
+        (Declared::List(of), Value::List(values)) => Value::List(fit(values, of)?),
+        (Declared::Geometry(Geometry::Curve, of), Value::Curve(values)) => {
+            Value::Curve(fit(values, of)?)
+        }
+        (Declared::Geometry(Geometry::Mesh, of), Value::Mesh(values)) => {
+            Value::Mesh(fit(values, of)?)
+        }
+        (Declared::Geometry(Geometry::Anim, of), Value::Anim(values)) => {
+            Value::Anim(fit(values, of)?)
+        }
+        (Declared::Pair(of), Value::Pair(parts)) => {
+            let parts = <[Value; 2]>::try_from(each(&parts[..], &of[..])?);
+            Value::Pair(Box::new(parts.ok()?))
+        }
+        (Declared::Map(of), Value::Map(entries)) => {
+            let entries = entries.iter().map(|(key, value)| {
+                Some((fitted(key, &of[0], scoped)?, fitted(value, &of[1], scoped)?))
+            });
+            Value::Map(entries.collect::<Option<_>>()?)
+        }
+        (Declared::Option(of), Value::Case { name, payload }) => {
+            let payload = match Generic::of(name)? {
+                Generic::Some => each(payload, std::slice::from_ref(&**of))?,
+                Generic::None => each(payload, &[])?,
+                _ => return None,
+            };
+            case(name, payload)
+        }
+        (Declared::Result(of), Value::Case { name, payload }) => {
+            let of = match Generic::of(name)? {
+                Generic::Ok => &of[0],
+                Generic::Err => &of[1],
+                _ => return None,
+            };
+            case(name, each(payload, std::slice::from_ref(of))?)
+        }
+        (Declared::Named(k), Value::Record { name, fields }) => {
+            let of = &types[*k];
+            let Parts::Record(held) = &of.parts else {
+                return None;
+            };
+            let is_named_so = without_a_number(&of.names.name) == without_a_number(name)
+                && fields.iter().map(|(field, _)| field).eq(&of.names.parts);
+            let values: Vec<Value> = fields.iter().map(|(_, value)| value.clone()).collect();
+            let values = each(&values, held).filter(|_| is_named_so)?;
+            Value::Record {
+                name: of.names.name.clone(),
+                fields: of.names.parts.iter().cloned().zip(values).collect(),
+            }
+        }
+        (Declared::Named(k), Value::Case { name, payload }) => {
+            let of = &types[*k];
+            let Parts::Enum(cases) = &of.parts else {
+                return None;
+            };
+            let mut names = of.names.parts.iter();
+            let number = names.position(|case| without_a_number(case) == without_a_number(name))?;
+            case(&of.names.parts[number], each(payload, &cases[number])?)
+        }
+        (Declared::StrokeId, Value::Id(_)) => value.clone(),
+        _ if of.is_type_of(value, types) => value.clone(),
+        _ => return None,
+    })
+}
+
+fn case(name: &str, payload: Vec<Value>) -> Value {
+    Value::Case {
+        name: name.to_string(),
+        payload,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A file with each of these values in a `Stored` of its own.
+    fn file(values: Vec<Value>) -> File {
+        let of = Arc::new(Spelling {
+            text: "(List \"a\\\n)".to_string(),
+            definitions: ["(defrecord A)", "(defenum B (C))"]
+                .map(String::from)
+                .into(),
+        });
+        let entries = values.into_iter().zip(1..).map(|(value, number)| {
+            let (of, value) = (Arc::clone(&of), Arc::new(value));
+            (format!("größe-{number}"), Entry { number, of, value })
+        });
+        File {
+            path: "a/b".to_string(),
+            entries: entries.collect(),
+            problem: None,
+        }
+    }
+
+    fn case(name: &str, payload: Vec<Value>) -> Value {
+        Value::Case {
+            name: name.to_string(),
+            payload,
+        }
+    }
+
+    fn record(name: &str, fields: Vec<(&str, Value)>) -> Value {
+        let fields = fields.into_iter();
+        Value::Record {
+            name: name.to_string(),
+            fields: fields.map(|(name, of)| (name.to_string(), of)).collect(),
+        }
+    }
+
+    fn all() -> Vec<Value> {
+        let text = |text: &str| Value::String(text.to_string());
+        let keyword = || Value::Keyword(":a.b/c-ä\u{2003}".to_string());
+        let vector = |of: &[f32]| Value::Vector(of.iter().copied().map(Value::Float).collect());
+        let texts = [
+            "",
+            "\"",
+            "\\",
+            "\\n",
+            "a\nb\r\t\0\u{7f}\u{85}\u{2028}",
+            "(;[{}])",
+            "e\u{301}",
+        ];
+        let floats = [
+            0.0,
+            -0.0,
+            0.1,
+            1.0,
+            f32::MIN,
+            f32::MAX,
+            f32::MIN_POSITIVE,
+            f32::from_bits(1),
+            16_777_216.0,
+            1e10,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        ];
+        let of_a_run = Made {
+            run: u64::MAX,
+            site: "a \"b\" 3".to_string(),
+            tick: 7,
+            elements: 0,
+        };
+        let mut all = vec![
+            Value::Unit,
+            Value::Bool(true),
+            Value::Bool(false),
+            Value::Int(i32::MIN),
+            Value::Int(i32::MAX),
+            keyword(),
+            Value::ShowTime(i128::from(i64::MAX) * 1000),
+            Value::Duration(-1),
+            Value::Civil(Civil::WallTime, 1_797_965_241_123_000),
+            Value::Civil(Civil::Date, -1),
+            Value::Civil(Civil::TimeOfDay, 0),
+            Value::List(Vec::new()),
+            Value::Map(Vec::new()),
+            Value::Map(vec![(text("a"), Value::Int(1)), (text(""), Value::Unit)]),
+            vector(&[0.1, -0.0]),
+            vector(&[1.0, 2.0, 3.0]),
+            vector(&[1.0, 2.0, 3.0, 0.5]),
+            Value::Vector(vec![Value::Int(1), Value::Int(-2)]),
+            Value::Vector(vec![Value::Int(1), Value::Int(-2), Value::Int(0)]),
+            Value::Curve(vec![vector(&[1.0, 2.0]); 4]),
+            Value::Mesh(vec![vector(&[1.0, 2.0, 0.0]); 3]),
+            Value::Anim(vec![record("K", vec![("t", Value::Duration(1))])]),
+            case("None", Vec::new()),
+            case("Some", vec![keyword()]),
+            case("Some", vec![Value::Int(1), keyword()]),
+            case("vec2", vec![Value::Int(1)]),
+            case("a b", vec![case("Größe", Vec::new())]),
+            record("Leer", Vec::new()),
+            record("A{1}", vec![("x", keyword()), ("id", Value::Unit)]),
+            record("id", vec![("x", record("B", vec![("y", Value::Int(1))]))]),
+            Value::Id(Id::new(Some(of_a_run), Vec::new())),
+        ];
+        all.extend(texts.map(text));
+        all.extend(floats.map(Value::Float));
+        let id = Id::new(None, all.clone());
+        all.push(Value::Id(Id::new(None, vec![Value::Id(id), text("a")])));
+        all.push(Value::Pair(Box::new([
+            Value::List(all.clone()),
+            Value::Unit,
+        ])));
+        all
+    }
+
+    /// STORE-20: every value is the same to the bit when it has been written and read, and so is its text.
+    #[test]
+    fn what_is_written_is_read_again() {
+        for value in all() {
+            let file = file(vec![value]);
+            let text = file.text().unwrap().unwrap();
+            let again = File::read(file.path.clone(), &text);
+            assert!(again.problem.is_none(), "{text}{:?}", again.problem);
+            assert!(again.holds_the_same(&file), "{text}{again:?}");
+            assert_eq!(again.text().unwrap().unwrap(), text);
+        }
+        let file = file(all());
+        let again = File::read(file.path.clone(), &file.text().unwrap().unwrap());
+        assert!(again.holds_the_same(&file));
+        assert!(
+            file.entries
+                .iter()
+                .all(|(name, of)| again.entries[name].number == of.number)
+        );
+    }
+
+    /// What broke off, or what someone has changed, is no other value in silence and ends nothing.
+    #[test]
+    fn what_is_broken_is_said() {
+        let whole = file(all()).text().unwrap().unwrap();
+        // One word after the other is missing, or stands there twice.
+        let mut ends: Vec<usize> = whole.char_indices().map(|(at, _)| at).collect();
+        ends.retain(|at| whole[*at..].starts_with([' ', ')', '"', ']', ':']));
+        for (k, at) in ends.iter().enumerate() {
+            // What is whole up to here is a file of its own.
+            let is_whole = whole[..*at].ends_with(")\n");
+            if k % 7 == 0 && !is_whole {
+                let cut = File::read(String::new(), &whole[..*at]);
+                assert!(
+                    cut.problem.is_some() && cut.entries.is_empty(),
+                    "{}",
+                    &whole[..*at]
+                );
+            }
+            let next = ends.get(k + 1).copied().unwrap_or(whole.len());
+            let near = whole[..*at].rfind("(Stored").unwrap_or(0);
+            let far = whole[next..]
+                .find(")\n")
+                .map_or(whole.len(), |far| next + far + 2);
+            for changed in [
+                format!("{}{}", &whole[near..*at], &whole[next..far]),
+                format!("{}{}", &whole[near..next], &whole[*at..far]),
+            ] {
+                let read = File::read(String::new(), &changed);
+                assert_eq!(read.problem.is_some(), read.entries.is_empty());
+                if let Some(text) = read.text() {
+                    let again = File::read(String::new(), &text.unwrap());
+                    assert!(again.holds_the_same(&read), "{changed}");
+                }
+            }
+        }
+        for text in [
+            "",
+            ";",
+            "(",
+            "()",
+            "(Stored",
+            "(Stored a :saved -1",
+            "\"",
+            "\\",
+            "[[[",
+        ] {
+            assert!(File::read(String::new(), text).problem.is_some(), "{text}");
+        }
+    }
+
+    /// Values may lie as deep in one another as those of a program, and deeper ones end nothing.
+    #[test]
+    fn a_deep_value_ends_nothing() {
+        let deep = |many: usize| {
+            let deep = (0..many).fold(Value::Int(1), |value, k| match k % 3 {
+                0 => Value::List(vec![value]),
+                1 => case("Some", vec![value]),
+                _ => record("A", vec![("x", value)]),
+            });
+            file(vec![deep])
+        };
+        let last = deep(DEEPEST);
+        let text = last.text().unwrap().unwrap();
+        assert!(File::read(String::new(), &text).holds_the_same(&last));
+        assert_eq!(deep(DEEPEST + 1).text().unwrap(), Err(TOO_LARGE));
+        for opens in [
+            "[",
+            "(Some ",
+            "(A :x ",
+            "(id [] ",
+            "{",
+            "(record \"\" :x ",
+            "(curve ",
+        ] {
+            let text = text.replace(":value ", &format!(":value {}", opens.repeat(100_000)));
+            assert!(File::read(String::new(), &text).problem.is_some());
+        }
+    }
+
+    /// Each name has a file that no other has, whatever a system takes for the same.
+    #[test]
+    fn each_name_has_a_file() {
+        let names = [
+            "a", "A", "ä", "Ä", "a%41", "con", "CON", "com1", "com10", "nul", "lpt9", "a/b",
+            "a\\b", "..", ".", "a:b", "a.fuga", "a*", "-", "_",
+        ];
+        let paths: BTreeSet<String> = names.map(|name| path_of(name).to_lowercase()).into();
+        assert_eq!(paths.len(), names.len(), "{paths:?}");
+        for path in paths {
+            let is_plain = |c: char| c.is_ascii_alphanumeric() || "%-_".contains(c);
+            let name = path.strip_suffix(".fuga").unwrap();
+            assert!(name.chars().all(is_plain) && !["con", "nul", "com1", "lpt9"].contains(&name));
+        }
+    }
+}

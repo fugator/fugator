@@ -10,6 +10,7 @@ use crate::camera::Cameras;
 use crate::disk::Disk;
 use crate::dmx::Levels;
 use crate::json::Json;
+use crate::kept::File;
 use crate::kernel::Device;
 use crate::light::Falls;
 use crate::lighting::Devices;
@@ -382,6 +383,11 @@ pub enum Told {
     Findings(Vec<Placed>),
     /// The show begins now, as all that it needs is there.
     Begins,
+    /// This `Stored` begins with what a run before has left in this file, which the path names from the folder of the
+    /// program on. No line of a recording says so.
+    Found { stored: String, file: String },
+    /// In this file lies something for a `Stored` of this name, and none of the program reads it.
+    Left { stored: String, file: String },
     /// A line was taken in this tick of the island `show`, behind the tick of the program with this number,
     /// 0 where it had given none.
     Took { at: u64, after: usize, line: String },
@@ -716,6 +722,44 @@ impl Host for Stage<'_, '_, '_, '_> {
         self.clock.is_for(self.project.text());
         self.clock.is_decided(true);
         self.begun = Some(Instant::now());
+    }
+
+    fn kept(&mut self) -> Vec<File> {
+        self.disk.what_is_stored()
+    }
+
+    fn finds(&mut self, stored: &str, file: &str) {
+        let _ = self.tell(Told::Found {
+            stored: stored.to_string(),
+            file: self.disk.path_of_stored(file),
+        });
+    }
+
+    fn leaves(&mut self, stored: &str, file: &str) {
+        let _ = self.tell(Told::Left {
+            stored: stored.to_string(),
+            file: self.disk.path_of_stored(file),
+        });
+    }
+
+    fn cannot_take(&mut self, file: &str, why: &str) {
+        let _ = self.tell(Told::Device {
+            name: self.disk.path_of_stored(file),
+            state: State::Gone(why.to_string()),
+        });
+    }
+
+    fn forgets(&mut self, island: &str) {
+        let _ = self.tell(Told::Missed {
+            device: island.to_string(),
+            message: "its state".to_string(),
+            reason: "the engine does not keep it for the next start yet".to_string(),
+        });
+    }
+
+    fn keeps(&mut self, files: Vec<File>) {
+        let told = self.disk.stores(files);
+        self.tell_all(told.into_iter().collect());
     }
 
     fn opens(&mut self, devices: &[Peripheral]) {
@@ -1104,7 +1148,9 @@ impl Shown {
 
 impl Told {
     /// What is told as JSON, with the names of [`Answer::json`]: `findings`, `took` with the tick `at`
-    /// which it was, `refused` with its `reason`, the name of a `device` with how it is `open`, with the reason why it
+    /// which it was, `found` with the name of a `Stored` and the `file` in which a run before has left it something,
+    /// `left` with the same where no `Stored` of the program has the name,
+    /// `refused` with its `reason`, the name of a `device` with how it is `open`, with the reason why it
     /// is `gone`, or `closed`, what was `heard` of one, as `took`, and `missed` with the message that nothing was taken of and the
     /// `reason`, the number of a `tick` with what it gives, `swapped`
     /// with the number of the first tick of another version, or `kept` with the reason why the old one
@@ -1119,6 +1165,18 @@ impl Told {
         match self {
             Told::Findings(findings) => vec![("findings", Json::list(findings, Placed::json))],
             Told::Begins => Vec::new(),
+            Told::Found { stored, file } => {
+                vec![
+                    ("found", stored.as_str().into()),
+                    ("file", file.as_str().into()),
+                ]
+            }
+            Told::Left { stored, file } => {
+                vec![
+                    ("left", stored.as_str().into()),
+                    ("file", file.as_str().into()),
+                ]
+            }
             Told::Took { at, after, line } => vec![
                 ("took", line.as_str().into()),
                 ("at", number((*at).into())),

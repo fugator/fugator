@@ -32,36 +32,36 @@ const WAITS: usize = 1 << 29;
 
 /// What is still to do, for a thread that does it.
 #[derive(Debug)]
-struct Todo<T> {
+pub(super) struct Todo<T> {
     held: Mutex<Held<T>>,
     has_changed: Condvar,
 }
 
 #[derive(Debug)]
-struct Held<T> {
-    items: VecDeque<T>,
+pub(super) struct Held<T> {
+    pub(super) items: VecDeque<T>,
     /// What the thread is at: since when, and how many of what it is to do.
-    at_work: Option<(Instant, usize)>,
+    pub(super) at_work: Option<(Instant, usize)>,
     /// It could not be done, and so the thread tries it again, also where nothing more is to do.
     tries_again: bool,
     /// Nothing comes any more: the thread ends once all is done.
-    is_over: bool,
+    pub(super) is_over: bool,
     /// It ends also where something cannot be done, once it has tried it again.
-    is_last: bool,
+    pub(super) is_last: bool,
     /// The thread has ended.
-    is_done: bool,
+    pub(super) is_done: bool,
 }
 
 impl<T> Held<T> {
     /// Whether the thread is at something for so long that the disk does not seem to answer.
-    fn hangs(&self) -> bool {
+    pub(super) fn hangs(&self) -> bool {
         self.at_work
             .is_some_and(|(since, _)| since.elapsed() > HANGS)
     }
 }
 
 impl<T> Todo<T> {
-    fn new() -> Arc<Todo<T>> {
+    pub(super) fn new() -> Arc<Todo<T>> {
         Arc::new(Todo {
             held: Mutex::new(Held {
                 items: VecDeque::new(),
@@ -75,18 +75,18 @@ impl<T> Todo<T> {
         })
     }
 
-    fn held(&self) -> MutexGuard<'_, Held<T>> {
+    pub(super) fn held(&self) -> MutexGuard<'_, Held<T>> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn change<R>(&self, change: impl FnOnce(&mut Held<T>) -> R) -> R {
+    pub(super) fn change<R>(&self, change: impl FnOnce(&mut Held<T>) -> R) -> R {
         let result = change(&mut self.held());
         self.has_changed.notify_all();
         result
     }
 
     /// Something more is to do, unless the thread has ended.
-    fn adds(&self, item: T) -> bool {
+    pub(super) fn adds(&self, item: T) -> bool {
         self.change(|held| {
             if !held.is_done {
                 held.is_over = false;
@@ -98,7 +98,7 @@ impl<T> Todo<T> {
 
     /// Takes what is to be done next, once there is something or it is to be tried again, and says how many that are;
     /// none where nothing comes any more, and with that the thread ends.
-    fn next<R>(&self, takes: impl FnOnce(&mut VecDeque<T>) -> (R, usize)) -> Option<R> {
+    pub(super) fn next<R>(&self, takes: impl FnOnce(&mut VecDeque<T>) -> (R, usize)) -> Option<R> {
         let is_idle =
             |held: &mut Held<T>| held.items.is_empty() && !held.is_over && !held.tries_again;
         let held = self.has_changed.wait_while(self.held(), is_idle);
@@ -116,7 +116,11 @@ impl<T> Todo<T> {
     }
 
     /// Waits so long, or until this holds.
-    fn waits(&self, long: Duration, until: impl Fn(&Held<T>) -> bool) -> MutexGuard<'_, Held<T>> {
+    pub(super) fn waits(
+        &self,
+        long: Duration,
+        until: impl Fn(&Held<T>) -> bool,
+    ) -> MutexGuard<'_, Held<T>> {
         let goes_on = |held: &mut Held<T>| !until(held);
         let held = self
             .has_changed
@@ -133,7 +137,7 @@ impl<T> Todo<T> {
     }
 
     /// Nothing comes any more. What cannot be done is tried again and again, or for the last time.
-    fn ends(&self, is_last: bool) {
+    pub(super) fn ends(&self, is_last: bool) {
         self.change(|held| {
             held.is_over = true;
             held.is_last |= is_last;
@@ -562,7 +566,7 @@ impl Content {
 
 /// Puts a file with this in it in the place of the one that is there, which stays until the new one is all there
 /// (FILE-90).
-fn writes_whole(place: &Place, bytes: &[u8]) -> io::Result<()> {
+pub(super) fn writes_whole(place: &Place, bytes: &[u8]) -> io::Result<()> {
     place.is_no_other()?;
     let path = &place.whole();
     if let Some(folder) = path.parent() {

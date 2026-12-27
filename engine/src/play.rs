@@ -29,6 +29,7 @@ use crate::content::reading::{Fails, value_in_file};
 use crate::device::PICTURE;
 use crate::dmx::Levels;
 use crate::island::{Clock, SECOND};
+use crate::kept;
 use crate::kernel::{By, Device};
 pub use crate::light::Falls;
 use crate::media::Played;
@@ -223,6 +224,32 @@ pub trait Host {
 
     /// The program has no error, only these hints, and begins now.
     fn begins(&mut self, findings: &[Finding]);
+
+    /// What lies in the data folder of the project: what the `Stored` held after the runs before (STORE-20). This is asked
+    /// once, before the first tick.
+    fn kept(&mut self) -> Vec<kept::File> {
+        Vec::new()
+    }
+
+    /// This `Stored` of the program that begins, or of the version that has taken the place of another one, holds what lay in
+    /// this file.
+    fn finds(&mut self, _stored: &str, _file: &str) {}
+
+    /// In this file lies something for a `Stored` of this name, and none of the program that begins reads it: perhaps it has
+    /// another name now, and `:was` is missing (STORE-17).
+    fn leaves(&mut self, _stored: &str, _file: &str) {}
+
+    /// What lies in this file no `Stored` of the program or of the version to come can take, for this reason. So the
+    /// program does not play, and such a version does not take the place of the one that does.
+    fn cannot_take(&mut self, _file: &str, _why: &str) {}
+
+    /// The state of the island of this name is to be there again when the program begins the next time (STORE-22,
+    /// STORE-24), and the engine does not keep it.
+    fn forgets(&mut self, _island: &str) {}
+
+    /// These files are to stand in the data folder from now on, so that the program finds there what was saved last. It is
+    /// said behind the ticks that save something.
+    fn keeps(&mut self, _files: Vec<kept::File>) {}
 
     /// The devices of the program that begins, or of the version that has taken the place of another one; of
     /// two with one name the first. The program takes each that is set up for open until the host says that it

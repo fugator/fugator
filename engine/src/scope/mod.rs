@@ -134,7 +134,7 @@ pub(crate) use lettering::{Lettering, Sets};
 pub(crate) use names::circles;
 pub(crate) use purity::MANY_FINDINGS;
 pub(crate) use raster::{OUTPUT_SIZE, SIGNATURES as RASTER_SIGNATURES};
-pub(crate) use record::{Defined, Parts, Spelled};
+pub(crate) use record::{Defined, Parts, Spelled, Spelling};
 pub(crate) use sequence::{Limited, Sequences, Waiting, What};
 pub(crate) use small::Small;
 pub(crate) use source::declared_name;

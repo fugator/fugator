@@ -148,7 +148,7 @@ struct Out {
 /// as another one can take its place.
 struct Session {
     /// Its number among the runs of the block (ID-03).
-    number: u32,
+    number: u64,
     /// In the order of their names.
     running: Vec<Running>,
     show: Show,
@@ -217,7 +217,7 @@ impl Session {
     /// tick from then on. Another version may follow where the cells keep everything.
     fn begin(
         version: &Version<'_>,
-        number: u32,
+        number: u64,
         now: i128,
         keeps: bool,
     ) -> Result<Self, &'static str> {
@@ -382,7 +382,7 @@ impl Session {
 /// The next tick of an island, and its messages on their way.
 fn turn(
     version: &Version<'_>,
-    run: u32,
+    run: u64,
     island: &mut Running,
     (post, lights, mut out): (&mut Post, &mut Lights, Option<(&mut Sounds, &mut Out)>),
     by: By<'_>,

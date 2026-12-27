@@ -1,12 +1,14 @@
 //! A run that goes on in time: before each tick of the island `show` the host says what has come in, and
 //! between two it can bring another version of the program.
 
+use std::collections::HashSet;
 use std::ops::ControlFlow;
 
 use super::{Given, Out, Running, Session, Ticked, Told, Version};
 use crate::device::{self, Declaration, Ports, Shows};
 use crate::dmx::Levels;
 use crate::island::{Clock, SECOND};
+use crate::kept::{Kept, Unfit};
 use crate::kernel::By;
 use crate::medium::Look;
 use crate::module::as_written;
@@ -63,14 +65,22 @@ pub(crate) fn play<'v>(
     loads: Loads<'_, 'v>,
     takes: Takes<'_>,
 ) -> Result<(), Stopped> {
-    let session = Session::begin(&version, 0, 0, true);
+    let mut kept = Kept::of(host.kept());
+    let session = Session::begin(&version, kept.run(), 0, true);
     let mut session = session.map_err(|reason| version.stopped(reason))?;
+    let found = begins_with(&kept, &mut session, &mut version, host);
+    let found = found.map_err(|reason| version.stopped(reason))?;
     let falls = session.lights.fall_as(&mut version);
     falls.map_err(|reason| version.stopped(reason))?;
     host.loads(&version.sources(None));
     let mut loaded = host.loaded(true).unwrap_or_default();
     host.opens(&version.peripherals());
     host.falls_back(session.lights.falls());
+    for (stored, file) in kept.unread(&version) {
+        host.leaves(&stored, &file);
+    }
+    let mut forgotten = HashSet::new();
+    version.is_told_what_stays(found, &mut forgotten, host);
     let mut waiting: Option<Waiting<'v>> = None;
     let mut k = 0;
     while let Some(come) = host.comes_in(k) {
@@ -160,17 +170,19 @@ pub(crate) fn play<'v>(
                     return Ok(None);
                 };
                 after.lights.fall_as(&mut new.version)?;
+                let found = begins_with(&kept, &mut after, &mut new.version, host)?;
                 let judged = take(&mut after, &new.version, &come);
                 let given = after.computed(&new.version, end, by.again())?;
-                Ok(Some((after, judged, given)))
+                Ok(Some((after, judged, given, found)))
             });
             match swapped {
-                Ok(Some((after, judged, computed))) => {
+                Ok(Some((after, judged, computed, found))) => {
                     let change = Change::Swapped {
                         after: session.ticks_of_main(),
                     };
                     host.changed(change, &new.findings);
                     host.opens(&new.version.peripherals());
+                    new.version.is_told_what_stays(found, &mut forgotten, host);
                     tell(host, &come, judged);
                     (session, version, given) = (after, new.version, Some(computed));
                 }
@@ -191,6 +203,10 @@ pub(crate) fn play<'v>(
                 computed.map_err(|reason| version.stopped(reason))?
             }
         };
+        let files = kept.takes(&version.scoped.outside.stored, &mut session.post.store);
+        if !files.is_empty() {
+            host.keeps(files);
+        }
         if !ticks.is_empty() && host.looks() {
             host.sees(session.seen(&version));
         }
@@ -251,6 +267,28 @@ pub(crate) fn play<'v>(
     Ok(())
 }
 
+/// Lets the `Stored` of a version begin with what lies in the data folder (STORE-20), and says in which file each has found
+/// something, or why the version cannot play with what lies there: another value would be a silent loss (STORE-16).
+fn begins_with(
+    kept: &Kept,
+    session: &mut Session,
+    version: &mut Version<'_>,
+    host: &mut dyn Host,
+) -> Result<Vec<(String, String)>, &'static str> {
+    let found = kept.fills(&mut session.post.store, version);
+    found.map_err(|unfit| {
+        let Unfit {
+            node,
+            reason,
+            file,
+            why,
+        } = unfit;
+        version.scoped.stops_at(node, reason);
+        host.cannot_take(&file, &why);
+        reason
+    })
+}
+
 impl Session {
     /// What there is to see in the cells of all islands.
     fn seen(&self, version: &Version<'_>) -> Seen {
@@ -289,6 +327,24 @@ impl Session {
 }
 
 impl Version<'_> {
+    /// Tells the host which `Stored` have found something of a run before, and once for each island that its state is not
+    /// kept, though it is to go on after a restart (STORE-22, STORE-24).
+    fn is_told_what_stays(
+        &self,
+        found: Vec<(String, String)>,
+        forgotten: &mut HashSet<String>,
+        host: &mut dyn Host,
+    ) {
+        for (stored, file) in found {
+            host.finds(&stored, &file);
+        }
+        for island in &self.scoped.outside.islands {
+            if island.resumes(&self.tree) && forgotten.insert(island.name.clone()) {
+                host.forgets(&island.name);
+            }
+        }
+    }
+
     /// The devices of the program, of two with one name the first.
     fn peripherals(&self) -> Vec<Peripheral> {
         self.devices().map(|(_, of)| self.peripheral(of)).collect()

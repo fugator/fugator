@@ -762,6 +762,7 @@ src/zone.rs           a time zone with the changes of its clocks, and the line o
                       the one of the computer, and how a program that plays follows its clock
 src/session/          the run of all islands beside each other, its restarts and its swaps, also one that plays
 src/stored.rs         what a program declares as Stored, and what each holds in a run
+src/kept.rs           what each holds from one run to the next: the text of its files, and what a program makes of it
 src/port.rs           the outputs, their messages and what a tick reads of them
 src/carried.rs        which values a port carries
 src/source.rs         Controls, triggers, devices and the script: what `show` sends
@@ -1225,6 +1226,39 @@ The paths of a program count from the folder in which its file lies (FILE-74):
   give the hint `W-HINWEIS-24` where a file is missing or cannot be read as what it is for the program (FILE-72): so
   `run` says before the show that a table has a fault.
 
+#### What it keeps from one run to the next
+
+What a program saves in a `Stored` is there again when `play` begins the next time, also after a crash (STORE-20):
+
+```
+(Stored besucher :type Int :else 0)
+(let [n (stored besucher)] (when (fired? tuer) (Save besucher (+ n 1))) n)
+```
+
+- It lies beside the program in the hidden folder `.fugator/stored`, which has a folder for each program by the name
+  of its file, and there in `besucher.fuga` or in the file behind `:file`. No rule says where the data folder of a
+  project lies (STORE-10); a program whose file gets another name begins anew, unless its folder there gets that name,
+  too. Two runs of one program at the same time write over each other.
+- The files are text, one line for each `Stored` with its type and its value, much as a program writes them. Each
+  takes the place of the old one only once it is all there, so that a crash leaves the old one or the new one. What
+  was saved is written at once, and where a program saves again and again, once a second.
+- The command says for each `Stored` that it has `found` something and in which file, and what is `left` there that no
+  `Stored` of the program reads: perhaps it has another name now, and `:was` is missing (STORE-17, STORE-18). It stays
+  there. What lies under a name counts, in whichever file (STORE-10): with another `:file` it moves there, and goes
+  from the old one when the program begins the next time.
+- `:else` holds only where nothing lies (STORE-16). So a program does not begin where a file cannot be read, or where
+  a value of another type lies there, such as a record that has got one more field since; it stops at the `Stored`,
+  changes nothing, and the command names the file. Who takes that file away begins with `:else`. A version that comes
+  while the program plays is not taken in this case, and the old one plays on.
+- Where a file cannot be written, as the disk is full, the command says so once and tries again each second. When the
+  run ends, it waits up to three seconds, and says what could not be written (`missed`). A program without a folder
+  and `run` keep nothing; one that a language model plays begins with what lies there and writes nothing.
+- The state of an island with `:resume true` or `:replicate :exact` begins anew with each run (STORE-22, STORE-24):
+  the engine does not keep it yet, and says so for each. Neither does it keep a picture, a sound, a text that is set,
+  or a pool in a `Stored`: that counts as a file that cannot be written.
+- A recording does not say what lay there when it began, as no rule says how a script does: `run` gives the evening
+  again with each `Stored` at its `:else`. The command says so at what it has found.
+
 #### Pictures, films and sound
 
 `fugator` itself reads no picture, no film and no sound: `play` says so of each source, and the program goes on as
@@ -1317,6 +1351,8 @@ the reason, and the next time a file is saved is the next try:
   (`messages that the engine has dropped`). The run keeps what was sent in the last second at least, as long
   as that is no more than half a million messages; so this takes a longer `:offset`, a slower island, or very
   many messages.
+- It brings a `Stored` that finds something of a run before that it cannot take ("What it keeps from one run to the
+  next").
 
 The run itself reads and checks a version, between two ticks, and computes its first tick before it takes it.
 One of 600 lines costs about 15 ms, once, and that tick, so the ticks behind it can be late; a version whose
@@ -1344,6 +1380,8 @@ With `--json` each thing that is told is one line of data, in the order it happe
 {"refused", "reason"}
 {"device", "open" | "gone" | "closed"}
 {"heard", "at", "after"}
+{"found", "file"}
+{"left", "file"}
 {"missed", "device", "reason"}
 {"tick", "value", "effects", "picture", "no_picture", "late"}
 {"swapped", "findings"}
@@ -1355,7 +1393,8 @@ With `--json` each thing that is told is one line of data, in the order it happe
 a second, and `after` the number of the last tick of `main` before it, 0 before the first. `device` is the
 name of one, with what it is `open` as, why it is `gone`, or that the program no longer has it, `closed`.
 `heard` is a line that came from a device or from the clock of the computer, or one that says that a picture was not there
-in time, as `took` is one that was typed, and `missed` a message that nothing was taken of. `tick` is the number of the
+in time, as `took` is one that was typed. `found` is the name of a `Stored` with the `file` in which a run before has left
+something for it, `left` one that the program does not have, and `missed` a message that nothing was taken of. `tick` is the number of the
 tick of `main`, counted from 1, 60 in a second, and `late`
 stands there in milliseconds, only where the tick was late. `swapped` is the number of the first tick of a new version and `kept` the reason
 why the old one plays on; the findings beside them are those of the new one, and `where` is a place in it.

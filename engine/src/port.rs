@@ -1098,7 +1098,7 @@ pub(crate) struct Turn<'r> {
     /// How many ticks of the island in this run come before it (RAND-03).
     pub(crate) since: u64,
     /// The number of the run among those of the block (ID-03).
-    pub(crate) run: u32,
+    pub(crate) run: u64,
     pub(crate) clock: Clock,
     /// It computes on the sample clock.
     pub(crate) samples: bool,

@@ -2,9 +2,10 @@
 //! when it changes, and what a `CsvLog` and a `Folder` write.
 //!
 //! What was read last of each file is kept in a hidden folder beside them, so that it holds where the file cannot be
-//! read when the program begins again (FILE-47).
+//! read when the program begins again (FILE-47). In another one lies what the `Stored` hold (STORE-20).
 
 mod media;
+mod stored;
 mod watch;
 mod writer;
 
@@ -18,6 +19,7 @@ use crate::command::{State, Told, in_part};
 use crate::content::log::Log;
 use crate::device::{PATHS, leaves_the_project, plain};
 use crate::finite::is_finite;
+use crate::kept::File;
 use crate::leaf::text_of;
 use crate::media::{Media, Opened, Show};
 use crate::mode::Mode;
@@ -33,6 +35,8 @@ use writer::{Content, Files, Lines};
 
 /// Where the last content is kept that could be read, from the folder of the project on.
 const KEPT: &str = ".fugator/last-read";
+/// Where the data folders of the programs lie that a folder holds, each of which has the name of its program (STORE-10).
+const STORED: &str = ".fugator/stored";
 /// How often at most that is written down of a file that never rests.
 const KEEPS: Duration = Duration::from_secs(2);
 /// How long the end of a run waits at most until all is written.
@@ -42,6 +46,8 @@ const ENDS: Duration = Duration::from_secs(3);
 pub(crate) struct Disk {
     /// The folder of the project; without one no file is read or written.
     folder: Option<PathBuf>,
+    /// The name of the program there.
+    program: String,
     /// Whether only that is read or written that lies in the folder itself, and nothing to which a link leads.
     is_confined: bool,
     /// Whether anything is written.
@@ -77,6 +83,10 @@ pub(crate) struct Disk {
     unsent: HashSet<String>,
     /// Writes down what was read last.
     keeper: Option<Files>,
+    /// Writes down what is stored.
+    saves: Option<stored::Keeper>,
+    /// Whether it was told that this has no place.
+    has_no_place: bool,
 }
 
 /// Where the files of a `Folder` lie, and what writes them.
@@ -271,6 +281,7 @@ impl Disk {
     pub(crate) fn of(project: &Project, size: Size, writes: bool) -> Disk {
         Disk {
             folder: project.folder().map(Path::to_path_buf),
+            program: project.program().name.clone(),
             is_confined: project.is_confined(),
             writes,
             mode: project.mode(),
@@ -292,6 +303,8 @@ impl Disk {
             refused: Vec::new(),
             unsent: HashSet::new(),
             keeper: None,
+            saves: None,
+            has_no_place: false,
         }
     }
 
@@ -408,6 +421,62 @@ impl Disk {
             is_confined: self.is_confined,
         };
         place.is_in_reach().then_some(place)
+    }
+
+    /// The data folder of the program.
+    fn stored(&self) -> Option<Place> {
+        let program = self.program.replace('%', "%25").replace(['/', '\\'], "%2F");
+        Some(Place {
+            folder: self.folder.clone()?,
+            path: format!("{STORED}/{program}"),
+            is_confined: self.is_confined,
+        })
+    }
+
+    /// What lies in it.
+    pub(crate) fn what_is_stored(&self) -> Vec<File> {
+        let folder = self.stored();
+        folder.map_or_else(Vec::new, |folder| stored::reads_all(&folder))
+    }
+
+    /// The path of a file in it, from the folder of the project on.
+    pub(crate) fn path_of_stored(&self, file: &str) -> String {
+        let folder = self.stored().map_or_else(String::new, |of| of.path);
+        match file {
+            "" => folder,
+            file => format!("{folder}/{file}"),
+        }
+    }
+
+    /// Writes down what is stored from now on.
+    pub(crate) fn stores(&mut self, files: Vec<File>) -> Option<Told> {
+        if !self.writes {
+            return None;
+        }
+        let place = self.stored().filter(Place::is_in_reach);
+        let Some(place) = place else {
+            let reason = "the program lies in no folder where it could be kept".to_string();
+            let is_first = !std::mem::replace(&mut self.has_no_place, true);
+            return is_first.then(|| is_now(STORED, State::Gone(reason)));
+        };
+        let saves = self
+            .saves
+            .get_or_insert_with(|| stored::Keeper::into(place));
+        saves.takes(files);
+        None
+    }
+
+    /// Which files of it cannot be written, or can be again, since the last time.
+    fn told_of_stored(&mut self) -> Vec<Told> {
+        let changes = self.saves.as_mut().map(stored::Keeper::changes);
+        let told = changes.into_iter().flatten().map(|(file, result)| {
+            let state = match result {
+                Ok(()) => State::Open("it is written again".to_string()),
+                Err(reason) => State::Gone(reason),
+            };
+            is_now(&self.path_of_stored(&file), state)
+        });
+        told.collect()
     }
 
     /// The last content of a file that this run could read: it may still be on its way to where it is kept.
@@ -695,7 +764,7 @@ impl Disk {
 
     /// What has happened to the files since the last tick, and what there is to tell of it.
     pub(crate) fn comes_in(&mut self) -> (Vec<Incoming>, Vec<Told>) {
-        let (mut incoming, mut told) = (Vec::new(), Vec::new());
+        let (mut incoming, mut told) = (Vec::new(), self.told_of_stored());
         let mut to_keep = Vec::new();
         for source in &mut self.sources {
             let name = &source.of.name;
@@ -885,6 +954,7 @@ impl Disk {
         let mut folders = std::mem::take(&mut self.folders);
         folders.append(&mut self.past_folders);
         let keeper = self.keeper.take();
+        self.saves.iter().for_each(stored::Keeper::ends);
         let lines = logs.iter().flat_map(|log| &log.by);
         lines.for_each(|lines| lines.ends(true));
         let files = folders.iter().flat_map(|folder| &folder.by);
@@ -909,6 +979,15 @@ impl Disk {
         }
         if let Some(keeper) = keeper {
             keeper.left(left());
+        }
+        if let Some(saves) = &self.saves {
+            let not_written = saves.left(left());
+            told.extend(self.told_of_stored());
+            told.extend(not_written.into_iter().map(|file| Told::Missed {
+                device: self.path_of_stored(&file),
+                message: "what was saved last".to_string(),
+                reason: "the file could not be written".to_string(),
+            }));
         }
         told
     }
