@@ -48,7 +48,8 @@ pub(crate) struct Small<'x, 'a> {
     named: HashMap<usize, Vec<usize>>,
     /// The names of the `defop` that the checker comes to: not of one in a form that is not written as it must be.
     defops: HashSet<&'a str>,
-    /// Of each function that was looked at, whether something in its body is not small.
+    /// Of each function that was looked at, and of each form whose work on the GPU is fixed, whether something in its
+    /// body is not small.
     functions: RefCell<HashMap<usize, Result<bool, &'static str>>>,
     /// The operators and the methods that lie in a circle of calls, where one of them calls a method.
     circles: OnceCell<Circles>,
@@ -135,7 +136,7 @@ fn defops<'a>(tree: &Tree<'a>, out: &Scoped) -> HashSet<&'a str> {
         .collect()
 }
 
-/// The functions that one walk looks into.
+/// The functions that one walk looks into, and the forms whose work on the GPU is fixed (INCR-15).
 struct Within {
     /// Those that it is in, from outside to inside.
     open: Vec<usize>,
@@ -173,14 +174,22 @@ impl Within {
         true
     }
 
-    /// Ends the innermost function: all that are known now.
-    fn end(&mut self) -> Vec<usize> {
+    /// Ends the innermost function: all that are known now. Where a circle goes through a form, none of them is: from
+    /// elsewhere the walk may come to the form first, and then that comes back to itself.
+    fn end(&mut self, is_a_form: impl Fn(usize) -> bool) -> Vec<usize> {
         self.waiting.extend(self.open.pop());
         if self.least < self.open.len() {
             return Vec::new();
         }
-        self.least = usize::MAX;
-        std::mem::take(&mut self.waiting)
+        let is_a_circle = std::mem::replace(&mut self.least, usize::MAX) != usize::MAX;
+        let waiting = std::mem::take(&mut self.waiting);
+        match is_a_circle && waiting.iter().any(|&id| is_a_form(id)) {
+            true => {
+                self.begun.retain(|id, _| !waiting.contains(id));
+                Vec::new()
+            }
+            false => waiting,
+        }
     }
 }
 
@@ -412,7 +421,7 @@ impl<'x, 'a> Small<'x, 'a> {
         self.look(body, None)
     }
 
-    /// The same, where it is the body of this function. What ends the walk is the first such thing in each
+    /// The same, where it is the body of this function, or what this form computes. What ends the walk is the first such thing in each
     /// function that it is in.
     fn look(&self, body: &[usize], function: Option<usize>) -> Result<bool, &'static str> {
         let mut within = Within::new(function);
@@ -441,7 +450,7 @@ impl<'x, 'a> Small<'x, 'a> {
                     id
                 }
                 Part::End => {
-                    let known = within.end().into_iter();
+                    let known = within.end(|id| self.is_a_loop(id)).into_iter();
                     let mut functions = self.functions.borrow_mut();
                     functions.extend(known.map(|function| (function, Ok(false))));
                     continue;
@@ -450,7 +459,14 @@ impl<'x, 'a> Small<'x, 'a> {
             match self.size_of(id)? {
                 Size::Small => {}
                 Size::NotSmall => return Ok(true),
-                Size::OfThese(computed) => todo.extend(ranges(&computed)),
+                // What comes back to itself is not small (INCR-18).
+                Size::OfThese(_) if within.open.contains(&id) => return Ok(true),
+                Size::OfThese(computed) => {
+                    if within.begin(id) {
+                        todo.push(Part::End);
+                        todo.extend(ranges(&computed));
+                    }
+                }
                 Size::OfTheBody(function, body) => {
                     let known = self.functions.borrow().get(&function).copied();
                     match known {
@@ -823,7 +839,7 @@ impl<'x, 'a> Small<'x, 'a> {
             return self.is_large(self.out.defops[*defop].node);
         }
         let body = self.fixed_on_the_gpu(id)?;
-        body.map_or(Ok(true), |body| self.is_not_small(&body))
+        body.map_or(Ok(true), |body| self.look(&body, Some(id)))
     }
 
     /// The expressions of the branches of a `match` or an `xfade`.

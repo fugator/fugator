@@ -54,7 +54,7 @@ impl<'a> Checker<'_, 'a> {
     }
 
     /// Whether the type of a use says nothing: its fault is reported elsewhere (TYPE-23, FIND-12).
-    fn is_like_a_hole(&self, used: usize) -> bool {
+    pub(super) fn is_like_a_hole(&self, used: usize) -> bool {
         let used = &self.scoped.uses[used];
         used.is_too_early() || self.scoped.on_circle[used.binding] || self.twice[used.binding]
     }

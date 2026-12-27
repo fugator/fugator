@@ -640,7 +640,7 @@ impl Checker<'_, '_> {
         // One of a name that is wrong itself says nothing about it.
         let is_from_a_hole = |node: usize| {
             let is_wrong = match scoped.roles[node] {
-                Role::Name(used) => scoped.on_circle[scoped.uses[used].binding],
+                Role::Name(used) => self.is_like_a_hole(used),
                 // The name has its own finding, and not a call of it.
                 Role::Hole { of, .. } => tree.leaf(node).is_some() && of != scope::Hole::Anything,
                 _ => false,

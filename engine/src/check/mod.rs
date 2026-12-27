@@ -514,7 +514,7 @@ struct Checker<'t, 'a> {
     drawn: Vec<draw::Drawn>,
     /// Each place where a `(GpuValue T)` met a `T`, with the code of what does not fit there: whether it
     /// does, the GPU bodies say ([`places`]).
-    sides: Vec<(usize, &'static str)>,
+    sides: Vec<places::Side>,
     /// Where the parts of the program compute, once the types are known.
     places: Places<'t, 'a>,
     /// The forms with patterns that lack a branch for a case (HOLE-02), each with the cases in its patterns that stand
@@ -1454,7 +1454,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 types::Place::new(code, node, given.contains(&v), whole)
             });
             if self.types.met() != met {
-                self.sides.push((node, code));
+                self.sides.push(places::Side::new(node, code));
             }
             return true;
         }
@@ -1663,8 +1663,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             let (_, dropped) = self.against(of, out, node);
             self.give_up(&dropped);
         } else if self.types.met() != met {
-            self.sides
-                .push(by.map_or((node, MISFIT), |by| (by.node, by.code)));
+            self.sides.push(places::Side::of_a_use(node, by));
         }
     }
 
@@ -2179,10 +2178,9 @@ impl<'t, 'a> Checker<'t, 'a> {
             self.types.unify_without_holes(a, b);
         }
         if joins && meets {
-            self.sides
-                .push(by.map_or((node, MISFIT), |by| (by.node, by.code)));
+            self.sides.push(places::Side::of_a_use(node, by));
         } else if joins {
-            self.sides.push((node, "E-TYP-10"));
+            self.sides.push(places::Side::new(node, "E-TYP-10"));
         } else if alone {
             self.report("E-TYP-10", self.line(node));
             meeting.dropped.push(want);

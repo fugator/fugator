@@ -505,7 +505,11 @@ pub(crate) fn mixed_alone(
         while let Some(needed) = walk.needs_of_the_methods(at)
             && !needed.is_empty()
         {
-            walk.compute_these(needed)?;
+            walk.compute_these(needed.clone())?;
+            // Where a fader stands whose `lerp` gives no value, no rule says, and the model fails (#1016).
+            if !walk.are_there(&needed) {
+                return Err(FAULT);
+            }
             walk.advance_the_mixing(at)?;
         }
         let mixed = walk.all_mixed(at).ok_or(FAULT)?;

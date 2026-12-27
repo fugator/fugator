@@ -1,6 +1,7 @@
 //! What the text asks of a type (`59-interfaces`, `54-types`): `=`, `<`, an instance of an interface, and
 //! that it can be a key.
 
+use super::places::Side;
 use super::types::{ANY, FLOAT, ID, INT, Left, Name, STRING, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Met};
@@ -188,7 +189,7 @@ impl Checker<'_, '_> {
             Some(texel)
                 if !self.types.has_sides(of) && self.has_an_instance(interface, texel, node) =>
             {
-                self.sides.push((node, "E-TYP-12"));
+                self.sides.push(Side::new(node, "E-TYP-12"));
             }
             _ => self.report("E-TYP-12", self.line(node)),
         }

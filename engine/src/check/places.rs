@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use super::types::{Shape, Type, UNIT};
+use super::types::{Place, Shape, Type, UNIT};
 use super::{Checker, MISFIT, raster};
 use crate::calls::{LARGE, Runs};
 use crate::part::FAULT;
@@ -34,6 +34,29 @@ impl Written {
     pub(super) fn lifted<'s>(&'s self, scoped: &'s Scoped) -> impl Iterator<Item = usize> + 's {
         let lifted = self.lifted.iter().copied();
         lifted.filter(|&call| matches!(scoped.roles[call], Role::Call { .. }))
+    }
+}
+
+/// A place where a `(GpuValue T)` met a `T`.
+#[derive(Clone, Copy)]
+pub(super) struct Side {
+    node: usize,
+    /// The code of what does not fit there.
+    code: &'static str,
+    /// The use whose type was fixed there, or the place itself.
+    used: usize,
+}
+
+impl Side {
+    pub(super) fn new(node: usize, code: &'static str) -> Side {
+        let used = node;
+        Side { node, code, used }
+    }
+
+    /// The type of this use met another; `by` is what fixed it, where something did.
+    pub(super) fn of_a_use(used: usize, by: Option<Place>) -> Side {
+        let (node, code) = by.map_or((used, MISFIT), |by| (by.node, by.code));
+        Side { node, code, used }
     }
 }
 
@@ -335,7 +358,7 @@ impl Checker<'_, '_> {
     pub(super) fn one_texel(&mut self, of: Type, node: usize) -> Type {
         match self.types.shape(of) {
             Shape::Raster(Dimensions::Zero) => {
-                self.sides.push((node, MISFIT));
+                self.sides.push(Side::new(node, MISFIT));
                 self.types.args(of)[0]
             }
             _ => of,
@@ -352,7 +375,7 @@ impl Checker<'_, '_> {
             .filter(|defop| !defop.free)
             .filter_map(|defop| Some((*defop.body.last()?, defop.node)))
             .collect();
-        for (node, code) in std::mem::take(&mut self.sides) {
+        for Side { node, code, used } in std::mem::take(&mut self.sides) {
             let Some(mut runs) = self.places.runs.take() else {
                 return;
             };
@@ -366,6 +389,7 @@ impl Checker<'_, '_> {
             let is_large = runs.is_large();
             let on_top = places.into_iter().filter(|&place| runs.is_on_top(place));
             let on_top: Vec<usize> = on_top.collect();
+            let is_used_on_top = runs.is_on_top(used);
             self.places.runs = Some(runs);
             if is_large {
                 self.unstated.get_or_insert(LARGE);
@@ -381,6 +405,9 @@ impl Checker<'_, '_> {
                     _ => self.blamed(node, code),
                 };
                 self.report(code, line);
+            } else if is_used_on_top {
+                // The use is wrong (GPU-82), but the model asks only where the place is that fixed its type (#1016).
+                self.unstated.get_or_insert(FAULT);
             }
         }
     }

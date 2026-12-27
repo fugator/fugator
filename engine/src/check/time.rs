@@ -2,6 +2,7 @@
 //! `tick-rate`, and what `random`, `new-id`, `id-of`, `event-id`, `hash` and `hash-float` take (RAND-05)
 //! and give.
 
+use super::places::Side;
 use super::types::{ANY, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
@@ -66,7 +67,7 @@ impl<'a> Checker<'_, 'a> {
         let inside = self.types.in_a_gpu_body(of);
         if !self.types.is_open(inside) && !self.has(Common::Hash, of, call) {
             if self.has(Common::Hash, inside, call) {
-                self.sides.push((node, MISFIT));
+                self.sides.push(Side::new(node, MISFIT));
             } else {
                 let (line, _) = self.blamed(node, MISFIT);
                 self.report(MISFIT, line);
