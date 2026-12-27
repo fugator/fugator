@@ -1099,7 +1099,7 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   means that no output has, no rule says (#912).
 - An `AudioIn`, a `MidiIn`, a `MidiOut` and a `Camera` are there where the command knows the devices of the computer, as
   `fugator-media` does (see "Pictures, films and sound"). One that is not there, or goes, is gone for the program, and
-  every second the engine looks for it.
+  every second the engine looks for it, or every half minute where it did not answer at all.
 - **MIDI** (`src/midi.rs`). A `MidiIn` without `:device` hears every instrument (DEVICE-26), one with it those of this
   name, and with `:channel`, from 1 to 16, only what comes on it. Of what they send notes and controls count. When an
   instrument is pulled out, the notes that were held on it end, and all of them do so when the `MidiIn` closes

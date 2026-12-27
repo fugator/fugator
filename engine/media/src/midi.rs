@@ -1,9 +1,9 @@
 //! The devices for MIDI of this computer. They come and go while a program plays, and the system says nothing of that, so
-//! a thread looks for them once a second.
+//! a thread looks for them again and again.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use fugator::media::{Instruments, Midi, Synth};
@@ -16,8 +16,12 @@ use crate::locked;
 
 /// How the engine is called where other programs see it.
 const OURS: &str = "fugator";
-/// How often a thread looks which devices are there.
-const LOOKS: Duration = Duration::from_secs(1);
+/// How often a thread looks which devices are there. One that comes back can be known by the same as before, so that it
+/// has to look while it is away; and with USB that is longer, as a plug has to be in for a tenth of a second before the
+/// system asks what it is (USB 2.0, section 7.1.7.3).
+const LOOKS: Duration = Duration::from_millis(100);
+/// How often it tries again to open one that could not be opened.
+const TRIES: Duration = Duration::from_secs(1);
 /// How many messages one takes in at once; those behind them wait.
 const AT_ONCE: usize = 1000;
 /// Linux has a device of its own that gives what it takes, so that nobody plays on it.
@@ -30,7 +34,7 @@ const NONE: &str = "this computer has no device for MIDI";
 /// A device, or one of several that lie in one box.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Port {
-    /// It has this as long as it is there, and no other one has it.
+    /// It has this as long as it is there, and no other one has it. When it comes back, it may have the same.
     id: String,
     name: String,
 }
@@ -126,8 +130,9 @@ impl<D: Desk> Open<D> {
         }
     }
 
-    /// Opens those that have come and closes those that have gone; the error says why there is none.
-    fn looks(&mut self) -> Result<(), String> {
+    /// Opens those that have come and closes those that have gone, and if so, also tries again those that could not be
+    /// opened; the error says why there is none.
+    fn looks(&mut self, tries_again: bool) -> Result<(), String> {
         let there = self
             .desk
             .there()
@@ -147,7 +152,8 @@ impl<D: Desk> Open<D> {
             let _ = self.hears.send(Midi::Gone { from });
         }
         for port in &there {
-            if self.links.iter().any(|(open, ..)| open.id == port.id) {
+            let is_open = self.links.iter().any(|(open, ..)| open.id == port.id);
+            if is_open || !tries_again && self.refused.contains_key(&port.id) {
                 continue;
             }
             let from = self.count;
@@ -172,9 +178,14 @@ impl<D: Desk> Open<D> {
             .unwrap_or_else(|| NONE.to_string()))
     }
 
+    /// Which ones are open, and why others are not.
     fn says(&self) -> String {
         let names: Vec<&str> = self.links.iter().map(|(port, ..)| port.says()).collect();
-        names.join(", ")
+        let mut refused: Vec<&str> = self.refused.values().map(String::as_str).collect();
+        refused.sort_unstable();
+        [vec![names.join(", ").as_str()], refused]
+            .concat()
+            .join("; ")
     }
 }
 
@@ -239,7 +250,7 @@ fn is_there() -> Result<(), String> {
 
 /// The instruments that a `MidiIn` stands for.
 struct Played {
-    says: String,
+    says: Arc<Mutex<String>>,
     heard: Receiver<Midi>,
     problem: Problem,
     /// The thread ends when this is dropped.
@@ -252,23 +263,28 @@ pub(crate) fn is_played_on(named: Option<&str>) -> Result<Box<dyn Instruments>, 
     let named = named.map(str::to_string);
     let (hears, heard) = channel();
     let (closes, over) = channel::<()>();
-    let problem = Problem::default();
-    let told = Arc::clone(&problem);
+    let (problem, says) = (Problem::default(), Arc::<Mutex<String>>::default());
+    let [first, now] = [(); 2].map(|()| Arc::clone(&says));
     let opens = move || {
         let mut open = Open::of(Computer::new()?, named, hears);
-        open.looks()?;
+        open.looks(true)?;
         let says = open.says();
+        locked(&first).clone_from(&says);
         Ok((open, says))
     };
     let goes_on = move |mut open: Open<Computer>| {
+        let mut tried = Instant::now();
         while let Err(RecvTimeoutError::Timeout) = over.recv_timeout(LOOKS) {
-            if let Err(problem) = open.looks() {
-                *locked(&told) = Some(problem);
-                return;
+            let tries_again = tried.elapsed() >= TRIES;
+            if tries_again {
+                tried = Instant::now();
             }
+            open.looks(tries_again)?;
+            *locked(&now) = open.says();
         }
+        Ok(())
     };
-    let (held, says) = Held::opens(opens, goes_on)?;
+    let (held, _) = Held::opens(opens, goes_on, &problem)?;
     Ok(Box::new(Played {
         says,
         heard,
@@ -280,7 +296,7 @@ pub(crate) fn is_played_on(named: Option<&str>) -> Result<Box<dyn Instruments>, 
 
 impl Instruments for Played {
     fn says(&self) -> String {
-        self.says.clone()
+        locked(&self.says).clone()
     }
 
     fn hears(&mut self) -> Vec<Midi> {
@@ -313,7 +329,6 @@ pub(crate) fn plays_on(name: &str) -> Result<Box<dyn Synth>, String> {
     let name = name.to_string();
     let (sends, sent) = channel::<[u8; 3]>();
     let problem = Problem::default();
-    let told = Arc::clone(&problem);
     let opens = move || {
         is_there()?;
         let [looks, output] = [(); 2].map(|()| MidiOutput::new(OURS));
@@ -326,12 +341,8 @@ pub(crate) fn plays_on(name: &str) -> Result<Box<dyn Synth>, String> {
         let says = port.says().to_string();
         Ok(((looks, port, link), says))
     };
-    let goes_on = move |(looks, port, link)| {
-        if let Err(problem) = passes_on(&looks, &port, link, &sent) {
-            *locked(&told) = Some(problem);
-        }
-    };
-    let (held, says) = Held::opens(opens, goes_on)?;
+    let goes_on = move |(looks, port, link)| passes_on(&looks, &port, link, &sent);
+    let (held, says) = Held::opens(opens, goes_on, &problem)?;
     Ok(Box::new(Voices {
         says,
         sends: Some(sends),
@@ -440,7 +451,7 @@ mod tests {
         let mut open = Open::of(table.clone(), None, hears);
         let mut now = |ports: &[(&str, &str)]| {
             *table.0.borrow_mut() = ports.iter().map(|(id, name)| port(id, name)).collect();
-            let looks = open.looks();
+            let looks = open.looks(false);
             (
                 looks.err(),
                 open.says(),
@@ -513,12 +524,16 @@ mod tests {
         let (hears, heard) = channel();
         let mut open = Open::of(table.clone(), None, hears);
         *table.0.borrow_mut() = vec![port("1", "K3!")];
-        assert_eq!(open.looks().unwrap_err(), "K3!: another program has it");
+        let refused = "K3!: another program has it";
+        assert_eq!(open.looks(true).unwrap_err(), refused);
+        assert_eq!(open.looks(false).unwrap_err(), refused);
         *table.0.borrow_mut() = vec![port("1", "K3!"), port("2", "nano")];
-        open.looks().unwrap();
-        assert_eq!(open.says(), "nano");
+        open.looks(true).unwrap();
+        assert_eq!(open.says(), format!("nano; {refused}"));
         *table.0.borrow_mut() = vec![port("1", "K3"), port("2", "nano")];
-        open.looks().unwrap();
+        open.looks(false).unwrap();
+        assert_eq!(open.says(), format!("nano; {refused}"));
+        open.looks(true).unwrap();
         assert_eq!(open.says(), "nano, K3");
         assert_eq!(heard.try_iter().count(), 2);
     }

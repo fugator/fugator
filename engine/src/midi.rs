@@ -159,7 +159,8 @@ pub(crate) struct Voices(Arc<Mutex<Ringing>>);
 
 /// What a `MidiOut` was given.
 struct Ringing {
-    synth: Box<dyn Synth>,
+    /// None once it closes.
+    synth: Option<Box<dyn Synth>>,
     channel: u8,
     /// The notes that began and have not ended.
     held: BTreeSet<u8>,
@@ -207,7 +208,7 @@ impl Beside for Voices {
 
     fn opens(media: &dyn Media, of: &Peripheral) -> Result<Self, String> {
         let ringing = Arc::new(Mutex::new(Ringing {
-            synth: media.plays_on(&named(of)?.unwrap_or_default())?,
+            synth: Some(media.plays_on(&named(of)?.unwrap_or_default())?),
             channel: channel(of).unwrap_or(0),
             held: BTreeSet::new(),
             senders: HashMap::new(),
@@ -225,18 +226,27 @@ impl Beside for Voices {
     }
 
     fn says(&self) -> String {
-        locked(&self.0).synth.says()
+        let ringing = locked(&self.0);
+        ringing
+            .synth
+            .as_ref()
+            .map_or_else(String::new, |synth| synth.says())
     }
 
     fn problem(&mut self) -> Option<String> {
-        locked(&self.0).synth.problem()
+        locked(&self.0).synth.as_mut()?.problem()
     }
 }
 
-/// Whoever plays there no more leaves no note behind.
+/// Whoever plays there no more leaves no note behind. The device closes here, also while whoever keeps the notes looks at
+/// them, so that the end of the program waits for the last of them.
 impl Drop for Voices {
     fn drop(&mut self) {
-        locked(&self.0).ends();
+        let mut ringing = locked(&self.0);
+        ringing.ends();
+        let synth = ringing.synth.take();
+        drop(ringing);
+        drop(synth);
     }
 }
 
@@ -258,7 +268,13 @@ impl Ringing {
             NOTE_OFF => _ = self.held.remove(&number),
             _ => {}
         }
-        self.synth.sends([kind | self.channel, number, value]);
+        self.passes_on([kind | self.channel, number, value]);
+    }
+
+    fn passes_on(&mut self, bytes: [u8; 3]) {
+        if let Some(synth) = &mut self.synth {
+            synth.sends(bytes);
+        }
     }
 
     /// An island has computed a tick, and has lacked a value for it or not.
@@ -285,7 +301,7 @@ impl Ringing {
 
     fn ends(&mut self) {
         for note in std::mem::take(&mut self.held) {
-            self.synth.sends([NOTE_OFF | self.channel, note, 0]);
+            self.passes_on([NOTE_OFF | self.channel, note, 0]);
         }
     }
 }

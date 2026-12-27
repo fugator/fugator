@@ -4,7 +4,9 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::guarded;
+use fugator::media::NO_ANSWER;
+
+use crate::{guarded, locked};
 
 /// How long a device may take to open, and how long one waits at most until it is closed.
 const OPENS: Duration = Duration::from_secs(4);
@@ -19,11 +21,14 @@ pub(crate) struct Held {
 }
 
 impl Held {
-    /// Opens something in a thread of its own, says what it is, and goes on with it there until that ends.
+    /// Opens something in a thread of its own, says what it is, and goes on with it there until that ends. Where it ends
+    /// with an error, or breaks off, that is the problem of the device.
     pub(crate) fn opens<T>(
         opens: impl FnOnce() -> Result<(T, String), String> + Send + 'static,
-        goes_on: impl FnOnce(T) + Send + 'static,
+        goes_on: impl FnOnce(T) -> Result<(), String> + Send + 'static,
+        problem: &Problem,
     ) -> Result<(Held, String), String> {
+        let problem = Arc::clone(problem);
         let (tells, told) = channel();
         let (ended, closed) = channel();
         std::thread::spawn(move || {
@@ -31,19 +36,16 @@ impl Held {
             match guarded(opens) {
                 Err(problem) => _ = tells.send(Err(problem)),
                 Ok((of, says)) => {
-                    if tells.send(Ok(says)).is_ok() {
-                        let _ = guarded(|| {
-                            goes_on(of);
-                            Ok(())
-                        });
+                    if tells.send(Ok(says)).is_ok()
+                        && let Err(why) = guarded(|| goes_on(of))
+                    {
+                        *locked(&problem) = Some(why);
                     }
                     let _ = ended.send(());
                 }
             }
         });
-        let says = told
-            .recv_timeout(OPENS)
-            .map_err(|_| "it does not answer")??;
+        let says = told.recv_timeout(OPENS).map_err(|_| NO_ANSWER)??;
         Ok((Held { closed }, says))
     }
 

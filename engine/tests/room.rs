@@ -43,6 +43,8 @@ struct Room {
     is_empty: Arc<AtomicBool>,
     /// Why what is open is gone.
     problem: Arc<Mutex<Option<String>>>,
+    /// The instruments that were plugged in later.
+    more: Arc<Mutex<String>>,
     /// What the synthesizer got, and when.
     sent: Arc<Mutex<Vec<Sent>>>,
 }
@@ -179,7 +181,7 @@ impl Camera for Room {
 
 impl Instruments for Room {
     fn says(&self) -> String {
-        "the room".to_string()
+        format!("the room{}", self.more.lock().unwrap())
     }
 
     fn hears(&mut self) -> Vec<Midi> {
@@ -241,12 +243,19 @@ fn heard(told: &[Told]) -> Vec<&str> {
 
 /// ZS-10: what came in, as the lines of a script behind the program, gives the same ticks.
 fn is_as_recorded(text: &str, told: &[Told]) {
+    is_as_with(text, told, |_, line| line.to_string());
+}
+
+/// The same where these lines stand for what came in; each is made from the number of the one that was told, and from it.
+fn is_as_with(text: &str, told: &[Told], says: impl Fn(usize, &str) -> String) {
     let mut recording = text.to_string();
-    for of in told {
-        if let Told::Heard { at, line, .. } = of {
-            recording += "\n";
-            recording += &script_line(*at, line).unwrap();
-        }
+    let heard = told.iter().filter_map(|of| match of {
+        Told::Heard { at, line, .. } => Some((*at, line)),
+        _ => None,
+    });
+    for (k, (at, line)) in heard.enumerate() {
+        recording += "\n";
+        recording += &script_line(at, &says(k, line)).unwrap();
     }
     let rehearsal = Rehearsal {
         ticks: values(told).len(),

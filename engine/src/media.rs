@@ -107,6 +107,9 @@ pub struct Opened {
     pub unreadable: Vec<(String, String)>,
 }
 
+/// Why a device is not there that neither opens nor says why.
+pub const NO_ANSWER: &str = "it does not answer";
+
 /// An `AudioOut` as the program declares it.
 #[derive(Clone, Copy, Debug)]
 pub struct Output<'o> {
