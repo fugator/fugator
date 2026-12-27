@@ -2,6 +2,7 @@
 //! text has is no concern of these tests (`../../../tests/graph.rs`), nor what a program gives (AGENTS.md rule 30).
 
 mod nodes;
+mod score;
 mod wires;
 
 use std::path::{Path, PathBuf};

@@ -293,6 +293,31 @@ impl Score {
         markers.next().map(|(k, _)| Part::Marker(k))
     }
 
+    /// Where a hand takes hold of this part.
+    pub fn place_of(&self, part: Part) -> Option<Point> {
+        let at = |bar: &Rect, x: f64| {
+            let y = bar.y + bar.height / 2.0;
+            Some(Point { x, y })
+        };
+        let middle = |bar: &Rect| at(bar, bar.x + bar.width / 2.0);
+        match part {
+            Part::Key(track, k) => self.keys.get(track)?.get(k).copied(),
+            Part::Clip(track, k) => middle(self.clips.get(track)?.get(k)?),
+            Part::ClipEnd(track, k) => {
+                let bar = self.clips.get(track)?.get(k)?;
+                at(bar, bar.right())
+            }
+            Part::Loop(k) => middle(self.loops.get(k)?),
+            Part::LoopBegin(k) => at(self.loops.get(k)?, self.loops[k].x),
+            Part::LoopEnd(k) => at(self.loops.get(k)?, self.loops[k].right()),
+            Part::Marker(k) => {
+                let Point { x, y } = *self.markers.get(k)?;
+                let y = y + SMALL_LINE / 2.0;
+                Some(Point { x, y })
+            }
+        }
+    }
+
     /// Where a part comes to stand that a hand has moved from one place to another, on a sheet of which it sees nothing that
     /// is smaller than `fine`.
     pub fn goal(

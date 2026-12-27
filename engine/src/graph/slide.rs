@@ -2,10 +2,13 @@
 //! of a Key up and down, puts a Key in and takes a part out. Each is a change of the text that the graph was made from
 //! (`edit`), and only of the times and the value that it says.
 
+use std::mem::discriminant;
 use std::ops::{Range, RangeInclusive};
 
+use super::drawing::Mark;
+use super::score::Score;
 use super::timeline::{Timeline, Track, time_of};
-use super::{Graph, Inside};
+use super::{Graph, Inside, Layout, Point};
 use crate::edit::{Change, Refusal, Splice, module_at};
 use crate::lexed::{Sort, pieces};
 use crate::read;
@@ -57,6 +60,18 @@ impl Timeline {
         })
     }
 
+    /// Where this part stands in the text.
+    pub fn stands(&self, part: Part) -> Option<Goal> {
+        let value = match part {
+            Part::Key(track, k) => self.tracks.get(track)?.keys.get(k)?.number,
+            _ => None,
+        };
+        Some(Goal {
+            time: self.time_of(part)?,
+            value,
+        })
+    }
+
     /// The bytes of the form that says this part.
     pub fn form_of(&self, part: Part) -> Option<Range<usize>> {
         let of = match part {
@@ -68,6 +83,31 @@ impl Timeline {
             Part::Marker(k) => &self.markers.get(k)?.range,
         };
         Some(of.clone())
+    }
+
+    /// All parts of the score, in the order of its tracks. That of a Clip without an end of its own has none.
+    pub fn parts(&self) -> Vec<Part> {
+        let mut parts = Vec::new();
+        for (track, of) in self.tracks.iter().enumerate() {
+            parts.extend((0..of.keys.len()).map(|k| Part::Key(track, k)));
+            for (k, clip) in of.clips.iter().enumerate() {
+                parts.push(Part::Clip(track, k));
+                parts.extend(clip.has_an_end.then_some(Part::ClipEnd(track, k)));
+            }
+        }
+        for k in 0..self.loops.len() {
+            parts.extend([Part::Loop(k), Part::LoopBegin(k), Part::LoopEnd(k)]);
+        }
+        parts.extend((0..self.markers.len()).map(Part::Marker));
+        parts
+    }
+
+    /// Which part of the score after a gesture this one is, if it is still there.
+    pub fn follows(&self, part: Part, change: &Change, after: &Timeline) -> Option<Part> {
+        let form = change.place_of(&self.form_of(part)?)?;
+        let is_like = |of: &Part| discriminant(of) == discriminant(&part);
+        let is_it = |of: &Part| is_like(of) && after.form_of(*of).as_ref() == Some(&form);
+        after.parts().into_iter().find(is_it)
     }
 
     /// Between which times it can stand: a Key and a Clip between those beside them in the text (LINE-06), an end behind its
@@ -140,6 +180,9 @@ impl Track {
     }
 }
 
+/// An open score: where it stands on the sheet, how it is laid out, and what it says.
+type Open<'g> = (Point, &'g Score, &'g Timeline);
+
 impl Graph {
     /// The score of a node that is a `Timeline`.
     pub fn timeline(&self, node: usize) -> Option<&Timeline> {
@@ -147,6 +190,78 @@ impl Graph {
             Inside::Timeline(timeline) => Some(timeline),
             Inside::States(_) => None,
         }
+    }
+
+    /// The open score of a node, and where it stands.
+    fn open_score<'g>(&'g self, layout: &'g Layout, node: usize) -> Option<Open<'g>> {
+        let (corner, score) = layout.score(node)?;
+        Some((corner, score, self.timeline(node)?))
+    }
+
+    /// The node whose open score is at this place of the sheet, and the place in that.
+    fn score_at<'g>(&'g self, layout: &'g Layout, at: Point) -> Option<(usize, Open<'g>, Point)> {
+        // What lies in a region stands behind it in the list.
+        let is_there = |&node: &usize| layout.boxes[node].holds(at);
+        let node = (0..self.nodes.len()).rev().find(is_there)?;
+        let open = self.open_score(layout, node)?;
+        let at = Point {
+            x: at.x - open.0.x,
+            y: at.y - open.0.y,
+        };
+        Some((node, open, at))
+    }
+
+    /// The part of an open score that a hand takes at this place of the sheet, where it can miss it by so much, and the node
+    /// that it is in.
+    pub fn part_at(&self, layout: &Layout, at: Point, near: f64) -> Option<(usize, Part)> {
+        let (node, (_, score, timeline), at) = self.score_at(layout, at)?;
+        Some((node, score.part_at(timeline, at, near)?))
+    }
+
+    /// Where on the sheet a hand takes hold of this part of an open score.
+    pub fn place_of_part(&self, layout: &Layout, (node, part): (usize, Part)) -> Option<Point> {
+        let (corner, score) = layout.score(node)?;
+        let at = score.place_of(part)?;
+        Some(Point {
+            x: corner.x + at.x,
+            y: corner.y + at.y,
+        })
+    }
+
+    /// Where a part of an open score comes to stand that a hand has moved on the sheet from one place to another one, where
+    /// it sees nothing that is smaller than `fine`.
+    pub fn slides_to(
+        &self,
+        layout: &Layout,
+        (node, part): (usize, Part),
+        way: (Point, Point),
+        fine: f64,
+    ) -> Option<Goal> {
+        let (_, score, timeline) = self.open_score(layout, node)?;
+        score.goal(timeline, part, way, fine)
+    }
+
+    /// The node and the track in whose open score a new Key comes to stand here on the sheet, and as which.
+    pub fn free_at(&self, layout: &Layout, at: Point, fine: f64) -> Option<(usize, usize, Goal)> {
+        let (node, (_, score, timeline), at) = self.score_at(layout, at)?;
+        let (track, goal) = score.free_at(timeline, at, fine)?;
+        Some((node, track, goal))
+    }
+
+    /// How a part of an open score stands out, where it stands or where a hand holds it.
+    pub fn part_held(
+        &self,
+        layout: &Layout,
+        (node, part): (usize, Part),
+        goal: Option<Goal>,
+    ) -> Vec<Mark> {
+        let marks = |(corner, score, timeline): Open| {
+            let goal = goal.or_else(|| timeline.stands(part))?;
+            let marks = score.held(timeline, part, goal).into_iter();
+            Some(marks.map(|mark| mark.moved(corner)).collect())
+        };
+        let marks = self.open_score(layout, node).and_then(marks);
+        marks.unwrap_or_default()
     }
 
     /// Moves a part of the `Timeline` at this node: its time is written anew, with that of its end where it goes along, and
@@ -191,14 +306,15 @@ impl Graph {
         self.as_a_score(text, node, splices)
     }
 
-    /// Puts a Key into a track of the `Timeline` at this node, with this value or else with that of the Key before it.
+    /// Puts a Key into a track of the `Timeline` at this node, with this value or else with that of the Key before it. The
+    /// other one is which part of the score it is then.
     pub fn put_key(
         &self,
         text: &str,
         node: usize,
         track: usize,
         goal: Goal,
-    ) -> Result<Change, Refusal> {
+    ) -> Result<(Change, Part), Refusal> {
         let timeline = self.timeline(node).ok_or(Refusal::Place)?;
         let of = timeline.tracks.get(track).ok_or(Refusal::Place)?;
         let next = of.before(goal.time);
@@ -247,7 +363,8 @@ impl Graph {
                 }
             }
         };
-        self.as_a_score(text, node, vec![splice])
+        let change = self.as_a_score(text, node, vec![splice])?;
+        Ok((change, Part::Key(track, next)))
     }
 
     /// Takes a part out of the `Timeline` at this node. The last one of a track stays, as a track without any is none
@@ -258,7 +375,7 @@ impl Graph {
         if let Part::Key(track, _) | Part::Clip(track, _) | Part::ClipEnd(track, _) = part {
             let of = &timeline.tracks[track];
             if of.keys.len() + of.clips.len() < 2 {
-                return Err(Refusal::Place);
+                return Err(Refusal::Last);
             }
         }
         // The space before it goes with it, but not the end of a comment.
@@ -270,15 +387,12 @@ impl Graph {
                 range.end = text.len() - behind.len();
             }
         }
-        let text_then = String::new();
-        self.as_a_score(
-            text,
-            node,
-            vec![Splice {
-                range,
-                text: text_then,
-            }],
-        )
+        let nothing = String::new();
+        let splice = Splice {
+            range,
+            text: nothing,
+        };
+        self.as_a_score(text, node, vec![splice])
     }
 
     /// The change that replaces these pieces, if all of the `Timeline` is still what it has to be: what it says in another

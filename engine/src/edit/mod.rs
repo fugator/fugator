@@ -289,6 +289,8 @@ pub enum Refusal {
     /// A comment behind an expression would come to stand alone in its line, and divide the text there into versions or
     /// modules.
     Divides,
+    /// Nothing else stands in the form, which would be none without it.
+    Last,
 }
 
 impl fmt::Display for Refusal {
@@ -313,6 +315,7 @@ impl fmt::Display for Refusal {
             Refusal::Chain => write!(f, "this cannot be written into a chain"),
             Refusal::Arguments => write!(f, "the arguments do not fit the definition"),
             Refusal::Divides => write!(f, "a comment there would divide the text"),
+            Refusal::Last => write!(f, "it is the only one there, and one has to stay"),
         }
     }
 }

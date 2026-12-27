@@ -4,7 +4,7 @@
 use fugator::graph::drawing::{Mark, Piece, Step, Way, drawing};
 use fugator::graph::score::{Score, told};
 use fugator::graph::slide::{Goal, Part};
-use fugator::graph::timeline::{Goes, Key, Timeline, Track};
+use fugator::graph::timeline::{Goes, Timeline, Track};
 use fugator::graph::{Graph, Inside, Layout, Point, Rect, of_text};
 
 /// How many scores the tests are held against.
@@ -694,35 +694,11 @@ fn a_closed_one_is_its_text() {
     assert!(shut.opener(&graph, node).is_some());
 }
 
-/// All parts of a score that a hand can take, but for the ends that the text does not say itself.
-fn parts(timeline: &Timeline) -> Vec<Part> {
-    let mut parts = Vec::new();
-    for (track, of) in timeline.tracks.iter().enumerate() {
-        parts.extend((0..of.keys.len()).map(|k| Part::Key(track, k)));
-        for (k, clip) in of.clips.iter().enumerate() {
-            parts.push(Part::Clip(track, k));
-            parts.extend(clip.has_an_end.then_some(Part::ClipEnd(track, k)));
-        }
-    }
-    for k in 0..timeline.loops.len() {
-        parts.extend([Part::Loop(k), Part::LoopBegin(k), Part::LoopEnd(k)]);
-    }
-    parts.extend((0..timeline.markers.len()).map(Part::Marker));
-    parts
-}
-
 /// The numbers of a score that stand in its text: the time of each part, and the value of each Key.
 fn numbers(timeline: &Timeline) -> Vec<(Part, f64, Option<f64>)> {
-    let numbers = parts(timeline).into_iter().map(|part| {
-        let value = match part {
-            Part::Key(track, k) => timeline.tracks[track].keys[k].number,
-            _ => None,
-        };
-        (
-            part,
-            timeline.time_of(part).expect("it is one of them"),
-            value,
-        )
+    let numbers = timeline.parts().into_iter().map(|part| {
+        let Goal { time, value } = timeline.stands(part).expect("it is one of them");
+        (part, time, value)
     });
     numbers.collect()
 }
@@ -755,6 +731,9 @@ fn a_hand_moves_what_it_holds() {
         let then = of_text(&change.text).expect("a text");
         let (_, then) = score(&then);
         assert_eq!(then.others, [""; 0], "{}", change.text);
+        for part in timeline.parts() {
+            assert_eq!(timeline.follows(part, &change, then), Some(part), "{text}");
+        }
         for ((part_of, at, value), now) in before.iter().zip(numbers(then)) {
             assert_eq!(*part_of, now.0);
             let goes_along = match (part, part_of) {
@@ -801,6 +780,10 @@ fn a_hand_finds_what_is_drawn() {
         let layout = Layout::of(&graph);
         let (_, of) = layout.score(node).expect("it is open");
         let finds = |x: f64, y: f64| of.part_at(timeline, Point { x, y }, 2.0);
+        for part in timeline.parts() {
+            let at = of.place_of(part).expect("it is drawn");
+            assert!(finds(at.x, at.y).is_some(), "{part:?} in {text}");
+        }
         for (track, points) in of.keys.iter().enumerate() {
             for at in points {
                 let found = finds(at.x, at.y);
@@ -850,22 +833,26 @@ fn a_key_comes_and_goes() {
             continue;
         };
         let change = graph.put_key(&text, node, track, goal);
-        let change = change.unwrap_or_else(|why| panic!("{goal:?}: {why} in {text}"));
+        let (change, new) = change.unwrap_or_else(|why| panic!("{goal:?}: {why} in {text}"));
         let then = of_text(&change.text).expect("a text");
         let (there, with) = score(&then);
-        let is_new = |key: &Key| {
-            let is_there = (key.at - goal.time).abs() < 1e-6;
-            is_there
-                && key
-                    .number
-                    .zip(goal.value)
-                    .is_some_and(|(a, b)| (a - b).abs() < 1e-6)
-        };
-        let keys = &with.tracks[track].keys;
-        assert_eq!(keys.len(), timeline.tracks[track].keys.len() + 1);
-        assert!(keys.is_sorted_by_key(|key| key.at));
-        let new = keys.iter().rposition(is_new).expect("it is there");
-        let change = then.drop_part(&change.text, there, Part::Key(track, new));
+        let Goal { time, value } = with.stands(new).expect("it is there");
+        assert!((time - goal.time).abs() < 1e-6, "{}", change.text);
+        let is_near = value
+            .zip(goal.value)
+            .is_none_or(|(a, b)| (a - b).abs() < 1e-6);
+        assert!(
+            is_near && value.is_some() == goal.value.is_some(),
+            "{}",
+            change.text
+        );
+        assert!(with.tracks[track].keys.is_sorted_by_key(|key| key.at));
+        // All others are still there, only one place further where they stand behind it.
+        let follows = |part| timeline.follows(part, &change, with);
+        let others = timeline.parts().into_iter().map(follows);
+        let others = others.collect::<Option<Vec<Part>>>().expect("they stay");
+        assert!(with.parts().into_iter().filter(|of| *of != new).eq(others));
+        let change = then.drop_part(&change.text, there, new);
         let back = of_text(&change.expect("it can go again").text).expect("a text");
         assert_eq!(numbers(score(&back).1), numbers(timeline), "{text}");
         put += 1;
@@ -914,7 +901,7 @@ fn a_number_stays_written_as_it_was() {
     // A new one stands apart as the others do, and behind the comment of the one before it.
     let put = |time: f64| {
         let change = graph.put_key(text, node, 0, goal(time, Some(0.5)));
-        change.expect("it can be put in").text
+        change.expect("it can be put in").0.text
     };
     let line = "\n    (Key 2.5 1 :ease :in))";
     let middle = text.replace(line, &format!("\n    (Key 0:01 0.5){line}"));
