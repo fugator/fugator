@@ -11,24 +11,26 @@ use egui_tiles::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Area {
     Graph,
+    Text,
     Picture,
     Controls,
 }
 
 impl Area {
-    pub const ALL: [Area; 3] = [Area::Graph, Area::Picture, Area::Controls];
+    pub const ALL: [Area; 4] = [Area::Graph, Area::Text, Area::Picture, Area::Controls];
 
     /// What stands on its tab.
     pub fn title(self) -> &'static str {
         match self {
             Area::Graph => "graph",
+            Area::Text => "text",
             Area::Picture => "picture",
             Area::Controls => "controls",
         }
     }
 }
 
-/// How the picture and the Controls below it share their height at first.
+/// How the picture and the Controls below it share their height at first, and so the graph and the text.
 const ABOVE: [f32; 2] = [0.6, 0.4];
 
 /// Where each area is. That belongs to the window, and not to the program that performs in it.
@@ -43,8 +45,9 @@ pub struct Areas {
 }
 
 impl Areas {
-    /// The areas as this text says it, which `text` gave; none where it does not say it of each one. Only the graph may
-    /// be missing, which a window before this one did not have: it comes beside the others.
+    /// The areas as this text says it, which `text` gave; none where it does not say it of each one. Only the graph and the
+    /// text of the program may be missing, which a window before this one did not have: the graph comes beside the others,
+    /// and the text under a tab behind the graph.
     pub fn read(text: &str) -> Option<Areas> {
         let text = text.replace('(', " ( ").replace(')', " ) ");
         let mut words = text.split_whitespace();
@@ -54,7 +57,11 @@ impl Areas {
             return None;
         }
         if tiles.find_pane(&Area::Graph).is_none() {
-            root = beside_the_graph(&mut tiles, root);
+            let graph = alone(&mut tiles, Area::Graph);
+            root = beside(&mut tiles, graph, root);
+        }
+        if tiles.find_pane(&Area::Text).is_none() {
+            behind_the_graph(&mut tiles);
         }
         let is_once = |area: &Area| {
             let there = |of: &&Tile<Area>| matches!(of, Tile::Pane(there) if there == area);
@@ -123,24 +130,37 @@ impl Areas {
     }
 }
 
-/// As a window begins (ADR-0155 sentence 1): beside the graph, which runs from top to bottom, the picture, and below that
-/// the Controls.
+/// As a window begins (ADR-0155 sentence 1): the graph with the text below it, and beside them the picture with the
+/// Controls.
 fn at_first() -> Tree<Area> {
     let mut tiles = Tiles::default();
-    let others = [Area::Picture, Area::Controls].map(|area| alone(&mut tiles, area));
-    let mut others = Linear::new(LinearDir::Vertical, others.to_vec());
-    for (tile, part) in others.children.clone().into_iter().zip(ABOVE) {
-        others.shares.set_share(tile, part);
-    }
-    let others = tiles.insert_container(others);
-    let root = beside_the_graph(&mut tiles, others);
+    let [left, right] = [[Area::Graph, Area::Text], [Area::Picture, Area::Controls]].map(|of| {
+        let areas = of.map(|area| alone(&mut tiles, area));
+        let mut column = Linear::new(LinearDir::Vertical, areas.to_vec());
+        for (tile, part) in areas.into_iter().zip(ABOVE) {
+            column.shares.set_share(tile, part);
+        }
+        tiles.insert_container(column)
+    });
+    let root = beside(&mut tiles, left, right);
     Tree::new(id(), root, tiles)
 }
 
-/// The graph, and to the right of it, as wide, what is in this tile.
-fn beside_the_graph(tiles: &mut Tiles<Area>, others: TileId) -> TileId {
-    let graph = alone(tiles, Area::Graph);
-    tiles.insert_container(Linear::new(LinearDir::Horizontal, vec![graph, others]))
+/// Two tiles beside each other, as wide.
+fn beside(tiles: &mut Tiles<Area>, left: TileId, right: TileId) -> TileId {
+    tiles.insert_container(Linear::new(LinearDir::Horizontal, vec![left, right]))
+}
+
+/// Puts the text of the program where the graph is, behind that.
+fn behind_the_graph(tiles: &mut Tiles<Area>) {
+    let text = tiles.insert_pane(Area::Text);
+    let Some(graph) = tiles.find_pane(&Area::Graph) else {
+        return;
+    };
+    let parent = tiles.parent_of(graph);
+    if let Some(Tile::Container(of)) = parent.and_then(|of| tiles.get_mut(of)) {
+        of.add_child(text);
+    }
 }
 
 /// An area under a tab of its own.

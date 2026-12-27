@@ -22,6 +22,7 @@ use crate::areas::{Area, Areas};
 use crate::paint::PICTURE;
 use crate::performer::{Latest, News};
 use crate::sheet::Sheet;
+use crate::text::Text;
 
 /// The key that makes the picture fill the screen, and brings everything back.
 pub const ALONE: Key = Key::F11;
@@ -52,6 +53,8 @@ pub struct Desk {
     size: Size,
     /// Its graph.
     sheet: Sheet,
+    /// Its text.
+    text: Text,
     /// How many versions of a program it has heard of.
     versions: usize,
     faders: Vec<Fader>,
@@ -235,6 +238,7 @@ impl Desk {
             name,
             size,
             sheet,
+            text: Text::default(),
             versions: 0,
             faders: Vec::new(),
             triggers: Vec::new(),
@@ -405,6 +409,7 @@ impl Desk {
     /// This program performs from now on. Where the engine took a fader to, it stands on, if a Control of its name
     /// is still there (SRC-16, ZS-26), and what is half typed stays, too.
     fn has(&mut self, project: &Project) {
+        self.text.has(project);
         let (text, size) = (project.text(), self.size);
         // What breaks down in here breaks down in the performance, too, which says so.
         let movable = catch_unwind(|| Movable::of(&Program { text, size }));
@@ -455,7 +460,7 @@ impl Desk {
         let presses_nothing = self.triggers.is_empty() && self.lists.is_empty();
         let moves_nothing = self.faders.is_empty() && presses_nothing;
         let seen: &[Area] = if moves_nothing {
-            &[Area::Graph, Area::Picture]
+            &[Area::Graph, Area::Text, Area::Picture]
         } else {
             &Area::ALL
         };
@@ -463,7 +468,18 @@ impl Desk {
         let central = egui::CentralPanel::default().frame(filled);
         central.show(ui, |ui| {
             areas.show(ui, seen, |area, ui| match area {
-                Area::Graph => self.sheet.show(ui),
+                Area::Graph => {
+                    self.sheet.show(ui);
+                    if let Some((marked, is_new)) = self.sheet.choice() {
+                        self.text.marks(marked, is_new);
+                        ui.ctx().request_repaint();
+                    }
+                }
+                Area::Text => {
+                    let kept = self.kept.as_ref();
+                    let kept = kept.and_then(|of| Some((of.at.as_ref()?, of.says.as_str())));
+                    self.text.show(ui, &self.findings, kept);
+                }
                 Area::Picture => self.sees(ui),
                 Area::Controls => self.moves(ui, &mut asked),
             });

@@ -169,6 +169,18 @@ impl Project {
         Ok(())
     }
 
+    /// The file in which a piece of what is [written](Project::written) stands, and where it stands there; none where it is
+    /// in several files or in none.
+    pub fn placed(&self, piece: Range<usize>) -> Option<(&File, Range<usize>)> {
+        let mut begins = 0;
+        self.files().find_map(|file| {
+            let own = begins..begins + file.text.len();
+            begins = own.end + BETWEEN.len();
+            let is_there = own.start <= piece.start && piece.end <= own.end;
+            is_there.then(|| (file, piece.start - own.start..piece.end - own.start))
+        })
+    }
+
     /// The project after a gesture that replaces these pieces of what is [written](Project::written); none where they
     /// stand in several files or in none.
     pub fn after(&self, splices: &[Splice]) -> Option<After> {
