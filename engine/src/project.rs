@@ -280,6 +280,49 @@ impl Project {
     }
 }
 
+/// Which of the files with these texts, by their numbers, are only parts of a program among them: modules that a `use`
+/// reaches from it (MOD-33). One that no other names is none, and of those that only name one another the first counts
+/// as the program.
+pub fn parts(texts: &[String]) -> Vec<usize> {
+    let read = texts.iter().map(|of| module::named(&block::undivided(of)));
+    let read: Vec<Option<Vec<Named>>> = read.collect();
+    let is_called = |k: usize, name: &String| match &read[k] {
+        Some(modules) => modules.iter().any(|of| of.name.as_ref() == Some(name)),
+        None => says(&texts[k], name),
+    };
+    let all = 0..texts.len();
+    let used = |by: usize| {
+        let names: Vec<&String> = (read[by].iter().flatten())
+            .flat_map(|of| &of.uses)
+            .collect();
+        let others = all.clone().filter(|&k| k != by);
+        others
+            .filter(|&k| names.iter().any(|name| is_called(k, name)))
+            .collect()
+    };
+    let used: Vec<Vec<usize>> = all.clone().map(used).collect();
+    let (named, unnamed): (Vec<usize>, Vec<usize>) =
+        all.partition(|k| used.iter().any(|of| of.contains(k)));
+    let mut is_part = vec![false; texts.len()];
+    let mut seen = vec![false; texts.len()];
+    for program in unnamed.into_iter().chain(named) {
+        if seen[program] {
+            continue;
+        }
+        let mut next = vec![program];
+        while let Some(k) = next.pop() {
+            if !std::mem::replace(&mut seen[k], true) {
+                is_part[k] = k != program;
+                next.extend(&used[k]);
+            }
+        }
+    }
+    let parts = is_part.into_iter().enumerate();
+    parts
+        .filter_map(|(k, is_one)| is_one.then_some(k))
+        .collect()
+}
+
 /// This name, or with the first number behind it that makes it one that is not taken.
 fn unused(name: &str, is_taken: impl Fn(&str) -> bool) -> String {
     let numbered = (2_u64..).map(|k| format!("{name}{k}"));

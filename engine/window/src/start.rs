@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use egui::{Button, Color32, RichText, Ui};
+use fugator::project::parts;
 
 /// How often it looks for new programs, in seconds.
 const PAUSE: f64 = 1.0;
@@ -24,6 +25,8 @@ pub struct Start {
 struct Group {
     name: String,
     programs: Vec<Found>,
+    /// The files that are modules of these programs. One can open each by itself, too.
+    parts: Vec<Found>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -109,6 +112,18 @@ impl Start {
                         ui.end_row();
                     }
                 });
+                if !group.parts.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.weak("their modules:");
+                        for part in &group.parts {
+                            let name = RichText::new(&part.name).weak();
+                            let button = ui.add(Button::new(name).frame(false));
+                            if button.on_hover_text(&part.says).clicked() {
+                                chosen = Some(part.file.clone());
+                            }
+                        }
+                    });
+                }
             }
         });
         chosen
@@ -123,9 +138,21 @@ fn groups(folder: &Path) -> Vec<Group> {
     let group = |folder: PathBuf| {
         let mut files: Vec<PathBuf> = entries(&folder).filter(|path| is_program(path)).collect();
         files.sort();
-        let programs = files.into_iter().map(found).collect();
-        let name = named(folder.file_name());
-        Group { name, programs }
+        let text = |file: &PathBuf| std::fs::read_to_string(file).unwrap_or_default();
+        let texts: Vec<String> = files.iter().map(text).collect();
+        let is_part = parts(&texts);
+        let (mut programs, mut parts) = (Vec::new(), Vec::new());
+        for (k, (file, text)) in files.into_iter().zip(&texts).enumerate() {
+            match is_part.contains(&k) {
+                true => parts.push(found(file, text)),
+                false => programs.push(found(file, text)),
+            }
+        }
+        Group {
+            name: named(folder.file_name()),
+            programs,
+            parts,
+        }
     };
     let groups = folders.into_iter().map(group);
     groups.filter(|of| !of.programs.is_empty()).collect()
@@ -144,8 +171,7 @@ pub fn is_program(path: &Path) -> bool {
     is_fuga && path.is_file()
 }
 
-fn found(file: PathBuf) -> Found {
-    let text = std::fs::read_to_string(&file).unwrap_or_default();
+fn found(file: PathBuf, text: &str) -> Found {
     let first = text.lines().next().unwrap_or_default();
     // Not a line `;; @` or `;; ===`, which says something to Fugator and nothing about the program.
     let says = first

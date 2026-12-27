@@ -55,7 +55,8 @@ draw into it; that and each one passed over for it stand there, too. It ends wit
 
 **Without a program**, as at a double click, it begins with a page: the programs (`*.fuga`) that lie beside
 `fugator-window` or in a folder there, each with the comment of its first line. A click opens one, and "programs" at the
-lower edge leads back. A program can also be dropped on the window, at any time. The page looks again every second, and
+lower edge leads back. A file that is a module of another one there stands below these in a line of its own, and can be
+opened, too. A program can also be dropped on the window, at any time. The page looks again every second, and
 it says which GPU computes and which one draws.
 
 With Windows it is a program without a console, so where nobody reads its standard error, the page says why a program

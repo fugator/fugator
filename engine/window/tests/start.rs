@@ -134,6 +134,42 @@ fn a_program_beside_the_window_is_chosen() {
     assert_eq!(page.clicks("Fugator"), None);
 }
 
+/// A module that a program reaches (MOD-33) stands apart from the programs and can be opened all the same.
+#[test]
+fn the_modules_of_a_program_stand_apart() {
+    let files = [
+        (
+            "abend/a-bild.fuga",
+            "; Das Bild\n(module abend.bild)\n(use abend.ton)",
+        ),
+        (
+            "abend/b-show.fuga",
+            "; Der Abend\n(module abend)\n(use abend.bild)\n(+ 1 2)",
+        ),
+        // Half written, but one sees which module it is.
+        ("abend/c-ton.fuga", "; Der Ton\n(module abend.ton)\n(+ 1"),
+        (
+            "abend/d-probe.fuga",
+            "; Eine Probe\n(module probe)\n(+ 1 2)",
+        ),
+        ("kreis/e.fuga", "; Einer\n(module e)\n(use f)"),
+        ("kreis/f.fuga", "; Ein anderer\n(module f)\n(use e)"),
+    ];
+    let folder = Folder::of("parts", &files);
+    let mut page = Page::of(&folder.0);
+    // Only what a program is says so with the comment of its first line.
+    for text in ["Der Abend", "Eine Probe", "Einer"] {
+        assert!(page.shows(text), "no {text} in {:?}", page.texts);
+    }
+    for text in ["Das Bild", "Der Ton", "Ein anderer"] {
+        assert!(!page.shows(text), "{text} in {:?}", page.texts);
+    }
+    for file in ["b-show", "d-probe", "a-bild", "c-ton"] {
+        let path = folder.0.join(format!("abend/{file}.fuga"));
+        assert_eq!(page.clicks(file), Some(path));
+    }
+}
+
 #[test]
 fn a_new_program_comes_onto_the_page_by_itself() {
     let folder = Folder::of("new", &[("a.fuga", "(+ 1 2)")]);
