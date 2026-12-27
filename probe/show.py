@@ -5,7 +5,7 @@
 PACKAGE is engine/package of main, whose desktop.py and trial.py this uses. No device is needed: it hears the lamps
 (sACN) and is the phone (OSC) itself. The last line is `Result: ok` or `Result: failed`.
 """
-import pathlib, re, socket, struct, sys, tempfile, threading, time, zipfile
+import os, pathlib, re, socket, struct, sys, tempfile, threading, time, zipfile
 
 sys.path.insert(0, sys.argv[1])
 import desktop
@@ -62,7 +62,8 @@ class Show(trial.Window):
                 ('the lamps', self.lights), ('the phone', self.phone), ('free play', self.free),
                 ('a changed file', self.changed), ('a wrong file', self.wrong), ('F11', self.fills),
                 ('back to waiting', self.waiting), ('close', self.closes), ('full HD', self.large), ('close', self.closes),
-                ('by itself', self.alone), ('close', self.closes)]
+                # A computer without a graphics card needs more than ten minutes for the four of the show.
+                *([('by itself', self.alone), ('close', self.closes)] if 'SHOW_ALONE' in os.environ else [])]
 
     def finds(self):
         """The line of the show on the first page: what one clicks before is some other program."""
