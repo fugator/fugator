@@ -1026,8 +1026,10 @@ def calls_it(param, facts, seen=()):
 def functions_at(p, side, seen=()):
     """The code of the function that the expression at this place of the run gives, or nothing where it gives none."""
     facts, q, node = side.facts, written(p), side.nodes[written(p)]
-    outer = p[:len(p) - len(q) - 1]                                # the call in whose instance the place lies
-    at = lambda place: functions_at(place, side, (*seen, q)) if written(place) not in seen else []
+    here = beside_calls(p, side), told_apart(types_at(p, side.program), side.program)
+    if here in seen or comes_again(p, side):
+        return []
+    at = lambda place: functions_at(place, side, (*seen, here))
     if is_call(node) and node.items[0].text == 'fn':
         return [p]
     if is_call(node) and node.items[0].text in ('let', 'do', '|>'):
@@ -1036,25 +1038,68 @@ def functions_at(p, side, seen=()):
         return at(place_beside(p, bound_expression(node, facts).path))
     found = [p + (AT,) + defop.path for use, defop in bare_operator_names(facts) if use.path == q]
     found += [body for use, body in instances_taken(p, side.program) if use.path == q and not is_call(use)]
-    for call, head in facts.notes.get('calls', []):
-        form, name = meant_by(head, facts), uses_behind(head, facts)[-1]
-        its = call.path if name is head else name.path             # where the types of a method are known: at the call, or at its bare name
-        forms = [form] if form is not None else [side.nodes[written(b)] for use, b in instances_taken(place_beside(p, its), side.program) if use.path == its]
-        for form in forms if call.path == q else ():               # what the call gives
-            found += at((place_beside(p, ()) if form.items[0].text == 'fn' else p + (AT,)) + form.items[-1].path)
-        for b, given in [pair for form in forms for pair in params_given(call, form, facts)] if outer and call.path == written(outer) else ():
-            if any(u.path == q and u.binding is b for u in facts.uses):        # what it gives its parameter
-                found += at(place_beside(p if lies_in(given.path, b.place) else outer, given.path))
-        found += [f for e in call.items[1:] if call.path == q for find in GIVES_BACK if find(e.path, facts) is call for f in at(place_beside(p, e.path))]
+    for form, inside in run_there(p, side, at):                    # what the call gives
+        found += at(inside + form.items[-1].path)
+    for b in [u.binding for u in facts.uses if u.path == q and u.binding is not None]:
+        outer = call_around(p, b.place)                            # what the call around it gives its parameter
+        for form, inside in run_there(outer, side, at) if outer else ():
+            found += [f for x, given in params_given(side.nodes[written(outer)], form, facts) if x is b
+                      for f in at(place_beside(outer if lies_in(given.path, written(outer)) else inside, given.path))]
     return found
 
 
+def run_there(p, side, at):
+    """What the call at this place of the run runs: each defop, method or fn, with where its body lies in the run."""
+    facts, q = side.facts, written(p)
+    for call, head in facts.notes.get('calls', []):
+        if call.path == q:
+            form, name = meant_by(head, facts), uses_behind(head, facts)[-1]
+            its = q if name is head else name.path                 # where the types of a method are known: at the call, or at its bare name
+            forms = [side.nodes[written(b)] for use, b in instances_taken(place_beside(p, its), side.program) if use.path == its]
+            if forms or form is not None and form.items[0].text == 'defop':
+                return [(f, p + (AT,)) for f in forms or [form]]
+            return [(side.nodes[written(f)], into_body(f, p)) for f in at(place_beside(p, head.path))]
+    return []
+
+
+def call_around(p, form):
+    """The call through which this place of the run lies in the body of this defop, this method or this fn; nothing for main."""
+    around = p[:len(p) - len(written(p))]
+    if around and isinstance(around[-1], Called):
+        return around[-1].caller if written(around[-1].function) == form else call_around(around[-1].function, form)
+    return around[:-1]
+
+
+def beside_calls(p, side):
+    """The written place, and the calls on the way to it that hand on a function: what a call gives its parameter, another
+    may give otherwise."""
+    around = p[:len(p) - len(written(p))]
+    ways = [around[-1].function, around[-1].caller] if around and isinstance(around[-1], Called) else [around[:-1]]
+    return written(p), *(beside_calls(way, side) for way in ways if way and (written(way) in handing_on(side.facts) or way is not ways[-1]))
+
+
+def comes_again(p, side):
+    """Does the way to this place lead so often through one defop or method that hands on functions to itself that they
+    came to each of its parameters before? A round brings one from one parameter to another, or a new one to the first."""
+    hands, calls = handing_on(side.facts), [i for i, step in enumerate(p) if step == AT and written(p[:i]) in handing_on(side.facts)]
+    into = [next(f.path for f in operators_written(side.facts) if lies_in(p[i + 1:], f.path)) for i in calls]
+    return any(into[:k].count(form) > hands.count(written(p[:i])) for k, (i, form) in enumerate(zip(calls, into)))
+
+
+def handing_on(facts):
+    """The places of the calls that have a function among their arguments, once for each that is one."""
+    if 'handing-on' not in facts.notes:
+        facts.notes['handing-on'] = [call.path for call, head in facts.notes.get('calls', []) for e in call.items[1:] if is_function(final_type(e, typing(facts)))]
+    return facts.notes['handing-on']
+
+
 def params_given(call, form, facts):
-    """Each parameter of the defop or the method with what the call gives it, or with its default."""
-    named = param_parts(defop_parts(form)[1])[1] if form.items[0].text == 'defop' else []
-    given = {p.items[0].text: p.items[3] for word, p in named if len(p.items) == 4}
-    given |= {b.name: a for a in call.items[1:] for b in parameters_given(a.path, facts)[1] if b.place == form.path}
-    return [(b, given[b.name]) for b in facts.bindings if b.place == form.path and b.name in given]
+    """Each parameter of the defop, the method or the fn with what the call gives it, or with its default."""
+    params = [b for b in facts.bindings if b.place == form.path and b.index is not None]
+    if form.items[0].text != 'defop':
+        return [(b, call.items[1 + b.index]) for b in params]
+    given = {p.items[0].text: p.items[3] for word, p in param_parts(defop_parts(form)[1])[1] if len(p.items) == 4} | dict(passed(call, form))
+    return [(b, given[b.name]) for b in params if b.name in given]
 
 
 def code_at(places, side, read=lambda node, body: node):
@@ -1065,12 +1110,13 @@ def code_at(places, side, read=lambda node, body: node):
 
     def calls(p):
         here = [place_beside(p, q) for q in side.nodes if lies_in(q, written(p))]
-        return ([(written(q), f) for q in here for f in functions_at(q, side) if written(f) != written(q) and is_called(written(q), facts)]
-                + [(call.path, f) for call, defop in named_calls(facts) if lies_in(call.path, written(p)) for b, e in params_given(call, defop, facts)
-                   if lies_in(e.path, defop.path) and calls_it(b, facts) for f in functions_at(place_beside(p, call.path) + (AT,) + e.path, side)]
-                + [(call.path, place_beside(p, call.path) + (AT,) + defop.path) for call, defop in operator_calls(facts) if lies_in(call.path, written(p))]
-                + [(use.path, place) for use, place in instances_taken(p, side.program) if is_call(use)])
-    return Code(places, lambda p: text_of(read(side.nodes[written(p)], place_beside(p, ()))), calls, side.program)
+        found = ([(written(q), f) for q in here for f in functions_at(q, side) if written(f) != written(q) and is_called(written(q), facts)]
+                 + [(call.path, f) for call, defop in named_calls(facts) if lies_in(call.path, written(p)) for b, e in params_given(call, defop, facts)
+                    if lies_in(e.path, defop.path) and calls_it(b, facts) for f in functions_at(place_beside(p, call.path) + (AT,) + e.path, side)]
+                 + [(call.path, place_beside(p, call.path) + (AT,) + defop.path) for call, defop in operator_calls(facts) if lies_in(call.path, written(p))]
+                 + [(use.path, place) for use, place in instances_taken(p, side.program) if is_call(use)])
+        return [(call, place) for call, place in found if not comes_again(place, side)]
+    return Code(places, lambda p: text_of(read(side.nodes[written(p)], place_beside(p, ()))), calls, side.program, lambda p: beside_calls(p, side))
 
 
 def changed(cell, there, p):
