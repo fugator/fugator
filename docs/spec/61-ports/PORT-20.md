@@ -148,6 +148,33 @@ Bindet der Körper den Namen noch einmal, gilt die innere Bindung:
   (send (match (B 2) ((A) cmd) ((B cmd) (+ cmd 1))) -> n))
 ```
 
+Liest er von `show`, nennt sein Name auch das Control ([[PORT-41]]). Was ein anderes Modul so nennt, geht weder den Kopf noch den Körper etwas an:
+
+```fuga clean value=0.0,0.5,0.5
+(module haupt)
+(use buehne)
+(defop hell [] -> Float 1.0)
+(port welt n)
+;; ---
+(module buehne)
+(Control hell :default 0.5)
+(defisland welt :tick 60 :in [(hell Float :from show)] :out [(n Float :init 0.0)]
+  (send hell -> n))
+```
+
+Ein Control, das das Modul nicht sieht, bleibt `E-NAME-07` ([[MOD-13]]):
+
+```fuga finding=E-NAME-07@7
+(module haupt)
+(use buehne)
+(Control hell :default 0.5)
+(port welt n)
+;; ---
+(module buehne)
+(defisland welt :tick 60 :in [(hell Float :from show)] :out [(n Float :init 0.0)]
+  (send hell -> n))
+```
+
 Der Name eines Ausgangs steht im Körper nur hinter `->` für den Ausgang ([[PORT-13]]); sonst meint er dort, was das Modul so nennt:
 
 ```fuga clean value=0,1,1

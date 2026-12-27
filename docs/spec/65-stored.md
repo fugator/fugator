@@ -338,7 +338,7 @@ def restart(s, trees, confirm):
         clock = again.islands.clock(n)
         if n not in carried and clock.begins(k) != now:
             raise Unspecified('time-values', f'der erste Tick der Island {n} nach dem Neustart läge nicht genau auf ihm')
-    return again if [text_of(t) for t in trees] == [text_of(t) for t in s.islands.trees] else SWAPS[0](again, trees, confirm)
+    return again if [as_code(t) for t in trees] == [as_code(t) for t in s.islands.trees] else SWAPS[0](again, trees, confirm)
 ```
 
 Ein Block ohne Trennzeile rechnet wie `run_ticks`:

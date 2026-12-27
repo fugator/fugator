@@ -40,6 +40,15 @@ Gleich geschriebene Startwerte geben keinen Hinweis, verschieden geschriebene im
   lvl)
 ```
 
+`pi` und `x/pi` sind verschieden geschrieben, und hier ist `pi` ein eigener Name ([[MOD-21]]):
+
+```fuga finding=W-HINWEIS-02@3 value=8.141592979431152
+(use core :as x)
+(let [pi 5.0
+      n (+ (prev n pi) (prev n x/pi))]
+  n)
+```
+
 Zwei Namen an verschiedenen Orten sind zwei Zellen und geben keinen Hinweis:
 
 ```fuga clean value=11
@@ -54,7 +63,7 @@ def may_be_the_same(a, b):
     """Do these two parts read the same, or may they once the holes in them are filled (FIND-17)?"""
     if isinstance(a, Seq) and isinstance(b, Seq):
         return a.open == b.open and len(a.items) == len(b.items) and all(map(may_be_the_same, a.items, b.items))
-    return is_blank(a) or is_blank(b) or text_of(a) == text_of(b)
+    return is_blank(a) or is_blank(b) or as_code(a) == as_code(b)
 
 
 @rule('PREV-04')
