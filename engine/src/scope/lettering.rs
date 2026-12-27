@@ -3,6 +3,7 @@
 
 use super::{Context, Given, Role, Walk};
 use crate::lettering::{ALIGN, ANCHOR, Choice, DIGITS};
+use crate::part;
 
 /// The word behind which stands the name of a declaration, and no expression (LETTER-06).
 const FONT: &str = ":font";
@@ -69,6 +70,7 @@ impl Walk<'_, '_> {
     /// `(layout s :font f :size x …)` (LETTER-08).
     pub(super) fn layout_form(&mut self, node: usize, children: &[usize], context: Context) {
         let given = &children[1..];
+        self.holes_for_a_font(given);
         let parts = self
             .tree
             .options_apart(given)
@@ -101,7 +103,8 @@ impl Walk<'_, '_> {
         self.out.roles[node] = Role::Hud { picture, text };
     }
 
-    /// Takes the `:font` out of the options of a call, which reads a declaration there: it must be a `Font`.
+    /// Takes the `:font` out of the options of a call, which reads a declaration there: it must be a `Font`, or a hole
+    /// where nothing is wrong yet.
     pub(super) fn takes_the_font(&mut self, node: usize, options: &mut Vec<(usize, usize)>) {
         let is_it = |&(word, _): &(usize, usize)| self.leaf(word) == Some(FONT);
         let Some(place) = options.iter().position(is_it) else {
@@ -113,15 +116,30 @@ impl Walk<'_, '_> {
         let font = devices.iter().position(|of| of.name == source);
         let font = font.filter(|&of| devices[of].kind.name == "Font");
         self.out.fonts.insert(node, font);
-        if font.is_none() {
+        if self.is_a_hole(name) {
+            self.open_at(node, part::LIBRARY);
+        } else if font.is_none() {
             self.is_no_source(node, name, source);
         }
     }
 
     /// What stands in a call but for what stands behind `:font`, which is no expression there either.
     pub(super) fn without_the_font(&self, given: &[usize]) -> Vec<usize> {
-        let is_behind_it = |k: usize| k > 0 && self.leaf(given[k - 1]) == Some(FONT);
-        let there = (0..given.len()).filter(|&k| !is_behind_it(k));
+        let there = (0..given.len()).filter(|&k| !self.is_a_font(given, k));
         there.map(|k| given[k]).collect()
+    }
+
+    /// Whether what a call holds at this place names its font.
+    fn is_a_font(&self, given: &[usize], at: usize) -> bool {
+        at > 0 && self.leaf(given[at - 1]) == Some(FONT)
+    }
+
+    /// The holes that stand where a call names its font: something is missing there too (HOLE-02), though no value.
+    pub(super) fn holes_for_a_font(&mut self, given: &[usize]) {
+        for at in 0..given.len() {
+            if self.is_a_font(given, at) && self.is_a_hole(given[at]) {
+                self.out.blanks.insert(given[at]);
+            }
+        }
     }
 }

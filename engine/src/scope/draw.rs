@@ -230,6 +230,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         context: Context,
     ) {
         let given = &children[1..];
+        if head == "text" {
+            self.holes_for_a_font(given);
+        }
         let parts = self.tree.options_apart(given);
         let words = |options: &[(usize, usize)]| -> Vec<&'a str> {
             let words = options.iter().map(|&(word, _)| self.leaf(word));

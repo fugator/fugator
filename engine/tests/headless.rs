@@ -606,7 +606,7 @@ const PLACES: &[(&str, &str, u32)] = &[
     ("1\n;; === swap 2\n\n(hel 1)", "hel", 4),
     ("\n(defop f [(x Flaot)] -> Float x)", "Flaot", 2),
     // A form that the engine lacks, and an operator whose code it does not know.
-    ("(+ 1\n   (extent 2 0.1))", "extent", 2),
+    ("(+ 1\n   (pan 2 0.1))", "pan", 2),
     (
         "(+ 1 (f 1))\n(defnative f [(x Int)] -> Int\n  :crate \"a\" :symbol \"f\")",
         "f",
