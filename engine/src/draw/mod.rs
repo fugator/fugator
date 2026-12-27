@@ -11,6 +11,7 @@ mod bound;
 mod curve;
 mod edge;
 mod fit;
+mod flat;
 mod letters;
 mod outline;
 mod paint;
@@ -33,6 +34,7 @@ pub(crate) use curve::{
     Cuts, Point, grown, is_finite, length, measured, mixed, normal, pieces, share, weights,
 };
 pub(crate) use fit::{Piece, fit, handles};
+pub(crate) use flat::{BESIDE, Room, contours};
 pub(crate) use letters::{Letters, Seen};
 pub(crate) use paint::{Band, Blend, Depths, Hit, MANY, ONE, Shape, Touched, cover, mean};
 pub(crate) use stroke::{Passed, Stroke};

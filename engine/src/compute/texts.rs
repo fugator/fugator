@@ -1,7 +1,7 @@
 //! What `draw-text`, `text` and `hud` draw (`96-lettering`): texts that are set, each in a plane of the world.
 //!
-//! The curves of a font are drawn as lines, so many that nowhere one lies farther from its curve than a sixteenth of a
-//! texel, a quarter of the way between two probes.
+//! A sign that one does not see is left out before its picture has lines, and how many lines each one has depends on how
+//! large one sees it alone: so a long text costs what is seen of it, however near the camera passes by a part of it.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -10,11 +10,11 @@ use super::draw::ascending;
 use super::spatial::placed;
 use super::vertex::{numbers, places, vectors};
 use crate::column::Data;
-use crate::draw::{self, Hit, Letters, Rays, Seen, Shape, V3};
-use crate::lettering::{Layout, Sign};
+use crate::draw::{self, Hit, Letters, Rays, Room, Seen, Shape, V3};
+use crate::lettering::Layout;
 use crate::library::{Spatial, Vector};
 use crate::scope::Says;
-use crate::typeface::{Face, Outline, Part};
+use crate::typeface::{Face, Outline};
 
 /// The slots, in the order in which one needs what the others give; last that of a pixel, which a text does not have.
 pub(super) const SLOTS: [Says; 6] = [
@@ -38,13 +38,10 @@ fn corners([[left, right], [low, high]]: Field) -> [[f32; 2]; 4] {
     [[left, low], [right, low], [right, high], [left, high]]
 }
 
-/// How many lines stand for a curve at most: enough for one as long as a large target.
-const LINES_OF_A_CURVE: f64 = 64.0;
+/// How many plain values a corner of a picture takes.
+pub(super) const A_CORNER: usize = draw::CORNER + A_PLACED_POINT;
 
-/// How far a line may lie from its curve, in texels.
-const BESIDE: f64 = 1.0 / 16.0;
-
-/// What one sees of a sign.
+/// What stands for a sign.
 enum Mark {
     Box(Field),
     Picture {
@@ -54,6 +51,12 @@ enum Mark {
         /// How large a unit of its font is.
         unit: f64,
     },
+}
+
+/// What one sees of a sign, by its corners.
+enum Look {
+    Box(Field),
+    Contours(Vec<Vec<[f32; 2]>>),
 }
 
 pub(super) struct Texts {
@@ -66,11 +69,10 @@ pub(super) struct Texts {
     places: Vec<V3>,
     colors: Vec<[f32; 4]>,
     marks: Vec<Vec<Mark>>,
-    /// The field around them.
-    fields: Vec<Field>,
     poses: Option<Data>,
-    /// How many texels one unit of its plane is wide, where that is most.
-    texels: Vec<f64>,
+    /// For each of the signs how many texels one unit of its plane is wide there, if one sees it, and what one sees of it.
+    sizes: Vec<Vec<Option<f64>>>,
+    looks: Vec<Vec<Look>>,
 }
 
 impl Texts {
@@ -82,9 +84,9 @@ impl Texts {
             places: Vec::new(),
             colors: Vec::new(),
             marks: Vec::new(),
-            fields: Vec::new(),
             poses: None,
-            texels: Vec::new(),
+            sizes: Vec::new(),
+            looks: Vec::new(),
         }
     }
 
@@ -107,7 +109,6 @@ impl Texts {
             places: vec![at; 2],
             colors: vec![behind, color],
             marks: vec![vec![Mark::Box(field)], marks(text)],
-            fields: vec![field, around(text)],
             ..Texts::new(Data::Unit(vec![(); 2]), 2)
         }
     }
@@ -121,21 +122,16 @@ impl Texts {
         let of_an_element = self.elements.size();
         match says {
             Says::Fragment => {
-                let of_a_mark = |mark: &Mark, texels: f64| match mark {
-                    Mark::Box(_) => draw::BOX + 4 * A_PLACED_POINT,
-                    Mark::Picture { outline, unit, .. } => {
-                        let corners = lines(outline, unit * texels).map(|(_, count)| count);
-                        let corners = corners.fold(0, usize::saturating_add);
-                        draw::OUTLINE + corners.saturating_mul(draw::CORNER + A_PLACED_POINT)
+                let of_a_plane = draw::BOX + 3 * A_PLACED_POINT;
+                let planes = self.looks.len().saturating_mul(of_a_plane);
+                let looks = self.looks.iter().flatten().map(|look| match look {
+                    Look::Box(_) => draw::BOX + 4 * A_PLACED_POINT,
+                    Look::Contours(contours) => {
+                        let corners: usize = contours.iter().map(Vec::len).sum();
+                        draw::OUTLINE + corners * A_CORNER
                     }
-                };
-                let of_a_plane = draw::BOX + 4 * A_PLACED_POINT;
-                let texts = self.marks.iter().zip(&self.texels);
-                let texts = texts.map(|(marks, &texels)| {
-                    let marks = marks.iter().map(|mark| of_a_mark(mark, texels));
-                    marks.fold(of_a_plane, usize::saturating_add)
                 });
-                texts.fold(0, usize::saturating_add)
+                looks.fold(planes, usize::saturating_add)
             }
             _ => self.count.saturating_mul(of_an_element),
         }
@@ -159,7 +155,6 @@ impl Texts {
         self.places.truncate(self.count);
         self.colors.truncate(self.count);
         self.marks.truncate(self.count);
-        self.fields.truncate(self.count);
     }
 
     /// Goes on with what a slot gives or what stands there for each element, or without it. A field of the element of the
@@ -204,7 +199,6 @@ impl Texts {
                     _ => unreachable!("the checker gives it the type Layout"),
                 };
                 self.marks = texts.iter().map(|text| marks(text)).collect();
-                self.fields = texts.iter().map(|text| around(text)).collect();
             }
             _ => unreachable!("it has no other slot"),
         }
@@ -226,62 +220,77 @@ impl Texts {
         }
     }
 
-    /// Looks how large each text is seen, on which it depends with how many lines its curves are drawn.
+    /// How many plain values arise when one looks how large each sign is seen.
+    pub(super) fn sizes_make(&self) -> usize {
+        let points = self.marks.iter().map(|marks| 2 + 4 * marks.len());
+        points.sum::<usize>().saturating_mul(A_PLACED_POINT)
+    }
+
+    /// Looks which signs one sees, and how large.
     pub(super) fn is_seen_by(&mut self, rays: &Rays) {
-        let elements = self.fields.iter().enumerate();
-        let points = elements.flat_map(|(element, &field)| {
-            let plane = [[0.0; 2], [1.0, 0.0]].into_iter();
-            plane
-                .chain(corners(field))
-                .map(move |point| (element, point))
+        let elements = self.marks.iter().enumerate();
+        let points = elements.flat_map(|(element, marks)| {
+            let fields = marks.iter().flat_map(|mark| corners(mark.around()));
+            let unit = [[0.0; 2], [1.0, 0.0]].into_iter();
+            unit.chain(fields).map(move |point| (element, point))
         });
         let points = self.placed(&points.collect::<Vec<_>>());
-        let of_a_text = |[zero, one, corners @ ..]: &[V3; 6]| rays.texels([*zero, *one], corners);
-        self.texels = points.as_chunks().0.iter().map(of_a_text).collect();
+        let mut points = points.as_chunks::<2>().0.iter();
+        let sizes = self.marks.iter().map(|marks| {
+            let unit = *points.next().expect("a unit of its plane");
+            let of_a_mark = |_: &Mark| {
+                let [low, high] = [(); 2].map(|()| points.next().expect("two corners"));
+                let corners = [low[0], low[1], high[0], high[1]];
+                let is_seen = !rays.passes_by(&corners);
+                is_seen.then(|| rays.texels(unit, &corners))
+            };
+            marks.iter().map(of_a_mark).collect()
+        });
+        self.sizes = sizes.collect();
+    }
+
+    /// Draws the curves of each sign that one sees as lines, so far beside them in texels, if there is room for that.
+    pub(super) fn has_lines(&mut self, beside: f64, room: &mut Room) -> bool {
+        let mut look = |(mark, &texels): (&Mark, &Option<f64>)| {
+            texels.map(|texels| mark.look(beside / texels, room))
+        };
+        let texts = self.marks.iter().zip(&self.sizes);
+        let looks =
+            texts.map(|(marks, sizes)| marks.iter().zip(sizes).filter_map(&mut look).collect());
+        let looks: Option<_> = looks.collect();
+        self.looks = looks.unwrap_or_default();
+        self.looks.len() == self.marks.len()
     }
 
     pub(super) fn shapes(&self, rays: &Rays) -> Vec<Shape> {
-        // Of each text its plane, and then the corners of its marks: of each contour how many they are.
+        // Of each text its plane, and then the corners of its signs.
         let mut points: Vec<(usize, [f32; 2])> = Vec::new();
-        let mut contours: Vec<usize> = Vec::new();
-        for (element, (marks, &texels)) in self.marks.iter().zip(&self.texels).enumerate() {
-            let mut goes_round = |corners: &mut dyn Iterator<Item = [f32; 2]>| {
-                let before = points.len();
-                points.extend(corners.map(|corner| (element, corner)));
-                points.len() - before
+        for (element, looks) in self.looks.iter().enumerate() {
+            let mut goes_round = |corners: &[[f32; 2]]| {
+                points.extend(corners.iter().map(|&corner| (element, corner)));
             };
-            goes_round(&mut [[0.0; 2], [1.0, 0.0], [0.0, 1.0]].into_iter());
-            for mark in marks {
-                match mark {
-                    Mark::Box(field) => _ = goes_round(&mut corners(*field).into_iter()),
-                    Mark::Picture { outline, at, unit } => {
-                        for (contour, _) in lines(outline, unit * texels) {
-                            let corners = contour.map(|corner| {
-                                let along = |k: usize| f64::from(at[k]) + unit * corner[k];
-                                [0, 1].map(|k| along(k) as f32)
-                            });
-                            contours.push(goes_round(&mut { corners }));
-                        }
-                    }
+            goes_round(&[[0.0; 2], [1.0, 0.0], [0.0, 1.0]]);
+            for look in looks {
+                match look {
+                    Look::Box(field) => goes_round(&corners(*field)),
+                    Look::Contours(contours) => contours.iter().for_each(|of| goes_round(of)),
                 }
             }
         }
         let points = self.placed(&points);
         let mut points = &points[..];
         let mut next = |count: usize| points.split_off(..count).expect("they are there");
-        let mut contours = contours.into_iter();
-        let shape = |marks: &Vec<Mark>| {
+        let shape = |looks: &Vec<Look>| {
             let plane = next(3).try_into().expect("three points");
-            let seen = marks.iter().map(|mark| match mark {
-                Mark::Box(_) => Seen::of_a_box(next(4).try_into().expect("four corners"), rays),
-                Mark::Picture { outline, .. } => {
-                    let counts = contours.by_ref().take(outline.contours.len());
-                    Seen::of_a_picture(counts.map(&mut next), rays)
+            let seen = looks.iter().map(|look| match look {
+                Look::Box(_) => Seen::of_a_box(next(4).try_into().expect("four corners"), rays),
+                Look::Contours(contours) => {
+                    Seen::of_a_picture(contours.iter().map(|of| next(of.len())), rays)
                 }
             });
             Shape::Letters(Letters::new(plane, seen.collect()))
         };
-        self.marks.iter().map(shape).collect()
+        self.looks.iter().map(shape).collect()
     }
 
     /// The colours of these hits.
@@ -306,67 +315,38 @@ fn marks(text: &Layout) -> Vec<Mark> {
     boxes.chain(pictures).collect()
 }
 
-/// The field around the signs of a text.
-fn around(text: &Layout) -> Field {
-    let all = |ends: fn(&Sign) -> [f32; 2]| {
-        let ends = text.signs.iter().map(ends);
-        let both = ends.reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])]);
-        both.unwrap_or_default()
-    };
-    [all(|sign| sign.across), all(|sign| sign.up)]
-}
-
-/// The corners of each contour of a picture whose unit is so many texels wide, in units, with how many they are.
-fn lines(
-    outline: &Outline,
-    texels: f64,
-) -> impl Iterator<Item = (impl Iterator<Item = [f64; 2]>, usize)> {
-    outline.contours.iter().map(move |contour| {
-        let begins = contour.parts.iter().scan(contour.begin, |begin, part| {
-            let end = match part {
-                Part::Line(end) | Part::Quadratic([.., end]) | Part::Cubic([.., end]) => *end,
-            };
-            Some(std::mem::replace(begin, end))
-        });
-        let parts = begins.zip(&contour.parts).map(move |(begin, part)| {
-            let points = [begin].into_iter().chain(match part {
-                Part::Line(end) => vec![*end],
-                Part::Quadratic(points) => points.to_vec(),
-                Part::Cubic(points) => points.to_vec(),
-            });
-            let points: Vec<[f64; 2]> = points.map(|point| point.map(f64::from)).collect();
-            let count = lines_of(&points, texels);
-            (points, count)
-        });
-        let count = parts.clone().map(|(_, count)| count).sum();
-        let corners = parts.flat_map(|(points, count)| {
-            (1..=count).map(move |k| on_the_curve(&points, k as f64 / count as f64))
-        });
-        (corners, count)
-    })
-}
-
-/// How many lines stand for a curve with these points: from a line of the length 1/n it lies away by at most the greatest
-/// second derivative times 1/8n².
-fn lines_of(points: &[[f64; 2]], texels: f64) -> usize {
-    let bends = points.windows(3).map(|of| {
-        let [x, y] = [0, 1].map(|k| of[0][k] - 2.0 * of[1][k] + of[2][k]);
-        x.hypot(y)
-    });
-    let grade = (points.len() - 1) as f64;
-    let bend = grade * (grade - 1.0) * bends.fold(0.0, f64::max);
-    let count = (bend * texels / (8.0 * BESIDE)).sqrt().ceil();
-    count.clamp(1.0, LINES_OF_A_CURVE) as usize
-}
-
-/// The point of a curve at this share of it: between each two points the one at the share, until one is left.
-fn on_the_curve(points: &[[f64; 2]], share: f64) -> [f64; 2] {
-    let mut points = points.to_vec();
-    while points.len() > 1 {
-        points = points
-            .windows(2)
-            .map(|of| [0, 1].map(|k| of[0][k] + (of[1][k] - of[0][k]) * share))
-            .collect();
+impl Mark {
+    /// The field between whose corners it lies.
+    fn around(&self) -> Field {
+        match self {
+            Mark::Box(field) => *field,
+            Mark::Picture { outline, at, unit } => {
+                let ends = outline.points().map(|point| point.map(|x| [x; 2]));
+                let around = ends
+                    .reduce(|a, b| [0, 1].map(|n| [a[n][0].min(b[n][0]), a[n][1].max(b[n][1])]));
+                let around = around.unwrap_or_default();
+                [0, 1].map(|n| around[n].map(|x| moved(at[n], unit * f64::from(x))))
+            }
+        }
     }
-    points[0]
+
+    /// What one sees of it with lines that lie so far beside its curves, if there is room for that.
+    fn look(&self, beside: f64, room: &mut Room) -> Option<Look> {
+        match self {
+            Mark::Box(field) => Some(Look::Box(*field)),
+            Mark::Picture { outline, at, unit } => {
+                let contours = draw::contours(outline, beside / unit, room)?;
+                let placed = |of: Vec<[f64; 2]>| {
+                    let of = of.into_iter();
+                    of.map(|x| [0, 1].map(|n| moved(at[n], unit * x[n])))
+                        .collect()
+                };
+                Some(Look::Contours(contours.into_iter().map(placed).collect()))
+            }
+        }
+    }
+}
+
+fn moved(from: f32, by: f64) -> f32 {
+    (f64::from(from) + by) as f32
 }

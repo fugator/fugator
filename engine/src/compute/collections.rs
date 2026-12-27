@@ -243,6 +243,11 @@ impl Walk<'_, '_, '_> {
         }
     }
 
+    /// How many elements this tick may still have.
+    pub(super) fn elements_left(&self) -> usize {
+        MOST_ELEMENTS.saturating_sub(self.elements)
+    }
+
     /// Compares values ([`Data::same`]) with as many steps as this tick may still make.
     pub(super) fn compare<T>(
         &mut self,

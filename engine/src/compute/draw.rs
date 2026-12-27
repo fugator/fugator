@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use super::cells::Key;
+use super::collections::ELEMENTS;
 use super::lifted::one_of;
 use super::raster::AT_ONCE;
 use super::strokes::{self, Strokes};
@@ -16,7 +17,7 @@ use super::triangles::{self, Triangles};
 use super::{Task, Walk};
 use crate::Lack;
 use crate::column::{Column, Data, Mask, Piece};
-use crate::draw::{self, Camera, Rays, Shape, V3, View};
+use crate::draw::{self, BESIDE, Camera, Rays, Room, Shape, V3, View};
 use crate::kernel::{Blocks, By};
 use crate::part::FAULT;
 use crate::scope::{Drawing, Draws, Says};
@@ -483,7 +484,7 @@ impl<'t> Walk<'t, '_, '_> {
     fn shapes_cover(&mut self, current: &mut Current) -> Result<(), &'static str> {
         if current.bands.is_empty() {
             if let Scene::Texts(of) = &mut current.scene {
-                of.is_seen_by(&current.rays);
+                self.look_at_signs(of, &current.rays)?;
             }
             self.hold(current, current.scene.makes(Says::Fragment))?;
             current.lasting = current.elements;
@@ -524,6 +525,28 @@ impl<'t> Walk<'t, '_, '_> {
         let (rays, height) = (&current.rays, current.target.height);
         let work = first.band.work_of_all(height, rays, &current.shapes);
         threads.min(work / WORTH_A_THREAD + 1)
+    }
+
+    /// Looks what one sees of the signs of some texts. A drawing of a font with very many corners is coarser, rather than
+    /// none.
+    fn look_at_signs(&mut self, of: &mut Texts, rays: &Rays) -> Result<(), &'static str> {
+        let held = self.room_for(of.sizes_make())?;
+        of.is_seen_by(rays);
+        self.elements -= held;
+        for beside in BESIDE {
+            // What the values of its hits take must have room, too.
+            let points = self.steps_left() / STEPS_OF_AN_ELEMENT + 1;
+            let mut room = Room {
+                corners: self.elements_left() / 2 / texts::A_CORNER,
+                points,
+            };
+            let has_room = of.has_lines(beside, &mut room);
+            self.more_steps((points - room.points) * STEPS_OF_AN_ELEMENT)?;
+            if has_room {
+                return Ok(());
+            }
+        }
+        Err(ELEMENTS)
     }
 
     /// Takes over what a slot has given in the lanes that it computed, and lets it compute the next ones.

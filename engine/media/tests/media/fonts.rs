@@ -157,6 +157,47 @@ fn a_picture_is_what_its_lines_go_around() {
     }
 }
 
+/// ZS-10, ADR-0179: how wide the pictures of a font are and what they look like is the same on every system, to the bit.
+#[test]
+fn the_pictures_have_the_same_bits_everywhere() {
+    let mut sums = Vec::new();
+    for of in [brought(), squares(), read(&file("curves.otf")).unwrap()] {
+        // FNV-1a.
+        let mut sum = 0xCBF2_9CE4_8422_2325_u64;
+        let mut takes = |of: u32| {
+            for byte in of.to_le_bytes() {
+                sum = (sum ^ u64::from(byte)).wrapping_mul(0x100_0000_01B3);
+            }
+        };
+        for c in ('!'..'\u{530}').chain('\u{2000}'..'\u{2C00}') {
+            let sign = c.to_string();
+            if !of.0.has(&sign) {
+                continue;
+            }
+            for picture in joined(&of, &sign, false, true) {
+                takes(picture.advance as u32);
+                let outline = of.0.outline(picture.picture);
+                for contour in &outline.contours {
+                    let parts = contour.parts.iter().flat_map(|part| match part {
+                        Part::Line(end) => vec![*end],
+                        Part::Quadratic(points) => points.to_vec(),
+                        Part::Cubic(points) => points.to_vec(),
+                    });
+                    let points = [contour.begin].into_iter().chain(parts);
+                    points.flatten().for_each(|x| takes(x.to_bits()));
+                }
+            }
+        }
+        sums.push(sum);
+    }
+    let as_ever = [
+        0x6F7F_A9D2_D69F_E0E4,
+        0xA32A_E0AE_FDE0_2AD2,
+        0xEDFF_40E2_2DFB_109D,
+    ];
+    assert_eq!(sums, as_ever);
+}
+
 #[test]
 fn the_picture_for_a_missing_sign_is_an_empty_box() {
     // LETTER-04.

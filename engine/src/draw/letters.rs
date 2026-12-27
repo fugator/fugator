@@ -58,3 +58,48 @@ fn projected(corners: &[V3], rays: &Rays) -> Vec<[f32; 2]> {
     let left = cut(corners, &rays.view).into_iter();
     left.map(|q| rays.view.project(q, rays.aspect)).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::vector::plus;
+    use super::super::view::{Camera, PROBES, View};
+    use super::*;
+
+    const SIDES: [usize; 2] = [8, 5];
+
+    /// CAM-07, LETTER-36: what lies wholly beside all that a camera sees covers no probe, and most of what covers none
+    /// lies so.
+    #[test]
+    fn what_passes_by_covers_nothing() {
+        let camera = Camera {
+            eye: [0.5, -1.0, 3.0],
+            target: [0.0, 0.5, 0.0],
+            up: [0.0, 1.0, 0.0],
+            fov: 50.0,
+            near: 1.0,
+            far: 6.0,
+        };
+        let rays = Rays::new(View::of(&camera).unwrap(), SIDES[0], SIDES[1]);
+        let [mut seen, mut by, mut neither] = [0; 3];
+        for n in 0..12 * 12 * 12 {
+            let at = [n % 12, n / 12 % 12, n / 144].map(|k| k as f32 * 1.3 - 7.0);
+            let around = [[0.0; 3], [1.5, 0.2, 0.4], [1.3, 1.4, 1.1], [-0.2, 1.2, 0.7]];
+            let corners = around.map(|corner| plus(at, corner));
+            let Seen::Box(polygon) = Seen::of_a_box(&corners, &rays) else {
+                unreachable!("it is one");
+            };
+            let mut texels = (0..SIDES[0] * SIDES[1]).map(|n| [n % SIDES[0], n / SIDES[0]]);
+            let is_seen = texels
+                .any(|texel| (0..PROBES).any(|probe| polygon.covers(rays.place(texel, probe))));
+            match (is_seen, rays.passes_by(&corners)) {
+                (true, passes_by) => {
+                    assert!(!passes_by, "{at:?}");
+                    seen += 1;
+                }
+                (false, true) => by += 1,
+                (false, false) => neither += 1,
+            }
+        }
+        assert!(seen > 50 && by > 10 * neither, "{seen} {by} {neither}");
+    }
+}
