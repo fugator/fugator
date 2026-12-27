@@ -66,6 +66,7 @@ mod gpu;
 mod identity;
 mod interface;
 mod island;
+mod lettering;
 mod library;
 pub(crate) mod matching;
 mod messages;
@@ -125,11 +126,12 @@ pub(crate) use collections::{Kinds, kinds};
 pub(crate) use cond::Cases;
 pub(crate) use defop::{Declared, Defop};
 pub(crate) use device::{SOUND_TYPES, Status};
-pub(crate) use draw::{Drawing, FIELDS_OF_A_CAMERA, Geometry, Says};
+pub(crate) use draw::{Drawing, Draws, FIELDS_OF_A_CAMERA, Geometry, Says};
 pub(crate) use effect::top_of;
 pub(crate) use events::{Elsewhere, Shown};
 pub(crate) use gpu::{GpuBody, makes_a_collection, most};
 pub(crate) use interface::{Common, Interface, Variable};
+pub(crate) use lettering::{Lettering, Sets};
 pub(crate) use names::circles;
 pub(crate) use purity::MANY_FINDINGS;
 pub(crate) use raster::{OUTPUT_SIZE, SIGNATURES as RASTER_SIGNATURES};
@@ -534,8 +536,13 @@ pub(crate) enum Role {
     },
     /// `(anim-at a x)`: the key of an animation at a time (ANIM-07).
     AnimAt { anim: usize, time: usize },
-    /// `draw` or `draw-strokes` (DRAW-21, DRAW-54), also one that does not take what it is called with.
+    /// `draw`, `draw-strokes`, `draw-text` or `text` (DRAW-21, DRAW-54, LETTER-30, LETTER-41), also one that does not
+    /// take what it is called with.
     Draw(Drawing),
+    /// `(layout s …)` (LETTER-08).
+    Layout(Lettering),
+    /// `(hud b s)`: a picture and the text over it (LETTER-43).
+    Hud { picture: usize, text: usize },
     /// A call of a name of the library some of whose arguments have a name: all of them, in the order in which
     /// the name takes them ([`Head::Noise`](crate::library::Head::Noise)).
     Named {
@@ -608,8 +615,10 @@ pub(crate) enum Given {
     Generic(Generic),
     /// A camera (CAM-04).
     Camera,
-    /// A picture in colour (MATH-49).
+    /// A picture in colour (MATH-49, LETTER-43).
     Picture,
+    /// A text that is set (LETTER-08).
+    Layout,
     /// Nobody knows.
     Hole,
 }
@@ -641,6 +650,7 @@ impl Role {
                 | Role::Select(_)
                 | Role::Texel { .. }
                 | Role::Draw(_)
+                | Role::Hud { .. }
                 | Role::Grain { .. }
                 | Role::Miscalled {
                     gives: Given::Picture,
@@ -698,10 +708,11 @@ impl Role {
         }
     }
 
-    /// Whether it makes a text or reads one, also of a time: none of these is small (`82-text`).
+    /// Whether it makes, sets or reads a text, also of a time: none of these is small (`82-text`, `96-lettering`).
     fn is_over_a_text(&self) -> bool {
         match self {
             Role::Text(_) | Role::Format(_) | Role::FormatTime { .. } => true,
+            Role::Layout(_) | Role::Hud { .. } => true,
             Role::Dated(of) => of.reads_a_text(),
             _ => false,
         }
@@ -823,6 +834,8 @@ pub(crate) struct Scoped {
     /// The nodes where a definition that is like a hole is meant, and the calls of one, each with whether another
     /// definition has the name too (TYPE-33).
     of_holes: HashMap<usize, bool>,
+    /// For such a node the operators or methods to which the model follows it, where there is one.
+    followed: HashMap<usize, Vec<usize>>,
     /// Each form that stands for another tree: `cond`, `hold-when`, and `prev` with `:reset`. As long as there is one,
     /// nothing else here says anything ([`Tree::rewritten`]).
     pub(crate) rewrites: HashSet<usize>,
@@ -879,6 +892,8 @@ pub(crate) struct Scoped {
     pub(crate) makes_ids: bool,
     /// The nodes that read the time zone of the computer, as only their types say.
     zone_reads: ZoneReads,
+    /// The calls that name a `Font`, each with the number of that among the devices, where it is one (LETTER-06).
+    pub(crate) fonts: HashMap<usize, Option<usize>>,
     /// The size of the device `main` writes to (RASTER-16).
     pub(crate) size: Size,
     /// What each `generate` computes with, behind the names that stand for it.
@@ -887,7 +902,7 @@ pub(crate) struct Scoped {
     /// none.
     may_be_on_the_gpu: Vec<bool>,
     /// Each `prev` that looks back at a name that no form of the program binds, whose cell belongs to nothing here, or at a
-    /// hole: it has no cell and gives its first value (HOLE-04).
+    /// hole: it has no cell and gives its first value (HOLE-04). A `readback` has its cell where it stands (GPU-54).
     pub(crate) unbound: HashSet<usize>,
     /// For each `readback` with a `:scale`, the number behind it.
     pub(crate) scales: HashMap<usize, usize>,
@@ -1085,6 +1100,17 @@ impl Scoped {
     /// Whether two definitions have the name of it (TYPE-33).
     pub(crate) fn has_two_definitions(&self, node: usize) -> bool {
         self.of_holes.get(&node) == Some(&true)
+    }
+
+    /// The operators or methods, by their number, to which the model follows the name of a definition that is like a hole
+    /// here; none where it follows it to none. No rule says that it leads there (TYPE-33, FIND-12).
+    pub(crate) fn followed_by_the_model(&self, node: usize) -> &[usize] {
+        self.followed.get(&node).map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether the model follows such a name anywhere.
+    pub(crate) fn is_one_followed_by_the_model(&self) -> bool {
+        !self.followed.is_empty()
     }
 
     /// Whether a `_` stands here that is a hole, or a call with one at its head (HOLE-01, HOLE-03).
@@ -1469,9 +1495,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             "rel" | "vox" | "pixels" | "size-of" | "generate" | "fill" | "select" | "texel"
             | "sample" => self.raster_form(node, head, children, context),
             "camera" | "curve" | "mesh" | "fit-curve" | "draw" | "draw-strokes" | "anim"
-            | "anim-at" | "fit-anim" => {
+            | "anim-at" | "fit-anim" | "draw-text" | "text" => {
                 self.drawing_form(node, head, children, context);
             }
+            "layout" => self.layout_form(node, children, context),
+            "hud" => self.hud_form(node, children, context),
             _ if let Some(of) = Noise::of(head) => self.noise_call(node, of, children, context),
             "pose" | "project" => self.pose_call(node, head, children, context),
             _ if let Some(of) = self.record_of_the_library(head) => {
@@ -1514,7 +1542,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             "Save" => self.save_call(node, children, context),
             // They are declarations on the top level alone.
             "Stored" => self.stored_elsewhere(node, children),
-            _ if source::is_source(head) || part::of_declaration(head).is_some() => {
+            _ if source::is_source(head) => {
                 // What stands behind the `:else` of a file is an expression, also here (FILE-41).
                 let is_a_file =
                     crate::device::Kind::of(head).is_some_and(crate::device::Kind::has_a_path);
@@ -1726,6 +1754,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 of_any_type: HashSet::new(),
                 holes: HashSet::new(),
                 of_holes: HashMap::new(),
+                followed: HashMap::new(),
                 rewrites: HashSet::new(),
                 misread: None,
                 chains: Vec::new(),
@@ -1747,6 +1776,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 sites: HashMap::new(),
                 makes_ids: false,
                 zone_reads: ZoneReads::new(),
+                fonts: HashMap::new(),
                 defaults: HashSet::new(),
                 size,
                 delegates: HashSet::new(),
@@ -1811,6 +1841,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn after(mut self) -> Scoped {
         let (tree, modules) = (self.tree, self.modules);
         self.names_of_definitions();
+        self.what_the_model_follows();
         self.types_of_texels();
         self.circles();
         self.purity();

@@ -9,6 +9,8 @@ mod camera;
 mod falling;
 #[path = "devices/files.rs"]
 mod files;
+#[path = "devices/fingers.rs"]
+mod fingers;
 #[path = "devices/instruments.rs"]
 mod instruments;
 #[path = "devices/keys.rs"]

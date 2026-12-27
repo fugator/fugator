@@ -10,12 +10,16 @@ use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told};
 use fugator::picture::Picture;
 use fugator::play::{Held, Seen};
 use fugator::project::{File, Project};
+use fugator::touch::Touched;
 use fugator::{Size, Texels, Value};
 use fugator_window::areas::Areas;
 use fugator_window::desk::{ALONE, Asked, DARK, Desk};
 use fugator_window::kept::Kept;
 use fugator_window::paint::PICTURE;
 use fugator_window::performer::{Latest, News};
+use fugator_window::touch::touched;
+use winit::dpi::PhysicalPosition;
+use winit::event::{DeviceId, Touch, TouchPhase};
 
 const PROGRAM: &str = "\
 (Trigger flash)
@@ -147,6 +151,19 @@ impl Table {
 
     fn clicks(&mut self, at: Pos2) -> Vec<Asked> {
         self.drags(at, at)
+    }
+
+    /// What it is for the program that a finger does this at a place of the window.
+    fn touched(&self, phase: TouchPhase, at: Pos2) -> Option<Touched> {
+        let location = at * self.context.pixels_per_point();
+        let touch = Touch {
+            device_id: DeviceId::dummy(),
+            phase,
+            location: PhysicalPosition::new(location.x, location.y).cast(),
+            force: None,
+            id: 3,
+        };
+        touched(&touch, &self.desk, &self.context, "wand")
     }
 
     fn types(&mut self, key: Key) -> Vec<Asked> {
@@ -1023,7 +1040,10 @@ fn what_gives_a_cue_nothing_is_told_with_its_line() {
     let has = |texts: &[(String, Rect)], text: &str| texts.iter().any(|of| of.0 == text);
     let mut new = table.texts.iter().filter(|of| !has(&before, &of.0));
     let told = &new.next().expect("something is told").0;
-    assert!(told.contains(expression) && told.contains("line 7"), "{told}");
+    assert!(
+        told.contains(expression) && told.contains("line 7"),
+        "{told}"
+    );
     assert_eq!(new.next(), None);
     assert!(before.iter().all(|of| has(&table.texts, &of.0)));
 }
@@ -1075,4 +1095,59 @@ fn a_desk_says_why_it_is_dark() {
             (is_dark, !is_dark)
         );
     }
+}
+
+/// DEVICE-33: a finger that comes down on the picture is on that place of it, however large it stands there, and stays with
+/// the program when it leaves the picture. Any other is for the window.
+#[test]
+fn a_finger_on_the_picture_is_for_the_program() {
+    let mut table = Table::new(PROGRAM);
+    for is_alone in [false, true] {
+        if is_alone {
+            table.types(ALONE);
+        }
+        let picture = table.picture();
+        let place = |at: Pos2, phase| match table.touched(phase, at)? {
+            Touched::Down { finger, output, at } => {
+                assert_eq!((finger, output.as_str()), (3, "wand"));
+                Some(at)
+            }
+            Touched::Moves { finger, at } => {
+                assert_eq!(finger, 3);
+                Some(at)
+            }
+            Touched::Up { .. } => None,
+        };
+        let middle = place(picture.center(), TouchPhase::Started).unwrap();
+        // The picture has 8 times 4 texels.
+        assert_eq!(middle.size, [8, 4]);
+        let is_there = |at: [f64; 2], there: [f64; 2]| {
+            let apart = at.iter().zip(there).map(|(a, b)| (a - b).abs());
+            assert!(apart.fold(0.0, f64::max) < 0.01, "{at:?} {there:?}");
+        };
+        is_there(middle.at, [4.0, 2.0]);
+        let corner = place(picture.right_bottom(), TouchPhase::Moved).unwrap();
+        is_there(corner.at, [8.0, 4.0]);
+        let above = picture.center_top() - picture.height() * Vec2::Y;
+        assert_eq!(place(above, TouchPhase::Started), None);
+        let beside = place(above, TouchPhase::Moved).unwrap();
+        is_there(beside.at, [4.0, -4.0]);
+        for phase in [TouchPhase::Ended, TouchPhase::Cancelled] {
+            let up = table.touched(phase, above);
+            assert_eq!(up, Some(Touched::Up { finger: 3 }));
+        }
+    }
+    // While one chooses something from a menu that lies over it, a finger there is for the menu.
+    table.types(ALONE);
+    let at = table.picture().center();
+    let menu = egui::Area::new(egui::Id::unique("menu")).fixed_pos(at - Vec2::splat(20.0));
+    for _ in 0..2 {
+        let context = table.context.clone();
+        let _ = context.run_ui(RawInput::default(), |ui| {
+            table.desk.show(&mut table.areas, ui);
+            menu.clone()
+                .show(ui.ctx(), |ui| ui.allocate_space(Vec2::splat(40.0)));
+        });
+    }
+    assert_eq!(table.touched(TouchPhase::Started, at), None);
 }

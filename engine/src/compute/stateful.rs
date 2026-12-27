@@ -143,7 +143,10 @@ impl Walk<'_, '_, '_> {
                 match self.cells.partly.contains(&at)
                     || self.is_guarded && !is_finite(&given[0].data, &active)
                 {
-                    true => self.compute_history_in_parts(held, &ran, &given[0], &depth)?,
+                    true => {
+                        let is_whole = !self.is_one_on_the_gpu((instance, args[0]));
+                        self.compute_history_in_parts(held, &ran, (&given[0], is_whole), &depth)?
+                    }
                     false => self.compute_history(held, &ran, &given[0].data, &depth)?,
                 }
             }
@@ -275,7 +278,7 @@ impl Walk<'_, '_, '_> {
         let Some(before) = self.cells.values.get(&at) else {
             return Ok(None);
         };
-        let goes = self.cells.holds_a_value(at, active).into_iter().zip(time);
+        let goes = self.holds_a_value(at, active).into_iter().zip(time);
         let goes: Vec<bool> = goes.map(|(ran, &time)| ran && time > 0.0).collect();
         if !goes.contains(&true) {
             return Ok(None);
@@ -442,12 +445,12 @@ impl Walk<'_, '_, '_> {
 
     /// The same where a part of the value or of what the cell holds is not finite. Of what it holds nothing counts that never
     /// was as a whole (FINITE-12), and for the other parts the value of now is the start value (STATE-44); that itself comes
-    /// beside the newest one of before (STATE-46).
+    /// beside the newest one of before (STATE-46). With the value it says whether one like that can be there as a whole.
     fn compute_history_in_parts(
         &mut self,
         held: Option<&Lists>,
         ran: &[bool],
-        value: &Column,
+        (value, is_whole): (&Column, bool),
         depth: &[usize],
     ) -> Result<(Data, Data), &'static str> {
         let all = depth.iter().fold(0usize, |all, &n| all.saturating_add(n));
@@ -458,7 +461,9 @@ impl Walk<'_, '_, '_> {
             let begin = older.len();
             if let Some(held) = held.filter(|_| ran[lane]) {
                 let (of, first, length) = held.piece(lane);
-                older.extend((first..first + length).filter(|&k| !holds_nothing(of, k)));
+                older.extend(
+                    (first..first + length).filter(|&k| !(is_whole && holds_nothing(of, k))),
+                );
             }
             spans.push((lane, begin, older.len() - begin));
         }
@@ -526,6 +531,7 @@ impl Walk<'_, '_, '_> {
         let length = self.length(instance, id);
         // The older values that count in each lane, the newest first, and their ages.
         let is_partly = self.cells.partly.contains(&(instance, id));
+        let is_whole = !self.is_one_on_the_gpu((instance, id));
         let (mut of_each, mut ages) = (vec![(0, 0); active.len()], vec![vec![0]; active.len()]);
         let (mut places, mut of_lanes) = (Vec::new(), Vec::new());
         for lane in (0..active.len()).filter(|&lane| active[lane] && ran[lane]) {
@@ -538,7 +544,7 @@ impl Walk<'_, '_, '_> {
             of_each[lane] = (if is_partly { places.len() } else { first }, count);
             for k in 0..count {
                 if is_partly {
-                    if holds_nothing(of, first + k) {
+                    if is_whole && holds_nothing(of, first + k) {
                         of_each[lane].1 -= 1;
                         continue;
                     }

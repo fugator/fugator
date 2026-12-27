@@ -60,6 +60,7 @@ mod gpu;
 mod hanging;
 mod holes;
 mod interface;
+mod lettering;
 mod listed;
 mod loose;
 mod matching;
@@ -112,6 +113,7 @@ use types::{ANY, BOOL, FLOAT, INT, KEYWORD, Left, Name, STRING, Type, Types, UNI
 use waiting::{FoundIn, Later, Waiting};
 pub(crate) use ways::{Counted, Ways};
 
+pub(crate) use draw::BLENDS;
 pub(crate) use listed::unfinished;
 pub(crate) use result::{FromOutside, check};
 pub(crate) use signs::own_calls;
@@ -207,8 +209,11 @@ pub(crate) struct Typed {
     /// The waiting steps whose answer is an `Option` (STEP-14).
     pub(crate) options: HashSet<usize>,
     /// Where the program has an instance of `Lerp` with a method of its own: for each `lerp`, `mix` and `xfade`
-    /// the type of the values that it mixes (IFACE-28), as in `fixed`.
+    /// the type of the values that it mixes (IFACE-28), as in `fixed`. The same where a number is mixed whose type a
+    /// hole leaves open, which is [`Declared::Untyped`] there.
     pub(crate) mixed: HashMap<usize, Declared>,
+    /// The `lerp` and `mix` over such a number that stand beside a hole, so that nobody asks what they give (TYPE-35).
+    pub(crate) unread: HashSet<usize>,
     /// The `for-each` that give `Unit`, as their bodies do (EFFECT-05).
     pub(crate) units: HashSet<usize>,
     /// The calls that compute texel by texel where an argument is a raster (RASTER-31, LIB-59).
@@ -359,6 +364,9 @@ enum Fault {
     /// It passes over a name that an expression in a hole can use, and finds that nothing fixes its type
     /// ([`Scoped::missed_there`]).
     PassesOver,
+    /// What `finite` gives is a `Float` to it where a hole leaves the type of its first argument open, also where the other
+    /// one or what the call is used for says that it is a vector or a colour (#937).
+    TakesFloats,
 }
 
 /// The walk over one program, and what it has found out so far.
@@ -408,6 +416,8 @@ struct Checker<'t, 'a> {
     interfaces_met: Vec<Met>,
     /// For each place that needs an instance of `Lerp` the type that does ([`Typed::mixed`]).
     mixed: HashMap<usize, Type>,
+    /// Those in whose type there is a number that only a hole leaves open.
+    mixed_beside_a_hole: HashMap<usize, Type>,
     /// For each `prev` the type of its start value, as an earlier round found it, and as this one does.
     starts: HashMap<usize, Type>,
     next: HashMap<usize, Type>,
@@ -579,6 +589,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             here: None,
             interfaces_met: Vec::new(),
             mixed: HashMap::new(),
+            mixed_beside_a_hole: HashMap::new(),
             next: starts.clone(),
             starts,
             cells: Vec::new(),
@@ -1112,6 +1123,12 @@ impl<'t, 'a> Checker<'t, 'a> {
                 parts.sort_unstable();
                 parts
             }
+            Role::Layout(of) => {
+                let mut parts = of.parts();
+                parts.sort_unstable();
+                parts
+            }
+            Role::Hud { picture, text } => vec![*picture, *text],
             _ => Vec::new(),
         }
     }
@@ -1274,6 +1291,8 @@ impl<'t, 'a> Checker<'t, 'a> {
                 strength,
                 scale,
             } => self.grain(*picture, *strength, *scale),
+            Role::Layout(of) => self.layout(of),
+            Role::Hud { picture, text } => self.hud(*picture, *text),
             Role::Camera(fields) => self.camera(fields),
             Role::Geometry { of, list } => self.geometry(id, *of, *list),
             Role::Fit {
@@ -1351,6 +1370,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Declared::ShowTime => types::SHOW_TIME,
             Declared::Duration => types::DURATION,
             Declared::Audio => types::AUDIO,
+            Declared::Layout => types::LAYOUT,
             Declared::ToWrite { is_a_picture } => {
                 let is_a_picture = *is_a_picture;
                 self.types.atom(Name::ToWrite { is_a_picture })
@@ -1438,6 +1458,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Given::Unit => UNIT,
             Given::Camera => self.type_of_a_camera(),
             Given::Picture => self.type_of_a_picture(),
+            Given::Layout => types::LAYOUT,
             Given::Hole => ANY,
             Given::Of(operation) => self.of_a_wrong_call(*operation),
             Given::State(of) => self.of_a_wrong_stateful(*of),
@@ -1811,11 +1832,12 @@ impl<'t, 'a> Checker<'t, 'a> {
         let numbers: Vec<Option<u32>> = numbers.collect();
         let cells: Vec<Type> = self.cells.iter().map(|of| of.own).collect();
         let cells: Vec<Type> = cells.into_iter().map(|of| self.types.closed(of)).collect();
+        let mixed = self.open_where_it_mixes();
         self.give_up_with_calls(free);
+        self.give_up_beside_any();
         self.raised_beside(0, &HashSet::new());
         let known: Vec<Type> = self.of.iter().chain(&self.own).copied().flatten().collect();
         self.errors_left_open(known, &HashSet::new());
-        self.give_up_beside_any();
         self.one_value();
         self.numbers_beside_signs();
         let literals = std::mem::take(&mut self.literals);
@@ -1843,6 +1865,11 @@ impl<'t, 'a> Checker<'t, 'a> {
         if has_two {
             self.unstated.get_or_insert(FAULT);
         }
+        let is_a_number = |of: &u32| open[0].contains(&Some(*of));
+        let mixed = mixed
+            .into_iter()
+            .filter(|(.., open)| open.iter().any(is_a_number));
+        self.mixed_beside_a_hole = mixed.map(|(node, of, _)| (node, of)).collect();
         self.literals = literals;
         self.next.extend(beside_a_hole);
         self.settle_cells();

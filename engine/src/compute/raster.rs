@@ -387,6 +387,10 @@ impl<'t> Walk<'t, '_, '_> {
             values: &ready.values,
             rasters: &rasters,
         };
+        // It says so only of a number that it computes itself.
+        if !ready.kernel.starts_from_finite_numbers(outside) {
+            return Err(NON_FINITE);
+        }
         let given = match stay {
             true => device.keep(&ready.kernel, size.sides(), outside),
             false => {

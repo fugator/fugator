@@ -75,7 +75,7 @@ pub struct Engine {
     pub name: &'static str,
     /// Where its rasters and pools compute; without it on the CPU.
     pub device: Option<Opens>,
-    /// What reads its pictures, films and sounds and plays its sound; without it nothing does.
+    /// What reads its pictures, films, sounds and fonts and plays its sound; without it nothing does.
     pub media: Option<fn() -> Arc<dyn Media>>,
 }
 
@@ -104,7 +104,7 @@ impl Engine {
     fn usage(self) -> String {
         let media = self.media.map(|media| media().about());
         let media = media.unwrap_or(
-            "Pictures, films and sounds (Image, Images, Video, Sound) are not read here, and no sound is played.",
+            "Pictures, films, sounds and fonts (Image, Images, Video, Sound, Font) are not read here, and no sound is played.",
         );
         let usage = USAGE.replace("fugator", self.name);
         usage.replace("MEDIA", media)
