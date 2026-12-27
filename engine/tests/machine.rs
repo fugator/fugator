@@ -4,7 +4,7 @@
 use fugator::graph::diagram::Diagram;
 use fugator::graph::drawing::{Piece, Way};
 use fugator::graph::machine::Machine;
-use fugator::graph::{Carries, End, Entry, Graph, Layout, Point, Rect, of_text};
+use fugator::graph::{Carries, End, Entry, Graph, Inside, Layout, Node, Point, Rect, of_text};
 
 /// How many diagrams the tests are held against.
 const MACHINES: usize = 600;
@@ -107,12 +107,19 @@ fn machine(chance: &mut Chance) -> (String, &'static str, Vec<Written>) {
     (text + ")", start, lines)
 }
 
+fn machine_of(node: &Node) -> Option<&Machine> {
+    match &node.opens {
+        Some(Inside::States(machine)) => Some(machine),
+        _ => None,
+    }
+}
+
 fn with_each(mut test: impl FnMut(&str, &str, &[Written], &Graph, &Machine)) {
     let mut chance = Chance(7);
     for _ in 0..MACHINES {
         let (text, start, lines) = machine(&mut chance);
         let graph = of_text(&text).expect("a text");
-        let mut machines = graph.nodes.iter().filter_map(|node| node.opens.as_ref());
+        let mut machines = graph.nodes.iter().filter_map(machine_of);
         let machine = machines.next().expect("a diagram");
         assert!(machines.next().is_none(), "{text}");
         test(&text, start, &lines, &graph, machine);
@@ -231,11 +238,13 @@ fn nothing_of_a_line_is_lost() {
             node.expect("it has a diagram").clone()
         };
         if !line.contains("IT") {
-            assert_eq!(states(&with("").0).opens.unwrap().lines.len(), 2, "{line}");
+            let node = states(&with("").0);
+            assert_eq!(machine_of(&node).unwrap().lines.len(), 2, "{line}");
             continue;
         }
         let (graph, text) = with("\"lost\"");
-        let machine = states(&graph).opens.expect("a diagram");
+        let node = states(&graph);
+        let machine = machine_of(&node).expect("a diagram");
         let mut words = machine.lines.iter().map(|line| line.text());
         let mut titles = machine.states.iter().map(|state| &state.title);
         let is_seen = |of: &String| of.contains("lost");
@@ -321,7 +330,7 @@ fn a_prefix_makes_no_other_state() {
             with.push(c);
         }
         let graph = of_text(&with).expect("a text");
-        let mut machines = graph.nodes.iter().filter_map(|node| node.opens.as_ref());
+        let mut machines = graph.nodes.iter().filter_map(machine_of);
         let other = machines.next().expect("a diagram");
         let titles = |of: &Machine| {
             let states = of.states.iter();

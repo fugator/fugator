@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 
 use fugator::graph::{
-    Carries, End, Entry, Graph, Kind, Layout, Opened, Places, Point, Rect, beside, json, of_text,
-    page, svg,
+    Carries, End, Entry, Graph, Inside, Kind, Layout, Opened, Places, Point, Rect, beside, json,
+    of_text, page, svg,
 };
 use fugator::json::Json;
 use fugator::{Outcome, Program, Recording, Value, run};
@@ -1430,7 +1430,10 @@ fn nothing_of_a_form_is_lost() {
             let graph = of_text(&text).expect("a text that can be read");
             let is_seen = graph.nodes.iter().any(|node| {
                 let written = node.inputs.iter().map(|input| &input.written);
-                let machine = node.opens.iter();
+                let machine = node.opens.iter().filter_map(|of| match of {
+                    Inside::States(machine) => Some(machine),
+                    Inside::Timeline(_) => None,
+                });
                 let inside = machine.flat_map(|of| {
                     let words = of.lines.iter().map(|line| &line.words);
                     words.chain(of.states.iter().map(|state| &state.title))
