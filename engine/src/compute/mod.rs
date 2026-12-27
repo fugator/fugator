@@ -31,6 +31,7 @@
 //! - [`reading`]: what `texel`, `sample` and the aggregates read of a raster, and the vectors that
 //!   are places in one (`67-rasters`);
 //! - [`readback`]: `readback` (`66-gpu`);
+//! - [`resized`]: the rasters whose size a swap changes (`69-swap`);
 //! - [`draw`]: `draw` and `draw-strokes` (`77-draw`), with [`triangles`], [`strokes`] and their [`target`], and
 //!   [`vertex`]: cameras (`76-camera`), curves and meshes;
 //! - [`lifted`]: operators and `select` over rasters (`67-rasters`);
@@ -100,6 +101,7 @@ mod readback;
 mod reading;
 mod record;
 mod renew;
+mod resized;
 mod retain;
 mod same;
 mod sequence;
@@ -382,6 +384,7 @@ pub(crate) fn tick(
         // Lists that share their elements are written out apart. The texels of a raster are counted
         // as such.
         let value = walk.computed((TOP, last));
+        walk.can_be_written(&value.data, &[true])?;
         value.data.bring_in(&[true])?;
         let size = match value.data {
             Data::Raster(_) => 1,
@@ -1131,6 +1134,7 @@ impl<'t> Walk<'t, '_, '_> {
     fn end(mut self) {
         self.keep_readbacks();
         for (place, column) in self.written {
+            let column = column.laid(self.cells.ticks);
             match self.cells.values.entry(place) {
                 Entry::Vacant(cell) => {
                     cell.insert(column);
@@ -1138,6 +1142,10 @@ impl<'t> Walk<'t, '_, '_> {
                 Entry::Occupied(mut cell) => Column::keep_in(cell.get_mut(), column),
             }
         }
+        self.cells.unread.retain(|_, all| {
+            all.retain(|of| !of.raster.is_gone());
+            !all.is_empty()
+        });
         self.cells.ticks += 1;
         self.cells.frames = self.frames.at_the_end();
     }

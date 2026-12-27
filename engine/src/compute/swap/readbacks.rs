@@ -92,7 +92,7 @@ impl Swap<'_, '_> {
             }
             // Also what falls away here had to fit before.
             if held.looks_back(before, now) {
-                self.lost = self.lost.max(self.is_a_loss(of.lying, own, None)?);
+                self.cut = self.cut.max(self.is_a_loss(of.lying, own, None)?);
             }
             let at = self.moved(of.from, of.to);
             let there = self.to.readbacks.entry(at).or_default();

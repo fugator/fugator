@@ -96,6 +96,7 @@ pub(crate) use ways::Ways;
 
 pub(crate) use result::{FromOutside, check};
 pub(crate) use signs::own_calls;
+pub(crate) use sizes::shown_behind;
 pub(crate) use swap::{LiesThere, Written};
 pub(crate) use types::LARGE_TYPES;
 
