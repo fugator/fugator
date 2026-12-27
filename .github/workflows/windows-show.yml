@@ -1,0 +1,48 @@
+# Scratch, never to be merged: the show "Nachtmeer" on Windows, played with the newest folder that main built.
+# To play it again, for example after main has built a new folder: change probe/show/again.txt and push.
+name: windows-show
+on:
+  push:
+    branches: ['claude/project-thread-wlt3xd']
+    paths: ['probe/show/again.txt']
+concurrency:
+  group: windows-show
+  cancel-in-progress: true
+permissions:
+  contents: read
+  actions: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  show:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    env:
+      PYTHONUTF8: '1'
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          path: main
+          sparse-checkout: engine/package
+      - name: The newest folder of main
+        run: |
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/engine-package.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0]|"\(.id) \(.head_sha)"')
+          echo "engine-package run $run"
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${run% *}/artifacts" --jq '.artifacts[]|select(.name|startswith("Fugator"))|.id')
+          echo "artifact $id"
+          mkdir -p out && gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > out/a.zip
+          # Without a zip around it (`archive: false`), it is the folder itself.
+          if unzip -l out/a.zip | grep -q 'Fugator-windows-x64.zip'; then unzip -q out/a.zip -d out; else mv out/a.zip out/Fugator-windows-x64.zip; fi
+          ls -l out
+      - name: Play
+        run: python probe/show.py main/engine/package out/Fugator-windows-x64.zip probe/show/Nachtmeer.zip pictures
+      - name: Measure
+        if: ${{ !cancelled() && hashFiles('probe/show/measure.txt') != '' }}
+        run: python probe/measure.py main/engine/package probe/show/tempo.zip pictures
+      - name: What the screen showed
+        if: ${{ !cancelled() }}
+        run: python probe/shown.py pictures

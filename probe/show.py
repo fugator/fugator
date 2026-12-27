@@ -1,0 +1,279 @@
+"""Scratch: plays the show "Nachtmeer" on Windows with the folder that pack.py built, as Johannes will.
+
+    python probe/show.py PACKAGE FUGATOR.zip NACHTMEER.zip PICTURES
+
+PACKAGE is engine/package of main, whose desktop.py and trial.py this uses. No device is needed: it hears the lamps
+(sACN) and is the phone (OSC) itself. The last line is `Result: ok` or `Result: failed`.
+"""
+import pathlib, re, socket, struct, sys, tempfile, threading, time, zipfile
+
+sys.path.insert(0, sys.argv[1])
+import desktop
+import trial
+
+holds, Failed = trial.holds, trial.Failed
+
+
+class Lamps(threading.Thread):
+    """What comes over sACN at universe 1: when, and the first channels."""
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.heard = []
+        self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.socket.bind(('', 5568))
+        # On the way that goes out by itself, and on the computer's own.
+        for own in ('0.0.0.0', '127.0.0.1'):
+            try:
+                self.socket.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP,
+                                       socket.inet_aton('239.255.0.1') + socket.inet_aton(own))
+            except OSError as why:
+                print('sACN on', own, why)
+        self.start()
+
+    def run(self):
+        while True:
+            got = self.socket.recv(2000)
+            if len(got) > 145 and got[4:13] == b'ASC-E1.17' and struct.unpack('>H', got[113:115]) == (1,):
+                self.heard.append((time.time(), tuple(got[126:145])))
+
+    def since(self, begin):
+        return [channels for when, channels in self.heard if when >= begin]
+
+
+def osc(address, *numbers):
+    def text(of):
+        of = of.encode() + b'\0'
+        return of + b'\0' * (-len(of) % 4)
+    packet = text(address) + text(',' + 'f' * len(numbers)) + b''.join(struct.pack('>f', n) for n in numbers)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as out:
+        out.sendto(packet, ('127.0.0.1', 9000))
+
+
+class Show(trial.Window):
+    def __init__(self, folder, pictures, lamps):
+        super().__init__(folder, pictures)
+        self.program, self.lamps = folder / 'nachtmeer' / '1-nachtmeer.fuga', lamps
+        self.record = folder / 'abend.fuga'
+
+    def steps(self):
+        return [('first page', self.opens), ('HIER STARTEN', self.finds), ('close', self.closes),
+                ('with a recording', self.begins), ('space', self.space), ('keys', self.keys), ('lightning', self.flash),
+                ('the lamps', self.lights), ('the phone', self.phone), ('free play', self.free),
+                ('a changed file', self.changed), ('a wrong file', self.wrong), ('F11', self.fills),
+                ('back to waiting', self.waiting), ('close', self.closes), ('full HD', self.large), ('close', self.closes),
+                ('by itself', self.alone), ('close', self.closes)]
+
+    def finds(self):
+        """The line of the show on the first page: what one clicks before is some other program."""
+        down = 60
+        others = []
+        while True:
+            left, top, _, height = desktop.inside(self.window)
+            holds(down < height - 40, f'no click opens it, only {others}')
+            desktop.click(left + 80, top + down)
+            self.soon(lambda: self.title() != 'Fugator', 1.5)
+            down += 14
+            if self.title() == self.program.name:
+                break
+            if self.title() != 'Fugator':
+                if self.title() not in others:
+                    others.append(self.title())
+                self.starts()
+                self.waits(lambda: self.title() == 'Fugator', 'no first page')
+        self.runs()
+        time.sleep(3)
+        self.shot('n2-waits')
+        return f'click at {down}; above it stand {others}'
+
+    def begins(self):
+        self.starts(self.program, '--record', self.record)
+        self.waits(lambda: self.title() == self.program.name, 'it does not open')
+        self.runs()
+        self.fine()
+        left, top, width, height = desktop.inside(self.window)
+        desktop.click(left + width * 3 // 4, top + height // 4)
+        return 'it runs'
+
+    def fine(self):
+        """No red line below."""
+        holds(not self.red(), 'a red line stands below')
+        return True
+
+    def lines(self, green):
+        """How many points below the areas have about this colour: red with so much green."""
+        left, top, width, height = desktop.inside(self.window)
+        bits = desktop.Shot(left, top + height * 2 // 3, width, height // 3).bits
+        return sum(bits[i + 2] > 200 and abs(bits[i + 1] - green) < 40 and bits[i] < 60 for i in range(0, len(bits), 4))
+
+    def red(self):
+        return self.lines(0) > 20
+
+    def key(self, name, code, seconds=90):
+        """Presses it, and waits until the program has heard it; the tick of that."""
+        before = len(self.recorded())
+        desktop.press(code)
+        line = self.waits(lambda: next((of for of in self.recorded()[before:] if 'pressed' in of or 'tasten' in of), None),
+                          f'the program does not hear {name}', seconds)
+        return line
+
+    def tick(self):
+        ticks = [int(m[1]) for m in (re.match(r';; @ (\d+)', of) for of in self.recorded()) if m]
+        return ticks[-1] if ticks else 0
+
+    def space(self):
+        line = self.key('space', 0x20)
+        began, first = time.time(), self.tick()
+        time.sleep(20)
+        self.key('t', ord('T'))
+        self.shot('n3-title')
+        self.fine()
+        self.pace = (self.tick() - first) / (time.time() - began)
+        return f'{line!r}; {self.pace:.1f} ticks a second'
+
+    def keys(self):
+        for digit, name in [('2', 'aurora'), ('3', 'storm'), ('4', 'whale'), ('5', 'morning')]:
+            self.key(digit, ord(digit))
+            # Ten seconds of the show, or what this computer makes of them in a while.
+            time.sleep(min(60, max(8, 60 * 10 / max(self.pace, 1))))
+            self.shot(f'n4-{digit}-{name}')
+            self.fine()
+        return '2 to 5'
+
+    def flash(self):
+        begin = time.time()
+        self.key('b', ord('B'))
+        self.waits(lambda: any(of[18] > 60 for of in self.lamps.since(begin)), 'channel 19 does not flash', 60)
+        return f'channel 19 goes to {max(of[18] for of in self.lamps.since(begin))}'
+
+    def lights(self):
+        heard = self.lamps.heard
+        holds(heard, 'nothing comes')
+        kinds = len({of for _, of in heard})
+        holds(kinds > 10, 'the lamps stand still')
+        seconds = heard[-1][0] - heard[0][0]
+        return f'{len(heard)} packets in {seconds:.0f} s, {kinds} different, last {heard[-1][1]}'
+
+    def phone(self):
+        self.key('0', ord('0'))
+        before = len(self.recorded())
+        for i in range(5):
+            osc('/ort', 0.2 * i, 0.4)
+            time.sleep(0.3)
+        line = self.waits(lambda: next((of for of in self.recorded()[before:] if 'ort' in of), None), 'no place comes', 60)
+        time.sleep(1)
+        self.shot('n5-drops')
+        osc('/los')
+        self.waits(lambda: next((of for of in self.recorded()[before:] if ' los' in of), None), 'no start comes', 60)
+        return repr(line)
+
+    def free(self):
+        self.key('f', ord('F'))
+        self.key('4', ord('4'))
+        time.sleep(min(60, max(5, 60 * 5 / max(self.pace, 1))))
+        self.shot('n6-free')
+        self.fine()
+        return 'sky 4'
+
+    def swaps(self):
+        return sum(of.startswith(';; === swap') for of in self.recorded())
+
+    def changed(self):
+        file = self.program.with_name('4-bild.fuga')
+        text = file.read_text(encoding='utf-8')
+        holds('-0.42' in text, 'there is no moon in the file')
+        before, began = self.swaps(), time.time()
+        file.write_text(text.replace('-0.42', '0.42'), encoding='utf-8')
+        self.waits(lambda: self.swaps() > before, 'it goes on as the old one', 60)
+        took = time.time() - began
+        time.sleep(4)
+        self.fine()
+        self.runs()
+        self.shot('n7-moon-right')
+        return f'the new one after {took:.1f} s'
+
+    def wrong(self):
+        file = self.program.with_name('5-licht.fuga')
+        text = file.read_text(encoding='utf-8')
+        orange = self.lines(143)
+        try:
+            file.write_text(text.replace('(rgb 0.05 0.75 0.40)', '(rgb 0.05 0.75 grün)'), encoding='utf-8')
+            self.waits(lambda: self.lines(143) > orange + 200, 'no line says so', 60)
+            self.runs()
+            self.shot('n8-wrong')
+            before = self.swaps()
+        finally:
+            file.write_text(text.replace('(rgb 0.05 0.75 0.40)', '(rgb 0.75 0.05 0.40)'), encoding='utf-8')
+        self.waits(lambda: self.swaps() > before, 'it does not take the right one', 60)
+        self.waits(lambda: self.lines(143) < orange + 100, 'the line stays', 60)
+        return 'the old one goes on, an orange line comes and goes'
+
+    def waiting(self):
+        desktop.to_the_front(self.window)
+        left, top, width, height = desktop.inside(self.window)
+        desktop.click(left + width * 3 // 4, top + height // 4)
+        self.key('space', 0x20)
+        time.sleep(min(90, max(8, 60 * 7 / max(self.pace, 1))))
+        self.key('0', ord('0'))
+        file = self.waits(lambda: next(self.folder.rglob('abende.csv'), None), 'no abende.csv comes', 60)
+        time.sleep(3)
+        self.shot('n9-end')
+        self.fine()
+        return f'{file.relative_to(self.folder)}: {file.read_text(encoding="utf-8")!r}'
+
+    def large(self):
+        self.starts(self.program, '--size', '1920x1080')
+        self.waits(lambda: self.title() == self.program.name, 'it does not open')
+        self.runs()
+        time.sleep(5)
+        self.shot('n10-full-hd')
+        self.fine()
+        return 'it runs'
+
+
+    def alone(self):
+        """Nobody is there: small, so that a computer without a graphics card keeps up with the clock."""
+        file, log = self.program.with_name('2-geraete.fuga'), self.program.with_name('abende.csv')
+        text = file.read_text(encoding='utf-8')
+        new = re.sub(r'(\(Control von-selbst\s+:default) false', r'\1 true', text)
+        holds(new != text, 'there is no von-selbst')
+        file.write_text(new, encoding='utf-8')
+
+        def evenings():
+            return log.read_text(encoding='utf-8').splitlines()[1:] if log.exists() else []
+        before, began = len(evenings()), time.time()
+        self.starts(self.program, '--size', '320x180')
+        self.waits(lambda: self.title() == self.program.name, 'it does not open')
+        self.waits(lambda: len(evenings()) > before, 'no evening comes to its end', 540)
+        took = time.time() - began
+        self.shot('n11-alone')
+        self.fine()
+        return f'{evenings()[-1]!r} after {took:.0f} s'
+
+
+def main():
+    _, _, fugator, nachtmeer, pictures = sys.argv
+    with tempfile.TemporaryDirectory(prefix='Fugator für ', ignore_cleanup_errors=True) as folder:
+        zipfile.ZipFile(fugator).extractall(folder)
+        folder = pathlib.Path(folder, 'Fugator')
+        zipfile.ZipFile(nachtmeer).extractall(folder)
+        print((folder / 'LIESMICH.txt').read_text(encoding='utf-8').splitlines()[1])
+        show = Show(folder, pathlib.Path(pictures), Lamps())
+        passed = []
+        for name, step in show.steps():
+            passed.append(trial.tried(name, step))
+            if not passed[-1]:
+                show.shot(f'failed-{len(passed)}')
+            if not passed[-1] and show.process is None:
+                break
+        show.ends()
+        print('===== the recording')
+        if show.record.exists():
+            lines = show.record.read_text(encoding='utf-8').splitlines()
+            print('\n'.join([of[:160] for of in lines if of.startswith(';; @')][:120]))
+        print('Result:', 'ok' if all(passed) else 'failed')
+        return not all(passed)
+
+
+if __name__ == '__main__':
+    sys.exit(main())
