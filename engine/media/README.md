@@ -129,9 +129,11 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
 
 - **MIDI.** A `:device` is the name that the system gives the instrument, whole; where it finds none of this one, `play`
   says which there are (#912). Linux writes the name of the box and that of its port with a `:` between, and
-  numbers behind both that change when it is plugged in again: there the name counts without the numbers, and also that
-  of the box alone. A thread looks once a second what has come and gone. The engine does not hear its own `MidiOut`, but
-  another program that gives notes counts as an instrument.
+  numbers behind both that may change when it is plugged in again: there the name counts without the numbers, and also
+  that of the box alone. The engine does not hear its own `MidiOut`, but another program that gives notes counts as an
+  instrument.
+- A thread looks ten times a second what has come and gone, as one that comes back can look as if it had never been away.
+  `play` says it again when a `MidiIn` stands for others than before, and of one that cannot be opened why.
 - With Windows a device for MIDI belongs to one program, and in it to one declaration: a second one is told that it cannot
   be opened. On macOS an instrument that is plugged in while the program plays may stay unseen until the next start.
 - **A camera.** A `:device` is its name, whole; of several with this name, or without a `:device`, the first that can be
@@ -144,6 +146,8 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
 - One thread takes the pictures and another one lays the newest on the raster, so that none waits for one before it. For
   one of 1920 x 1080 texels that took 30 to 50 ms on four processors that had other work as well; a camera that is faster
   than that has pictures left out.
+- On Linux one camera after the other is opened, each once the one before has delivered or two seconds have passed: two
+  declarations that mean the same one would take the memory for its pictures from each other.
 - A camera that delivers nothing for five seconds counts as gone, and so does one that says so. It is opened again as soon
   as it is there. On macOS one that is pulled out stays open until the program ends, and a second one of its name is then
   not found.

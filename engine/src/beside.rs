@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use crate::command::{State, Told};
 use crate::leaf::text_of;
-use crate::media::Media;
+use crate::media::{Media, NO_ANSWER};
 use crate::play::{Incoming, Peripheral};
 
 /// How long the program waits at its begin for a device: from its first tick on it knows whether that is there
@@ -16,6 +16,8 @@ use crate::play::{Incoming, Peripheral};
 const WAIT: Duration = Duration::from_secs(5);
 /// How long it is until a device that was not there is tried again.
 const AGAIN: Duration = Duration::from_secs(1);
+/// The same for one that does not answer: whoever has tried to open it may still wait for its driver.
+const LATER: Duration = Duration::from_secs(30);
 
 /// A kind of such devices, one of which is open.
 pub(crate) trait Beside: Send + Sized + 'static {
@@ -28,7 +30,7 @@ pub(crate) trait Beside: Send + Sized + 'static {
     /// Opens the device as the program declares it.
     fn opens(media: &dyn Media, of: &Peripheral) -> Result<Self, String>;
 
-    /// What it is, for a person.
+    /// What it is, for a person, who hears it again when it is something else.
     fn says(&self) -> String;
 
     /// Why it is open no more, if so.
@@ -68,6 +70,8 @@ pub(crate) struct Devices<T> {
 struct Open<T> {
     of: Peripheral,
     is: Option<T>,
+    /// What it was last, for a person.
+    said: String,
     /// Where it comes from as soon as it is open, or why it cannot be; each reason once.
     coming: Option<Receiver<Result<T, String>>>,
     /// Who opens it looks whether this is still there, and gives up otherwise.
@@ -136,6 +140,7 @@ impl<T: Beside> Devices<T> {
         let open = Open {
             of: of.clone(),
             is: None,
+            said: String::new(),
             coming: Some(coming),
             is_wanted: Arc::default(),
             is_there: true,
@@ -160,7 +165,10 @@ impl<T: Beside> Devices<T> {
                     return;
                 }
                 last = reason;
-                std::thread::sleep(AGAIN);
+                std::thread::sleep(match last.as_deref() {
+                    Some(NO_ANSWER) => LATER,
+                    _ => AGAIN,
+                });
             }
         });
         open
@@ -185,6 +193,11 @@ impl<T: Beside> Devices<T> {
             let coming = open.coming.as_ref().map(Receiver::try_recv);
             if let Some(Ok(opened)) = coming {
                 told.push(open.comes(opened));
+            }
+            let says = open.is.as_ref().map(T::says);
+            if let Some(says) = says.filter(|says| *says != open.said) {
+                open.said.clone_from(&says);
+                told.push(is_now(&open.of, State::Open(says)));
             }
             let is_there = open.is.is_some();
             if is_there != open.is_there {
@@ -211,7 +224,7 @@ impl<T: Beside> Open<T> {
     /// Waits until it is known whether it is there.
     fn waits(&mut self) -> Option<Told> {
         let opened = self.coming.as_ref()?.recv_timeout(WAIT);
-        let opened = opened.unwrap_or_else(|_| Err("it does not answer".to_string()));
+        let opened = opened.unwrap_or_else(|_| Err(NO_ANSWER.to_string()));
         Some(self.comes(opened))
     }
 
@@ -223,6 +236,7 @@ impl<T: Beside> Open<T> {
                     let says = device.says();
                     self.coming = None;
                     self.is = Some(device);
+                    self.said.clone_from(&says);
                     State::Open(says)
                 }
                 Err(problem) => State::Gone(problem),

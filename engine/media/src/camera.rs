@@ -26,6 +26,8 @@ const READ: [FrameFormat; 3] = [FrameFormat::YUYV, FrameFormat::NV12, FrameForma
 const RATE: u32 = 30;
 /// How long a camera may deliver nothing until it counts as gone. Some take a while for their first picture.
 const SILENT: Duration = Duration::from_secs(5);
+/// How long the next camera waits for the first picture of the one before.
+const BEGINS: Duration = Duration::from_secs(2);
 /// How long one waits for a person who is asked whether the program may see. It is asked again a second later.
 const ASKS: Duration = Duration::from_secs(2);
 /// What a camera for a computer says of its colours where it says nothing: the primaries of BT.709, and the differences of
@@ -73,6 +75,10 @@ struct Seeing {
     held: Held,
 }
 
+/// Whoever opens a camera on Linux has this until its first picture has come. Two that open the same one there have it from
+/// nokhwa 0.10.11 in common, and until it delivers, the second one would take from the first the memory for its pictures.
+static OPENS: Mutex<()> = Mutex::new(());
+
 /// Opens the camera that the program means.
 pub(crate) fn looks(of: &Sight<'_>) -> Result<Box<dyn Camera>, String> {
     let named = of.device.map(str::to_string);
@@ -86,19 +92,25 @@ pub(crate) fn looks(of: &Sight<'_>) -> Result<Box<dyn Camera>, String> {
     );
     let (problem, ends) = (Problem::default(), Arc::new(AtomicBool::new(false)));
     let (gives, given) = channel();
-    let (told, is_over) = (Arc::clone(&problem), Arc::clone(&ends));
+    let (begins, begun) = channel();
+    let is_over = Arc::clone(&ends);
     let goes_on = move |mut device: Device| {
+        let mut begins = Some(begins);
         while !is_over.load(Ordering::Relaxed) {
-            match taken(&mut device) {
-                Ok(packed) => _ = gives.send(packed),
-                Err(problem) => {
-                    *locked(&told) = Some(problem);
-                    return;
-                }
-            }
+            let packed = taken(&mut device);
+            // Whoever waits for the first one hears that this is gone.
+            drop(begins.take());
+            let _ = gives.send(packed?);
         }
+        Ok(())
     };
-    let (held, says) = Held::opens(move || opened(named.as_deref(), wish), goes_on)?;
+    let alone = cfg!(target_os = "linux").then(|| locked(&OPENS));
+    let opens = move || opened(named.as_deref(), wish);
+    let (held, says) = Held::opens(opens, goes_on, &problem)?;
+    if alone.is_some() {
+        let _: Result<(), _> = begun.recv_timeout(BEGINS);
+    }
+    drop(alone);
     let last = Arc::new(Mutex::new(Last {
         picture: None,
         came: Instant::now(),
@@ -321,12 +333,16 @@ impl Packed {
             ),
             _ => return Err("its pictures come in a way that is not read".to_string()),
         };
-        // Some rows are longer than their texels.
-        let length = self.bytes.len() / rows.max(1);
-        if width == 0 || height == 0 || length < least {
+        // Some rows are longer than their texels, all of them alike. Bytes that do not come out even stand behind the last
+        // one: some cameras round up the memory for a picture.
+        let length = match self.bytes.len().checked_rem(rows) {
+            Some(0) => self.bytes.len() / rows,
+            _ => least,
+        };
+        if width == 0 || height == 0 || length < least || self.bytes.len() < least * rows {
             return Err("a picture breaks off".to_string());
         }
-        let mut rows = self.bytes.chunks_exact(length);
+        let mut rows = self.bytes.chunks_exact(length).take(rows);
         let (mut y, mut u, mut v) = (Vec::new(), Vec::new(), Vec::new());
         for row in rows.by_ref().take(height) {
             match self.format {
@@ -429,6 +445,31 @@ mod tests {
                     let is_red = is_near(placed.texel(0, y), [1.0, 0.0, 0.0]);
                     let is_black = is_near(placed.texel(3, y), [0.0; 3]);
                     assert!(is_red && is_black, "{format:?} {height} {behind}");
+                }
+            }
+        }
+    }
+
+    /// The memory for a picture is rounded up to whole pages by some, and what stands behind the last row is no part of it.
+    #[test]
+    fn what_stands_behind_a_picture_is_left_out() {
+        for format in [FrameFormat::YUYV, FrameFormat::NV12] {
+            for height in [2, 6] {
+                let is = halves(format, height, 0);
+                let size = is.size;
+                let whole = is.placed(size).unwrap();
+                for more in 1..50 {
+                    let mut packed = halves(format, height, 0);
+                    let rows = match format {
+                        FrameFormat::YUYV => height,
+                        _ => height + height.div_ceil(2),
+                    };
+                    // As many bytes more for each row are longer rows.
+                    if more % rows != 0 {
+                        packed.bytes.extend(std::iter::repeat_n(77, more));
+                        let placed = packed.placed(size).unwrap();
+                        assert!(placed == whole, "{format:?} {height} {more}");
+                    }
                 }
             }
         }

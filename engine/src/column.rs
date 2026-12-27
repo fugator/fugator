@@ -219,9 +219,22 @@ impl Record {
         let number = self.names.parts.iter().position(|part| part == name);
         number.expect("the checker passes only fields of the record")
     }
+
+    fn value(&self, lane: usize) -> Value {
+        named_as(&self.names, values_of(&self.fields, lane))
+    }
 }
 
 impl Cases {
+    fn value(&self, lane: usize) -> Value {
+        let case = self.case[lane];
+        let payload = self.payload(case).expect("a lane has the case");
+        Value::Case {
+            name: self.names.parts[case].clone(),
+            payload: values_of(payload, lane),
+        }
+    }
+
     fn payload(&self, case: usize) -> Option<&Vec<Data>> {
         let mut payloads = self.payloads.iter();
         payloads
@@ -1047,9 +1060,42 @@ impl Data {
         }
     }
 
-    /// The value in one lane.
+    /// The value in one lane. It calls itself for what stands in the value, as deep as a value goes. So what needs
+    /// more room stands in a function of its own, and a loop takes the place of an iterator that collects: both keep
+    /// a deep value from ending the stack.
     pub(crate) fn value(&self, lane: usize) -> Value {
-        let each = |parts: &[Data]| parts.iter().map(|part| part.value(lane)).collect();
+        match self {
+            Data::Away(_) => self.here().value(lane),
+            Data::Record(of) => of.value(lane),
+            Data::Case(of) => of.value(lane),
+            Data::List(v) => {
+                let (of, begin, length) = v.piece(lane);
+                let mut items = Vec::with_capacity(length);
+                for k in begin..begin + length {
+                    items.push(of.value(k));
+                }
+                Value::List(items)
+            }
+            Data::Pool(v) => {
+                let (of, mut next, _) = v.values.piece(lane);
+                let mut places = Vec::with_capacity(v.places(lane).len());
+                for place in v.places(lane) {
+                    places.push(match place.filled {
+                        true => Some(of.value(next)),
+                        false => None,
+                    });
+                    next += usize::from(place.filled);
+                }
+                Value::Pool {
+                    places,
+                    on_the_gpu: v.kinds[lane].on_the_gpu,
+                }
+            }
+            _ => self.value_without_parts(lane),
+        }
+    }
+
+    fn value_without_parts(&self, lane: usize) -> Value {
         match self {
             Data::Int(v) => Value::Int(v[lane]),
             Data::Float(v) => Value::Float(v[lane]),
@@ -1065,7 +1111,6 @@ impl Data {
             Data::Function(_) => unreachable!("the checker lets no function be a value of main"),
             Data::Size(v) => Value::Size(v[lane].sides().to_vec()),
             Data::TexelPlace(_) => unreachable!("the checker lets no place out of its delegate"),
-            Data::Away(_) => self.here().value(lane),
             Data::Raster(v) => Value::Raster {
                 size: v[lane].size.sides().to_vec(),
                 texels: v[lane].texels().as_texels(),
@@ -1086,66 +1131,8 @@ impl Data {
                     arguments: arguments.clone(),
                 }
             }
-            Data::Record(of) => {
-                let values: Vec<Value> = each(&of.fields);
-                let named =
-                    |values: Vec<Value>| of.names.parts.iter().cloned().zip(values).collect();
-                match of.names.of {
-                    Of::Vector => Value::Vector(values),
-                    Of::Pair => {
-                        let Ok(parts) = <[Value; 2]>::try_from(values) else {
-                            unreachable!("a pair has two parts")
-                        };
-                        Value::Pair(Box::new(parts))
-                    }
-                    Of::Map => {
-                        let Some(Value::List(entries)) = values.into_iter().next() else {
-                            unreachable!("its field is the list of its entries")
-                        };
-                        let entries = entries.into_iter().map(|entry| match entry {
-                            Value::Pair(parts) => <(Value, Value)>::from(*parts),
-                            _ => unreachable!("an entry is a pair"),
-                        });
-                        Value::Map(entries.collect())
-                    }
-                    Of::Geometry(geometry) => {
-                        let Some(Value::List(vertices)) = values.into_iter().next() else {
-                            unreachable!("its field is the list of its vertices")
-                        };
-                        match geometry {
-                            Geometry::Curve => Value::Curve(vertices),
-                            Geometry::Mesh => Value::Mesh(vertices),
-                            Geometry::Anim => Value::Anim(vertices),
-                        }
-                    }
-                    Of::Rasters => Value::Layers(named(values)),
-                    Of::Named => Value::Record {
-                        name: of.names.name.clone(),
-                        fields: named(values),
-                    },
-                }
-            }
-            Data::Case(of) => {
-                let case = of.case[lane];
-                Value::Case {
-                    name: of.names.parts[case].clone(),
-                    payload: each(of.payload(case).expect("a lane has the case")),
-                }
-            }
-            Data::List(v) => {
-                let (of, begin, length) = v.piece(lane);
-                Value::List((begin..begin + length).map(|k| of.value(k)).collect())
-            }
-            Data::Pool(v) => {
-                let (of, begin, _) = v.values.piece(lane);
-                let mut values = begin..;
-                let mut value = || values.next().map(|k| of.value(k));
-                let places = v.places(lane).iter();
-                let places = places.map(|p| if p.filled { value() } else { None });
-                Value::Pool {
-                    places: places.collect(),
-                    on_the_gpu: v.kinds[lane].on_the_gpu,
-                }
+            Data::Away(_) | Data::Record(_) | Data::Case(_) | Data::List(_) | Data::Pool(_) => {
+                unreachable!("other values stand in it")
             }
         }
     }
@@ -2083,6 +2070,54 @@ fn place_in_order(x: f32) -> i32 {
             // Of two numbers below zero the one with the greater bits is the lesser one.
             if bits < 0 { i32::MIN - bits } else { bits }
         }
+    }
+}
+
+/// The values of these parts in one lane.
+fn values_of(parts: &[Data], lane: usize) -> Vec<Value> {
+    let mut values = Vec::with_capacity(parts.len());
+    for part in parts {
+        values.push(part.value(lane));
+    }
+    values
+}
+
+/// The value with these names whose parts have these values.
+fn named_as(names: &Names, values: Vec<Value>) -> Value {
+    let named = |values: Vec<Value>| names.parts.iter().cloned().zip(values).collect();
+    match names.of {
+        Of::Vector => Value::Vector(values),
+        Of::Pair => {
+            let Ok(parts) = <[Value; 2]>::try_from(values) else {
+                unreachable!("a pair has two parts")
+            };
+            Value::Pair(Box::new(parts))
+        }
+        Of::Map => {
+            let Some(Value::List(entries)) = values.into_iter().next() else {
+                unreachable!("its field is the list of its entries")
+            };
+            let entries = entries.into_iter().map(|entry| match entry {
+                Value::Pair(parts) => <(Value, Value)>::from(*parts),
+                _ => unreachable!("an entry is a pair"),
+            });
+            Value::Map(entries.collect())
+        }
+        Of::Geometry(geometry) => {
+            let Some(Value::List(vertices)) = values.into_iter().next() else {
+                unreachable!("its field is the list of its vertices")
+            };
+            match geometry {
+                Geometry::Curve => Value::Curve(vertices),
+                Geometry::Mesh => Value::Mesh(vertices),
+                Geometry::Anim => Value::Anim(vertices),
+            }
+        }
+        Of::Rasters => Value::Layers(named(values)),
+        Of::Named => Value::Record {
+            name: names.name.clone(),
+            fields: named(values),
+        },
     }
 }
 

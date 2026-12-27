@@ -10,6 +10,8 @@ use cpal::{
     SupportedStreamConfig, SupportedStreamConfigRange,
 };
 
+use fugator::media::NO_ANSWER;
+
 use crate::locked;
 
 /// How long a device may take to open.
@@ -59,7 +61,7 @@ impl Held {
             }
         });
         let opened = opened.recv_timeout(OPENS);
-        let of = opened.map_err(|_| "it does not answer")??;
+        let of = opened.map_err(|_| NO_ANSWER)??;
         let held = Held {
             closes: Some(closes),
             closed,

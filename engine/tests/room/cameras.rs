@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use fugator::command::{State, Told};
 use fugator::medium::{Fit, Onto, Picture, Placed};
 
-use super::{Next, Room, heard, is_as_recorded, states, values};
+use super::{Next, Room, heard, is_as_recorded, is_as_with, states, values};
 
 /// A picture of one colour.
 struct Plain([u32; 2], [f32; 4]);
@@ -59,14 +59,16 @@ fn each_picture_takes_the_place_of_the_one_before() {
         Next::Plays
     });
     assert!(matches!(states(&told, "kamera")[..], [State::Open(says)] if says == "the room"));
+    assert_eq!(heard(&told).len(), 2, "{told:?}");
+    // The recording has a transparent picture for each. With their colours in their place it is the same.
+    is_as_with(SHOWS, &told, |k, line| {
+        let [red, green, blue, opacity] = [RED, GREEN][k];
+        let colour = format!("(rgba {red:?} {green:?} {blue:?} {opacity:?})");
+        line.replace("(rgba 0.0 0.0 0.0 0.0)", &colour)
+    });
     let mut values = values(&told);
     values.dedup();
-    let shown =
-        |[red, green, blue, opacity]: [f32; 4]| format!("({red:?} {green:?} {blue:?} {opacity:?})");
     assert_eq!(values.len(), 3, "{values:?}");
-    for (value, colour) in values.iter().zip([[0.0; 4], RED, GREEN]) {
-        assert_eq!(value.matches(&shown(colour)).count(), 2, "{value}");
-    }
 }
 
 /// DEVICE-35: whoever opens the camera learns how large the program has its pictures, how many it wants in a second, and which
