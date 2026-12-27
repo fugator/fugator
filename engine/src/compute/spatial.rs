@@ -6,7 +6,7 @@
 use super::composed::{Lanes, Steps};
 use super::vertex::places;
 use crate::column::{Column, Data};
-use crate::draw::{self, FAR, NEAR, Steps as _, V3};
+use crate::draw::{FAR, NEAR, V3};
 use crate::kernel::Scalar;
 use crate::library::{Head, Spatial};
 use crate::op::Op;
@@ -92,13 +92,10 @@ pub(super) fn of_poses<S: Steps>(
 }
 
 /// Where each of these points lies with the pose of its lane, as `place` says.
-pub(super) fn placed(poses: Data, points: Data, steps: &draw::Watched) -> Vec<V3> {
+pub(super) fn placed(poses: Data, points: Data) -> Vec<V3> {
     let active = vec![true; points.len()];
     let [poses, points] = [poses, points].map(|of| Column::new(of, active.clone()));
     let Ok(placed) = of_poses(&mut Lanes(&active), Head::Place, &[poses, points]);
-    if !placed.is_finite() {
-        steps.seen(f32::NAN);
-    }
     places(&placed.data)
 }
 

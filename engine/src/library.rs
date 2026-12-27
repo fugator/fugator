@@ -202,6 +202,12 @@ pub enum Head {
     LimitLength,
     /// `not=`
     NotEqual,
+    /// `is-nan`
+    IsNan,
+    /// `finite?`
+    IsFinite,
+    /// `finite`
+    Finite,
     /// `smoothstep`
     Smoothstep,
     /// `step`
@@ -233,6 +239,8 @@ pub enum Head {
     Compose,
     /// `invert`
     Invert,
+    /// `extent`
+    Extent,
     /// `project`
     Project {
         /// Whether a `:camera` follows the point and the pose.
@@ -248,7 +256,7 @@ pub enum Head {
     GradientMap,
 }
 
-/// A record that the library brings (POSE-02, POSE-05, POSE-14).
+/// A record that the library brings (POSE-02, POSE-05, POSE-14, LETTER-32).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Spatial {
     /// A turn.
@@ -257,11 +265,14 @@ pub(crate) enum Spatial {
     Pose,
     /// Where the ray of `project` meets a plane.
     Hit,
+    /// What `draw-text` draws where a `Layout` stands for a collection; no program can write its name.
+    Text,
 }
 
 impl Spatial {
     /// All of them, in the order of their numbers.
-    pub(crate) const ALL: [Spatial; 3] = [Spatial::Quat, Spatial::Pose, Spatial::Hit];
+    pub(crate) const ALL: [Spatial; 4] =
+        [Spatial::Quat, Spatial::Pose, Spatial::Hit, Spatial::Text];
 
     /// The one of this name.
     pub(crate) fn named(name: &str) -> Option<Spatial> {
@@ -273,6 +284,7 @@ impl Spatial {
             Spatial::Quat => "Quat",
             Spatial::Pose => "Pose",
             Spatial::Hit => "Hit",
+            Spatial::Text => "OneText{}",
         }
     }
 
@@ -282,6 +294,7 @@ impl Spatial {
             Spatial::Quat => &["w", "x", "y", "z"],
             Spatial::Pose => &["pos", "rot", "scale"],
             Spatial::Hit => &["pos", "scale"],
+            Spatial::Text => &["text"],
         };
         Rc::new(Names {
             name: self.name().to_string(),
@@ -375,6 +388,9 @@ impl Head {
             "rotate" => Head::Rotate,
             "limit-length" => Head::LimitLength,
             "not=" => Head::NotEqual,
+            "is-nan" => Head::IsNan,
+            "finite?" => Head::IsFinite,
+            "finite" => Head::Finite,
             "smoothstep" => Head::Smoothstep,
             "step" => Head::Step,
             "fade" => Head::Fade,
@@ -385,13 +401,14 @@ impl Head {
             "place" => Head::Place,
             "compose" => Head::Compose,
             "invert" => Head::Invert,
+            "extent" => Head::Extent,
             _ => return None,
         })
     }
 
     /// Whether it takes this many arguments: `and` and `or` two or more (LIB-03), `gradient-map` a number and
     /// two colours or more (MATH-47), the others as many as their rules write (LIB-11 to LIB-41, POSE-01 to POSE-15,
-    /// DRAW-05, MATH-09 to MATH-46, STATE-36 to STATE-38). Another number is `E-AUFRUF-01` (DEFOP-34).
+    /// DRAW-05, MATH-09 to MATH-46, STATE-36 to STATE-38, FINITE-01 to FINITE-03). Another number is `E-AUFRUF-01` (DEFOP-34).
     pub(crate) fn takes(self, count: usize) -> bool {
         match self {
             Head::And | Head::Or => count >= 2,
@@ -399,7 +416,7 @@ impl Head {
             Head::Dot | Head::Cross | Head::Distance | Head::Over => count == 2,
             Head::Atan2 | Head::Pow | Head::Rotate | Head::LimitLength => count == 2,
             Head::NotEqual | Head::Step | Head::Fade | Head::ShiftHue => count == 2,
-            Head::Turn | Head::Place | Head::Compose => count == 2,
+            Head::Turn | Head::Place | Head::Compose | Head::Finite => count == 2,
             Head::Clamp | Head::Mix | Head::Lerp | Head::Rgb | Head::Smoothstep => count == 3,
             Head::GradientMap => count >= 3,
             Head::Noise { seed, octaves, .. } => {
@@ -437,6 +454,9 @@ impl Head {
             | Head::UnitCircle
             | Head::AngleOf
             | Head::Invert
+            | Head::Extent
+            | Head::IsNan
+            | Head::IsFinite
             | Head::Luma => count == 1,
         }
     }
@@ -467,6 +487,9 @@ impl Head {
                 | Head::Rotate
                 | Head::LimitLength
                 | Head::NotEqual
+                | Head::IsNan
+                | Head::IsFinite
+                | Head::Finite
                 | Head::Smoothstep
                 | Head::Step
                 | Head::Noise { .. }
@@ -496,6 +519,7 @@ impl Head {
                     | Head::Rgb
                     | Head::Rgba
                     | Head::Over
+                    | Head::Extent
             )
     }
 }

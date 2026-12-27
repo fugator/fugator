@@ -1,4 +1,4 @@
-//! The numbers in a Control (`72-sources`, SRC-12, SRC-13, SRC-17): the checker computes them.
+//! The numbers in a Control (`72-sources`, SRC-12, SRC-13, SRC-17, SRC-34): the checker computes them.
 //!
 //! It does so where the declaration has no finding of its types beside the definitions alone: whatever
 //! else is wrong in the program or keeps the checker from an answer does not matter there, not even in
@@ -9,8 +9,7 @@ use std::ops::Range;
 
 use super::result::alone;
 use super::types::{FLOAT, INT, Types};
-use super::{Checked, Checker, NON_FINITE};
-use crate::Finding;
+use super::{Checked, Checker};
 use crate::leaf::{self, Kind};
 use crate::module::Modules;
 use crate::part;
@@ -18,6 +17,7 @@ use crate::port::Post;
 use crate::read::Tree;
 use crate::scope::{Hole, Role, Scoped, resolve};
 use crate::source::Control;
+use crate::{Finding, Size};
 use crate::{compute, source};
 
 /// The reason to stop where a Control calls an operator that has a finding, or something that no rule
@@ -65,6 +65,10 @@ enum Stop {
     Unstated(&'static str),
 }
 
+/// How many values of presets and cues are looked at in one program: to look at one takes the longer the more stand
+/// beside it.
+const AT_ONCE: usize = 16;
+
 /// Adds the findings on the numbers of the Controls.
 pub(super) fn add_findings(
     tree: &Tree<'_>,
@@ -93,7 +97,10 @@ pub(super) fn add_findings(
             };
             controls.iter().filter(has_numbers).map(codes).collect()
         }
-        false => beside_definitions(tree, modules, scoped, controls.iter().filter(has_numbers)),
+        false => {
+            let nodes = controls.iter().filter(has_numbers).map(|of| of.node);
+            beside_definitions(tree, modules, scoped.size, nodes)
+        }
     };
     for control in controls {
         let mut codes = Vec::new();
@@ -121,6 +128,7 @@ pub(super) fn add_findings(
                 line,
             }));
     }
+    of_the_desk(tree, modules, scoped, checked);
     checked
         .findings
         .sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
@@ -129,36 +137,135 @@ pub(super) fn add_findings(
 /// The codes of the findings on the numbers of a Control, or why nobody knows them.
 type Found = Result<Vec<&'static str>, Stop>;
 
+/// Adds the findings on the values that a preset or a cue gives to a Control outside its `:range` (CUE-11). Such a
+/// value is looked at as if it stood as the `:default` of the Control, with the type of that one.
+fn of_the_desk(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped, checked: &mut Checked) {
+    let sources = &scoped.outside.sources;
+    let control_of = |name: usize| {
+        let control = &sources.controls[scoped.control_called(tree.leaf(name)?)?];
+        (control.default.is_some() && control.has_range).then_some(control.node)
+    };
+    let pairs = sources.board.pairs();
+    let pairs = pairs.filter_map(|(name, value)| Some((control_of(name)?, value)));
+    let pairs: Vec<(usize, usize)> = pairs.collect();
+    if pairs.is_empty() {
+        return;
+    }
+    // Each has a name that nothing else in the program has.
+    let is_taken = |name: &str| {
+        let mut leaves = (0..tree.size()).filter_map(|node| tree.leaf(node));
+        leaves.any(|leaf| leaf.starts_with(name))
+    };
+    let mut name = "cue".to_string();
+    while is_taken(&name) {
+        name.push('s');
+    }
+    let names: Vec<String> = (0..pairs.len()).map(|k| format!("{name}-{k}")).collect();
+    let about = about(tree);
+    let mut together: BTreeMap<Vec<usize>, Vec<usize>> = BTreeMap::new();
+    for (k, &(control, value)) in pairs.iter().enumerate() {
+        let used = definitions_of(tree, &about, &[control, value]);
+        together.entry(used).or_default().push(k);
+    }
+    let mut numbers = HashMap::new();
+    for (definitions, of) in &together {
+        for some in of.chunks(AT_ONCE) {
+            let controls = some.iter().map(|&k| (pairs[k].0, &*names[k], pairs[k].1));
+            let (beside, controls) = tree.with_starts(definitions, controls);
+            let values = some.iter().map(|&k| pairs[k].1);
+            let modules = modules.around(tree, definitions.iter().copied().chain(values));
+            let nodes = controls.iter().copied();
+            let mut found = beside_definitions(&beside, &modules, scoped.size, nodes);
+            let found = some
+                .iter()
+                .zip(&controls)
+                .filter_map(|(&k, control)| Some((k, found.remove(control)?)));
+            numbers.extend(found);
+        }
+    }
+    for (k, &(_, value)) in pairs.iter().enumerate() {
+        match numbers.get(&k) {
+            Some(Ok(codes)) if codes.contains(&"E-QUELLE-01") => {
+                checked.findings.push(Finding {
+                    code: "E-QUELLE-01".to_string(),
+                    line: tree.nodes()[value].line,
+                });
+            }
+            Some(Err(Stop::Open(reason))) => {
+                checked.place.get_or_insert((reason, value));
+                checked.open.get_or_insert(reason);
+            }
+            Some(Err(Stop::Unstated(reason))) => {
+                checked.place.get_or_insert((reason, value));
+                checked.unstated.get_or_insert(reason);
+            }
+            Some(Ok(_)) | None => {}
+        }
+    }
+}
+
+/// A look at some Controls beside the definitions that they use.
+#[derive(Clone)]
+struct Look {
+    /// Those that count.
+    definitions: Vec<usize>,
+    /// All of them, where instances of the program are left out so far.
+    with: Option<Vec<usize>>,
+    controls: Vec<usize>,
+}
+
 /// What is found of the numbers of each of these Controls, by its node, in a program of which only the definitions
 /// count that it uses. Those that use the same ones are looked at together, as long as nothing is wrong there; at
-/// the first one of which nobody can say it, that is all.
-fn beside_definitions<'c>(
+/// the first one of which nobody can say it, that is all. What is right without the instances of the program is so
+/// whatever is wrong in one, and only what is not is looked at with them.
+fn beside_definitions(
     tree: &Tree<'_>,
     modules: &Modules,
-    scoped: &Scoped,
-    controls: impl Iterator<Item = &'c Control>,
+    size: Size,
+    controls: impl Iterator<Item = usize>,
 ) -> HashMap<usize, Found> {
     let mut together: BTreeMap<Vec<usize>, Vec<usize>> = BTreeMap::new();
     let about = about(tree);
     for control in controls {
-        let used = definitions_of(tree, &about, control.node);
-        together.entry(used).or_default().push(control.node);
+        let used = definitions_of(tree, &about, &[control]);
+        together.entry(used).or_default().push(control);
     }
-    let mut todo: Vec<(Vec<usize>, Vec<usize>)> = together.into_iter().collect();
+    let is_an = |heads: &[&str], top: usize| tree.head(top).is_some_and(|of| heads.contains(&of));
+    let looks = together.into_iter().map(|(used, controls)| {
+        let mut definitions = used.clone();
+        let with = used.iter().any(|&top| is_an(&["instance"], top));
+        if with {
+            definitions.retain(|&top| !is_an(&["instance", "derive"], top));
+        }
+        Look {
+            definitions,
+            with: with.then_some(used),
+            controls,
+        }
+    });
+    let mut todo: Vec<Look> = looks.collect();
     let mut found = HashMap::new();
-    while let Some((definitions, nodes)) = todo.pop() {
-        let kept = definitions.iter().chain(&nodes).copied().collect();
+    while let Some(look) = todo.pop() {
+        let kept = look.definitions.iter().chain(&look.controls);
+        let kept = kept.copied().collect();
         let (modules, tree) = (modules.only(tree, &kept), tree.only(&kept));
-        let scoped = resolve(&tree, &modules, scoped.size);
+        let scoped = resolve(&tree, &modules, size);
         let (scoped, checked) = alone(&tree, &modules, scoped);
         let is_wrong = checked.unstated.or(checked.open).is_some()
             || checked.findings.iter().any(Finding::is_error);
-        if is_wrong && nodes.len() > 1 {
-            todo.extend(
-                nodes
-                    .into_iter()
-                    .map(|node| (definitions.clone(), vec![node])),
-            );
+        if is_wrong && look.controls.len() > 1 {
+            todo.extend(look.controls.iter().map(|&control| Look {
+                controls: vec![control],
+                ..look.clone()
+            }));
+            continue;
+        }
+        if let Some(definitions) = look.with.filter(|_| is_wrong) {
+            todo.push(Look {
+                definitions,
+                with: None,
+                controls: look.controls,
+            });
             continue;
         }
         for control in &scoped.outside.sources.controls {
@@ -180,8 +287,14 @@ fn about<'t>(tree: &'t Tree<'_>) -> HashMap<&'t str, Vec<usize>> {
         let parts = tree.children(top).get(1..).unwrap_or_default();
         let named = |&part: &usize| tree.leaf(part);
         let words: Vec<&str> = match tree.head(top) {
-            Some("defop" | "defrecord" | "instance") => {
-                parts.iter().take(1).filter_map(named).collect()
+            Some("defop" | "defrecord") => parts.iter().take(1).filter_map(named).collect(),
+            // The interface, the type that it is for, and the methods: a value can use it and name only one of them.
+            Some("instance") => {
+                let of = parts.iter().take(2);
+                let words =
+                    of.flat_map(|&part| (part..tree.end(part)).filter_map(|k| tree.leaf(k)));
+                let methods = parts.iter().skip(2).filter_map(|&part| tree.head(part));
+                words.chain(methods).collect()
             }
             // The cases, the methods, or the types that it is for.
             Some("defenum" | "definterface" | "derive") => {
@@ -197,12 +310,12 @@ fn about<'t>(tree: &'t Tree<'_>) -> HashMap<&'t str, Vec<usize>> {
     about
 }
 
-/// The definitions that this form on the top level can use, in the order of the text: each that says something about
-/// a word in it or in one of them.
-fn definitions_of(tree: &Tree<'_>, about: &HashMap<&str, Vec<usize>>, top: usize) -> Vec<usize> {
+/// The definitions that these forms can use, in the order of the text: each that says something about a word in them or
+/// in one of them, also a sign.
+fn definitions_of(tree: &Tree<'_>, about: &HashMap<&str, Vec<usize>>, of: &[usize]) -> Vec<usize> {
     let mut used = BTreeSet::new();
     let mut words = HashSet::new();
-    let mut todo = vec![top];
+    let mut todo = of.to_vec();
     while let Some(top) = todo.pop() {
         for word in (top..tree.end(top)).filter_map(|node| tree.leaf(node)) {
             if words.insert(word) {
@@ -221,7 +334,7 @@ fn reads_a_timeline(tree: &Tree<'_>, scoped: &Scoped, top: usize) -> bool {
         roles.iter().any(|role| matches!(role, Role::Reads(_)))
     };
     reads(top)
-        || definitions_of(tree, &about(tree), top)
+        || definitions_of(tree, &about(tree), &[top])
             .into_iter()
             .any(reads)
 }
@@ -272,11 +385,8 @@ fn codes_of_numbers(
     };
     let mut computed = HashMap::new();
     for node in control.computed() {
-        let of = value(node).map_err(|reason| match reason {
-            NON_FINITE => Stop::Open(reason),
-            _ => Stop::Unstated(reason),
-        });
-        match of? {
+        // What it computes stands for the whole Control, so no reason leaves the rest of it as it is.
+        match value(node).map_err(Stop::Unstated)? {
             Ok(value) => computed.insert(node, value),
             Err(_) => return Ok(Vec::new()),
         };
@@ -315,7 +425,7 @@ fn is_faulty(
         operators: called,
         has_a_hole,
         methods,
-    } = called_by(scoped, control.node);
+    } = called_by(scoped, &checked.open_blanks, control.node);
     // It does not compute what a hole leaves open, also where the hole does not run.
     if has_a_hole {
         return Some(true);
@@ -356,15 +466,15 @@ fn is_faulty(
 /// What a declaration computes.
 #[derive(Default)]
 struct Called {
-    /// The operators that it calls, and those that they call, but for what stands in a `fn`, which may not be used.
+    /// The operators that it names, and those that they name, but for what stands in a `fn`, which may not be used.
     operators: HashSet<usize>,
-    /// A hole stands there.
+    /// A hole stands there whose type nobody knows.
     has_a_hole: bool,
     /// A method is called there.
     methods: bool,
 }
 
-fn called_by(scoped: &Scoped, declaration: usize) -> Called {
+fn called_by(scoped: &Scoped, open: &HashSet<usize>, declaration: usize) -> Called {
     let mut called = Called::default();
     let mut todo = vec![declaration];
     while let Some(form) = todo.pop() {
@@ -375,14 +485,16 @@ fn called_by(scoped: &Scoped, declaration: usize) -> Called {
                     node = scoped.ends[node];
                     continue;
                 }
-                Role::Call { defop, .. } if scoped.defops[defop].method.is_none() => {
+                Role::Call { defop, .. } | Role::Bare { defop, .. }
+                    if scoped.defops[defop].method.is_none() =>
+                {
                     let of = scoped.defops[defop].node;
                     if called.operators.insert(of) {
                         todo.push(of);
                     }
                 }
-                Role::Call { .. } => called.methods = true,
-                _ => called.has_a_hole |= scoped.blanks.contains(&node),
+                Role::Call { .. } | Role::Bare { .. } => called.methods = true,
+                _ => called.has_a_hole |= open.contains(&node),
             }
             node += 1;
         }

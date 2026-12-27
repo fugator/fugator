@@ -171,6 +171,7 @@ impl<'t> Walk<'t, '_, '_> {
         frame.has_no_value(node, why);
         match &self.scoped.roles[node] {
             Role::Body { bound, .. } => self.write_bound(instance, bound),
+            Role::Send { goal, .. } => self.unsent.push(*goal),
             Role::Match { .. } | Role::Fade { .. } => {
                 let taken = self.taken.get(&at).into_iter().flatten();
                 let taken = taken.map(|(branch, taking)| (*branch, taking));
@@ -397,6 +398,8 @@ impl<'t> Walk<'t, '_, '_> {
             } => needed.1 != *k,
             // It says why there is none.
             Role::Catch(_) => false,
+            // LETTER-45.
+            Role::Hud { text, .. } => needed.1 != *text,
             Role::Hole { .. } => false,
             Role::Call { .. } | Role::Apply(_) | Role::Generic { .. } if needed.0 != instance => {
                 self.gives_the_value(needed)

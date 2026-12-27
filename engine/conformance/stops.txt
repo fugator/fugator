@@ -1,13 +1,11 @@
 default that is no literal #435
 value of a broken operator #435
-tick-rate beyond binary32 #452
 fault of the model #796
 pools that show the same #642
 what a compared value holds #694
 island-rasters #773
 hint for a swap #827
 a hold-when at a swap #827
-lettering #828
 stereo #829
 sound-types #829
 structure #796

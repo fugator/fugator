@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 
+use crate::identity::bits;
 use crate::library::{ERR, Generic, OK, Vector};
 use crate::scope::{Declared, Defined, Dimensions, Parts};
 use crate::{Events, Step, Texels, Value};
@@ -90,6 +91,7 @@ impl Declared {
             | (Declared::ShowTime, Value::ShowTime(_))
             | (Declared::Duration, Value::Duration(_))
             | (Declared::Audio, Value::Audio(_))
+            | (Declared::Layout, Value::Layout(_))
             | (Declared::OscMessage, Value::OscMessage { .. })
             | (Declared::Id, Value::Id(_)) => true,
             (Declared::ToWrite { is_a_picture }, Value::ToWrite { content, .. }) => {
@@ -108,6 +110,10 @@ impl Declared {
                     && **of == Declared::Vector(Vector::COLOR)
                     && channels.len() == Vector::COLOR.count
                     && channels.all(|channel| matches!(channel, Texels::Float(_)))
+            }
+            // It stands for a raster of colours.
+            (Declared::Raster(Dimensions::Two, of), Value::Medium(picture)) => {
+                **of == Declared::Vector(Vector::COLOR) && picture.is_seen()
             }
             (Declared::List(of), Value::List(values)) => values
                 .iter()
@@ -139,9 +145,12 @@ impl Declared {
                 let Parts::Record(of) = parts else {
                     return false;
                 };
-                let mut each = of.iter().zip(fields);
+                let mut each = of.iter().zip(&names.parts).zip(fields);
                 names.name == *name
-                    && each.all(|(of, (_, value))| of.has_the_value(value, types, at_a_port))
+                    && of.len() == fields.len()
+                    && each.all(|((of, part), (field, value))| {
+                        part == field && of.has_the_value(value, types, at_a_port)
+                    })
             }
             (Declared::Named(k), Value::Case { name, payload }) => {
                 let Defined { names, parts, .. } = &types[*k];
@@ -151,7 +160,8 @@ impl Declared {
                 let case = names.parts.iter().position(|case| case == name);
                 case.is_some_and(|case| {
                     let mut each = cases[case].iter().zip(payload);
-                    each.all(|(of, value)| of.has_the_value(value, types, at_a_port))
+                    cases[case].len() == payload.len()
+                        && each.all(|(of, value)| of.has_the_value(value, types, at_a_port))
                 })
             }
             _ => false,
@@ -163,7 +173,7 @@ impl Declared {
 /// from which messages they come.
 pub(crate) fn same(a: &Value, b: &Value) -> bool {
     match (a, b) {
-        (Value::Float(a), Value::Float(b)) => a.to_bits() == b.to_bits(),
+        (Value::Float(a), Value::Float(b)) => bits(*a) == bits(*b),
         (Value::List(a), Value::List(b))
         | (Value::Vector(a), Value::Vector(b))
         | (Value::Curve(a), Value::Curve(b))
@@ -207,9 +217,10 @@ pub(crate) fn same(a: &Value, b: &Value) -> bool {
                 _ => a == b,
             };
             (&a.name, a.time) == (&b.name, b.time)
-                && a.factor.to_bits() == b.factor.to_bits()
+                && bits(a.factor) == bits(b.factor)
                 && all(&a.call, &b.call, is_one)
         }),
+        (Value::Layout(a), Value::Layout(b)) => a.is_the_same(b),
         (
             Value::ToWrite { name, content },
             Value::ToWrite {
@@ -254,6 +265,7 @@ pub(crate) fn same(a: &Value, b: &Value) -> bool {
             | Value::Case { .. }
             | Value::Raster { .. }
             | Value::Audio(_)
+            | Value::Layout(_)
             | Value::ToWrite { .. }
             | Value::OscMessage { .. },
             _,
@@ -272,7 +284,7 @@ fn same_part((name, a): &(String, Value), (other, b): &(String, Value)) -> bool 
 
 fn same_texels(a: &Texels, b: &Texels) -> bool {
     match (a, b) {
-        (Texels::Float(a), Texels::Float(b)) => all(a, b, |a, b| a.to_bits() == b.to_bits()),
+        (Texels::Float(a), Texels::Float(b)) => all(a, b, |a, b| bits(*a) == bits(*b)),
         (Texels::Vector(a), Texels::Vector(b)) => all(a, b, same_texels),
         (Texels::Others(a), Texels::Others(b)) => all(a, b, same),
         _ => a == b,
@@ -319,7 +331,7 @@ fn each_part<'v>(value: &'v Value, see: &mut dyn FnMut(&'v Value)) {
         }),
         Value::ToWrite { content, .. } => see(content),
         // What they hold cannot hold one of them.
-        Value::Raster { .. } | Value::Audio(_) => {}
+        Value::Raster { .. } | Value::Audio(_) | Value::Layout(_) => {}
         Value::Int(_)
         | Value::Float(_)
         | Value::Bool(_)
@@ -344,6 +356,7 @@ const _: () = assert!(NUMBERS_IN_A_VALUE * size_of::<f32>() <= size_of::<Value>(
 pub(crate) fn load(value: &Value) -> usize {
     match value {
         Value::Raster { texels, .. } => 1 + room(texels),
+        Value::Medium(picture) => 1 + picture.numbers().div_ceil(NUMBERS_IN_A_VALUE),
         _ => size(value),
     }
 }
@@ -373,6 +386,7 @@ pub(crate) fn size(value: &Value) -> usize {
         Value::Record { fields, .. } => 1 + fields.iter().map(|(_, of)| size(of)).sum::<usize>(),
         Value::Events(events) => 1 + events.values.iter().map(size).sum::<usize>(),
         Value::Audio(voices) => 1 + voices.len(),
+        Value::Layout(text) => 1 + text.signs.len(),
         Value::ToWrite { name, content } => 1 + name.len() + size(content),
         Value::Raster { size, .. } => size.iter().map(|&side| side as usize).product(),
         Value::OscMessage { address, arguments } => {
