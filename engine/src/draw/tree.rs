@@ -192,3 +192,27 @@ fn hold(nodes: &mut Vec<Node>, tubes: &[Tube], [start, end]: [usize; 2]) {
     }
     nodes[here].behind = nodes.len() as u32;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::curve::Point;
+    use super::super::vector;
+    use super::super::view::Rays;
+    use super::*;
+
+    /// A stroke that passes the camera has pieces that no ray meets, and those before it are found as fast.
+    #[test]
+    fn a_piece_behind_the_camera_is_in_the_tree() {
+        let rays = Rays::new(View::CANVAS, 320, 180);
+        let behind = vector::minus(View::CANVAS.eye, View::CANVAS.forward);
+        let points = [behind, View::CANVAS.eye, [0.0; 3]].map(|place| Point {
+            place,
+            width: 0.01,
+            color: [1.0; 4],
+            length: 0.0,
+        });
+        let tubes = [0, 1].map(|n| Tube::new(&points[n], &points[n + 1], &rays));
+        assert!(tubes[0].columns().is_empty() && !tubes[1].columns().is_empty());
+        assert!(Tree::new(&tubes).is_some());
+    }
+}

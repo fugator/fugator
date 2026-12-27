@@ -68,13 +68,21 @@ open one again by itself, and what holds then of such a cell, no rule says yet (
 ## What goes up and what comes back
 
 A raster stays on the GPU after its pass, and a later one reads it there, also in a later tick by `prev`: a
-pass copies each raster that it reads from the buffer of the one that gave it, on the card, into the one
-that its shader gets. Up go only the numbers from outside, a `sum` among them, the lists, the elements of a
-pool with their state, and a raster that the CPU has computed, which only a `fill` is, and the places of the
-noise that a `paper-grain` makes for the columns and the rows of its picture: whole, for each pass that reads it. Back come the few words that the shader says for all lanes together, what it gives for a
+pass copies each raster that it reads from the buffer of the one that gave it, on the card, into the one that
+its shader gets. Up go only the numbers from outside, a `sum` among them, the lists, the elements of a pool
+with their state, and a raster that the CPU has computed, which only a `fill` and a drawing are, and the
+places of the noise that a `paper-grain` makes for the columns and the rows of its picture: whole, for each
+pass that reads it. Back come the few words that the shader says for all lanes together, what it gives for a
 pool, and a raster once the CPU reads one of its texels (`../README.md`). At 1920 × 1080 a chain of seven
-passes with a `prev` moves 8.3 MB in each tick, the value of `main`, where it moved 58 MB up and as many
-back while each raster came to the CPU. `Gpu::travelled` counts them.
+passes with a `prev` moves 8.3 MB in each tick, the value of `main`, where it moved 58 MB up and as many back
+while each raster came to the CPU. `Gpu::travelled` counts them.
+
+No shader draws yet (ADR-0119 sentence 3, ADR-0153 sentence 3): the CPU does, with every thread it has. What a
+program draws into comes back for that, and the picture goes up again where a pass or the window reads it.
+With four cores, where a driver in software stands in for the GPU, that took at 1280 × 720 and at 1920 × 1080
+for each picture, beside what a picture without a drawing takes: 10 and 16 ms with one tiny line in it, about
+the same with a line of `hud`, 11 and 25 ms with a text of 100 signs, 80 and 145 ms with 500 triangles that
+cover much of it, and 130 and 220 ms with 20 lines of 100 points each.
 
 The engine holds a raster by what the device gave for it and never by a place in memory, and as long as one
 holds it, its buffer is given to no other pass. After that the buffer is free, and the next pass that needs

@@ -275,7 +275,7 @@ impl Typeface for OfAFile {
                 Ok(lines.outline())
             });
             let outline = outline.unwrap_or_default();
-            let parts = outline.contours.iter().map(|of| of.parts.len()).sum();
+            let parts = outline.contours().iter().map(|of| of.parts.len()).sum();
             (Arc::new(outline), parts)
         })
     }
@@ -328,9 +328,7 @@ impl Lines {
     fn outline(mut self) -> Outline {
         self.closes();
         self.contours.retain(|contour| !contour.parts.is_empty());
-        Outline {
-            contours: self.contours,
-        }
+        Outline::new(self.contours)
     }
 }
 

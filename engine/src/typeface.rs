@@ -67,8 +67,8 @@ pub struct Joined {
 /// the other. They lie around its zero point on the line on which the letters stand, to the right and up.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Outline {
-    /// Each of them goes back to where it begins.
-    pub contours: Vec<Contour>,
+    contours: Vec<Contour>,
+    around: [[f32; 2]; 2],
 }
 
 /// A line that ends where it begins.
@@ -104,13 +104,28 @@ impl Part {
 }
 
 impl Outline {
-    /// The points between which it lies.
-    pub(crate) fn points(&self) -> impl Iterator<Item = [f32; 2]> {
-        let contours = self.contours.iter();
-        contours.flat_map(|of| {
+    pub fn new(contours: Vec<Contour>) -> Outline {
+        let points = contours.iter().flat_map(|of| {
             let parts = of.parts.iter().flat_map(Part::points);
-            [&of.begin].into_iter().chain(parts).copied()
-        })
+            [&of.begin].into_iter().chain(parts)
+        });
+        let ends = points.map(|point| point.map(|x| [x; 2]));
+        let around =
+            ends.reduce(|a, b| [0, 1].map(|n| [a[n][0].min(b[n][0]), a[n][1].max(b[n][1])]));
+        Outline {
+            around: around.unwrap_or_default(),
+            contours,
+        }
+    }
+
+    /// Each of them goes back to where it begins.
+    pub fn contours(&self) -> &[Contour] {
+        &self.contours
+    }
+
+    /// The field in which it lies: from left to right, and up.
+    pub(crate) fn around(&self) -> [[f32; 2]; 2] {
+        self.around
     }
 }
 

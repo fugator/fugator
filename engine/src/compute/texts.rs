@@ -321,10 +321,7 @@ impl Mark {
         match self {
             Mark::Box(field) => *field,
             Mark::Picture { outline, at, unit } => {
-                let ends = outline.points().map(|point| point.map(|x| [x; 2]));
-                let around = ends
-                    .reduce(|a, b| [0, 1].map(|n| [a[n][0].min(b[n][0]), a[n][1].max(b[n][1])]));
-                let around = around.unwrap_or_default();
+                let around = outline.around();
                 [0, 1].map(|n| around[n].map(|x| moved(at[n], unit * f64::from(x))))
             }
         }

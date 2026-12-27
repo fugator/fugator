@@ -28,6 +28,10 @@ const WORTH_A_THREAD: usize = 1 << 21;
 /// How many bands each thread covers before their values are computed, so that the threads end at about the same time.
 const BANDS_OF_A_THREAD: usize = 4;
 
+/// How many bands there are ahead at most: what covers one counts only when its values are computed, and takes some
+/// megabytes until then.
+const MOST_BANDS: usize = 32;
+
 /// How many steps count for each element that a drawing makes.
 const STEPS_OF_AN_ELEMENT: usize = 16;
 
@@ -163,7 +167,7 @@ impl Current {
     /// Adds the bands behind the first one that several threads cover with it.
     fn look_ahead(&mut self) {
         let many = if self.threads > 1 {
-            BANDS_OF_A_THREAD * self.threads
+            (BANDS_OF_A_THREAD * self.threads).min(MOST_BANDS)
         } else {
             1
         };
@@ -379,6 +383,7 @@ impl<'t> Walk<'t, '_, '_> {
         let at = (instance, instances);
         if let Data::Raster(rasters) = &self.computed(at).data {
             let texels = rasters[lane].texels();
+            texels.bring()?;
             return Ok((part(texels, 0, texels.len()), texels.len()));
         }
         let lists = self.elements_in(at);
