@@ -17,6 +17,7 @@ use super::{Task, Walk, both};
 use crate::Value;
 use crate::column::{Column, Data, Mask, Piece};
 use crate::part::FAULT;
+use crate::row::Row;
 use crate::scope::{Line, Role, Timing};
 use crate::time::{self, LONG};
 
@@ -588,7 +589,7 @@ impl<'t> Walk<'t, '_, '_> {
         a: &Data,
         b: &Data,
         lanes: &[bool],
-    ) -> Result<Vec<bool>, &'static str> {
+    ) -> Result<Row<bool>, &'static str> {
         for data in [a, b] {
             data.bring_in(lanes)?;
         }

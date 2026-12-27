@@ -8,6 +8,7 @@ use super::cells::Key;
 use super::collections::{Loop, count, empty_lists};
 use crate::column::{Column, Data, Function, Lists, Mask, Piece};
 use crate::library::{Generic, NONE, SOME};
+use crate::row::Row;
 
 /// One of them that calls a function, begun and not computed yet.
 pub(super) struct Asking {
@@ -16,7 +17,7 @@ pub(super) struct Asking {
     /// The functions of an `update-where` that give the new elements, until they are called.
     change: Option<Vec<Function>>,
     /// For each element whether the first function holds, once an `update-where` knows it.
-    holds: Vec<bool>,
+    holds: Row<bool>,
     /// How many lanes the call has that is computed now.
     pub(super) calls: usize,
 }
@@ -41,7 +42,7 @@ impl Walk<'_, '_, '_> {
             active: active.into(),
             lists,
             change,
-            holds: Vec::new(),
+            holds: Row::default(),
             calls,
         };
         self.loops.insert((instance, id), Loop::Asking(asking));
@@ -81,9 +82,9 @@ impl Walk<'_, '_, '_> {
     }
 
     /// What a call of so many lanes gives that asks for a `Bool`.
-    fn answers(&mut self, at: Key, calls: usize) -> Vec<bool> {
+    fn answers(&mut self, at: Key, calls: usize) -> Row<bool> {
         let answers = match calls {
-            0 => Vec::new(),
+            0 => Row::default(),
             _ => match self.applied(at, &vec![true; calls]).data {
                 Data::Bool(answers) => answers,
                 _ => unreachable!("the checker gives a Bool"),
