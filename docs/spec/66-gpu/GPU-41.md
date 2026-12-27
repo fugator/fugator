@@ -250,6 +250,13 @@ Ebenso, wenn ein `let` außerhalb des GPU-Körpers den Operator an einen Namen b
     (g s s) 1.0 2.0))))
 ```
 
+```fuga finding=E-GPU-04@4 size=2x1
+(defop nimm [(a t)] -> Bool :where [(Eq t)] true)
+(let [s (Some "a") g nimm]
+  (generate (rel 1.0) (fn [p] (if
+    (g s) 1.0 2.0))))
+```
+
 ```fuga clean value=2x1[1.0;1.0] size=2x1
 (defop gleich [(a t) (b t)] -> Bool :where [(Eq t)] (= a b))
 (let [g gleich x (g "a" "a")]

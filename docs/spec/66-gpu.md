@@ -670,7 +670,7 @@ def asked_there(holds, facts):
     for place, worth, line in computed_on_the_gpu(facts):
         signature = typing(facts).signatures.get(place[:-1])
         for interface, var in signature.where if signature is not None else ():
-            yield interface, node_at(facts, place), {line} if line is not None and holds(dict(worth).get(var, ANY)) else set()
+            yield interface, node_at(facts, place), {line} if holds(dict(worth).get(var, ANY)) else set()
 
 
 def met_on_the_gpu(wanted, facts):
