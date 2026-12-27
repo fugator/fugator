@@ -153,6 +153,28 @@ Ebenso, wo eine Funktion sie nur aufruft, und am bloßen Namen eines Operators o
 (hell matt)
 ```
 
+Ruft ein Operator mit Typvariablen die Methode, zählt die Instanz für den Typ, mit dem der Kernel ihn nimmt:
+
+```fuga clean value=_ size=2x1 unfinished=5
+(defop hell [(f (Fn [Float] Float))] -> (Texture Float)
+  (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.0) (f 1.0) 2.0))))
+(definterface Matt [t] (matt [(x t)] -> Float))
+(instance Matt Int (matt [n] 1.0))
+(instance Matt Float (matt [x] _))
+(defop fahl [(x t)] -> Float :where [(Matt t)] (matt x))
+(hell fahl)
+```
+
+```fuga clean value=2x1[2.0;2.0] size=2x1 unfinished=5
+(defop hell [(f (Fn [Int] Float))] -> (Texture Float)
+  (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.0) (f 1) 2.0))))
+(definterface Matt [t] (matt [(x t)] -> Float))
+(instance Matt Int (matt [n] 1.0))
+(instance Matt Float (matt [x] _))
+(defop fahl [(x t)] -> Float :where [(Matt t)] (matt x))
+(hell fahl)
+```
+
 Und in einem Slot von `draw`:
 
 ```fuga clean value=_ size=2x1 unfinished=2

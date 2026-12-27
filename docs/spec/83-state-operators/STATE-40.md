@@ -128,7 +128,7 @@ def timed_on_the_gpu(facts):
         if any(typ == time or carries(typ, time, t) for time in (DURATION, SHOW_TIME)):
             found.append((node, head, place))
     for node, head, place in found:
-        for line in reported(node, [body for body in gpu_bodies(facts) if binds_in(place, body[0], facts)]):
+        for line in reported(node, [body for body in gpu_bodies(facts) if belongs_to(place, body[0])]):
             lines.setdefault(line, f'{head} hält eine Zeit in einem GPU-Körper; dort zählt ein Float mit (seconds tick-dt)')
     for line, text in sorted(lines.items()):
         if ('E-TYP-09', line) not in t.found:

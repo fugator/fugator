@@ -598,10 +598,10 @@ def bodies_per_element(nodes, facts, also=(), beside=None):
     return [(place, line) for place, worth, line in bodies_reached([entry for entry in dict.fromkeys(found) if entry[0][:-1] != beside], facts, beside)]
 
 
-def binds_in(place, body, facts):
-    """Does what stands at this place, which binds a name or holds a state, belong to this body: in it, or as the function
+def belongs_to(place, body):
+    """Does what stands at this place, which binds a name or holds a state, belong to this body: in it, or as the form
     whose body it is, for its parameters?"""
-    return lies_in(place, body) or place == body[:-1] and any(form.path == place for form in functions(facts))
+    return lies_in(place, body) or place == body[:-1]
 
 
 def calls_of(facts, wanted):

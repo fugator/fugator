@@ -72,7 +72,7 @@ def anim_on_the_gpu(facts):
         typ = seen(t.types.get(use.path, ANY), t)
         if use.binding is not None and not is_field_path(node_at(facts, use.path)) and isinstance(typ, Con) and typ.name == ANIM:
             captured |= {use.line if line is None else line for place, line in bodies
-                         if lies_in(use.path, place) and not binds_in(use.binding.place, place, facts)}
+                         if lies_in(use.path, place) and not belongs_to(use.binding.place, place)}
     for path, typ in t.types.items():
         node = node_at(facts, path)
         if is_field_path(node) and unfixed(typ, t, kinds=(ANIM,)) is not None:

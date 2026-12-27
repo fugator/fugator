@@ -59,6 +59,14 @@ Reicht der Delegate eine Kurve an einen Operator, fängt er sie ein; der Paramet
     k p.uv.x))))
 ```
 
+Der Parameter eines Operators, in dem der GPU-Körper steht, ist dagegen eingefangen:
+
+```fuga finding=E-GPU-03@2 size=2x1
+(defop zeig [(c (Curve Vec2))] -> (Texture Float)
+  (generate (rel 1.0) (fn [p] (let [d c] p.uv.x))))
+(zeig (curve [(vec2 1.0 2.0)]))
+```
+
 Auch neben einem GPU-Körper, der sie nicht einfängt:
 
 ```fuga clean value=2x1[0.25;0.75] size=2x1
@@ -79,7 +87,7 @@ def captured_curve(facts):
         typ = seen(t.types.get(use.path, ANY), t)
         if use.binding is not None and not is_field_path(node_at(facts, use.path)) and isinstance(typ, Con) and typ.name in ('Curve', 'Mesh', 'Layout'):
             lines |= {use.line if line is None else line for place, line in gpu_bodies(facts)
-                      if lies_in(use.path, place) and not binds_in(use.binding.place, place, facts)}
+                      if lies_in(use.path, place) and not belongs_to(use.binding.place, place)}
     for line in sorted(lines):
         yield Finding('E-GPU-03', line, 'Geometrie im GPU-Körper, auch eingefangen; der Ausweg sind die Slots von draw')
 ```
