@@ -959,7 +959,7 @@ the names that the model uses over MCP (`model/mcp_server.py`):
 
 - `picture` stands only where one was written, and `no_picture` only where `--pictures` asks for one and the
   value is none: it says why, such as that the texels are `Int`. As text that is one line, `picture  none from
-  tick 1 on: …`, until a tick has a picture or another reason.
+  tick 1 on: …`, until a tick has another reason or a picture, `picture  again from tick 9 on`.
 - `stops` stands only where the engine stopped, with its reason; the ticks before that are those of a shorter
   run. `where` names the word and the line that gives the reason, if it is one place that the engine knows: a
   name that nobody knows, a type, the head of a form, a line of the script or one between two versions. As
@@ -1051,10 +1051,13 @@ cmd 7` for an input without `:from`.
   after with `--pictures`.
 - What can no longer be written ends no show. Where the disk of a recording is full, the recording ends with its last
   whole line, and the command says so once (`lost`) and tries no more: with a hole in it `run` would give another
-  evening. Up to the tick that this line names it gives the same. Where standard output takes nothing any more, as its
-  disk is full, too, or nobody reads it, the ticks go nowhere from then on, and with `--json` what else there is to tell
-  goes to standard error as text. A picture that cannot be written is missing, and the next tick tries again. Only a
-  recording that cannot even begin, as its folder is not there, ends the command.
+  evening. Up to the tick that this line names it gives the same, as far as `run` takes the recording: one with several
+  versions and a line of a script it does not take yet (#810). Where standard output takes nothing any more, as its disk
+  is full, too, or its reader has gone, the ticks go nowhere from then on, and with `--json` what else there is to tell
+  goes to standard error as text. A reader that is there and does not read holds the show up. A picture that cannot be
+  written is missing, and the next tick tries again. At its end such a show says once more what is not whole, and the
+  command ends with 2. Only a recording that cannot even begin, as its folder is not there or a new file cannot be made,
+  ends the command at once.
 - A tick is a line on standard output. Where a file takes them, they are more than 60 MB a day even for a single
   number, so `--quiet` leaves them out. A recording grows with what comes in: two sensors that say something 60 times a
   second make some 340 MB a day.
@@ -1419,7 +1422,8 @@ name of one, with what it is `open` as, why it is `gone`, or that the program no
 `heard` is a line that came from a device or from the clock of the computer, or one that says that a picture was not there
 in time, as `took` is one that was typed. `found` is the name of a `Stored` with the `file` in which a run before has
 left something for it, `left` one that the program does not have, and `missed` a message that nothing was taken of.
-`lost` is what can no longer be written, the file of the recording or standard output, and `after` the last tick in it.
+`lost` is the file of the recording once nothing can be written into it any more, and `after` the last tick in it; that
+standard output is lost can only stand on standard error.
 `tick` is the number of the tick of `main`, counted from 1, 60 in a second, and `late`
 stands there in milliseconds, only where the tick was late. `swapped` is the number of the first tick of a new version and `kept` the reason
 why the old one plays on; the findings beside them are those of the new one, and `where` is a place in it.
