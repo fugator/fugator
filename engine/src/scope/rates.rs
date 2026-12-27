@@ -23,6 +23,10 @@ use crate::time::Moment;
 /// The box of the model where only an instance knows whether something runs in every tick.
 const RATES: &str = "rates";
 
+/// Beside a hole: how many ways of calls to a function, by the functions with a hole on them, are looked at, one for each
+/// function of the program aside.
+const MOST_WAYS: usize = 1 << 12;
+
 /// The heads of what is another value in every tick, beside the name `now` (INCR-13, RAND-07).
 const RATED: [&str; 4] = ["random", "random2", "random3", "new-id"];
 
@@ -239,8 +243,9 @@ impl<'x, 'a> Program<'x, 'a> {
     }
 
     /// The same for one function where holes stand that may call another one (FIND-17): one that nothing calls computes as
-    /// it is written only where no hole outside of it and of those it was reached through may call it.
-    fn runs_beside_holes(&self, function: usize) -> Runs {
+    /// it is written only where no hole outside of it and of those it was reached through may call it. None where
+    /// more ways lead there than `most`.
+    fn runs_beside_holes(&self, function: usize, most: usize) -> Option<Runs> {
         let out = self.small.out;
         let holds_one = |of: usize| out.blanks.range(of..out.ends[of]).next().is_some();
         let with = |through: &[usize], of: usize| {
@@ -254,7 +259,9 @@ impl<'x, 'a> Program<'x, 'a> {
         let mut todo: Vec<(usize, Vec<usize>)> = vec![(function, Vec::new())];
         let mut seen: HashSet<(usize, Vec<usize>)> = todo.iter().cloned().collect();
         let mut here = 0;
+        let mut left = most;
         while let Some((of, through)) = todo.pop() {
+            left = left.checked_sub(1)?;
             let places = self.small.named(of);
             if places.is_empty() && self.small.calling_holes(of, &through).is_empty() {
                 here |= OUT;
@@ -272,7 +279,7 @@ impl<'x, 'a> Program<'x, 'a> {
                 }
             }
         }
-        here
+        Some(here)
     }
 
     /// Whether a hole may call one of the `fn`s or the `defop`s around this node.
@@ -652,6 +659,8 @@ pub(crate) struct EveryTick {
     pub(crate) lines: Vec<u32>,
     /// Why the model is not determined.
     pub(crate) open: Vec<&'static str>,
+    /// Too many ways lead to a function to say it of all.
+    pub(crate) is_large: bool,
 }
 
 /// What is not small and runs in every tick by the rates, outside of the body of an `every-when` (INCR-30).
@@ -673,18 +682,24 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> EveryTick {
     let has_a_cond = (0..out.roles.len()).any(|node| tree.goes_on(node));
     let misread = has_a_cond.then(|| program.rates(true, true));
     let runs = program.runs();
-    let runs_of = |node: usize| match program.around[node] {
-        Around::Runs(runs) => runs,
-        Around::Function(of) if !out.blanks.is_empty() => match program.runs_beside_holes(of) {
+    let is_a_function = |role: &&Role| matches!(role, Role::Fn { .. } | Role::Defop(_));
+    let most = MOST_WAYS + out.roles.iter().filter(is_a_function).count();
+    let mut beside_holes: HashMap<usize, Option<Runs>> = HashMap::new();
+    let mut runs_of = |node: usize| {
+        let runs = match program.around[node] {
+            Around::Runs(runs) => return Some(runs),
+            Around::Function(of) if !out.blanks.is_empty() => {
+                let runs = beside_holes.entry(of);
+                (*runs.or_insert_with(|| program.runs_beside_holes(of, most)))?
+            }
+            Around::Function(of) => runs.get(&of).copied().unwrap_or_default(),
+        };
+        Some(match runs {
             0 if program.may_be_called_by_a_hole(node) => IN,
+            // One that only calls itself.
             0 => OUT,
             runs => runs,
-        },
-        Around::Function(of) => match runs.get(&of) {
-            // One that only calls itself.
-            None | Some(0) => OUT,
-            Some(&runs) => runs,
-        },
+        })
     };
     // The model takes a branch, a method, a port or a parameter of this name for a function (MATCH-09, INCR-28).
     let is_taken_for_a_function = |node: usize| {
@@ -705,7 +720,10 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> EveryTick {
             found.open.push(part::FAULT);
             continue;
         }
-        let runs = runs_of(node);
+        let Some(runs) = runs_of(node) else {
+            found.is_large = true;
+            return found;
+        };
         let is_over = |joined: &[Rate]| {
             let is_exact = runs == OUT && joined[node] & (INSTANCE | OVER) == 0;
             alone[node] & TICK != 0 && runs & OUT != 0 || joined[node] & TICK != 0 && is_exact

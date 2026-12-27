@@ -182,7 +182,7 @@ impl<'a> Walk<'_, 'a> {
         if options.unknown {
             self.open_at(node, part::LIBRARY);
         }
-        self.no_way(options.no_word);
+        self.no_word(options.no_word);
         match options.how {
             How::Latest => {}
             // PORT-41.

@@ -499,3 +499,40 @@ fn a_long_way_to_a_raster_is_gone_once() {
     let text = program(&format!("(let [{names}] 1)"));
     assert_eq!(answer(&text), answer(&text));
 }
+
+/// What a call gives a parameter stands for it at each use, and those may double with each call; so may the names of a
+/// `let` and the ways to an operator. The engine comes to an end all the same.
+#[test]
+fn sizes_that_double_with_each_call_come_to_an_end() {
+    let next = |k: usize| format!("(f{} (- (+ n n) n) (- (+ m m) m))", k - 1);
+    let first = "(+ (fill (pixels n 1) 1.0) (fill (pixels m 1) 1.0))";
+    let last = 40;
+    let mut operators = format!("(defop f0 [(n Int) (m Int)] -> (Texture Float) {first})\n");
+    let mut functions = format!("f0 (fn [n m] {first})\n");
+    for k in 1..=last {
+        operators += &format!(
+            "(defop f{k} [(n Int) (m Int)] -> (Texture Float) {})\n",
+            next(k)
+        );
+        functions += &format!("f{k} (fn [n m] {})\n", next(k));
+    }
+    let mut names = format!("a0 (- (+{}) 999)", " 1".repeat(1000));
+    let mut ways = format!("(defop w0 [(n Int) (m Int)] -> (Texture Float) {first})\n");
+    for k in 1..=last {
+        let before = k - 1;
+        names += &format!(" a{k} (- (+ a{before} a{before}) a{before})");
+        ways += &format!(
+            "(defop w{k} [(n Int) (m Int)] -> (Texture Float)
+               (if (> n 0) (w{before} n m) (w{before} m n)))\n"
+        );
+    }
+    let raster = format!("(fill (pixels a{last} 1) 1.0)");
+    for text in [
+        format!("{operators}(f{last} 1 1)"),
+        format!("(let [{functions}] (f{last} 1 1))"),
+        format!("(let [{names}] (+ {raster} {raster}))"),
+        format!("{ways}(w{last} 1 1)"),
+    ] {
+        assert_eq!(answer(&text), answer(&text));
+    }
+}

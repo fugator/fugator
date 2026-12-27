@@ -13,7 +13,7 @@
 //! The same way of a function says where its body computes: outside every GPU body or only in some
 //! ([`Runs`]).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::check::Ways;
@@ -791,7 +791,7 @@ impl<'s, 'a> Program<'s, 'a> {
 #[derive(Default)]
 pub(crate) struct Hints {
     /// Each with its line.
-    pub(crate) found: HashSet<(&'static str, u32)>,
+    pub(crate) found: BTreeSet<(&'static str, u32)>,
     /// The box of the model at a function that nobody follows.
     pub(crate) open: Option<&'static str>,
     /// Why the engine stops.
@@ -835,7 +835,7 @@ pub(crate) fn hints(tree: &Tree<'_>, scoped: &Scoped, meant: Rc<Meant>) -> Hints
         };
     }
     // Each has its hints once in a line (FIND-06).
-    let mut found = HashSet::new();
+    let mut found = BTreeSet::new();
     let mut is_misread = false;
     // RESET-05: a beat in what a cue lets begin anew. What belongs to another such body says nothing more:
     // there is no state that only the inner one holds.

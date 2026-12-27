@@ -98,7 +98,8 @@ impl Checker<'_, '_> {
     pub(super) fn what_may_fail(&mut self) {
         let is_met = |role: &Role| matches!(role, Role::Catch(_)) || fails(role);
         let sizes = self.sizes_that_may_differ();
-        let are_loose = !(sizes.by_the_rules.is_empty() && sizes.by_the_model.is_empty());
+        let are_loose =
+            sizes.is_large || !(sizes.by_the_rules.is_empty() && sizes.by_the_model.is_empty());
         let devices = self.scoped.outside.sources.devices.iter();
         let lamps = devices.flat_map(|of| of.values_of_chains(self.tree));
         let lamps: Vec<usize> = lamps.map(|(_, value)| value).collect();

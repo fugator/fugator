@@ -504,6 +504,9 @@ struct Opened {
     loaded: Option<Value>,
 }
 
+/// When a message was sent, and which one of its tick it is.
+type Sent = (i128, u64);
+
 /// What a run keeps of the ports: the messages of each output that may still be read, in the order
 /// they were sent; what it knows of the devices, and what the `Stored` hold.
 pub(crate) struct Post {
@@ -523,9 +526,9 @@ pub(crate) struct Post {
     pub(crate) pictures: RefCell<Pictures>,
     /// Which of them were not there in this tick of `show`.
     pub(crate) stands: RefCell<Stands>,
-    /// For each output of a camera the texels of the last picture that a tick has read there, with the number of its
-    /// message: a tick after it reads them where they lie.
-    texels: RefCell<HashMap<usize, (u64, Rc<Data>)>>,
+    /// For each output of a camera the texels of the last picture that a tick has read there, with its message: a tick
+    /// after it reads them where they lie.
+    texels: RefCell<HashMap<usize, (Sent, Rc<Data>)>>,
     /// How the wall clock is set, once something has set it.
     pub(crate) clock: Option<Setting>,
     /// What an output for values of an island that goes on over a restart has sent last before that (PORT-53).
@@ -616,13 +619,14 @@ impl Post {
     }
 
     /// The texels of the picture that this message has brought to an output.
-    fn texels_of(&self, output: usize, number: u64, texels: &Texels) -> Rc<Data> {
+    fn texels_of(&self, output: usize, letter: &Letter, texels: &Texels) -> Rc<Data> {
+        let of_this = (letter.sent, letter.number);
         let mut last = self.texels.borrow_mut();
         match last.get(&output) {
-            Some((of, texels)) if *of == number => Rc::clone(texels),
+            Some((of, texels)) if *of == of_this => Rc::clone(texels),
             _ => {
                 let texels = Rc::new(Data::of_texels(texels, &[]));
-                last.insert(output, (number, Rc::clone(&texels)));
+                last.insert(output, (of_this, Rc::clone(&texels)));
                 texels
             }
         }
@@ -1228,7 +1232,7 @@ impl Turn<'_> {
             }
             return Ok(Some(match (last, value) {
                 (Some(last), Value::Raster { size, texels }) => {
-                    let texels = self.post.texels_of(output, letters[last].number, texels);
+                    let texels = self.post.texels_of(output, &letters[last], texels);
                     let raster = Raster::new(Extent::of(size), texels);
                     let rasters = Data::Raster(vec![raster; active.len()]);
                     Column::new(rasters, active.to_vec())

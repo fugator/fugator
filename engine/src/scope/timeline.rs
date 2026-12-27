@@ -154,6 +154,8 @@ impl Walk<'_, '_> {
         let hole = name.filter(|&name| self.is_a_hole(name));
         if let Some(hole) = hole {
             self.out.blanks.insert(hole);
+            let place = self.place(hole);
+            self.out.effects.holes.push(place);
             self.open_at(node, part::LIBRARY);
         }
         let of = name.and_then(|name| self.read_by(by, &self.tree.text(name)));

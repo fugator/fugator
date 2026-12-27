@@ -391,6 +391,9 @@ impl Checker<'_, '_> {
             return;
         };
         before.finish_with(cost);
+        // In whatever order they were found.
+        self.there.sort_unstable();
+        before.there.sort_unstable();
         if (&before.found, &before.there) != (&self.found, &self.there) {
             self.unstated.get_or_insert(FAULT);
         }
@@ -400,6 +403,8 @@ impl Checker<'_, '_> {
     }
 
     fn what_counts(&self) -> Counts {
+        let mut there = self.there.clone();
+        there.sort_unstable();
         let instances = self.instances().into_iter().filter(|&(id, _)| {
             let (Role::Call { defop, .. } | Role::Bare { defop, .. }) = self.scoped.roles[id]
             else {
@@ -411,7 +416,7 @@ impl Checker<'_, '_> {
         });
         Counts {
             found: self.found.iter().copied().collect(),
-            there: self.there.clone(),
+            there,
             open: self.open,
             floats: self.floats(),
             literals: self
