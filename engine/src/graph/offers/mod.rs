@@ -1,8 +1,8 @@
 //! The list from which one takes a new node: the nodes of the library by topic and those that the program defines. Where
 //! a wire is to go into the new node, or comes out of it, the list holds only what fits there.
 //!
-//! What fits says the checker, which looks at one text with all of them ([`trial`]). Of a program that it does not know
-//! as a whole it says nothing, and the list holds everything then.
+//! What fits says the checker, which looks at the program with the node in its place, one after another ([`trial`]). Of a
+//! program that it does not know as a whole it says nothing, and the list holds everything then.
 
 mod library;
 mod own;
@@ -138,7 +138,12 @@ impl Item {
 
     /// A node of the library, as [`library::TOPICS`] writes it.
     fn of_the_library(topic: &str, line: &str) -> Item {
-        let end = line.find(") :").map_or(line.len(), |at| at + 1);
+        // The call ends where as many brackets are closed as were opened.
+        let ends = |&at: &usize| {
+            let count = |sign: char| line[..at].matches(sign).count();
+            line[..at].ends_with(')') && count('(') == count(')')
+        };
+        let end = (1..=line.len()).find(ends).unwrap_or(line.len());
         let (call, more) = line.split_at(end);
         let name = call.trim_matches(['(', ')']).split(' ').next();
         let mut item = Item::of_a_node(topic, name.unwrap_or_default(), String::new(), "");

@@ -17,7 +17,7 @@ src/shell.rs        the window, as the system gives it
 src/start.rs        the page on which one chooses a program
 src/desk.rs         what stands in it and what one does there
 src/sheet.rs        the graph of the program, laid on a sheet that one moves and enlarges
-src/sheet/          the wires that one draws in it, and the text that they change
+src/sheet/          the wires that one draws in it, the list of new nodes, and the text that they change
 src/areas.rs        its areas, and where one has put them
 src/kept.rs         what it still knows of them after a restart
 src/performer.rs    the program that performs, on a thread of its own
@@ -107,10 +107,10 @@ its fader stands, not what `show` sends on its way there under `:slew`.
 Until one moves it, all of it is seen, or its upper part where the words would be too small else. The mouse drags the
 sheet and its wheel enlarges what lies under the pointer. A trackpad moves it with two fingers and enlarges it with a
 pinch where the system tells it from a wheel, as macOS does; with Windows two fingers enlarge it, too. The button
-"whole", or two clicks beside every node, shows all of it until one moves it again, and "100%" makes it as large as it
-is meant to be read. A click on a node lights it with the wires at it, and below stand its line, with the name of its
-file where there are several, what it keeps, reads and does, and its text. When a file is saved, the graph follows as
-soon as the new version performs, and a sheet that was moved stays where it is.
+"whole", or two clicks beside the graph, shows all of it until one moves it again, and "100%" makes it as large as it is
+meant to be read. A click on a node lights it with the wires at it, and below stand its line, with the name of its file
+where there are several, what it keeps, reads and does, and its text. When a file is saved, the graph follows as soon as
+the new version performs, and a sheet that was moved stays where it is.
 
 One draws a wire from a pin to another one, in either direction, or lets go of it on a value that stands in a node, or
 on the node itself, where it goes to the first input that is open or is one more, as with `+`. Where a wire goes in
@@ -127,6 +127,17 @@ one types over it (ADR-0157). What is typed counts everywhere in the text with E
 else, such as the next pin, and Escape leaves the name of the tool. A name that something else has there already, or
 that is none, is red while one types and is not taken: with Enter one types on, and elsewhere the name of the tool
 stays.
+
+A new node comes from a list. Two clicks on free ground between the nodes, or in a region, open it there, two clicks on
+a wire open it for that wire, and a new wire that one lets go of on free ground opens it for this one. It holds the
+nodes of the library by topic and the `defop` of the program and its modules, each with its inputs, and below the list
+stand the types of the marked one and the comment above its definition. One types to search, goes through it with the
+arrows, and takes one with Enter or a click; Escape or a click beside it closes it. For a wire it holds only the nodes
+with which the checker finds no new error at this place, and the input that the wire goes into is bright.
+
+The node goes where the list was opened, with a hole `_` at each other input, and what lay there makes room. On a wire
+it goes between the two nodes, and into an input with a value it takes that along. On free ground it gets a name from
+the tool that one can type over at once, as with a wire; within a wire it needs none.
 
 A `states` is a small node with a sign at the right of its head, and a `Timeline` is its text with one. A click there
 opens it, so that one sees the states and the lines between them, or the tracks over their scale of time
@@ -225,6 +236,8 @@ window can only be pasted there.
 
 ## Not there yet
 
-In the graph: adding a node, on a wire too, deleting one, and typing its values and any name. Beside it a field for the
-text, which becomes an area like the others, painting with mouse or pen, a window of its own for a projector or for an
-area on a second screen, and a cue list.
+In the graph: deleting a node, and typing its values and any name. In the list of nodes: effects such as `send` and
+`output`, forms with branches or names of their own such as `match`, `cond` and `let`, a short sentence to each node of
+the library, and a node into a `|>`. Of a program that the engine does not know as a whole the list holds everything,
+also for a wire. Beside the graph a field for the text, which becomes an area like the others, painting with mouse or
+pen, a window of its own for a projector or for an area on a second screen, and a cue list.

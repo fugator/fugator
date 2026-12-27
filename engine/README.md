@@ -1381,6 +1381,11 @@ wires and places as data. Without it the page goes to standard output.
   which node of the graph after a gesture is which of the one before (`src/graph/same.rs`), so that each stays where
   someone has put it. A wire goes in where its value is seen, in the region where it is computed or one within
   that. It goes in nowhere at the names that a `states`, or a node that stands as its text, reads in several places.
+- It says which nodes one can add at a place (`src/graph/offers/`): those of the library, by topic, and the `defop`
+  that are seen there. At a wire it holds only those that fit, which is what the checker says of the program with each
+  of them in it, on several threads: a node fits where no error comes with it. The types of what a node takes and gives
+  come from the checker, too; the list itself says only the names of the inputs. They spare it the questions
+  about nodes that cannot fit.
 - It says where each error of the checker stands in it (`src/graph/wrong.rs`): at the wire that comes in there, at
   those of a circle (CYCLE-01), or at a node. The checker names a line, so it is asked about a text in which each
   expression begins a line of its own.

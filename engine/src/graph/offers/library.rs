@@ -230,7 +230,7 @@ wall-clock
     (
         "Drawing",
         "(draw-strokes _strokes)
-(draw _mesh :fragment (fn [f] _colour))
+(draw _mesh :fragment (fn [f i] _colour))
 (mesh _vertices)
 (curve _points)
 (fit-curve _points) :tolerance _tolerance
@@ -292,7 +292,7 @@ mod tests {
     use super::super::trial::library;
     use super::{LEFT_OUT, TOPICS};
     use crate::graph::wrong;
-    use crate::{Program, module};
+    use crate::{Program, Size, module};
 
     /// Each name of the library is in the list, or it is said why it is not.
     #[test]
@@ -314,16 +314,22 @@ mod tests {
     fn each_node_is_one() {
         let count = TOPICS.iter().map(|of| of.1.lines().count()).sum::<usize>();
         assert_eq!(library().len(), count);
+        let mut faults = Vec::new();
         for of in library() {
             let text = format!("(let [x {}] 0.0)", of.with_all().0);
-            let wrong = wrong(&Program::new(&text));
+            // Without a size of its picture a program has none that is relative to it.
+            let size = Size::read("640x360").unwrap();
+            let wrong = wrong(&Program { text: &text, size });
             let codes: Vec<&str> = wrong.iter().map(|of| of.code.as_str()).collect();
             // What an `Err` has on its other side nothing says there.
             let is_right = codes.is_empty() || of.name == "Err" && codes == ["E-TYP-01"];
-            assert!(is_right, "{text}: {codes:?}");
+            if !is_right {
+                faults.push(format!("{text}: {codes:?}"));
+            }
             let more = of.more.iter().map(|more| &more.0);
             let mut inputs = of.needs.iter().map(|need| &need.input).chain(more);
             assert!(inputs.all(|input| !input.name.is_empty()), "{text}");
         }
+        assert!(faults.is_empty(), "{faults:#?}");
     }
 }
