@@ -720,8 +720,11 @@ impl Ran {
     }
 }
 
+/// A file of this test alone: the tests run beside one another, and two may choose the same name.
 fn file(name: &str, text: &str) -> PathBuf {
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let test = std::thread::current();
+    let test = test.name().expect("a test runs in a thread with its name");
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{test}-{name}"));
     std::fs::write(&path, text).unwrap();
     path
 }
@@ -737,7 +740,7 @@ fn program(args: &[&str]) -> Ran {
     }
 }
 
-/// Runs the comparison on these lines with this list of reasons; `name` keeps the files of a test apart.
+/// Runs the comparison on these lines with this list of reasons, in files with this name.
 fn compared(name: &str, lines: &str, stops: &str, more: &[&str]) -> Ran {
     compared_with(name, lines, stops, "", more)
 }
