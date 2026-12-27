@@ -1,106 +1,109 @@
 //! Rasters that are lifted together and of which only the run says whether they have the same size (RASTER-24). Where they
 //! have not, nothing comes out ([`failing`](super::failing)).
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::Checker;
 use crate::calls;
-use crate::scope::{Hole, Role};
+use crate::read::Tree;
+use crate::scope::Role;
 
-/// How many expressions the comparison looks at before it takes sizes for different.
+/// How many expressions the comparison looks at before it is too large.
 const MOST_LOOKED_AT: usize = 1 << 16;
 
-/// The size of a raster, or a size, as the text shows it: two that are equal here are equal in every tick.
-#[derive(Clone, PartialEq, Eq)]
+/// The forms and the names of the island that read what no name of the program holds, so that it may be another value in
+/// the next tick (INCR-09). `count` reads only how many pictures a folder has.
+const READING: [&str; 20] = [
+    "port",
+    "control",
+    "stored",
+    "fired?",
+    "ok?",
+    "ready?",
+    "age",
+    "texture",
+    "audio",
+    "file",
+    "duration",
+    "ended?",
+    "count",
+    "entered?",
+    "random",
+    "random2",
+    "random3",
+    "new-id",
+    "track",
+    "state-time",
+];
+const READ_NAMES: [&str; 4] = ["now", "wall-clock", "tick-dt", "tick-rate"];
+
+/// The size of a raster, or what stands somewhere, as the text shows it: two that are equal here are equal in every tick.
+#[derive(Clone)]
 enum Shown {
     /// A hole stands for it: it may come to be any (FIND-17).
     Open,
-    /// This text of a leaf that stands for nothing else.
-    Leaf(String),
-    /// This name, with what it stands for.
-    Name(String, Box<Shown>),
-    /// What stands between brackets.
-    Form(&'static str, Vec<Shown>),
-    /// What this node gives, reached by these calls, and no other place.
-    At(usize, Vec<usize>),
+    Made(First, Rc<[Shown]>),
+}
+
+/// What tells it from another with the same parts.
+#[derive(Clone, PartialEq, Eq)]
+enum First {
+    /// This text, which gives the same everywhere and in every tick.
+    Text(String),
+    /// This text, which gives the same everywhere in one tick.
+    Reading(String),
+    /// What this node gives, reached by these calls from the inside out, and no other place.
+    At(Vec<usize>),
+    /// The cell of this name, whose form was reached so.
+    Cell(Vec<usize>, String),
     /// What this binding has.
     Bound(usize),
-    /// What this name stands for that no text shows.
-    Named(String),
-    /// Something in a text of which it does not say what it gives; and something of which the program says it, a
-    /// record or a case.
-    Unsaid,
-    Made,
-    /// The field to which this path leads, in what the name stands for.
-    Field(String, Box<Shown>),
+    /// What the program defines by this name: a record, a case or a method.
+    Defined(String),
+    /// This node, which gives what it is made of.
+    Again(usize),
 }
 
 impl Shown {
-    /// Whether the text alone says it, so that it is the same in every tick, or may say it once the holes are filled.
-    fn is_settled(&self) -> bool {
-        match self {
-            Shown::Open | Shown::Leaf(_) => true,
-            Shown::Name(_, of) => of.is_settled(),
-            Shown::Form(_, parts) => parts.iter().all(Shown::is_settled),
-            Shown::Field(_, of) => of.is_fixed(),
-            _ => false,
-        }
-    }
-
-    /// The same where a record or a case only holds it.
-    fn is_fixed(&self) -> bool {
-        match self {
-            Shown::Open | Shown::Leaf(_) | Shown::Made => true,
-            Shown::Name(_, of) | Shown::Field(_, of) => of.is_fixed(),
-            Shown::Form(_, parts) => parts.iter().all(Shown::is_fixed),
-            _ => false,
-        }
-    }
-
-    /// Whether the two are the same, or may be once the holes are filled (FIND-17).
-    fn may_agree(&self, other: &Shown) -> bool {
-        match (self, other) {
-            (Shown::Open, _) | (_, Shown::Open) => true,
-            (Shown::Name(a, of_a), Shown::Name(b, of_b))
-            | (Shown::Field(a, of_a), Shown::Field(b, of_b)) => a == b && of_a.may_agree(of_b),
-            (Shown::Form(a, of_a), Shown::Form(b, of_b)) => {
-                let mut pairs = of_a.iter().zip(of_b);
-                a == b && of_a.len() == of_b.len() && pairs.all(|(a, b)| a.may_agree(b))
-            }
-            (a, b) => a == b,
-        }
+    fn text(text: &str) -> Shown {
+        Shown::Made(First::Text(text.into()), Rc::new([]))
     }
 }
 
-/// What several branches or methods show together: the size of all of them, if each may have the same one.
-fn of_all(sizes: Vec<Shown>) -> Option<Shown> {
-    if are_unlike(&sizes) {
-        return None;
-    }
-    let known = sizes.into_iter().find(|size| *size != Shown::Open);
-    Some(known.unwrap_or(Shown::Open))
+/// What a call gives a parameter: an argument, with what is given where the call stands, and what this shows by the fields
+/// that are asked of it and by whether it is the value itself.
+struct Arg<'a> {
+    node: usize,
+    given: Rc<Given<'a>>,
+    seen: Vec<usize>,
+    known: RefCell<HashMap<(Vec<&'a str>, bool), Shown>>,
 }
 
-/// Whether one of these sizes is another than one of the others, whatever comes into the holes in them (FIND-17).
-fn are_unlike(sizes: &[Shown]) -> bool {
-    let mut each = sizes.iter().enumerate();
-    each.any(|(k, a)| sizes[k + 1..].iter().any(|b| !a.may_agree(b)))
-}
-
-/// What the calls on the way to a place give the parameters: the size of the argument for the binding of each.
+/// What is given at a place: what the calls on the way there give the parameters, by their bindings; the places of the
+/// calls that lead to the operators around it; and what the names that a `let` binds stand for there.
 #[derive(Default)]
-struct Given {
-    args: HashMap<usize, Shown>,
-    /// The calls that lead there, from the outside in.
-    calls: Vec<usize>,
+struct Given<'a> {
+    args: HashMap<usize, Rc<Arg<'a>>>,
+    places: HashMap<usize, Vec<usize>>,
+    known: RefCell<HashMap<(usize, Vec<&'a str>, bool), Shown>>,
 }
+
+/// What is asked of a place: the size of the raster there, or of the field behind these names; or the value itself.
+#[derive(Clone, Copy)]
+struct Asked<'f, 'a> {
+    fields: &'f [&'a str],
+    whole: bool,
+}
+
+const THE_VALUE: Asked<'static, 'static> = Asked {
+    fields: &[],
+    whole: true,
+};
 
 struct Sizes<'c, 't, 'a> {
     checker: &'c Checker<'t, 'a>,
-    /// As the model reads the text: to it one text gives one value wherever it stands, and the path to a field is a text of
-    /// its own.
-    as_the_model: bool,
     /// The binding of each leaf that binds a name.
     bindings: HashMap<usize, usize>,
     /// The binding of each leaf that is a use of one.
@@ -109,18 +112,40 @@ struct Sizes<'c, 't, 'a> {
     around: Vec<Option<usize>>,
     /// For each `fn` its calls, where it goes nowhere else.
     calls: HashMap<usize, Vec<usize>>,
-    /// Whether what an operator gives may be something else at each of its calls.
-    differing: Vec<bool>,
+    /// Whether a node need not give what the same text gives elsewhere, as state arises there, or it reads the contexts
+    /// around it (ENTER-02) or the place of its call (RAND-02); and whether it reads what may be another value in the next
+    /// tick. Of both also the calls that run one.
+    is_its_own: Vec<bool>,
+    is_reading: Vec<bool>,
+    /// The names of the islands: one of them may send another size, a device or a texture keeps its own.
+    islands: Vec<&'a str>,
+    /// The names of the records, the cases and the methods that the program defines.
+    defined: HashSet<&'a str>,
     looked_at: usize,
 }
 
 /// The calls over rasters whose sizes the text does not show to be equal.
 #[derive(Default)]
 pub(super) struct Loose {
-    pub(super) by_the_rules: Vec<usize>,
-    pub(super) by_the_model: Vec<usize>,
+    pub(super) calls: Vec<usize>,
     /// There is too much to look at to say it of all of them.
     pub(super) is_large: bool,
+}
+
+/// The names that the definitions of types and of interfaces give, also those that are not written as they must be.
+fn defined<'a>(tree: &Tree<'a>) -> HashSet<&'a str> {
+    let mut names = HashSet::new();
+    for node in 0..tree.nodes().len() {
+        let (from, to) = match tree.head(node) {
+            Some("defrecord") => (1, 2),
+            Some("defenum") => (2, usize::MAX),
+            Some("definterface") => (3, usize::MAX),
+            _ => continue,
+        };
+        let named = tree.children(node).iter().take(to).skip(from);
+        names.extend(named.filter_map(|&part| tree.leaf(part).or_else(|| tree.head(part))));
+    }
+    names
 }
 
 impl Checker<'_, '_> {
@@ -134,65 +159,18 @@ impl Checker<'_, '_> {
         if sites.is_empty() {
             return Loose::default();
         }
-        let mut is_large = false;
-        let mut loose = |as_the_model: bool| {
-            let mut sizes = Sizes::new(self, as_the_model);
-            sizes.follow();
-            let found = sites.iter().copied().filter(|&id| sizes.is_loose(id));
-            let found = found.collect();
-            is_large |= sizes.looked_at > MOST_LOOKED_AT;
-            found
-        };
+        let mut sizes = Sizes::new(self);
+        sizes.follow();
+        sites.retain(|&id| sizes.is_loose(id));
         Loose {
-            by_the_rules: loose(false),
-            by_the_model: loose(true),
-            is_large,
+            is_large: sizes.is_large(),
+            calls: sites,
         }
     }
 }
 
-/// Whether it may give something else at each place where its text stands: it has a state of its own, or it reads its
-/// place (RAND-02) or whether the branch around it was just entered. A `prev` looks at its name, which the text shows.
-fn differs_by_its_place(role: &Role) -> bool {
-    role.cells() > 0
-        || matches!(role, Role::EveryWhen { .. } | Role::Entered { .. })
-        || matches!(role, Role::Make(maker) if maker.reads_its_place())
-}
-
-/// Whether the text does not say what it gives, though that is the same everywhere in one tick: it reads something that
-/// may be another value in the next one, or an operator of the program gives it.
-fn is_unsaid(role: &Role) -> bool {
-    matches!(
-        role,
-        Role::Pulse { .. }
-            | Role::Prev { .. }
-            | Role::Read(_)
-            | Role::Source(_)
-            | Role::Content { .. }
-            | Role::Fired(_)
-            | Role::Status { .. }
-            | Role::Moment(_)
-            | Role::Call { .. }
-            | Role::Bare { .. }
-            | Role::Miscalled { .. }
-    )
-}
-
-/// Whether it names a record or a case, which the text of a size does not say either.
-fn builds_a_value(role: &Role) -> bool {
-    matches!(
-        role,
-        Role::Record { .. }
-            | Role::Case { .. }
-            | Role::BareBuilder
-            | Role::Is { case: Some(_), .. }
-            // Of one that is written wrong the text names it all the same.
-            | Role::Hole { of: Hole::Builder, .. }
-    )
-}
-
 impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
-    fn new(checker: &'c Checker<'t, 'a>, as_the_model: bool) -> Self {
+    fn new(checker: &'c Checker<'t, 'a>) -> Self {
         let (tree, scoped) = (checker.tree, checker.scoped);
         let bindings = scoped.bindings.iter().enumerate();
         let mut around: Vec<Option<usize>> = Vec::with_capacity(scoped.roles.len());
@@ -204,16 +182,81 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
                 _ => around[up],
             }));
         }
-        Sizes {
+        let islands = tree.tops().iter();
+        let islands = islands.filter(|&&top| tree.head(top) == Some("defisland"));
+        let islands = islands.filter_map(|&top| tree.leaf(*tree.children(top).get(1)?));
+        let mut sizes = Sizes {
             checker,
-            as_the_model,
             bindings: bindings.map(|(k, binding)| (binding.name, k)).collect(),
             used: scoped.uses.iter().map(|of| (of.node, of.binding)).collect(),
             around,
             calls: HashMap::new(),
-            differing: scoped.reaching(|_, role| differs_by_its_place(role)),
+            is_its_own: Vec::new(),
+            is_reading: Vec::new(),
+            islands: islands.collect(),
+            defined: defined(tree),
             looked_at: 0,
+        };
+        let nodes = 0..scoped.roles.len();
+        sizes.is_its_own = sizes.reaching(nodes.clone().filter(|&node| sizes.has_its_own(node)));
+        sizes.is_reading = sizes.reaching(nodes.filter(|&node| sizes.reads(node)));
+        sizes
+    }
+
+    fn has_its_own(&self, node: usize) -> bool {
+        let role = &self.checker.scoped.roles[node];
+        role.cells() > 0
+            || matches!(
+                role,
+                Role::Prev { .. } | Role::EveryWhen { .. } | Role::Entered { .. }
+            )
+            || matches!(role, Role::Make(maker) if maker.reads_its_place())
+    }
+
+    fn reads(&self, node: usize) -> bool {
+        let (tree, scoped) = (self.checker.tree, self.checker.scoped);
+        let is_free = |leaf: &usize| !self.used.contains_key(leaf);
+        if let Some(text) = tree.leaf(node) {
+            let name = text.split('.').next().unwrap_or_default();
+            return READ_NAMES.contains(&name) && is_free(&node);
         }
+        match scoped.form_at(tree, node) {
+            Some("count") => {
+                let last = tree.children(node).last();
+                last.is_some_and(|last| tree.name(*last).is_some() && is_free(last))
+            }
+            head => head.is_some_and(|head| READING.contains(&head)),
+        }
+    }
+
+    /// These nodes, and each call and each bare name of an operator with one of them in its body; that of a `fn` stands
+    /// in the text its name stands for.
+    fn reaching(&self, nodes: impl Iterator<Item = usize>) -> Vec<bool> {
+        let scoped = self.checker.scoped;
+        let mut names: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (node, role) in scoped.roles.iter().enumerate() {
+            if let Role::Bare { defop, .. } = *role {
+                let function = scoped.defops[defop].node;
+                names.entry(function).or_default().push(node);
+            }
+        }
+        let mut found = vec![false; scoped.roles.len()];
+        let mut todo: Vec<usize> = nodes.collect();
+        while let Some(node) = todo.pop() {
+            if std::mem::replace(&mut found[node], true) {
+                continue;
+            }
+            let mut function = self.around[node];
+            while let Some(form) = function {
+                if matches!(scoped.roles[form], Role::Defop(_)) {
+                    todo.extend(self.checker.meant.calls_of(form));
+                    // A second place in it leads nowhere new.
+                    todo.extend(names.remove(&form).into_iter().flatten());
+                }
+                function = self.around[form];
+            }
+        }
+        found
     }
 
     /// Finds the calls of each `fn`.
@@ -230,6 +273,10 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         }
     }
 
+    fn is_large(&self) -> bool {
+        self.looked_at > MOST_LOOKED_AT
+    }
+
     /// The calls of this function, where the text shows all of them.
     fn calls_of(&self, function: usize) -> Vec<usize> {
         match self.checker.scoped.roles[function] {
@@ -241,30 +288,34 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
     /// Whether the text shows, on one of the ways of calls to this place, two sizes that are not the same.
     fn is_loose(&mut self, id: usize) -> bool {
         let rasters = self.checker.lifted_there(id);
+        let size = Asked {
+            fields: &[],
+            whole: false,
+        };
         let ways = self.ways_to(id, &mut Vec::new());
         ways.iter().any(|given| {
             let sizes = rasters.iter();
-            let sizes = sizes.map(|&raster| self.shown(raster, given, &mut Vec::new()));
+            let sizes = sizes.map(|&raster| self.shown(raster, given, &mut Vec::new(), size));
             let sizes: Vec<Shown> = sizes.collect();
-            are_unlike(&sizes) || self.looked_at > MOST_LOOKED_AT
+            self.are_unlike(&sizes) || self.is_large()
         })
     }
 
     /// What is given at this place, once for each way of calls that leads to it.
-    fn ways_to(&mut self, id: usize, seen: &mut Vec<usize>) -> Vec<Rc<Given>> {
+    fn ways_to(&mut self, id: usize, seen: &mut Vec<usize>) -> Vec<Rc<Given<'a>>> {
         self.looked_at += 1;
         let mut around = self.around[id];
         while let Some(function) = around.filter(|function| seen.contains(function)) {
             around = self.around[function];
         }
-        let Some(function) = around.filter(|_| self.looked_at <= MOST_LOOKED_AT) else {
+        let Some(function) = around.filter(|_| !self.is_large()) else {
             return vec![Rc::default()];
         };
         let mut ways = Vec::new();
         seen.push(function);
         for call in self.calls_of(function) {
             for outer in self.ways_to(call, seen) {
-                ways.push(self.given_by(call, function, &outer, &mut Vec::new()));
+                ways.push(self.given_by(call, function, &outer, &[]));
             }
         }
         seen.pop();
@@ -276,182 +327,376 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
 
     /// What this call gives the parameters of the function that it runs, beside what is given where it stands.
     fn given_by(
-        &mut self,
+        &self,
         call: usize,
         function: usize,
-        outer: &Rc<Given>,
-        seen: &mut Vec<usize>,
-    ) -> Rc<Given> {
+        outer: &Rc<Given<'a>>,
+        seen: &[usize],
+    ) -> Rc<Given<'a>> {
         let (tree, scoped) = (self.checker.tree, self.checker.scoped);
-        let mut args = outer.args.clone();
-        for &arg in &tree.children(call)[1..] {
-            let given = self.checker.meant.given_to(tree, scoped, call, arg);
+        let (mut args, mut places) = (outer.args.clone(), outer.places.clone());
+        // What a `fn` reads it reads at its own place, whoever calls it (FN-20).
+        if matches!(scoped.roles[function], Role::Defop(_)) {
+            places.insert(function, self.place_in(call, outer));
+        }
+        for &node in &tree.children(call)[1..] {
+            let given = self.checker.meant.given_to(tree, scoped, call, node);
             let given = given.into_iter().filter(|&(of, _)| of == function);
             for (_, number) in given {
                 let param = scoped.params_of(function).get(number);
                 if let Some(&binding) = param.and_then(|param| self.bindings.get(param)) {
-                    let size = self.shown(arg, outer, seen);
-                    args.insert(binding, size);
+                    let arg = Arg {
+                        node,
+                        given: outer.clone(),
+                        seen: seen.to_vec(),
+                        known: RefCell::default(),
+                    };
+                    args.insert(binding, Rc::new(arg));
                 }
             }
         }
-        let calls = outer.calls.iter().copied().chain([call]);
         Rc::new(Given {
             args,
-            calls: calls.collect(),
+            places,
+            known: RefCell::default(),
         })
     }
 
-    fn shown(&mut self, node: usize, given: &Rc<Given>, seen: &mut Vec<usize>) -> Shown {
-        self.looked_at += 1;
-        if seen.contains(&node) || self.looked_at > MOST_LOOKED_AT {
-            return self.only_there(node, given);
+    /// This place, with those of the calls of operators that lead to it: one place in an operator gives two values at two
+    /// calls.
+    fn place_in(&self, node: usize, given: &Given<'a>) -> Vec<usize> {
+        let mut place = vec![node];
+        let mut function = Some(node);
+        while let Some(form) = function {
+            place.extend(given.places.get(&form).into_iter().flatten());
+            function = self.around[form];
         }
+        place
+    }
+
+    fn shown(
+        &mut self,
+        node: usize,
+        given: &Rc<Given<'a>>,
+        seen: &mut Vec<usize>,
+        asked: Asked<'_, 'a>,
+    ) -> Shown {
+        self.looked_at += 1;
+        let tree = self.checker.tree;
+        let parts = tree.children(node);
+        // Of an operator that is not chosen yet the text says nothing either.
+        let is_not_chosen = tree.bracket(node) == Some("(")
+            && parts.first().is_some_and(|&head| tree.is_blank(head));
+        if tree.is_blank(node) || is_not_chosen || self.is_large() {
+            return Shown::Open;
+        }
+        let is_known = seen.contains(&node);
         seen.push(node);
-        let shown = self.shown_by(node, given, seen);
+        let shown = match is_known {
+            true => {
+                let args = parts.get(1..).unwrap_or_default();
+                let args = self.values(args, given, seen);
+                self.made(First::Again(node), asked, args)
+            }
+            false => self.shown_by(node, given, seen, asked),
+        };
         seen.pop();
         shown
     }
 
-    /// What this place gives and no other one shows.
-    fn only_there(&self, node: usize, given: &Given) -> Shown {
-        let calls = match self.as_the_model {
-            true => Vec::new(),
-            false => given.calls.clone(),
-        };
-        Shown::At(node, calls)
+    /// What this and these parts show, asked for a field.
+    fn made(&self, first: First, asked: Asked<'_, 'a>, parts: Vec<Shown>) -> Shown {
+        let fields = asked.fields.iter().map(|field| Shown::text(field));
+        Shown::Made(first, fields.chain(parts).collect())
     }
 
-    fn shown_by(&mut self, node: usize, given: &Rc<Given>, seen: &mut Vec<usize>) -> Shown {
+    /// The values of these places, as the text shows them.
+    fn values(
+        &mut self,
+        nodes: &[usize],
+        given: &Rc<Given<'a>>,
+        seen: &mut Vec<usize>,
+    ) -> Vec<Shown> {
+        let nodes = nodes.iter();
+        let values = nodes.map(|&node| self.shown(node, given, seen, THE_VALUE));
+        values.collect()
+    }
+
+    fn shown_by(
+        &mut self,
+        node: usize,
+        given: &Rc<Given<'a>>,
+        seen: &mut Vec<usize>,
+        asked: Asked<'_, 'a>,
+    ) -> Shown {
         let (tree, scoped) = (self.checker.tree, self.checker.scoped);
-        if tree.is_blank(node) {
-            return Shown::Open;
+        let there = |sizes: &Self| First::At(sizes.place_in(node, given));
+        if self.is_its_own[node] && tree.name(node).is_some() {
+            return self.made(there(self), asked, Vec::new());
         }
-        if let Some(&binding) = self.used.get(&node) {
-            let is_a_path = !tree.fields(node).is_empty();
-            if is_a_path && self.as_the_model {
-                return Shown::Leaf(tree.text(node));
-            }
-            let of = &scoped.bindings[binding];
-            let value = match given.args.get(&binding) {
-                Some(size) => size.clone(),
-                None if scoped.roles[of.form()].is_let() => self.shown(of.expression, given, seen),
-                None => Shown::Bound(binding),
-            };
-            return match (is_a_path, &value) {
-                (true, Shown::Open) | (false, _) => value,
-                (true, _) => Shown::Field(tree.text(node), Box::new(value)),
-            };
+        if self.used.contains_key(&node)
+            || tree.name(node).is_some()
+            || !tree.fields(node).is_empty()
+        {
+            return self.shown_by_name(node, given, seen, asked);
         }
-        if tree.name(node).is_some() {
-            return Shown::Named(tree.text(node));
-        }
-        let args = tree.children(node).get(1..).unwrap_or_default();
-        let one_of = |branches: Vec<usize>, sizes: &mut Self, seen: &mut Vec<usize>| {
-            let each = branches.iter().map(|&k| sizes.shown(k, given, seen));
-            of_all(each.collect()).unwrap_or_else(|| sizes.only_there(node, given))
+        let (head, args) = (
+            scoped.form_at(tree, node),
+            tree.children(node).get(1..).unwrap_or_default(),
+        );
+        let the_size = Asked {
+            fields: &[],
+            whole: false,
         };
-        match (&scoped.roles[node], scoped.form_at(tree, node), args) {
-            (_, Some("let" | "do"), &[.., last]) => return self.shown(last, given, seen),
-            (_, Some("if"), &[_, ref branches @ ..]) => {
-                return one_of(branches.to_vec(), self, seen);
-            }
-            (Role::Match { branches, .. }, ..) => {
-                let expressions = branches.iter().filter_map(|&k| match scoped.roles[k] {
-                    Role::Branch { expression, .. } => Some(expression),
-                    _ => None,
-                });
-                return one_of(expressions.collect(), self, seen);
-            }
-            (_, Some("size-of" | "generate" | "fill"), &[of, ..]) => {
-                return self.shown(of, given, seen);
-            }
-            (Role::Prev { .. }, _, &[_, start, ..]) => {
-                let shown = self.shown(start, given, seen);
-                return match shown.is_settled() {
-                    true => shown,
-                    false => self.only_there(node, given),
+        match (head, args) {
+            (Some("let" | "do"), &[.., last]) => return self.shown(last, given, seen, asked),
+            (Some(head @ ("if" | "match")), &[value, ref branches @ ..]) => {
+                let of = |&branch: &usize| match head {
+                    "if" => Some(branch),
+                    _ => tree.children(branch).get(1).copied(),
                 };
+                let found = branches.iter().filter_map(of);
+                let found = found.map(|branch| self.shown(branch, given, seen, asked));
+                let found: Vec<Shown> = found.collect();
+                if !self.are_unlike(&found) {
+                    return self.either(found);
+                }
+                let mut parts = self.values(&[value], given, seen);
+                if head == "match" {
+                    let patterns = branches.iter().map(|&branch| {
+                        let pattern = tree.children(branch).first();
+                        Shown::text(&pattern.map_or(String::new(), |&pattern| tree.text(pattern)))
+                    });
+                    parts.extend(patterns);
+                }
+                parts.extend(found);
+                return Shown::Made(First::Text(head.into()), parts.into());
             }
             _ => {}
         }
-        let runs = self.checker.meant.by(node).to_vec();
-        if !runs.is_empty() {
-            let sizes = runs.into_iter().filter_map(|function| {
-                // What it gets stands outside of the call.
-                let of_the_call = seen.pop();
-                let given = self.given_by(node, function, given, seen);
-                seen.extend(of_the_call);
-                Some(self.shown(*tree.children(function).last()?, &given, seen))
-            });
-            return of_all(sizes.collect()).unwrap_or_else(|| self.only_there(node, given));
-        }
-        // How large it is the text says, and it does not change (DEVICE-35).
-        if !self.as_the_model && scoped.picture_read(tree, node).is_some() {
-            return Shown::Leaf(tree.text(node));
-        }
-        let rasters = self.checker.lifted_there(node);
-        match rasters.first() {
-            Some(&first) if self.checker.lifts.contains(&node) => self.shown(first, given, seen),
-            _ if tree
-                .children(node)
-                .first()
-                .is_some_and(|&of| tree.is_blank(of)) =>
-            {
-                Shown::Open
-            }
-            _ if !self.as_the_model && self.differs_by_its_place(node) => {
-                self.only_there(node, given)
-            }
-            _ => self.written(node, given, seen),
-        }
-    }
-
-    /// The text of a size, with what the names in it stand for.
-    fn written(&mut self, node: usize, given: &Rc<Given>, seen: &mut Vec<usize>) -> Shown {
-        let (tree, scoped) = (self.checker.tree, self.checker.scoped);
-        let role = &scoped.roles[node];
-        let is_of_the_program = matches!(role, Role::Call { .. } | Role::Bare { .. })
-            || matches!(role, Role::Record { .. } | Role::Case { .. });
-        // What no text says of it: the model looks at the names that the program defines.
-        let beside = match self.as_the_model {
-            true => is_of_the_program.then_some(Shown::Unsaid),
-            false if is_unsaid(role) => Some(Shown::Unsaid),
-            false => builds_a_value(role).then_some(Shown::Made),
-        };
-        let Some(bracket) = tree.bracket(node) else {
-            let is_a_path = !tree.fields(node).is_empty();
-            // The text says already where a path leads.
-            if self.used.contains_key(&node) && !(self.as_the_model && is_a_path) {
-                let of = self.shown(node, given, seen);
-                return Shown::Name(tree.text(node), Box::new(of));
-            }
-            return match beside {
-                _ if tree.is_blank(node) => Shown::Open,
-                Some(of) => Shown::Name(tree.text(node), Box::new(of)),
-                None => Shown::Leaf(tree.text(node)),
+        if let Some((field, further)) = asked.fields.split_first() {
+            let is_it = |word: usize| {
+                tree.leaf(word).and_then(|word| word.strip_prefix(':')) == Some(field)
             };
-        };
-        let parts = tree.children(node);
-        let is_open = parts.first().is_some_and(|&of| tree.is_blank(of));
-        if is_open && !self.as_the_model && bracket == "(" {
-            return Shown::Open;
+            let value = args.windows(2).rev().find(|pair| is_it(pair[0]));
+            let builds = head == Some("with") || matches!(scoped.roles[node], Role::Record { .. });
+            if let Some(pair) = value.filter(|_| builds) {
+                let asked = Asked {
+                    fields: further,
+                    ..asked
+                };
+                return self.shown(pair[1], given, seen, asked);
+            }
+            if let (Some("with"), Some(&record)) = (head, args.first()) {
+                return self.shown(record, given, seen, asked);
+            }
         }
-        let shown = parts.iter().map(|&part| self.written(part, given, seen));
-        let mut shown: Vec<Shown> = shown.collect();
-        shown.extend(beside);
-        Shown::Form(bracket, shown)
+        match (head, args) {
+            (Some("size-of"), &[raster, ..]) => return self.shown(raster, given, seen, the_size),
+            (Some("prev"), &[target, start, ..]) => {
+                if !asked.whole {
+                    // The cell keeps the size it began with (RASTER-76).
+                    let size = self.shown(start, given, seen, asked);
+                    if self.is_settled(&size) {
+                        return size;
+                    }
+                }
+                let cell = self.cell(node, target, given);
+                let parts = self.values(&args[1..], given, seen);
+                return self.made(cell, asked, parts);
+            }
+            (Some("generate" | "fill"), &[size, ..]) if !asked.whole => {
+                return self.shown(size, given, seen, THE_VALUE);
+            }
+            _ => {}
+        }
+        if !asked.whole {
+            let runs = self.checker.meant.by(node).to_vec();
+            if !runs.is_empty() {
+                let found = runs.into_iter().filter_map(|function| {
+                    // What it gets stands outside of the call.
+                    let outside = seen[..seen.len() - 1].to_vec();
+                    let given = self.given_by(node, function, given, &outside);
+                    let last = *tree.children(function).last()?;
+                    Some(self.shown(last, &given, seen, asked))
+                });
+                let found: Vec<Shown> = found.collect();
+                return match self.are_unlike(&found) {
+                    true => self.made(there(self), asked, Vec::new()),
+                    false => self.either(found),
+                };
+            }
+            let rasters = self.checker.lifted_there(node);
+            if let Some(&first) = rasters.first()
+                && self.checker.lifts.contains(&node)
+            {
+                return self.shown(first, given, seen, asked);
+            }
+        }
+        if self.is_its_own[node] {
+            return self.made(there(self), asked, Vec::new());
+        }
+        let Some(bracket) = tree.bracket(node) else {
+            return self.made(First::Text(tree.text(node)), asked, Vec::new());
+        };
+        let from_an_island = || {
+            let from = args.first().and_then(|&from| tree.leaf(from));
+            head == Some("port") && from.is_some_and(|from| self.islands.contains(&from))
+        };
+        let stands = !self.is_reading[node] || !asked.whole && !from_an_island();
+        let first = match stands {
+            true => First::Text(bracket.into()),
+            false => First::Reading(bracket.into()),
+        };
+        let parts = self.values(tree.children(node), given, seen);
+        self.made(first, asked, parts)
     }
 
-    /// Whether something in this text may give something else at each place where the same text stands. What a `fn` reads
-    /// it reads at its own place, whoever calls it (FN-20).
-    fn differs_by_its_place(&mut self, node: usize) -> bool {
-        let scoped = self.checker.scoped;
-        let nodes = node..scoped.ends[node];
-        self.looked_at += nodes.len();
-        scoped.roles[nodes].iter().any(|role| match *role {
-            Role::Call { defop, .. } | Role::Bare { defop, .. } => self.differing[defop],
-            ref role => differs_by_its_place(role),
-        })
+    /// The same for a name or a path to a field that begins with one.
+    fn shown_by_name(
+        &mut self,
+        node: usize,
+        given: &Rc<Given<'a>>,
+        seen: &mut Vec<usize>,
+        asked: Asked<'_, 'a>,
+    ) -> Shown {
+        let (tree, scoped) = (self.checker.tree, self.checker.scoped);
+        let path = tree
+            .fields(node)
+            .split('.')
+            .filter(|field| !field.is_empty());
+        let fields: Vec<&'a str> = path.chain(asked.fields.iter().copied()).collect();
+        let asked = Asked {
+            fields: &fields,
+            ..asked
+        };
+        let Some(&binding) = self.used.get(&node) else {
+            let text = tree.text(node);
+            let first = match text.split('.').next() {
+                Some(name) if self.defined.contains(name) => First::Defined(name.into()),
+                _ if self.is_reading[node] => First::Reading(text),
+                _ => First::Text(text),
+            };
+            return self.made(first, asked, Vec::new());
+        };
+        if let Some(arg) = given.args.get(&binding).cloned() {
+            let key = (fields.clone(), asked.whole);
+            if let Some(known) = arg.known.borrow().get(&key) {
+                return known.clone();
+            }
+            let shown = self.shown(arg.node, &arg.given, &mut arg.seen.clone(), asked);
+            arg.known.borrow_mut().insert(key, shown.clone());
+            return shown;
+        }
+        let of = &scoped.bindings[binding];
+        if scoped.roles[of.form()].is_let() {
+            // What a name stands for is looked at once.
+            let key = (of.expression, fields.clone(), asked.whole);
+            if let Some(known) = given.known.borrow().get(&key) {
+                return known.clone();
+            }
+            let shown = self.shown(of.expression, given, seen, asked);
+            given.known.borrow_mut().insert(key, shown.clone());
+            return shown;
+        }
+        let (first, taken) = self.what_it_names(binding);
+        let taken: Vec<usize> = taken.into_iter().collect();
+        let value = self.values(&taken, given, seen);
+        self.made(first, asked, value)
+    }
+
+    /// What of it the name of this binding stands for, and the expression a form other than a `let` takes its value from:
+    /// of a `match` the part its pattern names, equal in two that look at the same; else this name of this form, of what
+    /// stands behind the head.
+    fn what_it_names(&self, binding: usize) -> (First, Option<usize>) {
+        let (tree, scoped) = (self.checker.tree, self.checker.scoped);
+        let of = &scoped.bindings[binding];
+        let form = of.form();
+        let behind = |form: usize| tree.children(form).get(1).copied();
+        match scoped.roles[form] {
+            Role::Branch {
+                value,
+                pattern,
+                fade: None,
+                ..
+            } => {
+                let name = tree.leaf(of.name).unwrap_or_default();
+                let part = format!("{} {name}", tree.text(pattern));
+                (First::Text(part), Some(value))
+            }
+            Role::Branch { value, .. } => (First::Bound(binding), Some(value)),
+            _ => (First::Bound(binding), behind(form)),
+        }
+    }
+
+    /// The cell of the `prev` here, which looks back at this.
+    fn cell(&self, node: usize, target: usize, given: &Given<'a>) -> First {
+        let (tree, scoped) = (self.checker.tree, self.checker.scoped);
+        let Some(&binding) = self.used.get(&target) else {
+            return First::At(self.place_in(node, given));
+        };
+        let of = &scoped.bindings[binding];
+        let (place, name) = (self.place_in(of.form(), given), tree.text(target));
+        let is_let = scoped.roles[of.form()].is_let();
+        let is_a_number = tree.leaf(of.expression).is_some() && tree.name(of.expression).is_none();
+        match is_let && is_a_number {
+            // It looks back on a number, which stays (RASTER-58).
+            true => First::Text(format!("{place:?} {name}")),
+            false => First::Cell(place, name),
+        }
+    }
+
+    /// Whether one of these sizes is another than one of the others, whatever comes into the holes in them (FIND-17).
+    fn are_unlike(&mut self, sizes: &[Shown]) -> bool {
+        let mut each = sizes.iter().enumerate();
+        each.any(|(k, a)| sizes[k + 1..].iter().any(|b| !self.may_agree(a, b)))
+    }
+
+    /// Whether the two are the same, or may be once the holes are filled.
+    fn may_agree(&mut self, a: &Shown, b: &Shown) -> bool {
+        self.looked_at += 1;
+        let (Shown::Made(a, of_a), Shown::Made(b, of_b)) = (a, b) else {
+            return true;
+        };
+        if self.is_large() || a == b && Rc::ptr_eq(of_a, of_b) {
+            return true;
+        }
+        let mut pairs = of_a.iter().zip(of_b.iter());
+        a == b && of_a.len() == of_b.len() && pairs.all(|(a, b)| self.may_agree(a, b))
+    }
+
+    /// What at least one of these sizes says, which may be the same.
+    fn either(&mut self, sizes: Vec<Shown>) -> Shown {
+        let both = sizes.into_iter().reduce(|a, b| self.either_of(&a, &b));
+        both.unwrap_or(Shown::Open)
+    }
+
+    fn either_of(&mut self, a: &Shown, b: &Shown) -> Shown {
+        self.looked_at += 1;
+        match (a, b) {
+            (Shown::Open, known) | (known, Shown::Open) => known.clone(),
+            (Shown::Made(_, of_a), Shown::Made(_, of_b))
+                if self.is_large() || Rc::ptr_eq(of_a, of_b) =>
+            {
+                a.clone()
+            }
+            (Shown::Made(first, of_a), Shown::Made(_, of_b)) => {
+                let pairs = of_a.iter().zip(of_b.iter());
+                let parts = pairs.map(|(a, b)| self.either_of(a, b));
+                Shown::Made(first.clone(), parts.collect())
+            }
+        }
+    }
+
+    /// Whether the text alone says this size, so that it is the same in every tick, or may say it once the holes are filled.
+    fn is_settled(&mut self, size: &Shown) -> bool {
+        self.looked_at += 1;
+        match size {
+            Shown::Open => true,
+            Shown::Made(First::Text(_), parts) => {
+                self.is_large() || parts.iter().all(|part| self.is_settled(part))
+            }
+            Shown::Made(..) => false,
+        }
     }
 }

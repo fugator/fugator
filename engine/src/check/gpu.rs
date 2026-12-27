@@ -259,8 +259,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             return;
         }
         let tree = self.tree;
-        let mut is_a_pool_there =
-            |id: usize| self.kind_of_the_pool(id) == Some(Kinds::GPU_POOL);
+        let mut is_a_pool_there = |id: usize| self.kind_of_the_pool(id) == Some(Kinds::GPU_POOL);
         let filters = roles.filter_map(|(id, role)| match role {
             Role::Operation { of, args, .. } if *of == Operation::Filter && is_a_pool_there(id) => {
                 args.get(1).copied()
@@ -770,9 +769,8 @@ impl<'t, 'a> Checker<'t, 'a> {
                 continue;
             }
             let sides = self.sides_of_pools();
-            let is_told = |pool: usize| {
-                sides.is_told(pool) && !sides.at(pool).holds(Kinds::EITHER_POOL)
-            };
+            let is_told =
+                |pool: usize| sides.is_told(pool) && !sides.at(pool).holds(Kinds::EITHER_POOL);
             let is_a_list = to_a == Some(Name::List);
             if !is_told(from) || !(is_a_list || is_told(to)) {
                 continue;

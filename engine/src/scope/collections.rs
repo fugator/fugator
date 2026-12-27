@@ -207,7 +207,9 @@ pub(crate) fn sides_of_pools(
     let read = uses.map(|used| (used.node, scoped.bindings[used.binding].expression));
     let read: Vec<(usize, usize)> = read.collect();
     let names = read.iter().map(|(name, _)| name);
-    names.chain(&scoped.order).for_each(|&id| of[id] = Kinds::NONE);
+    names
+        .chain(&scoped.order)
+        .for_each(|&id| of[id] = Kinds::NONE);
     // Each time but the last one of them gets a side that it had not.
     loop {
         let mut is_settled = true;

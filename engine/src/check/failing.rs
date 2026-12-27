@@ -98,7 +98,7 @@ impl Checker<'_, '_> {
     pub(super) fn what_may_fail(&mut self) {
         let is_met = |role: &Role| matches!(role, Role::Catch(_)) || fails(role);
         let sizes = self.sizes_that_may_differ();
-        let are_loose = !(sizes.by_the_rules.is_empty() && sizes.by_the_model.is_empty());
+        let are_loose = !sizes.calls.is_empty();
         let devices = self.scoped.outside.sources.devices.iter();
         let lamps = devices.flat_map(|of| of.values_of_chains(self.tree));
         let lamps: Vec<usize> = lamps.map(|(_, value)| value).collect();
@@ -646,12 +646,12 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         let mut unsaid = Vec::new();
         // What the rules say: sizes that may differ, a circle of calls, and a native operator that does not say that it
         // cannot fail (NATIVE-29).
-        let mut by_the_rules = sizes.by_the_rules.clone();
+        let mut by_the_rules = Vec::new();
         by_the_rules.extend(scoped.all(|role| matches!(role, Role::Native(of) if !of.total)));
         // The model takes a case that the program defines for what a parameter calls, and so a method without an instance.
         let is_built = |role: &Role| matches!(*role, Role::Case { of, .. } if of < scoped.option);
         let mut called: Vec<usize> = scoped.all(is_built);
-        called.extend(&sizes.by_the_model);
+        first.extend(&sizes.calls);
         for (node, role) in scoped.roles.iter().enumerate() {
             let blends = |pair: &[usize]| {
                 tree.leaf(pair[0]) == Some(":blend") && tree.keyword(pair[1]).is_none()
@@ -807,16 +807,7 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
     ) -> bool {
         let (calls, unsaid) = self.failing();
         let mut is_wrong = false;
-        let by_the_model = |of: &usize| sizes.by_the_model.binary_search(of).is_ok();
-        let (agreed, mut only): (Vec<_>, Vec<_>) =
-            (sizes.by_the_rules.iter().copied()).partition(by_the_model);
-        only.extend(
-            sizes
-                .by_the_model
-                .iter()
-                .filter(|of| agreed.binary_search(of).is_err()),
-        );
-        for (nodes, reach) in [(&calls, AT_A_CALL), (&agreed, AT_SIZES)] {
+        for (nodes, reach) in [(&calls, AT_A_CALL), (&sizes.calls, AT_SIZES)] {
             let stays = self.stays_after(nodes, reach);
             for &node in nodes {
                 match stays[&Place::Node(node)] {
@@ -828,10 +819,8 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
                 }
             }
         }
-        for (nodes, reach) in [(&unsaid, AT_A_CALL), (&only, AT_SIZES)] {
-            let stays = self.stays_after(nodes, reach);
-            is_wrong |= nodes.iter().any(|&node| stays[&Place::Node(node)] != 0);
-        }
+        let stays = self.stays_after(&unsaid, AT_A_CALL);
+        is_wrong |= unsaid.iter().any(|&node| stays[&Place::Node(node)] != 0);
         is_wrong
     }
 

@@ -97,10 +97,7 @@ impl Scoped {
     }
 
     /// The same, each behind the call that it belongs to.
-    pub(crate) fn written_kernels(
-        &self,
-        is_there: impl Fn(usize) -> bool,
-    ) -> Vec<(usize, usize)> {
+    pub(crate) fn written_kernels(&self, is_there: impl Fn(usize) -> bool) -> Vec<(usize, usize)> {
         let mut written = Vec::new();
         for (call, role) in self.roles.iter().enumerate() {
             let mut has = |body: usize| written.push((call, body));
