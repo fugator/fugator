@@ -896,10 +896,10 @@ impl Types {
 
     /// Whether what is made of others here may stand where only what may be added does (COLL-71).
     fn is_added(&self, t: Type) -> bool {
-        matches!(
-            self.name(t),
-            Some(Name::Int | Name::Float | Name::Any | Name::Vector(_))
-        )
+        match self.name(t) {
+            Some(Name::Vector(of)) => of != Vector::STEREO,
+            name => matches!(name, Some(Name::Int | Name::Float | Name::Any)),
+        }
     }
 
     /// Goes over a type and what it is made of, from the left, until this says that it is found. What the texels

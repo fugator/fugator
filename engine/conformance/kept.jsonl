@@ -3468,3 +3468,7 @@
 ["(defop still [] -> Stereo (silence))\n(defisland b :tick 60 :out [(a Stereo :init (stereo 0.0 0.0))]\n  (send (stereo 0.5 0.25) -> a))\n(defisland k :tick 6000 :block 32 :in [(a Stereo :init (still) :from b)] :out [(l Float :init 0.0)]\n  (send (- a.left a.right) -> l))\n(port k l)", "the same in a call (FILE-21)"]
 ["(+ (stereo 0.5 0.25) (generate (vox 1 1 1) (fn [p] 0.5)))", "a sample is no texel, and no raster stands beside it (STEREO-58, RASTER-31)"]
 ["(let [f (fn [x] (pan x _))] (f (silence)))", "`pan` waits for its sound and beside a hole for its place (STEREO-47, TYPE-35)"]
+["(Timeline stueck (Track ort (Key 0:00 (stereo 0.0 0.5)) (Key 0:02 (stereo 1.0 4.0))))\n(let [o (track stueck.ort (seconds 1.0)) p (track stueck.ort (seconds 2.0))] [o.right p.right])", "a sample holds until the next Key, where a vector goes along a line (LINE-12)"]
+["[(sum [(stereo 1.0 2.0)]) (mean [(stereo 2.0 4.0)] :else (stereo 0.0 0.0))]", "`sum` and `mean` add numbers, vectors and colours, and no samples (COLL-71)"]
+["(count (append (pool Stereo :capacity 2) [(stereo 1.0 2.0)]))", "a pool holds no samples (COLL-15, COLL-73)"]
+["(OscIn tisch :port 9000 :out [(ort Stereo :init (stereo 0.0 0.0)) (orte (List Stereo) :init (list Stereo))])\n(let [o (port tisch ort)] o.left)", "no message of OSC fills a sample, also not in a list (DEVICE-08)"]

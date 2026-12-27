@@ -81,8 +81,8 @@ impl Scoped {
         while let Some(of) = todo.pop() {
             match of {
                 Declared::Int | Declared::Float | Declared::Bool | Declared::Untyped => {}
-                // RASTER-90.
-                Declared::Vector(of) if by != Holder::Raster || *of != Vector::STEREO => {}
+                // Neither the texel types nor what a pool on the CPU holds besides names a `Stereo` (RASTER-90, COLL-73).
+                Declared::Vector(of) if *of != Vector::STEREO => {}
                 Declared::Id if by != Holder::Raster => {}
                 Declared::Unit | Declared::Duration | Declared::ShowTime | Declared::StrokeId
                     if by == Holder::Pool => {}

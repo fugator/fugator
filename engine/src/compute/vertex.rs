@@ -11,7 +11,7 @@ use crate::row::Row;
 use crate::scope::{FIELDS_OF_A_CAMERA, Geometry};
 
 /// The numbers of a `Float`, a vector of them or a colour, for each component those of all lanes; none for
-/// values of any other type.
+/// values of any other type, such as a `Stereo`, which mixes with no other (LINE-12).
 pub(super) fn numbers(of: &Data) -> Option<Vec<&[f32]>> {
     fn component(of: &Data) -> Option<&[f32]> {
         match of.here() {
@@ -20,6 +20,7 @@ pub(super) fn numbers(of: &Data) -> Option<Vec<&[f32]>> {
         }
     }
     match of.vector() {
+        Some(names) if Vector::named(&names.name) == Some(Vector::STEREO) => None,
         Some(_) => of.fields().iter().map(component).collect(),
         None => Some(vec![component(of)?]),
     }
