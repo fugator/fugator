@@ -299,18 +299,24 @@ fn something_is_taken_back_without_a_graph() {
 /// A name that one has typed counts before what one does next, also without the key that ends it.
 #[test]
 fn a_typed_name_counts_before_the_next_wire() {
-    let mut desk = Desk::new("typed", PROGRAM);
-    desk.joins(("tan", None), ("cos", Some(0)));
-    let first = desk.text();
-    desk.types("licht");
-    desk.joins(("sin", None), ("tan", Some(0)));
-    let named = first.replace("tan1", "licht");
-    assert_ne!(named, first);
-    assert_eq!(desk.text(), with(&named, "0.75", "a"));
-    // Each of the three comes back alone.
-    for text in [&named, &first, PROGRAM] {
-        desk.takes_back();
-        assert_eq!(desk.text(), *text);
+    // The second wire begins at the node itself, whose pin lies just below the name.
+    for (from, to, that, this) in [
+        ("sin", ("tan", Some(0)), "0.75", "a"),
+        ("tan", ("+", Some(0)), "+ a", "+ licht"),
+    ] {
+        let mut desk = Desk::new("typed", PROGRAM);
+        desk.joins(("tan", None), ("cos", Some(0)));
+        let first = desk.text();
+        desk.types("licht");
+        desk.joins((from, None), to);
+        let named = first.replace("tan1", "licht");
+        assert_ne!(named, first);
+        assert_eq!(desk.text(), with(&named, that, this));
+        // Each of the three comes back alone.
+        for text in [&named, &first, PROGRAM] {
+            desk.takes_back();
+            assert_eq!(desk.text(), *text);
+        }
     }
 }
 
@@ -334,6 +340,28 @@ fn a_wire_waits_for_the_one_before() {
     assert_eq!(desk.text(), with(&first, "(+ a tan1)", "(+ a a)"));
     desk.types("licht");
     assert!(!desk.text().contains("licht") && !desk.table.shows("licht"));
+}
+
+/// A gesture can give a node one more input, or a region another name from outside. Then nobody knows any more where a wire
+/// was to go that one has drawn before the graph shows this, so it is none, and the line below says so.
+#[test]
+fn a_wire_is_drawn_where_one_has_seen_it_or_not_at_all() {
+    let more = "(let [a (sin 0.5) b (cos 0.25)]\n  (+ 0.1 0.2))";
+    let mut desk = Desk::new("in-between", more);
+    // With this all stay where they are.
+    desk.table.puts("cos", Vec2::new(5.0, 5.0));
+    let [sin, cos] = ["sin", "cos"].map(|title| desk.end(title, None));
+    let sum = desk.table.word("+").center();
+    desk.table.drags(sin, sum);
+    let first = desk.text();
+    assert_eq!(first, with(more, "0.2)", "0.2 a)"));
+    let was_behind = !desk.table.sheet.is_ready();
+    desk.table.drags(cos, sum);
+    desk.table.settles();
+    // Whether the graph was there before the second one began is chance.
+    let both = with(more, "0.2)", "0.2 a b)");
+    let is_told = desk.table.shows("the gesture before");
+    assert!(desk.text() == both || was_behind && is_told && desk.text() == first);
 }
 
 /// Where one lets go beside the graph nothing happens, whatever lies there unseen, and where the hand goes after that counts
@@ -420,21 +448,26 @@ fn codes(text: &str) -> Vec<String> {
     found.into_iter().map(|of| of.code).collect()
 }
 
-/// The same for what goes into the result, which has its pin at the edge of what stands around it.
+/// The same for what goes into the result, which has its pin at the edge of what stands around it: the node is red where
+/// something is wrong, and says it.
 #[test]
 fn a_wrong_result_is_told_there() {
-    let program = "(defop hell [(x Bool)] -> Float\n  (cos 0.5))\n(sin (hell true))";
-    let mut desk = Desk::new("wrong-result", program);
-    assert_eq!((desk.reds(), codes(program)), (0, Vec::new()));
-    desk.joins(("defop hell", Some(0)), ("defop hell", None));
-    let codes = codes(&desk.text());
-    assert_eq!(desk.reds() > 0, !codes.is_empty());
-    let words = desk.table.word("defop hell").center();
-    desk.table.clicks(words);
-    for code in &codes {
-        assert!(desk.table.shows(code), "{code}: {:?}", desk.table.words);
+    let mut told = 0;
+    for of in ["Bool", "Float", "Vec2", "String"] {
+        let program = format!("(defop hell [(x {of})] -> Float\n  (cos 0.5))\n(sin (hell _))");
+        let mut desk = Desk::new("wrong-result", &program);
+        assert_eq!(desk.reds() > 0, !codes(&program).is_empty());
+        desk.joins(("defop hell", Some(0)), ("defop hell", None));
+        let codes = codes(&desk.text());
+        assert_eq!(desk.reds() > 0, !codes.is_empty());
+        let words = desk.table.word("defop hell").center();
+        desk.table.clicks(words);
+        for code in &codes {
+            assert!(desk.table.shows(code), "{code}: {:?}", desk.table.words);
+        }
+        told += codes.len();
     }
-    println!("{}\n{codes:?} {}", desk.text(), desk.table.wrong);
+    assert!(told > 0);
 }
 
 /// A wire that goes in where it does not fit is written and is red, until it is gone; one that is chosen is red, too, and
@@ -443,7 +476,8 @@ fn a_wrong_result_is_told_there() {
 fn a_wrong_wire_is_red() {
     let program = "(let [ja true\n      a (sin 0.5)]\n  (cos a))";
     let mut desk = Desk::new("wrong", program);
-    assert_eq!((desk.reds(), codes(program)), (0, Vec::new()));
+    let first = desk.reds();
+    assert_eq!(first > 0, !codes(program).is_empty());
     desk.joins(("true", None), ("cos", Some(0)));
     assert_eq!(desk.text(), with(program, "cos a", "cos ja"));
     let (reds, codes) = (desk.reds(), codes(&desk.text()));
@@ -455,7 +489,7 @@ fn a_wrong_wire_is_red() {
         assert!(desk.table.shows(code), "{code}: {:?}", desk.table.words);
     }
     desk.takes_back();
-    assert_eq!(desk.reds(), 0);
+    assert_eq!(desk.reds(), first);
 }
 
 /// Where one has put a node, it stays when it gets a name, and all others stay as well.

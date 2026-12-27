@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use crate::part::FAULT;
-use crate::read::is_space;
+use crate::read::{self, is_space};
 
 /// The words of a line, at white space.
 fn words(line: &str) -> impl Iterator<Item = &str> {
@@ -117,15 +117,27 @@ pub(crate) fn divides(line: &str) -> bool {
     line.trim_matches(is_space) == ";; ---" || is_stage(line)
 }
 
-/// The text without a line that divides a block: each of them stays the comment that it is, but has another sign in the
-/// place of its second `;`. So all stands where it stood, and [`divided`] finds them again.
+/// The text without a comment that divides a block, or would do so in a line of its own: each of them stays the comment
+/// that it is, but has another sign in the place of its second `;`. So all stands where it stood, wherever it goes from
+/// there, and [`divided`] finds them again. A line of a string stays as it is, unless the text cannot be read.
 pub(crate) fn undivided(text: &str) -> String {
     let own = format!(";{}", sign(text));
-    let lines = text.split('\n').map(|line| match divides(line) {
-        true => line.replacen(";;", &own, 1),
-        false => line.to_string(),
-    });
-    lines.collect::<Vec<_>>().join("\n")
+    let Ok(tree) = read::read(text) else {
+        let lines = text.split('\n').map(|line| match divides(line) {
+            true => line.replacen(";;", &own, 1),
+            false => line.to_string(),
+        });
+        return lines.collect::<Vec<_>>().join("\n");
+    };
+    let mut out = String::new();
+    let mut at = 0;
+    let comments = read::comments(text, &tree).into_iter();
+    for comment in comments.filter(|of| divides(&text[of.clone()])) {
+        out += &text[at..comment.start];
+        out += &own;
+        at = comment.start + 2;
+    }
+    out + &text[at..]
 }
 
 /// A piece of what [`undivided`] has made of this text, with each comment as it stands in the text.
