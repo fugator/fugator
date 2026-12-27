@@ -2,9 +2,9 @@
 //! STATES-27), what the patterns in it bind (STATES-09), what is pure in it like the body of a `fn` (STATES-25,
 //! STATES-26), and where a `(state-time)` has a state whose time it is (STATES-20 to STATES-22).
 
+use super::sequence::What;
 use super::{Context, Frame, Role, Step, Walk};
 use crate::leaf::{self, Kind};
-use crate::part;
 use crate::read::Tree;
 
 /// A line of a group (STATES-02).
@@ -217,11 +217,11 @@ impl Walk<'_, '_> {
             }
             let timing = match *self.tree.children(node) {
                 [_] => self.group_behind_when(node).map(Timing::Here),
-                [.., last] if self.is_a_name_nobody_binds(last) => {
-                    // One that nobody knows says that already (LET-08); of one of the library the model says nothing.
-                    if !matches!(self.out.roles[last], Role::Hole { .. } | Role::BareBuilder) {
-                        self.unstated_at(last, part::FAULT);
-                    }
+                // A name that nobody knows says that already (LET-08).
+                [_, name]
+                    if self.is_a_name_nobody_binds(name)
+                        && matches!(self.out.roles[name], Role::Hole { .. }) =>
+                {
                     continue;
                 }
                 [_, name] if self.may_become_states(name) => {
@@ -234,8 +234,12 @@ impl Walk<'_, '_> {
             let states = match timing {
                 Some(Timing::Here(group)) => self.tree.parent(group),
                 Some(Timing::Of(used)) => {
-                    let binding = self.out.uses[used].binding;
-                    Some(self.out.bindings[binding].expression)
+                    let binding = &self.out.bindings[self.out.uses[used].binding];
+                    // STATES-34.
+                    if self.is_computed_once(binding.form()) {
+                        found.push(node);
+                    }
+                    Some(binding.expression)
                 }
                 _ => None,
             };
@@ -250,15 +254,28 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// Whether a hole may still become the `states` whose time this names: it is one, or a `let` binds this name to one
-    /// (FIND-17).
+    /// Whether a sequence computes what this `let` binds only when it comes to it: it goes through the `let`, or that stands
+    /// in an action or in a condition that it asks (STEP-23).
+    fn is_computed_once(&self, form: usize) -> bool {
+        let steps = self.out.sequences.all.iter().flat_map(|of| &of.steps);
+        steps.into_iter().any(|&(node, what)| match what {
+            What::Through => node == form,
+            What::Acts | What::Asked => (node..self.out.ends[node]).contains(&form),
+            _ => false,
+        })
+    }
+
+    /// Whether this may still become the `states` whose time is meant: it is a hole or a form that is like one, or a `let`
+    /// binds this name to one (FIND-12, FIND-17).
     fn may_become_states(&self, leaf: usize) -> bool {
         let bound = |used: usize| self.out.bindings[self.out.uses[used].binding].expression;
-        self.is_a_hole(leaf)
+        let is_a_hole =
+            |node: usize| self.is_a_hole(node) || self.out.is_unfinished(self.tree, node);
+        is_a_hole(leaf)
             || match self.out.roles[leaf] {
                 Role::Name(used) if self.tree.name(leaf).is_some() => {
                     let form = self.out.bindings[self.out.uses[used].binding].form();
-                    self.out.roles[form].is_let() && self.is_a_hole(bound(used))
+                    self.out.roles[form].is_let() && is_a_hole(bound(used))
                 }
                 _ => false,
             }

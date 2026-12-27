@@ -179,6 +179,11 @@ pub(super) enum Later<'a> {
         node: usize,
         call: usize,
     },
+    /// The type of a `states` holds a function: each of these states brings it, or that shows later.
+    HeldInStates {
+        of: Type,
+        states: Vec<usize>,
+    },
     /// The same check again, once something says what one of these open types is.
     Again {
         open: Vec<u32>,
@@ -570,7 +575,7 @@ impl<'a> Checker<'_, 'a> {
                     false => self.open_shapes(&[*want, *either]),
                 }
             }
-            Later::Held { got, .. } => {
+            Later::Held { got, .. } | Later::HeldInStates { of: got, .. } => {
                 match self.types.is_open(*got) || !self.types.has_function(*got) {
                     true => self.types.open(*got),
                     false => Vec::new(),
@@ -656,6 +661,7 @@ impl<'a> Checker<'_, 'a> {
     fn wait(&mut self, check: i64, types: Vec<u32>) {
         let needs_one_type = match self.waiting.checks[&check].0 {
             Later::Held { got: of, .. }
+            | Later::HeldInStates { of, .. }
             | Later::Needs { of, .. }
             | Later::Ordering { of, .. }
             | Later::Equality { of, .. } => self.types.is_open(of),
@@ -884,6 +890,7 @@ impl<'a> Checker<'_, 'a> {
             Later::With { of, node } => _ = self.with_of(of, node),
             Later::Covered { of, cases, node } => self.covered(node, of, cases),
             Later::States { of, start } => self.are_states(of, start),
+            Later::HeldInStates { of, states } => self.no_function_in_states(of, &states),
             Later::Word { of, leaf } => self.word(of, leaf),
             Later::Merged { args, node } => self.merged(&args, node),
             Later::Ordering { of, node } => self.ordering(of, node),

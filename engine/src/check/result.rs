@@ -143,7 +143,7 @@ fn look(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Checked {
     }
     Checked {
         findings: first.findings,
-        seen: Some(first.seen.unwrap_or(first.held)),
+        seen: Some(first.held),
         typed: Typed {
             sums_of_anything: first.typed.sums_of_anything,
             ..second.typed
@@ -288,16 +288,6 @@ impl Checker<'_, '_> {
         self.functions_elsewhere();
         self.no_function_is_sent();
         self.sounds();
-        let Some(mut before) = self.before.take() else {
-            return;
-        };
-        before.finish_with(cost);
-        if (&before.found, &before.there) != (&self.found, &self.there) {
-            self.unstated.get_or_insert(FAULT);
-        }
-        self.unstated = self.unstated.or(before.unstated);
-        self.open = self.open.or(before.open);
-        self.before = Some(before);
     }
 
     fn what_counts(&self) -> Counts {
@@ -346,15 +336,12 @@ impl Checker<'_, '_> {
         roles.map(is_one).collect()
     }
 
-    /// The number literals whose type a hole leaves open, in the first look too, if there are two.
+    /// The number literals whose type a hole leaves open.
     fn open_numbers(&self) -> HashSet<usize> {
         let roles = &self.scoped.roles;
-        let looks = [Some(self), self.before.as_deref()].into_iter().flatten();
         let is_open = |&id: &usize| {
             let is_a_number = self.tree.leaf(id).map(leaf::kind) == Some(Kind::Number);
-            is_a_number
-                && matches!(roles[id], Role::Literal)
-                && looks.clone().any(|look| look.types.is_any(look.typ(id)))
+            is_a_number && matches!(roles[id], Role::Literal) && self.types.is_any(self.typ(id))
         };
         (0..roles.len()).filter(is_open).collect()
     }
@@ -371,12 +358,8 @@ impl Checker<'_, '_> {
         vectors.collect()
     }
 
-    /// The sums whose elements have no type that has a zero. The model looks at a program once, also where the engine needs
-    /// a second look ([`Checker::keeps_what_is_shared`]).
+    /// The sums whose elements have no type that has a zero.
     fn sums_of_anything(&self) -> HashSet<usize> {
-        if let Some(before) = &self.before {
-            return before.sums_of_anything();
-        }
         self.aggregates_of_anything(|of| of == Operation::Sum)
     }
 
@@ -622,16 +605,10 @@ impl Checker<'_, '_> {
 
     /// What the engine takes from the checker, once the outputs have these types.
     fn checked(mut self, outputs: &[Option<Declared>]) -> Checked {
-        let (held, mut lies_there) = match self.scoped.versions {
+        let (held, lies_there) = match self.scoped.versions {
             true => (self.held_types(), self.what_lies_there()),
             false => Default::default(),
         };
-        // The model looks once, and so a swap has to know what the first look says of the types.
-        let mut seen = None;
-        if let (Some(before), true) = (&mut self.before, self.scoped.versions) {
-            seen = Some(before.held_types());
-            lies_there = lies_there.agreeing_with(before.what_lies_there());
-        }
         let variables = match self.scoped.versions {
             true => self.variables_written(),
             false => HashMap::new(),
@@ -691,7 +668,7 @@ impl Checker<'_, '_> {
             with_values: std::mem::take(&mut self.sequences.with_values),
             meant: self.meant.clone(),
             open_numbers,
-            seen,
+            seen: None,
         }
     }
 }

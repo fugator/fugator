@@ -1,6 +1,6 @@
 //! Names, `let` and `do` (`30-names`, `52-defop`): one type for all uses of a name (TYPE-02).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::types::{ANY, Left, Name, Shape, Type};
 use super::waiting::Later;
@@ -9,6 +9,7 @@ use crate::column::FIELDS_OF_A_PAIR;
 use crate::leaf;
 use crate::library::Vector;
 use crate::read::apart;
+use crate::scope::Role;
 
 impl<'a> Checker<'_, 'a> {
     /// Gives a binding its type.
@@ -68,13 +69,31 @@ impl<'a> Checker<'_, 'a> {
         }
     }
 
-    /// For each node whether it lies in a `fn` with a name that nobody uses, or that only such a `fn` uses: it never
-    /// runs. What else stands in the expression of such a name may run all the same (INCR-27), and with it the `fn` in it.
-    pub(super) fn in_unused_functions(&self) -> Vec<bool> {
+    /// What belongs to a `fn` that nobody uses, or that only such a one uses (FN-08): for each binding whether it is the name
+    /// of such a `fn` or stands in one. That `fn` is the value of its name; one elsewhere in the expression of a name, such
+    /// as the body of a `generate`, has its caller there.
+    pub(super) fn only_unused(&self) -> Vec<bool> {
         let scoped = self.scoped;
-        let is_named = |&(form, owner): &(usize, usize)| scoped.bindings[owner].expression == form;
-        let mut fns = scoped.functions.clone();
-        fns.retain(is_named);
+        let mut is_a_value = HashSet::new();
+        for role in &scoped.roles {
+            let Role::Body { bound, .. } = role else {
+                continue;
+            };
+            for &expression in bound {
+                let mut value = expression;
+                while let Role::Body { body, .. } = &scoped.roles[value] {
+                    value = *body.last().expect("it is not empty");
+                }
+                is_a_value.insert(value);
+            }
+        }
+        let named = scoped
+            .functions
+            .iter()
+            .map(|&(form, owner)| (form, Some(owner)));
+        let others = scoped.functions_of_nobody.iter().map(|&form| (form, None));
+        let mut fns: Vec<(usize, Option<usize>)> = named.chain(others).collect();
+        fns.retain(|(form, _)| is_a_value.contains(form));
         fns.sort_unstable();
         // The innermost of them around each node, by its number.
         let (mut inside, mut open) = (Vec::new(), Vec::new());
@@ -93,7 +112,8 @@ impl<'a> Checker<'_, 'a> {
             inside.push(open.last().copied());
         }
         let named = fns.iter().enumerate();
-        let mut named: HashMap<usize, usize> = named.map(|(k, &(_, owner))| (owner, k)).collect();
+        let named = named.filter_map(|(k, &(_, owner))| Some((owner?, k)));
+        let named: HashMap<usize, usize> = named.collect();
         let (mut uses, mut todo) = (vec![Vec::new(); fns.len()], Vec::new());
         for used in &scoped.uses {
             match inside[used.node] {
@@ -101,15 +121,25 @@ impl<'a> Checker<'_, 'a> {
                 None => todo.push(used.binding),
             }
         }
+        // A use that says nothing, such as one before the binding, does not count.
         let mut is_used = vec![false; fns.len()];
         while let Some(binding) = todo.pop() {
-            if let Some(k) = named.remove(&binding) {
+            if let Some(&k) = named.get(&binding)
+                && !is_used[k]
+                && self.wanted[binding].is_some()
+            {
                 is_used[k] = true;
                 todo.append(&mut uses[k]);
             }
         }
-        let inside = inside.into_iter();
-        inside.map(|k| k.is_some_and(|k| !is_used[k])).collect()
+        let bindings = scoped.bindings.iter().enumerate();
+        let is_unused = bindings.map(|(k, of)| {
+            named
+                .get(&k)
+                .or(inside[of.form()].as_ref())
+                .is_some_and(|&k| !is_used[k])
+        });
+        is_unused.collect()
     }
 
     /// The type of the name before the fields.

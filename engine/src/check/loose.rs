@@ -132,16 +132,15 @@ pub(super) struct Loose {
     pub(super) is_large: bool,
 }
 
-/// The names that the definitions of types and of interfaces give on the top level, also those that are not written as they
-/// must be.
+/// The names that the definitions of types and of interfaces give, also those that are not written as they must be. A
+/// `defrecord` gives its name wherever it stands (FIND-11), the others give the names in them on the top level alone.
 fn defined<'a>(tree: &Tree<'a>) -> HashSet<&'a str> {
     let mut names = HashSet::new();
-    let on_top = (0..tree.nodes().len()).filter(|&node| tree.parent(node).is_none());
-    for node in on_top {
-        let (from, to) = match tree.head(node) {
-            Some("defrecord") => (1, 2),
-            Some("defenum") => (2, usize::MAX),
-            Some("definterface") => (3, usize::MAX),
+    for node in 0..tree.nodes().len() {
+        let (from, to) = match (tree.head(node), tree.parent(node)) {
+            (Some("defrecord"), _) => (1, 2),
+            (Some("defenum"), None) => (2, usize::MAX),
+            (Some("definterface"), None) => (3, usize::MAX),
             _ => continue,
         };
         let named = tree.children(node).iter().take(to).skip(from);

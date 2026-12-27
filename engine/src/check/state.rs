@@ -146,7 +146,8 @@ impl Checker<'_, '_> {
         self.errors_left_open([of], &free);
         let mut literals = self.literals_since(before.literals);
         literals.retain(|&(_, of)| self.types.root(of).is_none_or(|v| !free.contains(&v)));
-        self.are_ints(&literals);
+        let numbers: Vec<Type> = literals.iter().map(|&(_, of)| of).collect();
+        self.are_ints(&numbers);
         if self.types.has_open(of) && !self.types.has_function(of) {
             let left = self.types.left_open();
             for v in self.types.open(of) {
