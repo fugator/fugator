@@ -24,6 +24,9 @@ const BETWEEN: f64 = 5.0;
 const INSET: f64 = 5.0;
 /// How many points of the window a hand moves for the next step of a time, at least.
 const STEP: f64 = 3.0;
+
+/// How many points of the window a hand can shake across the way it goes, or before it goes.
+const SHAKES: f64 = 4.0;
 /// How large the point of a Key is.
 const KEY: f64 = 2.5;
 /// How near two times may stand to one another on the scale, and how much room is between them at least.
@@ -327,11 +330,13 @@ impl Score {
         (from, to): (Point, Point),
         fine: f64,
     ) -> Option<Goal> {
+        let still = |by: f64| if by.abs() < SHAKES * fine { 0.0 } else { by };
+        let (along, up) = (still(to.x - from.x), still(from.y - to.y));
         let step = step(STEP * fine / self.second);
-        let time = timeline.moved(part, (to.x - from.x) / self.second, step)?;
+        let time = timeline.moved(part, along / self.second, step)?;
         let value = match part {
             Part::Key(track, k) => timeline.tracks[track].keys[k].number.map(|was| {
-                let up = (from.y - to.y) * self.a_point_is(timeline, track);
+                let up = up * self.a_point_is(timeline, track);
                 let step = self.value_step(timeline, track, fine);
                 match up.abs() < step / 2.0 {
                     true => was,

@@ -783,7 +783,7 @@ impl Sheet {
         self.held = held.and_then(|of| Some(drawn.held(same(of.node)?, of.from, of.by)));
         // Where one has put nodes somewhere, what one looks at stays where one sees it.
         if let Some(node) = drawn.new {
-            self.chosen = Some(drawn.chosen(node));
+            (self.chosen, self.part) = (Some(drawn.chosen(node)), None);
         }
         self.is_unheard = Some(drawn.new.is_some() || self.is_unheard == Some(true));
         let stays = self.stays.take().or_else(|| {
@@ -829,7 +829,7 @@ impl Sheet {
         self.kept.again = Some(ui.input(|input| input.time) + AGAIN);
         if is_new {
             // The line below the graph is to say this now, and not what there is to say about a node.
-            self.chosen = None;
+            (self.chosen, self.part) = (None, None);
         }
     }
 

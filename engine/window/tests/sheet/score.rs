@@ -97,6 +97,17 @@ fn a_key_gets_another_value() {
     let text = desk.slides(Part::Key(0, 1), Vec2::new(0.0, 8.0));
     let (was, is) = other(SCORE, &text);
     assert!(was == "1.0" && is.starts_with("0."), "{was} {is}");
+    // A hand that shakes on its way along the scale changes no value.
+    let value = |text: &str| {
+        text.lines()
+            .nth(3)
+            .unwrap()
+            .split(' ')
+            .nth(6)
+            .map(str::to_string)
+    };
+    let along = desk.slides(Part::Key(0, 1), Vec2::new(30.0, 3.0));
+    assert!(along != text && value(&along) == value(&text), "{along}");
     // A Key stays between those beside it, however far the hand goes.
     let text = desk.slides(Part::Key(0, 1), Vec2::new(-400.0, 0.0));
     assert!(text.contains("(Key 0:00 0."), "{text}");
