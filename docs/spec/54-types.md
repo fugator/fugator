@@ -1074,7 +1074,7 @@ def fields_meet(t):
         same = [k == 0 or any(a is b for a in way for b in whole[0]) and e[2] == name for k, (way, e) in enumerate(zip(whole, todo))]      # also of another name for it, which a GPU body leaves for itself (on_either_side)
         possible = [typ for typ in with_field(name, node, t) if fits(one, typ, t.trail)] if isinstance(one, Var) else []
         if isinstance(one, Var) and not possible:
-            t.report('E-TYP-11', node.line, f"{'eine Zahl' if one.number else 'eine Liste' if one.listed else 'was hier steht,'} hat kein Feld {name}", node)
+            t.report('E-TYP-11', node.line, f'was hier steht, hat kein Feld {name}', node)
         elif possible and not known:      # else its type says what the field is
             b = replace(t.use_at[node.path].binding, name=text_of(node), at=(*node.path, name))
             t.own[b], t.wanted[b] = t.var(node.line, left=WAITS), [(use, at) for (_, use, _, at), it in zip(todo, same) if it]
@@ -1088,8 +1088,8 @@ def fields_meet(t):
 
 
 def known_as(got, own):
-    """What a use of a value is: the type of all uses of its name, that of this use, and the same for the name from which that one comes."""
-    return [resolved(own.get(id(got), got)), resolved(got)] + (known_as(got.of, own) if isinstance(got, Var) and got.of is not None else [])
+    """What a use of a value is: the type of all uses of its name, and that of the name from which that one comes."""
+    return [resolved(own.get(id(got), got))] + (known_as(got.of, own) if isinstance(got, Var) and got.of is not None else [])
 
 
 def with_field(name, node, t):
