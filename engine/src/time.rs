@@ -79,7 +79,7 @@ impl Timed {
 }
 
 /// `num / den` as the nearest `Float`, at a tie the one with an even last digit (TIME-10). The
-/// numbers are those of times: `num` of at most 127 bits, `den` of at most 64.
+/// numbers are those of times: `num` of at most 127 bits, `den` of at most 100.
 fn nearest(num: u128, den: u128) -> f32 {
     if num == 0 {
         return 0.0;
@@ -205,8 +205,13 @@ pub(crate) fn share(time: i128, period: i64) -> f32 {
 
 /// The share of the way from one time to a later one at which a time between them lies (ANIM-09).
 pub(crate) fn share_between(from: i64, to: i64, time: i64) -> f32 {
-    let since = |of: i64| (i128::from(of) - i128::from(from)).unsigned_abs();
-    nearest(since(time), since(to))
+    let since = |of: i64| i128::from(of) - i128::from(from);
+    part_of(since(time), since(to))
+}
+
+/// The share of a time in a longer one, rounded once (LINE-33, LINE-34). Neither is below zero.
+pub(crate) fn part_of(part: i128, whole: i128) -> f32 {
+    nearest(part.unsigned_abs(), whole.unsigned_abs())
 }
 
 /// How many ticks of this length a second has (ISLAND-30), none where that is no number of binary32.

@@ -414,7 +414,9 @@ impl<'t, 'a> Meanings<'t, 'a> {
             "reset-when" | "every-when" | "when" | "hold-when" | "every" => self.body(children, 2),
             "frame" => self.body(children, 1),
             "control" | "fired?" | "stored" | "Save" | "file" | "audio" | "ended?" | "duration"
-            | "ok?" | "ready?" | "age" => self.words(&children[1..], 1),
+            | "ok?" | "ready?" | "age" | "track" | "playhead" | "passed?" => {
+                self.words(&children[1..], 1);
+            }
             "port" => self.words(&children[1..], 2),
             "output" if children.len() > 2 => self.words(&children[1..], 1),
             "send" => {
@@ -441,6 +443,7 @@ impl<'t, 'a> Meanings<'t, 'a> {
                     }
                 }
             }
+            "Timeline" if self.slots[node] == Slot::Form => self.timeline(children),
             _ if self.slots[node] == Slot::Form && TOP_LEVEL_FORMS.contains(&head) => {
                 self.unread(&children[1..]);
             }
@@ -479,6 +482,27 @@ impl<'t, 'a> Meanings<'t, 'a> {
             self.binds[line] = Binds::Body;
             let binders = on.map_or(Vec::new(), |on| self.of_a_pattern(on));
             self.binders.insert(line, binders);
+        }
+    }
+
+    /// A `Timeline`, in which only the values of the Keys are expressions (LINE-01, LINE-05).
+    fn timeline(&mut self, children: &[usize]) {
+        let tree = self.tree;
+        self.unread(&children[1..]);
+        let with = |head: &'static str| move |&of: &usize| tree.head(of) == Some(head);
+        for &track in children.iter().skip(2).filter(|of| with("Track")(of)) {
+            self.slots[track] = Slot::Part;
+            for &key in tree
+                .children(track)
+                .iter()
+                .skip(1)
+                .filter(|of| with("Key")(of))
+            {
+                self.slots[key] = Slot::Part;
+                if let Some(&value) = tree.children(key).get(2) {
+                    self.slots[value] = Slot::Fixed;
+                }
+            }
         }
     }
 

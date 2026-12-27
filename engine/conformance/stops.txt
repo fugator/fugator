@@ -14,7 +14,6 @@ island-rasters #773
 native operator #755
 hint for a swap #827
 a hold-when at a swap #827
-timeline #813
 lettering #828
 stereo #829
 sound-types #829
