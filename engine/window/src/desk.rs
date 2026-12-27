@@ -274,6 +274,11 @@ impl Desk {
         &self.sheet
     }
 
+    /// The text of its program, as it stands there.
+    pub fn text(&self) -> &Text {
+        &self.text
+    }
+
     /// Whether nothing is to be seen but the picture, on the whole screen (ADR-0155 sentence 2).
     pub fn is_alone(&self) -> bool {
         self.is_alone
@@ -447,6 +452,7 @@ impl Desk {
             self.is_alone = !self.is_alone;
         }
         self.sheet.hides();
+        self.text.hides();
         self.stands = None;
         let mut asked = Vec::new();
         if self.is_alone {
