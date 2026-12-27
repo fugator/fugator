@@ -36,9 +36,14 @@ pub(crate) trait Beside: Send + Sized + 'static {
     /// Why it is open no more, if so.
     fn problem(&mut self) -> Option<String>;
 
-    /// What it still delivers once it has a problem, each as a line of a script has it behind the name.
-    fn ends(&mut self) -> Vec<String> {
+    /// What the one of this name still delivers once it has a problem.
+    fn ends(&mut self, _name: &str) -> Vec<Incoming> {
         Vec::new()
+    }
+
+    /// How the one of this name is called where it is told how it is.
+    fn is_called(name: &str) -> String {
+        name.to_string()
     }
 }
 
@@ -108,7 +113,7 @@ impl<T: Beside> Devices<T> {
                 .iter()
                 .any(|of| is_one(&of) && of.name == open.of.name)
             {
-                told.push(is_now(&open.of, State::Closed));
+                told.push(is_now::<T>(&open.of, State::Closed));
             }
         }
         let stay = devices.iter().filter(is_one).map(|of| {
@@ -180,9 +185,9 @@ impl<T: Beside> Devices<T> {
         let mut all = std::mem::take(&mut self.all);
         for open in &mut all {
             if let Some(problem) = open.is.as_mut().and_then(T::problem) {
-                told.push(is_now(&open.of, State::Gone(problem)));
-                let ends = open.is.as_mut().map(T::ends).into_iter().flatten();
-                incoming.extend(ends.map(|says| Incoming::Says(open.of.name.clone(), says)));
+                told.push(is_now::<T>(&open.of, State::Gone(problem)));
+                let ends = open.is.as_mut().map(|of| of.ends(&open.of.name));
+                incoming.extend(ends.into_iter().flatten());
                 let closing = Arc::new(Mutex::new(open.is.take().into_iter().collect()));
                 let is_there = open.is_there;
                 *open = Open {
@@ -197,7 +202,7 @@ impl<T: Beside> Devices<T> {
             let says = open.is.as_ref().map(T::says);
             if let Some(says) = says.filter(|says| *says != open.said) {
                 open.said.clone_from(&says);
-                told.push(is_now(&open.of, State::Open(says)));
+                told.push(is_now::<T>(&open.of, State::Open(says)));
             }
             let is_there = open.is.is_some();
             if is_there != open.is_there {
@@ -229,7 +234,7 @@ impl<T: Beside> Open<T> {
     }
 
     fn comes(&mut self, opened: Result<T, String>) -> Told {
-        is_now(
+        is_now::<T>(
             &self.of,
             match opened {
                 Ok(device) => {
@@ -245,7 +250,7 @@ impl<T: Beside> Open<T> {
     }
 }
 
-fn is_now(of: &Peripheral, state: State) -> Told {
-    let name = of.name.clone();
+fn is_now<T: Beside>(of: &Peripheral, state: State) -> Told {
+    let name = T::is_called(&of.name);
     Told::Device { name, state }
 }

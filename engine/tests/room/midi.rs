@@ -342,7 +342,7 @@ fn a_control_of_the_desk_moves_its_fader() {
             .iter()
             .any(|of| matches!(of, Told::Missed { .. } | Told::Refused { .. }))
     );
-    for desk in ["Desk", "Rand"] {
+    for desk in ["Desk (midi-cc)", "Rand (midi-cc)"] {
         assert!(matches!(states(&told, desk)[..], [State::Open(says)] if says == "the room"));
     }
     is_as_recorded(DESK, &told);
@@ -355,6 +355,8 @@ fn a_desk_waits_for_its_instrument() {
     let told = room.performed(DESK, |ticks, told| {
         match ticks {
             5 => {
+                // What it says last still counts.
+                room.plays(0, [CONTROL, 1, 0]);
                 room.is_empty.store(true, Ordering::Relaxed);
                 *room.problem.lock().unwrap() = Some("pulled out".to_string());
             }
@@ -362,9 +364,9 @@ fn a_desk_waits_for_its_instrument() {
             _ => {}
         }
         // The room says it once, to the first of the two that asks.
-        let desk = states(told, "Desk");
+        let desk = states(told, "Desk (midi-cc)");
         if desk.len() > 1 && matches!(desk.last(), Some(State::Open(_))) {
-            if !heard(told).is_empty() {
+            if heard(told).len() > 1 {
                 return Next::Ends;
             }
             room.plays(0, [CONTROL, 1, 127]);
@@ -372,11 +374,16 @@ fn a_desk_waits_for_its_instrument() {
         Next::Plays
     });
     assert!(matches!(
-        states(&told, "Desk")[..],
+        states(&told, "Desk (midi-cc)")[..],
         [State::Open(_), State::Gone(then), .., State::Open(_)] if then == "pulled out"
     ));
     let lines = heard(&told);
-    assert!(!lines.is_empty() && lines.iter().all(|line| *line == "Desk (midi-cc 1) 1.0"));
+    assert_eq!(lines[0], "Desk (midi-cc 1) 0.0");
+    assert!(
+        lines[1..]
+            .iter()
+            .all(|line| *line == "Desk (midi-cc 1) 1.0")
+    );
     is_as_recorded(DESK, &told);
 }
 
@@ -397,7 +404,7 @@ fn a_desk_that_changes_keeps_its_instruments() {
             Next::Plays
         }
         25 => {
-            assert_eq!(states(told, "Desk").len(), 1);
+            assert_eq!(states(told, "Desk (midi-cc)").len(), 1);
             Next::Swaps(none.clone())
         }
         40 => Next::Ends,
@@ -406,7 +413,7 @@ fn a_desk_that_changes_keeps_its_instruments() {
     assert_eq!(*room.asked.lock().unwrap(), [None]);
     assert_eq!(heard(&told), ["Desk (midi-cc 2) 1.0"]);
     assert!(matches!(
-        states(&told, "Desk")[..],
+        states(&told, "Desk (midi-cc)")[..],
         [State::Open(_), State::Closed]
     ));
 }

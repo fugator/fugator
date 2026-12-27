@@ -1158,8 +1158,8 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   (DEVICE-42). A note that is held on two instruments begins twice and ends twice (#912).
 
   A `Bindings` with a control of MIDI hears every instrument on every channel, beside each `MidiIn` (CUE-39). The command
-  says under its name which ones are there, or that none is; the program hears nothing of that, as a `Bindings` is no
-  device. The instruments stay open when another version binds other controls.
+  says at `Desk (midi-cc)`, with the name of the declaration, which ones are there, or that none is; the program hears
+  nothing of that, as a `Bindings` is no device. The instruments stay open when another version binds other controls.
 
   A `MidiOut` sends after the tick of `show` with which the program does. A `NoteOn` of strength 0 goes out with the
   smallest strength of MIDI, as one of 0 would be an end (DEVICE-93), and what has a number that MIDI does not have
