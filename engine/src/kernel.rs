@@ -264,6 +264,27 @@ impl Kernel {
         &self.steps
     }
 
+    /// Whether every number is finite that stands in its text or comes from outside. Those that a device keeps are, and of
+    /// those that it computes only the texels can say it.
+    pub(crate) fn starts_from_finite_numbers(&self, outside: Outside<'_>) -> bool {
+        /// So many numbers are looked at in one go.
+        const AT_ONCE: usize = 1 << 12;
+        let is_finite = |value: &Scalar| !matches!(value, Scalar::Float(x) if !x.is_finite());
+        let written = self.steps.iter().all(|step| match step {
+            Step::Literal(value) => is_finite(value),
+            _ => true,
+        });
+        let mut rasters = outside.rasters.iter();
+        written
+            && outside.values.iter().all(is_finite)
+            && rasters.all(|raster| match raster.texels {
+                Slice::Float(texels) => texels
+                    .chunks(AT_ONCE)
+                    .all(|some| some.iter().fold(true, |all, x| all & x.is_finite())),
+                Slice::Int(_) | Slice::Bool(_) | Slice::There(_) => true,
+            })
+    }
+
     /// The steps whose values it gives for a texel, and its notes.
     pub fn gives(&self) -> (&[usize], &[Note]) {
         match self.steps.last() {
@@ -444,20 +465,6 @@ pub struct Outside<'a> {
     pub rasters: &'a [Raster<'a>],
 }
 
-impl Outside<'_> {
-    /// Whether every number in it is finite. Those that a device keeps are.
-    pub(crate) fn is_finite(&self) -> bool {
-        let values = self.values.iter();
-        let mut values = values.map(|value| !matches!(value, Scalar::Float(x) if !x.is_finite()));
-        let rasters = self.rasters.iter();
-        let mut rasters = rasters.map(|raster| match raster.texels {
-            Slice::Float(texels) => texels.iter().all(|x| x.is_finite()),
-            Slice::Int(_) | Slice::Bool(_) | Slice::There(_) => true,
-        });
-        values.all(|is| is) && rasters.all(|is| is)
-    }
-}
-
 /// A raster from outside.
 #[derive(Clone, Copy, Debug)]
 pub struct Raster<'a> {
@@ -583,8 +590,8 @@ pub enum Refusal {
 }
 
 /// What computes rasters in the place of the CPU (ADR-0119). The part for the GPU is one; it has a
-/// crate of its own, because it needs crates from outside (ADR-0117). Every number that it gets from outside is
-/// finite: it does not compute with others yet (#657).
+/// crate of its own, because it needs crates from outside (ADR-0117). Every number in the text of a kernel and
+/// from outside is finite: it does not compute with others yet (#657).
 pub trait Device {
     /// The texels of a raster with these two or three sides, each by the kernel with this from outside.
     fn texels(
