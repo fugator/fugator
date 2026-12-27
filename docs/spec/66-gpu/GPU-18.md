@@ -36,6 +36,16 @@ Steht der Text gleich hinter `raise`, ist er dazu ein String im GPU-Körper ([[G
   (match (catch 1.0) ((Ok x) x) ((Err e) 0.0))))
 ```
 
+Auch in einer Funktion, die ein Aufruf hineingibt. Der Fehler steht dort, wo der GPU-Körper sie aufruft ([[GPU-23]]):
+
+```fuga finding=E-GPU-05@4 size=2x1
+(let [fehler (Error :text "kaputt" :unfinished false)
+      hell (fn [f]
+        (generate (rel 1.0) (fn [p]
+          (f p.uv.x))))]
+  (hell (fn [x] (if (< x 0.5) x (raise fehler)))))
+```
+
 Welche Formen mit `!` es gibt, sagt die Bibliothek; `div!` kennt das Modell nicht:
 
 ```fuga finding=E-GPU-05@2 open=library size=2x1

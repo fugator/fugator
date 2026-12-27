@@ -87,17 +87,17 @@ Ein Operator oder eine Methode ruft sich selbst auf, auch über andere, wenn von
 
 ```python
 def returns(body, facts):
-    """Does a call in this body lead back to it, also through others?"""
+    """Does a call in this body lead back to what it is the body of, also through others?"""
     reached, todo = [], [body]
     while todo:
         new = [callee for callee, line in called_from(todo.pop(), facts) if callee not in reached]
         reached += new
         todo += new
-    return body in reached
+    return any(lies_in(body, callee) for callee in reached)
 
 
 @rule('GPU-37')
 def recursion_on_the_gpu(facts):
-    for line in sorted({line for body, line in gpu_bodies(facts) if line is not None and node_at(facts, body).items[0].text != 'fn' and returns(body, facts)}):
+    for line in sorted({line for body, line in gpu_bodies(facts) if line is not None and returns(body, facts)}):
         yield Finding('E-GPU-06', line, 'Rekursion im GPU-Körper; der Ausweg ist iterate')
 ```

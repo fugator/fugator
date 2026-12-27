@@ -355,34 +355,11 @@ def bodies_written(facts):
 
 
 def gpu_bodies(facts, beside=None):
-    """The GPU bodies and what a call in one reaches: (the place of a body, the line of the call in a GPU body through
-    which it is reached, None in a GPU body itself). A call that lifts a defop or a method computes its body per texel (GPU-05),
-    and so does an instance of Lerp with which the library mixes texel by texel (FADE-52).
+    """The GPU bodies and what a call in one reaches (bodies_per_element), also those of the functions that come there as a
+    value. A call that lifts a defop or a method computes its body per texel (GPU-05), and so does an instance of Lerp with
+    which the library mixes texel by texel (FADE-52).
     beside: the place of a defop whose calls are not followed."""
-    found = bodies_at([node for hook in GPU_BODIES for node in hook(facts)], facts)
-    found += [(form.path, call.line) for call, head in facts.notes.get('calls', []) if lifts(call.path, facts) for form in one_way(head, facts)]
-    found += [(form.path, use.line) for use in mixes(facts) for form in one_way(use, facts, True)]
-    return with_called(found, facts, beside)
-
-
-def bodies_at(nodes, facts):
-    """These bodies as places that nothing had to call: of a name the fn it stands for, of any other node the node."""
-    behind = [(node, behind_names(node, facts)) for node in nodes]
-    return [((fn if built_in(fn, facts) == 'fn' else node).path, None) for node, fn in behind]
-
-
-def with_called(found, facts, beside=None):
-    """These places, each with a line or None, and the bodies the calls there reach, each with the line of the first call.
-    beside: the place of a defop whose calls are not followed."""
-    todo = list(found)
-    while todo:
-        place, line = todo.pop()
-        for callee, at in called_from(place, facts):
-            entry = (callee, line or at)
-            if entry not in found and callee != beside:
-                found.append(entry)
-                todo.append(entry)
-    return found
+    return bodies_per_element([node for hook in GPU_BODIES for node in hook(facts)], facts, bodies_lifted(facts), beside)
 
 
 def lifts(place, facts):
@@ -550,12 +527,13 @@ def ways_led(use, worth, facts, texels=None):
 
 def bodies_of(function, facts, call=None, worth=None):
     """What such a function computes when this call calls it, where the names are worth that, or, without a call, the library:
-    the place of its body with what the names are worth there, and each default that the call leaves in place.
+    the places of its body, that of its value first, with what the names are worth there, and each default that the call leaves in place.
     worth: None where the functions that the call gives count already where they stand."""
     place, there, line = function
     form = node_at(facts, place)
-    params, given, defaults = [b for b in facts.bindings if b.place == place], {}, {}
+    params, given, defaults, begins = [b for b in facts.bindings if b.place == place], {}, {}, 2
     if any(form is defop for defop, own in facts.notes.get('defops', [])):
+        begins = 5
         positional, named = param_parts(defop_parts(form)[1]) or ((), ())
         given = dict(passed(call, form)) if call is not None and (positional or named) else {}
         defaults = {p.items[0].text: p.items[3] for word, p in named if len(p.items) == 4 and p.items[0].text not in given}
@@ -564,7 +542,8 @@ def bodies_of(function, facts, call=None, worth=None):
     come = {b: functions_from(defaults[b.name].path, frozenset(), facts) if b.name in defaults else functions_from(given[b.name].path, worth, facts)
             for b in params if b.name in defaults or b.name in given and worth is not None}
     come = {id(b): unwound(functions, worth or ()) if place in forms_in_circle(facts) else functions for b, functions in come.items() if functions}
-    return [(form.items[-1].path, frozenset({**dict(there), **come}.items())), *[(e.path, frozenset()) for e in defaults.values()]]
+    known = frozenset({**dict(there), **come}.items())
+    return [(e.path, known) for e in reversed(form.items[begins:])] + [(e.path, frozenset()) for e in defaults.values()]
 
 
 def bodies_begun(place, worth, facts, given=None, texels=None):
@@ -581,12 +560,12 @@ def bodies_begun(place, worth, facts, given=None, texels=None):
     return [(*body, line) for function, call, line in found for body in bodies_of(function, facts, call, given)]
 
 
-def bodies_reached(found, facts):
+def bodies_reached(found, facts, beside=None):
     """These bodies, each with what the names are worth there and with a line or None, and those they reach, each with its line
     or with that of the first call. On the CPU it follows the functions that a call gives; on the GPU all that stands there counts."""
     for place, worth, line in found:                      # it grows while it is read
         begun = [(body, there, at if line is None else line) for body, there, at in bodies_begun(place, worth, facts, worth if line == 'CPU' else None)]
-        found += [entry for entry in dict.fromkeys(begun) if entry not in found]
+        found += [entry for entry in dict.fromkeys(begun) if entry not in found and entry[0][:-1] != beside]
     return found
 
 
@@ -607,15 +586,16 @@ def bodies_lifted(facts):
     return [entry for place, worth in bodies_computed(facts) for entry in bodies_begun(place, worth, facts, None, True)]
 
 
-def bodies_per_element(nodes, facts, also=()):
-    """The bodies that compute per element, and those they reach, each as in with_called: of the function that comes to each of
-    these nodes, whoever gives it, or the node itself where it is a body; and these also."""
+def bodies_per_element(nodes, facts, also=(), beside=None):
+    """The bodies that compute per element, and those they reach, each as (its place, the line of the call or of the name that
+    leads there, None for what stands there itself): of the function that comes to each of these nodes, whoever gives it, or
+    the node itself where it is a body; and these also. beside: see gpu_bodies."""
     found = list(also)
     for node in nodes:
         there = [worth for place, worth in bodies_computed(facts) if lies_in(node.path, place)]
         begun = [(*body, function[2]) for worth in there for function in functions_from(node.path, worth, facts) for body in bodies_of(function, facts)]
         found += begun or [(node.path, worth, None) for worth in there]
-    return [(place, line) for place, worth, line in bodies_reached(list(dict.fromkeys(found)), facts)]
+    return [(place, line) for place, worth, line in bodies_reached(list(dict.fromkeys(found)), facts, beside)]
 
 
 def calls_of(facts, wanted):

@@ -53,6 +53,43 @@ Eine Methode am Wert eines Texels nimmt die Instanz für dessen Typ, hier `Float
   (generate (rel 1.0) (fn [p] (or-else (hell (texel a p.px)) 0.0))))
 ```
 
+Die Funktion, die etwas anlegt, kann von woanders kommen, als Argument oder als das, was ein Aufruf zurückgibt. Ruft der GPU-Körper sie auf, steht der Fehler an diesem Aufruf ([[GPU-23]]); ist sie selbst der GPU-Körper, steht er in ihr:
+
+```fuga finding=E-GPU-04@3
+(defop je [(f (Fn [Float] Float))] -> Float
+  (let [ps (for-each [x (pool Float :capacity 2)]
+             (f x))] 1.0))
+(je (fn [x] (sum (append [x] [x]))))
+```
+
+```fuga finding=E-GPU-04@2 size=2x1
+(let [h (fn [f] (generate (rel 1.0) f))]
+  (h (fn [p] (sum [p.uv.x p.uv.y]))))
+```
+
+Was neben ihr einmal auf der CPU entsteht, ist kein Fehler, auch wenn es am `generate` steht:
+
+```fuga clean value=2x1[3.0;3.0] size=2x1
+(generate (rel 1.0) (let [xs (append [1.0] [2.0])
+                          k (sum xs)]
+  (fn [p] k)))
+```
+
+Ebenso ein `:default`, das etwas anlegt, wo der Aufruf im GPU-Körper dem Parameter etwas anderes gibt; der Aufruf, der ihm nichts gibt, rechnet es dort:
+
+```fuga clean value=2x1[1.0;1.0] size=2x1
+(defop stufe [:k (k Float :default (sum (append [1.0] [2.0])))] -> Float
+  (* k 2.0))
+(generate (rel 1.0) (fn [p] (stufe :k 0.5)))
+```
+
+```fuga finding=E-GPU-04@4 size=2x1
+(defop stufe [:k (k Float :default (sum (append [1.0] [2.0])))] -> Float
+  (* k 2.0))
+(generate (rel 1.0) (fn [p]
+  (+ (stufe) (stufe :k 0.5))))
+```
+
 ## Modell
 
 ```python

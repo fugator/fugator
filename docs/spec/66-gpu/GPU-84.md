@@ -168,14 +168,10 @@ def only_texels(typ, node, t):
 NO_TEXEL = 'ein Texel hat einen Texel-Typ, nicht '
 
 
-def texel_given(delegate, facts):
-    """The expression whose value a delegate gives, where the text shows its function: a fn, also behind names or as the
-    value of a let or a do, or the defop its bare name names (FN-05); else None."""
-    node, operators = behind_names(delegate, facts), {use.path: defop for use, defop in bare_operator_names(facts)}
-    while built_in(node, facts) in ('let', 'do'):
-        node = behind_names(node.items[-1], facts)
-    node = operators.get(node.path, node)
-    return node.items[-1] if is_call(node) and node.items[0].text in ('fn', 'defop') else None
+def texels_given(delegate, facts):
+    """The expressions whose values a delegate gives, one of each function that comes there, whoever gives it (functions_from)."""
+    return {place: node_at(facts, place) for around, worth in bodies_computed(facts) if lies_in(delegate.path, around)
+            for function in functions_from(delegate.path, worth, facts) for place, there in bodies_of(function, facts)[:1]}.values()
 
 
 def has_a_code(node, facts):
@@ -201,9 +197,9 @@ def lists_as_texels(facts):
         fn = final_type(node.items[2], t) if len(node.items) > 2 else ANY
         gives = fn.args[-1] if isinstance(fn, Con) and fn.name == 'Fn' else ANY
         if isinstance(gives, Con) and gives.name in ('String', 'List') and ('E-TYP-09', node.line) not in t.found:
-            given = texel_given(node.items[2], facts)
+            given = texels_given(node.items[2], facts)
             with place(facts):
-                if given is None or not has_a_code(given, facts):
+                if not given or not all(has_a_code(e, facts) for e in given):
                     found.setdefault(node.line, NO_TEXEL + show_type(gives))
     for line, text in sorted(found.items()):
         yield Finding('E-TYP-09', line, text)
