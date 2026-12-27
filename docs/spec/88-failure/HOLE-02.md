@@ -63,7 +63,7 @@ Hinter `:resize` steht `:nearest` oder `:reset` ([[RASTER-78]]), auch durch eine
 [(1, '_, erwartet: eine Größe mit zwei Achsen')]
 >>> unfinished_in(read('(OscIn o :port _ :out [(x Float :init 0.0)])\n(port o x)'))
 [(1, '_, erwartet: was das Modell nicht kennt')]
->>> unfinished_in(read('(DmxOut b :universe 0 :in [(_ Float :at 1)])'))
+>>> unfinished_in(read('(DmxOut b :universe 1 :in [(_ Float :at 1)])'))
 [(1, '_, erwartet: was das Modell nicht kennt')]
 ```
 
