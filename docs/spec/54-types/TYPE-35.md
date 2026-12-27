@@ -240,6 +240,31 @@ Was es für einen Typ hat, sagen erst alle Gebräuche des Namens zusammen ([[TYP
               (< p.x 1.0)))] (f _))
 ```
 
+Es genügt, dass die Gebräuche offen lassen, welcher Wert es ist. Mit 1 rechnet auch ein Vektor, und `length` nimmt mehrere; das Feld `x` hat trotzdem einen Typ, und passen zwei Gebräuche nicht dazu, steht es an beiden:
+
+```fuga finding=E-TYP-09@4 unfinished=1
+(let [p _
+      a (+ p 1)
+      b (sin p.x)]
+  (not p.x))
+```
+
+```fuga clean value=1.0 unfinished=1
+(let [p _
+      a (length p)
+      n 1
+      b (= n p.x)
+      c (sin p.x)]
+  n)
+```
+
+```fuga finding=E-TYP-09@3,E-TYP-09@4 unfinished=1
+(let [p _
+      a (= p.x 1.0)
+      b (not p.x)]
+  (not p.x))
+```
+
 Ein `Vec2` hat kein Feld `n`, und das steht an jedem Gebrauch:
 
 ```fuga finding=E-TYP-11@4,E-TYP-11@5 unfinished=1
@@ -336,6 +361,20 @@ Für das Feld eines Felds gilt dasselbe. Neben `(+ p.a.x 1)` ist `p.a.x` kein `B
   n)
 ```
 
+Gibt ein GPU-Körper dem Wert einen zweiten Namen, ist es noch derselbe Wert, und so ist es mit seinem Feld:
+
+```fuga finding=E-TYP-09@3 unfinished=1
+(let [p _
+      a (if p.x 1.0 2.0)]
+  (generate (vox 1 1 1) (fn [q] (let [w p] (+ w.x 1.0)))))
+```
+
+```fuga finding=E-TYP-09@3 unfinished=1
+(let [p _
+      a (if p.a.x 1.0 2.0)]
+  (generate (vox 1 1 1) (fn [q] (let [w p.a] (+ w.x 1.0)))))
+```
+
 Das Feld `x` von `p.a` ist aber nicht das von `p`:
 
 ```fuga clean value=_ unfinished=1
@@ -385,6 +424,37 @@ Eine Zahl hat kein Feld, ob sie ein `Int` ist oder ein `Float`, und eine Sammlun
   (+ p.x 1))
 ```
 
+Was mit seinem eigenen Feld einen Typ hat, ist auch nur eine Zahl, wenn das Feld eine ist:
+
+```fuga finding=E-TYP-11@2,E-TYP-11@3 unfinished=1
+(let [p _
+      b (if true p.x p)
+      c (= p.x 1.0)]
+  1)
+```
+
+Umgekehrt ist eine Zahl keine Sammlung, auch wo erst ein anderer Name sagt, dass es eine ist, und gleich, welcher Gebrauch zuerst steht:
+
+```fuga finding=E-TYP-07@4 unfinished=1
+(let [p _
+      n 1
+      a (if true p.x n)
+      b (first p.x)]
+  1)
+```
+
+```fuga finding=E-TYP-10@4 unfinished=1
+(let [p _
+      n 1
+      a (if true p n)
+      b (first p)]
+  1)
+```
+
+```fuga finding=E-TYP-07@1 unfinished=1
+(first! (lerp 1 _ 0.5))
+```
+
 Was ein `prev` in seine Zelle schreibt, hat den Typ des Startwerts ([[PREV-12]]), auch wenn der ein Name des Lochs ist oder ein Feld davon. Hier schreiben beide einen `Bool`, und `+` nimmt keinen:
 
 ```fuga finding=E-TYP-09@3 unfinished=1
@@ -397,6 +467,20 @@ Was ein `prev` in seine Zelle schreibt, hat den Typ des Startwerts ([[PREV-12]])
 (let [p _
       s (not (prev s p.x))]
   (+ p.x 1))
+```
+
+```fuga finding=E-TYP-09@3 unfinished=1
+(let [p _
+      s (not (prev p.x p.x))]
+  (+ p.x 1))
+```
+
+Sagt ein anderer Gebrauch, dass das Loch ein `Bool` ist, ist es auch die Zelle, und dann ist das `+` falsch, nicht das, was der `prev` schreibt:
+
+```fuga finding=E-TYP-09@2 unfinished=1
+(let [p _
+      s (+ (prev s p) 1)]
+  (not p))
 ```
 
 Neben einem `Vec2` ist `p.x` ein `Float`, und der Befund steht wie immer an dem, was der `prev` schreibt:
