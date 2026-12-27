@@ -3,6 +3,7 @@
 
 use super::{Context, Given, Role, Walk};
 use crate::lettering::{ALIGN, ANCHOR, Choice, DIGITS};
+use crate::part;
 
 /// The word behind which stands the name of a declaration, and no expression (LETTER-06).
 const FONT: &str = ":font";
@@ -101,7 +102,8 @@ impl Walk<'_, '_> {
         self.out.roles[node] = Role::Hud { picture, text };
     }
 
-    /// Takes the `:font` out of the options of a call, which reads a declaration there: it must be a `Font`.
+    /// Takes the `:font` out of the options of a call, which reads a declaration there: it must be a `Font`, or a hole
+    /// where nothing is wrong yet.
     pub(super) fn takes_the_font(&mut self, node: usize, options: &mut Vec<(usize, usize)>) {
         let is_it = |&(word, _): &(usize, usize)| self.leaf(word) == Some(FONT);
         let Some(place) = options.iter().position(is_it) else {
@@ -113,7 +115,9 @@ impl Walk<'_, '_> {
         let font = devices.iter().position(|of| of.name == source);
         let font = font.filter(|&of| devices[of].kind.name == "Font");
         self.out.fonts.insert(node, font);
-        if font.is_none() {
+        if self.is_a_hole(name) {
+            self.open_at(node, part::LIBRARY);
+        } else if font.is_none() {
             self.is_no_source(node, name, source);
         }
     }
