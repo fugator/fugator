@@ -5,7 +5,6 @@ use std::collections::{HashMap, HashSet};
 use super::Checker;
 use super::each::SidesOfPools;
 use super::types::{Name, Type};
-use crate::port::Owner;
 use crate::scope::{Declared, Kinds, Role, Scoped, Target};
 
 /// How deep and how large a type may be that the engine writes; a swap stops at a cell of another.
@@ -71,9 +70,10 @@ impl LiesThere {
 }
 
 impl Written {
-    /// Whether a hole leaves all of the type open.
-    pub(crate) fn is_unknown(&self) -> bool {
-        self.text == UNKNOWN || self.text == ANYTHING
+    /// Whether the checker took the type or a part of it as unknown.
+    pub(crate) fn holds_anything(&self) -> bool {
+        let mut words = self.text.split(['(', ')', ' ']);
+        words.any(|word| word == ANYTHING)
     }
 
     fn add(&mut self, word: &str) {
@@ -188,8 +188,6 @@ impl Checker<'_, '_> {
                 false => (node, of),
             }
         });
-        // Where a hole leaves the type of an output open, the start value of a reader says it (SWAP-11).
-        let starts = self.starts_at_the_ports();
         // The events that wait in a `states` (STATES-13).
         let waiting = self.scoped.roles.iter().filter_map(|role| match role {
             Role::States { events, .. } => *events,
@@ -205,7 +203,7 @@ impl Checker<'_, '_> {
             _ => None,
         });
         let waiting = waiting.chain(looked_at).map(|node| (node, self.typ(node)));
-        let others = others.chain(too).chain(waiting).chain(starts);
+        let others = others.chain(too).chain(waiting);
         let types: Vec<(usize, Type)> = names.chain(others).collect();
         let mut out = HashMap::<usize, Written>::new();
         for (node, of) in types {
@@ -302,17 +300,6 @@ impl Checker<'_, '_> {
             }
         }
         out
-    }
-
-    /// The type of the start value of each reader of an output of `main`, by the node that gives the output its type.
-    fn starts_at_the_ports(&self) -> Vec<(usize, Type)> {
-        let outside = &self.scoped.outside;
-        let read = outside.reads.iter().filter_map(|read| {
-            let output = &outside.outputs[read.output?];
-            let is_of_main = output.owner == Owner::Main;
-            output.first.filter(|_| is_of_main).zip(read.init)
-        });
-        read.map(|(node, start)| (node, self.typ(start))).collect()
     }
 
     fn write(&mut self, of: Type, deep: usize, out: &mut Written) -> Option<()> {

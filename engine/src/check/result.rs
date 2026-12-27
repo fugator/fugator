@@ -60,9 +60,10 @@ fn first(tree: &Tree<'_>, scoped: &Scoped) -> First {
     checker.finish();
     let counts = checker.what_counts();
     let outputs = checker.types_of_outputs();
+    let in_a_tick = checker.types_in_a_tick();
     let mut felt = checker.felt.clone();
     let open = checker.open_outputs.clone();
-    let mut checked = checker.checked(&outputs);
+    let mut checked = checker.checked(&in_a_tick);
     if in_bodies(scoped) {
         felt.insert(Fault::Blind);
     }
@@ -129,19 +130,14 @@ fn look(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Checked {
     if !merged && unseen.is_empty() {
         return first;
     }
-    let (second, given) = with_what_is_sent(tree, scoped, &unseen, merged, outputs);
+    let mut second = with_what_is_sent(tree, scoped, &unseen, merged, outputs, open);
     // An own sign is meant that no node of the tree names.
     let is_another = !second.meant().is_empty();
-    let mut second = second;
     second.finish();
     let others = second.what_counts();
-    // A tick needs the type of what a reader of `main` begins with, where nothing is sent.
-    let mut outputs = second.types_of_outputs();
-    for (of, known) in outputs.iter_mut().zip(given) {
-        *of = of.take().or(known);
-    }
+    let outputs = second.types_in_a_tick();
     let second = second.checked(&outputs);
-    if is_another || others.say_more_than(&counts) || second.typed.units != first.typed.units {
+    if is_another || others.say_more_than(&counts) {
         first.open.get_or_insert(SIGNATURES);
     }
     let findings = &mut first.findings;
@@ -163,14 +159,15 @@ fn look(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Checked {
 
 /// The program typed once more, now with the types of these outputs, that is of what `main` sends and a trigger fires, and
 /// of what a `merge` gives; and those types. What `main` sends may be what it reads at another port: so the types are asked
-/// until none changes.
+/// until none changes. The outputs of `main` that were open before are so again.
 fn with_what_is_sent<'t, 'a>(
     tree: &'t Tree<'a>,
     scoped: &'t Scoped,
     unseen: &BTreeSet<usize>,
     merged: bool,
     first: Vec<Option<Declared>>,
-) -> (Checker<'t, 'a>, Vec<Option<Declared>>) {
+    open: Option<Rc<HashSet<usize>>>,
+) -> Checker<'t, 'a> {
     let only = |mut outputs: Vec<Option<Declared>>| {
         for (k, of) in outputs.iter_mut().enumerate() {
             of.take_if(|_| !unseen.contains(&k));
@@ -183,13 +180,43 @@ fn with_what_is_sent<'t, 'a>(
             outputs: given.clone(),
             merged,
         };
-        let checker = Checker::typed(tree, scoped, Some(Rc::new(known)));
+        let known = Some(Rc::new(known));
+        let checker = Checker {
+            open_outputs: open.clone(),
+            ..Checker::new(tree, scoped, known, Types::new(), HashMap::new())
+        };
+        let checker = checker.rounds();
         let outputs = only(checker.types_of_outputs());
         if outputs == given {
-            return (checker, given);
+            return checker;
         }
         given = outputs;
     }
+}
+
+/// Whether a message of this type may wait at this output of `main` over a swap to this program: it fits what `main` sends
+/// there and its readers name, and with it the checker says of the program what it says without.
+pub(crate) fn takes_from_main(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    output: usize,
+    message: &Declared,
+) -> bool {
+    let look = |known: Option<Rc<Known>>| {
+        let mut checker = Checker::typed(tree, scoped, known);
+        checker.finish();
+        let counts = checker.what_counts();
+        (checker, counts)
+    };
+    let (mut first, before) = look(None);
+    let mut outputs = vec![None; scoped.outside.outputs.len()];
+    outputs[output] = Some(message.clone());
+    let known = Known {
+        outputs,
+        merged: false,
+    };
+    let (_, with_it) = look(Some(Rc::new(known)));
+    first.takes_what_is_sent(output, message) && !with_it.say_more_than(&before)
 }
 
 /// Whether an operator reads or saves a `Stored`, or reads a track with a Key that does.
@@ -239,6 +266,8 @@ struct Counts {
     instances: HashMap<usize, Vec<Declared>>,
     /// The forms that lack a branch for a case.
     lacking: BTreeMap<usize, Vec<usize>>,
+    /// Each `for-each` that gives a `Unit` (EFFECT-05).
+    units: HashSet<usize>,
 }
 
 impl Counts {
@@ -250,6 +279,7 @@ impl Counts {
             || self.found != before.found
             || self.there != before.there
             || self.lacking != before.lacking
+            || self.units != before.units
             || self.literals != before.literals
     }
 
@@ -312,6 +342,7 @@ impl Checker<'_, '_> {
             found: self.found.iter().copied().collect(),
             there: self.there.clone(),
             open: self.open,
+            units: self.each_of_units(),
             floats: self.floats(),
             literals: self
                 .literals
