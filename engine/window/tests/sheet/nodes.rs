@@ -62,6 +62,8 @@ fn a_new_node_lies_where_one_wants_it() {
             .iter()
             .all(|of| all.iter().any(|name| name == of))
     );
+    // As long as one types nothing they stand in the order of their topics, also `/`.
+    assert_eq!(all[..4], ["+", "-", "*", "/"]);
     desk.takes("fbm");
     let text = with(PROGRAM, "(cos 0.25)", "(cos 0.25)\n      fbm1 (fbm _)");
     assert_eq!(desk.text(), text);
@@ -164,6 +166,18 @@ fn the_list_closes() {
         "{}",
         desk.text()
     );
+}
+
+/// What one types stays where it is while the lines below it become fewer. At first the topic stands over the first line.
+#[test]
+fn the_list_stays_in_its_place() {
+    let mut desk = Desk::new("a list that stays", PROGRAM);
+    desk.table.clicks_twice(desk.ground());
+    let first = desk.offers()[0].clone();
+    let first = desk.table.sheet.offer_of(&first).expect("a line");
+    desk.types("fbm");
+    let line = desk.table.sheet.offer_of("fbm").expect("a line");
+    assert!((line.bottom() - first.top()).abs() < 1.0, "{line} {first}");
 }
 
 /// A node, its words and a picture of nothing have no list.

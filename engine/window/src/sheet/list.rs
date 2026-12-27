@@ -20,6 +20,9 @@ const WIDTH: f32 = 380.0;
 const HEIGHT: f32 = 300.0;
 const LINE: f32 = 20.0;
 
+/// How high the field above the lines is with what stands below them.
+const AROUND: f32 = 70.0;
+
 /// How large its letters are.
 const LETTERS: f32 = 13.0;
 
@@ -107,6 +110,9 @@ impl List {
                 Err(TryRecvError::Disconnected) => return Picked::Nothing(None),
             }
         }
+        // The field stays where it is when what one types leaves fewer lines.
+        let lowest = (place.bottom() - HEIGHT - AROUND).max(place.top());
+        let at = Pos2::new(at.x, at.y.min(lowest));
         let area = Area::new(Id::unique("the list of nodes")).order(Order::Foreground);
         let area = area.fixed_pos(at).constrain_to(place);
         let shown = area.show(ui.ctx(), |ui| {
@@ -249,6 +255,9 @@ impl List {
 fn found(offers: &[Offer], typed: &str) -> Vec<usize> {
     let typed = typed.to_lowercase();
     let typed = typed.trim();
+    if typed.is_empty() {
+        return (0..offers.len()).collect();
+    }
     let rank = |of: &Offer| {
         let name = of.name.to_lowercase();
         // Behind the prefix of a module stands the name that one looks for.
