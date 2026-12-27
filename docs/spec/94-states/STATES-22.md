@@ -55,10 +55,31 @@ Im `states` von `x` selbst ist `(state-time x)` ein Verweis auf einen Namen, den
 (let [z (states (A) ((A) (to (B) :when (> (state-time z) (seconds 1.0)))))] z)
 ```
 
+Auch ein Name, den die Sprache oder die Bibliothek gibt, ist keiner, den ein `let` bindet, und zwei Angaben sind nie ein Name:
+
+```fuga finding=E-AUTOMAT-01@1,E-AUTOMAT-01@2,E-AUTOMAT-01@3
+(let [a (state-time now)
+      b (state-time pi)
+      c (state-time 1 tick-dt)]
+  a)
+```
+
+```fuga finding=E-AUTOMAT-01@1 open=library
+(state-time 1 x)
+```
+
 Ein Name, den niemand bindet, ist wie überall einer, den das Modell nicht kennt ([[LET-08]]):
 
 ```fuga clean open=library
 (state-time x)
+```
+
+Ist das `states` falsch geschrieben, gilt es wie ein Loch ([[FIND-12]]), und nur das ist der Fehler:
+
+```fuga finding=E-FORM-03@2
+(defenum Z (A) (B))
+(let [z (states (A) ((A) (to (B) :affter 0.05)))]
+  (seconds (state-time z)))
 ```
 
 ## Modell
@@ -71,9 +92,11 @@ def behind_when(node, states):
 
 
 def still_states(node, facts):
-    """May a hole still become the states whose time this names: it is one, or a let binds this name to one (FIND-17)?"""
+    """May this still become the states whose time is meant: a hole (FIND-17) or a form that counts as one (FIND-12), here
+    or where a let binds this name?"""
     b = next((u.binding for u in facts.uses if u.path == node.path), None)
-    return is_blank(node) or b is not None and is_blank(let_value(b, facts))
+    said = [node, let_value(b, facts) if b is not None else None]
+    return any(x is not None and (is_blank(x) or unchecked(x, facts)) for x in said)
 
 
 @rule('STATES-22')
@@ -82,8 +105,8 @@ def time_of_no_state(facts):
     for node in facts.notes.get('forms', []):
         if node.items[0].text != 'state-time':
             continue
-        unknown = any(u.path == node.items[-1].path and u.binding is None for u in facts.uses)
+        unknown = any(u.path == node.items[-1].path and u.binding is None and not given(u.name) for u in facts.uses)
         if (not behind_when(node, next((s for s in around if lies_in(node.path, s.path)), None)) if len(node.items) == 1
-                else not unknown and (len(node.items) > 2 or named_states(node, facts) is None and not still_states(node.items[1], facts))):
+                else len(node.items) > 2 or not unknown and named_states(node, facts) is None and not still_states(node.items[1], facts)):
             yield Finding('E-AUTOMAT-01', node.line, f'{text_of(node)}: hier gibt es keinen Zustand, dessen Zeit gemeint sein kann')
 ```
