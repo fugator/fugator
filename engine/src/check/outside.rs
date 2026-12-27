@@ -3,13 +3,14 @@
 //! its head, and that of a Control its `:default` says; that of an output of `main` the checker of the model does not
 //! know where a reader reads it ([`super::result`]).
 
+use std::collections::HashSet;
+
 use super::timeline::OnTop;
-use super::types::{ANY, FLOAT, Left, Name, Type, Types, UNIT};
+use super::types::{ANY, FLOAT, INT, Left, Name, Type, Types, UNIT};
 use super::waiting::Later;
-use super::{Checker, Fault, MISFIT, SIGNATURES};
+use super::{Checker, MISFIT, SIGNATURES};
 use crate::device::{self, Shows};
 use crate::effect::Goal;
-use crate::part::FAULT;
 use crate::port::{Entry, How, Output, Owner, Read};
 use crate::scope::{Declared, Role};
 use crate::source::Control;
@@ -221,6 +222,13 @@ impl Checker<'_, '_> {
                     .entry(output)
                     .or_default()
                     .push((named, node));
+                if self.is_open_output(output) {
+                    self.at_end.push(Later::NamedInTheEnd {
+                        output,
+                        named,
+                        node,
+                    });
+                }
                 return true;
             }
             _ if of.is_double => return true,
@@ -278,13 +286,16 @@ impl Checker<'_, '_> {
 
     /// What a reader reads of `main`, a trigger or a pen, or of what does not exist: any type, or events of any.
     fn of_no_island(&mut self, read: &Read) -> Type {
-        let known = self.known.zip(read.output);
-        let of = known.and_then(|(known, output)| known.outputs[output].as_ref());
-        let is_to_come = |(_, output): (_, usize)| self.scoped.outside.outputs[output].may_come;
+        let known = self.known.clone().zip(read.output);
+        let of = known.as_ref();
+        let of = of.and_then(|(known, output)| known.outputs[*output].as_ref());
+        let is_to_come = |(_, output): &(_, usize)| self.scoped.outside.outputs[*output].may_come;
         let value = match of {
             Some(of) => self.declared(of),
             // What a hole may bring to `main` begins with what the reader says (PORT-43).
-            None if known.is_some_and(is_to_come) => read.init.map_or(ANY, |init| self.typ(init)),
+            None if known.as_ref().is_some_and(is_to_come) => {
+                read.init.map_or(ANY, |init| self.typ(init))
+            }
             None => ANY,
         };
         match read.seen {
@@ -325,6 +336,9 @@ impl Checker<'_, '_> {
                 };
                 self.type_of_a_port(declared, output.events, output.is_unread)
             }
+            Some((Owner::Main, _)) if read.output.is_some_and(|k| self.is_open_output(k)) => {
+                self.of_an_open_output(read)
+            }
             _ if is_to_come => return self.hole(read.node),
             _ => return self.of_no_island(read),
         };
@@ -350,6 +364,69 @@ impl Checker<'_, '_> {
         }
     }
 
+    fn is_open_output(&self, output: usize) -> bool {
+        let open = self.open_outputs.as_ref();
+        open.is_some_and(|open| open.contains(&output))
+    }
+
+    /// The type of an output of `main` that no send says alone: its readers say it too, and a cell that begins with one
+    /// has it as with a name (PREV-07).
+    fn of_an_open_output(&mut self, read: &Read) -> Type {
+        let fresh = self.types.var(self.line(read.node));
+        let output = read.output.expect("it is there");
+        let of = self.type_of_an_output(output, fresh);
+        // What waits there at a swap says it too.
+        let known = self.known.clone();
+        if let Some(given) = known.as_ref().and_then(|of| of.outputs[output].as_ref()) {
+            let given = self.declared(given);
+            self.types.unify(of, given);
+        }
+        self.like_names.push(read.node);
+        // Without a start value the reader has its finding (PORT-07).
+        if read.init.is_none() && !read.seen {
+            self.at_end.push(Later::GivenUp(of));
+        }
+        of
+    }
+
+    /// The outputs of `main` that somebody reads, where the sends leave the type of one of them open: it delivers what
+    /// `main` reads of an output, or a hole stands there.
+    pub(super) fn outputs_left_open(&mut self) -> Option<HashSet<usize>> {
+        if self.open_outputs.is_some() {
+            return None;
+        }
+        let outside = &self.scoped.outside;
+        let reads = outside.reads.iter().filter_map(|read| read.output);
+        let of_main = reads.filter(|&k| outside.outputs[k].owner == Owner::Main);
+        let read: HashSet<usize> = of_main.filter(|k| self.sent.contains_key(k)).collect();
+        let is_open = read.iter().any(|k| self.types.has_hole(self.sent[k]));
+        is_open.then_some(read)
+    }
+
+    /// Whether what is sent to this output of `main` may be of this type.
+    pub(super) fn takes_what_is_sent(&mut self, output: usize, of: &Declared) -> bool {
+        let of = self.declared(of);
+        let sent = self.sent.get(&output).copied();
+        sent.is_some_and(|sent| self.types.fits(of, sent))
+    }
+
+    /// The type of this output of `main`, the same for whoever sends to it or reads it (PORT-34): the one that comes first
+    /// in the round says it.
+    fn type_of_an_output(&mut self, output: usize, got: Type) -> Type {
+        if let Some(&of) = self.sent.get(&output) {
+            return of;
+        }
+        self.sent.insert(output, got);
+        for (named, node) in self.named_of_main.remove(&output).unwrap_or_default() {
+            self.soon(Later::Named {
+                of: got,
+                named,
+                node,
+            });
+        }
+        got
+    }
+
     /// The type of the Control of this output, any where two have its name, and none where nothing names it.
     fn type_of_the_control(&self, output: usize) -> Option<Type> {
         let controls = &self.scoped.outside.sources.controls;
@@ -373,25 +450,58 @@ impl Checker<'_, '_> {
     }
 
     /// `(merge a b)` gives any type, as what a reader reads of `main`: the model does not ask whether these are events
-    /// (box `signatures`). It says so once more with the type of the first one ([`Known::merged`]).
+    /// (box `signatures`). It says so once more with the type of the first one that it knows ([`Known::merged`]).
     pub(super) fn merge(&mut self, node: usize, args: &[usize]) -> Type {
         let args: Vec<Type> = args.iter().map(|&arg| self.typ(arg)).collect();
-        let first = args.first().copied();
+        let known = args.iter().find(|&&of| !self.types.has_any(of));
+        let says = known.or(args.first()).copied();
         self.soon(Later::Merged { args, node });
-        let knows = self.known.is_some_and(|known| known.merged);
-        first.filter(|_| knows).unwrap_or(ANY)
+        let knows = self.known.as_ref().is_some_and(|known| known.merged);
+        says.filter(|_| knows).unwrap_or(ANY)
     }
 
     /// Of arguments of two types only the signature of `merge` could say what it gives, which the model does not know.
-    /// A number without a point fits a `Float` there, and yet stays an `Int` in the model, so that some events are one
-    /// and some the other ([`FAULT`], #786); that shows once each of these numbers has its type.
     pub(super) fn merged(&mut self, args: &[Type], node: usize) {
+        let numbers = self.once_open_numbers();
+        let args: Vec<Type> = args
+            .iter()
+            .map(|&of| self.as_it_runs(of, &numbers))
+            .collect();
         let mut pairs = args.iter().flat_map(|&a| args.iter().map(move |&b| (a, b)));
         // Beyond the limit nothing is compared any more, and the engine stops for that.
         if pairs.any(|(a, b)| self.types.is_large() || !self.types.fits(a, b)) {
-            let is_fixed = self.known.is_some_and(|known| known.floats.is_some());
-            self.leave_open_at(node, if is_fixed { FAULT } else { SIGNATURES });
+            self.leave_open_at(node, SIGNATURES);
         }
+    }
+
+    /// What was once open of the types of the numbers without a point.
+    fn once_open_numbers(&self) -> HashSet<u32> {
+        let numbers = self.literals.iter();
+        let numbers = numbers.filter_map(|&(_, of)| self.types.last_open(of));
+        numbers.collect()
+    }
+
+    /// The type, but an `Int` where a hole may still make a `Float` of one of these numbers: a tick has an `Int` (NUM-08).
+    fn as_it_runs(&mut self, of: Type, numbers: &HashSet<u32>) -> Type {
+        if self.types.is_too_deep(of) {
+            return of;
+        }
+        let Some(name) = self.types.name(of).filter(|&name| name != Name::Any) else {
+            let is_one = self
+                .types
+                .last_open(of)
+                .is_some_and(|v| numbers.contains(&v));
+            return if is_one { INT } else { of };
+        };
+        let parts = self.types.args(of).to_vec();
+        if parts.is_empty() {
+            return of;
+        }
+        let parts: Vec<Type> = parts
+            .into_iter()
+            .map(|part| self.as_it_runs(part, numbers))
+            .collect();
+        self.types.made(name, &parts)
     }
 
     /// `(send value -> q)` is a `Unit` (EFFECT-19). Its value has the type of the port at an own output of
@@ -401,21 +511,7 @@ impl Checker<'_, '_> {
         let got = self.typ(value);
         match goal {
             Goal::Main(output) => {
-                let want = match self.sent.get(&output) {
-                    Some(&want) => want,
-                    None => {
-                        self.sent.insert(output, got);
-                        for (named, node) in self.named_of_main.remove(&output).unwrap_or_default()
-                        {
-                            self.soon(Later::Named {
-                                of: got,
-                                named,
-                                node,
-                            });
-                        }
-                        got
-                    }
-                };
+                let want = self.type_of_an_output(output, got);
                 self.expect(want, got, value, MISFIT);
             }
             Goal::Own(output) => {
@@ -476,15 +572,19 @@ impl Checker<'_, '_> {
         UNIT
     }
 
-    /// `(stored x)` has the type of the `Stored`.
+    /// `(stored x)` has the type of the `Stored`: any where two have its name, for nothing says which is meant (TYPE-36).
     pub(super) fn of_a_stored(&mut self, of: Option<usize>) -> Type {
         let Some(of) = of else {
             return ANY;
         };
+        let all = &self.scoped.outside.stored.all;
+        let named = all.iter().filter(|other| other.name == all[of].name);
+        if named.count() > 1 {
+            return ANY;
+        }
         match self.stored.get(of) {
             Some(&known) => known,
             // In the body of an operator, which comes before the declarations.
-            None if self.fault == Some(Fault::Blind) => ANY,
             None => self.type_of_a_stored(of),
         }
     }
@@ -503,16 +603,26 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// The type of the start value of a reader, where it shows.
-    pub(super) fn type_of_a_start(&self, init: usize) -> Option<Declared> {
-        self.types.written(self.of[init]?)
-    }
-
-    /// Whether nobody knows what `main` sends to this output, as it hangs on a hole (TYPE-07).
-    pub(super) fn sends_a_hole(&self, output: usize) -> bool {
-        self.sent
-            .get(&output)
-            .is_some_and(|&of| self.types.is_any(of))
+    /// For each output the type of its values as a tick needs it: where a hole leaves open what is sent to one of `main`,
+    /// a number without a point is an `Int` and else a reader begins with a value of that type.
+    pub(super) fn types_in_a_tick(&mut self) -> Vec<Option<Declared>> {
+        let outside = &self.scoped.outside;
+        let numbers = self.once_open_numbers();
+        let mut types = self.types_of_outputs();
+        for (k, of) in types.iter_mut().enumerate() {
+            if of.is_some() || outside.outputs[k].owner != Owner::Main {
+                continue;
+            }
+            let reads = outside.reads.iter().filter(|read| read.output == Some(k));
+            let starts = reads.filter_map(|read| self.of[read.init?]);
+            let mut may_be: Vec<Type> = self.sent.get(&k).copied().into_iter().collect();
+            may_be.extend(starts);
+            *of = may_be.into_iter().find_map(|of| {
+                let of = self.as_it_runs(of, &numbers);
+                self.types.written(of)
+            });
+        }
+        types
     }
 
     /// For each output the type of its values, where a signature can name it.

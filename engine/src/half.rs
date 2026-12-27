@@ -6,15 +6,22 @@ use crate::library::Vector;
 
 /// `x` rounded to the nearest number of binary16, at a tie to the one with an even last digit; infinity where that
 /// would be beyond the largest.
+///
+/// A sum in binary32 rounds in just this way at its own last digit. So the size goes into one whose last digit has the
+/// place of the last of eleven digits of `x`, or that of the smallest number of binary16, and comes out of it again.
+/// `round_ties_even` says the same, but is a call for each number on processors that have no instruction for it.
 pub(crate) fn half(x: f32) -> f32 {
-    // The place of the last of eleven digits, or that of the smallest number of binary16.
-    let last = ((x.to_bits() >> 23 & 0xff) as i32 - 127).max(-14) - 10;
-    let part = f32::from_bits(((127 + last) as u32) << 23);
-    let rounded = (x / part).round_ties_even() * part;
-    match rounded.abs() > LARGEST {
-        true => f32::INFINITY.copysign(x),
-        false => rounded,
-    }
+    let bits = x.to_bits();
+    let (sign, size) = (bits & 0x8000_0000, bits & 0x7fff_ffff);
+    let power = (size & 0x7f80_0000).max(113 << 23);
+    // 2^13 times as large, and binary32 has thirteen digits more.
+    let large = f32::from_bits(power + (13 << 23));
+    let size = f32::from_bits(size);
+    let rounded = match size >= BEYOND {
+        true => f32::INFINITY,
+        false => size + large - large,
+    };
+    f32::from_bits(rounded.to_bits() | sign)
 }
 
 /// The sixteen bits of the number of binary16 that is nearest to `x`, at a tie of the one with an even last digit, and of
@@ -41,6 +48,9 @@ pub(crate) fn from_bits(bits: u16) -> f32 {
 
 /// The largest number of binary16.
 const LARGEST: f32 = 65504.0;
+
+/// From here on the nearest one would be beyond it.
+const BEYOND: f32 = 65520.0;
 
 /// Values as a raster holds them, and a value on the GPU is: each channel of a colour, also of one in a record,
 /// in binary16. A lane that does not compute has 0.0 there.
@@ -105,9 +115,13 @@ mod tests {
     /// has is nearer; it stays as it is when rounded again, and the sign stays too. Beyond them it is infinity (NUM-22).
     #[test]
     fn a_number_becomes_the_nearest_of_binary16() {
-        let bits = (0..0x7f80_0000u32)
-            .step_by(40_503)
-            .chain([0, 1, 0x477f_e000, 0x477f_efff]);
+        let bits = (0..0x7f80_0000u32).step_by(40_503).chain([
+            0,
+            1,
+            0x477f_e000,
+            0x477f_efff,
+            0x477f_f000,
+        ]);
         for x in bits.map(f32::from_bits) {
             let given = half(x);
             assert_eq!(given.is_infinite(), x >= 65520.0);

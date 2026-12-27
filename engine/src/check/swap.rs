@@ -3,8 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use super::Checker;
+use super::each::SidesOfPools;
 use super::types::{Name, Type};
-use crate::port::Owner;
 use crate::scope::{Declared, Kinds, Role, Scoped, Target};
 
 /// How deep and how large a type may be that the engine writes; a swap stops at a cell of another.
@@ -44,31 +44,19 @@ pub(crate) struct LiesThere {
     pub(crate) pools: HashSet<usize>,
     /// Every pool that the program makes lies there.
     pub(crate) all_pools: bool,
-    /// The forms and expressions of which it is not told: a type variable may stand for such a value, or the text does
-    /// not show which pool it is.
+    /// The program makes pools there and on the CPU.
+    pub(crate) on_both_sides: bool,
+    /// The forms and expressions whose type is a type variable, with its number: what the call puts there says it.
+    pub(crate) varied: HashMap<usize, usize>,
+    /// The forms and expressions that give a pool of which the text here does not show where it lies.
     pub(crate) open: HashSet<usize>,
 }
 
-impl LiesThere {
-    /// What another look at the program tells otherwise is not told.
-    pub(super) fn agreeing_with(mut self, other: LiesThere) -> LiesThere {
-        let sets = [
-            (&mut self.rasters, other.rasters),
-            (&mut self.pools, other.pools),
-        ];
-        for (own, others) in sets {
-            self.open.extend(own.symmetric_difference(&others));
-            own.retain(|node| others.contains(node));
-        }
-        self.open.extend(other.open);
-        self
-    }
-}
-
 impl Written {
-    /// Whether a hole leaves all of the type open.
-    pub(crate) fn is_unknown(&self) -> bool {
-        self.text == UNKNOWN || self.text == ANYTHING
+    /// Whether the checker took the type or a part of it as unknown.
+    pub(crate) fn holds_anything(&self) -> bool {
+        let mut words = self.text.split(['(', ')', ' ']);
+        words.any(|word| word == ANYTHING)
     }
 
     fn add(&mut self, word: &str) {
@@ -184,15 +172,22 @@ impl Checker<'_, '_> {
                 false => (node, of),
             }
         });
-        // Where a hole leaves the type of an output open, the start value of a reader says it (SWAP-11).
-        let starts = self.starts_at_the_ports();
         // The events that wait in a `states` (STATES-13).
         let waiting = self.scoped.roles.iter().filter_map(|role| match role {
             Role::States { events, .. } => *events,
             _ => None,
         });
-        let waiting = waiting.map(|node| (node, self.typ(node)));
-        let others = others.chain(too).chain(waiting).chain(starts);
+        // What a `readback` looks back at, where that is no name (SWAP-58).
+        let looked_at = self.scoped.roles.iter().filter_map(|role| match *role {
+            Role::Prev {
+                target: Target::Expression(node),
+                delay: Some(_),
+                ..
+            } => Some(node),
+            _ => None,
+        });
+        let waiting = waiting.chain(looked_at).map(|node| (node, self.typ(node)));
+        let others = others.chain(too).chain(waiting);
         let types: Vec<(usize, Type)> = names.chain(others).collect();
         let mut out = HashMap::<usize, Written>::new();
         for (node, of) in types {
@@ -213,9 +208,10 @@ impl Checker<'_, '_> {
         if self.kinds.is_empty() {
             self.find_kinds();
         }
-        let of_all = self.side_of_all_pools();
+        let (sides, of_all) = (self.sides_of_pools(), self.side_of_all_pools());
         let mut out = LiesThere {
             all_pools: of_all == Some(Kinds::GPU_POOL),
+            on_both_sides: of_all.is_none() && self.makes_a_pool(),
             ..LiesThere::default()
         };
         for (node, role) in self.scoped.roles.iter().enumerate() {
@@ -230,37 +226,38 @@ impl Checker<'_, '_> {
             }
             let is_a_form = matches!(role, Role::Prev { .. } | Role::EveryWhen { .. });
             if is_a_form || role.cells() > 0 {
-                self.place(node, self.typ(node), of_all, &mut out);
+                self.place(node, self.typ(node), &sides, &mut out);
             }
         }
         for (binding, own) in self.scoped.bindings.iter().zip(&self.own) {
             if let Some(own) = own {
-                self.place(binding.expression, *own, of_all, &mut out);
+                self.place(binding.expression, *own, &sides, &mut out);
             }
         }
         out
     }
 
     /// Notes where the value of this type lies that this node gives.
-    fn place(&self, node: usize, of: Type, of_all: Option<Kinds>, out: &mut LiesThere) {
+    fn place(&self, node: usize, of: Type, sides: &SidesOfPools, out: &mut LiesThere) {
         match self.types.name(of) {
             Some(Name::Raster(_)) => {
                 out.rasters.insert(node);
             }
-            Some(Name::Pool) => match self.kinds[node].only() {
-                Some(Kinds::GPU_POOL) => {
+            Some(Name::Pool) => match sides.at(node) {
+                Kinds::GPU_POOL => {
                     out.pools.insert(node);
                 }
-                // Where only the other pools of the program say it, the model asks the text alone.
-                None if self.side_of(node, of_all) != Some(Kinds::POOL) => {
+                Kinds::POOL => {}
+                // The text does not say it, and the pools of the program lie apart, or a hole says it of one.
+                _ => {
                     out.open.insert(node);
                 }
-                _ => {}
             },
-            _ if matches!(self.types.written(of), Some(Declared::Variable(_))) => {
-                out.open.insert(node);
+            _ => {
+                if let Some(Declared::Variable(variable)) = self.types.written(of) {
+                    out.varied.insert(node, variable);
+                }
             }
-            _ => {}
         }
     }
 
@@ -277,6 +274,7 @@ impl Checker<'_, '_> {
         for (node, role) in self.scoped.roles.iter().enumerate() {
             if let Role::Prev {
                 target: Target::Name(used),
+                delay: None,
                 ..
             } = role
             {
@@ -287,17 +285,6 @@ impl Checker<'_, '_> {
             }
         }
         out
-    }
-
-    /// The type of the start value of each reader of an output of `main`, by the node that gives the output its type.
-    fn starts_at_the_ports(&self) -> Vec<(usize, Type)> {
-        let outside = &self.scoped.outside;
-        let read = outside.reads.iter().filter_map(|read| {
-            let output = &outside.outputs[read.output?];
-            let is_of_main = output.owner == Owner::Main;
-            output.first.filter(|_| is_of_main).zip(read.init)
-        });
-        read.map(|(node, start)| (node, self.typ(start))).collect()
     }
 
     fn write(&mut self, of: Type, deep: usize, out: &mut Written) -> Option<()> {

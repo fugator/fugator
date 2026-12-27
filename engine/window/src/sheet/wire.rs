@@ -5,9 +5,10 @@ use std::ops::Range;
 use egui::text::{CCursor, CCursorRange};
 use egui::{FontId, Id, Key, Pos2, Rect, Response, Stroke, StrokeKind, TextEdit, Ui, Vec2};
 use fugator::graph::look::{CHOSEN, Colour, THICK, WRONG};
-use fugator::graph::{End, Graph, Loose, Point, rename};
+use fugator::graph::offers::Spot;
+use fugator::graph::{End, Graph, Loose, rename};
 
-use super::{Brush, Drawn, colour, on_the_sheet};
+use super::{Brush, Drawn, colour, on_the_sheet, point};
 
 /// How near to a pin one takes it, in points of the window, and how near at least and at most, on the sheet.
 const REACH: f32 = 8.0;
@@ -33,7 +34,7 @@ pub(super) fn reach(scale: f32) -> f64 {
 pub(super) struct Drags {
     pub loose: Loose,
     /// Where on the sheet the hand is.
-    at: Pos2,
+    pub at: Pos2,
     /// The wire there is once one lets it go here; none where it goes in nowhere.
     goes: Option<(End, End)>,
     /// The hand has left the area of the graph, where nobody sees what lies there.
@@ -132,6 +133,14 @@ impl Drags {
             (Some(off), Some((_, to))) => (off != to).then_some(Done::Moved(off, to)),
             (Some(off), None) => Some(Done::Off(off)),
         }
+    }
+
+    /// Where a new node goes that one takes for a new wire, where the hand is over free ground.
+    pub fn spot(&self, drawn: &Drawn) -> Option<Spot> {
+        let seen = &drawn.layout.seen;
+        let is_new = self.loose.off.is_none() && !self.is_outside;
+        let spot = || drawn.graph.spot_for(seen, self.loose.at, point(self.at));
+        is_new.then(spot)?
     }
 
     pub(super) fn draws(&self, drawn: &Drawn, brush: &Brush) {
@@ -267,12 +276,5 @@ impl Naming {
         }
         let name = name.to_string();
         Typed::Name { name, is_entered }
-    }
-}
-
-fn point(at: Pos2) -> Point {
-    Point {
-        x: at.x.into(),
-        y: at.y.into(),
     }
 }

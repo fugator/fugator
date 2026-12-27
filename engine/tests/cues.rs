@@ -3,9 +3,10 @@
 
 use std::ops::ControlFlow;
 use std::sync::Arc;
+use std::sync::mpsc::channel;
 use std::time::Duration;
 
-use fugator::command::{Rehearsal, Taken, in_short, rehearse};
+use fugator::command::{Performance, Rehearsal, Taken, Told, in_short, perform, rehearse};
 use fugator::media::{Does, Played, SECOND};
 use fugator::medium::{Inside, Medium};
 use fugator::picture::Picture;
@@ -14,7 +15,7 @@ use fugator::play::{
 };
 use fugator::project::{File, Project};
 use fugator::shown::shown_value;
-use fugator::{Finding, Outcome, Program, Recording, Size, Tick, Value, run};
+use fugator::{Finding, Outcome, Place, Program, Recording, Size, Tick, Value, run};
 
 /// Two lists over the same Controls, with blends, an enum, an island that hears of cues, and keys.
 const SHOW: &str = "\
@@ -87,6 +88,8 @@ struct Stage<'l> {
     sounds: Vec<(String, Played)>,
     /// In which tick of `show` each other version came, or why it did not.
     changed: Vec<(u64, Result<(), String>)>,
+    /// What gave a cue, a control of the desk or a `Send` nothing it could use, each with its line.
+    dropped: Vec<(String, u32)>,
 }
 
 impl Host for Stage<'_> {
@@ -135,6 +138,12 @@ impl Host for Stage<'_> {
 
     fn sends(&mut self, sent: Vec<Sent>) {
         self.sent.extend(sent);
+    }
+
+    fn drops(&mut self, expressions: Vec<Place>) {
+        let told = expressions.into_iter();
+        self.dropped
+            .extend(told.map(|of| (of.word.unwrap_or_default(), of.line)));
     }
 
     fn sounds(&mut self, output: &str, tick: Played) {
@@ -814,4 +823,152 @@ fn a_control_of_the_desk_goes_from_bound_to_bound() {
         let by_hand = of(&format!("w {by_hand}"));
         assert_eq!(of(&format!("Desk (midi-cc 1) {turned}")), by_hand);
     }
+}
+
+/// What gives a Control no value it could take: two fail, and two are not finite.
+const NOTHING: &[&str] = &[
+    "(at! [0.5] 4)",
+    "(raise \"none\")",
+    "(/ 1.0 0.0)",
+    "(/ 0.0 0.0)",
+];
+
+/// Where the value for a fader has none, or one that is not finite, nothing happens at this fader and everything else as
+/// if it did not stand there (CUE-62); each one is told with its line when a `Go` asks for it (CUE-65).
+#[test]
+fn a_value_that_fails_moves_its_own_fader_not() {
+    let lines = [(1, "(Go M)"), (9, "(Go M)"), (30, "(Go M)")];
+    let list = |set: &str| {
+        of_two(&format!(
+            "(Cues M (Cue 1 :set {{w 0.75 v 1.0}} :fade 0.05)\n (Cue 2 :set {{{set}w 0.5}} :fade 0.1)\n (Cue 3 :set {{v 0.5}}))"
+        ))
+    };
+    let without = played(&list(""), &lines, None, 24);
+    assert_eq!(without.dropped, []);
+    for broken in NOTHING {
+        let stage = played(&list(&format!("v {broken} ")), &lines, None, 24);
+        assert_eq!(stage.ticks, without.ticks, "{broken}");
+        assert_eq!(stage.desk, without.desk, "{broken}");
+        assert_eq!(stage.dropped, [(broken.to_string(), 4)]);
+    }
+}
+
+/// A time behind `:fade` that has no value, or one that is not finite, is as if it did not stand there (CUE-63), and is
+/// told (CUE-65).
+#[test]
+fn a_time_that_fails_is_none() {
+    let list = |fade: &str| of_one(&format!("(Cues M\n (Cue 1 :set {{w 0.75}} {fade}))"));
+    let without = played(&list(""), &[(3, "(Go M)")], None, 12);
+    for broken in ["(at! [0.5] 4)", "(raise \"none\")", "(/ 1.0 0.0)"] {
+        let stage = played(
+            &list(&format!(":fade {broken}")),
+            &[(3, "(Go M)")],
+            None,
+            12,
+        );
+        assert_eq!(stage.ticks, without.ticks, "{broken}");
+        assert_eq!(stage.dropped, [(broken.to_string(), 3)]);
+    }
+}
+
+/// A `Send` whose value fails sends nothing, and the others beside it do (CUE-64); it is told when its time comes
+/// (CUE-65).
+#[test]
+fn a_send_without_a_value_sends_nothing() {
+    let show = |of: &str| {
+        format!(
+            "(OscOut hall :address \"127.0.0.1\" :port 9000)
+(Cues M (Cue 1 :fade 0.05
+ :do [{of}(Send hall (osc \"/light\" 0.5))]
+ :then [{of}(Send hall (osc \"/dark\"))]))
+0"
+        )
+    };
+    let lines = [(3, "(Go M)")];
+    let without = played(&show(""), &lines, None, 8);
+    let broken = "(at! [(osc \"/no\")] 4)";
+    let stage = played(&show(&format!("(Send hall {broken}) ")), &lines, None, 8);
+    assert!(stage.sent.len() == 2 && stage.sent == without.sent);
+    let told = [(broken.to_string(), 3), (broken.to_string(), 4)];
+    assert_eq!(stage.dropped, told);
+}
+
+/// A version that heals the value of the active cue moves its fader as a `Go` does that says so, and one that breaks it
+/// moves nothing (CUE-52, CUE-62).
+#[test]
+fn a_version_heals_a_value_that_failed() {
+    let list = |set: &str| format!("(Cues M :update-fade 0.1 (Cue 1 :set {{w 0.5 {set}}}))");
+    let (whole, without) = (list("v 0.75"), list(""));
+    for broken in NOTHING {
+        let broken = list(&format!("v {broken}"));
+        let healed = over_a_swap([&broken, &whole], &[(1, "(Go M)")], 6);
+        let set = over_a_swap([&without, &whole], &[(1, "(Go M)")], 6);
+        assert_eq!(healed, set, "{broken}");
+        let (ticks, _) = over_a_swap([&whole, &broken], &[(1, "(Go M)")], 6);
+        let (stands, _) = over_a_swap([&whole, &whole], &[(1, "(Go M)")], 6);
+        assert_eq!(ticks, stands, "{broken}");
+    }
+}
+
+/// A control that turns goes from bound to bound: where one of them has no value, the fader stays and that bound is told
+/// (CUE-62, CUE-65), and a version that heals it finds the fader where it was.
+#[test]
+fn a_control_without_a_bound_moves_nothing() {
+    let show = |range: &str| {
+        format!(
+            "(Control w :default 0.25\n :range {range})
+(Bindings Desk (Bind (midi-cc 1) w))\n(control w)"
+        )
+    };
+    let whole = show("[0.0 1.0]");
+    let turns = [(7, "Desk (midi-cc 1) 1.0")];
+    let without = played(&whole, &[], None, 12);
+    for broken in ["(at! [0.0] 4)", "(raise \"none\")"] {
+        for range in [format!("[{broken} 1.0]"), format!("[0.0 {broken}]")] {
+            let healed = Some((12, whole.clone()));
+            let stage = played(&show(&range), &turns, healed, 12);
+            assert_eq!(stage.ticks, without.ticks, "{range}");
+            assert_eq!(stage.dropped, [(broken.to_string(), 2)], "{range}");
+        }
+    }
+    let stage = played(&whole, &turns, None, 12);
+    assert_ne!(stage.ticks, without.ticks);
+}
+
+/// Whoever performs a program tells it too, each with the file and the line in it where it stands (CUE-65).
+#[test]
+fn a_performance_tells_what_gave_nothing() {
+    let file = |name: &str, text: &str| File {
+        name: name.to_string(),
+        text: text.to_string(),
+    };
+    let main = "(use looks)\n(Cues M (Cue 1 :set {w (half)} :fade (raise \"{none}\")))
+(Control w :default 0.0)\n(control w)";
+    let looks = "(module looks)\n(defop half [] -> Float (at! [0.5] 4))";
+    let project = Project::new(file("a.fuga", main), vec![file("looks.fuga", looks)]).unwrap();
+    let (send, lines) = channel();
+    send.send(Ok("(Go M)".to_string())).unwrap();
+    let performance = Performance {
+        size: Size::Unknown,
+        ticks: Some(6),
+        lines: &lines,
+        writes: false,
+        changes: None,
+    };
+    let mut dropped = Vec::new();
+    let mut hear = |of: Told| {
+        if let Told::Dropped {
+            expression,
+            file,
+            line,
+        } = of
+        {
+            dropped.push((expression, file, line));
+        }
+        Ok(())
+    };
+    perform(&project, &performance, None, in_short, None, &mut hear).unwrap();
+    let at = |of: &str| (of.to_string(), "a.fuga".to_string(), 2);
+    dropped.sort();
+    assert_eq!(dropped, [at("(half)"), at("(raise \"{none}\")")]);
 }

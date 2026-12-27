@@ -122,8 +122,9 @@ impl Fader {
             Value::Bool(_) => value.parse().ok().map(Value::Bool),
             _ => {
                 let mut choices = self.control.choices.iter();
-                let said = choices.find(|of| of.text == value)?;
-                Some(said.value.clone())
+                // Where a cue has moved it the engine says the value, and not how a line names that.
+                let said = choices.find(|of| of.text == value || shown_value(&of.value) == value);
+                Some(said?.value.clone())
             }
         }
     }
@@ -387,6 +388,9 @@ impl Desk {
                 message,
                 reason,
             } => self.refused = Some(format!("missed   {device} {message}: {reason}")),
+            Told::Dropped {
+                expression, line, ..
+            } => self.refused = Some(format!("dropped  line {line}: {expression}")),
             // The ticks come another way, and what a device delivers the program shows.
             Told::Begins | Told::Tick { .. } | Told::Heard { .. } => {}
         }

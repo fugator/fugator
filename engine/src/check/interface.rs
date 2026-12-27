@@ -4,7 +4,7 @@
 use super::types::{ANY, FLOAT, ID, INT, Left, Name, STRING, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Met};
-use crate::part::{FAULT, LIBRARY};
+use crate::part::LIBRARY;
 use crate::scope::{Common, Declared, Dimensions};
 use std::rc::Rc;
 
@@ -129,33 +129,6 @@ impl Checker<'_, '_> {
                 true
             }
             _ => false,
-        }
-    }
-
-    /// What a part of a pair is that was not known when `hash`, `random` or an `Id` asked whether the pair has
-    /// `Hash` (DATA-07). The model asks only once and takes such a part for one that has it; it has a fault where
-    /// that is not so.
-    pub(super) fn parts_of_a_mix(&mut self, of: Type) {
-        let hash = self.scoped.common(Common::Hash);
-        let mut todo = vec![of];
-        while let Some(of) = todo.pop() {
-            self.types.visited += 1;
-            if self.types.is_large() {
-                return;
-            }
-            let has_it = match self.types.name(of) {
-                Some(Name::Pair) => {
-                    todo.extend(self.types.args(of));
-                    continue;
-                }
-                Some(Name::Rigid(variable)) => {
-                    self.scoped.variables[variable].needs.contains(&hash)
-                }
-                _ => self.has_inside(Common::Hash, of),
-            };
-            if !has_it {
-                self.unstated.get_or_insert(FAULT);
-            }
         }
     }
 

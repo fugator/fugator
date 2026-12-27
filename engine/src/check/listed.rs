@@ -8,12 +8,12 @@
 use std::collections::{BTreeMap, HashMap};
 
 use super::matching::MOST_LOOKED_AT;
-use super::result::in_bodies;
 use super::types::{Name, Type, Types};
 use super::{Checker, Fault, LARGE_TYPES};
 use crate::leaf::{self, Kind};
 use crate::module::without_a_number;
 use crate::part::FAULT;
+use crate::port::Owner;
 use crate::read::Tree;
 use crate::scope::{Declared, Role, Scoped};
 use crate::unfinished::{Expected, Lacking, Unfinished, Written};
@@ -40,11 +40,21 @@ pub(crate) fn unfinished(
     tree: &Tree<'_>,
     scoped: &Scoped,
 ) -> Result<Vec<Unfinished>, &'static str> {
+    let reads_main = scoped.outside.reads.iter().any(|read| {
+        let of = read.output.map(|of| scoped.outside.outputs[of].owner);
+        of == Some(Owner::Main)
+    });
     let look = |fault: Option<Fault>| {
-        let checker = Checker {
-            listed: Some(Listed::default()),
+        let anew = || Checker {
             fault,
             ..Checker::new(tree, scoped, None, Types::new(), HashMap::new())
+        };
+        // The outputs of `main` whose type the sends leave open to the findings are so here, too.
+        let before = reads_main.then(|| anew().rounds());
+        let checker = Checker {
+            listed: Some(Listed::default()),
+            open_outputs: before.and_then(|of| of.open_outputs),
+            ..anew()
         };
         let mut checker = checker.rounds();
         let listed = checker.listed.take().unwrap_or_default();
@@ -65,11 +75,7 @@ pub(crate) fn unfinished(
         .chain(fields)
         .collect();
     // Where a fault of the model makes a difference to what a place expects, the engine does not say it.
-    let mut felt = checker.felt.clone();
-    if in_bodies(scoped) {
-        felt.insert(Fault::Blind);
-    }
-    for fault in felt {
+    for fault in checker.felt.clone() {
         let (other, others) = look(Some(fault));
         if other.types.is_large() || others.cases != listed.cases {
             return Err(FAULT);
@@ -99,6 +105,23 @@ pub(crate) fn unfinished(
         });
     }
     Ok(found)
+}
+
+/// What the checker knows of these expressions: of a hole what its place expects, of any other its type.
+pub(crate) fn expected_at(tree: &Tree<'_>, scoped: &Scoped, nodes: &[usize]) -> Vec<Expected> {
+    let checker = Checker {
+        listed: Some(Listed::default()),
+        ..Checker::new(tree, scoped, None, Types::new(), HashMap::new())
+    };
+    let mut checker = checker.rounds();
+    let holes = checker.listed.take().unwrap_or_default().holes;
+    let is_large = checker.types.is_large();
+    let at = |&node: &usize| match checker.missing_at(node, &holes) {
+        _ if is_large => Expected::Unsaid(LARGE_TYPES.to_string()),
+        Lacking::Expression(of) if scoped.blanks.contains(&node) => of,
+        _ => checker.expected(checker.typ(node)),
+    };
+    nodes.iter().map(at).collect()
 }
 
 impl Checker<'_, '_> {

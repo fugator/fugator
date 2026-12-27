@@ -179,9 +179,15 @@ pub(super) enum Later<'a> {
         node: usize,
         call: usize,
     },
-    /// The parts of a pair that is mixed, or a part of an `Id`, of which some were not known then.
-    PartsOfAMix {
+    /// The type of a `states` holds a function: each of these states brings it, or that shows later.
+    HeldInStates {
         of: Type,
+        states: Vec<usize>,
+    },
+    /// The same check again, once something says what one of these open types is.
+    Again {
+        open: Vec<u32>,
+        asks: Box<Later<'a>>,
     },
     /// The value is an argument of `str` or `format`, which gives its text (TEXT-07).
     Shown {
@@ -355,6 +361,12 @@ pub(super) enum Later<'a> {
     /// The type of what `main` sends is the one that an input names which reads it (PORT-42).
     Named {
         of: Type,
+        named: Type,
+        node: usize,
+    },
+    /// The same in the end, where neither a send nor a reader has said that type.
+    NamedInTheEnd {
+        output: usize,
         named: Type,
         node: usize,
     },
@@ -602,7 +614,7 @@ impl<'a> Checker<'_, 'a> {
                     false => self.open_shapes(&[*want, *either]),
                 }
             }
-            Later::Held { got, .. } => {
+            Later::Held { got, .. } | Later::HeldInStates { of: got, .. } => {
                 match self.types.is_open(*got) || !self.types.has_function(*got) {
                     true => self.types.open(*got),
                     false => Vec::new(),
@@ -611,11 +623,18 @@ impl<'a> Checker<'_, 'a> {
             Later::Needs { of, .. } => self.types.open(*of),
             Later::Merged { args, .. } => {
                 let args = args.iter();
-                args.flat_map(|&of| self.types.open_but_numbers(of))
-                    .collect()
+                args.flat_map(|&of| self.types.open(of)).collect()
             }
-            // One that is a number has `Hash`, whichever it is.
-            Later::PartsOfAMix { of } => self.types.open_but_numbers(*of),
+            Later::Again { open, .. } => {
+                let still = open.iter().filter(|&&v| self.types.is_plain(Type::Var(v)));
+                match still.count() == open.len() {
+                    true => open
+                        .iter()
+                        .flat_map(|&v| root(&mut self.types, Type::Var(v)))
+                        .collect(),
+                    false => Vec::new(),
+                }
+            }
             // What of its parts is open is a number at most (IFACE-15, DATA-38), and of a function nothing counts.
             Later::Ordering { of, .. } | Later::Equality { of, .. } => {
                 match self.types.is_open(*of) || self.types.is_function(*of) {
@@ -637,6 +656,7 @@ impl<'a> Checker<'_, 'a> {
             Later::Named { of, .. } | Later::Lifted { of, .. } => self.types.open(*of),
             // They run at the end.
             Later::Cell { .. }
+            | Later::NamedInTheEnd { .. }
             | Later::Answered { .. }
             | Later::Listed(..)
             | Later::GivenUp(_)
@@ -680,6 +700,7 @@ impl<'a> Checker<'_, 'a> {
     fn wait(&mut self, check: i64, types: Vec<u32>) {
         let needs_one_type = match self.waiting.checks[&check].0 {
             Later::Held { got: of, .. }
+            | Later::HeldInStates { of, .. }
             | Later::Needs { of, .. }
             | Later::Ordering { of, .. }
             | Later::Equality { of, .. } => self.types.is_open(of),
@@ -942,6 +963,7 @@ impl<'a> Checker<'_, 'a> {
             Later::With { of, node } => _ = self.with_of(of, node),
             Later::Covered { of, cases, node } => self.covered(node, of, cases),
             Later::States { of, start } => self.are_states(of, start),
+            Later::HeldInStates { of, states } => self.no_function_in_states(of, &states),
             Later::Word { of, leaf } => self.word(of, leaf),
             Later::Merged { args, node } => self.merged(&args, node),
             Later::Ordering { of, node } => self.ordering(of, node),
@@ -992,7 +1014,7 @@ impl<'a> Checker<'_, 'a> {
                 on_the_gpu,
             } => self.fixed_size(of, node, on_the_gpu),
             Later::Mixed { of, node, call } => self.mixes(of, node, call),
-            Later::PartsOfAMix { of } => self.parts_of_a_mix(of),
+            Later::Again { asks, .. } => self.soon(*asks),
             Later::Presented { of, node } => self.is_shown(of, node),
             Later::Stands { want, got, node } => _ = self.expect(want, got, node, MISFIT),
             Later::Shown { of, node } => self.has_a_text(of, node),
@@ -1085,6 +1107,20 @@ impl<'a> Checker<'_, 'a> {
             Later::Drawn { value, node, out } => self.new_target(value, node, out),
             Later::Named { of, named, node } => {
                 self.names(of, named, node);
+            }
+            Later::NamedInTheEnd {
+                output,
+                named,
+                node,
+            } => {
+                let of = self.sent.get(&output).copied();
+                let is_open = |of: &Type| {
+                    let mut open = self.types.open(*of).into_iter();
+                    open.any(|v| !self.types.is_number(Type::Var(v)))
+                };
+                if let Some(of) = of.filter(is_open) {
+                    self.names(of, named, node);
+                }
             }
             Later::Lifted { of, node } => self.lifts_a_fade(of, node),
             Later::Cell {

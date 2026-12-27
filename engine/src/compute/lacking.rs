@@ -422,6 +422,10 @@ impl<'t> Walk<'t, '_, '_> {
                     _ => unreachable!("the checker calls only functions"),
                 })
             }
+            // It may run and lack a value where no raster is converted (SWAP-64).
+            Role::Prev { .. } if self.resize_of(node) == Some(arg) => {
+                self.asks_how((instance, node), lane)
+            }
             // Each lane reads only the Keys around its place (LINE-09).
             Role::Reads(reading) => self.reads_there(instance, reading, arg, lane),
             _ => true,

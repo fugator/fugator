@@ -195,9 +195,14 @@ pub(crate) fn play<'v>(
             host.sees(session.seen(&version));
         }
         if !ticks.is_empty() {
-            let moved = session.show.moved_by_itself(&version);
+            let mut moved = session.show.moved_by_itself(&version);
+            moved.iter_mut().for_each(|(_, value)| as_written(value));
             if !moved.is_empty() {
                 host.moves(moved);
+            }
+            let dropped = session.show.dropped(&version);
+            if !dropped.is_empty() {
+                host.drops(dropped);
             }
         }
         let mut ticks = ticks.into_iter();

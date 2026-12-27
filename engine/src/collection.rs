@@ -125,6 +125,9 @@ impl Operation {
     }
 }
 
+/// Why a program stops in which a pool in a `prev` changes between the CPU and the GPU.
+pub(crate) const CHANGES_SIDES: &str = "NR-247";
+
 /// What a pool is by the place where it is made.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PoolKind {
