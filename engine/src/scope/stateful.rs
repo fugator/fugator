@@ -1,5 +1,7 @@
 //! The operators with state (`83-state-operators`): what their calls say in the text of the program.
 
+use std::cmp::Ordering;
+
 use super::{Context, Given, Role, TimelineRead, Walk};
 use crate::leaf;
 use crate::stateful::Stateful;
@@ -57,8 +59,8 @@ impl Walk<'_, '_> {
         self.children(node, &args, context);
     }
 
-    /// The depth of a `history` is a whole number from 1 on (STATE-31), and the rate of a `pulse-rate` a number above
-    /// 0 (STATE-35), each written there.
+    /// The depth of a `history` is a whole number from 1 on (STATE-31), the rate of a `pulse-rate` a number above 0
+    /// (STATE-35), and one says how far a `delay` goes back, each written there.
     fn numbers_in_the_text(&mut self, node: usize, of: Stateful, given: &[usize]) {
         let wrong = match of {
             Stateful::History => {
@@ -75,6 +77,7 @@ impl Walk<'_, '_> {
                 }
                 None => 0,
             },
+            Stateful::Delay => usize::from(self.is_no_way_back(given)),
             _ => 0,
         };
         for _ in 0..wrong {
@@ -82,7 +85,38 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// W-HINWEIS-22 at each `history` in the body of an `every-when` over a name that is bound outside it (STATE-32).
+    /// Whether the text does not say how far a `delay` with these arguments goes back: behind its `:max` stands a number
+    /// above 0 (NATIVE-14), and without one its time is a number from 0 on (NATIVE-12). Of a call that does not fit it says
+    /// nothing.
+    fn is_no_way_back(&mut self, given: &[usize]) -> bool {
+        let is_the_word = |k: usize| self.leaf(k) == Some(":max");
+        let pairs = given.windows(2).filter(|pair| is_the_word(pair[0]));
+        let mut written: Vec<usize> = pairs.map(|pair| pair[1]).collect();
+        if !given.iter().any(|&k| is_the_word(k)) {
+            written.extend(given.get(1));
+        }
+        for k in written {
+            self.is_to_come(k);
+        }
+        let Some((args, options)) = self.tree.options_apart(given) else {
+            return false;
+        };
+        let &[_, time] = &args[..] else {
+            return false;
+        };
+        let most = options
+            .iter()
+            .find(|&&(word, _)| self.leaf(word) == Some(":max"));
+        let (number, least) = match most {
+            Some(&(_, most)) => (most, Ordering::Greater),
+            None => (time, Ordering::Equal),
+        };
+        let side = self.leaf(number).and_then(leaf::side_of_zero);
+        side.is_none_or(|side| side < least) && !self.is_to_come(number)
+    }
+
+    /// W-HINWEIS-22 at each `history` and each `delay` in the body of an `every-when` over a name that is bound outside
+    /// it (STATE-32, NATIVE-21).
     pub(super) fn histories_of_outer_names(&mut self) {
         let bodies = |role: &Role| match role {
             Role::EveryWhen { body, .. } => body.clone(),
@@ -90,7 +124,8 @@ impl Walk<'_, '_> {
         };
         let bodies: Vec<usize> = self.out.roles.iter().flat_map(bodies).collect();
         for node in 0..self.out.roles.len() {
-            if self.out.roles[node].stateful() != Some(Stateful::History) {
+            let of = self.out.roles[node].stateful();
+            if !of.is_some_and(Stateful::gives_a_value_again) {
                 continue;
             }
             let over = self.tree.children(node).get(1).copied();

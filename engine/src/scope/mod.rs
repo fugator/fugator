@@ -69,6 +69,7 @@ pub(crate) mod matching;
 mod messages;
 mod modules;
 mod names;
+mod native;
 mod port;
 mod purity;
 mod raster;
@@ -105,6 +106,7 @@ use crate::leaf::{self, Kind};
 use crate::library::{Generic, Input, Noise, Vector, case_of_a_note};
 use crate::medium::Look;
 use crate::module::{self, Modules};
+use crate::native::{CODE, DEFNATIVE, Native};
 use crate::op::Op;
 use crate::part;
 use crate::port::Outside;
@@ -513,6 +515,8 @@ pub(crate) enum Role {
         edge: Option<Edge>,
         filter: Option<Filter>,
     },
+    /// The foreign code of a native operator, the body of the `defop` as which it is written out (NATIVE-23).
+    Native(Native),
     /// `camera` (CAM-04): each value with the number of its field in [`FIELDS_OF_A_CAMERA`].
     Camera(Vec<(usize, usize)>),
     /// `(curve xs)`, `(mesh xs)` or `(anim xs)`: what the vertices of a list make (DRAW-03, DRAW-19), or its keys
@@ -666,6 +670,7 @@ impl Role {
             } => 1,
             // The time since the last event (FILE-17).
             Role::Look { on: Some(_), .. } => 1,
+            Role::Native(of) => usize::from(of.state),
             // The place of the tick before (LINE-21, LINE-26).
             Role::Reads(of) => usize::from(of.by.has_state()),
             _ => 0,
@@ -809,6 +814,11 @@ pub(crate) struct Scoped {
     /// Each chain of `|>` that is written as one, in a tree in which they still stand
     /// ([`Tree::chains_written_out`]).
     pub(crate) chains: Vec<usize>,
+    /// Each form with the head `defnative` that nothing binds, in a tree in which they still stand
+    /// ([`Tree::natives_written_out`]).
+    pub(crate) natives: Vec<usize>,
+    /// What stands behind each `:init` of a pool, or of another operation over collections.
+    pub(crate) inits: Vec<usize>,
     /// The effects of the program and where they stand.
     effects: Effects,
     /// The islands of the program and its ports.
@@ -1083,6 +1093,8 @@ struct Context {
     rests: bool,
     /// Whether one is around that may rest, or one in which state begins anew: a step, or a branch in one.
     is_in_a_branch: bool,
+    /// The same, but for the later cases of a `cond`, which are none (COND-03).
+    is_in_an_own_branch: bool,
 }
 
 enum Step {
@@ -1164,8 +1176,6 @@ struct Walk<'t, 'a> {
     sites: Vec<Site>,
     /// What stands in each `generate` as its delegate.
     delegates: HashSet<usize>,
-    /// What stands behind each `:init` of a pool, or of another operation over collections.
-    inits: Vec<usize>,
     /// The words that a module does not see and that nothing binds where they stand.
     meant: HashSet<usize>,
     /// How often the walk has met something at which the model is not determined.
@@ -1334,6 +1344,11 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.out.roles[node] = Role::Apply(used);
                 return self.children(node, &children[1..], context);
             }
+            // No definition hides `defnative`: it is no name of the library and none that kern 1.3 names (DEFOP-08).
+            if head == DEFNATIVE {
+                self.out.natives.push(node);
+                return self.apart(node, &[], context);
+            }
             // A definition hides what is built in and what the library names (DEFOP-08, MOD-30).
             if let Some(&meaning) = self.definitions.meanings.get(head) {
                 let is_top = tree.tops().binary_search(&node).is_ok();
@@ -1366,6 +1381,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         match head {
             "module" | "use" => self.module_form(node),
             "|>" => self.chain(node, context),
+            CODE => self.native_code(node, children, context),
             "defop" | "defrecord" | "defenum" | "definterface" | "instance" | "derive" => {
                 self.definition(node);
             }
@@ -1562,11 +1578,12 @@ fn ends(tree: &Tree<'_>) -> Vec<usize> {
     ends
 }
 
-/// The chains of `|>` in a program that are written as DEFOP-31 shows it, but for those inside others.
-pub(crate) fn chains(tree: &Tree<'_>, modules: &Modules) -> Vec<usize> {
+/// The chains of `|>` in a program that are written as DEFOP-31 shows it, but for those inside others, and the forms with
+/// the head `defnative`.
+pub(crate) fn chains_and_natives(tree: &Tree<'_>, modules: &Modules) -> (Vec<usize>, Vec<usize>) {
     let mut walk = Walk::new(tree, modules, Size::Unknown, &ends(tree));
     walk.through(&HashSet::new());
-    walk.out.chains
+    (walk.out.chains, walk.out.natives)
 }
 
 /// Resolves the names of a program that the engine has read. A program with no node has an empty `main`
@@ -1648,6 +1665,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 rewrites: HashSet::new(),
                 misread: None,
                 chains: Vec::new(),
+                natives: Vec::new(),
+                inits: Vec::new(),
                 effects: Effects::default(),
                 outside: Outside::default(),
                 ends: ends.to_vec(),
@@ -1700,7 +1719,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             pure: 0,
             sites: Vec::new(),
             delegates: HashSet::new(),
-            inits: Vec::new(),
             meant: HashSet::new(),
             opened: 0,
             untyped: Vec::new(),

@@ -5,7 +5,6 @@ fault of the model #796
 pools that show the same #642
 what a compared value holds #694
 island-rasters #773
-native operator #755
 hint for a swap #827
 a hold-when at a swap #827
 lettering #828

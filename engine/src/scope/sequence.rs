@@ -127,7 +127,10 @@ impl Sequences {
     /// The context in which this node stands: what a sequence comes to is one of its own (STEP-37).
     pub(super) fn context(&self, node: usize, context: Context) -> Context {
         match self.is_computed(node) {
-            true => context.inside(node),
+            true => Context {
+                is_in_an_own_branch: true,
+                ..context.inside(node)
+            },
             false => context,
         }
     }
