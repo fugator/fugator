@@ -20,20 +20,33 @@ pub struct Wrong {
 /// The errors of a program, in the order of its text. There are none where the engine does not know a part of
 /// the program, and in one of several versions.
 pub fn wrong(program: &Program<'_>) -> Vec<Wrong> {
-    let Some((text, begins)) = a_line_for_each(program.text) else {
-        return Vec::new();
-    };
+    judged(program).map_or(Vec::new(), |of| of.errors)
+}
+
+/// What the checker says of a program.
+pub(super) struct Judged {
+    pub(super) errors: Vec<Wrong>,
+    /// The bytes of each expression, in no order.
+    pub(super) expressions: Vec<Range<usize>>,
+}
+
+/// What the checker says of a program; none where it cannot be read or the engine does not know a part of it, and in
+/// one of several versions.
+pub(super) fn judged(program: &Program<'_>) -> Option<Judged> {
+    let (text, begins) = a_line_for_each(program.text)?;
     let Program { size, .. } = *program;
-    let found = findings_of(&Program { text: &text, size });
-    let errors = found.into_iter().flatten().filter(|of| of.is_error());
-    let errors = errors.filter_map(|of| {
+    let found = findings_of(&Program { text: &text, size })?.into_iter();
+    let errors = found.filter(|of| of.is_error()).filter_map(|of| {
         let range = begins.get(&of.line)?.clone();
         Some(Wrong {
             code: of.code,
             range,
         })
     });
-    errors.collect()
+    Some(Judged {
+        errors: errors.collect(),
+        expressions: begins.into_values().collect(),
+    })
 }
 
 /// The text with a line break before each expression, and which of them begins which line; none where it cannot

@@ -36,6 +36,12 @@ impl Graph {
         self.begins(end) || self.goal(end).is_some()
     }
 
+    /// Whether a new node can go into the wire that ends here: not where it leads through the edge of a region, which
+    /// several can follow inside, nor into a `prev`, which takes only a name (LET-03).
+    pub fn takes_a_node(&self, to: End) -> bool {
+        self.goal(to).is_some()
+    }
+
     /// Whether a wire could begin at an end.
     pub(super) fn begins(&self, end: End) -> bool {
         self.source(end).is_some()

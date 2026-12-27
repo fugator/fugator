@@ -60,6 +60,10 @@ const LONGEST: usize = 200;
 /// Why a wire in the hand is gone.
 const ANOTHER_END: &str = "the gesture before has changed what this wire would join";
 
+/// Why two clicks on a wire open no list.
+const THROUGH: &str =
+    "a node goes neither into a wire that leads through an edge nor into one of a prev";
+
 /// How wide a letter is at least that is drawn at all, in points.
 const LEGIBLE: f32 = 2.0;
 
@@ -242,7 +246,10 @@ impl Drawn {
         let same = gesture.map(|gesture| {
             let before = &gesture.graph;
             let same = same(before, &graph, &gesture.change);
-            places = places.follow((before, &gesture.layout), &graph, &same);
+            // With a new node every one of the region has its place, also one that gets its first name now.
+            let all = (gesture.puts.is_some()).then(|| Opened::of(before, &places));
+            let layout = all.as_ref().unwrap_or(&gesture.layout);
+            places = places.follow((before, layout), &graph, &same);
             let was = graph::names(before);
             let stays = names.iter().zip(&same);
             let stays = stays.filter(|(_, old)| old.is_some_and(|old| open.contains(&was[old])));
@@ -259,8 +266,15 @@ impl Drawn {
             && let Some(same) = &same
             && let Some(other) = same.iter().position(|old| old == &Some(*other))
         {
-            let is_it = |of: &graph::Node| change.named.iter().any(|at| of.named_at.contains(at));
-            new = graph.nodes.iter().position(is_it);
+            // What a wire comes from can get its first name with this gesture, too. A node that stands in the one that
+            // reads it has none, and what lies in a region stands behind that.
+            let is_new = |node: &usize| same[*node].is_none();
+            let is_named = |node: &usize| {
+                let of = &graph.nodes[*node];
+                change.named.iter().any(|at| of.named_at.contains(at))
+            };
+            let mut nodes = (0..graph.nodes.len()).filter(is_new);
+            new = nodes.clone().find(is_named).or(nodes.next());
             if let Some(node) = new {
                 let (at, beside) = (&layout.seen.boxes[node], &layout.seen.boxes[other]);
                 let by = Point {
@@ -635,7 +649,8 @@ impl Sheet {
         };
         let (view, place) = (self.view?, self.place?);
         let node = drawn.graph.nodes.iter().position(|of| of.title == title)?;
-        let wire = drawn.graph.wire_into(End::Input(node, input))?;
+        let ends = |wire: &graph::Wire| wire.to == End::Input(node, input);
+        let wire = drawn.graph.wires.iter().position(ends)?;
         let mut ways = drawn.steps.iter().filter_map(|step| match step {
             Step::Mark(Mark::Wire(k, way, _)) if *k == wire => Some(way.middle()),
             _ => None,
@@ -820,7 +835,8 @@ impl Sheet {
         };
         let node = node.map(|node| drawn.names[node].clone());
         self.naming = match change.named.as_slice() {
-            [at] => Some(Naming::of(&change.text, at.clone())),
+            // Of two names the last is that of the new node.
+            [.., at] => Some(Naming::of(&change.text, at.clone())),
             _ => None,
         };
         let places = self.places.clone();
@@ -1085,7 +1101,11 @@ impl Sheet {
                 let ground = drawn.graph.ground_at(seen, point(at));
                 let is_beside = !drawn.reaches(at);
                 let spot = wire.map(Spot::Before).or(ground.map(Spot::Free));
-                if let Some(spot) = spot.filter(|_| is_ready) {
+                let is_through =
+                    matches!(spot, Some(Spot::Before(end)) if !drawn.graph.takes_a_node(end));
+                if is_through {
+                    self.refused = Some(THROUGH.to_string());
+                } else if let Some(spot) = spot.filter(|_| is_ready) {
                     let size = self.size.unwrap_or(Size::Unknown);
                     self.list = Some(List::of(drawn, size, spot, at, None));
                     (self.chosen, self.naming) = (None, None);
@@ -1209,11 +1229,13 @@ impl Sheet {
             return;
         };
         let change = drawn.graph.take(drawn.project.written(), list.spot, &offer);
-        let (node, puts) = match list.spot {
-            Spot::Free(region) | Spot::Behind(_, region) => (None, Some((region, list.at))),
-            Spot::Before(End::Input(node, _) | End::Output(node)) => (Some(node), None),
+        let region = match list.spot {
+            Spot::Free(region) | Spot::Behind(_, region) => Some(region),
+            // The lower edge of a region is a wire in it.
+            Spot::Before(End::Output(region)) => Some(region),
+            Spot::Before(End::Input(node, _)) => drawn.graph.nodes[node].parent,
         };
-        self.changes_with(change, node, puts);
+        self.changes_with(change, None, region.map(|region| (region, list.at)));
     }
 
     /// Writes what one has done with a wire.
@@ -1336,7 +1358,7 @@ impl InHand {
     }
 }
 
-/// A rectangle of the graph, on the sheet as egui counts.
+/// A place of the sheet, as the graph counts.
 fn point(at: Pos2) -> Point {
     Point {
         x: at.x.into(),
@@ -1344,6 +1366,7 @@ fn point(at: Pos2) -> Point {
     }
 }
 
+/// A rectangle of the graph, on the sheet as egui counts.
 fn on_the_sheet(of: &graph::Rect) -> Rect {
     Rect::from_min_size(
         Pos2::new(of.x as f32, of.y as f32),

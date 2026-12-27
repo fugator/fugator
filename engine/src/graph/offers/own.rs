@@ -7,6 +7,7 @@ use std::ops::Range;
 use super::{Input, Item};
 use crate::edit::module_at;
 use crate::leaf::{Initial, initial};
+use crate::meaning::{Meaning, Meanings};
 use crate::read::{self, Tree, is_space};
 
 /// What reads a declaration with this head: the node with its name.
@@ -85,9 +86,16 @@ fn leading_to<'t>(
 ) -> HashSet<&'t str> {
     let mut words: HashMap<&str, BTreeSet<&str>> = HashMap::new();
     for (_, module) in modules {
+        let meanings = Meanings::of(&module.tree);
         for (name, top) in module.operators() {
             let inside = top + 1..module.tree.end(top);
-            let leaves = inside.filter_map(|node| module.tree.leaf(node));
+            // A name that is bound in there means no operator.
+            let is_free = |&node: &usize| match meanings.means(node) {
+                Meaning::Bound(binder) => !(top..module.tree.end(top)).contains(&binder),
+                Meaning::Free | Meaning::Doubt => true,
+            };
+            let leaves = inside.filter(is_free);
+            let leaves = leaves.filter_map(|node| module.tree.leaf(node));
             let leaves = leaves.map(|word| word.rsplit('/').next().unwrap_or(word));
             words.entry(name).or_default().extend(leaves);
         }
@@ -136,8 +144,8 @@ impl<'t> Module<'t> {
             let parts = &tree.children(top)[1..];
             let options = parts.iter().position(|&part| tree.keyword(part).is_some());
             let (names, options) = parts.split_at(options.unwrap_or(parts.len()));
-            let is_as = |pair: &&[usize]| tree.keyword(pair[0]) == Some(":as");
-            let prefix = options.chunks_exact(2).find(is_as);
+            let is_as = |pair: &&[usize; 2]| tree.keyword(pair[0]) == Some(":as");
+            let prefix = options.as_chunks().0.iter().find(is_as);
             let prefix = prefix.and_then(|pair| tree.leaf(pair[1]));
             let prefix = prefix.map_or(String::new(), |of| format!("{of}/"));
             let names = names.iter().filter_map(|&name| tree.leaf(name));

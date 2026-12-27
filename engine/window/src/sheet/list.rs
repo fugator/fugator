@@ -1,6 +1,7 @@
 //! The list from which one takes a new node (`fugator::graph::offers`).
 
 use std::panic::catch_unwind;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use egui::text::{LayoutJob, TextFormat};
@@ -34,8 +35,8 @@ pub(super) struct List {
     /// The wire that one has let go of there.
     pub loose: Option<Drags>,
     offers: Vec<Offer>,
-    /// Where they come from, as long as it is not known what fits.
-    coming: Option<Receiver<Result<Vec<Offer>, String>>>,
+    /// Where they come from, as long as it is not known what fits. Nobody looks for it any more when this is gone.
+    coming: Option<(Receiver<Found>, Arc<()>)>,
     typed: String,
     /// Which of the lines Enter takes, of those that one sees by what is typed.
     marked: usize,
@@ -46,6 +47,9 @@ pub(super) struct List {
     /// Where the lines stand that are seen, each with the offer in it.
     seen: Vec<(usize, Rect)>,
 }
+
+/// What fits, or why nobody knows.
+type Found = Result<Vec<Offer>, String>;
 
 /// What comes of the list.
 pub(super) enum Picked {
@@ -67,8 +71,11 @@ impl List {
     pub fn of(drawn: &Drawn, size: Size, spot: Spot, at: Pos2, loose: Option<Drags>) -> List {
         let (out, coming) = channel();
         let (graph, text) = (drawn.graph.clone(), drawn.project.text().to_string());
+        let open = Arc::new(());
+        let is_open = Arc::downgrade(&open);
         std::thread::spawn(move || {
-            let offers = catch_unwind(|| graph.offers(&text, size, spot));
+            let is_wanted = || is_open.strong_count() > 0;
+            let offers = catch_unwind(|| graph.offers_while(&text, size, spot, is_wanted));
             let offers = offers.map_err(|_| "what fits there cannot be found out".to_string());
             let _ = out.send(offers.and_then(|of| of.map_err(|refusal| refusal.to_string())));
         });
@@ -77,7 +84,7 @@ impl List {
             at,
             loose,
             offers: Vec::new(),
-            coming: Some(coming),
+            coming: Some((coming, open)),
             typed: String::new(),
             marked: 0,
             down: 0.0,
@@ -102,7 +109,7 @@ impl List {
 
     /// Shows it with its upper left corner here, or as near as this area lets it.
     pub fn shows(&mut self, at: Pos2, place: Rect, ui: &mut Ui) -> Picked {
-        if let Some(coming) = &self.coming {
+        if let Some((coming, _)) = &self.coming {
             match coming.try_recv() {
                 Ok(Ok(offers)) => (self.offers, self.coming) = (offers, None),
                 Ok(Err(why)) => return Picked::Nothing(Some(why)),

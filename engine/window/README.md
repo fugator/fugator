@@ -133,11 +133,14 @@ a wire open it for that wire, and a new wire that one lets go of on free ground 
 nodes of the library by topic and the `defop` of the program and its modules, each with its inputs, and below the list
 stand the types of the marked one and the comment above its definition. One types to search, goes through it with the
 arrows, and takes one with Enter or a click; Escape or a click beside it closes it. For a wire it holds only the nodes
-with which the checker finds no new error at this place, and the input that the wire goes into is bright.
+with which the checker finds no new error at this place, and the input that the wire goes into is bright. To find that
+out takes tens of milliseconds, and in a large program some tenths of a second up to one; meanwhile one can type, and
+half of the processor stays for the program that performs.
 
 The node goes where the list was opened, with a hole `_` at each other input, and what lay there makes room. On a wire
 it goes between the two nodes, and into an input with a value it takes that along. On free ground it gets a name from
-the tool that one can type over at once, as with a wire; within a wire it needs none.
+the tool that one can type over at once, as with a wire; within a wire it needs none. A wire that leads through the
+edge of a region, or into a `prev`, takes no node: there no list opens, and the line below says so.
 
 A `states` is a small node with a sign at the right of its head, and a `Timeline` is its text with one. A click there
 opens it, so that one sees the states and the lines between them, or the tracks over their scale of time
@@ -238,6 +241,6 @@ window can only be pasted there.
 
 In the graph: deleting a node, and typing its values and any name. In the list of nodes: effects such as `send` and
 `output`, forms with branches or names of their own such as `match`, `cond` and `let`, a short sentence to each node of
-the library, and a node into a `|>`. Of a program that the engine does not know as a whole the list holds everything,
-also for a wire. Beside the graph a field for the text, which becomes an area like the others, painting with mouse or
+the library, a node into a wire through the edge of a region, and the first node of a file that has none. Of a program
+that the engine does not know as a whole the list holds everything, also for a wire. Beside the graph a field for the text, which becomes an area like the others, painting with mouse or
 pen, a window of its own for a projector or for an area on a second screen, and a cue list.

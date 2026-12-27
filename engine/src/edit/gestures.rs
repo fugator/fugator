@@ -69,7 +69,7 @@ fn declared<'t>(tree: &Tree<'t>, top: usize) -> Option<(bool, &'t str)> {
 /// nothing but a hole.
 fn hole(text: &str, tree: &Tree<'_>, number: usize) -> Option<(Range<usize>, usize)> {
     // On the top level a word that a capital leads declares something, and in a `let` it is a value.
-    let within = format!("(let [] {text})");
+    let within = format!("(let [] {text}\n)");
     let within = read::read(&within).ok()?;
     let meanings = Meanings::of(&within);
     let first = within.size() - tree.size();

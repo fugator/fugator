@@ -1656,14 +1656,17 @@ fn a_wire_leads_to_a_new_node() {
         vec![
             case(
                 "from a node with a name",
-                &[(last, "licht  (* 8.0 (weich ziel))\n      max1 (max ziel _)")],
+                &[(
+                    last,
+                    "licht  (* 8.0 (weich ziel))\n      max1   (max ziel _)",
+                )],
                 vec![grow("\n      «ziel»  ", "(max _ _)", 0)],
             ),
             case(
                 "into the second hole",
                 &[(
                     last,
-                    "licht  (* 8.0 (weich ziel))\n      if1 (if _ nah 0.0)",
+                    "licht  (* 8.0 (weich ziel))\n      if1    (if _ nah 0.0)",
                 )],
                 vec![grow("«nah»    (<", "(if _ _ 0.0)", 1)],
             ),
@@ -1671,7 +1674,7 @@ fn a_wire_leads_to_a_new_node() {
                 "from a nested node",
                 &[(
                     last,
-                    "weich1 (weich ziel)\n      licht  (* 8.0 weich1)\n      sqrt1 (sqrt weich1)",
+                    "weich1 (weich ziel)\n      licht  (* 8.0 weich1)\n      sqrt1  (sqrt weich1)",
                 )],
                 vec![grow("«(weich ziel)»", "(sqrt _)", 0)],
             ),

@@ -1,8 +1,8 @@
 //! The list from which one takes a new node: the nodes of the library by topic and those that the program defines. Where
 //! a wire is to go into the new node, or comes out of it, the list holds only what fits there.
 //!
-//! What fits says the checker, which looks at the program with the node in its place, one after another ([`trial`]). Of a
-//! program that it does not know as a whole it says nothing, and the list holds everything then.
+//! What fits says the checker, which looks at the program with each node in its place ([`trial`]). Of a program that it
+//! does not know as a whole it says nothing, and the list holds everything then.
 
 mod library;
 mod own;
@@ -43,6 +43,8 @@ pub struct Offer {
     /// Its text, with a hole at each of its inputs, and the number of the one for the wire among these.
     node: String,
     hole: Option<usize>,
+    /// Where this hole stands in the text of the node.
+    at: Option<usize>,
 }
 
 /// An input of such a node.
@@ -239,6 +241,7 @@ impl Item {
     fn offer(&self, wire: Option<usize>) -> Offer {
         let needs = self.needs.iter().map(|need| &need.input);
         let inputs = needs.chain(self.more.iter().map(|(input, _)| input));
+        let with = wire.map(|of| self.with(of));
         Offer {
             topic: self.topic.clone(),
             name: self.name.clone(),
@@ -246,7 +249,8 @@ impl Item {
             gives: self.gives.clone(),
             says: self.says.clone(),
             wire,
-            node: wire.map_or(self.node.clone(), |of| self.with(of).0),
+            at: with.as_ref().map(|(_, at)| *at),
+            node: with.map_or(self.node.clone(), |(node, _)| node),
             // The one that it could do without is the last of all.
             hole: wire.map(|of| of.min(self.needs.len())),
         }
@@ -256,10 +260,21 @@ impl Item {
 impl Graph {
     /// The nodes that one can put there into the text that the graph was made from. Those of the program come first.
     pub fn offers(&self, text: &str, size: Size, spot: Spot) -> Result<Vec<Offer>, Refusal> {
+        self.offers_while(text, size, spot, || true)
+    }
+
+    /// The same, as long as anybody waits for it. Else some of them are missing.
+    pub fn offers_while(
+        &self,
+        text: &str,
+        size: Size,
+        spot: Spot,
+        is_wanted: impl Fn() -> bool + Sync,
+    ) -> Result<Vec<Offer>, Refusal> {
         let put = |node: &str, hole: Option<usize>| self.put(text, spot, node, hole);
         let program = Program { text, size };
         let at = self.at(spot).ok_or(Refusal::Place)?.start;
-        trial::fitting(&program, own::items(text, at), spot, put)
+        trial::fitting(&program, own::items(text, at), spot, put, is_wanted)
     }
 
     /// Puts one of them there.

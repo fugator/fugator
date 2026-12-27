@@ -125,9 +125,63 @@ fn a_new_node_goes_into_a_wire() {
     assert!(!fits.iter().any(|of| of == "upper"), "{fits:?}");
     desk.takes("abs");
     assert_eq!(desk.text(), with(PROGRAM, "(+ a", "(+ (abs a)"));
+    let node = desk.table.node("abs");
+    assert!((node.center_top() - wire).length() < 2.0, "{node} {wire}");
     assert!(desk.table.node("abs").top() > desk.table.node("sin").bottom());
     desk.takes_back();
     assert_eq!(desk.text(), PROGRAM);
+}
+
+/// Where both nodes at the ends of a new wire have no name, only the new node goes where the list was opened: the old one
+/// gets a name, too, but stays. The name of the new one can be typed over.
+#[test]
+fn only_the_new_node_goes_there() {
+    let mut desk = Desk::new("a nested node", PROGRAM);
+    let before = desk.boxes();
+    let (from, at) = (desk.end("tan", None), desk.ground());
+    desk.draws(from, at);
+    desk.offers();
+    desk.takes("max");
+    let node = desk.table.node("max");
+    assert!((node.center_top() - at).length() < 2.0, "{node} and {at}");
+    let boxes = desk.boxes();
+    let beside = boxes.iter().zip(&before);
+    for (is, was) in beside {
+        assert!((is.left() - was.left()).abs() < 2.0, "{boxes:?} {before:?}");
+    }
+    assert!(desk.text().contains("max1 (max tan1 _)"), "{}", desk.text());
+    desk.types("hell");
+    desk.presses(Key::Enter);
+    assert!(desk.text().contains("hell (max tan1 _)"), "{}", desk.text());
+
+    // The other way round it has no name at all.
+    let program = "(let [a (sin 0.5)\n      b (max a _)]\n  (+ a b))";
+    let mut desk = Desk::new("a node before", program);
+    let (sin, max) = (desk.table.node("sin"), desk.table.node("max"));
+    let (from, at) = (desk.end("max", Some(1)), desk.ground());
+    desk.draws(from, at);
+    desk.offers();
+    desk.takes("sqrt");
+    assert_eq!(desk.text(), with(program, "(max a _)", "(max a (sqrt _))"));
+    let node = desk.table.node("sqrt");
+    assert!((node.center_top() - at).length() < 2.0, "{node} and {at}");
+    assert!(is_near(desk.table.node("sin"), sin) && is_near(desk.table.node("max"), max));
+}
+
+/// A wire through the edge of a region takes no node, and the line below says so; one in the region does.
+#[test]
+fn a_wire_through_an_edge_has_no_list() {
+    let program = "(let [w (sin 0.5)]\n  (generate (px 8 8) (fn [q] (rgb w w (floor w)))))";
+    let mut desk = Desk::new("a wire through an edge", program);
+    let through = desk.table.sheet.wire_of("generate", 1).expect("a wire");
+    desk.table.clicks_twice(through);
+    assert!(!desk.table.sheet.is_offering());
+    assert!(desk.table.shows("through an edge"));
+    let inside = desk.table.sheet.wire_of("floor", 0).expect("a wire");
+    desk.table.clicks_twice(inside);
+    desk.offers();
+    desk.takes("abs");
+    assert_eq!(desk.text(), with(program, "(floor w)", "(floor (abs w))"));
 }
 
 /// Escape and a click beside the list close it, and so does another text of the program. The arrows go through its lines.
