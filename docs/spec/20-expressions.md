@@ -285,8 +285,9 @@ def scanned(trees):
     return facts
 
 
-def gather(trees):
+def gather(trees, notes=()):
     facts = scanned(trees)
+    facts.notes.update(notes)
     for after in AFTER:
         after(facts)
     return facts
