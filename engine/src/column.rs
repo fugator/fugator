@@ -1188,8 +1188,52 @@ impl Data {
         }
     }
 
-    /// One value in each of so many lanes. The walk is as deep as types lie in one another.
+    /// One value in each of so many lanes. The walk is as deep as the value goes, so what needs more room stands in a
+    /// function of its own, and a loop takes the place of an iterator that collects, as in `value`.
     pub(crate) fn of(value: &Value, lanes: usize, types: &[Defined]) -> Data {
+        let mut parts = Vec::new();
+        match value {
+            Value::Record { fields, .. } | Value::Layers(fields) => {
+                for (_, of) in fields {
+                    parts.push(Data::of(of, lanes, types));
+                }
+            }
+            Value::Vector(of) | Value::Case { payload: of, .. } => {
+                for of in of {
+                    parts.push(Data::of(of, lanes, types));
+                }
+            }
+            Value::Pair(both) => {
+                parts.push(Data::of(&both[0], lanes, types));
+                parts.push(Data::of(&both[1], lanes, types));
+            }
+            Value::List(of) | Value::Curve(of) | Value::Mesh(of) | Value::Anim(of) => {
+                for of in of {
+                    parts.push(Data::of(of, 1, types));
+                }
+            }
+            Value::Map(entries) => {
+                for (key, of) in entries {
+                    let both = [Data::of(key, 1, types), Data::of(of, 1, types)];
+                    parts.push(Data::pair(both, 1));
+                }
+            }
+            Value::Pool { places, .. } => {
+                for of in places.iter().flatten() {
+                    parts.push(Data::of(of, 1, types));
+                }
+            }
+            _ => {}
+        }
+        Data::of_parts(value, parts, lanes, types)
+    }
+
+    /// The same, where these are the values that stand in it: each in as many lanes, and the elements of a list in one.
+    fn of_parts(value: &Value, parts: Vec<Data>, lanes: usize, types: &[Defined]) -> Data {
+        let list = |parts: Vec<Data>| Lists {
+            spans: vec![(0, parts.len()); lanes],
+            of: Rc::new(Data::one_by_one(&parts)),
+        };
         match value {
             Value::Int(x) => Data::Int(Row::all(*x, lanes)),
             Value::Float(x) => Data::Float(Row::all(*x, lanes)),
@@ -1211,30 +1255,20 @@ impl Data {
                     of.name == *name && of.parts.iter().eq(fields.iter().map(|(name, _)| name))
                 };
                 let names = records.map(|of| &of.names).find(is_of);
-                let fields = fields.iter().map(|(_, of)| Data::of(of, lanes, types));
                 let of_a_camera = Names::of_a_camera();
-                let names = names.unwrap_or(&of_a_camera);
-                Data::record(names, fields.collect(), lanes)
+                Data::record(names.unwrap_or(&of_a_camera), parts, lanes)
             }
-            Value::Vector(components) => {
-                let of = Vector::of_these(components);
-                let components = components.iter().map(|of| Data::of(of, lanes, types));
-                Data::record(&of.names(), components.collect(), lanes)
-            }
-            Value::Case { name, payload } => {
+            Value::Vector(of) => Data::record(&Vector::of_these(of).names(), parts, lanes),
+            Value::Case { name, .. } => {
                 let mut enums = types.iter().filter(|of| matches!(of.parts, Parts::Enum(_)));
                 let case = enums.find_map(|of| {
                     let case = of.names.parts.iter().position(|part| part == name)?;
                     Some((&of.names, case))
                 });
                 let (names, case) = case.expect("the program defines it");
-                let payload = payload.iter().map(|of| Data::of(of, lanes, types));
-                Data::case(names, case, payload.collect(), lanes)
+                Data::case(names, case, parts, lanes)
             }
-            Value::List(values) => Data::List(Lists {
-                spans: vec![(0, values.len()); lanes],
-                of: Rc::new(Data::one_by_one(values, types)),
-            }),
+            Value::List(_) => Data::List(list(parts)),
             Value::Audio(voices) => Data::Audio(vec![voices.as_slice().into(); lanes]),
             Value::Layout(text) => {
                 let one = Rc::new(text.clone());
@@ -1249,23 +1283,11 @@ impl Data {
                 Data::OscMessage(vec![one; lanes])
             }
             Value::Medium(_) => unreachable!("a tick reads what it shows and how long it lasts"),
-            Value::Pair(parts) => {
-                Data::pair(parts.each_ref().map(|of| Data::of(of, lanes, types)), lanes)
-            }
-            Value::Map(entries) => {
-                let entries = entries.iter();
-                let pairs = entries.map(|(k, v)| Value::Pair(Box::new([k.clone(), v.clone()])));
-                Data::map(Data::of(&Value::List(pairs.collect()), lanes, types), lanes)
-            }
-            Value::Curve(vertices) | Value::Mesh(vertices) | Value::Anim(vertices) => {
-                let of = match value {
-                    Value::Curve(_) => Geometry::Curve,
-                    Value::Mesh(_) => Geometry::Mesh,
-                    _ => Geometry::Anim,
-                };
-                let list = Data::of(&Value::List(vertices.clone()), lanes, types);
-                Data::geometry(of, list, lanes)
-            }
+            Value::Pair(_) => Data::record(&Names::of_a_pair(), parts, lanes),
+            Value::Map(_) => Data::map(Data::List(list(parts)), lanes),
+            Value::Curve(_) => Data::geometry(Geometry::Curve, Data::List(list(parts)), lanes),
+            Value::Mesh(_) => Data::geometry(Geometry::Mesh, Data::List(list(parts)), lanes),
+            Value::Anim(_) => Data::geometry(Geometry::Anim, Data::List(list(parts)), lanes),
             Value::Pool { places, on_the_gpu } => {
                 let place = |place: &Option<Value>| Place {
                     filled: place.is_some(),
@@ -1276,10 +1298,7 @@ impl Data {
                     ..PoolKind::default()
                 };
                 Data::Pool(Pools {
-                    values: Lists {
-                        spans: vec![(0, places.iter().flatten().count()); lanes],
-                        of: Rc::new(Data::one_by_one(places.iter().flatten(), types)),
-                    },
+                    values: list(parts),
                     spans: vec![(0, places.len()); lanes],
                     places: Rc::new(places.iter().map(place).collect()),
                     kinds: vec![kind; lanes],
@@ -1295,21 +1314,18 @@ impl Data {
                 Data::Raster(vec![Raster::new(Extent::of(size), texels); lanes])
             }
             Value::Layers(fields) => {
-                let names = Rc::new(Names {
+                let names = Names {
                     name: String::new(),
                     parts: fields.iter().map(|(name, _)| name.clone()).collect(),
                     of: Of::Rasters,
-                });
-                let fields = fields.iter().map(|(_, of)| Data::of(of, lanes, types));
-                Data::record(&names, fields.collect(), lanes)
+                };
+                Data::record(&Rc::new(names), parts, lanes)
             }
         }
     }
 
-    /// Each of these values in a lane of its own.
-    fn one_by_one<'v>(values: impl IntoIterator<Item = &'v Value>, types: &[Defined]) -> Data {
-        let values = values.into_iter().map(|of| Data::of(of, 1, types));
-        let values: Vec<Data> = values.collect();
+    /// Each of these, which have one lane, in a lane of its own.
+    fn one_by_one(values: &[Data]) -> Data {
         let pieces: Vec<Piece<'_>> = values.iter().map(|of| (of, 0, 1)).collect();
         Data::joined(&pieces)
     }
@@ -1329,7 +1345,10 @@ impl Data {
                 let components = components.iter().map(|of| Data::of_texels(of, types));
                 Data::record(&of.names(), components.collect(), lanes)
             }
-            Texels::Others(values) => Data::one_by_one(values, types),
+            Texels::Others(values) => {
+                let values = values.iter().map(|of| Data::of(of, 1, types));
+                Data::one_by_one(&values.collect::<Vec<_>>())
+            }
         }
     }
 
