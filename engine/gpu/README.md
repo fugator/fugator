@@ -110,8 +110,9 @@ to, so a list costs no memory for each texel, and one that two loops go over is 
 WGSL chooses with `select`, which computes both branches of an `if`. In the branch that a texel does
 not take, a number may leave the finite ones without any effect (IF-02), so the shader says of each
 number that rounds whether its texel needs it, and the engine stops for `non-finite` only at one that
-does. The CPU goes on there with NaN or infinity (`98-finite`), the GPU does not yet (#657). Where else the engine
-stops only with a device, says `../README.md`.
+does. The CPU goes on there with NaN or infinity (`98-finite`), the GPU does not yet (#657). A number from outside
+that is not finite never reaches the shader: there the engine stops before, whether a texel needs it or not. Where
+else the engine stops only with a device, says `../README.md`.
 
 A channel of a colour in a raster has the digits of binary16 (RASTER-50). The shader rounds it in the bits
 of the number: WGSL has a conversion for that, but leaves open to which side it rounds. It lies in the

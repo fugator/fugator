@@ -15,7 +15,7 @@ use super::resized::in_size;
 use crate::column::{Cases, Column, Data, Lists, Of, Pools, Raster, covered};
 use crate::finite::{self, has_a_finite_part};
 use crate::row::Row;
-use crate::scope::{Defined, Role, Scoped};
+use crate::scope::{Declared, Defined, Dimensions, Role, Scoped};
 use crate::stateful::Stateful;
 use crate::{Value, carried};
 
@@ -505,8 +505,8 @@ pub(super) fn last(events: &Data, is_guarded: bool) -> Vec<bool> {
     }
 }
 
-/// In which lanes a cell holds nothing, as before the first time: a single number, a vector or a colour that was never
-/// finite (FINITE-12).
+/// Whether a cell holds nothing in this lane, as before the first time: a single number, a vector or a colour that was
+/// never finite (FINITE-12). A value on the GPU is not one ([`Walk::is_one_on_the_gpu`]).
 pub(super) fn holds_nothing(data: &Data, lane: usize) -> bool {
     match data {
         Data::Float(row) => was_never(row[lane]),
@@ -740,6 +740,31 @@ impl Walk<'_, '_, '_> {
         let pairs: Vec<_> = pairs.collect();
         let value = first.as_ref().unwrap_or(&value.data);
         Ok(parted(How::Filled, held, Some(value), &Pairs::Of(&pairs)))
+    }
+
+    /// Whether what this gives is a single value on the GPU: that is a raster with one texel (RASTER-33). So what it holds
+    /// that was never finite is a part of it (FINITE-13), and not the whole (FINITE-12).
+    pub(super) fn is_one_on_the_gpu(&self, at @ (instance, node): Key) -> bool {
+        let of = self.typed.gpu_values.get(&node);
+        of.filter(|_| !self.is_on_the_gpu(at)).is_some_and(|of| {
+            let of = self.stands_for(instance, of);
+            matches!(of, Declared::Raster(Dimensions::Zero, _))
+        })
+    }
+
+    /// The lanes of `active` in which the cell of this expression holds a value: none where that was never finite as a
+    /// whole (FINITE-12).
+    pub(super) fn holds_a_value(&self, at: Key, active: &[bool]) -> Vec<bool> {
+        let mut held = self.cells.held(at, active);
+        // What takes a value away leaves the mark that a part of it was never finite.
+        let cell = self.cells.values.get(&at);
+        let cell = cell.filter(|_| self.cells.partly.contains(&at) && !self.is_one_on_the_gpu(at));
+        if let Some(cell) = cell {
+            for (lane, held) in held.iter_mut().enumerate() {
+                *held &= !(*held && holds_nothing(&cell.data, lane));
+            }
+        }
+        held
     }
 
     /// Whether a part lies in what this cell holds that was never finite.

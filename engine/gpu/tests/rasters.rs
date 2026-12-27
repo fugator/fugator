@@ -82,6 +82,35 @@ fn a_channel_is_rounded_the_same_on_the_gpu() {
     }
 }
 
+/// NUM-22: a number that is not finite may come to the texels from outside. No GPU gets one yet (#657), also where the
+/// texels only compare it or hand it on.
+#[test]
+fn a_number_from_outside_that_is_not_finite_stops_before_the_gpu() {
+    let bodies = [
+        "x",
+        "(if (< x 1.0) 0.0 1.0)",
+        "(min x p.uv.x)",
+        "(+ x p.uv.x)",
+    ];
+    let numbers = ["(/ 0.0 0.0)", "(/ 1.0 0.0)", "(/ -1.0 0.0)"];
+    for gpu in gpus() {
+        let mut compared = Compared::on(gpu);
+        for (body, x) in bodies.iter().flat_map(|body| numbers.map(|x| (body, x))) {
+            let text = format!("(let [x {x}] (generate (rel 1.0) (fn [p] {body})))");
+            let with = run_on(
+                &rasters::program(&text),
+                &Recording::ticks(1),
+                &mut compared,
+            );
+            assert!(
+                matches!(&with, Outcome::Stop { reason, .. } if reason == "non-finite"),
+                "{text}: {with:?}"
+            );
+        }
+        assert_eq!(compared.rasters, 0);
+    }
+}
+
 /// NUM-02, NUM-10: a zero in a branch keeps its sign, whatever stands in the other one. A compiler of a
 /// shader that sees both numbers can lose it.
 #[test]
