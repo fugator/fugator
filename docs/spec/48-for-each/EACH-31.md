@@ -161,14 +161,6 @@ Wo weder der Text noch der Typ zeigt, ob die Sammlung Events sind, hält das Mod
   (for-each [x xs :key x] (prev x 0)))
 ```
 
-Ebenso, wo erst der Aufruf eines `fn` ein Loch bringt, denn an dem Aufruf steht keines:
-
-```fuga clean unfinished=1 open=signatures
-(let [f  (fn [] _)
-      es (f)]
-  (for-each [x es :key x] (prev x 0)))
-```
-
 Eine Liste, an die `append` Events hängt, ist eine Liste, und dort ist Zustand erlaubt:
 
 ```fuga clean value=[],[0],[1]
@@ -232,6 +224,14 @@ Auch durch eine Funktion, die ihr Argument gibt; was sie daneben noch nimmt, zä
   (for-each [x (zweites _ (port takt e)) :key x] (prev x 0)))
 ```
 
+Ebenso, wo erst der Aufruf eines `fn` ein Loch bringt, denn auch dort kann eine Liste stehen:
+
+```fuga clean unfinished=1 value=_
+(let [f  (fn [] _)
+      es (f)]
+  (for-each [x es :key x] (prev x 0)))
+```
+
 Nimmt ein Operator der Bibliothek neben dem Loch Events, sagt der Text nicht, ob er sie weitergibt, und das Modell hält an:
 
 ```fuga clean open=signatures unfinished=2
@@ -244,6 +244,14 @@ Ebenso, wo nicht ein Loch, sondern ein Operator, den das Modell nicht kennt, den
 ```fuga clean open=signatures
 (let [xs [] y (punkte xs)]
   (for-each [r xs :key 1] (for-each [x r.l :key x] (prev x 0))))
+```
+
+Hat ein Ausgang keinen gültigen Typ, sagt das sein eigener Befund, und über das, was ein Name von ihm liest, sagt der Prüfer nichts ([[FIND-12]]):
+
+```fuga finding=E-TYP-03@1
+(defisland takt :tick 60 :out [(e _)] (send 1 -> e))
+(let [es (port takt e)]
+  (for-each [x es :key x] (prev x 0)))
 ```
 
 Steht das Loch woanders, sagt es über die Sammlung nichts, und das Modell hält an wie ohne es:
