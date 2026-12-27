@@ -263,7 +263,6 @@ class Typing:
     at_end: list = field(default_factory=list)              # checks that run once the uses of all names have met, before a literal nothing fixes is an Int (settle)
     found: dict = field(default_factory=dict)               # (code, line) -> Finding, one per line and code
     trail: list = field(default_factory=Trail)
-    fields: list = field(default_factory=list)              # (the binding of a name, the type of a field of its value), where nothing says which value it is (fields_meet)
     exempt: list = field(default_factory=list)              # paths of fn that nobody uses: what they leave open is no error (N1)
     spoiled: list = field(default_factory=list)             # the types of the names of which a use was wrong: it might have fixed what they leave open
     bound: dict = field(default_factory=dict)               # (place, index) -> the Binding of a name there
@@ -1060,21 +1059,30 @@ FAILING = []              # functions(typing, types, waits, free): what a failur
 
 
 def fields_meet(t):
-    """The same field of one value has one type at each use, also where nothing says which value it is (TYPE-35). A number
-    has none, and that alone is wrong with it."""
-    values = []                                           # (the type of the value, the field), as t.fields has the types of these fields
-    for got, out, name, node in t.facts.notes.get('field-of', []):
-        whole, use = resolved(got), t.use_at.get(node.path)
-        one = resolved(whole.texel) if isinstance(whole, Var) and whole.texel else whole      # a value or a raster of such: a field has only the one
-        if use is None or not isinstance(one, Var) or one.number:
-            continue
-        k = next((k for k, (of, field) in enumerate(values) if resolved(of) is whole and field == name), len(values))
-        if k == len(values):
-            values.append((whole, name))
-            t.fields.append((use.binding, t.var(node.line)))
-        t.here = node.path
-        t.becomes(t.fields[k][1], on_either_side(out, node, t) if any(inside(node, t.facts) for inside in IN_GPU_BODY) else out, node)
-        waiting(t)
+    """The same field of one value has one type at each use, also where nothing says which value it is (TYPE-35): it is like
+    a name of its own, whose uses meet once those of the names have. It stands where the name of its first use does."""
+    todo, own = [e for e in t.facts.notes.get('field-of', []) if e[3].path in t.use_at], {}      # own: what a use of a field was -> the type of all its uses, of which there may be a field again
+    while todo:
+        whole = [resolved(own.get(id(got)) or t.own.get(t.use_at[node.path].binding, got)) for got, out, name, node in todo]
+        first, name, node = whole[0], *todo[0][2:]
+        waits = isinstance(first, Var) and first.left == WAITS and first not in map(resolved, own.values())      # what the library gives says more once its arguments are known
+        new = isinstance(first, Var) and not waits and may_be(first.texel or first, NEW, t)      # a record of the program, or a raster of such: of what is none, its type says what the field is
+        same = [new and typ is first and e[2] == name for typ, e in zip(whole, todo)]
+        if same[0]:
+            b = replace(t.use_at[node.path].binding, name=text_of(node), at=(*node.path, name))
+            t.own[b], t.wanted[b] = t.var(node.line, left=WAITS), [(out, at) for (_, out, _, at), one in zip(todo, same) if one]
+            own.update((id(use), t.own[b]) for use, at in t.wanted[b])
+            meet(b, t)
+            waiting(t)
+        todo = [e for e, one in zip(todo[1:], same[1:]) if not one]
+
+
+def may_be(open, typ, t):
+    """May this type, which nothing has fixed yet, become that one without a finding that is not there already?"""
+    mark, before = len(t.trail), findings_now(t)
+    wrong = not unify(open, typ, t.trail) or findings_now(t).keys() - before.keys()
+    undo(t.trail, mark)
+    return not wrong
 
 
 def settle(t):
@@ -1090,10 +1098,10 @@ def settle(t):
         meet(b, t)
         waiting(t)
     waiting(t)                                            # a program without a name, too
+    fields_meet(t)
     for check in t.at_end:
         check()
         waiting(t)
-    fields_meet(t)
     unknown, near = ([t.own.get(b, ANY) for b in bs] for bs in (t.facts.notes.get('under-unknown', []) + t.unseen, t.facts.notes.get('beside-holes', [])))
     around = beside(unknown + near + t.holes, t)
     under = [] if 'expected' in t.facts.notes else around
@@ -1228,12 +1236,11 @@ def one_value(t):
     """What nothing has shown to be a raster is one value of the CPU, first in the names in use: their uses say what they
     are (TYPE-02). A parameter of a fn that nobody uses stays either: no call says what it is, and nothing more follows from it."""
     alone, spoiled = only_unused(t), [v for own in t.spoiled for v in open_vars(own)]
-    names = [*t.own.items(), *t.fields]
-    in_use = [v for b, own in names if not alone(b) for v in open_vars(own) if v not in spoiled]
+    in_use = [v for b, own in t.own.items() if not alone(b) for v in open_vars(own) if v not in spoiled]
     settled_as_one(in_use, t)
     if t.exempt:                                          # what stays open there takes no number from them (NUM-08)
         numbers_are_int(in_use, t)
-    for v in [v for b, own in names if any(lies_in(b.place, place) for place in t.exempt)
+    for v in [v for b, own in t.own.items() if any(lies_in(b.place, place) for place in t.exempt)
               for v in open_vars(own) if v.texel and (b.place in t.exempt or isinstance(resolved(v.texel), Var))]:
         bind(v, 'to', ANY, t.trail)
     waiting(t)
@@ -1297,7 +1304,9 @@ def whatever_there(given_up, t):
     t.give_up(*given_up)
     later = findings_now(t)
     undo(t.trail, start)
-    for v, path in [(v, path) for path, typ in t.types.items() if is_blank(node_at(t.facts, path)) or path in t.ways for v in open_vars(typ)]:
+    holes = [(path, typ) for path, typ in t.types.items() if is_blank(node_at(t.facts, path)) or path in t.ways]
+    fields = [(b.at[:-1], typ) for b, typ in t.own.items() if '.' in b.name and {*open_vars(typ)} & {v for g in given_up for v in open_vars(g)}]
+    for v, path in [(v, path) for path, typ in holes + fields for v in open_vars(typ)]:
         found = []
         around = {('E-TYP', p[:-1]) for p, typ in t.types.items() if v in open_vars(typ)}
         for shape in t.ways.get(path) or shapes(v.line, path, t):
@@ -1404,7 +1413,7 @@ def meet(b, t):
             t.sides.append((place, f'{text_of(place)}: {show_type(want)} und {show_type(own)}', code))
         elif joins:
             t.sides.append((node, twice, 'E-TYP-10'))
-        elif alone:
+        elif alone and '.' not in b.name:                 # a field is no name (fields_meet)
             t.report('E-TYP-10', node.line, twice)
             dropped.append(want)
             t.spoiled.append(own)                         # and what is left open at the end
