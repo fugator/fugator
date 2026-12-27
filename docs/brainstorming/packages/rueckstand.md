@@ -286,7 +286,7 @@ In einem Tick wechselt ein `states` höchstens einmal ([[STATES-11]]). Ein Ablau
 
 Der Kreis geht von 1,0 bis 1,5 Sekunden, der Kopf steht vor dem Hänger bei 1,2. Danach steht er bei 1,2166667 und nicht bei 3,2 hinter dem Kreis. [[LINE-23]] rechnet nur einen Umlauf und lässt den Kopf aus einem Kreis, der kürzer ist als ein Tick; das bleibt für einen Kreis, der kürzer ist als eine Periode.
 
-**Z6 (K2 A).** Über eine Marke in der Lücke ist der Kopf gegangen und nicht gesprungen; steht er danach weiter vorn auf der Timeline als zuvor, zählt es als Sprung.
+**Z6 (K2 A).** Über eine Marke in der Lücke ist der Kopf gegangen und nicht gesprungen; steht er danach näher am Anfang als zuvor, zählt es als Sprung.
 
 [[LINE-27]] unterscheidet beides an vier `tick-dt`. Nach vorn ist damit die ganze Zeit seit dem vorigen gerechneten Tick gemeint, zurück eine Periode. Liegt im Hänger die Marke „Licht an“, geht das Licht danach an; mehrere Marken sind im selben Tick wahr. In einem Kreis, der im Hänger umlief, kommen die übrigen Marken in der nächsten Runde. Eine Grenze bleibt: Springt jemand genau im ersten Tick nach einer Lücke von zwei Sekunden um weniger als acht nach vorn, zählt auch das als gegangen.
 
@@ -379,7 +379,7 @@ Ein einzelner Ruckler oder Hänger gibt keine Meldung, er wird gezählt: „einz
 
 ## Wurzeln und Konflikte ohne Karte
 
-- **R2, welche Ticks ausfallen.** 6.6 sagt: „Aufholen ist begrenzt. […] Darüber lässt die Island Ticks aus.“ Ob sie dann bis in die Gegenwart springt oder nur die ältesten auslässt, sagt es nicht. Empfehlung: die ältesten. Der Satz sagt dann für jeden Tick allein, ob er läuft, und unter Überlast fällt jeder dritte aus statt zwölf am Stück; siehe Gegenpositionen.
+- **R2, welche Ticks ausfallen.** 6.6 sagt: „Aufholen ist begrenzt. […] Darüber lässt die Island Ticks aus.“ Ob sie dann bis in die Gegenwart springt oder nur die ältesten auslässt, sagt es nicht. Empfehlung: die ältesten. Der Satz sagt dann für jeden Tick allein, ob er läuft, und unter Überlast fällt etwa jeder dritte aus statt zwölf am Stück; siehe Gegenpositionen.
 - **R7, was verspätet heißt.** Nach dem Wortlaut könnte es jeder Tick sein, der nach seiner Zeit beginnt. Empfehlung: nur, was niemand mehr sieht oder hört. Unter anhaltender Überlast beginnt jeder Tick zu spät, und Bild und Ton wären sonst ganz weg.
 - **R8 gegen [[ISLAND-23]].** Ohne Bildschirm liegt `main` auf einem festen Takt, und eine Island auf dem Raster holt auf. E13 sagt aber „Bildtakt braucht nichts“, und `main` hat keinen Kopf, an dem man es ändern könnte. Empfehlung: Bildtakt ist Bildtakt. [[ISLAND-23]] bleibt wahr: Es sagt, wo die Ticks liegen, nicht, dass jeder rechnet.
 - **R9 gegen [[ISLAND-28]].** 6.6 ist jünger als E13 und sagt ausdrücklich, dass es E13 ändert.
@@ -403,7 +403,7 @@ Ein einzelner Ruckler oder Hänger gibt keine Meldung, er wird gezählt: „einz
 
 ## Gegenpositionen
 
-- **Zu R2: in die Gegenwart springen statt die ältesten auslassen.** Dann wäre der Rückstand unter Überlast im Mittel halb so groß. Aber jedes Mal fielen zwölf Ticks am Stück aus, dreimal in der Sekunde sichtbar als Ruck. Mit R2 fällt jeder dritte aus, gleichmäßig.
+- **Zu R2: in die Gegenwart springen statt die ältesten auslassen.** Dann wäre der Rückstand unter Überlast im Mittel halb so groß. Aber jedes Mal fielen zwölf Ticks am Stück aus, dreimal in der Sekunde sichtbar als Ruck. Mit R2 fällt etwa jeder dritte aus, gleichmäßig.
 - **Zählen, wie viele Ticks nachgeholt werden, statt wie viel Zeit.** Zehn Ticks sind in einer Island mit 1000 Hz ein Hundertstel, in einer mit 10 Hz eine Sekunde. Was man merkt, ist Zeit.
 - **Alles nachholen, aber im Hintergrund.** Eine Kopie rechnet die Lücke und wird eingewechselt, wenn sie fertig ist. Das wäre genau und ohne Rückstand, braucht aber doppelt so viel Rechner in dem Moment, in dem einer zu wenig ist.
 - **Zu K2: auch `tick-dt` ganz lassen.** Dann stimmte auch SZ-11, wie es dasteht, und Z1 bräuchte keine Liste. Aber eine Feder mit `(* kraft dt)` und `dt` von zwei Sekunden fliegt aus dem Bild und kommt nicht zurück. Dafür gibt es `:max-dt`.
