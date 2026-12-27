@@ -315,9 +315,8 @@ impl Outside {
         inputs.find(|entry| entry.word == port)
     }
 
-    /// The type of an output of an island, or of what the show sends to an input without `:from`, as the head of the
-    /// island writes it.
-    fn entry_of(&self, output: &Output) -> Option<usize> {
+    /// The entry in the head of an island for one of its outputs, or for what the show sends to an input without `:from`.
+    pub(crate) fn entry_of(&self, output: &Output) -> Option<&Entry> {
         let mut entries = self.islands.iter().enumerate().flat_map(|(k, island)| {
             let entries = match output.owner {
                 Owner::Show => &island.inputs,
@@ -331,7 +330,7 @@ impl Outside {
             }
             of => of == Owner::Island(k) && entry.word == output.name,
         };
-        entries.find(is_it).map(|(.., entry)| entry.of)
+        entries.find(is_it).map(|(.., entry)| entry)
     }
 
     /// Whether a Control or a trigger has this name, an output of `show` (PORT-26).
@@ -879,7 +878,7 @@ impl Post {
                 (Owner::Island(_), Owner::Island(_)) | (Owner::Show, Owner::Show) => {
                     if let Some((a, b)) = old.entry_of(from).zip(new.entry_of(to)) {
                         let same = from.events == to.events
-                            && sides[0].spelled_at(a).is(&sides[1].spelled_at(b))?;
+                            && sides[0].spelled_at(a.of).is(&sides[1].spelled_at(b.of))?;
                         match same {
                             true => continue,
                             false => return Err(SHAPES),

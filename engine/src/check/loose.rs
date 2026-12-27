@@ -201,13 +201,13 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         for &top in tree.tops() {
             let name = tree.children(top).get(1).and_then(|&name| tree.leaf(name));
             if let (Some("defop"), Some(name)) = (tree.head(top), name) {
-                let is_broken = !matches!(scoped.roles[top], Role::Defop(_));
-                operators.entry(name).or_insert(is_broken);
+                operators.entry(name).or_insert(top);
             }
         }
         let mut defined = defined(tree);
         defined.retain(|name| !operators.contains_key(name));
-        let broken = operators.into_iter().filter(|(_, is_broken)| *is_broken);
+        let is_broken = |top: usize| !matches!(scoped.roles[top], Role::Defop(_));
+        let broken = operators.iter().filter(|(_, top)| is_broken(**top));
         let mut sizes = Sizes {
             checker,
             bindings: bindings.map(|(k, binding)| (binding.name, k)).collect(),
@@ -218,13 +218,14 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
             is_reading: Vec::new(),
             islands: islands.collect(),
             defined,
-            broken: broken.map(|(name, _)| name).collect(),
+            broken: broken.map(|(name, _)| *name).collect(),
             is_misread: false,
             looked_at: 0,
         };
         let nodes = 0..scoped.roles.len();
-        sizes.is_its_own = sizes.reaching(nodes.clone().filter(|&node| sizes.has_its_own(node)));
-        sizes.is_reading = sizes.reaching(nodes.filter(|&node| sizes.reads(node)));
+        let its_own = nodes.clone().filter(|&node| sizes.has_its_own(node));
+        sizes.is_its_own = sizes.reaching(its_own, &operators);
+        sizes.is_reading = sizes.reaching(nodes.filter(|&node| sizes.reads(node)), &operators);
         sizes
     }
 
@@ -258,13 +259,24 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
     }
 
     /// These nodes, and each call and each bare name of an operator with one of them in its body; that of a `fn` stands
-    /// in the text its name stands for.
-    fn reaching(&self, nodes: impl Iterator<Item = usize>) -> Vec<bool> {
-        let scoped = self.checker.scoped;
+    /// in the text its name stands for. These are the operators by their names, which may have another meaning, too.
+    fn reaching(
+        &self,
+        nodes: impl Iterator<Item = usize>,
+        operators: &HashMap<&'a str, usize>,
+    ) -> Vec<bool> {
+        let (tree, scoped) = (self.checker.tree, self.checker.scoped);
         let mut names: HashMap<usize, Vec<usize>> = HashMap::new();
         for (node, role) in scoped.roles.iter().enumerate() {
-            if let Role::Bare { defop, .. } = *role {
-                let function = scoped.defops[defop].node;
+            let function = match *role {
+                Role::Bare { defop, .. } => Some(scoped.defops[defop].node),
+                Role::Hole { .. } => {
+                    let name = tree.leaf(node).or_else(|| tree.head(node));
+                    name.and_then(|name| operators.get(name).copied())
+                }
+                _ => None,
+            };
+            if let Some(function) = function {
                 names.entry(function).or_default().push(node);
             }
         }
