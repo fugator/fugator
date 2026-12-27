@@ -3546,3 +3546,7 @@
 ["(prev 1 (readback _ 1))", "the same in a start value (GPU-54, PREV-06)"]
 ["(defop g [(s Int)] -> Int 2)\n(definterface Q [t] (g [(a t)] -> Int))\n(let [a (fill (pixels (g 1) 1) 1.0) s (+ (prev s a) a)] s)", "a size from an operator that has the name of a method, too, is that of the operator (RASTER-24, IFACE-13)"]
 ["(defop G [(s Int)] -> Int 2)\n(defenum E (G Int))\n(let [a (fill (pixels (G 1) 1) 1.0) s (+ (prev s a) a)] s)", "the same beside a case of a `defenum` (RASTER-24, DEFOP-12)"]
+["(defrecord L (qa Int))\n(defrecord L (n Int))\n(let [a (fill (pixels (let [l (L :n 1)] l.n) 1) 1.0) s (+ (prev s a) a)] s)", "a field of what a record builds whose name has two definitions (RASTER-24, REC-14)"]
+["(defenum Qq (z Int))\n(defop z [] -> Int (+ 1 (floor-int (seconds now))))\n(let [a (fill (pixels (z) 1) 1.0) s (+ (prev s a) a)] s)", "an operator whose name is that of a case, too, reads what its body reads (RASTER-24, DEFOP-12)"]
+["(defrecord P (a Float))\n(defrecord P (b Float))\n(let [p (P :a 1.0)] (prev p (P :a 400000000000000000000000000000000000000.0)))", "a start value without an end in a record whose name has two definitions (FINITE-19, REC-14)"]
+["(defop P [(a Float)] -> Float a)\n(defenum R (P Float))\n(let [p (P 1.0)] (prev p (P 400000000000000000000000000000000000000.0)))", "the same in a case whose name an operator has, too (FINITE-19, DEFOP-12)"]

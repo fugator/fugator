@@ -223,9 +223,8 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
             looked_at: 0,
         };
         let nodes = 0..scoped.roles.len();
-        let its_own = nodes.clone().filter(|&node| sizes.has_its_own(node));
-        sizes.is_its_own = sizes.reaching(its_own, &operators);
-        sizes.is_reading = sizes.reaching(nodes.filter(|&node| sizes.reads(node)), &operators);
+        sizes.is_its_own = sizes.reaching(nodes.clone().filter(|&node| sizes.has_its_own(node)));
+        sizes.is_reading = sizes.reaching(nodes.filter(|&node| sizes.reads(node)));
         sizes
     }
 
@@ -259,24 +258,18 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
     }
 
     /// These nodes, and each call and each bare name of an operator with one of them in its body; that of a `fn` stands
-    /// in the text its name stands for. These are the operators by their names, which may have another meaning, too.
-    fn reaching(
-        &self,
-        nodes: impl Iterator<Item = usize>,
-        operators: &HashMap<&'a str, usize>,
-    ) -> Vec<bool> {
-        let (tree, scoped) = (self.checker.tree, self.checker.scoped);
+    /// in the text its name stands for. So does one whose name has another definition, too.
+    fn reaching(&self, nodes: impl Iterator<Item = usize>) -> Vec<bool> {
+        let scoped = self.checker.scoped;
         let mut names: HashMap<usize, Vec<usize>> = HashMap::new();
         for (node, role) in scoped.roles.iter().enumerate() {
-            let function = match *role {
-                Role::Bare { defop, .. } => Some(scoped.defops[defop].node),
-                Role::Hole { .. } => {
-                    let name = tree.leaf(node).or_else(|| tree.head(node));
-                    name.and_then(|name| operators.get(name).copied())
-                }
-                _ => None,
+            let named = match role {
+                Role::Bare { defop, .. } => std::slice::from_ref(defop),
+                Role::Hole { .. } => scoped.followed_by_the_model(node),
+                _ => &[],
             };
-            if let Some(function) = function {
+            for &defop in named {
+                let function = scoped.defops[defop].node;
                 names.entry(function).or_default().push(node);
             }
         }
@@ -519,7 +512,11 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
                 tree.leaf(word).and_then(|word| word.strip_prefix(':')) == Some(field)
             };
             let value = args.windows(2).rev().find(|pair| is_it(pair[0]));
-            let builds = head == Some("with") || matches!(scoped.roles[node], Role::Record { .. });
+            let builds = match scoped.roles[node] {
+                Role::Record { .. } => true,
+                Role::Hole { .. } => scoped.is_named_like_a_record(tree, node),
+                _ => head == Some("with"),
+            };
             if let Some(pair) = value.filter(|_| builds) {
                 let asked = Asked {
                     fields: further,
