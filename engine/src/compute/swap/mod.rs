@@ -59,7 +59,7 @@ use crate::column::Column;
 use crate::module::{self, Modules};
 use crate::part::FAULT;
 use crate::read::{Tree, is_of_a_hold};
-use crate::scope::{Role, Scoped, Spelled, Target, What};
+use crate::scope::{Declared, Role, Scoped, Spelled, Target, What};
 use crate::stored::SHAPES;
 use body::{Body, Branches, Names, Part, Walker};
 use code::Codes;
@@ -429,6 +429,23 @@ pub(crate) fn same_type(
         return Err(FAULT);
     }
     Ok(same)
+}
+
+/// Whether both versions define what this type of the new one names in the same way (SWAP-11).
+pub(crate) fn define_the_same(sides: [Side<'_>; 2], of: &Declared) -> Result<bool, &'static str> {
+    let is = of.named();
+    let types = sides.map(|side| &side.scoped.types);
+    let name_of = |k: &usize| &types[NEW][*k].names.name;
+    let was = is.iter().map(name_of);
+    let was = was.map(|name| types[OLD].iter().position(|of| of.names.name == *name));
+    let Some(was) = was.collect::<Option<Vec<usize>>>() else {
+        return Ok(false);
+    };
+    let [old, new] = [(OLD, &was), (NEW, &is)].map(|(side, named)| {
+        let Side { tree, modules, .. } = sides[side];
+        sides[side].scoped.spelled(tree, modules, String::new(), named)
+    });
+    old.is(&new)
 }
 
 /// What the new version of an island takes over of the state of the old one, which is one with

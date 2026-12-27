@@ -779,22 +779,22 @@ fn may_wait_at_main(
     }
     let mut kinds: Vec<Declared> = Vec::new();
     for letter in letters {
-        let kind = match letter.value {
-            Value::Int(_) => Declared::Int,
-            Value::Float(_) => Declared::Float,
-            Value::Bool(_) => Declared::Bool,
-            Value::String(_) => Declared::String,
-            Value::Unit => Declared::Unit,
-            // A reader of `main` reads no other.
-            _ => return Err(TYPE_AT_A_PORT),
+        let Some(kind) = Declared::of_value(&letter.value, types)? else {
+            return Ok(false);
         };
         if !kinds.contains(&kind) {
             kinds.push(kind);
         }
     }
     let Side { tree, scoped, .. } = sides[1];
-    let mut kinds = kinds.iter();
-    Ok(kinds.all(|kind| check::takes_from_main(tree, scoped, to, kind)))
+    for kind in &kinds {
+        if !compute::define_the_same(sides, kind)?
+            || !check::takes_from_main(tree, scoped, to, kind)
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// What a swap does with what goes in and out (`69-swap`).
@@ -1256,7 +1256,9 @@ impl Turn<'_> {
         let here = come.filter(|&(tick, _)| tick == self.k.into());
         let here: Vec<usize> = here.map_or(Vec::new(), |(_, all)| all);
         let here = here.iter().map(|&k| &letters[k]);
-        if here.len() > 0 && self.elements[output].is_none() {
+        // What waits at an output of `main` over a swap fits its readers, also where a hole leaves its type open now
+        // (`may_wait_at_main`).
+        if here.len() > 0 && self.elements[output].is_none() && of.owner != Owner::Main {
             return Err(TYPE_AT_A_PORT);
         }
         let sender = scoped.outside.place_of(of.owner);

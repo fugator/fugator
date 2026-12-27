@@ -993,6 +993,8 @@ impl Walk<'_, '_, '_> {
                     vector = Vector::named(&of.names().name);
                 }
                 Data::Int(_) => {}
+                // How many elements there are does not hang on what they are.
+                _ if of == Operation::Count => {}
                 _ => return Err(HOLES),
             }
         }

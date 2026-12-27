@@ -301,10 +301,18 @@ impl Checker<'_, '_> {
             let first = pairs[0].1;
             let shown: Vec<Option<Kinds>> =
                 pairs.iter().map(|&(_, k)| self.kinds[k].only()).collect();
-            let known: Vec<Option<Kinds>> = pairs
-                .iter()
-                .zip(&shown)
-                .map(|(&(_, k), of)| of.or_else(|| self.kind_by_type(k)))
+            // Only a second collection, a `:key` and state on the index ask what the text does not show.
+            let is_on_an_index = key.is_none()
+                && pairs.iter().any(|&(_, k)| settled[k].is_none())
+                && scoped.state_of_elements[id]
+                && !self.types.is_any(self.typ(first));
+            let is_asked = key.is_some() || is_on_an_index;
+            let known: Vec<Option<Kinds>> = (pairs.iter().zip(&shown).enumerate())
+                .map(|(place, (&(_, k), of))| {
+                    let by_type = || self.kind_by_type(k);
+                    let is_asked = pairs.len() > 1 || is_asked && place == 0;
+                    of.or_else(|| is_asked.then(by_type).flatten())
+                })
                 .collect();
             // Which kinds stand together, nobody knows where a pool may lie on either side.
             let is_unsure = known.contains(&None)
@@ -369,13 +377,7 @@ impl Checker<'_, '_> {
             // The state hangs on the index of the element (COLL-57). A collection of which nobody knows what it is may be a
             // pool or of a fixed length (FIND-17).
             let is_a_list = matches!(known[0], Some(Kinds::LIST | Kinds::SEQ));
-            if !is_unsure
-                && key.is_none()
-                && pairs.iter().any(|&(_, k)| settled[k].is_none())
-                && scoped.state_of_elements[id]
-                && !self.types.is_any(self.typ(first))
-                && (is_a_list || events[first] == Some(true))
-            {
+            if !is_unsure && is_on_an_index && (is_a_list || events[first] == Some(true)) {
                 self.found_there("W-ZUSTAND-02", line);
             }
         }

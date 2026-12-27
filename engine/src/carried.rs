@@ -3,8 +3,10 @@
 //! looked at when they come, as the model does, which knows no events there.
 
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use crate::library::{ERR, Generic, OK, Vector};
+use crate::port::TYPE_AT_A_PORT;
 use crate::scope::{Declared, Defined, Dimensions, Parts};
 use crate::{Events, Step, Texels, Value};
 
@@ -68,6 +70,100 @@ impl Declared {
     /// know the types of keywords and ids there, nor the records of `79-poses`.
     pub(crate) fn is_carried(&self, value: &Value, types: &[Defined]) -> bool {
         self.has_the_value(value, types, true)
+    }
+
+    /// The type that a value says of itself, with [`Declared::Untyped`] for what it leaves open, such as the type of the
+    /// elements of an empty list. None where it has no type of this version, or the model says none; the reason to stop
+    /// where the engine does not look. The walk is as deep as the value.
+    pub(crate) fn of_value(
+        value: &Value,
+        types: &[Defined],
+    ) -> Result<Option<Declared>, &'static str> {
+        /// The type of all these; none where one has none or another one than those before.
+        fn of_all<'v>(
+            values: impl Iterator<Item = &'v Value>,
+            types: &[Defined],
+        ) -> Result<Option<Declared>, &'static str> {
+            let mut out = Some(Declared::Untyped);
+            for value in values {
+                let next = Declared::of_value(value, types)?;
+                out = out.zip(next).and_then(|(all, of)| all.together_with(&of));
+            }
+            Ok(out)
+        }
+
+        let named = |name: &str| {
+            let is_it = |of: &Defined| match &of.parts {
+                Parts::Record(_) => of.names.name == name,
+                Parts::Enum(_) => of.names.parts.iter().any(|case| case == name),
+            };
+            let of = Declared::Named(types.iter().position(is_it)?);
+            of.is_type_of(value, types).then_some(of)
+        };
+        Ok(Some(match value {
+            Value::Int(_) => Declared::Int,
+            Value::Float(_) => Declared::Float,
+            Value::Bool(_) => Declared::Bool,
+            Value::String(_) => Declared::String,
+            Value::Unit => Declared::Unit,
+            Value::ShowTime(_) => Declared::ShowTime,
+            Value::Duration(_) => Declared::Duration,
+            Value::Civil(of, _) => Declared::Civil(*of),
+            Value::Vector(components) => Declared::Vector(Vector::of_these(components)),
+            Value::Keyword(_) | Value::Id(_) => return Ok(None),
+            Value::List(values) => {
+                let of = of_all(values.iter(), types)?;
+                return Ok(of.map(|of| Declared::List(Rc::new(of))));
+            }
+            Value::Pair(parts) => {
+                let of = [&parts[0], &parts[1]].map(|part| Declared::of_value(part, types));
+                let [first, second] = of;
+                let both = first?.zip(second?);
+                return Ok(both.map(|(a, b)| Declared::Pair(Rc::new([a, b]))));
+            }
+            Value::Map(entries) => {
+                let keys = of_all(entries.iter().map(|(key, _)| key), types)?;
+                let values = of_all(entries.iter().map(|(_, value)| value), types)?;
+                let both = keys.zip(values);
+                return Ok(both.map(|(k, v)| Declared::Map(Rc::new([k, v]))));
+            }
+            Value::Case { name, payload } => match Generic::of(name) {
+                Some(of @ (Generic::Some | Generic::None | Generic::Ok | Generic::Err)) => {
+                    let Some(held) = of_all(payload.iter(), types)? else {
+                        return Ok(None);
+                    };
+                    match of {
+                        Generic::Ok => Declared::Result(Rc::new([held, Declared::Untyped])),
+                        Generic::Err => Declared::Result(Rc::new([Declared::Untyped, held])),
+                        _ => Declared::Option(Rc::new(held)),
+                    }
+                }
+                _ => return Ok(named(name)),
+            },
+            Value::Record { name, .. } => return Ok(named(name)),
+            _ => return Err(TYPE_AT_A_PORT),
+        }))
+    }
+
+    /// The one type of two values of which these are the types, each with what the other leaves open.
+    fn together_with(&self, other: &Declared) -> Option<Declared> {
+        let two = |a: &[Declared; 2], b: &[Declared; 2]| {
+            let first = a[0].together_with(&b[0])?;
+            Some(Rc::new([first, a[1].together_with(&b[1])?]))
+        };
+        Some(match (self, other) {
+            (Declared::Untyped, of) | (of, Declared::Untyped) => of.clone(),
+            (Declared::List(a), Declared::List(b)) => {
+                Declared::List(Rc::new(a.together_with(b)?))
+            }
+            (Declared::Option(a), Declared::Option(b)) => {
+                Declared::Option(Rc::new(a.together_with(b)?))
+            }
+            (Declared::Result(a), Declared::Result(b)) => Declared::Result(two(a, b)?),
+            (Declared::Pair(a), Declared::Pair(b)) => Declared::Pair(two(a, b)?),
+            (Declared::Map(a), Declared::Map(b)) => Declared::Map(two(a, b)?),
+            (a, b) => (a == b).then(|| a.clone())?,
+        })
     }
 
     /// The walk is as deep as the value.

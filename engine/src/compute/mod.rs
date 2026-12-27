@@ -162,7 +162,9 @@ use sequence::Lasting;
 use stands::{Next, Opens};
 
 pub(crate) use cells::Cells;
-pub(crate) use swap::{Firm, Roots, Side, carried, ended, is_one_open, same_type};
+pub(crate) use swap::{
+    Firm, Roots, Side, carried, define_the_same, ended, is_one_open, same_type,
+};
 pub use trace::Traced;
 
 /// Of how many plain values a value may be made before the engine stops: records that hold a value

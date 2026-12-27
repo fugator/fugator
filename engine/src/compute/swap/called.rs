@@ -38,6 +38,8 @@ enum Meant {
     Function(Function),
     /// Something else, which comes from here.
     Other(In),
+    /// Nothing: the operator that would give it calls itself for it, whatever it gets.
+    Never,
     /// Maybe a function, but nobody knows which.
     Lost,
 }
@@ -248,6 +250,8 @@ impl<'r, 'v> Runs<'r, 'v> {
         let (tree, scoped) = (self.version.side.tree, self.version.side.scoped);
         let mut at = from;
         let mut steps = 0;
+        // The calls on the way since the last step that hangs on what a run gets.
+        let mut calls = HashSet::new();
         let meant = loop {
             self.visit()?;
             steps += 1;
@@ -259,6 +263,9 @@ impl<'r, 'v> Runs<'r, 'v> {
                 let shape = self.shape(binding);
                 if shape == Shape::Other || !tree.fields(node).is_empty() {
                     break Meant::Other(at);
+                }
+                if self.version.origins.bound(binding).is_none() {
+                    calls.clear();
                 }
                 match self.given(binding, run) {
                     Some(value) => at = value,
@@ -274,14 +281,20 @@ impl<'r, 'v> Runs<'r, 'v> {
                     break self.operator(at).map_or(Meant::Lost, Meant::Function);
                 }
                 Role::Body { .. } => at.0 = *tree.children(node).last().expect("a body"),
-                Role::Call { .. } => match self.operator(at) {
+                Role::Call { defop, .. } => match self.operator(at) {
+                    // Of a method the types say which one runs.
+                    Some(_) if scoped.defops[*defop].method.is_none() && !calls.insert(node) => {
+                        break Meant::Never;
+                    }
                     Some(function) => at = self.end_of(function, at),
                     None => break Meant::Lost,
                 },
                 Role::Apply(used) => {
+                    calls.clear();
                     let used = &scoped.uses[*used];
                     match self.meant((used.node, run), deep + 1)? {
                         Meant::Function(function) => at = self.end_of(function, at),
+                        Meant::Never => break Meant::Never,
                         _ if self.shape(used.binding) == Shape::Function => break Meant::Other(at),
                         _ => break Meant::Lost,
                     }
@@ -357,6 +370,7 @@ impl<'r, 'v> Runs<'r, 'v> {
                         Meant::Function(function) => {
                             push(Some((function.code, self.run(function, at))));
                         }
+                        Meant::Never => {}
                         _ => push(None),
                     }
                 }
@@ -365,7 +379,7 @@ impl<'r, 'v> Runs<'r, 'v> {
                     args,
                 } if asked == Asked::Called => {
                     for &arg in args {
-                        if !matches!(self.meant((arg, run), 0)?, Meant::Other(_)) {
+                        if !matches!(self.meant((arg, run), 0)?, Meant::Other(_) | Meant::Never) {
                             push(None);
                         }
                     }
@@ -409,7 +423,7 @@ impl<'r, 'v> Runs<'r, 'v> {
                     Meant::Function(function) => {
                         push(Some((function.code, self.run(function, at))));
                     }
-                    Meant::Other(_) => {}
+                    Meant::Other(_) | Meant::Never => {}
                     Meant::Lost => push(None),
                 }
             }
@@ -453,7 +467,7 @@ impl<'r, 'v> Runs<'r, 'v> {
                 Meant::Other((node, by)) if self.shape(value.0) == Shape::More => {
                     Sort::From(node, self.sort(by, deep + 1)?)
                 }
-                Meant::Other(_) => Sort::Other,
+                Meant::Other(_) | Meant::Never => Sort::Other,
                 Meant::Lost => Sort::Lost,
             });
         }
