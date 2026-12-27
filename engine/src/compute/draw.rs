@@ -351,6 +351,7 @@ impl<'t> Walk<'t, '_, '_> {
         let at = (instance, instances);
         if let Data::Raster(rasters) = &self.computed(at).data {
             let texels = rasters[lane].texels();
+            texels.bring()?;
             return Ok((part(texels, 0, texels.len()), texels.len()));
         }
         let lists = self.elements_in(at);
