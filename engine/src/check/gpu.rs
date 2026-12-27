@@ -65,6 +65,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.values_there("E-GPU-17", ID, &typed, BTreeSet::new());
         self.rasters_there();
         self.lists_as_texels(following);
+        self.whatever_the_order(following);
     }
 
     /// E-TYP-09 where a GPU body keeps a time until the next tick, also in another value: in the cell of a `prev`, whose
@@ -315,8 +316,8 @@ impl<'t, 'a> Checker<'t, 'a> {
         match self.loose_lines(&loose, of, node) {
             Some(lines) => !lines.is_empty(),
             None => {
-                // There the model stops as a whole and does not say what else it found (FIND-02).
-                self.unstated.get_or_insert(FLOW);
+                // Only this `generate` is left open; the next one is looked at (GPU-84).
+                self.leave_open(FLOW);
                 true
             }
         }
