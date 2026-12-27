@@ -38,6 +38,41 @@ Auch durch eine Methode, einen Operator oder ein eigenes Rechenzeichen:
 (Control hell :default (anteil (+ (Lampe :watt 60.0) (Lampe :watt 75.0))) :range [0 1])
 ```
 
+Auch, wo eine Grenze eine Spur einer `Timeline` liest, selbst oder in einem Operator ([[LINE-09]]):
+
+```fuga finding=E-QUELLE-01@2
+(Timeline stueck (Track wind (Key 0:00 1.0)))
+(Control hell :default 0.5 :range [(track stueck.wind (seconds 0.0)) 5.0])
+```
+
+```fuga finding=E-QUELLE-01@3
+(Timeline stueck (Track wind (Key 0:00 1.0)))
+(defop unten [] -> Float (track stueck.wind (seconds 0.0)))
+(Control hell :default 0.5 :range [(unten) 5.0])
+```
+
+Was sonst in der `Timeline` falsch ist, stört nicht; an der Spur selbst rechnet der Prüfer nichts:
+
+```fuga finding=E-NAME-02@4,E-QUELLE-01@5
+(Timeline stueck
+  (Track wind (Key 0:00 1.0))
+  (Track licht (Key 0:00 9.0))
+  (Track licht (Key 0:00 8.0)))
+(Control hell :default 0.5 :range [(track stueck.wind (seconds 0.0)) 5.0])
+```
+
+```fuga finding=E-TIMELINE-01@3
+(Timeline stueck
+  (Track wind (Key 0:01 1.0)
+              (Key 0:00 2.0)))
+(Control hell :default 0.5 :range [(track stueck.wind (seconds 0.0)) 5.0])
+```
+
+```fuga finding=E-FREI-01@1
+(Timeline stueck (Track wind (Key 0:00 (control hell))))
+(Control hell :default 0.5 :range [(track stueck.wind (seconds 0.0)) 5.0])
+```
+
 Hat der Prüfer in dem, was der `:default`, eine Grenze oder `:slew` rechnet, etwas auszusetzen oder hält er dort an, rechnet er sie nicht:
 
 ```fuga open=library

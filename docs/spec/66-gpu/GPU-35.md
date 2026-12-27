@@ -62,6 +62,12 @@ Der Delegate von `filter` ist kein GPU-Körper ([[GPU-05]]), aber er rechnet je 
   1)
 ```
 
+```fuga finding=E-GPU-07@3 open=native-code
+(defnative hell [(x Int)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(filter (do (pool Int :capacity 2)) hell)
+```
+
 Für den Delegate hinter `:init` gilt dasselbe ([[GPU-88]]).
 
 Auch wo die Funktion von woanders kommt, ist es der Fehler, ob als Argument oder als das, was ein Aufruf zurückgibt. Er steht, wo dort ihr Name steht, und, wo dort ein `fn` steht, in dessen Körper:

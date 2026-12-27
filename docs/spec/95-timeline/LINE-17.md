@@ -22,6 +22,18 @@ T12 des Pakets ([[ADR-0145]], P14). Übereinander wie mit `over` ([[DRAW-05]]). 
 [10.0, 25.0, 10.0, None]
 ```
 
+Das Raster aus `Color` hält seine Kanäle in 16 Bit ([[RASTER-50]]). Zwischen zwei Lagen liegt nichts in einem Raster; gerundet wird darum einmal, das Ergebnis, wie bei einem `xfade` ([[FADE-52]]). Bild 20 von `a` zu zwei Dritteln, darüber Bild 20 von `b` zu zwei Siebteln, ist 15,238; wäre auch die untere Lage gerundet, stünde hier 15,2421875:
+
+```pycon
+>>> pictures('''(Video a :file "a.mp4")
+... (Video b :file "b.mp4")
+... (Timeline stueck (Track v (Clip a 0:00 :fade-in 3.0) (Clip b 0:00 :fade-in 7.0)))
+... (texture stueck.v (seconds 2.0))
+... ;; @ 0 a (Video :fps 10 :duration 60.0 :size 1 1)
+... ;; @ 0 b (Video :fps 10 :duration 60.0 :size 1 1)''', 1)
+[15.234375]
+```
+
 Ein Bild, das nicht die ganze Fläche füllt, lässt am Rand das darunter sehen ([[FILE-28]]), und eines, das fehlt, ist durchsichtig ([[FILE-24]]):
 
 ```pycon
@@ -74,9 +86,9 @@ eval_source = FORMS['texture']
 def eval_texture_of(node, env, run):
     if ('Timeline', named_in(node)[0]) not in run.types:
         return eval_source(node, env, run)
-    k, below = evaluate(node.items[2], env, run).units, transparent(reference_size(node, run))
+    k, below = evaluate(node.items[2], env, run).units, transparent(size_of_island(node, run))
     for n, source, t, shares in clips_at(track_read(node, run), k):
         picture = picture_of(source, t, node, run, own_size=False)
         below = Raster(below.size, tuple(laid_over(under, blended(texel, shares)) for under, texel in zip(below.texels, picture.texels)))
-    return below
+    return raster(below.size, below.texels)              # only what lies in the raster is rounded (RASTER-50)
 ```

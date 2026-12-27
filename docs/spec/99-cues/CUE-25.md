@@ -34,7 +34,9 @@ Ein Control ohne `:default` hat vor der ersten Bewegung keinen Wert, von dem es 
 
 ```python
 def bring(islands, name, k, goal, lasts):
-    """A cue moves the fader of a control to a value in so many seconds."""
+    """A cue moves the fader of a control to a value in so many seconds, and not at all to None (CUE-62)."""
+    if goal is None:
+        return
     desk, start, way = islands.desk, fader_stands(islands, name, k), way_between(islands.trees, name)
     weights = desk.weights.get(name, {} if start is None or way != ENUM else {start.name: (start, 1.0)})
     by_hand(islands, name, k, goal)

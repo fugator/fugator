@@ -394,7 +394,8 @@ def passed_on(node, side):
         return [each_parts(node)[0][0][1]]
     if head == 'match':
         return [branch for pattern, branch in match_parts(node)[1]]
-    return {'prev': node.items[1:], 'if': node.items[2:], 'let': node.items[-1:], 'every-when': node.items[-1:]}.get(head)
+    return {'prev': node.items[1:], 'if': node.items[2:], 'let': node.items[-1:], 'do': node.items[-1:],
+            'every-when': node.items[-1:], 'reset-when': node.items[-1:], 'delay': node.items[1:2]}.get(head)
 
 
 def pool_sources(node, calls, side, seen):
@@ -409,7 +410,7 @@ def pool_sources(node, calls, side, seen):
     else:
         operator = next((d for c, d in operator_calls(side.facts) if c.path == node.path), None)
         given = [operator.items[-1]] if operator else passed_on(node, side)
-        ways = given and [(n, calls + (node.path,) * bool(operator)) for n in given]
+        ways = None if node.path in calls else given and [(n, calls + (node.path,) * bool(operator)) for n in given]     # no recursion
     return [(node, calls)] if ways is None else [x for way in ways for x in pool_sources(*way, side, seen)]
 
 
@@ -420,10 +421,12 @@ def calls_around(cell):
 
 
 def cell_sources(cell, side, is_pool):
-    """Where the pool in a cell may come from; of a value that only holds one, the expression of the cell."""
+    """Where the pool in a cell may come from, in one of a readback what it looks back at (GPU-71); of a value that only holds
+    one, the expression of the cell."""
     name, calls = cell[1], calls_around(cell)
     reads = [u.path for u in side.facts.uses if u.binding and (cell_place(u.binding, side.facts), u.binding.name) == (site(cell), name)]
     node = side.nodes[(reads or [site(cell)])[0]]
+    node = node.items[1] if built_in(node, side.facts) == 'readback' else node
     return pool_sources(node, calls, side, []) if is_pool else [(node, calls)]
 
 
