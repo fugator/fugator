@@ -3,6 +3,8 @@
 //! is held against a rehearsal of the recording (ZS-10), against the same program with something else coming in,
 //! or against the effects that it has.
 
+#[path = "devices/falling.rs"]
+mod falling;
 #[path = "devices/files.rs"]
 mod files;
 #[path = "devices/keys.rs"]
@@ -20,7 +22,7 @@ use fugator::command::{
 };
 use fugator::dmx::Levels;
 use fugator::osc::{Argument, Message, messages};
-use fugator::play::{Change, Host, Incoming, New, Peripheral, play, script_line, swap_line};
+use fugator::play::{Change, Falls, Host, Incoming, New, Peripheral, play, script_line, swap_line};
 use fugator::project::{File, Project};
 use fugator::{Finding, Outcome, Program, Recording, Size, Tick, Value, run};
 
@@ -83,7 +85,7 @@ impl Host for Rehearsed {
         ControlFlow::Continue(())
     }
 
-    fn shines(&mut self, lights: &[(&str, Levels)]) {
+    fn shines(&mut self, _: Vec<Falls>, lights: &[(&str, Levels)]) {
         let lights = lights.iter();
         let lights = lights.map(|(name, levels)| (name.to_string(), *levels));
         self.lights.push(lights.collect());
