@@ -800,14 +800,8 @@ impl<'v> Swap<'v, '_> {
             let pools = column.filter(|of| matches!(of.data, Data::Pool(_)));
             let from = (begins, pair.calls[NEW]);
             let leaves = match pools.and_then(told_by) {
-                Some(held) if self.is_a_readback(of) => {
-                    // It reads from the GPU only (GPU-71), so what it holds stays. Where the program makes pools on both
-                    // sides, the model lets it begin anew (#857).
-                    if held != Side::Here && !self.versions[NEW].lies_there(begins) {
-                        return Err(FAULT);
-                    }
-                    false
-                }
+                // It reads from the GPU only (GPU-71), so what it holds stays.
+                Some(_) if self.is_a_readback(of) => false,
                 Some(_) => self.ways[NEW].lie_here(&self.versions[NEW], from)?,
                 None => pair.there == [true, false],
             };

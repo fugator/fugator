@@ -15,7 +15,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 use crate::leaf::{self, Kind};
-use crate::module::Unseen;
+use crate::module::{Unseen, Why};
 use crate::sign::Calls;
 
 pub(crate) use rewrite::{Cells, is_of_a_hold, is_of_a_try};
@@ -116,7 +116,12 @@ impl<'a> Node<'a> {
 
     /// Whether the word means a name that its module does not see, and why.
     pub(crate) fn unseen(&self) -> Option<Unseen> {
-        self.unseen
+        self.unseen.filter(|of| of.why != Why::OfTheLibrary)
+    }
+
+    /// Whether the name here is one of the library, whatever else the program calls so ([`Why::OfTheLibrary`]).
+    pub(crate) fn is_of_the_library(&self) -> bool {
+        self.unseen.is_some_and(|of| of.why == Why::OfTheLibrary)
     }
 }
 
