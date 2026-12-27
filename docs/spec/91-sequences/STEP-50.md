@@ -52,6 +52,14 @@ Auch an einem `let` mit anderen Namen ist es dieselbe Form an derselben Stelle:
 (sequence (let [y 2] (wait 0.0) (send y -> p)) (send 3 -> p))
 ```
 
+Steht der letzte Schritt in der neuen Fassung in einer Handlung mit einem Loch, ist er ein Teil von ihr, und sie geschieht nicht noch einmal ([[STEP-06]]):
+
+```fuga clean effects=1->p;2->p,-,5->p,- unfinished=3
+(sequence (send 1 -> p) (send 2 -> p))
+;; === swap 2
+(sequence (send 1 -> p) (if (< 1 2) (send 2 -> p) _) (send 5 -> p))
+```
+
 Der erste neue Schritt beginnt genau mit dem ersten Tick nach dem Swap:
 
 ```pycon

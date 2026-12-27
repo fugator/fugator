@@ -1128,6 +1128,7 @@ def settle(t):
     whatever_there(under + alone, t)
     either_number(under + alone, t)
     floats_there(around + alone, t)
+    unused(t)
     on_both_sides(under + alone, t)
     waits, other = {path: seen(typ, t) for path, typ in t.types.items() if isinstance(seen(typ, t), Var)}, set()
     given_up = lambda: {path for path in waits if seen(t.types[path], t) == ANY}
@@ -1135,7 +1136,6 @@ def settle(t):
     leave(under + alone, t)
     t.hangs = {path: waits[path] for path in given_up() - other}
     t.give_up(*beside_any(t))
-    unused(t)
     for fix in FAILING:
         fix(t, [*t.types.values(), *t.own.values()], t.facts.notes.get('waits', []), set())
     one_value(t)
@@ -1249,17 +1249,27 @@ def gives_a_name(path, facts):
 def one_value(t):
     """What nothing has shown to be a raster is one value of the CPU, first in the names in use: their uses say what they
     are (TYPE-02). A parameter of a fn that nobody uses stays either: no call says what it is, and nothing more follows from it."""
-    alone, spoiled = only_unused(t), [v for own in t.spoiled for v in open_vars(own)]
-    in_use = [v for b, own in t.own.items() if not alone(b) for v in open_vars(own) if v not in spoiled]
+    spoiled = [v for own in t.spoiled for v in open_vars(own)]
+    in_use = [v for v in said_in_use(t) if v not in spoiled]
     settled_as_one(in_use, t)
     if t.exempt:                                          # what stays open there takes no number from them (NUM-08)
         numbers_are_int(in_use, t)
-    for v in [v for b, own in t.own.items() if any(lies_in(b.place, place) for place in t.exempt)
-              for v in open_vars(own) if v.texel and (b.place in t.exempt or isinstance(resolved(v.texel), Var))]:
+    for v in never_said(t):
         bind(v, 'to', ANY, t.trail)
     waiting(t)
     t.give_up(*[v for v in spoiled if shape(v.texel or v) is None])
     settled_as_one(t.types.values(), t)
+
+
+def said_in_use(t):
+    alone = only_unused(t)
+    return [v for b, own in t.own.items() if not alone(b) for v in open_vars(own)]
+
+
+def never_said(t):
+    """What the parameters of a fn that nobody uses leave open, and what else in it has no type for its texel."""
+    return [v for b, own in t.own.items() if any(lies_in(b.place, place) for place in t.exempt)
+            for v in open_vars(own) if v.texel and (b.place in t.exempt or isinstance(resolved(v.texel), Var))]
 
 
 def settled_as_one(types, t):
@@ -1296,16 +1306,24 @@ def on_both_sides(types, t):
     """What the checker does not know there may say of these values on which side they lie, but not what type their texel
     has, where a use in a GPU body has said it (on_either_side). A type that is the same on both sides, such as that of a
     number beside them or of a field, does not hang on it. What is wrong on both is wrong whatever stands there (FIND-18),
-    also where each side reports it at another place: the findings of the one with fewer, as in whatever_there."""
-    either, start, found, wrong = [v for typ in types for v in open_vars(typ) if v.near], len(t.trail), [], []
+    also where each side reports it at another place: the findings of the one with fewer, as in whatever_there. What only a
+    fn that nobody uses takes, and what comes of it, lies on none (one_value)."""
+    either, idle = [v for typ in types for v in open_vars(typ) if v.near], {*never_said(t)} - {*said_in_use(t)}
     every = list(dict.fromkeys(v for typ in t.types.values() for v in open_vars(typ)))
     if not either:
         return
+    wrong, found = [], []
     for side in (lambda texel: texel, lambda texel: Con('GpuValue', (texel,))):
-        for v in either:
-            unify(v, side(v.texel), t.trail)
-        wrong.append(findings_now(t, lambda: found.append([copied(v, {}) for v in every])))
-        undo(t.trail, start)
+        def on_it():
+            for v in idle:
+                bind(v, 'to', ANY, t.trail)
+            waiting(t)
+            for v in either:
+                if resolved(v) is v:
+                    unify(v, side(v.texel), t.trail)
+            waiting(t)
+            found.append([copied(v, {}) for v in every])
+        wrong.append(findings_now(t, on_it))
     t.found.update({at: f for at, (f, _) in min(wrong, key=len).items()})
     for v, here, there in zip(every, *found):
         if here == there and '?' not in show_type(here):

@@ -243,6 +243,21 @@ Dass `str` keinen Wert der GPU nimmt, steht hier nicht da, denn auf der CPU nimm
   (generate (rel 1.0) (fn [p] (z p.uv.x))))
 ```
 
+Ruft niemand den `fn`, sagt auch ohne ein Loch nichts, was sein Parameter ist ([[TYPE-13]]), und es ist kein Fehler. Was darin ein GPU-Körper einer Funktion gibt, ist trotzdem ein Wert:
+
+```fuga clean value=1.0 unfinished=2 size=2x1
+(let [z (fn [q] (let [a (generate (rel 1.0) (fn [p] (if true q p.uv.x)))] (count q)))
+      w _]
+  1.0)
+```
+
+```fuga finding=E-TYP-09@2 unfinished=3 size=2x1
+(let [z (fn [q] (sample q (vec2 0.5 0.5)))
+      y (fn [u] (generate (rel 1.0) (fn [p] (z p.uv))))
+      w _]
+  1.0)
+```
+
 Was im selben GPU-Körper steht, ruft `summe` nicht, denn dort gibt es kein `generate`:
 
 ```fuga finding=E-GPU-04@2 unfinished=2 size=2x1
