@@ -3365,3 +3365,4 @@
 ["(catch (track _ (seconds 0.0)))", "a hole as the name of a track may still fail, so no hint says that nothing does (FAIL-37, FIND-17)"]
 ["(for-each [x [1 2] :key x] (track _ (seconds 0.0)))\n(+ 1 1.5)", "a hole as the name of a track may bring something that stands (FIND-17, W-HINWEIS-01)"]
 ["(let [f (fn [x] (sum [x (int (seconds now))]))] (track _ (seconds 0.0)))", "a hole as the name of a track may call a function (FIND-17, INCR-28)"]
+["(Control c :default 0.5)\n(+ (control c :read _) 1.0)", "a hole behind `:read` of a Control stands for a word in the text (HOLE-05, DATA-47)"]
