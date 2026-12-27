@@ -684,9 +684,12 @@ FIELD_TYPES = [lambda typ, name, node, t: t.var(node.line, left=WAITS) if typ ==
 def field_type_of(got, name, node, t):
     """The field of a value: it waits until the type of the value is known. Of a raster it is the raster of that field of
     its texels (RASTER-08, RASTER-81)."""
-    whose = seen(got, t)
-    while isinstance(whose, Var) and whose.of is not None:
+    way, whose = [], seen(got, t)
+    while isinstance(whose, Var) and whose.of is not None and whose not in way:
+        way.append(whose)
         whose = resolved(whose.of)                        # the type of the name, of which this is a use (copied)
+    if whose in way:                                      # a loop that hands its value on leads back: from here on the way is one type, that of a hole where one lies on it
+        whose = next((h for h in map(resolved, t.holes) if h in way[way.index(whose):]), whose)
     if (whose, name) in t.fields:
         return t.fields[whose, name]
     out = t.var(node.line, left=WAITS)
