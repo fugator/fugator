@@ -33,7 +33,7 @@ src/microphone.rs   its microphones, and what else gives sound to it
 src/midi.rs         its instruments for MIDI, and what it plays on them
 src/camera.rs       its cameras: which way each delivers, and its pictures on the raster of the program
 src/held.rs         a device that stays on the thread that has opened it
-font/               Inter, which the engine brings along, its licence, and how the file was made
+font/               Inter, which the engine brings along, its licence, how the file was made, and what it looks like
 tests/media/        what it reads, as the engine asks for it; tests/files/ holds small files, and says how
                     they were made
 ../deny.toml        the licences a crate may carry (ADR-0083)
@@ -91,6 +91,8 @@ Cyrillic, but none of Hebrew, Arabic, or of the scripts of India and East Asia, 
 of a text nor Inter has is an empty box (LETTER-04): Inter's own picture for that is a sheet full of small signs, and
 `font/make.py` puts the box in its place. That a box stands there, no one says; `play` says it only of a font that cannot
 be read.
+
+![A text in Inter, and one of `hud` in the corner](font/sample.png)
 
 - What a font does with signs side by side holds, such as ligatures, kerning and the forms of Arabic letters, by its rules
   for the script; those for one language, and features that one has to ask for, do not. A font whose shapes can vary, as
