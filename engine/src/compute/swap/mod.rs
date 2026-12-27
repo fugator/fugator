@@ -50,7 +50,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::{Range, RangeInclusive};
 use std::rc::Rc;
 
-use super::cells::{Cells, ElementKey, Fading, Key, Standing, is_new};
+use super::cells::{Automaton, Cells, ElementKey, Fading, Key, Standing, is_new};
 use super::instances::TOP;
 use super::kernel::NO_KERNEL;
 use super::renew::OUTERMOST;
@@ -892,10 +892,13 @@ impl<'v, 'c> Swap<'v, 'c> {
         let counts = cells.counts.range(range.clone());
         let counts = counts.filter(|(_, of)| of.iter().any(|&count| count > 0));
         let retained = cells.retained.range(range.clone());
+        let automata = cells.automata.range(range.clone());
+        let automata = automata.filter(|(_, of)| of.has_begun());
         let fades = cells.fades.range(range);
         let fades = fades.filter(|(_, of)| of.iter().any(Fading::is_any));
         let keys = (looking.chain(counts.map(|(key, _)| key)))
             .chain(retained.map(|(key, _)| key))
+            .chain(automata.map(|(key, _)| key))
             .chain(fades.map(|(key, _)| key));
         out.extend(keys.map(|&(_, node)| (node, None)));
         out
@@ -982,6 +985,11 @@ impl<'v, 'c> Swap<'v, 'c> {
             let at = self.moved(key, at);
             self.to.retained.insert(at, held);
         }
+        if let Some(held) = cells.automata.get(&key) {
+            let held = self.takes_a_states(pair, [key, at], held)?;
+            let at = self.moved(key, at);
+            self.to.automata.insert(at, held);
+        }
         if self.looking.contains(&key) || matches!(here.roles[node], Role::EveryWhen { .. }) {
             let goes = self.slower.entry(key).or_default();
             goes.push(Goes {
@@ -990,6 +998,47 @@ impl<'v, 'c> Swap<'v, 'c> {
             });
         }
         Ok(true)
+    }
+
+    /// What a `states` of the new version takes over (STATES-04, STATES-13). A raster in a state stays as it is, whatever
+    /// size the start has now: SWAP-64 speaks of what a `prev` reads.
+    fn takes_a_states(
+        &mut self,
+        pair: &Pair,
+        at: [Key; 2],
+        held: &Automaton,
+    ) -> Result<Automaton, &'static str> {
+        let nodes = at.map(|(_, node)| node);
+        let (of, both) = (Of::Form(nodes[OLD]), nodes.map(Of::Form));
+        let mut held = held.clone();
+        self.notes_sizes(pair, both, at, &held.state)?;
+        held.state = self.refitted(pair, of, nodes, Cell::Unread, &held.state, None)?;
+        for (lane, past) in held.past.iter_mut().enumerate() {
+            for (state, _) in past {
+                let past = Column::new(state.clone(), [true]);
+                self.notes_sizes_of(pair, both, at, &past, Some(lane))?;
+                *state = self
+                    .refitted(pair, of, nodes, Cell::Unread, &past, None)?
+                    .data;
+            }
+        }
+        if held.waiting.iter().any(|events| !events.is_empty()) {
+            let events = [OLD, NEW].map(|side| {
+                let role = &self.versions[side].side.scoped.roles[nodes[side]];
+                match role {
+                    Role::States { events, .. } => *events,
+                    _ => unreachable!("a states"),
+                }
+            });
+            match events {
+                [Some(old), Some(new)] => self.same_type([old, new], pair.varied)?,
+                _ => {
+                    self.lost = Firm::Yes;
+                    held.waiting.iter_mut().for_each(Vec::clear);
+                }
+            }
+        }
+        Ok(held)
     }
 
     /// The lanes in which the body of an `every-when` runs once although its condition may not hold: those
@@ -1052,13 +1101,14 @@ impl<'v, 'c> Swap<'v, 'c> {
     }
 
     /// The context in the new version around this place of it, or the one that it is itself. A later case of a `cond`
-    /// is none (COND-03).
+    /// is none (COND-03), and no group of a `states` (STATES-18).
     fn context(&self, pair: &Pair, found: &Found<'v>, place: usize) -> Key {
         let places = &found.bodies[NEW].places;
-        let tree = self.versions[NEW].side.tree;
+        let Side { tree, scoped, .. } = self.versions[NEW].side;
+        let is_a_group = |node: usize| matches!(scoped.roles[node], Role::Group { .. });
         let mut around = Some(place);
         while let Some(place) = around.map(|k| places[k]) {
-            if place.part == Part::Branch && !tree.goes_on(place.node) {
+            if place.part == Part::Branch && !tree.goes_on(place.node) && !is_a_group(place.node) {
                 return (pair.instances[NEW], place.node);
             }
             around = place.around;
@@ -1572,6 +1622,7 @@ impl Cells {
                 || (self.counts.range(range.clone())).any(|(_, of)| of.iter().any(|&n| n > 0))
                 || (self.fades.range(range.clone())).any(|(_, of)| of.iter().any(Fading::is_any))
                 || self.retained.range(range.clone()).next().is_some()
+                || (self.automata.range(range.clone())).any(|(_, of)| of.has_begun())
                 || self.readbacks.range(range.clone()).next().is_some()
                 || looking.range(range.clone()).next().is_some()
                 || (self.steps.range(range)).any(|(_, of)| of.iter().any(|&of| of != Standing::Not))

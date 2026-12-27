@@ -25,8 +25,7 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
 - what fails in a tick and what catches it, such as `raise`, `try` and `Result`, and what a program gives beside a
   hole `_` (`88-failure`; #754);
 - the operators of another language, `delay` among them (`89-native`; #755);
-- the machines of `states` (`94-states`; #812), a `Timeline` (`95-timeline`; #813), lettering (`96-lettering`; #828)
-  and stereo (`97-stereo`; #829);
+- a `Timeline` (`95-timeline`; #813), lettering (`96-lettering`; #828) and stereo (`97-stereo`; #829);
 - what a `Moved` or a `Keep` tells a swap (`69-swap`, SWAP-35 to SWAP-52, SWAP-56, SWAP-67; #827).
 
 It checks a program, gives the findings, and computes `main` for each tick (`20-expressions`, "Der
@@ -65,6 +64,16 @@ notes at each but the first that the `cond` goes on there (`Tree::goes_on`). Onl
 for that: such an `if` is no context, so an `(entered?)` in its condition reads the one around the `cond`, and each case
 begins anew whichever held before (COND-03); the cases get their type together (COND-06); and at a swap from the `if` in
 each other to a `cond` the bits of the inner ones become those of its cases.
+
+**States.** A `states` keeps in one cell the state that holds, for how long it does, the events that wait and the last
+state of each kind with its time (`src/compute/states.rs`). In each tick it computes what stands behind the lines without
+`:on` of the state that holds (STATES-17, STATES-30), then asks one event after the other (STATES-12), then these
+lines, and at last what stands behind those of a state that begins (STATES-18). The lanes go through that together:
+each step computes for all of them that need it, so the elements of a `for-each` may be in different states. A condition
+beside `:on` is computed once for each event that is asked, in an instance of its own, as it has no state (STATES-25).
+What stands in a group keeps its cells under the place of that group, as a branch of a `match` does under its case,
+and a swap finds them by the pattern of the group (STATES-28). A raster in a state keeps its size over a swap: what
+SWAP-64 says of another size in the start value, it says of what a `prev` reads.
 
 **Operators with state.** `rising`, `smooth`, `history` and the others of `83-state-operators` have one cell
 each, at the place of the call (STATE-02), and take one step from it at each activation: it begins, rests and
@@ -434,8 +443,8 @@ the devices say themselves which one it is, as `device`. The reasons are:
 - `island-rasters` (#773): a size at the head of an island, in which the model finds errors though it stops there;
 - `device` (#801): `MidiIn`, `MidiOut`, `Touch` and `Camera`, and the names that they bring, such as `NoteOn` and
   `TouchPoint`;
-- `states` (#812), `timeline` (#813), `lettering` (#828), and `stereo` and `sound-types` (#829): the forms of
-  `94-states` and `95-timeline`, the names of `96-lettering`, a `Stereo` and what else `97-stereo` brings;
+- `timeline` (#813), `lettering` (#828), and `stereo` and `sound-types` (#829): the forms of `95-timeline`, the names
+  of `96-lettering`, a `Stereo` and what else `97-stereo` brings;
 - `hint for a swap` (#827): what a `Moved` or a `Keep` tells a swap (SWAP-35 to SWAP-52, SWAP-56, SWAP-67);
 - `a hold-when at a swap` (#827): a swap that puts one `hold-when` or `try` with `:hold` around another, or takes it
   away (SWAP-53);
@@ -451,13 +460,13 @@ the devices say themselves which one it is, as `device`. The reasons are:
   program or another name, or takes over the cell of an operator whose type variable stands for another type now
   (SWAP-11, #837), or for a raster, which the model takes for state of the logic (SWAP-58, SWAP-59, #848); where a
   `readback` reads a name after a swap and its own expression before it, or the other way round, and what it read before
-  comes back, where a cell in the value of a `fill`, or a `prev` that a parameter leads to the logic, goes away
-  without the word `confirm` (SWAP-58, SWAP-59, SWAP-63), where a `prev` reads one field of each texel of a raster
-  that gets another size, or a raster that came into its cell again after a reset or with an element that came back,
-  where any list is written once such a `prev` has read one, and where of two rasters one surely loses something with
-  its new size and the text does not show whether the other one does (SWAP-64, SWAP-59), and where an `every-when` goes
-  away without that word whose value an earlier swap brought to an element or a step that has gone since (SWAP-58; all
-  #857); where it
+  comes back, where a cell in the value of a `fill`, or a `prev` that a parameter or a name in a pattern of a `states`
+  leads to the logic, goes away without the word `confirm` (SWAP-58, SWAP-59, SWAP-63, #907), where a `prev` reads one
+  field of each texel of a raster that gets another size, or a raster that came into its cell again after a reset or
+  with an element that came back, where any list is written once such a `prev` has read one, and where of two rasters
+  one surely loses something with its new size and the text does not show whether the other one does (SWAP-64,
+  SWAP-59), and where an `every-when` goes away without that word whose value an earlier swap brought to an element or
+  a step that has gone since (SWAP-58; all #857); where it
   hangs on a function whether the body of an `every-when` runs again after a swap, and the model loses that function, as
   in `(id (id f))` or behind a `Some`, or counts one that nobody calls (EVERY-20, EVERY-25, #837;
   `src/compute/swap/called.rs` follows them as the rules say, `handed.rs` as the model does); and in a program of
@@ -481,7 +490,12 @@ the devices say themselves which one it is, as `device`. The reasons are:
   one decide on the rate of an `(entered?)` that a `defop` reads, once it has come to a call of that `defop` in
   another context (INCR-38). And at a swap from the `if` in each other to a `cond` it takes the body of an
   `every-when` for one that has nothing left to see where it has seen the last entry of only one of the two, such an
-  `if` or what is around the `cond` (COND-07, ENTER-08; all #752).
+  `if` or what is around the `cond` (COND-07, ENTER-08; all #752). At last it is so at the time of a `states` that a
+  `let` in a `sequence` has bound in an earlier step (STATES-21), at a `(state-time x)` where `x` is a name of the
+  library such as `now` (STATES-22), where an aim calls a binding that has the name of a case (STATES-23), and where a
+  function lies in a state (FN-27; all #817). The same where events lie in one, of which no rule speaks, and where the
+  hint at a cue or a beat would be another one if a name in a group had its value from the state (STATES-09, RESET-05,
+  EVERY-15; #859).
 
 Some reasons have no line, although beyond the compared programs the engine meets them where the model gives a
 verdict: `no line of a script`, where the model never comes to the script; `unicode`, where a newer Python
@@ -696,6 +710,7 @@ which matches the head or the role of a node and calls into the file of its part
 | `for-each` | `each.rs` | `each.rs` | `each.rs` |
 | records, enums, what builds a value of one, `with` | `record.rs` | `record.rs` | `record.rs` |
 | `match` and its patterns | `matching.rs` | `matching.rs` | `matching.rs` |
+| `states` and `state-time` | `states.rs` | `states.rs` | `states.rs` |
 | `xfade`, `retain` | `matching.rs`, `collections.rs` | `matching.rs`, `collections.rs` | `fade.rs`, `retain.rs` |
 | interfaces, instances, `derive` | `interface.rs` | `interface.rs` | |
 | rasters, and what is lifted over them | `raster.rs`, `texel.rs` | `raster.rs`, `texels.rs`, `sizes.rs` | `raster.rs`, `lifted.rs`, `reading.rs` |

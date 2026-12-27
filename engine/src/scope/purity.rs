@@ -104,7 +104,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 cell: cells[1],
                 bit: fns,
             },
-            is_in_a_fn: self.fns.len() > self.keys,
+            is_in_a_fn: self.fns.len() > self.keys + self.pure,
             is_in_a_branch: context.is_in_a_branch,
         });
     }
