@@ -272,7 +272,7 @@ Auch ein Feld kann ein Raster sein, wie sein Wert eines aus Records ([[RASTER-81
             (+ p.x 1.0)))] (f _))
 ```
 
-Neben einem Volumen ist es selbst eines, und eine Zahl steht nicht daneben:
+Rechnet dort aber `+` mit ihm, ist es ein Wert und kein Volumen, und neben einem steht es nicht:
 
 ```fuga finding=E-TYP-09@5 unfinished=5
 (let [f (fn [p]
@@ -280,6 +280,96 @@ Neben einem Volumen ist es selbst eines, und eine Zahl steht nicht daneben:
             (if true
                 p.x
                 (generate (vox 1 1 1) (fn [q] 1.0)))))] (f _))
+```
+
+Neben einem Wert der CPU, den ein GPU-Körper gebraucht, bleibt es einer:
+
+```fuga clean value=_ unfinished=1
+(let [p _
+      a (generate (vox 1 1 1) (fn [q] (if true p.x 1.0)))]
+  (if true
+      p.x
+      (mean (generate (vox 1 1 1) (fn [q] 1.0)) :else 0.0)))
+```
+
+Was ein GPU-Körper nicht nimmt, nimmt er auch als Feld nicht, wenn ein anderer Gebrauch sagt, was es ist, eine Liste ([[GPU-28]]) oder ein String ([[GPU-41]]):
+
+```fuga finding=E-GPU-03@3 unfinished=1
+(let [p _
+      a (first p.x)]
+  (generate (vox 1 1 1) (fn [q] p.x)))
+```
+
+```fuga finding=E-GPU-04@3 unfinished=1
+(let [p _
+      a (if true p.x "s")]
+  (generate (vox 1 1 1) (fn [q] p.x)))
+```
+
+Ein Feld kann auch Ereignisse sein ([[COLL-74]]); `take` und `gather` nehmen beide solche:
+
+```fuga clean value=_ unfinished=1
+(let [p _
+      a (take p.x 2)]
+  (gather true p.x))
+```
+
+Für das Feld eines Felds gilt dasselbe. Neben `(+ p.a.x 1)` ist `p.a.x` kein `Bool`, und neben `(= p.a.x n)` ist `n` ein `Float`, weil der GPU-Körper einen `Float` dazuzählt:
+
+```fuga finding=E-TYP-09@2 unfinished=1
+(let [p _
+      b (+ p.a.x 1)]
+  (generate (vox 1 1 1) (fn [q] (if p.a.x 1.0 2.0))))
+```
+
+```fuga clean value=1.0 unfinished=2
+(let [n 1
+      p _
+      a (= p.a.x n)
+      b (generate (vox 1 1 1) (fn [q] (+ p.a.x 1.0)))]
+  n)
+```
+
+```fuga clean value=1.0
+(let [n 1
+      f (fn [p] (if (= p.x n) (+ p.x 1.0) 2.0))]
+  n)
+```
+
+Eine Zahl hat kein Feld, ob sie ein `Int` ist oder ein `Float`, und eine Sammlung hat auch keines, was immer in ihr liegt:
+
+```fuga finding=E-TYP-11@3,E-TYP-11@4 unfinished=1
+(let [p _
+      a (= p 1)
+      b (if p.x 1 2)]
+  (+ p.x 1.0))
+```
+
+```fuga finding=E-TYP-11@2,E-TYP-11@3
+(let [p (* 2 3)
+      a (not p.x)
+      b (+ p.x 1)]
+  b)
+```
+
+```fuga finding=E-TYP-11@2,E-TYP-11@3 unfinished=1
+(let [p (append _ [1])
+      a (not p.x)]
+  (+ p.x 1))
+```
+
+Was ein `prev` in seine Zelle schreibt, hat den Typ des Startwerts ([[PREV-12]]), auch wenn der ein Name des Lochs ist oder ein Feld davon. Hier schreiben beide einen `Bool`, und `+` nimmt keinen:
+
+```fuga finding=E-TYP-09@3 unfinished=1
+(let [p _
+      s (not (prev s p))]
+  (+ p 1))
+```
+
+```fuga finding=E-TYP-09@3 unfinished=1
+(let [p _
+      s (not (prev s p.x))]
+  (+ p.x 1))
 ```
 
 Steht in einer Liste eine Funktion neben dem Loch, ist nur sie falsch ([[FN-27]]), denn in das Loch passt auch etwas anderes:
