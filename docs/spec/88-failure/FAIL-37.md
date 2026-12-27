@@ -312,16 +312,16 @@ Ein `fn` liest dort, wo er steht ([[RAND-02]]): Zwei Aufrufe desselben `fn` gebe
   (send (+ r s) -> p))
 ```
 
-Steht der Name eines Operators für eine Funktion, ist jeder solche Name ein `fn` für sich ([[FN-05]]); ein `let`, das ihn bindet, gibt nur diesem einen einen Namen:
+Steht der Name eines Operators für eine Funktion, ist jeder solche Name ein `fn` für sich ([[FN-05]]); ein `let`, das ihn bindet, gibt nur diesem einen einen Namen. Oben hat jeder seine eigenen Zufallszahlen ([[RAND-11]]), und in den Ticks 1 und 4 sind die Raster verschieden groß; darunter ist es ein `fn`, und sie sind immer gleich:
 
-```fuga finding=W-KOSTEN-02@2,W-KOSTEN-02@3,W-HINWEIS-30@4 open=call-sites
+```fuga finding=W-KOSTEN-02@2,W-KOSTEN-02@3,W-HINWEIS-30@4 value=_,(),(),_
 (defop g [(s Int) (x Int)] -> Int (+ x (floor-int (* 3.0 (random 1)))))
 (let [r (fill (pixels (fold 0 [1 2] g) 1) 1.0)
       s (fill (pixels (fold 0 [1 2] g) 1) 1.0)]
   (send (+ r s) -> p))
 ```
 
-```fuga finding=W-KOSTEN-02@3,W-KOSTEN-02@4 open=call-sites
+```fuga finding=W-KOSTEN-02@3,W-KOSTEN-02@4 value=(),(),(),()
 (defop g [(s Int) (x Int)] -> Int (+ x (floor-int (* 3.0 (random 1)))))
 (let [f g
       r (fill (pixels (fold 0 [1 2] f) 1) 1.0)

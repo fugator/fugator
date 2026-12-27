@@ -1614,6 +1614,19 @@ Was der Wert offen lässt, passt zu allem. Eine leere Liste sagt nicht, wovon si
 (port a n)
 ```
 
+Ebenso, wo der neue Leser nur den Wert hinter `Ok` nimmt und `main` dort ein Loch sendet:
+
+```fuga clean unfinished=7 value=0,0,1,1 ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send (Ok 1) -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)]
+  (send (fold 0 (port main p :read :all) (fn [s x] (match x ((Ok v) (+ s v)) ((Err e) s)))) -> n))
+(send (Ok _) -> p)
+(port a n)
+```
+
 Lässt ihn schon die alte Fassung offen, ist es dasselbe, auch wenn `main` bleibt, wie es ist:
 
 ```fuga clean unfinished=2,6 value=0,0,1,1 ticks=4

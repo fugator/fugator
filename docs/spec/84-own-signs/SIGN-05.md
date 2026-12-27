@@ -534,6 +534,21 @@ Er nennt, was das Programm hat, oder die Zeile, die fehlt. Von mehr als zwei Arg
 [(3, '+ mit Meter und Float gibt es nicht')]
 ```
 
+Der bloße Name des Zeichens steht für den `fn`, der es an seinem Ort aufruft ([[FN-05]]); dort legen die Typen der Argumente fest, welches `defop` gilt:
+
+```fuga clean value=6.0
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter)] -> Meter (Meter :wert (+ a.wert b.wert)))
+(let [m (fold (Meter :wert 1.0) [(Meter :wert 2.0) (Meter :wert 3.0)] +)]
+  m.wert)
+```
+
+```fuga clean value=6
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter)] -> Meter (Meter :wert (+ a.wert b.wert)))
+(let [f +] (f 1 2 3))
+```
+
 ## Modell
 
 ```python

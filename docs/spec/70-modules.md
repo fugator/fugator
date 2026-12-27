@@ -532,7 +532,6 @@ PROGRAMS.insert(0, modules_read)      # first: what else the reader does, it doe
 ANEW.append(modules_anew)
 
 
-BESIDE = []               # functions(program) -> the program as the run computes it, where its last tree is one that read_beside read (84-own-signs)
 
 
 def read_beside(modules, tree, place):
@@ -569,7 +568,7 @@ PROGRAMS.append(written_out)
 
 Hinter `count` kann ein Wort mit Vorsatz einen Ordner aus Bildern nennen ([[FILE-30]]). Nennt es keinen, meint es, was es an jeder anderen Stelle meint, und kein Befund kommt dazu: Das Modul `core` hat `sin` und `pi` ([[MOD-21]]), und `pi` ist keine Sammlung.
 
-```fuga clean open=library
+```fuga finding=E-TYP-07@2
 (use core :as x)
 (count x/sin)
 ```
@@ -591,6 +590,12 @@ Das gilt auch, wenn das Programm einen Ordner `pi` hat; ihn meint `pi` ohne Vors
 (use core :as x)
 (Images pi :folder "a/" :watch true)
 (count pi)
+```
+
+```fuga finding=E-TYP-07@3
+(use core :as x)
+(Images sin :folder "a/" :watch true)
+(count x/sin)
 ```
 
 Lässt `:only` ihn aus, sieht das Modul ihn nicht ([[MOD-53]]), und ein Ordner oder ein Control dieses Namens ändert daran nichts:

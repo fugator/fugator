@@ -19,6 +19,7 @@ use crate::draw;
 use crate::kernel::{Scalar, Step};
 use crate::library::{Head, NONE, Noise, SOME, Vector, names_of_an_option};
 use crate::op::Op;
+use crate::row::Row;
 
 /// The least and the most octaves that count, and those of an `fbm` that does not say (MATH-39).
 const OCTAVES: [i32; 2] = [1, 12];
@@ -365,9 +366,9 @@ impl Steps for Lanes<'_> {
     fn literal(&mut self, value: Scalar) -> Result<Column, Infallible> {
         let lanes = self.0.len();
         let data = match value {
-            Scalar::Int(x) => Data::Int(vec![x; lanes]),
-            Scalar::Float(x) => Data::Float(vec![x; lanes]),
-            Scalar::Bool(x) => Data::Bool(vec![x; lanes]),
+            Scalar::Int(x) => Data::Int(Row::all(x, lanes)),
+            Scalar::Float(x) => Data::Float(Row::all(x, lanes)),
+            Scalar::Bool(x) => Data::Bool(Row::all(x, lanes)),
         };
         Ok(Column::new(data, self.0))
     }
