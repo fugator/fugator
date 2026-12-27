@@ -260,8 +260,18 @@ impl Ways {
                     };
                 }
                 _ => {
+                    let Some(size) = version.side.scoped.picture_read(version.side.tree, node)
+                    else {
+                        return Sized {
+                            code: self.traced(codes, version, of).code,
+                            sides: None,
+                        };
+                    };
+                    // No text of a program has a space before it. The model does not follow a read to its size, so where
+                    // that changes it does not know how large the picture was.
+                    let code = size.map(|side| codes.word(&format!(" {side}")));
                     return Sized {
-                        code: self.traced(codes, version, of).code,
+                        code: codes.bracket(Bracket::Square, code.to_vec()),
                         sides: None,
                     };
                 }

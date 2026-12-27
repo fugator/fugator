@@ -5,7 +5,7 @@ use super::types::{ANY, AUDIO, BOOL, DURATION, FLOAT, INT, Name, STRING, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::device::Ports;
-use crate::library::Vector;
+use crate::library::{Input, Vector};
 use crate::medium::Look;
 use crate::op::Op;
 use crate::part::FAULT;
@@ -143,7 +143,7 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// A message has a type that its device takes (DEVICE-90, FILE-77, FILE-88).
+    /// A message has a type that its device takes (DEVICE-90, DEVICE-92, FILE-77, FILE-88).
     pub(super) fn is_told(&mut self, of: Type, device: usize, node: usize) {
         let to = &self.scoped.outside.sources.devices[device];
         let fits = match (to.kind.ports, &to.file) {
@@ -155,6 +155,11 @@ impl Checker<'_, '_> {
             (Ports::Lines, None) => true,
             (Ports::Words, _) => self.types.now(of) == STRING,
             (Ports::Osc, _) => self.types.name(of) == Some(Name::OscMessage),
+            (Ports::Midi, _) => {
+                let messages = [Input::NoteEvent, Input::ControlChange];
+                let messages = messages.map(|of| Name::Defined(self.scoped.input(of)));
+                self.types.name(of).is_some_and(|of| messages.contains(&of))
+            }
             _ => matches!(self.types.name(of), Some(Name::ToWrite { .. })),
         };
         if !fits && !self.types.is_any(of) {
