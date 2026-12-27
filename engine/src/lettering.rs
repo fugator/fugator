@@ -248,8 +248,9 @@ impl Setter<'_> {
     /// Behind how many of these signs the first line ends, without the space there.
     fn end(&self, signs: &[Placed<'_>], ways: &[i64], width: f32) -> usize {
         let fits = |end: usize| self.fits(&signs[..end], width);
-        // As far as the ways say; and beyond that only a little can differ: by a size, and by a picture that several signs
-        // share, as they have others where the line ends between them.
+        // As far as the ways say; and beyond that only a little can differ: by a size, by how near the last sign stands to
+        // the next one, which is gone at the end, and by a picture that several signs share, as they have others where the
+        // line ends between them.
         let near = self.fitting(signs, ways, width);
         let mut more = ways[near..].iter().scan(0, |way, of| {
             *way += of;
@@ -258,7 +259,7 @@ impl Setter<'_> {
         let far = more.position(|way| way > self.fonts.parts());
         let far = far.map_or(signs.len(), |far| {
             let shares = ways[near + far + 1..].iter();
-            near + far + shares.take_while(|&&way| way == 0).count()
+            near + far + 1 + shares.take_while(|&&way| way == 0).count()
         });
         let is_a_stop = |&end: &usize| end == signs.len() || is_a_gap(signs, end);
         let last = (1..=far).rfind(|end| is_a_stop(end) && fits(*end));

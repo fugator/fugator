@@ -55,7 +55,7 @@ fn signs(of: &[Joined]) -> Vec<usize> {
 /// The least and the greatest place of its points, each across and up.
 fn edges(of: &Outline) -> [[f32; 2]; 2] {
     let mut edges = [[f32::INFINITY; 2], [f32::NEG_INFINITY; 2]];
-    for contour in &of.contours {
+    for contour in of.contours() {
         let ends = contour.parts.iter().map(|part| match part {
             Part::Line(end) | Part::Quadratic([_, end]) | Part::Cubic([_, _, end]) => end,
         });
@@ -145,12 +145,12 @@ fn a_picture_is_what_its_lines_go_around() {
     let of = squares();
     let outline = |of: &Face, text| of.0.outline(joined(of, text, false, true)[0].picture);
     assert_eq!(edges(&outline(&of, "a")), [[100.0, 0.0], [600.0, 500.0]]);
-    assert!(outline(&of, " ").contours.is_empty());
+    assert!(outline(&of, " ").contours().is_empty());
     let quadratic = outline(&of, "o");
     let cubic = outline(&read(&file("curves.otf")).unwrap(), "o");
     for (round, is_so) in [(&quadratic, false), (&cubic, true)] {
         assert_eq!(edges(round), [[100.0, 0.0], [600.0, 500.0]]);
-        let parts = &round.contours[0].parts;
+        let parts = &round.contours()[0].parts;
         assert_eq!(parts.len(), 4);
         let is_cubic = |part: &Part| matches!(part, Part::Cubic(_));
         assert!(parts.iter().all(|part| is_cubic(part) == is_so));
@@ -177,7 +177,7 @@ fn the_pictures_have_the_same_bits_everywhere() {
             for picture in joined(&of, &sign, false, true) {
                 takes(picture.advance as u32);
                 let outline = of.0.outline(picture.picture);
-                for contour in &outline.contours {
+                for contour in outline.contours() {
                     let parts = contour.parts.iter().flat_map(|part| match part {
                         Part::Line(end) => vec![*end],
                         Part::Quadratic(points) => points.to_vec(),
@@ -204,8 +204,8 @@ fn the_picture_for_a_missing_sign_is_an_empty_box() {
     let of = brought();
     let (picture, wide) = of.0.missing();
     let outline = of.0.outline(picture);
-    assert_eq!(outline.contours.len(), 2);
-    assert!(outline.contours.iter().all(|of| of.parts.len() == 4));
+    assert_eq!(outline.contours().len(), 2);
+    assert!(outline.contours().iter().all(|of| of.parts.len() == 4));
     let [[left, low], [right, high]] = edges(&outline);
     assert!(0.0 < left && right < wide as f32 && low < high);
 }
