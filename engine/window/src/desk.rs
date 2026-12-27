@@ -94,9 +94,9 @@ struct Fader {
     control: Control,
     /// Where the engine last took it to; none where nothing has moved it, so that it stands on its `:default`.
     taken: Option<Value>,
-    /// The same in words for a Control that has neither a slider nor a box.
+    /// The same in words for a Control that has neither a slider nor a box nor choices.
     words: Option<String>,
-    /// What is typed at a Control that has neither a slider nor a box: an expression of Fuga.
+    /// What is typed at a Control that has neither a slider nor a box nor choices: an expression of Fuga.
     typed: String,
 }
 
@@ -120,7 +120,12 @@ impl Fader {
             Value::Float(_) => value.parse().ok().map(Value::Float),
             Value::Int(_) => value.parse().ok().map(Value::Int),
             Value::Bool(_) => value.parse().ok().map(Value::Bool),
-            _ => None,
+            _ => {
+                let mut choices = self.control.choices.iter();
+                // Where a cue has moved it the engine says the value, and not how a line names that.
+                let said = choices.find(|of| of.text == value || shown_value(&of.value) == value);
+                Some(said?.value.clone())
+            }
         }
     }
 
@@ -188,6 +193,20 @@ impl Fader {
                 let mut is_on = stands;
                 let is_moved = ui.checkbox(&mut is_on, "").changed();
                 is_moved.then(|| is_on.to_string())
+            }
+            Some(stands) if !self.control.choices.is_empty() => {
+                let mut pressed = None;
+                ui.horizontal_wrapped(|ui| {
+                    for of in &self.control.choices {
+                        let (is_it, name) = (of.value == stands, shown_value(&of.value));
+                        // The word alone, without the brackets around it.
+                        let name = name.trim_matches(['(', ')']);
+                        if ui.selectable_label(is_it, name).clicked() && !is_it {
+                            pressed = Some(of.text.clone());
+                        }
+                    }
+                });
+                pressed
             }
             _ => {
                 if let Some(stands) = &self.words {
@@ -369,6 +388,9 @@ impl Desk {
                 message,
                 reason,
             } => self.refused = Some(format!("missed   {device} {message}: {reason}")),
+            Told::Dropped {
+                expression, line, ..
+            } => self.refused = Some(format!("dropped  line {line}: {expression}")),
             // The ticks come another way, and what a device delivers the program shows.
             Told::Begins | Told::Tick { .. } | Told::Heard { .. } => {}
         }

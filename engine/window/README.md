@@ -57,8 +57,9 @@ when the window is closed, and with 2 where it cannot open one, or where the pro
 someone reads standard error.
 
 **Without a program**, as at a double click, it begins with a page: the programs (`*.fuga`) that lie beside
-`fugator-window` or in a folder there, each with the comment of its first line. A click opens one, and "programs" at the
-lower edge leads back. A program can also be dropped on the window, at any time. The page looks again every second, and
+`fugator-window` or in a folder there, each with the comment of its first line. A click opens one, and "programs" at
+the lower edge leads back. A file that is a module of another one there stands below these in a line of its own, and
+can be opened, too. A program can also be dropped on the window, at any time. The page looks again every second, and
 it says which GPU computes and which one draws.
 
 With Windows it is a program without a console, so where nobody reads its standard error, the page says why a program
@@ -100,11 +101,13 @@ be saved (#757).
 
 **Whoever moves a Control** writes the line that `play` takes on standard input, such as `speed 1.5`, so with
 `--record evening.fuga` a performance can be computed again (ADR-0091); one that begins anew writes `evening-2.fuga`.
-A Control of `Float` or `Int` with a `:range` is a slider, without one a number to drag, a `Bool` is a box, and for
-every other type one types an expression and Enter; above that field stands where a line or a cue took it last. A
-number can be typed, too, and counts with Enter. A trigger is a button, and so is each list of cues: `(Go l)` goes on in
-it. Where the engine does not take a line, the fader goes back and the reason stands below. A Control shows where its
-fader stands, also while a cue moves it, not what `show` sends on its way there under `:slew`.
+A Control of `Float` or `Int` with a `:range` is a slider, without one a number to drag, a `Bool` is a box. Where the
+`:default` is a case of an enum of the program of which no case holds anything, each case is a button, and the one on
+which the fader stands is lit. For every other type one types an expression and Enter; above that field stands where a
+line or a cue took it last. A number can be typed, too, and counts with Enter. A trigger is a button, and so is each
+list of cues: `(Go l)` goes on in it. Where the engine does not take a line, the fader goes back and the reason stands
+below. A Control shows where its fader stands, also while a cue moves it, not what `show` sends on its way there under
+`:slew`.
 
 **A key** that the program names in its `Bindings` writes its line, such as `Desk (key :space)`, at once and not only with
 the next picture (CUE-41). It is called as browsers call it, in lower case, whatever Shift does to it, and one that is held
