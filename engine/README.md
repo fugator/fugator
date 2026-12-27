@@ -223,12 +223,12 @@ file (`src/medium.rs`, `src/scope/file.rs`): it comes in at `show` like a messag
 script knows no more than the size, the rate, the length and the names, and the texels of the k-th picture are
 the number k; whoever plays gives the pictures themselves (`Inside` in `src/medium.rs`). `texture` lays a picture
 on a raster of the size that its declaration says (FILE-26 to FILE-29), and the time since an event (FILE-17) is
-state of the place where the call stands. A sound is no samples but voices, each with its source, its time,
-its factor and the places where `pan` has put it (FILE-07, FILE-20, STEREO-52); each keeps the way that leads to its `audio`, over calls and over the elements of a
-`for-each` by their keys, by which it goes on in the next tick (FILE-12). In an island on the sample clock a sound is a
-`Stereo` and silent, as no content comes there (FILE-19, FILE-21), and `pan` puts a sample at its place (STEREO-60). With
-which factors, `src/pan.rs` says for both, each rounded once (STEREO-50). What a program gives to `AudioOut`, `CsvLog`
-and `Folder` is an effect of the tick.
+state of the place where the call stands. A sound is no samples but voices, each with its source, its time, its factor
+and the places where `pan` has put it (FILE-07, FILE-20, STEREO-52); each keeps the way that leads to its `audio`,
+over calls and over the elements of a `for-each` by their keys, by which it goes on in the next tick (FILE-12). In an
+island on the sample clock a sound is a `Stereo` and silent, as no content comes there (FILE-19, FILE-21), and `pan`
+puts a sample at its place (STEREO-60). With which factors, `src/pan.rs` says for both, each rounded once (STEREO-50).
+What a program gives to `AudioOut`, `CsvLog` and `Folder` is an effect of the tick.
 
 **Timeline.** What a `Timeline` says is read from its text once (`src/timeline.rs`), its times exact and not as a
 `Float` (LINE-35). A `track` finds the Keys around its place in each lane, and only their values are computed, once for
