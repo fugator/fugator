@@ -787,21 +787,27 @@ impl<'t> Walk<'t, '_, '_> {
         node: usize,
     ) -> Option<Event> {
         let place = (instance, node);
-        if thread.ago.is_none() && self.cells.standing(place, lane) == Standing::Before {
-            // It comes to it again, whatever stands there by now (STEP-30, STEP-56).
-            self.put_down(place, lane);
-            thread.ago = Some(0);
+        let what = self.scoped.sequences.what(node).expect("a step");
+        if thread.ago.is_none() {
+            let is_before = match self.cells.standing(place, lane) {
+                Standing::Before => true,
+                // It stands before a hole that a swap has brought into this step, which is computed as a whole.
+                Standing::Not => what == What::Unknown && self.stands_in(thread, node),
+                _ => false,
+            };
+            if is_before {
+                // It comes to it again, whatever stands there by now (STEP-30, STEP-56).
+                self.put_down_within(place, lane);
+                thread.ago = Some(0);
+            }
         }
         if thread.ago.is_none() && matches!(self.cells.standing(place, lane), Standing::Over(_)) {
             // What comes behind it begins with this tick (STEP-50). The parts in it that a swap says to be over (STEP-55)
             // count no longer either.
-            for (_, of) in (self.cells.steps).range_mut(place..(instance, self.scoped.ends[node])) {
-                of[lane] = Standing::Not;
-            }
+            self.put_down_within(place, lane);
             thread.ago = Some(0);
             return Some(Event::Past);
         }
-        let what = self.scoped.sequences.what(node).expect("a step");
         if what == What::Together {
             thread.levels.push(Level::Together {
                 node,
@@ -957,6 +963,14 @@ impl<'t> Walk<'t, '_, '_> {
     /// The sequence does not stand in this step any more.
     fn put_down(&mut self, place: Key, lane: usize) {
         if let Some(of) = self.cells.steps.get_mut(&place) {
+            of[lane] = Standing::Not;
+        }
+    }
+
+    /// It stands neither in this step nor in one that lies in it.
+    fn put_down_within(&mut self, (instance, node): Key, lane: usize) {
+        let within = (instance, node)..(instance, self.scoped.ends[node]);
+        for (_, of) in self.cells.steps.range_mut(within) {
             of[lane] = Standing::Not;
         }
     }
