@@ -298,6 +298,40 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// Of a value out of a GPU body a hole can leave open on which side it lies, though the type of its texel is known. What
+    /// is wrong on both sides is wrong whatever stands in the hole (FIND-02), and a number that is a `Float` on both is one:
+    /// the model says neither (#1016).
+    pub(super) fn on_both_sides(&mut self, types: &[Type]) {
+        let either = types.iter().flat_map(|&of| self.types.open_rasters(of));
+        let mut either: Vec<u32> = either.collect();
+        either.retain(|&v| self.types.is_near(v));
+        if either.is_empty() || self.fault == Some(Fault::TriesFirst) {
+            return;
+        }
+        self.run_waiting();
+        let numbers = self.literals.iter().map(|&(_, of)| of);
+        let numbers: Vec<Type> = numbers.filter(|&of| self.types.is_open(of)).collect();
+        let [one, raster] = [false, true].map(|is_a_raster| {
+            let trial = self.try_out();
+            for &v in &either {
+                let texel = self.types.open_texel(Type::Var(v)).unwrap_or(ANY);
+                let side = match is_a_raster {
+                    true => self.types.raster(Dimensions::Zero, texel),
+                    false => texel,
+                };
+                self.types.unify(Type::Var(v), side);
+            }
+            self.run_waiting();
+            let floats = numbers.iter().map(|&of| self.types.now(of) == FLOAT);
+            let floats: Vec<bool> = floats.collect();
+            (floats, self.go_back(trial))
+        });
+        let is_wrong = one.1.keys().any(|at| raster.1.contains_key(at));
+        if is_wrong || one.0.iter().zip(&raster.0).any(|(&a, &b)| a && b) {
+            self.unstated.get_or_insert(FAULT);
+        }
+    }
+
     /// What is wrong with a hole of every shape is wrong whatever stands there (TYPE-35): of the shapes that fit where
     /// the hole and what depends on it stand, the findings of the one with the fewest. What is found once nothing fixes
     /// these types any more comes by itself.

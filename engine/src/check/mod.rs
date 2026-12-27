@@ -1768,6 +1768,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         let beside_a_hole = self.cells_beside(&under);
         self.never_fit(&under);
         self.either_number(&free);
+        self.on_both_sides(&free);
         let numbers = self.literals.iter().map(|&(_, of)| self.types.root(of));
         let numbers: Vec<Option<u32>> = numbers.collect();
         let cells: Vec<Type> = self.cells.iter().map(|of| of.own).collect();
