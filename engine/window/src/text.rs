@@ -205,13 +205,12 @@ fn types(
         let field = TextEdit::multiline(&mut page.text)
             .id(id)
             .code_editor()
-            .frame(Frame::NONE)
-            .margin(Margin {
+            .frame(Frame::NONE.inner_margin(Margin {
                 left: beside as i8,
                 right: 0,
                 top: 2,
                 bottom: 2,
-            })
+            }))
             .desired_width(size.x)
             .min_size(size)
             .layouter(&mut layout);

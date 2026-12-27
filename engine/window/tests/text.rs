@@ -200,6 +200,25 @@ const PROGRAM: &str = "\
      b))
 ";
 
+/// The numbers of the lines stand beside the text, each at its line, and nothing lies over it.
+#[test]
+fn each_line_has_its_number() {
+    let folder = Folder::of("numbers", &[("a.fuga", PROGRAM)]);
+    let field = Field::of(&folder.project("a.fuga"));
+    for (number, first) in [("1", "; Der"), ("2", "(let"), ("4", "  (+")] {
+        let (number, first) = (field.beside(number), field.place(first));
+        let number = number.expect("it is there");
+        assert!(
+            number.right() < first.left() && number.left() >= 0.0,
+            "{number} {first}"
+        );
+        assert!(
+            (number.center().y - first.center().y).abs() < 2.0,
+            "{number} {first}"
+        );
+    }
+}
+
 /// Nothing half typed gets into the file; what one sends stands there as one has typed it.
 #[test]
 fn what_is_typed_is_written_once_it_is_sent() {
