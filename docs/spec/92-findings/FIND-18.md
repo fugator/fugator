@@ -246,7 +246,7 @@ Dass `str` keinen Wert der GPU nimmt, steht hier nicht da, denn auf der CPU nimm
 Ruft niemand den `fn`, sagt auch ohne ein Loch nichts, was sein Parameter ist ([[TYPE-13]]), und es ist kein Fehler. Was darin ein GPU-Körper einer Funktion gibt, ist trotzdem ein Wert:
 
 ```fuga clean value=1.0 unfinished=2 size=2x1
-(let [z (fn [q] (let [a (generate (rel 1.0) (fn [p] (if true q p.uv.x)))] (count q)))
+(let [z (fn [q] (let [a (generate (rel 1.0) (fn [p] (if true q p.uv.x)))] (or-else (count q) 1)))
       w _]
   1.0)
 ```
