@@ -155,7 +155,7 @@ impl Swap<'_, '_> {
                 Role::Prev {
                     target: Target::Name(used),
                     ..
-                } => scoped.bindings[scoped.uses[used].binding].expression,
+                } => scoped.bindings[scoped.uses[used].binding].name,
                 Role::Prev {
                     target: Target::Expression(node) | Target::Unsaid(node),
                     ..

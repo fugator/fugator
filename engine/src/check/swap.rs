@@ -273,6 +273,7 @@ impl Checker<'_, '_> {
         for (node, role) in self.scoped.roles.iter().enumerate() {
             if let Role::Prev {
                 target: Target::Name(used),
+                delay: None,
                 ..
             } = role
             {

@@ -389,7 +389,7 @@ impl<'v> Version<'v> {
             steps,
             stateful: reaching(side.scoped, |role| has_a_cell(role, reading.of_holes)),
             run: Slower::of(side),
-            handed: Handed::of(side.scoped),
+            handed: Handed::of(side),
             origins: Origins::of(side),
             sure: OnceCell::new(),
         }
@@ -778,7 +778,15 @@ impl<'v, 'c> Swap<'v, 'c> {
             exact: self.exact,
             generation: self.from.dropped,
         };
-        let begins = [OLD, NEW].map(|side| (nodes[side], pair.calls[side]));
+        // That of a `readback` comes from what it looks back at (GPU-71).
+        let begins = [OLD, NEW].map(|side| {
+            let Side { tree, scoped, .. } = self.versions[side].side;
+            let node = match scoped.roles[nodes[side]] {
+                Role::Prev { delay: Some(_), .. } => tree.children(nodes[side])[1],
+                _ => nodes[side],
+            };
+            (node, pair.calls[side])
+        });
         let Refitted {
             column,
             lost,
@@ -1127,7 +1135,8 @@ impl<'v, 'c> Swap<'v, 'c> {
         }
         let around =
             [OLD, NEW].map(|side| self.ways[side].calls.seen_from_outside(pair.calls[side]));
-        let changed = !slower::are_the_same_code(&self.versions, nodes, &around)?;
+        let are_same = called::are_the_same(&self.versions, nodes, &around)?;
+        let changed = !are_same.ok_or(FAULT)?;
         let waiting = self.from.forced.get(&at[OLD]);
         let waits = |lane: usize| waiting.is_some_and(|of| of.get(lane) == Some(&true));
         let anew = active.iter().enumerate();
