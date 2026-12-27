@@ -263,6 +263,7 @@ class Typing:
     at_end: list = field(default_factory=list)              # checks that run once the uses of all names have met, before a literal nothing fixes is an Int (settle)
     found: dict = field(default_factory=dict)               # (code, line) -> Finding, one per line and code
     trail: list = field(default_factory=Trail)
+    fields: list = field(default_factory=list)              # (the binding of a name, the type of a field of its value), where nothing says which value it is (fields_meet)
     exempt: list = field(default_factory=list)              # paths of fn that nobody uses: what they leave open is no error (N1)
     spoiled: list = field(default_factory=list)             # the types of the names of which a use was wrong: it might have fixed what they leave open
     bound: dict = field(default_factory=dict)               # (place, index) -> the Binding of a name there
@@ -278,7 +279,6 @@ class Typing:
     unseen: list = field(default_factory=list)              # the bindings with a use that is like a hole (of_name)
     holes: list = field(default_factory=list)               # the type of each hole and of what is like one (hole)
     ways: dict = field(default_factory=dict)                # path of what is like a hole -> the only types it may get (hole)
-    fields: dict = field(default_factory=dict)              # (the type of a hole, field) -> the type of that field (field_type_of)
     here: tuple = NOWHERE                                   # path of the expression whose type it learns now, also in a check that waited (soon)
     places: dict = field(default_factory=dict)              # (code, line) -> path of the form whose parts do not fit there (report)
     codes: dict = field(default_factory=dict)               # path of an expression -> the code of its place (expect)
@@ -704,19 +704,8 @@ FIELD_TYPES = [lambda typ, name, node, t: t.var(node.line, left=WAITS) if typ ==
 def field_type_of(got, name, node, t):
     """The field of a value: it waits until the type of the value is known. Of a raster it is the raster of that field of
     its texels (RASTER-08, RASTER-81)."""
-    way, whose = [], seen(got, t)
-    while isinstance(whose, Var) and whose.of is not None and whose not in way:
-        way.append(whose)
-        whose = resolved(whose.of)                        # the type of the name, of which this is a use (copied)
-    if whose in way:                                      # a loop that hands its value on leads back: from here on the way is one type, that of a hole where one lies on it
-        whose = next((h for h in map(resolved, t.holes) if h in way[way.index(whose):]), whose)
-    if (whose, name) in t.fields:
-        return t.fields[whose, name]
     out = t.var(node.line, left=WAITS)
-    t.facts.notes.setdefault('field-of', []).append((got, out))
-    if isinstance(whose, Var) and whose in [resolved(h) for h in t.holes]:    # whatever stands there, its field has one type (TYPE-35)
-        t.fields[whose, name] = out
-        t.holes.append(out)
+    t.facts.notes.setdefault('field-of', []).append((got, out, name, node))
 
     def check():
         whole = seen(got, t)
@@ -1067,6 +1056,24 @@ NUMBERS = []              # functions(typing): the literals that are Int before 
 FAILING = []              # functions(typing, types, waits, free): what a failure in these types and in the calls that wait for one is where nothing else says it, not even an expression in a hole, as of the types in free (chapter 88)
 
 
+def fields_meet(t):
+    """The same field of one value has one type at each use, also where nothing says which value it is (TYPE-35). A number
+    has none, and that alone is wrong with it."""
+    values = []                                           # (the type of the value, the field), as t.fields has the types of these fields
+    for got, out, name, node in t.facts.notes.get('field-of', []):
+        whole, use = resolved(got), t.use_at.get(node.path)
+        one = resolved(whole.texel) if isinstance(whole, Var) and whole.texel else whole      # a value or a raster of such: a field has only the one
+        if use is None or not isinstance(one, Var) or one.number:
+            continue
+        k = next((k for k, (of, field) in enumerate(values) if resolved(of) is whole and field == name), len(values))
+        if k == len(values):
+            values.append((whole, name))
+            t.fields.append((use.binding, t.var(node.line)))
+        t.here = node.path
+        t.becomes(t.fields[k][1], on_either_side(out, node, t) if any(inside(node, t.facts) for inside in IN_GPU_BODY) else out, node)
+        waiting(t)
+
+
 def settle(t):
     """The uses of each name meet (TYPE-02), the checks that wait run, literals nothing fixes are Int (NUM-08), and
     what is still open is E-TYP-01 (N1)."""
@@ -1083,6 +1090,7 @@ def settle(t):
     for check in t.at_end:
         check()
         waiting(t)
+    fields_meet(t)
     unknown, near = ([t.own.get(b, ANY) for b in bs] for bs in (t.facts.notes.get('under-unknown', []) + t.unseen, t.facts.notes.get('beside-holes', [])))
     under = beside([] if 'expected' in t.facts.notes else unknown + near + t.holes, t)
     alone = [t.types[node.path] for node in t.unplaced if node.path in t.types]
@@ -1131,7 +1139,7 @@ def beside(types, t):
     while more:
         found, there = found + more, {id(v) for typ in found + more for v in open_vars(typ)}
         more = [typ for call in waiting_calls(t) if any(id(v) in there for a in call for v in open_vars(a)) for typ in call if any(id(v) not in there for v in open_vars(typ))]
-        more += [out for got, out in t.facts.notes.get('field-of', []) if {*map(id, open_vars(got))} & there and {*map(id, open_vars(out))} - there]
+        more += [out for got, out, *_ in t.facts.notes.get('field-of', []) if {*map(id, open_vars(got))} & there and {*map(id, open_vars(out))} - there]
     return found
 
 
@@ -1214,11 +1222,12 @@ def one_value(t):
     """What nothing has shown to be a raster is one value of the CPU, first in the names in use: their uses say what they
     are (TYPE-02). A parameter of a fn that nobody uses stays either: no call says what it is, and nothing more follows from it."""
     alone, spoiled = only_unused(t), [v for own in t.spoiled for v in open_vars(own)]
-    in_use = [v for b, own in t.own.items() if not alone(b) for v in open_vars(own) if v not in spoiled]
+    names = [*t.own.items(), *t.fields]
+    in_use = [v for b, own in names if not alone(b) for v in open_vars(own) if v not in spoiled]
     settled_as_one(in_use, t)
     if t.exempt:                                          # what stays open there takes no number from them (NUM-08)
         numbers_are_int(in_use, t)
-    for v in [v for b, own in t.own.items() if any(lies_in(b.place, place) for place in t.exempt)
+    for v in [v for b, own in names if any(lies_in(b.place, place) for place in t.exempt)
               for v in open_vars(own) if v.texel and (b.place in t.exempt or isinstance(resolved(v.texel), Var))]:
         bind(v, 'to', ANY, t.trail)
     waiting(t)

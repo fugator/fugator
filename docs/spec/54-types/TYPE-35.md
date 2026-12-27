@@ -5,7 +5,7 @@ title: "Befunde neben einem Loch"
 status: proposed
 decisions:
   - "[[ADR-0150]]"
-implementation: "`hole` in [[54-types]]: Ein Loch hat einen Typ, den noch nichts festlegt; was am Ende noch an ihm hängt, lässt `settle` offen, und `whatever_there` sucht, was bei jedem Typ dort falsch wäre. `in_sight` in [[20-expressions]] nennt die Namen, die ein Ausdruck dort gebrauchen kann"
+implementation: "`hole` in [[54-types]]: Ein Loch hat einen Typ, den noch nichts festlegt; was am Ende noch an ihm hängt, lässt `settle` offen, und `whatever_there` sucht, was bei jedem Typ dort falsch wäre. `fields_meet` gibt dem Feld eines Werts einen Typ, auch wenn der des Werts offen bleibt. `in_sight` in [[20-expressions]] nennt die Namen, die ein Ausdruck dort gebrauchen kann"
 ---
 # TYPE-35 Befunde neben einem Loch
 
@@ -197,6 +197,89 @@ Gibt eine Schleife das Loch weiter, wie es ist, bleibt es dabei:
   (if (= p.x 1)
     (not p.x)
     false))
+```
+
+Das ist gleich, wie der Wert zu seinem Namen kommt: als Element dessen, was im Loch steht, als Parameter einer Funktion oder aus zwei Schleifen, von denen eine die andere weitergibt:
+
+```fuga finding=E-TYP-09@3 unfinished=1
+(for-each [p _]
+  (if (= p.x 1)
+    (not p.x)
+    false))
+```
+
+```fuga finding=E-TYP-09@3 unfinished=4
+(let [f (fn [p]
+          (if (= p.x 1)
+              (not p.x)
+              false))] (f _))
+```
+
+```fuga finding=E-TYP-09@4 unfinished=1
+(let [u (fold _ (range 3) (fn [a i] a))
+      v (iterate u 2 (fn [a i] (let [l a] l)))]
+  (if (= u.x 1)
+    (not v.x)
+    false))
+```
+
+Was es für einen Typ hat, sagen erst alle Gebräuche des Namens zusammen ([[TYPE-02]]). Hier ist `p` ein `Vec2` und `p.x` ein `Float`, also ist nur das `not` falsch:
+
+```fuga finding=E-TYP-09@2 unfinished=1
+(let [p _
+      a (not p.x)
+      b (+ p.x 1.0)
+      c (if true p (vec2 1.0 2.0))]
+  b)
+```
+
+```fuga finding=E-TYP-09@3 unfinished=4
+(let [f (fn [p]
+          (if (= p (vec2 1.0 2.0))
+              (not p.x)
+              (< p.x 1.0)))] (f _))
+```
+
+Ein `Vec2` hat kein Feld `n`, und das steht an jedem Gebrauch:
+
+```fuga finding=E-TYP-11@4,E-TYP-11@5 unfinished=1
+(let [p _
+      b (sin p.x)
+      c (if true p (vec2 1.0 2.0))
+      d (= p.n 1)
+      e (not p.n)]
+  b)
+```
+
+Ebenso, wo der Wert eine Zahl ist oder ein Raster aus Zahlen; dass `if` einen `Bool` nimmt und `+` eine Zahl, kommt nicht dazu:
+
+```fuga finding=E-TYP-11@2,E-TYP-11@3 unfinished=4
+(let [f (fn [p]
+          (let [a (if p.x 1 2)
+                b (+ p.x 1.0)]
+            (sin p)))] (f _))
+```
+
+Auch ein Feld kann ein Raster sein, wie sein Wert eines aus Records ([[RASTER-81]]): `mean` nimmt eines ([[FN-08]]), und in einem GPU-Körper steht ein Wert der GPU für einen der CPU ([[GPU-79]]). Solange nichts sagt, welches von beiden es ist, widersprechen sich diese Gebräuche nicht:
+
+```fuga clean value=2
+(let [f (fn [p] (< p.x (mean p.x :else 0.0)))] 2)
+```
+
+```fuga clean value=_ unfinished=3
+(let [f (fn [p]
+          (let [g (generate (vox 1 1 1) (fn [q] (+ p.x 1.0)))]
+            (+ p.x 1.0)))] (f _))
+```
+
+Neben einem Volumen ist es selbst eines, und eine Zahl steht nicht daneben:
+
+```fuga finding=E-TYP-09@5 unfinished=5
+(let [f (fn [p]
+          (let [a (generate (vox 1 1 1) (fn [q] (+ p.x 1.0)))]
+            (if true
+                p.x
+                (generate (vox 1 1 1) (fn [q] 1.0)))))] (f _))
 ```
 
 Steht in einer Liste eine Funktion neben dem Loch, ist nur sie falsch ([[FN-27]]), denn in das Loch passt auch etwas anderes:
