@@ -301,6 +301,17 @@ Wie jeder Kopf einer Umschreibung verdeckt eine Bindung `|>` ([[LET-11]]); dann 
   (|> 1 2))
 ```
 
+Auch ein Glied ist dann ein Aufruf, und was in ihm steht, prüft `check` auch in einer Kette, die keine ist ([[FIND-09]]):
+
+```fuga finding=E-FORM-03@2,E-TYP-09@2
+(let [derive (fn [a b] a)]
+  (|> 1 (derive (not 1)) 5))
+```
+
+```fuga finding=E-FORM-03@1
+(|> 1 (derive (not 1)) 5)
+```
+
 ## Modell
 
 ```python
@@ -342,24 +353,25 @@ def free_binder(vector, value):
     return None
 
 
-def expressions_in_chain(node):
+def expressions_in_chain(node, form):
     """The expressions in a chain that is not written as one (FIND-09): its value and what stands in its steps, also in one
-    that is itself a chain."""
+    that is itself a chain. form: does the language mean a form with this step, and not a name of the program?"""
     value = node.items[1:2] if len(node.items) > 2 else ()        # one alone may be the value or a step
     out = list(value)
     for e in node.items[1 + len(value):]:
         head = e.items[0].text if is_call(e) else None
-        out += ([e] if head is None else [] if head in (*BINDING, *DEFINITIONS) else expressions_in_cond(e) if head == 'cond'
-                else expressions_in_chain(e) if head == '|>' else e.items[1:])
+        out += ([e] if head is None else [] if head in (*BINDING, *DEFINITIONS) and form(e) else expressions_in_cond(e) if head == 'cond'
+                else expressions_in_chain(e, form) if head == '|>' else e.items[1:])
     return tuple(out)
 
 
 @scanner('|>')
 def scan_pipe(node, scope, owner, facts):
-    whole = piped(node, lambda e: e.items[0].text in KERN_FORMS and (e.items[0].text in CORE_FORMS or resolve(e.items[0], scope, owner).binding is None))
+    form = lambda e: e.items[0].text in KERN_FORMS and (e.items[0].text in CORE_FORMS or resolve(e.items[0], scope, owner).binding is None)
+    whole = piped(node, form)
     if whole is None:
         facts.malformed.append((node.line, '|> ist nicht als (|> wert (f a …) …) aus Aufrufen und for-each geschrieben'))
-        return apart(node, expressions_in_chain(node), scope, owner, facts)
+        return apart(node, expressions_in_chain(node, form), scope, owner, facts)
     facts.note('chains', (node, whole))                  # the reader puts the call in its place (chapter 70)
     scan(whole, scope, owner, facts)
 ```

@@ -935,6 +935,18 @@ Was eine Methode tut, zählt wie der Körper eines `defop`, auch wo die Biblioth
 (send (xfade (A) :time 0.1 ((A) 1) ((B) 2)) -> p)
 ```
 
+```fuga finding=W-HINWEIS-30@3 value=() effects=0->p
+(definterface Z [t] (zeig [(a t) (b t)] -> t))
+(instance Z Int (zeig [a b] (first! [a])))
+(send (fold 0 [1 2] zeig) -> p)
+```
+
+```fuga clean value=() effects=0->p
+(definterface Z [t] (zeig [(a t) (b t)] -> t))
+(instance Z Int (zeig [a b] a))
+(send (fold 0 [1 2] zeig) -> p)
+```
+
 Ein `smooth` hält, was es mischt ([[STATE-24]]); scheitert das Mischen, bekommt sein Zustand keinen neuen Wert:
 
 ```fuga finding=W-HINWEIS-30@2 value=1

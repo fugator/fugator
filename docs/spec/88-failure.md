@@ -142,11 +142,12 @@ def caught(path, part, facts):
 
 def run_by(node, facts, seen=()):
     """The parts a call runs that gets the value of this expression: the fn it is, the one a let binds to the name, the
-    defop it names; none where the names lead in a circle (E-KAUSAL-01)."""
+    defop or the methods it names; none where the names lead in a circle (E-KAUSAL-01)."""
     if is_call(node) and node.items[0].text == 'fn':
         return [node.path]
     e = None if node.path in seen else bound_expression(node, facts)
-    return [d.path for use, d in operator_names(facts) if use.path == node.path] + ([] if e is None else run_by(e, facts, (*seen, node.path)))
+    return ([form.path for use in facts.uses if use.path == node.path for form in led_to(use, facts)]
+            + ([] if e is None else run_by(e, facts, (*seen, node.path))))
 
 
 def defaults_run(call, defop):
