@@ -9,7 +9,7 @@ diagnostic: W-HINWEIS-37
 ---
 # STATE-53 Hinweis: eine Welle aus den Sekunden der Show
 
-> Geht die Zahl aus `(seconds t)` einer `ShowTime` in `sin`, `cos`, `tan` oder `fract`, gibt der Prüfer dort den Hinweis `W-HINWEIS-37`, der `cycle` nennt.
+> Geht die Zahl aus `(seconds t)` einer `ShowTime` in `sin`, `cos`, `tan`, `fract` oder `mod`, gibt der Prüfer dort den Hinweis `W-HINWEIS-37`, der `cycle` nennt.
 
 Satz N6, die Antwort A auf Karte 2 ([[ADR-0180]]). `(seconds now)` ist eine `Float` mit rund sieben Stellen: Nach einem Tag hat sie Schritte von 8 Millisekunden, nach gut drei Tagen von 31, nach gut sechs von 62, und das Bild ruckelt. `cycle` rechnet auf der ganzen Zahl der Zeit und bleibt genau ([[TIME-12]]):
 
@@ -33,6 +33,16 @@ Satz N6, die Antwort A auf Karte 2 ([[ADR-0180]]). `(seconds now)` ist eine `Flo
 (fract (/ (seconds now) 8.0))
 ```
 
+Bei `mod` kommt die Zahl gerundet an ([[STATE-52]]). Auch dort wird sie grob: Nach einer Woche liegen zwei Schläge, die 29 Ticks auseinander sein sollen, 26 bis 30 auseinander. Aus dem Viererkreis gezählt bleiben sie genau:
+
+```fuga finding=W-HINWEIS-37@1
+(mod (floor-int (* 2.0 (seconds now))) 4)
+```
+
+```fuga clean value=0,2,0
+(floor-int (* 4.0 (cycle (time-scaled 120.0) (seconds 4.0))))
+```
+
 Je Stelle einmal, auch in einem GPU-Körper:
 
 ```fuga finding=W-HINWEIS-37@3,W-HINWEIS-37@4 size=2x1
@@ -46,6 +56,13 @@ Eine Zeit mit eigenem Tempo ist auch ein Zeitpunkt der Show ([[STATE-48]]):
 
 ```fuga finding=W-HINWEIS-37@1
 (sin (seconds (time-scaled 2.0)))
+```
+
+Der Hinweis nennt die Zeit, die dasteht, damit das Tempo erhalten bleibt:
+
+```pycon
+>>> [f.text.split('; ')[1] for f in coarse_waves(gather(read('(sin (seconds (time-scaled 2.0)))\n(sin (seconds now))')))]
+['(cycle (time-scaled 2.0) (seconds d)) bleibt genau', '(cycle now (seconds d)) bleibt genau']
 ```
 
 ```fuga finding=W-HINWEIS-37@1
@@ -63,14 +80,10 @@ Eine Spanne ist keiner; sie ist meist kurz:
   (sin (seconds (- now an))))
 ```
 
-Wo sich nichts wiederholt, sagt der Prüfer nichts. `mod` nimmt nur ganze Zahlen ([[NUM-14]]); dort kommt die Zeit gerundet an und ruckelt nicht:
+Wo sich nichts wiederholt, sagt der Prüfer nichts:
 
 ```fuga clean
 (+ 0.1 (seconds now))
-```
-
-```fuga clean value=0,0
-(mod (floor-int (seconds now)) 4)
 ```
 
 Ein eigener Operator desselben Namens ist nicht der der Bibliothek ([[DEFOP-08]]):
@@ -83,12 +96,12 @@ Ein eigener Operator desselben Namens ist nicht der der Bibliothek ([[DEFOP-08]]
 ## Modell
 
 ```python
-WAVES = ('sin', 'cos', 'tan', 'fract')      # what repeats and takes a Float
+WAVES = ('sin', 'cos', 'tan', 'fract', 'mod')      # what repeats
 
 
 @rule('STATE-53')
 def coarse_waves(facts):
-    for node in dict.fromkeys(node for node, k in show_seconds(facts) if built_in(node, facts) in WAVES):
+    for node, time in {node: text_of(time) for node, k, calls, time in show_seconds(facts) if built_in(node, facts) in WAVES}.items():
         yield Finding('W-HINWEIS-37', node.line, f'{node.items[0].text} aus den Sekunden der Show: Die Zahl wird nach Tagen grob, und es ruckelt; '
-                                                 '(cycle now (seconds d)) bleibt genau')
+                                                 f'(cycle {time} (seconds d)) bleibt genau')
 ```

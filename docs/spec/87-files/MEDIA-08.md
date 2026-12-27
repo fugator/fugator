@@ -9,13 +9,18 @@ implementation: "`size_of_island` in [[87-files]]"
 ---
 # MEDIA-08 `:size :original` ohne Datei und ohne Bezugsgröße
 
-> Fehlt einer Quelle mit `:size :original` das Bild in einer Island ohne Bezugsgröße, gibt sie einen einzigen durchsichtigen Texel.
+> Fehlt einer Quelle mit `:size :original` das Bild in einer Island ohne Bezugsgröße, gibt sie ohne `:else` einen einzigen durchsichtigen Texel.
 
-Satz N10 ([[ADR-0180]], ohne Karte), der Rest von [[NR-246]]. Mit Bezugsgröße ist ein solches Bild durchsichtig und so groß wie sie ([[FILE-24]], [[FILE-27]]). Ohne sie gibt es gar keine Größe, und ein Bild ohne Texel gibt es nicht. Eine Island, die nur misst, etwa wie hell ein Film ist, rechnet so weiter, bis die Datei da ist. Ob sie da ist, sagt `(ready? film)`:
+Satz N10 ([[ADR-0180]], ohne Karte), der Rest von [[NR-246]]. Mit Bezugsgröße ist ein solches Bild durchsichtig und so groß wie sie ([[FILE-24]], [[FILE-27]]). Ohne sie gibt es gar keine Größe, und ein Bild ohne Texel gibt es nicht. Eine Island, die nur misst, etwa wie hell ein Film ist, rechnet so weiter, bis die Datei da ist. Ob sie da ist, sagt `(ready? film)`, und mit `:else` steht dort ein anderes Bild:
 
 ```fuga clean value=1x1
 (Image logo :file "logo.png" :size :original)
 (size-of (texture logo))
+```
+
+```fuga clean value=3x2
+(Image logo :file "logo.png" :size :original)
+(size-of (texture logo :else (generate (pixels 3 2) (fn [p] (rgb 1.0 0.0 0.0)))))
 ```
 
 ```pycon

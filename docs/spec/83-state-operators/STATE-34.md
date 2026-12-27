@@ -10,7 +10,7 @@ decisions:
 
 > `(pulse-rate hz)` ist wahr bei der ersten Aktivierung seines Kontexts und bei jeder, in der die Summe von `tick-dt` seither ein Vielfaches von 1/hz Sekunden erreicht oder überschreitet, mit `hz` als `Float` genau gerechnet.
 
-Satz N36 zu P7 ([[ADR-0113]]). Gezählt wird in Dauern, also ohne Drift; der Abstand der Pulse schwankt um einen Tick. `main` hat 60 Ticks in der Sekunde; bei 25 Pulsen in der Sekunde sind es die Ticks 1, 4, 6, 9 und 11:
+Satz N36 zu P7 ([[ADR-0113]]). Gezählt wird in Dauern, also ohne Drift, und ohne deren Grenze ([[TIME-49]]); der Abstand der Pulse schwankt um einen Tick. `main` hat 60 Ticks in der Sekunde; bei 25 Pulsen in der Sekunde sind es die Ticks 1, 4, 6, 9 und 11:
 
 ```fuga clean value=true,false,false,true,false,true,false,false,true,false,true,false
 (pulse-rate 25)
@@ -80,7 +80,7 @@ def multiples(span, hz):
 @state_operator(Signature('pulse-rate', [FLOAT], {}, BOOL, {}), 'hält die Zeit seit der ersten Aktivierung')
 def step_pulse_rate(before, node, run, hz):
     if before is None:
-        return True, NO_TIME
-    now = longer(before, node, run)
+        return True, ShowTime(0)
+    now = ShowTime(before.units + tick_dt(node.path, run))      # not a Duration, whose bound it would reach (TIME-49)
     return multiples(now, hz) > multiples(before, hz), now
 ```

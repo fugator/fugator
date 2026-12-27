@@ -27,3 +27,10 @@ Satz N3 zu Karte 1 ([[ADR-0180]], ohne eigene Karte). Was ein Operator mit Zusta
 (let [t (+ (prev t 0) 1)]
   (seconds (time-scaled (if (= t 1) (/ -1.0 0.0) 2.0))))
 ```
+
+Der Schritt ist dann genau null:
+
+```pycon
+>>> stretched(4233600000, float('nan')), stretched(4233600000, float('inf')), stretched(4233600000, float('-inf'))
+(0, 0, 0)
+```

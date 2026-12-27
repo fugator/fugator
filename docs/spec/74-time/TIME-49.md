@@ -8,7 +8,7 @@ decisions:
 ---
 # TIME-49 Eine gezählte Zeit läuft nicht um
 
-> Eine Zeit, die die Runtime selbst zählt, bleibt an der Grenze ihres Typs stehen, statt umzulaufen.
+> Eine Zeit, die die Runtime selbst zählt und dem Programm gibt, bleibt an der Grenze ihres Typs stehen, statt umzulaufen.
 
 Satz N8 ([[ADR-0180]], ohne Karte). Gezählt sind `tick-dt`, `time-true`, `since-enter`, `state-time`, `age`, `playhead` und `time-scaled`. Eine `Duration` reicht gut 420 Tage weit. Liefe sie dort um, wäre `(> (time-true leer) (seconds 30.0))` in einer Ausstellung auf einmal falsch, obwohl der Raum weiter leer ist. Was ein Programm mit `+` und `-` rechnet, läuft weiter um ([[TIME-07]]); `(seconds x)` bleibt schon an der Grenze ([[TIME-17]]).
 
@@ -19,6 +19,17 @@ Eine Island mit `:replicate :exact` nimmt ihre Periode ganz, auch eine von 40.00
   :out [(dt Float :init 36310200.0)]
   (send (seconds tick-dt) -> dt))
 (port langsam dt)
+```
+
+Was ein Operator nur für sich zählt, hat keine solche Grenze. `(pulse-rate 10.0)` gibt danach weiter seine zehn Pulse in der Sekunde ([[STATE-34]]):
+
+```pycon
+>>> cells, pulses = {((), '(entered?)'): True, ((0,), '(state)'): ShowTime(2**63 - 1)}, 0
+>>> for k in range(600):
+...     pulse, cells = tick(read('(pulse-rate 10.0)'), cells)[:2]
+...     pulses += pulse
+>>> pulses
+100
 ```
 
 Fehlt einer Zeit nur noch eine Einheit bis zur Grenze, steht sie im Tick danach dort:

@@ -10,7 +10,7 @@ decisions:
 
 > Der Schritt von `time-scaled` ist die ganze Zahl von Einheiten, die dem genauen Produkt von `tick-dt` und `f` am nächsten liegt, bei Gleichstand die gerade.
 
-Satz N2 zu Karte 1 ([[ADR-0180]], ohne eigene Karte), wie [[TIME-11]]. So bleibt die Zeit auch nach Wochen genau: Je Tick geht höchstens eine halbe Einheit verloren, bei 60 Ticks je Sekunde in einer Woche weniger als eine Zehntelmillisekunde. In einer `Float` gezählt ginge der Takt schon nach einer Stunde falsch, denn dort ist jeder Schritt auf rund eine halbe Tausendstel gerundet.
+Satz N2 zu Karte 1 ([[ADR-0180]], ohne eigene Karte), wie [[TIME-11]]. So bleibt die Zeit auch nach Wochen genau: Je Tick geht höchstens eine halbe Einheit verloren, bei 60 Ticks je Sekunde in einer Woche weniger als eine Zehntelmillisekunde. In einer `Float` gezählt ginge der Takt schon nach einer Stunde falsch, denn dort ist jeder Schritt auf rund ein halbes Tausendstel eines Schlags gerundet.
 
 Ist das Produkt eine ganze Zahl, geht nichts verloren. Hier ist die doppelt so schnelle Zeit in jedem Tick genau `now` und noch einmal so viel:
 

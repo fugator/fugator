@@ -35,7 +35,7 @@ Auch über einem Teiler, mit weiteren Faktoren und hinter `smooth`:
 (* 0.5 (smooth (control tempo) 0.1) (+ 1.0 (seconds now)))
 ```
 
-Der Faktor darf durch Namen und Aufrufe kommen, wie die Zeit ([[STATE-52]]):
+Der Faktor darf den Regler auch über einen Namen oder einen Aufruf lesen, so wie die Zeit über einen kommen darf ([[STATE-52]]):
 
 ```fuga finding=W-HINWEIS-38@4
 (Control tempo :default 1.0 :range [0 4])
@@ -69,6 +69,51 @@ Der Faktor darf durch Namen und Aufrufe kommen, wie die Zeit ([[STATE-52]]):
 (Control tempo :default 1.0 :range [0 4])
 (let [f (fn [v t] (* v t))]
   (f (control tempo) (seconds now)))
+```
+
+Ebenso über einen Namen aus einem `match` oder einem `for-each`:
+
+```fuga finding=W-HINWEIS-38@5
+(defenum Szene (Intro) (Drop (tempo Float)))
+(Control szene :default (Intro))
+(match (control szene)
+  ((Intro) 0.0)
+  ((Drop v) (* v (seconds now))))
+```
+
+```fuga finding=W-HINWEIS-38@4,W-KOSTEN-02@3
+(Control links :default 1.0 :range [0 4])
+(Control rechts :default 1.0 :range [0 4])
+(for-each [v [(control links) (control rechts)]]
+  (* v (seconds now)))
+```
+
+Es zählt der Aufruf, durch den die Zeit kommt. Hier stellt der Regler nie das Tempo:
+
+```fuga clean
+(Control hell :default 1.0 :range [0 4])
+(defop mal [(v Float) (t Float)] -> Float (* v t))
+(+ (mal (control hell) 0.5) (mal 0.2 (seconds now)))
+```
+
+```fuga clean
+(Control hell :default 1.0 :range [0 4])
+(defop doppelt [(x Float)] -> Float (* 2.0 x))
+(+ (doppelt (control hell)) (* (doppelt 0.1) (seconds now)))
+```
+
+```fuga finding=W-HINWEIS-38@4
+(Control tempo :default 1.0 :range [0 4])
+(defop mal [(v Float) (t Float)] -> Float (* v t))
+(defop doppelt [(x Float)] -> Float (* 2.0 x))
+(+ (doppelt 0.1) (* (doppelt (control tempo)) (seconds now)))
+```
+
+```fuga finding=W-HINWEIS-38@3
+(Control tempo :default 1.0 :range [0 4])
+(defop aussen [(v Float)] -> Float
+  (let [innen (fn [t] (* v t))] (innen (seconds now))))
+(aussen (control tempo))
 ```
 
 Ein Trigger, ein Port, der Eingang einer Island und eine Spur ändern das Tempo ebenso:
@@ -119,51 +164,64 @@ Ein Regler, der etwas anderes stellt als das Tempo, auch nicht:
 (* (control hoehe) (clamp (seconds now) 0.0 1.0))
 ```
 
-Steht die Zeit im Teiler, ist sie kein Takt:
+Steht die Zeit im Teiler, ist sie kein Takt, wie herum man es auch schreibt:
 
 ```fuga clean
 (Control weg :default 1.0 :range [0 4])
 (/ (control weg) (+ 1.0 (seconds now)))
 ```
 
+```fuga clean
+(Control weg :default 1.0 :range [0 4])
+(* (control weg) (/ 1.0 (+ 1.0 (seconds now))))
+```
+
+Der Hinweis nennt keinen Text der Stelle, denn auch ein bloßes `*` als Funktion kann es sein ([[LIB-63]]):
+
+```pycon
+>>> [f.text.split(': ')[0] for f in tempo_times_time(gather(read('(Control x :default 1.0 :range [0 4])\n(let [mal *] (mal (control x) (seconds now)))')))]
+['Tempo mal Zeit']
+```
+
 ## Modell
 
 ```python
-def changes_in_the_show(node, facts, seen=()):
-    """Does this expression read a Control, a Trigger, a port or a track: itself, what a let or a call gives a name in it, or
-    the body of an operator it names?"""
+def changes_in_the_show(node, calls, facts, seen=()):
+    """Does this expression, in the body these calls run, read a Control, a Trigger, a port or a track: itself, what gives a
+    name in it its value, or the body of an operator it calls?"""
     if any(built_in(n, facts) in ('control', 'port', 'fired?', 'track') for n in nodes_in(node)):
         return True
-    names = [u.binding for u in facts.uses if u.binding is not None and lies_in(u.path, node.path) and name_key(u.binding) not in seen]
-    if any(b is i for b in names for i, entry in facts.notes.get('inputs', [])):
+    uses = [u for u in facts.uses if u.binding is not None and lies_in(u.path, node.path)]
+    if any(u.binding is i for u in uses for i, entry in facts.notes.get('inputs', [])):
         return True
-    return any(changes_in_the_show(x, facts, seen + (name_key(b),)) for b in names for x in given_to(b, facts))
+    now = (node.path, [c.path for c in calls])
+    return now not in seen and any(changes_in_the_show(x, inside, facts, seen + (now,)) for u in uses for x, inside in value_given(u, calls, facts))
 
 
-def given_to(b, facts):
-    """What gives a name its value: the expression a let binds to it, the arguments of the calls for a parameter, and for the
-    name of a defop its text."""
+def value_given(use, calls, facts):
+    """(the expression, the calls whose body it stands in) for what gives a name its value: what a let binds to it, the
+    argument of the call that runs this body, the text of a defop, the collections of a for-each, what a match compares."""
+    b = use.binding
     form = node_at(facts, b.place)
     head = form.items[0].text if is_call(form) else None
-    if head == 'defop' and b.index is None:
-        return [form]
-    if head == 'defop':
-        return [a for call in calls_into(form, facts) for name, a in passed(call, form) if name == b.name]
-    if head == 'fn':
-        return [call.items[1 + b.index] for call in calls_into(form, facts) if len(call.items) > 1 + b.index]
-    value = let_value(b, facts)
-    return [] if value is None else [value]
+    if head in ('fn', 'defop') and b.index is not None:
+        k = last_into(form, calls, facts)
+        runs = [(call, ()) for call in calls_into(form, facts)] if k is None else [(calls[k], calls[:k])]
+        return [(a, before) for call, before in runs for a in ([a for name, a in passed(call, form) if name == b.name] if head == 'defop'
+                                                               else call.items[1 + b.index:][:1])]
+    over = node_at(facts, use.path[:-1]) if len(use.path) > 1 else None
+    inside = entered(calls, over) if is_call(over) and use.path[-1] == 0 else calls
+    value = form if b.index is None else form.items[1] if head == 'for-each' else let_value(b, facts)
+    if value is None and len(b.place) > 1:                # a case: the form around it compares its first argument
+        value = node_at(facts, b.place[:-1]).items[1]
+    return [] if value is None else [(value, inside)]
 
 
 @rule('STATE-54')
 def tempo_times_time(facts):
-    found = []
-    for node, k in show_seconds(facts):
-        head = built_in(node, facts)
-        if head == '*' or head == '/' and k == 1:
-            if any(changes_in_the_show(x, facts) for i, x in enumerate(node.items) if i not in (0, k)):
-                found.append(node)
-    for node in dict.fromkeys(found):
-        yield Finding('W-HINWEIS-38', node.line, f'{text_of(node)}: Ändert sich der Faktor, springt der Wert, je länger die Show läuft, desto weiter; '
+    for node in dict.fromkeys(node for node, k, calls, time in show_seconds(facts)
+                              if built_in(node, facts) == '*' or built_in(node, facts) == '/' and k == 1
+                              if any(changes_in_the_show(x, calls, facts) for i, x in enumerate(node.items) if i not in (0, k))):
+        yield Finding('W-HINWEIS-38', node.line, 'Tempo mal Zeit: Ändert sich der Faktor, springt der Wert, je länger die Show läuft, desto weiter; '
                                                  '(time-scaled tempo) geht von dort weiter, wo sie steht')
 ```

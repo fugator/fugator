@@ -593,10 +593,7 @@ def pool_sides(node, facts, seen=()):
         return kinds_of(node, facts)
     follow = lambda part: pool_sides(part, facts, (*seen, node.path))
     if head == 'prev':
-        begins = follow(node.items[2])
-        if len(begins & SIDES) == 1:
-            return begins                                 # its cell lies there (COLL-78)
-        return begins and begins | follow(node.items[1]) - {None}      # what it writes may lie on the other (NR-247)
+        return follow(node.items[2])                      # its cell lies where its start value does (COLL-78)
     if is_name(node):
         parts = [bound_expression(node, facts)]
     elif head in ('let', *LAST):
