@@ -243,9 +243,11 @@ its factor (FILE-07, FILE-20); each keeps the way that leads to its `audio`, ove
 **Timeline.** What a `Timeline` says is read from its text once (`src/timeline.rs`), its times exact and not as a
 `Float` (LINE-35). A `track` finds the Keys around its place in each lane, and only their values are computed, once for
 all lanes (LINE-11 to LINE-14); between two of them it is the `lerp` of these values, with a share that is rounded once
-(LINE-33). A Key that has no value lacks only in the lanes whose places need it (LINE-09, FAIL-02). `texture` lays the pictures of the clips over each other and `audio` gives a voice for each (LINE-17, LINE-18,
-LINE-36). A `playhead` keeps the place where it stands and whether its `:leave` was true since it is in its `Loop`
-(LINE-24), a `passed?` the place of the tick before (LINE-26). In a body on the GPU what a `track` or a `texture` of a
+(LINE-33). A Key that has no value lacks only in the lanes whose places need it (LINE-09, FAIL-02). `texture` lays the
+pictures of the clips over each other and `audio` gives a voice for each (LINE-17, LINE-18, LINE-36). A blend is new in
+each tick, so it is computed on several threads, a channel after the other for a part of the texels at a time. A
+`playhead` keeps the place where it stands and whether its `:leave` was true since it is in its `Loop` (LINE-24), a
+`passed?` the place of the tick before (LINE-26). In a body on the GPU what a `track` or a `texture` of a
 `Timeline` gives comes into the kernel from outside, where its place is the same in all texels or one of some that
 conditions choose; a place that each texel computes for itself, as in `(track t.a (seconds p.uv.x))`, has no kernel.
 

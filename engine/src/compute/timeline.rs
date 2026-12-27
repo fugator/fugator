@@ -2,6 +2,7 @@
 //! the two forms that hold a place on it until the next tick.
 
 use std::rc::Rc;
+use std::thread;
 
 use super::cells::Key;
 use super::held::{Held, What};
@@ -13,7 +14,7 @@ use super::operators::apply;
 use super::vertex::numbers;
 use super::{Task, Walk};
 use crate::column::{Column, Data, Extent, Mask, Piece, Raster};
-use crate::half::in_format;
+use crate::half::half;
 use crate::library::{Head as Name, Vector};
 use crate::op::Op;
 use crate::row::Row;
@@ -35,30 +36,75 @@ impl Ease {
     }
 }
 
-/// These pictures of one size over each other, the first at the back, each times the shares beside it (LINE-19, LINE-34).
+/// So many texels of a blend at a time: what is read and written for them stays close to the processor.
+const AT_A_TIME: usize = 1 << 11;
+
+/// For fewer texels than these it takes longer to begin another thread than to compute them.
+const WORTH_A_THREAD: usize = 1 << 17;
+
+/// The four channels of a picture that a clip shows, and the shares that count for it (LINE-34): times 1.0 a number stays
+/// the same.
+type Layer<'r> = (Vec<&'r [f32]>, [f32; 2]);
+
+/// These pictures of one size over each other, the first at the back, each times the shares beside it (LINE-19, LINE-34),
+/// computed by at most so many threads.
 ///
 /// A raster of colours holds its channels in binary16 (RASTER-50), and only what comes out of all of them lies in one:
 /// it is rounded once (LINE-17).
-fn over_each_other(
-    size: [u32; 2],
-    pictures: &[(Raster, Vec<f32>)],
-) -> Result<Raster, &'static str> {
+fn over_each_other(size: [u32; 2], pictures: &[(Raster, Vec<f32>)], threads: usize) -> Raster {
     let texels = size.iter().map(|&side| side as usize).product();
-    let mut below = [(); 4].map(|()| Row::all(0.0, texels));
-    for (picture, shares) in pictures {
+    let layers = pictures.iter().map(|(picture, shares)| {
         let channels = numbers(picture.texels()).expect("a picture has colours");
-        for k in 0..texels {
-            let share = |x: f32| shares.iter().fold(x, |x, u| x * u);
-            let rest = 1.0 - share(channels[3][k]);
-            for (below, channel) in below.iter_mut().zip(&channels) {
-                below[k] = share(channel[k]) + below[k] * rest;
+        let share = |k: usize| shares.get(k).copied().unwrap_or(1.0);
+        (channels, [share(0), share(1)])
+    });
+    let layers: Vec<Layer<'_>> = layers.collect();
+    let mut channels = [(); 4].map(|()| Row::any(0.0, texels));
+    let part = texels.div_ceil(threads.max(1)).max(WORTH_A_THREAD);
+    thread::scope(|scope| {
+        let mut left = channels.each_mut().map(|channel| channel.chunks_mut(part));
+        for first in (0..texels).step_by(part) {
+            let here = left
+                .each_mut()
+                .map(|parts| parts.next().expect("a part of each"));
+            let layers = &layers;
+            match first + part < texels {
+                true => _ = scope.spawn(move || blend(layers, first, here)),
+                // The last ones this thread computes itself.
+                false => blend(layers, first, here),
+            }
+        }
+    });
+    let channels = channels.map(Data::Float).into();
+    let texels = Data::record(&Vector::COLOR.names(), channels, texels);
+    Raster::new(Extent::of(&size), Rc::new(texels))
+}
+
+/// The channels of what comes out, from this texel on. Each is computed by itself, so that the compiler takes several
+/// texels at once.
+fn blend(layers: &[Layer<'_>], first: usize, mut out: [&mut [f32]; 4]) {
+    for begin in (0..out[0].len()).step_by(AT_A_TIME) {
+        let end = out[0].len().min(begin + AT_A_TIME);
+        let there = first + begin..first + end;
+        let mut below = [[0.0; AT_A_TIME]; 4];
+        let mut rest = [0.0; AT_A_TIME];
+        for (channels, [one, other]) in layers {
+            for (rest, cover) in rest.iter_mut().zip(&channels[3][there.clone()]) {
+                *rest = 1.0 - cover * one * other;
+            }
+            for (below, channel) in below.iter_mut().zip(channels) {
+                let texels = below.iter_mut().zip(&channel[there.clone()]).zip(&rest);
+                for ((below, x), rest) in texels {
+                    *below = x * one * other + *below * rest;
+                }
+            }
+        }
+        for (out, below) in out.iter_mut().zip(&below) {
+            for (out, &x) in out[begin..end].iter_mut().zip(below) {
+                *out = half(x);
             }
         }
     }
-    let channels = below.map(Data::Float).into();
-    let colours = Data::record(&Vector::COLOR.names(), channels, texels);
-    let texels = in_format(colours, &vec![true; texels]);
-    Ok(Raster::new(Extent::of(&size), Rc::new(texels)))
 }
 
 impl<'t> Walk<'t, '_, '_> {
@@ -244,7 +290,8 @@ impl<'t> Walk<'t, '_, '_> {
             [(picture, shares)] if shares.is_empty() => Ok(picture.clone()),
             _ => {
                 self.count(Extent::of(&size))?;
-                over_each_other(size, &pictures)
+                let threads = self.turn.by.on_the_cpu().threads;
+                Ok(over_each_other(size, &pictures, threads))
             }
         }
     }
