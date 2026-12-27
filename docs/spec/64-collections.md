@@ -687,7 +687,7 @@ def handed_on(node, bound, facts):
         return [each_parts(node)[0][0][1], node.items[-1]][:2 - pool]
     if head in ('filter', 'append') and pool:
         return node.items[1:2]
-    return node.items[is_call(node) and b is None:]      # of a form or a name that the language gives, not its head
+    return node.items                                    # the name of a form, or one that the language gives, brings nothing
 
 
 def pool_kind(node, facts):
