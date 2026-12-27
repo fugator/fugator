@@ -111,6 +111,12 @@ pub(super) struct Missing {
 }
 
 impl Ready {
+    /// What every texel needs that is not computed yet.
+    pub(super) fn always_missing(&self) -> Vec<Task> {
+        let missing = self.missing.iter().filter(|of| of.always);
+        missing.map(|of| of.task.clone()).collect()
+    }
+
     /// Its rasters, as a kernel takes them.
     pub(super) fn rasters_of_a_kernel(&self) -> Vec<kernel::Raster<'_>> {
         let rasters = self.rasters.iter().map(|of| kernel::Raster {
@@ -263,7 +269,7 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     /// Whether a device computes the kernel.
     pub(super) for_a_device: bool,
     /// Whether it computes what stands in a GPU body, where a colour keeps its `Float` (RASTER-51).
-    is_on_the_gpu: bool,
+    pub(super) is_on_the_gpu: bool,
 }
 
 /// The steps of the kernel that no loop repeats, or those of a round of a loop.
@@ -489,8 +495,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             true => self.for_a_raster(texel?)?,
             false => self.that_gives(texel?)?,
         };
-        let missing = kernel.ready.missing.iter().filter(|of| of.always);
-        let missing: Vec<Task> = missing.map(|of| of.task.clone()).collect();
+        let missing = kernel.ready.always_missing();
         Ok(match missing.is_empty() {
             true => Built::Kernel(Box::new(kernel)),
             false => Built::Needs(missing),
