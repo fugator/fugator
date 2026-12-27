@@ -339,7 +339,7 @@ fn clips_over_each_other_lie_in_a_raster() {
 fn a_blend_is_its_formula_written_out() {
     let over = |below: String, picture: &str, share: &str, channel: &str| {
         let times = |x: &str| match share {
-            // Two shares, one after the other.
+            // It has two shares.
             "b" => format!("(* (* {picture}.{x} b) still)"),
             share => format!("(* {picture}.{x} {share})"),
         };

@@ -115,9 +115,13 @@ mod tests {
     /// has is nearer; it stays as it is when rounded again, and the sign stays too. Beyond them it is infinity (NUM-22).
     #[test]
     fn a_number_becomes_the_nearest_of_binary16() {
-        let bits = (0..0x7f80_0000u32)
-            .step_by(40_503)
-            .chain([0, 1, 0x477f_e000, 0x477f_efff]);
+        let bits = (0..0x7f80_0000u32).step_by(40_503).chain([
+            0,
+            1,
+            0x477f_e000,
+            0x477f_efff,
+            0x477f_f000,
+        ]);
         for x in bits.map(f32::from_bits) {
             let given = half(x);
             assert_eq!(given.is_infinite(), x >= 65520.0);
