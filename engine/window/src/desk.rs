@@ -82,7 +82,7 @@ struct Fader {
     control: Control,
     /// Where the engine last took it to; none where nothing has moved it, so that it stands on its `:default`.
     taken: Option<Value>,
-    /// What is typed at a Control that has neither a slider nor a box: an expression of Fuga.
+    /// What is typed at a Control that has neither a slider nor a box nor choices: an expression of Fuga.
     typed: String,
 }
 
@@ -105,7 +105,11 @@ impl Fader {
             Value::Float(_) => value.parse().ok().map(Value::Float),
             Value::Int(_) => value.parse().ok().map(Value::Int),
             Value::Bool(_) => value.parse().ok().map(Value::Bool),
-            _ => None,
+            _ => {
+                let mut choices = self.control.choices.iter();
+                let said = choices.find(|of| of.text == value)?;
+                Some(said.value.clone())
+            }
         }
     }
 
@@ -157,6 +161,20 @@ impl Fader {
                 let mut is_on = stands;
                 let is_moved = ui.checkbox(&mut is_on, "").changed();
                 is_moved.then(|| is_on.to_string())
+            }
+            Some(stands) if !self.control.choices.is_empty() => {
+                let mut pressed = None;
+                ui.horizontal_wrapped(|ui| {
+                    for of in &self.control.choices {
+                        let (is_it, name) = (of.value == stands, shown_value(&of.value));
+                        // The word alone, without the brackets around it.
+                        let name = name.trim_matches(['(', ')']);
+                        if ui.selectable_label(is_it, name).clicked() && !is_it {
+                            pressed = Some(of.text.clone());
+                        }
+                    }
+                });
+                pressed
             }
             _ => {
                 let default = self.control.default.as_ref().map(shown_value);

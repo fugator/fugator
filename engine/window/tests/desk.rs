@@ -302,6 +302,34 @@ fn any_other_type_is_typed() {
     assert_eq!(table.types(Key::Enter), [line]);
 }
 
+/// One presses the case of an enum that holds nothing (ENUM-02). Each stands there by its name alone, and pressing the
+/// one on which the fader stands asks for nothing (SRC-16).
+#[test]
+fn a_case_is_chosen_with_one_press() {
+    let program = "\
+(defenum Sky (Night) (Storm) (Dawn))
+(Control sky :default (Storm))
+(control sky)";
+    let mut table = Table::new(program);
+    let press = |table: &mut Table, case: &str| {
+        let place = table.place(case).center();
+        lines(&table.clicks(place))
+    };
+    assert_eq!(press(&mut table, "Storm"), Vec::<String>::new());
+    assert_eq!(press(&mut table, "Dawn"), ["sky (Dawn)"]);
+    // It stands there at once, before the engine has said so.
+    assert_eq!(press(&mut table, "Dawn"), Vec::<String>::new());
+    table.is_told(took("sky (Dawn)"));
+    assert_eq!(press(&mut table, "Dawn"), Vec::<String>::new());
+    assert_eq!(press(&mut table, "Night"), ["sky (Night)"]);
+    table.is_told(Told::Refused {
+        line: "sky (Night)".to_string(),
+        reason: "no line of a script".to_string(),
+    });
+    assert_eq!(press(&mut table, "Dawn"), Vec::<String>::new());
+    assert_eq!(press(&mut table, "Storm"), ["sky (Storm)"]);
+}
+
 /// What the engine does not take moves nothing: the fader goes back to where it stood.
 #[test]
 fn a_refused_line_moves_nothing() {

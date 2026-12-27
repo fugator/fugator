@@ -5,6 +5,7 @@ use std::ops::ControlFlow;
 
 use fugator::movable::{Control, Movable};
 use fugator::play::{Host, Incoming, play};
+use fugator::project::{File, Project};
 use fugator::{Finding, Program, Tick, Value};
 
 fn movable(text: &str) -> Option<Movable> {
@@ -17,6 +18,7 @@ fn control(name: &str, default: Option<Value>, range: Option<[Value; 2]>) -> Con
         name,
         default,
         range,
+        choices: Vec::new(),
     }
 }
 
@@ -76,20 +78,38 @@ fn a_program_that_does_not_play_has_none() {
 struct Moves {
     lines: Vec<String>,
     judged: Vec<(String, Result<(), &'static str>)>,
+    /// The value of the last tick.
+    value: Option<Value>,
+}
+
+impl Moves {
+    /// What becomes of these lines in a performance of this program.
+    fn of(text: &str, lines: Vec<String>) -> Moves {
+        let mut host = Moves {
+            lines,
+            judged: Vec::new(),
+            value: None,
+        };
+        play(&Program::new(text), None, &mut host);
+        host
+    }
 }
 
 impl Host for Moves {
     fn begins(&mut self, _: &[Finding]) {}
 
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
-        (k == 0).then(|| self.lines.iter().cloned().map(Incoming::Line).collect())
+        // Only a later tick can say what a line did.
+        let lines = self.lines.drain(..).map(Incoming::Line);
+        (k < 8).then(|| lines.collect())
     }
 
     fn judged(&mut self, _: u64, _: &Incoming, line: &str, judged: Result<(), &'static str>) {
         self.judged.push((line.to_string(), judged));
     }
 
-    fn gives(&mut self, _: Tick) -> ControlFlow<()> {
+    fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
+        self.value = tick.value;
         ControlFlow::Continue(())
     }
 }
@@ -115,11 +135,77 @@ fn a_line_with_the_name_moves_it() {
         let lines: Vec<String> = controls.chain(movable.triggers).collect();
         assert!(!lines.is_empty(), "{text}");
         let taken: Vec<_> = lines.iter().map(|line| (line.clone(), Ok(()))).collect();
-        let mut host = Moves {
-            lines,
-            judged: Vec::new(),
+        assert_eq!(Moves::of(text, lines).judged, taken, "{text}");
+    }
+}
+
+/// The project of these files, as it performs.
+fn performing(files: &[&str]) -> Project {
+    let mut files = files.iter().enumerate().map(|(k, text)| File {
+        name: format!("{k}.fuga"),
+        text: text.to_string(),
+    });
+    let program = files.next().unwrap();
+    Project::new(program, files.collect()).unwrap().performing()
+}
+
+/// An enum that holds nothing is chosen from its cases (ENUM-02), and the line of each moves the Control to its value,
+/// whichever module has the enum and whatever else is called like one of its cases.
+#[test]
+fn the_cases_of_an_enum_are_choices() {
+    let programs: [&[&str]; 4] = [
+        &["(defenum Sky (Night) (Storm) (Dawn))\n(Control sky :default (Storm))\n(control sky)"],
+        &["(defenum Mood (Point) (Mesh) (Low))\n(Control sky :default (Mesh))\n(control sky)"],
+        &[
+            "(module show)\n(use sky.now)\n(Control sky :default (Storm))\n(control sky)",
+            "(module sky.now)\n(defenum Sky (Night) (Storm) (Dawn))",
+        ],
+        &[
+            "(module show)\n(use a :as a)\n(use b)\n(Control sky :default (a/On))\n(control sky)",
+            "(module a)\n(defenum Light (On) (Off))",
+            "(module b)\n(defenum Sound (Off) (On) (Low))",
+        ],
+    ];
+    for files in programs {
+        let project = performing(files);
+        let text = project.text();
+        let movable = movable(text).unwrap();
+        let [sky] = &movable.controls[..] else {
+            panic!("{text}");
         };
-        play(&Program::new(text), None, &mut host);
-        assert_eq!(host.judged, taken, "{text}");
+        let default = sky.default.as_ref().unwrap();
+        let it = sky.choices.iter().filter(|of| of.value == *default);
+        assert_eq!(it.count(), 1, "{text}");
+        assert!(sky.choices.len() > 1, "{text}");
+        for of in &sky.choices {
+            let line = format!("{} {}", sky.name, of.text);
+            let host = Moves::of(text, vec![line.clone()]);
+            assert_eq!(host.judged, [(line, Ok(()))], "{text}");
+            assert_eq!(host.value.as_ref(), Some(&of.value), "{text}");
+        }
+    }
+}
+
+/// Where a case holds something, or no line can name the cases, there is nothing to choose from, and it is no fault.
+#[test]
+fn what_no_line_can_say_is_no_choice() {
+    let programs: [&[&str]; 5] = [
+        &[
+            "(defenum Sky (Night) (Storm (force Float)))\n(Control sky :default (Night))\n(control sky)",
+        ],
+        &["(Control sky :default (vec2 0.0 1.0))\n(control sky)"],
+        &["(Control sky :default (Some 1.0))\n(control sky)"],
+        &["(Control sky :default 1.0)\n(control sky)"],
+        // A root without a name cannot be named from the module that reads the lines.
+        &[
+            "(use other)\n(defenum Sky (Night) (Storm))\n(Control sky :default (Night))\n(half (match (control sky) ((Night) 0.0) ((Storm) 1.0)))",
+            "(module other)\n(defop half [(x Float)] -> Float (* 0.5 x))",
+        ],
+    ];
+    for files in programs {
+        let project = performing(files);
+        let movable = movable(project.text());
+        let movable = movable.unwrap_or_else(|| panic!("{}", project.text()));
+        assert_eq!(movable.controls[0].choices, [], "{}", project.text());
     }
 }

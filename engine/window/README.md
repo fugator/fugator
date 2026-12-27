@@ -97,8 +97,9 @@ be saved (#757).
 
 **Whoever moves a Control** writes the line that `play` takes on standard input, such as `speed 1.5`, so with
 `--record evening.fuga` a performance can be computed again (ADR-0091); one that begins anew writes `evening-2.fuga`.
-A Control of `Float` or `Int` with a `:range` is a slider, without one a number to drag, a `Bool` is a box, and for
-every other type one types an expression and Enter. A number can be typed, too, and counts with Enter. A trigger is a
+A Control of `Float` or `Int` with a `:range` is a slider, without one a number to drag, a `Bool` is a box. Where the
+`:default` is a case of an enum of the program of which no case holds anything, each case is a button, and the one on
+which the fader stands is lit. For every other type one types an expression and Enter. A number can be typed, too, and counts with Enter. A trigger is a
 button. Where the engine does not take a line, the fader goes back and the reason stands below. A Control shows where
 its fader stands, not what `show` sends on its way there under `:slew`.
 
