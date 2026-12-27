@@ -143,7 +143,7 @@ use crate::port::{Owner, Post, Turn};
 use crate::read::{Item, Tree};
 use crate::reading::Reading;
 use crate::row::Row;
-use crate::scope::{Declared, Dimensions, RASTER_SIGNATURES, Role, Scoped, Target};
+use crate::scope::{Declared, Dimensions, OUTPUT_SIZE, RASTER_SIGNATURES, Role, Scoped, Target};
 use crate::stateful::Stateful;
 use crate::{Effect, Lack, Value};
 use cells::{ElementKey, Key};
@@ -772,6 +772,10 @@ impl<'t> Walk<'t, '_, '_> {
     /// makes its instance. In each lane once in the tick.
     fn begin(&mut self, at: Key, active: &Mask) -> Result<(), &'static str> {
         let role = &self.scoped.roles[at.1];
+        // It asks for the size of reference before anything else (RASTER-18).
+        if matches!(role, Role::Rel(_)) && self.scoped.size == crate::Size::Unknown {
+            return Err(OUTPUT_SIZE);
+        }
         if asks_once(role) || matches!(role, Role::Literal | Role::Prev { .. }) {
             return Ok(());
         }
