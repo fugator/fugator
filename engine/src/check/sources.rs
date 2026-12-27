@@ -322,6 +322,15 @@ fn definitions_of(tree: &Tree<'_>, about: &HashMap<&str, Vec<usize>>, of: &[usiz
     used.into_iter().collect()
 }
 
+/// Whether it stands for a name that nobody knows beside the definitions, or that its module does not see (MOD-12,
+/// MOD-23).
+fn is_unknown(role: &Role) -> bool {
+    match role {
+        Role::Hole { of, .. } => *of != Hole::Defop,
+        role => matches!(role, Role::Apart(_)),
+    }
+}
+
 /// The codes of the findings on the numbers of a Control (SRC-12, SRC-13).
 fn codes_of_numbers(
     tree: &Tree<'_>,
@@ -340,11 +349,6 @@ fn codes_of_numbers(
         return Err(Stop::Unstated(reason));
     }
     let roles = &scoped.roles[control.node..scoped.ends[control.node]];
-    // A name that nobody knows beside the definitions, or that its module does not see (MOD-12, MOD-23).
-    let is_unknown = |role: &Role| match role {
-        Role::Hole { of, .. } => *of != Hole::Defop,
-        role => matches!(role, Role::Apart(_)),
-    };
     if roles.iter().any(is_unknown) {
         return Ok(Vec::new());
     }
@@ -406,12 +410,13 @@ fn is_faulty(
         calls,
         has_a_hole,
         methods,
+        is_unknown,
     } = computed_by(tree, scoped, &checked.open_blanks, control.node);
     // It does not compute what a hole leaves open, also where the hole does not run.
     if has_a_hole {
         return Some(true);
     }
-    let mut is_unsure = calls && checked.unstated.or(checked.open).is_some();
+    let mut is_unsure = is_unknown || calls && checked.unstated.or(checked.open).is_some();
     // Then a hole stands in a `fn`, or perhaps in the instance that a call takes.
     let all = |methods: bool| {
         if methods {
@@ -456,6 +461,8 @@ struct Computed {
     has_a_hole: bool,
     /// A method is called there.
     methods: bool,
+    /// What an operator or a track of it holds nobody knows.
+    is_unknown: bool,
 }
 
 /// But for what stands in a `fn`, which may not be used.
@@ -470,6 +477,7 @@ fn computed_by(
         calls: false,
         has_a_hole: false,
         methods: false,
+        is_unknown: false,
     };
     let timelines = &scoped.outside.timelines;
     let mut next = 0;
@@ -498,8 +506,9 @@ fn computed_by(
                     tops.filter(|&top| tree.head(top) == Some("Timeline"))
                         .collect()
                 }
-                _ => {
+                role => {
                     computed.has_a_hole |= open.contains(&node);
+                    computed.is_unknown |= form != declaration && is_unknown(role);
                     Vec::new()
                 }
             };

@@ -1631,7 +1631,7 @@ fn is_built_by_the_library(name: &str) -> bool {
 }
 
 /// The name before the first point of a field path (LET-07); none where no name stands there.
-fn name_before(path: &str) -> Option<&str> {
+pub(crate) fn name_before(path: &str) -> Option<&str> {
     let before = path.split('.').next().unwrap_or("");
     (!before.is_empty() && leaf::kind(before) == Kind::Name).then_some(before)
 }

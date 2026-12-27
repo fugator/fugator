@@ -13,6 +13,7 @@ use super::{Checker, Fault, LARGE_TYPES};
 use crate::leaf::{self, Kind};
 use crate::module::without_a_number;
 use crate::part::FAULT;
+use crate::port::Owner;
 use crate::read::Tree;
 use crate::scope::{Declared, Role, Scoped};
 use crate::unfinished::{Expected, Lacking, Unfinished, Written};
@@ -39,11 +40,21 @@ pub(crate) fn unfinished(
     tree: &Tree<'_>,
     scoped: &Scoped,
 ) -> Result<Vec<Unfinished>, &'static str> {
+    let reads_main = scoped.outside.reads.iter().any(|read| {
+        let of = read.output.map(|of| scoped.outside.outputs[of].owner);
+        of == Some(Owner::Main)
+    });
     let look = |fault: Option<Fault>| {
-        let checker = Checker {
-            listed: Some(Listed::default()),
+        let anew = || Checker {
             fault,
             ..Checker::new(tree, scoped, None, Types::new(), HashMap::new())
+        };
+        // The outputs of `main` whose type the sends leave open to the findings are so here, too.
+        let before = reads_main.then(|| anew().rounds());
+        let checker = Checker {
+            listed: Some(Listed::default()),
+            open_outputs: before.and_then(|of| of.open_outputs),
+            ..anew()
         };
         let mut checker = checker.rounds();
         let listed = checker.listed.take().unwrap_or_default();

@@ -72,6 +72,9 @@ impl Shown {
     }
 }
 
+/// What was shown of an expression, asked for the field behind these names and for the value itself or its size.
+type Known<'a> = RefCell<HashMap<(usize, Vec<&'a str>, bool), Shown>>;
+
 /// What a call gives a parameter: an argument, with what is given where the call stands, and what this shows by the fields
 /// that are asked of it and by whether it is the value itself.
 struct Arg<'a> {
@@ -87,7 +90,7 @@ struct Arg<'a> {
 struct Given<'a> {
     args: HashMap<usize, Rc<Arg<'a>>>,
     places: HashMap<usize, Vec<usize>>,
-    known: RefCell<HashMap<(usize, Vec<&'a str>, bool), Shown>>,
+    known: Known<'a>,
 }
 
 /// What is asked of a place: the size of the raster there, or of the field behind these names; or the value itself.
@@ -121,6 +124,9 @@ struct Sizes<'c, 't, 'a> {
     islands: Vec<&'a str>,
     /// The names of the records, the cases and the methods that the program defines.
     defined: HashSet<&'a str>,
+    /// Those of the operators that are not written as they must be, and whether one of these was met.
+    broken: HashSet<&'a str>,
+    is_misread: bool,
     looked_at: usize,
 }
 
@@ -130,6 +136,9 @@ pub(super) struct Loose {
     pub(super) calls: Vec<usize>,
     /// There is too much to look at to say it of all of them.
     pub(super) is_large: bool,
+    /// The model takes the name of an operator that is not written as it must be for one that gives another value in each
+    /// tick, though each use of it is like a hole (FIND-12).
+    pub(super) is_misread: bool,
 }
 
 /// The names that the definitions of types and of interfaces give, also those that are not written as they must be. A
@@ -165,6 +174,7 @@ impl Checker<'_, '_> {
         sites.retain(|&id| sizes.is_loose(id));
         Loose {
             is_large: sizes.is_large(),
+            is_misread: sizes.is_misread,
             calls: sites,
         }
     }
@@ -186,6 +196,10 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         let islands = tree.tops().iter();
         let islands = islands.filter(|&&top| tree.head(top) == Some("defisland"));
         let islands = islands.filter_map(|&top| tree.leaf(*tree.children(top).get(1)?));
+        let is_broken = |top: &usize| {
+            tree.head(*top) == Some("defop") && !matches!(scoped.roles[*top], Role::Defop(_))
+        };
+        let broken = tree.tops().iter().copied().filter(is_broken);
         let mut sizes = Sizes {
             checker,
             bindings: bindings.map(|(k, binding)| (binding.name, k)).collect(),
@@ -196,6 +210,10 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
             is_reading: Vec::new(),
             islands: islands.collect(),
             defined: defined(tree),
+            broken: broken
+                .filter_map(|top| tree.leaf(*tree.children(top).get(1)?))
+                .collect(),
+            is_misread: false,
             looked_at: 0,
         };
         let nodes = 0..scoped.roles.len();
@@ -219,7 +237,10 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         let is_free = |leaf: &usize| !self.used.contains_key(leaf);
         if let Some(text) = tree.leaf(node) {
             let name = text.split('.').next().unwrap_or_default();
-            return READ_NAMES.contains(&name) && is_free(&node);
+            // Nobody reads what stands under a form that nobody knows, or in one that is written wrong and binds names
+            // (FIND-10).
+            let is_read = !matches!(scoped.roles[node], Role::Other);
+            return READ_NAMES.contains(&name) && is_free(&node) && is_read;
         }
         match scoped.form_at(tree, node) {
             Some("count") => {
@@ -573,7 +594,12 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         };
         let Some(&binding) = self.used.get(&node) else {
             let text = tree.text(node);
-            let first = match text.split('.').next() {
+            let name = text.split('.').next();
+            if name.is_some_and(|name| self.broken.contains(name)) {
+                self.is_misread = true;
+                return Shown::Open;
+            }
+            let first = match name {
                 Some(name) if self.defined.contains(name) => First::Defined(name.into()),
                 _ if self.is_reading[node] => First::Reading(text),
                 _ => First::Text(text),

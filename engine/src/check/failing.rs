@@ -98,7 +98,7 @@ impl Checker<'_, '_> {
     pub(super) fn what_may_fail(&mut self) {
         let is_met = |role: &Role| matches!(role, Role::Catch(_)) || fails(role);
         let sizes = self.sizes_that_may_differ();
-        let are_loose = !sizes.calls.is_empty();
+        let are_loose = !sizes.calls.is_empty() || sizes.is_misread;
         let devices = self.scoped.outside.sources.devices.iter();
         let lamps = devices.flat_map(|of| of.values_of_chains(self.tree));
         let lamps: Vec<usize> = lamps.map(|(_, value)| value).collect();
@@ -114,7 +114,7 @@ impl Checker<'_, '_> {
         is_wrong |= program.gives_another_value(&mut found);
         is_wrong |= program.falls_back_to_what_fails(&lamps, &mut found);
         let is_large = program.calls.is_large() || sizes.is_large;
-        if is_wrong {
+        if is_wrong || sizes.is_misread {
             self.unstated.get_or_insert(FAULT);
         }
         if is_large {
