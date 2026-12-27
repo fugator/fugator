@@ -309,7 +309,7 @@ impl Change {
 }
 
 /// Whether an operator reads or saves a `Stored`, or reads a track with a Key that does.
-fn in_bodies(scoped: &Scoped) -> bool {
+pub(super) fn in_bodies(scoped: &Scoped) -> bool {
     let is_stored =
         |id: usize| matches!(scoped.roles[id], Role::Content { .. } | Role::Save { .. });
     let within = |id: usize| {
@@ -735,6 +735,7 @@ impl Checker<'_, '_> {
         let types = &self.scoped.types;
         let element = |of: &Option<Declared>| of.clone().filter(|of| of.can_be_sent(types));
         let stays = self.what_stays();
+        let hanging = self.hanging();
         Checked {
             findings,
             unstated: self.unstated,
@@ -777,6 +778,7 @@ impl Checker<'_, '_> {
             with_values: std::mem::take(&mut self.sequences.with_values),
             open_numbers,
             seen,
+            hanging,
         }
     }
 }
