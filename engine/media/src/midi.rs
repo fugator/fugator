@@ -209,13 +209,13 @@ type Ears = Arc<Mutex<Vec<Arc<Ear>>>>;
 /// A device to which several can listen.
 struct Shared<L> {
     ears: Ears,
-    /// Closes it when this is dropped. Whoever opens or closes it holds the lock for so long, which nobody waits for who
-    /// listens to other devices.
+    /// Closes it when this is dropped. Whoever opens or closes it holds the lock for so long, and nobody waits for that
+    /// who listens only to other devices.
     link: Mutex<Option<L>>,
 }
 
-/// The devices to which someone listens, each by what it is known by. With Windows a device belongs to whoever has opened
-/// it first, so all that listen to one in this program share it.
+/// The devices to which someone listens, each by what it is known by. With Windows a device belongs to whoever has
+/// opened it first, so all that listen to one in this program share it.
 struct Common<L>(Mutex<Vec<(String, Weak<Shared<L>>)>>);
 
 /// The last one that is dropped closes the device.
@@ -701,6 +701,15 @@ mod tests {
         assert!(single.is_open.load(Ordering::Relaxed));
         drop(second);
         assert!(!single.is_open.load(Ordering::Relaxed));
+        // One that was away is opened anew, also while someone still has what he listened to.
+        let (before, before_hears) = listens(3);
+        before.as_ref().unwrap().goes_away();
+        let (after, after_hears) = listens(4);
+        assert!(before.unwrap().is_away() && !after.as_ref().unwrap().is_away());
+        single.plays(63);
+        assert_eq!(heard(&before_hears), []);
+        assert_eq!(heard(&after_hears), [note(4, 63)]);
+        drop(after);
         // One that could not be opened can be later.
         let other = single.opens(Ears::default());
         assert!(listens(1).0.is_err());

@@ -133,7 +133,9 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
   that of the box alone. The engine does not hear its own `MidiOut`, but another program that gives notes counts as an
   instrument.
 - A thread looks ten times a second what has come and gone, as one that comes back can look as if it had never been away.
-  `play` says it again when a `MidiIn` stands for others than before, and of one that cannot be opened why.
+  `play` says it again when a `MidiIn` stands for others than before, and of one that cannot be opened why. A `MidiIn`
+  without a `:device` and a `Bindings` open one instrument after the other: one whose driver does not answer holds up the
+  others behind it. One that is plugged in again in that time may stay silent until the program has let go of it.
 - With Windows a device for MIDI belongs to one program. In it an instrument is open once for all that listen to it, such
   as a `MidiIn` and a `Bindings`; a second `MidiOut` to one device is told that it cannot be opened. On macOS an
   instrument that is plugged in while the program plays may stay unseen until the next start.

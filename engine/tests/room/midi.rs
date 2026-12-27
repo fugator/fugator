@@ -305,8 +305,8 @@ const DESK: &str = "(Control w :default 0.25 :range [0 1])\n\
     (Bindings Rand (Bind (midi-cc 7) h))\n\
     [(control w) (control h)]";
 
-/// CUE-39, CUE-40: a control of any instrument on any channel moves the fader that a `Bind` names, and nothing else that is
-/// played does.
+/// CUE-39, CUE-40: a control of any instrument on any channel moves the fader that a `Bind` names, and nothing else that
+/// is played does.
 #[test]
 fn a_control_of_the_desk_moves_its_fader() {
     let room = Room::default();
@@ -387,8 +387,7 @@ fn a_desk_waits_for_its_instrument() {
     is_as_recorded(DESK, &told);
 }
 
-/// CUE-39: the instruments stay open where another version binds another control, and are closed where none does. Without
-/// one, no instrument is asked for.
+/// CUE-39: the instruments stay open where another version binds another control, and are closed where none does.
 #[test]
 fn a_desk_that_changes_keeps_its_instruments() {
     let one =

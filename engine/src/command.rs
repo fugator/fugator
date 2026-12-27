@@ -845,8 +845,8 @@ impl Host for Stage<'_, '_, '_, '_> {
             (Err(reason), Incoming::Says(device, says)) => {
                 return self.miss(device, reason, says.clone(), reason);
             }
-            (Err(reason), Incoming::Turns(device, ..)) => {
-                return self.miss(device, reason, line, reason);
+            (Err(reason), Incoming::Turns(device, control, _)) => {
+                return self.miss(device, reason, format!("(midi-cc {control})"), reason);
             }
             (Err(reason), Incoming::Picture(device, _)) => {
                 return self.miss(device, reason, "a picture".to_string(), reason);
