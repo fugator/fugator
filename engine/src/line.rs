@@ -5,6 +5,7 @@
 //! `mcp`: both for whoever speaks MCP, such as a language model.
 //! `graph`: the graph of a program, drawn from its text.
 
+use std::cell::Cell;
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -63,7 +64,7 @@ usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictur
 MEDIA
 
 It ends with 0, with 1 where the program has an error or the engine stops at it, and with 2 where it cannot
-do what it was called for.";
+do what it was called for; play does so at the end of a show of which it could not write everything.";
 
 /// How long a call over MCP may take: a rehearsal begins no further tick after two thirds of it.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -264,15 +265,24 @@ impl Call {
         let project = project.with_mode(self.mode);
         let mut device = engine.device.map(|opens| opens()).transpose()?;
         let show = if self.json { in_short } else { as_text };
+        // Whether each picture that a tick had is in its file.
+        let is_all_kept = Cell::new(true);
         let mut write;
         let keep = match &self.pictures {
             Some(folder) => {
                 std::fs::create_dir_all(folder).map_err(|e| told(folder, &e))?;
                 write = |number: usize, picture: Picture| {
                     let path = folder.join(format!("{number:06}.png"));
-                    std::fs::write(&path, picture.png()).map_err(|e| {
-                        // Half a picture is none. A performance tells such a reason once, so it names no single file.
-                        let _ = std::fs::remove_file(&path);
+                    // What cannot be opened stays as it is, and half a picture is none.
+                    let written = std::fs::File::create(&path).and_then(|mut file| {
+                        let written = file.write_all(&picture.png());
+                        written.inspect_err(|_| {
+                            let _ = std::fs::remove_file(&path);
+                        })
+                    });
+                    written.map_err(|e| {
+                        is_all_kept.set(false);
+                        // A performance tells such a reason once, so it names no single file.
                         told(if self.plays { folder } else { &path }, &e)
                     })?;
                     Ok(Some(path.display().to_string()))
@@ -283,7 +293,7 @@ impl Call {
         };
         let device = computes(&mut device);
         match watched {
-            Some(watched) => self.play(&project, watched, device, show, keep),
+            Some(watched) => self.play(&project, watched, device, show, keep, &is_all_kept),
             None => self.run(&project, device, show, keep),
         }
     }
@@ -317,6 +327,7 @@ impl Call {
         device: Option<&mut (dyn Device + 'static)>,
         show: fn(&Value) -> String,
         keep: Option<Keep<'_>>,
+        is_all_kept: &Cell<bool>,
     ) -> Result<bool, String> {
         let record = self.record.as_deref();
         let mut record = record.map(|to| Record::of(project, to)).transpose()?;
@@ -355,7 +366,17 @@ impl Call {
         };
         watched.tells(send, self.confirm);
         perform(project, &performance, device, show, keep, &mut hear)?;
-        Ok(is_whole)
+        // What was told in between may be hours ago.
+        let record = record.filter(Record::is_over);
+        let record = record.map(|record| record.to().display().to_string());
+        let ticks = teller.out.is_none().then(|| "standard output".to_string());
+        let pictures = self.pictures.as_ref().filter(|_| !is_all_kept.get());
+        let pictures = pictures.map(|folder| folder.display().to_string());
+        let lacks: Vec<String> = [record, ticks, pictures].into_iter().flatten().collect();
+        match lacks.is_empty() {
+            true => Ok(is_whole),
+            false => Err(format!("not everything is in {}", lacks.join(", "))),
+        }
     }
 
     /// The program with the files that hold its modules.
@@ -410,32 +431,29 @@ impl<W: Write> Teller<W> {
 
     fn says_all(&mut self, of: &Told) {
         let mut is_worth_it = !self.quiet;
+        // What there is to say of a tick beside its line.
+        let mut of_the_tick = String::new();
         if let Told::Tick {
             number,
             shown,
             late,
         } = of
         {
-            let late = late.filter(|_| self.lateness.is_told(*number));
-            let why = self.pictures.why_none(*number, shown);
-            is_worth_it |= late.is_some() || why.is_some();
-            if !(self.json && self.out.is_some()) {
-                late.inspect(|late| {
-                    aside(&format!(
-                        "late     tick {number} by {} ms\n",
-                        late.as_millis()
-                    ))
-                });
-                why.inspect(|why| aside(why));
+            if let Some(late) = late.filter(|_| self.lateness.is_told(*number)) {
+                let late = late.as_millis();
+                of_the_tick += &format!("late     tick {number} by {late} ms\n");
             }
+            of_the_tick += &self.pictures.changes(*number, shown).unwrap_or_default();
+            is_worth_it |= !of_the_tick.is_empty();
         }
-        let is_a_tick = matches!(of, Told::Tick { .. });
         if self.json && self.out.is_some() {
+            let is_a_tick = matches!(of, Told::Tick { .. });
             let is_nothing = matches!(of, Told::Begins) || is_a_tick && !is_worth_it;
             if is_nothing || self.prints(&format!("{}\n", of.json())) {
                 return;
             }
         }
+        aside(&of_the_tick);
         match of {
             Told::Tick { number, shown, .. } => {
                 if !self.quiet {
@@ -581,21 +599,24 @@ fn a_late_tick_is_told_once_in_a_second() {
     assert!(!lateness.is_told(252) && lateness.is_told(300) && !lateness.is_told(301));
 }
 
-/// Why ticks have no picture where one was asked for: once, and again where it is another reason.
+/// From when on ticks have no picture where one was asked for, and why: once, and again where it is another reason.
 #[derive(Default)]
 struct Pictures {
     why_none: Option<String>,
 }
 
 impl Pictures {
-    /// The line that says why this tick has none, unless the one before it had none for the same reason.
-    fn why_none(&mut self, number: usize, of: &Shown) -> Option<String> {
+    /// The line that says why this tick has none, unless the one before it had none for the same reason, or that there
+    /// is one again.
+    fn changes(&mut self, number: usize, of: &Shown) -> Option<String> {
         if self.why_none == of.no_picture {
             return None;
         }
         self.why_none.clone_from(&of.no_picture);
-        let why = self.why_none.as_ref()?;
-        Some(format!("picture  none from tick {number} on: {why}\n"))
+        Some(match &self.why_none {
+            Some(why) => format!("picture  none from tick {number} on: {why}\n"),
+            None => format!("picture  again from tick {number} on\n"),
+        })
     }
 }
 
@@ -609,12 +630,12 @@ fn a_reason_for_no_picture_is_told_once() {
         given: None,
     };
     let mut pictures = Pictures::default();
-    let ticks = [None, Some("a"), Some("a"), Some("b"), None, Some("b")];
+    let ticks = [None, Some("a"), Some("a"), Some("b"), None, None, Some("b")];
     let said = (1..)
         .zip(ticks)
-        .map(|(k, why)| pictures.why_none(k, &shown(why)));
+        .map(|(k, why)| pictures.changes(k, &shown(why)));
     let is_told: Vec<bool> = said.map(|of| of.is_some()).collect();
-    assert_eq!(is_told, [false, true, false, true, false, true]);
+    assert_eq!(is_told, [false, true, false, true, true, false, true]);
 }
 
 /// The answer as text: one line for each finding and for each thing that is unfinished, then one for the value and the
@@ -634,7 +655,7 @@ fn lines(answer: &Answer, many: bool) -> String {
     out.extend(unlisted.map(|why| format!("unfinished  not listed: {why}\n")));
     let mut pictures = Pictures::default();
     for (k, of) in answer.ticks.iter().enumerate() {
-        out += &pictures.why_none(k + 1, of).unwrap_or_default();
+        out += &pictures.changes(k + 1, of).unwrap_or_default();
         if answer.stops.is_none() || of.picture.is_some() {
             out += &tick(k + 1, of);
         }

@@ -309,6 +309,11 @@ impl Record {
         &self.to
     }
 
+    /// Whether it has ended before the performance, as the file took no more.
+    pub fn is_over(&self) -> bool {
+        self.is_over
+    }
+
     /// Writes down what is told, as far as it belongs in a recording: the program, in a file that was
     /// not there before, and each line that was taken and each version that came after the first, at
     /// once, so that all of them are there however the performance ends. A program that gives no tick
@@ -346,7 +351,7 @@ impl Record {
         let Err(problem) = written else {
             return Ok(None);
         };
-        // Where not even that can be done, `run` refuses the last line.
+        // Should not even that be done, half a line stays at its end, and `run` may take another number from it.
         let _ = match *whole {
             0 => std::fs::remove_file(&self.to),
             whole => file.set_len(whole),
