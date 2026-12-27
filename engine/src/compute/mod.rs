@@ -109,6 +109,7 @@ mod spatial;
 mod stands;
 mod state;
 mod stateful;
+mod states;
 mod stored;
 mod strokes;
 mod swap;
@@ -656,6 +657,7 @@ impl<'t> Walk<'t, '_, '_> {
             | Role::Save { .. }
             | Role::Read(_)
             | Role::Content { .. }
+            | Role::StateTime(_)
             | Role::Call { .. } => self.steps_outward(instance, lanes),
             _ => 0,
         }
@@ -678,6 +680,7 @@ impl<'t> Walk<'t, '_, '_> {
             None | Some(Loop::Long(_)) => {}
             Some(Loop::Each(_)) => return self.advance_each(at, active),
             Some(Loop::Sequence(_)) => return self.advance_sequence(at),
+            Some(Loop::States(_)) => return self.advance_states(at),
             Some(Loop::Asking(_)) => return self.advance_asking(at),
             Some(Loop::Mixing(_)) => return self.advance_the_mixing(at),
             Some(_) => return self.advance(at),
@@ -734,6 +737,7 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::ForEach { .. } => self.begin_each(at, active)?,
             Role::Sequence(_) => self.begin_sequence(at, active)?,
+            Role::States { .. } => self.begin_states(at, active)?,
             Role::Generate { size, delegate } => {
                 self.begin_generate(at, *size, *delegate, active)?
             }
@@ -857,6 +861,8 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::ForEach { .. } => self.needs_of_each(at, active),
             Role::Sequence(_) => self.needs_of_sequence(at),
+            Role::States { .. } => self.needs_of_states(at),
+            Role::StateTime(timing) => self.needs_of_a_time(instance, *timing, active),
             Role::Rel(k) => Task::each(instance, [*k], active),
             Role::Sides(sides) => Task::each(instance, sides.iter().copied(), active),
             Role::SizeOf(raster) => Task::each(instance, [*raster], active),
@@ -1030,6 +1036,8 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Pool { kind, .. } => self.compute_pool(at, *kind, active),
             Role::ForEach { .. } => self.compute_each(at, active)?,
             Role::Sequence(_) => self.compute_sequence(at, &active)?,
+            Role::States { .. } => self.compute_states(at, active)?,
+            Role::StateTime(timing) => self.compute_state_time(instance, *timing, active)?,
             Role::Rel(k) => self.compute_size(instance, &[*k], active)?,
             Role::Sides(sides) => self.compute_size(instance, sides, active)?,
             Role::SizeOf(raster) => self.compute_size_of((instance, *raster), active),

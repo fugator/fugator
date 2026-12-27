@@ -167,6 +167,8 @@ impl Scoped {
                 | Role::Definition
                 | Role::Defop(_)
                 | Role::Branch { .. }
+                | Role::Group { .. }
+                | Role::Line(_)
                 | Role::Pattern { .. }
         );
         tree.head(node).filter(|_| !is_none)
