@@ -16,7 +16,8 @@ use fugator::command::{
     Changed, END, Performance, Rehearsal, State, Told, in_short, perform, rehearse,
 };
 use fugator::media::{
-    Does, Input, Lies, Media, Microphone, Opened, Opening, Output, Played, Speaker,
+    Camera, Does, Input, Instruments, Lies, Media, Microphone, Opened, Opening, Output, Played,
+    Sight, Speaker, Synth,
 };
 use fugator::medium::{Inside, Medium, Onto, Picture, Placed};
 use fugator::play::script_line;
@@ -229,6 +230,18 @@ impl Media for Lines {
             given: 0,
             problem: Arc::clone(&self.problem),
         }))
+    }
+
+    fn looks(&self, _: &Sight<'_>) -> Result<Box<dyn Camera>, String> {
+        Err("no camera is here".to_string())
+    }
+
+    fn is_played_on(&self, _: Option<&str>) -> Result<Box<dyn Instruments>, String> {
+        Err("no such instrument".to_string())
+    }
+
+    fn plays_on(&self, _: &str) -> Result<Box<dyn Synth>, String> {
+        Err("no such synthesizer".to_string())
     }
 }
 
@@ -559,7 +572,7 @@ fn a_file_that_no_one_can_read_is_told() {
         (
             "a.png",
             false,
-            "this program reads no pictures, films and sounds",
+            "this program reads no pictures, films, sounds and fonts",
         ),
     ] {
         let text = format!("(Image x :file \"{file}\")\n[(texture x)]");
@@ -1077,6 +1090,82 @@ fn an_output_gets_the_voices_of_each_tick() {
     loud.dedup();
     assert_eq!(loud.len(), 2);
     assert!(played.last().unwrap().voices.is_empty());
+}
+
+/// Under `Panic` an output for sound gets the same voices, each of which goes on where it is, and none is heard (CUE-49,
+/// CUE-50).
+#[test]
+fn panic_silences_every_voice() {
+    let folder = Folder::new("panic");
+    folder.write("a.wav", "Sound 30.0");
+    let text = "(Sound a :file \"a.wav\")\n(AudioOut boxen)\n(output boxen (* 0.5 (audio a)))";
+    let is_on = |tick: &Told| matches!(tick, Told::Tick { shown, .. } if shown.is_dark);
+    let told = folder.performed_with(text, LONG, |told, lines, _| {
+        let line = match told
+            .iter()
+            .filter(|of| matches!(of, Told::Tick { .. }))
+            .count()
+        {
+            4 | 9 => "(Panic)",
+            14 => END,
+            _ => return,
+        };
+        if matches!(told.last(), Some(Told::Tick { .. })) {
+            lines.send(Ok(line.to_string())).unwrap();
+        }
+    });
+    let dark: Vec<bool> = told
+        .iter()
+        .filter(|of| matches!(of, Told::Tick { .. }))
+        .map(is_on)
+        .collect();
+    assert_eq!(dark.chunk_by(|a, b| a == b).count(), 3, "{dark:?}");
+    let played = folder.media.played.lock().unwrap();
+    let voices: Vec<_> = played.iter().map(|of| &of.voices[0]).collect();
+    // In its first tick the voice only waits.
+    assert!(
+        voices[1..]
+            .iter()
+            .all(|of| of.does == Does::Plays && of.voice == voices[0].voice)
+    );
+    let mut goes_on = voices[1..].windows(2);
+    assert!(goes_on.all(|two| two[1].place > two[0].place));
+    let silent: Vec<bool> = voices.iter().map(|of| of.factor[1] == 0.0).collect();
+    // From the tick of `show` on in which the line comes, which may lie between two of `main`.
+    assert_eq!(silent.chunk_by(|a, b| a == b).count(), 3, "{silent:?}");
+}
+
+/// DEVICE-98, FILE-23: in a tick in which one voice has a factor that is not finite all of them become silent, and
+/// louder again behind it, as they do where the program says so.
+#[test]
+fn a_factor_that_is_not_finite_is_silence() {
+    let ticks_of = |loud: &str, quiet: &str| {
+        let folder = Folder::new("not-finite");
+        folder.write("a.wav", "Sound 30.0");
+        let text = format!(
+            "(Sound a :file \"a.wav\")\n(AudioOut boxen :channels 1)
+             (let [t (+ (prev t 0) 1) fails (= (mod t 5) 0)]
+               (output boxen (+ (* (if fails {loud} 0.5) (audio a)) (* (if fails {quiet} 0.25) (audio a)))))"
+        );
+        folder.performed(&text, 40);
+        let played = folder.media.played.lock().unwrap();
+        let of_each = |of: &Played| {
+            let voices = of.voices.iter();
+            let voices: Vec<_> = voices.map(|of| (of.voice, of.does, of.factor)).collect();
+            (of.at, voices)
+        };
+        played.iter().map(of_each).collect::<Vec<_>>()
+    };
+    let silent = ticks_of("0.0", "0.0");
+    let factors = silent.iter().flat_map(|(_, voices)| voices);
+    let factors: Vec<_> = factors.map(|(_, _, factor)| *factor).collect();
+    for fades in [[0.5, 0.0], [0.0, 0.5], [0.25, 0.0], [0.0, 0.25]] {
+        assert!(factors.contains(&fades), "{factors:?}");
+    }
+    for bad in ["(/ 0.0 0.0)", "(/ 1.0 0.0)", "(/ -1.0 0.0)"] {
+        assert_eq!(ticks_of(bad, "0.25"), silent, "{bad}");
+        assert_eq!(ticks_of("0.5", bad), silent, "{bad}");
+    }
 }
 
 /// DEVICE-52, DEVICE-54: an output that is not there is tried again, also one that goes away while it plays.

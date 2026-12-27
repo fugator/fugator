@@ -193,11 +193,19 @@ fn words_of_text(text: &str, word: &mut dyn FnMut(u32)) {
     }
 }
 
+/// The bits of a `Float` where they count: each NaN has the same (NUM-24).
+pub(crate) fn bits(x: f32) -> u32 {
+    match x.is_nan() {
+        true => 0x7fc0_0000,
+        false => x.to_bits(),
+    }
+}
+
 /// The word of a `Float`: 0.0 and -0.0 are equal and mix alike.
-fn word_of(x: f32) -> u32 {
+pub(crate) fn word_of(x: f32) -> u32 {
     match x == 0.0 {
         true => 0,
-        false => x.to_bits(),
+        false => bits(x),
     }
 }
 
@@ -238,6 +246,7 @@ pub(crate) fn words_of(value: &Value, word: &mut dyn FnMut(u32)) {
         | Value::Case { .. }
         | Value::Size(_)
         | Value::Audio(_)
+        | Value::Layout(_)
         | Value::ToWrite { .. }
         | Value::OscMessage { .. }
         | Value::Medium(_)

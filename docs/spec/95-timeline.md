@@ -206,10 +206,11 @@ def named_in(node):
     return name, part
 
 
-def track_named(node, facts):
-    """The Track a form reads; only where named_part says that there is one (LINE-28)."""
+def tracks_named(node, facts):
+    """The Track a form reads, where named_part says that there is one (LINE-28); more only where a name stands twice."""
     name, part = named_in(node)
-    return track_of(timeline_named(name, facts.top), part)
+    return [track for tree in facts.notes['timelines'] if text_of(tree.items[1]) == name
+            for track in named_parts(tree, 'Track') if text_of(track.items[1]) == part]
 
 
 def timeline_named(name, trees):
@@ -280,6 +281,19 @@ TYPED.append(timelines_of)
 def timeline_read(node, run):
     """The Timeline that a form names, in the run."""
     return run.types[('Timeline', named_in(node)[0])][0]
+
+
+def tracks_read(places, facts):
+    """The Tracks that a form at one of these places reads; the whole Timeline where it names none that is there."""
+    out = []
+    for node in facts.notes.get('timeline-reads', []):
+        if any(lies_in(node.path, p) for p in places):
+            out += [t.path for t in (tracks_named(node, facts) if named_part(node, facts) else [t for t in facts.top if is_form(t, 'Timeline')])]
+    return out
+
+
+FIXED.append('Timeline')                                  # what the checker computes for a Control may read one (LINE-08, SRC-12)
+READ_THERE.append(tracks_read)
 
 
 def track_read(node, run):

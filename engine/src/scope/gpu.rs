@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use super::{Given, Kinds, Role, Scoped, Walk};
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
+use crate::meant::not_chosen;
 use crate::read::Tree;
 
 /// A body that computes on the GPU, or one that such a body reaches.
@@ -31,17 +32,35 @@ impl Walk<'_, '_> {
         let is_there = |role: &Role| match role {
             Role::Generate { .. } => true,
             Role::Draw(drawing) => drawing.bodies().next().is_some(),
-            Role::Pool { kind, .. } => kind.on_the_gpu,
-            Role::Miscalled {
-                gives: Given::Pool { on_the_gpu, .. },
+            Role::Pool { side, .. }
+            | Role::Miscalled {
+                gives: Given::Pool { side, .. },
                 ..
-            } => *on_the_gpu,
+            } => *side == Kinds::GPU_POOL,
             _ => false,
         };
         if self.out.roles.iter().any(is_there) {
             // Before the types are known, each `for-each` counts as if its body gave a value.
             let kinds = super::kinds(self.tree, &self.out, |_| true);
-            self.out.in_written_bodies = self.out.inside(&self.out.written_bodies(&kinds));
+            self.out.may_be_on_the_gpu = self.out.inside(&self.out.written_bodies(&kinds));
+        }
+        // An operator that is not chosen yet may make a GPU body of what it gets (FIND-17).
+        let not_chosen = not_chosen(self.tree, &self.out);
+        let is_given = |node: usize| {
+            self.tree
+                .parent(node)
+                .is_some_and(|up| not_chosen.contains(&up))
+        };
+        let functions = self.out.roles.iter().enumerate();
+        let functions = functions.filter(|(_, role)| matches!(role, Role::Fn { .. }));
+        for node in functions
+            .map(|(node, _)| node)
+            .filter(|&node| is_given(node))
+        {
+            self.out
+                .may_be_on_the_gpu
+                .resize(self.out.roles.len(), false);
+            self.out.may_be_on_the_gpu[node..self.out.ends[node]].fill(true);
         }
     }
 }
@@ -127,9 +146,10 @@ impl Scoped {
         inside
     }
 
-    /// Whether the node stands in a body that is written to compute on the GPU.
-    pub(crate) fn is_in_a_written_body(&self, node: usize) -> bool {
-        self.in_written_bodies.get(node) == Some(&true)
+    /// Whether the node stands in a body that is written to compute on the GPU, or in a `fn` of which an operator that is
+    /// not chosen yet may make one (FIND-17).
+    pub(crate) fn may_be_in_a_gpu_body(&self, node: usize) -> bool {
+        self.may_be_on_the_gpu.get(node) == Some(&true)
     }
 
     /// The bodies that what stands here calls, each with the line of the call: a `defop`, and a function that a

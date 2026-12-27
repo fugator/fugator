@@ -5,8 +5,7 @@
 //!
 //! Set aside, and counted, are the lanes that no rule judges:
 //!
-//! - those the engine stops at because a number leaves the finite ones (box `non-finite` of
-//!   `20-expressions`);
+//! - those in which a number leaves the finite ones: there a GPU does not compute yet (#657);
 //! - those in which a subnormal number occurs, also between two steps. WGSL lets a GPU take it as
 //!   zero, and what that means at a comparison is open (NR-100; ADR-0119, "Folgen").
 //!
@@ -25,9 +24,6 @@ use gpus::gpus;
 
 /// How many lanes hold numbers by chance, beside those at the edges.
 const BY_CHANCE: usize = 6000;
-
-/// The reason the engine names where a number is not finite.
-const NON_FINITE: &str = "non-finite";
 
 /// A computation over up to three inputs, as a kernel and as a program.
 enum Tree {
@@ -105,12 +101,12 @@ fn operator(head: &str) -> Op {
     Op::of(head).expect("an operator or a name of the library")
 }
 
-/// What the engine gives on the CPU; none where a number is not finite.
+/// What the engine gives on the CPU; none where it is a number that is not finite.
 fn on_the_cpu(text: &str) -> Option<Value> {
     match run(&Program::new(text), &Recording::ticks(1)) {
-        Outcome::Values { mut ticks, .. } => ticks.remove(0).value,
-        Outcome::Stop { reason, .. } if reason == NON_FINITE => None,
-        other => panic!("{text} has a value or stops at a number that is not finite: {other:?}"),
+        Outcome::Values { mut ticks, .. } => (ticks.remove(0).value)
+            .filter(|value| !matches!(value, Value::Float(x) if !x.is_finite())),
+        other => panic!("{text} has a value: {other:?}"),
     }
 }
 

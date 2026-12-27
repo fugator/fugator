@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use super::content::Into;
 use super::pools::{In, MOST_WAYS, NO_CALL, WAYS};
-use super::{Key, NEW, OLD, Pair, Swap, active, has_a_cell};
+use super::{Key, NEW, OLD, Pair, Swap, active, has_a_bit, has_a_cell, holds_state, reaching};
 use crate::column::{Column, Data};
 use crate::compute::cells::{Fading, Standing};
 use crate::compute::instances::TOP;
@@ -592,6 +592,63 @@ impl<'v> Swap<'v, '_> {
         }
         self.lost = self.lost.max(firm);
         Ok(())
+    }
+
+    /// To the model an operator called in a `fn` has the bits of its branches there, though a `fn` holds no state
+    /// (FN-02), and a swap without that call loses them; those of the `fn` itself it does not count. Here nothing in
+    /// a `fn` has any, so where the new version has fewer of them it is not told whether something is lost (#940).
+    pub(super) fn loses_bits_in_functions(&mut self) {
+        if self.looks || self.lost > Firm::No {
+            return;
+        }
+        let [old, new] = [OLD, NEW].map(|k| self.bits_in_functions(k));
+        let fewer =
+            |(of, count): (&(&str, bool), &usize)| new.get(of).is_none_or(|new| new < count);
+        if old.iter().any(fewer) {
+            self.lost = Firm::Disputed;
+        }
+    }
+
+    /// The operators of this version that run in a function and have a bit to lose (SWAP-34): how often each is
+    /// named there, and how many such forms it has.
+    fn bits_in_functions(&self, version: usize) -> HashMap<(&'v str, bool), usize> {
+        let version = &self.versions[version];
+        let super::Side { tree, scoped, .. } = version.side;
+        let bits = reaching(scoped, has_a_bit);
+        let mut found = HashMap::new();
+        let mut seen = HashSet::new();
+        let is_in_a_function = |node: usize| {
+            let mut around = std::iter::successors(tree.parent(node), |&node| tree.parent(node));
+            around.any(|node| matches!(scoped.roles[node], Role::Fn { .. }))
+        };
+        let named = |node: usize| match scoped.roles[node] {
+            Role::Call { defop, .. } | Role::Bare { defop, .. } => {
+                Some(defop).filter(|&defop| bits[defop] && version.stateful[defop])
+            }
+            _ => None,
+        };
+        let nodes = 0..scoped.roles.len();
+        let of_a_function = |&node: &usize| match scoped.roles[node] {
+            Role::Bare { .. } => true,
+            _ => named(node).is_some() && is_in_a_function(node),
+        };
+        let mut todo: Vec<usize> = nodes.filter(of_a_function).filter_map(named).collect();
+        while let Some(defop) = todo.pop() {
+            let node = scoped.defops[defop].node;
+            let name = tree.leaf(tree.children(node)[1]).expect("its name");
+            *found.entry((name, false)).or_default() += 1;
+            if !seen.insert(defop) {
+                continue;
+            }
+            for inside in node..scoped.ends[node] {
+                todo.extend(named(inside));
+                let role = &scoped.roles[inside];
+                if has_a_bit(role) && holds_state(scoped, &version.stateful, inside, false) {
+                    *found.entry((name, true)).or_default() += 1;
+                }
+            }
+        }
+        found
     }
 
     /// How long this `every-when` has lacked a value finds no place. It belongs to the value that is not there; to the model

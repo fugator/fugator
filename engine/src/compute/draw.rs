@@ -1,7 +1,9 @@
-//! `draw` and `draw-strokes` (`77-draw`) in a tick. A drawing asks its slots one after the other, each for many
-//! values at once: in what order it draws (DRAW-27), then what it draws (`triangles.rs`, `strokes.rs`), and in the
-//! end, band by band of the target (`target.rs`), what is in the pixels that the shapes cover. The numbers in
-//! between come from `crate::draw`.
+//! `draw` and `draw-strokes` (`77-draw`), and `draw-text` and `text` (`96-lettering`), in a tick. A drawing asks
+//! its slots one after the other, each for many values at once: in what order it draws (DRAW-27), then what it draws
+//! (`triangles.rs`, `strokes.rs`, `texts.rs`), and in the end, band by band of the target (`target.rs`), what is in
+//! the pixels that the shapes cover. The numbers in between come from `crate::draw`.
+
+use std::rc::Rc;
 
 use super::cells::Key;
 use super::kernel::NO_KERNEL;
@@ -9,13 +11,14 @@ use super::lifted::one_of;
 use super::raster::AT_ONCE;
 use super::strokes::{self, Strokes};
 use super::target::{Painting, Target};
+use super::texts::{self, Texts};
 use super::triangles::{self, Triangles};
 use super::{Task, Walk};
-use crate::check::NON_FINITE;
+use crate::Lack;
 use crate::column::{Column, Data, Mask, Piece};
-use crate::draw::{Camera, Rays, Shape, V3, View, Watched};
+use crate::draw::{Camera, Rays, Shape, V3, View};
 use crate::part::FAULT;
-use crate::scope::{Drawing, Says};
+use crate::scope::{Drawing, Draws, Says};
 
 /// After how many hits their values are computed and mixed, before the next shape.
 const HITS: usize = 1 << 16;
@@ -35,7 +38,6 @@ struct Current {
     lane: usize,
     target: Target,
     rays: Rays,
-    steps: Watched,
     scene: Scene,
     /// How many slots have answered.
     slots: usize,
@@ -46,11 +48,14 @@ struct Current {
     /// How many of the elements of the tick it holds, and how many of these until all its shapes are drawn.
     elements: usize,
     lasting: usize,
+    /// Why it has no value, where a slot has none for an element (FAIL-02).
+    why: Option<Lack>,
 }
 
 enum Scene {
     Mesh(Triangles),
     Strokes(Strokes),
+    Texts(Texts),
 }
 
 /// A call of a slot for many values, in parts.
@@ -69,14 +74,14 @@ enum Answer {
     Is(Data),
 }
 
-/// The order of these numbers from the least on, equal ones as they come (DRAW-27).
+/// The order of these numbers from the least on, equal ones as they come (DRAW-27), and NaN last (FINITE-22).
 pub(super) fn ascending(numbers: &Data) -> Vec<usize> {
     let mut order: Vec<usize> = (0..numbers.len()).collect();
     match numbers {
         Data::Int(of) => order.sort_by_key(|&lane| of[lane]),
         Data::Float(of) => order.sort_by(|&a, &b| {
-            let order = of[a].partial_cmp(&of[b]);
-            order.expect("the engine stops where a slot gives no number")
+            let by_nan = of[a].is_nan().cmp(&of[b].is_nan());
+            of[a].partial_cmp(&of[b]).unwrap_or(by_nan)
         }),
         _ => unreachable!("the checker gives an order numbers"),
     }
@@ -88,6 +93,7 @@ impl Scene {
         match self {
             Scene::Mesh(_) => &triangles::SLOTS,
             Scene::Strokes(_) => &strokes::SLOTS,
+            Scene::Texts(_) => &texts::SLOTS,
         }
     }
 
@@ -96,6 +102,7 @@ impl Scene {
         match self {
             Scene::Mesh(of) => of.makes(says),
             Scene::Strokes(of) => of.makes(says),
+            Scene::Texts(of) => of.makes(says),
         }
     }
 
@@ -104,6 +111,7 @@ impl Scene {
         match self {
             Scene::Mesh(of) => of.of_a_hit(),
             Scene::Strokes(of) => of.of_a_hit(),
+            Scene::Texts(of) => of.of_a_hit(),
         }
     }
 }
@@ -113,15 +121,16 @@ impl Current {
     fn asks(&self, says: Says) -> Call {
         let (given, lanes) = match (&self.scene, &self.painting) {
             (Scene::Mesh(of), Some(painting)) => {
-                let given = of.fragments(&painting.band, &self.shapes, &self.rays, &self.steps);
+                let given = of.fragments(&painting.band, &self.shapes, &self.rays);
                 (given, painting.band.hits.len())
             }
             (Scene::Strokes(of), Some(painting)) => {
-                let given = of.fragments(&painting.band, &self.shapes, &self.rays, &self.steps);
+                let given = of.fragments(&painting.band, &self.shapes, &self.rays);
                 (given, painting.band.hits.len())
             }
             (Scene::Mesh(of), None) => of.asks(says),
-            (Scene::Strokes(of), None) => of.asks(says, &self.steps),
+            (Scene::Strokes(of), None) => of.asks(says),
+            (Scene::Texts(of), _) => of.asks(),
         };
         Call {
             given,
@@ -132,27 +141,36 @@ impl Current {
         }
     }
 
+    /// What is drawn has no value, as this slot has none in this lane. One element is drawn after the other, and a later
+    /// slot has none first where it has none for one before this (FAIL-19): only these go on.
+    fn fails(&mut self, says: Says, lane: usize, why: Option<Lack>) {
+        self.why = why;
+        match &mut self.scene {
+            Scene::Mesh(of) => of.ends_before(says),
+            Scene::Strokes(of) => of.ends_before(says, lane),
+            Scene::Texts(of) => of.ends_before(says, lane),
+        }
+    }
+
     /// Mixes the values of the hits; whether the whole target is painted then.
     fn painted(&mut self, values: Option<Data>) -> Result<bool, &'static str> {
         let mut painting = self.painting.take().expect("it paints");
         if !painting.band.hits.is_empty() {
-            let (band, shapes, rays, steps) =
-                (&painting.band, &self.shapes, &self.rays, &self.steps);
+            let (band, shapes, rays) = (&painting.band, &self.shapes, &self.rays);
             let values = values.unwrap_or_else(|| match &self.scene {
-                Scene::Mesh(of) => {
-                    Triangles::without_a_slot(&of.fragments(band, shapes, rays, steps))
-                }
-                Scene::Strokes(_) => Strokes::without_a_slot(band, shapes, rays, steps),
+                Scene::Mesh(of) => Triangles::without_a_slot(&of.fragments(band, shapes, rays)),
+                Scene::Strokes(_) => Strokes::without_a_slot(band, shapes, rays),
+                Scene::Texts(of) => of.colors(&band.hits),
             });
             let hits = std::mem::take(&mut painting.band.hits);
-            self.target.mix(&mut painting, &hits, &values, steps);
+            self.target.mix(&mut painting, &hits, &values);
         }
         if painting.shapes < self.shapes.len() {
             self.painting = Some(painting);
             return Ok(false);
         }
         let next = painting.band.rows.end;
-        self.target.take(painting, &self.steps)?;
+        self.target.take(painting)?;
         self.painting = self.target.paint_from(next);
         Ok(self.painting.is_none())
     }
@@ -178,7 +196,8 @@ impl<'t> Walk<'t, '_, '_> {
             // What computes on the device would stand still behind the CPU.
             None if self.turn.by.is_a_device() => return Err(NO_KERNEL),
             None => {
-                if self.mixes_in_no_way(instance, drawing, active) {
+                self.asks_for_the_font(at.1);
+                if self.draws_in_no_way(instance, drawing, active) {
                     return Ok(false);
                 }
                 Drawings::default()
@@ -194,6 +213,13 @@ impl<'t> Walk<'t, '_, '_> {
                     return Ok(false);
                 }
                 self.elements -= current.elements;
+                if current.why.is_some() {
+                    let mut why = vec![None; active.len()];
+                    why[current.lane] = current.why;
+                    self.fails_so(why);
+                    self.drawn.insert(at, drawings);
+                    return Ok(false);
+                }
                 drawings.given[current.lane] = Some(current.target.done());
             }
             let mut lanes = active.iter().zip(&drawings.given);
@@ -214,9 +240,8 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Result<Current, &'static str> {
         let (instance, _) = at;
         let target = self.target(at, drawing, lane)?;
-        let steps = Watched::default();
         let view = match drawing.option(Says::Camera) {
-            Some(camera) => View::of(&self.camera_in((instance, camera), lane), &steps),
+            Some(camera) => View::of(&self.camera_in((instance, camera), lane)),
             None => Some(View::CANVAS),
         };
         let of = (instance, drawing.args[0]);
@@ -225,14 +250,33 @@ impl<'t> Walk<'t, '_, '_> {
             held = held.saturating_add(count.saturating_mul(of.size()));
             of.part(begin..begin + count)
         };
-        let scene = match drawing.over_strokes {
-            true => {
+        let scene = match drawing.of {
+            Draws::Strokes => {
                 self.no_events(of)?;
                 let elements = self.elements_in(of);
                 let (elements, begin, count) = elements.piece(lane);
                 Scene::Strokes(Strokes::new(part(elements, begin, count), count))
             }
-            false => {
+            Draws::Texts => match &self.computed(of).data {
+                Data::Layout(texts) => Scene::Texts(Texts::of_one(Rc::clone(&texts[lane]), 1.0)),
+                _ => {
+                    self.no_events(of)?;
+                    let elements = self.elements_in(of);
+                    let (elements, begin, count) = elements.piece(lane);
+                    Scene::Texts(Texts::new(part(elements, begin, count), count))
+                }
+            },
+            Draws::Text => {
+                let opacity = drawing.option(Says::Opacity).map(|of| {
+                    match &self.computed((instance, of)).data {
+                        Data::Float(of) => of[lane],
+                        _ => unreachable!("the checker gives it the type Float"),
+                    }
+                });
+                let text = self.set(instance, &drawing.lettering(), lane)?;
+                Scene::Texts(Texts::of_one(Rc::new(text), opacity.unwrap_or(1.0)))
+            }
+            Draws::Mesh => {
                 let (vertices, begin, of_each) = self.computed(of).data.vertices().piece(lane);
                 let vertices = part(vertices, begin, of_each);
                 let (instances, count) = self.instances(drawing, instance, lane, part)?;
@@ -243,9 +287,8 @@ impl<'t> Walk<'t, '_, '_> {
         let mut current = Current {
             lane,
             // Without a view nothing is drawn, and no slot computes (CAM-09).
-            rays: target.rays(view.unwrap_or(View::CANVAS), &steps),
+            rays: target.rays(view.unwrap_or(View::CANVAS)),
             target,
-            steps,
             scene,
             slots: 0,
             call: None,
@@ -253,6 +296,7 @@ impl<'t> Walk<'t, '_, '_> {
             painting: None,
             elements,
             lasting: 0,
+            why: None,
         };
         if view.is_none() {
             current.painting = current.target.paint_from(0);
@@ -260,6 +304,37 @@ impl<'t> Walk<'t, '_, '_> {
             while !current.painted(None)? {}
         }
         Ok(current)
+    }
+
+    /// Draws boxes that need no slot onto a target.
+    pub(super) fn paints_boxes(
+        &mut self,
+        texts: Texts,
+        target: Target,
+        rays: Rays,
+    ) -> Result<Data, &'static str> {
+        let elements = self.room_for(target.probes())?;
+        let mut current = Current {
+            lane: 0,
+            target,
+            rays,
+            scene: Scene::Texts(texts),
+            slots: 0,
+            call: None,
+            shapes: Vec::new(),
+            painting: None,
+            elements,
+            lasting: 0,
+            why: None,
+        };
+        loop {
+            self.shapes_cover(&mut current)?;
+            if current.painted(None)? {
+                break;
+            }
+        }
+        self.elements -= current.elements;
+        Ok(current.target.done())
     }
 
     /// The instances of `draw` in the order of their collection (DRAW-26 to DRAW-29), and how many they are.
@@ -318,13 +393,19 @@ impl<'t> Walk<'t, '_, '_> {
                 (Says::Fragment, None) => self.shapes_cover(current)?,
                 (_, None) => self.hold(current, current.scene.makes(says))?,
             }
-            let answer = match drawing.option(says) {
-                None => None,
-                Some(slot) => {
+            let slot = drawing.option(says);
+            let given = slot.map(|slot| &self.computed((at.0, slot)).data);
+            let answer = match (slot, given) {
+                (None, _) | (_, None) => None,
+                // A value that holds for each element (LETTER-33).
+                (_, Some(value)) if !matches!(value, Data::Function(_)) => {
+                    let Scene::Texts(of) = &current.scene else {
+                        unreachable!("the checker gives a slot its function")
+                    };
+                    Some(value.pick(&vec![current.lane; of.count()]))
+                }
+                (Some(slot), _) => {
                     let call = call.unwrap_or_else(|| current.asks(says));
-                    if !current.steps.sound() {
-                        return Err(NON_FINITE);
-                    }
                     match self.go_on((at, slot), says, current, call)? {
                         Answer::Is(values) => Some(values),
                         Answer::Waits(call) => {
@@ -346,16 +427,17 @@ impl<'t> Walk<'t, '_, '_> {
                     true
                 }
                 (Scene::Strokes(of), _) => {
-                    of.answered(says, answer, &current.steps)?;
+                    of.answered(says, answer)?;
+                    true
+                }
+                (Scene::Texts(of), _) => {
+                    of.answered(says, answer);
                     true
                 }
             };
             current.slots += usize::from(is_over);
         }
-        match current.steps.sound() {
-            true => Ok(true),
-            false => Err(NON_FINITE),
-        }
+        Ok(true)
     }
 
     /// Counts what a drawing makes and holds while it goes on, before it makes it.
@@ -376,8 +458,9 @@ impl<'t> Walk<'t, '_, '_> {
             self.hold(current, current.scene.makes(Says::Fragment))?;
             current.lasting = current.elements;
             current.shapes = match &mut current.scene {
-                Scene::Mesh(of) => of.shapes(&current.rays, &current.steps),
+                Scene::Mesh(of) => of.shapes(&current.rays),
                 Scene::Strokes(of) => of.shapes(&current.rays),
+                Scene::Texts(of) => of.shapes(&current.rays),
             };
             current.painting = current.target.paint_from(0);
         }
@@ -390,7 +473,7 @@ impl<'t> Walk<'t, '_, '_> {
             self.more_steps(painting.band.work(&current.rays, shape))?;
             painting
                 .band
-                .cover(&current.rays, painting.shapes as u32, shape, &current.steps);
+                .cover(&current.rays, painting.shapes as u32, shape);
             painting.shapes += 1;
         }
         let hits = painting.band.hits.iter();
@@ -410,17 +493,25 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Result<Answer, &'static str> {
         if call.now > 0 {
             let lanes = vec![true; call.now];
-            // The model does not see that something can fail in a function that the slot gets as a value, or that a hole
-            // stands there (GPU-18, GPU-20).
-            if !self.has_applied(at, &lanes) {
-                return Err(FAULT);
+            if self.has_applied(at, &lanes) {
+                let part = self.applied(at, &lanes).data;
+                self.elements -= self.leave(at);
+                self.more_steps(part.text())?;
+                self.hold(current, part.size().saturating_mul(call.now))?;
+                call.parts.push(part);
+                call.done += call.now;
+            } else {
+                // The model does not see that something can fail in a function that a slot on the GPU gets as a value, or
+                // that a hole stands there (GPU-18, GPU-20).
+                let why = self.lacks_of_the_applied(at, &lanes).into_iter();
+                let first = why.enumerate().find(|(_, why)| why.is_some());
+                let Some((lane, why)) = first.filter(|_| !says.is_on_the_gpu()) else {
+                    return Err(FAULT);
+                };
+                self.elements -= self.leave(at);
+                current.fails(says, call.done + lane, why);
+                call = current.asks(says);
             }
-            let part = self.applied(at, &lanes).data;
-            self.elements -= self.leave(at);
-            self.more_steps(part.text())?;
-            self.hold(current, part.size().saturating_mul(call.now))?;
-            call.parts.push(part);
-            call.done += call.now;
         }
         call.now = AT_ONCE.min(call.lanes - call.done);
         if call.now == 0 {

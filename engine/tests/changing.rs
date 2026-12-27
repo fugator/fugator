@@ -227,7 +227,7 @@ fn a_version_that_is_not_taken_changes_nothing() {
     let wrong = ["(", "(+ 1 true)", "(let [n (+ (prev n 0) 1)] (+ n true))"];
     let lacks = [
         "(Pen)",
-        "(let [n (+ (prev n 0) 1)] (sqrt (- 0.0 (float n))))",
+        "(let [n (+ (prev n 0) 1)] (count (range (if (< 0 n) 2000000000 n))))",
     ];
     let kept = |of: &Came| matches!(of, Came::Kept(_));
     let versions = wrong.map(|of| (of, Came::Wrong)).into_iter();

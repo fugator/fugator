@@ -181,6 +181,27 @@ fn a_filter_has_the_edge_rules_of_a_texel() {
     }
 }
 
+/// RASTER-94: a place that no `Int` counts reads the texel at the nearer end of that range.
+#[test]
+fn a_place_beyond_every_int_is_the_last_one() {
+    let far = "1000000000000000000000000000000.0";
+    let ends = [
+        (far.to_string(), "2147483647"),
+        (format!("-{far}"), "(- -2147483647 1)"),
+    ];
+    for raster in ["f", "i", "b"] {
+        for (edge, (place, end)) in EDGES
+            .iter()
+            .flat_map(|edge| ends.iter().map(move |of| (edge, of)))
+        {
+            let by_place = format!("(sample {raster} (vec2 {place} 0.75) :filter :nearest {edge})");
+            let by_index = format!("(texel {raster} (ivec2 {end} 1) {edge})");
+            let [by_place, by_index] = [by_place, by_index].map(|read| on_the_gpu(&program(&read)));
+            assert_eq!(by_place, by_index, "{raster} {place} {edge}");
+        }
+    }
+}
+
 /// RASTER-49: what a filter mixes lies between what it is mixed of, and a raster turned round gives at
 /// the place turned round the same.
 #[test]

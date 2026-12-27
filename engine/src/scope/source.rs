@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use super::effect::top_of;
 use super::port::reader_options;
 use super::{Context, Role, Step, Walk, unknown};
+use crate::desk::is_of_the_desk;
 use crate::device::Kind;
 use crate::effect::SIGNATURES;
 use crate::part;
@@ -30,7 +31,9 @@ fn has_the_name_of_an_island(name: &str) -> bool {
 /// Whether a declaration with this head is one of the engine that brings something into the program or takes
 /// something out of it.
 pub(super) fn is_source(head: &str) -> bool {
-    matches!(head, "Control" | "Trigger" | "Venue") || Kind::of(head).is_some()
+    matches!(head, "Control" | "Trigger" | "Venue")
+        || is_of_the_desk(head)
+        || Kind::of(head).is_some()
 }
 
 impl<'a> Walk<'_, 'a> {
@@ -71,6 +74,7 @@ impl<'a> Walk<'_, 'a> {
                 let triggers = &mut self.out.outside.sources.triggers;
                 triggers.entry(name.to_string()).or_insert(index);
             }
+            _ if is_of_the_desk(head) => self.out.outside.sources.board.add(self.tree, node),
             _ => {
                 let pairs = self.tree.pairs(&children[2..]);
                 if let Some((kind, pairs)) = Kind::of(head).zip(pairs) {
@@ -101,6 +105,7 @@ impl<'a> Walk<'_, 'a> {
             default,
             has_range: range.is_some(),
             bounds,
+            has_bounds_to_come: range.is_some_and(|range| self.tree.is_blank(range)),
             slew: first(":slew"),
             known: is_known
                 && (range.is_none() || bounds.is_some() && default.is_some())
@@ -114,6 +119,7 @@ impl<'a> Walk<'_, 'a> {
         match tree.head(node) {
             Some("Control" | "Trigger") => {}
             Some("Venue") => return self.venue_form(node, children),
+            Some(head) if is_of_the_desk(head) => return self.desk_form(node, children, context),
             _ => return self.device_form(node, context),
         }
         let controls = &self.out.outside.sources.controls;
@@ -181,14 +187,13 @@ impl<'a> Walk<'_, 'a> {
         if options.unknown {
             self.open_at(node, part::LIBRARY);
         }
-        self.no_way(options.no_word);
+        self.no_word(options.no_word);
         match options.how {
             How::Latest => {}
             // PORT-41.
             How::All => self.open_at(node, SIGNATURES),
             How::Else(reason) => self.open_at(node, reason),
         }
-        self.way_to_come(node, &options);
         self.beside_a_show(node, name);
         let line = self.line(node);
         let outside = &self.out.outside;
@@ -217,6 +222,7 @@ impl<'a> Walk<'_, 'a> {
             seen: false,
             init: options.init,
             offset: None,
+            no_word: None,
             is_input: false,
         });
         self.steps.push(Step::Leave(node));
@@ -268,6 +274,7 @@ impl<'a> Walk<'_, 'a> {
             seen: true,
             init: None,
             offset: None,
+            no_word: None,
             is_input: false,
         });
         self.out.order.push(node);

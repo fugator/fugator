@@ -3,9 +3,9 @@
 The part of the engine that opens a window ([ADR-0153](../../docs/decisions/ADR-0153.md)), and the only one that
 depends on egui, egui-winit and winit ([ADR-0154](../../docs/decisions/ADR-0154.md)) and on egui_tiles
 ([ADR-0163](../../docs/decisions/ADR-0163.md)). It shows the picture of a program while it performs, and beside it the
-Controls and triggers with which one plays it and the graph of its text. Its rasters a GPU computes
-([../gpu/](../gpu/README.md)), and its pictures, films and sounds [../media/](../media/README.md) reads and plays, whose
-crates nothing here uses. Painting comes after that; so far there is none.
+Controls, triggers and lists of cues with which one plays it and the graph of its text. Its rasters a GPU computes
+([../gpu/](../gpu/README.md)), and its pictures, films, sounds and fonts [../media/](../media/README.md) reads and
+plays, whose crates nothing here uses. Painting comes after that; so far there is none.
 
 It is a workspace of its own with its own `Cargo.lock`, so the engine in the folder above and the parts for the GPU
 and for pictures, films and sound build without it.
@@ -21,7 +21,8 @@ src/sheet/          the wires that one draws in it, and the text that they chang
 src/areas.rs        its areas, and where one has put them
 src/kept.rs         what it still knows of them after a restart
 src/performer.rs    the program that performs, on a thread of its own
-src/keys.rs         what happens to a key, as a `Keyboard` hears it
+src/keys.rs         what happens to a key, as a `Keyboard` hears it, and how the desk calls it
+src/touch.rs        what a finger does on the picture, as a `Touch` hears it
 src/paint.rs        the piece between egui and wgpu
 src/light.rs        the light of a picture, made into the numbers of a screen by the GPU
 src/fonts.rs        the fonts, which are those of the computer
@@ -48,11 +49,12 @@ cargo run --release --locked -- tests/rings.fuga
 ```
 
 builds it and opens the window with rings that run outwards, three sliders, a box and a button. `--help`, as any call it
-cannot read, says what else it takes. On Linux it needs the library ALSA of the system to build (`libasound2-dev` on
-Debian and Ubuntu). What computes is what `fugator-gpu` takes, a graphics card before all others, and standard error
-says which one it is (`../gpu/README.md`, "The command"). The window is drawn by the first in the same order that can
-draw into it; that and each one passed over for it stand there, too. It ends with 0 when the window is closed, and with
-2 where it cannot open one, or where the program of the call cannot begin and someone reads standard error.
+cannot read, says what else it takes. On Linux it needs the library ALSA of the system and libclang to build
+(`libasound2-dev` and `libclang-dev` on Debian and Ubuntu). What computes is what `fugator-gpu` takes, a graphics card
+before all others, and standard error says which one it is (`../gpu/README.md`, "The command"). The window is drawn by
+the first in the same order that can draw into it; that and each one passed over for it stand there, too. It ends with 0
+when the window is closed, and with 2 where it cannot open one, or where the program of the call cannot begin and
+someone reads standard error.
 
 **Without a program**, as at a double click, it begins with a page: the programs (`*.fuga`) that lie beside
 `fugator-window` or in a folder there, each with the comment of its first line. A click opens one, and "programs" at the
@@ -99,9 +101,16 @@ be saved (#757).
 **Whoever moves a Control** writes the line that `play` takes on standard input, such as `speed 1.5`, so with
 `--record evening.fuga` a performance can be computed again (ADR-0091); one that begins anew writes `evening-2.fuga`.
 A Control of `Float` or `Int` with a `:range` is a slider, without one a number to drag, a `Bool` is a box, and for
-every other type one types an expression and Enter. A number can be typed, too, and counts with Enter. A trigger is a
-button. Where the engine does not take a line, the fader goes back and the reason stands below. A Control shows where
-its fader stands, not what `show` sends on its way there under `:slew`.
+every other type one types an expression and Enter; above that field stands where a line or a cue took it last. A
+number can be typed, too, and counts with Enter. A trigger is a button, and so is each list of cues: `(Go l)` goes on in
+it. Where the engine does not take a line, the fader goes back and the reason stands below. A Control shows where its
+fader stands, also while a cue moves it, not what `show` sends on its way there under `:slew`.
+
+**A key** that the program names in its `Bindings` writes its line, such as `Desk (key :space)`, at once and not only with
+the next picture (CUE-41). It is called as browsers call it, in lower case, whatever Shift does to it, and one that is held
+counts once. The window then does nothing else with it: Escape is `Panic` where the program says so and does not leave the
+whole screen, which F11 always does. While one types a text or a number, a key is a letter of that. As long as `Panic` is
+on, the picture is black, and a line below says why (CUE-49).
 
 **The graph** is that of the text that performs, as `fugator graph` draws it (`../README.md`, "The graph of a program").
 Until one moves it, all of it is seen, or its upper part where the words would be too small else. The mouse drags the
@@ -178,7 +187,7 @@ and stays as it is until something is moved, as a later version may have written
 graph, the graph comes to the left of what it says.
 
 **F11** makes the picture fill the screen on which the window is, without the pointer, and F11 brings everything back to
-where it was; Escape does the latter too.
+where it was; Escape does the latter too, unless the program takes that key.
 
 **The keys of the window** are for the `Keyboard` of the program, if it has one (DEVICE-28 to DEVICE-31), and then do
 nothing else in the window: a space does not press the button that was used last. F11, and Escape while the picture fills
@@ -187,6 +196,11 @@ window lets go of every key. `pressed` and `released` have the names that the W3
 `"Shift"`, `"ArrowLeft"` or `" "`; `text` has what is typed, but neither Enter nor what is pressed together with Control
 or the key of the system. A key that was down before the window came to the front counts from when it is pressed anew.
 What of this holds asks #823. The window hears all keyboards as one, so a `Keyboard` with a `:device` of its own is gone.
+
+**The fingers on the picture** are for the `Touch` of the program, if it has one (DEVICE-32, DEVICE-33). One that begins
+on the picture counts until it is lifted, also where it has left the picture; one that begins elsewhere is for the window,
+as a mouse is. A mouse is no finger. The window does not learn from the system whether there is a touch screen, so a
+`Touch` is there in every window, nor does it tell two screens apart; and macOS says nothing of fingers.
 
 **When a file is saved**, the program goes on as the new one, with what it holds, as `play` does it. Where the new one
 has an error or something would get lost, the one before plays on, and below stands why; for a loss there is a button
@@ -227,4 +241,4 @@ window can only be pasted there.
 
 In the graph: adding a node, on a wire too, deleting one, and typing its values and any name. Beside it a field for the
 text, which becomes an area like the others, painting with mouse or pen, a window of its own for a projector or for an
-area on a second screen, and a cue list.
+area on a second screen, and a view of a list of cues that says which one is active.

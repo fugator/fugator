@@ -1,4 +1,5 @@
-//! What happens to a key of the window, as a `Keyboard` of the program hears it (DEVICE-28 to DEVICE-31).
+//! What happens to a key of the window, as a `Keyboard` of the program hears it (DEVICE-28 to DEVICE-31), and how the desk
+//! calls it.
 
 use fugator::keys::Stroke;
 use winit::event::KeyEvent;
@@ -36,6 +37,16 @@ pub fn name(key: &Key) -> String {
         Key::Named(named) => format!("{named:?}"),
         Key::Dead(_) => "Dead".to_string(),
         Key::Unidentified(_) => "Unidentified".to_string(),
+    }
+}
+
+/// The word of a key in a `(key …)` of the desk, without its colon: its name in small letters, and `space` for the space
+/// bar (CUE-41, CUE-42); none where the system gives it none.
+pub fn word(key: &Key) -> Option<String> {
+    match key {
+        Key::Unidentified(_) => None,
+        Key::Named(NamedKey::Space) => Some("space".to_string()),
+        key => Some(name(key).to_lowercase()),
     }
 }
 

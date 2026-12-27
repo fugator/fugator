@@ -240,7 +240,8 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// E-GPU-07 where a native operator computes for each element on the GPU: in a GPU body, or in the delegate of a `filter`
     /// over a pool there, which is none (GPU-05, GPU-35); and where one that the program declares computes for each place of
-    /// such a pool, in the delegate behind its `:init` (GPU-88). A `delay` there has state, which has a finding (COLL-58).
+    /// such a pool, in the delegate behind its `:init` (GPU-88). Which functions those are says [`super::elements`]. A
+    /// `delay` there has state, which has a finding (COLL-58).
     fn native_operators_there(&mut self) {
         let scoped = self.scoped;
         let roles = scoped.roles.iter().enumerate();
@@ -270,11 +271,10 @@ impl<'t, 'a> Checker<'t, 'a> {
         let inits = scoped.inits.iter().copied();
         let inits = inits.filter(|&init| self.tree.parent(init).is_some_and(is_a_pool_there));
         let inits: Vec<usize> = inits.collect();
-        let (mut bodies, _) = self.with_called(self.bodies_at(&filters), None);
-        bodies.extend(&self.places.bodies);
+        let there = [&self.places.written.bodies[..], &filters].concat();
+        let [bodies, of_inits] = self.per_element([&there, &inits]);
         self.found_in("E-GPU-07", self.lines_in(&bodies, &native));
-        let (bodies, _) = self.with_called(self.bodies_at(&inits), None);
-        self.found_in("E-GPU-07", self.lines_in(&bodies, &declared));
+        self.found_in("E-GPU-07", self.lines_in(&of_inits, &declared));
     }
 
     /// A finding in each line where a GPU body has a node that is `wanted`.
@@ -381,7 +381,8 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
     }
 
-    /// The collections of which a `bounded` takes a fixed number of elements.
+    /// The collections of which a `bounded` takes a fixed number of elements, and those of which a call may whose
+    /// operator a hole still stands for (FIND-17).
     fn bounded(&self) -> BTreeSet<usize> {
         let roles = self.scoped.roles.iter();
         let bounded = roles.filter_map(|role| match role {
@@ -392,7 +393,19 @@ impl<'t, 'a> Checker<'t, 'a> {
             } if args.len() == 2 && options.is_empty() => Some(args[0]),
             _ => None,
         });
-        bounded.collect()
+        let holes = self.scoped.blanks.iter().filter_map(|&hole| {
+            let call = self.tree.parent(hole)?;
+            let parts = self.tree.children(call);
+            let is_a_call = matches!(
+                self.tree.nodes()[call].item,
+                Item::Seq {
+                    bracket: Bracket::Round,
+                    ..
+                }
+            );
+            (is_a_call && parts.len() == 3 && parts[0] == hole).then(|| parts[1])
+        });
+        bounded.chain(holes).collect()
     }
 
     /// E-GPU-03 at a field that holds a collection, also in a record in it, but for a list that a `bounded` cuts
@@ -436,14 +449,14 @@ impl<'t, 'a> Checker<'t, 'a> {
         true
     }
 
-    /// E-GPU-03 where a body reads a curve or a mesh by a name that is bound outside of it (GPU-24), and E-GPU-04 where
-    /// it is an animation, which counts as a list there (ANIM-24).
+    /// E-GPU-03 where a body reads a curve, a mesh or a text that is set by a name that is bound outside of it (GPU-24,
+    /// LETTER-08), and E-GPU-04 where it is an animation, which counts as a list there (ANIM-24).
     fn geometry_there(&mut self, typed: &[usize]) {
         let (mut drawn, mut anims) = (Vec::new(), Vec::new());
         for &id in typed.iter().filter(|&&id| !self.is_a_path(id)) {
             match self.types.name(self.typ(id)) {
                 Some(Name::Geometry(Geometry::Anim)) => anims.push(id),
-                Some(Name::Geometry(_)) => drawn.push(id),
+                Some(Name::Geometry(_) | Name::Layout) => drawn.push(id),
                 _ => {}
             }
         }
@@ -501,7 +514,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// `bounded` takes some elements, and one that may be a `Seq` because a hole may (TYPE-35); and whether it is one
     /// where it is a list.
     fn loose(&self) -> (Vec<bool>, Vec<bool>) {
-        let (bounded, mut lengths) = (self.bounded(), self.lengths(Some(u64::MAX)));
+        let (bounded, mut lengths) = (self.bounded(), self.lengths(Some(u64::MAX), u64::MAX));
         for (id, role) in self.scoped.roles.iter().enumerate() {
             if let (Role::Prev { .. }, Some(&target)) = (role, self.args(id).first())
                 && let Some(of) = self.scoped.expression_of(self.tree, target)
@@ -537,7 +550,17 @@ impl<'t, 'a> Checker<'t, 'a> {
             Some(Kinds::LIST) => Some(self.lines_on_the_gpu(&[id])),
             Some(Kinds::SEQ) => Some(BTreeSet::new()),
             _ => {
-                let at = following?.unbounded(id, |k| self.places.is_there(k))?;
+                let own = self.places.bodies.iter().filter(|of| of.line.is_none());
+                let around: Vec<_> = own.map(|of| of.node..self.scoped.ends[of.node]).collect();
+                let around: Vec<_> = around.into_iter().filter(|of| of.contains(&id)).collect();
+                // What stands in the GPU body calls no function that has one.
+                let is_outside = |hole: usize| !around.iter().any(|of| of.contains(&hole));
+                let may_be_called = |from: usize| {
+                    let mut functions = self.scoped.functions_around(self.tree, from);
+                    functions.any(|of| self.scoped.naming_holes(of).any(is_outside))
+                };
+                let is_there = |k: usize| self.places.is_there(k);
+                let at = following?.unbounded(id, is_there, &may_be_called)?;
                 Some(at.into_iter().map(|k| self.line(k)).collect())
             }
         }

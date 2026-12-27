@@ -224,6 +224,9 @@ fn of_a_role(scoped: &Scoped, role: &Role) -> Stay {
         | Role::Generate { .. }
         | Role::Fill { .. }
         | Role::Draw(_)
+        // The engine computes with one font alone, so that a text does not hang on the file behind its `:font`.
+        | Role::Layout(_)
+        | Role::Hud { .. }
         | Role::Geometry { .. }
         | Role::Fit { .. }
         | Role::Grain { .. }

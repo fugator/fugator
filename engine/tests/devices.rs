@@ -9,6 +9,8 @@ mod camera;
 mod falling;
 #[path = "devices/files.rs"]
 mod files;
+#[path = "devices/fingers.rs"]
+mod fingers;
 #[path = "devices/instruments.rs"]
 mod instruments;
 #[path = "devices/keys.rs"]
@@ -18,11 +20,12 @@ mod serial;
 
 use std::net::UdpSocket;
 use std::ops::ControlFlow;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 use fugator::command::{
-    Changed, END, Performance, Rehearsal, State, Told, as_text, in_short, perform, rehearse,
+    Changed, END, Performance, Rehearsal, State, Taken, Told, as_text, in_short, perform, rehearse,
 };
 use fugator::dmx::Levels;
 use fugator::osc::{Argument, Message, messages};
@@ -1274,8 +1277,8 @@ fn the_picture_is_what_the_output_shows() {
             size: Size::Of(3, 2),
             limit: None,
         };
-        let mut keep = |_: usize, picture| {
-            pictures.push(picture);
+        let mut keep = |_: usize, picture: Taken| {
+            pictures.push(picture.seen());
             Ok(None)
         };
         let project = project(text);
@@ -1386,10 +1389,23 @@ fn a_line_ends_the_performance() {
     assert!((3..60).contains(&ticks));
 }
 
+/// A socket at a port that no other test gets, also not after it is closed: each call looks behind the port of the
+/// last one, and below all that a system gives to a socket that names none.
+fn a_port() -> (UdpSocket, u16) {
+    static LOOKED_AT: AtomicU16 = AtomicU16::new(0);
+    let first = 20_000 + std::process::id() % 8_000;
+    loop {
+        let port = first + u32::from(LOOKED_AT.fetch_add(1, Ordering::Relaxed));
+        let port = u16::try_from(port).expect("one of so many ports is free");
+        if let Ok(socket) = UdpSocket::bind(("0.0.0.0", port)) {
+            return (socket, port);
+        }
+    }
+}
+
 /// A port on which nothing listens.
 fn free_port() -> u16 {
-    let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
-    socket.local_addr().unwrap().port()
+    a_port().1
 }
 
 /// The port of a protocol for light at this machine. Every test that sends light there takes it first, and waits
@@ -1454,8 +1470,7 @@ fn a_message_comes_in_over_the_network() {
 /// DEVICE-52: a port that another program has is one that is gone, until it can be had.
 #[test]
 fn a_port_that_is_taken_comes_back() {
-    let taken = UdpSocket::bind("0.0.0.0:0").unwrap();
-    let port = taken.local_addr().unwrap().port();
+    let (taken, port) = a_port();
     let mut taken = Some(taken);
     let of = format!("(OscIn s :port {port} :out [(a Float :init 0.0)])\n(ok? s)");
     let told = performed(&of, 80, Vec::new(), |of| {
