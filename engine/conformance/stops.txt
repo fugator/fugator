@@ -2,23 +2,12 @@ default that is no literal #435
 value of a broken operator #435
 tick-rate beyond binary32 #452
 fault of the model #796
-device #801
 pools that show the same #642
 what a compared value holds #694
-holes #754
-failure #754
-fallback #754
-depth #754
-sizes that differ in a tick #754
 island-rasters #773
-native operator #755
-a raster that gets another size with a swap #847
-a value on the GPU found by its content in another loop #847
 hint for a swap #827
 a hold-when at a swap #827
-states #812
-timeline #813
 lettering #828
 stereo #829
 sound-types #829
-fn-flow #863
+structure #796

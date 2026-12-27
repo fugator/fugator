@@ -104,6 +104,20 @@ Als Text steht die Aufrufstelle des Operators vor der in ihm, ohne Trenner dazwi
 (let [x (f)] (= x (hash-float 0 (hash "/main/x#0/f#0") 0 0 1)))
 ```
 
+Ruft ein Operator sich selbst auf ([[PURE-25]]), steht die Aufrufstelle jedes Aufrufs davor, wie bei jedem anderen Operator. Hier rechnet `z` hinter einem Aufruf von `f` und hinter zweien; das sind zwei Aufrufstellen und zwei Zahlen. Ein Aufruf eines rekursiven Operators ist nicht klein ([[INCR-07]]), und mit `random` gibt `check` dazu den Hinweis `W-KOSTEN-02` ([[INCR-28]]):
+
+```fuga finding=W-KOSTEN-02@2,W-KOSTEN-02@3 value=false
+(defop f [(n Int) (x Float)] -> Bool
+  (let [z (random)] (if (< n 1) (= x z) (f (- n 1) z))))
+(f 1 0.0)
+```
+
+```fuga finding=W-KOSTEN-02@2,W-KOSTEN-02@3 value=true
+(defop f [(n Int)] -> Float
+  (let [z (random 1)] (if (< n 1) z (f (- n 1)))))
+(= (f 2) (hash-float 0 (hash "/main#0/f/else#0/f/else#0/f/z#0") 0 0 1))
+```
+
 Ein `fn` liest dort, wo er steht ([[FN-20]]): Zweimal aufgerufen, gibt er dieselbe Zahl, und `check` gibt an beiden Aufrufen den Hinweis `W-HINWEIS-03` ([[FN-21]]):
 
 ```fuga finding=W-HINWEIS-03@2,W-HINWEIS-03@2 value=true
@@ -120,9 +134,17 @@ Ein `when` ist der Dann-Zweig; seine Bedingung liegt davor ([[EFFECT-18]]):
 
 Der Name eines Operators, der nicht am Kopf eines Aufrufs steht, zählt wie ein Aufruf ([[RAND-11]]). Eine andere Definition als ein `defop` oder eine Island kommt in keinem Weg vor: N46 nennt nur diese beiden, und in jeder anderen ist `random` der Fehler `E-FREI-01`, in der Methode einer `instance` ([[PURE-22]], [[RAND-07]]) wie am `:default` eines Controls.
 
+Das gilt auch, wo ein Operator sich selbst so aufruft; die Aufrufstelle des zweiten Aufrufs von `f` ist hier die des Namens `f` an `g`:
+
+```fuga finding=W-HINWEIS-03@2,W-KOSTEN-02@3 value=true
+(defop f [(n Int)] -> Float
+  (if (< n 1) (random) (let [g f] (g (- n 1)))))
+(= (f 1) (hash-float 0 (hash "/main#0/f/else/g#0/f/then#0") 0 0))
+```
+
 ## Modell
 
-Der Prüfer rechnet für jede Stelle, wie sie geschrieben steht, ihren Text (`sites_in`); im Lauf setzt `call_site` die Texte über die Instanzen zusammen. Ein Ort im Lauf ist der Ort des Aufrufs, dann `AT`, dann der geschriebene Ort ([[20-expressions]]); ein Element liegt unter dem `for-each` mit seinem Schritt dazwischen ([[EACH-12]]). Die Schritte der Elemente gibt `call_site` für [[ID-03]] mit.
+Der Prüfer rechnet für jede Stelle, wie sie geschrieben steht, ihren Text (`sites_in`); im Lauf setzt `call_site` die Texte auf dem Weg dorthin zusammen, Aufruf für Aufruf (`way_to` in [[20-expressions]]). Ein Element liegt auf diesem Weg unter dem `for-each` mit seinem Schritt dazwischen ([[EACH-12]]). Die Schritte der Elemente gibt `call_site` für [[ID-03]] mit.
 
 ```python
 import functools
@@ -172,15 +194,12 @@ def sites_in(trees):
 
 def call_site(node, env):
     """The call site of a call in this tick as a text, and the steps of the elements on the way."""
-    sites, parts = sites_in(env.values[PROGRAM]), [[]]
-    for step in node.path:
-        parts.append([]) if step == AT else parts[-1].append(step)
-    text, keys = '', ()
-    while parts:
-        written = tuple(parts.pop())
-        text = sites[written] + text
-        while parts and parts[-1] and isinstance(parts[-1][-1], tuple):
-            keys = (parts.pop()[-1],) + keys            # an element: its for-each lies in the same part as its body
+    sites, text, keys = sites_in(env.values[PROGRAM]), '', ()
+    for place in way_to(node.path):
+        if isinstance(place[-1], tuple):                # an element: its for-each lies in the same part as its body
+            keys += (place[-1],)
+        else:
+            text += sites[place]
     return text, keys
 
 

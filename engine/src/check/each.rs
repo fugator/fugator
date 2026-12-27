@@ -2,7 +2,7 @@
 //! what it gives (EACH-03), and what is found by the kind and the length of its collections (COLL-13,
 //! COLL-19 to COLL-21, COLL-54, COLL-57, COLL-64, EACH-31, EACH-32).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::types::{INT, Left, Name, Type, Types, UNIT};
@@ -13,6 +13,7 @@ use crate::effect::SIGNATURES;
 use crate::leaf;
 use crate::part::FAULT;
 use crate::scope::{self, Declared, Elsewhere, Given, Kinds, Role, Shown, Small, Target, rates};
+use crate::stateful::Stateful;
 
 /// The reason to stop where a pool may lie on the CPU or on the GPU (box `pool-domains` of
 /// `64-collections`).
@@ -325,9 +326,10 @@ impl Checker<'_, '_> {
 
     /// For each expression whether its value is events, as the text or its type shows it; none where
     /// neither does.
-    fn shown_events(&self) -> Vec<Option<bool>> {
+    fn shown_events(&mut self) -> Vec<Option<bool>> {
         let scoped = self.scoped;
         let mut of = vec![Some(false); scoped.roles.len()];
+        let mut no_events: Option<Vec<bool>> = None;
         for &id in &scoped.order {
             of[id] = match &scoped.roles[id] {
                 Role::Read(read) => Some(scoped.outside.reads[*read].seen),
@@ -349,28 +351,40 @@ impl Checker<'_, '_> {
                     of[*body.last().expect("a body has an expression")]
                 }
                 Role::ForEach { pairs, .. } => of[pairs[0].1],
-                role => self.events_by_type(id, role, &of),
+                role => self.events_by_type(id, role, &of).or_else(|| {
+                    let Role::Name(used) = role else {
+                        return None;
+                    };
+                    // A name in a pattern, where the value that is matched is none.
+                    let form = scoped.bindings[scoped.uses[*used].binding].form();
+                    let is_matched = matches!(scoped.roles[form], Role::Branch { .. });
+                    let none = || scoped.no_events(self.tree, |node| self.shown_by_type(node));
+                    (is_matched && no_events.get_or_insert_with(none)[id]).then_some(false)
+                }),
             };
         }
         of
     }
 
+    /// What the type of this node shows of its value.
+    fn shown_by_type(&mut self, node: usize) -> Shown {
+        let of = self.typ(node);
+        match self.types.name(of) {
+            Some(Name::Events) => Shown::Events,
+            Some(name) if name != Name::Any && !self.types.has_events(of) => Shown::Nothing,
+            _ => Shown::Unsaid,
+        }
+    }
+
     /// Events where none may stand (PREV-13, STEP-46, EVERY-11), of which a type may show that they are some.
     pub(super) fn events_elsewhere(&mut self) {
         let (tree, scoped) = (self.tree, self.scoped);
-        let by_type = |node: usize| {
-            let of = self.typ(node);
-            match self.types.name(of) {
-                Some(Name::Events) => Shown::Events,
-                Some(name) if name != Name::Any && !self.types.has_events(of) => Shown::Nothing,
-                _ => Shown::Unsaid,
-            }
-        };
+        self.events_in_a_delay();
         let Elsewhere {
             found,
             open,
             unstated,
-        } = scoped.events_elsewhere(tree, by_type);
+        } = scoped.events_elsewhere(tree, |node| self.shown_by_type(node));
         for (code, node) in found {
             self.found_there(code, self.line(node));
         }
@@ -379,6 +393,25 @@ impl Checker<'_, '_> {
         }
         if let Some(reason) = unstated {
             self.unstated.get_or_insert(reason);
+        }
+    }
+
+    /// A `delay` carries no events into a later tick, whether the text shows them or only their type (NATIVE-20).
+    fn events_in_a_delay(&mut self) {
+        let (tree, scoped) = (self.tree, self.scoped);
+        let delays = scoped.roles.iter().enumerate();
+        let delays = delays.filter(|(_, role)| role.stateful().is_some_and(Stateful::is_native));
+        let kept = delays.filter_map(|(node, _)| Some((node, *tree.children(node).get(1)?)));
+        let kept: Vec<(usize, usize)> = kept.collect();
+        if kept.is_empty() {
+            return;
+        }
+        let shown = self.shown_events();
+        for (node, of) in kept {
+            // A name that comes back to itself has the type of what it gives.
+            if shown[of] == Some(true) || self.shown_by_type(of) == Shown::Events {
+                self.found_there("E-ZUSTAND-01", self.line(node));
+            }
         }
     }
 
@@ -400,6 +433,10 @@ impl Checker<'_, '_> {
         let typ = self.typ(id);
         if !self.types.is_any(typ) {
             return Some(self.types.name(typ) == Some(Name::Events));
+        }
+        // That a hole does not say it is no fault (TYPE-07).
+        if scoped.blanks.range(id..scoped.ends[id]).next().is_some() {
+            return Some(false);
         }
         match (role, name) {
             (_, Some((Role::Island, value))) => value,
@@ -637,32 +674,58 @@ impl Checker<'_, '_> {
     /// Where nobody knows what an expression gives, this is one.
     pub(super) fn lengths(&self, unknown: Option<u64>) -> Vec<Option<u64>> {
         let scoped = self.scoped;
+        let length = |id: usize, of: &[Option<u64>]| match &scoped.roles[id] {
+            _ if scoped.is_known_by_nobody(self.tree, id) => unknown,
+            Role::List(items) => Some(items.len() as u64),
+            Role::Empty(_) => Some(0),
+            Role::Operation {
+                of: Operation::Range,
+                args,
+                options,
+            } if options.is_empty() => match args[..] {
+                [only] => self.tree.leaf(only).and_then(whole),
+                _ => None,
+            },
+            Role::ForEach { pairs, wrap, .. } if self.gives_a_collection(id) => {
+                let all: Option<Vec<u64>> = pairs.iter().map(|&(_, k)| of[k]).collect();
+                all.map(|all| match *wrap && !all.contains(&0) {
+                    true => all[0],
+                    false => all.into_iter().min().expect("it has a collection"),
+                })
+            }
+            Role::Name(used) if !self.is_a_path(id) => {
+                of[scoped.bindings[scoped.uses[*used].binding].expression]
+            }
+            _ => None,
+        };
         let mut of = vec![None; scoped.roles.len()];
         for &id in &scoped.order {
-            of[id] = match &scoped.roles[id] {
-                _ if scoped.is_known_by_nobody(self.tree, id) => unknown,
-                Role::List(items) => Some(items.len() as u64),
-                Role::Empty(_) => Some(0),
-                Role::Operation {
-                    of: Operation::Range,
-                    args,
-                    options,
-                } if options.is_empty() => match args[..] {
-                    [only] => self.tree.leaf(only).and_then(whole),
-                    _ => None,
-                },
-                Role::ForEach { pairs, wrap, .. } if self.gives_a_collection(id) => {
-                    let all: Option<Vec<u64>> = pairs.iter().map(|&(_, k)| of[k]).collect();
-                    all.map(|all| match *wrap && !all.contains(&0) {
-                        true => all[0],
-                        false => all.into_iter().min().expect("it has a collection"),
-                    })
+            of[id] = length(id, &of);
+        }
+        // The text says it of a name also where its binding comes later (LET-03), and then of what stands before that.
+        if scoped.uses.iter().any(|used| used.forward) {
+            let mut readers: HashMap<usize, Vec<usize>> = HashMap::new();
+            for &id in &scoped.order {
+                let read = match &scoped.roles[id] {
+                    Role::ForEach { pairs, .. } => pairs.iter().map(|&(_, k)| k).collect(),
+                    Role::Name(used) => {
+                        vec![scoped.bindings[scoped.uses[*used].binding].expression]
+                    }
+                    _ => continue,
+                };
+                for of in read {
+                    readers.entry(of).or_default().push(id);
                 }
-                Role::Name(used) if !self.is_a_path(id) => {
-                    of[scoped.bindings[scoped.uses[*used].binding].expression]
+            }
+            let mut todo: Vec<usize> = readers.keys().copied().collect();
+            while let Some(read) = todo.pop() {
+                for &id in readers.get(&read).into_iter().flatten() {
+                    if of[read].is_some() && of[id].is_none() {
+                        of[id] = length(id, &of);
+                        todo.extend(of[id].map(|_| id));
+                    }
                 }
-                _ => None,
-            };
+            }
         }
         // A name that a `prev` looks back at may be bound behind it.
         for role in &scoped.roles {
