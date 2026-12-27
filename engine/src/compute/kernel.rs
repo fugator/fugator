@@ -618,6 +618,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     fn operator_at(&mut self, at: At, op: Op, args: &[usize]) -> Result<Held, &'static str> {
         let args: Vec<Held> = args.iter().map(|&arg| self.given((at.0, arg))).collect();
         no_raster(&args)?;
+        if self.walk.typed.unread.contains(&at.1) {
+            return Ok(args[0].clone());
+        }
         match self.way_at(at) {
             Way::Library => self.operator(op, &args),
             way => self.mixed_by(&way, [&args[0], &args[1]], &args[2]),

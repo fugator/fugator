@@ -19,6 +19,7 @@ use crate::medium::Look;
 use crate::read::{Bracket, Item, Tree};
 use crate::stateful::Stateful;
 use crate::text::goes_over_a_text;
+use crate::time::Moment;
 use crate::{module, part};
 
 /// The box of the model where only a call knows which function a value names (INCR-18).
@@ -687,18 +688,41 @@ impl<'x, 'a> Small<'x, 'a> {
     /// Whether it matters that the model follows a name that two definitions define to the first `defop` of that name, or
     /// to the methods of that name in all instances: no rule says to which one it leads (TYPE-33). So it does where a
     /// GPU body may run it, and where a call of it is not small and something asks that: what runs in every tick
-    /// (INCR-28), or what stands for an element (COLL-56).
+    /// (INCR-28), or what stands for an element (COLL-56). It may where the program has something of which a finding
+    /// says from where it is reached ([`Small::is_looked_for`]), for the engine looks there only as the rules say.
     pub(crate) fn follows_one_of_two(&self) -> bool {
         let is_keyed = |role: &Role| matches!(role, Role::ForEach { key: Some(_), .. });
         let asks = something_ticks(self) || self.out.roles.iter().any(is_keyed);
-        let is_met = |of: usize| {
+        let is_looked_for = self.is_looked_for();
+        let is_met = |node: usize, of: usize| {
             let form = self.out.defops[of].node;
-            !self.bodies.is_empty() || asks && self.is_large(form) != Ok(false)
+            let two = self.out.has_two_definitions(node);
+            let is_in = |body: &GpuBody| body.node <= node && node < self.out.ends[body.node];
+            let is_there = match two {
+                true => !self.bodies.is_empty(),
+                false => self.bodies.iter().any(is_in),
+            };
+            is_there || (asks || two && is_looked_for) && self.is_large(form) != Ok(false)
         };
-        let nodes = 0..self.out.roles.len();
-        nodes
-            .flat_map(|node| self.out.followed_by_the_model(node))
-            .any(|&of| is_met(of))
+        let mut nodes = 0..self.out.roles.len();
+        nodes.any(|node| {
+            let mut followed = self.out.followed_by_the_model(node).iter();
+            followed.any(|&of| is_met(node, of))
+        })
+    }
+
+    /// Whether something stands in the program that has a finding only where something reaches it: what needs a size of
+    /// reference (E-GROESSE-02), a native operator (E-GPU-07), and what reads where it stands (FN-18 to FN-20).
+    fn is_looked_for(&self) -> bool {
+        let mut roles = self.out.roles.iter();
+        !self.out.unmeasured.is_empty()
+            || roles.any(|role| match role {
+                Role::Entered { .. } | Role::ResetWhen { .. } | Role::EveryWhen { .. } => true,
+                Role::Moment(of) => matches!(of, Moment::TickDt | Moment::TickRate),
+                Role::Make(maker) => maker.reads_its_place(),
+                Role::Native(_) => true,
+                _ => false,
+            })
     }
 
     /// Whether a call of this operator or method is not small.

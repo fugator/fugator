@@ -992,15 +992,17 @@ impl<'t, 'a> Checker<'t, 'a> {
         let Some(following) = self.followed(following) else {
             return;
         };
+        // Each place has its own findings, also where two stand in one line.
         let found = |following: &Following<'_, '_>| {
-            let mut found = BTreeSet::new();
+            let mut found: Vec<(&'static str, u32)> = Vec::new();
             let mut is_open = false;
             for &(collection, line, code) in &places {
                 let passed = following.passed(collection);
                 is_open |= passed.is_none();
                 let lines = passed.into_iter().flatten();
                 let lines = lines.map(|call| call.map_or(line, |call| tree.nodes()[call].line));
-                found.extend(lines.map(|line| (code, line)));
+                let lines: BTreeSet<u32> = lines.collect();
+                found.extend(lines.into_iter().map(|line| (code, line)));
             }
             (found, is_open)
         };
