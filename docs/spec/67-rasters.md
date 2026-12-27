@@ -369,9 +369,13 @@ def in_gpu_body(run):
 
 
 def as_texel(value):
-    """A value as a GPU body takes it: one of the GPU as its texel, as a part of a pair too (GPU-79)."""
+    """A value as a GPU body takes it: one of the GPU as its texel, as a part of a pair, a case or a list too (GPU-79)."""
     if isinstance(value, PairValue):
         return PairValue(as_texel(value.first), as_texel(value.second))
+    if isinstance(value, Case):
+        return Case(value.name, tuple(map(as_texel, value.payload)))
+    if isinstance(value, Items):
+        return Items(map(as_texel, value))
     return value.texels[0] if isinstance(value, Raster) and not value.size else value
 
 

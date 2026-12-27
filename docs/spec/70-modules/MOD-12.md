@@ -57,6 +57,22 @@ Ebenso ein Fall: `a` und `b` haben je ein Enum mit `(Pause)` (F5). Er steht in Z
 (defenum Betrieb (Aus) (Pause))
 ```
 
+Ein Eingang bindet seinen Namen für Werte, nicht für Typen ([[PORT-20]], [[MOD-13]]); im Kopf steht kein Befund, hinter `(List` einer:
+
+```fuga finding=E-NAME-06@4
+(module haupt)
+(use a b)
+(defisland welt :tick 60 :in [(K Int :init 0)] :out [(n Int :init 0)]
+  (send (count (list (List K))) -> n))
+(port welt n)
+;; ---
+(module a)
+(defrecord K (x Int))
+;; ---
+(module b)
+(defrecord K (x Int))
+```
+
 Ein eigenes Rechenzeichen ist kein Name; zwei Module dürfen `+` für verschiedene Typen festlegen ([[SIGN-02]]).
 
 ## Modell

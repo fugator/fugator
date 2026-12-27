@@ -26,6 +26,14 @@ class Atom:
     path: tuple = ()
 
 
+class Prefixed(Atom):
+    """A name that stood behind the prefix of a module (MOD-21): what a form binds does not hide it (chapter 70)."""
+
+
+class OfLibrary(Prefixed):
+    """One of a module of the library: a defop or a method of the program does not hide it either."""
+
+
 @dataclass(frozen=True)
 class Seq:
     open: str           # '(' or '[' or '{'
@@ -71,10 +79,16 @@ def written_anew(trees, written):
     return out
 
 
-def text_of(node):
+def text_of(node, written=lambda atom: atom.text):
     if isinstance(node, Atom):
-        return node.text
-    return node.open + ' '.join(text_of(item) for item in node.items) + CLOSING[node.open]
+        return written(node)
+    return node.open + ' '.join(text_of(item, written) for item in node.items) + CLOSING[node.open]
+
+
+def as_code(node):
+    """The text of a tree, to compare it with another as code: a name behind a prefix is not the same without one (MOD-21),
+    so a ; stands before it, which no name of a program holds."""
+    return text_of(node, lambda atom: ';' * isinstance(atom, Prefixed) + atom.text)
 ```
 
 ![[READ-01]]
