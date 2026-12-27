@@ -583,6 +583,14 @@ impl Data {
         }
     }
 
+    /// The values of these lanes, which lie one after another.
+    pub(crate) fn part_of(&self, lanes: Range<usize>) -> Cow<'_, Data> {
+        match lanes == (0..self.len()) {
+            true => Cow::Borrowed(self),
+            false => Cow::Owned(Data::joined(&[(self, lanes.start, lanes.len())])),
+        }
+    }
+
     /// Whether a raster can lie in these values, by their kinds alone.
     pub(crate) fn has_rasters(&self) -> bool {
         match self {
