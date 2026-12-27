@@ -77,11 +77,12 @@ pool, and a raster once the CPU reads one of its texels (`../README.md`). At 192
 passes with a `prev` moves 8.3 MB in each tick, the value of `main`, where it moved 58 MB up and as many back
 while each raster came to the CPU. `Gpu::travelled` counts them.
 
-No shader draws yet (ADR-0119 sentence 3, ADR-0153 sentence 3): the CPU does. What a program draws into comes
-back for that, and the picture goes up again where a pass or the window reads it. With four cores, where a
-driver in software stands in for the GPU, a picture with one tiny line in it took about 45 ms longer than one
-without at 1280 × 720, and about 100 ms at 1920 × 1080; a text of 100 signs took 15 to 30 ms more. That is too
-slow for a show and goes with the size of the picture, not with what is drawn (issue #996).
+No shader draws yet (ADR-0119 sentence 3, ADR-0153 sentence 3): the CPU does, with every thread it has. What a
+program draws into comes back for that, and the picture goes up again where a pass or the window reads it.
+With four cores, where a driver in software stands in for the GPU, that took at 1280 × 720 and at 1920 × 1080
+for each picture, beside what a picture without a drawing takes: 10 and 16 ms with one tiny line in it, about
+the same with a line of `hud`, 11 and 25 ms with a text of 100 signs, 80 and 145 ms with 500 triangles that
+cover much of it, and 130 and 220 ms with 20 lines of 100 points each.
 
 The engine holds a raster by what the device gave for it and never by a place in memory, and as long as one
 holds it, its buffer is given to no other pass. After that the buffer is free, and the next pass that needs
