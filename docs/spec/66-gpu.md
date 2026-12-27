@@ -773,6 +773,8 @@ IN_GPU_BODY.append(lambda node, facts: any(form.items[0].text == 'fn' and not_ch
 
 ![[GPU-11]]
 
+![[GPU-89]]
+
 ![[GPU-12]]
 
 ![[GPU-13]]
