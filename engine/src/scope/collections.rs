@@ -256,7 +256,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         init: Option<usize>,
         context: Context,
     ) {
-        self.inits.extend(init);
+        self.out.inits.extend(init);
         self.steps.push(Step::Leave(node));
         for &part in parts.iter().rev() {
             let is_an_init = init == Some(part);

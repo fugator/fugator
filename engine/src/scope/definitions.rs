@@ -367,6 +367,18 @@ impl<'t, 'a> Walk<'t, 'a> {
         is_there && !self.definitions.in_patterns.contains(&node)
     }
 
+    /// Whether this definition stands where a form that the checker looks at, or a declaration, has something else than an
+    /// expression, such as a type.
+    fn stands_for_no_expression(&self, of: &Definition) -> bool {
+        let around = std::iter::successors(self.tree.parent(of.node), |&of| self.tree.parent(of));
+        let mut roles = around.map(|of| &self.out.roles[of]);
+        match roles.find(|role| !matches!(role, Role::Other)) {
+            Some(Role::Defop(_) | Role::Definition | Role::Island | Role::Source(_)) => true,
+            Some(Role::Apart(_)) => module::is_a_declaration(self.tree, of.top),
+            _ => false,
+        }
+    }
+
     /// Whether this bracket is no call, whatever its first word is: a branch, a field, a case, a payload, an entry.
     pub(super) fn is_no_call(&self, node: usize) -> bool {
         self.definitions.no_calls.contains(&node)
@@ -398,14 +410,21 @@ impl<'t, 'a> Walk<'t, 'a> {
         let mut types = Vec::new();
         // The names that are bound, each with its line.
         let mut bound: Vec<(&'a str, u32)> = Vec::new();
-        let mut in_a_broken_use = false;
+        let mut in_no_definition = false;
         for of in &self.definitions.all {
             let text = self.leaf(of.name).expect("a name");
             if !self.is_met(of.node) {
                 // The model finds the prefix there too, though nothing is checked in such a form (FIND-10, MOD-24).
                 let around = self.tree.head(of.top);
-                in_a_broken_use |=
-                    matches!(around, Some("use" | "module")) && module::is_prefixed(text);
+                let is_broken = matches!(around, Some("use" | "module"));
+                // Nor does a pattern define anything, whatever its first word is (MATCH-01).
+                let is_a_pattern = self.definitions.in_patterns.contains(&of.node);
+                in_no_definition |= module::is_prefixed(text) && (is_broken || is_a_pattern)
+                    || CORE_FORMS.contains(&text) && is_a_pattern;
+                // There its name is taken all the same (FIND-11).
+                if !is_a_pattern && self.stands_for_no_expression(of) {
+                    bound.push((text, self.line(of.name)));
+                }
                 continue;
             }
             let line = self.line(of.node);
@@ -453,7 +472,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
             }
         }
-        if in_a_broken_use {
+        if in_no_definition {
             self.unstated(part::FAULT);
         }
         types.sort_by_key(|of| of.node);

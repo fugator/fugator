@@ -34,6 +34,8 @@ struct Use {
     /// Those that it can mean by the type at its own place alone, whatever the calls around it give.
     by_its_place: Vec<usize>,
     ways: Vec<Way>,
+    /// The same as far as the types say it, also where only one method has the name.
+    by_types: Vec<Way>,
     /// A hole leaves open which instance it is: then it leads to none (HOLE-03).
     is_open: bool,
     /// It is a form with which the library mixes: no instance has to compute there.
@@ -117,16 +119,27 @@ impl Ways {
         self.all(scoped, node).concat()
     }
 
-    /// The same, and each that it may mean where a hole leaves open which instance it is.
-    pub(crate) fn may_lead(&self, scoped: &Scoped, node: usize) -> Vec<usize> {
-        match self.uses.get(&node) {
-            Some(of) if of.is_open && of.ways.is_empty() => of.forms.clone(),
-            _ => self.leads(scoped, node),
+    /// The operators and methods to which the name leads where the operator around it was reached through these calls, from
+    /// the inside out. None where no type says which instance it takes.
+    pub(super) fn leads_from(&self, scoped: &Scoped, node: usize, calls: &[usize]) -> Vec<usize> {
+        if let Some(operator) = Ways::of_an_operator(scoped, node) {
+            return vec![operator];
         }
+        let of = self.uses.get(&node);
+        let ways = of.into_iter().flat_map(|of| match of.mixes {
+            true => &of.ways,
+            false => &of.by_types,
+        });
+        let ways = ways.filter(|way| calls.starts_with(&way.calls));
+        let mut forms: Vec<usize> = ways.flat_map(|way| way.forms.iter().copied()).collect();
+        forms.sort_unstable();
+        forms.dedup();
+        forms
     }
 
-    /// The operators to which it may lead by the type at its own place alone.
-    fn leads_by_its_place(&self, scoped: &Scoped, node: usize) -> Vec<usize> {
+    /// The operators to which it may lead by the type at its own place alone, whatever calls the operator around it: where
+    /// that is a type variable or a hole, each that it may mean.
+    pub(super) fn leads_by_its_place(&self, scoped: &Scoped, node: usize) -> Vec<usize> {
         match Ways::of_an_operator(scoped, node) {
             Some(operator) => vec![operator],
             None => {
@@ -158,7 +171,12 @@ impl Ways {
         (ways.len() < 2).then(|| ways.pop().unwrap_or_default())
     }
 
-    /// Whether the model goes to another instance too at one of these places.
+    /// Whether the model goes to another instance too at this place.
+    pub(super) fn leads_elsewhere(&self, node: usize) -> bool {
+        self.uses.get(&node).is_some_and(|of| of.is_led_elsewhere)
+    }
+
+    /// The same at one of these places.
     pub(super) fn lead_elsewhere(&self) -> bool {
         self.uses.values().any(|of| of.is_led_elsewhere)
     }
@@ -288,24 +306,21 @@ impl Checker<'_, '_> {
                         of.forms.retain(|&form| met.contains(&instance(form)));
                     }
                     of.by_its_place = of.forms.clone();
-                    if let &[only] = &of.forms[..] {
-                        of.ways.push(Way {
-                            forms: vec![only],
-                            calls: Vec::new(),
-                            by_texel: false,
-                        });
-                    } else {
-                        for (typ, calls) in types {
-                            let forms = taken(self, typ);
-                            if !forms.is_empty() {
-                                of.ways.push(Way {
-                                    forms,
-                                    calls,
-                                    by_texel: false,
-                                });
-                            }
+                    let way = |forms: Vec<usize>, calls: Vec<usize>| Way {
+                        forms,
+                        calls,
+                        by_texel: false,
+                    };
+                    for (typ, calls) in types {
+                        let forms = taken(self, typ);
+                        if !forms.is_empty() {
+                            of.by_types.push(way(forms, calls));
                         }
                     }
+                    of.ways = match of.forms[..] {
+                        [only] => vec![way(vec![only], Vec::new())],
+                        _ => of.by_types.clone(),
+                    };
                 }
                 None => {
                     of.mixes = true;
