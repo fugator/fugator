@@ -14,7 +14,7 @@ use crate::check::LARGE_TYPES;
 use crate::civil::WEEKDAYS;
 use crate::column::{Names, Of};
 use crate::leaf::{self, Initial};
-use crate::library::{self, Spatial, Vector};
+use crate::library::{self, BuiltIn, Spatial, Vector};
 use crate::module::{self, Modules};
 use crate::part::FAULT;
 use crate::read::Tree;
@@ -24,13 +24,15 @@ use crate::read::Tree;
 const DEEPEST: usize = 64;
 
 /// The heads of the types that hold values of other types, but for a list (TYPE-11).
-const HOLDERS: [&str; 10] = [
-    "Events", "Texture", "Volume", "GpuValue", "Option", "Curve", "Mesh", "Anim", "Pair", "Map",
+const HOLDERS: [&str; 11] = [
+    "Events", "Texture", "Volume", "GpuValue", "Option", "Result", "Curve", "Mesh", "Anim", "Pair",
+    "Map",
 ];
 
-/// A record or an enum that the program defines, whose name holds in the whole program (REC-14); `Option`,
-/// which is built in (LIB-44) and of which only the cases are the same for every type in it; `Weekday`
-/// (TIME-26); or a record that the library brings (POSE-02, POSE-05, POSE-14, TRACK-02).
+/// A record or an enum that the program defines, whose name holds in the whole program (REC-14); `Option` or
+/// `Result`, which are built in (LIB-44, FAIL-27) and of which only the cases are the same for every type in them;
+/// `Weekday` (TIME-26); `Error`, a record that is built in (FAIL-17); or one that the library brings (POSE-02,
+/// POSE-05, POSE-14, TRACK-02).
 #[derive(Debug)]
 pub(crate) struct Defined {
     /// Its definition; none for one of the library.
@@ -46,19 +48,27 @@ pub(crate) struct Defined {
 }
 
 impl Scoped {
+    /// The number of this enum.
+    pub(crate) fn built_in(&self, of: BuiltIn) -> usize {
+        match of {
+            BuiltIn::Option => self.option,
+            BuiltIn::Result => self.result,
+        }
+    }
+
     /// The number of this record of the library.
     pub(crate) fn spatial(&self, of: Spatial) -> usize {
-        self.weekday + 1 + of as usize
+        self.error + 1 + of as usize
     }
 
     /// Whether the type of this number is one of those.
     pub(crate) fn is_spatial(&self, of: usize) -> bool {
-        of > self.weekday && of != self.body()
+        of > self.error && of != self.body()
     }
 
     /// The number of `Body` (TRACK-02), which the library has as if a program had written it.
     pub(crate) fn body(&self) -> usize {
-        self.weekday + 1 + Spatial::ALL.len()
+        self.error + 1 + Spatial::ALL.len()
     }
 
     /// Finds out which types have `=`, once every `derive` is read: an enum where every part of
@@ -102,14 +112,17 @@ pub(crate) enum Parts {
 }
 
 impl Declared {
-    /// What an `Option` holds in the end, of another type itself: an `Option` is an enum that holds it, and
-    /// has `=` and is a key where that is so of it (IFACE-01, EACH-24).
-    fn behind_options(&self) -> &Declared {
-        let mut at = self;
-        while let Declared::Option(of) = at {
-            at = of;
+    /// What an `Option` or a `Result` holds in the end, of another type itself: they are enums that hold it, and
+    /// have `=` and are keys where that is so of it (IFACE-01, EACH-24, FAIL-27).
+    fn behind_the_built_in(&self) -> Vec<&Declared> {
+        let (mut behind, mut todo) = (Vec::new(), vec![self]);
+        while let Some(of) = todo.pop() {
+            match of {
+                Declared::Option(_) | Declared::Result(_) => todo.extend(of.args()),
+                other => behind.push(other),
+            }
         }
-        at
+        behind
     }
 }
 
@@ -118,9 +131,10 @@ impl Defined {
         matches!(self.parts, Parts::Enum(_))
     }
 
-    /// Whether the model reads its definition as that of a program: the library has `Body` so, too (TRACK-02).
+    /// Whether the model tells what a value of it is, as of one that a program defines: of the records of the library only
+    /// for `Body` (TRACK-02).
     pub(crate) fn is_as_written(&self) -> bool {
-        self.node.is_some() || self.names.name == library::BODY
+        self.node.is_some() || Spatial::named(&self.names.name).is_none()
     }
 
     /// Whether every part of every payload is a key (EACH-21); one that holds itself does not count against
@@ -131,8 +145,8 @@ impl Defined {
             if !of.is_an_enum() {
                 return false;
             }
-            for held in of.held() {
-                match held.behind_options() {
+            for held in of.held().flat_map(Declared::behind_the_built_in) {
+                match held {
                     Declared::Int
                     | Declared::String
                     | Declared::Id
@@ -403,7 +417,9 @@ impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn define_types(&mut self, (written, later): (Vec<Definition<'a>>, Vec<Written>)) {
         // Those of the library stand behind them.
         self.out.option = written.len();
-        self.out.weekday = written.len() + 1;
+        self.out.result = written.len() + 1;
+        self.out.weekday = written.len() + 2;
+        self.out.error = written.len() + 3;
         self.types_in_types(&written);
         for of in written {
             let number = self.out.types.len();
@@ -437,14 +453,20 @@ impl<'t, 'a> Walk<'t, 'a> {
             twice: Vec::new(),
         };
         let of_an_option = vec![vec![Declared::Untyped], Vec::new()];
+        let of_a_result = vec![vec![Declared::Untyped], vec![Declared::Untyped]];
         let of_a_weekday = vec![Vec::new(); WEEKDAYS.len()];
         for (names, cases) in [
             (library::names_of_an_option(), of_an_option),
+            (library::names_of_a_result(), of_a_result),
             (library::names_of_a_weekday(), of_a_weekday),
         ] {
             let of = of_the_library(Rc::new(names), Parts::Enum(cases));
             self.out.types.push(of);
         }
+        let fields = vec![Declared::String, Declared::Bool];
+        let names = Rc::new(library::names_of_an_error());
+        let of = of_the_library(names, Parts::Record(fields));
+        self.out.types.push(of);
         for of in Spatial::ALL {
             let fields = match of {
                 Spatial::Quat => vec![Declared::Float; 4],
@@ -647,7 +669,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 while let Some(of) = todo.pop() {
                     match of {
                         Declared::Named(k) => held.push(*k),
-                        Declared::Option(_) | Declared::Pair(_) => todo.extend(of.args()),
+                        Declared::Option(_) | Declared::Result(_) | Declared::Pair(_) => {
+                            todo.extend(of.args());
+                        }
                         _ => {}
                     }
                 }
@@ -685,7 +709,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// A call whose head is the name of such a record, built as one of the program's own (POSE-25).
+    /// A call whose head is the name of a record that is built in or of the library, built as one of the program's own
+    /// (FAIL-17, POSE-25).
     pub(super) fn library_record(
         &mut self,
         node: usize,

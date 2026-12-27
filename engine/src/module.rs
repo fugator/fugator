@@ -409,8 +409,8 @@ pub(crate) struct Modules {
     pub(crate) findings: Vec<Finding>,
     /// Why these are not known.
     pub(crate) unstated: Option<&'static str>,
-    /// The names of the cells of its `hold-when` ([`read::names_of_cells`]).
-    pub(crate) names_of_cells: String,
+    /// The names of the cells of its `hold-when` and `try`.
+    pub(crate) names_of_cells: read::Cells,
 }
 
 impl Modules {
@@ -639,7 +639,7 @@ fn read_with(
         words: Words::default(),
         modules: Modules {
             are_many: many,
-            names_of_cells: read::names_of_cells(text),
+            names_of_cells: read::Cells::of(text),
             ..Modules::default()
         },
     };

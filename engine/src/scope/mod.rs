@@ -56,6 +56,7 @@ mod each;
 mod eager;
 mod effect;
 mod events;
+mod failure;
 mod file;
 mod function;
 mod generic;
@@ -89,7 +90,7 @@ mod time;
 mod timeline;
 mod unknown;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -126,6 +127,7 @@ pub(crate) use draw::{Drawing, FIELDS_OF_A_CAMERA, Geometry, Says};
 pub(crate) use events::{Elsewhere, Shown};
 pub(crate) use gpu::{GpuBody, makes_a_collection, most};
 pub(crate) use interface::{Common, Interface, Variable};
+pub(crate) use names::circles;
 pub(crate) use purity::MANY_FINDINGS;
 pub(crate) use raster::{OUTPUT_SIZE, SIGNATURES as RASTER_SIGNATURES};
 pub(crate) use record::{Defined, Parts, Spelled};
@@ -176,7 +178,7 @@ pub(crate) const TOP_LEVEL_FORMS: [&str; 9] = [
 
 /// The core forms, the heads of rewrites (kern 1.1 and 1.2, LET-11) and the steps of a `sequence`: no
 /// stage of a chain (DEFOP-32), but for `for-each` (DEFOP-31).
-const KERN_FORMS: [&str; 32] = [
+pub(crate) const KERN_FORMS: [&str; 32] = [
     "module",
     "use",
     "defop",
@@ -415,6 +417,8 @@ pub(crate) enum Role {
         values: Vec<(Option<usize>, usize)>,
         paired: bool,
     },
+    /// A `catch` (FAIL-21): the expression whose failure it catches.
+    Catch(usize),
     /// A `match` (MATCH-09): the value, and the brackets of its branches.
     Match { value: usize, branches: Vec<usize> },
     /// An `xfade` (FADE-22): the value of the enum that gives the weights, the expression after
@@ -780,8 +784,13 @@ pub(crate) struct Scoped {
     places: Vec<(&'static str, usize)>,
     /// The names in the forms where the checker does not look (FIND-04, FIND-14).
     pub(crate) under_unknown: Vec<usize>,
+    /// The names in patterns that an expression in a hole can use, of which the model says that it cannot.
+    pub(crate) missed_there: Vec<usize>,
     /// Each `fn` in the expression of a binding, and that binding (FN-08).
     pub(crate) functions: Vec<(usize, usize)>,
+    /// For each `fn` the expressions of the names from outside that it reads (FN-03): it needs them like arguments
+    /// (FAIL-02).
+    captures: HashMap<usize, Vec<usize>>,
     /// Each `fn` in what a `let` computes for a `_`, where no binding holds it: nobody can use it.
     pub(crate) functions_of_nobody: Vec<usize>,
     /// The names of definitions of the program as values, and the calls of them.
@@ -857,13 +866,20 @@ pub(crate) struct Scoped {
     pub(crate) scales: HashMap<usize, usize>,
     /// For each `prev` with a `:resize`, what stands behind it.
     pub(crate) resizes: HashMap<usize, usize>,
+    /// The holes: each `_` where an expression may stand, or where a call wants something written in the text
+    /// (HOLE-03, HOLE-05).
+    pub(crate) blanks: BTreeSet<usize>,
+    /// The calls that lack what they want written in the text: nothing in them runs (HOLE-05).
+    pub(crate) unfinished: HashSet<usize>,
     /// Each `prev` with something behind its start value that may not stand there (PREV-16).
     pub(crate) miswritten: HashSet<usize>,
-    /// The records and enums, in reading order, and behind them `Option`, `Weekday` and the records of the library.
+    /// The records and enums, in reading order, and behind them those that are built in and those of the library.
     pub(crate) types: Vec<Defined>,
-    /// Which of them `Option` and `Weekday` are.
+    /// Which of them `Option`, `Result`, `Weekday` and `Error` are.
     pub(crate) option: usize,
+    result: usize,
     pub(crate) weekday: usize,
+    pub(crate) error: usize,
     /// Whether each of them has `=`.
     equalities: Vec<bool>,
     /// A value of its script reads, acts or has state.
@@ -881,6 +897,14 @@ impl Scoped {
         let is_a_beat = matches!(self.roles[node], Role::Pulse { .. }) && tree.leaf(node).is_some();
         let form = tree.parent(node).filter(|_| is_a_beat);
         tree.nodes()[form.unwrap_or(node)].line
+    }
+
+    /// The node of what a `prev` or a `readback` looks back at.
+    pub(crate) fn looked_at(&self, target: Target) -> usize {
+        match target {
+            Target::Name(used) => self.uses[used].node,
+            Target::Expression(node) | Target::Unsaid(node) => node,
+        }
     }
 
     /// A finding that needs no types.
@@ -952,6 +976,11 @@ impl Scoped {
             module::is_a_definition(tree, top, names_derive) || unknown::declares(tree, top)
         };
         tops.filter(|&top| !is_none(top)).collect()
+    }
+
+    /// What the `fn` at this node reads from outside ([`Scoped::captures`]).
+    pub(crate) fn captures(&self, function: usize) -> impl Iterator<Item = usize> {
+        self.captures.get(&function).into_iter().flatten().copied()
     }
 
     /// Whether something in the node, or it itself, is like a hole (FIND-03, FIND-12): then nothing can be
@@ -1287,7 +1316,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             // What stands behind a hole is read for itself (HOLE-03).
             Kind::Blank => {
                 let args = children[1..].to_vec();
-                self.open_at(node, part::HOLES);
+                self.out.blanks.insert(children[0]);
                 self.under_a_hole(node);
                 self.children(node, &args, context);
                 self.out.roles[node] = Role::Hole {
@@ -1373,6 +1402,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             _ if let Some(of) = self.record_of_the_library(head) => {
                 self.library_record(node, of, children, context);
             }
+            "Error" => self.library_record(node, self.out.error, children, context),
+            "catch" => self.catch_form(node, &children[1..], context),
+            "try" => self.try_form(node, &children[1..], context),
             "paper-grain" => self.grain_call(node, children, context),
             _ if let Some(of) = Vector::of(head) => {
                 let parts = children[1..].to_vec();
@@ -1468,8 +1500,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 None => return self.hole(node, part::NAMELESS_PATH),
             },
             Kind::Blank => {
+                self.out.blanks.insert(node);
                 self.under_a_hole(node);
-                return self.hole(node, part::HOLES);
+                return self.no_value(node);
             }
             Kind::NoNumber if self.may_read_a_leaf(node) => return self.hole(node, part::LIBRARY),
             // READ-20, READ-21, READ-23.
@@ -1492,9 +1525,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         match self.definitions.meanings.get(name) {
             Some(&meaning) => self.meant(node, meaning, &[], context),
             None if module::is_prefixed(name) => self.apart(node, &[], context),
-            // REC-16 for the cases of the library, too, and for its `Body`.
-            None if civil::weekday(name).is_some()
-                || name == BODY
+            // REC-16 for the cases that are built in, too, and for the records `Error` and `Body`.
+            None if ["Error", BODY].contains(&name)
+                || civil::weekday(name).is_some()
                 || Generic::of(name).is_some_and(|of| of.case().is_some()) =>
             {
                 self.out.roles[node] = Role::BareBuilder;
@@ -1600,7 +1633,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 open: None,
                 places: Vec::new(),
                 under_unknown: Vec::new(),
+                missed_there: Vec::new(),
                 functions: Vec::new(),
+                captures: HashMap::new(),
                 functions_of_nobody: Vec::new(),
                 defined: Vec::new(),
                 no_cases: HashSet::new(),
@@ -1632,11 +1667,15 @@ impl<'t, 'a> Walk<'t, 'a> {
                 in_written_bodies: Vec::new(),
                 scales: HashMap::new(),
                 resizes: HashMap::new(),
+                blanks: BTreeSet::new(),
+                unfinished: HashSet::new(),
                 miswritten: HashSet::new(),
                 unbound: HashSet::new(),
                 types: Vec::new(),
                 option: 0,
+                result: 0,
                 weekday: 0,
+                error: 0,
                 equalities: Vec::new(),
                 binds_values: false,
                 versions: false,
@@ -1713,6 +1752,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         identity::add(tree, modules, &mut out);
         messages::add(tree, &mut out);
         out.eager = eager::eager(tree, &out);
+        out.captures = function::captures(&out);
         for binding in out.bindings.iter().filter(|binding| binding.looked) {
             out.cell_names[binding.expression] = Some(binding.name);
         }

@@ -8,7 +8,6 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::slice;
 
 use super::Walk;
 use super::collections::{aggregate, aggregate_of_vectors};
@@ -17,7 +16,7 @@ use crate::check::NON_FINITE;
 use crate::collection::Operation;
 use crate::column::{Column, Data, Mask, Raster};
 use crate::half::in_format;
-use crate::library::Vector;
+use crate::library::{Generic, Vector};
 use crate::reading::{Edge, Filter, Reading, between, mixed, texel, under};
 use crate::row::{InRows, Row};
 use crate::scope::{Declared, Defined, Dimensions, Parts};
@@ -336,10 +335,17 @@ pub(super) fn on_the_gpu(value: Value, of: &Declared, types: &[Defined]) -> Valu
             let values = values.into_iter();
             Value::List(values.map(|value| on_the_gpu(value, of, types)).collect())
         }
-        (Value::Case { name, payload }, Declared::Option(of)) => Value::Case {
-            name,
-            payload: all(payload, slice::from_ref(&**of)),
-        },
+        (Value::Case { name, payload }, of @ (Declared::Option(_) | Declared::Result(_))) => {
+            let case = Generic::of(&name).and_then(Generic::case);
+            let held = case.and_then(|(_, case)| of.held_in(case));
+            Value::Case {
+                payload: all(
+                    payload,
+                    held.expect("the checker gives it one of its cases"),
+                ),
+                name,
+            }
+        }
         (Value::Pair(parts), Declared::Pair(of)) => {
             let [first, second] = *parts;
             let parts = [(first, &of[0]), (second, &of[1])];

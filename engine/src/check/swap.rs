@@ -4,11 +4,15 @@ use std::collections::{HashMap, HashSet};
 
 use super::Checker;
 use super::types::{Name, Type};
-use crate::scope::{Declared, Kinds, Role, Scoped};
+use crate::port::Owner;
+use crate::scope::{Declared, Kinds, Role, Scoped, Target};
 
 /// How deep and how large a type may be that the engine writes; a swap stops at a cell of another.
 const DEEPEST: usize = 16;
 const LARGEST: usize = 256;
+/// What stands for a type that nothing fixes, and for one that the checker took as unknown.
+const UNKNOWN: &str = "?";
+const ANYTHING: &str = "Any";
 
 /// A type written out: two versions of a program share no numbers of definitions and variables.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -62,6 +66,11 @@ impl LiesThere {
 }
 
 impl Written {
+    /// Whether a hole leaves all of the type open.
+    pub(crate) fn is_unknown(&self) -> bool {
+        self.text == UNKNOWN || self.text == ANYTHING
+    }
+
     fn add(&mut self, word: &str) {
         if !self.text.is_empty() && !self.text.ends_with('(') && word != ")" {
             self.text.push(' ');
@@ -102,6 +111,7 @@ impl Written {
             }
             Declared::List(_)
             | Declared::Option(_)
+            | Declared::Result(_)
             | Declared::Pair(_)
             | Declared::Map(_)
             | Declared::Raster(..)
@@ -138,8 +148,13 @@ impl Checker<'_, '_> {
     /// The type of each expression whose value a cell can hold or a name can have, or which gives an
     /// output its type, by its node; none where it holds what the engine carries in no cell.
     pub(super) fn held_types(&mut self) -> HashMap<usize, Written> {
-        let bindings = self.scoped.bindings.iter().zip(&self.own);
-        let names = bindings.filter_map(|(binding, own)| Some((binding.expression, (*own)?)));
+        // The start value alone says the type of a cell (PREV-07), and with it the `prev`.
+        let read = self.types_of_the_readers();
+        let bindings = self.scoped.bindings.iter().zip(&self.own).enumerate();
+        let names = bindings.filter_map(|(k, (binding, own))| {
+            let of = read.get(&k).copied().or(*own);
+            Some((binding.expression, of?))
+        });
         let roles = self.scoped.roles.iter().enumerate();
         let unnamed = roles.filter(|(_, role)| {
             matches!(role, Role::Prev { .. } | Role::EveryWhen { .. }) || role.cells() > 0
@@ -167,15 +182,21 @@ impl Checker<'_, '_> {
                 false => (node, of),
             }
         });
+        // Where a hole leaves the type of an output open, the start value of a reader says it (SWAP-11).
+        let starts = self.starts_at_the_ports();
         // The events that wait in a `states` (STATES-13).
         let waiting = self.scoped.roles.iter().filter_map(|role| match role {
             Role::States { events, .. } => *events,
             _ => None,
         });
         let waiting = waiting.map(|node| (node, self.typ(node)));
-        let types: Vec<(usize, Type)> = names.chain(others).chain(too).chain(waiting).collect();
-        let mut out = HashMap::new();
+        let others = others.chain(too).chain(waiting).chain(starts);
+        let types: Vec<(usize, Type)> = names.chain(others).collect();
+        let mut out = HashMap::<usize, Written>::new();
         for (node, of) in types {
+            if out.get(&node).is_some_and(|before| !before.is_open) {
+                continue;
+            }
             let mut written = Written::default();
             if self.write(of, 0, &mut written).is_some() || written.is_cut {
                 out.insert(node, written);
@@ -248,6 +269,35 @@ impl Checker<'_, '_> {
         of_all.filter(|_| is_a_pool)
     }
 
+    /// The type of the first `prev` that reads each name whole, by the binding of the name.
+    fn types_of_the_readers(&self) -> HashMap<usize, Type> {
+        let mut out = HashMap::new();
+        for (node, role) in self.scoped.roles.iter().enumerate() {
+            if let Role::Prev {
+                target: Target::Name(used),
+                ..
+            } = role
+            {
+                let used = &self.scoped.uses[*used];
+                if self.tree.fields(used.node).is_empty() {
+                    out.entry(used.binding).or_insert_with(|| self.typ(node));
+                }
+            }
+        }
+        out
+    }
+
+    /// The type of the start value of each reader of an output of `main`, by the node that gives the output its type.
+    fn starts_at_the_ports(&self) -> Vec<(usize, Type)> {
+        let outside = &self.scoped.outside;
+        let read = outside.reads.iter().filter_map(|read| {
+            let output = &outside.outputs[read.output?];
+            let is_of_main = output.owner == Owner::Main;
+            output.first.filter(|_| is_of_main).zip(read.init)
+        });
+        read.map(|(node, start)| (node, self.typ(start))).collect()
+    }
+
     fn write(&mut self, of: Type, deep: usize, out: &mut Written) -> Option<()> {
         if deep > DEEPEST || out.parts > LARGEST {
             out.is_cut = true;
@@ -255,17 +305,17 @@ impl Checker<'_, '_> {
         }
         if self.types.is_any(of) {
             out.is_open = true;
-            out.add("Any");
+            out.add(ANYTHING);
             return Some(());
         }
-        if self.types.name(of).is_none() {
+        let Some(name) = self.types.name(of) else {
             let elements = self.types.open_elements(of);
             if let Some(texel) = self.types.open_texel(of) {
                 return self.write(texel, deep + 1, out);
             }
             let Some(elements) = elements else {
                 out.is_open = true;
-                out.add("?");
+                out.add(UNKNOWN);
                 return Some(());
             };
             out.add("(");
@@ -273,8 +323,8 @@ impl Checker<'_, '_> {
             self.write(elements, deep + 1, out)?;
             out.add(")");
             return Some(());
-        }
-        let kind = match self.types.name(of)? {
+        };
+        let kind = match name {
             Name::Function => {
                 out.function = true;
                 "Fn"
@@ -282,6 +332,7 @@ impl Checker<'_, '_> {
             Name::List => "List",
             Name::Pool => "Pool",
             Name::Option => "Option",
+            Name::Result => "Result",
             Name::Pair => "Pair",
             Name::Map => "Map",
             Name::Retained => "Retained",

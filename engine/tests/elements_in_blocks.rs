@@ -87,6 +87,35 @@ fn elements_have_their_effects() {
     }
 }
 
+/// FAIL-02, FAIL-12: where a value from outside lacks, only the elements that need it lack theirs, and what they keep stays.
+#[test]
+fn elements_lack_what_they_need_from_outside() {
+    let mut outcomes = Vec::new();
+    for outside in [
+        "(if (= (mod n 3) 1) (raise \"x\") n)",
+        "(if (< n 4) _ n)",
+        "(if (> n 4) (raise \"x\") n)",
+        "(+ n _)",
+    ] {
+        for body in [
+            "(+ a x)",
+            "(if (= (mod x 2) 0) (+ a x) x)",
+            "(let [h (+ (prev h x) a)] h)",
+            "(let [h (+ (prev h x) (if (< x 20) a 1))] h)",
+            "(let [h (+ (prev h a) 1)] h)",
+            "(or-else (Some x) a)",
+        ] {
+            for gives in ["(sum xs)", "(last! xs)", "(at! xs 3)", "(count xs)"] {
+                let text = format!(
+                    "(let [n (+ (prev n 0) 1) a {outside} xs (for-each [x (range 60)] {body})] (try {gives} :else -1))"
+                );
+                outcomes.push(every_way(&text, 8));
+            }
+        }
+    }
+    most_give_values(outcomes);
+}
+
 /// SWAP-01: another version takes over the state that the blocks have written down, and the walk what they have.
 #[test]
 fn another_version_finds_the_state() {

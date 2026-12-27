@@ -492,7 +492,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 continue;
             }
             match part::of_head(case) {
-                lacking @ (part::DEVICES | part::FAILURE) => self.unstated_at(node, lacking),
+                lacking @ part::DEVICES => self.unstated_at(node, lacking),
                 _ => self.open_at(node, part::LIBRARY),
             }
         }

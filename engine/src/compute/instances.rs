@@ -24,9 +24,10 @@ use std::rc::Rc;
 use super::cells::{Element, Key};
 use super::collections::EXPRESSION;
 use super::function::Applied;
+use super::lacking::Lacks;
 use super::literal::literal;
 use super::{Task, Walk, either};
-use crate::column::{Column, Mask};
+use crate::column::{Column, Data, Mask};
 use crate::part::FAULT;
 use crate::read::Item;
 use crate::scope::{Declared, Role};
@@ -61,9 +62,6 @@ pub(super) const INSTANCES: &str = "more instances than the engine counts";
 /// How many calls of recursive operators may lie in one another (PURE-59).
 const MOST_DEEP: usize = 1000;
 
-/// The reason to stop at more.
-const DEPTH: &str = "depth";
-
 /// One instance in one tick.
 pub(super) struct Frame {
     /// How many calls of recursive operators lead to it (PURE-31).
@@ -89,6 +87,8 @@ pub(super) struct Frame {
     outward: usize,
     /// A column for each node of its code that has been computed.
     columns: Vec<Option<Rc<Column>>>,
+    /// For a node that is computed and has no value in some lanes, why (FAIL-01).
+    lacks: Notes<Lacks>,
     /// For each call of a `defop` in it and each `for-each` that has begun, the instance it computes in.
     called: Notes<usize>,
     /// The lanes in which a node of it has done what it does once its condition or arguments are computed.
@@ -165,6 +165,7 @@ impl Frame {
             around: None,
             outward: 0,
             columns: Vec::new(),
+            lacks: Notes::default(),
             called: Notes::default(),
             begun: Notes::default(),
             elements: 0,
@@ -181,6 +182,7 @@ impl Frame {
     fn becomes(&mut self, frame: Frame, nodes: usize) {
         *self = Frame {
             columns: std::mem::take(&mut self.columns),
+            lacks: std::mem::take(&mut self.lacks),
             called: std::mem::take(&mut self.called),
             begun: std::mem::take(&mut self.begun),
             ..frame
@@ -195,6 +197,7 @@ impl Frame {
     /// Nothing is left of it but its memory.
     fn empty(&mut self) {
         self.columns.clear();
+        self.lacks.0.clear();
         self.called.0.clear();
         self.begun.0.clear();
         self.for_ids.clear();
@@ -223,6 +226,11 @@ impl Frame {
             None => lanes,
         };
         self.begun.insert(node, lanes);
+    }
+
+    /// The node begins anew.
+    pub(super) fn begins_anew(&mut self, node: usize) {
+        self.begun.remove(node);
     }
 
     /// Now it computes a step of this `sequence`, the one with this number in the tick.
@@ -306,6 +314,9 @@ impl Frame {
         for column in self.columns.iter_mut().flatten() {
             Rc::make_mut(column).grow(lanes);
         }
+        for (_, lacks) in &mut self.lacks.0 {
+            lacks.resize(lanes, None);
+        }
         for (_, begun) in &mut self.begun.0 {
             let new = vec![false; lanes - begun.len()];
             *begun = begun.iter().copied().chain(new).collect();
@@ -334,6 +345,31 @@ impl Frame {
     /// A node that has not been computed takes the column of another one.
     pub(super) fn share(&mut self, node: usize, column: Rc<Column>) {
         self.columns[node - self.base] = Some(column);
+    }
+
+    /// Why this node has no value, in each lane in which it is computed and has none.
+    pub(super) fn lacks(&self, node: usize) -> Option<&Lacks> {
+        self.lacks.get(node)
+    }
+
+    /// Whether it lies in a call of a recursive operator.
+    pub(super) fn is_in_a_recursion(&self) -> bool {
+        self.deep > 0
+    }
+
+    /// Whether it is the instance of a call that fails, as it is one more than may lie in one another (PURE-59).
+    pub(super) fn is_too_deep(&self) -> bool {
+        self.deep > MOST_DEEP
+    }
+
+    /// The node has no value in the lanes for which this says why.
+    pub(super) fn has_no_value(&mut self, node: usize, why: Lacks) {
+        let mut lacks = self.lacks.remove(node).unwrap_or_default();
+        lacks.resize(why.len(), None);
+        for (lack, why) in lacks.iter_mut().zip(why) {
+            *lack = why.or(lack.take());
+        }
+        self.lacks.insert(node, lacks);
     }
 
     /// What more lanes of a call see around them.
@@ -565,10 +601,14 @@ impl<'t> Walk<'t, '_, '_> {
     pub(super) fn given(&self, instance: usize, args: &[usize], active: &Mask) -> Vec<Rc<Column>> {
         let given = args.iter().map(|&arg| match self.default(arg, active) {
             Some(default) => default.into(),
-            None => {
-                let column = self.frames[&instance].shared(arg);
-                Column::in_lanes(column.expect("computed before"), active)
-            }
+            None => match self.frames[&instance].shared(arg) {
+                Some(column) => Column::in_lanes(column, active),
+                // That of a parameter `_` needs no value.
+                None => {
+                    let nothing = Data::Unit(vec![(); active.len()]);
+                    Column::new(nothing, Rc::clone(active)).into()
+                }
+            },
         });
         given.collect()
     }
@@ -607,8 +647,8 @@ impl<'t> Walk<'t, '_, '_> {
         let applied = self.applied.get(&at).into_iter().flatten();
         let called = self.called(at).into_iter();
         for callee in called.chain(applied.map(|part| part.callee)) {
-            let frame = self.frames.get_mut(&callee);
-            frame.expect("it has begun").on_the_gpu = true;
+            let frame = self.frames.get_mut(&callee).expect("it has begun");
+            frame.on_the_gpu = true;
         }
     }
 
@@ -621,9 +661,13 @@ impl<'t> Walk<'t, '_, '_> {
     /// Gives an instance the values of its parameters.
     pub(super) fn give(&mut self, callee: usize, given: Vec<impl Into<Rc<Column>>>) {
         let params = self.params(self.frames[&callee].base);
-        let frame = self.frames.get_mut(&callee).expect("it computes");
-        for (column, &param) in given.into_iter().zip(&*params) {
+        for (column, &param) in given.into_iter().zip(params.iter()) {
+            // Nobody reads that of a `_`.
+            if self.lacks_any && !self.is_named(param) {
+                continue;
+            }
             let column: Rc<Column> = column.into();
+            let frame = self.frames.get_mut(&callee).expect("it computes");
             // The cell of a parameter belongs to the instance and runs with it (DEFOP-03), that of
             // a binder of a `for-each` to the element (EACH-13).
             if let Some(name) = self.scoped.cell_of(param).filter(|_| !frame.stateless) {
@@ -676,6 +720,7 @@ impl<'t> Walk<'t, '_, '_> {
             clear(&mut self.generated, instance);
             clear(&mut self.runs, instance);
             clear(&mut self.shares, instance);
+            clear(&mut self.lost, instance);
             clear(&mut self.served, instance);
             clear(&mut self.entering, instance);
             clear(&mut self.since, instance);
@@ -766,12 +811,12 @@ impl<'t> Walk<'t, '_, '_> {
         // A function lies in the calls around the place where it stands, not where it is called
         // (FN-03, PURE-31).
         let frame = &self.frames[&of.around.as_ref().map_or(at.0, |(around, _)| *around)];
-        let called = matches!(scoped.roles[base], Role::Defop(_));
         let counts = self.is_recursive(base);
         let deep = frame.deep + usize::from(counts);
         if counts && self.takes_other_types(at.0, base, &of.types) {
             return Err(FAULT);
         }
+        let on_the_gpu = self.is_on_the_gpu(at);
         let stateless = frame.stateless || of.stateless;
         let outward = of.around.as_ref().map_or(0, |_| frame.outward + 1);
         let nodes = scoped.ends[base] - base;
@@ -780,8 +825,11 @@ impl<'t> Walk<'t, '_, '_> {
         if self.frames.len() >= MOST_INSTANCES || self.places > MOST_PLACES {
             return Err(INSTANCES);
         }
-        if called && deep > MOST_DEEP {
-            return Err(DEPTH);
+        if deep > MOST_DEEP {
+            if self.typed.counted.is_unsaid() {
+                return Err(FAULT);
+            }
+            self.reaches_the_limit = true;
         }
         let callee = if stateless {
             self.stateless += 1;
@@ -795,7 +843,7 @@ impl<'t> Walk<'t, '_, '_> {
             made_for: self.opens.now(),
             lanes,
             stateless,
-            on_the_gpu: self.is_on_the_gpu(at),
+            on_the_gpu,
             types: of.types,
             around: of.around,
             outward,
@@ -812,7 +860,7 @@ impl<'t> Walk<'t, '_, '_> {
     /// Whether the operator at this node may call itself, also through others (PURE-31).
     pub(super) fn is_recursive(&self, base: usize) -> bool {
         match self.scoped.roles[base] {
-            Role::Defop(defop) => self.scoped.defops[defop].is_counted,
+            Role::Defop(defop) => self.typed.counted.holds(defop),
             _ => false,
         }
     }
