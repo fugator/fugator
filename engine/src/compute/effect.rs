@@ -13,14 +13,17 @@ use super::Walk;
 use super::cells::Key;
 use super::collections::Loop;
 use super::each::Each;
+use super::instances::TOP;
 use super::reading::on_the_gpu;
+use super::taken::sent;
 use crate::check::LARGE_TYPES;
 use crate::column::{Column, Data, Mask};
 use crate::device::Shows;
 use crate::effect::{Goal, target_of};
+use crate::finite::is_finite;
 use crate::part::FAULT;
 use crate::port::{MANY_LETTERS, MOST_IN_LETTERS};
-use crate::{Effect, Step};
+use crate::{Effect, Step, Value};
 
 /// Where an effect of a tick comes from: each call, `for-each` and `sequence` around its `send` with its
 /// end, its node and the number of the element or of the step, and so the `send`.
@@ -40,6 +43,8 @@ enum Outside<'e> {
 pub(super) struct Act {
     place: Place,
     goal: Goal,
+    /// The node whose value it is.
+    node: usize,
     effect: Effect,
 }
 
@@ -49,13 +54,63 @@ impl Act {
         self.place.starts_with(around)
     }
 }
-/// The effects of a tick, in their order.
-pub(super) fn in_order(mut acts: Vec<Act>) -> Vec<(Goal, Effect)> {
-    acts.sort_by(|a, b| a.place.cmp(&b.place));
-    acts.into_iter().map(|act| (act.goal, act.effect)).collect()
-}
-
 impl Walk<'_, '_, '_> {
+    /// The effects of the tick, in their order. An output takes of a value that is not finite what a cell with a guard
+    /// would (PORT-53, PORT-54); an event with such a number is not sent (PORT-55), and a `Save` of one does not happen
+    /// (STORE-32).
+    pub(super) fn leaving(&mut self) -> Result<Vec<(Goal, Effect)>, &'static str> {
+        let mut acts = std::mem::take(&mut self.acts);
+        acts.sort_by(|a, b| a.place.cmp(&b.place));
+        let mut out: Vec<(Goal, Effect)> = Vec::with_capacity(acts.len());
+        for act in acts {
+            let Act {
+                goal,
+                node,
+                mut effect,
+                ..
+            } = act;
+            if !is_finite(&effect.value) {
+                match goal {
+                    Goal::Main(output) | Goal::Own(output) => {
+                        if self.scoped.outside.outputs[output].events {
+                            continue;
+                        }
+                        let before = out.iter().rev().find(|(to, _)| *to == goal);
+                        let before = before.map(|(_, effect)| &effect.value);
+                        match self.sent_to(output, &effect.value, before)? {
+                            Some(value) => effect.value = self.as_it_lies(node, value)?,
+                            None => continue,
+                        }
+                    }
+                    Goal::Stored(_) => continue,
+                    Goal::Shown(_) | Goal::Told(_) | Goal::None => {}
+                }
+            }
+            out.push((goal, effect));
+        }
+        Ok(out)
+    }
+
+    /// What goes out where this is sent to this output, which has sent the other value before in this tick.
+    fn sent_to(
+        &mut self,
+        output: usize,
+        value: &Value,
+        before: Option<&Value>,
+    ) -> Result<Option<Value>, &'static str> {
+        let start = match self.scoped.outside.outputs[output].init {
+            Some(init) => {
+                self.walk(&[init])?;
+                let start = self.column((TOP, init));
+                start.map(|start| start.bring()).transpose()?;
+                start.map(|start| start.data.clone())
+            }
+            None => None,
+        };
+        let last = before.or_else(|| self.turn.post.went(output));
+        Ok(sent(value, last, start.as_ref(), &self.scoped.types))
+    }
+
     /// The place of the effect of this node in each lane.
     pub(super) fn places(&self, (instance, id): Key, lanes: usize) -> Vec<Place> {
         let step = |node: usize, element: usize| (self.scoped.ends[node], Reverse(node), element);
@@ -176,10 +231,6 @@ impl Walk<'_, '_, '_> {
         active: Mask,
     ) -> Result<Column, &'static str> {
         let (instance, id) = at;
-        let from_the_gpu = match self.typed.on_the_gpu.get(&value) {
-            Some(of) => Some(of.as_ref().ok_or(LARGE_TYPES)?),
-            None => None,
-        };
         self.turn.carries(goal)?;
         let given = self.computed((instance, value));
         // A picture that stays where it is given is no message, and all who hold it share its texels.
@@ -189,29 +240,36 @@ impl Walk<'_, '_, '_> {
         if self.sent > MOST_IN_LETTERS {
             return Err(MANY_LETTERS);
         }
-        let value = self.computed((instance, value));
-        self.can_be_written(&value.data, &active)?;
-        value.data.bring_in(&active)?;
-        let sent = |lane: usize| match from_the_gpu {
-            Some(of) => on_the_gpu(value.value(lane), of, &self.scoped.types),
-            None => value.value(lane),
-        };
+        let given = self.computed((instance, value));
+        self.can_be_written(&given.data, &active)?;
+        given.data.bring_in(&active)?;
         let target = target_of(self.tree, id).unwrap_or_default();
         let sinks = &self.scoped.outside.sinks;
         let is_shown = matches!(goal, Goal::Shown(sink) if sinks[sink].shows == Shows::Picture);
         let places = self.places(at, active.len()).into_iter().enumerate();
         let acts = places.filter(|&(lane, _)| active[lane]);
-        let acts = acts.map(|(lane, place)| Act {
-            place,
-            goal,
-            effect: Effect {
-                target: target.to_string(),
-                value: sent(lane),
-                is_shown,
-            },
+        let acts = acts.map(|(lane, place)| {
+            Ok(Act {
+                place,
+                goal,
+                node: value,
+                effect: Effect {
+                    target: target.to_string(),
+                    value: self.as_it_lies(value, given.value(lane))?,
+                    is_shown,
+                },
+            })
         });
-        let acts: Vec<Act> = acts.collect();
+        let acts: Vec<Act> = acts.collect::<Result<_, &'static str>>()?;
         self.acts.extend(acts);
         Ok(self.compute_nothing(active))
+    }
+
+    /// The value of this node with what lies on the GPU as that.
+    fn as_it_lies(&self, node: usize, value: Value) -> Result<Value, &'static str> {
+        Ok(match self.typed.on_the_gpu.get(&node) {
+            Some(of) => on_the_gpu(value, of.as_ref().ok_or(LARGE_TYPES)?, &self.scoped.types),
+            None => value,
+        })
     }
 }

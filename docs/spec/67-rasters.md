@@ -368,7 +368,14 @@ def in_gpu_body(run):
     return replace(run, on_gpu=True)
 
 
-ON_GPU[0] = lambda value: value.texels[0] if isinstance(value, Raster) and not value.size else value      # GPU-79
+def as_texel(value):
+    """A value as a GPU body takes it: one of the GPU as its texel, as a part of a pair too (GPU-79)."""
+    if isinstance(value, PairValue):
+        return PairValue(as_texel(value.first), as_texel(value.second))
+    return value.texels[0] if isinstance(value, Raster) and not value.size else value
+
+
+ON_GPU[0] = as_texel
 
 
 def by_parts(compute, *texels):

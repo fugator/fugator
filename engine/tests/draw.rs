@@ -203,6 +203,32 @@ fn strokes_with_the_same_id_are_one() {
     assert!(denser > 0);
 }
 
+/// FAIL-02, FAIL-19: where a slot has no value for an element, a drawing has none, and the first element that is drawn says
+/// why: what is drawn behind it changes nothing.
+#[test]
+fn the_first_element_without_a_value_says_why_a_drawing_has_none() {
+    let why = |orte: &str, slots: &str| {
+        drawn(&format!(
+            "(match (catch (draw-strokes {orte} :id (fn [k] (= k.rang 2)) :color (fn [k] (rgb 1.0 1.0 1.0)) {slots}
+                      :curve (fn [k] (curve [(vec2 -1.0 -1.0) k.ort (vec2 1.0 0.0) (vec2 1.0 1.0)]))))
+               ((Ok bild) \"es gibt ein Bild\") ((Err f) f.text))"
+        ))
+    };
+    let width = ":width (fn [k] (if (= k.rang 2) (raise \"breit\") 0.5))";
+    let pose = ":pose (fn [k] (if (= k.rang 1) (raise \"gelegt\") (pose :pos (vec3 0.0 0.0 0.0))))";
+    let both = format!("{width} {pose}");
+    let all = why("orte", &both);
+    // The one with the rang 2 is the first of its group, and in the other order it comes behind both others.
+    assert_eq!(all, why("[(at! orte 0)]", &both));
+    let last = format!("{both} :order (fn [k] k.rang)");
+    assert_eq!(why("orte", &last), why("[(at! orte 1)]", &both));
+    assert_ne!(all, why("orte", &last));
+    // Where the one that has a value comes first, the other one of its group is drawn with it (DRAW-58).
+    let first = format!("{both} :order (fn [k] (- 0 k.rang))");
+    assert_eq!(why("orte", &first), why("orte", &last));
+    assert_ne!(why("orte", &first), why("[(at! orte 2)]", &both));
+}
+
 /// DRAW-91: a field of the target that the value of `:fragment` does not have stays as it is, whatever comes
 /// into the other ones.
 #[test]

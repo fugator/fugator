@@ -58,11 +58,11 @@ jobs:
           echo "Pull request head $(git rev-parse --short HEAD), $BASE now $(git rev-parse --short "origin/$BASE")"
           git -c user.name=engine -c user.email=engine@localhost merge --no-edit "origin/$BASE" ||
             { echo "::error::This branch conflicts with $BASE. Merge $BASE into it."; exit 1; }
-      - name: A GPU and a screen made of software, and ALSA to build with
+      - name: A GPU and a screen made of software, and ALSA and libclang to build with
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq mesa-vulkan-drivers xvfb libxkbcommon-x11-0 fonts-dejavu-core libasound2-dev
+          sudo apt-get install -y -qq mesa-vulkan-drivers xvfb libxkbcommon-x11-0 fonts-dejavu-core libasound2-dev libclang-dev
       - name: Install the Rust of engine/rust-toolchain.toml
         run: |
           rustup toolchain install

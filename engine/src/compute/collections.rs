@@ -19,13 +19,13 @@ use super::sequence::Running;
 use super::states::Turning;
 use super::{Task, Walk, port};
 use crate::arithmetic;
-use crate::check::NON_FINITE;
 use crate::collection::{Operation, PoolKind};
 use crate::column::{
-    Column, Data, Function, Lists, Mask, Piece, Place, Pools, one_after_the_other,
+    Column, Data, Function, Lists, Mask, Of, Piece, Place, Pools, one_after_the_other,
 };
 use crate::effect::SIGNATURES;
 use crate::library::Vector;
+use crate::part::HOLES;
 use crate::port::Position;
 use crate::row::Row;
 
@@ -778,7 +778,6 @@ impl Walk<'_, '_, '_> {
             }
             _ => {
                 let lists = self.elements_in(first);
-                let float = self.typed.floats[id];
                 let is_over_nothing = |lane: usize| active[lane] && lists.length(lane) == 0;
                 if self.typed.sums_of_anything.contains(&id)
                     && (0..active.len()).any(is_over_nothing)
@@ -789,12 +788,7 @@ impl Walk<'_, '_, '_> {
                     let on = (0..active.len()).filter(|&lane| active[lane]);
                     self.more_steps(on.map(|lane| lists.length(lane)).sum())?;
                 }
-                let data = match self.typed.vectors.get(&id) {
-                    Some(&vector) => {
-                        aggregate_of_vectors(of, (&lists.spans, &lists.of), &active, vector)?
-                    }
-                    None => aggregate(of, (&lists.spans, &lists.of), &active, float),
-                };
+                let data = self.aggregate(id, of, (&lists.spans, &lists.of), &active)?;
                 match option {
                     None => Column::new(data, active),
                     // The value of `:else` where the collection is empty (COLL-49).
@@ -980,31 +974,56 @@ pub(super) fn begun(pools: &Pools, start: &Pools, active: &[bool]) -> Pools {
     pools_of(lengths, places, values, pools.kinds.clone())
 }
 
+impl Walk<'_, '_, '_> {
+    /// An aggregate over the list of each lane, as [`aggregate`] and [`aggregate_of_vectors`] give it.
+    pub(super) fn aggregate(
+        &self,
+        id: usize,
+        of: Operation,
+        over: (&[(usize, usize)], &Data),
+        active: &[bool],
+    ) -> Result<Data, &'static str> {
+        let mut float = self.typed.floats[id];
+        let mut vector = self.typed.vectors.get(&id).copied();
+        if self.typed.open_aggregates.contains(&id) {
+            match over.1.here() {
+                Data::Float(_) => float = true,
+                Data::Record(of) if of.names().of == Of::Vector => {
+                    vector = Vector::named(&of.names().name);
+                }
+                Data::Int(_) => {}
+                _ => return Err(HOLES),
+            }
+        }
+        Ok(match vector {
+            Some(vector) => aggregate_of_vectors(of, over, active, vector),
+            None => aggregate(of, over, active, float),
+        })
+    }
+}
+
 /// `sum` or `mean` over vectors: for each component by itself (COLL-71), over an empty list 0 in each
 /// (COLL-72).
-pub(super) fn aggregate_of_vectors(
+fn aggregate_of_vectors(
     of: Operation,
     (spans, elements): (&[(usize, usize)], &Data),
     active: &[bool],
     vector: Vector,
-) -> Result<Data, &'static str> {
+) -> Data {
     let components = (0..vector.count).map(|k| {
         let elements = match elements {
             Data::Record(_) => &elements.fields()[k],
             nothing => nothing,
         };
-        let sums = aggregate(of, (spans, elements), active, !vector.of_int);
-        let column = Column::new(sums, active.to_vec());
-        column.is_finite().then_some(column.data).ok_or(NON_FINITE)
+        aggregate(of, (spans, elements), active, !vector.of_int)
     });
-    let components = components.collect::<Result<_, _>>()?;
-    Ok(Data::record(&vector.names(), components, active.len()))
+    Data::record(&vector.names(), components.collect(), active.len())
 }
 
 /// An aggregate over the list of each lane, which lies there among these elements (COLL-46). Over an
 /// empty list `sum` and `count` give 0, `any` false and `all` true (COLL-50); what the others give there
 /// has no meaning.
-pub(super) fn aggregate(
+fn aggregate(
     of: Operation,
     (spans, elements): (&[(usize, usize)], &Data),
     active: &[bool],
@@ -1040,13 +1059,15 @@ pub(super) fn aggregate(
         ),
         Operation::Any => Data::Bool(lanes.map(|lane| bools(lane).contains(&true)).collect()),
         Operation::All => Data::Bool(lanes.map(|lane| !bools(lane).contains(&false)).collect()),
-        // The first of those that are equal.
+        // The first of those that are equal, and not NaN beside a number (COLL-77).
         Operation::MinOf if float => {
-            let least = |lane| tree(floats(lane), |a, b| if b < a { b } else { a });
+            let less = |a: f32, b: f32| if b < a || a.is_nan() { b } else { a };
+            let least = |lane| tree(floats(lane), less);
             Data::Float(lanes.map(|lane| least(lane).unwrap_or(0.0)).collect())
         }
         Operation::MaxOf if float => {
-            let most = |lane| tree(floats(lane), |a, b| if b > a { b } else { a });
+            let more = |a: f32, b: f32| if b > a || a.is_nan() { b } else { a };
+            let most = |lane| tree(floats(lane), more);
             Data::Float(lanes.map(|lane| most(lane).unwrap_or(0.0)).collect())
         }
         Operation::MinOf => {

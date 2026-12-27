@@ -1,0 +1,211 @@
+//! What a hand does at the ends of the wires, as a change of the text that the graph was made from
+//! (`edit`).
+//!
+//! A pin at the upper edge of a region is two ends at once: from outside a wire ends there, and inside
+//! one begins. So one says only between which two pins a wire is drawn, and which of them it comes from
+//! follows from where they lie: a value is seen in the region where it is computed and in those within
+//! it, and nowhere else.
+
+use std::ops::Range;
+
+use super::{End, Entry, Graph, Kind};
+use crate::edit::{Change, Gesture, Input, Place, Refusal, change_at, module_at};
+use crate::read;
+
+impl Graph {
+    /// The two ends in the order in which a value goes through a wire between them; none where none can
+    /// lie there. The input behind the last one of a node is the one that it gets where it takes more.
+    pub fn wired(&self, a: End, b: End) -> Option<(End, End)> {
+        let far = |(from, to): (End, End)| {
+            let (source, goal) = (self.source(from)?, self.goal(to)?);
+            // A hole that is a node is its own input.
+            let is_itself =
+                source == goal && matches!(to, End::Input(node, _) if from == End::Output(node));
+            if is_itself {
+                return None;
+            }
+            self.within(self.begins_in(from)?, self.ends_in(to)?)
+        };
+        let ways = [(a, b), (b, a)].into_iter().filter(|_| a != b);
+        let ways = ways.filter_map(|way| Some((far(way)?, way)));
+        ways.min_by_key(|(far, _)| *far).map(|(_, way)| way)
+    }
+
+    /// Whether a wire could begin or end at an end.
+    pub fn takes_a_wire(&self, end: End) -> bool {
+        self.begins(end) || self.goal(end).is_some()
+    }
+
+    /// Whether a wire could begin at an end.
+    pub(super) fn begins(&self, end: End) -> bool {
+        self.source(end).is_some()
+    }
+
+    /// The input of a node at which a wire goes in that one lets go of over it: the first that is
+    /// open, or one more where the node takes that.
+    pub fn open_input(&self, node: usize) -> Option<End> {
+        let of = &self.nodes[node];
+        let open = of.inputs.iter().position(|input| input.of == Entry::Hole);
+        let input = open.or(of.takes_more.then_some(of.inputs.len()))?;
+        Some(End::Input(node, input))
+    }
+
+    /// The wire that one takes off at an end.
+    pub fn wire_into(&self, to: End) -> Option<usize> {
+        self.goal(to)?;
+        self.wires.iter().position(|wire| wire.to == to)
+    }
+
+    /// Draws a wire in the text that the graph was made from.
+    pub fn connect(&self, text: &str, from: End, to: End) -> Result<Change, Refusal> {
+        let at = self.source(from).ok_or(Refusal::Place)?;
+        written(text, &at, |module| {
+            let (from, to) = (module.place(&at)?, self.input(module, to)?);
+            Ok(Gesture::Connect { from, to })
+        })
+    }
+
+    /// Takes the wire off one end and draws it to another one.
+    pub fn move_wire(&self, text: &str, at: End, to: End) -> Result<Change, Refusal> {
+        let at = self.goal(at).ok_or(Refusal::Place)?;
+        written(text, &at, |module| {
+            let (at, to) = (module.place(&at)?, self.input(module, to)?);
+            Ok(Gesture::Move { at, to })
+        })
+    }
+
+    /// Takes the wire off an end, where a hole stays.
+    pub fn disconnect(&self, text: &str, at: End) -> Result<Change, Refusal> {
+        let at = self.goal(at).ok_or(Refusal::Place)?;
+        written(text, &at, |module| {
+            let at = module.place(&at)?;
+            Ok(Gesture::Disconnect { at })
+        })
+    }
+
+    /// The bytes of what gives the value that a wire from this end carries: a node, or the name that a
+    /// region binds.
+    fn source(&self, mut end: End) -> Option<Range<usize>> {
+        loop {
+            let (node, k) = match end {
+                End::Output(node) => {
+                    let of = &self.nodes[node];
+                    // What a branch gives its form gives, and what stands on the sheet gives nothing.
+                    let is_one = of.gives && of.parent.is_some() && of.kind != Kind::Branch;
+                    return is_one.then(|| of.range.clone());
+                }
+                End::Input(node, k) => (node, k),
+            };
+            let input = self.nodes[node].inputs.get(k)?;
+            match input.of {
+                Entry::Named => return input.binds.clone(),
+                // What comes in through the edge has its beginning outside.
+                Entry::Through => end = self.wires.iter().find(|wire| wire.to == end)?.from,
+                Entry::Value | Entry::Wire | Entry::Hole => return None,
+            }
+        }
+    }
+
+    /// Where a wire to this end goes in.
+    fn goal(&self, end: End) -> Option<Range<usize>> {
+        let (node, k) = match end {
+            End::Output(node) => return self.nodes[node].result.clone(),
+            End::Input(node, k) => (node, k),
+        };
+        let of = &self.nodes[node];
+        let Some(input) = of.inputs.get(k) else {
+            return (of.takes_more && k == of.inputs.len()).then(|| of.range.clone());
+        };
+        let is_one = match input.of {
+            Entry::Value | Entry::Wire | Entry::Hole => !input.fixed,
+            // A `for-each` takes a collection where it names an element; what a parameter is its calls say.
+            Entry::Named => of.kind == Kind::Form && input.binds.as_ref() != Some(&input.range),
+            Entry::Through => false,
+        };
+        is_one.then(|| input.last.clone())
+    }
+
+    /// The input at an end, as a gesture names it.
+    fn input(&self, module: &Module, to: End) -> Result<Input, Refusal> {
+        let range = self.goal(to).ok_or(Refusal::Place)?;
+        let (node, place) = (module.node(&range)?, module.place(&range)?);
+        Ok(match to {
+            End::Input(of, k) if k == self.nodes[of].inputs.len() => Input::Extra {
+                node: place,
+                number: module.tree.children(node).len(),
+            },
+            _ => Input::At(place),
+        })
+    }
+
+    /// The region in which a value from this end is seen.
+    fn begins_in(&self, end: End) -> Option<usize> {
+        match end {
+            End::Input(node, _) => Some(node),
+            End::Output(node) => self.nodes[node].parent,
+        }
+    }
+
+    /// The region in which a wire to this end lies.
+    fn ends_in(&self, end: End) -> Option<usize> {
+        match end {
+            End::Input(node, _) => self.nodes[node].parent,
+            End::Output(node) => Some(node),
+        }
+    }
+
+    /// How many edges lie between a region and one within it; none where that is not within it.
+    fn within(&self, region: usize, mut inner: usize) -> Option<usize> {
+        let mut far = 0;
+        while inner != region {
+            inner = self.nodes[inner].parent?;
+            far += 1;
+        }
+        Some(far)
+    }
+}
+
+/// Gives a node of a text the name that someone typed in the place of the one that the tool chose, which is
+/// bound there (ADR-0157 sentence 2).
+pub fn rename(text: &str, at: &Range<usize>, name: &str) -> Result<Change, Refusal> {
+    written(text, at, |module| {
+        let (node, name) = (module.place(at)?, name.to_string());
+        Ok(Gesture::Name { node, name })
+    })
+}
+
+/// A gesture in the module in which these bytes of a text stand.
+fn written(
+    text: &str,
+    at: &Range<usize>,
+    gesture: impl FnOnce(&Module) -> Result<Gesture, Refusal>,
+) -> Result<Change, Refusal> {
+    let range = module_at(text, at.start)?;
+    let tree = read::read(&text[range.clone()]).map_err(|_| Refusal::Unread)?;
+    let gesture = gesture(&Module { range, tree })?;
+    change_at(text, at.start, &gesture)
+}
+
+/// The module of a text in which a gesture is made.
+struct Module<'t> {
+    range: Range<usize>,
+    tree: read::Tree<'t>,
+}
+
+impl Module<'_> {
+    /// The node of the tree that stands at these bytes of the text.
+    fn node(&self, at: &Range<usize>) -> Result<usize, Refusal> {
+        let by = self.range.start;
+        let is_it = |of: &read::Node| {
+            let own = of.range();
+            own.start + by == at.start && own.end + by == at.end
+        };
+        let node = self.tree.nodes().iter().position(is_it);
+        // Between two modules no wire lies.
+        node.ok_or(Refusal::Place)
+    }
+
+    fn place(&self, at: &Range<usize>) -> Result<Place, Refusal> {
+        Ok(self.tree.place(self.node(at)?))
+    }
+}

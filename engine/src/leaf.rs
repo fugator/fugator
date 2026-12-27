@@ -59,6 +59,11 @@ pub(crate) fn string_of(text: &str) -> String {
     out
 }
 
+/// The same of a leaf that may be something else; none where it is no string.
+pub(crate) fn text_of(leaf: &str) -> Option<String> {
+    (kind(leaf) == Kind::String).then(|| string_of(leaf))
+}
+
 /// The kind of a leaf that the reader gave.
 pub fn kind(text: &str) -> Kind {
     let unsigned = text.strip_prefix('-').unwrap_or(text);
@@ -99,11 +104,6 @@ pub fn kind(text: &str) -> Kind {
     } else {
         Kind::Name
     }
-}
-
-/// Whether a number is one that no `Float` holds. One without a point is a `Float` only by its type (NUM-10).
-pub(crate) fn is_beyond_a_float(text: &str) -> bool {
-    text.contains('.') && !text.parse::<f32>().is_ok_and(f32::is_finite)
 }
 
 /// Whether a leaf is a value by itself, whatever stands around it: a number, a truth value, a string

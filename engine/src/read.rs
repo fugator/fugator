@@ -529,6 +529,101 @@ impl<'a> Tree<'a> {
         out
     }
 
+    /// The tree of these definitions with a declaration for each of these: the Control at this node, under this name and
+    /// with `(if true value default)` as its `:default`, so that the value has the type of the one it is for. Each
+    /// stands on a line of its own; its new nodes come back in their order. Every own sign in them must be among the
+    /// definitions.
+    pub(crate) fn with_starts<'b>(
+        &self,
+        definitions: &[usize],
+        controls: impl Iterator<Item = (usize, &'b str, usize)>,
+    ) -> (Tree<'b>, Vec<usize>)
+    where
+        'a: 'b,
+    {
+        let mut out: Tree<'b> = Tree {
+            misreads: self.misreads,
+            ..Tree::default()
+        };
+        for &top in definitions {
+            out.copy(self, top, &[], None);
+        }
+        let last = out.nodes.iter().map(|node| node.line).max().unwrap_or(0);
+        let mut added = Vec::new();
+        for (line, (control, name, value)) in (last + 1..).zip(controls) {
+            let bracket = Bracket::Round;
+            let call = || Item::Seq {
+                bracket,
+                children: Vec::new(),
+            };
+            let top = out.add(&[], line, 0, call());
+            added.push(top);
+            for word in ["Control", name] {
+                out.add(&[top], line, 0, Item::Leaf(word));
+            }
+            for (word, option) in self.pairs(&self.children(control)[2..]).unwrap_or_default() {
+                match word {
+                    ":default" => {
+                        out.add(&[top], line, 0, Item::Leaf(word));
+                        let either = out.add(&[top], line, 0, call());
+                        for word in ["if", "true"] {
+                            out.add(&[top, either], line, 0, Item::Leaf(word));
+                        }
+                        for part in [value, option] {
+                            out.copy(self, part, &[top, either], Some(line));
+                        }
+                    }
+                    ":range" => {
+                        out.add(&[top], line, 0, Item::Leaf(word));
+                        out.copy(self, option, &[top], Some(line));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        // The copies still name the definition of their sign as this tree does.
+        let (nodes, tops) = (&mut out.nodes, &out.tops);
+        for sign in nodes.iter_mut().filter_map(|node| node.sign.as_mut()) {
+            let definition = definitions.iter().position(|of| of == sign);
+            *sign = tops[definition.expect("a value brings along what it names")];
+        }
+        (out, added)
+    }
+
+    /// Adds a node of another tree with all that stands in it, on this line or each on its own.
+    fn copy(&mut self, from: &Tree<'a>, node: usize, open: &[usize], line: Option<u32>) {
+        let mut open = open.to_vec();
+        // The nodes still to copy, the next on top; none closes the bracket that is open.
+        let mut todo = vec![Some(node)];
+        while let Some(next) = todo.pop() {
+            let Some(id) = next else {
+                open.pop();
+                continue;
+            };
+            let old = &from.nodes[id];
+            let (item, children) = match &old.item {
+                Item::Leaf(text) => (Item::Leaf(text), None),
+                Item::Seq { bracket, children } => {
+                    let (bracket, none) = (*bracket, Vec::new());
+                    let item = Item::Seq {
+                        bracket,
+                        children: none,
+                    };
+                    (item, Some(children))
+                }
+            };
+            let new = self.add(&open, line.unwrap_or(old.line), old.from, item);
+            let new_node = &mut self.nodes[new];
+            (new_node.written, new_node.unseen) = (old.written, old.unseen);
+            (new_node.sign, new_node.is_a_later_case) = (old.sign, old.is_a_later_case);
+            if let Some(children) = children {
+                open.push(new);
+                todo.push(None);
+                todo.extend(children.iter().rev().copied().map(Some));
+            }
+        }
+    }
+
     fn entries(&self, node: usize, of: Bracket) -> Option<&[usize]> {
         match &self.nodes[node].item {
             Item::Seq { bracket, children } if *bracket == of => Some(children),
@@ -805,6 +900,39 @@ pub(crate) fn has_the_same_leaves(a: &str, b: &str) -> bool {
         Some(leaves.map(str::to_string).collect())
     };
     leaves(a) == leaves(b)
+}
+
+/// Where the comments of a text stand (READ-02).
+pub(crate) fn comments(text: &str, tree: &Tree<'_>) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let leaves = (0..tree.size()).filter(|&node| tree.leaf(node).is_some());
+    let mut leaves = leaves.map(|node| tree.nodes()[node].range()).peekable();
+    let mut at = 0;
+    while let Some(next) = text[at..].find([';', '"']).map(|k| at + k) {
+        while leaves.next_if(|leaf| leaf.end <= next).is_some() {}
+        if let Some(leaf) = leaves.peek().filter(|leaf| leaf.contains(&next)) {
+            at = leaf.end;
+            continue;
+        }
+        let end = text[next..].find('\n').map_or(text.len(), |k| next + k);
+        let end = next + text[next..end].trim_end_matches('\r').len();
+        out.push(next..end);
+        at = end;
+    }
+    out
+}
+
+/// A piece of a text in one line and without its comments, such as a node has it.
+pub fn in_a_line(text: &str) -> String {
+    let comments = read(text).map(|tree| comments(text, &tree));
+    let mut without = String::new();
+    let mut at = 0;
+    for comment in comments.unwrap_or_default() {
+        without += &text[at..comment.start];
+        at = comment.end;
+    }
+    without += &text[at..];
+    without.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Reads a text into its tree, or says why it has none. The first error the reading meets counts.

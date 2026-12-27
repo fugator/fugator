@@ -15,8 +15,9 @@
 //! checker says what is wrong with it. What it does see to is that every other name goes on to
 //! mean what it meant: where a gesture would change that, it is refused ([`Refusal`]).
 //!
-//! It knows one module: a text of several modules or versions, with lines `;; ---` or `;; ===`, is
-//! refused, and where a definition is used in another file, that file is not changed with it.
+//! It knows one module: [`change`] refuses a text of several modules or versions, with lines `;; ---`
+//! or `;; ===`, and [`change_at`] changes the module that a place of such a text stands in. Where a
+//! definition is used in another module, that one is not changed with it.
 //! Neither a definition nor a declaration can be deleted here, and a declaration, such as a
 //! `Control`, and a port of an island not renamed.
 
@@ -26,6 +27,8 @@ mod ways;
 
 use std::fmt;
 use std::ops::Range;
+
+use crate::block;
 
 /// The place of a node in the tree of the text.
 pub type Place = Vec<usize>;
@@ -63,11 +66,20 @@ pub enum Gesture {
         text: String,
     },
     /// Draws a wire from the output of a node to an input. A node without a name gets one. What
-    /// was nested at the input stays, as a node that nobody reads.
+    /// was nested at the input stays, as a node that nobody reads. Where a `prev` looks back at a
+    /// name, a wire that carries one goes in as well.
     Connect {
         /// The node, or the name of a parameter.
         from: Place,
         /// The input.
+        to: Input,
+    },
+    /// Takes the wire off an input, where a hole stays, and draws it to another one, with what it
+    /// takes of the value, such as `.x`. What was nested at the first gets a name.
+    Move {
+        /// The input it is taken off.
+        at: Place,
+        /// The other one.
         to: Input,
     },
     /// Draws a wire back over one tick, as a `prev`.
@@ -80,7 +92,7 @@ pub enum Gesture {
         start: String,
     },
     /// Takes the wire off an input and leaves a hole. What was nested there stays, as a node that
-    /// nobody reads; so does a list with nodes in it.
+    /// nobody reads; so does a list with nodes in it. A `prev` then looks back at a hole.
     Disconnect {
         /// The input.
         at: Place,
@@ -184,6 +196,15 @@ pub struct Splice {
     pub text: String,
 }
 
+/// A piece of the old text that the new one holds, where it stood or somewhere else.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kept {
+    /// Where it stood in the old text, in bytes.
+    pub from: Range<usize>,
+    /// Where it begins in the new one.
+    pub to: usize,
+}
+
 /// One expression of both texts, so that a swap can leave its state with it.
 ///
 /// Each side is a way: the calls from outside inwards, last the expression, all in bytes of its
@@ -204,9 +225,14 @@ pub struct Change {
     pub text: String,
     /// What is replaced, in the order of the text. All between two of them is as it was.
     pub splices: Vec<Splice>,
+    /// All of the old text that the new one holds, in the order of the new one. A copy is none of it.
+    pub kept: Vec<Kept>,
     /// Which expression is which, where its place does not say it. A copy is named nowhere: its
     /// state begins anew.
     pub moved: Vec<Moved>,
+    /// Where in the new text the names are bound that the tool chose itself (ADR-0157), in the order
+    /// in which it needed them.
+    pub named: Vec<Range<usize>>,
 }
 
 /// Why a gesture is not written.
@@ -247,6 +273,9 @@ pub enum Refusal {
     Chain,
     /// The arguments of the call do not fit the parameters of the definition.
     Arguments,
+    /// A comment behind an expression would come to stand alone in its line, and divide the text there into versions or
+    /// modules.
+    Divides,
 }
 
 impl fmt::Display for Refusal {
@@ -270,6 +299,7 @@ impl fmt::Display for Refusal {
             Refusal::Type(name) => write!(f, "the type of this name is not given: {name}"),
             Refusal::Chain => write!(f, "this cannot be written into a chain"),
             Refusal::Arguments => write!(f, "the arguments do not fit the definition"),
+            Refusal::Divides => write!(f, "a comment there would divide the text"),
         }
     }
 }
@@ -279,4 +309,100 @@ impl std::error::Error for Refusal {}
 /// Writes a gesture into a text, or says why it cannot be written.
 pub fn change(text: &str, gesture: &Gesture) -> Result<Change, Refusal> {
     gestures::written(text, gesture)
+}
+
+/// The same in a text of several modules, for the module in which this byte of the text stands: the
+/// places of the gesture count in the tree of that module alone, and what comes back is of the whole
+/// text.
+pub fn change_at(text: &str, at: usize, gesture: &Gesture) -> Result<Change, Refusal> {
+    let module = module_at(text, at)?;
+    let Change {
+        text: written,
+        mut splices,
+        mut kept,
+        mut moved,
+        mut named,
+    } = change(&text[module.clone()], gesture)?;
+    let by = module.start;
+    let shift = |range: &mut Range<usize>| *range = range.start + by..range.end + by;
+    splices.iter_mut().for_each(|of| shift(&mut of.range));
+    let sides = moved.iter_mut().flat_map(|of| [&mut of.from, &mut of.to]);
+    sides.flatten().for_each(shift);
+    named.iter_mut().for_each(shift);
+    for of in &mut kept {
+        shift(&mut of.from);
+        of.to += by;
+    }
+    // The other modules stay as they are.
+    let (from, to) = (module.end..text.len(), by + written.len());
+    kept.insert(0, Kept { from: 0..by, to: 0 });
+    kept.push(Kept { from, to });
+    kept.retain(|of| !of.from.is_empty());
+    Ok(Change {
+        text: [&text[..by], &written, &text[module.end..]].concat(),
+        splices,
+        kept,
+        moved,
+        named,
+    })
+}
+
+impl Change {
+    /// Where an expression of the old text stands in the new one, if that holds its first letter and its last.
+    pub fn place_of(&self, of: &Range<usize>) -> Option<Range<usize>> {
+        let now = |at: usize| {
+            let mut kept = self.kept.iter();
+            let of = kept.find(|of| of.from.contains(&at))?;
+            Some(of.to + at - of.from.start)
+        };
+        let (start, end) = (now(of.start)?, now(of.end.checked_sub(1)?)? + 1);
+        (start < end).then_some(start..end)
+    }
+
+    /// What stands in the new text where an expression of the old one stood: what was written for it alone, or all between
+    /// the letters around it, if the new text holds both.
+    pub fn instead_of(&self, of: &Range<usize>) -> Option<Range<usize>> {
+        // The new text is as long before a splice as the old one with those before it.
+        let mut added = 0;
+        let mut gone = 0;
+        for splice in &self.splices {
+            if splice.range == *of && !splice.text.is_empty() {
+                let start = of.start + added - gone;
+                return Some(start..start + splice.text.len());
+            }
+            added += splice.text.len();
+            gone += splice.range.len();
+        }
+        let start = match of.start.checked_sub(1) {
+            Some(before) => self.place_of(&(before..of.start))?.end,
+            None => 0,
+        };
+        let goes_on = self.kept.iter().any(|kept| kept.from.end > of.end);
+        let end = match goes_on {
+            true => self.place_of(&(of.end..of.end + 1))?.start,
+            false => self.text.len(),
+        };
+        (start < end).then_some(start..end)
+    }
+}
+
+/// The bytes of the module in which a byte of a text stands.
+pub(crate) fn module_at(text: &str, at: usize) -> Result<Range<usize>, Refusal> {
+    let (mut from, mut end) = (0, text.len());
+    let mut line_begins = 0;
+    for line in text.split_inclusive('\n') {
+        let begins = line_begins;
+        line_begins += line.len();
+        if block::is_stage(line) {
+            return Err(Refusal::Several);
+        }
+        if block::divides(line) {
+            if at < begins {
+                end = end.min(begins);
+            } else {
+                from = line_begins;
+            }
+        }
+    }
+    (from <= end).then_some(from..end).ok_or(Refusal::Place)
 }

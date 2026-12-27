@@ -40,6 +40,8 @@ pub(super) enum Name {
     Duration,
     /// Sound that is played as a whole (FILE-19).
     Audio,
+    /// A text that is set (LETTER-08).
+    Layout,
     /// What a `Folder` takes (FILE-88): with a picture a `WriteImage`, else a `WriteText`.
     ToWrite {
         is_a_picture: bool,
@@ -111,6 +113,7 @@ impl Name {
             Name::ShowTime => "ShowTime",
             Name::Duration => "Duration",
             Name::Audio => "Audio",
+            Name::Layout => "Layout",
             Name::ToWrite { is_a_picture: true } => "WriteImage",
             Name::ToWrite {
                 is_a_picture: false,
@@ -169,9 +172,10 @@ pub(super) const WALL_TIME: Type = Type::Con(10);
 pub(super) const DATE: Type = Type::Con(11);
 pub(super) const TIME_OF_DAY: Type = Type::Con(12);
 pub(super) const AUDIO: Type = Type::Con(13);
+pub(super) const LAYOUT: Type = Type::Con(14);
 
 /// Their names, in the order of their numbers.
-const FIRST: [Name; 14] = [
+const FIRST: [Name; 15] = [
     Name::Any,
     Name::Int,
     Name::Float,
@@ -186,6 +190,7 @@ const FIRST: [Name; 14] = [
     Name::Civil(Civil::Date),
     Name::Civil(Civil::TimeOfDay),
     Name::Audio,
+    Name::Layout,
 ];
 
 /// A type of civil time.
@@ -228,6 +233,8 @@ struct Variable {
     number: bool,
     /// Only what may be added may stand for it: an element of `sum` or `mean` (COLL-71).
     added: bool,
+    /// No function may stand for it: what a calculation gives (LIB-14, LIB-33, SIGN-05).
+    valued: bool,
     /// Where something takes the value that computes over texels as over values (RASTER-30): the type of its
     /// texels, for it may be a raster of them or one such value.
     texel: Option<Type>,
@@ -430,6 +437,7 @@ impl Types {
             line,
             number: false,
             added: false,
+            valued: false,
             texel: None,
             near: false,
             listed: None,
@@ -468,6 +476,13 @@ impl Types {
         let of = self.var(line);
         self.vars.last_mut().expect("just made").left = Some(left);
         self.left.push(self.vars.len() as u32 - 1);
+        of
+    }
+
+    /// What a calculation gives, which waits for the types of its arguments: no function.
+    pub(super) fn valued(&mut self, line: u32) -> Type {
+        let of = self.left(line, Left::Waits);
+        self.vars.last_mut().expect("just made").valued = true;
         of
     }
 
@@ -669,6 +684,13 @@ impl Types {
             at = next;
         }
         at
+    }
+
+    /// Whether a name of which this open type is a use, or one of which that is a use, and so on, has any type: a finding
+    /// took it (TYPE-36).
+    pub(super) fn is_of_any_name(&self, v: u32) -> bool {
+        let of_it = |&v: &u32| self.vars[v as usize].of;
+        std::iter::successors(of_it(&v), of_it).any(|v| self.is_any(Type::Var(v)))
     }
 
     /// The type of the name whose use this one is.
@@ -1024,6 +1046,7 @@ impl Types {
             Name::ShowTime => Declared::ShowTime,
             Name::Duration => Declared::Duration,
             Name::Audio => Declared::Audio,
+            Name::Layout => Declared::Layout,
             Name::ToWrite { is_a_picture } => Declared::ToWrite { is_a_picture },
             Name::OscMessage => Declared::OscMessage,
             Name::Civil(of) => Declared::Civil(of),
@@ -1308,7 +1331,9 @@ impl Types {
             Type::Var(_) => false,
             Type::Con(_) => {
                 let is_a_number = to == INT || to == FLOAT || to == ANY;
-                of.number && !is_a_number || of.added && !self.is_added(to)
+                of.number && !is_a_number
+                    || of.added && !self.is_added(to)
+                    || of.valued && self.is_function(to)
             }
         };
         if is_refused || self.occurs(Type::Var(v), to) {
@@ -1385,7 +1410,7 @@ impl Types {
                 let copy = self.var(of.line);
                 let new = self.vars.last_mut().expect("just made");
                 (new.number, new.added, new.near) = (of.number, of.added, of.near);
-                new.of = Some(v);
+                (new.valued, new.of) = (of.valued, Some(v));
                 copies.insert(v, copy);
                 let Type::Var(new) = copy else {
                     unreachable!("just made")

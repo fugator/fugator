@@ -343,6 +343,41 @@ fn a_prev_over_a_hole_is_its_start_value() {
     }
 }
 
+/// FAIL-37, FIND-17: a hint is given in a branch `_`, which is a pattern and no hole, as in one that names its case.
+#[test]
+fn a_branch_for_the_rest_hides_no_hint() {
+    let lacking = "(let [n (+ (prev n 0) (raise \"x\"))] n)";
+    for program in [
+        "(defenum Z (A) (B)) (match (states (A) (HEAD (to (raise \"x\") :when true))) ((A) 1) ((B) 2))",
+        "(defenum Z (A) (B)) (match (states (A) (HEAD (to (B) :when (raise \"x\")))) ((A) 1) ((B) 2))",
+        &format!("(defenum Z (A)) (match (A) (HEAD {lacking}))"),
+        &format!("(defenum Z (A)) (let [x (match (A) (HEAD {lacking}))] (prev x 0))"),
+    ] {
+        let [named, rest] = ["(A)", "_"].map(|head| findings(&program.replace("HEAD", head)));
+        assert!(!named.is_empty(), "{program}");
+        assert_eq!(named, rest, "{program}");
+    }
+}
+
+/// GPU-54, FAIL-37: the cell of a `readback` lies where it stands, whether it looks back at a name or at an expression.
+#[test]
+fn a_readback_over_a_name_keeps_as_much() {
+    for form in [
+        "(reset-when (= t (raise \"x\")) (readback OF 0))",
+        "(if (= t (raise \"x\")) (readback OF 0) 1)",
+        "(every-when (raise \"x\") (readback OF 0))",
+        "(match (raise \"x\") ((Some n) (readback OF n)) ((None) 0))",
+    ] {
+        let program = |of: &str| {
+            let form = form.replace("OF", of);
+            let sum = "(sum (generate (vox 2 1 1) (fn [p] t)))";
+            findings(&format!("(let [t (+ (prev t 0) 1) s {sum}] {form})"))
+        };
+        assert!(!program("s").is_empty(), "{form}");
+        assert_eq!(program("s"), program("(+ s 0)"), "{form}");
+    }
+}
+
 /// HOLE-01: a hole that nothing needs changes nothing around it.
 #[test]
 fn a_hole_beside_a_program_changes_nothing() {
@@ -473,6 +508,22 @@ fn a_parameter_that_nobody_reads_needs_nothing() {
         }
         let lacks = values(&around("(generate (vox 20 20 1) (fn [p] _))", b));
         assert!(lacks.iter().all(Option::is_none), "{b}");
+    }
+}
+
+/// TYPE-35, TYPE-39: a number whose type a hole leaves open computes like any other, and where nobody asks what comes of two
+/// that are mixed, nothing depends on it. One branch of an `xfade` alone gives what it says (FADE-17).
+#[test]
+fn a_number_beside_a_hole_computes_until_two_are_mixed() {
+    for (left, right) in [
+        ("(+ _ (mix 2 3 0.5))", "(+ _ 2)"),
+        ("(* 2 (- (lerp 2 3 0.5) 1) _)", "(* 2 _)"),
+        ("(lerp 2 _ 0.5)", "(+ 2 _)"),
+        ("(let [x (lerp 0 _ 0.5)] 7)", "7"),
+        ("(defenum D (P) (C)) (xfade (P) ((P) 1) ((C) _))", "1"),
+        ("(let [n (if true 3 _)] (smooth n 0.5))", "3"),
+    ] {
+        assert_eq!(values(left), values(right), "{left}\n{right}");
     }
 }
 

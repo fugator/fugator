@@ -21,8 +21,10 @@ extern crate self as fugator;
 
 mod arithmetic;
 mod audio;
+mod beside;
 mod block;
 mod calls;
+mod camera;
 mod carried;
 mod check;
 mod civil;
@@ -31,25 +33,30 @@ mod column;
 pub mod command;
 mod compute;
 mod content;
+mod desk;
 mod device;
 mod disk;
 pub mod dmx;
 mod draw;
+mod earlier;
 pub mod edit;
 mod effect;
 mod exact;
 mod fallback;
 pub mod files;
+mod finite;
 pub mod graph;
 mod half;
 mod hints;
 mod identity;
+mod inlet;
 mod island;
 pub mod json;
 pub mod kernel;
 pub mod keys;
 mod late;
 pub mod leaf;
+pub mod lettering;
 mod level;
 mod library;
 mod light;
@@ -57,9 +64,11 @@ pub mod lighting;
 pub mod line;
 pub mod mcp;
 mod meaning;
+mod meant;
 pub mod media;
 pub mod medium;
 mod message;
+mod midi;
 pub mod mode;
 mod module;
 pub mod movable;
@@ -90,6 +99,7 @@ mod stored;
 mod text;
 mod time;
 mod timeline;
+pub mod touch;
 pub mod unfinished;
 mod unicode;
 pub mod wall;
@@ -110,6 +120,7 @@ use block::Versions;
 use civil::Setting;
 use column::Names;
 use kernel::{Blocks, By};
+use lettering::Layout;
 use medium::Medium;
 use native::DEFNATIVE;
 use port::{Position, Post};
@@ -321,6 +332,8 @@ pub enum Value {
     Anim(Vec<Value>),
     /// Sound that is played as a whole (FILE-19): the voices that sound together, none for silence.
     Audio(Vec<Voice>),
+    /// A text that is set (LETTER-08).
+    Layout(Layout),
     /// A message to a `Folder` (FILE-88).
     ToWrite {
         /// The name of the file.
@@ -495,6 +508,9 @@ pub struct Tick {
     pub lack: Option<Lack>,
     /// The effects of this tick, in their order.
     pub effects: Vec<Effect>,
+    /// Whether `Panic` is on in this tick: what an output for a picture shows is black, whatever the program gives it
+    /// (CUE-49, CUE-50).
+    pub is_dark: bool,
 }
 
 /// What the engine says to a program.
@@ -757,6 +773,21 @@ fn read_as_far(text: &str) -> Result<Result<read::Tree<'_>, Finding>, &'static s
         Err(read::Failure::Error { line }) => Ok(Err(unreadable(line))),
         Err(read::Failure::Lines) => Err(LINES),
     }
+}
+
+/// What the checker finds in a program of one version, without computing anything; none where the engine
+/// cannot say all of it.
+fn findings_of(program: &Program<'_>) -> Option<Vec<Finding>> {
+    let Program { text, size } = *program;
+    let tree = match read_as_far(text).ok()? {
+        Ok(tree) => tree,
+        Err(finding) => return Some(vec![finding]),
+    };
+    let pairs = apart::Names::of(&tree);
+    let tree = tree.with_pairs_apart(&pairs);
+    let written = module::read(text, &tree, None).ok()?;
+    let version = version(text, &tree, &written, size, None).ok()?;
+    Some(version.checked.findings)
 }
 
 /// The tree of a program with its rewrites written out, what its names mean and what is found in it, or the reason to

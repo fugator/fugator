@@ -9,9 +9,9 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::command::Told;
-use crate::keys::Keyboard;
 use crate::network::Network;
 use crate::play::Peripheral;
+use crate::project::Project;
 
 /// How long whoever keeps the light waits before looking again whether some is due.
 const PAUSE: Duration = Duration::from_millis(10);
@@ -57,9 +57,9 @@ impl Drop for Kept {
 pub(crate) struct Devices(Lighting);
 
 impl Devices {
-    pub(crate) fn of(lighting: Option<&Lighting>, keyboard: Option<Keyboard>) -> Devices {
-        let devices = Devices(lighting.cloned().unwrap_or_default());
-        devices.now().begins(keyboard);
+    pub(crate) fn of(project: &Project) -> Devices {
+        let devices = Devices(project.lighting().cloned().unwrap_or_default());
+        devices.now().begins(project);
         devices
     }
 

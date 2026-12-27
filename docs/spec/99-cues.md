@@ -300,6 +300,17 @@ def later_ones(entries):
 def control_there(name, facts):
     """Does the program declare this Control?"""
     return any(n.items[1].text == name for n in facts.notes.get('controls', []))
+
+
+def desk_kept(facts):
+    """What stays as it was where a value in these declarations lacks: the control it would move, the port a Send would
+    reach (CUE-62, CUE-64; the hint of FAIL-37)."""
+    sends = [send_of(a) for a in actions_in(facts.top) if send_of(a) is not None]
+    return [Stays(value.path, f'der Port {c.text}', 'effect') for c, value in pairs_in(facts.top)] + [
+        Stays(value.path, f'die Wirkung an {text_of(port or target)}', 'effect') for target, port, value in sends]
+
+
+STAYS.append(desk_kept)
 ```
 
 ![[CUE-01]]
@@ -404,19 +415,15 @@ def seconds_since(k, since):
 
 
 def host_value(islands, node, k):
-    """The value of an expression in these declarations, which the host computes outside of any tick (CUE-12)."""
-    value = tried(once, islands, node, turn_of(islands, 'show', k, ()))
-    if isinstance(value, NoValue):
-        open_question('NR-238', f'{text_of(node)} in Zeile {node.line} hat keinen Wert')
-    return value
+    """The value of an expression in these declarations, which the host computes outside of any tick (CUE-12); a NoValue
+    where it fails."""
+    return tried(once, islands, node, turn_of(islands, 'show', k, ()))
 
 
-def said_by_cue(islands, node, k):
-    """A value a cue brings a control to, or the seconds of its fade: one that is finite."""
+def finite_or_none(islands, node, k):
+    """What moves a fader, or the seconds of a fade: None where it has no value or one that is not finite (CUE-62, CUE-63)."""
     value = host_value(islands, node, k)
-    if not GUARD['finite'](value):
-        open_question('NR-238', f'{text_of(node)} in Zeile {node.line} ist nicht endlich')
-    return value
+    return None if isinstance(value, NoValue) or not GUARD['finite'](value) else value
 
 
 def list_named(islands, name):
@@ -437,10 +444,10 @@ def go_to(islands, name, key, k):
     desk.waiting.pop(name, None)                          # CUE-36
     before = desk.stands.pop(name, Stand())
     desk.stands[name] = stand_at(islands, tree, cue, k)
-    lasts = said_by_cue(islands, cue.said[':fade'], k) if ':fade' in cue.said else 0.0
+    lasts = finite_or_none(islands, cue.said[':fade'], k) if ':fade' in cue.said else None
     for control, value in moved_by(islands, name, before, k).items():
-        bring(islands, control, k, value, lasts)
-    desk.waiting[name] = Waits(behind_word(cue, ':then'), k, lasts)
+        bring(islands, control, k, value, lasts or 0.0)
+    desk.waiting[name] = Waits(behind_word(cue, ':then'), k, lasts or 0.0)
     return [s for action in behind_word(cue, ':do') for s in do_action(islands, action, k)]
 
 
@@ -458,6 +465,8 @@ def do_action(islands, action, k):
         return go_to(islands, name.text, key and text_of(key), k)
     target, port, written = send_of(action)
     value = host_value(islands, written, k)
+    if isinstance(value, NoValue):                        # CUE-64
+        return []
     if port is not None:
         return [((target.text, port.text), value)]
     gave(islands, 'show', k, [(Shown(target.text), value, action.line)])
@@ -486,6 +495,14 @@ def do_action(islands, action, k):
 
 ![[NR-238]]
 
+![[CUE-62]]
+
+![[CUE-63]]
+
+![[CUE-64]]
+
+![[CUE-65]]
+
 ## Blenden
 
 Ein Fader auf dem Weg steht in `blends`. Bevor in einem Tick etwas ankommt, rückt `blends_on` jeden weiter; so beginnt, was dann kommt, dort, wo der Fader in diesem Tick steht ([[CUE-32]]). Ein Enum springt am Fader, und seine Gewichte stehen in `weights`: `show` sendet sie neben den Controls, und `xfade` liest sie wie eine Nachricht.
@@ -502,7 +519,8 @@ def fader_stands(islands, name, k):
     f = fader_of(islands, name, k, None if default is None else tried(lambda: as_start(once(islands, default, turn))))
     if f is None or isinstance(f, NoValue) or bounds is None:
         return None if isinstance(f, NoValue) else f
-    return clamped(f, *(once(islands, b, turn) for b in bounds_of(bounds)))
+    lo, hi = (host_value(islands, b, k) for b in bounds_of(bounds))
+    return f if isinstance(lo, NoValue) or isinstance(hi, NoValue) else clamped(f, lo, hi)
 
 
 def put(islands, name, k, value):
