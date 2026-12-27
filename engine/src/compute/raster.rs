@@ -40,51 +40,55 @@ impl Walk<'_, '_, '_> {
         let columns: Vec<&Data> = columns.map(|column| &column.data).collect();
         let mut sizes = vec![Extent::default(); active.len()];
         for (lane, _) in active.iter().enumerate().filter(|&(_, &a)| a) {
-            sizes[lane] = self.size_of(&columns, lane)?;
+            sizes[lane] = size_of(self.scoped.size, &columns, lane)?;
         }
         Ok(Column::new(Data::Size(sizes), active))
     }
+}
 
-    /// The size with these sides in this lane.
-    pub(super) fn size_of(&self, sides: &[&Data], lane: usize) -> Result<Extent, &'static str> {
-        match sides {
-            [Data::Float(k)] => self.of_reference(k[lane]),
-            _ => {
-                // RASTER-20: a side under 1 counts as 1.
-                let side = |of: &&Data| match of {
-                    Data::Int(of) => u32::try_from(of[lane]).map_or(1, |n| n.max(1)),
-                    _ => unreachable!("the checker gives a size its sides"),
-                };
-                Ok(Extent::of(&sides.iter().map(side).collect::<Vec<u32>>()))
-            }
+/// The size with these sides in this lane, where that of reference is this one.
+pub(super) fn size_of(
+    reference: Size,
+    sides: &[&Data],
+    lane: usize,
+) -> Result<Extent, &'static str> {
+    match sides {
+        [Data::Float(k)] => of_reference(reference, k[lane]),
+        _ => {
+            // RASTER-20: a side under 1 counts as 1.
+            let side = |of: &&Data| match of {
+                Data::Int(of) => u32::try_from(of[lane]).map_or(1, |n| n.max(1)),
+                _ => unreachable!("the checker gives a size its sides"),
+            };
+            Ok(Extent::of(&sides.iter().map(side).collect::<Vec<u32>>()))
         }
     }
+}
 
-    /// RASTER-18: the size of reference times `k` in each direction, computed in binary32, rounded
-    /// down, at least 1.
-    fn of_reference(&self, k: f32) -> Result<Extent, &'static str> {
-        let (width, height) = match self.scoped.size {
-            Size::Of(width, height) => (width, height),
-            Size::Unknown => return Err(OUTPUT_SIZE),
-            Size::Without => unreachable!("without a size of reference it is an error (RASTER-17)"),
-        };
-        let mut sides = [0; 2];
-        for (side, of) in sides.iter_mut().zip([width, height]) {
-            if of > MOST_IN_A_FLOAT {
-                return Err(LARGE);
-            }
-            let product = of as f32 * k;
-            if !product.is_finite() {
-                return Err(NON_FINITE);
-            }
-            let down = product.floor().max(1.0);
-            if down >= u32::MAX as f32 {
-                return Err(LARGE);
-            }
-            *side = down as u32;
+/// RASTER-18: the size of reference times `k` in each direction, computed in binary32, rounded
+/// down, at least 1.
+fn of_reference(reference: Size, k: f32) -> Result<Extent, &'static str> {
+    let (width, height) = match reference {
+        Size::Of(width, height) => (width, height),
+        Size::Unknown => return Err(OUTPUT_SIZE),
+        Size::Without => unreachable!("without a size of reference it is an error (RASTER-17)"),
+    };
+    let mut sides = [0; 2];
+    for (side, of) in sides.iter_mut().zip([width, height]) {
+        if of > MOST_IN_A_FLOAT {
+            return Err(LARGE);
         }
-        Ok(Extent::of(&sides))
+        let product = of as f32 * k;
+        if !product.is_finite() {
+            return Err(NON_FINITE);
+        }
+        let down = product.floor().max(1.0);
+        if down >= u32::MAX as f32 {
+            return Err(LARGE);
+        }
+        *side = down as u32;
     }
+    Ok(Extent::of(&sides))
 }
 
 /// How many texels a raster has at most: more than one of 7680 × 4320.

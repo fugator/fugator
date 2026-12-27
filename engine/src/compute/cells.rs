@@ -8,16 +8,17 @@
 //! order.
 
 use std::collections::btree_map::Entry as At;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
 
 use super::each::Arranged;
 use super::formula::Known;
-use super::instances::{Frames, Lanes};
+use super::instances::{Frames, Lanes, TOP};
 use super::readback::Held;
 use super::renew::OUTERMOST;
+use super::resized::Unread;
 use super::stands::{Restless, Stood};
 use crate::Value;
 use crate::column::{Column, Names};
@@ -246,6 +247,9 @@ pub(crate) struct Cells {
     ways: BTreeMap<Way, usize>,
     /// For the instance of a `for-each`, the element in each of its lanes; none in a free one.
     pub(super) elements: BTreeMap<usize, Vec<Option<Element>>>,
+    /// Of the elements that a swap gave to a `for-each` with a value that it found by its content the lanes: to the new
+    /// version they were not there, so each is new to it when it runs next (SWAP-60, EACH-14).
+    pub(super) came: BTreeMap<usize, Vec<bool>>,
     /// How these stood when the `for-each` ran last, as long as no lane of it has lost one since.
     pub(super) arranged: BTreeMap<usize, Arranged>,
     /// The cells of names, of `prev` and of the operators with state (STATE-02), and the value each `every-when`
@@ -279,6 +283,13 @@ pub(crate) struct Cells {
     pub(super) forced: BTreeMap<Key, Vec<bool>>,
     /// The highest generation of a place of a pool that fell away with a swap (SWAP-31).
     pub(super) dropped: u32,
+    /// The rasters in the cells whose size the last swap changed, as long as they are anywhere (SWAP-64).
+    pub(super) unread: BTreeMap<Key, Vec<Unread>>,
+    /// All cells in which it changed the size of one.
+    pub(super) resized: BTreeSet<Key>,
+    /// Whether anything has read a list from such a cell, after this swap or an earlier one: that is no list to the model any
+    /// more, and it writes it in another way (#857).
+    pub(super) lists_read: bool,
     /// What stands (`71-incremental`). It is no state: without it the next tick computes the same anew.
     pub(super) stood: BTreeMap<Key, Stood>,
     /// What was found changed each time.
@@ -329,6 +340,48 @@ impl Cells {
             .iter()
             .map(|(&way, &callee)| (callee, way))
             .collect()
+    }
+
+    /// The elements of the `for-each` around this lane of an instance, the innermost first, by their keys and their ranks;
+    /// `around` leads to them ([`Cells::around`]).
+    pub(super) fn keys_around(
+        &self,
+        around: &HashMap<usize, Way>,
+        (mut instance, mut lane): (usize, usize),
+    ) -> Vec<(ElementKey, usize)> {
+        let mut keys = Vec::new();
+        loop {
+            let element = self
+                .elements
+                .get(&instance)
+                .and_then(|of| of.get(lane)?.as_ref());
+            if let Some(element) = element {
+                keys.push((element.key.clone(), element.rank));
+                lane = element.around;
+            }
+            let Some(&(outside, _)) = around.get(&instance) else {
+                return keys;
+            };
+            instance = outside;
+        }
+    }
+
+    /// The rasters in this lane of a cell that have waited since a swap for a `prev` that reads them behind this field path.
+    pub(super) fn waiting<'c>(
+        &'c self,
+        (at, lane): (Key, usize),
+        path: &'c str,
+    ) -> impl Iterator<Item = &'c Unread> {
+        let all = self.unread.get(&at).map_or(&[][..], |all| all);
+        let is_over = all.iter().any(|of| of.is_over);
+        let keys = is_over.then(|| self.keys_around(&self.around(), (at.0, lane)));
+        all.iter().filter(move |of| {
+            *of.fields == *path
+                && match of.is_over {
+                    true => keys.as_ref() == Some(&of.keys),
+                    false => of.lane == lane,
+                }
+        })
     }
 
     /// The lanes in which a form or a name holds something at this place.
@@ -547,6 +600,13 @@ impl Cells {
             }
             let range = (instance, range.start)..(instance, range.end);
             self.take_away(range.clone(), &lanes);
+            for of in self
+                .unread
+                .range_mut(range.clone())
+                .flat_map(|(_, all)| all)
+            {
+                of.is_over |= lanes.get(of.lane) == Some(&true);
+            }
             if end {
                 self.stood
                     .extract_if(range, |_, stood| stood.ends_in(&lanes))
@@ -615,7 +675,17 @@ impl Cells {
         now: Vec<Element>,
         active: &[bool],
     ) -> (Vec<usize>, Vec<bool>) {
-        self.lanes_of(instance, now, |of| active[of.around], usize::MAX)
+        let (lanes, mut new) = self.lanes_of(instance, now, |of| active[of.around], usize::MAX);
+        if let Some(mut came) = self.came.remove(&instance) {
+            came.resize(new.len(), false);
+            for &lane in &lanes {
+                new[lane] |= std::mem::take(&mut came[lane]);
+            }
+            if came.contains(&true) {
+                self.came.insert(instance, came);
+            }
+        }
+        (lanes, new)
     }
 
     /// The same where the elements have no state, so that only what stands in them would be lost: each lane has one of
@@ -743,6 +813,151 @@ impl Cells {
                 *bits = from.iter().map(bit).collect();
             }
         }
+    }
+
+    /// The same cells with the elements of the loops in other lanes: those that two loops, as deep in others as each other,
+    /// both have are in the same lane, and any others are not.
+    pub(super) fn with_common_lanes(&self) -> Cells {
+        let mut out = self.clone();
+        let mut known: Vec<HashMap<Element, usize>> = Vec::new();
+        let mut inside = vec![(TOP, 0)];
+        while let Some((instance, deep)) = inside.pop() {
+            for (_, callee) in self.calls(instance) {
+                if !self.elements.contains_key(&callee) {
+                    inside.push((callee, deep));
+                    continue;
+                }
+                if known.len() == deep {
+                    known.push(HashMap::new());
+                }
+                out.gives_lanes(callee, &mut known[deep]);
+                inside.push((callee, deep + 1));
+            }
+        }
+        out
+    }
+
+    /// Each element of this instance of a `for-each` goes to its lane there, a new one to the next.
+    fn gives_lanes(&mut self, instance: usize, known: &mut HashMap<Element, usize>) {
+        let elements = self.elements.remove(&instance).unwrap_or_default();
+        let free = elements.len();
+        let mut from = Vec::new();
+        let mut there = Vec::new();
+        for (lane, element) in elements.into_iter().enumerate() {
+            let Some(element) = element else {
+                continue;
+            };
+            let next = known.len();
+            let to = *known.entry(element.clone()).or_insert(next);
+            if to >= from.len() {
+                from.resize(to + 1, free);
+                there.resize(to + 1, None);
+            }
+            (from[to], there[to]) = (lane, Some(element));
+        }
+        // One lane more, which is free, for all of which it has none.
+        self.grow(instance, free + 1);
+        self.take_lanes(instance, &from);
+        self.elements.insert(instance, there);
+    }
+
+    /// Each lane of this instance of a `for-each`, and of all that is called from there, is now the one that had this
+    /// number.
+    fn take_lanes(&mut self, instance: usize, from: &[usize]) {
+        fn take<T: Clone + Default>(of: &mut Vec<T>, from: &[usize]) {
+            let there = |&lane: &usize| of.get(lane).cloned().unwrap_or_default();
+            *of = from.iter().map(there).collect();
+        }
+        self.move_lanes(instance, from, from.iter().max().map_or(0, |lane| lane + 1));
+        let mut inside = vec![instance];
+        while let Some(instance) = inside.pop() {
+            let range = (instance, 0)..=(instance, usize::MAX);
+            let calls = self.ways.range(range.clone()).map(|(_, &callee)| callee);
+            inside.extend(calls.filter(|callee| !self.elements.contains_key(callee)));
+            for (_, column) in self.values.range_mut(range.clone()) {
+                *column = column.over(from).into();
+            }
+            for (_, held) in self.readbacks.range_mut(range.clone()) {
+                held.take_lanes(from);
+            }
+            for (_, counts) in self.counts.range_mut(range.clone()) {
+                take(counts, from);
+            }
+            for (_, sums) in self.sums.range_mut(range.clone()) {
+                take(sums, from);
+            }
+            for (_, forced) in self.forced.range_mut(range.clone()) {
+                take(forced, from);
+            }
+            for fading in self.fades.range_mut(range.clone()).flat_map(|(_, of)| of) {
+                fading.value = fading.value.over(from);
+                take(&mut fading.weight, from);
+            }
+            for (_, retained) in self.retained.range_mut(range.clone()) {
+                retained.values = retained.values.over(from);
+                take(&mut retained.entries, from);
+            }
+            for (_, standing) in self.steps.range_mut(range.clone()) {
+                take(standing, from);
+            }
+            for (_, unread) in self.unread.range_mut(range) {
+                unread.retain_mut(|of| {
+                    let there = from.iter().position(|&lane| lane == of.lane);
+                    of.lane = there.unwrap_or(of.lane);
+                    of.is_over || there.is_some()
+                });
+            }
+            let contexts = ((instance, 0), (0, 0))..((instance + 1, 0), (0, 0));
+            for (_, seen) in self.seen.range_mut(contexts) {
+                take(seen, from);
+            }
+        }
+        if let Some(came) = self.came.get_mut(&instance) {
+            take(came, from);
+        }
+    }
+
+    /// Whether this instance of a `for-each` has elements.
+    pub(super) fn has_any(&self, instance: usize) -> bool {
+        let elements = self.elements.get(&instance);
+        elements.is_some_and(|of| of.iter().any(Option::is_some))
+    }
+
+    /// Whether this instance of a `for-each` has all these elements, each in its lane.
+    pub(super) fn has_elements(&self, instance: usize, elements: &[Option<Element>]) -> bool {
+        let there = self.elements.get(&instance).map_or(&[][..], |of| &of[..]);
+        let mut elements = elements.iter().enumerate();
+        elements.all(|(lane, of)| of.is_none() || there.get(lane) == Some(of))
+    }
+
+    /// The elements of one instance come to those that another one has: whatever lies in one of their lanes there belongs to
+    /// the same element. What comes was not there to the new version. False where two lie in the same lane, or one in
+    /// two.
+    pub(super) fn come_to(&mut self, instance: usize, elements: &[Option<Element>]) -> bool {
+        let there = self.elements.entry(instance).or_default();
+        let lanes = there.len().max(elements.len());
+        there.resize(lanes, None);
+        let known: HashMap<&Element, usize> = (there.iter().enumerate())
+            .filter_map(|(lane, of)| Some((of.as_ref()?, lane)))
+            .collect();
+        let mut comes = Vec::new();
+        for (lane, element) in elements.iter().enumerate() {
+            let Some(element) = element else {
+                continue;
+            };
+            match (&there[lane], known.get(element)) {
+                (_, Some(&other)) if other == lane => {}
+                (None, None) => comes.push(lane),
+                _ => return false,
+            }
+        }
+        let came = self.came.entry(instance).or_default();
+        came.resize(lanes, false);
+        for lane in comes {
+            (there[lane], came[lane]) = (elements[lane].clone(), true);
+        }
+        self.grow(instance, lanes);
+        true
     }
 
     /// Gives this instance of a `for-each` and all that is called from there this many lanes; the
