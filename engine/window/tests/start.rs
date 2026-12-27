@@ -240,7 +240,7 @@ fn a_file_is_tried_again() {
     use std::os::unix::fs::PermissionsExt;
     let folder = Folder::of("closed", &[("show.fuga", "; Der Abend\n(+ 1 2)")]);
     let file = folder.0.join("show.fuga");
-    set_permissions(&file, Permissions::from_mode(0)).unwrap();
+    set_permissions(&file, Permissions::from_mode(0o000)).unwrap();
     let mut page = Page::of(&folder.0);
     (0..35).for_each(|_| drop(page.frame(Vec::new())));
     // Whoever may read everything has read it already.
