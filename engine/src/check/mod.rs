@@ -1768,7 +1768,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         let beside_a_hole = self.cells_beside(&under);
         self.never_fit(&under);
         self.either_number(&free);
-        self.on_both_sides(&free);
+        let (wrong, floats) = self.on_both_sides(&free);
         let numbers = self.literals.iter().map(|&(_, of)| self.types.root(of));
         let numbers: Vec<Option<u32>> = numbers.collect();
         let cells: Vec<Type> = self.cells.iter().map(|of| of.own).collect();
@@ -1822,6 +1822,11 @@ impl<'t, 'a> Checker<'t, 'a> {
             if let (false, Some(of)) = (is_another, self.of[id]) {
                 self.still_open(id, of, &left);
             }
+        }
+        // The model misses what is so on both sides (#1016). Beside another finding in that line it follows from the same.
+        let is_missing = |&(line, _): &(u32, _)| !self.found.iter().any(|of| of.0 == line);
+        if wrong.iter().any(is_missing) || floats.iter().any(|&of| self.types.now(of) != FLOAT) {
+            self.unstated.get_or_insert(FAULT);
         }
         if self.types.is_large() {
             self.unstated.get_or_insert(LARGE_TYPES);

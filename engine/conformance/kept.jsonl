@@ -3574,4 +3574,4 @@
 ["(let [n (+ (prev n 0) 1)] (sequence (together (wait 0.02) _) (send 5 -> p)))\n;; === swap 1\n(let [n (+ (prev n 0) 1)] (sequence (together (let [k (+ (prev k 0) 1)] (send k -> p) (if (< n 3) _ (send 9 -> p))) (wait 0.02)) (send 5 -> p)))", "the same in a let with a cell (STEP-31, #1015)"]
 ["(let [z (fn [q] q.xy) w _] (for-each [e (append (pool Vec2 :capacity 1 :domain :gpu) [(vec2 1.0 2.0)])] (z e)))", "the model misses a field that is wrong on the CPU and on the GPU (FIND-02, #1016)"]
 ["(let [z (fn [q] (max q.x 2)) w _] (for-each [e (append (pool Vec2 :capacity 1 :domain :gpu) [(vec2 1.0 2.0)])] (z e)))", "beside a hole the model takes a number for an Int that is a Float on the CPU and on the GPU (FIND-02, #1016)"]
-["(let [z (fn [q] q.xy)] (generate (rel 1.0) (fn [p] (let [k (z p.uv)] (rgb 1.0 1.0 0.0)))) _)", "the model misses the same finding in the delegate of a generate (FIND-02, #1016)"]
+["(let [z (fn [q] q.xy) w _] (generate (rel 1.0) (fn [p] (let [k (z p.uv)] (rgb 1.0 1.0 0.0)))))", "the model misses the same finding in the delegate of a generate (FIND-02, #1016)"]
