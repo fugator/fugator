@@ -305,6 +305,10 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
                 }
                 [] => self.only_there(node, given),
             },
+            // How large it is the text says, and it does not change (DEVICE-35).
+            _ if !self.as_the_model && scoped.picture_read(tree, node).is_some() => {
+                Shown::Text(tree.text(node), Vec::new())
+            }
             _ => match self.checker.lifted_there(node).first() {
                 Some(&first) if self.checker.lifts.contains(&node) => {
                     self.shown(first, given, seen)

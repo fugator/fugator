@@ -848,16 +848,64 @@ pub(crate) fn names_of_a_weekday() -> Names {
     }
 }
 
-/// The record in which a tracker tells of one person (TRACK-02).
-pub(crate) const BODY: &str = "Body";
+/// The cases of `NoteEvent`, in the order of their numbers (DEVICE-38).
+const NOTES: [&str; 2] = ["NoteOn", "NoteOff"];
 
-/// The names that its values are held with.
-pub(crate) fn names_of_a_body() -> Names {
-    let fields = ["id", "pos", "head", "hand-left", "hand-right"];
-    Names {
-        name: BODY.to_string(),
-        parts: fields.map(String::from).to_vec(),
-        of: Of::Named,
+/// The number of the case of `NoteEvent` that has this name.
+pub(crate) fn case_of_a_note(name: &str) -> Option<usize> {
+    NOTES.iter().position(|case| *case == name)
+}
+
+/// A type of the module `input` of the library, for what a device tells of or takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Input {
+    /// A key of a piano that goes down or up (DEVICE-38).
+    NoteEvent,
+    /// A knob at another place (DEVICE-39).
+    ControlChange,
+    /// A finger (DEVICE-39).
+    TouchPoint,
+    /// A person that a tracker sees (TRACK-02).
+    Body,
+}
+
+impl Input {
+    /// All of them, in the order of their numbers.
+    pub(crate) const ALL: [Input; 4] = [
+        Input::NoteEvent,
+        Input::ControlChange,
+        Input::TouchPoint,
+        Input::Body,
+    ];
+
+    /// The one of this name.
+    pub(crate) fn named(name: &str) -> Option<Input> {
+        Self::ALL.into_iter().find(|of| of.name() == name)
+    }
+
+    /// The record of this name.
+    pub(crate) fn record(name: &str) -> Option<Input> {
+        Self::named(name).filter(|&of| of != Input::NoteEvent)
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Input::NoteEvent => "NoteEvent",
+            Input::ControlChange => "ControlChange",
+            Input::TouchPoint => "TouchPoint",
+            Input::Body => "Body",
+        }
+    }
+
+    /// The names that its values are held with.
+    pub(crate) fn names(self) -> Names {
+        let parts: &[&str] = match self {
+            Input::NoteEvent => &NOTES,
+            Input::ControlChange => &["number", "value"],
+            Input::TouchPoint => &["id", "pos"],
+            Input::Body => &["id", "pos", "head", "hand-left", "hand-right"],
+        };
+        names_of(self.name(), parts)
     }
 }
 

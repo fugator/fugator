@@ -21,7 +21,7 @@ use crate::device::{
 use crate::effect::{Goal, SIGNATURES, head_of};
 use crate::fallback::{self, Of};
 use crate::leaf::{self, Kind as Leaf};
-use crate::library::Vector;
+use crate::library::{Input, Vector};
 use crate::medium::Look;
 use crate::part;
 use crate::port::{Entry, Output, Owner};
@@ -39,8 +39,6 @@ const OUTPUT_STATUS: &str = "output-status";
 const OF_ONE_ARGUMENT: [&str; 4] = ["Float", "Int", "Bool", "String"];
 /// The types of the calendar, which one argument fills, too, and which stand in a cell of a table.
 pub(super) const CALENDAR: [&str; 3] = ["WallTime", "Date", "TimeOfDay"];
-/// The records of the library that a message fills.
-const RECORDS: [&str; 3] = ["Body", "ControlChange", "TouchPoint"];
 /// The enums of the library.
 const ENUMS: [&str; 2] = ["NoteEvent", "Weekday"];
 /// The other types with a name of their own, none of which a message fills.
@@ -149,10 +147,12 @@ impl<'a> Walk<'_, 'a> {
                 ..Output::new(owner, port)
             });
         }
+        // Of another `:size` nobody knows what it says.
+        let size = device::size_of_the_picture(self.tree, first(":size")).unwrap_or([1, 1]);
         for of in kind.brings() {
             add(Output {
                 events: of.events,
-                before: of.start(),
+                before: of.start(size),
                 ..Output::new(owner, of.name)
             });
         }
@@ -218,15 +218,19 @@ impl<'a> Walk<'_, 'a> {
 
     /// The types of what the kinds of the devices bring.
     pub(super) fn types_of_what_is_brought(&mut self) {
-        let body = self.out.body();
-        let outside = &mut self.out.outside;
-        for of in &outside.sources.devices {
+        let mut types = Vec::new();
+        for of in &self.out.outside.sources.devices {
             for brought in of.kind.brings() {
-                let output = of
-                    .output(brought.name)
-                    .expect("a device has what it brings");
-                outside.outputs[output].declared = of.type_brought(self.tree, brought.name, body);
+                let output = of.output(brought.name);
+                let number = |of| self.out.input(of);
+                types.push((
+                    output.expect("a device has what it brings"),
+                    of.type_brought(self.tree, brought.name, number),
+                ));
             }
+        }
+        for (output, of) in types {
+            self.out.outside.outputs[output].declared = of;
         }
     }
 
@@ -369,7 +373,10 @@ impl<'a> Walk<'_, 'a> {
         self.out.outside.sources.declared.push((node, name));
         self.out.roles[node] = Role::Source(None);
         if is_twice || has_faults {
-            self.open_at(node, SIGNATURES);
+            let is_a_camera = of.kind.name == "Camera";
+            // The model reads any digit there, against READ-12.
+            let has_digits = is_a_camera && device::is_in_any_digits(tree, of.option(":size"));
+            self.open_at(node, if has_digits { part::FAULT } else { SIGNATURES });
         }
         if has_more {
             self.open_at(node, FALLBACK);
@@ -394,7 +401,9 @@ impl<'a> Walk<'_, 'a> {
             |node: usize, kind: Leaf| tree.leaf(node).is_some_and(|text| leaf::kind(text) == kind);
         let options = [":channels", ":timeout"];
         let mut options = options.iter().filter_map(|word| of.option(word));
+        let is_a_camera = of.kind.name == "Camera";
         options.any(|node| !is_a(node, Leaf::Number))
+            || is_a_camera && device::size_of_the_picture(tree, of.option(":size")).is_none()
             || of.entries.iter().flatten().any(|entry| {
                 let at = entry.at.is_none_or(|at| match of.kind.ports {
                     Ports::Lamps => device::is_whole(tree, at),
@@ -667,8 +676,8 @@ impl<'a> Walk<'_, 'a> {
             inside.pop();
             return all;
         }
-        let of_one = OF_ONE_ARGUMENT.iter().chain(&CALENDAR);
-        if of_one.chain(&RECORDS).any(|one| *one == name) {
+        let mut of_one = OF_ONE_ARGUMENT.iter().chain(&CALENDAR);
+        if of_one.any(|one| *one == name) || Input::record(name).is_some() {
             return true;
         }
         let is_an_enum = self.definitions.types.contains_key(name) || ENUMS.contains(&name);

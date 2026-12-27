@@ -491,10 +491,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.out.no_cases.insert(node);
                 continue;
             }
-            match part::of_head(case) {
-                lacking @ part::DEVICES => self.unstated_at(node, lacking),
-                _ => self.open_at(node, part::LIBRARY),
-            }
+            self.open_at(node, part::LIBRARY);
         }
     }
 

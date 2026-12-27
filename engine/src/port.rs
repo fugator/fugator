@@ -13,14 +13,15 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::carried;
 use crate::check;
 use crate::civil::Setting;
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Extent, Raster};
 use crate::compute::{self, Side};
-use crate::device::{self, CONTENT, Declaration, Sink, Sounding};
+use crate::device::{self, Before, CONTENT, Declaration, Sink, Sounding};
 use crate::effect::Goal;
 use crate::island::{Clock, Island};
 use crate::kernel::{Blocks, By};
@@ -33,7 +34,7 @@ use crate::source::Sources;
 use crate::stored::{Declarations, SHAPES, Store};
 use crate::time;
 use crate::timeline::Timeline;
-use crate::{Events, Value};
+use crate::{Events, Texels, Value};
 
 /// The reason to stop at an `:offset` of more samples than the engine counts.
 const FAR: &str = "later events than the engine counts";
@@ -174,7 +175,7 @@ pub(crate) struct Output {
     /// Its `:init`, at a Control its `:default` (PORT-29).
     pub(crate) init: Option<usize>,
     /// What holds there before the first message, where the kind of a device says it (DEVICE-37).
-    pub(crate) before: Option<Value>,
+    pub(crate) before: Option<Before>,
     /// Where no one names the type, the expression that gives it: for an output of `main` what its
     /// first `send` sends, for a Control its `:default` or, without one, the `:init` of its first
     /// reader.
@@ -503,6 +504,9 @@ pub(crate) struct Post {
     pub(crate) pictures: RefCell<Pictures>,
     /// Which of them were not there in this tick of `show`.
     pub(crate) stands: RefCell<Stands>,
+    /// For each output of a camera the texels of the last picture that a tick has read there, with the number of its
+    /// message: a tick after it reads them where they lie.
+    texels: RefCell<HashMap<usize, (u64, Rc<Data>)>>,
     /// How the wall clock is set, once something has set it.
     pub(crate) clock: Option<Setting>,
     /// The events that found no place in the program at a swap and may in one to come, as none is lost, by the
@@ -539,6 +543,7 @@ impl Post {
             opened: opened.collect(),
             store: Store::default(),
             pictures: RefCell::default(),
+            texels: RefCell::default(),
             stands: RefCell::default(),
             clock: None,
             gone: HashMap::new(),
@@ -558,7 +563,7 @@ impl Post {
         leaves: i128,
         value: &Value,
     ) -> Result<(), &'static str> {
-        let size = carried::size(value);
+        let size = carried::load(value);
         self.held.take(size)?;
         self.sent += 1;
         self.letters[output].push_back(Letter {
@@ -569,6 +574,19 @@ impl Post {
             size,
         });
         Ok(())
+    }
+
+    /// The texels of the picture that this message has brought to an output.
+    fn texels_of(&self, output: usize, number: u64, texels: &Texels) -> Rc<Data> {
+        let mut last = self.texels.borrow_mut();
+        match last.get(&output) {
+            Some((of, texels)) if *of == number => Rc::clone(texels),
+            _ => {
+                let texels = Rc::new(Data::of_texels(texels));
+                last.insert(output, (number, Rc::clone(&texels)));
+                texels
+            }
+        }
     }
 
     /// Whether a device is there when the program begins.
@@ -895,8 +913,19 @@ fn kept(
             }
             // The kind brings it, with a type of the library, whose number is another one in each version.
             None => {
-                let [was, is] =
-                    [(was, old), (is, new)].map(|(of, side)| of.type_brought(side.tree, name, 0));
+                let outputs =
+                    [(old, from), (new, *to)].map(|(of, k)| &of.scoped.outside.outputs[k]);
+                // The model keeps the last picture of a camera as large as it was, against DEVICE-35.
+                if let [
+                    Some(Before::NoPicture(before)),
+                    Some(Before::NoPicture(now)),
+                ] = outputs.map(|of| &of.before)
+                    && before != now
+                {
+                    return Err(FAULT);
+                }
+                let [was, is] = [(was, old), (is, new)]
+                    .map(|(of, side)| of.type_brought(side.tree, name, |of| of as usize));
                 was == is
             }
         };
@@ -981,7 +1010,8 @@ impl Turn<'_> {
         self.clock.tick_dt(self.k, self.longest)
     }
 
-    /// What the tick reads from a port, none where that is the start value (PORT-04, PORT-05).
+    /// What the tick reads from a port, none where that is the start value (PORT-04, PORT-05) or the picture of a camera
+    /// that has brought none yet.
     pub(crate) fn read(
         &self,
         tree: &Tree<'_>,
@@ -1016,7 +1046,7 @@ impl Turn<'_> {
                     }
                 }
                 (None, _) => match &of.before {
-                    Some(before) if read.init.is_none() => before,
+                    Some(Before::Value(before)) if read.init.is_none() => before,
                     _ => return Ok(None),
                 },
             };
@@ -1028,10 +1058,18 @@ impl Turn<'_> {
                     of.owner != Owner::Show || element.is_type_of(value, &scoped.types)
                 }
             };
-            return match is_seen {
-                true => Ok(Some(Column::of(value, active, &scoped.types))),
-                false => Err(TYPE_AT_A_PORT),
-            };
+            if !is_seen {
+                return Err(TYPE_AT_A_PORT);
+            }
+            return Ok(Some(match (last, value) {
+                (Some(last), Value::Raster { size, texels }) => {
+                    let texels = self.post.texels_of(output, letters[last].number, texels);
+                    let raster = Raster::new(Extent::of(size), texels);
+                    let rasters = Data::Raster(vec![raster; active.len()]);
+                    Column::new(rasters, active.to_vec())
+                }
+                _ => Column::of(value, active, &scoped.types),
+            }));
         }
         // ISLAND-33: on the sample clock the events of a port come a block later, or as many
         // samples as `:offset` says.
@@ -1178,6 +1216,7 @@ fn a_message_for_a_version_to_come_takes_no_room() {
         opened: Vec::new(),
         store: Store::default(),
         pictures: RefCell::default(),
+        texels: RefCell::default(),
         stands: RefCell::default(),
         gone: HashMap::new(),
         asked: RefCell::default(),

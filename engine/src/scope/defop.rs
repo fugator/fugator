@@ -17,7 +17,7 @@ use super::{CORE_FORMS, Context, Frame, Geometry, Hole, KERN_FORMS, Role, Step, 
 use crate::check::LARGE_TYPES;
 use crate::civil::Civil;
 use crate::leaf::{self, Kind};
-use crate::library::{self, SOME, Vector};
+use crate::library::{Input, SOME, Vector};
 use crate::module;
 use crate::op::Op;
 use crate::part;
@@ -164,7 +164,6 @@ const DEFAULTS: &str = "default that is no literal";
 /// that is written with so many types. None for a name that nobody knows.
 fn lacking_type(name: &str, count: usize) -> Option<&'static str> {
     Some(match (name, count) {
-        ("NoteEvent" | "ControlChange" | "TouchPoint", 0) => part::DEVICES,
         ("Layout", 0) => part::LETTERING,
         ("Stereo", 0) => part::STEREO,
         _ => return None,
@@ -804,6 +803,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         if let Some(of) = self.record_of_the_library(name) {
             return Declared::Named(of);
         }
+        if let Some(of) = Input::named(name) {
+            return Declared::Named(self.out.input(of));
+        }
         if let Some(geometry) = Geometry::of(name) {
             reading.bare.push((geometry, node));
             return Declared::Untyped;
@@ -828,7 +830,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         reading: &mut Reading<'a>,
     ) -> bool {
         let is_defined = self.definitions.types.contains_key(head)
-            || ["Weekday", "Error", library::BODY].contains(&head);
+            || ["Weekday", "Error"].contains(&head)
+            || Input::named(head).is_some();
         if is_defined || ["Op", "Seq", "Fn", "List"].contains(&head) || Declared::of(head).is_some()
         {
             return false;
