@@ -662,7 +662,7 @@ def comes_from(b, facts):
     if head == 'fn':
         known = calls_of_fn(binder, facts) is not None
     else:                                                # what an island or a states binds, its cells and ports hold
-        known = operator or head in ('let', 'for-each') or len(b.place) > 1 and node_at(facts, b.place[:-1]).items[0].text == 'match'
+        known = operator or head in ('let', 'for-each') or len(b.place) > 1 and text_of(node_at(facts, b.place[:-1]).items[0]) in ('match', 'xfade')
     defaults = [p.items[3] for word, p in param_parts(defop_parts(binder)[1])[1] if len(p.items) == 4] if head == 'defop' else []
     return known and [node_at(facts, q) for q in value_places(b, [()], facts)] + defaults or None
 
