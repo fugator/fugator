@@ -21,7 +21,7 @@ use super::renew::OUTERMOST;
 use super::resized::Unread;
 use super::stands::{Restless, Stood};
 use crate::Value;
-use crate::column::{Column, Names};
+use crate::column::{Column, Data, Names};
 use crate::identity::Id;
 
 /// The number of an instance and a written place in the program.
@@ -240,6 +240,27 @@ impl Standing {
     }
 }
 
+/// What a `states` holds (STATES-13, STATES-19).
+#[derive(Clone, Debug)]
+pub(super) struct Automaton {
+    /// The state that holds; the lanes that are active are those that have begun.
+    pub(super) state: Column,
+    /// For how long it does, in units of show time.
+    pub(super) time: Vec<i128>,
+    /// The events that wait in each lane.
+    pub(super) waiting: Vec<Vec<Value>>,
+    /// The states that held before it in each lane, the last one first, and for how long: of those that every
+    /// pattern fits alike only the last. Each is a value of one lane.
+    pub(super) past: Vec<Vec<(Data, i128)>>,
+}
+
+impl Automaton {
+    /// Whether it has begun in any lane.
+    pub(super) fn has_begun(&self) -> bool {
+        self.state.active.contains(&true)
+    }
+}
+
 /// What the state of a program holds between two ticks, each at its place.
 #[derive(Clone, Default)]
 pub(crate) struct Cells {
@@ -269,6 +290,8 @@ pub(crate) struct Cells {
     pub(super) retained: BTreeMap<Key, Retained>,
     /// Where each `sequence` stands: how in each of its steps. One that has begun stands in one of them.
     pub(super) steps: BTreeMap<Key, Vec<Standing>>,
+    /// What each `states` holds.
+    pub(super) automata: BTreeMap<Key, Automaton>,
     /// For a context and an `every-when` in it, the tick in which the body ran last (ENTER-08): it has seen the context
     /// if that was not entered since; at the place of the context, so a reset around it takes it away (ENTER-06) and one
     /// inside it does not (ENTER-07).
@@ -397,6 +420,7 @@ impl Cells {
         };
         let columns = self.values.get(&at).map(|cell| &**cell).into_iter();
         let columns = columns.chain(self.retained.get(&at).map(|of| &of.values));
+        let columns = columns.chain(self.automata.get(&at).map(|of| &of.state));
         let fades = self.fades.get(&at).into_iter().flatten();
         for column in columns.chain(fades.map(|of| &of.value)) {
             holds(&mut column.active.iter().copied());
@@ -421,7 +445,8 @@ impl Cells {
         }
     }
 
-    /// What a form or a name holds at this place in the other cells comes to what is here, in other lanes.
+    /// What a form or a name holds at this place in the other cells comes to what is here, in other lanes; not what a
+    /// `states` holds, which never lies on the GPU (STATES-24).
     pub(super) fn join_at(&mut self, at: Key, other: &Cells) {
         fn join<T: Clone + Default>([mine, theirs]: [&mut Vec<T>; 2], lanes: &[bool]) {
             mine.resize(mine.len().max(theirs.len()), T::default());
@@ -897,6 +922,12 @@ impl Cells {
                 retained.values = retained.values.over(from);
                 take(&mut retained.entries, from);
             }
+            for (_, held) in self.automata.range_mut(range.clone()) {
+                held.state = held.state.over(from);
+                take(&mut held.time, from);
+                take(&mut held.waiting, from);
+                take(&mut held.past, from);
+            }
             for (_, standing) in self.steps.range_mut(range.clone()) {
                 take(standing, from);
             }
@@ -992,8 +1023,14 @@ impl Cells {
                 retained.values.grow(lanes);
                 retained.entries.resize(lanes, Vec::new());
             }
-            for (_, standing) in self.steps.range_mut(range) {
+            for (_, standing) in self.steps.range_mut(range.clone()) {
                 standing.resize(lanes, Standing::Not);
+            }
+            for (_, automaton) in self.automata.range_mut(range) {
+                automaton.state.grow(lanes);
+                automaton.time.resize(lanes, 0);
+                automaton.waiting.resize(lanes, Vec::new());
+                automaton.past.resize(lanes, Vec::new());
             }
             let contexts = ((instance, 0), (0, 0))..((instance + 1, 0), (0, 0));
             for (_, seen) in self.seen.range_mut(contexts) {
@@ -1037,6 +1074,11 @@ impl Cells {
             !cases.is_empty()
         });
         clear(&mut self.retained, range.clone(), |of| rest(&mut of.values));
+        clear(&mut self.automata, range.clone(), |of| {
+            off(&mut of.waiting, lanes);
+            off(&mut of.past, lanes);
+            rest(&mut of.state)
+        });
         // Where one lane goes on, the others begin with what a place without state has.
         let some_go_on = lanes.contains(&false);
         clear(&mut self.counts, range.clone(), |held| {
@@ -1071,7 +1113,6 @@ mod tests {
     use fugator::{Outcome, Program, Recording, run_in_blocks};
 
     use super::*;
-    use crate::column::Data;
 
     thread_local! {
         /// How often the lanes of elements were looked for on this thread.

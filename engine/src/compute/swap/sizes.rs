@@ -74,6 +74,18 @@ impl<'v> Swap<'v, '_> {
         at: [Key; 2],
         column: &Column,
     ) -> Result<(), &'static str> {
+        self.notes_sizes_of(pair, of, at, column, None)
+    }
+
+    /// The same of a value of one lane, which such a cell holds in this lane of it.
+    pub(super) fn notes_sizes_of(
+        &mut self,
+        pair: &Pair,
+        of: [Of; 2],
+        at: [Key; 2],
+        column: &Column,
+        lies_in: Option<usize>,
+    ) -> Result<(), &'static str> {
         let lanes = active(column);
         let is_one = |data: &Data, _: &[usize], _: Option<&_>| matches!(data, Data::Raster(_));
         if self.looks || !column.data.any_within(&lanes, None, &[], &is_one) {
@@ -101,6 +113,7 @@ impl<'v> Swap<'v, '_> {
             let before = Rc::new(sizes[OLD].get(fields).cloned().unwrap_or_default());
             for &lane in &lanes {
                 for raster in read.rasters(lane) {
+                    let lane = lies_in.unwrap_or(lane);
                     let mut earlier = self.whole.waiting((at[OLD], lane), fields);
                     let sizes = match earlier.find(|of| of.raster.is(&raster)) {
                         // By the rules none that lay there at the swap (#857).
@@ -135,7 +148,8 @@ impl<'v> Swap<'v, '_> {
             let changed = changed.iter().filter(|of| of.lane == lane);
             loses(&begins, &sizes[OLD], &changed.collect::<Vec<_>>())
         };
-        let losses: Vec<Loses> = lanes.iter().map(|&lane| of_a_lane(lane)).collect();
+        let own = lanes.iter().map(|&lane| lies_in.unwrap_or(lane));
+        let losses: Vec<Loses> = own.map(of_a_lane).collect();
         if losses.iter().any(|&of| of != Loses::Nothing) {
             match self.is_a_loss(pair.lying(), of[OLD], Some(column))? {
                 Firm::No => {}
@@ -273,8 +287,8 @@ fn shown(side: Side<'_>, how: Option<usize>) -> Shown {
     }
 }
 
-/// What the cell begins with: the start value of each `prev` that reads it, and the first argument of an operator with
-/// state.
+/// What the cell begins with: the start value of each `prev` that reads it, the first argument of an operator with
+/// state, and the start of a `states`.
 fn beginnings(side: Side<'_>, of: Of) -> Vec<Beginning<'_>> {
     let scoped = side.scoped;
     let of_a_prev = |node: usize, fields, start| Beginning {
@@ -307,6 +321,11 @@ fn beginnings(side: Side<'_>, of: Of) -> Vec<Beginning<'_>> {
             Role::Stateful { .. } => vec![Beginning {
                 fields: "",
                 start: side.tree.children(node)[1],
+                how: None,
+            }],
+            Role::States { start, .. } => vec![Beginning {
+                fields: "",
+                start,
                 how: None,
             }],
             _ => Vec::new(),
