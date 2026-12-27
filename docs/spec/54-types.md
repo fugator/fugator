@@ -128,6 +128,8 @@ def joined(a, b, trail, holes, by=None):
     if isinstance(b, Var) and (isinstance(a, Con) or b.texel and (one_alone(a) or resolved(b.texel) is a)):
         a, b = b, a                                       # the variable first; of two the one that a raster could be
     if isinstance(a, Var):
+        if isinstance(b, Var) and b.listed is not None and (a.number or a.added):
+            return False                                  # a number is no list
         if isinstance(b, Var) and a.number:
             bind(b, 'number', True, trail)                # what a stands for may only be a number too (NUM-08)
         if a.texel and resolved(a.texel) is not b and not joined_texels(a, b, trail, holes, by):
@@ -1065,14 +1067,15 @@ def fields_meet(t):
     outs = {id(out) for got, out, name, node in todo}
     own = {id(got): t.own.get(t.use_at[node.path].binding, got) for got, out, name, node in todo if id(got) not in outs}      # what a use of a value was -> the type of all its uses, of a field too, of which there may be a field again
     while todo:
-        whole = [resolved(own.get(id(got), got)) for got, out, name, node in todo]
-        first, (*_, name, node) = whole[0], todo[0]
+        whole = [known_as(got, own) for got, out, name, node in todo]
+        first, (*_, name, node) = whole[0][0], todo[0]
         one = resolved(first.texel) if isinstance(first, Var) and first.texel else first      # the value, or that of a raster
-        known = only_waits(first, t) and first not in map(resolved, t.facts.notes.get('of-any-type', []))      # what comes of another type says more once that one is known
-        same = [k == 0 or typ is first and e[2] == name for k, (typ, e) in enumerate(zip(whole, todo))]
-        if isinstance(one, Var) and one.number:
-            t.report('E-TYP-11', node.line, f'eine Zahl hat kein Feld {name}', node)
-        elif isinstance(one, Var) and not known and may_be(one, NEW, t):     # else its type says what the field is
+        known = only_waits(first, t) and first not in map(resolved, [*t.holes, *t.facts.notes.get('of-any-type', [])])      # what comes of another type says more once that one is known
+        same = [k == 0 or any(a is b for a in way for b in whole[0]) and e[2] == name for k, (way, e) in enumerate(zip(whole, todo))]      # also of another name for it, which a GPU body leaves for itself (on_either_side)
+        possible = [typ for typ in with_field(name, node, t) if fits(one, typ, t.trail)] if isinstance(one, Var) else []
+        if isinstance(one, Var) and not possible:
+            t.report('E-TYP-11', node.line, f"{'eine Zahl' if one.number else 'eine Liste' if one.listed else 'was hier steht,'} hat kein Feld {name}", node)
+        elif possible and not known:      # else its type says what the field is
             b = replace(t.use_at[node.path].binding, name=text_of(node), at=(*node.path, name))
             t.own[b], t.wanted[b] = t.var(node.line, left=WAITS), [(use, at) for (_, use, _, at), it in zip(todo, same) if it]
             t.facts.notes.setdefault('of-any-type', []).append(t.own[b])
@@ -1084,12 +1087,14 @@ def fields_meet(t):
         todo = todo[1:]
 
 
-def may_be(open, typ, t):
-    """May this type, which nothing has fixed yet, become that one without a finding that is not there already?"""
-    mark, before = len(t.trail), findings_now(t)
-    wrong = not unify(open, typ, t.trail) or findings_now(t).keys() - before.keys()
-    undo(t.trail, mark)
-    return not wrong
+def known_as(got, own):
+    """What a use of a value is: the type of all uses of its name, that of this use, and the same for the name from which that one comes."""
+    return [resolved(own.get(id(got), got)), resolved(got)] + (known_as(got.of, own) if isinstance(got, Var) and got.of is not None else [])
+
+
+def with_field(name, node, t):
+    """The types that have such a field, a new one first."""
+    return [typ for typ in reversed(shapes(node.line, node.path, t)) if any(find(typ, name, node, t) is not None for find in FIELD_TYPES)]
 
 
 def settle(t):
@@ -1117,6 +1122,8 @@ def settle(t):
     beside_hole = {node.path: whole(own, t) for node, own, cell, written in t.cells if open_there & {*open_vars(own)} and whole(own, t) != ANY}
     for node, own, cell, written in t.cells:             # what does not fit now, no use in a hole makes fit (TYPE-35)
         if open_there & {*open_vars(own)}:
+            unify(own, cell, t.trail)                     # first what is computed from the cell, then what is written into it
+            waiting(t)
             fits_cell(own, written, node.items[1], t)
     whatever_there(under + alone, t)
     either_number(under + alone, t)
@@ -1159,7 +1166,7 @@ def beside(types, t):
     while more:
         found, there = found + more, {id(v) for typ in found + more for v in open_vars(typ)}
         more = [typ for call in waiting_calls(t) if any(id(v) in there for a in call for v in open_vars(a)) for typ in call if any(id(v) not in there for v in open_vars(typ))]
-        more += [out for got, out, *_ in t.facts.notes.get('field-of', []) if {*map(id, open_vars(got))} & there and {*map(id, open_vars(out))} - there]
+        more += [out for got, out, *_ in t.facts.notes.get('field-of', []) if {id(of) for v in open_vars(got) for of in (v, *copied_from(v))} & there and {*map(id, open_vars(out))} - there]
         more += [cell for node, own, cell, written in t.cells if {*map(id, open_vars(own))} & there and {*map(id, open_vars(cell))} - there]
     return found
 
@@ -1420,8 +1427,8 @@ def meet(b, t):
             t.sides.append((place, f'{text_of(place)}: {show_type(want)} und {show_type(own)}', code))
         elif joins:
             t.sides.append((node, twice, 'E-TYP-10'))
-        elif alone and '.' not in b.name:                 # a field is no name (fields_meet)
-            t.report('E-TYP-10', node.line, twice)
+        elif alone:
+            t.against(own, want, node) if '.' in b.name else t.report('E-TYP-10', node.line, twice)       # a field is no name (fields_meet)
             dropped.append(want)
             t.spoiled.append(own)                         # and what is left open at the end
         else:
