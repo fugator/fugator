@@ -35,9 +35,10 @@ because of the switch, and what ended the process of the hunt. Of the 27672 faul
 316 without a form and, in the run of that day, 202 that ended the hunt or were on beside one that did. They take a
 good part of the time.
 
-With `--alone` the run builds every fault alone and should say the same, with one exception: where the compiler sees
-by itself that the code with a fault panics, such as at a division by a `const` that is zero now, it refuses to build
-it. Behind a switch it does not see that, and the fault counts as noticed or not.
+With `--alone` the run builds every fault alone. It should say the same, less what a switch does otherwise: where the
+compiler sees by itself that the code with a fault panics, such as at a division by a `const` that is zero now, it
+refuses only the fault alone; and behind a switch a fault stays off in the threads that the engine starts for the
+hunt, counts as noticed at a single program and has other limits of time.
 
 ## What counts as noticed
 
@@ -59,15 +60,16 @@ comparison on every program.
 
 The run must be able to say both. So it starts at the crate `probe/`, which has each kind of fault in one file where a
 test notices it and in another where none does. It must tell them apart with switches and without, and with a switch
-the functions there must give the very values that they give with the fault alone. A kind of fault that the engine has
-and `probe/` has not ends the run. The hunt brings four faults of its own (`probe` in `switch/src/fault.rs`): one does
-nothing and must stay unnoticed at every program, one changes what the comparison counts, one never ends, and one ends
-the process. In the copy with every fault all tests must pass while none is on, one by one, before the tests and after
-them, and the report of the comparison must be the one of the engine itself, at the beginning and at the end. For the
-faults built alone the comparison must fail at a changed report, and a copy of the engine without a fault, outside the
-repository like the copies with one, must build and pass before each stage and all stages once more at the end. If one
-of these fails, or no fault at all can be built, the run says so, prints no `Result: complete` and says nothing about
-the engine.
+the functions there must give the very values that they give with the fault alone. A third file has faults that look
+as if a switch could do them and must be left to be built alone. A kind of fault that the engine has and `probe/` has
+not ends the run. The hunt brings four faults of its own (`probe` in `switch/src/fault.rs`): one does nothing and must
+stay unnoticed at every program, one changes what the comparison counts, one never ends, and one ends the process. In
+the copy with every fault all tests must pass while none is on, one by one, before the tests and after them, and the
+report of the comparison must be the one of the engine itself, at the beginning and at the end. For the faults built
+alone the comparison must fail at a changed report, and a copy of the engine without a fault, outside the repository
+like the copies with one, must build and pass before each stage and all stages once more at the end. If one of these
+fails, or no fault at all can be built, the run says so, prints no `Result: complete` and says nothing about the
+engine.
 
 ## How to run it
 

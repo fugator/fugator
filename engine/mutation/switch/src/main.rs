@@ -65,6 +65,7 @@ fn main() {
                 Kind::Switch => "switch",
                 Kind::Instead => "instead",
                 Kind::Match => "match",
+                Kind::Gives => "gives",
             };
             let numbers: Vec<String> = place.faults.iter().map(u32::to_string).collect();
             let (start, end, numbers) = (place.start, place.end, numbers.join(","));

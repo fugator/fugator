@@ -38,6 +38,8 @@ pub enum Kind {
     Instead,
     /// What a `match` looks at, whose arms the faults take away.
     Match,
+    /// What a function says it gives, whose faults give something else in an `Either`.
+    Gives,
 }
 
 pub struct Switched {
@@ -326,6 +328,15 @@ impl<'a> Walk<'a> {
         }
         faults.sort_by_key(|fault| fault.number);
         if either {
+            // It stays as it is. An error that stands there says that an `Either` is not all that the function gives.
+            let (start, end) = self.bytes(signature.output.span());
+            self.changes.push(Change {
+                start,
+                end,
+                faults: numbers(&faults),
+                parts: vec![Part::Source(start, end)],
+                kind: Kind::Gives,
+            });
             return self.iterator(block, &faults);
         }
         let mut parts = Vec::new();
@@ -383,7 +394,7 @@ fn numbers(faults: &[&Fault]) -> Vec<u32> {
     faults.iter().map(|fault| fault.number).collect()
 }
 
-/// Whether a function gives `impl Iterator<…>` and says no more of it than what holds for `Either` too.
+/// Whether a function gives `impl Iterator<…>`, perhaps with more bounds.
 fn gives_an_iterator(output: &syn::ReturnType) -> bool {
     let syn::ReturnType::Type(_, given) = output else {
         return false;
@@ -391,13 +402,13 @@ fn gives_an_iterator(output: &syn::ReturnType) -> bool {
     let syn::Type::ImplTrait(given) = &**given else {
         return false;
     };
-    let traits = given.bounds.iter().filter_map(|bound| match bound {
-        syn::TypeParamBound::Trait(bound) => bound.path.segments.last(),
-        _ => None,
-    });
-    let traits: Vec<_> = traits.map(|name| name.ident.to_string()).collect();
-    let known = |name: &String| name.ends_with("Iterator") || name == "Clone";
-    traits.iter().any(|name| name.ends_with("Iterator")) && traits.iter().all(known)
+    given.bounds.iter().any(|bound| match bound {
+        syn::TypeParamBound::Trait(bound) => {
+            let name = bound.path.segments.last();
+            name.is_some_and(|name| name.ident.to_string().ends_with("Iterator"))
+        }
+        _ => false,
+    })
 }
 
 /// What a function gives back before its end, less what a closure or a function in it does.

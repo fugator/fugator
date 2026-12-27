@@ -1,9 +1,17 @@
-//! The same code twice: a test notices every fault in the one, and nothing any in the other.
+//! The same code twice: a test notices every fault in the one, and nothing any in the other. And what must not get a
+//! switch.
 
 // As the engine does it: the copy with the switches must build all the same.
 #[cfg(test)]
 extern crate self as probe;
 
+macro_rules! within_most {
+    ($n:expr) => {
+        $n < IN_A_MACRO
+    };
+}
+
+pub mod apart;
 pub mod tested;
 pub mod untested;
 
@@ -12,6 +20,7 @@ mod tests {
     use std::fmt::Debug;
     use std::panic::catch_unwind;
 
+    use crate::apart::*;
     use crate::tested::*;
 
     const BOTH: [bool; 2] = [false, true];
@@ -61,6 +70,11 @@ mod tests {
                 (all.len(), back, all.collect::<Vec<_>>())
             });
             say(&mut all, &format!("scaled {n}"), || scaled(n));
+            say(&mut all, &format!("wide {n}"), || wide(n));
+            say(&mut all, &format!("within {n}"), || within(n));
+            say(&mut all, &format!("fused {n}"), || {
+                fused(n).collect::<Vec<_>>()
+            });
         }
         for on in BOTH {
             say(&mut all, &format!("known {on}"), || known(Some(3), on));
