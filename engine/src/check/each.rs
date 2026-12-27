@@ -670,7 +670,7 @@ impl Checker<'_, '_> {
                 Ok(true) => {}
                 Ok(false) if may_stand(true) => is_unstated = true,
                 Ok(false) => without.push(self.line(each)),
-                Err(reason) => open.push(reason),
+                Err(reason) => open.push((each, reason)),
             }
         }
         let every_tick = rates::every_tick(&small);
@@ -684,8 +684,8 @@ impl Checker<'_, '_> {
             self.found_there("W-KOSTEN-02", line);
         }
         open.extend(every_tick.open);
-        for reason in open {
-            self.leave_open(reason);
+        for (node, reason) in open {
+            self.leave_open_at(node, reason);
         }
     }
 

@@ -650,8 +650,8 @@ fn ticks(small: &Small<'_, '_>, node: usize) -> bool {
 pub(crate) struct EveryTick {
     /// The lines of the hints on it (INCR-28).
     pub(crate) lines: Vec<u32>,
-    /// Why the model is not determined.
-    pub(crate) open: Vec<&'static str>,
+    /// Why the model is not determined, each with the expression.
+    pub(crate) open: Vec<(usize, &'static str)>,
 }
 
 /// What is not small and runs in every tick by the rates, outside of the body of an `every-when` (INCR-30).
@@ -702,7 +702,7 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> EveryTick {
     let taken: Vec<usize> = taken.collect();
     for node in costly {
         if taken.iter().any(|&of| (of..out.ends[of]).contains(&node)) {
-            found.open.push(part::FAULT);
+            found.open.push((node, part::FAULT));
             continue;
         }
         let runs = runs_of(node);
@@ -722,14 +722,14 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> EveryTick {
             Ok(true) => {}
             Ok(false) => continue,
             Err(reason) => {
-                found.open.push(reason);
+                found.open.push((node, reason));
                 continue;
             }
         }
         match is_sure {
-            _ if differs => found.open.push(part::FAULT),
+            _ if differs => found.open.push((node, part::FAULT)),
             true => found.lines.push(tree.nodes()[node].line),
-            false => found.open.push(RATES),
+            false => found.open.push((node, RATES)),
         }
     }
     found
