@@ -31,7 +31,7 @@ pub(crate) fn contours(
     beside: f64,
     room: &mut Room,
 ) -> Option<Vec<Vec<[f64; 2]>>> {
-    let contours = outline.contours.iter().map(|contour| {
+    let contours = outline.contours().iter().map(|contour| {
         let mut corners = Vec::new();
         // What ends here ends where it began, so that the last of the corners closes it.
         let mut last = contour.begin.map(f64::from);
@@ -123,9 +123,7 @@ mod tests {
             Part::Line([0.0, 0.0]),
         ];
         let dot = [[701.0, 0.0], [701.0, 1.0], [700.0, 0.0]].map(Part::Line);
-        Outline {
-            contours: vec![of([0.0, 0.0], &leaf), of([700.0, 0.0], &dot)],
-        }
+        Outline::new(vec![of([0.0, 0.0], &leaf), of([700.0, 0.0], &dot)])
     }
 
     /// How far a point lies from the nearest of the lines between these corners.
@@ -147,7 +145,7 @@ mod tests {
         let mut counts = Vec::new();
         for beside in [0.01, 0.1, 1.5, 20.0] {
             let drawn = contours(&leaf, beside, &mut { ROOM }).unwrap();
-            for curve in curves(&leaf.contours[0]) {
+            for curve in curves(&leaf.contours()[0]) {
                 for k in 0..=1000 {
                     let away = away(&drawn[0], curve.point(f64::from(k) / 1000.0));
                     assert!(away <= 2.0 * beside, "{away} {beside}");

@@ -47,12 +47,10 @@ fn a_box(wide: f32) -> Outline {
 
 fn around(corners: &[[f32; 2]]) -> Outline {
     let lines = corners[1..].iter().chain(&corners[..1]);
-    Outline {
-        contours: vec![Contour {
-            begin: corners[0],
-            parts: lines.map(|&corner| Part::Line(corner)).collect(),
-        }],
-    }
+    Outline::new(vec![Contour {
+        begin: corners[0],
+        parts: lines.map(|&corner| Part::Line(corner)).collect(),
+    }])
 }
 
 impl Typeface for Made {
@@ -295,6 +293,22 @@ fn a_line_ends_within_an_arrow() {
     assert_eq!(ends("---> c", "0.22")[0], 2);
 }
 
+/// LETTER-13: what lies between a sign and the next one is gone where the line ends between them, however much it is.
+#[test]
+fn a_line_ends_behind_a_sign_that_stood_far_from_the_next() {
+    let font = face(Made {
+        nearer: -12,
+        ..made(1)
+    });
+    let ends = |text: &str| {
+        let text = format!("\"{text}\" :size 0.1 :width 0.25");
+        lines(&layout(&text, Some(&font)))
+    };
+    assert_eq!(ends("bbv"), [2, 1]);
+    assert_eq!(ends("bav"), [2, 1]);
+    assert_eq!(ends("b av"), [1, 1, 1]);
+}
+
 /// LETTER-25.
 #[test]
 fn signs_from_the_right_stand_from_the_right() {
@@ -331,12 +345,10 @@ fn a_circle(is_cubic: bool) -> Outline {
             false => Part::Quadratic([far, to].map(rounded)),
         }
     });
-    Outline {
-        contours: vec![Contour {
-            begin: rounded(on(0)),
-            parts: parts.collect(),
-        }],
-    }
+    Outline::new(vec![Contour {
+        begin: rounded(on(0)),
+        parts: parts.collect(),
+    }])
 }
 
 /// LETTER-36: a curve covers what lines cover that lie much nearer to it than two probes to one another.
