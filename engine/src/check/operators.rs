@@ -12,7 +12,7 @@ use super::types::{
     ANY, BOOL, DURATION, FLOAT, INT, LAYOUT, Left, Name, SHOW_TIME, TIME_OF_DAY, Type, WALL_TIME,
 };
 use super::waiting::Later;
-use super::{Checker, MISFIT};
+use super::{Checker, Fault, MISFIT};
 use crate::library::{Head, Noise, Spatial, Vector};
 use crate::op::Op;
 use crate::scope::Common;
@@ -374,6 +374,8 @@ impl Checker<'_, '_> {
     pub(super) fn computes(&mut self, call: &Call, out: Type) {
         let of = if self.is_wrong_now(call) && self.wrong_ones(call) {
             self.refused(call)
+        } else if matches!(call.what, What::OfFloats(Head::Finite)) && self.unknown(&call.args) {
+            self.finite_beside_a_hole(call, out)
         } else {
             self.typed_call(call)
         };
@@ -867,6 +869,33 @@ impl Checker<'_, '_> {
             true => FLOAT,
             false => ANY,
         }
+    }
+
+    /// `finite` where a hole leaves open what one of its arguments is, or both: what it gives has the type of the other one,
+    /// or that of what stands in the hole, so a `Float`, a vector or a colour of them and never anything else (FINITE-04,
+    /// TYPE-35).
+    fn finite_beside_a_hole(&mut self, call: &Call, out: Type) -> Type {
+        let first = call.args[0].0;
+        if !self.types.is_any(first) {
+            return self.types.now(first);
+        }
+        let mut args = call.args.iter().map(|&(of, _)| of);
+        let of = match args.find(|&of| !self.types.is_any(of)) {
+            Some(other) => self.types.now(other),
+            None if self.leaves_only_a_float(out) => FLOAT,
+            None => ANY,
+        };
+        if of == FLOAT || self.fault == Some(Fault::TakesFloats) {
+            return FLOAT;
+        }
+        self.felt.insert(Fault::TakesFloats);
+        of
+    }
+
+    /// Whether the use of what `finite` gives leaves only a `Float` for it: it is known, and no vector or colour of them.
+    fn leaves_only_a_float(&self, out: Type) -> bool {
+        let is_open = self.types.is_any(out) || self.types.is_plain(out);
+        self.types.now(out) == FLOAT || !is_open && !self.is_of_floats(out)
     }
 
     /// `dot`, `length`, `distance` and `normalize` over vectors, two of one type (LIB-36 to LIB-39), and
