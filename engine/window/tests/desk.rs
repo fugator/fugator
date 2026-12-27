@@ -354,6 +354,35 @@ fn a_case_is_chosen_with_one_press() {
     assert_eq!(press(&mut table, "Storm"), ["sky (Storm)"]);
 }
 
+/// Where a case gets something that it holds, one types the value, and where it loses that, one presses it again: the
+/// fader stands where it stood (SRC-16).
+#[test]
+fn a_choice_stands_on_in_another_version() {
+    let program = "\
+(defenum Sky (Night) (Storm) (Dawn))
+(Control sky :default (Storm))
+(control sky)";
+    let typed = program.replace("(Dawn))", "(Dawn) (Rain (n Float)))");
+    let mut table = Table::new(program);
+    let press = |table: &mut Table, case: &str| {
+        let place = table.place(case).center();
+        lines(&table.clicks(place))
+    };
+    assert_eq!(press(&mut table, "Dawn"), ["sky (Dawn)"]);
+    table.is_told(took("sky (Dawn)"));
+    table.is_told(swapped(&typed));
+    assert!(table.shows("(Dawn)"));
+    table.is_told(took("sky (Night)"));
+    assert!(table.shows("(Night)"));
+    table.is_told(swapped(program));
+    assert_eq!(press(&mut table, "Night"), Vec::<String>::new());
+    // A case that is gone holds nothing: the fader stands on its `:default` again.
+    table.is_told(swapped(&program.replace("(Night) ", "")));
+    assert_eq!(press(&mut table, "Storm"), Vec::<String>::new());
+    table.is_told(swapped(program));
+    assert_eq!(press(&mut table, "Storm"), Vec::<String>::new());
+}
+
 /// The button of the value is lit to which a cue has moved the Control, also where a line names the cases by their module.
 #[test]
 fn a_cue_lights_the_case() {

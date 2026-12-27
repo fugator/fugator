@@ -85,9 +85,9 @@ impl Project {
     /// The program with every one of the others that is a module it reaches (MOD-33). The error says
     /// why they make no program.
     ///
-    /// A file that cannot be read tells no name. Where a `use` names a module that no file is, and such
-    /// a file writes `module` before that name, it is taken for that module, so that its error is found
-    /// and not only that the module is missing.
+    /// A file with several modules or versions, as a recording, is none of them. A file that cannot be read tells no
+    /// name. Where a `use` names a module that no file is, and such a file writes `module` before that name, it is taken
+    /// for that module, so that its error is found and not only that the module is missing.
     pub fn new(program: File, others: Vec<File>) -> Result<Project, String> {
         // Each module with the number of its file, those of the program first.
         let mut modules: Vec<(usize, Named)> = Vec::new();
@@ -98,6 +98,8 @@ impl Project {
         let mut broken = Vec::new();
         for file in others {
             match module::named(&block::undivided(&file.text)) {
+                // A recording beside the program has its modules in itself, and is none of them.
+                Some(_) if only_module(&file.text).is_none() => {}
                 Some(of) => modules.extend(of.into_iter().map(|of| (files.len(), of))),
                 None => broken.push(files.len()),
             }
@@ -375,53 +377,53 @@ impl Project {
 }
 
 /// Which of the files with these texts, by their numbers, are only parts of a program among them: modules that a `use`
-/// reaches from it (MOD-33). One that no other names is none, and of those that only name one another the first counts
-/// as the program. A file that has all its modules in itself, as a recording, reaches no other one.
+/// reaches from it (MOD-33). Of those that name one another in a circle each counts as a program, as nothing says which
+/// one is. A file with several modules or versions in itself, as a recording, is no part and reaches no module of its own
+/// elsewhere.
 pub fn parts(texts: &[String]) -> Vec<usize> {
     let mut called: HashMap<String, Vec<usize>> = HashMap::new();
-    for (k, text) in texts.iter().enumerate() {
-        let names: Vec<String> = match module::named(&block::undivided(text)) {
-            Some(modules) => modules.into_iter().filter_map(|of| of.name).collect(),
-            None => said(text).map(str::to_string).collect(),
-        };
-        for name in names {
-            called.entry(name).or_default().push(k);
-        }
+    for (k, name) in texts.iter().map(|text| only_module(text)).enumerate() {
+        called.entry(name.unwrap_or_default()).or_default().push(k);
     }
+    called.remove("");
     let used = |(by, text): (usize, &String)| -> Vec<usize> {
+        let own: Vec<&str> = said(text).collect();
         let uses = match module::named(text) {
-            Some(modules) => {
-                let is_own =
-                    |name: &String| modules.iter().any(|of| of.name.as_ref() == Some(name));
-                let uses = modules.iter().flat_map(|of| &of.uses);
-                uses.filter(|name| !is_own(name)).cloned().collect()
-            }
+            Some(modules) => modules.into_iter().flat_map(|of| of.uses).collect(),
             None => said_to_use(text),
         };
-        let files = uses.iter().filter_map(|name| called.get(name)).flatten();
+        let others = uses.iter().filter(|name| !own.contains(&name.as_str()));
+        let files = others.filter_map(|name| called.get(name)).flatten();
         files.copied().filter(|&k| k != by).collect()
     };
     let used: Vec<Vec<usize>> = texts.iter().enumerate().map(used).collect();
-    let mut is_named = vec![false; texts.len()];
-    for &k in used.iter().flatten() {
-        is_named[k] = true;
-    }
-    let (named, unnamed): (Vec<usize>, Vec<usize>) = (0..texts.len()).partition(|&k| is_named[k]);
-    let mut is_part = vec![false; texts.len()];
-    let mut seen = vec![false; texts.len()];
-    for program in unnamed.into_iter().chain(named) {
-        if seen[program] {
-            continue;
-        }
-        let mut next = vec![program];
+    let reaches = |from: usize| {
+        let mut found = vec![false; used.len()];
+        let mut next = vec![from];
         while let Some(k) = next.pop() {
-            if !std::mem::replace(&mut seen[k], true) {
-                is_part[k] = k != program;
+            if !std::mem::replace(&mut found[k], true) {
                 next.extend(&used[k]);
             }
         }
-    }
-    (0..texts.len()).filter(|&k| is_part[k]).collect()
+        found
+    };
+    let reaches: Vec<Vec<bool>> = (0..used.len()).map(reaches).collect();
+    let is_part = |&k: &usize| (0..used.len()).any(|of| reaches[of][k] && !reaches[k][of]);
+    (0..used.len()).filter(is_part).collect()
+}
+
+/// The name of the module that a text is, as a file whose module another one names; none where it has several, or where
+/// something stands before it, as a root without a name does in a recording.
+fn only_module(text: &str) -> Option<String> {
+    let begins = words(text).next() == Some("module");
+    let names: Vec<String> = match module::named(text) {
+        Some(modules) => modules.into_iter().filter_map(|of| of.name).collect(),
+        None => said(text).map(str::to_string).collect(),
+    };
+    <[String; 1]>::try_from(names)
+        .ok()
+        .filter(|_| begins)
+        .map(|[name]| name)
 }
 
 /// This name, or with the first number behind it that makes it one that is not taken.
@@ -483,13 +485,15 @@ fn says(text: &str, name: &str) -> bool {
 
 /// The names that stand there behind the word `module`.
 fn said(text: &str) -> impl Iterator<Item = &str> {
-    let between = |c: char| is_space(c) || BRACKETS.contains(&c);
-    let words = move || {
-        let words = without_comments(text).flat_map(move |line| line.split(between));
-        words.filter(|word| !word.is_empty())
-    };
-    let pairs = words().zip(words().skip(1));
+    let pairs = words(text).zip(words(text).skip(1));
     pairs.filter_map(|(word, name)| (word == "module").then_some(name))
+}
+
+/// What stands in a text between spaces, brackets and comments.
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    let between = |c: char| is_space(c) || BRACKETS.contains(&c);
+    let words = without_comments(text).flat_map(move |line| line.split(between));
+    words.filter(|word| !word.is_empty())
 }
 
 /// The modules that a text which cannot be read names in a `use`.

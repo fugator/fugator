@@ -714,6 +714,29 @@ fn a_recording_is_no_version() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
+/// A program begins with its recording beside it (MOD-33), also where its root has no name, or where a module names the
+/// root (MOD-47): that has the modules of the program in itself, and is none of them.
+#[test]
+fn a_recording_is_no_module() {
+    for (module, uses) in [("", ""), ("(module abend)\n", "(use abend)\n")] {
+        let folder = folder("beside");
+        let show = folder.join("show.fuga");
+        let bild = format!("(module abend.bild)\n{uses}(defenum Sky (Night) (Dawn))");
+        let text = format!("{module}(use abend.bild)\n(+ 1 2)");
+        std::fs::write(&show, text).unwrap();
+        std::fs::write(folder.join("bild.fuga"), bild).unwrap();
+        let folders = [folder.clone()];
+        let gathered = || Watched::gathered(&show, &folders, None).unwrap().0;
+        let before = gathered();
+        let text = before.text().to_string();
+        let recording = as_recorded(&before.performing()).unwrap();
+        std::fs::write(folder.join("evening.fuga"), recording).unwrap();
+        let now = gathered();
+        assert_eq!((now.text(), now.files().count()), (&*text, 2));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}
+
 /// What is no file can be read only once.
 #[cfg(unix)]
 #[test]
