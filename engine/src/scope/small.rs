@@ -777,8 +777,8 @@ impl<'x, 'a> Small<'x, 'a> {
     }
 
     /// Whether something stands in the program that has a finding only where something reaches it: what needs a size of
-    /// reference (E-GROESSE-02), a native operator (E-GPU-07), what reads where it stands (FN-18 to FN-20), and a
-    /// function that a call may hand on.
+    /// reference (E-GROESSE-02), a native operator beside a GPU body (E-GPU-07), what reads where it stands (FN-18 to
+    /// FN-20), and a function that a call may hand on.
     fn is_looked_for(&self) -> bool {
         let mut roles = self.out.roles.iter();
         !self.out.unmeasured.is_empty()
@@ -786,7 +786,8 @@ impl<'x, 'a> Small<'x, 'a> {
                 Role::Entered { .. } | Role::ResetWhen { .. } | Role::EveryWhen { .. } => true,
                 Role::Moment(of) => matches!(of, Moment::TickDt | Moment::TickRate),
                 Role::Make(maker) => maker.reads_its_place(),
-                Role::Native(_) | Role::Fn { .. } => true,
+                Role::Native(_) => !self.bodies.is_empty(),
+                Role::Fn { .. } => true,
                 _ => false,
             })
     }
