@@ -1,6 +1,7 @@
 //! The page on which one chooses a program: the window begins with it where the call names none, as at a double click.
 
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use egui::{Button, Color32, RichText, Ui};
 use fugator::project::parts;
@@ -15,10 +16,24 @@ pub struct Start {
     groups: Vec<Group>,
     /// When it looked for them last.
     looked: Option<f64>,
+    /// How their files were then, and whether it reads them once more although they look the same: one can change twice
+    /// within what a clock tells apart.
+    looks: Vec<Folder>,
+    settles: bool,
     problem: Option<String>,
     /// What stands at the lower edge, such as the GPU.
     about: Vec<String>,
 }
+
+/// A folder with its files that can be programs.
+#[derive(Debug, PartialEq, Eq)]
+struct Folder {
+    path: PathBuf,
+    files: Vec<Look>,
+}
+
+/// How a file looks from outside: its path, its length and when it was written.
+type Look = (PathBuf, Option<(u64, Option<SystemTime>)>);
 
 /// The programs of one folder.
 #[derive(Debug, PartialEq, Eq)]
@@ -44,6 +59,8 @@ impl Start {
             beside,
             groups: Vec::new(),
             looked: None,
+            looks: Vec::new(),
+            settles: true,
             problem: None,
             about: Vec::new(),
         }
@@ -66,7 +83,12 @@ impl Start {
         let now = ui.input(|of| of.time);
         if self.looked.is_none_or(|at| at + PAUSE <= now) {
             self.looked = Some(now);
-            self.groups = self.beside.as_deref().map(groups).unwrap_or_default();
+            let looks = self.beside.as_deref().map(folders).unwrap_or_default();
+            let is_changed = looks != self.looks;
+            if is_changed || self.settles {
+                self.groups = groups(&looks);
+            }
+            (self.looks, self.settles) = (looks, is_changed);
         }
         ui.ctx().request_repaint_after_secs(PAUSE as f32);
         egui::Panel::bottom("about").show(ui, |ui| {
@@ -117,8 +139,11 @@ impl Start {
                         ui.weak("their modules:");
                         for part in &group.parts {
                             let name = RichText::new(&part.name).weak();
-                            let button = ui.add(Button::new(name).frame(false));
-                            if button.on_hover_text(&part.says).clicked() {
+                            let mut button = ui.add(Button::new(name).frame(false));
+                            if !part.says.is_empty() {
+                                button = button.on_hover_text(&part.says);
+                            }
+                            if button.clicked() {
                                 chosen = Some(part.file.clone());
                             }
                         }
@@ -130,31 +155,44 @@ impl Start {
     }
 }
 
-/// The programs in this folder and in each folder that lies in it, by their names; a folder without any is left out.
-fn groups(folder: &Path) -> Vec<Group> {
+/// This folder and each folder that lies in it, by their names.
+fn folders(folder: &Path) -> Vec<Folder> {
     let mut folders: Vec<PathBuf> = entries(folder).filter(|path| path.is_dir()).collect();
     folders.sort();
     folders.insert(0, folder.to_path_buf());
-    let group = |folder: PathBuf| {
-        let mut files: Vec<PathBuf> = entries(&folder).filter(|path| is_program(path)).collect();
+    let look = |path: PathBuf| {
+        let of = std::fs::metadata(&path).ok();
+        (path, of.map(|of| (of.len(), of.modified().ok())))
+    };
+    let of = |path: PathBuf| {
+        let mut files: Vec<PathBuf> = entries(&path).filter(|path| is_program(path)).collect();
         files.sort();
-        let text = |file: &PathBuf| std::fs::read_to_string(file).unwrap_or_default();
+        let files = files.into_iter().map(look).collect();
+        Folder { path, files }
+    };
+    folders.into_iter().map(of).collect()
+}
+
+/// The programs in these folders; a folder without any is left out.
+fn groups(folders: &[Folder]) -> Vec<Group> {
+    let group = |Folder { path, files }: &Folder| {
+        let text = |(file, _): &Look| std::fs::read_to_string(file).unwrap_or_default();
         let texts: Vec<String> = files.iter().map(text).collect();
         let is_part = parts(&texts);
         let (mut programs, mut parts) = (Vec::new(), Vec::new());
-        for (k, (file, text)) in files.into_iter().zip(&texts).enumerate() {
+        for (k, ((file, _), text)) in files.iter().zip(&texts).enumerate() {
             match is_part.contains(&k) {
-                true => parts.push(found(file, text)),
-                false => programs.push(found(file, text)),
+                true => parts.push(found(file.clone(), text)),
+                false => programs.push(found(file.clone(), text)),
             }
         }
         Group {
-            name: named(folder.file_name()),
+            name: named(path.file_name()),
             programs,
             parts,
         }
     };
-    let groups = folders.into_iter().map(group);
+    let groups = folders.iter().map(group);
     groups.filter(|of| !of.programs.is_empty()).collect()
 }
 
