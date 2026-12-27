@@ -612,12 +612,11 @@ impl<'v> Swap<'v, '_> {
         found
     }
 
-    /// How long this `every-when` has lacked a value finds no place. It belongs to the value that is not there; to the model
-    /// it lies on the CPU, whatever type that has.
+    /// How long this `every-when` has lacked a value finds no place. It belongs to the value that is not there.
     pub(super) fn loses_a_wait(&mut self, lying: Lying, every: usize) -> Result<(), &'static str> {
         if !self.looks {
             let firm = self.is_a_loss(lying, Of::Form(every), None)?;
-            self.lost = self.lost.max(firm).max(Firm::Disputed);
+            self.lost = self.lost.max(firm);
         }
         Ok(())
     }
