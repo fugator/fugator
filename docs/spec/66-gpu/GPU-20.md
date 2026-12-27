@@ -197,7 +197,7 @@ Heißt im Kernel etwas anderes so wie eine Funktion mit einem Loch, die außerha
     (let [f (fn [y] y)] (f x))))
 ```
 
-Eine Angabe mit einem Loch, die der Aufruf ersetzt, rechnet niemand:
+Eine Vorgabe mit einem Loch, die der Aufruf ersetzt, rechnet niemand:
 
 ```fuga clean value=2x1[1.25;1.75] size=2x1 unfinished=1
 (defop plus [(x Float) :k (k Float :default _)] -> Float (+ x k))
@@ -238,6 +238,17 @@ In einem Operator mit Typvariablen zählt die Instanz, die sein Aufruf nimmt. Ne
 (let [a (bild 2.0)] (bild 1))
 ```
 
+Steht daneben in einem anderen Slot ein Loch, das jeder Aufruf hat, ist es gleich, welche Instanz er nimmt:
+
+```fuga clean value=_ size=2x1 unfinished=3,5
+(definterface Mt [t] (mt [(x t)] -> Float))
+(instance Mt Float (mt [x] x))
+(instance Mt Int (mt [x] (if (< x 5) 1.0 _)))
+(defop bild [(x t)] -> (Texture Float) :where [(Mt t)]
+  (draw (mesh [(vec2 0.0 0.0)]) :vertex (fn [v i] _) :fragment (fn [f i] (mt x))))
+(let [a (bild 2.0)] (bild 1))
+```
+
 ## Modell
 
 ```python
@@ -255,11 +266,11 @@ def unfinished_kernels(trees):
         return {}
     found = {}
     for place, bodies in computing(facts):
-        types = {frozenset(pair for pair in worth if isinstance(pair[0], str)) for around, worth in bodies_computed(facts) if belongs_to(place, around)}      # which functions come, their values say
+        types = {types_in(worth) for around, worth in bodies_computed(facts) if belongs_to(place, around)}      # which functions come, their values say
         met = {any(lies_in(hole, at) for at, worth, line in bodies_reached([(*body, None) for body in bodies(worth)], facts) for hole in holes)
                for worth in types - {frozenset()} or {frozenset()}}
         if True in met:
-            found[KERNEL, place] = len(met) == 1
+            found[KERNEL, place] = len(met) == 1 or found.get((KERNEL, place), False)      # of the slots of a draw one is enough
     t, elements = facts.notes['typing'], [node.path for hook in GPU_BODIES for node in hook(facts)]
     for u in facts.uses:
         for body in elements:

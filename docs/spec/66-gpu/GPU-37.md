@@ -98,6 +98,6 @@ def returns(body, facts):
 
 @rule('GPU-37')
 def recursion_on_the_gpu(facts):
-    for line in sorted({line for body, line in gpu_bodies(facts) if line is not None and returns(body, facts)}):
+    for line in sorted({line for body, line in gpu_bodies(facts) if line is not None and node_at(facts, body[:-1]).items[0].text != 'fn' and returns(body, facts)}):
         yield Finding('E-GPU-06', line, 'Rekursion im GPU-Körper; der Ausweg ist iterate')
 ```

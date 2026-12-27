@@ -319,6 +319,28 @@ Ebenso, wenn sein bloßer Name der Delegate ist:
   (generate (rel 1.0) eins))
 ```
 
+Gibt der Operator eine Funktion, zählen die Typen des Aufrufs, der sie gegeben hat, und in der Vorgabe eines Parameters die des Aufrufs im GPU-Körper. Die Strings stehen hier nur auf der CPU:
+
+```fuga clean value=2x1[2.0;2.0] size=2x1
+(defop gleich-wie [(x t)] -> (Fn [t] Bool) :where [(Eq t)] (fn [y] (= x y)))
+(let [a (gleich-wie "a") b (a "b") f (gleich-wie 1.0)]
+  (generate (rel 1.0) (fn [p] (if (f p.uv.x) 1.0 2.0))))
+```
+
+```fuga clean value=2x1[1.0;1.0] size=2x1
+(defop eins [(x t) :k (k (Fn [t] t) :default (fn [y] y))] -> Float (let [z (k x)] 1.0))
+(let [a (eins "a")]
+  (generate (rel 1.0) (fn [p] (eins p.uv.x))))
+```
+
+Hier liest der GPU-Körper den String, den die Funktion eingefangen hat, und der Fehler steht an ihrem Aufruf:
+
+```fuga finding=E-GPU-04@3 size=2x1
+(defop halb-mit [(x t)] -> (Fn [Float] Float) (fn [y] (let [z x] (* 0.5 y))))
+(let [f (halb-mit "a")]
+  (generate (rel 1.0) (fn [p] (f p.uv.x))))
+```
+
 Ruft er sich selbst mit einem anderen Typ, zählen auch die Typen dieses Aufrufs:
 
 ```fuga finding=E-GPU-04@2 size=2x1
@@ -964,7 +986,7 @@ def is_made(node, facts):
 
 def named_there(name, node, facts):
     """The lines at which a GPU body has a list or a map at this node."""
-    return lines_where(lambda typ: getattr(resolved(typ), 'name', '') == name, final_type(node, typing(facts)), node, node, facts)
+    return lines_where(lambda typ: getattr(resolved(typ), 'name', '') == name, final_type(node, typing(facts)), node, facts)
 
 
 def loose_lists(facts, unknown):

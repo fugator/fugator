@@ -62,6 +62,12 @@ Die Funktion, die etwas anlegt, kann von woanders kommen, als Argument oder als 
 (je (fn [x] (sum (append [x] [x]))))
 ```
 
+```fuga finding=E-GPU-04@3 size=2x1
+(defop dazu [(a Float)] -> (Fn [Float] Float) (fn [x] (sum (append [x] [a]))))
+(let [f (dazu 1.0)]
+  (generate (rel 1.0) (fn [p] (f p.uv.x))))
+```
+
 ```fuga finding=E-GPU-04@2 size=2x1
 (let [h (fn [f] (generate (rel 1.0) f))]
   (h (fn [p] (sum [p.uv.x p.uv.y]))))
