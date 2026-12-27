@@ -23,18 +23,18 @@
     (clamp (/ x o) 0.0 1.0)))
 
 ;; ein Lichtband, das in 10 s einmal über die ganze Wand läuft
-(defop band [(u Float) (t Float)] -> Float
-  (max 0.0 (- 1.0 (* 40.0 (abs (- u (fract (* 0.1 t))))))))
+(defop band [(u Float) (lauf Float)] -> Float
+  (max 0.0 (- 1.0 (* 40.0 (abs (- u lauf))))))
 
 ;; das Bild eines Beamers der Wand: Film und Band an seiner Stelle, mal seinem Anteil
-(defop wandbild [(seite Float) (wand (Texture Color)) (o Float) (t Float)] -> (Texture Color)
+(defop wandbild [(seite Float) (wand (Texture Color)) (o Float) (lauf Float)] -> (Texture Color)
   (generate (rel 1.0)
     (fn [p] (let [u (wand-u p.uv.x seite o)]
-              (* (+ (sample wand (vec2 u p.uv.y) :edge :clamp) (* (band u t) (rgb 1.0 0.9 0.7)))
+              (* (+ (sample wand (vec2 u p.uv.y) :edge :clamp) (* (band u lauf) (rgb 1.0 0.9 0.7)))
                  (anteil p.uv.x seite o))))))
 
 (let [o      (control ueberlappung)
-      t      (seconds now)
+      t      (seconds now)   lauf (cycle now (seconds 10.0))   ; das Band bleibt mit cycle auch nach Tagen genau (ADR-0180)
       ha     (homographie (control ecken-a))      ; auf der CPU: vom Bild des Beamers auf Seite A
       hb     (homographie (control ecken-b))
       zeigt  (let [z (if (fired? testbild) (not (prev z false)) (prev z false))] z)
@@ -44,6 +44,6 @@
                              b (project hb p.uv)]
                          (if (inside-unit a) (karo a t)
                            (if (inside-unit b) (wellen b t) (rgb 0.0 0.0 0.0))))))]
-  (output links   (if zeigt (gitter (rel 1.0)) (wandbild 0.0 (texture film) o t)))
-  (output rechts  (if zeigt (gitter (rel 1.0)) (wandbild 1.0 (texture film) o t)))
+  (output links   (if zeigt (gitter (rel 1.0)) (wandbild 0.0 (texture film) o lauf)))
+  (output rechts  (if zeigt (gitter (rel 1.0)) (wandbild 1.0 (texture film) o lauf)))
   (output wuerfel (if zeigt (gitter (rel 1.0)) bild-w) :fit :stretch))

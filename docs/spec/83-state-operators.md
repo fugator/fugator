@@ -19,7 +19,7 @@ needs:
 ---
 # Bibliothek, Teil 2: Operatoren mit Zustand
 
-Das Kapitel bringt aus dem Paket „Operatoren mit Zustand“ ([[ADR-0113]]), was sich etwas merkt: Kanten (`rising`, `falling`, `changed?`, `became?`, `added`, `removed`), die Zeit in einem Kontext (`first?`, `time-true`, `since-enter`), Glätten (`smooth`, `debounce`), Verlauf und Takt (`history`, `gather`, `pulse-rate`), dazu die Kurven `ease-in`, `ease-out` und `ease-in-out`, die sich nichts merken. `pulse-every` mit `:phase` steht in [[44-every-when]], `hold-when` und `(prev x start :reset c)` stehen in [[40-state]], `:max-dt` in [[60-islands]].
+Das Kapitel bringt aus dem Paket „Operatoren mit Zustand“ ([[ADR-0113]]), was sich etwas merkt: Kanten (`rising`, `falling`, `changed?`, `became?`, `added`, `removed`), die Zeit in einem Kontext (`first?`, `time-true`, `since-enter`), Glätten (`smooth`, `debounce`), Verlauf und Takt (`history`, `gather`, `pulse-rate`), dazu die Kurven `ease-in`, `ease-out` und `ease-in-out`, die sich nichts merken. `pulse-every` mit `:phase` steht in [[44-every-when]], `hold-when` und `(prev x start :reset c)` stehen in [[40-state]], `:max-dt` in [[60-islands]]. Aus der fünften Runde offener Fragen ([[ADR-0180]]) kommt `time-scaled` dazu, eine Zeit mit eigenem Tempo.
 
 Jeder dieser Operatoren lässt sich in Fuga selbst schreiben, aus `prev`, `if`, `(entered?)` und `tick-dt`. Das Modell rechnet sie nicht als Text, sondern in einem Schritt je Aktivierung: aus dem, was seine Zelle hält, und den Werten der Argumente der Wert und was die Zelle danach hält. Die Zelle liegt am Ort des Aufrufs, wie die von `pulse-every` ([[EVERY-14]]); damit gilt für sie, was für jede Zelle gilt: Sie friert mit ihrem Kontext ein ([[PREV-03]]), ein Reset leert sie ([[RESET-02]]), und jedes Element eines `for-each` und jede Instanz eines Operators hat ihre eigene.
 
@@ -266,6 +266,26 @@ AFTER.append(same_in_branches)
 ![[STATE-22]]
 
 ![[STATE-23]]
+
+### Eine Zeit mit eigenem Tempo
+
+![[STATE-48]]
+
+![[STATE-49]]
+
+![[STATE-50]]
+
+![[STATE-51]]
+
+### Die Sekunden der Show
+
+Zwei Hinweise sagen beim Schreiben, was erst nach Stunden oder Tagen auffällt.
+
+![[STATE-52]]
+
+![[STATE-53]]
+
+![[STATE-54]]
 
 ## Glätten
 
