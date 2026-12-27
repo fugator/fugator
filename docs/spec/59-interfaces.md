@@ -123,7 +123,7 @@ def scan_instance(node, scope, owner, facts):
         return not_given(node, scope, owner, facts)
     facts.note('instance-forms', node)
     for m, params, body in parts[2]:
-        frame = Frame([Binding(n.text, n.line, m.path, i) for i, n in enumerate(map(parameter_named, params)) if n is not None], len(params))
+        frame = Frame([bound_as(n, m.path, i) for i, n in enumerate(map(parameter_named, params)) if n is not None], len(params))
         facts.bindings.extend(frame.bindings)
         for e in body:
             scan(e, scope + (frame,), None, facts)

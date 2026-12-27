@@ -832,9 +832,9 @@ def wants_a_word(name):
 
 
 def bare_names(facts):
-    """The uses of an operator of the library that are no head of a call, by their places: function values (kern 3 Nr. 4)."""
+    """The places where an operator of the library stands and is no head of a call: function values (kern 3 Nr. 4)."""
     heads = {id(head) for head in facts.notes.get('called', [])}
-    return {u.path: u.name for u in facts.uses if u.binding is None and id(u) not in heads and is_name(node_at(facts, u.path)) and numbers_right(u.name)}
+    return [u.path for u in facts.uses if u.binding is None and id(u) not in heads and is_name(node_at(facts, u.path)) and numbers_right(u.name)]
 
 
 def words_alone(node):
@@ -859,17 +859,18 @@ PARAMETER = 'das Argument'
 def name_written(node):
     """The bare name for which the reader wrote this fn; None for any other tree, and for a fn without parameters."""
     first = node.items[1].items[0] if len(node.items) == 3 and isinstance(node.items[1], Seq) and node.items[1].items else None
-    return first.text.split(' ')[-1] if isinstance(first, Atom) and first.text.startswith(PARAMETER) else None
+    written = isinstance(first, Atom) and first.text.startswith(PARAMETER)
+    return replace(node.items[2].items[0], text=first.text.split(' ')[-1]) if written else None      # the head may be an own sign by now (84-own-signs)
 
 
 AS_WRITTEN.append(name_written)
 
 
-def calling(name, n, node):
+def calling(name, n):
     """The fn that calls the operator with its n arguments, at the place of its bare name. The names of its parameters say
     in a message what they are; they have a space in them, so no text writes them (READ-01)."""
-    names = [f'{PARAMETER} {k + 1} von {name}' for k in range(n)]
-    return rewriting(node, '(', 'fn', rewriting(node, '[', *names), rewriting(node, '(', name, *names))
+    names = [f'{PARAMETER} {k + 1} von {name.text}' for k in range(n)]
+    return rewriting(name, '(', 'fn', rewriting(name, '[', *names), rewriting(name, '(', name, *names))
 
 
 def operators_called(trees):
@@ -877,11 +878,11 @@ def operators_called(trees):
     if not any(numbers_right(word) for tree in trees for word in words_alone(tree)):
         return trees
     facts = scanned(trees)
-    bare = {path: (name, node_at(facts, path)) for path, name in bare_names(facts).items()}
-    several = [node for name, node in bare.values() for first, *more in [numbers_right(name)] if more]
+    bare = {path: node_at(facts, path) for path in bare_names(facts)}
+    several = [name for name in bare.values() for first, *more in [numbers_right(name.text)] if more]
     wanted = numbers_wanted(trees, several)
-    fns = {path: calling(name, next((n for n in wanted.get(path, ()) if may_have(name, n)), numbers_right(name)[0]), node)
-           for path, (name, node) in bare.items() if len(wanted.get(path, ())) < 2}
+    fns = {path: calling(name, next((n for n in wanted.get(path, ()) if may_have(name.text, n)), numbers_right(name.text)[0]))
+           for path, name in bare.items() if len(wanted.get(path, ())) < 2}
     return in_places(trees, fns) if fns else trees
 
 
@@ -912,7 +913,6 @@ def with_state(use):
 
 UNBOUND.append(fits_nowhere)
 UNBOUND_STATE.append(with_state)
-WRITTEN_OUT.append(lambda atom: calling(atom.text, numbers_right(atom.text)[0], atom) if numbers_right(atom.text) else None)     # behind count, where the bare name may be a folder's (70-modules)
 ```
 
 ![[LIB-63]]

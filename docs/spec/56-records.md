@@ -569,11 +569,13 @@ class Builder:
 
 
 def define_types(trees, env):
-    found = defined(trees)
+    found, types = defined(trees), Env({}, {})
     for name, (node, fields) in found.records.items():
-        env.values[name], env.places[name] = Builder(name, tuple(f.text for f, typ, options in fields)), node.path
+        types.values[name], types.places[name] = Builder(name, tuple(f.text for f, typ, options in fields)), node.path
     for case, enum in found.cases.items():
-        env.values[case], env.places[case] = Builder(case, None), found.enums[enum][0].path
+        types.values[case], types.places[case] = Builder(case, None), found.enums[enum][0].path
+    env.values.update({**types.values, TYPES: types})
+    env.places.update(types.places)
 
 
 DEFINED.append(define_types)
