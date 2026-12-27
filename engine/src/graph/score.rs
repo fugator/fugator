@@ -6,7 +6,7 @@ use super::drawing::{Mark, Piece, Way, Word};
 use super::face::{SMALL_LINE, columns, short, small};
 use super::layout::{Point, Rect};
 use super::look::{self, SMALL};
-use super::slide::{Goal, Part, step};
+use super::slide::{Goal, Part, exactly, step};
 use super::timeline::{Clip, Ease, Goes, Marker, Timeline, Track};
 
 /// How long the scale is, whatever time it takes.
@@ -14,9 +14,10 @@ const LONG: f64 = 560.0;
 /// From the names of the tracks to the scale, and what is left free behind it.
 const APART: f64 = 10.0;
 const BEHIND: f64 = 16.0;
-/// How high the row of a track is, at least, the lane of a Clip where several lie over one another, the row of a loop,
-/// and how far apart two rows are.
+/// How high the row of a track is, at least, and one whose values have a height, so that a hand can move them; the lane of
+/// a Clip where several lie over one another, the row of a loop, and how far apart two rows are.
 const ROW: f64 = 30.0;
+const HIGH: f64 = 58.0;
 const LANE: f64 = 15.0;
 const LOOP: f64 = 12.0;
 const BETWEEN: f64 = 5.0;
@@ -34,6 +35,8 @@ const NEAR: f64 = 64.0;
 const ROOM: f64 = 12.0;
 /// How long the scale is at least, in seconds, where the text says any time but one; else it is a second.
 const SHORTEST: f64 = 0.001;
+/// How many columns the number of a value has at most that a hand holds.
+const LONGEST: usize = 12;
 /// How many columns of a value are shown at least, where not all of it has room.
 const LEAST: usize = 3;
 /// The steps between two times that are written at the scale, in seconds.
@@ -128,11 +131,13 @@ impl Score {
         y += BETWEEN;
         for track in &timeline.tracks {
             let (lanes, count) = lanes_of(track);
+            let has_a_height = track.keys.iter().any(|key| key.number.is_some());
+            let least = if has_a_height { HIGH } else { ROW };
             let row = Rect {
                 x: from,
                 y,
                 width: LONG,
-                height: ROW.max(count as f64 * LANE),
+                height: least.max(count as f64 * LANE),
             };
             out.rows.push(row);
             let high = row.height / count.max(1) as f64;
@@ -439,14 +444,22 @@ impl Score {
             Part::Marker(_) => {}
         }
         out.push(Mark::Line(down(x, self.line, bottom), ink));
-        let value = goal
-            .value
-            .map(|of| format!("  {}", short(&format!("{:.4}", of), 9)));
-        let text = told_exactly(goal.time) + &value.unwrap_or_default();
+        let mut text = told_exactly(goal.time);
+        if let Some(value) = goal.value {
+            text += &format!("  {}", short(&format!("{}", exactly(value)), LONGEST));
+        }
         let is_the_end = x > self.from + LONG / 2.0;
+        let width = small(&text) + 6.0;
+        let ground = Rect {
+            x: if is_the_end { x - 2.0 - width } else { x + 2.0 },
+            y: self.line - 1.0,
+            width,
+            height: SMALL_LINE,
+        };
+        out.push(Mark::Plate(ground, 2.0, look::of_the_ground()));
         out.push(Mark::Word(Word {
             at: Point {
-                x: if is_the_end { x - 4.0 } else { x + 4.0 },
+                x: if is_the_end { x - 5.0 } else { x + 5.0 },
                 y: self.line,
             },
             is_the_end,

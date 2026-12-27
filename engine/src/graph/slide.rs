@@ -452,7 +452,7 @@ impl Form<'_> {
     }
 }
 
-/// How exactly a time is written, in parts of a second.
+/// How exactly a time and a value are written, in parts of a second or of 1.
 const EXACT: f64 = 1e6;
 
 /// A time as the text writes another one: as one of the clock, or in seconds (LINE-03).
@@ -460,7 +460,7 @@ fn time_like(time: f64, was: &str) -> String {
     let parts = (time * EXACT).round();
     let colons = was.matches(':').count();
     if colons == 0 || parts < 0.0 {
-        let of = format!("{}", parts / EXACT + 0.0);
+        let of = format!("{}", exactly(time));
         let is_whole = was.contains('.') && !of.contains('.');
         return if is_whole { of + ".0" } else { of };
     }
@@ -479,10 +479,14 @@ fn time_like(time: f64, was: &str) -> String {
     }
 }
 
+/// A number as exactly as it is written.
+pub(super) fn exactly(value: f64) -> f64 {
+    (value * EXACT).round() / EXACT + 0.0
+}
+
 /// A number as the text writes another one: with a point where that has one, or where it needs one.
 fn number_like(value: f64, was: &str) -> String {
-    let value = (value * EXACT).round() / EXACT + 0.0;
-    let of = format!("{value}");
+    let of = format!("{}", exactly(value));
     match was.contains('.') && !of.contains('.') {
         true => of + ".0",
         false => of,
