@@ -3544,3 +3544,5 @@
 ["(sample (range _) (vec3 _ 0.5 0.5))", "two holes, of which only the one beside a finding is of any type (HOLE-02, TYPE-20)"]
 ["(let [f (fn [y] (readback _ 1))] (f 1))", "a `readback` has its cell where it stands, also over a hole (GPU-54, FN-02)"]
 ["(prev 1 (readback _ 1))", "the same in a start value (GPU-54, PREV-06)"]
+["(defop g [(s Int)] -> Int 2)\n(definterface Q [t] (g [(a t)] -> Int))\n(let [a (fill (pixels (g 1) 1) 1.0) s (+ (prev s a) a)] s)", "a size from an operator that has the name of a method, too, is that of the operator (RASTER-24, IFACE-13)"]
+["(defop G [(s Int)] -> Int 2)\n(defenum E (G Int))\n(let [a (fill (pixels (G 1) 1) 1.0) s (+ (prev s a) a)] s)", "the same beside a case of a `defenum` (RASTER-24, DEFOP-12)"]

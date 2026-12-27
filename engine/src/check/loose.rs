@@ -196,10 +196,18 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         let islands = tree.tops().iter();
         let islands = islands.filter(|&&top| tree.head(top) == Some("defisland"));
         let islands = islands.filter_map(|&top| tree.leaf(*tree.children(top).get(1)?));
-        let is_broken = |top: &usize| {
-            tree.head(*top) == Some("defop") && !matches!(scoped.roles[*top], Role::Defop(_))
-        };
-        let broken = tree.tops().iter().copied().filter(is_broken);
+        // Of several operators with one name it means the first, also beside a type or a method of that name.
+        let mut operators = HashMap::new();
+        for &top in tree.tops() {
+            let name = tree.children(top).get(1).and_then(|&name| tree.leaf(name));
+            if let (Some("defop"), Some(name)) = (tree.head(top), name) {
+                let is_broken = !matches!(scoped.roles[top], Role::Defop(_));
+                operators.entry(name).or_insert(is_broken);
+            }
+        }
+        let mut defined = defined(tree);
+        defined.retain(|name| !operators.contains_key(name));
+        let broken = operators.into_iter().filter(|(_, is_broken)| *is_broken);
         let mut sizes = Sizes {
             checker,
             bindings: bindings.map(|(k, binding)| (binding.name, k)).collect(),
@@ -209,10 +217,8 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
             is_its_own: Vec::new(),
             is_reading: Vec::new(),
             islands: islands.collect(),
-            defined: defined(tree),
-            broken: broken
-                .filter_map(|top| tree.leaf(*tree.children(top).get(1)?))
-                .collect(),
+            defined,
+            broken: broken.map(|(name, _)| name).collect(),
             is_misread: false,
             looked_at: 0,
         };
