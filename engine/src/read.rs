@@ -807,6 +807,39 @@ pub(crate) fn has_the_same_leaves(a: &str, b: &str) -> bool {
     leaves(a) == leaves(b)
 }
 
+/// Where the comments of a text stand (READ-02).
+pub(crate) fn comments(text: &str, tree: &Tree<'_>) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let leaves = (0..tree.size()).filter(|&node| tree.leaf(node).is_some());
+    let mut leaves = leaves.map(|node| tree.nodes()[node].range()).peekable();
+    let mut at = 0;
+    while let Some(next) = text[at..].find([';', '"']).map(|k| at + k) {
+        while leaves.next_if(|leaf| leaf.end <= next).is_some() {}
+        if let Some(leaf) = leaves.peek().filter(|leaf| leaf.contains(&next)) {
+            at = leaf.end;
+            continue;
+        }
+        let end = text[next..].find('\n').map_or(text.len(), |k| next + k);
+        let end = next + text[next..end].trim_end_matches('\r').len();
+        out.push(next..end);
+        at = end;
+    }
+    out
+}
+
+/// A piece of a text in one line and without its comments, such as a node has it.
+pub fn in_a_line(text: &str) -> String {
+    let comments = read(text).map(|tree| comments(text, &tree));
+    let mut without = String::new();
+    let mut at = 0;
+    for comment in comments.unwrap_or_default() {
+        without += &text[at..comment.start];
+        at = comment.end;
+    }
+    without += &text[at..];
+    without.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Reads a text into its tree, or says why it has none. The first error the reading meets counts.
 pub fn read(text: &str) -> Result<Tree<'_>, Failure> {
     let mut cursor = Cursor {

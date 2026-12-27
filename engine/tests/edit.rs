@@ -5,6 +5,8 @@
 use std::ops::Range;
 
 use fugator::edit::{Change, Gesture, Input, Place, Refusal, change, change_at};
+use fugator::files::rewrite;
+use fugator::project::{File, Project};
 use fugator::read::{Item, Tree, read};
 use fugator::{Outcome, Program, Recording, Value, run};
 
@@ -1774,6 +1776,67 @@ fn no_gesture_breaks_a_text() {
         }
     }
     assert!(written > 1000, "{written} gestures were written");
+}
+
+/// The same in a file of a module, where a comment such as `;; ===` divides nothing: it keeps its words wherever it goes,
+/// and what the file holds after a gesture is what the project holds that shows it, so that the next one can be written.
+#[test]
+fn a_file_of_a_module_takes_one_gesture_after_another() {
+    let folder = std::env::temp_dir().join(format!("fugator-edit-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("farben.fuga");
+    let project = |text: &str| {
+        let file = |name: &str, text: &str| File {
+            name: name.into(),
+            text: text.into(),
+        };
+        let show = file("show.fuga", "(use farben)\n(sin 0.5)");
+        Project::new(show, vec![file("farben.fuga", text)]).unwrap()
+    };
+    let shown = |of: &Project| of.files().map(|of| of.text.clone()).collect::<Vec<_>>();
+    let mut chance = Chance(5);
+    let mut written = 0;
+    for start in [LIGHT, DESK, COUNTERS, CLOSE] {
+        let mut start = format!("(module farben)\n{start}");
+        let own = comments(&start).into_iter().map(String::from);
+        for (k, comment) in own.collect::<Vec<_>>().iter().enumerate() {
+            let words = [";; ===", ";; ---", ";; === swap 3"][k % 3];
+            start = start.replacen(comment, words, 1);
+        }
+        start = start.replacen("(let [", "(let [;; ---\n ", 1);
+        start = start.replacen("\n  (", "\n  ;; === so\n  (", 3);
+        for _ in 0..20 {
+            std::fs::write(&path, &start).unwrap();
+            let mut now = project(&start);
+            for _ in 0..30 {
+                let files = shown(&now);
+                let begins = now.written().len() - files[1].len();
+                let gesture = any(&files[1], &mut chance);
+                let Ok(change) = change_at(now.written(), begins, &gesture) else {
+                    continue;
+                };
+                let Some(after) = now.after(&change.splices) else {
+                    continue;
+                };
+                let (was, is) = rewrite(&path, &files[1], &after.splices).unwrap();
+                let mut left = comments(&is);
+                for comment in comments(&was) {
+                    let place = left.iter().position(|other| *other == comment);
+                    let is_gone = matches!(gesture, Gesture::Remark { .. });
+                    if let Some(place) = place {
+                        left.swap_remove(place);
+                    } else {
+                        assert!(is_gone, "{gesture:?} loses {comment} in\n{was}\n{is}");
+                    }
+                }
+                assert_eq!(shown(&project(&is)), shown(&after.project), "{gesture:?}");
+                now = after.project;
+                written += 1;
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&folder);
+    assert!(written > 300, "{written} gestures were written");
 }
 
 /// A program whose brackets touch, with a chain, lists, a binding without a name, and a definition

@@ -30,6 +30,7 @@ use fugator::graph::{
 };
 use fugator::play::Seen;
 use fugator::project::Project;
+use fugator::read::in_a_line;
 use fugator::{Program, Size};
 
 use crate::fonts::bold_code;
@@ -52,6 +53,9 @@ const IN_SIGHT: f32 = 40.0;
 
 /// How many letters of the text of a node are shown.
 const LONGEST: usize = 200;
+
+/// Why a wire in the hand is gone.
+const ANOTHER_END: &str = "the gesture before has changed what this wire would join";
 
 /// How wide a letter is at least that is drawn at all, in points.
 const LEGIBLE: f32 = 2.0;
@@ -326,8 +330,7 @@ impl Drawn {
             1 => String::new(),
             _ => format!("{} ", file.name),
         };
-        let written = &self.project.written()[of.range.clone()];
-        let mut words: String = written.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut words = in_a_line(&self.project.written()[of.range.clone()]);
         if let Some((longest, _)) = words.char_indices().nth(LONGEST) {
             words.truncate(longest);
             words.push('…');
@@ -598,9 +601,13 @@ impl Sheet {
         if before.version != drawn.version {
             // It goes on where a gesture says which end is which.
             let same = |node: usize| drawn.same.as_ref().and_then(|_| same(node));
+            let was_held = self.drags.is_some() && drawn.same.is_some();
             for wire in [&mut self.pressed, &mut self.drags] {
                 let of = wire.take();
                 *wire = of.and_then(|of| of.follows(&before.graph, &drawn.graph, same));
+            }
+            if was_held && self.drags.is_none() {
+                self.refused = Some(ANOTHER_END.to_string());
             }
         }
         let chosen = self.chosen.take().and_then(|of| same(of.node));
@@ -918,7 +925,9 @@ impl Sheet {
             let wire = |at| Drags::from(drawn, on_the_sheet(before, at), near);
             self.pressed = pressed.and_then(wire);
         }
-        if let Some(drags) = self.pressed.take_if(|_| begins) {
+        // One wire after the other: as long as one waits for the graph, there is no other one.
+        let is_waiting = self.drags.as_ref().is_some_and(|of| of.is_let_go);
+        if let Some(drags) = self.pressed.take_if(|_| begins && !is_waiting) {
             self.drags = Some(drags);
             self.chosen = None;
             self.fits = Fits::Moved(before);

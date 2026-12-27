@@ -18,6 +18,9 @@ const FARTHEST: f32 = 10.0;
 const TYPED: f32 = 13.0;
 const FIELD: f32 = 110.0;
 
+/// How much of the lower edge of its node the field leaves free, on the sheet, so that one gets at the pin there.
+const FREE: f32 = 7.0;
+
 /// The colour of a wire that would go in nowhere where one holds it.
 const NOWHERE: Colour = Colour(0xc4, 0xc9, 0xd1);
 
@@ -65,19 +68,22 @@ impl Drags {
     }
 
     /// The same wire in the graph after a gesture, in which the nodes have these numbers; none where one of its ends is
-    /// gone.
+    /// gone, or could be another one: a node that has got or lost an input counts them in another way.
     pub fn follows(
         self,
         before: &Graph,
         after: &Graph,
         same: impl Fn(usize) -> Option<usize>,
     ) -> Option<Drags> {
+        fn names(graph: &Graph, node: usize) -> Vec<Option<&str>> {
+            let inputs = graph.nodes[node].inputs.iter();
+            inputs.map(|input| input.name.as_deref()).collect()
+        }
         let end = |end| match end {
-            End::Input(node, k) => {
-                let node = same(node)?;
-                let of = &after.nodes[node];
-                let is_there = k < of.inputs.len() + usize::from(of.takes_more);
-                is_there.then_some(End::Input(node, k))
+            End::Input(old, k) => {
+                let node = same(old)?;
+                let is_the_same = names(before, old) == names(after, node);
+                is_the_same.then_some(End::Input(node, k))
             }
             End::Output(node) => same(node).map(End::Output),
         };
@@ -216,7 +222,7 @@ impl Naming {
         let size = (scale * 11.0).max(TYPED);
         let height = size + 7.0;
         let place = Rect::from_min_size(
-            Pos2::new(node.min.x, node.max.y - height),
+            Pos2::new(node.min.x, node.max.y - height - (scale * FREE).max(4.0)),
             Vec2::new(node.width().max(FIELD), height),
         );
         let red = colour(WRONG);

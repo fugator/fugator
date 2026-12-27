@@ -22,7 +22,7 @@ use crate::lighting::Lighting;
 use crate::media::Media;
 use crate::mode::Mode;
 use crate::module::{self, Named};
-use crate::read::{self, is_space};
+use crate::read::is_space;
 
 /// The line between two files, as between two modules of a block.
 const BETWEEN: &str = "\n;; ---\n";
@@ -389,7 +389,7 @@ fn reached(modules: &[Named]) -> Vec<usize> {
 /// error names a string that has such a line in it.
 fn one_module(file: File) -> Result<File, String> {
     let text = block::undivided(&file.text);
-    if text != file.text && !read::has_the_same_leaves(&text, &file.text) {
+    if text.split('\n').any(block::divides) {
         return Err(format!(
             "{}: a string has a line that divides a block",
             file.name
