@@ -687,32 +687,57 @@ impl<'x, 'a> Small<'x, 'a> {
 
     /// Whether it matters that the model follows a name that two definitions define to the first `defop` of that name, or
     /// to the methods of that name in all instances: no rule says to which one it leads (TYPE-33). So it does where a
-    /// GPU body may run it, and where a call of it is not small and something asks that: what runs in every tick
-    /// (INCR-28), or what stands for an element (COLL-56). It may where the program has something of which a finding
-    /// says from where it is reached ([`Small::is_looked_for`]), for the engine looks there only as the rules say.
+    /// GPU body may run it, where it sends something or writes it into a `Stored`, and where a call of it is not small and
+    /// something asks that: what runs in every tick (INCR-28), or what stands for an element (COLL-56). It may where the
+    /// program has something of which a finding says from where it is reached ([`Small::is_looked_for`]), for the engine
+    /// looks there only as the rules say.
     pub(crate) fn follows_one_of_two(&self) -> bool {
         let is_keyed = |role: &Role| matches!(role, Role::ForEach { key: Some(_), .. });
         let asks = something_ticks(self) || self.out.roles.iter().any(is_keyed);
         let is_looked_for = self.is_looked_for();
-        let is_met = |node: usize, of: usize| {
-            let form = self.out.defops[of].node;
-            let two = self.out.has_two_definitions(node);
-            let is_in = |body: &GpuBody| body.node <= node && node < self.out.ends[body.node];
-            let is_there = match two {
-                true => !self.bodies.is_empty(),
-                false => self.bodies.iter().any(is_in),
-            };
-            is_there || (asks || two && is_looked_for) && self.is_large(form) != Ok(false)
+        let is_in = |body: usize, node: usize| node <= body && body < self.out.ends[node];
+        let sends = |form: usize| {
+            let mut roles = self.out.roles[form..self.out.ends[form]].iter();
+            roles.any(|role| matches!(role, Role::Save { .. } | Role::Send { .. }))
         };
-        let mut nodes = 0..self.out.roles.len();
-        nodes.any(|node| {
-            let mut followed = self.out.followed_by_the_model(node).iter();
-            followed.any(|&of| is_met(node, of))
+        let matters = |form: usize| sends(form) || asks && self.is_large(form) != Ok(false);
+        let is_met = |node: usize| {
+            let followed = self.out.followed_by_the_model(node).iter();
+            let mut followed = followed.map(|&of| self.out.defops[of].node);
+            if followed.len() == 0 {
+                return false;
+            }
+            if self.out.has_two_definitions(node) {
+                let is_there = is_looked_for || !self.bodies.is_empty();
+                return is_there || self.defined_as(node).any(matters);
+            }
+            // A second definition stands in the first one: a body there gets what the call hands over.
+            let is_there = |form: usize| {
+                let mut bodies = self.bodies.iter().map(|body| body.node);
+                bodies.any(|body| is_in(node, body) || is_in(body, form))
+            };
+            is_looked_for || followed.any(|form| matters(form) || is_there(form))
+        };
+        (0..self.out.roles.len()).any(is_met)
+    }
+
+    /// The operators and methods with the name that stands here.
+    fn defined_as(&self, node: usize) -> impl Iterator<Item = usize> {
+        let tree = self.tree;
+        let word = tree.children(node).first().copied().unwrap_or(node);
+        let name = tree.leaf(word).map(module::without_fields);
+        let forms = self.out.defops.iter().map(|of| of.node);
+        forms.filter(move |&form| {
+            let word = tree
+                .children(form)
+                .get(usize::from(tree.head(form) == Some("defop")));
+            word.and_then(|&word| tree.leaf(word)) == name
         })
     }
 
     /// Whether something stands in the program that has a finding only where something reaches it: what needs a size of
-    /// reference (E-GROESSE-02), a native operator (E-GPU-07), and what reads where it stands (FN-18 to FN-20).
+    /// reference (E-GROESSE-02), a native operator (E-GPU-07), what reads where it stands (FN-18 to FN-20), and a
+    /// function that a call may hand on.
     fn is_looked_for(&self) -> bool {
         let mut roles = self.out.roles.iter();
         !self.out.unmeasured.is_empty()
@@ -720,7 +745,7 @@ impl<'x, 'a> Small<'x, 'a> {
                 Role::Entered { .. } | Role::ResetWhen { .. } | Role::EveryWhen { .. } => true,
                 Role::Moment(of) => matches!(of, Moment::TickDt | Moment::TickRate),
                 Role::Make(maker) => maker.reads_its_place(),
-                Role::Native(_) => true,
+                Role::Native(_) | Role::Fn { .. } => true,
                 _ => false,
             })
     }
