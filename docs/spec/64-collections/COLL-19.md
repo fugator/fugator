@@ -32,6 +32,20 @@ Der Satz nennt Pools mit `:domain :cpu`. Über einem Pool auf der GPU ist `:key`
   (for-each [p ps :key p] (prev p 0)))
 ```
 
+Beides gilt auch, wo erst der Typ sagt, dass es ein Pool ist:
+
+```fuga finding=E-SAMMLUNG-03@1
+(for-each [p (reset-when false (pool Int :capacity 2 :domain :cpu)) :key p] (prev p 0))
+```
+
+```fuga finding=E-GPU-01@1
+(for-each [p (do (pool Int :capacity 2)) :key p] (prev p 0))
+```
+
+```fuga finding=E-GPU-01@1
+(for-each [p (reset-when false (pool Int :capacity 2)) :key p] (prev p 0))
+```
+
 Steht der Pool nicht als erste Sammlung, gilt der Satz nicht ([[COLL-64]]); einen Fehler hat der `for-each` dann ohnehin ([[COLL-20]], [[COLL-21]]).
 
 ## Modell
