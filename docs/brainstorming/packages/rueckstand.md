@@ -22,7 +22,7 @@ Paket Rückstand, [Issue #984](https://github.com/fugator/fugator/issues/984). G
 - E13 (`korpus/befunde.md`, 30.11.2026): „Rückstand: `:exact` rechnet alle Ticks nach (verspätete Ausgabe wird verworfen); sonst `:on-overrun :catch-up` oder `:skip`; Bildtakt braucht nichts. Verpasste Audio-Blöcke werden gezählt.“ Und: „Im Bildtakt ist ein Tick ein gezeigtes Bild, `now` die Show-Zeit, für die es gerechnet wird“; „Bei mehreren Ausgängen mit verschiedenen Bildraten gibt einer den Takt.“
 - `ne-abschluss.md` 6.6 Punkt 1 (Johannes am 02.12.2026: „ja“): „Zeit ändert nie, was ein Tick rechnet. Sie entscheidet, welche Ticks laufen (E13), und was der Host darum herum tut. […] Kein Ausdruck scheitert an der Uhr.“
 - Punkt 3 dort: „Aufholen ist begrenzt (`:max-catchup`, v0.2). Darüber lässt die Island Ticks aus. Das gilt neu auch für `:exact`: Welche Ticks ausgelassen wurden, steht im Journal, `tick-dt` wächst entsprechend (so ist es in E13 schon bestimmt), und `:max-dt` gilt dann auch dort. Kopien und Replay folgen dem Journal. Kein Eingang geht dabei verloren (Zustellregel aus E13: der erste Tick, der noch nicht gerechnet ist).“
-- Punkt 10: „Eine Island hält keine andere auf.“ Punkt 13: „Rückstand in der Bewährungszeit […] nimmt nichts zurück. Er wird mit ‚seit Swap N‘ gemeldet“. Punkt 14: „Klang wartet auf nichts. Ein verpasster Block ist Stille nach 6.3 und wird gezählt (E13).“
+- Punkt 10: „Eine Island hält keine andere auf.“ Punkt 13: „Rückstand in der Bewährungszeit […] nimmt nichts zurück. Er wird mit ‚seit Swap N‘ gemeldet“, mit einer Ausnahme für `:installation` mit einem `Budget`. Punkt 14: „Klang wartet auf nichts. Ein verpasster Block ist Stille nach 6.3 und wird gezählt (E13).“
 - `ne-abschluss.md` 8.2 Punkt 2 (entschieden am 03.12.2026): Das Journal schreibt für eine nicht exakte Island mit, „was eine nicht exakte Island von außerhalb liest“, darunter „die Zeiten ihrer Ticks“ und „die Zustellung von anderen Islands, als Nummer des sendenden Ticks“.
 - E19 Regel 5: „Jede geänderte Island wechselt an ihrem ersten Tick ab T“. T ist eine Show-Zeit; ein nachgeholter Tick vor T rechnet also noch die alte Fassung, und fällt der Tick bei T aus, wechselt der nächste.
 - [[EFFECT-10]]: „Von einem verspäteten Tick verwirft die Runtime nur Bilder und Klang-Blöcke.“
@@ -35,20 +35,23 @@ Paket Rückstand, [Issue #984](https://github.com/fugator/fugator/issues/984). G
 
 Ein guter Satz muss beides können: nach einem kleinen Hänger nichts verlieren und bei Überlast in der Gegenwart bleiben.
 
-**Wie gerechnet.** Kein Beispiel unten ist vom Modell gerechnet; es kennt noch keinen Rückstand. Die Zahlen folgen von Hand aus den Sätzen, die längeren mit einem kleinen Skript, das nur die Sätze R1 bis R7 und Z1 kennt. In den Beispielen steht der Rechner nach einer Zeile des Drehbuchs still, `;; @ 2 :stands 2.0`; was sie heißt, sagt D1.
+**Wie gerechnet.** Kein Beispiel unten ist vom Modell gerechnet; es kennt noch keinen Rückstand. Die Zahlen folgen von Hand aus den Sätzen, die längeren mit einem kleinen Skript, das nur die Sätze R1 bis R8 und Z1 kennt. In den Beispielen steht der Rechner nach einer Zeile des Drehbuchs still, `;; @ 2 :stands 2.0`; was sie heißt, sagt D1.
 
 ## Einteilung: welche Punkte eine Karte bekommen
 
 | Punkt | Art | spürbar ([[ADR-0079]] Satz 1)? | Karte |
 | --- | --- | --- | --- |
 | K1 wie weit eine Island aufholt (R2, R3) | Wurzel; E13 und 6.6 nennen keine Zahl | ja: In SZ-16 erscheint der Strich eine Zehntelsekunde oder eine Sekunde nach dem Stift | ja |
-| K2 wo die Show nach einem Hänger weitergeht (Z1 bis Z3) | Konflikt mit [[LINE-21]], [[STATE-20]] und weiteren, die `tick-dt` zählen | ja: In SZ-07 springt die Musik zurück, setzt aus oder läuft durch | ja |
+| K2 wo die Show nach einem Hänger weitergeht (Z1 bis Z6) | Konflikt mit [[LINE-21]], [[STATE-20]] und weiteren, die `tick-dt` zählen | ja: In SZ-07 springt die Musik zurück, setzt aus oder läuft durch | ja |
 | K3 wie oft `main` mit Bildschirm rechnet (B1, B2) | Konflikt mit E13, kern 7 Nr. 3, [[ISLAND-20]] | ja: In SZ-06 sind die Spuren auf einem Schirm mit 144 Hz weniger als halb so lang | ja |
 | R2 welche Ticks ausfallen: die ältesten | Zweifel: 6.6 sagt nur „darüber“ | nein: Beide Lesarten rechnen gleich viele Ticks; siehe Gegenpositionen | nein |
-| R7 der Bildtakt holt auch ohne Bildschirm nie auf | Konflikt: [[ISLAND-23]] sagt „mit festem Takt 60 auf dem Raster“, E13 „Bildtakt braucht nichts“ | nein: Gegenüber K1 A geht es um eine Zehntelsekunde im Schnelldurchlauf | nein |
-| R8 `:max-dt` auch in `:exact` | Konflikt mit [[ISLAND-28]]; 6.6 Punkt 3 ist später und hat ihn schon gelöst | nein | nein |
-| Z4 der Rechner schläft | Zweifel: kein entschiedener Text | nein: Niemand lässt den Rechner in der Show schlafen | nein |
-| B3 bis B6, D1 bis D3, M1 bis M3 | Folgen und Werkzeug | nein | nein |
+| R7 was verspätet heißt | Zweifel: [[EFFECT-10]] sagt es nicht | nein: Die andere Lesart ließe unter Überlast das Bild einfrieren, und das schließt 6.6 aus | nein |
+| R8 Bildtakt und Sample-Takt holen nie auf | Konflikt: [[ISLAND-23]] sagt „mit festem Takt 60 auf dem Raster“, E13 „Bildtakt braucht nichts“; für den Sample-Takt sagt E13 nur, dass verpasste Blöcke gezählt werden | nein: Holte eine Klang-Island auf, schwiege sie unter Überlast; das will niemand | nein |
+| R9 `:max-dt` auch in `:exact` | Konflikt mit [[ISLAND-28]]; 6.6 Punkt 3 ist später und hat ihn schon gelöst | nein | nein |
+| R11 die Reihenfolge nach einem Hänger | Zweifel: kein entschiedener Text | nein: ohne den Satz ein Fehlton in SZ-07, den niemand will | nein |
+| Z7 der Rechner schläft | Zweifel: kein entschiedener Text | nein: Niemand lässt den Rechner in der Show schlafen | nein |
+| M2 ein einzelner Ruckler meldet nichts | 6.6 Punkt 2: „nichts; gezählt“ | nein | nein |
+| B3 bis B6, D1 bis D3, M1, M3 | Folgen und Werkzeug | nein | nein |
 
 Verlangst du für einen Punkt eine Karte, bekommt er eine ([[ADR-0079]] Satz 5).
 
@@ -76,11 +79,11 @@ Kein Strich geht verloren, unter keiner Antwort: Was der Stift während des Hän
 
 Was an einem ausgefallenen Tick hängt, sieht man dort, wo ein Programm Ticks zählt. In `i06-boden` wächst um jede Person ein Kreis, in jedem Tick um 0.01: `(min 0.5 (+ (prev r 0.0) 0.01))`. Unter C verliert er bei jedem Ruckler ein paar Schritte, unter A erst bei einem Hänger über eine Zehntelsekunde.
 
-**Warum A.** Eine Zehntelsekunde ist kurz genug, dass man beim Malen weiterarbeiten kann, und lang genug für die Ruckler, die ein Rechner im Lauf eines Abends hat. Es ist außerdem die Zahl, die für `:max-dt` schon gilt ([[ISLAND-28]]): Solange nur so viel ausfällt, sieht auch ein Programm, das mit `tick-dt` rechnet, die ganze Zeit. Wer es anders will, schreibt es an den Kopf der Island, `:max-catchup 1.0` oder `:on-overrun :skip`.
+**Warum A.** Eine Zehntelsekunde ist lang genug für die Ruckler, die ein Rechner im Lauf eines Abends hat. Unter Überlast bleibt sie stehen, solange die Last bleibt: Der Strich folgt dem Stift dann mit spürbarem Abstand, aber man kann weitermalen. Eine kleinere Zahl wie 0.05 halbierte den Abstand, und schon ein Ruckler von 60 ms kostete Ticks. Es ist außerdem die Zahl, die für `:max-dt` schon gilt ([[ISLAND-28]]). Wer es anders will, schreibt es an den Kopf der Island, `:max-catchup 1.0` oder `:on-overrun :skip`. Für Bild und Ton gilt die Zahl nicht: `main` und Islands, die Ton Sample für Sample rechnen, holen nie auf (R8).
 
 ## K2 Wo geht die Show nach einem Hänger weiter?
 
-SZ-07, „Ein Abend“, im Finale: `ablauf` rechnet mit 60 Hz und sagt, wie lange der Akt schon läuft; das Bild und die Musik gehen danach.
+SZ-07, „Ein Abend“, im Finale: `ablauf` rechnet mit 60 Hz und sagt, wie lange der Akt schon läuft. Das Intro endet nach 20 Sekunden von selbst (`:after 20.0`), und im Finale geht die Musik nach dieser Zeit.
 
 ```
 (send (state-time betrieb) -> zeit)                          ; in der Island ablauf
@@ -90,21 +93,25 @@ SZ-07, „Ein Abend“, im Finale: `ablauf` rechnet mit 60 Hz und sagt, wie lang
 
 Nach zehn Sekunden im Finale hängt der Rechner zwei Sekunden.
 
-- **A: Dort, wo sie ohne den Hänger wäre (Empfehlung).** Die Musik spielt durch. Das Bild steht zwei Sekunden und ist dann dort, wo die Musik ist. Jede Blende, jede Marke, jedes `:after` und jedes `wait` kommt zu seiner Zeit, und die Show stimmt danach noch mit der Uhr und mit anderen Rechnern überein.
-- **B: Dort, wo sie stand.** Ein Hänger ist wie eine Pause: Fallen Ticks aus, zählt die Lücke nicht, und `tick-dt` ist danach eine Periode. Die Musik setzt nach einer Viertelsekunde aus und geht mit dem Bild dort weiter, wo beides stand. Alles Weitere kommt zwei Sekunden später. Hängt nur eine Island, bleibt sie für den Rest des Abends hinter den anderen.
+- **A: Dort, wo sie ohne den Hänger wäre (Empfehlung).** Die Musik spielt durch. Das Bild steht zwei Sekunden und ist dann dort, wo die Musik ist. Ein Intro, das im Hänger zu Ende ginge, ist danach zu Ende. Läuft in der Lücke mehreres nacheinander ab, holt die Show es in den nächsten Bildern nach, Schritt für Schritt, und stimmt danach wieder mit der Uhr und mit anderen Rechnern überein. Eine Blende, die jemand im Hänger auslöst, beginnt danach und dauert so lange wie immer.
+- **B: Dort, wo sie stand.** Ein Hänger ist wie eine Pause: Fallen Ticks aus, zählt die Lücke nicht, und `tick-dt` ist danach eine Periode. Die Musik setzt nach einer Viertelsekunde aus und geht danach dort weiter, wo sie stand; das änderte [[FILE-11]] („Kommt ein Tick zu spät, spielt der Ton weiter“). Das Intro endet zwei Sekunden später, ebenso alles Weitere. Was mit `now` rechnet, wie die Ringe in SZ-06, springt trotzdem um zwei Sekunden vor. Hängt nur eine Island, bleibt sie für den Rest des Abends hinter den anderen.
 - **Was der Text von heute ergäbe,** ist keins von beidem: `state-time` zählt `tick-dt`, und das ist nach einer Lücke höchstens 100 ms. Die Musik spielt im Hänger weiter, und danach springt sie um 1,8 Sekunden zurück, damit sie wieder zum Akt passt ([[FILE-09]]). Diese Antwort biete ich nicht an.
 
 | Programm | A | B |
 | --- | --- | --- |
 | `(let [k (playhead stueck)] (seconds k))` mit `;; @ 2 :stands 2.0`, erster Tick nach dem Hänger | 2.0166667 | 0.016666668 |
 | `(passed? stueck.m k)` mit der Marke `m` bei 0:01, die im Hänger lag | wahr in diesem Tick | wahr eine Sekunde nach dem Hänger |
-| `(xfade szene :time 2.0 …)`, im Hänger begonnen | fertig | beginnt nach dem Hänger |
+| `(xfade szene :time 2.0 …)`, kurz vor dem Hänger ausgelöst | fertig | geht weiter |
+| dieselbe, im Hänger ausgelöst | beginnt danach, zwei Sekunden lang | ebenso |
+| vier Schritte zu 0,5 Sekunden, `(wait 0.5)` | alle vier in den vier Bildern nach dem Hänger, dann wieder im Takt | jeder zwei Sekunden später |
 | `tick-dt` im ersten Tick danach, wie ein Programm es liest | 0.1 | 0.016666668 |
 | `(seconds now)` im ersten Tick danach | 2.0166667 | 2.0166667; `now` und `playhead` laufen auseinander |
 
+**Eine Ausnahme unter beiden Antworten:** Hängt nur `ablauf` und `main` nicht, liest `main` zwei Sekunden lang dieselbe Zeit. Dann wartet der Ton still an dieser Stelle ([[FILE-10]]) und setzt danach unter A dort ein, wo er ohne den Hänger wäre.
+
 Unter A bleibt `:max-dt`, wo es schützt: Eine Feder oder ein Schwarm, die ihr Tempo selbst mit `tick-dt` rechnen, sehen auch nach einem langen Hänger höchstens 100 ms und fliegen nicht auseinander. Nur was die Sprache selbst an Zeit zählt, zählt ganz (Z1).
 
-**Der Preis von A.** Wer sich seine Stelle selbst aus `tick-dt` aufzählt, bleibt zurück. SZ-11 tut das heute mit `position` in drei Islands: `(+ p tick-dt)`. Das Programm ist älter als `playhead` und müsste ihn benutzen. Ich schreibe es im selben Pull Request um.
+**Der Preis von A.** Wer sich seine Stelle selbst aus `tick-dt` aufzählt, bleibt zurück. SZ-11 tut das heute mit `position` in drei Islands: `(+ p tick-dt)`. Das Programm ist älter als `playhead` und müsste ihn benutzen. Ich schreibe es im selben Pull Request um. Und wer im Hänger des Intros GO drückt, um das Bild vor sich zu beenden, bekommt danach einen Wechsel und nicht zwei: Der erste Tick nimmt das GO, und die abgelaufene Zeit des Intros zählt dann nicht mehr ([[STATES-12]]).
 
 **Warum A.** Bei einem Konzert, in einem Museum und überall, wo Musik läuft, ist das Bild der Teil, der stolpern darf. Eine Show, die nach jedem Hänger ein Stück später ist, muss am Ende jemand von Hand einholen.
 
@@ -120,19 +127,19 @@ spur (+ (* (prev spur (fill (rel 1.0) (rgb 0.0 0.0 0.0))) 0.96)
 Der Beamer zeigt 60 Bilder in der Sekunde, der Bildschirm am Laptop vielleicht 144.
 
 - **A: 144-mal, wie der Bildschirm.** So steht es in E13. Jede Bewegung ist so weich, wie der Schirm es kann. Auf dem Laptop ist die Spur nach 0,12 Sekunden halb verblasst, auf dem Beamer nach 0,28: Du probst ein anderes Bild, als du zeigst.
-- **B: 60-mal, auf jedem Bildschirm (Empfehlung).** Die Spur ist überall gleich lang, auch in `run`, in einer Aufnahme und am Museumsrechner. Wer mehr will, sagt es in der `Venue`: `(Output wand :display 1 :rate 120)`, oder `:rate :display` für den Takt des Schirms.
+- **B: 60-mal, auf jedem Bildschirm (Empfehlung).** Die Spur ist überall gleich lang, auch in `run`, in einer Aufnahme und am Museumsrechner. Nur wenn der Rechner nicht mitkommt, wird sie länger. Wer mehr will, sagt es in der `Venue`: `(Output wand :display 1 :rate 120)`, oder `:rate :display` für den Takt des Schirms.
 
 | Programm | 60 Hz | 144 Hz unter A | 144 Hz unter B |
 | --- | --- | --- | --- |
 | die Spur in SZ-06 (0.96 je Tick), Rest nach einer Sekunde | 8,6 % | 0,3 % | 8,6 % |
 | `pegel` in SZ-10, `(nachleuchten (port mic level) 0.9)`, halb verklungen nach | 0,11 s | 0,05 s | 0,11 s |
-| `(let [n (+ (prev n 0) 1)] n)` nach einer Sekunde | 60 | 144 | 60 |
+| Ticks in einer Sekunde, also was ein Zähler dazuzählt | 60 | 144 | 60 |
 | `(playhead stueck)` nach einer Sekunde | 1 s | 1 s | 1 s |
 | eine schnelle Bewegung | weich | weicher | wie bei 60, auf 144 Hz mit einem leichten Zittern, weil 60 nicht in 144 aufgeht |
 
-Im Korpus klingt in neun Programmen etwas mit einer festen Zahl je Tick ab (20a, 20b, 24, 26, 29, 38, 40, SZ-06, SZ-10). Sechs rechnen es mit `tick-dt` um, wie SZ-04 mit `(pow (control nachleuchten) (* 60.0 dt))` (04, `projekt/klang`, SZ-01, SZ-02, SZ-04, SZ-05). SZ-09 und 06 rechnen acht Schritte einer Simulation je Bild: Auf dem Schirm mit 144 Hz wächst ihr Muster 2,4-mal so schnell und kostet die Grafikkarte 2,4-mal so viel.
+Im Korpus klingt in elf Programmen etwas mit einer festen Zahl je Tick ab (20a, 20b, 24, 26, 29, 38, 40, `projekt/szenen/finale`, `projekt/szenen/sturm`, SZ-06, SZ-10). Sechs rechnen es mit `tick-dt` um, wie SZ-04 mit `(pow (control nachleuchten) (* 60.0 dt))` (04, `projekt/klang`, SZ-01, SZ-02, SZ-04, SZ-05). SZ-09 und 06 rechnen acht Schritte einer Simulation je Bild: Auf dem Schirm mit 144 Hz wächst ihr Muster 2,4-mal so schnell und kostet die Grafikkarte 2,4-mal so viel.
 
-**Warum B, gegen E13.** E13 stammt vom 30.11., vor den Szenarien. In mehr als der Hälfte der Programme, die etwas nachklingen lassen, steht „bleibt zu 96 %“, gemeint an einem Schirm mit 60 Bildern. p5.js hält es ebenso: Es zeichnet auch auf schnelleren Schirmen 60-mal, solange man nichts anderes sagt; bei Processing sind 60 der Standard, und in TouchDesigner ist die Bildrate eine Zahl des Projekts, die man selbst auf die des Schirms stellt. Beim Malen mit dem Stift zählt jede Millisekunde; dafür ist `:rate`.
+**Warum B, gegen E13.** E13 stammt vom 30.11., vor den Szenarien. In mehr als der Hälfte der Programme, die etwas nachklingen lassen, steht „bleibt zu 96 %“, gemeint an einem Schirm mit 60 Bildern. p5.js hält es ebenso: Es zeichnet auch auf schnelleren Schirmen 60-mal, solange man nichts anderes sagt ([`_targetFrameRate`](https://github.com/processing/p5.js/blob/main/src/core/main.js)); bei Processing [sind 60 der Standard](https://processing.org/reference/frameRate_.html), und in TouchDesigner ist die Bildrate eine Zahl des Projekts, die man selbst [auf die des Schirms stellt](https://docs.derivative.ca/Perfect_Playback). Wer malt, will jedes Bild, das der Schirm zeigen kann; dafür ist `:rate`.
 
 ## Die Sätze
 
@@ -165,11 +172,15 @@ Eine Island mit 10 Hz hat alle 0,1 Sekunden einen Tick. Steht sie von 0,25 bis 0
 | Kopf | Befund |
 | --- | --- |
 | `(defisland a :tick 120 :max-catchup 0.5 …)` | keiner |
+| `(defisland a :tick 120 :max-catchup 4 …)` | keiner, vier Sekunden |
 | `(defisland a :tick 120 :on-overrun :skip …)` | keiner |
+| `(defisland a :tick 120 :replicate :exact :on-overrun :skip …)` | keiner |
 | `(defisland a :tick 120 :max-catchup -1.0 …)` | `E-FORM-03` |
 | `(defisland a :tick 120 :on-overrun :later …)` | `E-FORM-03` |
 | `(defisland a :tick 120 :on-overrun :skip :max-catchup 0.5 …)` | `E-FORM-03` |
 | `(defisland a :tick :display :on-overrun :catch-up …)` | `E-FORM-03` |
+
+E13 nennt `:on-overrun` nur für Islands ohne `:exact`. Seit 6.6 Punkt 3 lässt auch eine exakte Ticks aus, und damit gilt das Wort auch dort.
 
 **R5.** Ein ausgefallener Tick rechnet nichts, ändert keine Zelle und sendet nichts; was ihm zugestellt wäre, liest der nächste Tick, den die Island rechnet.
 
@@ -185,35 +196,68 @@ Der zweite Halbsatz folgt aus [[ISLAND-03]] („der erste Tick des Empfängers n
 ;; @ 8 knopf pressed
 ```
 
-`main` rechnet Tick 0 (Wert 0) und nach dem Hänger Tick 7 (Wert 3).
+`main` rechnet Tick 0 (Wert 0) und nach dem Hänger Tick 7 (Wert 3). `check` gibt dazu wie heute den Hinweis `W-HINWEIS-20` ([[ISLAND-37]]).
 
-**R6.** Ein nachgeholter Tick liest, rechnet und sendet wie jeder andere; nur sein Bild und sein Klang-Block fallen weg.
+**R6.** Ein nachgeholter Tick liest, rechnet und sendet wie jeder andere.
 
 Er liest, was ihm bis zu seinem Beginn zugestellt ist ([[ISLAND-05]]) und eine Sendezeit vor seiner Zeit hat ([[ISLAND-03]]). Seine Nachrichten tragen die Zeit seines Ticks ([[ISLAND-02]]), und seine Wirkungen geschehen ([[EFFECT-10]]). Ein DMX-Wert oder eine MIDI-Note aus einem nachgeholten Tick geht also hinaus, höchstens eine Zehntelsekunde zu spät; eine aus einem ausgefallenen nicht.
 
-**R7.** Eine Island im Bildtakt holt nie auf, mit und ohne Bildschirm: Von ihren fälligen Ticks rechnet sie nur den letzten.
+**R7.** Verspätet ist ein Bild, wenn bis zum nächsten Bild des Schirms schon ein neueres fertig ist, und ein Klang-Block, wenn er fertig wird, nachdem er zu hören gewesen wäre.
 
-„Bildtakt braucht nichts“ (E13). Mit `;; @ 2 :stands 0.1` steht `main` ab ihrem Tick 1; danach sind 1 bis 7 fällig, und sie rechnet 7. `[(round-int (* 60.0 (seconds now))) n]` mit `n` als Zähler gibt `[0 1], [7 2], [8 3]`. In `main` aus der Messung vom 27.12. mit 60 ms je Tick liegt nach 40 Sekunden nichts zurück: Sie rechnet rund 17 Bilder in der Sekunde statt 60. Die Sendezeit eines solchen Ticks bleibt der Beginn seines Rechnens ([[ISLAND-24]]).
+[[EFFECT-10]] sagt, dass die Runtime von einem verspäteten Tick nur Bilder und Klang-Blöcke verwirft, und nicht, was verspätet heißt. Hieße es „später als seine Zeit“, zeigte eine Island unter Überlast gar kein Bild mehr, denn sie ist dann immer spät. So bleibt das Bild und wird nur langsamer, wie 6.6 es an seinem Beispiel sagt („Das Bild wird langsamer, bleibt aber“), und nach einem Hänger blitzen die nachgeholten Bilder nicht auf.
 
-**R8.** Auch eine `:exact`-Island lässt Ticks aus, und nach einem ausgefallenen gilt `:max-dt` auch in ihr.
+**R8.** Von mehreren fälligen Ticks rechnet eine Island im Bildtakt nur den letzten, und eine Island im Sample-Takt von mehreren fälligen Blöcken nur den letzten, wenn sie kein `:max-catchup` hat.
 
-So 6.6 Punkt 3. Solange nichts ausfällt, bleibt es bei [[ISLAND-28]].
+Bildtakt: „Bildtakt braucht nichts“ (E13), mit und ohne Bildschirm. Mit `;; @ 2 :stands 0.1` steht `main` ab ihrem Tick 1; danach sind 1 bis 7 fällig, und sie rechnet 7. `[(round-int (* 60.0 (seconds now))) n]` mit `n` als Zähler gibt `[0 1], [7 2], [8 3]`. In der Messung vom 27.12. mit 60 ms je Tick läge `main` nach 40 Sekunden nicht zurück; sie rechnete rund 17 Bilder in der Sekunde statt 60. Die Sendezeit eines solchen Ticks bleibt der Beginn seines Rechnens ([[ISLAND-24]]).
 
-**R9.** In einer Island im Sample-Takt fällt ein Block ganz aus oder gar nicht; als Zeit des Blocks zählt die seines ersten Samples.
+Sample-Takt: Die Ticks eines Blocks beginnen zusammen ([[ISLAND-22]]), also fällt ein Block ganz aus oder gar nicht, und als seine Zeit zählt die seines ersten Samples. Braucht eine Island mit `:tick 48000 :block 256` 6 ms für einen Block von 5,3 ms, fällt so jeder neunte aus, und man hört ein Knacken. Mit einer Zehntelsekunde Aufholen käme jeder Block eine Zehntelsekunde zu spät und fiele nach R7 weg: Die Island rechnete mit voller Last und schwiege. Verpasste Blöcke werden gezählt (E13).
 
-Die Ticks eines Blocks beginnen zusammen ([[ISLAND-22]]). Bei `:tick 48000 :block 256` holt sie so höchstens 19 Blöcke nach. Zu hören ist davon keiner (R6); der Oszillator steht danach nur wieder an der richtigen Stelle.
+**R9.** Auch eine `:exact`-Island lässt Ticks aus, und in dem Tick danach ist `tick-dt` auch in ihr höchstens `:max-dt`, aber mindestens eine Periode.
+
+So 6.6 Punkt 3. Solange nichts ausfällt, bleibt es bei [[ISLAND-28]]. Der Zusatz trifft langsame Islands: In einer mit 5 Hz ist `tick-dt` 0.2 Sekunden und bliebe es auch nach einer Lücke.
 
 **R10.** Rückstand hat jede Island für sich.
 
 6.6 Punkt 10: „Eine Island hält keine andere auf.“ Braucht `main` 60 ms für ein Bild, sendet `welt` mit 120 Hz weiter pünktlich, und die Lampen laufen glatt. Hängt `welt`, rechnet `main` weiter mit dem, was da ist, und liest die Nachrichten der nachgeholten Ticks in seinem nächsten Tick ([[ISLAND-03]]). Im Modell zeigt es die Zeile `;; @ 12 welt :stands 0.2` (D1): Nur `welt` lässt Ticks aus. Für die Engine heißt das, dass Islands nebeneinander rechnen müssen; heute rechnet sie alle nacheinander. Das wird ein eigener Auftrag.
 
-**R11.** `show` rechnet wie jede Island auf dem Raster, und `level` kommt zu jedem Tick, den sie rechnet, über die Samples seit dem vorigen.
+**R11.** Hingen mehrere Islands zugleich, beginnen ihre fälligen Ticks danach in der Folge ihrer Zeiten; eine Island im Bildtakt wartet darauf höchstens eine Periode.
 
-Das ergänzt [[DEVICE-19]] („`level` kommt zu jedem Tick von `show`“) und nimmt den Rest aus dem Kasten `overrun`, der dort fragt, was ein `AudioIn` nach Sekunden Rückstand liefert. [[DEVICE-18]] sagt es schon: „der Samples seit dem vorigen Wert“.
+Ohne den Satz begänne `main` in SZ-07 seinen einen Tick vielleicht, bevor `ablauf` nachgeholt hat. Es läse die Zeit von vor dem Hänger, und die Musik spränge für ein Bild zwei Sekunden zurück. Mit ihm liest `main` in Tick 121 die Zeit aus Tick 120 von `ablauf`. Das Warten ist auf ein Bild begrenzt; danach gilt R10.
+
+**R12.** Ein Swap zur Show-Zeit T gilt in jeder Island ab dem ersten gerechneten Tick, dessen Zeit nicht vor T liegt.
+
+E19 Regel 5: „Jede geänderte Island wechselt an ihrem ersten Tick ab T“. Ein nachgeholter Tick vor T rechnet noch die alte Fassung. Fällt der Tick bei T aus, wechselt der nächste:
+
+```
+(let [n (+ (prev n 0) 1)] n)
+;; @ 2 :stands 0.1
+;; === swap 3
+(let [n (+ (prev n 0) 10)] n)
+```
+
+`main` rechnet Tick 0 (Wert 1) und nach dem Hänger Tick 7 mit der neuen Fassung (Wert 11).
+
+**R13.** `show` rechnet wie jede Island auf dem Raster, und `level` kommt zu jedem Tick, den sie rechnet, über die Samples seit dem vorigen.
+
+[[DEVICE-19]] sagt „zu jedem Tick von `show`, also 120-mal je Sekunde“; nach einem Hänger sind es weniger. [[DEVICE-18]] sagt schon „der Samples seit dem vorigen Wert“. Eine Zeile des Drehbuchs, deren Tick ausfällt, gilt im nächsten gerechneten.
 
 ### Die Zeit nach einer Lücke
 
-**Z1 (K2 A).** Zeit, die die Sprache selbst zählt, zählt ganz: `playhead`, `time-true`, `since-enter`, `state-time`, `:after`, `wait`, `:time` an einem `xfade`, `retain`, `smooth`, `debounce`, `pulse-rate`, das Alter in `delay`, die Zeit hinter `:on` an `texture` und `audio` und die Summe im Körper eines `every-when`, aus der diese dort zählen, rechnen mit der Zeit seit dem vorigen gerechneten Tick, auch wo sie über `:max-dt` liegt. `:max-dt` begrenzt, was `tick-dt` und `tick-rate` im Programm sagen.
+Eine Lücke ist, was zwischen zwei gerechneten Ticks einer Island mehr als eine Periode ist.
+
+**Z1 (K2 A).** Wo die Sprache selbst Zeit zählt, zählt sie die ganze Zeit seit dem vorigen gerechneten Tick, auch über `:max-dt` hinaus.
+
+Das sind:
+
+- `playhead` ([[LINE-21]])
+- `time-true`, `since-enter` und `state-time` ([[STATE-20]], [[STATE-22]], [[STATES-15]])
+- `:after` in einem `states`, `wait`, `:timeout` und `stay … :for` ([[STATES-10]], [[STEP-09]], [[STEP-13]], [[STEP-15]])
+- `:time` an einem `xfade` und `retain` ([[FADE-32]], [[FADE-43]], [[FADE-44]])
+- `debounce` und `pulse-rate` ([[STATE-28]], [[STATE-34]])
+- das Alter in `delay` ([[NATIVE-07]])
+- die Zeit hinter `:on` an `texture` und `audio` ([[FILE-17]])
+
+Blenden von Cues zählen schon heute die Show-Zeit ([[CUE-24]]). Nicht dabei ist `smooth`: Er ist keine Uhr, er gleitet, und nach einer Lücke soll er weitergleiten und nicht springen. Auch `tick-dt` und `tick-rate` im Programm bleiben begrenzt ([[ISLAND-28]]).
 
 | Programm, 60 Hz, `;; @ 2 :stands 2.0` | Wert in Tick 0 | im ersten Tick danach (121) |
 | --- | --- | --- |
@@ -222,29 +266,43 @@ Das ergänzt [[DEVICE-19]] („`level` kommt zu jedem Tick von `show`“) und ni
 | `(let [t (+ (prev t 0.0) (seconds tick-dt))] t)` | 0.016666668 | 0.11666667 |
 | `(seconds now)` | 0.0 | 2.0166667 |
 
-Laufen in einer Lücke mehrere Zeiten eines `states` ab, geschehen seine Wechsel in aufeinander folgenden Ticks, denn in einem Tick wechselt er höchstens einmal ([[STATES-11]]); die Zeit des neuen Zustands beginnt jeweils, wo die alte ablief ([[STATES-15]]). Nach einem Hänger von zwei Sekunden in einem Ablauf aus Zuständen zu je 0,5 Sekunden ist er im ersten Tick danach im zweiten Zustand, im nächsten im dritten.
-
 Das gilt auch ohne Rückstand, wo eine Periode länger ist als `:max-dt`: In einer Island mit 5 Hz geht `time-true` heute nur halb so schnell wie die Uhr, weil ihr `tick-dt` in jedem Tick auf 100 ms gekürzt ist ([[ISLAND-31]]). Danach geht es richtig.
 
-**Z2 (K2 A).** Über eine Marke in der Lücke ist der Kopf gegangen und nicht gesprungen.
+**Z2 (K2 A).** Was in dem Tick nach einer Lücke erst beginnt, zählt in ihm höchstens eine Periode.
 
-[[LINE-27]] unterscheidet beides an vier `tick-dt`; gemeint ist dort dann die ganze Zeit seit dem vorigen gerechneten Tick. Liegt im Hänger die Marke „Licht an“, geht das Licht danach an. Mehrere Marken in einer Lücke sind im selben Tick wahr. Eine Grenze bleibt: Springt jemand genau im ersten Tick nach einer Lücke von zwei Sekunden um weniger als acht, zählt auch das als gegangen.
+Drückt jemand GO, während der Rechner hängt, liest es der erste Tick danach, und die Blende von zwei Sekunden dauert zwei Sekunden: In Tick 121 hat der neue Fall das Gewicht 0.0083333 (ein Sechzigstel von zwei Sekunden) und nicht 1. Ebenso beginnt ein `retain` für ein Element, das erst in diesem Tick fehlt, und ein `wait`, der in ihm anfängt.
 
-**Z3 (K2 A).** Kommt kein Tick, spielt der Host den Ton weiter.
+**Z3 (K2 A).** Was nach einem Wechsel oder einem Schritt von einer Lücke übrig ist, zählt in den nächsten Ticks weiter, bis es verbraucht ist.
 
-[[FILE-08]] vergleicht in jedem Tick. Dazwischen gibt es nichts zu vergleichen, und so gibt es im Hänger keine Lücke. Unter B stünde hier: Kommt eine Viertelsekunde lang kein Tick, blendet der Host den Ton aus.
+In einem Tick wechselt ein `states` höchstens einmal ([[STATES-11]]). Ein Ablauf aus Zuständen zu je 0,5 Sekunden ist nach dem Hänger von zwei Sekunden in Tick 121 im zweiten, in 122 im dritten, in 123 im vierten und in 124 im fünften; dort ist er eine Fünfzehntelsekunde alt, und der sechste kommt in Tick 150, pünktlich bei 2,5 Sekunden. `(sequence (repeat (send 1 -> p) (wait 0.5)))` sendet in denselben Ticks: 0, 121, 122, 123, 124, 150. So geht jeder Befehl der versäumten Schritte hinaus, in seiner Reihenfolge.
 
-**Z4.** Schläft der Rechner, steht die Show-Zeit.
+[[STATES-15]] und [[STEP-10]] begrenzen das Nachholen auf „höchstens ein `tick-dt` vor dem Tick“. Das bleibt ohne Lücke so, auch in ihren Beispielen.
 
-Wer den Laptop in der Probe zuklappt und nach dem Essen wieder öffnet, findet die Show dort, wo sie war, wie nach einem Neustart mit `:resume` (E6: „Die Show-Zeit läuft weiter, wo sie stand.“). Ohne den Satz täte es jedes Betriebssystem anders. Das Modell zeigt es nicht; der Satz gilt dem Host.
+**Z4 (K2 A).** Ein `wait` endet in dem ersten Tick, dem bis zu seinem Ende höchstens eine halbe Periode der Island fehlt.
+
+[[STEP-09]] sagt „höchstens ein halbes `tick-dt`“. Mit der ganzen Lücke endete ein `wait` bis zu einer Sekunde zu früh. Ohne Lücke ist beides dasselbe, solange die Periode nicht über `:max-dt` liegt. `:after`, `:timeout` und `stay … :for` folgen ihm ([[STATES-10]], [[STEP-13]], [[STEP-15]]).
+
+**Z5 (K2 A).** Über eine Lücke läuft ein Kopf in einem `Loop` so oft um, wie die Zeit reicht.
+
+Der Kreis geht von 1,0 bis 1,5 Sekunden, der Kopf steht vor dem Hänger bei 1,2. Danach steht er bei 1,2166667 und nicht bei 3,2 hinter dem Kreis. [[LINE-23]] rechnet nur einen Umlauf und lässt den Kopf aus einem Kreis, der kürzer ist als ein Tick; das bleibt für einen Kreis, der kürzer ist als eine Periode.
+
+**Z6 (K2 A).** Über eine Marke in der Lücke ist der Kopf gegangen und nicht gesprungen; steht er danach weiter vorn auf der Timeline als zuvor, zählt es als Sprung.
+
+[[LINE-27]] unterscheidet beides an vier `tick-dt`. Nach vorn ist damit die ganze Zeit seit dem vorigen gerechneten Tick gemeint, zurück eine Periode. Liegt im Hänger die Marke „Licht an“, geht das Licht danach an; mehrere Marken sind im selben Tick wahr. In einem Kreis, der im Hänger umlief, kommen die übrigen Marken in der nächsten Runde. Eine Grenze bleibt: Springt jemand genau im ersten Tick nach einer Lücke von zwei Sekunden um weniger als acht nach vorn, zählt auch das als gegangen.
+
+**Z7.** Schläft der Rechner, steht die Show-Zeit.
+
+Wer den Laptop in der Probe zuklappt und nach dem Essen wieder öffnet, findet die Show dort, wo sie war, wie nach einem Neustart mit `:resume` (E6: „Die Show-Zeit läuft weiter, wo sie stand.“). Anders als bei einem Hänger läuft dabei auch keine Musik weiter, und niemand erwartet, dass die Show ohne den Rechner weitergegangen ist. Ohne den Satz täte es jedes Betriebssystem anders. Das Modell zeigt es nicht; der Satz gilt dem Host.
+
+**Der Ton braucht keinen eigenen Satz.** „Kommt ein Tick zu spät, spielt der Ton weiter“ ([[FILE-11]]). Heute springt er danach um knapp 0,2 Sekunden zurück, wenn ein Tick 300 ms dauert, weil die Zeit des Programms nur um 100 ms vorrückt; mit Z1 rückt sie um 300 vor, und nichts ist zu hören.
 
 ### Der Takt des Bildschirms
 
 **B1 (K3 B).** Der Bildtakt von `main` ist 60 in der Sekunde, mit und ohne Bildschirm: Tick k liegt bei ⌊k·254.016.000.000/60⌋, soweit B3 nichts anderes sagt.
 
-**B2 (K3 B).** Der erste `Output`, an den `main` schreibt, ändert ihn mit `:rate`: einer positiven Zahl von Bildern in der Sekunde oder `:display` für die Bildrate seines Bildschirms.
+**B2 (K3 B).** Der im Text erste `Output`, an den `main` schreibt, ändert ihn mit `:rate`: einer positiven Zahl von Bildern in der Sekunde oder `:display` für die Bildrate seines Bildschirms.
 
-Der erste `Output` gibt auch die Bezugsgröße ([[RASTER-15]]). So ist bei mehreren mit verschiedenen Bildraten gesagt, welcher den Takt gibt (E13: „gibt einer den Takt“). Jeder andere Bildschirm zeigt das neueste fertige Bild.
+Der erste `Output` gibt auch die Bezugsgröße ([[RASTER-16]]). So ist bei mehreren mit verschiedenen Bildraten gesagt, welcher den Takt gibt (E13: „gibt einer den Takt“). Jeder andere Bildschirm zeigt das neueste fertige Bild.
 
 | Venue | Bildschirm | `main` rechnet |
 | --- | --- | --- |
@@ -252,11 +310,15 @@ Der erste `Output` gibt auch die Bezugsgröße ([[RASTER-15]]). So ist bei mehre
 | `(Output wand :display 1 :rate 120)` | 144 Hz | 120-mal |
 | `(Output wand :display 1 :rate :display)` | 144 Hz | 144-mal |
 | `(Output wand :display 1 :rate :display)` | keiner, `run` | 60-mal |
-| `(Output wand :display 1 :rate 0)` | | `E-FORM-03` |
+| `(Output wand :display 1 :rate 0)` | | `E-GERAET-02`, wie jeder falsche Wert an einem Ausgang ([[DEVICE-22]]) |
+| `:rate` an einem anderen als dem ersten | | `E-GERAET-02` |
+| keine `Venue` | 144 Hz | 60-mal |
+
+In SZ-16 steht `:rate 120` also an `wall`, dem ersten; der Takt gilt für `main` und damit auch für das Bild auf dem Stiftdisplay.
 
 Unter A stünde stattdessen: Mit Bildschirm rechnet `main` einen Tick für jedes Bild, das der Bildschirm des ersten `Output` zeigt.
 
-**B3.** Liegt die Bildrate des Bildschirms auf ein Hundertstel genau bei einem ganzen Vielfachen des Bildtakts, gehört jeder Tick von `main` zu einem seiner Bilder, und der Bildtakt ist die Bildrate geteilt durch das Vielfache.
+**B3.** Weicht die Bildrate des Bildschirms um höchstens ein Hundertstel ihrer selbst von einem ganzen Vielfachen des Bildtakts ab, gehört jeder Tick von `main` zu einem seiner Bilder, und der Bildtakt ist die Bildrate geteilt durch das Vielfache.
 
 Kaum ein Schirm zeigt genau 60 Bilder; üblich sind 59,94. Ohne den Satz fiele alle siebzehn Sekunden ein Bild weg, sichtbar als kleiner Ruck.
 
@@ -278,7 +340,7 @@ Ist der Beamer aus oder das Fenster klein gemacht, laufen Licht, Musik und Ablau
 
 **B6.** Ändert sich der Bildtakt im Lauf, liegt der nächste Tick eine Periode des neuen Takts nach dem vorigen.
 
-Wer ein Fenster mit `:rate :display` von einem Schirm auf den anderen zieht, verliert keinen Tick. `tick-dt` ist auch hier die Zeit seit dem vorigen Tick ([[ISLAND-27]]).
+Wer ein Fenster mit `:rate :display` von einem Schirm auf den anderen zieht, verliert keinen Tick; gezählt wird von dort an weiter. `tick-dt` ist auch hier die Zeit seit dem vorigen Tick ([[ISLAND-27]]).
 
 ### Drehbuch und Aufnahme
 
@@ -300,24 +362,31 @@ Wer einen Film rechnen lässt, bekommt jedes Bild, gleich wie lange es dauert.
 
 ```
 main kommt nicht mit: 26 von 60 Bildern in der Sekunde, eines braucht 38 ms statt 16,7, seit Swap 4
+  am längsten braucht raymarch in Zeile 31: 29 ms
+klang: 12 von 188 Blöcken in der Sekunde verpasst
 main kommt wieder mit
 ```
 
-**M2.** Die Meldung kommt, wenn in einer Sekunde Ticks ausfallen, dann höchstens einmal in der Minute, solange es anhält, und einmal, wenn eine Minute lang keiner mehr ausfiel.
+6.6 Punkt 3 will die Zeiten „je Island, Ausdruck und Pass“; die Meldung nennt den teuersten Ausdruck oder Pass.
 
-Ein einzelner Hänger gibt so eine Meldung und eine Minute später keine zweite, sondern „kommt wieder mit“.
+**M2.** Die Meldung kommt, wenn in drei Sekunden nacheinander Ticks ausfallen, dann höchstens einmal in der Minute, solange es anhält, und einmal, wenn eine Minute lang keiner mehr ausfiel.
+
+Ein einzelner Ruckler oder Hänger gibt keine Meldung, er wird gezählt: „einzelne Ticks oder Bilder kommen nicht rechtzeitig | nichts; gezählt“ (6.6 Punkt 2).
 
 **M3.** Rückstand ist kein Fehler: Kein Ausdruck scheitert daran, und kein Swap geht deshalb zurück.
 
-6.6 Punkte 1 und 13. `check` sagt zum Rückstand nichts, denn wie schnell ein Rechner ist, steht nicht im Text.
+6.6 Punkte 1 und 13. Die Ausnahme dort, `:installation` mit einem `Budget`, kommt mit dem `Budget`; bis dahin gibt es sie nicht. `check` sagt zum Rückstand nichts, denn wie schnell ein Rechner ist, steht nicht im Text.
 
 ## Wurzeln und Konflikte ohne Karte
 
 - **R2, welche Ticks ausfallen.** 6.6 sagt: „Aufholen ist begrenzt. […] Darüber lässt die Island Ticks aus.“ Ob sie dann bis in die Gegenwart springt oder nur die ältesten auslässt, sagt es nicht. Empfehlung: die ältesten. Der Satz sagt dann für jeden Tick allein, ob er läuft, und unter Überlast fällt jeder dritte aus statt zwölf am Stück; siehe Gegenpositionen.
-- **R7 gegen [[ISLAND-23]].** Ohne Bildschirm liegt `main` auf einem festen Takt, und eine Island auf dem Raster holt auf. E13 sagt aber „Bildtakt braucht nichts“, und `main` hat keinen Kopf, an dem man es ändern könnte. Empfehlung: Bildtakt ist Bildtakt. [[ISLAND-23]] bleibt wahr: Es sagt, wo die Ticks liegen, nicht, dass jeder rechnet.
-- **R8 gegen [[ISLAND-28]].** 6.6 ist jünger als E13 und sagt ausdrücklich, dass es E13 ändert. Der Satz bekommt den Zusatz „und nach einem ausgefallenen Tick auch darin“.
-- **Z1 gegen den Wortlaut von** [[LINE-21]], [[STATE-20]], [[STATE-22]], [[STATE-24]], [[STATE-28]], [[STATE-34]], [[FADE-32]], [[FADE-43]], [[FADE-44]], [[STEP-09]], [[STEP-10]], [[STATES-15]], [[NATIVE-07]], [[FILE-17]], [[EVERY-07]] und [[LINE-27]] (K2). Alle nennen `tick-dt`. Ihr Text bleibt, wie er ist, und Z1 sagt, was `tick-dt` in ihnen heißt; wo ein Beispiel sich ändert, nennt es der Pull Request. Eine Ausnahme schlägt Z1 vor: das „halbe `tick-dt`“ in [[STEP-09]], um das ein `wait` zu früh enden darf, bleibt das gekürzte, sonst endete ein `wait` nach einem Hänger von zwei Sekunden bis zu einer Sekunde zu früh.
-- **B1 gegen E13, kern 7 Nr. 3 und [[ISLAND-20]]** (K3).
+- **R7, was verspätet heißt.** Nach dem Wortlaut könnte es jeder Tick sein, der nach seiner Zeit beginnt. Empfehlung: nur, was niemand mehr sieht oder hört. Unter anhaltender Überlast beginnt jeder Tick zu spät, und Bild und Ton wären sonst ganz weg.
+- **R8 gegen [[ISLAND-23]].** Ohne Bildschirm liegt `main` auf einem festen Takt, und eine Island auf dem Raster holt auf. E13 sagt aber „Bildtakt braucht nichts“, und `main` hat keinen Kopf, an dem man es ändern könnte. Empfehlung: Bildtakt ist Bildtakt. [[ISLAND-23]] bleibt wahr: Es sagt, wo die Ticks liegen, nicht, dass jeder rechnet.
+- **R9 gegen [[ISLAND-28]].** 6.6 ist jünger als E13 und sagt ausdrücklich, dass es E13 ändert.
+- **Z1 gegen den Wortlaut von** [[LINE-21]], [[STATE-20]], [[STATE-22]], [[STATE-28]], [[STATE-34]], [[FADE-32]], [[FADE-43]], [[FADE-44]], [[NATIVE-07]] und [[FILE-17]] (K2). Alle nennen `tick-dt`. Ihr Text bleibt, wie er ist, und Z1 sagt, was `tick-dt` in ihnen heißt; wo ein Beispiel sich ändert, nennt es der Pull Request.
+- **Z3 gegen [[STATES-15]] und [[STEP-10]]** („höchstens ein `tick-dt` vor dem Tick“), **Z4 gegen [[STEP-09]]** („höchstens ein halbes `tick-dt`“), **Z5 gegen [[LINE-23]]** (nur ein Umlauf), **Z6 gegen [[LINE-27]]** (vier `tick-dt`). Alle vier Sätze gelten ohne Lücke weiter, und mit ihnen ihre Beispiele.
+- **B1 gegen E13, kern 7 Nr. 3 und [[ISLAND-20]]** (K3), dazu [[ISLAND-29]] („im Bildtakt die Periode der Anzeige“): gemeint ist die des Bildtakts. Mit `:rate :display` und unter B3 liegen Ticks von `main` nicht auf dem Raster; [[TIME-03]] („auf dem Raster seiner Island“) meint dann die Zeit des Bildes.
+- **R13 gegen [[DEVICE-19]]** („also 120-mal je Sekunde“): gilt, solange kein Tick von `show` ausfällt.
 
 ## Folgen für entschiedenen Text und für Zusagen
 
@@ -326,16 +395,19 @@ Ein einzelner Hänger gibt so eine Meldung und eine Minute später keine zweite,
 - [[ZS-25]] (keine Nachricht geht verloren) hält: Sie spricht über Ticks, die beginnen, und R5 sagt, welcher liest.
 - [[ISLAND-37]] (Hinweis zu Zustand aus Nachrichten im Bildtakt) behält seinen Grund: „in einer Island im Bildtakt wird sie unter Last langsamer“.
 - [[ISLAND-31]] (Hinweis, wenn eine Periode länger ist als `:max-dt`) bleibt; der Hinweis gilt nach Z1 nur noch für ein Programm, das `tick-dt` selbst liest. Ob er dann schweigen soll, wo es niemand liest, wäre eine kleine Änderung für später.
+- Beispiele, die heute am Kasten `overrun` halten, werden bestimmt: die beiden in [[ISLAND-12]]. Die Erläuterungen in [[EFFECT-10]], [[ISLAND-23]] und [[FILE-11]] ändern sich, und `docs/conventions.md` nennt die neue Zeile des Drehbuchs.
+- [[FALLBACK-13]] (alle Noten aus) hält: Rechnet eine Island eine Sekunde lang nicht, enden ihre Noten, auch bei einem Hänger. [[GPU-57]] hält: Welcher Wert eines `readback` angekommen ist, ist ein Eingang des Ticks.
+- [[SRC-15]] (`:slew`) rückt je Tick von `show` um einen Schritt; nach einem Hänger geht der Fader so von dort weiter, wo er war, und springt nicht.
 - Die Kästen `overrun` und `display-clock` in [[60-islands]] gehen weg. An ihre Stelle tritt ein Kasten `hang`: ein Tick, der nicht endet, die harte Grenze (`:max-tick`), gestrichene Ticks, gesperrte Ausdrücke, die Größengrenze (`:max-size`) und der Speicher (6.6 Punkte 4 bis 9).
 - Die Aufnahme bekommt eine Zeile mehr; ältere Aufnahmen spielen wie bisher.
 
 ## Gegenpositionen
 
-- **In die Gegenwart springen statt die ältesten auslassen.** Dann wäre der Rückstand unter Überlast im Mittel halb so groß. Aber jedes Mal fielen zwölf Ticks am Stück aus, dreimal in der Sekunde sichtbar als Ruck. Mit R2 fällt jeder dritte aus, gleichmäßig.
+- **Zu R2: in die Gegenwart springen statt die ältesten auslassen.** Dann wäre der Rückstand unter Überlast im Mittel halb so groß. Aber jedes Mal fielen zwölf Ticks am Stück aus, dreimal in der Sekunde sichtbar als Ruck. Mit R2 fällt jeder dritte aus, gleichmäßig.
 - **Zählen, wie viele Ticks nachgeholt werden, statt wie viel Zeit.** Zehn Ticks sind in einer Island mit 1000 Hz ein Hundertstel, in einer mit 10 Hz eine Sekunde. Was man merkt, ist Zeit.
 - **Alles nachholen, aber im Hintergrund.** Eine Kopie rechnet die Lücke und wird eingewechselt, wenn sie fertig ist. Das wäre genau und ohne Rückstand, braucht aber doppelt so viel Rechner in dem Moment, in dem einer zu wenig ist.
 - **Zu K2: auch `tick-dt` ganz lassen.** Dann stimmte auch SZ-11, wie es dasteht, und Z1 bräuchte keine Liste. Aber eine Feder mit `(* kraft dt)` und `dt` von zwei Sekunden fliegt aus dem Bild und kommt nicht zurück. Dafür gibt es `:max-dt`.
-- **Zu K3: A mit einem Hinweis.** `check` könnte warnen, wo ein Bild oder ein Wert je Tick mit einer festen Zahl schwächer wird. Das träfe fast jedes `prev` mit einem Faktor, auch wo es gewollt ist, und der Hinweis stünde in jedem zweiten Programm.
+- **Zu K3: A mit einem Hinweis.** `check` könnte warnen, wo ein Bild oder ein Wert je Tick mit einer festen Zahl schwächer wird. Das träfe fast jedes `prev` mit einem Faktor, auch wo es gewollt ist, und der Hinweis stünde in jedem zweiten Programm. `nf-abschluss.md` hat einen solchen Hinweis vorgemerkt (Y36: „wo ein Raster mit Zustand je Tick zählt“); entschieden ist er nicht.
 - **Zu K3: der Schirm mit 50 Hz.** In Europa gibt es Beamer, die nur 50 zeigen. Mit 60 Ticks fällt dort jedes sechste Bild weg, und eine Schwenkfahrt ruckelt leicht. `:rate :display` behebt es, und das steht in der `Venue`, wo man den Beamer ohnehin nennt.
 
 ## Was offen bleibt
