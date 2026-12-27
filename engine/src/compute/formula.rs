@@ -10,9 +10,9 @@ use std::rc::Rc;
 use super::cells::Key;
 use super::collections::EXPRESSION;
 use super::literal::literal;
+use super::taken::holds_nothing;
 use super::{Task, Walk};
 use crate::arithmetic;
-use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Mask};
 use crate::exact;
 use crate::kernel::Scalar;
@@ -157,7 +157,10 @@ impl Walk<'_, '_, '_> {
         let (place, lanes) = self.cell_of_name(instance, used);
         let cell = self.cells.values.get(&place)?;
         let lane = lanes.map_or(lane, |lanes| lanes[lane]);
-        number(&cell.data, lane).filter(|_| cell.active[lane])
+        // Where it was never finite the start value counts, which the walk computes.
+        let is_held = cell.active[lane]
+            && !(self.cells.partly.contains(&place) && holds_nothing(&cell.data, lane));
+        number(&cell.data, lane).filter(|_| is_held)
     }
 
     /// The operator at this node, if it can be one of a formula: neither over rasters nor in the format of a value on
@@ -273,8 +276,6 @@ impl Walk<'_, '_, '_> {
         Ok(Some(Column {
             data,
             active: Rc::clone(active),
-            // It stops at any other number.
-            finite: None,
         }))
     }
 
@@ -342,11 +343,6 @@ impl Walk<'_, '_, '_> {
                     let args = numbers.len() - count;
                     let value = of_one(*op, &numbers[args..]);
                     numbers.truncate(args);
-                    if let Some(Scalar::Float(x)) = value
-                        && !x.is_finite()
-                    {
-                        return Err(NON_FINITE);
-                    }
                     value
                 }
             };
@@ -482,24 +478,22 @@ fn is_equal(args: &[Scalar]) -> Option<bool> {
     }
 }
 
-/// LIB-14: the first one where neither is less.
+/// LIB-14.
 fn smaller(a: Scalar, b: Scalar) -> Option<Scalar> {
-    let takes_b = match (a, b) {
-        (Scalar::Int(a), Scalar::Int(b)) => b < a,
-        (Scalar::Float(a), Scalar::Float(b)) => b < a,
-        _ => return None,
-    };
-    Some(if takes_b { b } else { a })
+    match (a, b) {
+        (Scalar::Int(a), Scalar::Int(b)) => Some(Scalar::Int(a.min(b))),
+        (Scalar::Float(a), Scalar::Float(b)) => Some(Scalar::Float(arithmetic::smaller(a, b))),
+        _ => None,
+    }
 }
 
-/// LIB-15: the first one where neither is less.
+/// LIB-15.
 fn larger(a: Scalar, b: Scalar) -> Option<Scalar> {
-    let takes_b = match (a, b) {
-        (Scalar::Int(a), Scalar::Int(b)) => a < b,
-        (Scalar::Float(a), Scalar::Float(b)) => a < b,
-        _ => return None,
-    };
-    Some(if takes_b { b } else { a })
+    match (a, b) {
+        (Scalar::Int(a), Scalar::Int(b)) => Some(Scalar::Int(a.max(b))),
+        (Scalar::Float(a), Scalar::Float(b)) => Some(Scalar::Float(arithmetic::larger(a, b))),
+        _ => None,
+    }
 }
 
 /// The names over one `Float`, and those over two.

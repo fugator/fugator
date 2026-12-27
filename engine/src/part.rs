@@ -35,8 +35,6 @@ pub(crate) const LETTERING: &str = "lettering";
 pub(crate) const STEREO: &str = "stereo";
 /// What tells a swap what a place of the version before is now (`69-swap`, SWAP-35 on).
 pub(crate) const HINTS: &str = "hint for a swap";
-/// A number that is not finite, and what asks for one or guards against it (`98-finite`).
-pub(crate) const NON_FINITE: &str = "non-finite";
 /// What a name of the library is where no rule says it, though the engine has the name: one that stands where a
 /// value does, a declaration of it, or what an operator does at values that are no numbers.
 pub(crate) const LIBRARY: &str = "library";
@@ -65,7 +63,6 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         "Layout" | "layout" | "text" | "extent" | "draw-text" | "hud" => LETTERING,
         "Stereo" | "stereo" | "pan" => STEREO,
         "Moved" | "Keep" => HINTS,
-        "is-nan" | "finite?" | "finite" => NON_FINITE,
         ">" | ">=" | "<=" | "not=" | "and" | "or" | "abs" | "min" | "max" | "clamp" | "fract"
         | "round" | "ceil" | "floor" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
         | "mix" | "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "exp"
@@ -77,10 +74,12 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "TouchPoint" | "Some" | "None" | "or-else" | "is" | "first" | "last" | "find"
         | "find-last" | "take" | "take-last" | "drop-last" | "remove-where" | "update-where"
         | "flatten" | "merge" | "event-id" | "random2" | "random3" | "pair" | "get" | "entries"
-        | "keys" | "values" | "put" | "remove" | "from-entries" | "group-by" | "sort-by"
-        | "sort" | "reverse" | "drop" | "set-at" | "contains?" | "distinct" | "points"
-        | "length-of" | "is-none" | "at" | "at!" | "raise" | "Ok" | "Err" | "Error" | "oks"
-        | "and-then" | "first!" | "last!" | "get!" => LIBRARY,
+        | "keys" | "values" | "put" | "remove" | "is-nan" | "finite?" | "finite"
+        | "from-entries" | "group-by" | "sort-by" | "sort" | "reverse" | "drop" | "set-at"
+        | "contains?" | "distinct" | "points" | "length-of" | "is-none" | "at" | "at!"
+        | "raise" | "Ok" | "Err" | "Error" | "oks" | "and-then" | "first!" | "last!" | "get!" => {
+            LIBRARY
+        }
         // The model takes each on the top level for a declaration, which gives no value (TICK-01, TICK-05).
         "WriteText" | "WriteImage" => FAULT,
         _ => UNKNOWN,

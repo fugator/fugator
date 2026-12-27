@@ -58,7 +58,7 @@ impl Walk<'_, '_, '_> {
         let Some([holds, _]) = self.taken((instance, condition), active) else {
             return Ok(false);
         };
-        let held = self.cells.held(at, active);
+        let held = self.cells.holds_a_value(at, active);
         let due: Vec<bool> = (0..active.len())
             .map(|lane| active[lane] && (holds[lane] || !held[lane]))
             .collect();
@@ -102,12 +102,13 @@ impl Walk<'_, '_, '_> {
         let (instance, _) = at;
         let runs = both(&self.runs[&at], active);
         let last = *body.last().expect("a body has an expression");
-        let value = Column::select(
-            &runs,
-            self.column((instance, last)),
-            self.cells.values.get(&at).map(|cell| &**cell),
-            active,
-        );
+        let held = self
+            .cells
+            .values
+            .get(&at)
+            .map(|cell| self.of_a_cell(at, cell));
+        let value = self.column((instance, last));
+        let value = Column::select(&runs, value, held.as_deref(), active);
         if runs.contains(&true) {
             let held = Column {
                 active: runs.into(),

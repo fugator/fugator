@@ -42,6 +42,7 @@ mod effect;
 mod exact;
 mod fallback;
 pub mod files;
+mod finite;
 pub mod graph;
 mod half;
 mod hints;

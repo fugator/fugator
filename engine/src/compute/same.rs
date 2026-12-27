@@ -84,7 +84,7 @@ impl Builder<'_, '_, '_, '_> {
     }
 
     /// The value of a step that is the same in all texels, as a column of one lane; none where it
-    /// hangs on the texel or on the round of a loop, or leaves the finite numbers.
+    /// hangs on the texel or on the round of a loop.
     pub(super) fn known(&self, step: usize) -> Option<Data> {
         Some(self.known_and_late(step)?.0)
     }
@@ -144,7 +144,7 @@ impl Builder<'_, '_, '_, '_> {
         let mut traced = kernel.trace(&[1, 1], outside, 0..1);
         let is_late = traced.given.needed.contains(&true);
         let value = Data::of_a_kernel(traced.given.texels.pop()?);
-        (!traced.not_finite[0]).then_some((value, is_late))
+        Some((value, is_late))
     }
 
     /// Whether a value that is the same in all texels hangs on one that is not there yet; none where only a texel can

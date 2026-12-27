@@ -76,6 +76,7 @@ mod sequence;
 mod signs;
 mod sizes;
 mod sources;
+mod starts;
 mod state;
 mod stateful;
 mod states;
@@ -118,7 +119,9 @@ pub(crate) use sizes::shown_behind;
 pub(crate) use swap::{LiesThere, Written};
 pub(crate) use types::LARGE_TYPES;
 
-pub(crate) use crate::part::NON_FINITE;
+/// The reason to stop where a device would have to compute with a number that is not finite (`98-finite`), which none does
+/// yet (#657), and where such a number is what a lamp falls back to (#895).
+pub(crate) const NON_FINITE: &str = "non-finite";
 
 /// The box of the model where no decided text gives a type (`20-expressions`).
 const SIGNATURES: &str = "signatures";
@@ -755,6 +758,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.of_sequences();
         self.states_without_a_way();
         let is_wrong = !self.found.is_empty();
+        self.endless_starts();
         for &value in self.tree.values() {
             if self.types.has_function(self.typ(value)) {
                 self.report("E-FUNKTION-02", self.line(value));
@@ -1821,9 +1825,6 @@ impl<'t, 'a> Checker<'t, 'a> {
         for (&(id, of), number) in literals.iter().zip(numbers) {
             let text = self.tree.leaf(id).expect("a literal is a leaf");
             match self.types.now(of) {
-                FLOAT if !text.parse::<f32>().is_ok_and(f32::is_finite) => {
-                    self.leave_open_at(id, NON_FINITE); // NUM-10
-                }
                 INT if text.parse::<i32>().is_err() => {
                     self.report("E-TYP-09", self.line(id)); // NUM-19
                 }

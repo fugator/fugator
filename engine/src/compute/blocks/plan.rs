@@ -1,6 +1,5 @@
 //! What is known of a kernel before its first block is computed: in which register each step puts its
-//! value, which steps give the same in every texel, which of them can leave the finite numbers, and
-//! under which conditions a texel needs them.
+//! value, which steps give the same in every texel, and under which conditions a texel needs them.
 
 use std::collections::BTreeMap;
 
@@ -55,10 +54,6 @@ pub(super) struct Plan<'k> {
     pub(super) counts: [usize; 3],
     /// The steps that give the same in all texels: they are computed once.
     pub(super) same: Vec<bool>,
-    /// The steps that can give a `Float` that is not finite from finite ones.
-    pub(super) rounds: Vec<bool>,
-    /// Of these the ones that no other one shows: where they are not finite, it is not finite either.
-    pub(super) shows: Vec<bool>,
     pub(super) has_loops: bool,
     /// The first is [`ALWAYS`]; every other one comes behind the one around it.
     pub(super) guards: Vec<Guard>,
@@ -176,29 +171,6 @@ impl<'k> Plan<'k> {
                 behind[at - 1] = behind[at];
             }
         }
-        let rounds = steps.iter().zip(&kinds);
-        let rounds = rounds.map(|(step, &kind)| kind == Kind::Float && can_leave(step));
-        let rounds: Vec<bool> = rounds.collect();
-        // Where a round leaves off some texels it is another one from there on. The loops end from the
-        // inside out.
-        let mut round = vec![0; steps.len()];
-        for of in loops.iter().rev() {
-            round[of.begin + 1..=of.leave].fill(of.begin);
-            round[of.leave + 1..=of.next].fill(of.leave);
-        }
-        let mut shows = rounds.clone();
-        let mut is_seen = rounds.clone();
-        for step in (0..steps.len()).rev() {
-            let by_another = needs[step].iter().any(|need| {
-                need.under.is_none()
-                    && is_seen[need.by]
-                    && guard[need.by] == guard[step]
-                    && round[need.by] == round[step]
-                    && hands_on(&steps[need.by], step)
-            });
-            shows[step] &= !by_another;
-            is_seen[step] |= by_another && kinds[step] == Kind::Float;
-        }
         let row = match steps.contains(&Step::Place(Field::Uv, 0)) && sides[0] <= MOST_MIDDLES {
             true => sides[0],
             false => 0,
@@ -221,8 +193,6 @@ impl<'k> Plan<'k> {
             ends,
             counts,
             same,
-            rounds,
-            shows,
             has_loops: !loops.is_empty(),
             guards,
             guard,
@@ -450,40 +420,6 @@ fn is_the_same(step: &Step, same: &[bool]) -> bool {
         | Step::HashFloat(_)
         | Step::Noise(..)
         | Step::Half(_) => step.takes().iter().all(|&(of, _)| same[of]),
-        _ => false,
-    }
-}
-
-/// Whether this step gives no finite number where the other one, which it takes, does not.
-fn hands_on(step: &Step, of: usize) -> bool {
-    match step {
-        Step::Call(Op::Add | Op::Subtract | Op::Multiply, _) => true,
-        Step::Call(Op::Divide, args) => args[0] == of && args[1] != of,
-        Step::Call(Op::Library(Head::Sqrt | Head::Abs), _) | Step::Half(_) => true,
-        _ => false,
-    }
-}
-
-/// Whether this step can give a `Float` that is not finite where all it takes are.
-fn can_leave(step: &Step) -> bool {
-    match step {
-        Step::Call(Op::Subtract, args) => args.len() > 1,
-        Step::Call(Op::Add | Op::Multiply | Op::Divide, _) => true,
-        // The root of a negative number is none, and neither is its logarithm; `binary16` has fewer numbers.
-        Step::Call(
-            Op::Library(
-                Head::Sqrt
-                | Head::Fract
-                | Head::Tan
-                | Head::Asin
-                | Head::Acos
-                | Head::Exp
-                | Head::Log
-                | Head::Pow,
-            ),
-            _,
-        )
-        | Step::Half(_) => true,
         _ => false,
     }
 }

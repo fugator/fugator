@@ -10,6 +10,7 @@ use super::{Action, Board, Cue, CueList, Does, What};
 use crate::Value;
 use crate::carried::same;
 use crate::compute::{self, ToMix};
+use crate::finite;
 use crate::island::Clock;
 use crate::part::FAULT;
 use crate::port::to_input;
@@ -190,13 +191,23 @@ impl Desk {
         Ok(nodes.iter().map(|node| self.known[node].clone()).collect())
     }
 
-    fn value(&mut self, version: &Version<'_>, node: usize) -> Result<Value, &'static str> {
-        Ok(self.values(version, &[node])?.remove(0))
+    /// The same for what a cue brings a Control to and for the seconds of its way, where a number that is not finite is
+    /// the same question as a value that fails.
+    fn finite_values(
+        &mut self,
+        version: &Version<'_>,
+        nodes: &[usize],
+    ) -> Result<Vec<Value>, &'static str> {
+        let values = self.values(version, nodes)?;
+        match values.iter().all(finite::is_finite) {
+            true => Ok(values),
+            false => Err(FAILS),
+        }
     }
 
     /// The seconds behind a `:fade` or an `:update-fade`.
     fn seconds(&mut self, version: &Version<'_>, node: usize) -> Result<f32, &'static str> {
-        match self.value(version, node)? {
+        match self.finite_values(version, &[node])?.remove(0) {
             Value::Float(seconds) => Ok(seconds),
             _ => Err(FAULT),
         }
@@ -283,7 +294,7 @@ impl Desk {
                 nodes.push(value);
             }
         }
-        let values = self.values(version, &nodes)?;
+        let values = self.finite_values(version, &nodes)?;
         let values = set.into_iter().zip(values);
         Ok(Stand {
             list: list.name.clone(),
@@ -505,7 +516,7 @@ impl Desk {
             else {
                 return Err(FAULT);
             };
-            let value = self.value(around.version, value)?;
+            let value = self.values(around.version, &[value])?.remove(0);
             let target = tree.leaf(target).ok_or(FAULT)?;
             let to = match port {
                 Some(port) => {
