@@ -62,7 +62,9 @@ impl Table {
                 effects: Vec::new(),
                 picture: None,
                 no_picture: None,
+                given: None,
             },
+            sees: Some(picture.size()),
             picture: Some(picture),
             late: 0,
             seen: Arc::default(),
@@ -685,8 +687,10 @@ fn what_holds_lights_in_its_own_version() {
             effects: Vec::new(),
             picture: None,
             no_picture: None,
+            given: None,
         },
         picture: None,
+        sees: None,
         late: 0,
         seen: Arc::new(Seen {
             states: vec![Held {
