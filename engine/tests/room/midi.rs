@@ -122,6 +122,28 @@ fn what_is_gone_holds_no_note() {
     is_as_recorded(HELD, &told);
 }
 
+/// DEVICE-26: a `MidiIn` without a name stands for all of them, so a person hears when they are others, and the program
+/// hears nothing of it.
+#[test]
+fn an_instrument_that_comes_later_is_told() {
+    let room = Room::default();
+    let told = room.performed(HELD, |ticks, _| match ticks {
+        20 => Next::Ends,
+        _ => {
+            if ticks == 5 {
+                room.more.lock().unwrap().push_str(", nano");
+            }
+            Next::Plays
+        }
+    });
+    assert!(matches!(
+        states(&told, "tasten")[..],
+        [State::Open(first), State::Open(then)] if first == "the room" && then == "the room, nano"
+    ));
+    assert!(heard(&told).is_empty());
+    is_as_recorded(HELD, &told);
+}
+
 /// DEVICE-92, DEVICE-93, MIDI-01: what is sent goes out in its order on the channel of the declaration, with
 /// strengths between 0 and 127, and what MIDI does not have does not. When the program ends, no note goes on.
 #[test]
