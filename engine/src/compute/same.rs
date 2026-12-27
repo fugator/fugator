@@ -9,6 +9,7 @@ use std::rc::Rc;
 use super::held::{Held, What, number_of};
 use super::kernel::{Around, At, Builder, NO_KERNEL, Slower};
 use super::outside::Type;
+use super::raster::size_of;
 use crate::Value;
 use crate::column::Data;
 use crate::identity::words_of;
@@ -208,7 +209,7 @@ impl Builder<'_, '_, '_, '_> {
         let sides = sides.iter().map(|&side| self.given((body, side)));
         let sides: Vec<Held> = sides.collect();
         self.computed_before(&sides, &mut |builder, sides| {
-            let size = builder.walk.size_of(sides, 0)?;
+            let size = size_of(builder.walk.scoped.size, sides, 0)?;
             Ok(Data::Size(vec![size]))
         })
     }

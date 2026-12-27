@@ -169,7 +169,7 @@ impl Walk<'_, '_, '_> {
             }
             // The number of a component is its last salt (RAND-01).
             Maker::RandomVector(count) => {
-                let salted = each(&active, |lane| mixed(before, lane));
+                let salted: Vec<_> = each(&active, |lane| mixed(before, lane));
                 let component = |k: usize| {
                     Data::Float(
                         salted
@@ -291,7 +291,7 @@ impl Builder<'_, '_, '_, '_> {
 }
 
 /// One value for each lane; a lane that does not compute has that of one that does.
-fn each<T: Clone>(active: &[bool], value: impl Fn(usize) -> T) -> Vec<T> {
+fn each<T: Clone, V: FromIterator<T>>(active: &[bool], value: impl Fn(usize) -> T) -> V {
     let first = active.iter().position(|&a| a).expect("a lane computes");
     let any = value(first);
     let lanes = active.iter().enumerate();

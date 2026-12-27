@@ -3,7 +3,7 @@
 use std::io::{self, Read, Write};
 use std::path::Path;
 
-use super::{Layout, Places, beside, json, of_text, page, svg};
+use super::{Opened, Places, beside, json, of_text, page, svg};
 use crate::files::told;
 use crate::read::Failure;
 
@@ -42,7 +42,7 @@ pub fn draw(program: &str, to: Option<&str>) -> Result<(), String> {
             Places::default()
         }),
     };
-    let layout = Layout::with(&graph, &places);
+    let layout = Opened::of(&graph, &places).seen;
     let name = Path::new(program).file_name().unwrap_or_default();
     let out = match form {
         "svg" => svg(&graph, &layout),

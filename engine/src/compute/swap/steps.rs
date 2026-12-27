@@ -19,6 +19,8 @@ enum Sort<'v> {
     Acts,
     Asked,
     Together,
+    /// A hole, or what is like one.
+    Unknown,
     /// A form through which the sequence goes, by its head.
     Through(&'v str),
 }
@@ -45,7 +47,8 @@ pub(super) struct Both<'c, 'v> {
     /// Their steps, in the order of the text.
     steps: [&'v [(usize, What)]; 2],
     partners: Partners,
-    /// The actions, the waiting steps and those that last, each `do` taken apart, in the order of the text (STEP-55).
+    /// The actions, the waiting steps, those that last and the holes, each `do` taken apart, in the order of the text
+    /// (STEP-55).
     leaves: [Vec<usize>; 2],
 }
 
@@ -129,8 +132,7 @@ fn marked<'v>(
             What::Together => Sort::Together,
             What::Through => Sort::Through(tree.head(node)?),
             What::Asked => Sort::Asked,
-            // An engine that computes has none.
-            What::Unknown => return None,
+            What::Unknown => Sort::Unknown,
         };
         let name = match version.side.scoped.roles[node] {
             Role::Waits(waiting) => waiting.name.map(|name| Mark::Name(code[name])),
@@ -146,6 +148,19 @@ fn marked<'v>(
 /// The partners of the steps of two versions (STEP-34).
 fn partners(versions: [Vec<(usize, [Option<Mark<'_>>; 3])>; 2]) -> Partners {
     let (mut partners, mut taken) = (HashMap::new(), HashSet::new());
+    // A hole with what fills it, whatever that is (STEP-56).
+    let [old, new] = &versions;
+    for &(hole, [.., mark]) in old {
+        let Some(Mark::Before(Sort::Unknown, before)) = mark else {
+            continue;
+        };
+        let fills =
+            |mark: Option<Mark<'_>>| matches!(mark, Some(Mark::Before(_, of)) if of == before);
+        if let Some(&(there, _)) = new.iter().rfind(|(_, [.., mark])| fills(*mark)) {
+            partners.insert(hole, there);
+            taken.insert(there);
+        }
+    }
     for k in 0..3 {
         let mut alike: HashMap<Mark<'_>, [Vec<usize>; 2]> = HashMap::new();
         for (side, of) in versions.iter().enumerate() {
@@ -167,12 +182,15 @@ fn partners(versions: [Vec<(usize, [Option<Mark<'_>>; 3])>; 2]) -> Partners {
     partners
 }
 
-/// The actions, the waiting steps and those that last among these steps, each `do` taken apart.
+/// The actions, the waiting steps, those that last and the holes among these steps, each `do` taken apart.
 fn leaves(version: &Version<'_>, steps: &[(usize, What)]) -> Vec<usize> {
     let tree = version.side.tree;
     let mut out = Vec::new();
     for &(node, what) in steps {
-        if !matches!(what, What::Waits | What::Lasts(_) | What::Acts) {
+        if !matches!(
+            what,
+            What::Waits | What::Lasts(_) | What::Acts | What::Unknown
+        ) {
             continue;
         }
         let mut todo = vec![node];

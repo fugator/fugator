@@ -22,6 +22,7 @@ mod files;
 mod json;
 mod lists;
 mod tally;
+mod unfinished;
 mod voices;
 
 use std::io::{BufRead, BufReader};
