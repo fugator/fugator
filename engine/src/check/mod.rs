@@ -360,7 +360,7 @@ struct Checker<'t, 'a> {
     scoped: &'t Scoped,
     /// What the engine knows beyond the rules, on its second way through a program without an error:
     /// none on the first way ([`result`]).
-    known: Option<&'t result::Known>,
+    known: Option<Rc<result::Known>>,
     types: Types,
     steps: Vec<Step>,
     /// For each expression its type, once the walk has seen it.
@@ -444,6 +444,11 @@ struct Checker<'t, 'a> {
     /// For each output of `main` to which nothing was sent yet, the types that the inputs name which read it, each
     /// with its entry (PORT-42).
     named_of_main: HashMap<usize, Vec<(Type, usize)>>,
+    /// The outputs of `main` that somebody reads and of which each reader has the type (PORT-34): none before the sends
+    /// have left one of them open.
+    open_outputs: Option<Rc<HashSet<usize>>>,
+    /// Their readers so far, which are typed as names are.
+    like_names: Vec<usize>,
     /// The type of each Control, once it is known (SRC-25).
     controls: Vec<Option<Type>>,
     /// The type of the Keys of each track of each `Timeline`, once they are read.
@@ -518,7 +523,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn new(
         tree: &'t Tree<'a>,
         scoped: &'t Scoped,
-        known: Option<&'t result::Known>,
+        known: Option<Rc<result::Known>>,
         types: Types,
         starts: HashMap<usize, Type>,
     ) -> Checker<'t, 'a> {
@@ -591,6 +596,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             fields: Vec::new(),
             sent: HashMap::new(),
             named_of_main: HashMap::new(),
+            open_outputs: None,
+            like_names: Vec::new(),
             controls: Vec::new(),
             tracks: Vec::new(),
             heard: Vec::new(),
@@ -631,30 +638,28 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn typed(
         tree: &'t Tree<'a>,
         scoped: &'t Scoped,
-        known: Option<&'t result::Known>,
+        known: Option<Rc<result::Known>>,
     ) -> Checker<'t, 'a> {
         Checker::new(tree, scoped, known, Types::new(), HashMap::new()).rounds()
     }
 
     /// The start value alone gives a cell its type (PREV-07); where it names something, that is known only
-    /// at the end of a round, and the next round types the program with it, until none changes.
+    /// at the end of a round, and the next round types the program with it, until none changes; then the same once more
+    /// where the sends leave the type of an output of `main` open, which its readers say too.
     fn rounds(self) -> Checker<'t, 'a> {
         let mut checker = self;
         checker.round();
-        for _ in 0..checker.cells.len() {
-            if checker.is_as_before() || checker.types.is_large() {
-                break;
+        loop {
+            for _ in 0..checker.cells.len() {
+                if checker.is_as_before() || checker.types.is_large() {
+                    break;
+                }
+                checker = checker.next_round(None);
             }
-            let types = std::mem::replace(&mut checker.types, Types::new());
-            let starts = std::mem::take(&mut checker.next);
-            checker = Checker {
-                fault: checker.fault,
-                felt: checker.felt,
-                alone: checker.alone,
-                keeps_what_is_shared: checker.keeps_what_is_shared,
-                ..Checker::new(checker.tree, checker.scoped, checker.known, types, starts)
+            let Some(open) = checker.outputs_left_open() else {
+                break;
             };
-            checker.round();
+            checker = checker.next_round(Some(Rc::new(open)));
         }
         if checker.alone.is_none() {
             checker.at_last();
@@ -662,7 +667,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         if checker.keeps_what_is_shared || !checker.is_unknown_on_the_gpu() {
             return checker;
         }
-        let (tree, scoped, known) = (checker.tree, checker.scoped, checker.known);
+        let (tree, scoped, known) = (checker.tree, checker.scoped, checker.known.clone());
         let second = Checker {
             fault: checker.fault,
             alone: checker.alone.clone(),
@@ -680,6 +685,22 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
         second.before = Some(Box::new(checker));
         second
+    }
+
+    /// One more round, with the types of the start values that this one found, and with these outputs of `main` open.
+    fn next_round(mut self, open: Option<Rc<HashSet<usize>>>) -> Checker<'t, 'a> {
+        let types = std::mem::replace(&mut self.types, Types::new());
+        let starts = std::mem::take(&mut self.next);
+        let mut next = Checker {
+            fault: self.fault,
+            felt: self.felt,
+            alone: self.alone,
+            keeps_what_is_shared: self.keeps_what_is_shared,
+            open_outputs: open.or(self.open_outputs),
+            ..Checker::new(self.tree, self.scoped, self.known, types, starts)
+        };
+        next.round();
+        next
     }
 
     /// Whether both looks know a type at one place that may run, and not the same.
@@ -1286,19 +1307,12 @@ impl<'t, 'a> Checker<'t, 'a> {
         let text = self.tree.leaf(id).expect("a literal is a leaf");
         match leaf::kind(text) {
             Kind::Number if text.contains('.') => FLOAT,
-            Kind::Number => match self
-                .known
-                .and_then(|known| Some(known.floats.as_ref()?[id]))
-            {
-                Some(true) => FLOAT,
-                Some(false) => INT,
-                None => {
-                    // An `Int`, unless a `Float` is expected (NUM-08).
-                    let of = self.types.number(self.line(id));
-                    self.literals.push((id, of));
-                    of
-                }
-            },
+            Kind::Number => {
+                // An `Int`, unless a `Float` is expected (NUM-08).
+                let of = self.types.number(self.line(id));
+                self.literals.push((id, of));
+                of
+            }
             Kind::Bool => BOOL,
             Kind::String => STRING,
             Kind::Keyword => KEYWORD,
@@ -1802,7 +1816,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.give_up_beside_any();
         self.one_value();
         self.numbers_beside_signs();
-        let literals = std::mem::take(&mut self.literals);
+        let literals = self.literals.clone();
         self.are_ints(&literals);
         // The numbers whose type a hole leaves open, those that are an `Int` and those that are too large for one.
         let mut open = [HashSet::new(), HashSet::new()];
@@ -1830,7 +1844,6 @@ impl<'t, 'a> Checker<'t, 'a> {
         if has_two {
             self.unstated.get_or_insert(FAULT);
         }
-        self.literals = literals;
         self.next.extend(beside_a_hole);
         self.settle_cells();
         let left = self.types.left_open();

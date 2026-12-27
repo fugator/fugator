@@ -573,6 +573,20 @@ impl Types {
         }
     }
 
+    /// The last of the open types that stood for this one; none where it was known from the start.
+    pub(super) fn last_open(&self, t: Type) -> Option<u32> {
+        let Type::Var(mut v) = t else {
+            return None;
+        };
+        loop {
+            match (self.skip(v), self.vars[v as usize].to) {
+                (Some(skip), _) => v = skip.to,
+                (None, Some(Type::Var(next))) => v = next,
+                _ => return Some(v),
+            }
+        }
+    }
+
     /// What this variable alone says of the place that fixed it.
     fn fixed_there(&self, v: u32) -> Fixed {
         let of = &self.vars[v as usize];

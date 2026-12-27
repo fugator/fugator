@@ -122,6 +122,10 @@ impl Checker<'_, '_> {
             .by_ref()
             .take_while(|&&(node, _)| self.lies_in(node, start))
             .any(|&(_, form)| form.is_none_or(|form| !self.lies_in(form, start)))
+            || self
+                .like_names
+                .iter()
+                .any(|&read| self.lies_in(read, start))
     }
 
     /// What the walk has met by now.

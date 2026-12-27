@@ -332,6 +332,12 @@ pub(super) enum Later<'a> {
         named: Type,
         node: usize,
     },
+    /// The same in the end, where neither a send nor a reader has said that type.
+    NamedInTheEnd {
+        output: usize,
+        named: Type,
+        node: usize,
+    },
     /// The type of what an `xfade` gives.
     Lifted {
         of: Type,
@@ -573,8 +579,7 @@ impl<'a> Checker<'_, 'a> {
             Later::Needs { of, .. } => self.types.open(*of),
             Later::Merged { args, .. } => {
                 let args = args.iter();
-                args.flat_map(|&of| self.types.open_but_numbers(of))
-                    .collect()
+                args.flat_map(|&of| self.types.open(of)).collect()
             }
             Later::Again { open, .. } => {
                 let still = open.iter().filter(|&&v| self.types.is_plain(Type::Var(v)));
@@ -607,6 +612,7 @@ impl<'a> Checker<'_, 'a> {
             Later::Named { of, .. } | Later::Lifted { of, .. } => self.types.open(*of),
             // They run at the end.
             Later::Cell { .. }
+            | Later::NamedInTheEnd { .. }
             | Later::Answered { .. }
             | Later::Listed(..)
             | Later::GivenUp(_)
@@ -1011,6 +1017,20 @@ impl<'a> Checker<'_, 'a> {
             Later::Drawn { value, node, out } => self.new_target(value, node, out),
             Later::Named { of, named, node } => {
                 self.names(of, named, node);
+            }
+            Later::NamedInTheEnd {
+                output,
+                named,
+                node,
+            } => {
+                let of = self.sent.get(&output).copied();
+                let is_open = |of: &Type| {
+                    let mut open = self.types.open(*of).into_iter();
+                    open.any(|v| !self.types.is_number(Type::Var(v)))
+                };
+                if let Some(of) = of.filter(is_open) {
+                    self.names(of, named, node);
+                }
             }
             Later::Lifted { of, node } => self.lifts_a_fade(of, node),
             Later::Cell {
