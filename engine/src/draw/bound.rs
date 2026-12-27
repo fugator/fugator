@@ -40,6 +40,9 @@ const DEPTHS: f32 = 1048576.0;
 const SLOPES: f64 = 64.0;
 const SQUARE: f32 = 1.0 / 1125899906842624.0;
 
+/// How far the rays of a texel may lie apart at depth 1 where one of them speaks for all ([`slack`]).
+const NEAR_ONE_ANOTHER: f64 = 1.0 / 20.0;
+
 /// Whether every step to the least gap of a piece gives a number, for every ray of a target: only then [`bound`]
 /// can say which rays do not meet it.
 ///
@@ -150,16 +153,17 @@ pub(super) fn bound(piece: &Piece, rays: &Rays) -> ([Range<usize>; 2], Bound) {
     let near = parts[0][0].min(parts[1][0]) - reaches[0];
     let far = parts[0][0].max(parts[1][0]) + reaches[0];
     if far < f64::from(view.near) {
-        return ([0..0, 0..0], Bound::NONE);
+        return ([0..0, 0..0], Bound::NOWHERE);
     }
+    let spread = apart(rays);
     // A point of a ray is as deep as it is far along the ray, but for the rounding of its direction.
-    let apart = apart(rays) * far * 1.001;
+    let apart = spread * far * 1.001;
     let beyond = up((wide + apart) * (wide + apart) * 1.000001);
     let is_between = near > f64::from(view.near) * 1.001 && far * 1.001 < f64::from(view.far);
     let bound = Bound {
         beyond,
         apart: up(apart),
-        more: match is_between {
+        more: match is_between && spread <= NEAR_ONE_ANOTHER {
             true => up(2.0 * half * slack(piece, view, half, sizes)),
             false => f32::INFINITY,
         },
@@ -197,8 +201,10 @@ fn from_eye(view: &View, point: V3) -> Exact {
 /// that `tube.rs` computes for it is at most 0; infinite where this is not known.
 ///
 /// Let u be 2⁻²⁴, A the way from the eye to the start of the piece, L the piece, d the ray, and g half the growth of
-/// the width. With g² at most a quarter of L², half the width at most as long as A, and st² at most a quarter of ss·tt,
-/// ss is at least 3/4 of L², and ss·tt − st² at least 9/16 of L²d². The six numbers of the gap are off by at most
+/// the width. With g² at most a quarter of L², ss is at least 3/4 of L². Of the middle ray m of the texel
+/// [`Bound::certain`] asks that (L·m)² is at most 1/8 of L²m²; m is at least about 1 long, and d at most 1/20 from it,
+/// so L·d is at most (0.354 + 0.05) / 0.95 of |L||d|, and st² at most a quarter of ss·tt. With half the width at most
+/// as long as A, ss·tt − st² is at least 9/16 of L²d². The six numbers of the gap are off by at most
 /// 8uL², 4u|L||d|, 3ud², 9u|A||L| and 4u|A||d|, so the hollow by at most 150u|A| + 86u|L| + 43u·half on its way along
 /// the piece and the ray together. The gap is the least there: at a place so far away it is that of a distance and a
 /// half width that are off by no more each. Where the hollow lies beyond an end of the piece, or seems to, the least on
@@ -235,6 +241,12 @@ impl Bound {
         more: f32::INFINITY,
     };
 
+    /// No ray meets the piece.
+    const NOWHERE: Bound = Bound {
+        beyond: -1.0,
+        ..Bound::NONE
+    };
+
     /// Whether there is one.
     pub(super) fn is_there(&self) -> bool {
         self.beyond.is_finite()
@@ -268,7 +280,7 @@ impl Bound {
         let [a, b] = piece.widths.map(f64::from);
         let half = (a + (b - a) * s) / 2.0;
         let room = half * half - f64::from(self.more);
-        // The piece stands across the ray, far from along it.
+        // The piece stands across the ray, far from along it, and so it does across the others.
         let is_across = 8.0 * dot(along, ray).powi(2) <= dot(along, along) * square;
         if room > 0.0 && is_across {
             let within = room.sqrt() - f64::from(self.apart);
