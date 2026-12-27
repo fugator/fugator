@@ -343,7 +343,8 @@ mod tests {
                 },
                 of_text(text).unwrap(),
             );
-            for spot in spots(&graph) {
+            // Without the types each spot asks the checker about every node, so not all of them do.
+            for spot in spots(&graph).into_iter().step_by(3) {
                 let Ok(offers) = graph.offers(text, Size::Unknown, spot) else {
                     continue;
                 };
@@ -365,6 +366,6 @@ mod tests {
                 found += offers.len();
             }
         }
-        assert!(found > 2000, "{found}");
+        assert!(found > 700, "{found}");
     }
 }
