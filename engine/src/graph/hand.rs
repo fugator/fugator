@@ -36,6 +36,12 @@ impl Graph {
         self.begins(end) || self.goal(end).is_some()
     }
 
+    /// Whether a new node can go into the wire that ends here: not where it leads through the edge of a region, which
+    /// several can follow inside, nor into a `prev`, which takes only a name (LET-03).
+    pub fn takes_a_node(&self, to: End) -> bool {
+        self.goal(to).is_some()
+    }
+
     /// Whether a wire could begin at an end.
     pub(super) fn begins(&self, end: End) -> bool {
         self.source(end).is_some()
@@ -85,7 +91,7 @@ impl Graph {
 
     /// The bytes of what gives the value that a wire from this end carries: a node, or the name that a
     /// region binds.
-    fn source(&self, mut end: End) -> Option<Range<usize>> {
+    pub(super) fn source(&self, mut end: End) -> Option<Range<usize>> {
         loop {
             let (node, k) = match end {
                 End::Output(node) => {
@@ -107,7 +113,7 @@ impl Graph {
     }
 
     /// Where a wire to this end goes in.
-    fn goal(&self, end: End) -> Option<Range<usize>> {
+    pub(super) fn goal(&self, end: End) -> Option<Range<usize>> {
         let (node, k) = match end {
             End::Output(node) => return self.nodes[node].result.clone(),
             End::Input(node, k) => (node, k),
@@ -126,7 +132,7 @@ impl Graph {
     }
 
     /// The input at an end, as a gesture names it.
-    fn input(&self, module: &Module, to: End) -> Result<Input, Refusal> {
+    pub(super) fn input(&self, module: &Module, to: End) -> Result<Input, Refusal> {
         let range = self.goal(to).ok_or(Refusal::Place)?;
         let (node, place) = (module.node(&range)?, module.place(&range)?);
         Ok(match to {
@@ -175,7 +181,7 @@ pub fn rename(text: &str, at: &Range<usize>, name: &str) -> Result<Change, Refus
 }
 
 /// A gesture in the module in which these bytes of a text stand.
-fn written(
+pub(super) fn written(
     text: &str,
     at: &Range<usize>,
     gesture: impl FnOnce(&Module) -> Result<Gesture, Refusal>,
@@ -187,7 +193,7 @@ fn written(
 }
 
 /// The module of a text in which a gesture is made.
-struct Module<'t> {
+pub(super) struct Module<'t> {
     range: Range<usize>,
     tree: read::Tree<'t>,
 }
@@ -205,7 +211,7 @@ impl Module<'_> {
         node.ok_or(Refusal::Place)
     }
 
-    fn place(&self, at: &Range<usize>) -> Result<Place, Refusal> {
+    pub(super) fn place(&self, at: &Range<usize>) -> Result<Place, Refusal> {
         Ok(self.tree.place(self.node(at)?))
     }
 }

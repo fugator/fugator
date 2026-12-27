@@ -110,6 +110,7 @@ mod resized;
 mod retain;
 mod same;
 mod sequence;
+mod sides;
 mod spatial;
 mod stands;
 mod state;
@@ -166,8 +167,8 @@ use taken::{has_never, lies_never, taken};
 
 pub(crate) use cells::Cells;
 pub(crate) use mixing::{ToMix, mixed_alone};
-pub(crate) use swap::{Firm, Roots, Side, carried, ended, is_one_open, same_type};
-pub(crate) use taken::a_start_of;
+pub(crate) use swap::{Firm, Roots, Side, carried, define_the_same, ended, is_one_open, same_type};
+pub(crate) use taken::{a_start_of, sent_by_show};
 pub use trace::Traced;
 
 /// Of how many plain values a value may be made before the engine stops: records that hold a value
@@ -266,6 +267,8 @@ struct Walk<'t, 'a, 'r> {
     /// The expressions whose names have not shown what these gave alone, but also what their cells hold (FINITE-16):
     /// they do not stand.
     strays: BTreeSet<Key>,
+    /// The `prev`s that gave a start value with a pool in it.
+    begun: Vec<sides::Begun>,
     /// What each `readback` holds then.
     read_back: Vec<readback::Written>,
     /// How many instances without state it has made.
@@ -380,7 +383,6 @@ pub(crate) fn tick(
         // Lists that share their elements are written out apart. The texels of a raster are counted
         // as such.
         let value = walk.computed((TOP, last));
-        walk.can_be_written(&value.data, &[true])?;
         value.data.bring_in(&[true])?;
         let size = match value.data {
             Data::Raster(_) => 1,
@@ -400,6 +402,7 @@ pub(crate) fn tick(
     });
     let value = value.transpose()?;
     let effects = walk.leaving()?;
+    walk.pools_stay_on_their_side()?;
     let unsent = std::mem::take(&mut walk.unsent);
     walk.end()?;
     Ok((value, effects, unsent))
@@ -486,6 +489,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             is_guarded,
             written: Vec::new(),
             strays: BTreeSet::new(),
+            begun: Vec::new(),
             read_back: Vec::new(),
             stateless: 0,
             runs: BTreeMap::new(),

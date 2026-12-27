@@ -629,6 +629,20 @@ impl Types {
         }
     }
 
+    /// The last of the open types that stood for this one; none where it was known from the start.
+    pub(super) fn last_open(&self, t: Type) -> Option<u32> {
+        let Type::Var(mut v) = t else {
+            return None;
+        };
+        loop {
+            match (self.skip(v), self.vars[v as usize].to) {
+                (Some(skip), _) => v = skip.to,
+                (None, Some(Type::Var(next))) => v = next,
+                _ => return Some(v),
+            }
+        }
+    }
+
     /// What this variable alone says of the place that fixed it.
     fn fixed_there(&self, v: u32) -> Fixed {
         let of = &self.vars[v as usize];
@@ -661,21 +675,14 @@ impl Types {
         by.itself.or(by.first)
     }
 
-    /// What the type of a use stands for in the end in that of the name (TYPE-02). Where uses have met their names again,
-    /// such as behind a `fold` that hands its value on as it is, the oldest type of the circle stands for all of them.
-    pub(super) fn of_the_name(&self, t: Type) -> Type {
+    /// What the type of a use stands for in the end in that of the name (TYPE-02). Where a loop hands its value on as it is,
+    /// the way leads back: then the types of the circle, from the one at which it comes to it.
+    pub(super) fn of_the_name(&self, t: Type) -> Result<Type, Vec<Type>> {
         let mut at = self.now(t);
         let (mut before, mut steps) = (at, 0_usize);
         while let Some(next) = self.of_its_name(at) {
             if next == before {
-                let circle = std::iter::successors(Some(next), |&of| {
-                    self.of_its_name(of).filter(|&of| of != before)
-                });
-                let number = |of: &Type| match of {
-                    Type::Var(v) => Some(*v),
-                    _ => None,
-                };
-                return circle.min_by_key(number).unwrap_or(at);
+                return Err(self.circle_behind(t));
             }
             steps += 1;
             if steps.is_power_of_two() {
@@ -683,7 +690,21 @@ impl Types {
             }
             at = next;
         }
-        at
+        Ok(at)
+    }
+
+    fn circle_behind(&self, t: Type) -> Vec<Type> {
+        let mut way = vec![self.now(t)];
+        let mut places = HashMap::from([(way[0], 0)]);
+        loop {
+            let next = self.of_its_name(way[way.len() - 1]);
+            let next = next.expect("the way leads back");
+            if let Some(&from) = places.get(&next) {
+                return way.split_off(from);
+            }
+            places.insert(next, way.len());
+            way.push(next);
+        }
     }
 
     /// Whether a name of which this open type is a use, or one of which that is a use, and so on, has any type: a finding
@@ -838,6 +859,21 @@ impl Types {
         match self.shape(t) {
             Shape::Raster(Dimensions::Zero) => self.now(self.args(t)[0]),
             _ => self.now(t),
+        }
+    }
+
+    /// The same of a type with others in it: each value on the GPU in it counts as its texel.
+    pub(super) fn in_a_gpu_body(&mut self, t: Type) -> Type {
+        let whole = self.off_the_gpu(t);
+        let Type::Con(of) = whole else {
+            return whole;
+        };
+        let name = self.cons[of as usize].name;
+        let args = self.args(whole).to_vec();
+        let inside: Vec<Type> = args.iter().map(|&of| self.in_a_gpu_body(of)).collect();
+        match inside == args {
+            true => whole,
+            false => self.made(name, &inside),
         }
     }
 

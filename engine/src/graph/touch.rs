@@ -5,6 +5,7 @@
 //! way round. Which of the two one takes follows from the side of the edge at which one takes it.
 
 use super::layout::Rect;
+use super::offers::Spot;
 use super::{End, Graph, Layout, Point};
 
 /// The loose end of a wire.
@@ -98,5 +99,34 @@ impl Graph {
         let slot = slot.map(|k| End::Input(node, k));
         let ends = [slot, self.open_input(node), Some(End::Output(node))];
         ends.into_iter().flatten().find_map(fits)
+    }
+
+    /// The region on whose ground a point of the sheet lies, beside all nodes in it.
+    pub fn ground_at(&self, layout: &Layout, at: Point) -> Option<usize> {
+        // What lies in a region stands behind it in the list.
+        let is_there = |&node: &usize| layout.boxes[node].holds(at);
+        let node = (0..self.nodes.len()).rev().find(is_there)?;
+        let is_its_ground = self.nodes[node].region && !layout.head(self, node).holds(at);
+        is_its_ground.then_some(node)
+    }
+
+    /// Where the new node goes to which a loose end leads that is let go of on this ground: it gets what comes from
+    /// there, or gives what is wanted there.
+    pub fn spot_for(&self, layout: &Layout, end: End, at: Point) -> Option<Spot> {
+        let region = self.ground_at(layout, at)?;
+        // The pin of a region begins a wire inside, and one outside ends there; its output the other way round.
+        let begins = match end {
+            End::Input(node, _) => self.begins(end) && self.is_in(region, node),
+            End::Output(node) => !self.nodes[node].region || !self.is_in(region, node),
+        };
+        Some(match begins {
+            true => Spot::Behind(end, region),
+            false => Spot::Before(end),
+        })
+    }
+
+    /// Whether this region is that one, or lies in it.
+    fn is_in(&self, region: usize, other: usize) -> bool {
+        std::iter::successors(Some(region), |&of| self.nodes[of].parent).any(|of| of == other)
     }
 }
