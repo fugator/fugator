@@ -254,8 +254,8 @@ def unfinished_kernels(trees):
     if not holes:
         return {}
     found = {}
-    for place, there, bodies in computing(facts):
-        types = {frozenset(pair for pair in worth if isinstance(pair[0], str)) for around, worth in bodies_computed(facts) if lies_in(there, around)}      # which functions come, their values say
+    for place, bodies in computing(facts):
+        types = {frozenset(pair for pair in worth if isinstance(pair[0], str)) for around, worth in bodies_computed(facts) if belongs_to(place, around)}      # which functions come, their values say
         met = {any(lies_in(hole, at) for at, worth, line in bodies_reached([(*body, None) for body in bodies(worth)], facts) for hole in holes)
                for worth in types - {frozenset()} or {frozenset()}}
         if True in met:
@@ -269,17 +269,17 @@ def unfinished_kernels(trees):
 
 
 def computing(facts):
-    """Each call with a GPU body and each function: its place, a place in what it computes, and a function that gives the
-    bodies it computes where the names are worth that."""
+    """Each call with a GPU body and each function: its place, and a function that gives the bodies it computes where the
+    names are worth that."""
     for node in [node for hook in GPU_BODIES for node in hook(facts)]:
-        yield node.path[:-1], node.path, lambda worth: [body for f in functions_from(node.path, worth, facts) for body in bodies_of(f, facts)] or [(node.path, worth)]
+        yield node.path[:-1], lambda worth: [body for f in functions_from(node.path, worth, facts) for body in bodies_of(f, facts)] or [(node.path, worth)]
     for call, head in facts.notes.get('calls', []):
         if lifts(call.path, facts):
-            yield call.path, call.path, lambda worth: [body for f in functions_from(head.path, worth, facts) for body in bodies_of(f, facts, call)]
+            yield call.path, lambda worth: [body for f in functions_from(head.path, worth, facts) for body in bodies_of(f, facts, call)]
     for use in mixes(facts):
-        yield use.path[:-1], use.path, lambda worth: [body for form in ways_led(use, worth, facts, True) for body in bodies_of((form.path, frozenset(), None), facts)]
+        yield use.path[:-1], lambda worth: [body for form in ways_led(use, worth, facts, True) for body in bodies_of((form.path, frozenset(), None), facts)]
     for form in functions(facts):
-        yield form.path, form.items[-1].path, lambda worth: bodies_of((form.path, worth, None), facts)
+        yield form.path, lambda worth: bodies_of((form.path, worth, None), facts)
 
 
 TYPED.append(unfinished_kernels)
