@@ -725,20 +725,27 @@ impl<'a> Checker<'_, 'a> {
         }
     }
 
-    /// What is open in the types of the values that are mixed, also of those that wait until theirs is known.
-    pub(super) fn open_where_it_mixes(&mut self) -> HashSet<u32> {
+    /// The places that mix values of a type that is not known yet, each with this type and with what is open in it.
+    pub(super) fn open_where_it_mixes(&mut self) -> Vec<(usize, Type, HashSet<u32>)> {
         let lerp = self.scoped.common(Common::Lerp);
-        let waiting = self
-            .waiting
-            .checks
-            .values()
-            .filter_map(|(check, _)| match check {
-                Later::Needs { interface, of, .. } if *interface == lerp => Some(*of),
-                _ => None,
-            });
-        let mixed: Vec<Type> = self.mixed.values().copied().chain(waiting).collect();
-        let open = mixed.into_iter().flat_map(|of| self.types.open(of));
-        open.collect()
+        let checks = self.waiting.checks.values();
+        let waiting = checks.filter_map(|(check, _)| match *check {
+            Later::Needs {
+                interface,
+                of,
+                node,
+            } if interface == lerp => Some((node, of)),
+            _ => None,
+        });
+        // Of rasters the texels wait once the place is noted.
+        let waiting = waiting.filter(|(node, _)| !self.mixed.contains_key(node));
+        let noted = self.mixed.iter().map(|(&node, &of)| (node, of));
+        let mixed: Vec<(usize, Type)> = noted.chain(waiting).collect();
+        let mixed = mixed.into_iter().map(|(node, of)| {
+            let open: HashSet<u32> = self.types.open(of).into_iter().collect();
+            (node, of, open)
+        });
+        mixed.filter(|(.., open)| !open.is_empty()).collect()
     }
 
     /// This step of a call is one of the own sign that is this form on the top level.

@@ -7,6 +7,9 @@
 //! begin once those for the branch before have given their values. The texels of a raster come from a kernel where
 //! the blocks compute it, and else in parts, each like the lanes of the node. The rasters in the fields of a record are
 //! mixed so too, one after another before the rest of it, with or without a method (IFACE-37).
+//!
+//! A number whose type a hole leaves open goes this way as well, so that the engine stops only where two of them are
+//! mixed: one branch of an `xfade` alone gives its number, and beside a hole there is no value.
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -27,6 +30,7 @@ use crate::column::{Column, Data, Extent, Raster};
 use crate::half::in_format;
 use crate::library::Head;
 use crate::op::Op;
+use crate::part::FAULT;
 use crate::scope::{Declared, Dimensions, Parts, Role, Scoped};
 
 /// What mixes two values of a type.
@@ -43,6 +47,9 @@ pub(super) enum Way {
     Texels(Rc<Way>),
     /// The value on the GPU in a field, like this (IFACE-37).
     OnTheGpu(Rc<Way>),
+    /// Nobody: an `Int` has no `Lerp`, but a number whose type only a hole leaves open is one (TYPE-39). The model makes a
+    /// `Float` of it ([`FAULT`]).
+    Unstated,
 }
 
 /// What mixes the values at a place where the program has a part in it.
@@ -142,7 +149,7 @@ impl Way {
     fn calls<'d>(&self, [a, b]: [&'d Data; 2], found: &mut Vec<(usize, [&'d Data; 2])>) {
         match self {
             // What is there of a raster is mixed.
-            Way::Library | Way::Texels(_) => {}
+            Way::Library | Way::Texels(_) | Way::Unstated => {}
             Way::OnTheGpu(way) => way.calls([a, b], found),
             Way::Own(method) => found.push((*method, [a, b])),
             Way::Fields(ways) => {
@@ -156,7 +163,7 @@ impl Way {
     /// What mixes the texels of each raster in the fields of such a value, and the raster.
     fn rasters<'d>(&self, of: &'d Data, found: &mut Vec<(Way, &'d Data)>) {
         match self {
-            Way::Library | Way::Own(_) | Way::OnTheGpu(_) => {}
+            Way::Library | Way::Own(_) | Way::OnTheGpu(_) | Way::Unstated => {}
             Way::Texels(way) => found.push((Way::clone(way), of)),
             Way::Fields(ways) => {
                 for (way, field) in ways.iter().zip(of.fields()) {
@@ -182,7 +189,7 @@ impl Way {
     /// Whether a raster lies in a field of what it mixes.
     fn has_rasters(&self) -> bool {
         match self {
-            Way::Library | Way::Own(_) | Way::OnTheGpu(_) => false,
+            Way::Library | Way::Own(_) | Way::OnTheGpu(_) | Way::Unstated => false,
             Way::Texels(_) => true,
             Way::Fields(ways) => ways.iter().any(Way::has_rasters),
         }
@@ -200,6 +207,7 @@ impl Way {
             Way::Own(_) => given.next().expect("each method has given one"),
             // It is put in once the rest is mixed.
             Way::Texels(_) => a.clone(),
+            Way::Unstated => return Err(FAULT),
             Way::OnTheGpu(way) => {
                 let mixed = way.mixed([a, b], share, given)?;
                 in_format(mixed, &share.active).ok_or(NON_FINITE)?
@@ -377,6 +385,9 @@ impl Mixer {
 
 /// What mixes two values of this type. No value of it need be there yet, so each type in it is looked at once.
 fn way(scoped: &Scoped, of: &Declared, known: &mut BTreeMap<usize, Way>) -> Way {
+    if let Declared::Untyped = of {
+        return Way::Unstated;
+    }
     if let Some(method) = scoped.own_lerp(of) {
         return Way::Own(method);
     }
@@ -384,6 +395,7 @@ fn way(scoped: &Scoped, of: &Declared, known: &mut BTreeMap<usize, Way>) -> Way 
         Declared::Named(of) => *of,
         // DATA-07.
         Declared::Pair(parts) => return way_of(scoped, &parts[..], known),
+        Declared::Int => return Way::Unstated,
         _ => return Way::Library,
     };
     let Parts::Record(fields) = &scoped.types[of].parts else {
@@ -424,7 +436,7 @@ pub(super) fn methods(scoped: &Scoped, of: &Declared) -> Result<Vec<usize>, &'st
     let mut out = Vec::new();
     while let Some(way) = todo.pop() {
         match way {
-            Way::Library => {}
+            Way::Library | Way::Unstated => {}
             Way::Own(method) => out.push(method),
             Way::Texels(way) | Way::OnTheGpu(way) => todo.push(Way::clone(&way)),
             Way::Fields(ways) => {
@@ -834,6 +846,7 @@ impl Builder<'_, '_, '_, '_> {
         match way {
             Way::Library => self.operator(LERP, &[a.clone(), b.clone(), share.clone()]),
             Way::Texels(_) => Err(NO_KERNEL),
+            Way::Unstated => Err(FAULT),
             Way::OnTheGpu(way) => {
                 let mixed = self.mixed_by(way, [a, b], share)?;
                 self.in_format(&mixed)

@@ -194,8 +194,11 @@ pub(crate) struct Typed {
     /// The waiting steps whose answer is an `Option` (STEP-14).
     pub(crate) options: HashSet<usize>,
     /// Where the program has an instance of `Lerp` with a method of its own: for each `lerp`, `mix` and `xfade`
-    /// the type of the values that it mixes (IFACE-28), as in `fixed`.
+    /// the type of the values that it mixes (IFACE-28), as in `fixed`. The same where a number is mixed whose type a
+    /// hole leaves open, which is [`Declared::Untyped`] there.
     pub(crate) mixed: HashMap<usize, Declared>,
+    /// The `lerp` and `mix` over such a number that stand beside a hole, so that nobody asks what they give (TYPE-35).
+    pub(crate) unread: HashSet<usize>,
     /// The `for-each` that give `Unit`, as their bodies do (EFFECT-05).
     pub(crate) units: HashSet<usize>,
     /// The calls that compute texel by texel where an argument is a raster (RASTER-31, LIB-59).
@@ -395,6 +398,8 @@ struct Checker<'t, 'a> {
     interfaces_met: Vec<Met>,
     /// For each place that needs an instance of `Lerp` the type that does ([`Typed::mixed`]).
     mixed: HashMap<usize, Type>,
+    /// Those in whose type there is a number that only a hole leaves open.
+    mixed_beside_a_hole: HashMap<usize, Type>,
     /// For each `prev` the type of its start value, as an earlier round found it, and as this one does.
     starts: HashMap<usize, Type>,
     next: HashMap<usize, Type>,
@@ -558,6 +563,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             here: None,
             interfaces_met: Vec::new(),
             mixed: HashMap::new(),
+            mixed_beside_a_hole: HashMap::new(),
             next: starts.clone(),
             starts,
             cells: Vec::new(),
@@ -1819,10 +1825,11 @@ impl<'t, 'a> Checker<'t, 'a> {
         if has_two {
             self.unstated.get_or_insert(FAULT);
         }
-        // An `Int` has no `Lerp`, but the model mixes one all the same, and a `Float` comes of it.
-        if open[0].iter().flatten().any(|of| mixed.contains(of)) {
-            self.leave_open(FAULT);
-        }
+        let is_a_number = |of: &u32| open[0].contains(&Some(*of));
+        let mixed = mixed
+            .into_iter()
+            .filter(|(.., open)| open.iter().any(is_a_number));
+        self.mixed_beside_a_hole = mixed.map(|(node, of, _)| (node, of)).collect();
         self.literals = literals;
         self.next.extend(beside_a_hole);
         self.settle_cells();

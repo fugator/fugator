@@ -476,6 +476,22 @@ fn a_parameter_that_nobody_reads_needs_nothing() {
     }
 }
 
+/// TYPE-35, TYPE-39: a number whose type a hole leaves open computes like any other, and where nobody asks what comes of two
+/// that are mixed, nothing depends on it. One branch of an `xfade` alone gives what it says (FADE-17).
+#[test]
+fn a_number_beside_a_hole_computes_until_two_are_mixed() {
+    for (left, right) in [
+        ("(+ _ (mix 2 3 0.5))", "(+ _ 2)"),
+        ("(* 2 (- (lerp 2 3 0.5) 1) _)", "(* 2 _)"),
+        ("(lerp 2 _ 0.5)", "(+ 2 _)"),
+        ("(let [x (lerp 0 _ 0.5)] 7)", "7"),
+        ("(defenum D (P) (C)) (xfade (P) ((P) 1) ((C) _))", "1"),
+        ("(let [n (if true 3 _)] (smooth n 0.5))", "3"),
+    ] {
+        assert_eq!(values(left), values(right), "{left}\n{right}");
+    }
+}
+
 /// HOLE-01: beside a hole that leaves open which instance a method takes, its bare name has no value either.
 #[test]
 fn the_name_of_a_method_lacks_what_its_call_does() {
