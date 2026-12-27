@@ -19,6 +19,7 @@ use super::cells::{CaseName, Element, ElementKey, Key, Quick};
 use super::collections::Loop;
 use super::instances::{Callee, Context, Lanes, Types};
 use super::kernel::NO_KERNEL;
+use super::lacking::{Lacks, first_of_each};
 use super::pooled::{Blocked, OnTheDevice, Otherwise};
 use super::stands::unchanged;
 use super::{Task, Walk, add, over};
@@ -204,6 +205,22 @@ impl<'t> Walk<'t, '_, '_> {
             && frame.lets_stand()
             && !on_the_gpu;
         self.has_no_state(id) && !lets_stand || frame.is_stateless()
+    }
+
+    /// Goes on without a `for-each` that has no value in any lane.
+    pub(super) fn leaves_the_elements(&mut self, at: Key) {
+        let Some(Loop::Each(each)) = self.loops.remove(&at) else {
+            unreachable!("it has begun")
+        };
+        self.leaves_what_nobody_reads(at, each.pools.as_ref());
+    }
+
+    /// Forgets the instance of the elements where nothing asks for it again: without state. What stands in it does not
+    /// need it, only its lanes.
+    fn leaves_what_nobody_reads(&mut self, at: Key, pools: Option<&Pools>) {
+        if self.is_stateless(at, pools) || self.has_no_state(at.1) {
+            self.leave(at);
+        }
     }
 
     /// Whether its elements hold nothing that a later tick or a swap asks for, but what stands.
@@ -404,9 +421,11 @@ impl<'t> Walk<'t, '_, '_> {
             return Ok(());
         };
         let place = (instance, key);
-        let Some(keys) = self.column((self.inner(place), key)) else {
+        let callee = self.inner(place);
+        if !self.has((callee, key), &vec![true; self.frames[&callee].lanes()]) {
             return Ok(());
-        };
+        }
+        let keys = self.computed((callee, key));
         let text = keys.data.text();
         let Some(Loop::Each(each)) = self.loops.get(&at) else {
             unreachable!("it is there")
@@ -662,6 +681,68 @@ impl<'t> Walk<'t, '_, '_> {
         Ok(())
     }
 
+    /// Where something from outside that the blocks need has no value, the walk computes the body in their place, as not each
+    /// element may need it (FAIL-02). Whether it does.
+    pub(super) fn leaves_the_blocks(&mut self, at: Key) -> Result<bool, &'static str> {
+        let has_blocks = |each: &Each| {
+            let device = each.device.as_ref().filter(|of| of.is_in_blocks());
+            device.is_some_and(|of| !self.are_all_there(&of.outside))
+        };
+        if !matches!(self.loops.get(&at), Some(Loop::Each(each)) if has_blocks(each)) {
+            return Ok(false);
+        }
+        let Some(Loop::Each(mut each)) = self.loops.remove(&at) else {
+            unreachable!("it has begun")
+        };
+        let device = each.device.take().expect("the blocks compute it");
+        self.gives_up_the_blocks(at, each.elements());
+        self.with_the_walk(at, each, device.otherwise())?;
+        Ok(true)
+    }
+
+    /// Why this `for-each` has no value in each lane in which it has begun, where a key or what the body gives for an
+    /// element lacks one: by the first of its elements that does (FAIL-20, EACH-37). Where a key does, no body runs.
+    pub(super) fn lacks_in_each(
+        &mut self,
+        at: Key,
+        active: &[bool],
+    ) -> Result<Lacks, &'static str> {
+        let (instance, id) = at;
+        let Some(Loop::Each(each)) = self.loops.get(&at) else {
+            unreachable!("it has begun")
+        };
+        let lanes = active.len();
+        if let Some(device) = &each.device {
+            return match self.are_all_there(&device.outside) {
+                true => Ok(vec![None; lanes]),
+                false => Err(NO_KERNEL),
+            };
+        }
+        let Some(of_the_elements) = &each.lanes else {
+            let key = self.each(id).key.expect("only a key is still to compute");
+            let place = (instance, key);
+            let why = self.frames[&self.inner(place)].lacks(key);
+            let why = why.map_or_else(
+                || vec![None; lanes],
+                |why| first_of_each(why.clone(), &each.around, lanes),
+            );
+            if why.iter().any(Option::is_some) {
+                self.leave(place);
+                self.begins_anew(at);
+            }
+            return Ok(why);
+        };
+        let body = self.called(at).map(|callee| self.result_of(callee));
+        let lacks = body.and_then(|(callee, node)| self.frames[&callee].lacks(node));
+        let Some(lacks) = lacks else {
+            return Ok(vec![None; lanes]);
+        };
+        // Those of a lane that has no value already say nothing more.
+        let why = of_the_elements.iter().zip(&*each.around);
+        let why = why.map(|(&element, &lane)| lacks[element].clone().filter(|_| active[lane]));
+        Ok(first_of_each(why.collect(), &each.around, lanes))
+    }
+
     pub(super) fn needs_of_each(&self, at: Key, active: &Mask) -> Vec<Task> {
         let (instance, id) = at;
         let parts = self.each(id);
@@ -698,10 +779,18 @@ impl<'t> Walk<'t, '_, '_> {
     /// pool one with the same places filled, and over events events (EACH-03).
     pub(super) fn compute_each(&mut self, at: Key, active: Mask) -> Result<Column, &'static str> {
         let (_, id) = at;
-        let Some(Loop::Each(each)) = self.loops.remove(&at) else {
+        let Some(Loop::Each(mut each)) = self.loops.remove(&at) else {
             unreachable!("it has begun")
         };
-        let lanes = each.lanes.expect("the elements have their lanes");
+        let mut lanes = each.lanes.take().expect("the elements have their lanes");
+        // The elements of a lane that has no value (EACH-37).
+        if self.lacks_any {
+            let around = lanes.iter().zip(&*each.around);
+            let there = around.filter(|&(_, &lane)| active[lane]);
+            lanes = there.map(|(&element, _)| element).collect();
+            let lengths = each.lengths.iter().zip(&*active);
+            each.lengths = lengths.map(|(&n, &on)| if on { n } else { 0 }).collect();
+        }
         let of = match each.device {
             Some(device) => device.values(),
             None if lanes.is_empty() => Data::joined(&[]),
@@ -715,10 +804,7 @@ impl<'t> Walk<'t, '_, '_> {
             of.bring_in(&vec![true; of.len()])?;
         }
         let units = self.typed.units.contains(&id);
-        // Without state nothing asks for this instance again. What stands in it does not need it, only its lanes.
-        if self.is_stateless(at, each.pools.as_ref()) || self.has_no_state(id) {
-            self.leave(at);
-        }
+        self.leaves_what_nobody_reads(at, each.pools.as_ref());
         if events.is_some() {
             // Each event has a copy of its text.
             self.more_elements(of.text())?;

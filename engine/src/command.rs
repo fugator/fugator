@@ -224,10 +224,17 @@ fn shown(
     keep: &mut Option<Keep<'_>>,
     screen: &mut Screen,
 ) -> Result<Shown, String> {
-    let Tick { value, effects } = tick;
+    let Tick {
+        value,
+        lack,
+        effects,
+    } = tick;
     // Before the pictures, which take the values with them: that way none is copied.
     let mut shown = Shown {
-        value: value.as_ref().map(show),
+        value: match lack {
+            Some(_) => Some("_".to_string()),
+            None => value.as_ref().map(show),
+        },
         effects: effects
             .iter()
             .map(|of| (show(&of.value), of.target.clone()))

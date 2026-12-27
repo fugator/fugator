@@ -8,7 +8,7 @@ use super::types::{Shape, Type, UNIT};
 use super::{Checker, MISFIT, raster};
 use crate::calls::{LARGE, Runs};
 use crate::part::FAULT;
-use crate::scope::{self, Dimensions, GpuBody, MANY_FINDINGS, Role};
+use crate::scope::{self, Dimensions, GpuBody, MANY_FINDINGS, Role, Scoped};
 
 /// The box of the model where only the type at a call says which instance computes there (`59-interfaces`).
 const SIGNATURES: &str = "signatures";
@@ -22,11 +22,19 @@ const MOST_REACHED: usize = 10_000;
 
 /// Which bodies compute on the GPU: by the text, and because a call lifts what it calls.
 #[derive(Default)]
-struct Written {
+pub(super) struct Written {
     /// The bodies that the text writes (GPU-05).
     bodies: Vec<usize>,
     /// The calls that are lifted over a raster.
     lifted: Vec<usize>,
+}
+
+impl Written {
+    /// Those of an operator or of a method.
+    pub(super) fn lifted<'s>(&'s self, scoped: &'s Scoped) -> impl Iterator<Item = usize> + 's {
+        let lifted = self.lifted.iter().copied();
+        lifted.filter(|&call| matches!(scoped.roles[call], Role::Call { .. }))
+    }
 }
 
 /// Where the parts of a program compute that has values on the GPU.
@@ -36,7 +44,7 @@ pub(super) struct Places<'t, 'a> {
     pub(super) bodies: Vec<GpuBody>,
     /// Of these the operators whose calls lead back to them, also through others.
     pub(super) recursive: Vec<GpuBody>,
-    written: Written,
+    pub(super) written: Written,
     /// The bodies without what the calls of this operator reach, once something asks for them.
     beside: HashMap<usize, Vec<GpuBody>>,
     /// For each node whether it lies in a GPU body itself.
@@ -117,10 +125,8 @@ impl Checker<'_, '_> {
             let node = if is_a_fn { behind } else { node };
             found.push(GpuBody { node, line: None });
         }
-        for &call in &written.lifted {
-            if let Role::Call { .. } = scoped.roles[call] {
-                self.leads_to(call, call, None, &mut found);
-            }
+        for call in written.lifted(scoped) {
+            self.leads_to(call, call, None, &mut found);
         }
         let mut mixing: Vec<usize> = self.ways.places().collect();
         mixing.retain(|&node| scoped.mixes(self.tree, node));
@@ -176,7 +182,7 @@ impl Checker<'_, '_> {
     }
 
     /// The bodies that what stands here calls, each with the line of the call, also those of the methods.
-    fn called_from(&mut self, node: usize) -> Vec<GpuBody> {
+    pub(super) fn called_from(&mut self, node: usize) -> Vec<GpuBody> {
         let scoped = self.scoped;
         let mut found = scoped.called_from(self.tree, node);
         if scoped.defops.iter().all(|defop| !defop.free) {

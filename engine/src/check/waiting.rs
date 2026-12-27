@@ -7,9 +7,10 @@ use std::rc::Rc;
 
 use super::operators::Call;
 use super::raster::ByRaster;
-use super::types::{Type, Types, UNIT};
+use super::types::{Shape, Type, Types, UNIT};
 use super::{Checker, MISFIT};
-use crate::scope::{Geometry, Limited};
+use crate::library::Generic;
+use crate::scope::{Dimensions, Geometry, Limited};
 
 /// A check that may have to wait for a type.
 #[derive(Clone)]
@@ -95,10 +96,17 @@ pub(super) enum Later<'a> {
         call: Call,
         out: Type,
     },
-    /// An `or-else` over a value of this type.
-    OrElse {
-        of: Type,
+    /// An `or-else` or an `and-then` over a value of this type.
+    OverEither {
+        first: Type,
+        of: Generic,
         node: usize,
+        out: Type,
+    },
+    /// What a `raise` with this type gets.
+    Raised {
+        of: Type,
+        given: usize,
         out: Type,
     },
     /// What such a call gives is known before they are.
@@ -340,6 +348,11 @@ pub(super) enum Later<'a> {
         limited: Limited,
         out: Type,
     },
+    /// What uses the answer of this step, at the end of the round (STEP-57).
+    Answered {
+        step: usize,
+        out: Type,
+    },
     /// A step gives nothing that somebody takes (STEP-40).
     Unheard {
         got: Type,
@@ -435,7 +448,8 @@ impl Later<'_> {
                 | Later::Stroke { .. }
                 | Later::Target { .. }
                 | Later::Drawn { .. }
-                | Later::OrElse { .. }
+                | Later::OverEither { .. }
+                | Later::Raised { .. }
         )
     }
 }
@@ -458,7 +472,11 @@ impl<'a> Checker<'_, 'a> {
         match check {
             Later::Field { of, .. } | Later::Presented { of, .. } => {
                 let waits = root(&mut self.types, *of);
-                match self.types.texel_of(*of) {
+                // Without two axes it is no picture, whatever its texels are.
+                let is_presented = matches!(check, Later::Presented { .. });
+                let needs_its_texels =
+                    !is_presented || self.types.shape(*of) == Shape::Raster(Dimensions::Two);
+                match self.types.texel_of(*of).filter(|_| needs_its_texels) {
                     Some(texel) => root(&mut self.types, texel),
                     None => waits,
                 }
@@ -476,7 +494,8 @@ impl<'a> Checker<'_, 'a> {
             | Later::States { of, .. }
             | Later::Word { of, .. }
             | Later::Result { out: of, .. }
-            | Later::OrElse { of, .. }
+            | Later::OverEither { first: of, .. }
+            | Later::Raised { of, .. }
             | Later::Mixed { of, .. }
             | Later::Shown { of, .. }
             | Later::Pattern { of, .. }
@@ -492,21 +511,17 @@ impl<'a> Checker<'_, 'a> {
             | Later::Stroke { element: of, .. }
             | Later::Target { got: of, .. }
             | Later::Drawn { value: of, .. } => root(&mut self.types, *of),
-            // In an `Option` also what stands in it.
+            // In an `Option` or a `Result` also what stands in it.
             Later::Key { of, .. }
             | Later::FixedSize {
                 of,
                 on_the_gpu: Some(_),
                 ..
-            } => {
-                let held = self.types.behind_options(*of);
-                root(&mut self.types, held)
-            }
+            } => self.open_in_the_built_in(*of),
             // Of a value on the GPU also the one in it.
             Later::FixedSize { of, .. } => {
                 let texel = self.types.texel_view(*of);
-                let held = self.types.behind_options(texel);
-                root(&mut self.types, held)
+                self.open_in_the_built_in(texel)
             }
             Later::Element { collection: of, .. } | Later::Same { collection: of, .. } => {
                 self.open_kind(*of)
@@ -578,11 +593,18 @@ impl<'a> Checker<'_, 'a> {
             Later::Named { of, .. } | Later::Lifted { of, .. } => self.types.open(*of),
             // They run at the end.
             Later::Cell { .. }
+            | Later::Answered { .. }
             | Later::Listed(..)
             | Later::GivenUp(_)
             | Later::AsTheName { .. }
             | Later::EndOfAnEach(_) => Vec::new(),
         }
+    }
+
+    /// What is open of this type itself and of what an `Option` or a `Result` holds in the end.
+    fn open_in_the_built_in(&self, of: Type) -> Vec<u32> {
+        let held = self.types.behind_the_built_in(of).into_iter();
+        held.filter_map(|of| self.types.root(of)).collect()
     }
 
     /// A check runs now where the types that it needs are known, else once they are.
@@ -684,6 +706,11 @@ impl<'a> Checker<'_, 'a> {
             open: self.open,
             place: self.place,
         }
+    }
+
+    /// Whether what is found now is only what would be found if an open type were this one.
+    pub(super) fn is_trying(&self) -> bool {
+        self.waiting.tried.is_some()
     }
 
     /// This place mixes values of this type.
@@ -842,7 +869,8 @@ impl<'a> Checker<'_, 'a> {
             Later::Equality { of, node } => self.equality(of, node),
             Later::Own { call, out } => self.own_sign(&call, out),
             Later::NumberOrVector { call, out } => self.is_a_vector_there(call, out),
-            Later::OrElse { node, out, .. } => self.or_else(node, out),
+            Later::OverEither { of, node, out, .. } => self.over_either(of, node, out),
+            Later::Raised { of, given, out } => self.is_raised(of, given, out),
             Later::GivenUp(of) => self.give_up(&[of]),
             Later::Listed(of, element) => {
                 let list = self.types.list(element);
@@ -980,6 +1008,7 @@ impl<'a> Checker<'_, 'a> {
                 limited,
                 out,
             } => self.answer(of, until, limited, out),
+            Later::Answered { step, out } => self.is_answered(step, out),
             Later::Unheard { got, node } => {
                 self.expect(UNIT, got, node, "E-TYP-08");
             }

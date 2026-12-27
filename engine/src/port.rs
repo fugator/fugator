@@ -16,6 +16,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use crate::carried;
+use crate::check;
 use crate::civil::Setting;
 use crate::column::{Column, Data};
 use crate::compute::{self, Side};
@@ -688,6 +689,7 @@ impl Post {
             let Some(to) = to.filter(|_| !letters.is_empty()) else {
                 continue;
             };
+            let is_read = new.reads.iter().any(|read| read.output == Some(to));
             let to = &new.outputs[to];
             let types = match (from.owner, to.owner) {
                 // What a device has delivered does not go to an output of another type (DEVICE-55).
@@ -713,6 +715,18 @@ impl Post {
                 }
                 _ => None,
             };
+            // Where a hole leaves the type of an output of `main` open, that does no harm as long as nobody reads it
+            // (SWAP-11).
+            let is_open = |side: usize, node: &usize| {
+                let held = sides[side].checked.held.get(node);
+                held.is_some_and(check::Written::is_unknown)
+            };
+            if types.is_some_and(|[old, new]| is_open(0, &old) || is_open(1, &new))
+                && !is_read
+                && from.owner == Owner::Main
+            {
+                continue;
+            }
             // Here the model does not say what the type is, or not that it is another one.
             let types = types.filter(|&types| !compute::is_one_open(sides, types));
             match types.map(|types| compute::same_type(sides, types, false)) {

@@ -2,7 +2,7 @@
 //! `sequence` that waits, single machines in place of many, and itself in another version (AGENTS.md rule 30). What a
 //! program gives is not stated here; the comparison with the model judges that.
 
-use fugator::{Finding, Outcome, Program, Recording, Tick, run};
+use fugator::{Finding, Outcome, Program, Recording, Tick, Value, run};
 
 const TICKS: usize = 14;
 
@@ -15,6 +15,11 @@ fn answer(text: &str) -> Outcome {
 /// What a body gives in each tick, where `t` counts them from 1.
 fn ticks(body: &str) -> Vec<Tick> {
     versions(&[body], &[])
+}
+
+/// What each of those ticks gives.
+fn values(body: &str) -> Vec<Option<Value>> {
+    ticks(body).into_iter().map(|tick| tick.value).collect()
 }
 
 /// What several versions of a body give, with a swap to the next before each of these ticks.
@@ -444,5 +449,94 @@ fn the_name_of_a_group_reads_the_state() {
         };
         assert!(of("(= n 1)"), "{hint}");
         assert!(!of("true"), "{hint}");
+    }
+}
+
+/// An island that never says anything.
+const SILENT: &str = "(defisland still :tick 60 :out [(ruf (Events Ruf))] 0)\n";
+
+/// Whether a value lacks, over the tick `t`.
+const LACKING: [&str; 4] = ["(< t 4)", "(= (mod t 3) 1)", "(> t 5)", "true"];
+
+/// STATES-31: a line whose time, condition or aim lacks its value does not count in that tick, alone and in each element of
+/// a `for-each`.
+#[test]
+fn a_line_without_its_value_does_not_count() {
+    for lacks in LACKING {
+        for condition in CONDITIONS {
+            let lines = [
+                (
+                    format!("(to (Dort) :when (if {lacks} (raise \"x\") {condition}))"),
+                    format!("(to (Dort) :when (if {lacks} false {condition}))"),
+                ),
+                (
+                    format!("(to (Dort) :after (if {lacks} (raise \"x\") 0.04) :when {condition})"),
+                    format!("(to (Dort) :after 0.04 :when (if {lacks} false {condition}))"),
+                ),
+                (
+                    format!("(to (if {lacks} (raise \"x\") (Dort)) :when {condition})"),
+                    format!("(to (Dort) :when (if {lacks} false {condition}))"),
+                ),
+                (
+                    format!("(to (Fern (if {lacks} _ t)) :when {condition})"),
+                    format!("(to (Fern t) :when (if {lacks} false {condition}))"),
+                ),
+            ];
+            for (without, never) in lines {
+                let machine = |line: &str| {
+                    let groups =
+                        "((Dort) (to (Fern 1) :after 0.03)) ((Fern n) (to (Hier) :when (> t n)))";
+                    shown(&format!(
+                        "(states (Hier) ((Hier) {line} (to (Fern 9) :when (= t 9))) {groups})"
+                    ))
+                };
+                let (without, never) = (machine(&without), machine(&never));
+                assert_eq!(values(&without), values(&never), "{without}");
+                let each =
+                    |machine: &str| format!("(for-each [k (range 3)] (let [t (+ t k)] {machine}))");
+                assert_eq!(values(&each(&without)), values(&each(&never)), "{without}");
+            }
+        }
+    }
+}
+
+/// STATES-32: without the value behind `:events` none comes in that tick, and the lines without `:on` go on.
+#[test]
+fn without_its_events_none_comes() {
+    let says = "(send (Los) -> ruf) (when (= (mod t 4) 0) (send (Auf t) -> ruf))";
+    for lacks in LACKING {
+        let machine = |events: &str| {
+            let groups = "((Hier) (to (Dort) :on (Los)) (to (Fern 1) :when (= t 8)))
+                ((Dort) (to (Fern n) :on (Auf n)) (to (Hier) :when (= t 6))) ((Fern n) (to (Hier) :on (Los)))";
+            let body = shown(&format!("(states (Hier) :events {events} {groups})"));
+            let text = format!("{SILENT}{}", body_in(&[&body], &[], says));
+            program(&text)
+                .into_iter()
+                .map(|tick| tick.value)
+                .collect::<Vec<_>>()
+        };
+        let none = machine(&format!("(if {lacks} (port still ruf) (port pult ruf))"));
+        for instead in ["(raise \"x\")", "_"] {
+            let lacking = machine(&format!("(if {lacks} {instead} (port pult ruf))"));
+            assert_eq!(lacking, none, "{lacks} {instead}");
+        }
+    }
+}
+
+/// STATES-33: a `states` begins in the first tick in which its start has a value, and has none before. Later nobody needs
+/// the start any more.
+#[test]
+fn it_begins_once_its_start_has_a_value() {
+    let machine = |start: &str| {
+        let groups = "((Hier) (to (Dort) :after 0.05)) ((Dort) (to (Hier) :after 0.02))";
+        shown(&format!("(states {start} {groups})"))
+    };
+    let plain = values(&machine("(Hier)"));
+    for begins in [1, 2, 5, TICKS] {
+        let late = values(&machine(&format!(
+            "(if (= t {begins}) (Hier) (raise \"x\"))"
+        )));
+        assert!(late[..begins - 1].iter().all(Option::is_none));
+        assert_eq!(late[begins - 1..], plain[..=TICKS - begins]);
     }
 }
