@@ -803,11 +803,13 @@ impl<'c, 'a> Following<'c, 'a> {
 
     /// Where a list that need not be a `Seq` arrives at this expression in a GPU body (COLL-69): at itself where it
     /// stands in the body, else at the first call in a GPU body on each way to it. None where that hangs on what
-    /// nobody follows.
+    /// nobody follows. `may_be_called`, a hole may call a function around this node, which nothing calls yet: what
+    /// arrives there may be a `Seq` (FIND-17).
     pub(super) fn unbounded(
         &self,
         node: usize,
         is_there: impl Fn(usize) -> bool,
+        may_be_called: &dyn Fn(usize) -> bool,
     ) -> Option<BTreeSet<usize>> {
         let mut ways: BTreeMap<Vec<usize>, Shape> = BTreeMap::new();
         for (&way, of) in self.at.get(&node).into_iter().flatten() {
@@ -822,6 +824,7 @@ impl<'c, 'a> Following<'c, 'a> {
             node,
             ways: &ways,
             longer,
+            may_be_called,
         };
         if is_there(node) {
             let is_a_seq = self.is_a_seq(&of, &[])?;
@@ -857,7 +860,12 @@ impl<'c, 'a> Following<'c, 'a> {
         if longer.is_empty() && !here.is.holds(Is::NONE) && self.is_lost(of.node, here) {
             return None;
         }
-        if here.is == Is::SEQ || here.is.holds(Is::UNHEARD) {
+        let first = || way.first().map_or(of.node, |&call| call);
+        let is_uncalled = longer.is_empty() && here.is == Is::UNSEEN;
+        if here.is == Is::SEQ
+            || here.is.holds(Is::UNHEARD)
+            || is_uncalled && (of.may_be_called)(first())
+        {
             return Some(true);
         }
         let each: Vec<Option<bool>> = longer.iter().map(|way| self.is_a_seq(of, way)).collect();
@@ -876,6 +884,8 @@ struct Ways<'w> {
     ways: &'w BTreeMap<Vec<usize>, Shape>,
     /// For each those with one more call before them.
     longer: HashMap<&'w [usize], Vec<&'w [usize]>>,
+    /// Whether a hole may call a function around this node.
+    may_be_called: &'w dyn Fn(usize) -> bool,
 }
 
 /// Whether something in the program makes a `Seq` (COLL-10, COLL-12). A `range` of which nobody can tell the

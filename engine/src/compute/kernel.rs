@@ -14,7 +14,7 @@
 //!
 //! What stands outside the delegate is computed on the CPU before (GPU-11, GPU-13), also a name
 //! that is read only in a branch of an `if` that no texel takes, since only the kernel finds out
-//! which one that is. So whatever stops the engine there, such as a number that is not finite, stops
+//! which one that is. So whatever stops the engine there, such as more elements than it counts, stops
 //! the program, although the CPU alone would not have computed it.
 
 use std::collections::BTreeMap;
@@ -852,30 +852,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     ) -> Result<Held, &'static str> {
         let value = self.over_a_raster(raster, &mut |builder, image| {
             let raster = &builder.images[image].raster;
-            let value = builder.walk.aggregate_of_texels(node, of, raster);
-            match value.map(|value| Column::new(value, vec![true])) {
-                Ok(value) if value.is_finite() => {
-                    builder.held_outside(&value.data, 0, Type::Unknown)
-                }
-                Err(reason) if reason != NON_FINITE => Err(reason),
-                // It stops the engine only where a texel needs it.
-                _ => match builder.walk.typed.vectors.get(&node) {
-                    Some(of) => {
-                        let components = (0..of.count).map(|_| builder.not_finite());
-                        let components = components.collect::<Result<_, _>>()?;
-                        builder.record(of.names(), components)
-                    }
-                    None => builder.not_finite(),
-                },
-            }
+            let value = builder.walk.aggregate_of_texels(node, of, raster)?;
+            builder.held_outside(&value, 0, Type::Unknown)
         })?;
         self.with(value, raster.step)
-    }
-
-    /// A step that leaves the finite numbers: it stops the engine where a texel needs it.
-    pub(super) fn not_finite(&mut self) -> Result<Held, &'static str> {
-        let [one, zero] = [1.0, 0.0].map(|x| self.push(Step::Literal(Scalar::Float(x))));
-        self.value(Step::Call(Op::Divide, vec![one?, zero?]))
     }
 
     /// The branches of a `match` over this value that a texel can take, in their order, and what the
@@ -1138,6 +1118,15 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         cell.filter(|cell| cell.active.get(lane) == Some(&true))
     }
 
+    /// The reason not to go on at a number that is not finite in a cell: no kernel computes with it, and a device stops the
+    /// engine there (#657).
+    pub(super) fn stops_at_other_numbers(&self) -> &'static str {
+        match self.for_a_device {
+            true => NON_FINITE,
+            false => NO_KERNEL,
+        }
+    }
+
     /// What such a cell holds, or the field that this path reads of it, of this type; none where it
     /// holds nothing.
     fn in_the_cell(
@@ -1151,6 +1140,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         let Some(cell) = self.cell(instance, name, lane) else {
             return Ok(None);
         };
+        // A part that was never finite comes from the start value, which the walk computes.
+        if self.walk.waits_for_parts((instance, name), &cell.data) {
+            return Err(self.stops_at_other_numbers());
+        }
         let (data, lane) = self.walk.in_a_lane(&cell.data, lane, path)?;
         // It is there for every round that reads it later.
         let round = std::mem::take(&mut self.round);
@@ -1489,7 +1482,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                         }
                         match self.in_the_cell(at, self.type_of(node))? {
                             Some(held) => held,
-                            None => self.given((body, *start)),
+                            None => {
+                                let start = self.given((body, *start));
+                                self.as_the_guard_has_it(&start)?
+                            }
                         }
                     }
                 },
@@ -1572,10 +1568,14 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.counted(events.clone()).map(Some)
             }
             (of, [raster, ..]) if of.is_aggregate() => {
-                let float = self.walk.typed.floats[node];
                 if !matches!(raster.what, What::List(_)) {
                     return self.aggregate(node, of, raster).map(Some);
                 }
+                // The first value of its loop has the type of the elements.
+                if self.walk.typed.open_aggregates.contains(&node) {
+                    return Err(NO_KERNEL);
+                }
+                let float = self.walk.typed.floats[node];
                 if of == Operation::Count
                     && let Some(length) = self.count_of(raster)?
                 {

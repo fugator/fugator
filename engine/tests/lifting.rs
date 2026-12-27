@@ -170,7 +170,10 @@ fn a_select_chooses_texel_by_texel() {
 #[test]
 fn a_select_computes_the_side_it_does_not_take() {
     let raster = |body: &str| format!("(generate (rel 1.0) (fn [p] {body}))");
-    let side = format!("(/ {} 0.0)", raster("p.uv.x"));
+    let side = format!(
+        "(+ {} (float (count (range 2000000000))))",
+        raster("p.uv.x")
+    );
     let alone = answer(&side);
     assert!(matches!(alone, Outcome::Stop { .. }), "{alone:?}");
     for (condition, sides) in [("true", "OTHER SIDE"), ("false", "SIDE OTHER")] {
@@ -452,22 +455,20 @@ fn a_chain_over_rasters_is_the_calls_it_writes() {
     }
 }
 
-/// NUM-10: what a literal beyond the finite numbers differs from, no rule says. As a size it stops the
-/// program, whatever size stands beside it (RASTER-22), be it for its own sake or for that of the comparison.
+/// NUM-10, RASTER-22: a literal beyond the finite numbers is infinite, so the size differs from that of any other
+/// literal, and beside one like itself it stops the program as it does alone.
 #[test]
-fn a_size_that_is_no_number_differs_from_none() {
+fn an_infinite_size_differs_from_every_other() {
     let huge = format!("1{}.0", "0".repeat(39));
     let raster = |k: &str| format!("(generate (rel {k}) (fn [p] 1.0))");
     let alone = answer(&raster(&huge));
     assert!(matches!(alone, Outcome::Stop { .. }), "{alone:?}");
-    for (one, other) in [("1.0", &*huge), (&huge, "1.0"), (&huge, &huge)] {
-        let text = format!("(+ {} {})", raster(one), raster(other));
-        let beside = answer(&text);
-        // Where the engine compares the two sizes first, it stops for that.
-        let is_a_fault =
-            matches!(&beside, Outcome::Stop { reason, .. } if reason == "fault of the model");
-        assert!(is_a_fault || beside == alone, "{text}: {beside:?}");
-    }
+    let beside = |one: &str, other: &str| answer(&format!("(+ {} {})", raster(one), raster(other)));
+    assert_eq!(beside(&huge, &huge), alone);
+    let differ = beside("1.0", "2.0");
+    assert!(matches!(differ, Outcome::Error { .. }), "{differ:?}");
+    assert_eq!(beside("1.0", &huge), differ);
+    assert_eq!(beside(&huge, "1.0"), differ);
 }
 
 /// A call of a `defop` over a `select` gets an answer in a program without a raster too, and in one
@@ -497,4 +498,41 @@ fn a_long_way_to_a_raster_is_gone_once() {
     }
     let text = program(&format!("(let [{names}] 1)"));
     assert_eq!(answer(&text), answer(&text));
+}
+
+/// What a call gives a parameter stands for it at each use, and those may double with each call; so may the names of a
+/// `let` and the ways to an operator. The engine comes to an end all the same.
+#[test]
+fn sizes_that_double_with_each_call_come_to_an_end() {
+    let next = |k: usize| format!("(f{} (- (+ n n) n) (- (+ m m) m))", k - 1);
+    let first = "(+ (fill (pixels n 1) 1.0) (fill (pixels m 1) 1.0))";
+    let last = 40;
+    let mut operators = format!("(defop f0 [(n Int) (m Int)] -> (Texture Float) {first})\n");
+    let mut functions = format!("f0 (fn [n m] {first})\n");
+    for k in 1..=last {
+        operators += &format!(
+            "(defop f{k} [(n Int) (m Int)] -> (Texture Float) {})\n",
+            next(k)
+        );
+        functions += &format!("f{k} (fn [n m] {})\n", next(k));
+    }
+    let mut names = format!("a0 (- (+{}) 999)", " 1".repeat(1000));
+    let mut ways = format!("(defop w0 [(n Int) (m Int)] -> (Texture Float) {first})\n");
+    for k in 1..=last {
+        let before = k - 1;
+        names += &format!(" a{k} (- (+ a{before} a{before}) a{before})");
+        ways += &format!(
+            "(defop w{k} [(n Int) (m Int)] -> (Texture Float)
+               (if (> n 0) (w{before} n m) (w{before} m n)))\n"
+        );
+    }
+    let raster = format!("(fill (pixels a{last} 1) 1.0)");
+    for text in [
+        format!("{operators}(f{last} 1 1)"),
+        format!("(let [{functions}] (f{last} 1 1))"),
+        format!("(let [{names}] (+ {raster} {raster}))"),
+        format!("{ways}(w{last} 1 1)"),
+    ] {
+        assert_eq!(answer(&text), answer(&text));
+    }
 }

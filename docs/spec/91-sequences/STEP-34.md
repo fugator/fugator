@@ -172,6 +172,9 @@ def bodies(place, side):
     return [q for q, (name, (what, text), before) in keys_of_steps(place, side).items() if what in ('waits', 'lasts', 'asked', 'unknown', None)]
 
 
+ENTERED.append(lambda node, side: any(node.path in bodies(s.path, side) for s, steps in sequences(side.facts)))    # STEP-37
+
+
 def in_sequence(place, p):
     """The bodies for a place in a sequence: a step it can stand in and its partner, or the two sequences without such
     steps; None where it lies in no sequence, False where the swap finds none for it."""

@@ -15,6 +15,7 @@ use super::kernel::{Built, NO_KERNEL, OfATexel, Ready};
 use super::lifted::{common_size, one_of, texels_of};
 use super::{Task, Walk, blocks, port};
 use crate::Size;
+use crate::arithmetic::whole;
 use crate::check::NON_FINITE;
 use crate::column::{Away, Column, Data, Extent, LOST, Mask, Raster, TexelPlace};
 use crate::kernel::{By, Computed, Field, Kept, Outside, Refusal};
@@ -79,15 +80,8 @@ fn of_reference(reference: Size, k: f32) -> Result<Extent, &'static str> {
         if of > MOST_IN_A_FLOAT {
             return Err(LARGE);
         }
-        let product = of as f32 * k;
-        if !product.is_finite() {
-            return Err(NON_FINITE);
-        }
-        let down = product.floor().max(1.0);
-        if down >= u32::MAX as f32 {
-            return Err(LARGE);
-        }
-        *side = down as u32;
+        // At most the largest `Int`, and for NaN 1 too (RASTER-94).
+        *side = whole((of as f32 * k).floor()).max(1).cast_unsigned();
     }
     Ok(Extent::of(&sides))
 }
@@ -393,6 +387,10 @@ impl<'t> Walk<'t, '_, '_> {
             values: &ready.values,
             rasters: &rasters,
         };
+        // It says so only of a number that it computes itself.
+        if !outside.is_finite() {
+            return Err(NON_FINITE);
+        }
         let given = match stay {
             true => device.keep(&ready.kernel, size.sides(), outside),
             false => {
@@ -608,7 +606,7 @@ impl<'t> Walk<'t, '_, '_> {
         let lanes = AT_ONCE.min(current.size.texels() as usize - first);
         if lanes == 0 {
             let raster = Raster::held(current.size, one_of(current.parts));
-            generated.rasters[current.lane] = Some(raster.ok_or(NON_FINITE)?);
+            generated.rasters[current.lane] = Some(raster);
             return Ok(None);
         }
         let active = vec![true; lanes];
@@ -730,7 +728,7 @@ impl<'t> Walk<'t, '_, '_> {
                 .computed((instance, value))
                 .data
                 .pick(&vec![lane; texels]);
-            rasters[lane] = Raster::held(sizes[lane], texels).ok_or(NON_FINITE)?;
+            rasters[lane] = Raster::held(sizes[lane], texels);
         }
         Ok(Column::new(Data::Raster(rasters), active))
     }

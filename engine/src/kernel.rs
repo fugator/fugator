@@ -444,6 +444,20 @@ pub struct Outside<'a> {
     pub rasters: &'a [Raster<'a>],
 }
 
+impl Outside<'_> {
+    /// Whether every number in it is finite. Those that a device keeps are.
+    pub(crate) fn is_finite(&self) -> bool {
+        let values = self.values.iter();
+        let mut values = values.map(|value| !matches!(value, Scalar::Float(x) if !x.is_finite()));
+        let rasters = self.rasters.iter();
+        let mut rasters = rasters.map(|raster| match raster.texels {
+            Slice::Float(texels) => texels.iter().all(|x| x.is_finite()),
+            Slice::Int(_) | Slice::Bool(_) | Slice::There(_) => true,
+        });
+        values.all(|is| is) && rasters.all(|is| is)
+    }
+}
+
 /// A raster from outside.
 #[derive(Clone, Copy, Debug)]
 pub struct Raster<'a> {
@@ -559,8 +573,8 @@ pub enum Computed {
 /// Why there are no texels.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// A number that some texel needs left the finite ones (box `non-finite` of `20-expressions`). For
-    /// each mark that the kernel asks for whether any texel needs it, as [`Given::needed`].
+    /// A number that some texel needs left the finite ones (`98-finite`), with which this device does not compute (#657).
+    /// For each mark that the kernel asks for whether any texel needs it, as [`Given::needed`].
     NotFinite(Vec<bool>),
     /// The raster is larger than what computes it takes.
     TooLarge,
@@ -569,7 +583,8 @@ pub enum Refusal {
 }
 
 /// What computes rasters in the place of the CPU (ADR-0119). The part for the GPU is one; it has a
-/// crate of its own, because it needs crates from outside (ADR-0117).
+/// crate of its own, because it needs crates from outside (ADR-0117). Every number that it gets from outside is
+/// finite: it does not compute with others yet (#657).
 pub trait Device {
     /// The texels of a raster with these two or three sides, each by the kernel with this from outside.
     fn texels(
