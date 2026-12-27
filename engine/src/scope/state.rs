@@ -138,9 +138,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         let values = values.filter(|&k| self.keyword(k).is_none() || Some(k) == scale);
         let values: Vec<usize> = values.collect();
         let looked = self.looks_back_at(target, context);
-        if self.is_a_hole(target) {
-            self.out.unbound.insert(node);
-        }
         self.out.roles[node] = Role::Prev {
             target: looked,
             start,

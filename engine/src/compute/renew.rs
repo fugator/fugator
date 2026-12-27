@@ -58,7 +58,7 @@ impl Walk<'_, '_, '_> {
         let Some([holds, _]) = self.taken((instance, condition), active) else {
             return Ok(false);
         };
-        let held = self.cells.holds_a_value(at, active);
+        let held = self.holds_a_value(at, active);
         let due: Vec<bool> = (0..active.len())
             .map(|lane| active[lane] && (holds[lane] || !held[lane]))
             .collect();

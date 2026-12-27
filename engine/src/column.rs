@@ -221,15 +221,6 @@ impl Record {
 }
 
 impl Cases {
-    fn value(&self, lane: usize) -> Value {
-        let case = self.case[lane];
-        let payload = self.payload(case).expect("a lane has the case");
-        Value::Case {
-            name: self.names.parts[case].clone(),
-            payload: values_of(payload, lane),
-        }
-    }
-
     pub(crate) fn names(&self) -> &Rc<Names> {
         &self.names
     }
@@ -242,6 +233,15 @@ impl Cases {
     /// For each case that a lane has, by its number, its payload.
     pub(crate) fn payloads(&self) -> &[(usize, Vec<Data>)] {
         &self.payloads
+    }
+
+    fn value(&self, lane: usize) -> Value {
+        let case = self.case[lane];
+        let payload = self.payload(case).expect("a lane has the case");
+        Value::Case {
+            name: self.names.parts[case].clone(),
+            payload: values_of(payload, lane),
+        }
     }
 
     fn payload(&self, case: usize) -> Option<&Vec<Data>> {

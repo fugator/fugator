@@ -119,7 +119,7 @@ fn fitted(vertices: &Data, tolerance: f32) -> Data {
         }
     }
     if kept.len() < 2 {
-        return vertices.pick(&vec![0; 4 * kept.len()]);
+        return vertices.pick(&kept.repeat(4));
     }
     let vertices = vertices.pick(&kept);
     match of.len() {
