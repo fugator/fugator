@@ -42,9 +42,10 @@ use crate::scope::Declared;
 use crate::session::{Judged, Version};
 use crate::shelf::Shelf;
 use crate::source::{self, Happens, NO_LINE, Script, Show, Written};
+use crate::typeface::{Face, Faces};
 use crate::{
-    Finding, Input, Outcome, Place, Program, Recording, Size, Tick, Value, block, carried, content,
-    message, module, read, session,
+    Finding, Given, Input, Outcome, Place, Program, Recording, Size, Tick, Value, block, carried,
+    content, message, module, read, session,
 };
 
 /// The reason to stop at a program with lines `;; ===`: when it changes to the next version, a
@@ -215,6 +216,11 @@ pub trait Host {
         Mode::Develop
     }
 
+    /// The font that a text is set in which names none (LETTER-02); without one that is the test font of the model.
+    fn font(&self) -> Option<Face> {
+        None
+    }
+
     /// The program has no error, only these hints, and begins now.
     fn begins(&mut self, findings: &[Finding]);
 
@@ -324,7 +330,7 @@ pub fn play(
     device: Option<&mut (dyn Device + 'static)>,
     host: &mut dyn Host,
 ) -> Outcome {
-    let (size, mode) = (program.size, host.mode());
+    let (size, mode, faces) = (program.size, host.mode(), Faces::from(host.font()));
     let (texts, pairs, modules) = (Shelf::new(), Shelf::new(), Shelf::new());
     let mut names = Vec::new();
     // The program, or the version that comes after another one, with its findings.
@@ -344,7 +350,11 @@ pub fn play(
         let pairs = pairs.keep(apart::Names::of(&read));
         let read = read.with_pairs_apart(pairs);
         let program = modules.keep(module::read(text, &read, None).map_err(nothing)?);
-        let version = crate::version(text, &read, program, size, Some(&mut names));
+        let given = Given {
+            program: Program { text, size },
+            faces: Some(&faces),
+        };
+        let version = crate::version(given, &read, program, Some(&mut names));
         let mut version = version.map_err(|of| crate::stop(of, Vec::new()))?;
         let mut findings = version.checked.findings.clone();
         if let Some(before) = before {
@@ -488,10 +498,11 @@ pub(crate) fn sources(text: &str, size: Size, hears: &mut dyn FnMut(&Source<'_>)
         return;
     };
     let program = module::read(text, &read, None);
+    let given = Given::new(Program { text, size });
     let version = program
         .as_ref()
         .ok()
-        .and_then(|program| crate::version(text, &read, program, size, None).ok());
+        .and_then(|program| crate::version(given, &read, program, None).ok());
     let Some(version) = &version else { return };
     for (line, of) in version.sources_and_lines() {
         hears(&Source {

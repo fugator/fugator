@@ -1,6 +1,6 @@
 # Test files
 
-Small files that the tests of `fugator-media` read. FFmpeg 6.1 made them, with
+Small files that the tests of `fugator-media` read. FFmpeg 6.1 made those with pictures and sound, with
 `B="-map_metadata -1 -fflags +bitexact -flags:v +bitexact -flags:a +bitexact"`.
 
 ## Films
@@ -37,3 +37,13 @@ reaches 0.2. `S="-f lavfi -i aevalsrc=0.4*sin(2*PI*440*t)|0.2*sin(2*PI*1000*t):s
 | `tone.m4a` | AAC | `$S $A $B` |
 | `sounding.mp4` | AAC beside black pictures | `$I -t 0.5 $S -c:v libx264 -crf 30 -pix_fmt yuv420p $A $B` |
 | `opus.mp4` | the same with Opus, which is not read | `-i sounding.mp4 -c:v copy -c:a libopus -b:a 32k -ar 48000 $B` |
+
+## Fonts
+
+`python fonts.py` makes them with fonttools 4.69.1. A sign is 1000 units high, 700 of them above the line of the letters
+and 200 below, and a line stands 1000 below the one before.
+
+| File | What it is |
+| --- | --- |
+| `squares.ttf` | outlines as TrueType has them: squares, and a round `o`. `ab` stand nearer to each other, `fi` have a picture together, `1` is as wide as `2` only with `tnum`, `c` and `s` have colours of their own, and two letters of Hebrew stand nearer by the rules for that script |
+| `curves.otf` | the round `o` as PostScript has it, and nothing else |

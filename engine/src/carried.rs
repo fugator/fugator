@@ -382,7 +382,7 @@ pub(crate) fn size(value: &Value) -> usize {
         Value::Record { fields, .. } => 1 + fields.iter().map(|(_, of)| size(of)).sum::<usize>(),
         Value::Events(events) => 1 + events.values.iter().map(size).sum::<usize>(),
         Value::Audio(voices) => 1 + voices.len(),
-        Value::Layout(text) => 1 + text.signs.len(),
+        Value::Layout(text) => text.elements(),
         Value::ToWrite { name, content } => 1 + name.len() + size(content),
         Value::Raster { size, .. } => size.iter().map(|&side| side as usize).product(),
         Value::OscMessage { address, arguments } => {

@@ -99,6 +99,7 @@ mod text;
 mod time;
 mod timeline;
 pub mod touch;
+pub mod typeface;
 pub mod unfinished;
 mod unicode;
 pub mod wall;
@@ -126,6 +127,7 @@ use port::{Position, Post};
 use read::{Item, Tree, apart};
 use session::Version;
 use source::{Halt, Script};
+use typeface::Faces;
 
 /// The code of a text that cannot be read (READ-04, READ-05, READ-10, READ-17, READ-19).
 const UNREADABLE: &str = "E-READ-01";
@@ -544,6 +546,32 @@ pub struct Place {
     pub line: u32,
 }
 
+/// A program as a run is given it.
+#[derive(Clone, Copy)]
+struct Given<'a> {
+    program: Program<'a>,
+    /// The fonts that one has for it, if one says that.
+    faces: Option<&'a Faces>,
+}
+
+impl<'a> Given<'a> {
+    fn new(program: Program<'a>) -> Given<'a> {
+        Given {
+            program,
+            faces: None,
+        }
+    }
+
+    /// The same with another text.
+    fn with(self, text: &'a str) -> Given<'a> {
+        let size = self.program.size;
+        Given {
+            program: Program { text, size },
+            ..self
+        }
+    }
+}
+
 /// Why the engine stops, and where the program gives the reason.
 struct Stopped {
     reason: &'static str,
@@ -579,7 +607,7 @@ pub fn run_on(
 
 fn run_with(program: &Program<'_>, recording: &Recording, by: By<'_>) -> Outcome {
     let mut computed = Vec::new();
-    let mut outcome = run_by(program, recording, by, &mut |tick| {
+    let mut outcome = run_by(Given::new(*program), recording, by, &mut |tick| {
         computed.push(tick);
         ControlFlow::Continue(())
     });
@@ -590,34 +618,39 @@ fn run_with(program: &Program<'_>, recording: &Recording, by: By<'_>) -> Outcome
 }
 
 /// The same, where `each` gets every tick as soon as it is computed and nothing keeps it, so that a
-/// long run takes no more memory than a short one; the list of ticks in the outcome stays empty. The
-/// run ends early where `each` breaks it off. Where the engine cannot go on in a later tick, `each`
-/// has got those before it.
+/// long run takes no more memory than a short one; the list of ticks in the outcome stays empty. Its texts are
+/// set in these fonts. The run ends early where `each` breaks it off. Where the engine cannot go on in a
+/// later tick, `each` has got those before it.
 pub fn run_each(
     program: &Program<'_>,
+    faces: &Faces,
     recording: &Recording,
     device: Option<&mut (dyn kernel::Device + 'static)>,
     each: &mut dyn FnMut(Tick) -> ControlFlow<()>,
 ) -> Outcome {
-    run_by(program, recording, By::of(device), each)
+    let given = Given {
+        faces: Some(faces),
+        ..Given::new(*program)
+    };
+    run_by(given, recording, By::of(device), each)
 }
 
 fn run_by(
-    program: &Program<'_>,
+    given: Given<'_>,
     recording: &Recording,
     by: By<'_>,
     each: &mut dyn FnMut(Tick) -> ControlFlow<()>,
 ) -> Outcome {
     let each = &mut |tick| each(as_written(tick));
-    let size = program.size;
+    let program = given.program;
     let result = match block::versions(program.text) {
         Err((line, reason)) => Err(stop(at_a_line(program.text, line, reason), Vec::new())),
         Ok(None) => {
             let text = program.text;
-            of_versions(&[text], size, recording, |versions, script, _| {
+            of_versions(&[text], given, recording, |versions, script, _| {
                 let version = &versions[0];
                 let script = script.happens(version, None, |value, clock| {
-                    value_beside(version, size, value, clock)
+                    value_beside(version, program.size, value, clock)
                 });
                 script
                     .and_then(|script| session::run(versions, &[], recording, script, by, each))
@@ -638,7 +671,7 @@ fn run_by(
                 }
                 false => {
                     let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-                    of_versions(&texts, size, recording, |versions, _, _| {
+                    of_versions(&texts, given, recording, |versions, _, _| {
                         let script = Vec::new();
                         let ran = session::run(versions, &stages, recording, script, by, each);
                         ran.map_err(|halt| halt.reason.into())
@@ -663,7 +696,7 @@ fn as_written(mut tick: Tick) -> Tick {
 /// compute comes back as the error.
 fn of_versions(
     texts: &[&str],
-    size: Size,
+    given: Given<'_>,
     recording: &Recording,
     computed: impl FnOnce(&[Version<'_>], &Script<'_>, &[Finding]) -> Result<(), Stopped>,
 ) -> Result<Outcome, Outcome> {
@@ -694,7 +727,7 @@ fn of_versions(
     let mut names = Vec::new();
     for ((k, read), program) in trees.iter().zip(&programs) {
         let names = (texts.len() > 1).then_some(&mut names);
-        let version = version(texts[*k], read, program, size, names);
+        let version = version(given.with(texts[*k]), read, program, names);
         let version = version.map_err(|of| stop(of, Vec::new()))?;
         if texts.len() == 1 {
             match Script::of(&version.tree, &version.scoped, recording) {
@@ -776,11 +809,12 @@ fn read_as_far(text: &str) -> Result<Result<read::Tree<'_>, Finding>, &'static s
 fn checked<'a>(
     tree: read::Tree<'a>,
     modules: &'a module::Modules,
-    size: Size,
+    given: Given<'_>,
     are_many: bool,
 ) -> Result<(read::Tree<'a>, scope::Scoped, check::Checked), &'static str> {
-    let (tree, mut scoped) = resolved(tree, modules, size)?;
+    let (tree, mut scoped) = resolved(tree, modules, given.program.size)?;
     scoped.versions = are_many;
+    scoped.faces = given.faces.cloned().unwrap_or_default();
     let (scoped, checked) = check::check(&tree, modules, scoped);
     Ok((tree, scoped, checked))
 }
@@ -788,23 +822,23 @@ fn checked<'a>(
 /// A program resolved and checked, or the reason to stop. Where it is a version among others, `names`
 /// holds the names of the types of those before it, as values go from one to the next.
 fn version<'b>(
-    text: &'b str,
+    given: Given<'b>,
     read: &read::Tree<'b>,
     program: &'b module::Written,
-    size: Size,
     names: Option<&mut Vec<Rc<Names>>>,
 ) -> Result<Version<'b>, Stopped> {
+    let text = given.program.text;
     let written = program.tree(read);
     let are_many = names.is_some();
     let of_the_program = program.tree(read);
-    let (tree, mut scoped, mut found) = checked(of_the_program, &program.modules, size, are_many)?;
+    let (tree, mut scoped, mut found) = checked(of_the_program, &program.modules, given, are_many)?;
     let natives = module::natives_to_the_model(read);
     if found.unstated.is_none() && (found.misread.is_some() || !natives.is_empty()) {
         // It matters only where the model finds something else.
         let as_the_model = read.natives_written_out(&natives);
         let program = module::read(text, &as_the_model, None)?;
         let of_the_program = program.tree(&as_the_model).misread();
-        let (.., misread) = checked(of_the_program, &program.modules, size, are_many)?;
+        let (.., misread) = checked(of_the_program, &program.modules, given, are_many)?;
         let differs = misread.unstated.is_some() || misread.findings != found.findings;
         if differs || misread.typed != found.typed {
             let lines: HashSet<u32> = natives.iter().map(|&of| read.nodes()[of].line).collect();
@@ -949,7 +983,8 @@ fn value_beside(
     let program = module::read(&behind, &read, Some(module))?;
     let tree = program.tree(&read);
     let tree = tree.with_values_behind(forms);
-    let (tree, scoped) = resolved(tree, &program.modules, size)?;
+    let (tree, mut scoped) = resolved(tree, &program.modules, size)?;
+    scoped.faces = version.scoped.faces.clone();
     let (scoped, checked) = check::check(&tree, &program.modules, scoped);
     let node = tree.values()[0];
     // What has a finding, reads, acts or has state is no value of a script. That nothing fixes the type of a `Result`

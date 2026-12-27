@@ -2,21 +2,23 @@
 
 The part of the engine that reads the pictures, films, sounds and fonts of a program that plays, that plays its sound
 (`87-files`), and that opens its microphones, instruments for MIDI and cameras (`86-devices`). It is the only one that
-depends on the crates image, moxcms, rust_h264, symphonia and cpal ([ADR-0160](../../docs/decisions/ADR-0160.md)) and on
-midir and nokhwa ([ADR-0173](../../docs/decisions/ADR-0173.md)), and a workspace of its own with its own `Cargo.lock`, so
-the engine in the folder above builds and runs without a crate from outside.
+depends on the crates image, moxcms, rust_h264, symphonia and cpal ([ADR-0160](../../docs/decisions/ADR-0160.md)), on
+midir and nokhwa ([ADR-0173](../../docs/decisions/ADR-0173.md)), and on harfrust and skrifa
+([ADR-0179](../../docs/decisions/ADR-0179.md)), and a workspace of its own with its own `Cargo.lock`, so the engine in the
+folder above builds and runs without a crate from outside.
 
 What a program computes, the engine alone says. It asks this part for what stands in a file or comes from a device and
 gives it the voices and messages of each tick (`fugator::media`, `fugator::medium::Inside`), and nothing here changes a
 value, but which picture of a film stands until the next one is unpacked (FILE-06).
 
 ```
-Cargo.toml          the seven crates; no other one without a decision (ADR-0059 sentence 2)
+Cargo.toml          the nine crates; no other one without a decision (ADR-0059 sentence 2)
 src/lib.rs          Files: what the engine and the window are given, and what is done where a crate breaks off
 src/main.rs         the command fugator-media
 src/still.rs        a picture out of a file, upright (FILE-39)
 src/colours.rs      its colours as light with the primaries of sRGB (FILE-38), also those of a film
 src/pictures.rs     an Image, and Images with the neighbours of the picture that stands (FILE-37)
+src/font.rs         a Font, and Inter: which pictures stand for a text, and what they look like
 src/film.rs         a Video: threads that unpack ahead of the program, also backwards
 src/plan.rs         which picture of a film stands when
 src/container.rs    what MP4 and MOV say of what stands in them
@@ -31,6 +33,7 @@ src/microphone.rs   its microphones, and what else gives sound to it
 src/midi.rs         its instruments for MIDI, and what it plays on them
 src/camera.rs       its cameras: which way each delivers, and its pictures on the raster of the program
 src/held.rs         a device that stays on the thread that has opened it
+font/               Inter, which the engine brings along, its licence, and how the file was made
 tests/media/        what it reads, as the engine asks for it; tests/files/ holds small files, and says how
                     they were made
 ../deny.toml        the licences a crate may carry (ADR-0083)
@@ -58,7 +61,7 @@ It computes on the CPU, and it has no window: `--pictures` writes what the progr
 | `Image`, `Images` | PNG, JPEG and WebP | everything else, such as HEIC of a telephone, TIFF, GIF |
 | `Video` | MP4 and MOV with H.264 (4:2:0 and 4:2:2, 8 and 10 bits), MOV with HAP, HAP Alpha, HAP Q or HAP Q Alpha | HEVC, AV1, ProRes, DNxHD, HAP R, H.264 in 4:4:4 or with HDR (PQ, HLG), fragmented files, films put together from several parts by their list of edits |
 | `Sound`, and beside a film | WAV, FLAC, MP3, Ogg with Vorbis, AAC in MP4, M4A and ADTS; one or two channels | Opus, AC-3, ALAC, more than two channels |
-| `Font` | TrueType and OpenType, one font in each file, as far as to know that it is one | collections (`.ttc`), WOFF |
+| `Font` | TrueType and OpenType, one font in each file, with outlines as TrueType or PostScript have them | collections (`.ttc`), WOFF; pictures of points or with colours of their own, which count as none (LETTER-05) |
 
 What is not read counts as a file that no one can read, and `play` says why. A film whose sound is not read is
 shown without it, and `play` says so. Where a picture in the middle of a film or a stretch of a sound is broken,
@@ -80,6 +83,23 @@ the one before it stands or it is silent there, and `play` says that once.
   show, or at the time that the program read last. A folder of pictures that changes keeps the pictures that are the same.
 - **At the next start.** Of a picture, a film or a sound no copy is kept, as it is of a `File`: one that cannot be
   read when the program begins is not there (MEDIA-04).
+
+## Text
+
+A text without a `Font` stands in Inter 4.001 in its regular weight (LETTER-02), which has the letters of Latin, Greek and
+Cyrillic, but none of Hebrew, Arabic, or of the scripts of India and East Asia, and no emoji. A sign that neither the font
+of a text nor Inter has is an empty box (LETTER-04): Inter's own picture for that is a sheet full of small signs, and
+`font/make.py` puts the box in its place. That a box stands there, no one says; `play` says it only of a font that cannot
+be read.
+
+- What a font does with signs side by side holds, such as ligatures, kerning and the forms of Arabic letters, by its rules
+  for the script; those for one language, and features that one has to ask for, do not. A font whose shapes can vary, as
+  between thin and bold, stands in the one that it begins with.
+- Signs from two fonts do not join, and neither do those of two scripts.
+- Nothing is fitted to the texels (hinting): a small text looks as a large one that is far away.
+- A recording holds only that a `Font` was there. `run` takes the one that stands in its file now, and Inter where none does.
+
+## How long things stay
 
 An `Image` keeps its file and what it is on up to four rasters. Of a folder the pictures stay that the program shows
 and those beside them; half a second after no one reads them any more they go, but for those that the program read
@@ -157,7 +177,7 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
 
 ## What is checked
 
-`tests/files/README.md` says what the small files of the tests hold: pictures and tones that are known, so the
+`tests/files/README.md` says what the small files of the tests hold: pictures, tones and signs that are known, so the
 tests compare numbers. The mixer is tested at a device that is only computed, with ticks that come late or not at
 all and with a clock that runs faster or slower. Beyond that, films, pictures and sounds in all these formats were
 compared with what FFmpeg 6.1 gives: H.264 differs by at most 1 of 255 before the light is computed, HAP by at most

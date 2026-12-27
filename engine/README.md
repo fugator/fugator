@@ -299,9 +299,14 @@ at `:width`, orders the signs of each line from left to right (LETTER-25), and g
 rounded once from what is exact (LETTER-63). `draw-text`, `text` and `hud` draw such boxes like `draw`, each text in a
 plane of the world of its own, seen by the camera, and a probe that several signs of one text cover mixes once
 (LETTER-38). A `Layout` is a value like others: lists, records, cells and ports hold it, and it is the same as another
-where its bits are (STATE-06). How wide a sign is and what one sees of it only the font says (LETTER-19, LETTER-24), and
-the engine has no real one yet: it sets every text with that of the model, whose signs are filled boxes. A `Font` it
-reads as far as to say whether it is there and whether it is one (LETTER-03), and no text looks different with it.
+where its bits are (STATE-06). How wide a sign is, how it joins those beside it and what one sees of it only the font says
+(LETTER-19, LETTER-24). The engine asks it through `Typeface` (`src/typeface.rs`), and what reads one out of a file
+stands in [media/](media/README.md) with [ADR-0179](../docs/decisions/ADR-0179.md): the font of a `Font`, and Inter, which
+holds where a text names none, where its file is no font or not there yet, and for each sign that it does not have
+(LETTER-02 to LETTER-05). The command `fugator` of this folder has neither and sets every text with the font of the
+model, whose signs are filled boxes. The curves of a picture are drawn as lines, none farther from its curve than a
+sixteenth of a texel. A line that ends where it would be wider than `:width` is set again as far as it goes, as its last
+signs may join otherwise than with those behind them.
 
 **Animations.** `anim`, `anim-at` and `fit-anim` (`81-animation`) are curves over the time: a key is mixed from
 four like a vertex, and only how far a time lies between two keys comes from the whole numbers of the times,
@@ -731,6 +736,9 @@ src/compute/          one tick: a column for each expression, the instances of t
 src/kernel.rs         a kernel, and what a device has to do that computes one and may keep what comes of it
 src/draw/             drawing as computing with numbers: the camera, triangles, curves, tubes, the probes
                       they cover, how values mix there, and fit-curve
+src/typeface.rs       what a font says of a text: its measures, its pictures, and how they join
+src/lettering.rs      a text that is set; in lettering/ which font has a sign, the order of the signs of a line, and
+                      places that are rounded once
 src/shelf.rs          values that come one after another and all stay, such as the versions of a program
 src/reading.rs        which texels a `texel` or a `sample` reads, and how they are mixed
 src/arithmetic.rs     Int in 32 bits, wrapping, and the way from a Float to one
@@ -874,8 +882,8 @@ Beside them:
   `readbacks.rs` what a `readback` waits for.
 - `compute/vertex.rs` makes numbers of vertices, `compute/triangles.rs`, `compute/strokes.rs` and `compute/texts.rs`
   what `src/draw/` covers of them, and `compute/target.rs` holds the raster that is painted.
-- `src/lettering.rs` sets a text without knowing of anything else, with `src/lettering/order.rs` for the order of its
-  signs from left to right.
+- `src/lettering.rs` sets a text without knowing of anything else but its fonts, with `src/lettering/order.rs` for the
+  order of its signs from left to right; `src/draw/outline.rs` covers what the contours of a picture go around.
 - `compute/kernel.rs` builds kernels, with loops and lists in `compute/loops.rs`, what comes from outside in
   `compute/outside.rs`, the elements of a pool and their state in `compute/pooled.rs` and what all texels share
   in `compute/same.rs`, and what orders records and enums in `compute/ordered.rs`; `compute/held.rs` says what a

@@ -196,7 +196,8 @@ impl<'t> Walk<'t, '_, '_> {
             // What computes on the device would stand still behind the CPU.
             None if self.turn.by.is_a_device() => return Err(NO_KERNEL),
             None => {
-                self.asks_for_the_font(at.1);
+                // The font is loaded, too, where no text is set yet (LETTER-03).
+                _ = self.fonts_of(at.1);
                 if self.draws_in_no_way(instance, drawing, active) {
                     return Ok(false);
                 }
@@ -273,7 +274,8 @@ impl<'t> Walk<'t, '_, '_> {
                         _ => unreachable!("the checker gives it the type Float"),
                     }
                 });
-                let text = self.set(instance, &drawing.lettering(), lane)?;
+                let fonts = self.fonts_of(at.1);
+                let text = self.set(instance, &drawing.lettering(), &fonts, lane)?;
                 Scene::Texts(Texts::of_one(Rc::new(text), opacity.unwrap_or(1.0)))
             }
             Draws::Mesh => {
@@ -306,8 +308,8 @@ impl<'t> Walk<'t, '_, '_> {
         Ok(current)
     }
 
-    /// Draws boxes that need no slot onto a target.
-    pub(super) fn paints_boxes(
+    /// Draws texts that need no slot onto a target.
+    pub(super) fn paints_texts(
         &mut self,
         texts: Texts,
         target: Target,
@@ -455,6 +457,9 @@ impl<'t> Walk<'t, '_, '_> {
     /// Lets the next shapes cover the band.
     fn shapes_cover(&mut self, current: &mut Current) -> Result<(), &'static str> {
         if current.painting.is_none() {
+            if let Scene::Texts(of) = &mut current.scene {
+                of.is_seen_by(&current.rays);
+            }
             self.hold(current, current.scene.makes(Says::Fragment))?;
             current.lasting = current.elements;
             current.shapes = match &mut current.scene {

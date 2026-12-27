@@ -25,6 +25,7 @@ use crate::play::{
 };
 use crate::project::Project;
 use crate::shown::{readable_value, shortened_value, tame};
+use crate::typeface::{Face, Faces};
 use crate::unfinished::{Lacking, Unfinished, unfinished};
 use crate::zone::follows::{self, Follows};
 use crate::{Effect, Finding, Outcome, Place, Program, Recording, Size, Tick, Value, run_each};
@@ -175,6 +176,12 @@ pub fn rehearse(
     let mut ticks = Vec::new();
     let mut failed = None;
     let mut screen = Screen::default();
+    let mut disk = Disk::of(project, rehearsal.size, false);
+    let missing = missing_files(project, rehearsal.size, &mut disk);
+    let faces = Faces {
+        brought: project.font(),
+        read: disk.faces().clone(),
+    };
     let begun = Instant::now();
     let is_over = || {
         rehearsal
@@ -191,7 +198,7 @@ pub fn rehearse(
             false => ControlFlow::Continue(()),
         }
     };
-    let outcome = run_each(&program, &recording, device, &mut each);
+    let outcome = run_each(&program, &faces, &recording, device, &mut each);
     if let Some(problem) = failed {
         return Err(problem);
     }
@@ -208,8 +215,6 @@ pub fn rehearse(
             at,
         } => (findings, Some(Reason::of(project, &reason, at.as_ref()))),
     };
-    let mut disk = Disk::of(project, rehearsal.size, false);
-    let missing = missing_files(project, rehearsal.size, &mut disk);
     let (unfinished, unlisted) = match unfinished(&program) {
         Ok(found) => (found.into_iter().map(|of| gap(project, of)).collect(), None),
         Err(reason) => (Vec::new(), stops.is_none().then_some(reason)),
@@ -698,6 +703,10 @@ impl Stage<'_, '_, '_, '_> {
 impl Host for Stage<'_, '_, '_, '_> {
     fn mode(&self) -> Mode {
         self.project.mode()
+    }
+
+    fn font(&self) -> Option<Face> {
+        self.project.font()
     }
 
     fn begins(&mut self, findings: &[Finding]) {

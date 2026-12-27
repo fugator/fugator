@@ -3,7 +3,8 @@
 
 use crate::port::Post;
 use crate::read::apart;
-use crate::{Program, Value, compute, module, passed, read_as_far, version};
+use crate::typeface::Faces;
+use crate::{Given, Program, Value, compute, module, passed, read_as_far, version};
 
 /// The Controls and the triggers of a program, each in the order of the text.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -25,14 +26,18 @@ pub struct Control {
 }
 
 impl Movable {
-    /// What this program has; none where it has an error or the engine stops at it before the first tick.
-    pub fn of(program: &Program<'_>) -> Option<Movable> {
+    /// What this program has with these fonts; none where it has an error or the engine stops at it before the first tick.
+    pub fn of(program: &Program<'_>, faces: &Faces) -> Option<Movable> {
+        let given = Given {
+            program: *program,
+            faces: Some(faces),
+        };
         let text = program.text;
         let read = read_as_far(text).ok()?.ok()?;
         let pairs = apart::Names::of(&read);
         let read = read.with_pairs_apart(&pairs);
         let written = module::read(text, &read, None).ok()?;
-        let version = version(text, &read, &written, program.size, None).ok()?;
+        let version = version(given, &read, &written, None).ok()?;
         passed(
             std::slice::from_ref(&version),
             version.checked.findings.clone(),

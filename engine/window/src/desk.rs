@@ -3,7 +3,7 @@
 //! what was told, and gives what was asked for.
 
 use std::collections::VecDeque;
-use std::panic::catch_unwind;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
 use egui::{
@@ -16,6 +16,7 @@ use fugator::picture::Picture;
 use fugator::project::Project;
 use fugator::shown::shown_value;
 use fugator::touch::Place;
+use fugator::typeface::Faces;
 use fugator::{Program, Size, Value};
 
 use crate::areas::{Area, Areas};
@@ -348,9 +349,10 @@ impl Desk {
     /// is still there (SRC-16, ZS-26), and what is half typed stays, too.
     fn has(&mut self, project: &Project) {
         let (text, size) = (project.text(), self.size);
+        let faces = Faces::from(project.font());
         // What breaks down in here breaks down in the performance, too, which says so.
-        let movable = catch_unwind(|| Movable::of(&Program { text, size }));
-        let movable = movable.ok().flatten().unwrap_or_default();
+        let movable = AssertUnwindSafe(|| Movable::of(&Program { text, size }, &faces));
+        let movable = catch_unwind(movable).ok().flatten().unwrap_or_default();
         let mut before = std::mem::take(&mut self.faders);
         let faders = movable.controls.into_iter().map(|control| {
             let stood = before.iter().position(|of| of.control.name == control.name);

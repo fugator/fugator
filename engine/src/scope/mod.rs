@@ -114,6 +114,7 @@ use crate::reading::{Edge, Filter};
 use crate::stateful::Stateful;
 use crate::text::{Part, Text};
 use crate::time::{Moment, Timed};
+use crate::typeface::Faces;
 use crate::{Finding, Size};
 use definitions::{Definitions, Meaning};
 use effect::Effects;
@@ -892,6 +893,8 @@ pub(crate) struct Scoped {
     zone_reads: ZoneReads,
     /// The calls that name a `Font`, each with the number of that among the devices, where it is one (LETTER-06).
     pub(crate) fonts: HashMap<usize, Option<usize>>,
+    /// The fonts that whoever runs the program has.
+    pub(crate) faces: Faces,
     /// The size of the device `main` writes to (RASTER-16).
     pub(crate) size: Size,
     /// What each `generate` computes with, behind the names that stand for it.
@@ -1794,6 +1797,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 equalities: Vec::new(),
                 binds_values: false,
                 versions: false,
+                faces: Faces::default(),
                 sequences: Sequences::default(),
             },
             frames: Vec::new(),

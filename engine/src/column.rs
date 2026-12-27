@@ -1034,7 +1034,7 @@ impl Data {
             }
             Data::Raster(v) => v.iter().map(|raster| 1 + raster.texels().len()).collect(),
             Data::Audio(v) => v.iter().map(|voices| 1 + voices.len()).collect(),
-            Data::Layout(v) => v.iter().map(|text| 1 + text.signs.len()).collect(),
+            Data::Layout(v) => v.iter().map(|text| text.elements()).collect(),
             Data::ToWrite(v) => {
                 let size = |(name, content): &(String, Value)| {
                     let texels = match content {

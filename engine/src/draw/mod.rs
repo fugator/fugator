@@ -11,6 +11,7 @@ mod curve;
 mod edge;
 mod fit;
 mod letters;
+mod outline;
 mod paint;
 mod stroke;
 mod triangle;
@@ -21,7 +22,8 @@ mod view;
 use crate::library::Vector;
 use edge::Edge;
 use edge::Polygon;
-pub(crate) use edge::exact_sum;
+pub(crate) use edge::sign;
+use outline::Region;
 use tube::Tube;
 
 pub(crate) use angle::double_tangent;
@@ -29,19 +31,21 @@ pub(crate) use curve::{
     Cuts, Point, grown, is_finite, length, measured, mixed, normal, pieces, share, weights,
 };
 pub(crate) use fit::{Piece, fit, handles};
-pub(crate) use letters::Letters;
+pub(crate) use letters::{Letters, Seen};
 pub(crate) use paint::{Band, Blend, Hit, MANY, ONE, Shape, least, mean};
 pub(crate) use stroke::{Passed, Stroke};
 pub(crate) use triangle::Triangle;
 pub(crate) use vector::{V3, plus, times};
 pub(crate) use view::{Camera, FAR, MIDDLE, NEAR, PROBES, Rays, View};
 
-/// For how many of the elements of a tick a point of a stroke, a straight piece of one, a triangle and the box of a
-/// sign count: for one in every sixteen bytes that they take.
+/// For how many of the elements of a tick a point of a stroke, a straight piece of one, a triangle, the box of a sign,
+/// a picture of a font and a corner of it count: for one in every sixteen bytes that they take.
 pub(crate) const POINT: usize = elements_in::<Point>();
 pub(crate) const PIECE: usize = elements_in::<Tube>();
 pub(crate) const TRIANGLE: usize = elements_in::<Triangle>() + 3 * elements_in::<Edge>();
 pub(crate) const BOX: usize = elements_in::<Polygon>() + 4 * elements_in::<Edge>();
+pub(crate) const OUTLINE: usize = elements_in::<Region>();
+pub(crate) const CORNER: usize = elements_in::<outline::Piece>();
 
 const fn elements_in<T>() -> usize {
     size_of::<T>().div_ceil(16)

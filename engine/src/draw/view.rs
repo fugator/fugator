@@ -2,6 +2,7 @@
 //! space of the target, and the rays from the eye through its probes.
 
 use super::angle::double_tangent;
+use super::outline::Along;
 use super::vector::{self, V3};
 
 /// The columns, or the rows, of the probes of a texel, and with them its middle (DRAW-40).
@@ -160,6 +161,24 @@ impl Rays {
 
     pub(crate) fn aspect(&self) -> f32 {
         self.aspect
+    }
+
+    /// How many texels of the target one unit is wide that lies in a plane from one of these points to the other, where it
+    /// is seen as widest between these corners.
+    pub(crate) fn texels(&self, [zero, one]: [V3; 2], corners: &[V3]) -> f64 {
+        let depths = corners.iter().map(|&corner| self.view.depth(corner));
+        let near = depths.fold(f32::INFINITY, f32::min).max(self.view.near);
+        let unit = vector::length(vector::minus(one, zero));
+        f64::from(unit) * self.height as f64 / f64::from(near * self.view.k)
+    }
+
+    /// The columns of the probes, and the rows of them: of each texel those of its field, or its middle.
+    pub(super) fn across(&self, is_middle: bool) -> Along<'_, (f32, V3)> {
+        Along::new(&self.across, |of| of.0, is_middle)
+    }
+
+    pub(super) fn down(&self, is_middle: bool) -> Along<'_, (f32, V3)> {
+        Along::new(&self.down, |of| of.0, is_middle)
     }
 
     /// Where a probe of a texel, given by its column and row, lies.
