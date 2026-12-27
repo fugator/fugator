@@ -70,6 +70,7 @@ impl Walk<'_, '_> {
     /// `(layout s :font f :size x …)` (LETTER-08).
     pub(super) fn layout_form(&mut self, node: usize, children: &[usize], context: Context) {
         let given = &children[1..];
+        self.holes_for_a_font(given);
         let parts = self
             .tree
             .options_apart(given)
@@ -124,8 +125,21 @@ impl Walk<'_, '_> {
 
     /// What stands in a call but for what stands behind `:font`, which is no expression there either.
     pub(super) fn without_the_font(&self, given: &[usize]) -> Vec<usize> {
-        let is_behind_it = |k: usize| k > 0 && self.leaf(given[k - 1]) == Some(FONT);
-        let there = (0..given.len()).filter(|&k| !is_behind_it(k));
+        let there = (0..given.len()).filter(|&k| !self.is_a_font(given, k));
         there.map(|k| given[k]).collect()
+    }
+
+    /// Whether what a call holds at this place names its font.
+    fn is_a_font(&self, given: &[usize], at: usize) -> bool {
+        at > 0 && self.leaf(given[at - 1]) == Some(FONT)
+    }
+
+    /// The holes that stand where a call names its font: something is missing there too (HOLE-02), though no value.
+    pub(super) fn holes_for_a_font(&mut self, given: &[usize]) {
+        for at in 0..given.len() {
+            if self.is_a_font(given, at) && self.is_a_hole(given[at]) {
+                self.out.blanks.insert(given[at]);
+            }
+        }
     }
 }
