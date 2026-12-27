@@ -167,7 +167,7 @@ def failing(facts):
     found = {n.path: (n, f'{n.items[0].text} in Zeile {n.line}') for n in facts.notes.get('forms', [])
              if n.items[0].text == 'raise' or n.items[0].text.endswith('!')}
     heads = {u.path[:-1]: u for u in facts.notes.get('called', []) + mixes(facts)}
-    calls = [n for n in [call for call, head in facts.notes.get('calls', [])] + facts.notes.get('forms', []) if n.items[0].text not in KERN_FORMS]
+    calls = [n for n in [call for call, head in facts.notes.get('calls', [])] + facts.notes.get('forms', []) if n.path in heads or n.items[0].text not in KERN_FORMS]
     more = bool(found)
     while more:
         more = False
@@ -250,17 +250,21 @@ def size_shown(node, facts, given=None, seen=(), fields=(), whole=False):
             return one_of(found, lambda: shown(place_in(node.path, given))) if found else more(rasters[0])
     if node.path in own:
         return shown(place_in(node.path, given))
+    kept = image_kept(node, facts) if head == 'port' and not whole else None
+    if kept is not None and (':init' not in behind or may_agree(more(behind[':init']), kept)):
+        return kept
     sent = head == 'port' and text_of(args[0]) in written_islands(facts.top)      # an island may send another size, a device or a texture keeps its own
-    stands = node.path not in reading or not whole and not sent and not (
-        head == 'port' and ':init' in behind and begins_in_another(node, more(behind[':init']), facts))
-    return shown(node.open if stands else (node.open,), *map(value, node.items)) if isinstance(node, Seq) else shown(text_of(node))
+    stands = node.path not in reading or not whole and not sent and kept is None
+    return shown(node.open if stands else (node.open,), *map(value, node.items)) if isinstance(node, Seq) else shown(
+        str(number_of(node)) if is_number(node) else text_of(node))
 
 
-def begins_in_another(read, size, facts):
-    """Does this read of the picture of a device begin with one of another size, as its :init shows, than the device gives (no_image in 86-devices)?"""
-    first = output_of(island_heads(facts.top), text_of(read.items[1]), text_of(read.items[2])).get(':init')
-    own = [(text_of(n),) for n in first.items[1:]]        # none where the declaration does not say it
-    return own != [] and not may_agree(size, ('(', ('pixels',), *own))
+def image_kept(read, facts):
+    """The size of the picture this read of a device gives, as its declaration says it (no_image in 86-devices), as size_shown
+    gives one; None where it says none."""
+    first = output_of(island_heads(facts.top), *map(text_of, read.items[1:3])).get(':init')
+    own = [(text_of(n),) for n in first.items[1:]] if isinstance(first, Seq) and text_of(first.items[0]) == 'Bild{leer}' else []
+    return ('(', ('pixels',), *own) if own else None
 
 
 def binding_at(node, facts):

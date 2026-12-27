@@ -1247,15 +1247,11 @@ def either_number(types, t):
 
 
 def floats_there(types, t):
-    """For the run: the literals that are a Float where a number in these types is too big for an Int, which only a Float
-    makes right, and those that have one type with it (TYPE-39)."""
-    start, there, found = len(t.trail), open_numbers(types), []
+    """A number in these types that is too big for an Int is a Float: only that makes the program right (TYPE-39)."""
+    there = open_numbers(types)
     for node, v in t.literals:
         if resolved(v) in there and not INT_MIN <= integer(node.text) <= INT_MAX:
             unify(v, FLOAT, t.trail)
-    findings_now(t, lambda: found.extend(node.path for node, v in t.literals if resolved(v) == FLOAT))
-    undo(t.trail, start)
-    t.facts.notes['floats-there'] = found
 
 
 def on_both_sides(types, t):
@@ -2499,10 +2495,9 @@ DEFINE.append(define_defops)
 @functools.lru_cache(maxsize=32)
 def types_in(trees):
     """For the run: the type of each expression, by its place, as show_type writes it; a number that a hole leaves open is
-    an Int or a Float there (TYPE-39)."""
+    an Int there (TYPE-39)."""
     t = typing(facts_of(trees))
-    return ({path: show_type(typ) for path, typ in t.types.items()} | {node.path: 'Int' for node, v in t.literals if resolved(v) == ANY}
-            | dict.fromkeys(t.facts.notes.get('floats-there', ()), 'Float'))
+    return {path: show_type(typ) for path, typ in t.types.items()} | {node.path: 'Int' for node, v in t.literals if resolved(v) == ANY}
 
 
 TYPED.append(types_in)

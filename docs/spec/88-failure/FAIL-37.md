@@ -872,6 +872,29 @@ Das Bild eines Geräts behält seine Größe ([[DEVICE-35]]). Beginnt ein `port`
   (size-of spur))
 ```
 
+Seine Größe steht in seiner Deklaration, also zeigt der Text sie, auch neben einem Raster derselben Größe:
+
+```fuga clean value=2x1
+(Camera k :size [2 1])
+(let [b (port k image :init (generate (size-of (port k image)) (fn [p] (rgb 0.0 0.0 0.0))))
+      spur (lerp (prev spur b) b 0.5)]
+  (size-of spur))
+```
+
+```fuga clean value=2x1
+(Camera k :size [2 1])
+(let [b (port k image)
+      spur (lerp (prev spur b) (generate (pixels 02 1) (fn [p] (rgb 0.0 0.0 0.0))) 0.5)]
+  (size-of spur))
+```
+
+Ein Gerät ohne Bild hat keine:
+
+```fuga clean value=2x1[0.0;0.0]
+(Control k)
+(+ (port show k :init (fill (pixels 2 1) 0.0)) (fill (pixels 2 1) 0.0))
+```
+
 Lässt ein Loch die eine oder die andere Größe offen, gibt es keinen Hinweis ([[FIND-17]]):
 
 ```fuga clean unfinished=2
@@ -906,6 +929,24 @@ Was eine Methode tut, zählt wie der Körper eines `defop`, auch wo die Biblioth
 (let [s (smooth (count [1]) 0.1)] (prev s 0))
 ```
 
+```fuga finding=W-HINWEIS-30@3 effects=1->p value=()
+(defenum S (A) (B))
+(instance Lerp Int (lerp [a b t] (first! [a])))
+(send (xfade (A) :time 0.1 ((A) 1) ((B) 2)) -> p)
+```
+
+Ein `smooth` hält, was es mischt ([[STATE-24]]); scheitert das Mischen, bekommt sein Zustand keinen neuen Wert:
+
+```fuga finding=W-HINWEIS-30@2 value=1
+(instance Lerp Int (lerp [a b t] (first! [a])))
+(smooth (count [1]) 0.1)
+```
+
+```fuga clean value=1
+(instance Lerp Int (lerp [a b t] (first! [a])))
+(lerp 1 2 0.5)
+```
+
 ## Modell
 
 ```python
@@ -915,6 +956,8 @@ def fails_unseen(facts):
     places += [(n, f'{n.items[0].text} über zwei Raster, deren Größen der Text nicht zeigt', True) for n in loose_sizes(facts)]
     for node, what, outward in places:
         kept = kept_after(node.path, facts, resting=True, outward=outward, into=False)
+        if any(node.path == n.path for n, _ in facts.notes.get('state-calls', [])):      # it fails in its own work, where a smooth mixes
+            kept = [k for k in cells_kept(facts) if k.path == node.path] + kept
         if kept:
             yield Finding('W-HINWEIS-30', node.line, f'hier kann etwas scheitern ({what}); dann bleibt ohne neuen Wert: {", ".join(dict.fromkeys(k.name for k in kept))}')
 ```

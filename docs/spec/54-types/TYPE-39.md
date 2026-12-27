@@ -86,9 +86,23 @@ Die Grenzen selbst sind noch ein `Int`:
   n)
 ```
 
-Ein Befund ist, was mit beiden Typen falsch ist ([[FIND-02]]). Hier ist mit jedem etwas anderes falsch: Ein `Int` ist zu groß, und ein `Float` ist kein Schlüssel ([[DATA-08]]). Darum steht dort keiner:
+Auch eine Zelle hat den Typ ihres Startwerts ([[PREV-07]]), und was der `prev` in sie schreibt, hat ihn auch:
 
-```fuga clean unfinished=2
+```fuga clean value=3000000000.0,8.0,8.0 unfinished=1
+(let [a 3000000000 b 7 h (+ a _)] (+ 1 (prev b a)))
+```
+
+Kommt die große Zahl erst mit einem Swap dazu, ändert sich damit der Typ der Zelle ([[SWAP-11]]):
+
+```fuga clean open=shapes unfinished=1,3 ticks=4
+(let [a 1 b (+ (prev b a) 1) h (+ a _)] b)
+;; === swap 3
+(let [a 1 b (+ (prev b a) 1) h (+ a _) k (+ a 3000000000)] b)
+```
+
+Weil eine solche Zahl als `Int` ein Fehler wäre, ist sie ein `Float`, was im Loch auch steht. Was mit dem `Float` falsch ist, ist also bei jedem Ausdruck im Loch falsch und ein Befund ([[TYPE-35]]); hier ist ein `Float` kein Schlüssel ([[DATA-08]]):
+
+```fuga finding=E-TYP-02@3 unfinished=2
 (let [n 3000000000
       a (+ n _)]
   {n 1})
