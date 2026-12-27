@@ -81,13 +81,29 @@ below_the_last 4294967293: true
 below_the_last 4294967294: false
 below_the_last 4294967295: false
 kind -1: 8
+counted -1: [-1]
+scaled -1: [11, 13, 12]
 kind 0: 5
+counted 0: []
+scaled 0: [12, 12, 12]
 kind 1: 6
+counted 1: [0]
+scaled 1: [13, 11, 12]
 kind 2: 6
+counted 2: [0, 1]
+scaled 2: [14, 10, 12]
 kind 3: 9
+counted 3: [0, 1, 2]
+scaled 3: [15, 9, 12]
 kind 9: 9
+counted 9: [0, 1, 2, 3, 4, 5, 6, 7, 8]
+scaled 9: [21, 3, 12]
 kind 10: 7
+counted 10: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+scaled 10: [22, 2, 12]
 kind 11: 7
+counted 11: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+scaled 11: [23, 1, 12]
 known false: 0
 known true: 3
 from_a_place: Pair { left: 7, right: 2 }

@@ -55,6 +55,10 @@ mod tests {
         }
         for n in [-1, 0, 1, 2, 3, 9, 10, 11] {
             say(&mut all, &format!("kind {n}"), || kind(n));
+            say(&mut all, &format!("counted {n}"), || {
+                counted(n).collect::<Vec<_>>()
+            });
+            say(&mut all, &format!("scaled {n}"), || scaled(n));
         }
         for on in BOTH {
             say(&mut all, &format!("known {on}"), || known(Some(3), on));

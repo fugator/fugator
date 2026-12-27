@@ -6,8 +6,8 @@ Would anything notice if the engine were wrong in one place? `run.py` builds sin
 [cargo-mutants](https://mutants.rs), in the version `run.py` names: a `+` becomes a `-`, a condition is turned
 around, a function gives a fixed value back. It is a tool like Cargo itself, not a crate of the engine.
 
-`.github/workflows/engine-mutation-nightly.yml` runs it every night on `main`, in eight parts, and keeps one issue of
-what is left, "engine mutation: n faults nobody notices on main at ...". No pull request waits for it.
+`.github/workflows/engine-mutation-nightly.yml` runs it every night on `main`, in sixteen parts, eight at a time, and
+keeps one issue of what is left, "engine mutation: n faults nobody notices on main at ...". No pull request waits for it.
 
 ## All faults in one engine
 
@@ -18,8 +18,10 @@ them all into one copy of the engine, each behind a switch that is off
 - `switch/` writes them: where the code says `a < b`, the copy asks whether fault 17 is on, which makes it `a <= b`,
   or fault 18, or none. The question is a function of a module that the copy gets, `switch/src/fault.rs`. Where a row
   of operators binds anew with the fault, such as `a || b || c` with `&&` for the second, the whole row stands there
-  once more as the fault makes it. Reading Rust takes two crates from outside, `syn` and `proc-macro2`; the engine
-  itself gets neither.
+  once more as the fault makes it. A `const` cannot ask: the copy gets a second `const` beside it for each fault, and
+  the places that use it ask, if it is seen in its own file only. What a function gives back as an `impl Iterator` is
+  wrapped, so that the iterator of the code and the one of each fault have one type. Reading Rust takes two crates from
+  outside, `syn` and `proc-macro2`; the engine itself gets neither.
 - `hunt/` runs the programs of the comparison in the copy: each once without a fault, which also shows the faults it
   reaches, and then with each of these that nothing has noticed so far. It turns a fault on in one of its own
   threads: in one that the engine starts there itself, as for a large raster, the fault stays off. In the tests it is
@@ -27,9 +29,10 @@ them all into one copy of the engine, each behind a switch that is off
 - `together.py` builds the copy, starts both, and runs the tests of the engine in the same way: each test only with
   the faults that it reaches.
 
-What has no such form is built alone, by cargo-mutants, as every fault was before: a fault in a `const` or in a
-function that gives back an `impl Trait`, what the compiler refuses only because of the switch, and what ended the
-process of the hunt. With `--alone` the run does that for every fault it is asked for, and should say the same.
+What has no such form is built alone, by cargo-mutants, as every fault was before: a fault in a `const fn` or in a
+`const` that other files use, in a function that gives back another `impl Trait`, what the compiler refuses only
+because of the switch, and what ended the process of the hunt. These are few, about one in ninety, and take a good
+part of the time all the same. With `--alone` the run does that for every fault it is asked for, and should say the same.
 
 ## What counts as noticed
 

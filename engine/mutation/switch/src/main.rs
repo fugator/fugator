@@ -16,9 +16,10 @@ mod code;
 mod fault;
 mod row;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write;
 use std::fs;
+use std::path::Path;
 
 use code::{Fault, Kind};
 use syn::spanned::Spanned;
@@ -38,10 +39,17 @@ fn main() {
         let (file, fault) = fault_of(line).unwrap_or_else(|| panic!("no fault: {line:?}"));
         files.entry(file).or_default().push(fault);
     }
+    let mut named = BTreeMap::new();
+    names_below(Path::new(from), Path::new(from), &mut named);
     let mut list = String::new();
     let mut left: BTreeSet<u32> = BTreeSet::new();
     for (file, faults) in &files {
-        let switched = code::switched(&read(&format!("{from}/{file}")), faults, root)
+        let elsewhere = |name: &str, private: bool| {
+            let others = named.iter().filter(|(other, _)| *other != file);
+            let mut others = others.filter(|(other, _)| !private || is_below(other, file));
+            others.any(|(_, names)| names.contains_key(name))
+        };
+        let switched = code::switched(&read(&format!("{from}/{file}")), faults, root, &elsewhere)
             .unwrap_or_else(|e| panic!("{file}: {e}"));
         write(&format!("{to}/{file}"), &switched.text);
         left.extend(faults.iter().map(|fault| fault.number));
@@ -76,6 +84,39 @@ fn main() {
     for number in left {
         println!("alone {number}");
     }
+}
+
+/// The names in every file of Rust below a folder, by its path from the first one.
+fn names_below(first: &Path, folder: &Path, named: &mut BTreeMap<String, HashMap<String, usize>>) {
+    let entries = fs::read_dir(folder).unwrap_or_else(|e| panic!("{}: {e}", folder.display()));
+    for path in entries.map(|entry| entry.expect("an entry of the folder").path()) {
+        if path.is_dir() {
+            if !path.ends_with("target") {
+                names_below(first, &path, named);
+            }
+        } else if path.extension().is_some_and(|end| end == "rs") {
+            let text =
+                fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let name = path.strip_prefix(first).expect("below the first");
+            let names = named
+                .entry(name.to_string_lossy().replace('\\', "/"))
+                .or_default();
+            let tokens = text
+                .parse()
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            code::names(tokens, names);
+        }
+    }
+}
+
+/// Whether the module of `other` stands in that of `file`, and so sees what is private there.
+fn is_below(other: &str, file: &str) -> bool {
+    let (folder, name) = file.rsplit_once('/').unwrap_or(("", file));
+    let folder = match name {
+        "lib.rs" | "main.rs" | "mod.rs" => folder.to_string(),
+        _ => file.trim_end_matches(".rs").to_string(),
+    };
+    other.starts_with(&format!("{folder}/"))
 }
 
 /// A crate may name itself already, perhaps only for its tests, and a second time is an error. Blanks stand there

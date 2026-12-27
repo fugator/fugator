@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
-use proc_macro2::{LineColumn, Span};
+use proc_macro2::{LineColumn, Span, TokenStream, TokenTree};
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{BinOp, Expr};
@@ -48,8 +48,14 @@ pub struct Switched {
     pub never: Vec<u32>,
 }
 
-/// Writes the faults into the text of a file.
-pub fn switched(text: &str, faults: &[Fault], root: &str) -> syn::Result<Switched> {
+/// Writes the faults into the text of a file. `elsewhere` says of a `const` of it, with whether it is private, if
+/// another file may ask for it.
+pub fn switched(
+    text: &str,
+    faults: &[Fault],
+    root: &str,
+    elsewhere: &dyn Fn(&str, bool) -> bool,
+) -> syn::Result<Switched> {
     let file = syn::parse_file(text)?;
     let mut at: HashMap<(&str, usize, usize), Vec<&Fault>> = HashMap::new();
     for fault in faults {
@@ -65,13 +71,33 @@ pub fn switched(text: &str, faults: &[Fault], root: &str) -> syn::Result<Switche
         lines,
         at,
         on: format!("{root}::__fault::on"),
+        either: format!("{root}::__fault::Either"),
         changes: Vec::new(),
         never: Vec::new(),
         seen: HashSet::new(),
         apart: HashSet::new(),
         anew: HashMap::new(),
+        constants: HashMap::new(),
     };
+    let mut named = HashMap::new();
+    names(text.parse()?, &mut named);
+    let mut constants = Constants::default();
+    constants.visit_file(&file);
+    for constant in &constants.0 {
+        let name = constant.ident.to_string();
+        let private = matches!(constant.vis, syn::Visibility::Inherited);
+        let alike = constants.0.iter().filter(|c| c.ident == constant.ident);
+        if alike.count() == 1 && !elsewhere(&name, private) {
+            walk.constant(constant, named[&name]);
+        }
+    }
     walk.visit_file(&file);
+    // Where the compiler computes, or a macro does what this program does not see, stands the constant as it is: then
+    // a switch at the other places would do less than the fault.
+    let missed = walk.constants.into_values().filter(|c| c.places > 0);
+    let missed: HashSet<u32> = missed.flat_map(|c| c.faults).collect();
+    walk.changes
+        .retain(|change| !change.faults.iter().any(|n| missed.contains(n)));
     let writer = Writer {
         text,
         changes: &walk.changes,
@@ -114,6 +140,8 @@ struct Walk<'a> {
     at: HashMap<(&'a str, usize, usize), Vec<&'a Fault>>,
     /// The path of the function that asks for a fault.
     on: String,
+    /// The path of the type of two iterators.
+    either: String,
     /// In the order of the walk, so an outer one before those in it.
     changes: Vec<Change>,
     /// As in `Switched`.
@@ -124,6 +152,15 @@ struct Walk<'a> {
     apart: HashSet<u32>,
     /// The faults for which all that an operator joins is written anew, and how.
     anew: HashMap<usize, Vec<(&'a Fault, String)>>,
+    /// By the name.
+    constants: HashMap<String, Constant>,
+}
+
+/// A `const` with faults. The compiler computes it, so no switch stands in it, but one can stand where it is used.
+struct Constant {
+    faults: Vec<u32>,
+    /// The places where its name stands and that the walk has not come to.
+    places: usize,
 }
 
 impl<'a> Walk<'a> {
@@ -221,13 +258,54 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// Each fault in a `const` makes one of its own beside it, for the places that `visit_expr_path` finds.
+    fn constant(&mut self, constant: &syn::ItemConst, named: usize) {
+        let mut operators = Operators::default();
+        operators.visit_expr(&constant.expr);
+        let (start, end) = self.bytes(constant.expr.span());
+        let (name, given) = (&constant.ident, self.flat(constant.ty.span()));
+        let mut parts = Vec::new();
+        let mut faults = Vec::new();
+        for (genre, operator) in operators.0 {
+            let (from, to) = self.bytes(operator);
+            for fault in self.faults(genre, operator) {
+                let instead = if genre == "UnaryOperator" {
+                    ""
+                } else {
+                    &fault.instead
+                };
+                let (before, after) = (&self.text[start..from], &self.text[to..end]);
+                let new = format!("{before}{instead}{after}");
+                if syn::parse_str::<Expr>(&new).is_err() {
+                    continue;
+                }
+                let number = fault.number;
+                parts.push(text(format!(" const {name}__{number}: {given} = ")));
+                parts.push(Part::Instead(number, new));
+                parts.push(text(";"));
+                faults.push(fault);
+            }
+        }
+        if faults.is_empty() || !constant.attrs.iter().all(|a| a.path().is_ident("doc")) {
+            return;
+        }
+        let (_, end) = self.bytes(constant.span());
+        self.change((end, end), &faults, parts);
+        let constant = Constant {
+            faults: numbers(&faults),
+            places: named - 1,
+        };
+        self.constants.insert(name.to_string(), constant);
+    }
+
     /// A function that gives something else back before its first statement.
     fn body(&mut self, signature: &syn::Signature, block: &syn::Block) {
         let Some(first) = block.stmts.first() else {
             return;
         };
-        // Two values cannot both be the one type that `impl …` stands for.
-        if self.flat(signature.output.span()).contains("impl ") {
+        // Two values cannot both be the one type that `impl …` stands for, but the two of `Either` can.
+        let either = gives_an_iterator(&signature.output);
+        if !either && self.flat(signature.output.span()).contains("impl ") {
             return;
         }
         // The fault begins at the first statement, or before it, at a comment or an attribute of it.
@@ -247,6 +325,9 @@ impl<'a> Walk<'a> {
             return;
         }
         faults.sort_by_key(|fault| fault.number);
+        if either {
+            return self.iterator(block, &faults);
+        }
         let mut parts = Vec::new();
         for fault in &faults {
             parts.push(text(format!(" if {}({}) {{ ", self.on, fault.number)));
@@ -259,10 +340,122 @@ impl<'a> Walk<'a> {
         let start = self.byte(open);
         self.change((start, start), &faults, parts);
     }
+
+    /// The same for one that gives `impl Iterator`: each value goes into an `Either` of its own, the first into
+    /// `This`, the second into `That(This)` and so on, and what the function gives itself into the last `That`.
+    fn iterator(&mut self, block: &syn::Block, faults: &[&Fault]) {
+        let either = &self.either;
+        let that = |times: usize| format!("{either}::That(").repeat(times);
+        let mut parts = Vec::new();
+        for (k, fault) in faults.iter().enumerate() {
+            let before = format!(" if {}({}) {{ return ", self.on, fault.number);
+            parts.push(text(format!("{before}{}{either}::This(", that(k))));
+            parts.push(Part::Instead(fault.number, fault.instead.clone()));
+            parts.push(text(format!("{}; }}", ")".repeat(k + 1))));
+        }
+        let (start, end) = (
+            self.byte(block.brace_token.span.open().end()),
+            self.byte(block.brace_token.span.close().start()),
+        );
+        let own = |start, end| {
+            [
+                text(format!("{}{{", that(faults.len()))),
+                Part::Source(start, end),
+                text(format!("}}{}", ")".repeat(faults.len()))),
+            ]
+        };
+        parts.push(text(" "));
+        parts.extend(own(start, end));
+        let mut returns = Returns::default();
+        returns.visit_block(block);
+        let given = returns.0.into_iter().map(|value| self.bytes(value));
+        let given: Vec<_> = given
+            .map(|(start, end)| ((start, end), own(start, end).into()))
+            .collect();
+        self.change((start, end), faults, parts);
+        for (place, parts) in given {
+            self.change(place, faults, parts);
+        }
+    }
 }
 
 fn numbers(faults: &[&Fault]) -> Vec<u32> {
     faults.iter().map(|fault| fault.number).collect()
+}
+
+/// Whether a function gives `impl Iterator<…>`, perhaps with more bounds.
+fn gives_an_iterator(output: &syn::ReturnType) -> bool {
+    let syn::ReturnType::Type(_, given) = output else {
+        return false;
+    };
+    let syn::Type::ImplTrait(given) = &**given else {
+        return false;
+    };
+    given.bounds.iter().any(|bound| match bound {
+        syn::TypeParamBound::Trait(bound) => {
+            let name = bound.path.segments.last();
+            name.is_some_and(|name| name.ident.to_string().ends_with("Iterator"))
+        }
+        _ => false,
+    })
+}
+
+/// What a function gives back before its end, less what a closure or a function in it does.
+#[derive(Default)]
+struct Returns(Vec<Span>);
+
+impl<'ast> Visit<'ast> for Returns {
+    fn visit_item(&mut self, _: &'ast syn::Item) {}
+    fn visit_expr_closure(&mut self, _: &'ast syn::ExprClosure) {}
+
+    fn visit_expr_return(&mut self, r: &'ast syn::ExprReturn) {
+        self.0.extend(r.expr.as_ref().map(|value| value.span()));
+        visit::visit_expr_return(self, r);
+    }
+}
+
+/// Every `const` that stands for itself, not in an `impl`.
+#[derive(Default)]
+struct Constants<'a>(Vec<&'a syn::ItemConst>);
+
+impl<'ast> Visit<'ast> for Constants<'ast> {
+    fn visit_item_const(&mut self, constant: &'ast syn::ItemConst) {
+        self.0.push(constant);
+    }
+}
+
+/// The operators in an expression, with the genre of their faults.
+#[derive(Default)]
+struct Operators(Vec<(&'static str, Span)>);
+
+impl<'ast> Visit<'ast> for Operators {
+    fn visit_expr_binary(&mut self, b: &'ast syn::ExprBinary) {
+        self.0.push(("BinaryOperator", b.op.span()));
+        visit::visit_expr_binary(self, b);
+    }
+
+    fn visit_expr_unary(&mut self, u: &'ast syn::ExprUnary) {
+        self.0.push(("UnaryOperator", u.op.span()));
+        visit::visit_expr_unary(self, u);
+    }
+}
+
+/// How often each name stands in the text, also in a macro and in a text such as `"{NAME}"`.
+pub fn names(tokens: TokenStream, named: &mut HashMap<String, usize>) {
+    for token in tokens {
+        match token {
+            TokenTree::Group(group) => names(group.stream(), named),
+            TokenTree::Ident(name) => *named.entry(name.to_string()).or_default() += 1,
+            TokenTree::Literal(literal) => {
+                for part in literal.to_string().split('{').skip(1) {
+                    let end = part.find(|c: char| !c.is_alphanumeric() && c != '_');
+                    let name = &part[..end.unwrap_or(part.len())];
+                    *named.entry(name.to_string()).or_default() += 1;
+                }
+            }
+            TokenTree::Punct(_) => {}
+        }
+    }
 }
 
 /// Whether a condition binds names, as in `if let Some(x) = y && z`: it cannot stand in brackets then.
@@ -302,6 +495,34 @@ impl<'ast> Visit<'ast> for Walk<'_> {
             self.body(&f.sig, block);
         }
         visit::visit_trait_item_fn(self, f);
+    }
+
+    /// A `const` with faults: one of the others comes instead, all of them places as it is one.
+    fn visit_expr_path(&mut self, p: &'ast syn::ExprPath) {
+        let Some(name) = p.path.get_ident().map(|name| name.to_string()) else {
+            return;
+        };
+        let Some(constant) = self.constants.get_mut(&name) else {
+            return;
+        };
+        constant.places -= 1;
+        let mut parts = vec![text("(*")];
+        for number in &constant.faults {
+            let on = &self.on;
+            parts.push(text(format!(
+                "if {on}({number}) {{ &{name}__{number} }} else "
+            )));
+        }
+        parts.push(text(format!("{{ &{name} }})")));
+        let faults = constant.faults.clone();
+        let (start, end) = self.bytes(p.span());
+        self.changes.push(Change {
+            start,
+            end,
+            faults,
+            parts,
+            kind: Kind::Switch,
+        });
     }
 
     fn visit_expr_binary(&mut self, b: &'ast syn::ExprBinary) {

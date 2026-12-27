@@ -112,6 +112,47 @@ fn written(n: u32) {
     }
 }
 
+/// What a function gives that says no more of it than `impl Iterator`: with a fault it is of another type.
+#[derive(Clone)]
+pub enum Either<A, B> {
+    This(A),
+    That(B),
+}
+
+impl<A: Iterator, B: Iterator<Item = A::Item>> Iterator for Either<A, B> {
+    type Item = A::Item;
+
+    fn next(&mut self) -> Option<A::Item> {
+        match self {
+            Either::This(all) => all.next(),
+            Either::That(all) => all.next(),
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match self {
+            Either::This(all) => all.size_hint(),
+            Either::That(all) => all.size_hint(),
+        }
+    }
+}
+
+impl<A: DoubleEndedIterator, B: DoubleEndedIterator<Item = A::Item>> DoubleEndedIterator
+    for Either<A, B>
+{
+    fn next_back(&mut self) -> Option<A::Item> {
+        match self {
+            Either::This(all) => all.next_back(),
+            Either::That(all) => all.next_back(),
+        }
+    }
+}
+
+impl<A: ExactSizeIterator, B: ExactSizeIterator<Item = A::Item>> ExactSizeIterator
+    for Either<A, B>
+{
+}
+
 /// Stands in the program that judges the others, which must say something else where this is true. It is with `TELLS`
 /// on; `SLOW` takes steps without an end, `ENDS` ends the process, and `SILENT` does nothing.
 pub fn probe() -> bool {
