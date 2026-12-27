@@ -835,7 +835,6 @@ impl Host for Stage<'_, '_, '_, '_> {
             }
             None => {}
         }
-        incoming.extend(lines);
         let all = [
             self.network.now().comes_in(),
             self.disk.comes_in(),
@@ -849,6 +848,9 @@ impl Host for Stage<'_, '_, '_, '_> {
             self.tell_all(told);
             incoming.extend(come);
         }
+        // Behind what the engine says of the devices: of one that it does not open, someone can say that it is there, also
+        // before the first tick, with which the engine says that it is not.
+        incoming.extend(lines);
         Some(incoming)
     }
 

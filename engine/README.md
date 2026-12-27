@@ -1025,7 +1025,8 @@ cmd 7` for an input without `:from`.
 
 - A tick of `main` begins every sixtieth of a second and one of `show` every 120th (ISLAND-23, PORT-27),
   and none of them begins before its time; the ticks of a faster island are computed together, with the
-  tick of `show` before them. A line goes to the next tick of `show`; the end of the input ends nothing.
+  tick of `show` before them. A line goes to the next tick of `show`, behind what the devices say in it, so a line
+  `tasten :back` that waits as the program begins counts; the end of the input ends nothing.
 - A value is an expression over the definitions of the program, as in a script. A line of a script lies in the text of
   the last module, which reads its names (`72-sources`). So `play` puts one more module behind the others of a
   program of several, `(module outside)`, with a `use` of each module that the program reaches and a prefix for it:
