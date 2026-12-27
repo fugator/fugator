@@ -545,6 +545,26 @@ fn what_cannot_be_read_is_no_start() {
     fs::write(&path, [0xff]).unwrap();
     let told = folder.performed(&counts("a", ""), 2);
     assert!(matches!(told.last(), Some(Told::Stops(_))), "{told:?}");
+    // What is saved from now on is later than what was in such a file, also once someone has repaired it.
+    fs::write(&path, &text[..text.len() - 3]).unwrap();
+    let elsewhere = counts("a", " :file \"new\"");
+    does_not_begin(&elsewhere);
+    fs::rename(&path, folder.data().join("old")).unwrap();
+    folder.performed(&elsewhere, 1);
+    fs::write(folder.data().join("old"), text).unwrap();
+    let told = folder.performed(&elsewhere, 1);
+    assert!(found(&told)[0][0].1.ends_with("/new"), "{told:?}");
+    fs::remove_file(folder.data().join("old")).unwrap();
+    fs::remove_file(folder.data().join("new")).unwrap();
+    // A name before finds nothing any more where the one after it does.
+    fs::write(&path, half).unwrap();
+    let renamed = counts("b", " :was [a]");
+    does_not_begin(&renamed);
+    let name = folder.data().join("b.fuga");
+    fs::write(&name, text.replace("(Stored a", "(Stored b")).unwrap();
+    let told = folder.performed(&renamed, 1);
+    assert_eq!(found(&told)[0].len(), 1, "{told:?}");
+    fs::remove_file(&name).unwrap();
     // A value that no program has.
     for (of, start, value) in [
         ("Float", "0.5", "inf"),

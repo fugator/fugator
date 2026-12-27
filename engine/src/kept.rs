@@ -58,6 +58,15 @@ pub struct File {
     /// Why nobody can read it.
     problem: Option<String>,
     is_a_folder: bool,
+    /// The greatest number that stands in it: what is saved from now on is later, also than what someone repairs by hand.
+    last: u64,
+}
+
+/// The numbers behind each `:saved` in a text that is no whole file.
+fn numbers_in(text: &str) -> impl Iterator<Item = u64> {
+    let behind = text.split(":saved").skip(1);
+    let numbers = behind.filter_map(|text| text.split_whitespace().next()?.parse().ok());
+    numbers.filter(|number| *number <= LATEST)
 }
 
 /// What lies in a `Stored`.
@@ -83,7 +92,10 @@ impl File {
                 entries,
                 ..File::default()
             },
-            Err(problem) => File::unreadable(path, problem),
+            Err(problem) => File {
+                last: numbers_in(text).max().unwrap_or(0),
+                ..File::unreadable(path, problem)
+            },
         }
     }
 
@@ -164,6 +176,7 @@ impl Kept {
         let mut kept = Kept::default();
         for file in files {
             if file.problem.is_some() {
+                kept.number = kept.number.max(file.last);
                 kept.unreadable.push(file);
                 continue;
             }
@@ -224,16 +237,17 @@ impl Kept {
                 why,
             };
             let own = stored.path();
-            let names = || [&stored.name].into_iter().chain(&stored.was);
-            for path in std::iter::once(own.clone()).chain(names().map(|name| path_of(name))) {
+            let can_be_read = |path: &str| {
                 let mut unreadable = self.unreadable.iter();
-                if let Some(file) = unreadable.find(|file| file.is_on_the_way_to(&path)) {
-                    let why = file.problem.clone().unwrap_or_default();
-                    return Err(unfit(UNREADABLE, &file.path, why));
-                }
-            }
+                let Some(file) = unreadable.find(|file| file.is_on_the_way_to(path)) else {
+                    return Ok(());
+                };
+                let why = file.problem.clone().unwrap_or_default();
+                Err(unfit(UNREADABLE, &file.path, why))
+            };
+            can_be_read(&own)?;
             // It reads the first of its names under which something is there (STORE-18).
-            for name in names() {
+            for name in [&stored.name].into_iter().chain(&stored.was) {
                 if let Some(held) = store.held(name) {
                     let path = self.last(name, &own).map_or(own.as_str(), |last| last.0);
                     let is_so = held.of.is(&stored.spelled).map_err(|reason| {
@@ -250,6 +264,7 @@ impl Kept {
                     found.extend(path.map(|path| (stored.name.clone(), path.to_string())));
                     break;
                 }
+                can_be_read(&path_of(name))?;
                 let Some((path, entry)) = self.last(name, &own) else {
                     continue;
                 };

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::io::{self, ErrorKind};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::watch::Place;
 use super::writer::{Todo, writes_whole};
@@ -201,6 +201,7 @@ fn writes(folder: &Place, todo: &Todo<File>, tells: &Sender<(String, Result<(), 
         (files, many)
     }) {
         for file in &files {
+            todo.change(|held| held.at_work = Some((Instant::now(), 1)));
             let result = write(folder, file);
             if result.is_ok() {
                 // What came meanwhile is newer.

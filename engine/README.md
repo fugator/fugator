@@ -1249,15 +1249,18 @@ What a program saves in a `Stored` is there again when `play` begins the next ti
   lies under a name counts, in whichever file, and of two what was saved last (STORE-10): with another `:file` it goes
   on there. The engine takes nothing away, so the old file stays, as does one that no program needs any more, or a
   copy that someone has made.
-- `:else` holds only where nothing lies (STORE-16). So a program does not begin where a file or a folder cannot be
-  read in which a `Stored` lies, or where a value of another type lies there, such as a record that has got one more
-  field since; it stops at the `Stored`, changes nothing, and the command names the file and what is wrong with it.
-  Who takes that file away begins with `:else`. A version that comes while the program plays is not taken in this
-  case, and the old one plays on; so a type changes only together with the name.
+- `:else` holds only where nothing lies (STORE-16). So a program does not begin where its `Stored` names a file that
+  cannot be read, in a folder that cannot be read or behind a link to a folder, or where a value of another type lies
+  under its name, such as a record that has got one more field since; it stops at the `Stored`, changes nothing, and
+  the command names the file and what is wrong with it. Who takes that file away begins with `:else`. Of a file that
+  cannot be read and that no `Stored` names the command says so, and the program begins.
+- What lies there is read once, before the first tick. A version that comes while the program plays and cannot take
+  what lies there, or what this run has saved, is not taken, and the old one plays on. So a type changes only together
+  with the name.
 - Where a file cannot be written, as the disk is full, the command says so once and tries again each second. The same
-  holds for a file that the next run would not find: behind a link to a folder, or in more than eight folders. When
-  the run ends, it waits up to three seconds, and says what could not be written (`missed`). A program without a
-  folder and `run` keep nothing; one that a language model plays begins with what lies there and writes nothing.
+  holds for a path that leads out of the folder or through more than eight others. When the run ends, it waits up to
+  three seconds, and says what could not be written (`missed`). A program without a folder and `run` keep nothing; one
+  that a language model plays begins with what lies there and writes nothing.
 - The state of an island with `:resume true` or `:replicate :exact` begins anew with each run (STORE-22, STORE-24):
   the engine does not keep it yet, and says so for each. Neither does it keep a picture, a sound, a text that is set,
   a pool, a message of OSC or what a `Folder` takes: a file with one in it cannot be written, and what else lies there
