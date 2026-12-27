@@ -22,7 +22,7 @@ use fugator::lighting::Lighting;
 use fugator::mode::Mode;
 
 use crate::areas::Areas;
-use crate::desk::{ALONE, Asked, Desk};
+use crate::desk::{Asked, Desk};
 use crate::kept::{Kept, on_this_computer};
 use crate::paint::{Painter, Target, is_lost};
 use crate::performer::{Call, News, Parts, Performer};

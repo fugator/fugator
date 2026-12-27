@@ -360,7 +360,8 @@ fn played(call: &Call, count: usize) -> Vec<Picture> {
     };
     let mut pictures = Vec::new();
     let begun = Instant::now();
-    let mut keep = |_, picture| {
+    let mut keep = |_, taken: command::Taken| {
+        let picture = taken.seen();
         if pictures.last() != Some(&picture) {
             pictures.push(picture);
         }

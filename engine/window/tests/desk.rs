@@ -689,6 +689,7 @@ fn what_holds_lights_in_its_own_version() {
             picture: None,
             no_picture: None,
             given: None,
+            is_dark: false,
         },
         picture: None,
         sees: None,
@@ -1040,10 +1041,14 @@ fn a_desk_says_why_it_is_dark() {
                 effects: Vec::new(),
                 picture: None,
                 no_picture: None,
+                given: None,
                 is_dark,
             },
             picture: None,
+            sees: None,
             late: 0,
+            seen: Arc::default(),
+            version: 1,
         });
         table.settles();
         assert_eq!(
