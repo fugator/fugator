@@ -383,7 +383,7 @@ fn numbers(faults: &[&Fault]) -> Vec<u32> {
     faults.iter().map(|fault| fault.number).collect()
 }
 
-/// Whether a function gives `impl Iterator<…>`, perhaps with more bounds.
+/// Whether a function gives `impl Iterator<…>` and says no more of it than what holds for `Either` too.
 fn gives_an_iterator(output: &syn::ReturnType) -> bool {
     let syn::ReturnType::Type(_, given) = output else {
         return false;
@@ -391,13 +391,13 @@ fn gives_an_iterator(output: &syn::ReturnType) -> bool {
     let syn::Type::ImplTrait(given) = &**given else {
         return false;
     };
-    given.bounds.iter().any(|bound| match bound {
-        syn::TypeParamBound::Trait(bound) => {
-            let name = bound.path.segments.last();
-            name.is_some_and(|name| name.ident.to_string().ends_with("Iterator"))
-        }
-        _ => false,
-    })
+    let traits = given.bounds.iter().filter_map(|bound| match bound {
+        syn::TypeParamBound::Trait(bound) => bound.path.segments.last(),
+        _ => None,
+    });
+    let traits: Vec<_> = traits.map(|name| name.ident.to_string()).collect();
+    let known = |name: &String| name.ends_with("Iterator") || name == "Clone";
+    traits.iter().any(|name| name.ends_with("Iterator")) && traits.iter().all(known)
 }
 
 /// What a function gives back before its end, less what a closure or a function in it does.
@@ -440,7 +440,7 @@ impl<'ast> Visit<'ast> for Operators {
     }
 }
 
-/// How often each name stands in the text, also in a macro and in a text such as `"{NAME}"`.
+/// How often each name stands in the text, also in a macro and in a text such as `"{NAME}"` or `"{x:.NAME$}"`.
 pub fn names(tokens: TokenStream, named: &mut HashMap<String, usize>) {
     for token in tokens {
         match token {
@@ -448,12 +448,30 @@ pub fn names(tokens: TokenStream, named: &mut HashMap<String, usize>) {
             TokenTree::Ident(name) => *named.entry(name.to_string()).or_default() += 1,
             TokenTree::Literal(literal) => {
                 for part in literal.to_string().split('{').skip(1) {
-                    let end = part.find(|c: char| !c.is_alphanumeric() && c != '_');
-                    let name = &part[..end.unwrap_or(part.len())];
-                    *named.entry(name.to_string()).or_default() += 1;
+                    let held = part.split('}').next().unwrap_or(part);
+                    for name in held.split(|c: char| !c.is_alphanumeric() && c != '_') {
+                        *named.entry(name.to_string()).or_default() += 1;
+                    }
                 }
             }
             TokenTree::Punct(_) => {}
+        }
+    }
+}
+
+/// The names that a macro of the text writes where it is used, which can be in another file.
+pub fn names_in_macros(tokens: TokenStream, named: &mut HashMap<String, usize>) {
+    let tokens: Vec<_> = tokens.into_iter().collect();
+    for (k, token) in tokens.iter().enumerate() {
+        let TokenTree::Group(group) = token else {
+            continue;
+        };
+        // `macro_rules! name { … }`
+        let head = k.checked_sub(3).map(|start| tokens[start].to_string());
+        if head.is_some_and(|head| head == "macro_rules") {
+            names(group.stream(), named);
+        } else {
+            names_in_macros(group.stream(), named);
         }
     }
 }

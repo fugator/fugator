@@ -22,6 +22,7 @@ use std::fs;
 use std::path::Path;
 
 use code::{Fault, Kind};
+use proc_macro2::TokenStream;
 use syn::spanned::Spanned;
 
 fn main() {
@@ -39,12 +40,15 @@ fn main() {
         let (file, fault) = fault_of(line).unwrap_or_else(|| panic!("no fault: {line:?}"));
         files.entry(file).or_default().push(fault);
     }
-    let mut named = BTreeMap::new();
-    names_below(Path::new(from), Path::new(from), &mut named);
+    let (mut named, mut in_macros) = (BTreeMap::new(), HashMap::new());
+    names_below(Path::new(from), Path::new(from), &mut named, &mut in_macros);
     let mut list = String::new();
     let mut left: BTreeSet<u32> = BTreeSet::new();
     for (file, faults) in &files {
         let elsewhere = |name: &str, private: bool| {
+            if in_macros.contains_key(name) {
+                return true;
+            }
             let others = named.iter().filter(|(other, _)| *other != file);
             let mut others = others.filter(|(other, _)| !private || is_below(other, file));
             others.any(|(_, names)| names.contains_key(name))
@@ -86,13 +90,18 @@ fn main() {
     }
 }
 
-/// The names in every file of Rust below a folder, by its path from the first one.
-fn names_below(first: &Path, folder: &Path, named: &mut BTreeMap<String, HashMap<String, usize>>) {
+/// The names in every file of Rust below a folder, by its path from the first one, and those in the macros of all.
+fn names_below(
+    first: &Path,
+    folder: &Path,
+    named: &mut BTreeMap<String, HashMap<String, usize>>,
+    in_macros: &mut HashMap<String, usize>,
+) {
     let entries = fs::read_dir(folder).unwrap_or_else(|e| panic!("{}: {e}", folder.display()));
     for path in entries.map(|entry| entry.expect("an entry of the folder").path()) {
         if path.is_dir() {
             if !path.ends_with("target") {
-                names_below(first, &path, named);
+                names_below(first, &path, named, in_macros);
             }
         } else if path.extension().is_some_and(|end| end == "rs") {
             let text =
@@ -101,9 +110,10 @@ fn names_below(first: &Path, folder: &Path, named: &mut BTreeMap<String, HashMap
             let names = named
                 .entry(name.to_string_lossy().replace('\\', "/"))
                 .or_default();
-            let tokens = text
+            let tokens: TokenStream = text
                 .parse()
                 .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            code::names_in_macros(tokens.clone(), in_macros);
             code::names(tokens, names);
         }
     }

@@ -85,8 +85,18 @@ def mutants(folder, out, chosen, everything, *args, **variables):
     return found
 
 
+def kinds_of(fault):
+    """What a fault does, without its place: `replace + with -`; for a function only that it gives something else. And
+    what stands behind a switch in a way of its own: a fault outside every function, one that gives an iterator."""
+    kinds = {kind_of(fault)}
+    if not fault['function']:
+        kinds.add('in a const')
+    elif fault['genre'] == 'FnValue' and fault['function']['return_type'].startswith('-> impl '):
+        kinds.add('gives an impl')
+    return kinds
+
+
 def kind_of(fault):
-    """What a fault does, without its place: `replace + with -`; for a function only that it gives something else."""
     what = {'BinaryOperator': r'replace \S+ with \S+', 'UnaryOperator': r'delete \S+'}.get(fault['genre'])
     if what:
         return re.search(f': ({what})', fault['name'])[1]
@@ -120,7 +130,7 @@ def probe(out, jobs):
         if expected == {'CaughtMutant'} and (None in says or says[0][0] != says[1][0]):
             wrong.append(f'{name}: with a switch it does something else than alone')
         if expected != {'Unviable'}:
-            seen.add(kind_of(fault))
+            seen |= kinds_of(fault)
     if wrong or not seen:
         raise Stop('\n'.join(['the faults in probe/ are not told apart:', *wrong]))
     return seen
@@ -202,7 +212,7 @@ def all_in_one(chosen, kinds, stages, out, jobs):
               file=sys.stderr, flush=True)
     together = Together(ENGINE, 'fugator', chosen.values(), out, jobs)
     tell('all in one engine')
-    unseen = {kind_of(together.faults[n]) for n in together.left()} - kinds
+    unseen = set().union(*(kinds_of(together.faults[n]) for n in together.left())) - kinds
     if unseen:
         raise Stop(f'probe/ has no fault of the kind {", ".join(sorted(unseen))}')
     # The comparison notices most and costs least, so it comes first; only what is left meets every program.

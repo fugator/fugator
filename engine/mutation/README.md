@@ -19,20 +19,25 @@ them all into one copy of the engine, each behind a switch that is off
   or fault 18, or none. The question is a function of a module that the copy gets, `switch/src/fault.rs`. Where a row
   of operators binds anew with the fault, such as `a || b || c` with `&&` for the second, the whole row stands there
   once more as the fault makes it. A `const` cannot ask: the copy gets a second `const` beside it for each fault, and
-  the places that use it ask, if it is seen in its own file only. What a function gives back as an `impl Iterator` is
-  wrapped, so that the iterator of the code and the one of each fault have one type. Reading Rust takes two crates from
+  the places that use it ask, if no other file uses it. What a function gives back as an `impl Iterator` is wrapped,
+  so that the iterator of the code and the one of each fault have one type. Reading Rust takes two crates from
   outside, `syn` and `proc-macro2`; the engine itself gets neither.
 - `hunt/` runs the programs of the comparison in the copy: each once without a fault, which also shows the faults it
   reaches, and then with each of these that nothing has noticed so far. It turns a fault on in one of its own
-  threads: in one that the engine starts there itself, as for a large raster, the fault stays off. In the tests it is
-  on in all of them.
+  threads: in one that the engine starts there itself, as for a large raster, the fault stays off. So a `const` that
+  is used on both sides has two values there. In the tests a fault is on in all threads.
 - `together.py` builds the copy, starts both, and runs the tests of the engine in the same way: each test only with
   the faults that it reaches.
 
 What has no such form is built alone, by cargo-mutants, as every fault was before: a fault in a `const fn` or in a
 `const` that other files use, in a function that gives back another `impl Trait`, what the compiler refuses only
-because of the switch, and what ended the process of the hunt. These are few, about one in ninety, and take a good
-part of the time all the same. With `--alone` the run does that for every fault it is asked for, and should say the same.
+because of the switch, and what ended the process of the hunt. Of the 27672 faults of 2026-12-27 these are about 500:
+316 without a form and, in the run of that day, 202 that ended the hunt or were on beside one that did. They take a
+good part of the time.
+
+With `--alone` the run builds every fault alone and should say the same, with one exception: where the compiler sees
+by itself that the code with a fault panics, such as at a division by a `const` that is zero now, it refuses to build
+it. Behind a switch it does not see that, and the fault counts as noticed or not.
 
 ## What counts as noticed
 

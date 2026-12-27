@@ -56,7 +56,9 @@ mod tests {
         for n in [-1, 0, 1, 2, 3, 9, 10, 11] {
             say(&mut all, &format!("kind {n}"), || kind(n));
             say(&mut all, &format!("counted {n}"), || {
-                counted(n).collect::<Vec<_>>()
+                let all = counted(n);
+                let back: Vec<_> = all.clone().rev().collect();
+                (all.len(), back, all.collect::<Vec<_>>())
             });
             say(&mut all, &format!("scaled {n}"), || scaled(n));
         }

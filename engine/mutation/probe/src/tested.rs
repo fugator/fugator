@@ -115,7 +115,9 @@ pub fn from_a_call(pair: Pair) -> Pair {
     }
 }
 
-pub fn counted(n: i32) -> impl Iterator<Item = i32> {
+pub fn counted(
+    n: i32,
+) -> impl Iterator<Item = i32> + DoubleEndedIterator + ExactSizeIterator + Clone {
     if n < 0 {
         return (n..1).step_by(2);
     }
@@ -123,6 +125,7 @@ pub fn counted(n: i32) -> impl Iterator<Item = i32> {
 }
 
 const SCALE: i32 = 3 * 4;
+const BELOW: i32 = -3;
 const STEPS: [i32; 3] = {
     let mut all = [1; 3];
     let mut k = 1;
@@ -134,5 +137,5 @@ const STEPS: [i32; 3] = {
 };
 
 pub fn scaled(n: i32) -> [i32; 3] {
-    [n + SCALE, SCALE - n, STEPS.iter().sum()]
+    [n + SCALE, BELOW - n, STEPS.iter().sum()]
 }
