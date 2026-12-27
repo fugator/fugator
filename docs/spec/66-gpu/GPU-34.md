@@ -58,6 +58,150 @@ Kann ein Loch noch einen Pool auf der CPU bringen, gibt es keinen Befund ([[FIND
   (f _))
 ```
 
+Ein Loch, dessen Inhalt hier nicht ankommt, ändert nichts, und was auch immer hineinkommt, der Fehler bleibt ([[FIND-18]]):
+
+```fuga finding=E-GPU-09@2 unfinished=1
+(let [h _
+      f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))]
+  (f (pool Int :capacity 2)))
+```
+
+```fuga finding=E-GPU-09@2 unfinished=1,3,4,4
+(let [h _
+      f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))
+      zahl _]
+  (+ zahl _ (f (append (pool Int :capacity 2) [_]))))
+```
+
+Auch nicht als Argument, das der Aufruf nicht weitergibt, und nicht als Zahl neben einer Liste von Pools:
+
+```fuga finding=E-GPU-09@2 unfinished=2
+(let [erst (fn [a b] a)]
+  (fold 0 (erst (pool Int :capacity 2) _) (fn [a x] (+ a x))))
+```
+
+```fuga finding=E-GPU-09@1 unfinished=1
+(fold 0 (at! [(pool Int :capacity 2)] _) (fn [a x] (+ a x)))
+```
+
+Ebenso nicht der Fall eines eigenen Enums, der neben dem Pool steht:
+
+```fuga finding=E-GPU-09@4 unfinished=2
+(defenum Farbe (Rot) (Blau))
+(let [h _
+      q (pair (pool Int :capacity 2) (Rot))]
+  (fold 0 q.first (fn [a x] (+ a x))))
+```
+
+Ein `_`, das ein Muster oder ein Name ist, ist kein Loch:
+
+```fuga finding=E-GPU-09@3 unfinished=1
+(let [h _
+      gib (fn [_] (match (Some (pool Int :capacity 2)) ((Some p) (do p)) (_ (pool Int :capacity 3))))
+      f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))]
+  (f (gib 1)))
+```
+
+```fuga finding=E-GPU-09@2 unfinished=1
+(let [h _
+      f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))]
+  (f (for-each [_ (pool Int :capacity 2)] 1)))
+```
+
+Ruft ein zweiter Aufruf die Funktion mit dem Loch auf, kommt es dort an. Der Prüfer fragt, was der Name `xs` halten kann, und hält die Aufrufe nicht auseinander; darum sagt er hier nichts, auch wenn der erste ein Fehler bleibt:
+
+```fuga clean unfinished=1 value=_
+(let [h _
+      f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))]
+  (+ (f (pool Int :capacity 2)) (f h)))
+```
+
+Auch durch einen Port von `main` kann es ankommen, denn was dort liegt, sagt ein `send`:
+
+```fuga clean unfinished=1 open=signatures
+(send (Some _) -> p)
+(let [g (pool Int :capacity 2)]
+  (match (port main p :init (if true (None) (Some g)))
+    ((Some q) (fold 0 q (fn [a x] (+ a x))))
+    ((None) 0)))
+```
+
+Ebenso durch eine Funktion, die ihr Argument weitergibt, und aus dem Ergebnis eines Aufrufs:
+
+```fuga clean unfinished=5 value=0
+(let [f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))
+      g (fn [ys] (f ys))
+      h (fn [n] (if n
+        (pool Int :capacity 2)
+        _))]
+  (g (h true)))
+```
+
+Auch in einem `defop` steht es, wo es ankommen kann, und hinter einem Operator, der noch fehlt:
+
+```fuga finding=E-GPU-09@4 unfinished=2
+(defop gib [(x t)] -> t x)
+(defop leer [(x t)] -> t _)
+(let [k (leer 1)
+      f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))]
+  (f (gib (pool Int :capacity 2))))
+```
+
+```fuga clean unfinished=1 value=_
+(defop leer [(x t)] -> t _)
+(let [f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))]
+  (f (leer (pool Int :capacity 2))))
+```
+
+```fuga clean unfinished=2 value=_
+(let [f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))]
+  (+ (f (pool Int :capacity 2)) (f (_ 1))))
+```
+
+```fuga clean unfinished=1 value=_
+(defop oder [(a t) :b (b t :default _)] -> t b)
+(let [f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))]
+  (f (oder (pool Int :capacity 2))))
+```
+
+Ebenso als Element einer Liste, durch den Zustand eines `states` und in einem `fn`, den erst das Loch aufruft:
+
+```fuga clean unfinished=2 value=_
+(let [g (pool Int :capacity 2)
+      h _]
+  (fold 0 (at! (append [g] [h]) 1) (fn [a x] (+ a x))))
+```
+
+```fuga clean unfinished=2 value=1
+(let [g (pool Int :capacity 2)
+      h _
+      z (states (Some h)
+          ((Some p) (to (None) :when (= 0 (fold 0 p (fn [a x] (+ a x))))))
+          ((None) (to (Some g) :after 1.0)))]
+  1)
+```
+
+```fuga clean unfinished=3 value=_
+(let [g (pool Int :capacity 2)
+      f (fn [xs] (if true (fold 0 xs (fn [a x] (+ a x))) (count (if true xs g))))]
+  _)
+```
+
+Geht ein `fn` an einen Operator, der ihn aufruft, verfolgt der Prüfer nicht, was er bekommt, und ein Loch kann es sein:
+
+```fuga clean unfinished=2 value=_
+(let [g (pool Int :capacity 2)]
+  (count (iterate g 2 (fn [s i] (if (= 0 (fold 0 s (fn [a x] (+ a x)))) _ s)))))
+```
+
+Woher ein Eingang einer Island seinen Wert hat, verfolgt er auch nicht; ein Loch irgendwo im Programm ändert daran nichts:
+
+```fuga finding=W-HINWEIS-30@2 unfinished=3 value=_
+(defisland a :tick 60 :in [(n Int :init 0)] :out [(m Int :init 0)]
+  (send (sum (at! [(pool Int :capacity 2 :domain :cpu)] n)) -> m))
+_
+```
+
 ## Modell
 
 ```python
