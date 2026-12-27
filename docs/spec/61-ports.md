@@ -63,8 +63,9 @@ def scan_control(node, scope, owner, facts):
 @typer('port', 'control')
 def type_read(node, t):
     """A reader of an output of an island of the program or of a device, or of a Control: what it reads and its :init
-    have the type of the port (PORT-17, PORT-43, SRC-25, SRC-29). Of main and a trigger it reads any type (box signatures in 20-expressions), or events of any type (unseen_type), and its :init is typed
-    like any expression."""
+    have the type of the port (PORT-17, PORT-43, SRC-25, SRC-29). Of main and a trigger it reads any type (box signatures in
+    20-expressions), or events of any type (unseen_type), and its :init is typed like any expression; of main where a send
+    leaves a type open, that of the output (open_outputs)."""
     names, pairs = read_parts(node, 2 if node.items[0].text == 'port' else 1)
     entry = island_output(names, t) if len(names) == 2 else None
     island = names[0].text if len(names) == 2 else 'show'
@@ -76,12 +77,17 @@ def type_read(node, t):
         port = port_type(entry, t)
     elif island == 'show' and not events:
         port = CONTROL_TYPES[0](names[-1].text, t)
+    elif island == 'main' and names[-1].text in t.facts.notes.get('open-outputs', ()):
+        port = output_type(names[-1].text, t.var(node.line), t)
+        t.facts.note('typed-like-names', node.path)       # for a cell that starts with it (PREV-07)
+        if init is None and not events:                   # without an :init the reader has its finding (PORT-07)
+            t.at_end.append(lambda: t.give_up(port))
     if port is None:
         start = ANY if init is None else type_of(init, t)
         return t.hole(node) if open_way else unseen_type((island, names[-1].text), start, events, t)
     if init is not None:
         init_type(port, init, f'das :init am Leser von {names[-1].text}', t)
-    if open_way and entry is not None and not of_events(port):
+    if open_way and (entry is not None or island == 'main') and not of_events(port):
         return t.hole(node, [port, Con('Events', (port,))])
     if entry is not None and text_of(entry.type) in LEFT_OPEN:
         return t.hole(node, LEFT_OPEN[text_of(entry.type)])
@@ -104,6 +110,24 @@ def unseen_type(port, start, events, t):
         return SOME_EVENTS if events else ANY
     seen = given[port] or start
     return Con('Events', (seen,)) if events else seen
+
+
+def output_type(name, got, t):
+    """The type of an output of main, the same for whoever sends to it or reads it (PORT-34): the one that comes first in the
+    round says it."""
+    return t.facts.notes.setdefault('main-port-types', {}).setdefault(name, got)
+
+
+def open_outputs(t):
+    """The outputs of main that somebody reads, once the sends leave the type of one of them open, for it delivers what main
+    reads of an output, or a hole stands there: in the next round their readers say it too, and every reader has the type."""
+    sent = t.facts.notes.get('main-port-types', {})
+    read = {n.text for n in read_of_main(t.facts.top) if n.text in sent}
+    left = any(resolved(part) == ANY for name in read for part in parts_of(whole(sent[name], t)))
+    return {'open-outputs': read} if left and 'open-outputs' not in t.facts.notes else {}
+
+
+LEFT_OPEN_BY.append(open_outputs)
 
 
 def typed_readers(facts):
