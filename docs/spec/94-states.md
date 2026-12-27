@@ -456,10 +456,10 @@ def type_state_time(node, t):
 def eval_state_time(node, env, run):
     """The time of the state that holds here, or of that of x (STATES-20, STATES-21), never below zero (STATES-29)."""
     if len(node.items) == 1:
-        return Duration(max(0, env.values[STATE_TIME]))
+        return time_counted(Duration, max(0, env.values[STATE_TIME]))      # TIME-49
     evaluate(node.items[1], env, run)                     # it needs x (FAIL-02)
     at = env.places[node.items[1].text] + (1, 2 * run.types[('state-time', written(node.path))] + 1)
-    return Duration(max(0, run.fresh[(at, IN_STATE)].time))
+    return time_counted(Duration, max(0, run.fresh[(at, IN_STATE)].time))
 
 
 READING.append('state-time')                              # what stands does not know it by a name (INCR-09)

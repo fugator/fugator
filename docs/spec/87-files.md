@@ -521,10 +521,9 @@ def eval_texture(node, env, run):
 
 
 def size_of_island(node, run):
-    """The size of reference of the island, for a picture without its own (FILE-26, LINE-31)."""
-    if reference_size(node, run) == ():
-        raise Unspecified('NR-246', f'{text_of(node)} in Zeile {node.line} in einer Island ohne Bezugsgröße')
-    return run.size
+    """The size of reference of the island, for a picture without its own (FILE-26, LINE-31); one texel where it has none,
+    for the source of a file that is not there (MEDIA-08)."""
+    return reference_size(node, run) or (1, 1)
 
 
 def picture_of(name, which, node, run, otherwise=None, own_size=True):
@@ -590,6 +589,10 @@ Der Text zeigt, dass `(texture …)` ein Raster mit zwei Dimensionen ist ([[66-g
 ![[FILE-26]]
 
 ![[FILE-27]]
+
+![[MEDIA-07]]
+
+![[MEDIA-08]]
 
 ![[NR-246]]
 

@@ -416,7 +416,7 @@ def eval_playhead(node, env, run):
     else:
         now = moved(run.cells[(node.path, HEAD)], tick_dt(node.path, run) if behind.get(':run', True) else 0, loops, leave)
     run.fresh[(node.path, HEAD)] = now
-    return Duration(now.at)
+    return time_counted(Duration, now.at)                      # TIME-49
 ```
 
 ![[LINE-21]]
