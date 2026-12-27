@@ -1806,10 +1806,10 @@ impl<'t, 'a> Checker<'t, 'a> {
         let cells: Vec<Type> = self.cells.iter().map(|of| of.own).collect();
         let cells: Vec<Type> = cells.into_iter().map(|of| self.types.closed(of)).collect();
         self.give_up_with_calls(free);
+        self.give_up_beside_any();
         self.raised_beside(0, &HashSet::new());
         let known: Vec<Type> = self.of.iter().chain(&self.own).copied().flatten().collect();
         self.errors_left_open(known, &HashSet::new());
-        self.give_up_beside_any();
         self.one_value();
         self.numbers_beside_signs();
         let literals = std::mem::take(&mut self.literals);
