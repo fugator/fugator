@@ -191,6 +191,14 @@ def shape(typ):
     return typ.name if typ.name in RASTERS else ''
 
 
+def in_a_body(typ):
+    """The type as a GPU body takes it, where a value on the GPU counts as its texel (GPU-79), as a part of another type too."""
+    whole = resolved(typ)
+    if isinstance(whole, Var):
+        return whole
+    return in_a_body(whole.args[0]) if shape(whole) == 'GpuValue' else replace(whole, args=tuple(in_a_body(a) for a in whole.args))
+
+
 def one_alone(v):
     """May only one value stand for this open type, no raster of them: a number, what sum or mean adds, or a list or events?"""
     return v.number or v.added or v.listed is not None
@@ -265,7 +273,7 @@ class Typing:
     main: object = None                                     # the type of the value of main
     given: dict = field(default_factory=dict)               # path -> what a call of a name of the library sees of the type there while it is typed (chapter 86)
     lifts: list = field(default_factory=list)               # (the call, its arguments) for each call that a raster may lift (lifted)
-    sides: list = field(default_factory=list)               # (node, text, code) for each place where a (GpuValue T) met a T (expect); what is wrong with it, chapter 66 says
+    sides: list = field(default_factory=list)               # (node, text, code) for each place where a (GpuValue T) met a T (expect), or a type has what the place needs only in a GPU body (lacking); chapter 66 says what is wrong
     unplaced: list = field(default_factory=list)            # the expressions whose place expects nothing (each_alone, miscalled)
     unseen: list = field(default_factory=list)              # the bindings with a use that is like a hole (of_name)
     holes: list = field(default_factory=list)               # the type of each hole and of what is like one (hole)
@@ -274,6 +282,7 @@ class Typing:
     here: tuple = NOWHERE                                   # path of the expression whose type it learns now, also in a check that waited (soon)
     places: dict = field(default_factory=dict)              # (code, line) -> path of the form whose parts do not fit there (report)
     codes: dict = field(default_factory=dict)               # path of an expression -> the code of its place (expect)
+    hangs: dict = field(default_factory=dict)               # path of an expression whose type only what stands in a hole fixes -> the open type it had (settle)
 
     def binding(self, place, index):
         if not self.bound:
@@ -346,6 +355,16 @@ class Typing:
     def sided(self, want, got, node, text, code='E-TYP-09'):
         """A (GpuValue T) met a T at this place (sides)."""
         self.sides.append((node, f'{text}: erwartet {show_type(want)}, ist {show_type(got)}', code))
+
+    def lacking(self, text, node, inside):
+        """A type lacks what this place needs. Has it this inside a GPU body, where a value on the GPU is one of its texel, the
+        place says whether that is a finding (sides); so it does where only the library knows what holds there (None)."""
+        if inside is False:
+            self.report('E-TYP-12', node.line, text)
+            return
+        self.sides.append((node, text, 'E-TYP-12'))
+        if inside is None:
+            self.sides.append((node, text, 'library'))
 
     def one_texel(self, got, node, text):
         """The type of this value where a T stands: of a value on the GPU its T, and that is one of the sides."""
@@ -898,8 +917,11 @@ def ordering(typ, node, t):
         whole = seen(typ, t)
         if whole.name == 'Fn':
             t.report('E-FUNKTION-04', node.line, 'Funktionen haben kein <')     # FN-27: functions are not compared
-        elif whole != ANY and not any(answer(whole, node, t) for answer in ORDER):
-            t.report('E-TYP-12', node.line, f'{show_type(whole)} hat kein <')
+        elif whole != ANY and not ordered(whole):
+            t.lacking(f'{show_type(whole)} hat kein <', node, ordered(in_a_body(whole)))
+
+    def ordered(whole):
+        return any(answer(whole, node, t) for answer in ORDER)
     t.soon(check, lambda: compared(seen(typ, t)))
 
 
@@ -915,11 +937,14 @@ def equality(typ, node, t):
         if whole.name == 'Fn':
             t.report('E-FUNKTION-04', node.line, 'Funktionen haben kein =')
             return
-        answer = note_yes('Eq', has_equality(whole, node, t), whole, node, t)
+        answer = equal(whole)
         if answer is None:
             leave_open(t.facts, 'library', f'= an {show_type(whole)} in Zeile {node.line}')
         elif not answer:
-            t.report('E-TYP-12', node.line, f'{show_type(whole)} hat kein =')
+            t.lacking(f'{show_type(whole)} hat kein =', node, equal(in_a_body(whole)))
+
+    def equal(whole):
+        return note_yes('Eq', has_equality(whole, node, t), whole, node, t)
     t.soon(check, lambda: compared(seen(typ, t)))
 ```
 
@@ -930,7 +955,7 @@ Ein Name, der vor seiner Bindung steht, auf einem Kreis liegt oder zweimal gebun
       b (if a 1 2)] a)
 ```
 
-Ein Körper ist eine Folge von Ausdrücken, und jeder vor dem letzten hat den Typ `Unit` ([[LET-12]]). Am Ende treffen sich die Gebräuche jedes Namens mit seinem eigenen Typ ([[TYPE-02]]); passt einer nicht, steht der Befund an seiner Stelle, und passt er nur zum Ausdruck des Namens, nicht zu einem Gebrauch, der im Text davor steht, ist es `E-TYP-10` ([[TYPE-03]], [[TYPE-22]], [[FN-10]]). Ein Gebrauch, der auf etwas trifft, das nur die Bibliothek kennt, legt dabei nichts fest, und was am Ende noch an einem Loch hängt, bleibt offen, denn ein Ausdruck dort legt es fest ([[TYPE-35]]). Ein Zahlliteral, dessen Typ dann noch offen ist, ist ein `Int` ([[NUM-08]]); was danach noch offen ist, ist `E-TYP-01` ([[TYPE-13]]), einmal je Typ, der offen bleibt ([[TYPE-29]]).
+Ein Körper ist eine Folge von Ausdrücken, und jeder vor dem letzten hat den Typ `Unit` ([[LET-12]]). Am Ende treffen sich die Gebräuche jedes Namens mit seinem eigenen Typ ([[TYPE-02]]); passt einer nicht, steht der Befund an seiner Stelle, und passt er nur zum Ausdruck des Namens, nicht zu einem Gebrauch, der im Text davor steht, ist es `E-TYP-10` ([[TYPE-03]], [[TYPE-22]], [[FN-10]]). Ein Gebrauch, der auf etwas trifft, das nur die Bibliothek kennt, legt dabei nichts fest, und was am Ende noch an einem Loch hängt, bleibt offen, denn ein Ausdruck dort legt es fest ([[TYPE-35]]). Weiß der Prüfer von einem solchen Wert aus einem GPU-Körper schon, welchen Typ sein Texel hat, und nur nicht, auf welcher Seite er liegt, bekommt jeder Ausdruck daneben, der auf beiden Seiten denselben Typ hätte, diesen Typ: ein Literal, ein Feld und auch der Typ, nach dem ein Aufruf seine Instanz oder einen Operator des Programms nimmt (`on_both_sides`, [[TYPE-06]]). Ein Zahlliteral, dessen Typ dann noch offen ist, ist ein `Int` ([[NUM-08]]); was danach noch offen ist, ist `E-TYP-01` ([[TYPE-13]]), einmal je Typ, der offen bleibt ([[TYPE-29]]).
 
 ```python
 def body_type(body, t):
@@ -1058,8 +1083,8 @@ def settle(t):
     for check in t.at_end:
         check()
         waiting(t)
-    holes = [] if 'expected' in t.facts.notes else [t.own.get(b, ANY) for b in t.facts.notes.get('under-unknown', []) + t.unseen] + t.holes
-    under = beside(holes, t)
+    unknown, near = ([t.own.get(b, ANY) for b in bs] for bs in (t.facts.notes.get('under-unknown', []) + t.unseen, t.facts.notes.get('beside-holes', [])))
+    under = beside([] if 'expected' in t.facts.notes else unknown + near + t.holes, t)
     alone = [t.types[node.path] for node in t.unplaced if node.path in t.types]
     whatever_there(under + alone, t)
     open_there = {v for typ in under for v in open_vars(typ)}
@@ -1069,7 +1094,12 @@ def settle(t):
             fits_cell(own, written, node.items[1], t)
     either_number(under + alone, t)
     floats_there(under + alone, t)
+    on_both_sides(under + alone, t)
+    waits, other = {path: seen(typ, t) for path, typ in t.types.items() if isinstance(seen(typ, t), Var)}, set()
+    given_up = lambda: {path for path in waits if seen(t.types[path], t) == ANY}
+    findings_now(t, lambda: (leave(unknown + alone, t), other.update(given_up())))
     leave(under + alone, t)
+    t.hangs = {path: waits[path] for path in given_up() - other}
     t.give_up(*beside_any(t))
     unused(t)
     for fix in FAILING:
@@ -1228,6 +1258,24 @@ def floats_there(types, t):
     t.facts.notes['floats-there'] = found
 
 
+def on_both_sides(types, t):
+    """What the checker does not know there may say of these values on which side they lie, but not what type their texel
+    has, where a use in a GPU body has said it (on_either_side). A type that is the same on both sides, such as that of a
+    number beside them or of a field, does not hang on it."""
+    either, start, found = [v for typ in types for v in open_vars(typ) if v.near], len(t.trail), []
+    every = list(dict.fromkeys(v for typ in t.types.values() for v in open_vars(typ)))
+    if not either:
+        return
+    for side in (lambda texel: texel, lambda texel: Con('GpuValue', (texel,))):
+        for v in either:
+            unify(v, side(v.texel), t.trail)
+        findings_now(t, lambda: found.append([copied(v, {}) for v in every]))
+        undo(t.trail, start)
+    for v, here, there in zip(every, *found):
+        if here == there and '?' not in show_type(here):
+            unify(v, here, t.trail)
+
+
 def whatever_there(given_up, t):
     """What is wrong with a hole of every shape is wrong whatever stands there (TYPE-35): of the shapes that fit where the
     hole and what depends on it stand, the findings of the one with the fewest. What is found once nothing fixes these
@@ -1263,13 +1311,13 @@ def shapes(line, path, t):
             + [fn_type([t.var(line)] * n, t.var(line)) for n in counts] + [Con(name) for name in [*KNOWN, *named]] + [*(typ for typ in LIBRARY_TYPES.values() if typ != ANY), *NEVER_WRITTEN, NEW])
 
 
-def findings_now(t, then=lambda: None):
-    """What the checks that wait find with the types as they are now; nothing of it stays. then: called with the types they lead to."""
+def findings_now(t, look=lambda: None):
+    """What the checks that wait find with the types as they are now; nothing of it stays. `look` sees the types they leave."""
     start, later, found, sides, stops, places, lifts = len(t.trail), t.later, t.found, t.sides, len(t.facts.undetermined), t.places, len(t.lifts)
     notes, t.facts.notes = t.facts.notes, notes_copy(t.facts.notes)
     t.later, t.found, t.sides, t.places = list(later), {}, list(sides), {}
     waiting(t)
-    then()
+    look()
     wrong, t.later, t.found, t.sides = {at: (f, t.places.get(at, NOWHERE)) for at, f in t.found.items()}, later, found, sides
     t.places, t.facts.notes = places, notes
     undo(t.trail, start)

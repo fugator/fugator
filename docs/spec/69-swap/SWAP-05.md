@@ -136,6 +136,18 @@ Ebenso, wenn der Swap den Typ des Parameters ändert und die 1 damit ein `Float`
 (let [k 10 j 1] (- (zaehl j 1) (zaehl k 1)))
 ```
 
+Zwei Aufrufe, von denen einer `pi` schreibt und der andere `x/pi`, sind verschiedene, wo `pi` ein eigener Name ist ([[MOD-21]]); auch hier findet jeder seinen, obwohl der Swap sie vertauscht:
+
+```fuga clean value=[5.0|3.1415927410125732],[10.0|6.2831854820251465],[9.42477798461914|15.0],[12.566370964050293|20.0]
+(use core :as x)
+(let [pi 5.0]
+  [(let [b (+ (prev b 0.0) pi)] b) (let [b (+ (prev b 0.0) x/pi)] b)])
+;; === swap 2
+(use core :as x)
+(let [pi 5.0]
+  [(let [b (+ (prev b 0.0) x/pi)] b) (let [b (+ (prev b 0.0) pi)] b)])
+```
+
 Ein Loch ist kein Literal, also ist die Form mit `_` hier eine andere als die beiden davor. Unverändert ist nur die mit 10 und 1, und die Zahlen neben dem Loch sind im Lauf `Int` ([[TYPE-39]]) wie zuvor:
 
 ```fuga clean value=[10|0],[1|0],[0|1],[0|1] unfinished=5
@@ -170,7 +182,7 @@ def parted(node):
     if isinstance(node, Seq):
         parts = [parted(n) for n in node.items]
         return (node.open, tuple(form for form, _ in parts)), [x for _, xs in parts for x in xs]
-    return ('', [node]) if is_literal(node) else (ending(node.text) or node.text, [])     # SWAP-53
+    return ('', [node]) if is_literal(node) else (ending(node.text) or as_code(node), [])     # SWAP-53
 
 
 def texts_of(xs, ys, p):

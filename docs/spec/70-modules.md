@@ -28,6 +28,8 @@ Welchen Namen ein Wort meint, hängt an seiner Stelle im Aufruf, und in einer Ke
 
 Nicht umgeschrieben werden die Wörter, die keinen Namen eines Moduls nennen: das Feld eines Records oder eines Payloads, der Name einer Island, eines Ports, eines Controls und einer Deklaration, ein Ziel hinter `->` und alles in `module` und `use`. Ein Wort, das ein `let`, ein Parameter, ein Muster oder ein Eingang im Kopf einer Island bindet, schreibt der Leser im ganzen Modul gleich um; so bleibt die Bindung, was sie war ([[LET-08]], [[PORT-20]]). Der Port zu einem Eingang heißt weiter, wie er geschrieben steht (`entry_of` in [[60-islands]]).
 
+Ein Wort mit Vorsatz, das einen Namen meint, schreibt der Leser auf ihn um und merkt es ihm an (`Prefixed` in [[10-reading]]): `x/pi` wird zu einem `pi`, das kein `let`, kein Parameter und kein Muster verdeckt ([[MOD-21]]). Nennt der Vorsatz ein Modul der Bibliothek (`OfLibrary`), verdeckt es auch kein eigener `defop` und keine eigene Methode ([[DEFOP-08]]); ein eigener Record oder Fall, der wie einer der Bibliothek heißt, hat im Programm ohnehin eine Nummer ([[MOD-30]]). Welcher Vorsatz es war, sieht danach niemand mehr. Wo die Fassungen eines Swaps, zwei Startwerte ([[PREV-04]]) oder eine Kante von Hand ([[STATE-17]]) nach ihrem Text verglichen werden, sind `pi` und `x/pi` zwei Texte (`as_code`), denn dort kann `pi` etwas anderes meinen.
+
 ```python
 SEPARATOR = ';; ---'
 
@@ -434,7 +436,9 @@ def in_names(s, m, program, forced):
         new, code = meaning(first, s, m, program, len(program) > 1)
         if code is not None:
             forced.append((code, place, first, m))
-        return Atom(new + dot + rest, atom.line)
+        if code is not None or new == first or not is_prefixed(first):
+            return Atom(new + dot + rest, atom.line)
+        return (OfLibrary if first.partition('/')[0] in s.library else Prefixed)(new + dot + rest, atom.line)
 
     def keep(atom, place, target=False, sure=True):
         """An island or a declaration with a prefix: that of the module :as names (MOD-21), if :only does not leave it
@@ -447,14 +451,18 @@ def in_names(s, m, program, forced):
             return atom
         if u is not None and name in public(u, True):
             return Atom(name + dot + entry, atom.line)
-        if not sure and alias in s.library:
-            meant = rename(atom, place)                  # the name of the library, not the folder of this name; or one the module does not see
-            return meant if is_prefixed(meant.text) else Seq('(', (Atom('do', atom.line), meant), atom.line)
         if sure:
             forced.append(('E-NAME-07', place, atom.text, m))
         return atom
     prefixed = {f'{x}/{n}' for x, u in s.prefixed.items() if u is not None for n in public(u)}
     return rename, keep, {*s.own, *s.brought, *prefixed}
+
+
+def keep_outside(trees, env):
+    env.values[OUTSIDE] = Env(dict(env.values), dict(env.places))
+
+
+DEFINED.append(keep_outside)         # after what the definitions define
 
 
 NAMELESS = []             # functions(defop, owned) -> True for a defop whose name is no name, so that no rule of this chapter holds for it (84-own-signs); owned(word) says whether a word for a type means a record or an enum of the program
@@ -506,6 +514,8 @@ def in_one(text, trees, every=False):
             m.places.append((k,))
             names = in_names(s, m, program, forced)
             flat.append(placed(renamed(tree, (k,), *names, names_itself(tree)), (k,)))       # the name of a declaration stays (MOD-15)
+            binds = {(k, i, j, 0) for i, j, e in island_entries(tree)} if is_form(tree, 'defisland') else ()
+            forced[:] = [f for f in forced if f[1] not in binds]             # an input binds its name, whatever a module calls so (PORT-20)
             forced += [('E-NAME-07', place, w, m) for place, w in unique_words(tree, (k,), names[2])
                        if w in unique and w not in s.unique and not s.outside]
     out = Program(flat)
@@ -710,7 +720,7 @@ def own_words(m, form):
 
 ## Welche Namen ein Modul sieht
 
-Ein Wort, zu dem der Leser sich gemerkt hat, dass das Modul seinen Namen nicht sieht, meldet die Regel des Befunds nur, wo das Wort im Programm einen Namen eines Moduls meint: wo es kein `let`, kein Parameter und kein Muster bindet und keine solche Bindung meint ([[LET-08]]). Er steht an jeder solchen Stelle ([[FIND-05]]).
+Ein Wort, zu dem der Leser sich gemerkt hat, dass das Modul seinen Namen nicht sieht, meldet die Regel des Befunds nur, wo das Wort im Programm einen Namen eines Moduls meint: wo es kein `let`, kein Parameter, kein Muster und kein Eingang einer Island bindet und keine solche Bindung meint ([[LET-08]], [[PORT-20]]). Er steht an jeder solchen Stelle ([[FIND-05]]).
 
 ```python
 def defines(b, facts):
@@ -720,8 +730,8 @@ def defines(b, facts):
 
 
 def meant_here(place, word, facts):
-    """The word at this place means a name of a module: it names an island or a declaration, or no binding of the let,
-    of a parameter or of a pattern."""
+    """The word at this place means a name of a module: it names an island or a declaration, or it neither means nor is a name
+    that something binds there; a type and a case never do, whatever has their name (PORT-20)."""
     if names_unique(place, facts):
         return True
     use = next((u for u in facts.uses if u.path == place), None)
@@ -729,7 +739,7 @@ def meant_here(place, word, facts):
         return use.binding is None or defines(use.binding, facts)
     if small(word) and not is_prefixed(word):
         return False                                      # a type variable (TYPE-08) or the name of a method in an instance
-    return not any(b.name == word and b.place == place[:len(b.place)] and not defines(b, facts) for b in facts.bindings)
+    return not any(b.at is not None and lies_in(place, b.at) for b in facts.bindings)
 
 
 def names_unique(place, facts):
