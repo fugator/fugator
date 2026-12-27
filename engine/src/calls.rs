@@ -20,7 +20,6 @@ use crate::check::Ways;
 use crate::collection::Operation;
 use crate::hints::value_place;
 use crate::meant::{self, Meant};
-use crate::part::FAULT;
 use crate::read::Tree;
 use crate::scope::{Given, Role, Scoped, Target};
 
@@ -58,10 +57,6 @@ pub(crate) struct Program<'s, 'a> {
     /// For each node the innermost part of a form, itself or one around it, that has an own bit of `entered?`: a branch, or
     /// the body of a `for-each`.
     parts: Vec<Option<usize>>,
-    /// Whether it takes the value of a name in a `states` from where the model does ([`Program::says`]), and whether it
-    /// has come to such a name.
-    is_misread: bool,
-    has_met_a_state: bool,
     visited: usize,
 }
 
@@ -348,8 +343,6 @@ impl<'s, 'a> Program<'s, 'a> {
             met: vec![Vec::new(); scoped.defops.len()],
             reaches: Vec::new(),
             parts: Vec::new(),
-            is_misread: false,
-            has_met_a_state: false,
             visited: 0,
         };
         for (node, role) in scoped.roles.iter().enumerate() {
@@ -595,9 +588,13 @@ impl<'s, 'a> Program<'s, 'a> {
             }
             Role::Defop(defop) => (&self.scoped.defops[*defop].params, meant.calls_of(form)),
             Role::ForEach { .. } => return self.scoped.value_of(binding).into_iter().collect(),
-            Role::Group { .. } | Role::Line(_) => {
-                self.has_met_a_state = true;
-                return self.values_in_states(form, leaf);
+            // It is a part of the state of its `states` (STATES-09), as a `prev` reads one: no value of now.
+            Role::Group { .. } => return Vec::new(),
+            Role::Line(_) => {
+                let Role::States { events, .. } = &self.scoped.roles[leaf] else {
+                    unreachable!("a line stands in a `states`");
+                };
+                return events.iter().copied().collect();
             }
             _ => return vec![leaf],
         };
@@ -619,39 +616,6 @@ impl<'s, 'a> Program<'s, 'a> {
             .collect();
         self.visited += args.len();
         args
-    }
-
-    /// Where the value of a name in this group or line of a `states` comes from (STATES-09): that of a group from the
-    /// `states`, whose state it is a part of, and that behind `:on` from its events. The model takes the one from the
-    /// start of the `states` and the other from the first line of the group.
-    fn values_in_states(&self, form: usize, states: usize) -> Vec<usize> {
-        let Role::States { start, events, .. } = &self.scoped.roles[states] else {
-            unreachable!("a group stands in a `states`");
-        };
-        let is_a_group = matches!(self.scoped.roles[form], Role::Group { .. });
-        match (is_a_group, self.is_misread) {
-            (true, false) => vec![states],
-            (true, true) => vec![*start],
-            (false, false) => events.iter().copied().collect(),
-            (false, true) => {
-                let group = self.tree.parent(form).expect("a line stands in a group");
-                vec![self.tree.children(group)[1]]
-            }
-        }
-    }
-
-    /// Whether this holds, asked as the rules say where a value comes from. None where the model says something else
-    /// for a name in a `states`: a fault of the model ([`FAULT`]).
-    fn says(&mut self, holds: impl Fn(&mut Self) -> bool) -> Option<bool> {
-        self.has_met_a_state = false;
-        let it_does = holds(self);
-        if !self.has_met_a_state {
-            return Some(it_does);
-        }
-        self.is_misread = true;
-        let the_model_says = holds(self);
-        self.is_misread = false;
-        (it_does == the_model_says).then_some(it_does)
     }
 
     /// Whether `(entered?)` at `node`, or a call that reads it there, reads the bit of a context
@@ -677,8 +641,8 @@ impl<'s, 'a> Program<'s, 'a> {
         false
     }
 
-    /// Whether a condition reads state that lies inside, itself or through a name (RESET-05). A `prev` over a hole lays
-    /// no cell (HOLE-04).
+    /// Whether a condition reads state that lies inside, itself or through a name (RESET-05); what the pattern of a group
+    /// binds is a part of that of its `states` (STATES-09). A `prev` over a hole lays no cell (HOLE-04).
     fn reads_state(&mut self, places: &[usize], inside: &Inside) -> bool {
         for &place in places {
             for node in place..self.scoped.ends[place] {
@@ -701,7 +665,7 @@ impl<'s, 'a> Program<'s, 'a> {
                         let of = &self.scoped.defops[defop];
                         (of.stateful, of.reads)
                     }
-                    ref role => (role.cells() > 0, false),
+                    ref role => (role.cells() > 0 || self.is_of_a_state(node, inside), false),
                 };
                 if cell || bit && self.bit_inside(node, inside) {
                     return true;
@@ -709,6 +673,14 @@ impl<'s, 'a> Program<'s, 'a> {
             }
         }
         false
+    }
+
+    /// Whether the node is a name that the pattern of a group binds in a `states` that lies inside.
+    fn is_of_a_state(&self, node: usize, inside: &Inside) -> bool {
+        self.used[node].is_some_and(|used| {
+            let form = self.scoped.bindings[self.scoped.uses[used].binding].form();
+            matches!(self.scoped.roles[form], Role::Group { .. }) && inside.holds(form)
+        })
     }
 
     /// Whether the node is a part of the form around it that has an own bit of `entered?` (ENTER-01, ENTER-06,
@@ -836,7 +808,6 @@ pub(crate) fn hints(tree: &Tree<'_>, scoped: &Scoped, meant: Rc<Meant>) -> Hints
     }
     // Each has its hints once in a line (FIND-06).
     let mut found = BTreeSet::new();
-    let mut is_misread = false;
     // RESET-05: a beat in what a cue lets begin anew. What belongs to another such body says nothing more:
     // there is no state that only the inner one holds.
     let mut met = Inside::default();
@@ -857,12 +828,8 @@ pub(crate) fn hints(tree: &Tree<'_>, scoped: &Scoped, meant: Rc<Meant>) -> Hints
             if program.is_large() || found.contains(&hint) {
                 continue;
             }
-            let is_found = program.says(|program| {
-                let places = program.read_by(condition, &inside).0;
-                program.reads_state(&places, &inside)
-            });
-            is_misread |= is_found.is_none();
-            if is_found == Some(true) {
+            let places = program.read_by(condition, &inside).0;
+            if program.reads_state(&places, &inside) {
                 found.insert(hint);
             }
         }
@@ -923,20 +890,14 @@ pub(crate) fn hints(tree: &Tree<'_>, scoped: &Scoped, meant: Rc<Meant>) -> Hints
             if program.is_large() || found.contains(&hint) {
                 continue;
             }
-            let is_found = program.says(|program| program.read_by(condition, &inside).1);
-            is_misread |= is_found.is_none();
-            if is_found == Some(true) {
+            if program.read_by(condition, &inside).1 {
                 found.insert(hint);
             }
         }
     }
-    let unstated = match program.is_large() {
-        true => Some(LARGE),
-        false => is_misread.then_some(FAULT),
-    };
     Hints {
         found,
         open: None,
-        unstated,
+        unstated: program.is_large().then_some(LARGE),
     }
 }

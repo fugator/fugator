@@ -24,9 +24,6 @@ use crate::time::in_seconds;
 /// How long what a swap changes takes where the list does not say it, in seconds (CUE-53).
 const UPDATE: f32 = 0.5;
 
-/// The question what a `Go` does with a value of a cue or a preset that fails.
-const FAILS: &str = "NR-238";
-
 /// What the desk works with in a tick of `show`.
 pub(crate) struct Around<'t, 'v> {
     pub(crate) version: &'t Version<'v>,
@@ -49,9 +46,16 @@ pub(crate) struct Desk {
     is_dark: bool,
     /// The program is another one since the last tick (CUE-52).
     is_after_a_swap: bool,
-    /// The values of the program that the host has computed, by their nodes: they are always the same (CUE-12).
-    known: HashMap<usize, Value>,
+    /// The values of the program that the host has computed, by their nodes, none where one fails: they are always the
+    /// same (CUE-12).
+    known: HashMap<usize, Option<Value>>,
+    /// The expressions that have dropped out since [`Desk::dropped`] was asked last (CUE-65).
+    dropped: Vec<usize>,
 }
+
+/// What a cue brings a Control to. Where that fails, or is a number that is not finite, its expression, with which nothing
+/// happens to the fader (CUE-62); none where the program is another one since.
+type Goal = Result<Value, Option<usize>>;
 
 /// What a list has set at its active cue (CUE-20).
 #[derive(Clone)]
@@ -61,7 +65,7 @@ struct Stand {
     /// The cues that came after it in the program that set it (CUE-55).
     after: Vec<String>,
     /// For each Control the cue from which its value comes, and the value.
-    values: BTreeMap<String, (String, Value)>,
+    values: BTreeMap<String, (String, Goal)>,
 }
 
 /// The cases of an enum with their weights: of each case the value that it has.
@@ -167,12 +171,12 @@ fn case(value: &Value) -> Option<&str> {
 }
 
 impl Desk {
-    /// The values of these expressions, which the host computes outside of any tick (CUE-12).
+    /// The values of these expressions, which the host computes outside of any tick (CUE-12); none where one fails.
     fn values(
         &mut self,
         version: &Version<'_>,
         nodes: &[usize],
-    ) -> Result<Vec<Value>, &'static str> {
+    ) -> Result<Vec<Option<Value>>, &'static str> {
         let known = &self.known;
         let new = nodes.iter().filter(|node| !known.contains_key(node));
         let new: Vec<usize> = new.copied().collect();
@@ -185,32 +189,40 @@ impl Desk {
             } = version;
             let values = compute::each_alone(tree, scoped, &checked.typed, &new)?;
             for (node, value) in new.into_iter().zip(values) {
-                self.known.insert(node, value?.map_err(|_| FAILS)?);
+                self.known.insert(node, value?.ok());
             }
         }
         Ok(nodes.iter().map(|node| self.known[node].clone()).collect())
     }
 
-    /// The same for what a cue brings a Control to and for the seconds of its way, where a number that is not finite is
-    /// the same question as a value that fails.
-    fn finite_values(
+    /// The seconds behind a `:fade` or an `:update-fade`; none where they fail or are not finite, as though nothing stood
+    /// there (CUE-63).
+    fn seconds(
         &mut self,
         version: &Version<'_>,
-        nodes: &[usize],
-    ) -> Result<Vec<Value>, &'static str> {
-        let values = self.values(version, nodes)?;
-        match values.iter().all(finite::is_finite) {
-            true => Ok(values),
-            false => Err(FAILS),
+        node: Option<usize>,
+    ) -> Result<Option<f32>, &'static str> {
+        let Some(node) = node else {
+            return Ok(None);
+        };
+        match self.values(version, &[node])?.remove(0) {
+            Some(Value::Float(seconds)) if seconds.is_finite() => Ok(Some(seconds)),
+            Some(Value::Float(_)) | None => {
+                self.drops(node);
+                Ok(None)
+            }
+            Some(_) => Err(FAULT),
         }
     }
 
-    /// The seconds behind a `:fade` or an `:update-fade`.
-    fn seconds(&mut self, version: &Version<'_>, node: usize) -> Result<f32, &'static str> {
-        match self.finite_values(version, &[node])?.remove(0) {
-            Value::Float(seconds) => Ok(seconds),
-            _ => Err(FAULT),
-        }
+    /// What this expression gives drops out (CUE-65).
+    pub(crate) fn drops(&mut self, node: usize) {
+        self.dropped.push(node);
+    }
+
+    /// What has dropped out since this was asked last.
+    pub(crate) fn dropped(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.dropped)
     }
 
     /// Before anything else in a tick each fader on its way goes on (CUE-24), and then what a swap has changed
@@ -247,19 +259,16 @@ impl Desk {
         let before = before.map(|k| self.stands.remove(k).values);
         let before = before.unwrap_or_default();
         let cue = &list.cues[cue];
-        let lasts = match cue.fade {
-            Some(fade) => self.seconds(version, fade)?,
-            None => 0.0,
-        };
+        let lasts = self.seconds(version, cue.fade)?.unwrap_or(0.0);
         // CUE-21.
-        let moves =
-            |(control, (by, value)): &(&String, &(String, Value))| match before.get(*control) {
-                Some((last_by, last)) => *by == cue.key || last_by != by || !same(last, value),
-                None => true,
-            };
+        let moves = |(control, (by, goal)): &(&String, &(String, Goal))| match before.get(*control)
+        {
+            Some((last_by, last)) => *by == cue.key || last_by != by || !is_the_same(last, goal),
+            None => true,
+        };
         let moved = now.values.iter().filter(moves);
-        let moved = moved.map(|(control, (_, value))| (control.clone(), value.clone()));
-        let mut goals: Vec<(String, Value)> = moved.collect();
+        let moved = moved.map(|(control, (_, goal))| (control.clone(), goal.clone()));
+        let mut goals: Vec<(String, Goal)> = moved.collect();
         self.stands.push(now);
         goals.extend(self.let_go(around, &list.name, &before)?);
         for (control, goal) in goals {
@@ -294,26 +303,28 @@ impl Desk {
                 nodes.push(value);
             }
         }
-        let values = self.finite_values(version, &nodes)?;
-        let values = set.into_iter().zip(values);
+        let values = self.values(version, &nodes)?.into_iter().zip(nodes);
+        let goals = values.map(|(value, node)| value.filter(finite::is_finite).ok_or(Some(node)));
+        let goals = set.into_iter().zip(goals);
         Ok(Stand {
             list: list.name.clone(),
             cue: list.cues[cue].key.clone(),
             after: after.iter().map(|cue| cue.key.clone()).collect(),
-            values: values
-                .map(|((control, by), value)| (control.to_string(), (by.key.clone(), value)))
+            values: goals
+                .map(|((control, by), goal)| (control.to_string(), (by.key.clone(), goal)))
                 .collect(),
         })
     }
 
     /// What this list had set before and does not any more: such a Control goes to where another list holds it, the
-    /// last one that had a `Go`, or else to its `:default` (CUE-22). One without either stays.
+    /// last one that had a `Go`, or else to its `:default` (CUE-22). One without either stays, and so does one whose
+    /// goal fails (CUE-62).
     fn let_go(
         &mut self,
         around: &Around<'_, '_>,
         list: &str,
-        before: &BTreeMap<String, (String, Value)>,
-    ) -> Result<Vec<(String, Value)>, &'static str> {
+        before: &BTreeMap<String, (String, Goal)>,
+    ) -> Result<Vec<(String, Goal)>, &'static str> {
         let now = self.stands.iter().find(|of| of.list == list).ok_or(FAULT)?;
         let others = self.stands.iter().rev().filter(|of| of.list != list);
         let mut goals = Vec::new();
@@ -322,9 +333,15 @@ impl Desk {
                 continue;
             };
             let held = others.clone().find_map(|of| of.values.get(name));
-            let goal = held.map(|(_, value)| value);
-            let goal = goal.or(around.faders[control].start());
-            goals.extend(goal.map(|goal| (name.clone(), goal.clone())));
+            let goal = match held {
+                Some((_, goal)) => Some(goal.clone()),
+                None => {
+                    let default = around.version.scoped.outside.sources.controls[control].default;
+                    let start = around.faders[control].start().cloned();
+                    default.map(|node| start.ok_or(Some(node)))
+                }
+            };
+            goals.extend(goal.map(|goal| (name.clone(), goal)));
         }
         Ok(goals)
     }
@@ -334,9 +351,16 @@ impl Desk {
         &mut self,
         around: &mut Around<'_, '_>,
         control: usize,
-        goal: Value,
+        goal: Goal,
         lasts: f32,
     ) -> Result<(), &'static str> {
+        let goal = match goal {
+            Ok(goal) => goal,
+            Err(node) => {
+                self.dropped.extend(node);
+                return Ok(());
+            }
+        };
         let start = around.faders[control].stands()?.filter(|_| lasts > 0.0);
         let from = match start {
             None => None,
@@ -499,7 +523,7 @@ impl Desk {
         Ok(sent)
     }
 
-    /// What these actions send, each a `Send` (CUE-33).
+    /// What these actions send, each a `Send` (CUE-33); one whose value fails sends nothing (CUE-64).
     fn send_all(
         &mut self,
         around: &Around<'_, '_>,
@@ -516,7 +540,15 @@ impl Desk {
             else {
                 return Err(FAULT);
             };
-            let value = self.values(around.version, &[value])?.remove(0);
+            let node = value;
+            let value = self.values(around.version, &[node])?.remove(0);
+            // What is not finite no port takes, and no message goes out with it (CUE-65).
+            if !value.as_ref().is_some_and(finite::is_finite) {
+                self.drops(node);
+            }
+            let Some(value) = value else {
+                continue;
+            };
             let target = tree.leaf(target).ok_or(FAULT)?;
             let to = match port {
                 Some(port) => {
@@ -546,21 +578,17 @@ impl Desk {
         for (list, before) in changed {
             let now = self.stands.iter().find(|of| of.list == list.name);
             let values = now.ok_or(FAULT)?.values.iter();
-            let is_another = |(control, (_, value)): &(&String, &(String, Value))| {
+            let is_another = |(control, (_, goal)): &(&String, &(String, Goal))| {
                 let last = before.values.get(*control);
-                last.is_none_or(|(_, last)| !same(last, value))
+                last.is_none_or(|(_, last)| !is_the_same(last, goal))
             };
             let moved = values.filter(is_another);
-            let moved = moved.map(|(control, (_, value))| (control.clone(), value.clone()));
-            let mut goals: Vec<(String, Value)> = moved.collect();
+            let moved = moved.map(|(control, (_, goal))| (control.clone(), goal.clone()));
+            let mut goals: Vec<(String, Goal)> = moved.collect();
             goals.extend(self.let_go(around, &list.name, &before.values)?);
-            if goals.is_empty() {
-                continue;
-            }
-            let lasts = match list.update {
-                Some(update) => self.seconds(version, update)?,
-                None => UPDATE,
-            };
+            let moves = goals.iter().any(|(_, goal)| goal.is_ok());
+            let update = list.update.filter(|_| moves);
+            let lasts = self.seconds(version, update)?.unwrap_or(UPDATE);
             for (control, goal) in goals {
                 let control = around.control(&control).ok_or(FAULT)?;
                 self.bring(around, control, goal, lasts)?;
@@ -580,7 +608,10 @@ impl Desk {
         let board = &to.scoped.outside.sources.board;
         let stands = self.stands.iter();
         let stands = stands.filter(|of| board.list(&of.list).is_some());
-        let stands: Vec<Stand> = stands.cloned().collect();
+        let mut stands: Vec<Stand> = stands.cloned().collect();
+        for (_, goal) in stands.iter_mut().flat_map(|of| of.values.values_mut()) {
+            *goal = goal.clone().map_err(|_| None);
+        }
         let waiting = self.waiting.iter().filter_map(|waits| {
             let stand = stands.iter().find(|of| of.list == waits.list)?;
             let after = active(board, stand).map(|(list, cue)| &list.cues[cue].after);
@@ -603,6 +634,7 @@ impl Desk {
             is_dark: self.is_dark,
             is_after_a_swap: true,
             known: HashMap::new(),
+            dropped: Vec::new(),
         }
     }
 
@@ -631,6 +663,15 @@ impl Desk {
             Ok((output, Value::List(each.collect())))
         });
         weights.collect()
+    }
+}
+
+/// Whether a cue would do the same with both.
+fn is_the_same(a: &Goal, b: &Goal) -> bool {
+    match (a, b) {
+        (Ok(a), Ok(b)) => same(a, b),
+        (Err(_), Err(_)) => true,
+        _ => false,
     }
 }
 

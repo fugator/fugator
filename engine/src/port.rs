@@ -315,9 +315,8 @@ impl Outside {
         inputs.find(|entry| entry.word == port)
     }
 
-    /// The type of an output of an island, or of what the show sends to an input without `:from`, as the head of the
-    /// island writes it.
-    fn entry_of(&self, output: &Output) -> Option<usize> {
+    /// The entry in the head of an island for one of its outputs, or for what the show sends to an input without `:from`.
+    pub(crate) fn entry_of(&self, output: &Output) -> Option<&Entry> {
         let mut entries = self.islands.iter().enumerate().flat_map(|(k, island)| {
             let entries = match output.owner {
                 Owner::Show => &island.inputs,
@@ -331,7 +330,7 @@ impl Outside {
             }
             of => of == Owner::Island(k) && entry.word == output.name,
         };
-        entries.find(is_it).map(|(.., entry)| entry.of)
+        entries.find(is_it).map(|(.., entry)| entry)
     }
 
     /// Whether a Control or a trigger has this name, an output of `show` (PORT-26).
@@ -797,6 +796,65 @@ pub(crate) fn read_by_all(
     read.count()
 }
 
+/// Whether these messages may wait at an output of `main` that the new version has too: it has the type that it had, and so
+/// has each message. Where a hole leaves that type open, each message says its own; where nobody reads the output, it does
+/// no harm.
+fn may_wait_at_main(
+    sides: [Side<'_>; 2],
+    (from, letters): (&Output, &VecDeque<Letter>),
+    to: usize,
+) -> Result<bool, &'static str> {
+    let [old, new] = sides.map(|side| &side.scoped.outside);
+    let is_read = |of: &Outside, k: usize| of.reads.iter().any(|read| read.output == Some(k));
+    let is_read_there = is_read(new, to);
+    let nodes = [from.first, new.outputs[to].first];
+    let holds_anything = |side: usize| {
+        let first = nodes[side]?;
+        let checked = sides[side].checked;
+        let held = checked.seen.as_ref().unwrap_or(&checked.held);
+        Some(held.get(&first)?.holds_anything())
+    };
+    let is_open = [0, 1].map(|side| holds_anything(side) == Some(true));
+    let types = &sides[1].scoped.types;
+    if is_open == [false, false] {
+        let is_the_same = match nodes {
+            [Some(was), Some(is)] => compute::same_type(sides, [was, is], false)?,
+            // A send that stands in a hole says no type.
+            [was, is] => was == is,
+        };
+        let now = sides[1].checked.elements[to].as_ref();
+        let is_one = |letter: &Letter| now.is_none_or(|now| now.is_type_of(&letter.value, types));
+        return Ok(is_the_same && (!is_read_there || letters.iter().all(is_one)));
+    }
+    if !is_read_there {
+        return Ok(true);
+    }
+    let was_read = old
+        .output("main", &from.name)
+        .is_some_and(|k| is_read(old, k));
+    if is_open[0] && !was_read {
+        return Ok(false);
+    }
+    let mut kinds: Vec<Declared> = Vec::new();
+    for letter in letters {
+        let Some(kind) = Declared::of_value(&letter.value, types)? else {
+            return Ok(false);
+        };
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    let Side { tree, scoped, .. } = sides[1];
+    for kind in &kinds {
+        if !compute::define_the_same(sides, kind)?
+            || !check::takes_from_main(tree, scoped, to, kind)
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// What a swap does with what goes in and out (`69-swap`).
 impl Post {
     /// A message keeps the type of its port (box `shapes`).
@@ -808,16 +866,19 @@ impl Post {
             else {
                 continue;
             };
-            let is_read = new.reads.iter().any(|read| read.output == Some(to));
+            let at = to;
             let to = &new.outputs[to];
             let types = match (from.owner, to.owner) {
                 // What a device has delivered does not go to an output of another type (DEVICE-55).
                 (Owner::Device(_), _) | (_, Owner::Device(_)) => continue,
-                (Owner::Main, Owner::Main) => from.first.zip(to.first).map(|(a, b)| [a, b]),
+                (Owner::Main, Owner::Main) => match may_wait_at_main(sides, (from, letters), at)? {
+                    true => continue,
+                    false => return Err(SHAPES),
+                },
                 (Owner::Island(_), Owner::Island(_)) | (Owner::Show, Owner::Show) => {
                     if let Some((a, b)) = old.entry_of(from).zip(new.entry_of(to)) {
                         let same = from.events == to.events
-                            && sides[0].spelled_at(a).is(&sides[1].spelled_at(b))?;
+                            && sides[0].spelled_at(a.of).is(&sides[1].spelled_at(b.of))?;
                         match same {
                             true => continue,
                             false => return Err(SHAPES),
@@ -834,18 +895,6 @@ impl Post {
                 }
                 _ => None,
             };
-            // Where a hole leaves the type of an output of `main` open, that does no harm as long as nobody reads it
-            // (SWAP-11).
-            let is_open = |side: usize, node: &usize| {
-                let held = sides[side].checked.held.get(node);
-                held.is_some_and(check::Written::is_unknown)
-            };
-            if types.is_some_and(|[old, new]| is_open(0, &old) || is_open(1, &new))
-                && !is_read
-                && from.owner == Owner::Main
-            {
-                continue;
-            }
             // Here the model does not say what the type is, or not that it is another one.
             let types = types.filter(|&types| !compute::is_one_open(sides, types));
             match types.map(|types| compute::same_type(sides, types, false)) {
@@ -1303,7 +1352,9 @@ impl Turn<'_> {
         let here = come.filter(|&(tick, _)| tick == self.k.into());
         let here: Vec<usize> = here.map_or(Vec::new(), |(_, all)| all);
         let here = here.iter().map(|&k| &letters[k]);
-        if here.len() > 0 && self.elements[output].is_none() {
+        // What waits at an output of `main` over a swap fits its readers, also where a hole leaves its type open now
+        // (`may_wait_at_main`).
+        if here.len() > 0 && self.elements[output].is_none() && of.owner != Owner::Main {
             return Err(TYPE_AT_A_PORT);
         }
         let sender = scoped.outside.place_of(of.owner);

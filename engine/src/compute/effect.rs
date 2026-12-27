@@ -21,7 +21,6 @@ use crate::column::{Column, Data, Mask};
 use crate::device::Shows;
 use crate::effect::{Goal, target_of};
 use crate::finite::is_finite;
-use crate::part::FAULT;
 use crate::port::{MANY_LETTERS, MOST_IN_LETTERS};
 use crate::{Effect, Step, Value};
 
@@ -208,20 +207,6 @@ impl Walk<'_, '_, '_> {
         Column::new(Data::Unit(vec![(); active.len()]), active)
     }
 
-    /// Whether these values can be written as the model does it: after it has read a list from a cell in which a swap
-    /// changed the size of a raster, no list can (#857).
-    pub(super) fn can_be_written(&self, data: &Data, active: &[bool]) -> Result<(), &'static str> {
-        if !self.cells.lists_read {
-            return Ok(());
-        }
-        let lanes: Vec<usize> = (0..active.len()).filter(|&lane| active[lane]).collect();
-        let is_a_list = |data: &Data, _: &[usize], _: Option<&_>| matches!(data, Data::List(_));
-        match data.any_within(&lanes, None, &[], &is_a_list) {
-            true => Err(FAULT),
-            false => Ok(()),
-        }
-    }
-
     /// Sends what stands in it, in each lane that computes.
     pub(super) fn compute_send(
         &mut self,
@@ -241,7 +226,6 @@ impl Walk<'_, '_, '_> {
             return Err(MANY_LETTERS);
         }
         let given = self.computed((instance, value));
-        self.can_be_written(&given.data, &active)?;
         given.data.bring_in(&active)?;
         let target = target_of(self.tree, id).unwrap_or_default();
         let sinks = &self.scoped.outside.sinks;
