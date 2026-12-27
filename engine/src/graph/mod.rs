@@ -16,25 +16,31 @@
 mod build;
 mod command;
 mod data;
+pub mod diagram;
 pub mod drawing;
 mod face;
 mod known;
 mod layout;
 pub mod look;
+pub mod machine;
 mod page;
 mod places;
+mod room;
 mod settle;
 mod svg;
 mod ways;
 
 use std::ops::Range;
 
+use machine::Machine;
+
 pub use build::of_text;
 pub use command::draw;
 pub use data::json;
 pub use layout::{Layout, Point, Rect};
 pub use page::page;
-pub use places::{Places, beside, ground, names};
+pub use places::{Places, beside, names};
+pub use room::Opened;
 pub use svg::svg;
 
 /// The graph of a text.
@@ -141,6 +147,10 @@ pub struct Node {
     /// Its place in the tree of its part of the text (`read::Tree::place`); empty where it has none,
     /// as `main`.
     pub place: Vec<usize>,
+    /// The diagram that stands in it when one opens it, as that of a `states`.
+    pub opens: Option<Machine>,
+    /// Whether it is open, so that one sees the diagram.
+    pub is_open: bool,
 }
 
 /// What goes into a node, at its upper edge.
