@@ -13,6 +13,9 @@ use crate::scope::Role;
 /// How many expressions the comparison looks at before it is too large.
 const MOST_LOOKED_AT: usize = 1 << 16;
 
+/// How deep names, arguments and calls may lie one behind the other: each takes room on the stack.
+const MOST_DEEP: usize = 1000;
+
 /// The forms and the names of the island that read what no name of the program holds, so that it may be another value in
 /// the next tick (INCR-09). `count` reads only how many pictures a folder has.
 const READING: [&str; 20] = [
@@ -89,7 +92,7 @@ struct Arg<'a> {
 #[derive(Default)]
 struct Given<'a> {
     args: HashMap<usize, Rc<Arg<'a>>>,
-    places: HashMap<usize, Vec<usize>>,
+    places: HashMap<usize, Rc<[usize]>>,
     known: Known<'a>,
 }
 
@@ -128,6 +131,8 @@ struct Sizes<'c, 't, 'a> {
     broken: HashSet<&'a str>,
     is_misread: bool,
     looked_at: usize,
+    /// Of how many expressions one inside the other the size is asked just now.
+    deep: usize,
 }
 
 /// The calls over rasters whose sizes the text does not show to be equal.
@@ -221,6 +226,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
             broken: broken.map(|(name, _)| *name).collect(),
             is_misread: false,
             looked_at: 0,
+            deep: 0,
         };
         let nodes = 0..scoped.roles.len();
         sizes.is_its_own = sizes.reaching(nodes.clone().filter(|&node| sizes.has_its_own(node)));
@@ -318,6 +324,14 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         }
     }
 
+    /// Where something lies too deep, it is too large as well.
+    fn count(&mut self, deep: usize) {
+        self.looked_at += match deep > MOST_DEEP {
+            true => MOST_LOOKED_AT + 1,
+            false => 1,
+        };
+    }
+
     /// Whether the text shows, on one of the ways of calls to this place, two sizes that are not the same.
     fn is_loose(&mut self, id: usize) -> bool {
         let rasters = self.checker.lifted_there(id);
@@ -336,7 +350,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
 
     /// What is given at this place, once for each way of calls that leads to it.
     fn ways_to(&mut self, id: usize, seen: &mut Vec<usize>) -> Vec<Rc<Given<'a>>> {
-        self.looked_at += 1;
+        self.count(seen.len());
         let mut around = self.around[id];
         while let Some(function) = around.filter(|function| seen.contains(function)) {
             around = self.around[function];
@@ -370,7 +384,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         let (mut args, mut places) = (outer.args.clone(), outer.places.clone());
         // What a `fn` reads it reads at its own place, whoever calls it (FN-20).
         if matches!(scoped.roles[function], Role::Defop(_)) {
-            places.insert(function, self.place_in(call, outer));
+            places.insert(function, self.place_in(call, outer).into());
         }
         for &node in &tree.children(call)[1..] {
             let given = self.checker.meant.given_to(tree, scoped, call, node);
@@ -401,7 +415,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         let mut place = vec![node];
         let mut function = Some(node);
         while let Some(form) = function {
-            place.extend(given.places.get(&form).into_iter().flatten());
+            place.extend(given.places.get(&form).into_iter().flat_map(|of| of.iter()));
             function = self.around[form];
         }
         place
@@ -414,7 +428,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         seen: &mut Vec<usize>,
         asked: Asked<'_, 'a>,
     ) -> Shown {
-        self.looked_at += 1;
+        self.count(self.deep);
         let tree = self.checker.tree;
         let parts = tree.children(node);
         // Of an operator that is not chosen yet the text says nothing either.
@@ -425,6 +439,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         }
         let is_known = seen.contains(&node);
         seen.push(node);
+        self.deep += 1;
         let shown = match is_known {
             true => {
                 let args = parts.get(1..).unwrap_or_default();
@@ -434,6 +449,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
             false => self.shown_by(node, given, seen, asked),
         };
         seen.pop();
+        self.deep -= 1;
         shown
     }
 

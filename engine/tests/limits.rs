@@ -2,14 +2,18 @@
 //! and a program below the limit goes on. What a program gives is not stated here (AGENTS.md rule
 //! 30); the comparison with the model judges that.
 
-use fugator::{Outcome, Program, Recording, run};
+use fugator::{Outcome, Program, Recording, Size, run};
 
 const ELEMENTS: &str = "more elements than the engine counts";
 const VALUES: &str = "larger values than the engine counts";
 
 /// The reason to stop within so many ticks, or nothing if the program goes on for that long.
 fn stop(text: &str, ticks: usize) -> Option<String> {
-    match run(&Program::new(text), &Recording::ticks(ticks)) {
+    let program = Program {
+        size: Size::Of(2, 1),
+        ..Program::new(text)
+    };
+    match run(&program, &Recording::ticks(ticks)) {
         Outcome::Stop { reason, .. } => Some(reason),
         Outcome::Values { .. } => None,
         Outcome::Error { findings } => panic!("{text}: {findings:?}"),
@@ -330,4 +334,40 @@ fn a_name_may_have_many_uses() {
         let few = findings(bindings, first, one, 3);
         assert_eq!(findings(bindings, first, one, 4_000), few, "{bindings}");
     }
+}
+
+/// RASTER-24: whether two rasters have one size the engine asks of the text, through names, arguments and calls. Where they lie
+/// too deep one behind the other it stops; a long way neither ends the engine nor fills the memory.
+#[test]
+fn a_size_behind_a_long_way_reaches_a_limit() {
+    const DEEP: &str = "more calls than the hints follow";
+    let picture = "(generate (rel 1.0) (fn [p] p.uv.x))";
+    let names = |count: usize| {
+        let names = (1..count).map(|n| format!(" a{n} (if true a{0} a{0})", n - 1));
+        let names: String = names.collect();
+        format!("(let [a0 {picture}{names}] (+ a{} a0))", count - 1)
+    };
+    let calls = |count: usize| {
+        let of = |n: usize, body: &str| {
+            format!(
+                "(defop o{n} [(a (Texture Float)) (b (Texture Float))] -> (Texture Float) {body})\n"
+            )
+        };
+        let through: String = (1..count)
+            .map(|n| of(n, &format!("(o{} a b)", n - 1)))
+            .collect();
+        let first = of(0, "(+ a b)");
+        format!("{first}{through}(o{} {picture} {picture})", count - 1)
+    };
+    let check = || {
+        for [near, far] in [[names(50), names(5_000)], [calls(50), calls(5_000)]] {
+            assert_eq!(stop(&near, 1), None);
+            assert_eq!(stop(&far, 1).as_deref(), Some(DEEP));
+        }
+    };
+    // Without optimization what is asked takes five times the room of a release, and a thread of a test has little.
+    std::thread::scope(|scope| {
+        let large = std::thread::Builder::new().stack_size(1 << 24);
+        large.spawn_scoped(scope, check).expect("a thread");
+    });
 }

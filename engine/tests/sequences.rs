@@ -318,6 +318,33 @@ fn a_swap_brings_steps_behind_the_others() {
     }
 }
 
+/// STEP-30, STEP-31, STEP-56: where a swap brings steps to the hole before which a part of a `together` stands, that part
+/// goes on as the same steps do that stood there from the beginning, and so does the part beside it. So it is where the
+/// hole goes to the first place in the text, too; where it leaves that, the other part stands at its place and fills it.
+#[test]
+fn a_hole_in_a_together_takes_steps_over_a_swap() {
+    let of = |hole: &str, is_first: bool| {
+        let waits = "(do (wait 0.05) (send 1 -> p))";
+        let [a, b] = if is_first {
+            [hole, waits]
+        } else {
+            [waits, hole]
+        };
+        format!("(sequence (together {a} {b}) (send 5 -> p))")
+    };
+    let steps = [
+        "(do _ (send 2 -> p))",
+        "(do (send 3 -> p) (if (< n 3) _ (send 4 -> p)) (send 2 -> p))",
+        "(let [k (+ (prev k 0) 1)] (send k -> p) (if (< n 5) _ (send 4 -> p)))",
+    ];
+    for steps in steps {
+        for (was_first, is_first) in [(true, true), (false, true), (false, false)] {
+            let (old, new) = (of("_", was_first), of(steps, is_first));
+            assert_eq!(versions(&[&old, &new], &["1"]), ticks(&new), "{old} {new}");
+        }
+    }
+}
+
 /// STEP-33, STEP-34: a step keeps its place over a swap by its name, whatever comes before it or changes
 /// in it.
 #[test]
