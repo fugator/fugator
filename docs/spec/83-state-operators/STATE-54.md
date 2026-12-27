@@ -2,7 +2,7 @@
 type: rule
 id: STATE-54
 title: "Hinweis: Tempo mal Zeit"
-status: decided
+status: proposed
 decisions:
   - "[[ADR-0180]]"
 diagnostic: W-HINWEIS-38

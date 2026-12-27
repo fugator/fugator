@@ -2,7 +2,7 @@
 type: rule
 id: MEDIA-07
 title: "Ein Bild in einer Island ohne Größe"
-status: decided
+status: proposed
 decisions:
   - "[[ADR-0180]]"
 diagnostic: E-GROESSE-02

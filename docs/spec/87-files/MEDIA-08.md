@@ -2,7 +2,7 @@
 type: rule
 id: MEDIA-08
 title: "`:size :original` ohne Datei und ohne Bezugsgröße"
-status: decided
+status: proposed
 decisions:
   - "[[ADR-0180]]"
 implementation: "`size_of_island` in [[87-files]]"

@@ -2,7 +2,7 @@
 type: rule
 id: STATE-52
 title: "Wohin die Sekunden der Show gehen"
-status: decided
+status: proposed
 decisions:
   - "[[ADR-0180]]"
 ---

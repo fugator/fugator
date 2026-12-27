@@ -2,7 +2,7 @@
 type: rule
 id: COLL-78
 title: "Ein Pool im `prev` bleibt auf seiner Seite"
-status: decided
+status: proposed
 decisions:
   - "[[ADR-0180]]"
 diagnostic: E-TYP-05

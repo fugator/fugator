@@ -2,7 +2,7 @@
 type: rule
 id: TIME-49
 title: "Eine gezählte Zeit läuft nicht um"
-status: decided
+status: proposed
 decisions:
   - "[[ADR-0180]]"
 ---

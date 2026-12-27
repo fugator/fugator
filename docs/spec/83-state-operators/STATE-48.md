@@ -2,7 +2,7 @@
 type: rule
 id: STATE-48
 title: "`time-scaled`"
-status: decided
+status: proposed
 decisions:
   - "[[ADR-0180]]"
 ---

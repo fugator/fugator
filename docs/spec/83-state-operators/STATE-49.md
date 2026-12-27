@@ -2,7 +2,7 @@
 type: rule
 id: STATE-49
 title: "Der Schritt von `time-scaled`"
-status: decided
+status: proposed
 decisions:
   - "[[ADR-0180]]"
 ---

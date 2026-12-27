@@ -2,7 +2,7 @@
 type: rule
 id: STATE-53
 title: "Hinweis: eine Welle aus den Sekunden der Show"
-status: decided
+status: proposed
 decisions:
   - "[[ADR-0180]]"
 diagnostic: W-HINWEIS-37

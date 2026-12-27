@@ -3,8 +3,8 @@
 (module szenario.cues-und-takt.zeigen)
 (use core show szenario.cues-und-takt)
 
-(let [;; Takt aus der Show-Zeit: kein Zustand, also weder Reset noch Pause
-      phase  (* (seconds now) (/ (control bpm) 60.0))
+(let [;; Takt aus einer Zeit im Tempo: dreht jemand an bpm, läuft er weiter, wo er steht (ADR-0180)
+      phase  (seconds (time-scaled (/ (control bpm) 60.0)))
       index  (floor-int phase)
       schlag (or (entered?) (changed? index))          ; beim Eintritt zählt auch Schlag 1
       eins   (and schlag (= (mod index 4) 0))

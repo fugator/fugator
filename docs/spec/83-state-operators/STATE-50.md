@@ -2,7 +2,7 @@
 type: rule
 id: STATE-50
 title: "`time-scaled` mit NaN oder Unendlich"
-status: decided
+status: proposed
 decisions:
   - "[[ADR-0180]]"
 implementation: "`stretched` in [[STATE-49]]"

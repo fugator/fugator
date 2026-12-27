@@ -2,7 +2,7 @@
 type: rule
 id: STATE-51
 title: "`time-scaled` hat Zustand"
-status: decided
+status: proposed
 decisions:
   - "[[ADR-0180]]"
 implementation: "`state_operator` in [[83-state-operators]]"
