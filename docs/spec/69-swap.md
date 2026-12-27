@@ -986,7 +986,7 @@ Ein Bild mit Rückkopplung, ein Pool auf der GPU und der Wert, auf den ein `read
 
 ## Der Swap
 
-`swap` beginnt die neue Fassung zur Zeit des nächsten Ticks von `main`, mit den Nachrichten und den `Stored` des Laufs, und legt in jede Island jede Zelle mit Zustand, die es zuordnet. Die oberste Ebene jeder Island, die es behält und die schon gerechnet hat, ist ein zugeordneter Kontext ([[ENTER-13]]); eine Island, die ein Neustart frisch beginnt, tritt in ihrem ersten Tick ein ([[STORE-21]]). Für jedes `every-when`, dessen Körper sich ändert und der rein ist, schreibt es auf, dass der Körper einmal läuft, in jeder Instanz und jedem Element; ebenso für eines, dessen Körper seit einem früheren Swap darauf wartet ([[EVERY-16]]). Eine Nachricht, die schon gesendet ist, hat den Typ ihres Ports; ändert der Swap diesen Typ oder die Definition eines Records oder Enums, den er nennt, sagt E17, was gilt, und das Modell hält an (Kasten `shapes`). Was dabei keinen Platz findet, ist ein Verlust ([[SWAP-12]]), außer dem Bit eines Zweigs, eines Elements oder einer Island, in deren Form weder Zustand noch ein `(entered?)` steht ([[SWAP-34]]). Kommen als Eingang eines aufgelösten Aufrufs mehrere Zellen in Frage, nimmt es die, die zuletzt gerechnet wurde ([[SWAP-67]]); hat der Draht selbst eine, nimmt es sie. Wo ein Hinweis zwei Zellen zu einer macht, weil in der einen das Genannte steht und in der anderen derselbe Wert ([[SWAP-51]]), ist es gleich, welche. Mit einem Verlust ohne Bestätigung gibt es den alten Lauf zurück.
+`swap` beginnt die neue Fassung zur Zeit des nächsten Ticks von `main`, mit den Nachrichten und den `Stored` des Laufs, und legt in jede Island jede Zelle mit Zustand, die es zuordnet. Die oberste Ebene jeder Island, die es behält und die schon gerechnet hat, ist ein zugeordneter Kontext ([[ENTER-13]]); eine Island, die ein Neustart frisch beginnt, tritt in ihrem ersten Tick ein ([[STORE-21]]). Für jedes `every-when`, dessen Körper sich ändert und der rein ist, schreibt es auf, dass der Körper einmal läuft, in jeder Instanz und jedem Element; ebenso für eines, dessen Körper seit einem früheren Swap darauf wartet ([[EVERY-16]]). Eine Nachricht, die schon gesendet ist, hat den Typ ihres Ports; ändert der Swap diesen Typ oder die Definition eines Records oder Enums, den er nennt, sagt E17, was gilt, und das Modell hält an (Kasten `shapes`); lässt ein Loch den Typ eines Ausgangs von `main` offen, sagt ihn der Wert der Nachricht. Was dabei keinen Platz findet, ist ein Verlust ([[SWAP-12]]), außer dem Bit eines Zweigs, eines Elements oder einer Island, in deren Form weder Zustand noch ein `(entered?)` steht ([[SWAP-34]]). Kommen als Eingang eines aufgelösten Aufrufs mehrere Zellen in Frage, nimmt es die, die zuletzt gerechnet wurde ([[SWAP-67]]); hat der Draht selbst eine, nimmt es sie. Wo ein Hinweis zwei Zellen zu einer macht, weil in der einen das Genannte steht und in der anderen derselbe Wert ([[SWAP-51]]), ist es gleich, welche. Mit einem Verlust ohne Bestätigung gibt es den alten Lauf zurück.
 
 ```python
 def body_of(trees, name):
@@ -1222,21 +1222,13 @@ def pure_body(node, side):
     return not any(found_in(n, places, side.facts) for n in every_when_parts(node)[1])
 
 
-def main_reads(trees):
-    """The type of the :init of a reader of each output of main that has one."""
-    types = types_of(trees)
-    return {(q, n): next(types[b.path] for a, b in zip(form.items, form.items[1:]) if text_of(a) == ':init')
-            for form, line, q, n in sources_named(gather(trees)) if q == 'main'}
-
-
 def port_types(trees):
     """The type of each port that an island, main or show sends to, by its sender: each output of an island and each
     input without :from, as its head writes it, and each output of main and each Control, as the typing gives it
-    (PORT-34, SRC-25, SRC-29), or where a hole leaves it open as its reader has it (TYPE-34); ? for a Control without a
-    :default that nobody reads."""
+    (PORT-34, SRC-25, SRC-29), with ? for what a hole leaves open in it, and for a Control without a :default that
+    nobody reads."""
     types = types_of(trees)
     out = {('main', name): text_of(e.type) for name, e in main_outputs(trees, types).items()}
-    out.update({k: typ for k, typ in main_reads(trees).items() if out.get(k) == ANY.name})
     for name, head in island_heads(trees).items():
         out.update({(name, e.name.text): text_of(e.type) for e in entries(head, ':out')})
         out.update({('show', (name, e.name.text)): text_of(e.type) for e in entries(head, ':in') if e.get(':from') is None})
@@ -1246,14 +1238,47 @@ def port_types(trees):
 
 def sent_typed(s, trees):
     """A message keeps the type of its port: where the swap changes that type, or the definition of a record or an
-    enum it names (STORE-14), E17 decides (box shapes). A type of main that a hole leaves open does no harm where nobody reads."""
-    before, after, read = port_types(s.islands.trees), port_types(trees), main_reads(trees)
-    changes = {k for k in after if k in before and (
-        before[k] != after[k] and (k in read or k[0] != 'main' or ANY.name not in (before[k], after[k])) or named_definitions(s.islands.trees, after[k]) != named_definitions(trees, after[k]))}
+    enum it names (STORE-14), E17 decides (box shapes). Where a hole leaves the type of an output of main open, each
+    message says its own; where nobody reads the output, it does no harm."""
+    old = s.islands.trees
+    before, after, read = port_types(old), port_types(trees), {n.text for n in read_of_main(trees)}
     for (sender, port), letters in s.islands.letters.items():
-        if letters and (sender, port) in changes:
-            raise Unspecified('shapes', f'eine Nachricht an {port} hat den Typ {before[(sender, port)]}, '
-                                        f'der Port in der neuen Fassung einen anderen')
+        k = (sender, port)
+        if not letters or k not in before or k not in after:
+            continue
+        was, now = before[k], after[k]
+        if sender != 'main' or ANY.name not in words_in(f'{was} {now}'):
+            same = was == now and named_definitions(old, was) == named_definitions(trees, was)
+            said = f'hat den Typ {was}, der Port in der neuen Fassung einen anderen'
+            if same and sender == 'main' and port in read:
+                same = all(has_type(letter.value, now, trees) is not False for letter in letters)
+                said = f'ist älter als der Typ des Ports und hat ihn nicht: {now}'
+        elif port in read and ANY.name in words_in(was) and port not in {n.text for n in read_of_main(old)}:
+            same, said = False, 'kommt von einem Ausgang, den niemand las und dessen Typ ein Loch offen ließ'
+        else:
+            same = port not in read or all(fits_main(typ, port, old, trees) for typ in types_in(letters, trees))
+            said = f'passt nicht zur neuen Fassung, oder das Modell kennt ihren Typ nicht; der Port hat dort den Typ {now}'
+        if not same:
+            raise Unspecified('shapes', f'eine Nachricht an {port} {said}')
+
+
+def types_in(letters, trees):
+    """The types of these messages, each once; None for one the model does not know."""
+    types = [type_of_value(letter.value, trees) for letter in letters]
+    return {typ and show_type(typ): typ for typ in types}.values()
+
+
+def fits_main(typ, port, old, trees):
+    """May a message of this type wait at this output of main in the new version? It fits what main sends there and its
+    readers name (open_outputs in 61-ports); the checker says of the program with this type what it says without; and the
+    definitions it names stay."""
+    if typ is None or named_definitions(old, show_type(typ)) != named_definitions(trees, show_type(typ)):
+        return False
+    facts, found = said_by_rules(trees)
+    t = typing(facts)
+    with_it, found_then = said_by_rules(trees, notes={'given-types': {('main', port): whole(typ, t)}})
+    return (fits(typ, facts.notes['main-port-types'][port], t.trail) and not differs(t, typing(with_it))
+            and {(f.code, f.line) for f in found} == {(f.code, f.line) for f in found_then} and set(with_it.undetermined) <= set(facts.undetermined))
 
 
 SWAPPED = []              # functions(session before, session after) told of a swap that is done (86-devices)
@@ -1425,6 +1450,313 @@ Ein Control hat den Typ seines `:default` ([[SRC-25]]). Ändert ihn der Swap, l�
 ;; === swap 3
 (Control c :default 2)
 (control c)
+```
+
+Was `main` sendet, sagt der Typ des Ausgangs, auch an einem Leser mit `:read :all`, der kein `:init` hat ([[PORT-07]]). Bleibt er, wie er war, läuft die Island weiter:
+
+```fuga clean value=0,0,1,1 effects=1->p,1->p,1->p,1->p ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send 1 -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send 1 -> p)
+(port a n)
+```
+
+Ändert ihn der Swap, läse die Island im Tick danach noch die 1 der alten Fassung, und das Modell hält an (Kasten `shapes`):
+
+```fuga clean open=shapes ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send 1 -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send true -> p)
+(port a n)
+```
+
+Es zählt der Typ, nicht der Wert. Auch eine leere Liste, die in beiden Fassungen dieselbe ist, kommt nicht an, wenn sie erst eine von `Int` und dann eine von `Bool` ist:
+
+```fuga clean open=shapes ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send (if true [] [1]) -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send (if true [] [true]) -> p)
+(port a n)
+```
+
+Lässt ein Loch ihn offen, sagt jede Nachricht, die noch wartet, ihren Typ durch ihren Wert. Passt er zu dem, was `main` jetzt sendet, zu dem, was die Leser nennen, und zu dem, was sie mit ihm tun, kommt sie an:
+
+```fuga clean unfinished=6 value=0,0,1,1 ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send 1 -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send _ -> p)
+(port a n)
+```
+
+```fuga clean unfinished=6 open=shapes ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send 1 -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send [_] -> p)
+(port a n)
+```
+
+```fuga clean unfinished=7 open=shapes ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send 1 -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)]
+  (send (fold 0 (port main p :read :all) (fn [s x] (if x 10 20))) -> n))
+(send _ -> p)
+(port a n)
+```
+
+Zu dem, was sie mit ihm tun, gehört auch, was erst eine Regel sagt, hier zu einer Liste im GPU-Körper ([[GPU-41]]), und ein Halt, den erst der Typ zeigt:
+
+```fuga finding=W-KOSTEN-01@5 unfinished=4 open=shapes ticks=4
+(send [1] -> p)
+(count (port main p :read :all))
+;; === swap 2
+(send _ -> p)
+(count (for-each [e (port main p :read :all)] (generate (vox 2 1 1) (fn [q] (count e)))))
+```
+
+```fuga finding=W-KOSTEN-01@10 unfinished=8 open=shapes ticks=4
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell (List Int) (hell [x] x))
+(send [1] -> p)
+(count (port main p :read :all))
+;; === swap 2
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell (List Int) (hell [x] x))
+(send _ -> p)
+(count (for-each [x (port main p :read :all)]
+  (let [xs (hell x) bild (generate (vox 2 1 1) (fn [q] (sum xs)))] 1)))
+```
+
+Ebenso, wo der Typ nur in einem Teil offen ist; hier sind die Elemente der Liste von Typ `Int`:
+
+```fuga clean unfinished=7 value=0,0,1,1 ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send [1] -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)]
+  (send (fold 0 (port main p :read :all) (fn [s x] (+ s (or-else (at x 0) 7)))) -> n))
+(send [_] -> p)
+(port a n)
+```
+
+```fuga clean unfinished=7 open=shapes ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send [1] -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)]
+  (send (fold 0 (port main p :read :all) (fn [s x] (if (or-else (at x 0) true) 10 20))) -> n))
+(send [_] -> p)
+(port a n)
+```
+
+Auch das `:init` eines Lesers nennt einen Typ ([[PORT-34]]). Zu Listen von `Bool` passt `[1]` nicht, und eine leere Liste, die eine von `Int` war, auch nicht:
+
+```fuga clean unfinished=6 open=shapes ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send [1] -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :init [true])) -> n))
+(send _ -> p)
+(port a n)
+```
+
+```fuga clean unfinished=6 open=shapes ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send (if true [] [1]) -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :init [true])) -> n))
+(send _ -> p)
+(port a n)
+```
+
+Was der Wert offen lässt, passt zu allem. Eine leere Liste sagt nicht, wovon sie eine ist, und zu `(Ok 1)` gehört jeder Typ eines Fehlers:
+
+```fuga clean unfinished=7 value=0,0,1,0 ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send (if true [] [1]) -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)]
+  (send (fold 0 (port main p :read :all) (fn [s x] (+ s (count x)))) -> n))
+(send _ -> p)
+(port a n)
+```
+
+```fuga clean unfinished=7 value=0,0,1,1 ticks=4
+(defisland a :tick 60 :in [(p (Result Int) :from main :read :all)] :out [(n Int :init 0)]
+  (send (count p) -> n))
+(send (Ok 1) -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :in [(p (Result Int) :from main :read :all)] :out [(n Int :init 0)] (send (count p) -> n))
+(send _ -> p)
+(port a n)
+```
+
+Ebenso, wo der neue Leser nur den Wert hinter `Ok` nimmt und `main` dort ein Loch sendet:
+
+```fuga clean unfinished=7 value=0,0,1,1 ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send (Ok 1) -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)]
+  (send (fold 0 (port main p :read :all) (fn [s x] (match x ((Ok v) (+ s v)) ((Err e) s)))) -> n))
+(send (Ok _) -> p)
+(port a n)
+```
+
+Lässt ihn schon die alte Fassung offen, ist es dasselbe, auch wenn `main` bleibt, wie es ist:
+
+```fuga clean unfinished=2,6 value=0,0,1,1 ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send (if true 1 _) -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send (if true 1 _) -> p)
+(port a n)
+```
+
+```fuga clean unfinished=2,7 open=shapes ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send (if true 1 _) -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)]
+  (send (fold 0 (port main p :read :all) (fn [s x] (+ s (count x)))) -> n))
+(send _ -> p)
+(port a n)
+```
+
+Las ihn dort niemand, sagt nichts, ob die alten Nachrichten dem passen, der ihn jetzt liest ([[SWAP-11]]):
+
+```fuga clean unfinished=1,5 open=shapes ticks=4
+(send (if true 1 _) -> p)
+0
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send _ -> p)
+(port a n)
+```
+
+Was ein Leser nennt, ist der Typ seines `:init` oder der eines Eingangs im Kopf ([[PORT-42]]). Ein Loch als `:init` nennt keinen; dass zwei Leser Verschiedenes nennen, ist schon ohne den Swap ein Befund ([[PORT-34]]):
+
+```fuga clean unfinished=2,7,8 value=0,0,1,1 ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)]
+  (send (let [x (port main p :init 0) y (port main p :init _)] x) -> n))
+(send 1 -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)]
+  (send (let [x (port main p :init 0) y (port main p :init _)] x) -> n))
+(send _ -> p)
+(port a n)
+```
+
+```fuga clean unfinished=6 value=0,0,1,1 ticks=4
+(defisland a :tick 60 :in [(p Int :from main :read :all)] :out [(n Int :init 0)] (send (count p) -> n))
+(send 1 -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :in [(p Int :from main :read :all)] :out [(n Int :init 0)] (send (count p) -> n))
+(send _ -> p)
+(port a n)
+```
+
+```fuga clean unfinished=6 open=shapes ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)] (send (port main p :init 0) -> n))
+(send 1 -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :in [(p Bool :from main :read :all)] :out [(n Int :init 0)] (send (fold 0 p (fn [s x] (if x 10 20))) -> n))
+(send _ -> p)
+(port a n)
+```
+
+Eine Nachricht kann älter sein als der Typ ihres Ports. Hier schickt die erste Fassung eine 5, die zweite lässt den Typ offen, und die dritte und die vierte nennen `Float`, senden aber nichts:
+
+```fuga clean unfinished=3 open=shapes ticks=6
+(send 5 -> q)
+;; === swap 2
+(send _ -> q)
+;; === swap 3
+(when false (send 1.5 -> q))
+;; === swap 4
+(defisland w :tick 60 :out [(y Float :init 0.0)] (send (port main q :init 0.0) -> y))
+(when false (send 1.5 -> q))
+(port w y)
+```
+
+```fuga clean unfinished=3 value=(),(),_,(),5,5 effects=5->q,5->q,-,-,-,- ticks=6
+(send 5 -> q)
+;; === swap 2
+(send _ -> q)
+;; === swap 3
+(when false (send 1 -> q))
+;; === swap 4
+(defisland w :tick 60 :out [(y Int :init 5)] (send (port main q :init 0) -> y))
+(when false (send 1 -> q))
+(port w y)
+```
+
+Auch der Wert einer Nachricht kann einen Record oder ein Enum des Programms nennen, dessen Definition der Swap ändert:
+
+```fuga clean unfinished=8 value=0,0,1,1 ticks=4
+(defenum Farbe (Rot) (Blau))
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send [(Rot)] -> p)
+(port a n)
+;; === swap 2
+(defenum Farbe (Rot) (Blau))
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send [_] -> p)
+(port a n)
+```
+
+```fuga clean unfinished=8 open=shapes ticks=4
+(defenum Farbe (Rot) (Blau))
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send [(Rot)] -> p)
+(port a n)
+;; === swap 2
+(defenum Farbe (Rot) (Blau) (Gelb))
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send [_] -> p)
+(port a n)
+```
+
+Von welchem Typ manche Werte sind, weiß das Modell nicht, so bei einer `Id`; auch dort hält es an:
+
+```fuga clean unfinished=6 open=shapes ticks=4
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send (id-of 1) -> p)
+(port a n)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send _ -> p)
+(port a n)
 ```
 
 Eine Definition, die kein Port nennt, darf der Swap ändern:
@@ -1607,7 +1939,7 @@ Liest eine Island dieselben Events an zwei Stellen mit verschiedenem `:offset` u
 > Welche Literale Struktur sind, wo der Weg zu einer Kapazität, einer Obergrenze, einer Größe, einer Schrittzahl oder einem `:key` weiter führt, als das Modell ihn verfolgt ([[SWAP-24]]), und ob es `:octaves` von `fbm` und die Zahl von `take`, `take-last` und `drop-last` sind ([[SWAP-25]]). Das Modell hält an, wo die Zuordnung eines Swaps davon abhängt.
 
 > [!missing] shapes
-> Ein Typ, der sich ändert: was E17 über verträgliche Typen, `Migrate` und Felder mit `:was` sagt, und eine Zelle, deren Typ ein Loch offen lässt; `ne-abschluss.md` 6.1a F4 friert sie ein ([[SWAP-11]]). Das Modell hält an, wo eine Zelle oder der Port einer Nachricht, die schon gesendet ist, auch ein Control, in der neuen Fassung einen anderen Typ hat oder wo die neue Fassung die Definition eines Records oder Enums ändert, den ihr Typ nennt. Ebenso, wo ein Swap die Kapazität oder das `:overflow` eines Pools ändern kann und nicht zu sehen ist, wie: wo er an den `pool` etwas ändert, aus denen der Pool kommen kann, und diese verschiedene Kapazitäten oder verschiedenes `:overflow` haben ([[SWAP-33]]), wo der Weg zu ihr weiter führt, als das Modell ihn verfolgt, und wo er in einer Liste, einer Map, einem Paar oder einem Enum steht oder ein `retain` ihn hält ([[SWAP-28]]). Bekommt ein Pool mit `:init` neue Plätze, hält es auch an, wo kein `prev` die Zelle liest, wo ein Ablauf sie hält, wo ein `prev`, das sie liest, nicht mit einem frischen Pool mit ebenso vielen Plätzen beginnt oder das Modell dem Startwert nicht folgt, wo dasselbe `:init` zweimal dasteht und wo ein zweiter Swap es ändert, bevor jemand die Plätze liest ([[SWAP-32]]).
+> Ein Typ, der sich ändert: was E17 über verträgliche Typen, `Migrate` und Felder mit `:was` sagt, und eine Zelle, deren Typ ein Loch offen lässt; `ne-abschluss.md` 6.1a F4 friert sie ein ([[SWAP-11]]). Das Modell hält an, wo eine Zelle oder der Port einer Nachricht, die schon gesendet ist, auch ein Control, in der neuen Fassung einen anderen Typ hat oder wo die neue Fassung die Definition eines Records oder Enums ändert, den ihr Typ nennt. Lässt ein Loch den Typ eines Ausgangs von `main` offen, hält es an, wo der Wert einer Nachricht nicht zu der neuen Fassung passt, wo es seinen Typ nicht kennt und wo den Ausgang vorher niemand las ([[SWAP-11]]). Ebenso, wo ein Swap die Kapazität oder das `:overflow` eines Pools ändern kann und nicht zu sehen ist, wie: wo er an den `pool` etwas ändert, aus denen der Pool kommen kann, und diese verschiedene Kapazitäten oder verschiedenes `:overflow` haben ([[SWAP-33]]), wo der Weg zu ihr weiter führt, als das Modell ihn verfolgt, und wo er in einer Liste, einer Map, einem Paar oder einem Enum steht oder ein `retain` ihn hält ([[SWAP-28]]). Bekommt ein Pool mit `:init` neue Plätze, hält es auch an, wo kein `prev` die Zelle liest, wo ein Ablauf sie hält, wo ein `prev`, das sie liest, nicht mit einem frischen Pool mit ebenso vielen Plätzen beginnt oder das Modell dem Startwert nicht folgt, wo dasselbe `:init` zweimal dasteht und wo ein zweiter Swap es ändert, bevor jemand die Plätze liest ([[SWAP-32]]).
 
 > [!missing] offsets
 > Welche Stelle der neuen Fassung welche Stelle der alten ist, an der eine Island Events mit `:offset` liest ([[ISLAND-33]]). Hat eine Island der alten Fassung dieselben Events an mehreren Stellen mit verschiedenem `:offset` gelesen und liest die neue sie mit keinem davon, weiß das Modell nicht, welche Events sie schon hat, und hält an.
