@@ -21,9 +21,9 @@ SPIELEN
 ÄNDERN
   Eine Datei aus beispiele mit dem Editor öffnen, eine Zahl ändern, speichern: Das Bild läuft als das neue Programm
   weiter. Steht ein Fehler darin, läuft das alte weiter, und unten steht, was nicht stimmt, bei den meisten Fehlern mit
-  der Zeile. „unknown name“ heißt: Ein Name ist falsch geschrieben. Welcher, steht noch nicht da.
-  Ein Programm, das aus dem Bild davor rechnet, wie 3-spuren und 5-leben, lässt sich noch nicht ändern, während es
-  läuft. Dann über „programs“ neu öffnen.
+  Datei und Zeile. „unknown name“ heißt: Ein Name ist falsch geschrieben, und zwar der dahinter.
+  Ginge durch die Änderung etwas verloren, das sich das Programm merkt, läuft ebenso das alte weiter, bis man auf „take
+  the new one all the same“ klickt.
 
 FILME, FOTOS UND TON
   6-film zeigt einen Film und spielt seinen Ton. Für einen eigenen Film die Datei in den Ordner beispiele legen und in
