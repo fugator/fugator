@@ -56,31 +56,36 @@ impl Walk<'_, '_, '_> {
         if let Some(start) = start {
             let cell = (place, lanes);
             let waits = self.waits_for_a_size(&cell, self.path_behind(target), active);
-            let (place, lanes) = cell;
-            if let Some(how) = self.resize_of(at.1) {
-                needs.push(Task {
-                    at: (instance, how),
-                    active: waits.clone().into(),
-                });
-            }
+            let (place, lanes) = &cell;
             let held = |lane: usize| {
                 let there = lanes.as_ref().map_or(lane, |lanes| lanes[lane]);
-                let cell = self.cells.values.get(&place);
+                let cell = self.cells.values.get(place);
                 cell.is_some_and(|cell| cell.active[there] && !awaits(cell, there))
             };
-            let active = active.iter().enumerate();
-            let active = active.map(|(lane, &on)| on && (!held(lane) || waits[lane]));
-            let active = active.collect();
+            let lanes = active.iter().enumerate();
+            let begins = lanes.map(|(lane, &on)| on && (!held(lane) || waits[lane]));
             needs.push(Task {
                 at: (instance, start),
-                active,
+                active: begins.collect(),
             });
+            // What stands behind `:resize` where a raster is converted, which the size of the start value says, and in every
+            // tick where a cell or an effect stands in it (INCR-01).
+            if let Some(how) = self.resize_of(at.1) {
+                let lanes = active.iter().enumerate();
+                let asks = lanes.map(|(lane, &on)| {
+                    on && (self.scoped.eager[how] || waits[lane] && self.asks_how(at, lane))
+                });
+                needs.push(Task {
+                    at: (instance, how),
+                    active: asks.collect(),
+                });
+            }
         }
         needs
     }
 
     /// The field path behind which a `prev` over this reads its cell.
-    fn path_behind(&self, target: Target) -> &str {
+    pub(super) fn path_behind(&self, target: Target) -> &str {
         match target {
             Target::Name(used) => self.tree.fields(self.scoped.uses[used].node),
             Target::Expression(_) | Target::Unsaid(_) => "",
@@ -135,6 +140,13 @@ impl Walk<'_, '_, '_> {
         let ((owner, place), None) = self.cell_of_name(instance, used) else {
             return None;
         };
+        // What stands behind its `:resize` runs in every tick.
+        if self
+            .resize_of(node)
+            .is_some_and(|how| self.scoped.eager[how])
+        {
+            return None;
+        }
         let cell = self.cells.values.get(&(owner, place))?;
         let is_one = self.tree.fields(name.node).is_empty() && cell.active == *active;
         // The places of a pool may wait for their start value, a raster for its size.

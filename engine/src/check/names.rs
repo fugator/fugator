@@ -165,13 +165,22 @@ impl<'a> Checker<'_, 'a> {
         of
     }
 
+    /// What has a field that a use of this type names. Where the way to the name is a circle, that is one type: of a hole
+    /// where one lies on it.
+    fn whose_field(&self, of: Type) -> Type {
+        self.types.of_the_name(of).unwrap_or_else(|circle| {
+            let mut holes = self.holes.iter().map(|&of| self.types.now(of));
+            holes.find(|of| circle.contains(of)).unwrap_or(circle[0])
+        })
+    }
+
     /// The type of the field behind the name, one field after the other. A field of a hole has one type, whatever stands
     /// there (TYPE-35).
     pub(super) fn fields(&mut self, id: usize, of: Type) -> Type {
         let text = self.tree.leaf(id).expect("a name is a leaf");
         let mut of = of;
         for field in text.split('.').skip(1) {
-            let whose = self.types.of_the_name(of);
+            let whose = self.whose_field(of);
             if let Some(&known) = self.fields_of_holes.get(&(whose, field)) {
                 of = known;
                 continue;

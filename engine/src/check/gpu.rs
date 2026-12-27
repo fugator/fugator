@@ -2,7 +2,7 @@
 //! in those its calls reach, at the pools there, and on the top level outside of them. Which bodies these
 //! are says [`super::places`], what is wrong with the rasters themselves [`super::sizes`].
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::collections::BTreeSet;
 
 use super::each::DOMAINS;
@@ -69,7 +69,6 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.values_there("E-GPU-17", ID, &typed, BTreeSet::new());
         self.rasters_there();
         self.lists_as_texels(following);
-        self.whatever_the_order(following);
     }
 
     /// E-TYP-09 where a GPU body keeps a time until the next tick, also in another value: in the cell of a `prev`, whose
@@ -358,14 +357,14 @@ impl<'t, 'a> Checker<'t, 'a> {
             true => self.followed(following),
             false => None,
         };
-        match self.loose_lines(&loose, of, node) {
-            Some(lines) => !lines.is_empty(),
-            None => {
-                // Only this `generate` is left open; the next one is looked at (GPU-84).
-                self.leave_open(FLOW);
-                true
-            }
+        let some_open = Cell::new(false);
+        let lines = self.loose_lines(&loose, of, node, &some_open);
+        if lines.is_none() || lines == Some(BTreeSet::new()) && some_open.get() {
+            // Only this `generate` is left open; the next one is looked at (GPU-84).
+            self.leave_open(FLOW);
+            return true;
         }
+        lines.is_some_and(|lines| !lines.is_empty())
     }
 
     /// The finding in each line in which one of these nodes is reported.
@@ -484,7 +483,8 @@ impl<'t, 'a> Checker<'t, 'a> {
         if is_asked && of.is_none() {
             return;
         }
-        let lines = |id: usize| self.loose_lines(&loose, of, id);
+        let some_open = Cell::new(false);
+        let lines = |id: usize| self.loose_lines(&loose, of, id, &some_open);
         let (mut found, mut is_open) = (BTreeSet::new(), false);
         for (&id, before) in first.iter().zip(&gives_on) {
             let Some(here) = lines(id) else {
@@ -494,15 +494,19 @@ impl<'t, 'a> Checker<'t, 'a> {
             if here.is_empty() || of_a_field.contains(&id) {
                 continue;
             }
-            // Whether one of those comes from before it, as far as somebody can say so.
-            let comes =
-                |&&k: &&usize| self.makes_one(k) || lines(k).is_none_or(|of| !of.is_empty());
-            match before.iter().find(comes) {
-                Some(&k) => is_open |= !self.makes_one(k) && lines(k).is_none(),
-                None => found.extend(here),
+            // What it gives on is reported there, in a function for each call of its own.
+            let there: Option<Vec<_>> = before.iter().map(|&k| lines(k)).collect();
+            let Some(there) = there else {
+                is_open = true;
+                continue;
+            };
+            let there: BTreeSet<u32> = there.into_iter().flatten().collect();
+            let is_told = !there.is_empty() && self.places.is_there(id);
+            if !is_told && !before.iter().any(|&k| self.makes_one(k)) {
+                found.extend(here.difference(&there));
             }
         }
-        if is_open {
+        if is_open || some_open.get() {
             self.leave_open(FLOW);
         }
         self.found_in("E-GPU-04", found);
@@ -536,12 +540,14 @@ impl<'t, 'a> Checker<'t, 'a> {
         !matches!(self.kinds[id].only(), Some(Kinds::LIST | Kinds::SEQ))
     }
 
-    /// The lines in which such a loose list is reported at a node; none where nobody can say whether it is one.
+    /// The lines in which such a loose list is reported at a node; none where nobody can say whether it is one. Where nobody
+    /// can say it only of some calls, `some_open` says so.
     fn loose_lines(
         &self,
         loose: &[bool],
         following: Option<&Following<'t, 'a>>,
         id: usize,
+        some_open: &Cell<bool>,
     ) -> Option<BTreeSet<u32>> {
         match self.kinds[id].only() {
             _ if !loose[id] => Some(BTreeSet::new()),
@@ -558,7 +564,8 @@ impl<'t, 'a> Checker<'t, 'a> {
                     functions.any(|of| self.scoped.naming_holes(of).any(is_outside))
                 };
                 let is_there = |k: usize| self.places.is_there(k);
-                let at = following?.unbounded(id, is_there, &may_be_called)?;
+                let (at, is_open) = following?.unbounded(id, is_there, &may_be_called)?;
+                some_open.set(some_open.get() || is_open);
                 Some(at.into_iter().map(|k| self.line(k)).collect())
             }
         }

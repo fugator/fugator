@@ -619,21 +619,14 @@ impl Types {
         by.itself.or(by.first)
     }
 
-    /// What the type of a use stands for in the end in that of the name (TYPE-02). Where uses have met their names again,
-    /// such as behind a `fold` that hands its value on as it is, the oldest type of the circle stands for all of them.
-    pub(super) fn of_the_name(&self, t: Type) -> Type {
+    /// What the type of a use stands for in the end in that of the name (TYPE-02). Where a loop hands its value on as it is,
+    /// the way leads back: then the types of the circle, from the one at which it comes to it.
+    pub(super) fn of_the_name(&self, t: Type) -> Result<Type, Vec<Type>> {
         let mut at = self.now(t);
         let (mut before, mut steps) = (at, 0_usize);
         while let Some(next) = self.of_its_name(at) {
             if next == before {
-                let circle = std::iter::successors(Some(next), |&of| {
-                    self.of_its_name(of).filter(|&of| of != before)
-                });
-                let number = |of: &Type| match of {
-                    Type::Var(v) => Some(*v),
-                    _ => None,
-                };
-                return circle.min_by_key(number).unwrap_or(at);
+                return Err(self.circle_behind(t));
             }
             steps += 1;
             if steps.is_power_of_two() {
@@ -641,7 +634,21 @@ impl Types {
             }
             at = next;
         }
-        at
+        Ok(at)
+    }
+
+    fn circle_behind(&self, t: Type) -> Vec<Type> {
+        let mut way = vec![self.now(t)];
+        let mut places = HashMap::from([(way[0], 0)]);
+        loop {
+            let next = self.of_its_name(way[way.len() - 1]);
+            let next = next.expect("the way leads back");
+            if let Some(&from) = places.get(&next) {
+                return way.split_off(from);
+            }
+            places.insert(next, way.len());
+            way.push(next);
+        }
     }
 
     /// Whether a name of which this open type is a use, or one of which that is a use, and so on, has any type: a finding

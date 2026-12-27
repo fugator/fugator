@@ -17,6 +17,7 @@ use super::swap::{GPU_STATE, Lasting};
 use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Extent, Identity, Lists, Piece, Raster};
 use crate::reading::{Edge, between, texel, under};
+use crate::scope::{Role, Target};
 use crate::stateful::Stateful;
 
 /// A raster that a swap found in a cell and that no form has read since.
@@ -162,6 +163,41 @@ impl Walk<'_, '_, '_> {
         self.keyword_at(how).is_none().then_some(how)
     }
 
+    /// Whether this `prev` converts a raster in this lane, once it has its start value: then it asks what stands behind its
+    /// `:resize`.
+    pub(super) fn asks_how(&self, (instance, prev): Key, lane: usize) -> bool {
+        let Role::Prev {
+            target,
+            start: Some(start),
+            ..
+        } = self.scoped.roles[prev]
+        else {
+            return false;
+        };
+        let (at, lanes) = match target {
+            Target::Name(used) => self.cell_of_name(instance, used),
+            Target::Expression(_) | Target::Unsaid(_) => ((instance, prev), None),
+        };
+        let path = self.path_behind(target);
+        let there = lanes.as_ref().map_or(lane, |lanes| lanes[lane]);
+        let start = self.column((instance, start));
+        let Some(start) = start.filter(|of| of.active[lane] && self.waits_in(at, there, path))
+        else {
+            return false;
+        };
+        let (_, lying) = self.cells.values[&at].data.way_behind(fields_of(path));
+        let mut waiting = self.cells.waiting((at, there), path);
+        let before = waiting.find(|of| of.lies_in((lying, there)));
+        let before = before.and_then(|of| of.sizes.one);
+        match (lying, &start.data) {
+            (Data::Raster(held), Data::Raster(start)) => {
+                let size = start[lane].size;
+                held[there].size != size && before != Some(size)
+            }
+            _ => false,
+        }
+    }
+
     fn keyword_at(&self, node: usize) -> Option<&str> {
         self.tree.leaf(node).filter(|text| text.starts_with(':'))
     }
@@ -184,7 +220,7 @@ impl Walk<'_, '_, '_> {
         let begun = self.computed((instance, start)).data.clone();
         let words = self
             .resize_of(prev)
-            .map(|how| self.computed((instance, how)).data.clone());
+            .and_then(|how| Some(self.column((instance, how))?.data.clone()));
         let written = self
             .scoped
             .resizes

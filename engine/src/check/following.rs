@@ -5,7 +5,7 @@
 //! What a method gets or gives nobody follows, nor a function that a call of itself makes anew each time:
 //! where a `Seq` could arrive on such a way, the model is not determined (box `fn-flow` of `50-fn`).
 
-use std::cell::{Cell, OnceCell};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -231,8 +231,6 @@ pub(super) struct Following<'c, 'a> {
     /// Something in which the model follows no `Seq`, although a rule says that one arrives, or one that arrives
     /// by no rule.
     has_a_fault: bool,
-    /// Both arrive somewhere: a list that is no `Seq`, and what nobody follows ([`Following::is_a_seq`]).
-    is_mixed: Cell<bool>,
 }
 
 impl<'c, 'a> Following<'c, 'a> {
@@ -258,7 +256,6 @@ impl<'c, 'a> Following<'c, 'a> {
             nested: 0,
             is_large: false,
             has_a_fault: false,
-            is_mixed: Cell::new(false),
         }
     }
 
@@ -802,15 +799,16 @@ impl<'c, 'a> Following<'c, 'a> {
     }
 
     /// Where a list that need not be a `Seq` arrives at this expression in a GPU body (COLL-69): at itself where it
-    /// stands in the body, else at the first call in a GPU body on each way to it. None where that hangs on what
-    /// nobody follows. `may_be_called`, a hole may call a function around this node, which nothing calls yet: what
-    /// arrives there may be a `Seq` (FIND-17).
+    /// stands in the body, else at the first call in a GPU body on each way to it; and whether that hangs on what nobody
+    /// follows at one of these calls, while the others stand (FIND-02). None where it hangs on that in the body itself.
+    /// `may_be_called`, a hole may call a function around this node, which nothing calls yet: what arrives there may be
+    /// a `Seq` (FIND-17).
     pub(super) fn unbounded(
         &self,
         node: usize,
         is_there: impl Fn(usize) -> bool,
         may_be_called: &dyn Fn(usize) -> bool,
-    ) -> Option<BTreeSet<usize>> {
+    ) -> Option<(BTreeSet<usize>, bool)> {
         let mut ways: BTreeMap<Vec<usize>, Shape> = BTreeMap::new();
         for (&way, of) in self.at.get(&node).into_iter().flatten() {
             ways.insert(self.calls(way), of.clone());
@@ -828,32 +826,30 @@ impl<'c, 'a> Following<'c, 'a> {
         };
         if is_there(node) {
             let is_a_seq = self.is_a_seq(&of, &[])?;
-            return Some((!is_a_seq).then_some(node).into_iter().collect());
+            return Some(((!is_a_seq).then_some(node).into_iter().collect(), false));
         }
-        // Nobody follows what arrives in a method.
-        let mut tops = self.tree.tops().iter();
-        let in_a_method = tops.any(|&top| {
-            let within = top..self.scoped.ends[top];
-            let mut outermost = ways.keys().map(|way| way.first().unwrap_or(&node));
-            self.tree.head(top) == Some("instance") && outermost.any(|k| within.contains(k))
-        });
-        if in_a_method {
-            return None;
-        }
-        let mut found = BTreeSet::new();
+        let tops = self.tree.tops().iter().copied();
+        let instances = tops.filter(|&top| self.tree.head(top) == Some("instance"));
+        let instances: Vec<_> = instances.map(|top| top..self.scoped.ends[top]).collect();
+        let (mut found, mut is_open) = (BTreeSet::new(), false);
         for way in ways.keys() {
-            if let Some(&entry) = way.iter().find(|&&call| is_there(call))
-                && !self.is_a_seq(&of, way)?
-            {
-                found.insert(entry);
+            // Nobody follows what arrives in a method.
+            let outermost = way.first().unwrap_or(&node);
+            if instances.iter().any(|of| of.contains(outermost)) {
+                is_open = true;
+            } else if let Some(&entry) = way.iter().find(|&&call| is_there(call)) {
+                match self.is_a_seq(&of, way) {
+                    Some(true) => {}
+                    Some(false) => _ = found.insert(entry),
+                    None => is_open = true,
+                }
             }
         }
-        Some(found)
+        Some((found, is_open))
     }
 
-    /// Whether what arrives on this way is a `Seq` each time: what the way does not tell, each longer one tells.
-    /// Where a list that is no `Seq` arrives on one of them, and what nobody follows on another, the model says
-    /// what it meets first, by the order of the calls: a fault of it (#882).
+    /// Whether what arrives on this way is a `Seq` each time: what the way does not tell, each longer one tells. A list that
+    /// is none for sure counts, whatever nobody follows on the others (FIND-02).
     fn is_a_seq(&self, of: &Ways<'_>, way: &[usize]) -> Option<bool> {
         let here = &of.ways[way];
         let longer = of.longer.get(way).map_or(&[][..], |of| of);
@@ -862,19 +858,17 @@ impl<'c, 'a> Following<'c, 'a> {
         }
         let first = || way.first().map_or(of.node, |&call| call);
         let is_uncalled = longer.is_empty() && here.is == Is::UNSEEN;
-        if here.is == Is::SEQ
+        if here.is == Is::SEQ && longer.is_empty()
             || here.is.holds(Is::UNHEARD)
             || is_uncalled && (of.may_be_called)(first())
         {
             return Some(true);
         }
         let each: Vec<Option<bool>> = longer.iter().map(|way| self.is_a_seq(of, way)).collect();
-        let is_mixed = each.contains(&None) && each.contains(&Some(false));
-        self.is_mixed.set(self.is_mixed.get() || is_mixed);
-        if each.contains(&None) {
-            return None;
+        match (each.contains(&Some(false)), each.contains(&None)) {
+            (false, true) => None,
+            (is_loose, _) => Some(!each.is_empty() && !is_loose),
         }
-        Some(!each.is_empty() && !each.contains(&Some(false)))
     }
 }
 
@@ -922,13 +916,6 @@ impl<'t, 'a> Checker<'t, 'a> {
             return None;
         }
         Some(of)
-    }
-
-    /// Stops where what the model says hangs on the order of the calls ([`Following::is_a_seq`]).
-    pub(super) fn whatever_the_order(&mut self, following: &OnceCell<Following<'t, 'a>>) {
-        if following.get().is_some_and(|of| of.is_mixed.get()) {
-            self.unstated.get_or_insert(FAULT);
-        }
     }
 
     /// E-SAMMLUNG-08 at an `append` to a `Seq` (COLL-65), E-SAMMLUNG-06 at a `:key` over one (COLL-13).
