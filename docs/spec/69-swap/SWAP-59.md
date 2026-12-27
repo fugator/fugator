@@ -403,21 +403,103 @@ Blickt es danach auf einen anderen Namen desselben Typs, gibt es gleich, was der
   [(readback v 0.0) (readback w 0.0) n])
 ```
 
+Auch durch den Zustand eines `states` führt ein Weg ([[94-states]]): Hier geht `s` in `Some`, `b` ist das Bild darin, und seine Summe entscheidet, wann `st` wechselt. Ohne `confirm` läuft Fassung A weiter:
+
+```fuga clean value=1x1[1.0],1x1[2.0],1x1[3.0],1x1[4.0]
+(let [s (+ (prev s (fill (pixels 1 1) 0.0)) 1.0)
+      st (states (None)
+           ((None) (to (Some s) :after 0.0))
+           ((Some b) (to (Some s) :when (> (readback (sum b) 0.0) 3.0))))]
+  s)
+;; === swap 3
+(let [s (fill (pixels 1 1) 9.0)
+      st (states (None)
+           ((None) (to (Some s) :after 0.0))
+           ((Some b) (to (Some s) :when (> (readback (sum b) 0.0) 3.0))))]
+  s)
+```
+
+```fuga clean value=1x1[1.0],1x1[2.0],1x1[3.0],1x1[9.0]
+(let [s (+ (prev s (fill (pixels 1 1) 0.0)) 1.0)
+      st (states (None)
+           ((None) (to (Some s) :after 0.0))
+           ((Some b) (to (Some s) :when (> (readback (sum b) 0.0) 3.0))))]
+  s)
+;; === swap 3 confirm
+(let [s (fill (pixels 1 1) 9.0)
+      st (states (None)
+           ((None) (to (Some s) :after 0.0))
+           ((Some b) (to (Some s) :when (> (readback (sum b) 0.0) 3.0))))]
+  s)
+```
+
+Ein Name in einem Muster von `match` steht für das, was `match` zerlegt; hier geht die Zelle des `prev` über `b` verloren, und ohne `confirm` läuft Fassung A weiter:
+
+```fuga clean value=0.0,0.0,1.0,3.0,6.0,10.0
+(let [t (+ (prev t 0.0) 1.0)
+      s (fill (pixels 1 1) t)
+      n (+ (prev n 0.0) (match (Some s) ((Some b) (readback (sum (prev b (fill (pixels 1 1) 0.0))) 0.0)) (_ 0.0)))]
+  n)
+;; === swap 3
+(let [t (+ (prev t 0.0) 1.0)
+      s (fill (pixels 1 1) t)
+      n (+ (prev n 0.0) (match (Some s) ((Some b) (readback (sum b) 0.0)) (_ 0.0)))]
+  n)
+```
+
+Der Name eines `let` steht für das, woran es ihn bindet, auch wo das `let` in einem Zweig steht; auch hier läuft ohne `confirm` Fassung A weiter:
+
+```fuga clean value=0.0,2.0,5.0,9.0
+(let [s (+ (prev s (fill (pixels 1 1) 0.0)) 1.0)
+      n (+ (prev n 0.0) (if true (let [b (+ s 1.0)] (readback (sum b) 0.0)) 0.0))]
+  n)
+;; === swap 2
+(let [s (fill (pixels 1 1) 9.0)
+      n (+ (prev n 0.0) (if true (let [b (+ s 1.0)] (readback (sum b) 0.0)) 0.0))]
+  n)
+```
+
+Wird das Bild im Zustand nur weitergereicht, ist es kein Weg:
+
+```fuga clean value=1x1[1.0],1x1[2.0],1x1[3.0],1x1[9.0]
+(let [s (+ (prev s (fill (pixels 1 1) 0.0)) 1.0)
+      st (states (None)
+           ((None) (to (Some s) :after 0.0))
+           ((Some b) (to (Some b) :after 1.0)))]
+  s)
+;; === swap 3
+(let [s (fill (pixels 1 1) 9.0)
+      st (states (None)
+           ((None) (to (Some s) :after 0.0))
+           ((Some b) (to (Some b) :after 1.0)))]
+  s)
+```
+
 ## Modell
 
-`read_back` sammelt, was über ein `readback` in die Logik fließen kann: Es beginnt bei jeder Zelle auf der CPU, jeder Nachricht und jedem `Save` und geht zurück durch alles, woraus deren Wert im Text kommt (`sources_of`), auch durch die Bedingungen darum. Hinter jedem `readback` auf diesem Weg liegt Zustand auf der GPU, der fest ist, auch der, auf den es selbst wartet. „Fließen kann“ liest das Modell so weit wie möglich: Hinter einem Feldpfad zählt der ganze Record, und `size-of` zählt wie jede andere Rechnung.
+`read_back` sammelt, was über ein `readback` in die Logik fließen kann: Es beginnt bei jeder Zelle auf der CPU, jeder Nachricht und jedem `Save` und geht zurück durch alles, woraus deren Wert im Text kommt (`sources_of`), auch durch die Bedingungen darum. Hinter jedem `readback` auf diesem Weg liegt Zustand auf der GPU, der fest ist, auch der, auf den es selbst wartet. „Fließen kann“ liest das Modell so weit wie möglich: Hinter einem Feldpfad zählt der ganze Record, hinter einem Namen in der Gruppe eines `states` alles, was darin steht, und `size-of` zählt wie jede andere Rechnung.
 
 ```python
 GATES = ('if', 'when', 'match', 'xfade', 'every-when', 'reset-when', 'for-each')     # their first part says whether what stands in them computes
 
 
+def part_of(b, calls, side):
+    """What gives a name its value, as given_in; the name of a pattern stands for what the form takes apart, one of a group for
+    all that its states may put into the state."""
+    given = given_in(b, calls, side)
+    around = None if given or head_of(side.nodes.get(b.place)) == 'for-each' else side.nodes.get(b.place[:-1])
+    if head_of(around) == 'states':
+        return around, calls
+    return (around.items[1], calls) if head_of(around) in PARTING else given
+
+
 def expression_of(cell, side, calls=None):
     """What gives a cell its value, as its place and the calls around it (those of a cell of the text stand beside it): the
-    expression bound to its name, what the innermost call hands the parameter, the collection of the name of an element, else
-    the form."""
+    expression bound to its name, what the innermost call hands the parameter, what a pattern takes apart, the collection of the
+    name of an element, else the form."""
     form, calls = side.nodes.get(site(cell)), calls_around(cell) if calls is None else calls
     pairs = each_parts(form)[0] if head_of(form) == 'for-each' else ()
-    given = next((given_in(b, calls, side) for b in side.facts.bindings if (b.place, b.name) == (site(cell), cell[1])), None)
+    given = next((part_of(b, calls, side) for b in side.facts.bindings if (b.place, b.name) == (site(cell), cell[1])), None)
     value, calls = given or (next((xs for x, xs in pairs if text_of(x) == cell[1]), form), calls)
     return value and value.path, calls
 
@@ -435,13 +517,11 @@ def sources_of(starts, side):
         if node.path in defops_at(side.facts) and node.path not in calls:     # a call, or a bare name that stands as a function
             todo += [(n, calls + (node.path,)) for n in defop_parts(defop_of(side, node))[3]]
         b = binding_at(node, side)
-        given = b and given_in(b, calls, side)
+        given = b and part_of(b, calls, side)
         if given:
             todo.append(given)
         elif b and given_by(b, side):                    # the name of an element
             todo.append((given_by(b, side), calls))
-        elif b and head_of(side.nodes.get(b.place[:-1])) in PARTING:     # a name of a pattern
-            todo.append((side.nodes[b.place[:-1]].items[1], calls))
     return seen
 
 
