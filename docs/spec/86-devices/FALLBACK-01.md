@@ -21,7 +21,7 @@ Satz S14a zu P14 ([[ADR-0125]]), nach `ne-abschluss.md` 6.3 Punkt 3 und 7. Die K
 ```
 
 ```fuga clean value=() effects=0.5->buehne.nebel
-(DmxOut buehne :universe 0
+(DmxOut buehne :universe 1
   :in [(nebel    Float :at 40 :fallback [:hold 2.0 (value 0.0)])
        (notlicht Float :at 41 :fallback [:hold 5.0 (value 1.0)])])
 (output buehne.nebel 0.5)

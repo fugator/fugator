@@ -65,10 +65,11 @@ const USES: &[&str] = &[
          (match (if (< p.px.x i) (<S> p.px.y) (<N>)) ((<S> x) x) ((<N>) 9)))))",
 ];
 
-/// Uses with a mistake in them, or where a value may fit no branch.
+/// Uses in which a value may fit no branch: that is unfinished, and no mistake.
+const UNFINISHED: &[&str] = &["(match <o> ((<S> x) x))", "(match <o> ((<N>) <i>))"];
+
+/// Uses with a mistake in them.
 const WRONG: &[&str] = &[
-    "(match <o> ((<S> x) x))",
-    "(match <o> ((<N>) <i>))",
     "(match <o> ((<S> 1) 2) ((<N>) <i>))",
     "(match <o> ((<S> x y) x) ((<N>) <i>))",
     "(match <o> (<N> <i>) ((<S> x) x))",
@@ -107,7 +108,22 @@ fn an_option_is_an_enum() {
     }
 }
 
-/// LIB-44, MATCH-01, MATCH-04 to MATCH-06, IFACE-01: also where the program has a mistake or a hole.
+/// The same where a branch lacks, and with it the value in some ticks (HOLE-02).
+#[test]
+fn an_option_without_a_branch_is_an_enum_without_it() {
+    for used in UNFINISHED {
+        for option in OPTIONS {
+            for int in INTS {
+                let [one, other] = both_ways(used, option, int);
+                let first = answer(&one);
+                assert!(matches!(first, Outcome::Values { .. }), "{one}: {first:?}");
+                assert_eq!(first, answer(&other), "{one}\n{other}");
+            }
+        }
+    }
+}
+
+/// LIB-44, MATCH-01, MATCH-04, MATCH-05, IFACE-01: also where the program has a mistake.
 #[test]
 fn a_mistake_with_an_option_is_one_with_an_enum() {
     for used in WRONG {

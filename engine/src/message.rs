@@ -34,7 +34,7 @@ const HIDDEN: &str = "the program defines a name of the library that the value i
 /// name ([`crate::project::Project::performing`]).
 const UNSEEN: &str =
     "no line can name a type of the value, as its module keeps it :private or has no name";
-/// Why the engine does nothing with a message for an entry with a type such as `TouchPoint`.
+/// Why the engine does nothing with a message for an entry whose type it does not know.
 const UNKNOWN_TYPE: &str = "the engine lacks the type of the entry";
 
 /// Why the engine does nothing with a point of the wall clock before a line says in which time zone the computer

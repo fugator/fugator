@@ -68,6 +68,28 @@ does not know (box `display-clock` of `60-islands`), nor does any rule say that 
 its size comes from the call, as with `play`, or else is 1280 by 720, and the window shows it as large as it fits,
 over black. A window that is slower than the program leaves pictures out, never a tick.
 
+**When no picture comes any more**, because the program gives none, hangs or has ended, the last one stays, as long as
+someone works on the program. With `--mode rehearsal`, `show` or `installation` the wall goes to what stands behind the
+`:fallback` of its output (FALLBACK-01 to FALLBACK-09), such as
+
+```
+(Venue foyer (Output wand :display 1 :fallback [:last-frame 2.0 (still "pause.png") 30.0 :black]))
+```
+
+and in an installation without one after 30 seconds to black. From one step to the next it fades for half a second, and
+back as long as it was without a picture, at most half a second; after a single tick without one nothing is to be seen
+of that. A picture that is late counts the same (FALLBACK-04), so those of a program that gives fewer than 30 a second
+fade into each other (#895). Where a chain does not begin with `:last-frame`, a picture is seen for its tick and one more,
+so that the wall does not flicker where the next one comes a little late (#895). That goes for `main` of a program without
+a `Venue`, too. The pictures of the files are read when the show begins and with each new version, beside its ticks, and in
+a rehearsal also when a file changes (FILE-66); the chain of a version counts once they are there, and one that does not
+perform changes nothing. When the show of a program begins anew, or that of another one in its place, the wall fades to
+black, until that one gives a picture (FALLBACK-05). A program that is chosen on the page begins on a black wall. The lamps
+go on as well, in every mode, and also while one sees that page (`../src/lighting.rs`).
+
+While someone works on a program, the value of one that gives no picture stands there, also where the version before was a
+picture.
+
 The light of a picture goes to the graphics card as the raster holds it, and there the numbers of the screen are made
 of it, the same as those of `Picture::rgba`: the CPU would take longer for them than a tick lasts, for a picture of 1920
 by 1080 in colour. What a graphics card has computed comes to the CPU before that and goes back; that way is still to
@@ -88,6 +110,19 @@ pinch where the system tells it from a wheel, as macOS does; with Windows two fi
 is meant to be read. A click on a node lights it with the wires at it, and below stand its line, with the name of its
 file where there are several, what it keeps, reads and does, and its text. When a file is saved, the graph follows as
 soon as the new version performs, and a sheet that was moved stays where it is. One cannot change the text there yet.
+
+A `states` is a small node with a sign at the right of its head, and a `Timeline` is its text with one. A click there
+opens it, so that one sees the states and the lines between them, or the tracks over their scale of time
+(`../README.md`), and another click closes it. As long as it is open, what lies beside it goes to the right and what
+lies below it goes down. The places that are kept are those with all closed, so nothing is left of that afterwards, in
+the graph or in its file, and one can put nodes somewhere meanwhile. A program begins with all of them closed.
+
+Meanwhile the program shows what it does there. A `states` says which state it holds and for how long, in its node as
+long as that is closed and at the box of the state in the open one, or below the diagram where that has no box for it;
+the arrow of the line that led there is bright for a moment. On an open `Timeline` a line over the tracks stands where
+each `playhead` does. Where such a form runs in several contexts, as in a `for-each`, each of them lights its own box,
+with their number behind the time, and each head has a line; a closed `states` says what the first of them holds and in
+how many it is so, as in `Rot  1.2 s 3/4`. What is seen is always that of the version whose graph one sees.
 
 One takes a node with the mouse, a region such as a `for-each` or a `defop` by its words above, and puts it somewhere
 else (ADR-0158). A node without a name goes with the one in whose text it stands: whoever moves `licht` moves the

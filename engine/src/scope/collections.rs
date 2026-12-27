@@ -256,7 +256,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         init: Option<usize>,
         context: Context,
     ) {
-        self.inits.extend(init);
+        self.out.inits.extend(init);
         self.steps.push(Step::Leave(node));
         for &part in parts.iter().rev() {
             let is_an_init = init == Some(part);
@@ -331,6 +331,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         let unread = first.filter(|&k| self.is_a_type(k));
         let written = unread.filter(|&k| k == given[0]);
         let of = written.map(|written| self.type_written(written));
+        if given.first() == first.as_ref() {
+            first.map(|first| self.is_to_come(first));
+        }
         let option = |word: &str| {
             let (_, options) = parts.as_ref()?;
             let found = options.iter().find(|&&(k, _)| self.leaf(k) == Some(word));
