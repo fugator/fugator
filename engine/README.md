@@ -582,7 +582,8 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
     module sees, something that it does not see, or something of the library where the root defines that name as well:
     the model takes what the program has by that name (#734);
   - where the model says otherwise what can fail, where a function with a hole goes into a GPU body, or what a number
-    beside a hole is (FAIL-37, GPU-18, GPU-20, TYPE-39, #876).
+    beside a hole is (FAIL-37, GPU-18, GPU-20, TYPE-39, #876), and where a raster has its size from an operator that is
+    written wrong (RASTER-24, FIND-12, #1001).
 
 In the list of what is unfinished the engine stops for these reasons only at what it does not know: a program with such a
 part has no list, and one with a fault of the model at a hole says that at this hole. So it is at a hole behind the
