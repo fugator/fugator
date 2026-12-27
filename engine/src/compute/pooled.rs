@@ -379,8 +379,8 @@ impl Walk<'_, '_, '_> {
                         if some.is_some() {
                             cases.push(KeptByLane {
                                 case: kept.case,
-                                has: has.clone(),
-                                weight: weight.clone(),
+                                has: has.to_vec(),
+                                weight: weight.to_vec(),
                                 value: self.data_of(&kept.value, &mut texels, many),
                             });
                         }
@@ -881,7 +881,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     true => covered(length[0].into(), time[0]).ok_or(NO_KERNEL)?,
                     false => 1.0,
                 };
-                Ok(Data::Float(vec![share]))
+                Ok(Data::Float(vec![share].into()))
             }
             _ => unreachable!("the checker gives it a Float"),
         };

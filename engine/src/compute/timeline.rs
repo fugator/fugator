@@ -17,6 +17,7 @@ use crate::half::half;
 use crate::library::{Head as Name, Vector};
 use crate::op::Op;
 use crate::part::FAULT;
+use crate::row::Row;
 use crate::scope::{Reader, TimelineRead};
 use crate::source::Sources;
 use crate::time::LONG;
@@ -44,7 +45,7 @@ fn over_each_other(
     pictures: &[(Raster, Vec<f32>)],
 ) -> Result<Raster, &'static str> {
     let texels = size.iter().map(|&side| side as usize).product();
-    let mut below = [(); 4].map(|()| vec![0.0; texels]);
+    let mut below = [(); 4].map(|()| Row::all(0.0, texels));
     for (picture, shares) in pictures {
         let channels = numbers(picture.texels()).expect("a picture has colours");
         for k in 0..texels {
@@ -56,7 +57,7 @@ fn over_each_other(
         }
     }
     let of_a_raster = |&x: &f32| half(x).is_some_and(|held| held.to_bits() == x.to_bits());
-    if !below.iter().flatten().all(of_a_raster) {
+    if !below.iter().flat_map(|of| of.iter()).all(of_a_raster) {
         return Err(FAULT);
     }
     let channels = below.map(Data::Float).into();
@@ -138,7 +139,7 @@ impl<'t> Walk<'t, '_, '_> {
         let mut values: Vec<Piece<'_>> = Vec::new();
         let mut row = vec![None; track.keys.len()];
         let mut rows = [vec![0; lanes], vec![0; lanes]];
-        let (mut shares, mut eases) = (vec![0.0; lanes], vec![None; lanes]);
+        let (mut shares, mut eases) = (Row::all(0.0, lanes), vec![None; lanes]);
         let mut is_between = vec![false; lanes];
         for lane in (0..lanes).filter(|&lane| active[lane]) {
             let (key, next) = track.keys_at(places[lane]);
