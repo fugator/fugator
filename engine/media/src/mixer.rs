@@ -497,7 +497,7 @@ impl Source {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::f32::consts::TAU;
     use std::fs;
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -509,26 +509,32 @@ mod tests {
     /// A tick of `main`.
     const TICK: f64 = 1.0 / 60.0;
 
-    /// A sound with these samples for the left, and their negatives for the right.
-    fn source(rate: u32, loops: bool, samples: &[f32]) -> Source {
+    /// A file with these samples, one for each channel after the other.
+    pub(crate) fn sound(channels: u16, rate: u32, samples: &[f32]) -> Arc<Sound> {
         static COUNT: AtomicU32 = AtomicU32::new(0);
-        let mut file = b"RIFF\xff\xff\xff\x7fWAVEfmt \x10\0\0\0\x03\0\x02\0".to_vec();
+        let of_all = 4 * u32::from(channels);
+        let mut file = b"RIFF\xff\xff\xff\x7fWAVEfmt \x10\0\0\0\x03\0".to_vec();
+        file.extend(channels.to_le_bytes());
         file.extend(rate.to_le_bytes());
-        file.extend((8 * rate).to_le_bytes());
-        file.extend(b"\x08\0\x20\0data");
-        file.extend((8 * samples.len() as u32).to_le_bytes());
-        for sample in samples {
-            file.extend(sample.to_le_bytes());
-            file.extend((-sample).to_le_bytes());
-        }
+        file.extend((of_all * rate).to_le_bytes());
+        file.extend((of_all as u16).to_le_bytes());
+        file.extend(b"\x20\0data");
+        file.extend((4 * samples.len() as u32).to_le_bytes());
+        file.extend(samples.iter().flat_map(|sample| sample.to_le_bytes()));
         let count = COUNT.fetch_add(1, Ordering::Relaxed);
         let name = format!("fugator-mixer-{}-{count}.wav", std::process::id());
         let path = std::env::temp_dir().join(name);
         fs::write(&path, file).unwrap();
         let sound = Sound::of(&(Arc::new(path.clone()) as _), Cut::default());
         let _ = fs::remove_file(&path);
+        sound.unwrap()
+    }
+
+    /// A sound with these samples for the left, and their negatives for the right.
+    fn source(rate: u32, loops: bool, samples: &[f32]) -> Source {
+        let both: Vec<f32> = samples.iter().flat_map(|&of| [of, -of]).collect();
         let kernel = Arc::new(Kernel::of(rate, RATE));
-        Source::of(sound.unwrap(), kernel, samples.len() as f64, loops)
+        Source::of(sound(2, rate, &both), kernel, samples.len() as f64, loops)
     }
 
     fn sine(count: usize, hertz: f32, rate: u32) -> Vec<f32> {
@@ -809,35 +815,41 @@ mod tests {
     /// STEREO-54, STEREO-62.
     #[test]
     fn where_it_is_changes_in_a_line() {
-        // The left of the file is 1, and its right the negative of that.
         let source = source(RATE, false, &vec![1.0; 48_000]);
-        let [before, now] = [[[1.0, 0.0], [0.0, 1.0]], [[0.25, 0.5], [0.0, 1.0]]];
-        let mut run = Run::new();
-        for k in 0..32 {
-            let mut voices = plays(&source, k);
-            voices[0].sides = match k {
-                ..10 => [before; 2],
-                10 => [before, now],
-                _ => [now; 2],
-            };
-            run.tick(k, 0.0, voices);
-        }
-        let first = run.left().iter().position(|of| *of > 0.0).unwrap();
-        // The first tick waits.
-        let moves = first + 9 * 800;
-        for k in 0..12_000 {
-            let on = (k as f32 - 7_200.0).clamp(0.0, 800.0) / 800.0;
-            let expected = [1.0 - 0.75 * on, -1.0 + 0.5 * on];
-            for (sample, expected) in run.played[first + k].iter().zip(expected) {
-                // A tick begins with the next samples that are mixed at once.
-                assert!((sample - expected).abs() < 0.07, "{k}");
+        // From the tick 10 on it goes from one place to another, for so many ticks.
+        let played = |ticks: u32, late: f64| {
+            let mut run = Run::new();
+            for k in 0..40 {
+                let sides = |k: u32| {
+                    let on = (k.max(9) - 9).min(ticks) as f32 / ticks as f32;
+                    [[1.0 - 0.75 * on, 0.5 * on], [0.0, 1.0]]
+                };
+                let mut voices = plays(&source, k);
+                voices[0].sides = [sides(k.max(1) - 1), sides(k)];
+                run.tick(k, if k % 2 == 1 { late } else { 0.0 }, voices);
+            }
+            let first = run.left().iter().position(|of| *of > 0.0).unwrap();
+            run.played.split_off(first)
+        };
+        let slow = played(20, 0.0);
+        for (k, sample) in slow[..24_000].iter().enumerate() {
+            // The first tick waits, and the right of the file is the negative of its left.
+            let on = ((k as f32 - 9.0 * 800.0) / (20.0 * 800.0)).clamp(0.0, 1.0);
+            for (sample, expected) in sample.iter().zip([1.0 - 0.75 * on, 0.5 * on - 1.0]) {
+                assert!(
+                    (sample - expected).abs() < 0.003,
+                    "{k}: {sample} {expected}"
+                );
             }
         }
-        let of = |place: usize| run.played[place];
-        assert_eq!(
-            [of(moves - 100), of(moves + 900)],
-            [[1.0, -1.0], [0.25, -0.5]]
-        );
+        for (ticks, late, most) in [(1, 0.0, 0.003), (4, 0.75 * TICK, 0.01)] {
+            for side in [0, 1] {
+                let samples = played(ticks, late);
+                let samples: Vec<f32> = samples.iter().map(|of| of[side]).collect();
+                assert!(step(&samples) < most, "{ticks}: {}", step(&samples));
+                assert_eq!(samples[24_000], [0.25, -0.5][side]);
+            }
+        }
     }
 
     #[test]

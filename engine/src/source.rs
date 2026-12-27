@@ -69,6 +69,12 @@ impl Sources {
             .find(|control| control.output == output)
     }
 
+    /// Whether this output brings the samples of a microphone.
+    pub(crate) fn is_a_microphone(&self, output: usize) -> bool {
+        let mut devices = self.devices.iter();
+        devices.any(|of| of.brings(SAMPLES) == Some(output))
+    }
+
     /// The device of this name.
     pub(crate) fn device(&self, name: &str) -> Option<&Declaration> {
         self.place(name).map(|place| &self.devices[place])
@@ -1031,8 +1037,7 @@ fn is_delivered(
     scoped: &Scoped,
     checked: &Checked,
 ) -> Result<(), &'static str> {
-    let mut devices = scoped.outside.sources.devices.iter();
-    let is_a_sound = devices.any(|of| of.brings(SAMPLES) == Some(output));
+    let is_a_sound = scoped.outside.sources.is_a_microphone(output);
     match value {
         // Against PORT-17 the model takes this for silence, too.
         Value::Int(0) if is_a_sound => Err(FAULT),

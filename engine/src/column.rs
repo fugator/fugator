@@ -31,6 +31,7 @@ use crate::library::Vector;
 use crate::port::Position;
 use crate::row::{InRows, Row};
 use crate::scope::{Declared, Defined, FIELDS_OF_A_CAMERA, Geometry, Parts};
+use crate::sound;
 use crate::{Events, Texels, Value, Voice, carried};
 
 /// What [`Data::any_within`] asks of values, of their lanes and of their type, as far as that is known.
@@ -1033,7 +1034,7 @@ impl Data {
                 v.values.spans.iter().zip(&v.spans).map(size).collect()
             }
             Data::Raster(v) => v.iter().map(|raster| 1 + raster.texels().len()).collect(),
-            Data::Audio(v) => v.iter().map(|voices| 1 + voices.len()).collect(),
+            Data::Audio(v) => v.iter().map(|voices| sound::size(voices)).collect(),
             Data::Layout(v) => v.iter().map(|text| text.elements()).collect(),
             Data::ToWrite(v) => {
                 let size = |(name, content): &(String, Value)| {

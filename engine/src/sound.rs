@@ -53,6 +53,14 @@ enum Given {
     Elsewhere,
 }
 
+/// How much a sound holds: each voice counts, and each `pan` around it.
+pub(crate) fn size(voices: &[Voice]) -> usize {
+    1 + voices
+        .iter()
+        .map(|voice| 1 + voice.places.len())
+        .sum::<usize>()
+}
+
 impl Sounds {
     /// What a tick of an island gives to outputs for sound, each with its name. Where it gives nothing to one, the voices
     /// there end (FILE-12).
