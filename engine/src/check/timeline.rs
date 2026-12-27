@@ -67,18 +67,18 @@ impl<'t> Checker<'t, '_> {
         if track.keys.is_empty() {
             return ANY;
         }
-        let (literals, names) = (self.literals.len(), self.names.len());
+        let before = self.met_so_far();
         let of = self.types.var(self.line(track.node));
         for key in &track.keys {
             self.walk_these([key.value]);
             self.expect(of, self.typ(key.value), key.value, MISFIT);
         }
-        self.meet_since(names);
+        self.meet_since(before.names);
         if self.types.has_function(of) {
             self.leave_open_at(track.node, SIGNATURES);
             return ANY;
         }
-        self.fixed_alone(of, track.node, literals);
+        self.fixed_alone(of, track.node, before);
         of
     }
 

@@ -325,9 +325,10 @@ impl Checker<'_, '_> {
 
     /// For each expression whether its value is events, as the text or its type shows it; none where
     /// neither does.
-    fn shown_events(&self) -> Vec<Option<bool>> {
+    fn shown_events(&mut self) -> Vec<Option<bool>> {
         let scoped = self.scoped;
         let mut of = vec![Some(false); scoped.roles.len()];
+        let mut no_events: Option<Vec<bool>> = None;
         for &id in &scoped.order {
             of[id] = match &scoped.roles[id] {
                 Role::Read(read) => Some(scoped.outside.reads[*read].seen),
@@ -349,28 +350,39 @@ impl Checker<'_, '_> {
                     of[*body.last().expect("a body has an expression")]
                 }
                 Role::ForEach { pairs, .. } => of[pairs[0].1],
-                role => self.events_by_type(id, role, &of),
+                role => self.events_by_type(id, role, &of).or_else(|| {
+                    let Role::Name(used) = role else {
+                        return None;
+                    };
+                    // A name in a pattern, where the value that is matched is none.
+                    let form = scoped.bindings[scoped.uses[*used].binding].form();
+                    let is_matched = matches!(scoped.roles[form], Role::Branch { .. });
+                    let none = || scoped.no_events(self.tree, |node| self.shown_by_type(node));
+                    (is_matched && no_events.get_or_insert_with(none)[id]).then_some(false)
+                }),
             };
         }
         of
     }
 
+    /// What the type of this node shows of its value.
+    fn shown_by_type(&mut self, node: usize) -> Shown {
+        let of = self.typ(node);
+        match self.types.name(of) {
+            Some(Name::Events) => Shown::Events,
+            Some(name) if name != Name::Any && !self.types.has_events(of) => Shown::Nothing,
+            _ => Shown::Unsaid,
+        }
+    }
+
     /// Events where none may stand (PREV-13, STEP-46, EVERY-11), of which a type may show that they are some.
     pub(super) fn events_elsewhere(&mut self) {
         let (tree, scoped) = (self.tree, self.scoped);
-        let by_type = |node: usize| {
-            let of = self.typ(node);
-            match self.types.name(of) {
-                Some(Name::Events) => Shown::Events,
-                Some(name) if name != Name::Any && !self.types.has_events(of) => Shown::Nothing,
-                _ => Shown::Unsaid,
-            }
-        };
         let Elsewhere {
             found,
             open,
             unstated,
-        } = scoped.events_elsewhere(tree, by_type);
+        } = scoped.events_elsewhere(tree, |node| self.shown_by_type(node));
         for (code, node) in found {
             self.found_there(code, self.line(node));
         }
@@ -400,6 +412,10 @@ impl Checker<'_, '_> {
         let typ = self.typ(id);
         if !self.types.is_any(typ) {
             return Some(self.types.name(typ) == Some(Name::Events));
+        }
+        // That a hole does not say it is no fault (TYPE-07).
+        if scoped.blanks.range(id..scoped.ends[id]).next().is_some() {
+            return Some(false);
         }
         match (role, name) {
             (_, Some((Role::Island, value))) => value,

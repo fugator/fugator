@@ -6,7 +6,7 @@
 use super::timeline::OnTop;
 use super::types::{ANY, FLOAT, Left, Name, Type, Types, UNIT};
 use super::waiting::Later;
-use super::{Checker, MISFIT, SIGNATURES};
+use super::{Checker, Fault, MISFIT, SIGNATURES};
 use crate::device::Shows;
 use crate::effect::Goal;
 use crate::part::FAULT;
@@ -129,7 +129,7 @@ impl Checker<'_, '_> {
     /// its `:range` have, too (SRC-10). Without a `:default` its readers say it, all of them together (SRC-29).
     pub(super) fn type_of_a_control(&mut self, control: usize) -> Type {
         let control = &self.scoped.outside.sources.controls[control];
-        let (literals, names) = (self.literals.len(), self.names.len());
+        let before = self.met_so_far();
         let of = match control.default {
             Some(default) => {
                 self.walk_these([default]);
@@ -141,13 +141,13 @@ impl Checker<'_, '_> {
             self.walk_these([bound]);
             self.expect(of, self.typ(bound), bound, MISFIT);
         }
-        self.meet_since(names);
+        self.meet_since(before.names);
         if self.types.has_function(of) {
             self.leave_open_at(control.node, SIGNATURES);
             return ANY;
         }
         if control.default.is_some() {
-            self.fixed_alone(of, control.node, literals);
+            self.fixed_alone(of, control.node, before);
         }
         of
     }
@@ -437,7 +437,7 @@ impl Checker<'_, '_> {
         match self.stored.get(of) {
             Some(&known) => known,
             // In the body of an operator, which comes before the declarations.
-            None if self.is_blind => ANY,
+            None if self.fault == Some(Fault::Blind) => ANY,
             None => self.type_of_a_stored(of),
         }
     }
@@ -459,6 +459,13 @@ impl Checker<'_, '_> {
     /// The type of the start value of a reader, where it shows.
     pub(super) fn type_of_a_start(&self, init: usize) -> Option<Declared> {
         self.types.written(self.of[init]?)
+    }
+
+    /// Whether nobody knows what `main` sends to this output, as it hangs on a hole (TYPE-07).
+    pub(super) fn sends_a_hole(&self, output: usize) -> bool {
+        self.sent
+            .get(&output)
+            .is_some_and(|&of| self.types.is_any(of))
     }
 
     /// For each output the type of its values, where a signature can name it.

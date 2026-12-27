@@ -12,7 +12,6 @@
 //! from then on (PREV-06). These are two expressions, so such a delegate has two kernels.
 
 use std::rc::Rc;
-use std::slice;
 
 use super::held::{Held, What, number_of};
 use super::kernel::{Builder, NO_KERNEL, STEPS};
@@ -22,7 +21,7 @@ use crate::column::{Data, Extent, FIELDS_OF_A_PAIR, Lists, Names, Raster};
 use crate::identity::Id;
 use crate::kernel::{Read, Scalar, Step};
 use crate::leaf::{self, Kind};
-use crate::library::{NONE, SOME, Vector};
+use crate::library::{BuiltIn, NONE, SOME, Vector};
 use crate::read::Item;
 use crate::reading::Edge;
 use crate::scope::{Declared, Dimensions, Parts, Role};
@@ -558,7 +557,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
             }),
         };
         let cases: Vec<&[Declared]> = match (of, known.map(|of| &types[of].parts)) {
-            (Type::Of(Declared::Option(held)), _) => vec![slice::from_ref(held), &[]],
+            (Type::Of(of @ (Declared::Option(_) | Declared::Result(_))), _) => {
+                [0, 1].iter().filter_map(|&case| of.held_in(case)).collect()
+            }
             (_, Some(Parts::Enum(cases))) => cases.iter().map(Vec::as_slice).collect(),
             _ => Vec::new(),
         };
@@ -641,6 +642,16 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     Some(held) => Data::case(names, SOME, vec![held], 1),
                     None => Data::case(names, NONE, Vec::new(), 1),
                 }
+            }
+            Declared::Result(held) => {
+                let of = self.walk.scoped.built_in(BuiltIn::Result);
+                for (case, held) in held.iter().enumerate() {
+                    if let Some(held) = self.anything(held, depth + 1)? {
+                        let names = &self.walk.scoped.types[of].names;
+                        return Ok(Some(Data::case(names, case, vec![held], 1)));
+                    }
+                }
+                return Ok(None);
             }
             &Declared::Named(of) => {
                 let of = &self.walk.scoped.types[of];

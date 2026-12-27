@@ -132,7 +132,7 @@ fn a_list_backwards_and_without_its_first() {
 }
 
 /// DATA-26 to DATA-30: the element at a place, and beyond the ends the next one, or the one that a count in a circle
-/// comes to.
+/// comes to. Where there is none, `at!` fails (FAIL-18).
 #[test]
 fn an_element_stands_at_its_place() {
     for xs in all() {
@@ -163,10 +163,8 @@ fn an_element_stands_at_its_place() {
         );
         for i in ["-1", "(count xs)"] {
             let text = format!("(let [xs {xs}] (at! xs {i}))");
-            match answer(&text) {
-                Outcome::Stop { reason, .. } => assert_eq!(reason, "failure", "{text}"),
-                other => panic!("{text}: {other:?}"),
-            }
+            let is_missing = |tick: &Tick| tick.lack.as_ref().is_some_and(|of| &*of.text == "at!");
+            assert!(ticks(&text).iter().all(is_missing), "{text}");
         }
     }
 }

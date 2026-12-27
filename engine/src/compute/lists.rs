@@ -58,7 +58,7 @@ impl Walk<'_, '_, '_> {
             return Ok(());
         }
         let needed = self.needs_of_the_applied(at, &vec![true; asking.calls]);
-        if needed.iter().any(|task| !self.has(task.at, &task.active)) {
+        if !self.are_there(&needed) {
             return Ok(());
         }
         let Some(Loop::Asking(mut asking)) = self.loops.remove(&at) else {
@@ -116,13 +116,17 @@ impl Walk<'_, '_, '_> {
             return Ok(Column::new(data, active));
         }
         let mut lists = self.elements_in((instance, args[0]));
-        if matches!(of, Generic::First | Generic::Last) {
+        let named = of.that_never_fails();
+        if matches!(named, Generic::First | Generic::Last) {
             let one = lists.spans.iter().map(|&(begin, length)| {
                 let last = length.checked_sub(1)?;
-                Some(begin + if of == Generic::First { 0 } else { last })
+                Some(begin + if named == Generic::First { 0 } else { last })
             });
-            let one = one.collect();
-            return Ok(self.options(&lists.of, one, active));
+            let one: Vec<Option<usize>> = one.collect();
+            return Ok(match of.that_fails() {
+                Some(name) => self.or_fails(name, &lists.of, &one, active),
+                None => self.options(&lists.of, one, active),
+            });
         }
         let most = args.get(1).map(|&n| self.ints((instance, n)));
         for (lane, (begin, length)) in lists.spans.iter_mut().enumerate() {
@@ -276,6 +280,18 @@ impl Walk<'_, '_, '_> {
 }
 
 impl Asking {
+    /// For each lane of the call the lane of the list that its element is in; none where it calls nothing.
+    pub(super) fn lanes_of_the_calls(&self) -> Option<Vec<usize>> {
+        let lanes = || (0..self.active.len()).filter(|&lane| self.active[lane]);
+        let of_all = || lanes().flat_map(|lane| vec![lane; self.lists.length(lane)]);
+        // Once it knows which elements it changes, only those.
+        let is_changing = self.change.is_none() && !self.holds.is_empty();
+        (self.calls > 0).then(|| match is_changing {
+            true => self.chosen(true).map(|(lane, _)| lane).collect(),
+            false => of_all().collect(),
+        })
+    }
+
     /// The elements for which the first function gives this, each with its lane, in their order.
     fn chosen(&self, wanted: bool) -> impl Iterator<Item = (usize, usize)> {
         let lanes = (0..self.active.len()).filter(|&lane| self.active[lane]);
