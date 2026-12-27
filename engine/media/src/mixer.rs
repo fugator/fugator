@@ -38,6 +38,9 @@ pub(crate) struct Source {
     loops: bool,
 }
 
+/// With which factors the left and the right of a file play on the left and on the right.
+type Sides = [[f32; 2]; 2];
+
 /// A voice in a tick.
 #[derive(Clone, Debug)]
 pub(crate) struct Sounding {
@@ -50,6 +53,7 @@ pub(crate) struct Sounding {
     /// How far before that time the tick has it.
     pub(crate) behind: f64,
     pub(crate) factor: [f32; 2],
+    pub(crate) sides: [Sides; 2],
 }
 
 impl Sounding {
@@ -104,6 +108,13 @@ struct Clock {
     faster: f64,
 }
 
+/// How loud a voice is, on the whole and on each side.
+#[derive(Clone, Copy, Debug)]
+struct Loud {
+    factor: f32,
+    sides: Sides,
+}
+
 /// A voice that sounds or waits.
 struct Voice {
     voice: u64,
@@ -113,9 +124,9 @@ struct Voice {
     place: f64,
     fade: f32,
     /// How loud it was at last.
-    loud: Option<f32>,
-    factor: [f32; 2],
-    /// Between which times of the program the factor changes.
+    loud: Option<Loud>,
+    /// How loud the tick has it at its begin and at its end, and when that is by the time of the program.
+    goes: [Loud; 2],
     at: f64,
     lasts: f64,
     /// Blocks that it read last.
@@ -200,7 +211,10 @@ impl Mixer {
                 place: 0.0,
                 fade: 0.0,
                 loud: None,
-                factor: of.factor,
+                goes: [0, 1].map(|end| Loud {
+                    factor: of.factor[end],
+                    sides: of.sides[end],
+                }),
                 at: tick.at,
                 lasts: tick.lasts,
                 near: [None, None],
@@ -350,6 +364,18 @@ impl Source {
     }
 }
 
+impl Loud {
+    /// This part of the way to another one, in a straight line (FILE-23, STEREO-54).
+    fn toward(self, other: Loud, on: f32) -> Loud {
+        let between = |from: f32, to: f32| from + (to - from) * on;
+        let side = |k: usize, side: usize| between(self.sides[k][side], other.sides[k][side]);
+        Loud {
+            factor: between(self.factor, other.factor),
+            sides: [0, 1].map(|k| [0, 1].map(|of| side(k, of))),
+        }
+    }
+}
+
 impl Voice {
     /// Adds what it plays between two times of the program. Its samples follow each other by so many seconds, and it
     /// fades by so much with each.
@@ -382,15 +408,15 @@ impl Voice {
             self.place = source.within(self.place + samples.len() as f64 * by);
             return;
         }
-        let factor = |time: f64| {
+        let loud = |time: f64| {
             let on = ((time - self.at) / self.lasts).clamp(0.0, 1.0) as f32;
-            self.factor[0] + (self.factor[1] - self.factor[0]) * on
+            self.goes[0].toward(self.goes[1], on)
         };
         // Also where a tick comes late, it goes on from where it was.
-        let begins = self.loud.unwrap_or_else(|| factor(from));
-        let ends = factor(to);
+        let begins = self.loud.unwrap_or_else(|| loud(from));
+        let ends = loud(to);
         self.loud = Some(ends);
-        let change = (ends - begins) / samples.len() as f32;
+        let step = 1.0 / samples.len() as f32;
         for (k, sample) in samples.iter_mut().enumerate() {
             let place = self.place + k as f64 * by;
             let at = (place.floor() as i64 - first) as usize + 1 - half;
@@ -398,9 +424,12 @@ impl Voice {
                 0.0 => around[at + half - 1],
                 on => source.kernel.at(&around[at..], on),
             };
-            let factor = (begins + change * k as f32) * self.fade;
-            sample[0] += played[0] * factor;
-            sample[1] += played[1] * factor;
+            let loud = begins.toward(ends, k as f32 * step);
+            let factor = loud.factor * self.fade;
+            for (side, sample) in sample.iter_mut().enumerate() {
+                let [left, right] = loud.sides.map(|of| of[side]);
+                *sample += (played[0] * left + played[1] * right) * factor;
+            }
             self.fade = (self.fade + fade).clamp(0.0, 1.0);
         }
         self.place = source.within(self.place + samples.len() as f64 * by);
@@ -582,6 +611,7 @@ mod tests {
             time,
             behind,
             factor: [1.0; 2],
+            sides: [[[1.0, 0.0], [0.0, 1.0]]; 2],
         }
     }
 
@@ -774,6 +804,40 @@ mod tests {
         let left = run.left();
         let first = left.iter().position(|of| *of != 0.0).unwrap();
         assert!(left[first..].iter().all(|of| *of == 0.5));
+    }
+
+    /// STEREO-54, STEREO-62.
+    #[test]
+    fn where_it_is_changes_in_a_line() {
+        // The left of the file is 1, and its right the negative of that.
+        let source = source(RATE, false, &vec![1.0; 48_000]);
+        let [before, now] = [[[1.0, 0.0], [0.0, 1.0]], [[0.25, 0.5], [0.0, 1.0]]];
+        let mut run = Run::new();
+        for k in 0..32 {
+            let mut voices = plays(&source, k);
+            voices[0].sides = match k {
+                ..10 => [before; 2],
+                10 => [before, now],
+                _ => [now; 2],
+            };
+            run.tick(k, 0.0, voices);
+        }
+        let first = run.left().iter().position(|of| *of > 0.0).unwrap();
+        // The first tick waits.
+        let moves = first + 9 * 800;
+        for k in 0..12_000 {
+            let on = (k as f32 - 7_200.0).clamp(0.0, 800.0) / 800.0;
+            let expected = [1.0 - 0.75 * on, -1.0 + 0.5 * on];
+            for (sample, expected) in run.played[first + k].iter().zip(expected) {
+                // A tick begins with the next samples that are mixed at once.
+                assert!((sample - expected).abs() < 0.07, "{k}");
+            }
+        }
+        let of = |place: usize| run.played[place];
+        assert_eq!(
+            [of(moves - 100), of(moves + 900)],
+            [[1.0, -1.0], [0.25, -0.5]]
+        );
     }
 
     #[test]

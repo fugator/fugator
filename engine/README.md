@@ -21,7 +21,6 @@ to 30, and its work comes as issues of the kind `engine`.
 
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
-- stereo (`97-stereo`; #829);
 - what a `Moved` or a `Keep` tells a swap (`69-swap`, SWAP-35 to SWAP-52, SWAP-56, SWAP-67; #827).
 
 It checks a program, gives the findings, and computes `main` for each tick (`20-expressions`, "Der
@@ -35,7 +34,8 @@ ANIM-14, ANIM-15) it does not give yet, and the model does not show them either.
 **Vectors and colours.** A vector and a colour are records of their components (LIB-30, LIB-32, LIB-42),
 so what computes over them per component runs over a column for each (LIB-33, LIB-34, LIB-43, COLL-71), and
 a colour holds its channels multiplied with its opacity (RASTER-53). `lerp` and `mix`, which is the same
-(LIB-29), go step by step as FADE-18 writes it, over `Vec2`, `Vec3` and `Color` per component (LIB-40).
+(LIB-29), go step by step as FADE-18 writes it, over `Vec2`, `Vec3` and `Color` per component (LIB-40). A `Stereo` is
+such a record too, of its two sides (STEREO-56 to STEREO-59), but no texel.
 
 **Mathematics.** `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `log` and `pow` give their
 exact result, rounded once (NUM-20), so the same bits on every computer (`src/exact.rs`): binary64 finds it,
@@ -223,9 +223,12 @@ file (`src/medium.rs`, `src/scope/file.rs`): it comes in at `show` like a messag
 script knows no more than the size, the rate, the length and the names, and the texels of the k-th picture are
 the number k; whoever plays gives the pictures themselves (`Inside` in `src/medium.rs`). `texture` lays a picture
 on a raster of the size that its declaration says (FILE-26 to FILE-29), and the time since an event (FILE-17) is
-state of the place where the call stands. A sound is no samples but voices, each with its source, its time and
-its factor (FILE-07, FILE-20); each keeps the way that leads to its `audio`, over calls and over the elements of a
-`for-each` by their keys, by which it goes on in the next tick (FILE-12). What a program gives to `AudioOut`, `CsvLog` and `Folder` is an effect of the tick.
+state of the place where the call stands. A sound is no samples but voices, each with its source, its time,
+its factor and the places where `pan` has put it (FILE-07, FILE-20, STEREO-52); each keeps the way that leads to its `audio`, over calls and over the elements of a
+`for-each` by their keys, by which it goes on in the next tick (FILE-12). In an island on the sample clock a sound is a
+`Stereo` and silent, as no content comes there (FILE-19, FILE-21), and `pan` puts a sample at its place (STEREO-60). With
+which factors, `src/pan.rs` says for both, each rounded once (STEREO-50). What a program gives to `AudioOut`, `CsvLog`
+and `Folder` is an effect of the tick.
 
 **Timeline.** What a `Timeline` says is read from its text once (`src/timeline.rs`), its times exact and not as a
 `Float` (LINE-35). A `track` finds the Keys around its place in each lane, and only their values are computed, once for
@@ -555,7 +558,6 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 - `value of a broken operator` (#435): a Control whose numbers call an operator that has a finding, or in
   which something stands that no rule explains; the model computes it all the same;
 - `island-rasters` (#773): a size at the head of an island, in which the model finds errors though it stops there;
-- `stereo` and `sound-types` (#829): a `Stereo` and what else `97-stereo` brings;
 - `cues` (#814): `Presets`, `Cues` and `Bindings`, what reads them, and a line of a script that calls a cue or presses
   a key (`99-cues`);
 - `hint for a swap` (#827): what a `Moved` or a `Keep` tells a swap (SWAP-35 to SWAP-52, SWAP-56, SWAP-67);
@@ -802,6 +804,7 @@ src/disk/             the files of a program that plays, on the disk: reads, wat
 src/medium.rs         what stands in a picture, a film or a sound, and how a picture lies on a raster
 src/late.rs           which pictures were not there yet when a tick read them, and what stood instead
 src/sound.rs          the voices that a program gives to its outputs, from tick to tick
+src/pan.rs            how loud a sound or a sample is on the left and on the right where `pan` puts it
 src/media.rs          what the engine asks for a file and for an output for sound: `media/` answers
 src/audio.rs          the outputs for sound and the microphones of a program that plays
 src/level.rs          how loud it is at a microphone in each tick of `show`

@@ -69,7 +69,9 @@ fn shown(value: &Value, way: Way) -> String {
             };
             format!("{of}[{}]", all(vertices, "|", way))
         }
-        Value::Vector(components) => format!("({})", all(components, " ", way)),
+        Value::Vector(components) | Value::Stereo(components) => {
+            format!("({})", all(components, " ", way))
+        }
         Value::Case { name, payload } => {
             let payload = payload
                 .iter()
@@ -165,7 +167,11 @@ fn sound(voices: &[Voice], way: Way) -> String {
             false => format!("{}*", (way.float)(of.factor)),
         };
         let begin = (way.float)(time::in_seconds(of.time));
-        format!("{factor}{}@{begin}", of.name)
+        let places = of
+            .places
+            .iter()
+            .map(|&place| format!("({})", (way.float)(place)));
+        format!("{factor}{}@{begin}{}", of.name, places.collect::<String>())
     };
     let voices: Vec<String> = voices.iter().map(voice).collect();
     format!("Ton[{}]", voices.join("|"))

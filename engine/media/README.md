@@ -126,7 +126,8 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
 ## What it plays
 
 - A voice goes on by itself at the pace of the device (FILE-08, FILE-11). A tick says when it begins, stops or goes
-  elsewhere, and how loud it is. Where the clock of the device and that of the computer part, all voices go up to a
+  elsewhere, how loud it is and where it lies between the left and the right. Both change from tick to tick in a straight
+  line, also where a `pan` comes or goes (FILE-23, STEREO-54, STEREO-62). Where the clock of the device and that of the computer part, all voices go up to a
   thousandth faster or slower, too little to hear, so that sound and picture stay together.
 - All sound comes a fixed short time after its tick: what the device takes at once, 512 samples if it can, and
   12 milliseconds more, and what the device itself needs. A tick that comes later still finds the voice where it

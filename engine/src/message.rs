@@ -338,7 +338,7 @@ impl<'a> Arguments<'a> {
                     false => Declared::Float,
                 };
                 let numbers = (0..vector.count).map(|_| self.one(&of));
-                Ok(Value::Vector(numbers.collect::<Result<_, _>>()?))
+                Ok(vector.value(numbers.collect::<Result<_, _>>()?))
             }
             Declared::Named(of) => {
                 let Defined { names, parts, .. } = &self.scoped.types[*of];

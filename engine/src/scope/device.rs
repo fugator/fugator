@@ -21,16 +21,18 @@ use crate::device::{
 use crate::effect::{Goal, SIGNATURES, head_of};
 use crate::fallback::{self, Of};
 use crate::leaf::{self, Kind as Leaf};
-use crate::library::{Input, Vector};
+use crate::library::{Head, Input, Vector};
 use crate::medium::Look;
+use crate::op::Op;
 use crate::part;
-use crate::port::{Entry, Output, Owner};
+use crate::port::{Clocks, Entry, Output, Owner};
 
 /// The box of the model at a device that does not say what it delivers or takes.
 const ENTRIES: &str = "device-entries";
 /// The box of the model at what a device does when something fails.
 const FALLBACK: &str = "fallback";
-/// The box of the model at sound in an island that computes samples: two channels, or a block at once.
+/// The box of the model at sound that an island computes in blocks, and at one that is samples for one island and none
+/// for another.
 pub(crate) const SOUND_TYPES: &str = "sound-types";
 /// The box of the model at whether an output for a picture is there.
 const OUTPUT_STATUS: &str = "output-status";
@@ -151,11 +153,12 @@ impl<'a> Walk<'_, 'a> {
         // Of another `:size` nobody knows what it says.
         let size = device::size_of_the_picture(self.tree, first(":size")).unwrap_or([1, 1]);
         let is_open = first(":channels").is_some_and(|of| self.tree.is_blank(of));
+        let channels = first(":channels").and_then(|of| self.tree.leaf(of)?.parse().ok());
         for of in kind.brings() {
             add(Output {
                 events: of.events,
                 is_mono_or_stereo: is_open && of.is_a_sound(),
-                before: of.start(size),
+                before: of.start(size, channels),
                 ..Output::new(owner, of.name)
             });
         }
@@ -867,6 +870,7 @@ impl<'a> Walk<'_, 'a> {
             matches!(
                 role,
                 Role::Silence
+                    | Role::Operator(Op::Library(Head::Pan))
                     | Role::Look {
                         look: Look::Audio,
                         ..
@@ -879,31 +883,37 @@ impl<'a> Walk<'_, 'a> {
         });
         let voices: Vec<usize> = voices.map(|(node, _)| node).collect();
         let microphones = self.reads_of_samples();
-        let (mut sounds, mut sampled) = (Vec::new(), HashSet::new());
+        let mut sounds = Vec::new();
+        let mut clocks: HashMap<usize, Clocks> = HashMap::new();
         let (mut misheard, mut unclear) = (Vec::new(), None);
         let mut paths = Paths::new(&self.out);
         let mut writers: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
         for (unit, (first, body)) in units.iter().enumerate() {
             let island = outside.islands.iter().find(|island| island.node == *first);
-            let has_samples = island.is_some_and(|island| island.samples || island.blocks);
-            if !outputs.is_empty() || !microphones.is_empty() || has_samples && !voices.is_empty() {
+            let has_blocks = island.is_some_and(|island| island.blocks);
+            let has_samples = has_blocks || island.is_some_and(|island| island.samples);
+            if !(outputs.is_empty() && microphones.is_empty() && voices.is_empty()) {
                 let reached = paths.reached(body);
-                let here = |&&(node, _): &&(usize, _)| {
+                let here = |&&node: &&usize| {
                     reached[node]
                         || island.is_some_and(|of| of.inputs.iter().any(|entry| entry.node == node))
                 };
-                for &(node, is_stereo) in microphones.iter().filter(here) {
+                for &node in microphones.iter().filter(here) {
                     if !has_samples {
                         misheard.push(node);
-                    } else if is_stereo || island.is_some_and(|island| island.blocks) {
+                    } else if has_blocks {
                         unclear.get_or_insert(node);
                     }
                 }
                 for &(node, sink) in outputs.iter().filter(|output| reached[output.0]) {
                     writers.entry(sink).or_default().push((unit, node));
                 }
-                let voices = voices.iter().filter(|&&node| has_samples && reached[node]);
-                sampled.extend(voices);
+                for &voice in voices.iter().filter(|&&node| reached[node]) {
+                    let of = clocks.entry(voice).or_default();
+                    of.whole |= !has_samples;
+                    of.samples |= has_samples && !has_blocks;
+                    of.blocks |= has_blocks;
+                }
             }
             for entry in island.map_or(&[][..], |island| &island.outputs) {
                 let sink = entry.to.and_then(|to| outside.sink(&tree.text(to)));
@@ -942,29 +952,27 @@ impl<'a> Walk<'_, 'a> {
         }
         self.out.outside.sounds = sounds;
         self.out.outside.misheard = misheard;
-        self.out.outside.sampled = sampled;
+        self.out.outside.clocks = clocks;
     }
 
-    /// The places that read the samples of a microphone, and whether it has two channels (DEVICE-20): each `port` and
-    /// each input of an island.
-    fn reads_of_samples(&self) -> Vec<(usize, bool)> {
+    /// The places that read the samples of a microphone (DEVICE-20): each `port` and each input of an island.
+    fn reads_of_samples(&self) -> Vec<usize> {
         let (tree, outside) = (self.tree, &self.out.outside);
-        let is_stereo = |source: &str, port: &str| {
-            let mut devices = outside.sources.devices.iter().rev();
-            let of = devices.find(|of| of.name == source && of.brings(SAMPLES).is_some())?;
-            (port == SAMPLES).then(|| of.channels(tree) == Some(2.0))
+        let are_samples = |source: &str, port: &str| {
+            let mut devices = outside.sources.devices.iter();
+            port == SAMPLES && devices.any(|of| of.name == source && of.brings(SAMPLES).is_some())
         };
         let reads = outside.reads.iter().filter(|read| !read.is_input);
         let ports = reads.filter_map(|read| {
             let &[_, source, port, ..] = tree.call_of(read.node)? else {
                 return None;
             };
-            Some((read.node, is_stereo(self.leaf(source)?, self.leaf(port)?)?))
+            are_samples(self.leaf(source)?, self.leaf(port)?).then_some(read.node)
         });
         let inputs = outside.islands.iter().flat_map(|island| &island.inputs);
         let inputs = inputs.filter_map(|entry| {
             let source = self.leaf(entry.from?)?;
-            Some((entry.node, is_stereo(source, &entry.word)?))
+            are_samples(source, &entry.word).then_some(entry.node)
         });
         ports.chain(inputs).collect()
     }

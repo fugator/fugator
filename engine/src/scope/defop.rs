@@ -60,7 +60,7 @@ pub(crate) enum Declared {
     Id,
     /// `StrokeId` (LIB-58). Its values come from a `Pen` alone, which gives none yet (SRC-05).
     StrokeId,
-    /// A vector (LIB-30) or a colour (LIB-43).
+    /// A vector (LIB-30), a colour (LIB-43) or a sample for two loudspeakers (STEREO-56).
     Vector(Vector),
     /// `(Events A)`: the type of what the events carry (PORT-05).
     Events(Rc<Declared>),
@@ -163,15 +163,6 @@ impl Declared {
 
 /// The reason to stop at a default that is no literal.
 const DEFAULTS: &str = "default that is no literal";
-
-/// The part that a type of the library brings which the engine lacks: one that its name alone names, or one
-/// that is written with so many types. None for a name that nobody knows.
-fn lacking_type(name: &str, count: usize) -> Option<&'static str> {
-    Some(match (name, count) {
-        ("Stereo", 0) => part::STEREO,
-        _ => return None,
-    })
-}
 
 /// What the types of one definition are read with, and what is found in them.
 #[derive(Default)]
@@ -764,9 +755,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 let result = self.declared(result, depth + 1, reading);
                 Declared::Function(Rc::new((arguments, result)))
             }
-            Some((head, args)) if self.may_be_a_type(node, head, args.len(), reading) => {
-                Declared::Untyped
-            }
+            Some((head, _)) if self.may_be_a_type(node, head, reading) => Declared::Untyped,
             // The type of an entry of a declaration may still be open.
             None if self.is_a_hole(node) && self.in_a_declaration(node) => Declared::Untyped,
             _ => {
@@ -822,9 +811,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             reading.bare.push((geometry, node));
             return Declared::Untyped;
         }
-        if let Some(part) = lacking_type(name, 0) {
-            reading.lacks.get_or_insert((node, part));
-        } else if leaf::begins_with_a_capital(name) && !["Op", "Seq", "Result"].contains(&name) {
+        if leaf::begins_with_a_capital(name) && !["Op", "Seq", "Result"].contains(&name) {
             reading.unknown.get_or_insert(node);
         } else {
             reading.wrong.push(node);
@@ -834,13 +821,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Whether a call with this head at the place of a type is one that the library may know; otherwise no
     /// type stands there (TYPE-09, TYPE-14).
-    fn may_be_a_type(
-        &self,
-        node: usize,
-        head: &str,
-        args: usize,
-        reading: &mut Reading<'a>,
-    ) -> bool {
+    fn may_be_a_type(&self, node: usize, head: &str, reading: &mut Reading<'a>) -> bool {
         let is_defined = self.definitions.types.contains_key(head)
             || ["Weekday", "Error"].contains(&head)
             || Input::named(head).is_some();
@@ -851,12 +832,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         // FAIL-28.
         if head == "Result" {
             return false;
-        }
-        if let Some(part) = lacking_type(head, args)
-            && args > 0
-        {
-            reading.lacks.get_or_insert((node, part));
-            return true;
         }
         let may_be_one = leaf::begins_with_a_capital(head);
         if may_be_one {

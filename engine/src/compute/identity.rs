@@ -182,12 +182,8 @@ impl Walk<'_, '_, '_> {
                             .collect(),
                     )
                 };
-                let of = Vector {
-                    of_int: false,
-                    count,
-                };
                 Data::record(
-                    &of.names(),
+                    &Vector::new(false, count).names(),
                     (0..count).map(component).collect(),
                     active.len(),
                 )
@@ -278,11 +274,7 @@ impl Builder<'_, '_, '_, '_> {
                     let salted = self.push(Step::Hash(hash, k))?;
                     components.push(Held::of_step(self.push(Step::HashFloat(salted))?));
                 }
-                let of = Vector {
-                    of_int: false,
-                    count,
-                };
-                self.record(of.names(), components)?
+                self.record(Vector::new(false, count).names(), components)?
             }
             _ => Held::of_step(self.push(Step::HashFloat(hash))?),
         };

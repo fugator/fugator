@@ -17,7 +17,7 @@ use fugator::command::{
 };
 use fugator::media::{
     Camera, Does, Input, Instruments, Lies, Media, Microphone, Opened, Opening, Output, Played,
-    Sight, Speaker, Synth,
+    Sight, Sounding, Speaker, Synth,
 };
 use fugator::medium::{Inside, Medium, Onto, Picture, Placed};
 use fugator::play::script_line;
@@ -1090,6 +1090,44 @@ fn an_output_gets_the_voices_of_each_tick() {
     loud.dedup();
     assert_eq!(loud.len(), 2);
     assert!(played.last().unwrap().voices.is_empty());
+}
+
+/// STEREO-52, STEREO-54, STEREO-62: a voice goes on where a `pan` comes, moves or goes, and its factors from where they
+/// were; with a single channel both sides have its factors as they are without one.
+#[test]
+fn a_voice_goes_on_with_and_without_a_place() {
+    let folder = Folder::new("places");
+    folder.write("a.wav", "Sound 30.0");
+    let ticks = 24;
+    folder.performed(
+        "(Sound a :file \"a.wav\")\n(AudioOut boxen)
+         (let [t (+ (prev t 0) 1) x (audio a) p (/ (float (mod t 4)) 4.0)]
+           (output boxen (cond ((= (mod t 6) 0) x) ((= (mod t 6) 1) (pan x p)) ((= (mod t 6) 2) (pan (pan x p) -1.0)) :else (pan (+ x x) p))))",
+        ticks,
+    );
+    let played = folder.media.played.lock().unwrap();
+    let first: Vec<_> = played.iter().filter_map(|of| of.voices.first()).collect();
+    assert_eq!(first.len(), ticks);
+    assert!(first.iter().all(|of| of.voice == first[0].voice));
+    assert!(first[1..].iter().all(|of| of.does == Does::Plays));
+    for is_mono in [true, false] {
+        let sides: Vec<_> = first.iter().map(|of| of.sides(is_mono)).collect();
+        assert!(sides.windows(2).all(|two| two[0][1] == two[1][0]));
+        let is_at_no_place = |of: &&Sounding| of.places[1].is_empty();
+        for voice in first.iter().copied().filter(is_at_no_place) {
+            assert_eq!(voice.sides(is_mono)[1], [[1.0, 0.0], [0.0, 1.0]]);
+        }
+        assert!(sides.iter().any(|of| of[0] != of[1]));
+    }
+    let counts: Vec<usize> = first.iter().map(|of| of.places[1].len()).collect();
+    assert!(
+        [0, 1, 2].iter().all(|count| counts.contains(count)),
+        "{counts:?}"
+    );
+    // A `pan` puts each voice of a sum at its place.
+    let both = played.iter().filter(|of| of.voices.len() == 2);
+    let is_one = |of: &Played| of.voices[0].places[1] == of.voices[1].places[1];
+    assert!(both.clone().count() > 2 && both.clone().all(is_one));
 }
 
 /// DEVICE-98, FILE-23: in a tick in which one voice has a factor that is not finite all of them become silent, and

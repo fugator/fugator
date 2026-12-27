@@ -1,6 +1,7 @@
 //! What a program reads of pictures, films, sounds and files, and the sound and the files that it gives to a
 //! device (`87-files`, `86-devices`), with their types.
 
+use super::operators::{Call, What};
 use super::types::{ANY, AUDIO, BOOL, DURATION, FLOAT, INT, Name, STRING, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
@@ -9,6 +10,7 @@ use crate::library::{Input, Vector};
 use crate::medium::Look;
 use crate::op::Op;
 use crate::part::FAULT;
+use crate::port::Clocks;
 use crate::scope::{Dimensions, SOUND_TYPES};
 
 /// What a read of a source looks at, as [`Role::Look`](crate::scope::Role::Look) has it.
@@ -62,11 +64,16 @@ impl Checker<'_, '_> {
 
     /// The type of `audio` and `(silence)` where they stand (FILE-19).
     pub(super) fn sound(&mut self, id: usize) -> Type {
-        if self.scoped.outside.sampled.contains(&id) {
-            self.leave_open_at(id, SOUND_TYPES);
-            return ANY;
+        match self.scoped.outside.clocks.get(&id) {
+            // No island comes there, so any type is right.
+            None => ANY,
+            Some(&Clocks::WHOLE) => AUDIO,
+            Some(&Clocks::SAMPLES) => self.types.atom(Name::Vector(Vector::STEREO)),
+            Some(_) => {
+                self.leave_open_at(id, SOUND_TYPES);
+                ANY
+            }
         }
-        AUDIO
     }
 
     /// `(WriteText name text)` or `(WriteImage name picture)` (FILE-88).
@@ -106,7 +113,7 @@ impl Checker<'_, '_> {
     pub(super) fn is_an_argument(&mut self, of: Type, node: usize) {
         let of = self.types.now(of);
         let is_one = [INT, FLOAT, BOOL, STRING].contains(&of)
-            || matches!(self.types.name(of), Some(Name::Vector(_)));
+            || self.types.vector(of).is_some_and(|of| of != Vector::STEREO);
         if !is_one && !self.types.is_any(of) {
             self.does_not_fit(node);
         }
@@ -138,7 +145,7 @@ impl Checker<'_, '_> {
         if !self.types.is_any(of) {
             self.heard.push((node, is_whole));
         }
-        if !is_whole {
+        if !is_whole && self.types.vector(of) != Some(Vector::STEREO) {
             self.expect(FLOAT, of, node, MISFIT);
         }
     }
@@ -221,9 +228,65 @@ impl Checker<'_, '_> {
         if !is_one {
             return None;
         }
+        self.no_raster_beside(node);
+        Some(AUDIO)
+    }
+
+    /// What this operator computes with is no texel: no argument of the call is a raster (RASTER-31).
+    pub(super) fn no_raster_beside(&mut self, node: usize) {
         let whole = self.given(self.args(node));
         let values = whole.iter().map(|&(of, _)| of).collect();
         self.only_beside_texels(&whole, values);
-        Some(AUDIO)
+    }
+
+    /// `pan` over a sound, or over a sample in an island on the sample clock (STEREO-47, STEREO-60).
+    pub(super) fn pan(&mut self, id: usize, args: Vec<(Type, usize)>) -> Type {
+        let clocks = self.scoped.outside.clocks.get(&id);
+        // A hole there is a sound (FIND-17).
+        if clocks == Some(&Clocks::WHOLE) && !self.unknown(&args) && self.types.is_plain(args[0].0)
+        {
+            self.types.unify(AUDIO, args[0].0);
+        }
+        self.computed(Call {
+            node: id,
+            what: What::Pan,
+            args,
+        })
+    }
+
+    pub(super) fn panned(&mut self, call: &Call) -> Type {
+        let clocks = self.scoped.outside.clocks.get(&call.node).copied();
+        let clocks = clocks.unwrap_or_default();
+        let [x, p] = call.args[..] else {
+            unreachable!("two arguments")
+        };
+        let of = self.types.now(x.0);
+        let gives = match clocks {
+            Clocks::SAMPLES => self.types.atom(Name::Vector(Vector::STEREO)),
+            Clocks::WHOLE => AUDIO,
+            _ if of == AUDIO || self.types.is_any(of) => of,
+            _ => self.types.atom(Name::Vector(Vector::STEREO)),
+        };
+        self.expect(FLOAT, p.0, p.1, MISFIT);
+        if clocks.blocks {
+            self.leave_open_at(call.node, SOUND_TYPES);
+            return ANY;
+        }
+        let first = Call {
+            args: vec![x],
+            ..call.clone()
+        };
+        if self.wrong_ones(&first) {
+            return gives;
+        }
+        // In samples it puts a sample at its place, elsewhere a sound.
+        let is_a_sound = of == AUDIO;
+        if is_a_sound && clocks.samples || !is_a_sound && clocks.whole {
+            let (line, _) = self.blamed(x.1, MISFIT);
+            self.report(MISFIT, line);
+        } else if !is_a_sound && self.types.vector(of) != Some(Vector::STEREO) {
+            self.expect(FLOAT, x.0, x.1, MISFIT);
+        }
+        gives
     }
 }

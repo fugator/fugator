@@ -200,7 +200,7 @@ fn shown(value: &Option<Value>) -> String {
                 .collect();
             format!("({name}{fields})")
         }
-        Some(Value::Vector(components)) => {
+        Some(Value::Vector(components) | Value::Stereo(components)) => {
             let components: Vec<String> = components.iter().map(one).collect();
             format!("({})", components.join(" "))
         }
@@ -306,7 +306,11 @@ fn voice(of: &Voice) -> String {
         true => String::new(),
         false => one(&Value::Float(of.factor)) + "*",
     };
-    format!("{factor}{}@{begin}", of.name)
+    let places = of
+        .places
+        .iter()
+        .map(|&place| format!("({})", one(&Value::Float(place))));
+    format!("{factor}{}@{begin}{}", of.name, places.collect::<String>())
 }
 
 /// A sound as the model writes it, from the texts of its voices.
@@ -513,7 +517,7 @@ fn others(value: &Option<Value>) -> Vec<String> {
             others.push(texts.join(" "));
             others
         }
-        Some(Value::Vector(components)) => {
+        Some(Value::Vector(components) | Value::Stereo(components)) => {
             let whole = |texts: &[String]| format!("({})", texts.join(" "));
             let texts: Vec<String> = components.iter().map(one).collect();
             let mut others = with_another_part(components, whole);
@@ -660,8 +664,23 @@ fn others(value: &Option<Value>) -> Vec<String> {
                     name: of.name.clone() + "0",
                     ..of.clone()
                 };
-                let wrong = [&later, &louder, &other].map(|of| sounds(with(&texts, k, &voice(of))));
-                others.extend(wrong);
+                let mut wrong = vec![later, louder, other];
+                // At one more place, at one fewer, and with one of them elsewhere.
+                let mut put = |places: Vec<f32>| {
+                    wrong.push(Voice {
+                        places,
+                        ..of.clone()
+                    });
+                };
+                put([&of.places[..], &[0.0]].concat());
+                for k in 0..of.places.len() {
+                    let mut places = of.places.clone();
+                    places[k] = places[k].next_up();
+                    put(places.clone());
+                    places.remove(k);
+                    put(places);
+                }
+                others.extend(wrong.iter().map(|of| sounds(with(&texts, k, &voice(of)))));
             }
             others
         }

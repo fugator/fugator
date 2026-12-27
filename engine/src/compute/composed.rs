@@ -75,10 +75,7 @@ pub(super) trait Steps {
 
     /// The vector of these components.
     fn vector(&mut self, components: &[Self::Value]) -> Result<Self::Value, Self::Stop> {
-        let of = Vector {
-            of_int: false,
-            count: components.len(),
-        };
+        let of = Vector::new(false, components.len());
         self.record(of.names(), components.to_vec())
     }
 

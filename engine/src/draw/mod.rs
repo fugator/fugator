@@ -6,7 +6,7 @@
 //! they write it (`vector.rs`). What this module leaves out is only what cannot change a result: the
 //! texels to which a shape does not reach.
 
-mod angle;
+pub(crate) mod angle;
 mod bound;
 mod curve;
 mod edge;

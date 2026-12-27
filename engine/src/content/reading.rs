@@ -137,7 +137,7 @@ impl Reader<'_> {
             Declared::Vector(vector) => match &part.what {
                 What::List(parts) if parts.len() == vector.count => {
                     let numbers = parts.iter().map(|part| self.value(part, &Declared::Float));
-                    Ok(Value::Vector(numbers.collect::<Result<_, _>>()?))
+                    Ok(vector.value(numbers.collect::<Result<_, _>>()?))
                 }
                 _ => Err(none(vector.name())),
             },

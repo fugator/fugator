@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 
 use super::{Declared, Scoped, Walk};
+use crate::library::Vector;
 
 /// How many dimensions a raster has, or a size or a place in one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -79,11 +80,9 @@ impl Scoped {
         let (mut todo, mut met) = (vec![of], HashSet::new());
         while let Some(of) = todo.pop() {
             match of {
-                Declared::Int
-                | Declared::Float
-                | Declared::Bool
-                | Declared::Vector(_)
-                | Declared::Untyped => {}
+                Declared::Int | Declared::Float | Declared::Bool | Declared::Untyped => {}
+                // RASTER-90.
+                Declared::Vector(of) if by != Holder::Raster || *of != Vector::STEREO => {}
                 Declared::Id if by != Holder::Raster => {}
                 Declared::Unit | Declared::Duration | Declared::ShowTime | Declared::StrokeId
                     if by == Holder::Pool => {}

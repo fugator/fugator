@@ -101,6 +101,7 @@ impl Declared {
             (Declared::Vector(of), Value::Vector(components)) => {
                 *of == Vector::of_these(components)
             }
+            (Declared::Vector(of), Value::Stereo(_)) => *of == Vector::STEREO,
             (Declared::Raster(Dimensions::Two, of), Value::Raster { size, texels }) => {
                 let Texels::Vector(channels) = texels else {
                     return false;
@@ -172,6 +173,7 @@ pub(crate) fn same(a: &Value, b: &Value) -> bool {
         (Value::Float(a), Value::Float(b)) => bits(*a) == bits(*b),
         (Value::List(a), Value::List(b))
         | (Value::Vector(a), Value::Vector(b))
+        | (Value::Stereo(a), Value::Stereo(b))
         | (Value::Curve(a), Value::Curve(b))
         | (Value::Mesh(a), Value::Mesh(b))
         | (Value::Anim(a), Value::Anim(b)) => all(a, b, same),
@@ -214,6 +216,7 @@ pub(crate) fn same(a: &Value, b: &Value) -> bool {
             };
             (&a.name, a.time) == (&b.name, b.time)
                 && bits(a.factor) == bits(b.factor)
+                && all(&a.places, &b.places, |a, b| bits(*a) == bits(*b))
                 && all(&a.call, &b.call, is_one)
         }),
         (Value::Layout(a), Value::Layout(b)) => a.is_the_same(b),
@@ -249,6 +252,7 @@ pub(crate) fn same(a: &Value, b: &Value) -> bool {
             Value::Float(_)
             | Value::List(_)
             | Value::Vector(_)
+            | Value::Stereo(_)
             | Value::Curve(_)
             | Value::Mesh(_)
             | Value::Anim(_)
@@ -306,6 +310,7 @@ fn each_part<'v>(value: &'v Value, see: &mut dyn FnMut(&'v Value)) {
     match value {
         Value::List(values)
         | Value::Vector(values)
+        | Value::Stereo(values)
         | Value::Curve(values)
         | Value::Mesh(values)
         | Value::Anim(values)
@@ -373,6 +378,7 @@ pub(crate) fn size(value: &Value) -> usize {
         Value::String(text) | Value::Keyword(text) => 1 + text.len(),
         Value::List(values)
         | Value::Vector(values)
+        | Value::Stereo(values)
         | Value::Curve(values)
         | Value::Mesh(values)
         | Value::Anim(values)

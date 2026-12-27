@@ -145,13 +145,7 @@ impl<'t> Checker<'t, '_> {
     /// a parameter that is a curve or a mesh of it (DRAW-97). The key of an animation is a record with a `t` that is
     /// a `Duration` (ANIM-03), and nothing says that of a type variable (ANIM-04).
     pub(super) fn vertex(&mut self, geometry: Geometry, of: Type, node: usize, is_built: bool) {
-        let places = [
-            Vector {
-                count: 2,
-                ..Vector::VEC3
-            },
-            Vector::VEC3,
-        ];
+        let places = [Vector::VEC2, Vector::VEC3];
         let is_an_anim = geometry == Geometry::Anim;
         let is_one = match self.types.name(of) {
             Some(Name::Vector(of)) => !is_an_anim && places.contains(&of),
@@ -409,11 +403,7 @@ impl<'t> Checker<'t, '_> {
     /// value of a pixel for a place of the stroke and the element (DRAW-59); without it that is the colour of the
     /// stroke (DRAW-69).
     fn slots_of_a_stroke(&mut self, id: usize, drawing: &Drawing, element: Type, value: Type) {
-        let vec2 = Vector {
-            count: 2,
-            ..Vector::VEC3
-        };
-        let vec2 = self.types.atom(Name::Vector(vec2));
+        let vec2 = self.types.atom(Name::Vector(Vector::VEC2));
         let point = self.types.atom(Name::StrokePoint);
         let grow = self.types.function(&[element], FLOAT);
         let offset = self.types.function(&[element, vec2, FLOAT], FLOAT);
@@ -584,7 +574,7 @@ impl<'t> Checker<'t, '_> {
                 Parts::Enum(cases) => cases.iter().all(Vec::is_empty),
                 Parts::Record(_) => false,
             },
-            Some(Name::Vector(_)) => true,
+            Some(Name::Vector(of)) => of != Vector::STEREO,
             _ => [FLOAT, INT, BOOL].contains(&self.types.now(of)),
         }
     }

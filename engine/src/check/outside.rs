@@ -9,6 +9,7 @@ use super::waiting::Later;
 use super::{Checker, Fault, MISFIT, SIGNATURES};
 use crate::device::{self, Shows};
 use crate::effect::Goal;
+use crate::library::Vector;
 use crate::part::FAULT;
 use crate::port::{Entry, How, Output, Owner, Read};
 use crate::scope::{Declared, Role};
@@ -332,7 +333,7 @@ impl Checker<'_, '_> {
             return self.one_of(read.node, vec![of, events]);
         }
         if output.is_some_and(|output| output.is_mono_or_stereo) {
-            let stereo = self.types.atom(Name::Unbuilt("Stereo"));
+            let stereo = self.types.atom(Name::Vector(Vector::STEREO));
             return self.one_of(read.node, vec![FLOAT, stereo]);
         }
         if self.is_no_way(read.no_word) {

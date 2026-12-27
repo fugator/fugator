@@ -447,16 +447,19 @@ impl Checker<'_, '_> {
                 atoms.push(self.types.atom(Name::Rigid(variable)));
             }
         }
-        let vectors = ["Vec2", "Vec3", "IVec2", "IVec3", "Color"];
-        for of in vectors.into_iter().filter_map(Vector::named) {
-            atoms.push(self.types.atom(Name::Vector(of)));
+        for of in Vector::ALL {
+            // It comes behind others of the library.
+            if of != Vector::STEREO {
+                atoms.push(self.types.atom(Name::Vector(of)));
+            }
         }
         atoms.push(self.types.atom(Name::StrokeId));
         atoms.extend([SHOW_TIME, DURATION, WALL_TIME, DATE, TIME_OF_DAY]);
         atoms.push(self.types.atom(Name::Camera));
-        for name in ["Quat", "Pose", "Hit", "Stereo"] {
+        for name in ["Quat", "Pose", "Hit"] {
             atoms.push(self.types.atom(Name::Unbuilt(name)));
         }
+        atoms.push(self.types.atom(Name::Vector(Vector::STEREO)));
         atoms.extend([AUDIO, LAYOUT]);
         let to_write = [false, true].map(|is_a_picture| Name::ToWrite { is_a_picture });
         let places = [Name::Size, Name::Place].into_iter();

@@ -6,7 +6,5 @@ what a compared value holds #694
 island-rasters #773
 hint for a swap #827
 a hold-when at a swap #827
-stereo #829
-sound-types #829
 structure #796
 cues #814

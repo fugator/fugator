@@ -147,7 +147,7 @@ pub(crate) struct Names {
 pub(crate) enum Of {
     /// A record, or an enum, by its name.
     Named,
-    /// A vector or a colour, with its components as fields (LIB-32, LIB-42).
+    /// A vector, a colour or a sample for two loudspeakers, with its components as fields (LIB-32, LIB-42, STEREO-56).
     Vector,
     /// A pair, with its parts as fields (DATA-03).
     Pair,
@@ -1216,8 +1216,11 @@ impl Data {
                 let names = names.unwrap_or(&of_a_camera);
                 Data::record(names, fields.collect(), lanes)
             }
-            Value::Vector(components) => {
-                let of = Vector::of_these(components);
+            Value::Vector(components) | Value::Stereo(components) => {
+                let of = match value {
+                    Value::Stereo(_) => Vector::STEREO,
+                    _ => Vector::of_these(components),
+                };
                 let components = components.iter().map(|of| Data::of(of, lanes, types));
                 Data::record(&of.names(), components.collect(), lanes)
             }
@@ -1322,10 +1325,8 @@ impl Data {
             Texels::Bool(texels) => Data::Bool(texels.clone().into()),
             Texels::Vector(components) => {
                 let lanes = texels.len();
-                let of = Vector {
-                    of_int: matches!(components[0], Texels::Int(_)),
-                    count: components.len(),
-                };
+                let of_int = matches!(components[0], Texels::Int(_));
+                let of = Vector::new(of_int, components.len());
                 let components = components.iter().map(|of| Data::of_texels(of, types));
                 Data::record(&of.names(), components.collect(), lanes)
             }
@@ -2149,7 +2150,10 @@ fn values_of(parts: &[Data], lane: usize) -> Vec<Value> {
 fn named_as(names: &Names, values: Vec<Value>) -> Value {
     let named = |values: Vec<Value>| names.parts.iter().cloned().zip(values).collect();
     match names.of {
-        Of::Vector => Value::Vector(values),
+        Of::Vector => {
+            let of = Vector::named(&names.name).expect("it has the name of its type");
+            of.value(values)
+        }
         Of::Pair => {
             let Ok(parts) = <[Value; 2]>::try_from(values) else {
                 unreachable!("a pair has two parts")

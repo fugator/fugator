@@ -227,6 +227,33 @@ pub(crate) struct Read {
     pub(crate) is_input: bool,
 }
 
+/// How islands tick whose ticks come to one place.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Clocks {
+    /// One computes no samples, as `main`.
+    pub(crate) whole: bool,
+    /// One computes a sample in each tick.
+    pub(crate) samples: bool,
+    /// One computes a block of them in each tick.
+    pub(crate) blocks: bool,
+}
+
+impl Clocks {
+    /// All of them compute one sample in each tick.
+    pub(crate) const SAMPLES: Clocks = Clocks {
+        whole: false,
+        samples: true,
+        blocks: false,
+    };
+
+    /// None of them computes samples.
+    pub(crate) const WHOLE: Clocks = Clocks {
+        whole: true,
+        samples: false,
+        blocks: false,
+    };
+}
+
 /// What a program has beside `main`, and what goes in and out there.
 #[derive(Debug, Default)]
 pub(crate) struct Outside {
@@ -241,9 +268,9 @@ pub(crate) struct Outside {
     pub(crate) sinks: Vec<Sink>,
     /// Each place that gives something to an output for sound, for each island that comes there.
     pub(crate) sounds: Vec<Sounding>,
-    /// Each `audio` and `(silence)` that an island on the sample or the block clock comes to: no rule says of
-    /// what type it is there (FILE-19).
-    pub(crate) sampled: HashSet<usize>,
+    /// How the islands tick that come to an `audio`, a `(silence)` or a `pan` (FILE-19, STEREO-60); where none comes to
+    /// it, it is not there.
+    pub(crate) clocks: HashMap<usize, Clocks>,
     /// Each place that reads the samples of a microphone for an island that computes none (DEVICE-21).
     pub(crate) misheard: Vec<usize>,
     /// The walk has met a `Venue` that is written as one.

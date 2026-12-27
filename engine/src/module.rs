@@ -218,6 +218,7 @@ pub(crate) fn as_written(value: &mut Value) {
             | Value::Civil(..)
             | Value::Id(_)
             | Value::Vector(_)
+            | Value::Stereo(_)
             | Value::Size(_)
             | Value::Layout(_)
             | Value::ToWrite { .. }

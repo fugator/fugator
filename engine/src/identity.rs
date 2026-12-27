@@ -58,10 +58,7 @@ impl Maker {
     pub(crate) fn declared(self) -> Declared {
         match self {
             Maker::Random | Maker::HashFloat => Declared::Float,
-            Maker::RandomVector(count) => Declared::Vector(Vector {
-                of_int: false,
-                count,
-            }),
+            Maker::RandomVector(count) => Declared::Vector(Vector::new(false, count)),
             Maker::NewId | Maker::IdOf | Maker::EventId => Declared::Id,
             Maker::Hash => Declared::Int,
         }
@@ -241,6 +238,7 @@ pub(crate) fn words_of(value: &Value, word: &mut dyn FnMut(u32)) {
         // A vector is its components, one after the other.
         Value::Vector(components) => components.iter().for_each(|of| words_of(of, word)),
         Value::Unit
+        | Value::Stereo(_)
         | Value::Id(_)
         | Value::Events(_)
         | Value::List(_)

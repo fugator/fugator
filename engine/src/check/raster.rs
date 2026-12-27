@@ -366,5 +366,5 @@ fn vector_in(over: Dimensions, of_int: bool) -> Name {
         Dimensions::Three => 3,
         _ => 2,
     };
-    Name::Vector(Vector { of_int, count })
+    Name::Vector(Vector::new(of_int, count))
 }

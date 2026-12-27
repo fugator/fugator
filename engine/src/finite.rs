@@ -10,6 +10,7 @@ pub(crate) fn is_finite(value: &Value) -> bool {
         Value::Float(x) => x.is_finite(),
         Value::List(values)
         | Value::Vector(values)
+        | Value::Stereo(values)
         | Value::Curve(values)
         | Value::Mesh(values)
         | Value::Anim(values)

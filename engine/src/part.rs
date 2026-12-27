@@ -29,8 +29,6 @@ pub(crate) const NAMELESS_PATH: &str = "field path without a name";
 pub(crate) const HOLES: &str = "holes";
 /// The foreign code of an operator that a `defnative` declares, which nobody knows (`89-native`).
 pub(crate) const NATIVE: &str = "native operator";
-/// Pictures for two eyes, and `pan` (`97-stereo`).
-pub(crate) const STEREO: &str = "stereo";
 /// What tells a swap what a place of the version before is now (`69-swap`, SWAP-35 on).
 pub(crate) const HINTS: &str = "hint for a swap";
 /// Cues, presets, the keys at the desk and Panic (`99-cues`).
@@ -57,7 +55,6 @@ pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
 /// engine has, and [`UNKNOWN`] for one that names none.
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
-        "Stereo" | "stereo" | "pan" => STEREO,
         "Moved" | "Keep" => HINTS,
         "Cue" | "Preset" | "Bind" | "Panic" => CUES,
         ">" | ">=" | "<=" | "not=" | "and" | "or" | "abs" | "min" | "max" | "clamp" | "fract"
@@ -75,7 +72,8 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "from-entries" | "group-by" | "sort-by" | "sort" | "reverse" | "drop" | "set-at"
         | "contains?" | "distinct" | "points" | "length-of" | "is-none" | "at" | "at!"
         | "raise" | "Ok" | "Err" | "Error" | "oks" | "and-then" | "first!" | "last!" | "get!"
-        | "Layout" | "layout" | "text" | "extent" | "draw-text" | "hud" => LIBRARY,
+        | "Layout" | "layout" | "text" | "extent" | "draw-text" | "hud" | "Stereo" | "stereo"
+        | "pan" => LIBRARY,
         // The model takes each on the top level for a declaration, which gives no value (TICK-01, TICK-05).
         "WriteText" | "WriteImage" => FAULT,
         _ => UNKNOWN,

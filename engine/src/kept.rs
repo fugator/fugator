@@ -447,6 +447,7 @@ fn begins<'v>(
         Value::Civil(of, count) => one(word_of(*of), count, out),
         Value::List(values) => all(('[', "", ']'), values),
         Value::Vector(values) => all(('(', of_a_vector(values), ')'), values),
+        Value::Stereo(values) => all(('(', "stereo", ')'), values),
         Value::Curve(values) => all(('(', "curve", ')'), values),
         Value::Mesh(values) => all(('(', "mesh", ')'), values),
         Value::Anim(values) => all(('(', "anim", ')'), values),
@@ -768,6 +769,7 @@ impl<'t> Text<'t> {
             "date" => return self.civil(Civil::Date),
             "time-of-day" => return self.civil(Civil::TimeOfDay),
             "vec2" | "vec3" | "ivec2" | "ivec3" | "color" => What::Vector(word),
+            "stereo" => What::Stereo,
             "curve" => What::Curve,
             "mesh" => What::Mesh,
             "anim" => What::Anim,
@@ -834,6 +836,7 @@ enum What<'t> {
     Map,
     /// By its word.
     Vector(&'t str),
+    Stereo,
     Curve,
     Mesh,
     Anim,
@@ -896,6 +899,10 @@ impl Begun<'_> {
                     false => return Err("a vector without the numbers that it has"),
                 }
             }
+            What::Stereo => match values[..] {
+                [Value::Float(_), Value::Float(_)] => Value::Stereo(values),
+                _ => return Err("a sample without its two sides"),
+            },
             What::Curve => Value::Curve(values),
             What::Mesh => Value::Mesh(values),
             What::Anim => Value::Anim(values),
@@ -1107,6 +1114,7 @@ mod tests {
             vector(&[0.1, -0.0]),
             vector(&[1.0, 2.0, 3.0]),
             vector(&[1.0, 2.0, 3.0, 0.5]),
+            Value::Stereo(vec![Value::Float(0.1), Value::Float(-0.0)]),
             Value::Vector(vec![Value::Int(1), Value::Int(-2)]),
             Value::Vector(vec![Value::Int(1), Value::Int(-2), Value::Int(0)]),
             Value::Curve(vec![vector(&[1.0, 2.0]); 4]),

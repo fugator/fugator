@@ -38,6 +38,8 @@ struct Run {
     place: i128,
     /// How loud it was in the tick before, and is in this one.
     factor: [f32; 2],
+    /// Where each `pan` had put it then, and has now.
+    places: [Vec<f32>; 2],
 }
 
 /// Who gives a voice to its output, and so with what it goes on in the next tick there.
@@ -103,6 +105,7 @@ impl Sounds {
                 place: run.place,
                 time: run.time,
                 factor: run.factor,
+                places: run.places.clone(),
             }
         };
         let mut heard: Vec<(String, Played)> = Vec::new();
@@ -188,6 +191,7 @@ impl Run {
             does: Does::Waits,
             place: of.time,
             factor: [factor; 2],
+            places: [of.places.clone(), of.places.clone()],
         }
     }
 
@@ -203,6 +207,7 @@ impl Run {
         } else {
             (Does::Jumps, of.time)
         };
+        let [_, before] = self.places;
         Run {
             given: Given::By(of.call.clone()),
             name: self.name,
@@ -213,6 +218,7 @@ impl Run {
             place,
             // FILE-23.
             factor: [self.factor[1], factor],
+            places: [before, of.places.clone()],
         }
     }
 }

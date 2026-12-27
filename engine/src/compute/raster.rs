@@ -758,7 +758,7 @@ pub(super) fn vector_of_a_place(places: &[TexelPlace], field: Field) -> Data {
     let count = places.first().map_or(2, |p| p.size.sides().len());
     let components = (0..count).map(|k| field_of_a_place(places, field, k));
     let of_int = field != Field::Uv;
-    let vector = Vector { of_int, count };
+    let vector = Vector::new(of_int, count);
     Data::record(&vector.names(), components.collect(), places.len())
 }
 

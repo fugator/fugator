@@ -15,6 +15,7 @@ use std::rc::Rc;
 use super::defop::Reading;
 use super::{Declared, Defop, Dimensions, Role, Scoped, Walk};
 use crate::leaf::{self, begins_small};
+use crate::library::Vector;
 use crate::module;
 use crate::part::{self, LIBRARY};
 use crate::read::Tree;
@@ -929,10 +930,9 @@ impl Scoped {
             (Common::Eq, Declared::Id | Declared::StrokeId) => true,
             // Whoever asks looks for them, too ([`Self::asks_the_library`]).
             (Common::Eq, Declared::Geometry(..) | Declared::Layout) => true,
-            (
-                Common::Eq | Common::Hash,
-                Declared::Bool | Declared::Keyword | Declared::Vector(_),
-            ) => true,
+            (Common::Eq | Common::Hash, Declared::Bool | Declared::Keyword) => true,
+            (Common::Eq, Declared::Vector(_)) => true,
+            (Common::Hash, Declared::Vector(of)) => *of != Vector::STEREO,
             (
                 Common::Eq | Common::Ord | Common::Hash,
                 Declared::Int
@@ -943,7 +943,7 @@ impl Scoped {
                 | Declared::Civil(_),
             ) => true,
             (Common::Lerp, Declared::Float) => true,
-            (Common::Lerp, Declared::Vector(of)) => ["Vec2", "Vec3", "Color"].contains(&of.name()),
+            (Common::Lerp, Declared::Vector(of)) => !of.of_int,
             _ => false,
         };
         is_there

@@ -195,13 +195,16 @@ impl Speaker for Loud {
         let came = self.begun.elapsed().as_secs_f64();
         let mut voices = Vec::with_capacity(tick.voices.len());
         for voice in &tick.voices {
+            let source = self.source(voice);
+            let is_mono = source.as_ref().is_some_and(|of| of.sound.shape.is_mono);
             let voice = mixer::Sounding {
                 voice: voice.voice,
-                source: self.source(voice),
+                source,
                 does: voice.does,
                 time: time(voice),
                 behind: seconds(voice.time - voice.place),
                 factor: voice.factor,
+                sides: voice.sides(is_mono),
             };
             voice.wants();
             voices.push(voice);

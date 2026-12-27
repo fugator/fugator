@@ -89,11 +89,7 @@ pub(super) fn places(vertices: &Data) -> Vec<V3> {
 
 /// The vectors with these places in the plane of x and y.
 pub(super) fn in_the_plane(places: &[V3]) -> Data {
-    let vec2 = Vector {
-        count: 2,
-        ..Vector::VEC3
-    };
-    vectors(vec2, places)
+    vectors(Vector::VEC2, places)
 }
 
 /// Vectors of `Float` or colours from their components; what is beyond their number is left out.

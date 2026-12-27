@@ -78,6 +78,7 @@ mod nodes;
 mod noise;
 mod op;
 pub mod osc;
+mod pan;
 mod part;
 pub mod picture;
 pub mod play;
@@ -295,6 +296,8 @@ pub enum Value {
     /// A vector: its components, in the order of their names (LIB-30, LIB-32). Four are the channels of a
     /// `Color`, multiplied with its opacity (LIB-42, RASTER-53).
     Vector(Vec<Value>),
+    /// A `Stereo`, a sample for two loudspeakers: its `left` and its `right` (STEREO-56).
+    Stereo(Vec<Value>),
     /// A value of an enum of the program.
     Case {
         /// The name of the case.
@@ -363,6 +366,8 @@ pub struct Voice {
     pub time: i128,
     /// How loud (FILE-20).
     pub factor: f32,
+    /// Where each `pan` has put it, from -1.0 on the left to 1.0 on the right, the inner one first (STEREO-47, STEREO-51).
+    pub places: Vec<f32>,
     /// Which `audio` gives it (FILE-12): the way there from outside. Voices of one tick with the same way are the
     /// same `audio` several times, in this order (FILE-96). It holds for one version of the program: in the next one
     /// the nodes have other numbers.

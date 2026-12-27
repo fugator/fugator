@@ -9,7 +9,8 @@
 //! of the texel of each argument, and what they give for one texel each is lifted ([`super::texels`]).
 
 use super::types::{
-    ANY, BOOL, DURATION, FLOAT, INT, LAYOUT, Left, Name, SHOW_TIME, TIME_OF_DAY, Type, WALL_TIME,
+    ANY, AUDIO, BOOL, DURATION, FLOAT, INT, LAYOUT, Left, Name, SHOW_TIME, TIME_OF_DAY, Type,
+    WALL_TIME,
 };
 use super::waiting::Later;
 use super::{Checker, Fault, MISFIT};
@@ -35,7 +36,7 @@ pub(super) enum What {
     /// `min`, `max` or `clamp`.
     Bounds(Head),
     /// `dot`, `length`, `distance`, `normalize`, `limit-length` or `fbm`: vectors of one type, none of them a
-    /// colour.
+    /// colour or a sample.
     Whole(Head),
     /// `-` over one value.
     Negation,
@@ -47,6 +48,7 @@ pub(super) enum What {
     Vector(Vector),
     Seconds,
     Cycle,
+    Pan,
 }
 
 /// Whether `+`, `-`, `*` and `/` are over this operator, each pair from the left (LIB-03).
@@ -91,6 +93,7 @@ impl Checker<'_, '_> {
                 Head::Smoothstep | Head::Step | Head::Noise { .. } | Head::Luma => FLOAT,
                 Head::Rgb | Head::Rgba | Head::Over => self.of_vectors(Vector::COLOR),
                 Head::Fade | Head::ShiftHue | Head::GradientMap => self.of_vectors(Vector::COLOR),
+                Head::Stereo => self.of_vectors(Vector::STEREO),
                 Head::Cross | Head::Place => self.of_vectors(Vector::VEC3),
                 Head::Turn => self.spatial(Spatial::Quat),
                 Head::Pose { .. } | Head::Compose | Head::Invert => self.spatial(Spatial::Pose),
@@ -125,7 +128,7 @@ impl Checker<'_, '_> {
             }
             Head::Sin | Head::Cos | Head::Tan | Head::Asin | Head::Acos | Head::Atan => vec![FLOAT],
             Head::Exp | Head::Log => vec![FLOAT],
-            Head::Atan2 | Head::Pow => vec![FLOAT; 2],
+            Head::Atan2 | Head::Pow | Head::Stereo => vec![FLOAT; 2],
             Head::Cross => vec![space; 2],
             Head::Over => vec![colour; 2],
             Head::AngleOf => vec![circle],
@@ -135,6 +138,7 @@ impl Checker<'_, '_> {
             Head::Turn => vec![space, FLOAT],
             Head::Compose => vec![self.spatial(Spatial::Pose); 2],
             Head::Invert => vec![self.spatial(Spatial::Pose)],
+            Head::Extent => vec![LAYOUT],
             Head::Pose { pos, rot, scale } => {
                 let quat = self.spatial(Spatial::Quat);
                 let fields = [(pos, space), (rot, quat), (scale, FLOAT)].into_iter();
@@ -229,13 +233,16 @@ impl Checker<'_, '_> {
             }
             return self.per_texel_of(FLOAT, FLOAT, &whole, id);
         }
-        // It takes no texel, and so does not go over rasters (LIB-59).
-        if let Op::Library(Head::Extent) = op {
-            match op.takes(whole.len()) {
-                true => self.each_is(LAYOUT, &whole),
-                false => self.miscalled(id, nodes),
+        // They take or give what is no texel, and so do not go over rasters (LIB-59).
+        if let Op::Library(head @ (Head::Extent | Head::Stereo | Head::Pan)) = op {
+            if !op.takes(whole.len()) {
+                self.miscalled(id, nodes);
+                return self.always(op, &whole);
             }
-            return self.always(op, &whole);
+            return match head {
+                Head::Pan => self.pan(id, whole),
+                _ => self.of_the_library(id, head, whole),
+            };
         }
         let args = self.seen_as_texels(&whole);
         let of = if !op.takes(args.len()) {
@@ -338,7 +345,7 @@ impl Checker<'_, '_> {
     /// The type of a call whose arguments must be known first: now, or once none of them is a type that
     /// nothing has fixed. An argument that the call may not have whatever stands beside it is wrong at
     /// once.
-    fn computed(&mut self, call: Call) -> Type {
+    pub(super) fn computed(&mut self, call: Call) -> Type {
         if self.unknown(&call.args) {
             return ANY;
         }
@@ -444,7 +451,7 @@ impl Checker<'_, '_> {
             What::OfFloats(head) => head != Head::Finite || self.is_of_floats(of),
             What::Whole(head) => match self.types.name(of) {
                 // LIB-36; over an `IVec2` a `length` would be the root of an `Int` (LIB-37).
-                Some(Name::Vector(of)) => !(of.is_a_color() || of.of_int && head != Head::Dot),
+                Some(Name::Vector(of)) => of.is_a_vector() && !(of.of_int && head != Head::Dot),
                 _ => false,
             },
             What::Vector(vector) => match self.types.name(of) {
@@ -457,6 +464,10 @@ impl Checker<'_, '_> {
                 Some(Name::ShowTime) => k == 0, // TIME-19
                 _ => false,
             },
+            What::Pan => {
+                let is_a_sample = self.types.vector(of) == Some(Vector::STEREO);
+                is_a_sample || self.types.is_number(of) || self.types.now(of) == AUDIO
+            }
         }
     }
 
@@ -468,7 +479,7 @@ impl Checker<'_, '_> {
     }
 
     /// Whether there are such arguments: each is a finding.
-    fn wrong_ones(&mut self, call: &Call) -> bool {
+    pub(super) fn wrong_ones(&mut self, call: &Call) -> bool {
         let wrong = self.not_there(call);
         for &k in &wrong {
             self.mismatched(call.args[k]);
@@ -508,6 +519,7 @@ impl Checker<'_, '_> {
             return own;
         }
         match call.what {
+            What::Pan => self.panned(call),
             What::Pair(..) if has_a_hole => ANY,
             What::Pair(op, _) => self.pair(call, op),
             What::Negation => self.negation(call),
@@ -532,6 +544,13 @@ impl Checker<'_, '_> {
             unreachable!("a pair")
         };
         if self.is_of_the_library(a.0) || self.is_of_the_library(b.0) {
+            // STEREO-58: a sample is no texel.
+            if [a, b]
+                .iter()
+                .any(|&(of, _)| self.types.vector(of) == Some(Vector::STEREO))
+            {
+                self.no_raster_beside(call.node);
+            }
             // FILE-20: or sounds.
             return match self.pair_of_sounds(call.node, op, [a, b]) {
                 Some(of) => of,
@@ -1010,7 +1029,7 @@ fn is_per_component(head: Head) -> bool {
 
 /// Whether the components of the one may stand in the other where it is built (LIB-31).
 fn is_a_part(part: Vector, of: Vector) -> bool {
-    part.of_int == of.of_int && !part.is_a_color()
+    part.of_int == of.of_int && part.is_a_vector()
 }
 
 /// The type of the components of a vector.
