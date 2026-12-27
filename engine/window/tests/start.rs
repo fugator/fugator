@@ -159,10 +159,14 @@ fn the_modules_of_a_program_stand_apart() {
     let folder = Folder::of("parts", &files);
     let mut page = Page::of(&folder.0);
     // Only what a program is says so with the comment of its first line.
-    for text in ["Der Abend", "Eine Probe", "Einer"] {
+    for text in ["Der Abend", "Eine Probe"] {
         assert!(page.shows(text), "no {text} in {:?}", page.texts);
     }
-    for text in ["Das Bild", "Der Ton", "Ein anderer"] {
+    // Of two that name one another nothing says which is the program.
+    for text in ["Einer", "Ein anderer"] {
+        assert!(page.shows(text), "no {text} in {:?}", page.texts);
+    }
+    for text in ["Das Bild", "Der Ton"] {
         assert!(!page.shows(text), "{text} in {:?}", page.texts);
     }
     for file in ["b-show", "d-probe", "a-bild", "c-ton"] {
@@ -171,27 +175,78 @@ fn the_modules_of_a_program_stand_apart() {
     }
 }
 
-/// A recording has the modules of its program in itself, so it is a program beside that one.
+/// A recording has the modules of its program in itself, so it is a program beside that one, whatever that is called and
+/// also where a module names the program itself.
 #[test]
 fn a_recording_is_a_program_beside_its_own() {
-    let files = [
-        ("a-bild.fuga", "; Das Bild\n(module abend.bild)"),
-        (
-            "b-show.fuga",
-            "; Der Abend\n(module abend)\n(use abend.bild)",
-        ),
-    ];
-    let folder = Folder::of("recording", &files);
-    let program = folder.0.join("b-show.fuga");
-    let others = [folder.0.clone()];
-    let project = gathered(Root::Path(program), &others, None, None).unwrap();
-    let text = as_recorded(&project.performing()).unwrap();
-    std::fs::write(folder.0.join("evening.fuga"), text).unwrap();
-    let page = Page::of(&folder.0);
-    // Both say so with their first line, as only programs do.
-    let says = page.texts.iter().filter(|(of, _)| of == "Der Abend");
-    assert_eq!(says.count(), 2, "{:?}", page.texts);
-    assert!(!page.shows("Das Bild"), "{:?}", page.texts);
+    for (name, module, uses) in [
+        ("recording", "(module abend)\n", ""),
+        ("recording-without-a-name", "", ""),
+        ("recording-in-a-circle", "(module abend)\n", "\n(use abend)"),
+    ] {
+        let bild = format!("; Das Bild\n(module abend.bild){uses}");
+        let show = format!("; Der Abend\n{module}(use abend.bild)\n(+ 1 2)");
+        let files = [("a-bild.fuga", &*bild), ("b-show.fuga", &*show)];
+        let folder = Folder::of(name, &files);
+        let program = folder.0.join("b-show.fuga");
+        let others = [folder.0.clone()];
+        let project = gathered(Root::Path(program), &others, None, None).unwrap();
+        let text = as_recorded(&project.performing()).unwrap();
+        std::fs::write(folder.0.join("evening.fuga"), text).unwrap();
+        let page = Page::of(&folder.0);
+        // Both say so with their first line, as only programs do.
+        let says = page.texts.iter().filter(|(of, _)| of == "Der Abend");
+        assert_eq!(says.count(), 2, "{name}: {:?}", page.texts);
+        assert_eq!(
+            page.shows("Das Bild"),
+            !uses.is_empty(),
+            "{name}: {:?}",
+            page.texts
+        );
+    }
+}
+
+/// While one writes at a program that has a module in itself, it is still none of the modules of another one.
+#[test]
+fn a_program_with_modules_in_itself_stays_a_program() {
+    let show = "; Der Abend\n(module abend)\n(use abend.bild)\n(+ 1 2)";
+    let alone = "; Alles in einem\n(module alles)\n(use abend.bild)\n(+ 1 2)\n;; ---\n(module abend.bild)\n";
+    for alone in [alone.to_string(), alone.replace("(+ 1 2)", "(+ 1")] {
+        let files = [
+            ("show.fuga", show),
+            ("alles.fuga", &*alone),
+            // A line like that divides no file with one module.
+            (
+                "bild.fuga",
+                "; Das Bild\n;; ---\n(module abend.bild)\n;; ---\n(def a 1)",
+            ),
+        ];
+        let folder = Folder::of("alone", &files);
+        let page = Page::of(&folder.0);
+        assert!(
+            page.shows("Der Abend") && page.shows("Alles in einem"),
+            "{:?}",
+            page.texts
+        );
+        assert!(!page.shows("Das Bild"), "{:?}", page.texts);
+    }
+}
+
+/// A file that cannot be read for a while, as one that somebody else holds, is read once it can be.
+#[cfg(unix)]
+#[test]
+fn a_file_is_tried_again() {
+    use std::fs::{Permissions, set_permissions};
+    use std::os::unix::fs::PermissionsExt;
+    let folder = Folder::of("closed", &[("show.fuga", "; Der Abend\n(+ 1 2)")]);
+    let file = folder.0.join("show.fuga");
+    set_permissions(&file, Permissions::from_mode(0)).unwrap();
+    let mut page = Page::of(&folder.0);
+    (0..35).for_each(|_| drop(page.frame(Vec::new())));
+    // Whoever may read everything has read it already.
+    set_permissions(&file, Permissions::from_mode(0o600)).unwrap();
+    (0..15).for_each(|_| drop(page.frame(Vec::new())));
+    assert!(page.shows("Der Abend"), "{:?}", page.texts);
 }
 
 /// While one writes at a program, or at a module in the middle, its modules stay where they are.

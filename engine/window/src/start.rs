@@ -1,5 +1,6 @@
 //! The page on which one chooses a program: the window begins with it where the call names none, as at a double click.
 
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -86,9 +87,12 @@ impl Start {
             let looks = self.beside.as_deref().map(folders).unwrap_or_default();
             let is_changed = looks != self.looks;
             if is_changed || self.settles {
-                self.groups = groups(&looks);
+                let is_whole;
+                (self.groups, is_whole) = groups(&looks);
+                // One that could not be read is tried again, as nothing says when it can be.
+                self.settles = is_changed || !is_whole;
             }
-            (self.looks, self.settles) = (looks, is_changed);
+            self.looks = looks;
         }
         ui.ctx().request_repaint_after_secs(PAUSE as f32);
         egui::Panel::bottom("about").show(ui, |ui| {
@@ -173,10 +177,17 @@ fn folders(folder: &Path) -> Vec<Folder> {
     folders.into_iter().map(of).collect()
 }
 
-/// The programs in these folders; a folder without any is left out.
-fn groups(folders: &[Folder]) -> Vec<Group> {
+/// The programs in these folders, and whether each file could be read; a folder without any is left out.
+fn groups(folders: &[Folder]) -> (Vec<Group>, bool) {
+    let mut is_whole = true;
     let group = |Folder { path, files }: &Folder| {
-        let text = |(file, _): &Look| std::fs::read_to_string(file).unwrap_or_default();
+        let text = |(file, _): &Look| {
+            let text = std::fs::read_to_string(file);
+            // What is no text will not become one until it is written.
+            let is_no_text = |of: &std::io::Error| of.kind() == ErrorKind::InvalidData;
+            is_whole &= text.as_ref().err().is_none_or(is_no_text);
+            text.unwrap_or_default()
+        };
         let texts: Vec<String> = files.iter().map(text).collect();
         let is_part = parts(&texts);
         let (mut programs, mut parts) = (Vec::new(), Vec::new());
@@ -193,7 +204,8 @@ fn groups(folders: &[Folder]) -> Vec<Group> {
         }
     };
     let groups = folders.iter().map(group);
-    groups.filter(|of| !of.programs.is_empty()).collect()
+    let groups = groups.filter(|of| !of.programs.is_empty()).collect();
+    (groups, is_whole)
 }
 
 fn entries(folder: &Path) -> impl Iterator<Item = PathBuf> {
