@@ -222,6 +222,18 @@ Ebenso über den Namen eines Elements, hier `b`, und über einen Namen aus einem
   n)
 ```
 
+Ebenso über einen Feldpfad ([[LET-07]], [[RASTER-81]]). `n` summiert hier die erste Komponente von `s`, und Fassung A läuft weiter:
+
+```fuga clean value=0.0,1.0,3.0,6.0,10.0 size=2x1
+(let [s (+ (prev s (fill (rel 1.0) (vec2 0.0 0.0))) 1.0)
+      n (+ (prev n 0.0) (readback (mean s.x :else 0.0) 0.0))]
+  n)
+;; === swap 3
+(let [s (fill (rel 1.0) (vec2 1.0 0.0))
+      n (+ (prev n 0.0) (readback (mean s.x :else 0.0) 0.0))]
+  n)
+```
+
 Ein Zweig mit solchem Zustand geht auch dann nur bestätigt verloren, wenn er noch nie lief ([[SWAP-34]]), und ebenso einer mit einer Überblendung zwischen zwei Bildern:
 
 ```fuga clean value=0.0,3.0,6.0,9.0 size=2x1
@@ -336,6 +348,61 @@ Und wo erst der Aufruf sagt, dass es ein Bild ist, auch in einem Zweig:
   (+ n 1000.0))
 ```
 
+Auch was ein `readback` von seinem eigenen Ausdruck zuletzt sah, ist ein Verlust, wenn es in der neuen Fassung einen Namen liest ([[SWAP-58]]) und die Logik damit rechnet:
+
+```fuga clean value=0.0,1.0,3.0,6.0 size=2x1
+(let [t (+ (prev t 0.0) 1.0)
+      n (+ (prev n 0.0) (readback (mean (fill (rel 1.0) t) :else 0.0) 0.0))]
+  n)
+;; === swap 2
+(let [t (+ (prev t 0.0) 1.0)
+      m (mean (fill (rel 1.0) t) :else 0.0)
+      n (+ (prev n 0.0) (readback m 0.0))]
+  (* 10.0 n))
+```
+
+Was ein `readback` zuletzt sah, verliert der Swap auch, wo es danach auf etwas anderes blickt ([[SWAP-58]]). Hier liest es in Fassung A einen Namen und in B einen eigenen Ausdruck, und was `v` zuletzt gab, käme nie in `n` an. Dass `v` eine Zelle bleibt, ändert daran nichts:
+
+```fuga clean value=[0.0|0.0],[1.0|1.0],[2.0|3.0],[3.0|6.0],[4.0|10.0] size=2x1
+(let [t (+ (prev t 0.0) 1.0)
+      v (mean (fill (rel 1.0) t) :else 0.0)
+      n (+ (prev n 0.0) (readback v 0.0))]
+  [(readback v 0.0) n])
+;; === swap 3
+(let [t (+ (prev t 0.0) 1.0)
+      v (mean (fill (rel 1.0) t) :else 0.0)
+      n (+ (prev n 0.0) (readback (+ v 0.0) 0.0))]
+  [(readback v 0.0) n])
+```
+
+```fuga clean value=[0.0|0.0],[1.0|1.0],[2.0|3.0],[3.0|3.0],[4.0|7.0] size=2x1
+(let [t (+ (prev t 0.0) 1.0)
+      v (mean (fill (rel 1.0) t) :else 0.0)
+      n (+ (prev n 0.0) (readback v 0.0))]
+  [(readback v 0.0) n])
+;; === swap 3 confirm
+(let [t (+ (prev t 0.0) 1.0)
+      v (mean (fill (rel 1.0) t) :else 0.0)
+      n (+ (prev n 0.0) (readback (+ v 0.0) 0.0))]
+  [(readback v 0.0) n])
+```
+
+Blickt es danach auf einen anderen Namen desselben Typs, gibt es gleich, was der zuletzt gab, wie ein `prev`, und nichts beginnt neu:
+
+```fuga clean value=[0.0|0.0|0.0],[1.0|10.0|1.0],[2.0|20.0|3.0],[3.0|30.0|33.0],[4.0|40.0|73.0] size=2x1
+(let [t (+ (prev t 0.0) 1.0)
+      v (mean (fill (rel 1.0) t) :else 0.0)
+      w (mean (fill (rel 1.0) (* 10.0 t)) :else 0.0)
+      n (+ (prev n 0.0) (readback v 0.0))]
+  [(readback v 0.0) (readback w 0.0) n])
+;; === swap 3
+(let [t (+ (prev t 0.0) 1.0)
+      v (mean (fill (rel 1.0) t) :else 0.0)
+      w (mean (fill (rel 1.0) (* 10.0 t)) :else 0.0)
+      n (+ (prev n 0.0) (readback w 0.0))]
+  [(readback v 0.0) (readback w 0.0) n])
+```
+
 ## Modell
 
 `read_back` sammelt, was über ein `readback` in die Logik fließen kann: Es beginnt bei jeder Zelle auf der CPU, jeder Nachricht und jedem `Save` und geht zurück durch alles, woraus deren Wert im Text kommt (`sources_of`), auch durch die Bedingungen darum. Hinter jedem `readback` auf diesem Weg liegt Zustand auf der GPU, der fest ist, auch der, auf den es selbst wartet. „Fließen kann“ liest das Modell so weit wie möglich: Hinter einem Feldpfad zählt der ganze Record, und `size-of` zählt wie jede andere Rechnung.
@@ -367,7 +434,7 @@ def sources_of(starts, side):
             todo += [(n, calls) for n in node.items]
         if node.path in defops_at(side.facts) and node.path not in calls:     # a call, or a bare name that stands as a function
             todo += [(n, calls + (node.path,)) for n in defop_parts(defop_of(side, node))[3]]
-        b = binding_at(node, side) if is_name(node) else None
+        b = binding_at(node, side)
         given = b and given_in(b, calls, side)
         if given:
             todo.append(given)
