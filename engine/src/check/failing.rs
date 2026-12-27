@@ -91,6 +91,9 @@ struct Program<'c, 't, 'a> {
     of_a_form: HashMap<usize, Stays>,
     /// Both in the order of the text.
     staying: Vec<(usize, Stays)>,
+    /// Something that can have no value is handed to an operator that the name of a definition like a hole means only
+    /// for the model.
+    is_handed_on: bool,
 }
 
 impl Checker<'_, '_> {
@@ -114,6 +117,7 @@ impl Checker<'_, '_> {
         is_wrong |= program.keeps_something(&sizes, &mut found);
         is_wrong |= program.gives_another_value(&mut found);
         is_wrong |= program.falls_back_to_what_fails(&lamps, &mut found);
+        is_wrong |= program.is_handed_on;
         let is_large = program.calls.is_large() || sizes.is_large;
         if is_wrong {
             self.unstated.get_or_insert(FAULT);
@@ -207,6 +211,7 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
             of_a_value: HashMap::new(),
             of_a_form: HashMap::new(),
             staying: Vec::new(),
+            is_handed_on: false,
         }
     }
 
@@ -332,6 +337,8 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         let children = tree.children(form);
         let is_first = children.get(1) == Some(&node);
         let is_last = children.last() == Some(&node);
+        let is_followed = !scoped.followed_by_the_model(form).is_empty();
+        self.is_handed_on |= is_followed && children.first() != Some(&node);
         match &scoped.roles[form] {
             Role::Waits(waiting) if waiting.value == Some(node) => {
                 let sequence = self.sequences.get(&form);

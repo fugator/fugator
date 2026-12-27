@@ -3347,3 +3347,8 @@
 ["(defop reicht [(n Int) (g (Fn [] Bool))] -> z(Fn [] Bool) g)\n(defop reicht)\n(let [f (fn [] (entered?))]\n  (if true (let [h (reicht 1 f)] (h)) false))", "one that hands a function on (W-HINWEIS-03)"]
 ["(defop f [] -> Int 1 (defop f [] -> Int 2))\n(let [a (f)] (generate (pixels 2 2) (fn [p] 1.0)))", "a second operator of the name in the first one, and a GPU body that does not call it (DEFOP-06)"]
 ["(defop f [] -> Float 1.0 (defop f [] -> Float 2.0))\n(generate (pixels 2 2) (fn [p] (f)))", "the same with one that calls it"]
+["(defop f [(xs (List Float))] -> (Texture Float)\n  (generate (pixels 2 2) (fn [p] (sum xs))) (defop f [] -> Int 1))\n(f (bounded [0.5 0.25] 2))", "a GPU body in an operator with a second one of its name in it, which a call hands a list (GPU-24, TYPE-33, #910)"]
+["(defop n [(g (Fn [] Int))] -> Int (g))\n(defop n [(g (Fn [] Int))] -> Int (g))\n(let [ps (pool Int :capacity 2)] (n (fn [] (if true (count ps) 0))))", "a function handed to an operator that is defined twice (TYPE-33, #910)"]
+["(defop d [] -> Int 1)\n(defop d [(h (Fn [Int] Bool))] -> Bool (h 1))\n(d (fn [x] (= (new-id) (new-id x))))", "the same with an `Id` in the function"]
+["(defop z [(_ Int) (x Int)] -> Int x)\n(defop z [(_ Int) (x Int)] -> Int x)\n(let [y (z (at! [1] 1) 2)] (prev y 0))", "a value that can fail, handed to an operator that is defined twice (FAIL-37, TYPE-33, #910)"]
+["(Stored a :type Float :else 0.0)\n(defop merke [(x Float)] -> Unit (Save a x))\n(defop merke [(a Int)] -> Int 2)\n(do (merke (seconds now)) (count [(stored a)]))", "an operator that is defined twice writes into a `Stored` (INCR-28, TYPE-33, #910)"]
