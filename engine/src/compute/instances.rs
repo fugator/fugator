@@ -633,7 +633,7 @@ impl<'t> Walk<'t, '_, '_> {
                 callee
             }
         };
-        self.give(callee, given);
+        self.give(callee, given)?;
         Ok(callee)
     }
 
@@ -659,22 +659,29 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// Gives an instance the values of its parameters.
-    pub(super) fn give(&mut self, callee: usize, given: Vec<impl Into<Rc<Column>>>) {
-        let params = self.params(self.frames[&callee].base);
-        for (column, &param) in given.into_iter().zip(params.iter()) {
+    pub(super) fn give(
+        &mut self,
+        callee: usize,
+        given: Vec<impl Into<Rc<Column>>>,
+    ) -> Result<(), &'static str> {
+        let params = self.params(self.frames[&callee].base).into_owned();
+        let is_stateless = self.frames[&callee].stateless;
+        for (column, param) in given.into_iter().zip(params) {
             // Nobody reads that of a `_`.
             if self.lacks_any && !self.is_named(param) {
                 continue;
             }
-            let column: Rc<Column> = column.into();
-            let frame = self.frames.get_mut(&callee).expect("it computes");
+            let mut column: Rc<Column> = column.into();
             // The cell of a parameter belongs to the instance and runs with it (DEFOP-03), that of
             // a binder of a `for-each` to the element (EACH-13).
-            if let Some(name) = self.scoped.cell_of(param).filter(|_| !frame.stateless) {
-                self.written.push(((callee, name), Rc::clone(&column)));
+            if let Some(name) = self.scoped.cell_of(param).filter(|_| !is_stateless) {
+                column = self.shows((callee, param), column)?;
+                self.write((callee, name), Rc::clone(&column));
             }
+            let frame = self.frames.get_mut(&callee).expect("it computes");
             frame.set(param, column);
         }
+        Ok(())
     }
 
     /// The value of a default, which stands in no instance and is a literal (DEFOP-30); none for any
@@ -721,7 +728,6 @@ impl<'t> Walk<'t, '_, '_> {
             clear(&mut self.runs, instance);
             clear(&mut self.shares, instance);
             clear(&mut self.lost, instance);
-            clear(&mut self.served, instance);
             clear(&mut self.entering, instance);
             clear(&mut self.since, instance);
             clear(&mut self.lengths, instance);
@@ -760,12 +766,7 @@ impl<'t> Walk<'t, '_, '_> {
             self.places += weight(frame.columns.len(), frame.lanes);
             let calls: Vec<usize> = frame.called.values().copied().collect();
             let range = (instance, 0)..=(instance, usize::MAX);
-            let masks = [
-                &mut self.runs,
-                &mut self.served,
-                &mut self.entering,
-                &mut self.since,
-            ];
+            let masks = [&mut self.runs, &mut self.entering, &mut self.since];
             for mask in masks {
                 for (_, mask) in mask.range_mut(range.clone()) {
                     mask.resize(lanes, false);

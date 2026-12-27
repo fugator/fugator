@@ -35,6 +35,13 @@ Auch kein Ausdruck mit einem Loch, denn der wird kein String im Text ([[FIND-18]
 (ok? film)
 ```
 
+Ein `_` als Muster ist kein Loch:
+
+```fuga finding=E-FORM-03@1
+(Sound s :file (match 1 (_ "a.wav")))
+(ok? s)
+```
+
 Welches Bild aus einem Ordner gemeint ist, darf das Programm rechnen ([[FILE-34]], [[FILE-35]]):
 
 ```pycon

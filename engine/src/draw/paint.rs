@@ -4,10 +4,10 @@
 
 use std::ops::Range;
 
-use super::steps::{Steps, V3, Watched};
 use super::stroke::Stroke;
 use super::triangle::Triangle;
 use super::tube::Tube;
+use super::vector::V3;
 use super::view::{MIDDLE, PROBES, Rays, View};
 
 /// What it takes, in steps of the engine, to see whether a probe lies inside the edges of a triangle, and whether a
@@ -63,14 +63,14 @@ pub(crate) struct Band {
 
 impl Band {
     /// Covers the probes of the band by the next shape.
-    pub(crate) fn cover(&mut self, rays: &Rays, index: u32, shape: &Shape, steps: &Watched) {
+    pub(crate) fn cover(&mut self, rays: &Rays, index: u32, shape: &Shape) {
         match shape {
-            Shape::Triangle(triangle) => self.cover_by_triangle(rays, index, triangle, steps),
-            Shape::Strokes(strokes) => self.cover_by_strokes(rays, index, strokes, steps),
+            Shape::Triangle(triangle) => self.cover_by_triangle(rays, index, triangle),
+            Shape::Strokes(strokes) => self.cover_by_strokes(rays, index, strokes),
         }
     }
 
-    fn cover_by_triangle(&mut self, rays: &Rays, shape: u32, triangle: &Triangle, steps: &Watched) {
+    fn cover_by_triangle(&mut self, rays: &Rays, shape: u32, triangle: &Triangle) {
         let seen = &triangle.seen;
         let [columns, rows] = seen.reach(rays);
         for row in shared(&rows, &self.rows) {
@@ -86,8 +86,8 @@ impl Band {
                 };
                 if self.depths.is_some() {
                     for probe in each(probes) {
-                        let ray = rays.ray(steps, texel, probe as usize);
-                        if !self.nearer(texel, probe, triangle.depth(&rays.view, ray, steps)) {
+                        let ray = rays.ray(texel, probe as usize);
+                        if !self.nearer(texel, probe, triangle.depth(&rays.view, ray)) {
                             probes &= !(1 << probe);
                         }
                     }
@@ -104,7 +104,7 @@ impl Band {
         }
     }
 
-    fn cover_by_strokes(&mut self, rays: &Rays, shape: u32, strokes: &[Stroke], steps: &Watched) {
+    fn cover_by_strokes(&mut self, rays: &Rays, shape: u32, strokes: &[Stroke]) {
         let mut found: Vec<(u32, u32)> = Vec::new();
         for row in self.rows.clone() {
             let parts = strokes.iter().zip(0u32..);
@@ -131,11 +131,10 @@ impl Band {
                 let texel = [column, row];
                 found.clear();
                 for probe in each(self.wanted) {
-                    let ray = rays.ray(steps, texel, probe as usize);
+                    let ray = rays.ray(texel, probe as usize);
                     let there = here.iter().map(|&tube| in_row[tube]);
                     let there = there.filter(|(_, tube)| column < tube.columns.end);
-                    let Some(last) = self.last_of(there, &rays.view, ray, steps, (texel, probe))
-                    else {
+                    let Some(last) = self.last_of(there, &rays.view, ray, (texel, probe)) else {
                         continue;
                     };
                     match found.iter_mut().find(|(part, _)| *part == last) {
@@ -162,16 +161,15 @@ impl Band {
         tubes: impl Iterator<Item = (u32, &'t Tube)>,
         view: &View,
         ray: V3,
-        steps: &Watched,
         (texel, probe): ([usize; 2], u32),
     ) -> Option<u32> {
         let (mut last, mut least) = (None, f32::INFINITY);
         for (part, tube) in tubes {
             if self.depths.is_some() {
-                if let Some(depth) = tube.depth(view, ray, steps) {
+                if let Some(depth) = tube.depth(view, ray) {
                     (last, least) = (Some(part), if depth < least { depth } else { least });
                 }
-            } else if last != Some(part) && tube.meets(view, ray, steps) {
+            } else if last != Some(part) && tube.meets(view, ray) {
                 last = Some(part);
             }
         }
@@ -273,23 +271,18 @@ impl Blend {
         onto: &mut [[f32; MIDDLE]],
         value: &[f32],
         opacity: Option<f32>,
-        steps: &Watched,
     ) {
-        let through = opacity.map(|opacity| steps.sub(1.0, opacity));
+        let through = opacity.map(|opacity| 1.0 - opacity);
         for (onto, &value) in onto.iter_mut().zip(value) {
             for probe in each(probes & MANY) {
                 let onto = &mut onto[probe as usize];
                 *onto = match (self, through) {
-                    (Blend::Over, Some(through)) => steps.add(value, steps.mul(*onto, through)),
+                    (Blend::Over, Some(through)) => value + *onto * through,
                     (Blend::Over, None) | (Blend::Replace, _) => value,
-                    (Blend::Add, _) => steps.add(*onto, value),
-                    (Blend::Max, _) => {
-                        if *onto > value {
-                            *onto
-                        } else {
-                            value
-                        }
-                    }
+                    (Blend::Add, _) => *onto + value,
+                    // As `max` does (FINITE-23).
+                    (Blend::Max, _) if value < *onto || value.is_nan() => *onto,
+                    (Blend::Max, _) => value,
                 };
             }
         }
@@ -297,13 +290,9 @@ impl Blend {
 }
 
 /// The mean of the sixteen probes of a texel (DRAW-42).
-pub(crate) fn mean(probes: &[f32; MIDDLE], steps: &impl Steps) -> f32 {
+pub(crate) fn mean(probes: &[f32; MIDDLE]) -> f32 {
     let [first, rest @ ..] = probes;
-    steps.mul(
-        rest.iter()
-            .fold(*first, |sum, &probe| steps.add(sum, probe)),
-        0.0625,
-    )
+    rest.iter().fold(*first, |sum, &probe| sum + probe) * 0.0625
 }
 
 /// The least of the sixteen depths of a texel (DRAW-49).
@@ -338,7 +327,7 @@ mod tests {
             [(); 3].map(|()| self.within(-side, side))
         }
 
-        fn rays(&mut self, steps: &Watched) -> Rays {
+        fn rays(&mut self) -> Rays {
             let camera = Camera {
                 eye: self.place(4.0),
                 target: self.place(1.0),
@@ -347,8 +336,8 @@ mod tests {
                 near: 1.0,
                 far: self.within(3.0, 9.0),
             };
-            let view = View::of(&camera, steps).unwrap_or(View::CANVAS);
-            Rays::new(view, SIDES[0], SIDES[1], steps)
+            let view = View::of(&camera).unwrap_or(View::CANVAS);
+            Rays::new(view, SIDES[0], SIDES[1])
         }
 
         fn stroke(&mut self, rays: &Rays) -> Stroke {
@@ -377,12 +366,12 @@ mod tests {
     type Shown = Vec<(Option<u32>, Option<f32>)>;
 
     /// What a target shows that shapes have covered in bands of so many rows.
-    fn shown(rays: &Rays, shapes: &[Shape], rows: usize, far: Option<f32>, on: &Watched) -> Shown {
+    fn shown(rays: &Rays, shapes: &[Shape], rows: usize, far: Option<f32>) -> Shown {
         let mut out = Vec::new();
         for start in (0..SIDES[1]).step_by(rows) {
             let mut band = band(start..(start + rows).min(SIDES[1]), far);
             for (shape, index) in shapes.iter().zip(0..) {
-                band.cover(rays, index, shape, on);
+                band.cover(rays, index, shape);
             }
             let mut parts = vec![None; PROBES * SIDES[0] * band.rows.len()];
             for hit in &band.hits {
@@ -407,18 +396,18 @@ mod tests {
     /// and it makes no difference in how many bands a target is painted.
     #[test]
     fn a_stroke_covers_what_the_ray_of_each_probe_meets() {
-        let (mut chance, steps) = (Chance(7), Watched::default());
+        let mut chance = Chance(7);
         let mut covered = 0;
         for _ in 0..60 {
-            let rays = chance.rays(&steps);
+            let rays = chance.rays();
             let strokes: Vec<Stroke> = (0..3).map(|_| chance.stroke(&rays)).collect();
             let far = rays.view.far;
             let asked: Shown = probes()
                 .map(|(texel, probe)| {
-                    let ray = rays.ray(&steps, texel, probe);
+                    let ray = rays.ray(texel, probe);
                     let of = strokes.iter().map(|stroke| {
                         let tubes = stroke.tubes.iter();
-                        let met = tubes.filter_map(|tube| tube.depth(&rays.view, ray, &steps));
+                        let met = tubes.filter_map(|tube| tube.depth(&rays.view, ray));
                         met.reduce(f32::min)
                     });
                     let of: Vec<Option<f32>> = of.collect();
@@ -430,9 +419,9 @@ mod tests {
             covered += asked.iter().filter(|(part, _)| part.is_some()).count();
             let shapes = [Shape::Strokes(strokes)];
             for rows in [1, 4, SIDES[1]] {
-                let flat = shown(&rays, &shapes, rows, None, &steps);
-                let deep = shown(&rays, &shapes, rows, Some(f32::INFINITY), &steps);
-                let nearer = shown(&rays, &shapes, rows, Some(far), &steps);
+                let flat = shown(&rays, &shapes, rows, None);
+                let deep = shown(&rays, &shapes, rows, Some(f32::INFINITY));
+                let nearer = shown(&rays, &shapes, rows, Some(far));
                 for (n, &(last, least)) in asked.iter().enumerate() {
                     assert_eq!(flat[n], (last, None));
                     assert_eq!(deep[n], (last, Some(least.unwrap_or(f32::INFINITY))));
@@ -450,20 +439,20 @@ mod tests {
     /// DRAW-41, DRAW-47: as above, for triangles.
     #[test]
     fn a_triangle_covers_the_probes_inside_it() {
-        let (mut chance, steps) = (Chance(11), Watched::default());
+        let mut chance = Chance(11);
         let mut covered = 0;
         for _ in 0..200 {
-            let rays = chance.rays(&steps);
+            let rays = chance.rays();
             let corners = [(); 3].map(|()| chance.place(3.0));
-            let triangle = Triangle::new(corners, &rays, &steps);
+            let triangle = Triangle::new(corners, &rays);
             let inside: Vec<bool> = probes()
                 .map(|(texel, probe)| triangle.seen.covers(rays.place(texel, probe)))
                 .collect();
             covered += inside.iter().filter(|&&inside| inside).count();
             let shapes = [Shape::Triangle(triangle)];
             for rows in [1, 4, SIDES[1]] {
-                let flat = shown(&rays, &shapes, rows, None, &steps);
-                let deep = shown(&rays, &shapes, rows, Some(f32::INFINITY), &steps);
+                let flat = shown(&rays, &shapes, rows, None);
+                let deep = shown(&rays, &shapes, rows, Some(f32::INFINITY));
                 for (n, &inside) in inside.iter().enumerate() {
                     assert_eq!(flat[n].0.is_some(), inside);
                     assert_eq!(deep[n].0.is_some(), inside);
@@ -478,10 +467,10 @@ mod tests {
     /// an edge between two of them.
     #[test]
     fn triangles_that_share_an_edge_share_no_probe() {
-        let (mut chance, steps) = (Chance(13), Watched::default());
+        let mut chance = Chance(13);
         // Here the places of the probes are whole parts of 1/32 of the world.
         let sides = [16, 8];
-        let rays = Rays::new(View::CANVAS, sides[0], sides[1], &steps);
+        let rays = Rays::new(View::CANVAS, sides[0], sides[1]);
         for _ in 0..200 {
             let mut end = |x: f32| [x, chance.within(-16.0, 16.0).round() / 32.0, 0.0];
             let (a, b) = (end(-2.0), end(2.0));
@@ -492,7 +481,7 @@ mod tests {
                 [a, b, corner(-1.0, -1.0)],
                 [b, corner(1.0, -1.0), corner(-1.0, -1.0)],
             ];
-            let triangles = triangles.map(|of| Triangle::new(of, &rays, &steps));
+            let triangles = triangles.map(|of| Triangle::new(of, &rays));
             for texel in (0..sides[0] * sides[1]).map(|n| [n % sides[0], n / sides[0]]) {
                 for probe in 0..PROBES {
                     let at = rays.place(texel, probe);

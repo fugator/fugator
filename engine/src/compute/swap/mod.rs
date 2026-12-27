@@ -111,6 +111,8 @@ pub(crate) struct Roots<'v> {
     /// The `defisland`, whose inputs its body sees; none for `main`.
     pub(crate) head: Option<usize>,
     pub(crate) body: &'v [usize],
+    /// Its cells take no number that is not finite: it is without `:nan-guard false` (ISLAND-43).
+    pub(crate) is_guarded: bool,
 }
 
 /// The two versions, the old one first.
@@ -463,6 +465,11 @@ pub(crate) fn carried(
             return Err(FAULT);
         }
     }
+    let mut cells = swap.to;
+    let [was, is] = roots.map(|of| of.is_guarded);
+    if !was || !from.partly.is_empty() {
+        cells.go_on(sides[NEW].scoped, is && !was);
+    }
     let mut lost = swap.lost;
     if lost == Firm::No && sides[OLD].looks_back_at_a_hole() {
         // The model takes that for state against HOLE-04, and so it may see a loss.
@@ -473,7 +480,7 @@ pub(crate) fn carried(
         lost = as_with_a_cell.lost.min(Firm::Disputed);
     }
     Ok(Carried {
-        cells: swap.to,
+        cells,
         lost,
         untold: swap.untold.then_some(GPU_STATE),
     })
@@ -653,6 +660,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         swap.readbacks()?;
         swap.entries();
         swap.side_by_side()?;
+        swap.loses_bits_in_functions();
         swap.untold = swap.tells_the_sizes(swap.cut);
         Ok(swap)
     }
@@ -847,8 +855,8 @@ impl<'v, 'c> Swap<'v, 'c> {
             &old.side.scoped.bindings[name],
             &new.side.scoped.bindings[other],
         ];
-        let nodes = bindings.map(|of| of.expression);
-        let [leaf, at] = bindings.map(|of| of.name);
+        let nodes = bindings.map(|of| of.name);
+        let [leaf, at] = nodes;
         let column = &cells.values[&(from, leaf)];
         if !self.goes_on(pair, Of::Name(name), nodes, first[NEW], Some(column))? {
             return Ok(false);

@@ -157,6 +157,11 @@ pub(super) enum Later<'a> {
     },
     /// Nothing made a `Unit` of what this `for-each` gives, and what stands outside of it may still fix it (TYPE-01).
     EndOfAnEach(usize),
+    /// What stands here has one of the types that a word in a hole leaves it ([`Checker::choices`]).
+    OneWay {
+        node: usize,
+        out: Type,
+    },
     /// A key (EACH-22).
     Key {
         of: Type,
@@ -599,6 +604,7 @@ impl<'a> Checker<'_, 'a> {
             | Later::Listed(..)
             | Later::GivenUp(_)
             | Later::AsTheName { .. }
+            | Later::OneWay { .. }
             | Later::EndOfAnEach(_) => Vec::new(),
         }
     }
@@ -941,6 +947,7 @@ impl<'a> Checker<'_, 'a> {
                     self.waiting.changed.insert(number);
                 }
             }
+            Later::OneWay { node, out } => self.one_way(node, out),
             Later::Key { of, node } => self.key(of, node),
             Later::FixedSize {
                 of,

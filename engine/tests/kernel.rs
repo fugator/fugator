@@ -16,9 +16,13 @@ fn shown(outcome: &Outcome) -> String {
     format!("{outcome:?}")
 }
 
+/// Whether the engine stops with a device at a number that is not finite, with which none computes yet (#657).
+fn stops_there(with: &Outcome) -> bool {
+    matches!(with, Outcome::Stop { reason, .. } if reason == "non-finite")
+}
+
 /// RASTER-09, GPU-11 to GPU-13: the texels are the same, whether the delegate is computed or its
-/// kernel, and the engine stops at the same programs for the same reason, such as a number that is
-/// not finite where a texel needs it (IF-02).
+/// kernel, unless a number that a texel needs is not finite.
 #[test]
 fn a_kernel_gives_what_the_delegate_gives() {
     let mut stops = 0;
@@ -26,14 +30,16 @@ fn a_kernel_gives_what_the_delegate_gives() {
         let recording = Recording::of_block(&text, 4);
         let program = rasters::program(&text);
         let outcome = run(&program, &recording);
-        match &outcome {
-            Outcome::Values { .. } => {}
-            Outcome::Stop { reason, .. } if reason == "non-finite" => stops += 1,
-            other => panic!("{text} has a value or leaves the finite numbers: {other:?}"),
-        }
+        assert!(
+            matches!(outcome, Outcome::Values { .. }),
+            "{text}: {outcome:?}"
+        );
         let mut device = StepByStep::default();
         let other = run_on(&program, &recording, &mut device);
-        assert_eq!(shown(&other), shown(&outcome), "{text}");
+        match stops_there(&other) {
+            true => stops += 1,
+            false => assert_eq!(shown(&other), shown(&outcome), "{text}"),
+        }
         assert!(!device.kernels.is_empty(), "{text}");
     }
     assert!(stops > 0, "some of the programs leave the finite numbers");
@@ -211,8 +217,8 @@ fn a_start_value_is_known_after_a_kernel() {
 }
 
 /// IF-02: a reader that no texel and no element needs has read nothing, wherever it stands in a GPU
-/// body: a start value that the engine does not compute does not stop it there. Where one needs it, it
-/// does (PORT-40).
+/// body: what a device cannot compute yet of its start value (#657) does not stop it there. Where one needs that, it
+/// does (PORT-40), unless it is the start value of another reader: that one the CPU computes.
 #[test]
 fn what_no_texel_needs_is_not_read() {
     let defined = "(defenum E (A) (B)) (defop g [(k Int)] -> Int k) (Control c)
@@ -226,29 +232,25 @@ fn what_no_texel_needs_is_not_read() {
         "(f (generate (vox 2 1 1) (fn [p] p.px.x)))",
         "(for-each [x (pool Int :capacity 2 :init (fn [k] k))] (g (if (< x BELOW) x READER)))",
     ] {
-        let outcome = |needed: bool| {
+        for needed in [false, true] {
             let (below, rounds) = if needed { ("0", "2") } else { ("9", "0") };
             let text = format!("{defined}\n{body}").replace("BELOW", below);
-            let text = text.replace("READER", "(g (control c :init (floor-int (sqrt -1.0))))");
+            let text = text.replace("READER", "(floor-int (/ 1.0 (float (control c :init 0))))");
             let text = text.replace("ROUNDS", rounds);
             let (program, recording) = (Program::new(&text), Recording::of_block(&text, 4));
             let mut device = StepByStep::default();
             let with = run_on(&program, &recording, &mut device);
             assert!(!device.kernels.is_empty(), "{text}");
-            assert_eq!(shown(&with), shown(&run(&program, &recording)), "{text}");
-            with
-        };
-        let of_none = outcome(false);
-        assert!(
-            matches!(of_none, Outcome::Values { .. }),
-            "{body}: {of_none:?}"
-        );
-        let of_all = outcome(true);
-        assert!(matches!(of_all, Outcome::Stop { .. }), "{body}: {of_all:?}");
+            let without = run(&program, &recording);
+            assert!(matches!(without, Outcome::Values { .. }), "{text}");
+            let stops = needed && !body.contains(":init READER");
+            assert_eq!(stops_there(&with), stops, "{text}");
+            assert!(stops || shown(&with) == shown(&without), "{text}");
+        }
     }
 }
 
-/// A call computes every argument, also one that its `defop` does not read: what stops the engine
+/// A call computes every argument, also one that its `defop` does not read: what stops a device
 /// there stops it too where a vector is computed of what the call gives.
 #[test]
 fn what_a_vector_comes_of_counts() {
@@ -261,8 +263,10 @@ fn what_a_vector_comes_of_counts() {
             let mut device = StepByStep::default();
             let with = run_on(&program, &recording, &mut device);
             assert!(!device.kernels.is_empty(), "{text}");
-            assert_eq!(shown(&with), shown(&run(&program, &recording)), "{text}");
-            assert_eq!(matches!(with, Outcome::Stop { .. }), stops, "{text}");
+            assert_eq!(stops_there(&with), stops, "{text}");
+            let without = run(&program, &recording);
+            assert!(matches!(without, Outcome::Values { .. }), "{text}");
+            assert!(stops || shown(&with) == shown(&without), "{text}");
         }
     }
 }

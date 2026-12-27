@@ -149,9 +149,11 @@ impl<'a> Walk<'_, 'a> {
         }
         // Of another `:size` nobody knows what it says.
         let size = device::size_of_the_picture(self.tree, first(":size")).unwrap_or([1, 1]);
+        let is_open = first(":channels").is_some_and(|of| self.tree.is_blank(of));
         for of in kind.brings() {
             add(Output {
                 events: of.events,
+                is_mono_or_stereo: is_open && of.is_a_sound(),
                 before: of.start(size),
                 ..Output::new(owner, of.name)
             });
@@ -173,6 +175,7 @@ impl<'a> Walk<'_, 'a> {
                 Ports::Outputs | Ports::Words => add(Output {
                     events: entry.events,
                     is_unread: entry.is_unread,
+                    is_of_a_hole: self.tree.is_blank(entry.of),
                     init: entry.init,
                     ..Output::new(owner, &entry.word)
                 }),
@@ -442,7 +445,11 @@ impl<'a> Walk<'_, 'a> {
             Some(device) => status != Status::Ok && !devices[device].kind.delivers(),
             None => {
                 let is_an_output = status == Status::Ok && shows_a_picture;
-                is_known.unwrap_or(true) && !self.may_be_brought(children[1]) && !is_an_output
+                let may_come = is_known.is_none() && status == Status::Ok && self.lacks_an_output();
+                is_known.unwrap_or(true)
+                    && !self.may_be_brought(children[1])
+                    && !is_an_output
+                    && !may_come
             }
         };
         if status == Status::Ok && shows_a_picture {

@@ -10,15 +10,16 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use crate::carried;
-use crate::check::{Checked, NON_FINITE};
+use crate::check::Checked;
 use crate::civil::Setting;
 use crate::device::{self, Before, Declaration, HELD, NOTES, RELEASED, SAMPLES};
 use crate::effect::SIGNATURES;
+use crate::finite;
 use crate::island::Clock;
 use crate::late::Late;
 use crate::leaf::{self, Kind};
 use crate::medium::{Look, Medium};
-use crate::part::FAULT;
+use crate::part::{CUES, FAULT};
 use crate::port::{Load, Post, TYPE_AT_A_PORT, to_input};
 use crate::read::{self, Tree, is_space};
 use crate::scope::{Declared, Scoped, declared_name};
@@ -29,6 +30,9 @@ use crate::{Input, Lack, Recording, Value, compute};
 
 /// The reason to stop at a line that ADR-0091 does not allow in a script.
 pub(crate) const NO_LINE: &str = "no line of a script";
+
+/// The reason to refuse a script in which a value is not finite (SRC-33).
+const ENDLESS: &str = "a number in a script that is not finite";
 
 /// Why no one can type while the program plays which picture of a file is late: a line that said otherwise than it is would
 /// stand in the recording, and that would show another picture than the evening did (ZS-10).
@@ -87,6 +91,8 @@ pub(crate) struct Control {
     pub(crate) has_range: bool,
     /// The bounds of `:range [lo hi]`.
     pub(crate) bounds: Option<[usize; 2]>,
+    /// A hole stands for them.
+    pub(crate) has_bounds_to_come: bool,
     pub(crate) slew: Option<usize>,
     /// The model computes its numbers: it is determined in the declaration, and what stands there is free of
     /// its surroundings.
@@ -174,7 +180,11 @@ impl<'r> Script<'r> {
                 reason,
                 line: Some(lines.len()),
             };
-            let line = line_of(tree, scoped, line, *module).ok_or_else(|| halt(NO_LINE))?;
+            // An action of the cues, `(Go l)` or `(Panic)`, begins with a round bracket.
+            let mut words = line.split_ascii_whitespace().skip(3);
+            let is_an_action = words.next().is_some_and(|word| word.starts_with('('));
+            let reason = if is_an_action { CUES } else { NO_LINE };
+            let line = line_of(tree, scoped, line, *module).ok_or_else(|| halt(reason))?;
             if lines.last().is_some_and(|before| before.k > line.k) {
                 return Err(halt(NO_LINE));
             }
@@ -199,11 +209,16 @@ impl<'r> Script<'r> {
             let value = match &of.medium {
                 Some(medium) => medium.clone().map(|of| Value::Medium(Arc::new(of))),
                 None => of.value.map_or(Ok(Value::Unit), |written| {
-                    match of.moves {
+                    let number = match of.moves {
                         Moves::Fader(control) => float_at(version, control, written.text),
                         _ => None,
+                    };
+                    let value = number.map_or_else(|| value(&written, clock), Ok)?;
+                    // SRC-33.
+                    match finite::is_finite(&value) {
+                        true => Ok(value),
+                        false => Err(ENDLESS),
                     }
-                    .unwrap_or_else(|| value(&written, clock))
                 }),
             };
             let line = Some(number);
@@ -415,22 +430,14 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -
 
 /// What the fader of a Control of the type `Float` gets of a number that is written without a point: a `Float` (SRC-28).
 /// None at any other text or Control.
-fn float_at(
-    version: &Version<'_>,
-    control: usize,
-    written: &str,
-) -> Option<Result<Value, &'static str>> {
+fn float_at(version: &Version<'_>, control: usize, written: &str) -> Option<Value> {
     let control = &version.scoped.outside.sources.controls[control];
     let of = version.checked.elements[control.output].as_ref();
     let tree = read::read(written).ok()?;
     let text = tree.leaf(*tree.tops().first()?)?;
     let is_whole = leaf::kind(text) == Kind::Number && !text.contains('.');
     let is_a_float = is_whole && of == Some(&Declared::Float);
-    let number = is_a_float.then(|| text.parse::<f32>().ok()).flatten()?;
-    Some(match number.is_finite() {
-        true => Ok(Value::Float(number)),
-        false => Err(NON_FINITE),
-    })
+    is_a_float.then(|| text.parse().ok().map(Value::Float))?
 }
 
 /// The first word of a text, at white space, and what stands behind it.
@@ -531,8 +538,8 @@ impl Show {
                     Some(Before::Value(before)) => Ok((output, before.clone())),
                     Some(Before::NoPicture(_)) => unreachable!("the last picture stands"),
                     None => {
-                        let value = computed(of.init.ok_or(FAULT)?)?;
-                        Ok((output, value.map_err(|_| FAULT)?))
+                        let start = computed(of.init.ok_or(FAULT)?)?.map_err(|_| FAULT)?;
+                        Ok((output, finite::as_a_start(start, &scoped.types)))
                     }
                 }
             });
@@ -548,7 +555,10 @@ impl Show {
         }
         let mut faders = Vec::new();
         for control in &scoped.outside.sources.controls {
+            // FINITE-18.
             let start = control.default.map(&mut computed).transpose()?;
+            let start =
+                start.map(|start| start.map(|start| finite::as_a_start(start, &scoped.types)));
             let bounds = match control.bounds {
                 Some([lo, hi]) => Some(match (computed(lo)?, computed(hi)?) {
                     (Ok(lo), Ok(hi)) => Ok([lo, hi]),
@@ -559,7 +569,7 @@ impl Show {
             let slew = control.slew.map(&mut computed).transpose()?;
             let step = match (&bounds, slew) {
                 (Some(Ok([Value::Float(lo), Value::Float(hi)])), Some(Ok(Value::Float(t)))) => {
-                    Some(Ok(step_of(*lo, *hi, t)?))
+                    Some(Ok(step_of(*lo, *hi, t)))
                 }
                 (_, Some(Err(lack))) => Some(Err(lack)),
                 _ => None,
@@ -961,7 +971,7 @@ impl Fader {
             None => return Ok(Some(Value::Float(value))),
         };
         match self.shown.as_ref().or(self.sent.as_ref()).or(start) {
-            Some(&Value::Float(before)) => Ok(Some(Value::Float(slewed(before, value, step)?))),
+            Some(&Value::Float(before)) => Ok(Some(Value::Float(slewed(before, value, step)))),
             Some(_) => Err(SIGNATURES.into()),
             None => Ok(None),
         }
@@ -1075,34 +1085,26 @@ fn clamped<T: PartialOrd>(f: T, lo: T, hi: T) -> T {
     }
 }
 
-fn finite(x: f32) -> Result<f32, &'static str> {
-    if x.is_finite() {
-        Ok(x)
-    } else {
-        Err(NON_FINITE)
-    }
-}
-
 /// The step of a Control under `:slew t` (SRC-14).
-fn step_of(lo: f32, hi: f32, t: f32) -> Result<f32, &'static str> {
+fn step_of(lo: f32, hi: f32, t: f32) -> f32 {
     // The ticks of `show` in a second (PORT-27).
     let rate: f32 = 120.0;
-    finite(finite(hi - lo)? / finite(t * rate)?)
+    (hi - lo) / (t * rate)
 }
 
 /// What `show` sends of a Control under `:slew`: its last value one step nearer the fader, or the
 /// fader once it is near (SRC-15).
-fn slewed(v: f32, f: f32, step: f32) -> Result<f32, &'static str> {
-    if finite(f - v)?.abs() <= step {
-        Ok(f)
+fn slewed(v: f32, f: f32, step: f32) -> f32 {
+    if (f - v).abs() <= step {
+        f
     } else if v < f {
-        finite(v + step)
+        v + step
     } else {
-        finite(v - step)
+        v - step
     }
 }
 
-/// Why a Control has an error by its numbers (SRC-12, SRC-13, SRC-17), one code for each.
+/// Why a Control has an error by its numbers (SRC-12, SRC-13, SRC-17, SRC-34), one code for each.
 pub(crate) fn findings_on(
     start: &Value,
     bounds: Option<&[Value; 2]>,
@@ -1122,7 +1124,15 @@ pub(crate) fn findings_on(
     if reversed {
         found.push("E-QUELLE-01");
     }
-    if bounds.is_some() && matches!(slew, Some(&Value::Float(t)) if t <= 0.0) {
+    if bounds.is_some_and(|bounds| {
+        [start, &bounds[0], &bounds[1]]
+            .into_iter()
+            .any(|of| !finite::is_finite(of))
+    }) {
+        found.push("E-QUELLE-01");
+    }
+    // NaN is not above 0 either.
+    if bounds.is_some() && matches!(slew, Some(&Value::Float(t)) if t.is_nan() || t <= 0.0) {
         found.push("E-QUELLE-02");
     }
     found

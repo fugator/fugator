@@ -110,7 +110,9 @@ to, so a list costs no memory for each texel, and one that two loops go over is 
 WGSL chooses with `select`, which computes both branches of an `if`. In the branch that a texel does
 not take, a number may leave the finite ones without any effect (IF-02), so the shader says of each
 number that rounds whether its texel needs it, and the engine stops for `non-finite` only at one that
-does, as on the CPU. Where the engine stops only with a device, says `../README.md`.
+does. The CPU goes on there with NaN or infinity (`98-finite`), the GPU does not yet (#657). A number from outside
+that is not finite never reaches the shader: there the engine stops before, whether a texel needs it or not. Where
+else the engine stops only with a device, says `../README.md`.
 
 A channel of a colour in a raster has the digits of binary16 (RASTER-50). The shader rounds it in the bits
 of the number: WGSL has a conversion for that, but leaves open to which side it rounds. It lies in the
@@ -119,7 +121,7 @@ buffer as a word all the same, like every number.
 A `sample` is written out step by step, as the CPU computes it, and does not use the filter that a
 graphics card has: that mixes with fewer bits (RASTER-49 says binary32), and no two cards alike. Where a
 place is so far outside that no `Int` holds the index, WGSL leaves open what `i32(…)` gives, so the
-shader takes another index that the rule at the edge reads alike (`near` and `rest` in `src/wgsl.rs`).
+shader says itself that it is the nearer end (RASTER-94, `whole` in `src/wgsl.rs`).
 Of the names of the library it says itself what WGSL leaves open: the sign of a zero that `floor`,
 `ceil` or `round` gives, the root of a negative number, and a `Float` beyond the range of an `Int`. It
 turns the sign of a `Float` in its bits, since the compiler of Windows gives up at `round(-1.0)`.
@@ -187,7 +189,7 @@ sends to:
 
 Both have to give the same bits. Two kinds of lanes are counted and set aside:
 
-- a number leaves the finite ones: the engine stops there (box `non-finite` of `20-expressions`);
+- a number leaves the finite ones: with a GPU the engine stops there (#657);
 - a subnormal number occurs, also between two steps: WGSL lets a GPU take it as zero, some do, and
   what that means at a comparison is an open question (NR-100).
 

@@ -34,17 +34,77 @@ Aus Z1 ([[ADR-0074]], Satz N14). Die Befunde gibt der Prüfer wie jeden anderen 
 (+ (stored f) 1.0)
 ```
 
+Ebenso im Körper eines Operators, der ihn liest oder schreibt:
+
+```fuga finding=E-TYP-09@2
+(Stored n :type Float :else 0.5)
+(defop leise [] -> Bool (stored n))
+1
+```
+
+```fuga finding=E-TYP-09@2
+(Stored n :type Float :else 0.5)
+(defop leise [] -> Bool (not (stored n)))
+1
+```
+
+```fuga finding=E-TYP-09@2
+(Stored n :type Float :else 0.5)
+(defop merken [] -> Unit (Save n true))
+1
+```
+
+Eine Zahl ohne Punkt ist auch dort ein `Float`, wo `T` einer ist ([[NUM-08]]):
+
+```fuga clean value=0.5,1.0,1.0 effects=1.0->n,1.0->n,1.0->n
+(Stored n :type Float :else 0.5)
+(defop merken [] -> Unit (Save n 1))
+(let [v (stored n)] (merken) v)
+```
+
+Ist eine von zwei Deklarationen eines Namens falsch geschrieben, gilt der Name wie ein Loch ([[FIND-12]]), und sein Typ ist kein dritter Fehler:
+
+```fuga finding=E-FORM-03@1,E-NAME-02@2
+(Stored n)
+(Stored n :type Int :else 0)
+(not (stored n))
+```
+
+Ebenso, wo zwei gut geschriebene denselben Namen haben ([[STORE-12]], [[TYPE-36]]): Welcher Typ gemeint ist, zeigt erst die Reparatur.
+
+```fuga finding=E-NAME-02@2
+(Stored n :type Int :else 0)
+(Stored n :type Float :else 0.5)
+(+ (stored n) 1.5)
+```
+
+```fuga finding=E-NAME-02@2
+(Stored n :type Int :else 0)
+(Stored n :type Float :else 0.5)
+(defop merken [] -> Unit (Save n 1.5))
+1
+```
+
+Das `:else` steht an seiner eigenen Deklaration und hat deren Typ:
+
+```fuga finding=E-NAME-02@2,E-TYP-09@2
+(Stored n :type Int :else 0)
+(Stored n :type Float :else true)
+(stored n)
+```
+
 ## Modell
 
 `declare_stored` liest vor dem Rest des Programms den Typ jedes `Stored` aus seinem `:type`; einen Funktionstyp meldet es nach [[STORE-08]], `Events` und was auf der GPU liegt nach [[STORE-07]], und an beiden Stellen gilt danach jeder Typ, damit kein zweiter Befund folgt.
 
 ```python
 def declare_stored(t):
-    """The type of each Stored is what its :type says; its :else has that type."""
-    kinds = t.facts.notes.setdefault('stored-types', {})
+    """The type of each Stored is what its :type says, also for the bodies of the operators."""
+    kinds, before = t.facts.notes.setdefault('stored-types', {}), set()
     for node in t.facts.notes.get('stored-written', []):
-        if node.path in t.facts.notes.get('apart', {}):
-            kinds[stored_name(node)] = ANY               # whatever its name means is like a hole (FIND-12)
+        if node.path in t.facts.notes.get('apart', {}) or stored_name(node) in before:
+            kinds[stored_name(node)] = ANY               # whatever its name means is like a hole (FIND-12, TYPE-36)
+        before.add(stored_name(node))
     for node in t.facts.notes.get('stored', []):
         pairs, name = read_parts(node, 1)[1], node.items[1].text
         written = option(pairs, ':type')
@@ -56,12 +116,19 @@ def declare_stored(t):
             t.report('E-SPEICHER-01', node.line, f'ein Stored hält nur Werte auf der CPU und keine Events, nicht {show_type(not_stored(typ, t))}')
             typ = ANY
         kinds.setdefault(name, typ)
-        otherwise = option(pairs, ':else')
+        kinds[node.path] = typ                            # its own, also where another has its name (STORE-12)
+
+
+def type_otherwise(t):
+    """The :else of each Stored has its type."""
+    for node in t.facts.notes.get('stored', []):
+        otherwise = option(read_parts(node, 1)[1], ':else')
         if otherwise is not None:
-            t.expect(typ, type_of(otherwise, t), otherwise, f':else des Stored {name}')
+            t.expect(t.facts.notes['stored-types'][node.path], type_of(otherwise, t), otherwise, f':else des Stored {stored_name(node)}')
 
 
-DEFINE.append(declare_stored)
+DECLARE.append(declare_stored)
+DEFINE.append(type_otherwise)
 
 
 @typer('stored')
