@@ -19,7 +19,7 @@ Satz N34 zu P10 ([[ADR-0133]]). Damit läuft eine Diashow ohne `mod` und ohne So
 [2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0]
 ```
 
-```fuga finding=E-TYP-09@2
+```fuga finding=E-TYP-09@2 size=1x1
 (Images bilder :folder "fotos/" :watch true)
 (texture bilder 1.5)
 ```

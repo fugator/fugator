@@ -29,3 +29,9 @@ Mit `:fit :contain` steht ein Film von vier Pixeln Breite und einem Pixel Höhe 
 ... ;; @ 0 film (Video :fps 25 :duration 4.0 :size 4 1)''', 1, (4, 3))
 [[None, None, None, None, 25.0, 25.0, 25.0, 25.0, None, None, None, None]]
 ```
+
+## Modell
+
+```python
+AT_THE_ISLAND.append(lambda facts: [n for n in facts.notes.get('timeline-reads', []) if n.items[0].text == 'texture' and tracks_named(n, facts)])      # MEDIA-07
+```

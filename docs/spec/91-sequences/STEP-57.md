@@ -104,6 +104,12 @@ Ebenso sagt es ein `prev`, das mit der Antwort beginnt, denn seine Zelle hat ihr
       ((None) (send 0 -> p)))))
 ```
 
+```fuga clean effects=-,(None)->p,- unfinished=2
+(sequence
+  (let [e (wait-for _ :timeout 0.02)]
+    (send (if true (prev e e) (Some 1)) -> p)))
+```
+
 Und mit Frist hat die Antwort den Typ von `c`, also sagt es auch, was `c` sonst noch nimmt:
 
 ```fuga clean effects=-,(None)->p,- unfinished=1
@@ -112,6 +118,15 @@ Und mit Frist hat die Antwort den Typ von `c`, also sagt es auch, was `c` sonst 
   (sequence
     (let [x (wait-for c :timeout 0.02)]
       (send x -> p))))
+```
+
+Eine Zahl ist sie nie, und der Fehler steht, wo er mit einem passenden `c` stünde ([[TYPE-35]]):
+
+```fuga finding=E-TYP-09@4 unfinished=2
+(sequence
+  (let [x (wait-for _ :timeout 0.02)]
+    (do (send x -> p)
+        (send 1 -> p))))
 ```
 
 Nimmt niemand die Antwort, ist das ein Fehler, was auch im Loch steht, denn `Unit` ist sie nie ([[TYPE-35]]):

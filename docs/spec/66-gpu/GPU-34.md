@@ -93,6 +93,49 @@ Ebenso nicht der Fall eines eigenen Enums, der neben dem Pool steht:
   (fold 0 q.first (fn [a x] (+ a x))))
 ```
 
+Auch nicht, wenn es neben dem Wert steht: in den Bindungen eines `let`, als das, was `append` anhängt, im Zweig ohne Pool oder neben einem Parameter mit Vorgabe:
+
+```fuga finding=E-GPU-09@1 unfinished=2
+(let [f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))]
+  (f (let [h _] (pool Int :capacity 2))))
+```
+
+```fuga finding=E-GPU-09@1 unfinished=2
+(let [f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))]
+  (f (append (pool Int :capacity 2) _)))
+```
+
+```fuga finding=E-GPU-09@2 unfinished=3
+(match (Some (pool Int :capacity 2))
+  ((Some p) (fold 0 p (fn [a x] (+ a x))))
+  ((None) _))
+```
+
+```fuga finding=E-GPU-09@4 unfinished=3
+(defop wahl [(a t) :o (o (Option t) :default (None))] -> t
+  (match o ((Some p) p) ((None) a)))
+(let [h _
+      f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))]
+  (f (wahl (pool Int :capacity 2))))
+```
+
+Das gilt auch durch eine Zelle, die sich selbst liest, und durch das Muster eines `xfade`:
+
+```fuga finding=E-GPU-09@2 unfinished=1
+(let [h _
+      f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))
+      g (prev g (pool Int :capacity 2))]
+  (f g))
+```
+
+```fuga finding=E-GPU-09@4 unfinished=1
+(let [h _
+      z (Some (pool Int :capacity 2))]
+  (xfade z :time 1.0
+    ((Some p) (float (fold 0 p (fn [a x] (+ a x)))))
+    ((None) 0.0)))
+```
+
 Ein `_`, das ein Muster oder ein Name ist, ist kein Loch:
 
 ```fuga finding=E-GPU-09@3 unfinished=1
@@ -164,6 +207,29 @@ Auch in einem `defop` steht es, wo es ankommen kann, und hinter einem Operator, 
   (f (oder (pool Int :capacity 2))))
 ```
 
+Ebenso durch jeden Zweig, als Anfang eines `append` und aus dem Aufruf eines Lochs, das einen Namen hat:
+
+```fuga clean unfinished=2 value=_
+(let [f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))]
+  (f (if true _ (pool Int :capacity 2))))
+```
+
+```fuga clean unfinished=2 value=_
+(let [f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))]
+  (f (match (Some 1) ((Some n) _) ((None) (pool Int :capacity 2)))))
+```
+
+```fuga clean unfinished=2 value=_
+(let [f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))]
+  (f (append (if true _ (pool Int :capacity 2)) [1])))
+```
+
+```fuga clean unfinished=1 value=_
+(let [h _
+      f (fn [xs] (fold 0 xs (fn [a x] (+ a x))))]
+  (+ (f (pool Int :capacity 2)) (f (h 1))))
+```
+
 Ebenso als Element einer Liste, durch den Zustand eines `states` und in einem `fn`, den erst das Loch aufruft:
 
 ```fuga clean unfinished=2 value=_
@@ -199,6 +265,12 @@ Woher ein Eingang einer Island seinen Wert hat, verfolgt er auch nicht; ein Loch
 ```fuga finding=W-HINWEIS-30@2 unfinished=3 value=_
 (defisland a :tick 60 :in [(n Int :init 0)] :out [(m Int :init 0)]
   (send (sum (at! [(pool Int :capacity 2 :domain :cpu)] n)) -> m))
+_
+```
+
+```fuga clean unfinished=3 open=island-rasters
+(defisland a :tick 60 :in [(n (Option Int) :init (None))] :out [(m Int :init 0)]
+  (send (let [q (pair (pool Int :capacity 2) n)] (fold 0 q.first (fn [a x] (+ a x)))) -> m))
 _
 ```
 

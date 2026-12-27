@@ -10,7 +10,7 @@ decisions:
 
 > Verlässt eine Rechnung mit Zeiten den Bereich ihres Typs, läuft sie um wie eine Grundrechenart mit `Int` ([[NUM-03]]).
 
-Satz N64 zu P21 ([[ADR-0088]]). 64 Bit reichen für Dauern bis gut 420 Tage:
+Satz N64 zu P21 ([[ADR-0088]]). 64 Bit reichen für Dauern bis gut 420 Tage. Was die Runtime selbst zählt, läuft nicht um ([[TIME-49]]):
 
 ```fuga clean value=true
 (< (+ (seconds 20000000.0) (seconds 20000000.0)) (seconds 0.0))
