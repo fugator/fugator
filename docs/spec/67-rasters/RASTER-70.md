@@ -44,9 +44,51 @@ Ein Name darin, den der Prüfer nicht kennt, hält an wie überall:
 (prev x 1.0 :resize :keep)
 ```
 
+Ebenso ein Name im Ausdruck hinter `:resize`:
+
+```fuga open=library size=2x1
+(let [s (prev s (generate (rel 1.0) (fn [p] p.uv.x)) :resize (if klein :nearest :reset))]
+  s)
+```
+
+Den Ausdruck prüft er wie jeden anderen. Die Bedingung eines `if` ist auch hier ein `Bool` ([[IF-04]]):
+
+```fuga finding=E-TYP-09@1 size=2x1
+(let [s (prev s (generate (rel 1.0) (fn [p] p.uv.x)) :resize (if 1 :nearest :reset))]
+  s)
+```
+
+Hinter `:resize` steht ein `Keyword`. Ein Loch dort ist darum eines, und als Bedingung eines `if` passt derselbe Name nicht mehr ([[TYPE-22]], [[TYPE-35]]):
+
+```fuga finding=E-TYP-10@3 unfinished=1 size=2x1
+(let [h _
+      s (prev s (generate (rel 1.0) (fn [p] p.uv.x)) :resize h)]
+  (if h s (+ s 1.0)))
+```
+
+Ein Wert mit einem anderen Typ ist `E-GROESSE-03` ([[RASTER-73]], [[RASTER-78]]), und aus ihm folgt kein zweiter Befund ([[TYPE-20]]), auch nicht, dass den Parameter von `k` nichts festlegt:
+
+```fuga finding=E-GROESSE-03@2 size=2x1
+(let [k (fn [x] x)
+      s (prev s (generate (rel 1.0) (fn [p] p.uv.x)) :resize k)]
+  s)
+```
+
+Literale darin haben auch für einen Swap ihren Typ. In Fassung B steht die 3 in einer Größe und ist Struktur, die 2 hinter `:resize` ist ein Wert. Beide sind ein `Int`, und welches der beiden `mod` das der alten Fassung ist, weiß das Modell nicht ([[SWAP-27]], [[SWAP-54]]):
+
+```fuga clean open=structure ticks=4
+(let [n (+ (prev n 0) 1)
+      s (prev s (generate (pixels 2 1) (fn [p] p.uv.x)) :resize (if (< (mod n 2) 1) :nearest :reset))]
+  (+ (sum s) (smooth (float n) 1.0)))
+;; === swap 3
+(let [n (+ (prev n 0) 1)
+      s (prev s (generate (pixels (mod n 3) 1) (fn [p] p.uv.x)) :resize (if (< (mod n 2) 1) :nearest :reset))]
+  (+ (sum s) (smooth (float n) 1.0)))
+```
+
 ## Modell
 
-Der Prüfer und das Modell lesen ein `prev` mit `:resize` als das `prev` ohne die Angabe, an derselben Stelle, und merken sich, wo `:resize` steht. Ein Wert hinter `:resize`, der kein Keyword ist, wird gelesen wie jeder Ausdruck.
+Der Prüfer und das Modell lesen ein `prev` mit `:resize` als das `prev` ohne die Angabe, an derselben Stelle, und merken sich, wo `:resize` steht. Ein Wert hinter `:resize`, der kein Keyword ist, wird gelesen und geprüft wie jeder Ausdruck.
 
 ```python
 def without_resize(node):
@@ -66,7 +108,18 @@ def scanning_resize(original):
     return scan_prev
 
 
+def typing_resize(original):
+    def type_prev(node, t):
+        got = original(without_resize(node), t)
+        if without_resize(node) is not node:
+            behind = type_of(node.items[4], t)
+            if not unify(KEYWORD, behind, t.trail):          # that is E-GROESSE-03 already (RASTER-73, RASTER-78)
+                t.give_up(behind)
+        return got
+    return type_prev
+
+
 SCANNERS['prev'] = scanning_resize(SCANNERS['prev'])
-TYPERS['prev'] = (lambda original: lambda node, t: original(without_resize(node), t))(TYPERS['prev'])
+TYPERS['prev'] = typing_resize(TYPERS['prev'])
 FORMS['prev'] = (lambda original: lambda node, env, run: original(without_resize(node), env, run))(FORMS['prev'])
 ```
