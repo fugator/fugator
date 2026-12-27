@@ -14,13 +14,15 @@ use crate::light::Falls;
 use crate::lighting::Devices;
 use crate::media::Played;
 use crate::message::words;
+use crate::mode::Mode;
 use crate::osc::Message;
-use crate::picture::{NO_RASTER, Picture};
+use crate::picture::{NO_RASTER, NO_VALUE, Picture};
 use crate::play::{
     self, Change, Contents, Host, Incoming, New, Peripheral, Seen, Sent, Unreadable, begins_at,
 };
 use crate::project::Project;
 use crate::shown::{readable_value, shortened_value, tame};
+use crate::unfinished::{Lacking, Unfinished, unfinished};
 use crate::zone::follows::{self, Follows};
 use crate::{Effect, Finding, Outcome, Place, Program, Recording, Size, Tick, Value, run_each};
 
@@ -43,11 +45,25 @@ pub struct Rehearsal {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answer {
     pub findings: Vec<Placed>,
+    /// What the program still lacks (HOLE-02), also where a finding is an error.
+    pub unfinished: Vec<Gap>,
+    /// Why the engine does not list that, where it computes the program all the same.
+    pub unlisted: Option<String>,
     /// Each tick that was computed, in order; none where a finding is an error. Where the engine
     /// stops in a later tick, those before it are what a shorter run gives.
     pub ticks: Vec<Shown>,
     /// What the engine lacks to go on, where it stopped, or that the time was over.
     pub stops: Option<Reason>,
+}
+
+/// Something that is not there yet, in its file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Gap {
+    /// The name of the file.
+    pub file: String,
+    /// The line of that file, counted from 1.
+    pub line: u32,
+    pub lacks: Lacking,
 }
 
 /// Why the engine does not do something.
@@ -191,8 +207,14 @@ pub fn rehearse(
     };
     let mut disk = Disk::of(project, rehearsal.size, false);
     let missing = missing_files(project, rehearsal.size, &mut disk);
+    let (unfinished, unlisted) = match unfinished(&program) {
+        Ok(found) => (found.into_iter().map(|of| gap(project, of)).collect(), None),
+        Err(reason) => (Vec::new(), stops.is_none().then_some(reason)),
+    };
     Ok(Answer {
         findings: all_placed(project, &findings, &missing),
+        unfinished,
+        unlisted,
         ticks,
         stops,
     })
@@ -256,7 +278,7 @@ fn shown(
         let output = screen.shows.as_ref().map(|(name, _)| name.clone());
         let is_new = is_new || output.is_none();
         let given = screen.shows.as_ref().map(|(_, picture)| picture.clone());
-        let nothing = || Err("the program has no value".to_string());
+        let nothing = || Err(NO_VALUE.to_string());
         match given.unwrap_or_else(|| value.map_or_else(nothing, Picture::try_from)) {
             Ok(picture) => {
                 shown.given = is_new.then(|| output.unwrap_or_else(|| "main".to_string()));
@@ -286,6 +308,15 @@ fn all_placed(project: &Project, findings: &[Finding], of_files: &[Finding]) -> 
     let mut all = [findings, of_files].concat();
     crate::in_order(&mut all);
     placed(project, &all)
+}
+
+fn gap(project: &Project, of: Unfinished) -> Gap {
+    let (file, line) = project.place(of.line);
+    Gap {
+        file: file.name.clone(),
+        line,
+        lacks: of.what,
+    }
 }
 
 /// Each finding in its file.
@@ -656,6 +687,10 @@ impl Stage<'_, '_, '_, '_> {
 }
 
 impl Host for Stage<'_, '_, '_, '_> {
+    fn mode(&self) -> Mode {
+        self.project.mode()
+    }
+
     fn begins(&mut self, findings: &[Finding]) {
         let missing = missing_files(self.project, self.performance.size, &mut self.disk);
         let findings = all_placed(self.project, findings, &missing);
@@ -939,7 +974,7 @@ impl Answer {
 
     /// The answer as JSON, with the names and the texts that the model uses in its answers over MCP
     /// (`model/mcp_server.py`): what the engine lacks stands under `stops`, what a finding means it
-    /// does not say. Without a picture and without a stop their names are left out.
+    /// does not say. Where nothing is unfinished, no picture was taken or nothing stops, that name is left out.
     pub fn json(&self) -> Json {
         self.with(Json::list(&self.ticks, |of| Json::object(of.entries())))
     }
@@ -958,6 +993,11 @@ impl Answer {
 
     fn with(&self, ticks: Json) -> Json {
         let mut entries = vec![("findings", Json::list(&self.findings, Placed::json))];
+        if !self.unfinished.is_empty() {
+            entries.push(("unfinished", Json::list(&self.unfinished, Gap::json)));
+        }
+        let unlisted = self.unlisted.as_deref();
+        entries.extend(unlisted.map(|why| ("unlisted", why.into())));
         entries.push(("ticks", ticks));
         entries.extend(self.stops.iter().flat_map(|of| of.entries("stops")));
         Json::object(entries)
@@ -983,6 +1023,16 @@ impl At {
     }
 }
 
+impl Gap {
+    fn json(&self) -> Json {
+        Json::object([
+            ("file", self.file.as_str().into()),
+            ("line", Json::Int(self.line.into())),
+            ("text", Json::Text(self.lacks.to_string())),
+        ])
+    }
+}
+
 impl Placed {
     fn json(&self) -> Json {
         Json::object([
@@ -995,10 +1045,10 @@ impl Placed {
 }
 
 impl Shown {
-    /// Who has not asked for a picture sees by the value itself that it is no raster.
+    /// Who has not asked for a picture sees by the value itself that it is no raster, or that there is none.
     pub(crate) fn hide_no_raster(&mut self) {
-        let is_seen = self.value.is_none() || self.no_picture.as_deref() == Some(NO_RASTER);
-        self.no_picture.take_if(|_| is_seen);
+        self.no_picture
+            .take_if(|why| [NO_RASTER, NO_VALUE].contains(&why.as_str()));
     }
 
     fn entries(&self) -> Vec<(&'static str, Json)> {
