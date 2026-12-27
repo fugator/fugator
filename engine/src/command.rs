@@ -6,6 +6,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use crate::audio::{Microphones, Speakers};
+use crate::camera::Cameras;
 use crate::disk::Disk;
 use crate::dmx::Levels;
 use crate::json::Json;
@@ -14,14 +15,16 @@ use crate::light::Falls;
 use crate::lighting::Devices;
 use crate::media::Played;
 use crate::message::words;
+use crate::midi::{Keys, Synths};
 use crate::mode::Mode;
 use crate::osc::Message;
 use crate::picture::{NO_RASTER, NO_VALUE, Picture};
 use crate::play::{
-    self, Change, Contents, Host, Incoming, New, Peripheral, Seen, Sent, Unreadable, begins_at,
+    self, Change, Computed, Contents, Host, Incoming, New, Peripheral, Seen, Sent, Unreadable,
+    begins_at,
 };
 use crate::project::Project;
-use crate::shown::{readable_value, shortened_value, tame};
+use crate::shown::{readable_value, shortened_value, shown_value, tame};
 use crate::unfinished::{Lacking, Unfinished, unfinished};
 use crate::zone::follows::{self, Follows};
 use crate::{Effect, Finding, Outcome, Place, Program, Recording, Size, Tick, Value, run_each};
@@ -134,11 +137,35 @@ pub struct Shown {
     /// The output that got this picture in this tick, where one was to be taken: `main` for the value of a program that
     /// gives nothing to an output. None where a picture of before still stands there.
     pub given: Option<String>,
+    /// Whether `Panic` is on, so that the picture is black (CUE-49).
+    pub is_dark: bool,
 }
 
 /// What keeps the picture of a tick, by the number of the tick, counted from 1: it says where the
 /// picture is, if the answer is to name it, or why it cannot be kept.
-pub type Keep<'k> = &'k mut dyn FnMut(usize, Picture) -> Result<Option<String>, String>;
+pub type Keep<'k> = &'k mut dyn FnMut(usize, Taken) -> Result<Option<String>, String>;
+
+/// The picture of a tick.
+#[derive(Clone, Debug)]
+pub struct Taken {
+    picture: Picture,
+    is_dark: bool,
+}
+
+impl Taken {
+    /// What is to be seen of it: black while `Panic` is on (CUE-49).
+    pub fn seen(self) -> Picture {
+        match self.is_dark {
+            true => Picture::black(self.picture.size()),
+            false => self.picture,
+        }
+    }
+
+    /// The picture itself, for whoever knows of `Panic` and shows black in its place.
+    pub fn given(self) -> Picture {
+        self.picture
+    }
+}
 
 /// Opens the device on which the rasters and pools of a program compute in the place of the CPU, or says
 /// why there is none. What it lacks never moves to the CPU by itself (GPU-09).
@@ -246,7 +273,8 @@ impl Screen {
     }
 }
 
-/// What a tick gives, as text, with its picture kept, or why it has none: what an output shows, or else the value.
+/// What a tick gives, as text, with its picture kept, or why it has none: what an output shows, or else the value. Under
+/// `Panic` it is black, as the engine stops at the only output that would stay bright, one with a `:role` (CUE-49).
 fn shown(
     number: usize,
     tick: Tick,
@@ -258,6 +286,7 @@ fn shown(
         value,
         lack,
         effects,
+        is_dark,
     } = tick;
     // Before the pictures, which take the values with them: that way none is copied.
     let mut shown = Shown {
@@ -272,6 +301,7 @@ fn shown(
         picture: None,
         no_picture: None,
         given: None,
+        is_dark,
     };
     if let Some(keep) = keep {
         let is_new = screen.is_given(effects);
@@ -282,7 +312,7 @@ fn shown(
         match given.unwrap_or_else(|| value.map_or_else(nothing, Picture::try_from)) {
             Ok(picture) => {
                 shown.given = is_new.then(|| output.unwrap_or_else(|| "main".to_string()));
-                shown.picture = keep(number, picture)?;
+                shown.picture = keep(number, Taken { picture, is_dark })?;
             }
             Err(why) => shown.no_picture = Some(why),
         }
@@ -390,6 +420,9 @@ pub enum Told {
         message: String,
         reason: String,
     },
+    /// A cue or a control of the desk that turns has moved the fader of this Control to this value (CUE-23, CUE-24,
+    /// CUE-40), as the tick that is told next finds it.
+    Moved { control: String, value: String },
     /// What a tick gives, with its number, counted from 1.
     Tick {
         number: usize,
@@ -473,10 +506,13 @@ pub fn perform_and_look(
         ticks: 0,
         coming: None,
         losing: None,
-        network: Devices::of(project.lighting(), project.keyboard().cloned()),
+        network: Devices::of(project),
         disk: Disk::of(project, performance.size, performance.writes),
         speakers: Speakers::of(project.media().cloned()),
         microphones: Microphones::of(project.media().cloned()),
+        cameras: Cameras::of(project.media().cloned()),
+        keys: Keys::of(project.media().cloned()),
+        synths: Synths::of(project.media().cloned()),
         clock: WallClock::default(),
         screen: Screen::default(),
         failed: None,
@@ -604,6 +640,9 @@ struct Stage<'s, 'k, 'l, 'h> {
     disk: Disk,
     speakers: Speakers,
     microphones: Microphones,
+    cameras: Cameras,
+    keys: Keys,
+    synths: Synths,
     clock: WallClock,
     screen: Screen,
     failed: Option<String>,
@@ -712,6 +751,12 @@ impl Host for Stage<'_, '_, '_, '_> {
         self.tell_all(told);
         let told = self.microphones.opens(devices);
         self.tell_all(told);
+        let told = self.cameras.opens(devices);
+        self.tell_all(told);
+        let told = self.keys.opens(devices);
+        self.tell_all(told);
+        let told = self.synths.opens(devices);
+        self.tell_all(told);
         if is_first {
             // To open them takes a while, and the first tick is not to be late for that.
             self.begins_now();
@@ -761,6 +806,9 @@ impl Host for Stage<'_, '_, '_, '_> {
             self.disk.comes_in(),
             self.speakers.comes_in(),
             self.microphones.comes_in(),
+            self.cameras.comes_in(),
+            self.keys.comes_in(),
+            self.synths.comes_in(),
         ];
         for (come, told) in all {
             self.tell_all(told);
@@ -791,6 +839,9 @@ impl Host for Stage<'_, '_, '_, '_> {
             }
             (Err(reason), Incoming::Says(device, says)) => {
                 return self.miss(device, reason, says.clone(), reason);
+            }
+            (Err(reason), Incoming::Picture(device, _)) => {
+                return self.miss(device, reason, "a picture".to_string(), reason);
             }
             (Err(reason), Incoming::File(..)) => Told::Refused {
                 line: in_part(line),
@@ -831,10 +882,15 @@ impl Host for Stage<'_, '_, '_, '_> {
     fn sends(&mut self, sent: Vec<Sent>) {
         let told = self.network.now().sends(&sent);
         self.tell_all(told);
+        self.synths.sends(&sent);
         if let Some(begun) = self.begun {
             let told = self.disk.sends(sent, begun);
             self.tell_all(told);
         }
+    }
+
+    fn computes(&mut self, ticks: Vec<Computed>) {
+        self.synths.compute(&ticks);
     }
 
     fn sounds(&mut self, output: &str, tick: Played) {
@@ -844,6 +900,14 @@ impl Host for Stage<'_, '_, '_, '_> {
     fn shines(&mut self, lamps: Vec<Falls>, lights: &[(&str, Levels)]) {
         let told = self.network.now().gives(lamps, lights);
         self.tell_all(told);
+    }
+
+    fn moves(&mut self, faders: Vec<(&str, Value)>) {
+        let moved = faders.into_iter().map(|(name, value)| Told::Moved {
+            control: name.to_string(),
+            value: shown_value(&value),
+        });
+        self.tell_all(moved.collect());
     }
 
     fn falls_back(&mut self, lamps: Vec<Falls>) {
@@ -1063,6 +1127,7 @@ impl Shown {
                 .as_deref()
                 .map(|why| ("no_picture", why.into())),
         );
+        entries.extend(self.is_dark.then_some(("dark", Json::Bool(true))));
         entries
     }
 }
@@ -1114,6 +1179,10 @@ impl Told {
                 ("missed", message.as_str().into()),
                 ("device", device.as_str().into()),
                 ("reason", reason.as_str().into()),
+            ],
+            Told::Moved { control, value } => vec![
+                ("moved", control.as_str().into()),
+                ("to", value.as_str().into()),
             ],
             Told::Tick {
                 number: tick,

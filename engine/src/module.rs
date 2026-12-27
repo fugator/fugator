@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
+use crate::desk::{Board, is_of_the_desk};
 use crate::leaf::{self, Kind};
 use crate::native::{CODE, DEFNATIVE};
 use crate::op::Op;
@@ -63,7 +64,7 @@ const OF_THE_LIBRARY: [(&str, &str); 16] = [
          str format upper lower trim join split chars graphemes drop-last-grapheme parse-int \
          parse-float starts-with? pulse-every pulse-rate changed? first? rising falling time-true \
          since-enter added removed history smooth debounce gather ease-in ease-out ease-in-out \
-         and-then delay first! get! last! oks raise",
+         and-then delay first! get! last! oks raise is-nan finite? finite",
     ),
     (
         "input",
@@ -112,7 +113,7 @@ const GIVEN: &str = "module use defop defrecord defenum definterface instance de
      id-of new-id hash hash-float random random2 random3 lerp retain Stored stored Save Keep \
      Moved readback generate fill pixels size-of rel vox select texel sample camera curve over mesh \
      draw draw-strokes fit-curve rgba cond OscIn Serial AudioIn MidiIn Gpio Keyboard Touch \
-     AudioOut DmxOut OscOut MidiOut Venue osc ok? ready? age";
+     AudioOut DmxOut OscOut MidiOut Venue osc ok? ready? age Presets Cues Bindings";
 
 /// The interfaces that decided text gives the library.
 const INTERFACES: &str = "Eq Ord Hash Lerp";
@@ -227,6 +228,7 @@ pub(crate) fn as_written(value: &mut Value) {
             | Value::Id(_)
             | Value::Vector(_)
             | Value::Size(_)
+            | Value::Layout(_)
             | Value::ToWrite { .. }
             | Value::OscMessage { .. }
             | Value::Medium(_) => {}
@@ -442,6 +444,18 @@ impl Modules {
         let tops = tree.tops().iter().filter(|top| kept.contains(top));
         Modules {
             of: tops.map(|&top| self.of(tree, top)).collect(),
+            modules: self.modules.clone(),
+            are_many: self.are_many,
+            ..Modules::default()
+        }
+    }
+
+    /// The modules of a tree that has a form on the top level for each of these nodes, in the module of that one.
+    pub(crate) fn around(&self, tree: &Tree<'_>, nodes: impl Iterator<Item = usize>) -> Modules {
+        let tops = tree.tops();
+        let around = |node: usize| tops[tops.partition_point(|&top| top <= node) - 1];
+        Modules {
+            of: nodes.map(around).map(|top| self.of(tree, top)).collect(),
             modules: self.modules.clone(),
             are_many: self.are_many,
             ..Modules::default()
@@ -1255,7 +1269,8 @@ impl<'t, 'a> View<'t, 'a> {
     }
 
     /// The places where a declaration on the top level names itself, its entries, and a `Venue` or a `Timeline` what
-    /// stands in it: the words there, such as `Output` and `Key`, are its own.
+    /// stands in it: the words there, such as `Output` and `Key`, are its own; and in one for the desk the words that
+    /// are its own or name an island or a declaration.
     fn named_by_itself(&self, form: usize) -> Vec<usize> {
         if !is_a_declaration(self.tree, form) {
             return Vec::new();
@@ -1273,7 +1288,8 @@ impl<'t, 'a> View<'t, 'a> {
                 named.extend(inner.map(|&of| self.tree.children(of)[0]));
             }
         }
-        named
+        let (own, of_others) = Board::words(self.tree, form);
+        named.into_iter().chain(own).chain(of_others).collect()
     }
 
     /// The names that hide a form of theirs in this call: those that a `let`, a `fn` or a `defop` binds in its vector
@@ -1317,8 +1333,8 @@ impl<'t, 'a> View<'t, 'a> {
     }
 
     /// The places under a call where a word names an island or a declaration and nothing else: what a form
-    /// reads, saves or gives out to, a `:font`, and what stands behind `:from` and `:to` in the head of an island
-    /// (MOD-14, MOD-21).
+    /// reads, saves or gives out to, a `:font`, what a declaration for the desk names, and what stands behind `:from`
+    /// and `:to` in the head of an island (MOD-14, MOD-21).
     fn unique(&self, children: &[usize]) -> Vec<usize> {
         let head = self.tree.leaf(children[0]).unwrap_or("");
         if WITH_A_FONT.contains(&without_a_prefix(head)) {
@@ -1332,6 +1348,10 @@ impl<'t, 'a> View<'t, 'a> {
                 && (children.get(1)).is_some_and(|&of| self.tree.leaf(of) == Some("show"));
             let named = children.get(if of_the_show { 2 } else { 1 });
             return named.copied().into_iter().collect();
+        }
+        if is_of_the_desk(head) {
+            let form = self.tree.parent(children[0]);
+            return form.map_or_else(Vec::new, |form| Board::words(self.tree, form).1);
         }
         if head != "defisland" {
             return Vec::new();

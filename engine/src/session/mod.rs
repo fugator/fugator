@@ -14,20 +14,20 @@
 mod live;
 mod swap;
 
-use std::collections::HashMap;
 use std::ops::ControlFlow;
 
 use crate::block::{Kind, Stage};
 use crate::check::Checked;
 use crate::compute::{self, Cells};
 use crate::device::Shows;
+use crate::earlier::{Before, Reads};
 use crate::effect::Goal;
 use crate::island::{Clock, MAX_DT};
 use crate::kernel::By;
 use crate::light::Lights;
 use crate::media::Played;
 use crate::module::Modules;
-use crate::port::{Owner, Post, Reads, Turn};
+use crate::port::{Owner, Post, Turn};
 use crate::read::Tree;
 use crate::row;
 use crate::scope::Scoped;
@@ -87,6 +87,8 @@ struct Running {
     ticks: u64,
     /// It has gone on over a restart (STORE-23).
     resumed: bool,
+    /// What it was before the last swap.
+    before: Before,
     cells: Cells,
 }
 
@@ -99,14 +101,28 @@ impl Running {
         Reads {
             clock: self.clock,
             samples: self.samples,
+            before: self.before.clone(),
             begun: self.begun,
         }
     }
 }
 
-/// What was sent to a device that takes messages: which of [`Outside::sinks`](crate::port::Outside) it is, when the tick
-/// began that sent it, and the message.
-type Told = (usize, i128, Value);
+/// What was sent to a device that takes messages.
+struct Told {
+    /// Which of [`Outside::sinks`](crate::port::Outside) it is.
+    sink: usize,
+    /// The island that sent it, and when its tick began.
+    island: String,
+    leaves: i128,
+    message: Value,
+}
+
+/// A tick of an island in a program that sends to a `MidiOut`.
+struct Ticked {
+    island: String,
+    /// The devices, each one of [`Outside::sinks`](crate::port::Outside), to which it has a `send` without a value.
+    lacks: Vec<usize>,
+}
 
 /// What the ticks give beside what goes on within the run.
 #[derive(Default)]
@@ -122,6 +138,8 @@ struct Given {
 struct Out {
     /// What was sent to them, in its order.
     told: Vec<Told>,
+    /// The ticks of the islands, in their order, where a `MidiOut` is to know that they compute.
+    ticked: Vec<Ticked>,
     /// What the outputs for sound get from each tick that can give something there, in its order.
     heard: Vec<(String, Played)>,
 }
@@ -136,8 +154,6 @@ struct Session {
     show: Show,
     post: Post,
     lights: Lights,
-    /// The clock by which the island of each name has read what was sent, in one of the versions so far.
-    read_by: HashMap<String, Clock>,
     sounds: Sounds,
 }
 
@@ -155,7 +171,7 @@ pub(crate) fn run(
     let mut version = &versions[0];
     let mut session = Session::begin(version, 0, 0, !stages.is_empty())?;
     let show = &mut session.show;
-    show.follow(script, &version.scoped, &version.checked)?;
+    show.follow(script, version)?;
     let mut stages = stages.iter().peekable();
     let mut given = Given::default();
     let mut wanted = 0;
@@ -222,6 +238,7 @@ impl Session {
             begun: Clock::DISPLAY.first_from(now),
             ticks: 0,
             resumed: false,
+            before: Before::Nothing,
             cells: Cells::new(keeps),
         };
         let mut running = vec![main];
@@ -238,6 +255,7 @@ impl Session {
                 begun: island.clock.first_from(now),
                 ticks: 0,
                 resumed: false,
+                before: Before::Nothing,
                 cells: Cells::new(keeps),
             });
         }
@@ -248,7 +266,6 @@ impl Session {
             show: Show::begin(tree, scoped, checked, now)?,
             post: Post::new(tree, scoped, now)?,
             lights: Lights::default(),
-            read_by: HashMap::new(),
             sounds: Sounds::default(),
         })
     }
@@ -294,14 +311,32 @@ impl Session {
             ..
         } = self;
         if show.begins() == now {
-            show.turn(post, &version.scoped, &version.checked)?;
+            let told = show.turn(post, version)?;
+            let heard = sounds.go_on_in_silence(show.is_dark(), now);
+            if let Some(out) = &mut given.out {
+                let told = told.into_iter().map(|(sink, message)| Told {
+                    sink,
+                    island: "show".to_string(),
+                    leaves: now,
+                    message,
+                });
+                out.told.extend(told);
+                out.heard.extend(heard);
+                // The notes that a cue has begun go on as long as `show` computes (FALLBACK-13).
+                if version.scoped.outside.has_instruments() {
+                    out.ticked.push(Ticked {
+                        island: "show".to_string(),
+                        lacks: Vec::new(),
+                    });
+                }
+            }
         }
         let mut is_of_main = false;
         for island in running {
             while island.begins() == now {
                 let out = given.out.as_mut().map(|out| (&mut *sounds, out));
                 let out = (&mut *post, &mut *lights, out);
-                let tick = turn(version, *number, island, out, by.again())?;
+                let tick = turn(version, *number, island, out, by.again(), show.is_dark())?;
                 if island.owner == Owner::Main {
                     given.ticks.push(tick);
                     is_of_main = true;
@@ -322,6 +357,7 @@ impl Session {
         let to_come = to_come.map(|clock| Reads {
             clock,
             samples: false,
+            before: Before::Nothing,
             begun: clock.first_from(self.now()).saturating_sub(1),
         });
         let islands = &self.running;
@@ -335,17 +371,20 @@ impl Session {
     fn restarted(self, version: &Version<'_>) -> Result<Self, &'static str> {
         let now = self.now();
         let mut session = Session::begin(version, self.number + 1, now, true)?;
-        session.post.store = self.post.store.left()?;
+        let resumed = |island: &Running| match island.owner {
+            Owner::Island(index) => version.scoped.outside.islands[index].resumes(&version.tree),
+            _ => false,
+        };
+        let go_on = self.running.iter().filter(|island| resumed(island));
+        let go_on: Vec<Owner> = go_on.map(|island| island.owner).collect();
+        (session.post).goes_on(&self.post, &version.scoped.outside, &go_on);
+        session.post.store = self.post.store.left();
         for (island, before) in session.running.iter_mut().zip(self.running) {
-            let resumes = match island.owner {
-                Owner::Island(index) => {
-                    version.scoped.outside.islands[index].resumes(&version.tree)
-                }
-                _ => false,
-            };
-            if resumes {
+            if go_on.contains(&island.owner) {
                 *island = before;
                 island.resumed = true;
+                // No message of the run before arrives.
+                island.before = Before::Nothing;
             } else if island.begins() != now {
                 // Where its ticks lie then, no sentence says.
                 return Err(TIME_VALUES);
@@ -365,6 +404,7 @@ fn turn(
     island: &mut Running,
     (post, lights, mut out): (&mut Post, &mut Lights, Option<(&mut Sounds, &mut Out)>),
     by: By<'_>,
+    is_dark: bool,
 ) -> Result<Tick, &'static str> {
     let Version {
         tree,
@@ -382,6 +422,7 @@ fn turn(
         run,
         clock: island.clock,
         samples: island.samples,
+        before: &island.before,
         longest: island.longest,
         elements: &checked.elements,
         post,
@@ -390,12 +431,27 @@ fn turn(
     island.ticks += 1;
     let cells = &mut island.cells;
     let typed = &checked.typed;
-    let (value, sent) = compute::tick(tree, scoped, typed, &island.roots, cells, &mut turn)?;
+    let (value, sent, unsent) =
+        compute::tick(tree, scoped, typed, &island.roots, cells, &mut turn)?;
     if let Some((sounds, out)) = &mut out {
         out.heard.extend(sounds.hear((tree, scoped), &turn, &sent));
     }
     let outside = &scoped.outside;
+    if let Some((_, out)) = &mut out
+        && outside.has_instruments()
+    {
+        let lacks = unsent.into_iter().filter_map(|goal| match goal {
+            Goal::Main(output) | Goal::Own(output) => outside.outputs[output].to,
+            Goal::Told(sink) => Some(sink),
+            Goal::Shown(_) | Goal::Stored(_) | Goal::None => None,
+        });
+        out.ticked.push(Ticked {
+            island: island.name.clone(),
+            lacks: lacks.collect(),
+        });
+    }
     let mut effects = Vec::new();
+    post.next_tick();
     for (goal, effect) in sent {
         let (sent, leaves) = (island.clock.time(k), island.clock.begins(k));
         let sink = match goal {
@@ -415,7 +471,12 @@ fn turn(
         match sink {
             Some(sink) if matches!(outside.sinks[sink].shows, Shows::Messages(_)) => {
                 if let Some((_, out)) = &mut out {
-                    out.told.push((sink, leaves, effect.value.clone()));
+                    out.told.push(Told {
+                        sink,
+                        island: island.name.clone(),
+                        leaves,
+                        message: effect.value.clone(),
+                    });
                 }
             }
             Some(sink) => lights.give((sent, leaves), outside, sink, &effect.value),
@@ -431,5 +492,6 @@ fn turn(
         value,
         lack,
         effects,
+        is_dark,
     })
 }

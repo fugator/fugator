@@ -233,6 +233,9 @@ pub(super) struct Following<'c, 'a> {
     has_a_fault: bool,
     /// Both arrive somewhere: a list that is no `Seq`, and what nobody follows ([`Following::is_a_seq`]).
     is_mixed: Cell<bool>,
+    /// It follows also the name of a definition that is like a hole, as the model does
+    /// ([`Scoped::followed_by_the_model`]).
+    as_the_model: bool,
 }
 
 impl<'c, 'a> Following<'c, 'a> {
@@ -259,6 +262,7 @@ impl<'c, 'a> Following<'c, 'a> {
             is_large: false,
             has_a_fault: false,
             is_mixed: Cell::new(false),
+            as_the_model: false,
         }
     }
 
@@ -387,34 +391,9 @@ impl<'c, 'a> Following<'c, 'a> {
             | Role::Case { .. }
             | Role::Hole {
                 of: Hole::Method, ..
-            } => {
-                let args = self.each(&items[1..], names, way);
-                let Some((positional, options)) = tree.options_apart(&items[1..]) else {
-                    return Shape::default(); // DEFOP-34
-                };
-                let of = |k: usize| {
-                    args[items[1..]
-                        .iter()
-                        .position(|&of| of == k)
-                        .expect("an argument")]
-                    .clone()
-                };
-                let mut given: Vec<(Place<'a>, Shape)> = positional
-                    .iter()
-                    .enumerate()
-                    .map(|(at, &k)| (Place::Position(at), of(k)))
-                    .collect();
-                for (word, value) in options {
-                    let word = tree.leaf(word).expect("a keyword");
-                    given.push((Place::Word(word), of(value)));
-                }
-                let called = match scoped.roles[node] {
-                    Role::Apply(used) => self.used(used, names),
-                    Role::Call { defop, .. } => self.operator(defop),
-                    Role::Hole { .. } => Shape::function(None),
-                    _ => Shape::default(),
-                };
-                self.call(&called, &given, (node, way), true)
+            } => self.a_call(node, items, names, way),
+            Role::Hole { .. } if self.of_a_hole(node).is_some() => {
+                self.a_call(node, items, names, way)
             }
             // Of one that is not written as it must be the checker looks at some parts, and what it gives nobody heard of
             // (FIND-12).
@@ -436,6 +415,52 @@ impl<'c, 'a> Following<'c, 'a> {
                 let given = self.each(&items[1..], names, way);
                 self.of_a_form(node, role, &given, way)
             }
+        }
+    }
+
+    /// The call of a function, a record or a case.
+    fn a_call(&mut self, node: usize, items: &[usize], names: &Names, way: Way) -> Shape {
+        let (tree, scoped) = (self.tree, self.scoped);
+        let args = self.each(&items[1..], names, way);
+        let Some((positional, options)) = tree.options_apart(&items[1..]) else {
+            return Shape::default(); // DEFOP-34
+        };
+        let of = |k: usize| {
+            args[items[1..]
+                .iter()
+                .position(|&of| of == k)
+                .expect("an argument")]
+            .clone()
+        };
+        let mut given: Vec<(Place<'a>, Shape)> = positional
+            .iter()
+            .enumerate()
+            .map(|(at, &k)| (Place::Position(at), of(k)))
+            .collect();
+        for (word, value) in options {
+            let word = tree.leaf(word).expect("a keyword");
+            given.push((Place::Word(word), of(value)));
+        }
+        let called = match scoped.roles[node] {
+            Role::Apply(used) => self.used(used, names),
+            Role::Call { defop, .. } => self.operator(defop),
+            Role::Hole { .. } => {
+                let of = self.of_a_hole(node);
+                of.unwrap_or_else(|| Shape::function(None))
+            }
+            _ => Shape::default(),
+        };
+        self.call(&called, &given, (node, way), true)
+    }
+
+    /// The function that the name of a definition means which is like a hole, where it follows one: a `defop`, or a method,
+    /// which nobody follows.
+    fn of_a_hole(&self, node: usize) -> Option<Shape> {
+        match *self.scoped.followed_by_the_model(node) {
+            _ if !self.as_the_model => None,
+            [] => None,
+            [defop] if !self.scoped.defops[defop].free => Some(self.operator(defop)),
+            _ => Some(Shape::function(None)),
         }
     }
 
@@ -572,7 +597,10 @@ impl<'c, 'a> Following<'c, 'a> {
             } => Shape::function(None),
             Role::BareBuilder => Shape::default(),
             _ if self.scoped.is_a_written_hole(self.tree, node) => Shape::of(Is::UNHEARD),
-            _ => Shape::of(Is::NONE),
+            _ => {
+                let of = self.of_a_hole(node);
+                of.unwrap_or_else(|| Shape::of(Is::NONE))
+            }
         }
     }
 
@@ -803,11 +831,13 @@ impl<'c, 'a> Following<'c, 'a> {
 
     /// Where a list that need not be a `Seq` arrives at this expression in a GPU body (COLL-69): at itself where it
     /// stands in the body, else at the first call in a GPU body on each way to it. None where that hangs on what
-    /// nobody follows.
+    /// nobody follows. `may_be_called`, a hole may call a function around this node, which nothing calls yet: what
+    /// arrives there may be a `Seq` (FIND-17).
     pub(super) fn unbounded(
         &self,
         node: usize,
         is_there: impl Fn(usize) -> bool,
+        may_be_called: &dyn Fn(usize) -> bool,
     ) -> Option<BTreeSet<usize>> {
         let mut ways: BTreeMap<Vec<usize>, Shape> = BTreeMap::new();
         for (&way, of) in self.at.get(&node).into_iter().flatten() {
@@ -822,6 +852,7 @@ impl<'c, 'a> Following<'c, 'a> {
             node,
             ways: &ways,
             longer,
+            may_be_called,
         };
         if is_there(node) {
             let is_a_seq = self.is_a_seq(&of, &[])?;
@@ -857,7 +888,12 @@ impl<'c, 'a> Following<'c, 'a> {
         if longer.is_empty() && !here.is.holds(Is::NONE) && self.is_lost(of.node, here) {
             return None;
         }
-        if here.is == Is::SEQ || here.is.holds(Is::UNHEARD) {
+        let first = || way.first().map_or(of.node, |&call| call);
+        let is_uncalled = longer.is_empty() && here.is == Is::UNSEEN;
+        if here.is == Is::SEQ
+            || here.is.holds(Is::UNHEARD)
+            || is_uncalled && (of.may_be_called)(first())
+        {
             return Some(true);
         }
         let each: Vec<Option<bool>> = longer.iter().map(|way| self.is_a_seq(of, way)).collect();
@@ -876,6 +912,8 @@ struct Ways<'w> {
     ways: &'w BTreeMap<Vec<usize>, Shape>,
     /// For each those with one more call before them.
     longer: HashMap<&'w [usize], Vec<&'w [usize]>>,
+    /// Whether a hole may call a function around this node.
+    may_be_called: &'w dyn Fn(usize) -> bool,
 }
 
 /// Whether something in the program makes a `Seq` (COLL-10, COLL-12). A `range` of which nobody can tell the
@@ -964,18 +1002,35 @@ impl<'t, 'a> Checker<'t, 'a> {
         let Some(following) = self.followed(following) else {
             return;
         };
-        for (collection, line, code) in places {
-            let Some(passed) = following.passed(collection) else {
-                self.leave_open(FLOW);
-                continue;
-            };
-            let lines = passed
-                .into_iter()
-                .map(|call| call.map_or(line, |call| self.line(call)));
-            let lines: BTreeSet<u32> = lines.collect();
-            for line in lines {
-                self.found_there(code, line);
+        // Each place has its own findings, also where two stand in one line.
+        let found = |following: &Following<'_, '_>| {
+            let mut found: Vec<(&'static str, u32)> = Vec::new();
+            let mut is_open = false;
+            for &(collection, line, code) in &places {
+                let passed = following.passed(collection);
+                is_open |= passed.is_none();
+                let lines = passed.into_iter().flatten();
+                let lines = lines.map(|call| call.map_or(line, |call| tree.nodes()[call].line));
+                let lines: BTreeSet<u32> = lines.collect();
+                found.extend(lines.into_iter().map(|line| (code, line)));
             }
+            (found, is_open)
+        };
+        let (by_the_rules, is_open) = found(following);
+        if scoped.is_one_followed_by_the_model() {
+            let mut following = Following::new(tree, scoped, self.each_of_units());
+            following.as_the_model = true;
+            following.through();
+            let (by_the_model, _) = found(&following);
+            if following.is_large || following.has_a_fault || by_the_model != by_the_rules {
+                self.unstated.get_or_insert(FAULT);
+            }
+        }
+        if is_open {
+            self.leave_open(FLOW);
+        }
+        for (code, line) in by_the_rules {
+            self.found_there(code, line);
         }
     }
 }

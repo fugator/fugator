@@ -11,7 +11,7 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-use super::types::{FLOAT, INT, Name, Type, Types};
+use super::types::{BOOL, FLOAT, INT, Name, Type, Types};
 use super::{Checked, Checker, Compared, Fault, SIGNATURES, Typed, sources};
 use crate::Finding;
 use crate::collection::Operation;
@@ -83,6 +83,20 @@ fn first(tree: &Tree<'_>, scoped: &Scoped) -> First {
 /// types once, without those of the Controls, and does not stop where they make a difference.
 fn is_of_a_sequence((_, code): &(u32, &'static str)) -> bool {
     matches!(*code, "E-ABLAUF-01" | "E-ABLAUF-03")
+}
+
+/// The same type, with [`Declared::Untyped`] for each number in it that can be mixed: a hole left its type open.
+fn without_open_numbers(of: &Declared) -> Declared {
+    match of {
+        Declared::Int => Declared::Untyped,
+        Declared::Pair(parts) => {
+            Declared::Pair(Rc::new([0, 1].map(|k| without_open_numbers(&parts[k]))))
+        }
+        Declared::Raster(dimensions, texel) => {
+            Declared::Raster(*dimensions, Rc::new(without_open_numbers(texel)))
+        }
+        _ => of.clone(),
+    }
 }
 
 /// What a second look at a program with more types shows.
@@ -210,7 +224,10 @@ fn types_by_starts(
     merged: bool,
     outputs: &mut [Option<Declared>],
 ) -> bool {
-    let of_main = |k: &usize| scoped.outside.outputs[*k].owner == Owner::Main;
+    let of_main = |k: &usize| {
+        let output = &scoped.outside.outputs[*k];
+        output.owner == Owner::Main && !output.may_come
+    };
     let whole = |outputs: &[Option<Declared>]| Known {
         merged,
         ..only(outputs, 0..outputs.len())
@@ -384,10 +401,14 @@ impl Checker<'_, '_> {
         self.functions_elsewhere();
         self.no_function_is_sent();
         self.sounds();
+        self.of_the_desk();
         let Some(mut before) = self.before.take() else {
             return;
         };
         before.finish_with(cost);
+        // In whatever order they were found.
+        self.there.sort_unstable();
+        before.there.sort_unstable();
         if (&before.found, &before.there) != (&self.found, &self.there) {
             self.unstated.get_or_insert(FAULT);
         }
@@ -397,6 +418,8 @@ impl Checker<'_, '_> {
     }
 
     fn what_counts(&self) -> Counts {
+        let mut there = self.there.clone();
+        there.sort_unstable();
         let instances = self.instances().into_iter().filter(|&(id, _)| {
             let (Role::Call { defop, .. } | Role::Bare { defop, .. }) = self.scoped.roles[id]
             else {
@@ -408,7 +431,7 @@ impl Checker<'_, '_> {
         });
         Counts {
             found: self.found.iter().copied().collect(),
-            there: self.there.clone(),
+            there,
             open: self.open,
             floats: self.floats(),
             literals: self
@@ -472,14 +495,18 @@ impl Checker<'_, '_> {
         if let Some(before) = &self.before {
             return before.sums_of_anything();
         }
-        let is_one =
-            |role: &Role| matches!(role, Role::Operation { of, .. } if *of == Operation::Sum);
+        self.aggregates_of_anything(|of| of == Operation::Sum)
+    }
+
+    /// Those of these aggregates that give neither a number nor a vector nor a `Bool`, as far as the types say.
+    fn aggregates_of_anything(&self, is_one: impl Fn(Operation) -> bool) -> HashSet<usize> {
+        let is_one = |role: &Role| matches!(role, Role::Operation { of, .. } if of.is_aggregate() && is_one(*of));
         let is_unknown = |&id: &usize| {
             let of = self.types.off_the_gpu(self.typ(id));
-            of != INT && of != FLOAT && self.types.vector(of).is_none()
+            ![INT, FLOAT, BOOL].contains(&of) && self.types.vector(of).is_none()
         };
-        let sums = self.scoped.all(is_one).into_iter();
-        sums.filter(is_unknown).collect()
+        let aggregates = self.scoped.all(is_one).into_iter();
+        aggregates.filter(is_unknown).collect()
     }
 
     /// For each call and each bare name of an operator with type variables what they stand for.
@@ -512,9 +539,34 @@ impl Checker<'_, '_> {
         let mixed = self.mixed.iter().filter(|&(&node, _)| mixes(node));
         let mixed =
             mixed.filter_map(|(&node, &of)| self.types.written(of).map(|written| (node, written)));
-        mixed
-            .filter(|(_, of)| has_an_own || has_fields(of))
-            .collect()
+        let mixed = mixed.filter(|(_, of)| has_an_own || has_fields(of));
+        let open = self.mixed_beside_a_hole.iter();
+        let open = open.filter(|&(&node, _)| mixes(node) && !self.is_for_nobody(node));
+        let open = open.filter_map(|(&node, &of)| {
+            let written = self.types.written_so_far(of)?;
+            Some((node, without_open_numbers(&written)))
+        });
+        // The later one of two for a place holds.
+        mixed.chain(open).collect()
+    }
+
+    /// Whether nobody asks what this operator gives: one around it has a hole among its arguments, and so no value
+    /// (TYPE-35), and between the two stand only operators.
+    fn is_for_nobody(&self, node: usize) -> bool {
+        let (tree, scoped) = (self.tree, self.scoped);
+        let is_an_operator = |&node: &usize| matches!(scoped.roles[node], Role::Operator(_));
+        let from = Some(node).filter(is_an_operator);
+        let mut up = std::iter::successors(from, |&at| tree.parent(at).filter(is_an_operator));
+        up.any(|at| {
+            let mut args = tree.children(at)[1..].iter();
+            at != node && args.any(|&arg| scoped.is_a_written_hole(tree, arg))
+        })
+    }
+
+    /// The operators that mix a number whose type a hole leaves open, for nobody ([`Typed::unread`]).
+    fn mixed_for_nobody(&self) -> HashSet<usize> {
+        let open = self.mixed_beside_a_hole.keys().copied();
+        open.filter(|&node| self.is_for_nobody(node)).collect()
     }
 
     /// For the last expression of `main`, and for each that is sent, its type if a value on the GPU lies in it.
@@ -735,6 +787,9 @@ impl Checker<'_, '_> {
         let types = &self.scoped.types;
         let element = |of: &Option<Declared>| of.clone().filter(|of| of.can_be_sent(types));
         let stays = self.what_stays();
+        let blanks = self.scoped.blanks.iter().copied();
+        let open_blanks = blanks.filter(|&k| self.types.is_any(self.typ(k)));
+        let open_blanks = open_blanks.collect();
         let hanging = self.hanging();
         Checked {
             findings,
@@ -746,11 +801,13 @@ impl Checker<'_, '_> {
                 floats: self.floats(),
                 vectors: self.vectors(),
                 sums_of_anything: self.sums_of_anything(),
+                open_aggregates: self.aggregates_of_anything(|_| true),
                 fixed: self.instances(),
                 valued: std::mem::take(&mut self.sequences.valued),
                 endless: std::mem::take(&mut self.sequences.endless),
                 options: std::mem::take(&mut self.sequences.options),
                 mixed: self.mixed_types(),
+                unread: self.mixed_for_nobody(),
                 units: self.each_of_units(),
                 lifted: self.lifts.clone(),
                 sizing: self
@@ -775,7 +832,9 @@ impl Checker<'_, '_> {
             zone_reads: std::mem::take(&mut self.zone_reads),
             never_ending: std::mem::take(&mut self.sequences.never_ending),
             staying: std::mem::take(&mut self.sequences.staying),
+            open_blanks,
             with_values: std::mem::take(&mut self.sequences.with_values),
+            meant: self.meant.clone(),
             open_numbers,
             seen,
             hanging,

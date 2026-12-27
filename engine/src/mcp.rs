@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::command::{Opens, Rehearsal, computes, in_short, rehearse};
+use crate::command::{Opens, Rehearsal, Taken, computes, in_short, rehearse};
 use crate::files::{Record, Root, files_of, gathered};
 use crate::json::Json;
 use crate::media::Media;
@@ -92,9 +92,11 @@ const TOOLS: [Tool; 6] = [
         name: "send",
         reads_only: false,
         says: "Sends lines to the program that plays, each a Control with its value, such as speed \
-               1.5, or a trigger. In a program of several modules a value calls what one of them \
-               defines by its name, as in speed (technik/half); the Control itself stands without \
-               one. Gives which it took, with the tick \"at\" of show, 120 in a second, and \
+               1.5, a trigger, a cue, the next one of a list such as (Go main) or this one such as \
+               (Go main :cue 3), a key such as Desk (key :space), or (Panic), which makes the \
+               picture black and the sound silent, or brings both back. In a program of several \
+               modules a value calls what one of them defines by its name, as in speed \
+               (technik/half); the Control itself stands without one. Gives which it took, with the tick \"at\" of show, 120 in a second, and \
                \"after\", the number of the tick before it as look counts them, 60 in a second; and \
                which it refused, with the reason.",
         takes: &["lines"],
@@ -174,7 +176,7 @@ pub struct Server {
     limit: Duration,
     /// Where the rasters and pools of the programs compute; without it on the CPU.
     device: Option<Opens>,
-    /// What reads their pictures, films and sounds.
+    /// What reads their pictures, films, sounds and fonts.
     media: Option<Arc<dyn Media>>,
     performing: Option<Performing>,
 }
@@ -214,7 +216,7 @@ impl Server {
         Server { device, ..self }
     }
 
-    /// This reads the pictures, films and sounds of its programs, and plays their sound.
+    /// This reads the pictures, films, sounds and fonts of its programs, and plays their sound.
     pub fn reading(self, media: Option<Arc<dyn Media>>) -> Server {
         Server { media, ..self }
     }
@@ -298,13 +300,13 @@ impl Server {
         let wanted: Option<Vec<i64>> = wanted.map(|of| of.iter().filter_map(Json::int).collect());
         // Those that are wanted, or the last one.
         let mut kept: Vec<(usize, Picture)> = Vec::new();
-        let mut keep = |number: usize, picture: Picture| {
+        let mut keep = |number: usize, picture: Taken| {
             match &wanted {
                 Some(wanted) if !wanted.contains(&(number as i64)) => return Ok(None),
                 Some(_) => {}
                 None => kept.clear(),
             }
-            kept.push((number, picture));
+            kept.push((number, picture.seen()));
             Ok(None)
         };
         let mut device = self.device.map(|opens| opens()).transpose()?;
