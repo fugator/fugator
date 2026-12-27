@@ -13,6 +13,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use super::Checker;
 use super::loose::Loose;
 use crate::calls::{self, LARGE};
+use crate::desk;
 use crate::device::Ports;
 use crate::effect::Goal;
 use crate::hints;
@@ -262,6 +263,18 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
             ports.extend(entries.map(|entry| entry.node));
         }
         ports.extend(outside.stored.all.iter().map(|of| of.node));
+        // What a cue brings a Control to, and what a `Send` sends (CUE-62, CUE-64).
+        ports.extend(outside.sources.board.pairs().map(|(_, value)| value));
+        ports.extend(
+            outside
+                .sources
+                .board
+                .actions()
+                .filter_map(|of| match of.what {
+                    desk::What::Send { value, .. } => Some(value),
+                    _ => None,
+                }),
+        );
         values.extend(ports.into_iter().map(|node| (node, EFFECT)));
         // Where a sequence waits or asks, its place stays (STEP-30).
         for sequence in &scoped.sequences.all {

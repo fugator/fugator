@@ -224,11 +224,13 @@ declaration `(Bindings Desk …)` and `Desk (midi-cc 7) 0.5` for one of its cont
 Before each tick of `show` the faders on their way go on, then the lines take effect in their order, and last what
 waits behind a `:then` (CUE-35, CUE-58). A Control of an enum has, beside its value, the weight of each case while
 a cue takes it from one to another; an `xfade` without `:time` straight over the Control reads them (CUE-27 to
-CUE-30). The values in cues and presets are computed outside a tick (CUE-12), each one once; at one that fails the
-engine stops with the model (NR-238). `Panic` changes nothing of
-what is computed: the tick only says that it is on (`Tick::is_dark`), and whoever shows its picture shows black, and
-every voice at an output for sound goes on without being heard (CUE-49, CUE-50). At an `Output` with a `:role`, which
-would stay bright, the engine stops (`library`). It hears no controls of MIDI by itself yet (#883).
+CUE-30). The values in cues and presets are computed outside a tick (CUE-12), each one once. Where one of them, or the
+bound that a control would turn to, has no value or one that is not finite, nothing happens at that fader (CUE-62); a
+time behind `:fade` or `:update-fade` counts as not written then (CUE-63), and a `Send` sends nothing (CUE-64). Each time
+one is asked for, the host is told which it is, with its line (`Host::drops`, CUE-65). `Panic` changes nothing of what is
+computed: the tick only says that it is on (`Tick::is_dark`), and whoever shows its picture shows black, and every voice
+at an output for sound goes on without being heard (CUE-49, CUE-50). At an `Output` with a `:role`, which would stay
+bright, the engine stops (`library`). It hears no controls of MIDI by itself yet (#883).
 
 **Files.** `Image`, `Images`, `Video`, `Sound` and `File` are devices whose hidden output is what stands in the
 file (`src/medium.rs`, `src/scope/file.rs`): it comes in at `show` like a message, so a recording holds it
@@ -1303,6 +1305,7 @@ With `--json` each thing that is told is one line of data, in the order it happe
 {"device", "open" | "gone" | "closed"}
 {"heard", "at", "after"}
 {"missed", "device", "reason"}
+{"dropped", "file", "line"}
 {"moved", "to"}
 {"tick", "value", "effects", "picture", "no_picture", "dark", "late"}
 {"swapped", "findings"}
@@ -1314,12 +1317,14 @@ With `--json` each thing that is told is one line of data, in the order it happe
 a second, and `after` the number of the last tick of `main` before it, 0 before the first. `device` is the
 name of one, with what it is `open` as, why it is `gone`, or that the program no longer has it, `closed`.
 `heard` is a line that came from a device or from the clock of the computer, or one that says that a picture was not there
-in time, as `took` is one that was typed, and `missed` a message that nothing was taken of. `moved` is a Control whose
+in time, as `took` is one that was typed, and `missed` a message that nothing was taken of. `dropped` is an expression
+that had no value, or one that is not finite, when a cue, a control of the desk or a `Send` asked for it, so nothing came
+of it, and where it stands (CUE-65). `moved` is a Control whose
 fader a cue has moved since the last tick, and `to` where it stands now. `dark` stands at a tick only while `Panic` is on,
 whose picture is black then. `tick` is the number of the tick of `main`, counted from 1, 60 in a second, and `late`
 stands there in milliseconds, only where the tick was late. `swapped` is the number of the first tick of a new version and `kept` the reason
 why the old one plays on; the findings beside them are those of the new one, and `where` is a place in it.
-Without `--json` the ticks are the lines that `run` prints, and what was refused, missed, swapped, kept or
+Without `--json` the ticks are the lines that `run` prints, and what was refused, missed, dropped, swapped, kept or
 late, how it is with a device, and why there is no picture, stands on standard error; what was heard does not, nor
 what a cue has moved. The
 same comes from `fugator::command::perform`, and without a clock from `fugator::play`.
@@ -1348,7 +1353,7 @@ output, and call the same things by the same names.
   on. `no_picture` stands at the ticks whose picture was asked for, and else at a raster that is none, such
   as one of `Int`.
 - A program that plays opens its devices, as `fugator play` does. `devices` says at `play` and at `look` how it
-  is with each, and `missed` which messages came that nothing was taken of.
+  is with each, and `missed` which messages came that nothing was taken of, and which expressions gave a cue nothing.
 - `plays` says whether the program goes on. Where it does not, `stops` says what the engine lacks for it,
   and `problem` what else ended it, such as a recording that cannot be written.
 - A `program` is the text itself. A `file` and the `others` are named in the folder that the command was
