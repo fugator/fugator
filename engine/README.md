@@ -1447,6 +1447,11 @@ wires and places as data. Without it the page goes to standard output.
   which node of the graph after a gesture is which of the one before (`src/graph/same.rs`), so that each stays where
   someone has put it. A wire goes in where its value is seen, in the region where it is computed or one within
   that. It goes in nowhere at the names that a `states`, or a node that stands as its text, reads in several places.
+- It says which part of an open score lies at a point, such as a Key or the end of a Clip, where that comes to stand
+  when a hand moves it, and what of the text that changes (`src/graph/slide.rs`): the numbers of its time, with those
+  of its end where that goes along, and the value of a Key where that is a number. No Key and no Clip passes another
+  one of its track (LINE-06), and no loop another loop (LINE-25). A new Key comes in the same way, and a part goes out,
+  but not the last one of its track (LINE-05).
 - It says which nodes one can add at a place (`src/graph/offers/`): those of the library, by topic, and the `defop`
   that are seen there. At a wire it holds only those that fit, which is what the checker says of the program with each
   of them in it, on up to half of the processor: a node fits where no error comes with it and it has none itself. The

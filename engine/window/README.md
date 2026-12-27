@@ -17,7 +17,8 @@ src/shell.rs        the window, as the system gives it
 src/start.rs        the page on which one chooses a program
 src/desk.rs         what stands in it and what one does there
 src/sheet.rs        the graph of the program, laid on a sheet that one moves and enlarges
-src/sheet/          the wires that one draws in it, the list of new nodes, and the text that they change
+src/sheet/          the wires that one draws in it, the list of new nodes, the parts of a score that one moves, and the
+                    text that all of them change
 src/text.rs         the text of the program, in which one types
 src/text/           a file of it: what stands there, and what is typed and not sent yet
 src/areas.rs        its areas, and where one has put them
@@ -169,6 +170,17 @@ the arrow of the line that led there is bright for a moment. On an open `Timelin
 each `playhead` does. Where such a form runs in several contexts, as in a `for-each`, each of them lights its own box,
 with their number behind the time, and each head has a line; a closed `states` says what the first of them holds and in
 how many it is so, as in `Rot  1.2 s 3/4`. What is seen is always that of the version whose graph one sees.
+
+In an open `Timeline` one takes a Key, a Clip, a loop or a marker with the mouse and moves it along the scale, a Key
+also up and down by its value, where that is a number in the text. The end of a Clip that has one of its own, and
+either end of a loop, move by themselves. While one holds something, a bright line and a number say where it would
+stand, and Escape lets it be. The text gets that once one lets go: only the numbers become others, and each stays
+written as it was, `4:30` as a time of the clock and `2.5` in seconds. How large the steps are goes by how large one
+sees the scale: the larger it is shown, the finer they are. A Key and a Clip stay between those beside them, and a loop
+between the others. Two clicks on the row of a track with Keys put one there, as high as one has clicked, and Delete
+takes away what one has chosen with a click; the last one of a track stays. All of it goes into the file, and back out
+of it with "undo", as with a wire. Not there yet are new Clips, loops, markers and tracks, `:ease`, `:from` and `:fade`
+by hand, and a score that is larger than its node.
 
 One takes a node with the mouse, a region such as a `for-each` or a `defop` by its words above, and puts it somewhere
 else (ADR-0158). A node without a name goes with the one in whose text it stands: whoever moves `licht` moves the
