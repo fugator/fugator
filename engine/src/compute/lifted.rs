@@ -20,6 +20,7 @@ use crate::identity::Maker;
 use crate::kernel::Scalar;
 use crate::library::{Head, Vector};
 use crate::op::Op;
+use crate::row::Row;
 
 /// The reason to stop where rasters of two sizes meet and only the tick says so. The expression fails
 /// then (RASTER-24), and no rule says what a program gives in which one does (box `failure` of
@@ -160,7 +161,8 @@ impl Walk<'_, '_, '_> {
             Texel::Mean(shares, _) => {
                 let mut mean = args[0].clone();
                 for (arg, &share) in args.iter().zip(shares).skip(1) {
-                    let share = Column::new(Data::Float(vec![share; texels.len()]), active.clone());
+                    let share =
+                        Column::new(Data::Float(Row::all(share, texels.len())), active.clone());
                     mean = operators::apply(LERP, &[&mean, arg, &share], active.clone());
                 }
                 mean
@@ -256,8 +258,8 @@ pub(super) fn smoothed(args: &[&Column], active: Mask) -> Column {
 }
 
 /// In which of these lanes the two have the same value bit for bit, no pool without what it does not show.
-pub(super) fn same_lanes(a: &Data, b: &Data, lanes: &[bool]) -> Vec<bool> {
-    like_lanes(a, b, lanes, true, &mut { usize::MAX })
+pub(super) fn same_lanes(a: &Data, b: &Data, lanes: &[bool]) -> Row<bool> {
+    like_lanes(a, b, lanes, true, &mut { usize::MAX }).into()
 }
 
 /// In which of these lanes the two are the same ([`Data::same`]).

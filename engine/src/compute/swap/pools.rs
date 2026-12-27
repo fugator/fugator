@@ -142,8 +142,8 @@ impl Number {
     /// The same as the only one of its kind.
     fn data(self) -> Data {
         match self {
-            Number::Int(of) => Data::Int(vec![of]),
-            Number::Float(of) => Data::Float(vec![of]),
+            Number::Int(of) => Data::Int(vec![of].into()),
+            Number::Float(of) => Data::Float(vec![of].into()),
         }
     }
 

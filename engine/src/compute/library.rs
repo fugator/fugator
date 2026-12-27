@@ -12,6 +12,7 @@ use crate::column::{Column, Data};
 use crate::exact;
 use crate::library::Head;
 use crate::noise::noise;
+use crate::row::Row;
 
 /// What a call gives, lane by lane; a lane that does not compute keeps a value of no meaning.
 pub(super) fn apply(head: Head, args: &[&Column]) -> Data {
@@ -70,7 +71,7 @@ pub(super) fn apply(head: Head, args: &[&Column]) -> Data {
     }
 }
 
-fn pairs(args: &[&Column], operation: impl Fn(f32, f32) -> f32) -> Vec<f32> {
+fn pairs(args: &[&Column], operation: impl Fn(f32, f32) -> f32) -> Row<f32> {
     match (&args[0].data, &args[1].data) {
         (Data::Float(a), Data::Float(b)) => zip(a, b, operation),
         _ => unreachable!("the checker gives this name two Float"),
@@ -78,7 +79,7 @@ fn pairs(args: &[&Column], operation: impl Fn(f32, f32) -> f32) -> Vec<f32> {
 }
 
 /// `noise2` or `noise3` over the components of the places and the seeds (MATH-30).
-pub(super) fn noises(at: &[&Column], seeds: &Column) -> Vec<f32> {
+pub(super) fn noises(at: &[&Column], seeds: &Column) -> Row<f32> {
     let Data::Int(seeds) = &seeds.data else {
         unreachable!("the checker gives a seed the type Int")
     };
@@ -126,7 +127,7 @@ fn logic(args: &[&Column], operation: fn(bool, bool) -> bool) -> Data {
         Data::Bool(a) => a.clone(),
         _ => unreachable!("the checker gives and and or only Bool"),
     };
-    let from_left = |so_far: Vec<bool>, next: &&Column| zip(&so_far, &of(next), operation);
+    let from_left = |so_far: Row<bool>, next: &&Column| zip(&so_far, &of(next), operation);
     Data::Bool(args[1..].iter().fold(of(args[0]), from_left))
 }
 
@@ -165,7 +166,7 @@ fn chosen(a: &Data, b: &Data, floats: fn(f32, f32) -> bool, others: fn(Ordering)
     }
 }
 
-fn floats<R>(arg: &Column, operation: impl Fn(f32) -> R) -> Vec<R> {
+fn floats<R, V: FromIterator<R>>(arg: &Column, operation: impl Fn(f32) -> R) -> V {
     match &arg.data {
         Data::Float(a) => a.iter().map(|&x| operation(x)).collect(),
         _ => unreachable!("the checker gives this name a Float"),
@@ -180,7 +181,7 @@ fn mixed(args: &[&Column]) -> Data {
     else {
         unreachable!("the checker gives mix three Float")
     };
-    let first = zip(w, a, |w, a| (1.0 - w) * a);
-    let second = zip(w, b, |w, b| w * b);
+    let first: Row<f32> = zip(w, a, |w, a| (1.0 - w) * a);
+    let second: Row<f32> = zip(w, b, |w, b| w * b);
     Data::Float(zip(&first, &second, |a, b| a + b))
 }

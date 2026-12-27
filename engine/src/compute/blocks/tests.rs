@@ -6,6 +6,7 @@ use fugator::{Recording, run_in_blocks};
 use super::registers::floor;
 use super::{How, MOST_STEPS, Refused, middle, texels};
 use crate::Texels;
+use crate::column::Data;
 use crate::compute::trace::{Guesses, Traced};
 use crate::kernel::{Kernel, Outside};
 
@@ -141,6 +142,7 @@ impl Compared {
                 Ok(given) => {
                     self.with_too_few_steps(kernel, sides, outside, (threads, MOST_STEPS - left));
                     assert!(is_there, "a texel needs what is not there: {kernel:?}");
+                    let given: Vec<Texels> = given.iter().map(Data::as_texels).collect();
                     assert_eq!(bits(&given), bits(&traced.given.texels), "{kernel:?}");
                     self.computed += 1;
                 }
