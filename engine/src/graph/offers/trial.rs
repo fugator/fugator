@@ -169,6 +169,8 @@ impl Place {
         put: impl Fn(&str, Option<usize>) -> Result<Change, Refusal>,
     ) -> Result<Place, Refusal> {
         if matches!(spot, Spot::Free(_)) {
+            // In some regions no node can stand, whatever it is.
+            put("(let [] _)", None)?;
             return Ok(Place {
                 has_a_wire: false,
                 gives_way: true,
