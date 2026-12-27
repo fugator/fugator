@@ -336,6 +336,26 @@ Für das Feld eines Felds gilt dasselbe. Neben `(+ p.a.x 1)` ist `p.a.x` kein `B
   n)
 ```
 
+Das Feld `x` von `p.a` ist aber nicht das von `p`:
+
+```fuga clean value=_ unfinished=1
+(let [p _
+      a (not p.x)]
+  (+ p.a.x 1))
+```
+
+An einem Parameter ist ein Loch erst, wenn ein Aufruf es bringt. Was `count` und `(+ … 1)` beide nehmen, ist nur ein Raster ([[RASTER-54]]), und das steht nicht neben der 2 ([[IF-01]]):
+
+```fuga clean value=3
+(let [f (fn [p] (if (= (count p.x) 1) (+ p.x 1) 2))]
+  3)
+```
+
+```fuga finding=E-TYP-09@1 unfinished=2
+(let [f (fn [p] (if (= (count p.x) 1) (+ p.x 1) 2))]
+  (f _))
+```
+
 Eine Zahl hat kein Feld, ob sie ein `Int` ist oder ein `Float`, und eine Sammlung hat auch keines, was immer in ihr liegt:
 
 ```fuga finding=E-TYP-11@3,E-TYP-11@4 unfinished=1
@@ -370,6 +390,15 @@ Was ein `prev` in seine Zelle schreibt, hat den Typ des Startwerts ([[PREV-12]])
 (let [p _
       s (not (prev s p.x))]
   (+ p.x 1))
+```
+
+Neben einem `Vec2` ist `p.x` ein `Float`, und der Befund steht wie immer an dem, was der `prev` schreibt:
+
+```fuga finding=E-TYP-05@3 unfinished=1
+(let [p _
+      c (= p (vec2 1.0 2.0))
+      s (prev c p.x)]
+  s)
 ```
 
 Steht in einer Liste eine Funktion neben dem Loch, ist nur sie falsch ([[FN-27]]), denn in das Loch passt auch etwas anderes:

@@ -1061,20 +1061,22 @@ FAILING = []              # functions(typing, types, waits, free): what a failur
 def fields_meet(t):
     """The same field of one value has one type at each use, also where nothing says which value it is (TYPE-35): it is like
     a name of its own, whose uses meet once those of the names have. It stands where the name of its first use does."""
-    todo, own = [e for e in t.facts.notes.get('field-of', []) if e[3].path in t.use_at], {}      # own: what a use of a field was -> the type of all its uses, of which there may be a field again
+    todo = [e for e in t.facts.notes.get('field-of', []) if e[3].path in t.use_at]
+    outs = {id(out) for got, out, name, node in todo}
+    own = {id(got): t.own.get(t.use_at[node.path].binding, got) for got, out, name, node in todo if id(got) not in outs}      # what a use of a value was -> the type of all its uses, of a field too, of which there may be a field again
     while todo:
-        whole = [resolved(own.get(id(got)) or t.own.get(t.use_at[node.path].binding, got)) for got, out, name, node in todo]
-        first, (_, out, name, node) = whole[0], todo[0]
+        whole = [resolved(own.get(id(got), got)) for got, out, name, node in todo]
+        first, (*_, name, node) = whole[0], todo[0]
         one = resolved(first.texel) if isinstance(first, Var) and first.texel else first      # the value, or that of a raster
-        parts = map(resolved, [*own.values(), *t.facts.notes.get('elements', [])])      # may be of any type; what else comes of another type (WAITS) says more once that one is known
+        known = only_waits(first, t) and first not in map(resolved, t.facts.notes.get('of-any-type', []))      # what comes of another type says more once that one is known
         same = [k == 0 or typ is first and e[2] == name for k, (typ, e) in enumerate(zip(whole, todo))]
         if isinstance(one, Var) and one.number:
             t.report('E-TYP-11', node.line, f'eine Zahl hat kein Feld {name}', node)
-            t.give_up(out)
-        elif isinstance(one, Var) and (not only_waits(first, t) or first in parts) and may_be(one, NEW, t):     # else its type says what the field is
+        elif isinstance(one, Var) and not known and may_be(one, NEW, t):     # else its type says what the field is
             b = replace(t.use_at[node.path].binding, name=text_of(node), at=(*node.path, name))
             t.own[b], t.wanted[b] = t.var(node.line, left=WAITS), [(use, at) for (_, use, _, at), it in zip(todo, same) if it]
-            own.update((id(use), t.own[b]) for use, at in t.wanted[b])
+            t.facts.notes.setdefault('of-any-type', []).append(t.own[b])
+            own |= {id(use): t.own[b] for use, at in t.wanted[b]}
             meet(b, t)
             waiting(t)
             todo = [e for e, it in zip(todo, same) if not it]
@@ -1111,13 +1113,12 @@ def settle(t):
     around = beside(unknown + near + t.holes, t)
     under = [] if 'expected' in t.facts.notes else around
     alone = [t.types[node.path] for node in t.unplaced if node.path in t.types]
-    whatever_there(under + alone, t)
     open_there = {v for typ in under for v in open_vars(typ)}
     beside_hole = {node.path: whole(own, t) for node, own, cell, written in t.cells if open_there & {*open_vars(own)} and whole(own, t) != ANY}
     for node, own, cell, written in t.cells:             # what does not fit now, no use in a hole makes fit (TYPE-35)
-        if open_there & {*open_vars(own)} and not may_be(own, written, t):
+        if open_there & {*open_vars(own)}:
             fits_cell(own, written, node.items[1], t)
-            waiting(t)
+    whatever_there(under + alone, t)
     either_number(under + alone, t)
     floats_there(around + alone, t)
     on_both_sides(under + alone, t)
@@ -1311,7 +1312,7 @@ def whatever_there(given_up, t):
     later = findings_now(t)
     undo(t.trail, start)
     holes = [(path, typ) for path, typ in t.types.items() if is_blank(node_at(t.facts, path)) or path in t.ways]
-    fields = [(b.at[:-1], typ) for b, typ in t.own.items() if '.' in b.name and {*open_vars(typ)} & {v for g in given_up for v in open_vars(g)}]
+    fields = [(b.at, typ) for b, typ in t.own.items() if '.' in b.name and {*open_vars(typ)} & {v for g in given_up for v in open_vars(g)}]
     for v, path in [(v, path) for path, typ in holes + fields for v in open_vars(typ)]:
         found = []
         around = {('E-TYP', p[:-1]) for p, typ in t.types.items() if v in open_vars(typ)}
@@ -2093,7 +2094,7 @@ def element_of(collection, node, t, out):
         if not kind:
             t.report('E-TYP-07', t.origin(node).line, f'{text_of(node)} ist keine Sammlung' + by_entries('E-TYP-07', whole))
         t.give_up(out, *getattr(whole, 'args', ()))
-    t.facts.notes.setdefault('elements', []).append(out)
+    t.facts.notes.setdefault('of-any-type', []).append(out)
     t.soon(check, lambda: collection_kind_of(collection, t) is not None)
     return out
 
