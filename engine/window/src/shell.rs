@@ -19,6 +19,7 @@ use fugator::files::Record;
 use fugator::graph::beside;
 use fugator::keys::Stroke;
 use fugator::lighting::Lighting;
+use fugator::line::aside;
 use fugator::mode::Mode;
 
 use crate::areas::Areas;
@@ -528,7 +529,7 @@ impl Shell {
                 true
             }
             Err(problem) => {
-                eprintln!("{problem}");
+                aside(&format!("{problem}\n"));
                 self.waits_until = Some(now + PAUSE);
                 self.next = self.waits_until;
                 false
@@ -602,7 +603,7 @@ impl Shell {
         let lost = lost.filter(|(_, since)| since.elapsed() < PATIENCE);
         let only = lost.map(|(name, _)| name.as_str());
         let tell = |line: String| {
-            eprintln!("{line}");
+            aside(&format!("{line}\n"));
             self.start.about(line);
         };
         self.drawing = Some(Drawing::new(window, &self.fonts, only, tell)?);

@@ -99,6 +99,7 @@ be saved (#757).
 
 **Whoever moves a Control** writes the line that `play` takes on standard input, such as `speed 1.5`, so with
 `--record evening.fuga` a performance can be computed again (ADR-0091); one that begins anew writes `evening-2.fuga`.
+Where the disk is full, the program performs on, and the desk says behind which tick the recording has ended.
 A Control of `Float` or `Int` with a `:range` is a slider, without one a number to drag, a `Bool` is a box, and for
 every other type one types an expression and Enter. A number can be typed, too, and counts with Enter. A trigger is a
 button. Where the engine does not take a line, the fader goes back and the reason stands below. A Control shows where

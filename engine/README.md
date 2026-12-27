@@ -1047,6 +1047,15 @@ cmd 7` for an input without `:from`.
   gives the same run again, to the bit (ZS-10); what `fugator-gpu` has recorded, `fugator-gpu` gives again
   on the same GPU. In this way a film of an evening can be computed the day
   after with `--pictures`.
+- What can no longer be written ends no show. Where the disk of a recording is full, the recording ends with its last
+  whole line, and the command says so once (`lost`) and tries no more: with a hole in it `run` would give another
+  evening. Up to the tick that this line names it gives the same. Where standard output takes nothing any more, as its
+  disk is full, too, or nobody reads it, the ticks go nowhere from then on, and with `--json` what else there is to tell
+  goes to standard error as text. A picture that cannot be written is missing, and the next tick tries again. Only a
+  recording that cannot even begin, as its folder is not there, ends the command.
+- A tick is a line on standard output. Where a file takes them, they are more than 60 MB a day even for a single
+  number, so `--quiet` leaves them out. A recording grows with what comes in: two sensors that say something 60 times a
+  second make some 340 MB a day.
 - A program in which `wall-clock`, `wall-time`, `parse-wall-time` or `WallTime` stands gets the clock of the computer
   and the time zone that it is set to (TIME-22, TIME-23): a line `wall-clock 2026-12-24T18:29:50+01:00, …` with the
   first tick, and again once the two clocks lie more than 20 milliseconds apart, because someone has set that of the
@@ -1395,6 +1404,7 @@ With `--json` each thing that is told is one line of data, in the order it happe
 {"found", "file"}
 {"left", "file"}
 {"missed", "device", "reason"}
+{"lost", "after", "reason"}
 {"tick", "value", "effects", "picture", "no_picture", "late"}
 {"swapped", "findings"}
 {"kept", "where", "findings"}
@@ -1407,10 +1417,11 @@ name of one, with what it is `open` as, why it is `gone`, or that the program no
 `heard` is a line that came from a device or from the clock of the computer, or one that says that a picture was not there
 in time, as `took` is one that was typed. `found` is the name of a `Stored` with the `file` in which a run before has
 left something for it, `left` one that the program does not have, and `missed` a message that nothing was taken of.
+`lost` is what can no longer be written, the file of the recording or standard output, and `after` the last tick in it.
 `tick` is the number of the tick of `main`, counted from 1, 60 in a second, and `late`
 stands there in milliseconds, only where the tick was late. `swapped` is the number of the first tick of a new version and `kept` the reason
 why the old one plays on; the findings beside them are those of the new one, and `where` is a place in it.
-Without `--json` the ticks are the lines that `run` prints, and what was refused, missed, swapped, kept or
+Without `--json` the ticks are the lines that `run` prints, and what was refused, missed, lost, swapped, kept or
 late, how it is with a device, and why there is no picture, stands on standard error; what was heard does not. The
 same comes from `fugator::command::perform`, and without a clock from `fugator::play`.
 
@@ -1438,9 +1449,10 @@ output, and call the same things by the same names.
   on. `no_picture` stands at the ticks whose picture was asked for, and else at a raster that is none, such
   as one of `Int`.
 - A program that plays opens its devices, as `fugator play` does. `devices` says at `play` and at `look` how it
-  is with each, and `missed` which messages came that nothing was taken of.
+  is with each, `missed` which messages came that nothing was taken of, and `lost` that the recording has ended, as
+  its file takes no more; the program goes on.
 - `plays` says whether the program goes on. Where it does not, `stops` says what the engine lacks for it,
-  and `problem` what else ended it, such as a recording that cannot be written.
+  and `problem` what else ended it, such as a recording that cannot begin.
 - A `program` is the text itself. A `file` and the `others` are named in the folder that the command was
   given, and so is the new file of a `record`; what lies outside of it, also behind a link, is neither
   read nor written. That is asked each time before a file is opened, also for a film or a sound that plays.

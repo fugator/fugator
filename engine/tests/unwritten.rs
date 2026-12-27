@@ -1,0 +1,184 @@
+//! `fugator play` where what it says or keeps can no longer be written: the show plays on, and one line says what is
+//! missing from then on. What a program gives is not stated here (AGENTS.md rule 30).
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+
+const COUNTS: &str = "(Trigger flash)\n(let [n (+ (prev n 0) (count (port show flash)))] n)";
+
+/// A folder of its own with this program in it.
+fn with_a_show(name: &str, program: &str) -> (PathBuf, String) {
+    let folder = std::env::temp_dir().join(format!("fugator-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let show = folder.join("show.fuga");
+    std::fs::write(&show, program).unwrap();
+    let show = show.to_str().unwrap().to_string();
+    (folder, show)
+}
+
+fn begun(command: &mut Command) -> Child {
+    let command = command.stdin(Stdio::piped());
+    let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    command.spawn().unwrap()
+}
+
+fn play(args: &[&str]) -> Child {
+    begun(
+        Command::new(env!("CARGO_BIN_EXE_fugator"))
+            .arg("play")
+            .args(args),
+    )
+}
+
+/// How many lines begin so.
+fn count(text: &str, with: &str) -> usize {
+    text.lines().filter(|line| line.starts_with(with)).count()
+}
+
+/// Whoever reads the ticks goes away: the show takes its next line all the same, and ends when it is told to. With
+/// data, what is no tick stands on standard error from then on.
+#[test]
+fn a_show_plays_on_where_nobody_reads_its_ticks() {
+    let (folder, show) = with_a_show("nobody", COUNTS);
+    for data in [&[][..], &["--json"]] {
+        let mut child = play(&[&[show.as_str()], data].concat());
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        let mut first = String::new();
+        while !(first.starts_with("tick 1") || first.starts_with("{\"tick\": 1,")) {
+            first.clear();
+            assert!(out.read_line(&mut first).unwrap() > 0);
+        }
+        drop(out);
+        let mut err = BufReader::new(child.stderr.take().unwrap());
+        let mut lost = String::new();
+        err.read_line(&mut lost).unwrap();
+        assert!(
+            lost.starts_with("lost     standard output behind tick "),
+            "{lost}"
+        );
+        let mut lines = child.stdin.take().unwrap();
+        lines.write_all(b"flush\n").unwrap();
+        let mut refused = String::new();
+        err.read_line(&mut refused).unwrap();
+        assert!(refused.starts_with("refused  flush: "), "{refused}");
+        lines.write_all(b";; end\n").unwrap();
+        let mut rest = String::new();
+        err.read_to_string(&mut rest).unwrap();
+        assert_eq!(count(&rest, "lost"), 0, "{rest}");
+        assert!(child.wait().unwrap().success(), "{data:?}");
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// The same where nobody reads what is told beside the ticks.
+#[test]
+fn a_show_plays_on_where_nobody_reads_standard_error() {
+    let (folder, show) = with_a_show("aside", COUNTS);
+    let mut child = play(&[&show, "--ticks", "20"]);
+    drop(child.stderr.take());
+    let mut lines = child.stdin.take().unwrap();
+    lines.write_all(b"flush\nflush\n").unwrap();
+    let played = child.wait_with_output().unwrap();
+    assert!(played.status.success(), "{played:?}");
+    let out = String::from_utf8(played.stdout).unwrap();
+    assert_eq!(count(&out, "tick "), 20, "{out}");
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// A recording that takes no more ends with its last whole line, and gives the ticks until then again (ZS-10). No file
+/// of the command may be larger than 512 bytes here, which stands for a full disk.
+#[cfg(unix)]
+#[test]
+fn a_show_plays_on_where_its_recording_cannot_be_written() {
+    let (folder, show) = with_a_show("full", COUNTS);
+    let record = folder.join("recording.fuga");
+    let mut command = Command::new("sh");
+    let small = "trap '' XFSZ; ulimit -f 1; exec \"$@\"";
+    let command = command.args(["-c", small, "sh", env!("CARGO_BIN_EXE_fugator")]);
+    let args = ["play", &show, "--ticks", "60", "--record"];
+    let mut child = begun(command.args(args).arg(&record));
+    let mut lines = child.stdin.take().unwrap();
+    for _ in 0..200 {
+        // All of them come in, as far as there is time for them.
+        let _ = lines.write_all(b"flash\n");
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    let played = child.wait_with_output().unwrap();
+    assert!(played.status.success(), "{played:?}");
+    let [out, err] = [played.stdout, played.stderr].map(|of| String::from_utf8(of).unwrap());
+    assert_eq!(count(&out, "tick "), 60, "{out}");
+    let lost: Vec<&str> = err.lines().filter(|of| of.starts_with("lost")).collect();
+    assert_eq!(lost.len(), 1, "{err}");
+    assert!(lost[0].contains("recording.fuga behind tick "), "{err}");
+    let after = lost[0].split("behind tick ").nth(1).unwrap();
+    let after = after.split(':').next().unwrap();
+
+    let text = std::fs::read_to_string(&record).unwrap();
+    assert!(text.ends_with(" flash\n"), "{text}");
+    let mut run = Command::new(env!("CARGO_BIN_EXE_fugator"));
+    let run = run.arg("run").arg(&record).args(["--ticks", after]);
+    let run = String::from_utf8(run.output().unwrap().stdout).unwrap();
+    assert_eq!(run.lines().count().to_string(), after, "{run}");
+    assert!(out.starts_with(&run), "{run}\n{out}");
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// Where a recording cannot even begin, someone has called for it in the wrong place and is still there to hear it.
+#[test]
+fn a_recording_in_no_folder_ends_the_command() {
+    let (folder, show) = with_a_show("nowhere", COUNTS);
+    let record = folder.join("no/recording.fuga");
+    let record = record.to_str().unwrap();
+    let played = play(&[&show, "--ticks", "60", "--record", record]);
+    let played = played.wait_with_output().unwrap();
+    assert_eq!(played.status.code(), Some(2), "{played:?}");
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// A picture that cannot be kept is missing, and the next one is there again.
+#[test]
+fn a_show_plays_on_where_a_picture_cannot_be_kept() {
+    let (folder, show) = with_a_show("picture", "(generate (rel 1.0) (fn [p] p.uv.x))");
+    let pictures = folder.join("pictures");
+    let is_there = |number: usize| pictures.join(format!("{number:06}.png"));
+    // Nothing can be written there, as it is a folder.
+    std::fs::create_dir_all(is_there(2)).unwrap();
+    let to = pictures.to_str().unwrap();
+    let args = [&show, "--size", "5x3", "--ticks", "4", "--pictures", to];
+    let played = play(&args).wait_with_output().unwrap();
+    assert!(played.status.success(), "{played:?}");
+    let err = String::from_utf8(played.stderr).unwrap();
+    assert_eq!(count(&err, "picture  none from tick 2 on: "), 1, "{err}");
+    assert_eq!(count(&err, "picture"), 1, "{err}");
+    assert!([1, 3, 4].iter().all(|&number| is_there(number).is_file()));
+
+    // A rehearsal has no show to go on with.
+    let mut run = Command::new(env!("CARGO_BIN_EXE_fugator"));
+    let run = run.arg("run").args(args).output().unwrap();
+    assert_eq!(run.status.code(), Some(2), "{run:?}");
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// `--quiet` leaves out the ticks and nothing else.
+#[test]
+fn a_quiet_show_says_what_is_no_tick() {
+    let (folder, show) = with_a_show("quiet", COUNTS);
+    for (data, refused) in [
+        (&[][..], "refused  flush"),
+        (&["--json"], "{\"refused\": \"flush\""),
+    ] {
+        let mut child = play(&[&[show.as_str(), "--ticks", "10", "--quiet"], data].concat());
+        child.stdin.take().unwrap().write_all(b"flush\n").unwrap();
+        let played = child.wait_with_output().unwrap();
+        assert!(played.status.success(), "{played:?}");
+        let [out, err] = [played.stdout, played.stderr].map(|of| String::from_utf8(of).unwrap());
+        let both = format!("{out}{err}");
+        assert_eq!(count(&both, refused), 1, "{both}");
+        let ticks = |of: &&str| {
+            of.starts_with("tick") || of.starts_with("{\"tick\"") && !of.contains("late")
+        };
+        assert_eq!(both.lines().find(ticks), None, "{both}");
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}

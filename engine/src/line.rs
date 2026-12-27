@@ -30,7 +30,7 @@ use crate::{Size, Value};
 const USAGE: &str = "\
 usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictures FOLDER] [--json]
        fugator play PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictures FOLDER] [--json]
-                    [--record FILE] [--confirm] [--mode MODE]
+                    [--record FILE] [--confirm] [--quiet] [--mode MODE]
        fugator mcp [FOLDER]
        fugator graph PROGRAM [GRAPH]
 
@@ -55,6 +55,7 @@ usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictur
   --record FILE      writes the program and what came in to a new file, which run computes again
   --confirm          lets go what a new program has no place for; without it such a program waits
                      until the line ;; confirm comes in
+  --quiet            leaves out the ticks, but for data on one that is late or lacks its picture
   --mode MODE        develop, rehearsal, show or installation, else develop; only in develop something
                      may go out that hangs on a hole _ or on a match or an xfade that lacks a case, and
                      in the last two only a file with :watch true is read anew when it changes
@@ -94,7 +95,7 @@ impl Engine {
             Ok(true) => ExitCode::SUCCESS,
             Ok(false) => ExitCode::from(1),
             Err(problem) => {
-                eprintln!("{problem}");
+                aside(&format!("{problem}\n"));
                 ExitCode::from(2)
             }
         }
@@ -185,6 +186,7 @@ struct Call {
     json: bool,
     record: Option<PathBuf>,
     confirm: bool,
+    quiet: bool,
     mode: Mode,
 }
 
@@ -193,7 +195,7 @@ impl Call {
     fn of(args: &[String]) -> Result<Call, Option<String>> {
         let (mut ticks, mut size) = (None, Size::Unknown);
         let (mut pictures, mut json, mut record, mut confirm) = (None, false, None, false);
-        let mut mode = None;
+        let (mut quiet, mut mode) = (false, None);
         let mut named = Vec::new();
         let mut args = args.iter();
         while let Some(arg) = args.next() {
@@ -216,13 +218,16 @@ impl Call {
                 "--json" => json = true,
                 "--record" => record = Some(PathBuf::from(args.next().ok_or(None)?)),
                 "--confirm" => confirm = true,
+                "--quiet" => quiet = true,
                 "--mode" => mode = Some(Mode::read(args.next().ok_or(None)?)?),
                 option if option.starts_with("--") => return Err(None),
                 name => named.push(name),
             }
         }
         let (plays, program, others) = match named.as_slice() {
-            ["run", program, others @ ..] if record.is_none() && !confirm && mode.is_none() => {
+            ["run", program, others @ ..]
+                if record.is_none() && !confirm && !quiet && mode.is_none() =>
+            {
                 (false, program, others)
             }
             // What comes in stands on standard input.
@@ -239,6 +244,7 @@ impl Call {
             json,
             record,
             confirm,
+            quiet,
             mode: mode.unwrap_or_default(),
         })
     }
@@ -264,7 +270,11 @@ impl Call {
                 std::fs::create_dir_all(folder).map_err(|e| told(folder, &e))?;
                 write = |number: usize, picture: Picture| {
                     let path = folder.join(format!("{number:06}.png"));
-                    std::fs::write(&path, picture.png()).map_err(|e| told(&path, &e))?;
+                    std::fs::write(&path, picture.png()).map_err(|e| {
+                        // Half a picture is none. A performance tells such a reason once, so it names no single file.
+                        let _ = std::fs::remove_file(&path);
+                        told(if self.plays { folder } else { &path }, &e)
+                    })?;
                     Ok(Some(path.display().to_string()))
                 };
                 Some(&mut write as Keep<'_>)
@@ -291,15 +301,15 @@ impl Call {
             limit: None,
         };
         let answer = rehearse(project, rehearsal, device, show, keep)?;
-        match self.json {
-            true => println!("{}", answer.json()),
-            false => print!("{}", lines(&answer, project.files().count() > 1)),
-        }
+        let text = match self.json {
+            true => format!("{}\n", answer.json()),
+            false => lines(&answer, project.files().count() > 1),
+        };
+        let printed = io::stdout().write_all(text.as_bytes());
+        printed.map_err(|e| format!("standard output: {e}"))?;
         Ok(answer.is_whole())
     }
 
-    /// As text, the ticks go to standard output, and what is told of the lines and the versions that
-    /// come in and of late ticks to standard error, where it is not lost among them.
     fn play(
         &self,
         project: &Project,
@@ -308,96 +318,32 @@ impl Call {
         show: fn(&Value) -> String,
         keep: Option<Keep<'_>>,
     ) -> Result<bool, String> {
-        // A version to come can have other files than this one.
-        let many = project.files().count() > 1 || !self.others.is_empty();
         let record = self.record.as_deref();
         let mut record = record.map(|to| Record::of(project, to)).transpose()?;
-        let mut out = io::stdout().lock();
-        let mut lateness = Lateness::default();
-        let (mut is_whole, mut pictures) = (true, Pictures::default());
+        let mut teller = Teller {
+            out: Some(io::stdout().lock()),
+            json: self.json,
+            quiet: self.quiet,
+            // A version to come can have other files than this one.
+            many: project.files().count() > 1 || !self.others.is_empty(),
+            records: record.is_some(),
+            ticks: 0,
+            lateness: Lateness::default(),
+            pictures: Pictures::default(),
+        };
+        let mut is_whole = true;
         let mut hear = |of: Told| {
             is_whole &= match &of {
                 Told::Findings(findings) => !findings.iter().any(|of| of.error),
                 Told::Stops(_) => false,
                 _ => true,
             };
-            if let Some(record) = &mut record {
-                record.hear(&of)?;
+            let record = record.as_mut().map(|record| record.hear(&of));
+            teller.tell(&of);
+            if let Some(lost) = record.transpose()?.flatten() {
+                teller.tell(&lost);
             }
-            let printed = match (&of, self.json) {
-                (Told::Begins, _) => Ok(()),
-                (_, true) => writeln!(out, "{}", of.json()),
-                (Told::Findings(findings), _) => write!(out, "{}", listed(findings, many)),
-                (Told::Took { .. } | Told::Heard { .. }, _) => Ok(()),
-                (Told::Found { stored, file }, _) => {
-                    let missing = match record.is_some() {
-                        true => "; the recording does not have it",
-                        false => "",
-                    };
-                    eprintln!("found    {stored} in {file}{missing}");
-                    Ok(())
-                }
-                (Told::Left { stored, file }, _) => {
-                    eprintln!("left     {stored} in {file}: no Stored of the program reads it");
-                    Ok(())
-                }
-                (Told::Device { name, state }, _) => {
-                    match state {
-                        State::Open(how) => eprintln!("open     {name}: {how}"),
-                        State::Gone(reason) => eprintln!("gone     {name}: {reason}"),
-                        State::Closed => eprintln!("closed   {name}"),
-                    }
-                    Ok(())
-                }
-                (
-                    Told::Missed {
-                        device,
-                        message,
-                        reason,
-                    },
-                    _,
-                ) => {
-                    eprintln!("missed   {device} {message}: {reason}");
-                    Ok(())
-                }
-                (Told::Refused { line, reason }, _) => {
-                    eprintln!("refused  {line}: {reason}");
-                    Ok(())
-                }
-                (
-                    Told::Tick {
-                        number,
-                        shown,
-                        late,
-                    },
-                    _,
-                ) => {
-                    if let Some(late) = late.filter(|_| lateness.is_told(*number)) {
-                        eprintln!("late     tick {number} by {} ms", late.as_millis());
-                    }
-                    if let Some(why) = pictures.why_none(*number, shown) {
-                        eprint!("{why}");
-                    }
-                    write!(out, "{}", tick(*number, shown))
-                }
-                (Told::Swapped { from, findings, .. }, _) => {
-                    eprint!("swapped  from tick {from} on\n{}", listed(findings, many));
-                    Ok(())
-                }
-                (Told::Kept { reason, findings }, _) => {
-                    let way = match reason.says == LOSS {
-                        true => format!("; the line {CONFIRM} takes it all the same"),
-                        false => String::new(),
-                    };
-                    let reason = with_its_place(reason, many);
-                    eprint!("kept     {reason}{way}\n{}", listed(findings, many));
-                    Ok(())
-                }
-                (Told::Stops(reason), _) => {
-                    writeln!(out, "stops    {}", with_its_place(reason, many))
-                }
-            };
-            printed.map_err(|e| format!("standard output: {e}"))
+            Ok(())
         };
         let (send, changes) = channel();
         let performance = Performance {
@@ -427,6 +373,159 @@ impl Call {
             Root::Path(PathBuf::from(&self.program))
         };
         gathered(root, &self.others, None, Some(Path::new("")))
+    }
+}
+
+/// Says it on standard error. Where nobody reads that any more, nobody is told, and the program goes on; `eprint!` would
+/// end it.
+pub fn aside(text: &str) {
+    let _ = io::stderr().write_all(text.as_bytes());
+}
+
+/// Tells a performance as it goes on. As text, the ticks go to standard output, and what is told of the lines and the
+/// versions that come in and of late ticks to standard error, where it is not lost among them.
+struct Teller<W> {
+    /// Standard output, as long as it takes something.
+    out: Option<W>,
+    json: bool,
+    /// Whether it leaves out the ticks.
+    quiet: bool,
+    /// Whether a place needs the name of its file.
+    many: bool,
+    /// Whether the performance is recorded.
+    records: bool,
+    /// The number of the last tick, counted from 1.
+    ticks: usize,
+    lateness: Lateness,
+    pictures: Pictures,
+}
+
+impl<W: Write> Teller<W> {
+    fn tell(&mut self, of: &Told) {
+        self.says_all(of);
+        if let Told::Tick { number, .. } = of {
+            self.ticks = *number;
+        }
+    }
+
+    fn says_all(&mut self, of: &Told) {
+        let mut is_worth_it = !self.quiet;
+        if let Told::Tick {
+            number,
+            shown,
+            late,
+        } = of
+        {
+            let late = late.filter(|_| self.lateness.is_told(*number));
+            let why = self.pictures.why_none(*number, shown);
+            is_worth_it |= late.is_some() || why.is_some();
+            if !(self.json && self.out.is_some()) {
+                late.inspect(|late| {
+                    aside(&format!(
+                        "late     tick {number} by {} ms\n",
+                        late.as_millis()
+                    ))
+                });
+                why.inspect(|why| aside(why));
+            }
+        }
+        let is_a_tick = matches!(of, Told::Tick { .. });
+        if self.json && self.out.is_some() {
+            let is_nothing = matches!(of, Told::Begins) || is_a_tick && !is_worth_it;
+            if is_nothing || self.prints(&format!("{}\n", of.json())) {
+                return;
+            }
+        }
+        match of {
+            Told::Tick { number, shown, .. } => {
+                if !self.quiet {
+                    self.prints(&tick(*number, shown));
+                }
+            }
+            Told::Findings(findings) => self.says(&listed(findings, self.many)),
+            Told::Stops(reason) => {
+                self.says(&format!("stops    {}\n", with_its_place(reason, self.many)));
+            }
+            _ => aside(&self.beside(of)),
+        }
+    }
+
+    /// What is told of it beside the ticks.
+    fn beside(&self, of: &Told) -> String {
+        match of {
+            Told::Found { stored, file } => {
+                let missing = match self.records {
+                    true => "; the recording does not have it",
+                    false => "",
+                };
+                format!("found    {stored} in {file}{missing}\n")
+            }
+            Told::Left { stored, file } => {
+                format!("left     {stored} in {file}: no Stored of the program reads it\n")
+            }
+            Told::Device { name, state } => match state {
+                State::Open(how) => format!("open     {name}: {how}\n"),
+                State::Gone(reason) => format!("gone     {name}: {reason}\n"),
+                State::Closed => format!("closed   {name}\n"),
+            },
+            Told::Missed {
+                device,
+                message,
+                reason,
+            } => format!("missed   {device} {message}: {reason}\n"),
+            Told::Lost {
+                name,
+                after,
+                reason,
+            } => format!("lost     {name} behind tick {after}: {reason}\n"),
+            Told::Refused { line, reason } => format!("refused  {line}: {reason}\n"),
+            Told::Swapped { from, findings, .. } => {
+                format!(
+                    "swapped  from tick {from} on\n{}",
+                    listed(findings, self.many)
+                )
+            }
+            Told::Kept { reason, findings } => {
+                let way = match reason.says == LOSS {
+                    true => format!("; the line {CONFIRM} takes it all the same"),
+                    false => String::new(),
+                };
+                let reason = with_its_place(reason, self.many);
+                format!("kept     {reason}{way}\n{}", listed(findings, self.many))
+            }
+            Told::Begins
+            | Told::Took { .. }
+            | Told::Heard { .. }
+            | Told::Tick { .. }
+            | Told::Findings(_)
+            | Told::Stops(_) => String::new(),
+        }
+    }
+
+    /// Says it on standard output, and where that takes nothing any more on standard error.
+    fn says(&mut self, text: &str) {
+        if !self.prints(text) {
+            aside(text);
+        }
+    }
+
+    /// Whether standard output has taken it. Where it takes nothing any more, as its disk is full or nobody reads it,
+    /// this says so once, and the ticks go nowhere from then on.
+    fn prints(&mut self, text: &str) -> bool {
+        let Some(out) = &mut self.out else {
+            return false;
+        };
+        let written = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+        let Err(problem) = written else {
+            return true;
+        };
+        self.out = None;
+        aside(&self.beside(&Told::Lost {
+            name: "standard output".to_string(),
+            after: self.ticks,
+            reason: problem.to_string(),
+        }));
+        false
     }
 }
 

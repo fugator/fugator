@@ -30,6 +30,8 @@ struct Known {
     devices: Vec<Told>,
     /// The messages that no device took.
     missed: Vec<Told>,
+    /// What can no longer be written.
+    lost: Vec<Told>,
     /// What the engine lacks to go on.
     stops: Option<Told>,
     /// The performance has ended, and with a problem if there was one.
@@ -114,9 +116,8 @@ impl Performing {
                 Ok(None)
             };
             let mut hear = |mut of: Told| {
-                if let Some(record) = &mut record {
-                    record.hear(&of)?;
-                }
+                let lost = record.as_mut().map(|record| record.hear(&of));
+                let lost = lost.transpose()?.flatten();
                 if let Told::Tick { shown, .. } = &mut of {
                     shown.hide_no_raster();
                 }
@@ -128,6 +129,7 @@ impl Performing {
                         Told::Took { .. } | Told::Refused { .. } => known.judged.push(of),
                         Told::Device { name, state } => known.is_with_a_device(name, state),
                         Told::Missed { .. } => known.missed.push(of),
+                        Told::Lost { .. } => known.lost.push(of),
                         Told::Begins
                         | Told::Found { .. }
                         | Told::Left { .. }
@@ -139,6 +141,7 @@ impl Performing {
                         }
                         Told::Stops(_) => known.stops = Some(of),
                     }
+                    known.lost.extend(lost);
                 });
                 match is_to_end {
                     true => Err(String::new()),
@@ -176,7 +179,7 @@ impl Performing {
         let known = self.shared.wait(|known| known.tick.is_some());
         let findings = known.findings.as_ref().map(Told::entries);
         let mut entries = findings.unwrap_or_default();
-        entries.extend(known.of_the_devices());
+        entries.extend(known.beside_the_ticks());
         known.given(entries)
     }
 
@@ -213,7 +216,7 @@ impl Performing {
         let mut pictures = Vec::new();
         let picture = known.picture.as_ref();
         entries.extend(picture.map(|of| ("picture", Json::Text(named(&mut pictures, of)))));
-        entries.extend(known.of_the_devices());
+        entries.extend(known.beside_the_ticks());
         let given = known.given(entries);
         Given { pictures, ..given }
     }
@@ -248,9 +251,13 @@ impl Known {
         }
     }
 
-    /// The devices, where the program has one, and what they missed.
-    fn of_the_devices(&self) -> impl Iterator<Item = (&'static str, Json)> {
-        let of = [("devices", &self.devices), ("missed", &self.missed)];
+    /// The devices, where the program has one, what they missed, and what can no longer be written.
+    fn beside_the_ticks(&self) -> impl Iterator<Item = (&'static str, Json)> {
+        let of = [
+            ("devices", &self.devices),
+            ("missed", &self.missed),
+            ("lost", &self.lost),
+        ];
         let told = of.into_iter().filter(|(_, told)| !told.is_empty());
         told.map(|(name, told)| (name, Json::list(told, Told::json)))
     }

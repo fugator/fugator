@@ -334,8 +334,17 @@ impl Desk {
                 message,
                 reason,
             } => self.refused = Some(format!("missed   {device} {message}: {reason}")),
+            Told::Lost {
+                name,
+                after,
+                reason,
+            } => self.trouble(format!("{name} ends behind tick {after}: {reason}")),
             // The ticks come another way, and what a device delivers the program shows.
-            Told::Begins | Told::Found { .. } | Told::Left { .. } | Told::Tick { .. } | Told::Heard { .. } => {}
+            Told::Begins
+            | Told::Found { .. }
+            | Told::Left { .. }
+            | Told::Tick { .. }
+            | Told::Heard { .. } => {}
         }
     }
 

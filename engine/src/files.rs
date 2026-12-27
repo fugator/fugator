@@ -270,8 +270,12 @@ pub struct Record {
     to: PathBuf,
     /// What it begins with.
     program: String,
-    /// The file, once something has come of the performance.
-    file: Option<std::fs::File>,
+    /// The file, once something has come of the performance, and how much of it is whole lines.
+    file: Option<(std::fs::File, u64)>,
+    /// The number of the last tick, counted from 1.
+    ticks: usize,
+    /// Whether it has ended, as the file took no more.
+    is_over: bool,
 }
 
 impl Record {
@@ -285,6 +289,8 @@ impl Record {
             to: to.to_path_buf(),
             program,
             file: None,
+            ticks: 0,
+            is_over: false,
         })
     }
 
@@ -307,38 +313,71 @@ impl Record {
     /// not there before, and each line that was taken and each version that came after the first, at
     /// once, so that all of them are there however the performance ends. A program that gives no tick
     /// leaves no file.
-    pub fn hear(&mut self, of: &Told) -> Result<(), String> {
-        self.write(of).map_err(|e| told(&self.to, &e))
-    }
-
-    fn write(&mut self, of: &Told) -> io::Result<()> {
-        let behind = match of {
-            Told::Took { at, line, .. } | Told::Heard { at, line, .. } => {
-                script_line(*at, line).unwrap_or_default() + "\n"
-            }
-            Told::Swapped {
-                from,
-                project,
-                confirm,
-                ..
-            } => {
-                let text =
-                    recorded(project.text()).ok_or_else(|| io::Error::other(NOT_RECORDED))?;
-                format!("{}\n{text}", swap_line(*from as u64 - 1, *confirm))
-            }
-            Told::Tick { .. } => String::new(),
-            _ => return Ok(()),
+    ///
+    /// Where the file takes no more, as the disk is full, the recording ends with the last line that is whole, once and
+    /// for all, and this gives what there is to tell of it: with a hole in it `run` would give another evening. It fails
+    /// only where there is no file to begin with.
+    pub fn hear(&mut self, of: &Told) -> Result<Option<Told>, String> {
+        if self.is_over {
+            return Ok(None);
+        }
+        let after = self.ticks;
+        if let Told::Tick { number, .. } = of {
+            self.ticks = *number;
+        }
+        let Some(behind) = behind(of) else {
+            return Ok(None);
         };
-        let file = match &mut self.file {
+        let (file, whole) = match &mut self.file {
             Some(file) => file,
             none => {
-                let mut file = std::fs::File::create_new(&self.to)?;
-                file.write_all(self.program.as_bytes())?;
-                none.insert(file)
+                let file = std::fs::File::create_new(&self.to).map_err(|e| told(&self.to, &e))?;
+                none.insert((file, 0))
             }
         };
-        file.write_all(behind.as_bytes())
+        let begins = if *whole == 0 { &self.program } else { "" };
+        let written = behind.and_then(|behind| {
+            for text in [begins, &behind] {
+                file.write_all(text.as_bytes())?;
+                *whole += text.len() as u64;
+            }
+            Ok(())
+        });
+        let Err(problem) = written else {
+            return Ok(None);
+        };
+        // Where not even that can be done, `run` refuses the last line.
+        let _ = match *whole {
+            0 => std::fs::remove_file(&self.to),
+            whole => file.set_len(whole),
+        };
+        self.is_over = true;
+        Ok(Some(Told::Lost {
+            name: self.to.display().to_string(),
+            after,
+            reason: problem.to_string(),
+        }))
     }
+}
+
+/// What this adds to a recording; none where it does not even begin one.
+fn behind(of: &Told) -> Option<io::Result<String>> {
+    Some(match of {
+        Told::Took { at, line, .. } | Told::Heard { at, line, .. } => {
+            Ok(script_line(*at, line).unwrap_or_default() + "\n")
+        }
+        Told::Swapped {
+            from,
+            project,
+            confirm,
+            ..
+        } => match recorded(project.text()) {
+            Some(text) => Ok(format!("{}\n{text}", swap_line(*from as u64 - 1, *confirm))),
+            None => Err(io::Error::other(NOT_RECORDED)),
+        },
+        Told::Tick { .. } => Ok(String::new()),
+        _ => return None,
+    })
 }
 
 /// Why a program cannot stand in a recording.

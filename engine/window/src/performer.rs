@@ -306,9 +306,8 @@ impl Stage {
         let mut look = |seen: Seen| drop(looked.replace(Arc::new(seen)));
         let mut lateness = 0;
         let mut hear = |of: Told| {
-            if let Some(record) = &mut record {
-                record.hear(&of)?;
-            }
+            let lost = record.as_mut().map(|record| record.hear(&of));
+            let lost = lost.transpose()?.flatten();
             match of {
                 Told::Tick {
                     number,
@@ -353,6 +352,9 @@ impl Stage {
                         self.has(&version);
                     }
                 }
+            }
+            if let Some(lost) = lost {
+                self.tell(News::Told(lost));
             }
             match self.is_over() {
                 true => Err("the window is closed".to_string()),
