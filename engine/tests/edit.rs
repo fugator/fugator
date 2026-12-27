@@ -1682,6 +1682,61 @@ fn a_wire_leads_to_a_new_node() {
     );
 }
 
+/// Where the new node goes into a body that stands before what it reads, that is bound before it, with what it needs.
+#[test]
+fn a_wire_leads_to_a_new_node_inside() {
+    let before = "\
+(let [a    (sin 0.5)
+      ys   (for-each [x (range 3)] (+ a 1.0))
+      half (* a 0.5)
+      b    (+ (cos half) 0.25)]
+  (+ b (sum ys)))
+";
+    let grow = |from: &'static str| {
+        step(move |text| Gesture::Grow {
+            from: at(text, from),
+            at: at(text, "«(+ a 1.0)»"),
+            node: "(max _ _)".into(),
+            hole: 0,
+        })
+    };
+    let rest = "\n      half (* a 0.5)\n      b    (+ (cos half) 0.25)]";
+    holds(
+        before,
+        vec![
+            case(
+                "from one before",
+                &[("(+ a 1.0)", "(let [max1 (max a _)] (+ a 1.0))")],
+                vec![grow("«a»    (")],
+            ),
+            case(
+                "from a name behind",
+                &[
+                    (rest, "]"),
+                    (
+                        "      ys ",
+                        "      half (* a 0.5)\n      b    (+ (cos half) 0.25)\n      ys ",
+                    ),
+                    ("(+ a 1.0)", "(let [max1 (max b _)] (+ a 1.0))"),
+                ],
+                vec![grow("«b»    (")],
+            ),
+            case(
+                "from a nested one behind",
+                &[
+                    (rest, "\n      b    (+ cos1 0.25)]"),
+                    (
+                        "      ys ",
+                        "      half (* a 0.5)\n      cos1 (cos half)\n      ys ",
+                    ),
+                    ("(+ a 1.0)", "(let [max1 (max cos1 _)] (+ a 1.0))"),
+                ],
+                vec![grow("«(cos half)»")],
+            ),
+        ],
+    );
+}
+
 /// A node on a wire takes it at any of its holes.
 #[test]
 fn a_wire_goes_through_any_hole() {

@@ -834,11 +834,10 @@ impl Sheet {
             }
         };
         let node = node.map(|node| drawn.names[node].clone());
-        self.naming = match change.named.as_slice() {
-            // Of two names the last is that of the new node.
-            [.., at] => Some(Naming::of(&change.text, at.clone())),
-            _ => None,
-        };
+        // Of two names the last is that of the new node, if there is one.
+        let is_one = puts.is_some() || change.named.len() == 1;
+        let named = change.named.last().filter(|_| is_one);
+        self.naming = named.map(|at| Naming::of(&change.text, at.clone()));
         let places = self.places.clone();
         // All that lies in the region stays where one sees it, and the new one lies beside that.
         let beside = puts.and_then(|(region, at)| Some((drawn.near(region, at)?, at)));

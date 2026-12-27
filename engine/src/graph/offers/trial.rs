@@ -179,9 +179,12 @@ impl Place {
             });
         }
         let front = format!("(let [{name} ");
-        let text = put(&format!("{front}_] 0)"), Some(0))?.text;
+        let back = format!("] \"{name}\")");
+        let text = put(&format!("{front}_{back}"), Some(0))?.text;
         let begin = text.find(&front).ok_or(Refusal::Place)? + front.len();
-        let end = begin + text[begin..].find("] 0)").ok_or(Refusal::Place)?;
+        let end = begin + text[begin..].find(&back).ok_or(Refusal::Place)?;
+        // Behind a comment stands a line break.
+        let end = begin + text[begin..end].trim_end().len();
         let mut types = Vec::new();
         let size = program.size;
         findings_and_types(&Program { text: &text, size }, |_| {
@@ -345,8 +348,9 @@ fn at_its_core(a: &Tree<'_>, mut x: usize, b: &Tree<'_>, mut y: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::{Spot, own};
-    use super::{Item, PROBE, library, of_these};
-    use crate::graph::{End, Entry, Graph, of_text};
+    use super::{Item, PROBE, counted, judged, library, of_these};
+    use crate::edit::Change;
+    use crate::graph::{End, Entry, Graph, of_text, same, wrong};
     use crate::{Program, Size};
 
     /// Programs with wires of many types: numbers, a colour, pictures, lists, state, a body on the GPU, an operator of the
@@ -382,6 +386,17 @@ mod tests {
         offers.into_iter().map(|of| of.name).collect()
     }
 
+    /// Whether no error comes with this node there, and the engine still knows the program.
+    fn is_right(text: &str, size: Size, change: &Change) -> bool {
+        let errors = |text: &str| judged(&Program { text, size }).map(|of| of.errors);
+        let (Some(before), Some(then)) = (errors(text), errors(&change.text)) else {
+            return false;
+        };
+        let (before, then) = (counted(&before), counted(&then));
+        then.iter()
+            .all(|(code, count)| before.get(code).is_some_and(|had| had >= count))
+    }
+
     /// An error that is there already hides nothing that fits, and lets nothing in that does not: not in the same line,
     /// nor at the wire itself.
     #[test]
@@ -389,28 +404,32 @@ mod tests {
         let beside = "(let [a (sin 0.5)]\n  (+ (upper 1.0)\n    (floor a)))";
         let one_line = "(let [a (sin 0.5)] (+ (upper 1.0) (floor a)))";
         let right = names("(let [a (sin 0.5)] (+ 1.0 (floor a)))", "floor", Some(0));
-        assert!(right.iter().any(|name| name == "abs"));
-        assert!(!right.iter().any(|name| name == "str"));
+        assert!(!right.is_empty() && right.len() < library().len() / 2);
         assert_eq!(names(one_line, "floor", Some(0)), right);
         assert_eq!(names(beside, "floor", Some(0)), right);
         // The nodes get a name each, and with it the errors a line of their own.
         let two = "(+ (upper 1.0) (lower 2.0))";
         for title in ["upper", "lower"] {
-            let behind = names(two, title, None);
-            assert!(
-                behind
-                    .iter()
-                    .any(|name| name == "str-concat" || name == "upper"),
-                "{behind:?}"
-            );
-            assert!(!behind.iter().any(|name| name == "floor"), "{behind:?}");
+            let alone = format!("(let [a ({title} \"x\")] 1.0)");
+            let right = names(&alone, title, None);
+            assert!(!right.is_empty() && right.len() < library().len() / 2);
+            assert_eq!(names(two, title, None), right);
         }
         // Here the wire is wrong itself, and only what makes it right fits.
-        let wrong = names("(let [a (upper \"x\")] (floor a))", "floor", Some(0));
-        assert!(
-            !wrong.iter().any(|name| name == "upper" || name == "abs"),
-            "{wrong:?}"
-        );
+        let text = "(let [a (upper \"x\")] (floor a))";
+        let graph = of_text(text).unwrap();
+        let node = graph.nodes.iter().position(|of| of.title == "floor");
+        let spot = Spot::Before(End::Input(node.unwrap(), 0));
+        let offers = graph.offers(text, Size::Unknown, spot).unwrap();
+        assert!(!offers.is_empty());
+        for offer in offers {
+            let text = graph.take(text, spot, &offer).unwrap().text;
+            let program = Program {
+                text: &text,
+                size: Size::Unknown,
+            };
+            assert_eq!(wrong(&program), Vec::new(), "{text}");
+        }
     }
 
     /// An operator that would call the one in which it is to go is not in the list, but one is that only has a name in it
@@ -427,6 +446,82 @@ mod tests {
             !names.iter().any(|name| name == "hell" || name == "doppelt"),
             "{names:?}"
         );
+    }
+
+    /// The operators that the list has are those with which no error comes, by their calls with a wire into the first hole,
+    /// and so is what it reads: each module has its own names, some are used by a prefix, and of one module only some.
+    #[test]
+    fn each_module_has_its_own_names() {
+        let text = "(use licht :only [glow])
+(use licht :as l)
+(use raum)
+(defop malen [(x Float)] -> Float (floor x))
+(malen 1.0)
+;; ---
+(module licht)
+(defop malen [(x Float)] -> Float (* x 2.0))
+(defop glow [(x Float)] -> Float (malen x))
+(defop still [(x Float)] -> Float (sin x))
+(Control hell :default 0.5)
+;; ---
+(module raum)
+(defop still [(x Float)] -> Float (cos x))
+(defop weit [(x Float)] -> Float (* 0.5 (still x)))
+(Control dunkel :default 0.5)";
+        let graph = of_text(text).unwrap();
+        let node = graph.nodes.iter().position(|of| of.title == "floor");
+        let spot = Spot::Before(End::Input(node.unwrap(), 0));
+        let names = names(text, "floor", Some(0));
+        // Its own `malen` would call itself there.
+        let calls = ["glow", "still", "weit", "l/malen", "l/glow", "l/still"];
+        for call in calls {
+            let put = graph.put(text, spot, &format!("({call} _)"), Some(0));
+            let is_there = names.iter().any(|name| name == call);
+            let is_right = is_right(text, Size::Unknown, &put.unwrap());
+            assert_eq!(is_there, is_right, "{call} in {names:?}");
+        }
+        let main = graph.nodes.iter().position(|of| of.title == "main");
+        let of_the_body = graph.nodes[node.unwrap()].parent;
+        for region in [main, of_the_body] {
+            let spot = Spot::Free(region.unwrap());
+            let offers = graph.offers(text, Size::Unknown, spot).unwrap();
+            for reads in ["control hell", "control l/hell", "control dunkel"] {
+                let put = graph.put(text, spot, &format!("({reads})"), None).unwrap();
+                let is_there = offers.iter().any(|of| of.name == reads);
+                assert_eq!(is_there, is_right(text, Size::Unknown, &put), "{reads}");
+            }
+        }
+    }
+
+    /// A new node goes into the region on whose ground it is put, or that has no place for one.
+    #[test]
+    fn a_node_goes_into_its_region() {
+        let regions = "(defop heller [(x Float)] -> Float (if (> x 0.5) (abs (sqrt x)) (cos (sqrt x))))
+(let [a (sin 0.5)
+      ys (for-each [x (range 3)] (+ a 1.0))
+      zs (filter ys (fn [y] (> (floor y) a)))
+      bild (generate (px 8 8) (fn [q] (rgb a a (floor q.uv.x))))
+      b (match (first zs) ((Some x) (heller x)) ((None) (reset-when (every 0.5 (seconds now)) (smooth 0.5 a))))]
+  (fade bild b))";
+        let (mut there, mut refused) = (0, 0);
+        for text in PROGRAMS.into_iter().chain([regions]) {
+            let graph = of_text(text).unwrap();
+            for (region, _) in graph.nodes.iter().enumerate().filter(|(_, of)| of.region) {
+                let Ok(change) = graph.put(text, Spot::Free(region), "(max _ _)", None) else {
+                    refused += 1;
+                    continue;
+                };
+                let after = of_text(&change.text).unwrap();
+                let same = same(&graph, &after, &change);
+                let is_new =
+                    |node: &usize| same[*node].is_none() && after.nodes[*node].title == "max";
+                let mut nodes = 0..after.nodes.len();
+                let around = after.nodes[nodes.find(is_new).unwrap()].parent;
+                assert_eq!(same[around.unwrap()], Some(region), "{}", change.text);
+                there += 1;
+            }
+        }
+        assert!(there > 9 && refused > 3, "{there} {refused}");
     }
 
     fn spots(graph: &Graph) -> Vec<Spot> {
@@ -446,7 +541,8 @@ mod tests {
     }
 
     /// The types only spare the checker questions: without them the list has the same nodes. The names in it are those of
-    /// the nodes with which no error comes, as each of them is asked for by itself.
+    /// the nodes with which no error comes, as each of them is asked for by itself; of some it is asked again when one has
+    /// taken them.
     #[test]
     fn the_types_hide_nothing() {
         let mut found = 0;
@@ -482,6 +578,11 @@ mod tests {
                     of.iter().map(|of| (of.name.clone(), of.wire)).collect()
                 };
                 assert_eq!(names(&offers), names(&all), "{spot:?} in\n{text}");
+                for offer in offers.iter().skip(found % 7).step_by(7) {
+                    let change = graph.take(text, spot, offer).unwrap();
+                    let is_right = is_right(text, Size::Unknown, &change);
+                    assert!(is_right, "{} in\n{}", offer.name, change.text);
+                }
                 found += offers.len();
             }
         }

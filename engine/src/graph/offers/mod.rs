@@ -329,13 +329,17 @@ impl Graph {
         }
     }
 
-    /// The bytes of an expression that stands in a region itself.
+    /// The bytes of an expression whose body is that of a region; none where it has none of its own, as an `if` beside its
+    /// branches or a call beside the `fn` in it.
     fn inside(&self, region: usize) -> Option<Range<usize>> {
         let of = &self.nodes[region];
-        let is_one = |node: &&usize| {
-            let kind = self.nodes[**node].kind;
-            use Kind::{Card, Definition, Divider, Island};
-            !matches!(kind, Card | Definition | Divider | Island)
+        use Kind::{Branch, Card, Definition, Divider, Function, Island, Main};
+        // In an expression without a result only what gives no value stands in a body.
+        let has_a_body = matches!(of.kind, Branch | Definition | Function | Island | Main);
+        let is_one = |node: &&usize| match &self.nodes[**node] {
+            of if matches!(of.kind, Card | Definition | Divider | Island) => false,
+            of if matches!(of.kind, Branch | Function) => has_a_body,
+            of => has_a_body || !of.gives,
         };
         let node = || of.inner.iter().rev().find(is_one);
         let node = || node().map(|&node| self.nodes[node].range.clone());

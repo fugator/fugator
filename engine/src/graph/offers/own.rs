@@ -1,7 +1,7 @@
 //! The nodes that a program defines itself: the calls of its operators, and its records and cases; and what reads what it
 //! declares.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::HashSet;
 use std::ops::Range;
 
 use super::{Input, Item};
@@ -62,31 +62,44 @@ fn modules(text: &str) -> Option<Vec<(Range<usize>, Module<'_>)>> {
 pub(super) fn items(text: &str, at: usize) -> Vec<Item> {
     let modules = modules(text).unwrap_or_default();
     let is_there = |(range, _): &(Range<usize>, _)| range.start <= at && at <= range.end;
-    let Some((range, here)) = modules.iter().find(|of| is_there(of)) else {
+    let Some(own) = modules.iter().position(is_there) else {
         return Vec::new();
     };
+    let (range, here) = &modules[own];
     let around = here.operator_around(at - range.start);
-    let leads = leading_to(&modules, around);
-    let mut found = here.items("", &leads);
+    let leads = leading_to(&modules, around.map(|name| (own, name)));
+    let leads = |module: usize, name: &str| leads.iter().any(|&of| of == (module, name));
+    let mut found = here.items("", |name| !leads(own, name));
     let mut names: HashSet<String> = found.iter().map(|of| of.name.clone()).collect();
-    for (used, prefix) in here.uses() {
-        let of_this_name = modules.iter().filter(|(_, of)| of.name == Some(used));
-        for (_, module) in of_this_name {
-            let items = module.items(&prefix, &leads).into_iter();
+    for used in here.uses() {
+        for (k, module) in used.of(&modules) {
+            let items = module.items(&used.prefix, |name| used.shows(name) && !leads(k, name));
+            let items = items.into_iter();
             found.extend(items.filter(|of| names.insert(of.name.clone())));
         }
     }
     found
 }
 
-/// The operators whose calls lead to this one, by their names, and it itself.
+/// An operator by its name and the number of the module that defines it.
+type Operator<'t> = (usize, &'t str);
+
+/// The operators whose calls lead to this one, and it itself.
 fn leading_to<'t>(
     modules: &'t [(Range<usize>, Module<'t>)],
-    around: Option<&'t str>,
-) -> HashSet<&'t str> {
-    let mut words: HashMap<&str, BTreeSet<&str>> = HashMap::new();
-    for (_, module) in modules {
-        let meanings = Meanings::of(&module.tree);
+    around: Option<Operator<'t>>,
+) -> HashSet<Operator<'t>> {
+    let mut leads = HashSet::from_iter(around);
+    if leads.is_empty() {
+        return leads;
+    }
+    let mut operators = HashSet::new();
+    for (k, (_, module)) in modules.iter().enumerate() {
+        operators.extend(module.operators().map(|(name, _)| (k, name)));
+    }
+    let mut calls = Vec::new();
+    for (k, (_, module)) in modules.iter().enumerate() {
+        let (meanings, uses) = (Meanings::of(&module.tree), module.uses());
         for (name, top) in module.operators() {
             let inside = top + 1..module.tree.end(top);
             // A name that is bound in there means no operator.
@@ -94,23 +107,63 @@ fn leading_to<'t>(
                 Meaning::Bound(binder) => !(top..module.tree.end(top)).contains(&binder),
                 Meaning::Free | Meaning::Doubt => true,
             };
-            let leaves = inside.filter(is_free);
-            let leaves = leaves.filter_map(|node| module.tree.leaf(node));
-            let leaves = leaves.map(|word| word.rsplit('/').next().unwrap_or(word));
-            words.entry(name).or_default().extend(leaves);
+            let mut called = HashSet::new();
+            for word in inside.filter(is_free).filter_map(|at| module.tree.leaf(at)) {
+                if operators.contains(&(k, word)) {
+                    called.insert((k, word));
+                    continue;
+                }
+                let of_these = uses
+                    .iter()
+                    .filter_map(|used| Some((used, used.name(word)?)));
+                let of_these = of_these.flat_map(|(used, name)| {
+                    let modules = used.of(modules);
+                    modules.map(move |(k, _)| (k, name))
+                });
+                called.extend(of_these.filter(|of| operators.contains(of)));
+            }
+            calls.push(((k, name), called));
         }
     }
-    let mut leads: HashSet<&str> = around.into_iter().collect();
     loop {
         let before = leads.len();
-        let more = words
-            .iter()
-            .filter(|(_, words)| words.iter().any(|word| leads.contains(word)));
-        let more: Vec<&str> = more.map(|(name, _)| *name).collect();
+        let more = calls.iter().filter(|of| !of.1.is_disjoint(&leads));
+        let more: Vec<Operator<'_>> = more.map(|of| of.0).collect();
         leads.extend(more);
         if leads.len() == before {
             return leads;
         }
+    }
+}
+
+/// A module that another one uses.
+struct Used<'t> {
+    module: &'t str,
+    /// What stands before its names there.
+    prefix: String,
+    /// The names that it is used for; none where it is for all.
+    only: Option<Vec<&'t str>>,
+}
+
+impl<'t> Used<'t> {
+    /// The modules of this name, with their numbers.
+    fn of<'m>(
+        &self,
+        modules: &'m [(Range<usize>, Module<'t>)],
+    ) -> impl Iterator<Item = (usize, &'m Module<'t>)> + use<'m, 't> {
+        let name = self.module;
+        let numbered = modules.iter().map(|of| &of.1).enumerate();
+        numbered.filter(move |(_, of)| of.name == Some(name))
+    }
+
+    fn shows(&self, name: &str) -> bool {
+        self.only.as_ref().is_none_or(|only| only.contains(&name))
+    }
+
+    /// What a word is called in there that means something of it.
+    fn name<'w>(&self, word: &'w str) -> Option<&'w str> {
+        let name = word.strip_prefix(&self.prefix)?;
+        self.shows(name).then_some(name)
     }
 }
 
@@ -132,8 +185,7 @@ impl<'t> Module<'t> {
         self.operators().find(is_around).map(|(name, _)| name)
     }
 
-    /// The modules that it uses, and what stands before their names here.
-    fn uses(&self) -> Vec<(&'t str, String)> {
+    fn uses(&self) -> Vec<Used<'t>> {
         let tree = &self.tree;
         let uses = tree
             .tops()
@@ -144,17 +196,27 @@ impl<'t> Module<'t> {
             let parts = &tree.children(top)[1..];
             let options = parts.iter().position(|&part| tree.keyword(part).is_some());
             let (names, options) = parts.split_at(options.unwrap_or(parts.len()));
-            let is_as = |pair: &&[usize; 2]| tree.keyword(pair[0]) == Some(":as");
-            let prefix = options.as_chunks().0.iter().find(is_as);
-            let prefix = prefix.and_then(|pair| tree.leaf(pair[1]));
+            let option = |word: &str| {
+                let mut pairs = options.as_chunks().0.iter();
+                let is_it = |[of, _]: &&[usize; 2]| tree.keyword(*of) == Some(word);
+                pairs.find(is_it).map(|&[_, value]| value)
+            };
+            let prefix = option(":as").and_then(|of| tree.leaf(of));
             let prefix = prefix.map_or(String::new(), |of| format!("{of}/"));
-            let names = names.iter().filter_map(|&name| tree.leaf(name));
-            found.extend(names.map(|name| (name, prefix.clone())));
+            let leaves = |of: &[usize]| of.iter().filter_map(|&of| tree.leaf(of)).collect();
+            let only: Option<Vec<&str>> = option(":only").map(|of| leaves(tree.children(of)));
+            let names: Vec<&str> = leaves(names);
+            found.extend(names.into_iter().map(|module| Used {
+                module,
+                prefix: prefix.clone(),
+                only: only.clone(),
+            }));
         }
         found
     }
 
-    fn items(&self, prefix: &str, leads: &HashSet<&str>) -> Vec<Item> {
+    /// The nodes that it defines, as far as their names are among these.
+    fn items(&self, prefix: &str, is_one: impl Fn(&str) -> bool) -> Vec<Item> {
         let tree = &self.tree;
         let topic = self.name.unwrap_or(HERE);
         let mut found = Vec::new();
@@ -168,11 +230,14 @@ impl<'t> Module<'t> {
                 Item::of_a_call(topic, &name, inputs, gives, &says)
             };
             let name = tree.leaf(named).unwrap_or_default();
+            if head != "defenum" && !is_one(name) {
+                continue;
+            }
             match head {
                 "defop" | "defnative" => {
-                    let is_one = initial(name) != Initial::Capital
-                        && name.starts_with(|c: char| c.is_alphabetic());
-                    if is_one && !leads.contains(name) {
+                    if initial(name) != Initial::Capital
+                        && name.starts_with(|c: char| c.is_alphabetic())
+                    {
                         let (inputs, gives) = self.signature(top);
                         found.push(of(name, inputs, gives));
                     }
@@ -187,7 +252,7 @@ impl<'t> Module<'t> {
                         let parts = tree.children(case).iter().skip(1);
                         let parts = parts.filter_map(|&part| self.parameter(part, false));
                         let parts: Vec<Input> = parts.collect();
-                        if let Some(case) = tree.head(case) {
+                        if let Some(case) = tree.head(case).filter(|of| is_one(of)) {
                             found.push(of(case, parts, Some(name.to_string())));
                         }
                     }
@@ -195,8 +260,8 @@ impl<'t> Module<'t> {
                 _ => {
                     let reads = READ_BY.iter().filter(|(of, _)| *of == head);
                     found.extend(reads.map(|(_, reads)| {
-                        let node = format!("({reads} {name})");
-                        Item::of_a_node(topic, &format!("{reads} {name}"), node, &says)
+                        let name = format!("{reads} {prefix}{name}");
+                        Item::of_a_node(topic, &name, format!("({name})"), &says)
                     }));
                 }
             }

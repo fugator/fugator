@@ -4,6 +4,9 @@
 use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Pos2, Rect, Vec2};
+use fugator::Size;
+use fugator::graph::offers::Spot;
+use fugator::graph::{End, of_text};
 
 use super::wires::{Desk, with};
 use super::{button, is_near};
@@ -27,6 +30,17 @@ impl Desk {
         self.table.frame(Vec::new());
         let offers = self.table.sheet.offers().unwrap();
         offers.into_iter().map(str::to_string).collect()
+    }
+
+    /// What fits there, as the engine says it of the text in the file.
+    fn fits(&self, title: &str, spot: impl Fn(usize, usize) -> Spot) -> Vec<String> {
+        let text = self.text();
+        let graph = of_text(&text).unwrap();
+        let is_called = |title: &str| graph.nodes.iter().position(|of| of.title == title);
+        let spot = spot(is_called(title).unwrap(), is_called("main").unwrap());
+        let size = Size::read("640x360").unwrap();
+        let offers = graph.offers(&text, size, spot).unwrap();
+        offers.into_iter().map(|of| of.name).collect()
     }
 
     /// Takes the first node that is there when one types this.
@@ -93,9 +107,8 @@ fn a_loose_wire_leads_to_a_new_node() {
     let mut desk = Desk::new("a node behind", PROGRAM);
     let (from, at) = (desk.end("cos", None), desk.ground());
     desk.draws(from, at);
-    let fits = desk.offers();
-    assert!(fits.iter().any(|of| of == "max"));
-    assert!(!fits.iter().any(|of| of == "upper"), "{fits:?}");
+    let fits = desk.fits("cos", |node, main| Spot::Behind(End::Output(node), main));
+    assert_eq!(desk.offers(), fits);
     // One can take it with the mouse, too.
     desk.types("max");
     let line = desk.table.sheet.offer_of("max").expect("a line").center();
@@ -108,10 +121,46 @@ fn a_loose_wire_leads_to_a_new_node() {
 
     let (hole, at) = (desk.end("max", Some(1)), desk.ground());
     desk.draws(hole, at + Vec2::new(0.0, -4.0));
-    let fits = desk.offers();
-    assert!(!fits.iter().any(|of| of == "upper"), "{fits:?}");
+    let fits = desk.fits("max", |node, _| Spot::Before(End::Input(node, 1)));
+    assert_eq!(desk.offers(), fits);
     desk.takes("sqrt");
     assert_eq!(desk.text(), with(&text, "(max b _)", "(max b (sqrt _))"));
+}
+
+/// A name comes to a node for the wire that begins at it; what has to leave its place for that gets one, too. The field for
+/// a name is that of neither.
+#[test]
+fn of_two_names_none_is_typed() {
+    let program = "(let [a (sin 0.5)]\n  (+ a (floor (cos 0.25)) (tan 0.75)))";
+    let mut desk = Desk::new("two names", program);
+    let (from, to) = (desk.end("tan", None), desk.end("floor", Some(0)));
+    desk.draws(from, to);
+    let text = desk.text();
+    assert!(text.contains("(floor tan1)"), "{text}");
+    assert!(text.contains("cos1 (cos 0.25)"), "{text}");
+    desk.types("neu");
+    desk.presses(Key::Enter);
+    assert_eq!(desk.text(), text);
+}
+
+/// On the ground of a region that has no body of its own no node can stand, and the window says so.
+#[test]
+fn a_region_of_regions_has_no_list() {
+    let program = "(let [a (sin 0.5)]\n  (generate (px 8 8) (fn [q] (rgb a a (floor a)))))";
+    let mut desk = Desk::new("a region of regions", program);
+    let (outer, inner) = (desk.table.node("generate"), desk.table.node("fn"));
+    let ground = Pos2::new(
+        (outer.left() + inner.left()) / 2.0,
+        (inner.top() + inner.bottom()) / 2.0,
+    );
+    desk.table.clicks_twice(ground);
+    let begin = Instant::now();
+    while desk.table.sheet.is_offering() {
+        assert!(begin.elapsed() < Duration::from_secs(20), "a list");
+        std::thread::sleep(Duration::from_millis(1));
+        desk.table.frame(Vec::new());
+    }
+    assert_eq!(desk.text(), program);
 }
 
 /// Two clicks on a wire show what fits between, and what one takes goes into the wire. That is one gesture.
@@ -120,9 +169,8 @@ fn a_new_node_goes_into_a_wire() {
     let mut desk = Desk::new("a node between", PROGRAM);
     let wire = desk.table.sheet.wire_of("+", 0).expect("a wire");
     desk.table.clicks_twice(wire);
-    let fits = desk.offers();
-    assert!(fits.iter().any(|of| of == "abs"));
-    assert!(!fits.iter().any(|of| of == "upper"), "{fits:?}");
+    let fits = desk.fits("+", |node, _| Spot::Before(End::Input(node, 0)));
+    assert_eq!(desk.offers(), fits);
     desk.takes("abs");
     assert_eq!(desk.text(), with(PROGRAM, "(+ a", "(+ (abs a)"));
     let node = desk.table.node("abs");

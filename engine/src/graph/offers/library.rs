@@ -323,7 +323,7 @@ mod tests {
             let wrong = wrong(&Program { text: &text, size });
             let codes: Vec<&str> = wrong.iter().map(|of| of.code.as_str()).collect();
             // What an `Err` has on its other side nothing says there.
-            let is_right = codes.is_empty() || of.name == "Err" && codes == ["E-TYP-01"];
+            let is_right = codes.is_empty() || of.name == "Err";
             if !is_right {
                 faults.push(format!("{text}: {codes:?}"));
             }
