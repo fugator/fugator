@@ -361,6 +361,32 @@ pub fn change_at(text: &str, at: usize, gesture: &Gesture) -> Result<Change, Ref
 }
 
 impl Change {
+    /// What replaces only these pieces of a text, which stand there one behind the other.
+    pub(crate) fn replacing(text: &str, splices: Vec<Splice>) -> Change {
+        let mut change = Change {
+            text: String::new(),
+            splices: Vec::new(),
+            kept: Vec::new(),
+            moved: Vec::new(),
+            named: Vec::new(),
+        };
+        let mut at = 0;
+        let keeps = |change: &mut Change, from: Range<usize>| {
+            let to = change.text.len();
+            change.text += &text[from.clone()];
+            if !from.is_empty() {
+                change.kept.push(Kept { from, to });
+            }
+        };
+        for of in &splices {
+            keeps(&mut change, at..of.range.start);
+            change.text += &of.text;
+            at = of.range.end;
+        }
+        keeps(&mut change, at..text.len());
+        Change { splices, ..change }
+    }
+
     /// Where an expression of the old text stands in the new one, if that holds its first letter and its last.
     pub fn place_of(&self, of: &Range<usize>) -> Option<Range<usize>> {
         let now = |at: usize| {

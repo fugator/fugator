@@ -3,8 +3,9 @@
 
 use fugator::graph::drawing::{Mark, Piece, Step, Way, drawing};
 use fugator::graph::score::{Score, told};
-use fugator::graph::timeline::{Goes, Timeline, Track};
-use fugator::graph::{Graph, Inside, Layout, Rect, of_text};
+use fugator::graph::slide::{Goal, Part};
+use fugator::graph::timeline::{Goes, Key, Timeline, Track};
+use fugator::graph::{Graph, Inside, Layout, Point, Rect, of_text};
 
 /// How many scores the tests are held against.
 const SCORES: usize = 500;
@@ -691,4 +692,238 @@ fn a_closed_one_is_its_text() {
     let shut = Layout::of(&graph);
     assert!(open.score(node).is_some() && shut.score(node).is_none());
     assert!(shut.opener(&graph, node).is_some());
+}
+
+/// All parts of a score that a hand can take, but for the ends that the text does not say itself.
+fn parts(timeline: &Timeline) -> Vec<Part> {
+    let mut parts = Vec::new();
+    for (track, of) in timeline.tracks.iter().enumerate() {
+        parts.extend((0..of.keys.len()).map(|k| Part::Key(track, k)));
+        for (k, clip) in of.clips.iter().enumerate() {
+            parts.push(Part::Clip(track, k));
+            parts.extend(clip.has_an_end.then_some(Part::ClipEnd(track, k)));
+        }
+    }
+    for k in 0..timeline.loops.len() {
+        parts.extend([Part::Loop(k), Part::LoopBegin(k), Part::LoopEnd(k)]);
+    }
+    parts.extend((0..timeline.markers.len()).map(Part::Marker));
+    parts
+}
+
+/// The numbers of a score that stand in its text: the time of each part, and the value of each Key.
+fn numbers(timeline: &Timeline) -> Vec<(Part, f64, Option<f64>)> {
+    let numbers = parts(timeline).into_iter().map(|part| {
+        let value = match part {
+            Part::Key(track, k) => timeline.tracks[track].keys[k].number,
+            _ => None,
+        };
+        (
+            part,
+            timeline.time_of(part).expect("it is one of them"),
+            value,
+        )
+    });
+    numbers.collect()
+}
+
+/// A hand moves only what it holds, to where it holds it, and what goes along with that; it leaves no other place than one
+/// that the text can say (LINE-06, LINE-25).
+#[test]
+fn a_hand_moves_what_it_holds() {
+    let mut chance = Chance(23);
+    let mut moved = 0;
+    for _ in 0..SCORES {
+        let (text, ..) = timeline(&mut chance);
+        let graph = of_text(&text).expect("a text");
+        let (node, timeline) = score(&graph);
+        let layout = Layout::of(&graph);
+        let (_, of) = layout.score(node).expect("it is open");
+        let before = numbers(timeline);
+        let (part, time, _) = before[chance.below(before.len())];
+        let by = |chance: &mut Chance, wide: usize| chance.below(2 * wide) as f64 - wide as f64;
+        let from = Point { x: 300.0, y: 40.0 };
+        let to = Point {
+            x: from.x + by(&mut chance, 300),
+            y: from.y + by(&mut chance, 30),
+        };
+        let fine = [1.0, 0.25][chance.below(2)];
+        let goal = of.goal(timeline, part, (from, to), fine);
+        let goal = goal.expect("it can be moved");
+        let change = graph.slide(&text, node, part, goal);
+        let change = change.unwrap_or_else(|why| panic!("{part:?} to {goal:?}: {why} in {text}"));
+        let then = of_text(&change.text).expect("a text");
+        let (_, then) = score(&then);
+        assert_eq!(then.others, [""; 0], "{}", change.text);
+        for ((part_of, at, value), now) in before.iter().zip(numbers(then)) {
+            assert_eq!(*part_of, now.0);
+            let goes_along = match (part, part_of) {
+                (Part::Clip(a, b), Part::ClipEnd(c, d)) => (a, b) == (*c, *d),
+                (Part::Loop(a), Part::LoopBegin(b) | Part::LoopEnd(b)) => a == *b,
+                (Part::LoopBegin(a), Part::Loop(b)) => a == *b,
+                _ => part == *part_of,
+            };
+            let ought = if goes_along {
+                at + goal.time - time
+            } else {
+                *at
+            };
+            assert!(
+                (now.1 - ought).abs() < 1e-6,
+                "{part_of:?} in {}",
+                change.text
+            );
+            let ought = if part == *part_of { goal.value } else { *value };
+            let is_near = ought.zip(now.2).is_none_or(|(a, b)| (a - b).abs() < 1e-6);
+            assert!(
+                is_near && ought.is_some() == now.2.is_some(),
+                "{}",
+                change.text
+            );
+        }
+        for track in &then.tracks {
+            assert!(track.keys.is_sorted_by_key(|key| key.at));
+            assert!(track.clips.is_sorted_by_key(|clip| clip.from));
+        }
+        moved += usize::from(change.text != text);
+    }
+    assert!(moved > SCORES / 2, "{moved}");
+}
+
+/// Where a part is drawn a hand finds it, or another one that lies there, too, and beside all of them none.
+#[test]
+fn a_hand_finds_what_is_drawn() {
+    let mut chance = Chance(31);
+    for _ in 0..SCORES {
+        let (text, ..) = timeline(&mut chance);
+        let graph = of_text(&text).expect("a text");
+        let (node, timeline) = score(&graph);
+        let layout = Layout::of(&graph);
+        let (_, of) = layout.score(node).expect("it is open");
+        let finds = |x: f64, y: f64| of.part_at(timeline, Point { x, y }, 2.0);
+        for (track, points) in of.keys.iter().enumerate() {
+            for at in points {
+                let found = finds(at.x, at.y);
+                assert!(
+                    matches!(found, Some(Part::Key(there, _)) if there == track),
+                    "{text}"
+                );
+            }
+        }
+        for (track, bars) in of.clips.iter().enumerate() {
+            for (k, bar) in bars.iter().enumerate() {
+                let found = finds(bar.x + bar.width / 2.0, bar.y + bar.height / 2.0);
+                let is_it =
+                    |found| found == Part::Clip(track, k) || found == Part::ClipEnd(track, k);
+                assert!(found.is_some_and(is_it) || bar.width < 8.0, "{text}");
+            }
+        }
+        for at in &of.markers {
+            assert!(
+                matches!(finds(at.x, at.y + 2.0), Some(Part::Marker(_))),
+                "{text}"
+            );
+        }
+        assert_eq!(finds(-10.0, 5.0), None);
+        assert_eq!(finds(300.0, of.height + 5.0), None);
+    }
+}
+
+/// A Key that one puts in is one more at its time, and without it the score is as before.
+#[test]
+fn a_key_comes_and_goes() {
+    let mut chance = Chance(41);
+    let mut put = 0;
+    for _ in 0..SCORES {
+        let (text, ..) = timeline(&mut chance);
+        let graph = of_text(&text).expect("a text");
+        let (node, timeline) = score(&graph);
+        let layout = Layout::of(&graph);
+        let (_, of) = layout.score(node).expect("it is open");
+        let row = of.rows[chance.below(of.rows.len())];
+        let at = Point {
+            x: row.x + chance.below(row.width as usize) as f64,
+            y: row.y + row.height / 2.0,
+        };
+        let Some((track, goal)) = of.free_at(timeline, at, 1.0) else {
+            assert!(timeline.tracks.iter().any(|track| track.keys.is_empty()));
+            continue;
+        };
+        let change = graph.put_key(&text, node, track, goal);
+        let change = change.unwrap_or_else(|why| panic!("{goal:?}: {why} in {text}"));
+        let then = of_text(&change.text).expect("a text");
+        let (there, with) = score(&then);
+        let is_new = |key: &Key| {
+            let is_there = (key.at - goal.time).abs() < 1e-6;
+            is_there
+                && key
+                    .number
+                    .zip(goal.value)
+                    .is_some_and(|(a, b)| (a - b).abs() < 1e-6)
+        };
+        let keys = &with.tracks[track].keys;
+        assert_eq!(keys.len(), timeline.tracks[track].keys.len() + 1);
+        assert!(keys.is_sorted_by_key(|key| key.at));
+        let new = keys.iter().rposition(is_new).expect("it is there");
+        let change = then.drop_part(&change.text, there, Part::Key(track, new));
+        let back = of_text(&change.expect("it can go again").text).expect("a text");
+        assert_eq!(numbers(score(&back).1), numbers(timeline), "{text}");
+        put += 1;
+    }
+    assert!(put > SCORES / 4, "{put}");
+}
+
+/// Of the text only the numbers change, each written as it was, and a comment stays where it stands.
+#[test]
+fn a_number_stays_written_as_it_was() {
+    let text = "\
+(Timeline stueck ; der Abend
+  (Track wind
+    (Key 0:00 0.0) ; still
+    (Key 2.5 1 :ease :in)) ; laut
+  (Track film (Clip nacht 1:00:00 :until 1:00:10.5 :from 0:03)) (Marker sturm 4))";
+    let graph = of_text(text).expect("a text");
+    let (node, _) = score(&graph);
+    let goal = |time: f64, value: Option<f64>| Goal { time, value };
+    let slid = |part: Part, time: f64, value: Option<f64>| {
+        let change = graph.slide(text, node, part, goal(time, value));
+        change.expect("it can be moved").text
+    };
+    for (part, time, value, was, is) in [
+        (Part::Key(0, 0), 1.5, Some(2.0), "0:00 0.0", "0:01.5 2.0"),
+        (Part::Key(0, 1), 4.0, Some(0.5), "2.5 1", "4.0 0.5"),
+        (Part::Key(0, 1), 2.5, Some(-3.0), "2.5 1", "2.5 -3"),
+        (
+            Part::Clip(1, 0),
+            3661.0,
+            None,
+            "1:00:00 :until 1:00:10.5",
+            "1:01:01 :until 1:01:11.5",
+        ),
+        (
+            Part::ClipEnd(1, 0),
+            3700.25,
+            None,
+            "1:00:10.5",
+            "1:01:40.25",
+        ),
+        (Part::Marker(0), 0.125, None, "sturm 4", "sturm 0.125"),
+    ] {
+        assert_eq!(slid(part, time, value), text.replace(was, is));
+    }
+    // A new one stands apart as the others do, and behind the comment of the one before it.
+    let put = |time: f64| {
+        let change = graph.put_key(text, node, 0, goal(time, Some(0.5)));
+        change.expect("it can be put in").text
+    };
+    let line = "\n    (Key 2.5 1 :ease :in))";
+    let middle = text.replace(line, &format!("\n    (Key 0:01 0.5){line}"));
+    assert_eq!(put(1.0), middle);
+    let last = text.replace(":in))", ":in)\n    (Key 3.0 0.5))");
+    assert_eq!(put(3.0), last);
+    // Without the first one its comment is still there, and the last one of a track stays.
+    let gone = graph.drop_part(text, node, Part::Key(0, 0));
+    let gone = gone.expect("there is another one").text;
+    assert_eq!(gone, text.replace("\n    (Key 0:00 0.0)", ""));
+    assert!(graph.drop_part(text, node, Part::Clip(1, 0)).is_err());
 }

@@ -33,6 +33,7 @@ mod room;
 mod same;
 pub mod score;
 mod settle;
+pub mod slide;
 mod svg;
 pub mod timeline;
 mod touch;
