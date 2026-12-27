@@ -1685,11 +1685,13 @@ impl<'v, 'c> Swap<'v, 'c> {
     fn asks_around(&self, every: usize) -> bool {
         let Side { tree, scoped, .. } = self.versions[NEW].side;
         let mut todo = tree.children(every)[2..].to_vec();
+        // Each operator once: it may call itself.
+        let mut met = HashSet::new();
         while let Some(node) = todo.pop() {
             let is_slower = match &scoped.roles[node] {
                 Role::Entered { .. } => return true,
                 Role::Call { defop, .. } | Role::Bare { defop, .. } => {
-                    todo.push(scoped.defops[*defop].node);
+                    todo.extend(met.insert(*defop).then_some(scoped.defops[*defop].node));
                     false
                 }
                 Role::EveryWhen { .. } => true,

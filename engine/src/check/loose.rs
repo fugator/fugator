@@ -609,7 +609,10 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         };
         let Some(&binding) = self.used.get(&node) else {
             let text = tree.text(node);
-            let name = text.split('.').next();
+            // Under a form that nobody knows it means nothing.
+            let is_other = |&of: &usize| matches!(scoped.roles[of], Role::Other);
+            let is_met = !is_other(&node) || !tree.parent(node).is_some_and(|up| is_other(&up));
+            let name = text.split('.').next().filter(|_| is_met);
             if name.is_some_and(|name| self.broken.contains(name)) {
                 self.is_misread = true;
                 return Shown::Open;

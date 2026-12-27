@@ -53,8 +53,9 @@ impl Checker<'_, '_> {
         };
         let line = self.line(args[1]);
         let Some(pattern) = pattern else {
-            // The pattern may still come (HOLE-05).
-            if !scoped.is_a_written_hole(self.tree, args[1]) {
+            // The pattern may still come (HOLE-05), but no call is one.
+            let is_a_hole = scoped.is_a_written_hole(self.tree, args[1]);
+            if !is_a_hole || self.tree.leaf(args[1]).is_none() {
                 self.report("E-FORM-03", line);
             }
             return;

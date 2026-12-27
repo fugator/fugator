@@ -351,6 +351,11 @@ impl Walk<'_, '_> {
                 false => self.found("E-PORT-03", line),
             }
         }
+        if !is_sent_there {
+            for output in &mut self.out.outside.outputs {
+                output.may_come = false;
+            }
+        }
         self.out.may_act = may_act;
         self.out.effects = effects;
     }

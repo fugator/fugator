@@ -480,9 +480,14 @@ fn computed_by(
         is_unknown: false,
     };
     let timelines = &scoped.outside.timelines;
+    let has_an_own_way = tree.tops().iter().any(|&top| {
+        let of = tree.children(top).get(1).and_then(|&of| tree.leaf(of));
+        tree.head(top) == Some("instance") && of == Some("Lerp")
+    });
     let mut next = 0;
     while let Some(&form) = computed.places.get(next) {
         next += 1;
+        computed.has_a_hole |= is_open_itself(tree, form);
         let mut node = form;
         while node < scoped.ends[form] {
             let more: Vec<usize> = match &scoped.roles[node] {
@@ -501,12 +506,18 @@ fn computed_by(
                     of: Some(of),
                     ..
                 }) => named_as(timelines, *of).map(|track| track.node).collect(),
+                // It may read what a hole will hold.
                 Role::Reads(TimelineRead { of: None, .. }) => {
+                    computed.has_a_hole = true;
                     let tops = tree.tops().iter().copied();
                     tops.filter(|&top| tree.head(top) == Some("Timeline"))
                         .collect()
                 }
                 role => {
+                    // It may run a method of the program (IFACE-28).
+                    let mixes = has_an_own_way && scoped.mixes(tree, node);
+                    computed.calls |= mixes;
+                    computed.methods |= mixes;
                     computed.has_a_hole |= open.contains(&node);
                     computed.is_unknown |= form != declaration && is_unknown(role);
                     Vec::new()
@@ -521,4 +532,14 @@ fn computed_by(
         }
     }
     computed
+}
+
+/// Whether this is a track with a hole in place of its name or of one of its entries, or in one of these.
+fn is_open_itself(tree: &Tree<'_>, form: usize) -> bool {
+    let is_a_track = tree.head(form) == Some("Track");
+    let mut parts = tree.children(form).iter().filter(|_| is_a_track);
+    parts.any(|&part| {
+        let mut inside = tree.children(part).iter();
+        tree.is_blank(part) || inside.any(|&of| tree.is_blank(of))
+    })
 }

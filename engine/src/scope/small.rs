@@ -898,6 +898,13 @@ impl<'x, 'a> Small<'x, 'a> {
             _ if is_in_a_body() => return Err(GPU_WORK),
             _ => return Ok(None),
         };
+        if let Role::Bare { .. } | Role::Name(_) = &self.out.roles[delegate] {
+            // Nor is an operator that comes back to itself (INCR-18).
+            let function = self.function_named(delegate)?;
+            if self.is_recursive(function)? {
+                return Ok(None);
+            }
+        }
         self.computed_by(delegate).map(Some)
     }
 

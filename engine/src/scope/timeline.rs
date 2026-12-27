@@ -283,12 +283,12 @@ impl Walk<'_, '_> {
         if keys.is_empty() {
             return;
         }
-        let reading = self.reading_or_acting();
+        let needing = self.needing_their_place();
         let is_a_track = |role: &Role| matches!(role, Role::Reads(of) if of.by == Reader::Track);
         let on_a_track = self.out.reaching(|_, role| is_a_track(role));
         let mut found = Vec::new();
         for (key, value) in keys {
-            if self.is_bound_outside(value, &reading) {
+            if self.is_bound_to_its_place(value, &needing) {
                 found.push(key);
             }
             let mut inside = value..self.out.ends[value];
