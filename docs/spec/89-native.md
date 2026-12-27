@@ -289,7 +289,7 @@ def own_instances(interface, typ, t):
     todo, met, found = [typ], [], []
     while todo:
         typ = resolved(todo.pop())
-        own = t.facts.notes['instance-of'].get((interface, show_type(typ)))
+        own = instance_for(interface, typ, t.facts.notes['instance-of'])
         if own is not None:
             found.append(own)
         elif typ.name in t.facts.notes['derived'].get(interface, {}) and typ not in met:

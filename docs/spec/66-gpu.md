@@ -429,8 +429,8 @@ def ways_and_calls(use, facts, texels=None, worth=None):
         if texels not in (None, texel_by_texel(typ, use, facts)):
             continue
         if use.binding is not None:
-            name = show_type(resolved(typ).args[0] if shape(typ) == 'GpuValue' else typ)
-            taken = [inst for key, inst in table.items() if key == (node_at(facts, use.binding.place).items[1].text, name)]
+            own = instance_for(node_at(facts, use.binding.place).items[1].text, typ, table)
+            taken = [] if own is None else [own]
         else:
             taken = instances_at('Lerp', typ, table, fields)
         way = [m for m in forms if any(lies_in(m.path, inst.path) for inst in taken)]
