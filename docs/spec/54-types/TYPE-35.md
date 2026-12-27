@@ -378,6 +378,13 @@ Eine Zahl hat kein Feld, ob sie ein `Int` ist oder ein `Float`, und eine Sammlun
   (+ p.x 1))
 ```
 
+```fuga finding=E-TYP-11@3,E-TYP-11@4 unfinished=1
+(let [p _
+      a (reverse p)
+      b (not p.x)]
+  (+ p.x 1))
+```
+
 Was ein `prev` in seine Zelle schreibt, hat den Typ des Startwerts ([[PREV-12]]), auch wenn der ein Name des Lochs ist oder ein Feld davon. Hier schreiben beide einen `Bool`, und `+` nimmt keinen:
 
 ```fuga finding=E-TYP-09@3 unfinished=1
