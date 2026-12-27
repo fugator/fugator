@@ -167,40 +167,69 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// What nothing has shown to be a raster is one value of the CPU. In a `fn` that nobody uses it stays
-    /// either: no call says what a parameter is, and nothing more follows from it.
+    /// What nothing has shown to be a raster is one value of the CPU, first in the names in use: their uses say what they are
+    /// (TYPE-02). A parameter of a `fn` that nobody uses stays either: no call says what it is, and nothing more follows
+    /// from it. What a wrong use left open, nothing else fixes (TYPE-20).
     pub(super) fn one_value(&mut self) {
+        let spoiled = std::mem::take(&mut self.spoiled);
         if !self.types.has_texels() {
-            return;
+            let open = spoiled.iter().flat_map(|&of| self.types.open(of));
+            let open = open.collect::<Vec<u32>>().into_iter().map(Type::Var);
+            let mut open: Vec<Type> = open.collect();
+            open.retain(|&of| matches!(self.types.shape(of), Shape::Open));
+            return self.give_up(&open);
         }
-        // Of what a name that nobody uses is, the second look knows what may run.
-        let never_run = self
-            .keeps_what_is_shared
-            .then(|| self.in_unused_functions());
-        let (mut unused, mut used) = (Vec::new(), HashSet::new());
-        for binding in 0..self.own.len() {
-            let Some(own) = self.own[binding] else {
-                continue;
-            };
-            let open = self.types.open_rasters(own);
-            let form = self.scoped.bindings[binding].form();
-            let is_unused = match &never_run {
-                Some(never_run) => never_run[form],
-                None => self.is_unused(form),
-            };
-            match is_unused {
-                true => unused.extend(open),
-                false => used.extend(open),
+        let spoiled = spoiled.into_iter().flat_map(|of| self.types.open(of));
+        let spoiled: Vec<u32> = spoiled.collect();
+        let texels = spoiled.iter().map(|&v| self.types.open_texel(Type::Var(v)));
+        let texels: Vec<Option<Type>> = texels.collect();
+        let is_spoiled: HashSet<u32> = spoiled.iter().copied().collect();
+        let is_alone = self.only_unused();
+        let mut in_use = Vec::new();
+        for (binding, own) in self.own.iter().enumerate() {
+            if let (Some(own), false) = (*own, is_alone[binding]) {
+                in_use.extend(self.types.open(own));
             }
         }
-        self.shares_an_open_type |= unused.iter().any(|v| used.contains(v));
-        if self.keeps_what_is_shared {
-            unused.retain(|v| !used.contains(v));
+        in_use.retain(|v| !is_spoiled.contains(v));
+        self.are_values(&in_use);
+        let scoped = self.scoped;
+        let is_exempt = |&(_, owner): &(usize, usize)| self.wanted[owner].is_none();
+        let exempt = scoped.functions.iter().filter(|of| is_exempt(of));
+        let exempt = exempt
+            .map(|&(form, _)| form)
+            .chain(scoped.functions_of_nobody.iter().copied());
+        let exempt: HashSet<usize> = exempt.collect();
+        if !exempt.is_empty() {
+            // What stays open there takes no number from them (NUM-08).
+            let numbers: Vec<Type> = in_use.into_iter().map(Type::Var).collect();
+            self.are_ints(&numbers);
         }
-        for v in unused {
+        let mut either = Vec::new();
+        for binding in 0..self.own.len() {
+            let form = scoped.bindings[binding].form();
+            if let Some(own) = self.own[binding]
+                && self.is_unused(form)
+            {
+                let mut open = self.types.open_rasters(own);
+                open.retain(|&v| {
+                    let texel = self.types.open_texel(Type::Var(v));
+                    exempt.contains(&form) || texel.is_some_and(|of| self.types.is_open(of))
+                });
+                either.extend(open);
+            }
+        }
+        for v in either {
             self.types.bind(v, ANY);
         }
         self.run_waiting();
+        for (v, texel) in spoiled.into_iter().zip(texels) {
+            let of = Type::Var(v);
+            let one = self.types.open_texel(of).or(texel).unwrap_or(of);
+            if matches!(self.types.shape(one), Shape::Open) {
+                self.give_up(&[of]);
+            }
+        }
         let open = self.open_rasters_seen();
         self.are_values(&open);
     }

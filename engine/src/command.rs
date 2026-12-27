@@ -423,6 +423,13 @@ pub enum Told {
     /// A cue or a control of the desk that turns has moved the fader of this Control to this value (CUE-23, CUE-24,
     /// CUE-40), as the tick that is told next finds it.
     Moved { control: String, value: String },
+    /// This expression gave a cue, a control of the desk or a `Send` nothing that it could use, so what it was for did not
+    /// happen (CUE-65).
+    Dropped {
+        expression: String,
+        file: String,
+        line: u32,
+    },
     /// What a tick gives, with its number, counted from 1.
     Tick {
         number: usize,
@@ -918,6 +925,19 @@ impl Host for Stage<'_, '_, '_, '_> {
         self.tell_all(moved.collect());
     }
 
+    fn drops(&mut self, expressions: Vec<Place>) {
+        let project = self.project;
+        let dropped = expressions.into_iter().map(|of| {
+            let (file, line) = project.place(of.line);
+            Told::Dropped {
+                expression: of.word.unwrap_or_default(),
+                file: file.name.clone(),
+                line,
+            }
+        });
+        self.tell_all(dropped.collect());
+    }
+
     fn falls_back(&mut self, lamps: Vec<Falls>) {
         self.network.now().falls_back(lamps);
     }
@@ -1191,6 +1211,15 @@ impl Told {
             Told::Moved { control, value } => vec![
                 ("moved", control.as_str().into()),
                 ("to", value.as_str().into()),
+            ],
+            Told::Dropped {
+                expression,
+                file,
+                line,
+            } => vec![
+                ("dropped", expression.as_str().into()),
+                ("file", file.as_str().into()),
+                ("line", Json::Int((*line).into())),
             ],
             Told::Tick {
                 number: tick,

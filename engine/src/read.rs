@@ -15,7 +15,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 use crate::leaf::{self, Kind};
-use crate::module::Unseen;
+use crate::module::{Unseen, Why};
 use crate::sign::Calls;
 
 pub(crate) use rewrite::{Cells, is_of_a_hold, is_of_a_try};
@@ -116,7 +116,12 @@ impl<'a> Node<'a> {
 
     /// Whether the word means a name that its module does not see, and why.
     pub(crate) fn unseen(&self) -> Option<Unseen> {
-        self.unseen
+        self.unseen.filter(|of| of.why != Why::OfTheLibrary)
+    }
+
+    /// Whether the name here is one of the library, whatever else the program calls so ([`Why::OfTheLibrary`]).
+    pub(crate) fn is_of_the_library(&self) -> bool {
+        self.unseen.is_some_and(|of| of.why == Why::OfTheLibrary)
     }
 }
 
@@ -527,6 +532,14 @@ impl<'a> Tree<'a> {
         out.tops.retain(|top| kept.contains(top));
         out.values.clear();
         out
+    }
+
+    /// Each node on a line of its own, that of its number, so that a finding names the one where it is.
+    pub(crate) fn on_own_lines(mut self) -> Self {
+        for (k, node) in self.nodes.iter_mut().enumerate() {
+            node.line = u32::try_from(k).expect("a program is not that long");
+        }
+        self
     }
 
     /// The tree of these definitions with a declaration for each of these: the Control at this node, under this name and

@@ -526,7 +526,7 @@ impl Drop for Voices {
 mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
     use super::*;
 
@@ -644,6 +644,8 @@ mod tests {
     #[derive(Default)]
     struct Single {
         is_open: Arc<AtomicBool>,
+        /// How often it was opened.
+        opened: AtomicU32,
         ears: Mutex<Ears>,
     }
 
@@ -661,6 +663,7 @@ mod tests {
             if self.is_open.swap(true, Ordering::Relaxed) {
                 return Err("another program has it".to_string());
             }
+            self.opened.fetch_add(1, Ordering::Relaxed);
             *locked(&self.ears) = ears;
             Ok(Connection(Arc::clone(&self.is_open)))
         }
@@ -704,7 +707,9 @@ mod tests {
         // One that was away is opened anew, also while someone still has what he listened to.
         let (before, before_hears) = listens(3);
         before.as_ref().unwrap().goes_away();
+        let opened = single.opened.load(Ordering::Relaxed);
         let (after, after_hears) = listens(4);
+        assert_eq!(single.opened.load(Ordering::Relaxed), opened + 1);
         assert!(before.unwrap().is_away() && !after.as_ref().unwrap().is_away());
         single.plays(63);
         assert_eq!(heard(&before_hears), []);

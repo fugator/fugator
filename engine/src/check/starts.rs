@@ -45,11 +45,16 @@ impl Checker<'_, '_> {
     }
 
     fn builds_a_value(&self, node: usize) -> bool {
-        let is_named = matches!(
-            self.scoped.roles[node],
-            Role::Record { .. } | Role::Case { .. }
-        );
-        let head = self.scoped.form_at(self.tree, node);
+        let scoped = self.scoped;
+        let is_named = match scoped.roles[node] {
+            Role::Record { .. } | Role::Case { .. } => true,
+            Role::Hole { .. } => {
+                scoped.is_named_like_a_record(self.tree, node)
+                    || scoped.is_named_like_a_case(self.tree, node)
+            }
+            _ => false,
+        };
+        let head = scoped.form_at(self.tree, node);
         is_named || head.is_some_and(|head| BUILDERS.contains(&head))
     }
 

@@ -42,8 +42,7 @@ exact result, rounded once (NUM-20), so the same bits on every computer (`src/ex
 and where that leaves two `Float` open, whole numbers say which one is nearer. What `78-math` says by other
 names, such as `rotate`, `smoothstep` or `shift-hue`, stands once in `src/compute/composed.rs`, for the
 columns and for the steps of a kernel. The noise is one step for both (`src/noise.rs`). A `prev` of `pi` or
-`tau` stops for `fault of the model` (#796): nothing binds them, so no rule says which form holds the cell,
-and the checker of the model says it otherwise than its run.
+`tau` stops for `time-values`, as in the model: nothing binds them, so no rule says which form holds the cell.
 
 **State.** An `if` computes its condition and each branch that a lane takes; in the other a cell keeps
 what it holds (IF-02, PREV-03), and so it is in a `match`. A cell is found by its place in the program:
@@ -224,13 +223,14 @@ declaration `(Bindings Desk …)` and `Desk (midi-cc 7) 0.5` for one of its cont
 Before each tick of `show` the faders on their way go on, then the lines take effect in their order, and last what
 waits behind a `:then` (CUE-35, CUE-58). A Control of an enum has, beside its value, the weight of each case while
 a cue takes it from one to another; an `xfade` without `:time` straight over the Control reads them (CUE-27 to
-CUE-30). The values in cues and presets are computed outside a tick (CUE-12), each one once; at one that fails the
-engine stops with the model (NR-238). `Panic` changes nothing of
-what is computed: the tick only says that it is on (`Tick::is_dark`), and whoever shows its picture shows black, and
-every voice at an output for sound goes on without being heard (CUE-49, CUE-50). At an `Output` with a `:role`, which
-would stay bright, the engine stops (`library`). Where a `Bindings` names a control of MIDI, `play` opens every
-instrument for it (`src/midi.rs`), and what the control says becomes such a line; one that no `Bind` names says nothing
-(CUE-39).
+CUE-30). The values in cues and presets are computed outside a tick (CUE-12), each one once. Where one of them, or the
+bound that a control would turn to, has no value or one that is not finite, nothing happens at that fader (CUE-62); a
+time behind `:fade` or `:update-fade` counts as not written then (CUE-63), and a `Send` sends nothing (CUE-64). Each time
+one is asked for, the host is told which it is, with its line (`Host::drops`, CUE-65). `Panic` changes nothing of what is
+computed: the tick only says that it is on (`Tick::is_dark`), and whoever shows its picture shows black, and every voice
+at an output for sound goes on without being heard (CUE-49, CUE-50). At an `Output` with a `:role`, which would stay
+bright, the engine stops (`library`). Where a `Bindings` names a control of MIDI, `play` opens every instrument for it
+(`src/midi.rs`), and what the control says becomes such a line; one that no `Bind` names says nothing (CUE-39).
 
 **Files.** `Image`, `Images`, `Video`, `Sound` and `File` are devices whose hidden output is what stands in the
 file (`src/medium.rs`, `src/scope/file.rs`): it comes in at `show` like a message, so a recording holds it
@@ -245,9 +245,11 @@ its factor (FILE-07, FILE-20); each keeps the way that leads to its `audio`, ove
 **Timeline.** What a `Timeline` says is read from its text once (`src/timeline.rs`), its times exact and not as a
 `Float` (LINE-35). A `track` finds the Keys around its place in each lane, and only their values are computed, once for
 all lanes (LINE-11 to LINE-14); between two of them it is the `lerp` of these values, with a share that is rounded once
-(LINE-33). A Key that has no value lacks only in the lanes whose places need it (LINE-09, FAIL-02). `texture` lays the pictures of the clips over each other and `audio` gives a voice for each (LINE-17, LINE-18,
-LINE-36). A `playhead` keeps the place where it stands and whether its `:leave` was true since it is in its `Loop`
-(LINE-24), a `passed?` the place of the tick before (LINE-26). In a body on the GPU what a `track` or a `texture` of a
+(LINE-33). A Key that has no value lacks only in the lanes whose places need it (LINE-09, FAIL-02). `texture` lays the
+pictures of the clips over each other and `audio` gives a voice for each (LINE-17, LINE-18, LINE-36). A blend is new in
+each tick, so it is computed on several threads, a channel after the other for a part of the texels at a time. A
+`playhead` keeps the place where it stands and whether its `:leave` was true since it is in its `Loop` (LINE-24), a
+`passed?` the place of the tick before (LINE-26). In a body on the GPU what a `track` or a `texture` of a
 `Timeline` gives comes into the kernel from outside, where its place is the same in all texels or one of some that
 conditions choose; a place that each texel computes for itself, as in `(track t.a (seconds p.uv.x))`, has no kernel.
 
@@ -269,8 +271,9 @@ into a step that a sequence comes to only later, as that begins anew (STEP-37). 
 anew (SWAP-63), and so does a pool that goes to the CPU (SWAP-65). A `readback` takes along what it still waits for.
 Where the new version writes another size for a raster in a start value, a `prev` reads the one in the cell in that size,
 converted when it reads it (SWAP-64; `src/compute/resized.rs`). Only the raster that lay there at the swap: one that
-is computed later is another, also where it has the same texels, but one that is passed on is the same. That is what the
-model does; no rule says it in so many words (#857).
+is computed later is another, also where it has the same texels, but one that is passed on is the same (SWAP-69). Where
+a pool in a cell changes from the CPU to the GPU or back without a swap, the engine stops as the model does (NR-247;
+`src/compute/sides.rs`).
 
 **Rasters.** The engine computes the texels each from its place `p` (RASTER-09 to RASTER-11), some at a
 time, so that a large raster takes no more memory than its texels. An operator, a name of the library over
@@ -556,57 +559,35 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 - `hint for a swap` (#827): what a `Moved` or a `Keep` tells a swap (SWAP-35 to SWAP-52, SWAP-56, SWAP-67);
 - `a hold-when at a swap` (#827): a swap that puts one `hold-when` or `try` with `:hold` around another, or takes it
   away (SWAP-53);
-- `structure` (#796): a swap where a form could go to two places, by whether a literal counts there, which no rule says
-  (SWAP-27). The model stops there as well, but not where one of the literals stands behind a `:resize`: it gives what
-  stands there no type;
 - `fault of the model` (#796): the model says something else than a rule. The issue names the faults, each with the
   issue that says at which programs, and the comments in the code name each place; the largest groups are in
-  `src/compute/swap/mod.rs`, `src/session/swap.rs` and `src/module.rs`. So it is, for one, where a swap brings back
-  a port that was gone, gives a module another place in the program or another name, or takes over the cell of an operator
-  whose type variable stands for another type now (SWAP-11, #837), or for a raster, which the model takes for state of the logic (SWAP-58, SWAP-59, #848); where a
-  `readback` reads a name after a swap and its own expression before it, or the other way round, and what it read before
-  comes back, where a cell in the value of a `fill`, or a `prev` that a parameter or a name in a pattern of a `states`
-  leads to the logic, goes away without the word `confirm` (SWAP-58, SWAP-59, SWAP-63, #907), where a `prev` reads one
-  field of each texel of a raster that gets another size, or a raster that came into its cell again after a reset or
-  with an element that came back, where any list is written once such a `prev` has read one, and where of two rasters
-  one surely loses something with its new size and the text does not show whether the other one does (SWAP-64,
-  SWAP-59), and where an `every-when` goes away without that word whose value an earlier swap brought to an element or
-  a step that has gone since (SWAP-58; all #857); where it
-  hangs on a function whether the body of an `every-when` runs again after a swap, and the model loses that function, as
-  in `(id (id f))` or behind a `Some`, or counts one that nobody calls (EVERY-20, EVERY-25, #837;
-  `src/compute/swap/called.rs` follows them as the rules say, `handed.rs` as the model does); and in a program of
-  several modules where a port is called `module` or `use`. So it is where a swap without `confirm` leaves fewer calls,
-  in a `fn`, of an operator with a branch and an `(entered?)`, and where two branches of an `xfade` run together that
-  have no mean and that only a hole beside them keeps from being an error (FN-02, SWAP-34, FADE-20, #940). So it is
-  at a type variable with the name of an own type
-  (REC-13, #752); at a name of a module of the library under a `count`, and at a `merge` where a number
-  without a point stands beside a `Float` (MOD-23, NUM-08, #786); at a `hash` of a pair of which only a call says the
-  type (#727); where one call hands an operator a list without a fixed length that comes into a GPU body, and another
-  one a list from a method, as what the model says hangs on the order of the two (GPU-41, #882); and at two holes of
-  which nothing fixes the type, in a program without a name (TYPE-35, #837). It is so
-  at a method with a further type variable that stands for the type of another instance, which the model takes, too
-  (IFACE-11, #784); at a `defop` that calls itself and has a `random` or a `new-id`, or an instance to choose that is
-  another one deeper down, as the model computes each call where the outermost one stands (RAND-02, IFACE-11, #794);
-  and at a line of a script in a module that the program does not reach, where its value names something that only
-  this module sees, something that it does not see, or something of the library where the root defines that name as
-  well: the model takes what the program has by that name (#734). So it is at an output of `main` whose type hangs on
-  what `main` reads of it, where the start value of the reader does not say it: the model takes what is read there for
-  any type (PORT-34, #800). And it is so at a `cond` where what the model reads otherwise gives other findings: the
-  engine checks the program once more as the model reads it. Behind a word in a `cond` that is written wrong it reads
-  what stands in the call and not the call (FIND-09), and it compares the cases behind a hole, or behind a number that
-  does not fit, with nothing (COND-06, TYPE-34). In the condition of a later case it lets the conditions before that
-  one decide on the rate of an `(entered?)` that a `defop` reads, once it has come to a call of that `defop` in
-  another context (INCR-38). And at a swap from the `if` in each other to a `cond` it takes the body of an
-  `every-when` for one that has nothing left to see where it has seen the last entry of only one of the two, such an
-  `if` or what is around the `cond` (COND-07, ENTER-08; all #752). At last it is so at the time of a `states` that a
-  `let` in a `sequence` has bound in an earlier step (STATES-21), at a `(state-time x)` where `x` is a name of the
-  library such as `now` (STATES-22), where an aim calls a binding that has the name of a case (STATES-23), and where a
-  function lies in a state (FN-27; all #817). The same where events lie in one, of which no rule speaks, and where the
-  hint at a cue or a beat would be another one if a name in a group had its value from the state (STATES-09, RESET-05,
-  EVERY-15; #859). At a `Timeline` it is so where clips are blended or lie over each other and a channel of what comes of
-  it is not in binary16, as the model gives it in binary32 (RASTER-50, LINE-19), where a `defop` reads a track of which
-  a `Key` has a value that only a `Stored` gives a type (LINE-07), where two tracks have a hole in the place of their
-  name (HOLE-02; all #859), and where a number of a Control reads a track and is wrong (SRC-12, SRC-13, #865).
+  `src/compute/swap/mod.rs`, `src/module.rs` and `src/scope/`. So it is
+  - at a swap that gives a module another place in the program or another name, or brings back a port with another type
+    that was gone; that takes over the cell of an operator whose type variable stands for another type now (SWAP-11), or
+    of a `for-each` or an `every-when` whose value the model finds by its content where the rules do not; where the
+    model loses the function of which it hangs on whether the body of an `every-when` runs again, as behind a `Some`
+    (EVERY-20, EVERY-25; all #837; `src/compute/swap/called.rs` follows them as the rules say); where a `prev` over a
+    hole counts as state (HOLE-04, #876); and where, without `confirm`, fewer calls stand in a `fn` of an operator with
+    a branch and an `(entered?)` (FN-02, SWAP-34, #940);
+  - where two branches of an `xfade` run together that have no mean and that only a hole beside them keeps from being an
+    error (FADE-20, #940);
+  - at a type variable with the name of an own type (REC-13, #752), and at a `cond` where what the model reads otherwise
+    gives other findings: the engine checks the program once more as the model reads it. Behind a word in a `cond` that
+    is written wrong it reads what stands in the call and not the call (FIND-09), and it compares the cases behind a
+    hole, or behind a number that does not fit, with nothing (COND-06, TYPE-34). In the condition of a later case it
+    lets the conditions before that one decide on the rate of an `(entered?)` that a `defop` reads, once it has come to
+    a call of that `defop` in another context (INCR-38). And at a swap from the `if` in each other to a `cond` it takes
+    the body of an `every-when` for one that has nothing left to see where it has seen the last entry of only one of the
+    two, such an `if` or what is around the `cond` (COND-07, ENTER-08; all #752);
+  - at a method with a further type variable that stands for the type of another instance, which the model takes, too
+    (IFACE-11, #784), and at a `defop` that calls itself and has a `random` or a `new-id`, or an instance to choose that
+    is another one deeper down, as the model computes each call where the outermost one stands (RAND-02, IFACE-11, #794);
+  - at a line of a script in a module that the program does not reach, where its value names something that only this
+    module sees, something that it does not see, or something of the library where the root defines that name as well:
+    the model takes what the program has by that name (#734);
+  - where the model says otherwise what can fail, where a function with a hole goes into a GPU body, or what a number
+    beside a hole is (FAIL-37, GPU-18, GPU-20, TYPE-39, #876), and where a raster has its size from an operator that is
+    written wrong (RASTER-24, FIND-12, #1001).
 
 In the list of what is unfinished the engine stops for these reasons only at what it does not know: a program with such a
 part has no list, and one with a fault of the model at a hole says that at this hole. So it is at a hole behind the
@@ -1347,6 +1328,7 @@ With `--json` each thing that is told is one line of data, in the order it happe
 {"device", "open" | "gone" | "closed"}
 {"heard", "at", "after"}
 {"missed", "device", "reason"}
+{"dropped", "file", "line"}
 {"moved", "to"}
 {"tick", "value", "effects", "picture", "no_picture", "dark", "late"}
 {"swapped", "findings"}
@@ -1358,12 +1340,14 @@ With `--json` each thing that is told is one line of data, in the order it happe
 a second, and `after` the number of the last tick of `main` before it, 0 before the first. `device` is the
 name of one, with what it is `open` as, why it is `gone`, or that the program no longer has it, `closed`.
 `heard` is a line that came from a device or from the clock of the computer, or one that says that a picture was not there
-in time, as `took` is one that was typed, and `missed` a message that nothing was taken of. `moved` is a Control whose
+in time, as `took` is one that was typed, and `missed` a message that nothing was taken of. `dropped` is an expression
+that had no value, or one that is not finite, when a cue, a control of the desk or a `Send` asked for it, so nothing came
+of it, and where it stands (CUE-65). `moved` is a Control whose
 fader a cue has moved since the last tick, and `to` where it stands now. `dark` stands at a tick only while `Panic` is on,
 whose picture is black then. `tick` is the number of the tick of `main`, counted from 1, 60 in a second, and `late`
 stands there in milliseconds, only where the tick was late. `swapped` is the number of the first tick of a new version and `kept` the reason
 why the old one plays on; the findings beside them are those of the new one, and `where` is a place in it.
-Without `--json` the ticks are the lines that `run` prints, and what was refused, missed, swapped, kept or
+Without `--json` the ticks are the lines that `run` prints, and what was refused, missed, dropped, swapped, kept or
 late, how it is with a device, and why there is no picture, stands on standard error; what was heard does not, nor
 what a cue has moved. The
 same comes from `fugator::command::perform`, and without a clock from `fugator::play`.
@@ -1392,7 +1376,7 @@ output, and call the same things by the same names.
   on. `no_picture` stands at the ticks whose picture was asked for, and else at a raster that is none, such
   as one of `Int`.
 - A program that plays opens its devices, as `fugator play` does. `devices` says at `play` and at `look` how it
-  is with each, and `missed` which messages came that nothing was taken of.
+  is with each, and `missed` which messages came that nothing was taken of, and which expressions gave a cue nothing.
 - `plays` says whether the program goes on. Where it does not, `stops` says what the engine lacks for it,
   and `problem` what else ended it, such as a recording that cannot be written.
 - A `program` is the text itself. A `file` and the `others` are named in the folder that the command was

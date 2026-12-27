@@ -202,6 +202,10 @@ pub(crate) fn play<'v>(
             if !moved.is_empty() {
                 host.moves(moved);
             }
+            let dropped = session.show.dropped(&version);
+            if !dropped.is_empty() {
+                host.drops(dropped);
+            }
         }
         let mut ticks = ticks.into_iter();
         if ticks.try_for_each(|tick| host.gives(crate::as_written(tick))) == ControlFlow::Break(())

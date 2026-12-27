@@ -248,9 +248,8 @@ pub(crate) enum Why {
     /// It has the prefix of a module of the library, and only the library says whether that module
     /// holds it (box `library`).
     Library,
-    /// It has such a prefix and stands under a `count`. There the model says of each that the module does not hold
-    /// it, also of `core/sin`, but where something binds it (MOD-23, #786).
-    Missed,
+    /// It sees the name, and in the library: under a `count` that is no folder of the program (MOD-23).
+    OfTheLibrary,
 }
 
 /// What a name on the top level of a module names.
@@ -637,10 +636,6 @@ pub(crate) fn written_out<'a>(
         if chains.is_empty() {
             break;
         }
-        let mut stages = chains.iter().flat_map(|&chain| &tree.children(chain)[2..]);
-        if stages.any(|&stage| tree.is_misread(stage)) {
-            return Err(part::FAULT);
-        }
         tree = tree.chains_written_out(&chains);
     }
     Ok(tree)
@@ -742,9 +737,7 @@ fn read_with(
     if out.words.has_a_fault {
         out.modules.unstated = Some(part::FAULT);
     }
-    let (findings, unstated) = view.findings(&program, &out.modules, &dropped);
-    out.modules.findings = findings;
-    out.modules.unstated = out.modules.unstated.or(unstated);
+    out.modules.findings = view.findings(&program, &out.modules, &dropped);
     Ok(out)
 }
 
@@ -1298,19 +1291,6 @@ impl<'t, 'a> View<'t, 'a> {
         names.collect()
     }
 
-    /// Whether a `for-each` or a method binds the name at this leaf.
-    fn is_bound_apart(&self, node: usize) -> bool {
-        let tree = self.tree;
-        let mut around = std::iter::successors(tree.parent(node), |&of| tree.parent(of));
-        let [Some(near), far] = [around.next(), around.next()] else {
-            return false;
-        };
-        let mut of_a_method = || around.next().and_then(|of| tree.head(of)) == Some("instance");
-        tree.head(near) == Some("for-each")
-            || tree.square(near).is_some()
-                && (far.and_then(|of| tree.head(of)) == Some("for-each") || of_a_method())
-    }
-
     /// Those that a pattern binds in its branch.
     fn hiding_in(&self, branch: usize) -> Vec<&'a str> {
         let pattern = self.tree.children(branch).first();
@@ -1391,9 +1371,8 @@ impl<'t, 'a> View<'t, 'a> {
         program: &[&Module<'a>],
         modules: &Modules,
         dropped: &[usize],
-    ) -> (Vec<Finding>, Option<&'static str>) {
+    ) -> Vec<Finding> {
         let mut out = Vec::new();
-        let mut unstated = None;
         let mut at = |code: &str, node: usize| {
             out.push(Finding {
                 code: code.to_string(),
@@ -1415,27 +1394,6 @@ impl<'t, 'a> View<'t, 'a> {
                 if k > 0 || head != m.forms[0] {
                     at("E-MODUL-02", head);
                 }
-            }
-            let many = program.len() > 1;
-            // Behind the number of its module the model takes a / at the end of a name for one between
-            // two characters (MOD-20).
-            let taken_for_a_prefix = |of: &Carried<'_>| {
-                !is_prefixed(of.name) && is_prefixed(&in_program(m, of.name, of.sort, many))
-            };
-            // It leaves the words of a port called `module` or `use` as they are, as if that were the
-            // form (MOD-21), also a word with a prefix (MOD-23).
-            let taken_for_a_form = |&entry: &usize| {
-                let mut words = entry..self.tree.end(entry);
-                matches!(self.tree.head(entry), Some("module" | "use"))
-                    && (many || words.any(|k| self.tree.leaf(k).is_some_and(is_prefixed)))
-            };
-            let islands = m.forms.iter().copied();
-            let islands = islands.filter(|&form| self.tree.head(form) == Some("defisland"));
-            let mut ports = islands.flat_map(|form| entries(self.tree, self.tree.children(form)));
-            if m.carried.iter().any(taken_for_a_prefix)
-                || ports.any(|entry| taken_for_a_form(&entry))
-            {
-                unstated = Some(part::FAULT);
             }
             if let Some(head) = m.head {
                 let children = self.tree.call_of(head).unwrap_or(&[]);
@@ -1519,7 +1477,7 @@ impl<'t, 'a> View<'t, 'a> {
         }
         // MOD-25.
         dropped.iter().for_each(|&form| at("E-MODUL-03", form));
-        (out, unstated)
+        out
     }
 
     /// MOD-39, MOD-40: an option that stands twice, and a name that stands twice in its vector.
@@ -1631,10 +1589,6 @@ impl<'a> Within<'_, '_, 'a> {
                 Item::Leaf(text) => {
                     if !stays {
                         self.word(node, text, out);
-                        // What a `for-each` or a method binds of this name is to the head of a call as to the model.
-                        out.has_a_fault |= *text == DEFNATIVE
-                            && out.written.contains_key(&node)
-                            && self.view.is_bound_apart(node);
                     }
                     continue;
                 }
@@ -1676,16 +1630,14 @@ impl<'a> Within<'_, '_, 'a> {
                                 self.unique(of, true, out);
                                 kept.insert(of);
                             }
-                            if self.may_be_in_the_library(of) {
+                            if self.is_of_the_library(of) {
                                 let mark = Unseen {
-                                    why: Why::Missed,
+                                    why: Why::OfTheLibrary,
                                     prefixed: true,
                                     unique: false,
                                 };
                                 out.unseen.insert(of, mark);
                             }
-                            // The model takes a text with a `/` in it for a name with a prefix, too.
-                            out.has_a_fault |= self.view.path(of).is_none() && !self.sight.unsure;
                         }
                     }
                     if matches!(head, "match" | "xfade") {
@@ -1854,13 +1806,11 @@ impl<'a> Within<'_, '_, 'a> {
         is_seen.then_some(word)
     }
 
-    /// Whether this is a name behind the prefix of a module of the library that this module may hold.
-    fn may_be_in_the_library(&self, node: usize) -> bool {
-        self.view.path(node).is_some_and(|word| {
-            let prefix = word.split_once('/').map(|(prefix, _)| prefix);
-            prefix.is_some_and(|prefix| self.sight.library.contains_key(prefix))
-                && matches!(self.meaning(word).1, None | Some(Why::Library))
-        })
+    /// Whether this is a name behind the prefix of a module of the library, which holds it.
+    fn is_of_the_library(&self, node: usize) -> bool {
+        let prefix = self.prefixed(node).map(|(prefix, _)| prefix);
+        prefix.is_some_and(|prefix| self.sight.library.contains_key(prefix))
+            && (self.view.path(node)).is_some_and(|word| self.meaning(word).1.is_none())
     }
 
     /// The prefix of the word at this node, and what stands behind it.
