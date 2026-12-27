@@ -132,10 +132,12 @@ pub(super) struct Loose {
     pub(super) is_large: bool,
 }
 
-/// The names that the definitions of types and of interfaces give, also those that are not written as they must be.
+/// The names that the definitions of types and of interfaces give on the top level, also those that are not written as they
+/// must be.
 fn defined<'a>(tree: &Tree<'a>) -> HashSet<&'a str> {
     let mut names = HashSet::new();
-    for node in 0..tree.nodes().len() {
+    let on_top = (0..tree.nodes().len()).filter(|&node| tree.parent(node).is_none());
+    for node in on_top {
         let (from, to) = match tree.head(node) {
             Some("defrecord") => (1, 2),
             Some("defenum") => (2, usize::MAX),

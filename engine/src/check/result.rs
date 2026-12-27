@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::types::{BOOL, FLOAT, INT, Name, Type, Types};
-use super::{Checked, Checker, Compared, Fault, SIGNATURES, Typed, sources};
+use super::{Checked, Checker, Compared, SIGNATURES, Typed, sources};
 use crate::Finding;
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
@@ -21,9 +21,7 @@ use crate::module::Modules;
 use crate::part::FAULT;
 use crate::port::Owner;
 use crate::read::Tree;
-use crate::scope::{
-    Declared, Dimensions, Reader, Role, Scoped, Stays, TimelineRead, resolve_with, stays,
-};
+use crate::scope::{Declared, Dimensions, Role, Scoped, Stays, resolve_with, stays};
 
 /// How many expressions the checker looks at to see where one compared value is made.
 const FOLLOWED: usize = 1000;
@@ -61,12 +59,9 @@ fn first(tree: &Tree<'_>, scoped: &Scoped) -> First {
     let counts = checker.what_counts();
     let outputs = checker.types_of_outputs();
     let in_a_tick = checker.types_in_a_tick();
-    let mut felt = checker.felt.clone();
+    let felt = checker.felt.clone();
     let open = checker.open_outputs.clone();
     let mut checked = checker.checked(&in_a_tick);
-    if in_bodies(scoped) {
-        felt.insert(Fault::Blind);
-    }
     for fault in felt {
         let with_it = Checker {
             fault: Some(fault),
@@ -217,29 +212,6 @@ pub(crate) fn takes_from_main(
     };
     let (_, with_it) = look(Some(Rc::new(known)));
     first.takes_what_is_sent(output, message) && !with_it.say_more_than(&before)
-}
-
-/// Whether an operator reads or saves a `Stored`, or reads a track with a Key that does.
-fn in_bodies(scoped: &Scoped) -> bool {
-    let is_stored =
-        |id: usize| matches!(scoped.roles[id], Role::Content { .. } | Role::Save { .. });
-    let within = |id: usize| {
-        let mut defops = scoped.defops.iter();
-        defops.any(|defop| defop.node <= id && id < scoped.ends[defop.node])
-    };
-    let mut nodes = 0..scoped.roles.len();
-    nodes.any(|id| match &scoped.roles[id] {
-        Role::Reads(TimelineRead {
-            by: Reader::Track,
-            of: Some((timeline, track)),
-            ..
-        }) => {
-            let track = &scoped.outside.timelines[*timeline].tracks[*track];
-            let mut keys = track.keys.iter().map(|key| key.value);
-            keys.any(|value| (value..scoped.ends[value]).any(is_stored)) && within(id)
-        }
-        _ => is_stored(id) && within(id),
-    })
 }
 
 /// Stops where a fault of the model makes a difference: this one has it, and the other counts are without it.

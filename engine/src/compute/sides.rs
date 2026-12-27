@@ -10,12 +10,12 @@ use crate::collection::CHANGES_SIDES;
 use crate::column::{Column, Data};
 use crate::scope::{Role, Target};
 
-/// A `prev` whose cell held nothing yet, in these lanes: its cell, the use of the name it looks back at, and where its
-/// start value stands.
+/// A `prev` whose cell held nothing yet, in these lanes: its cell, the use of the name it looks back at, and its start
+/// value.
 pub(super) struct Begun {
     cell: (Key, Option<Lanes>),
     used: Option<usize>,
-    start: Key,
+    start: Column,
     lanes: Vec<bool>,
 }
 
@@ -90,13 +90,11 @@ impl Walk<'_, '_, '_> {
         start: usize,
         lanes: impl Iterator<Item = bool>,
     ) {
-        let start = (at.0, start);
-        if !self
-            .column(start)
-            .is_some_and(|of| has_place_for_a_pool(&of.data))
-        {
+        let start = self.column((at.0, start));
+        let Some(start) = start.filter(|of| has_place_for_a_pool(&of.data)) else {
             return;
-        }
+        };
+        let start = Column::clone(start);
         let (cell, used) = match target {
             Target::Name(used) => (self.cell_of_name(at.0, used), Some(used)),
             Target::Expression(_) | Target::Unsaid(_) => ((at, None), None),
@@ -125,7 +123,6 @@ impl Walk<'_, '_, '_> {
         }
         for begun in &self.begun {
             let (place, lanes) = &begun.cell;
-            let start = self.computed(begun.start);
             for (_, new) in self.written.iter().filter(|(of, _)| of == place) {
                 let new = match lanes {
                     None => Column::clone(new),
@@ -137,7 +134,9 @@ impl Walk<'_, '_, '_> {
                 };
                 let is_there = |lane: usize| begun.lanes[lane] && new.active[lane];
                 let mut lanes = (0..begun.lanes.len()).filter(|&lane| is_there(lane));
-                if lanes.any(|lane| is_on_the_other_side((&start.data, lane), (&new.data, lane))) {
+                if lanes
+                    .any(|lane| is_on_the_other_side((&begun.start.data, lane), (&new.data, lane)))
+                {
                     return Err(CHANGES_SIDES);
                 }
             }

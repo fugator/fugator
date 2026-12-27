@@ -529,6 +529,14 @@ impl<'a> Tree<'a> {
         out
     }
 
+    /// Each node on a line of its own, that of its number, so that a finding names the one where it is.
+    pub(crate) fn on_own_lines(mut self) -> Self {
+        for (k, node) in self.nodes.iter_mut().enumerate() {
+            node.line = u32::try_from(k).expect("a program is not that long");
+        }
+        self
+    }
+
     fn entries(&self, node: usize, of: Bracket) -> Option<&[usize]> {
         match &self.nodes[node].item {
             Item::Seq { bracket, children } if *bracket == of => Some(children),

@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use super::timeline::OnTop;
 use super::types::{ANY, FLOAT, INT, Left, Name, Type, Types, UNIT};
 use super::waiting::Later;
-use super::{Checker, Fault, MISFIT, SIGNATURES};
+use super::{Checker, MISFIT, SIGNATURES};
 use crate::device::{self, Shows};
 use crate::effect::Goal;
 use crate::port::{Entry, How, Output, Owner, Read};
@@ -567,15 +567,19 @@ impl Checker<'_, '_> {
         UNIT
     }
 
-    /// `(stored x)` has the type of the `Stored`.
+    /// `(stored x)` has the type of the `Stored`: any where two have its name, for nothing says which is meant (TYPE-36).
     pub(super) fn of_a_stored(&mut self, of: Option<usize>) -> Type {
         let Some(of) = of else {
             return ANY;
         };
+        let all = &self.scoped.outside.stored.all;
+        let named = all.iter().filter(|other| other.name == all[of].name);
+        if named.count() > 1 {
+            return ANY;
+        }
         match self.stored.get(of) {
             Some(&known) => known,
             // In the body of an operator, which comes before the declarations.
-            None if self.fault == Some(Fault::Blind) => ANY,
             None => self.type_of_a_stored(of),
         }
     }

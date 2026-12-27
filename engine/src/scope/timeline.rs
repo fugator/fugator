@@ -249,15 +249,16 @@ impl Walk<'_, '_> {
             || of.is_some() && self.read_by(by, &format!("{name}._")).is_some()
     }
 
-    /// Whether a form reads such a track: `track` one of Keys, `texture` one of pictures and `audio` one of sounds.
+    /// Whether a form reads such a track: `track` one of Keys, `texture` one of pictures and `audio` one of sounds. One that
+    /// holds both is not written as it must be, and that is its only finding (LINE-05, LINE-28).
     fn can_read(&self, by: Reader, track: &Track) -> bool {
         let gives: &[&str] = match by {
             Reader::Texture => &["Image", "Video"],
             Reader::Audio => &["Video", "Sound"],
-            _ => return !track.has_a_clip,
+            _ => return track.has_a_key || !track.has_a_clip,
         };
         let sources = &self.out.outside.sources;
-        !track.has_a_key
+        (track.has_a_clip || !track.has_a_key)
             && track.clips.iter().all(|clip| {
                 let device = self.name(clip.source).and_then(|name| sources.device(name));
                 let kind = device.map(|of| of.kind.name);

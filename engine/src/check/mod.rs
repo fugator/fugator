@@ -343,9 +343,6 @@ struct Unmet {
 /// A fault of the checker of the model. Where one makes a difference, the engine stops ([`FAULT`]).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Fault {
-    /// It types the bodies of the operators before it knows the types of the `Stored`: what they read or save there has
-    /// none for it, and it finds nothing where such a value stands wrong.
-    Blind,
     /// Where no name of the program meets its uses, it tries what may stand in a hole before anything that waits for a
     /// type gets one: so a name anywhere else changes what it finds beside the hole.
     TriesFirst,
