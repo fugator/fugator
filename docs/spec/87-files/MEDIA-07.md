@@ -49,6 +49,17 @@ An einer Spur zählt das `:size` der Quelle nicht ([[LINE-31]]):
 (size-of (texture stueck.v (seconds 1.0)))
 ```
 
+Was weder eine Spur noch ein Bild ist, hat schon seinen eigenen Fehler ([[LINE-28]], [[FILE-76]]):
+
+```fuga finding=E-TIMELINE-02@1
+(size-of (texture stueck.v (seconds 1.0)))
+```
+
+```fuga finding=E-DATEI-03@2
+(Sound gong :file "gong.wav")
+(size-of (texture gong))
+```
+
 Wie bei [[RASTER-17]] misst die Regel ein `defop` an der Island, die es aufruft, und der Befund steht im `defop`; eines, das niemand aufruft, misst sie nicht ([[RASTER-64]]):
 
 ```fuga finding=E-GROESSE-02@2
@@ -77,7 +88,7 @@ def without_size(facts):
     """The forms that read a picture of a source without :size (FILE-26); where a hole stands behind :size it may still get one (FIND-17)."""
     for node in (n for tree in facts.top for n in nodes_in(tree) if built_in(n, facts) == 'texture' and reads_a_source(n, facts)):
         name, kind = source_and_kind(node, facts)
-        if all(option(read_parts(d, 1)[1], ':size') is None for d in declared(facts, kind) if given_name(d) == name):
+        if kind in GIVES['texture'] and all(option(read_parts(d, 1)[1], ':size') is None for d in declared(facts, kind) if given_name(d) == name):
             yield node
 
 

@@ -353,7 +353,7 @@ def behind_option(word, node, got, t):
         t.known(got, check)
 ```
 
-```fuga finding=E-TYP-09@2
+```fuga finding=E-TYP-09@2 size=1x1
 (Video film :file "wal.mp4")
 (texture film 2.0)
 ```
@@ -389,12 +389,12 @@ def behind_option(word, node, got, t):
 (count bilder 1)
 ```
 
-```fuga finding=E-TYP-09@2
+```fuga finding=E-TYP-09@2 size=1x1
 (Images bilder :folder "fotos/" :watch true)
 (texture bilder 2.0)
 ```
 
-```fuga finding=E-TYP-09@2
+```fuga finding=E-TYP-09@2 size=1x1
 (Video film :file "wal.mp4")
 (texture film :else 0.5)
 ```
@@ -559,7 +559,7 @@ def pictures(text, ticks, size=(1, 1)):
 
 Der Text zeigt, dass `(texture …)` ein Raster mit zwei Dimensionen ist ([[66-gpu]]):
 
-```fuga finding=E-GROESSE-01@2
+```fuga finding=E-GROESSE-01@2 size=1x1
 (Image logo :file "logo.png")
 (+ (texture logo) (generate (vox 2 2 2) (fn [p] 1.0)))
 ```

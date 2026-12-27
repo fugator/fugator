@@ -209,7 +209,7 @@ def named_in(node):
 def tracks_named(node, facts):
     """The Track a form reads, where named_part says that there is one (LINE-28); more only where a name stands twice."""
     name, part = named_in(node)
-    return [track for tree in facts.notes['timelines'] if text_of(tree.items[1]) == name
+    return [track for tree in facts.notes.get('timelines', []) if text_of(tree.items[1]) == name
             for track in named_parts(tree, 'Track') if text_of(track.items[1]) == part]
 
 
