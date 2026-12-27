@@ -218,6 +218,31 @@ _
   z)
 ```
 
+Ob der Wert, den ein GPU-Körper einer Funktion gibt, für sie auf der GPU liegt oder auf der CPU, lässt das Loch offen ([[GPU-79]]). Ein Raster ist er auf keiner von beiden, eine Sammlung auch nicht, und eine Zahl hat auf keiner ein Feld:
+
+```fuga finding=E-TYP-09@2 unfinished=1 size=2x1
+(let [z (fn [q] (sample q (vec2 0.5 0.5))) w _]
+  (generate (rel 1.0) (fn [p] (z p.uv))))
+```
+
+```fuga finding=E-TYP-07@2 unfinished=1 size=2x1
+(let [z (fn [q] (mean q :else 0.0)) w _]
+  (generate (rel 1.0) (fn [p] (z p.uv.x))))
+```
+
+```fuga finding=E-TYP-11@1 unfinished=1 size=2x1
+(let [z (fn [q] q.x) w _]
+  (generate (rel 1.0) (fn [p] (z p.uv.x))))
+```
+
+Dass `str` keinen Wert der GPU nimmt, steht hier nicht da, denn auf der CPU nimmt es ihn; ein Text kommt so oder so in keinen GPU-Körper ([[GPU-41]]):
+
+```fuga finding=E-GPU-04@3,E-TYP-07@3 unfinished=2 size=2x1
+(let [z (fn [q] (let [a (mean q :else 0.0) b (str q)] 1.0))
+      w _]
+  (generate (rel 1.0) (fn [p] (z p.uv.x))))
+```
+
 Was im selben GPU-Körper steht, ruft `summe` nicht, denn dort gibt es kein `generate`:
 
 ```fuga finding=E-GPU-04@2 unfinished=2 size=2x1

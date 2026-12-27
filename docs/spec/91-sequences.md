@@ -324,8 +324,8 @@ def still_in(node, run):
 def go(step, ago, env, run):
     """One step, or what a form asks: the sequence comes to it, `ago` before the tick, or stands in it (`ago` None)."""
     what, sequence = run.types.get(('role', written(step.path)), (None, None))
-    if ago is None and (step.path, BEFORE) in run.cells:  # it comes to it again
-        ago = 0
+    if ago is None and ((step.path, BEFORE) in run.cells or what in ('unknown', None) and (step.path, ENDED) not in run.cells):
+        ago = 0                                           # it comes to it again; an action with a hole in it waits as a whole (STEP-31)
     if ago is not None:
         run = begun(step.path, run)
     if ago is None and (step.path, ENDED) in run.cells:   # what comes behind it begins with this tick (STEP-50)

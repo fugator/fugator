@@ -947,7 +947,7 @@ Ein Name, der vor seiner Bindung steht, auf einem Kreis liegt oder zweimal gebun
       b (if a 1 2)] a)
 ```
 
-Ein Körper ist eine Folge von Ausdrücken, und jeder vor dem letzten hat den Typ `Unit` ([[LET-12]]). Am Ende treffen sich die Gebräuche jedes Namens mit seinem eigenen Typ ([[TYPE-02]]); passt einer nicht, steht der Befund an seiner Stelle, und passt er nur zum Ausdruck des Namens, nicht zu einem Gebrauch, der im Text davor steht, ist es `E-TYP-10` ([[TYPE-03]], [[TYPE-22]], [[FN-10]]). Ein Gebrauch, der auf etwas trifft, das nur die Bibliothek kennt, legt dabei nichts fest, und was am Ende noch an einem Loch hängt, bleibt offen, denn ein Ausdruck dort legt es fest ([[TYPE-35]]). Weiß der Prüfer von einem solchen Wert aus einem GPU-Körper schon, welchen Typ sein Texel hat, und nur nicht, auf welcher Seite er liegt, bekommt jeder Ausdruck daneben, der auf beiden Seiten denselben Typ hätte, diesen Typ: ein Literal, ein Feld und auch der Typ, nach dem ein Aufruf seine Instanz oder einen Operator des Programms nimmt (`on_both_sides`, [[TYPE-06]]). Ein Zahlliteral, dessen Typ dann noch offen ist, ist ein `Int` ([[NUM-08]]); was danach noch offen ist, ist `E-TYP-01` ([[TYPE-13]]), einmal je Typ, der offen bleibt ([[TYPE-29]]).
+Ein Körper ist eine Folge von Ausdrücken, und jeder vor dem letzten hat den Typ `Unit` ([[LET-12]]). Am Ende treffen sich die Gebräuche jedes Namens mit seinem eigenen Typ ([[TYPE-02]]); passt einer nicht, steht der Befund an seiner Stelle, und passt er nur zum Ausdruck des Namens, nicht zu einem Gebrauch, der im Text davor steht, ist es `E-TYP-10` ([[TYPE-03]], [[TYPE-22]], [[FN-10]]). Ein Gebrauch, der auf etwas trifft, das nur die Bibliothek kennt, legt dabei nichts fest, und was am Ende noch an einem Loch hängt, bleibt offen, denn ein Ausdruck dort legt es fest ([[TYPE-35]]). Weiß der Prüfer von einem solchen Wert aus einem GPU-Körper schon, welchen Typ sein Texel hat, und nur nicht, auf welcher Seite er liegt, bekommt jeder Ausdruck daneben, der auf beiden Seiten denselben Typ hätte, diesen Typ: ein Literal, ein Feld und auch der Typ, nach dem ein Aufruf seine Instanz oder einen Operator des Programms nimmt (`on_both_sides`, [[TYPE-06]]); was auf beiden falsch ist, meldet er ([[FIND-18]]). Ein Zahlliteral, dessen Typ dann noch offen ist, ist ein `Int` ([[NUM-08]]); was danach noch offen ist, ist `E-TYP-01` ([[TYPE-13]]), einmal je Typ, der offen bleibt ([[TYPE-29]]).
 
 ```python
 def body_type(body, t):
@@ -1295,16 +1295,18 @@ def floats_there(types, t):
 def on_both_sides(types, t):
     """What the checker does not know there may say of these values on which side they lie, but not what type their texel
     has, where a use in a GPU body has said it (on_either_side). A type that is the same on both sides, such as that of a
-    number beside them or of a field, does not hang on it."""
-    either, start, found = [v for typ in types for v in open_vars(typ) if v.near], len(t.trail), []
+    number beside them or of a field, does not hang on it. What is wrong on both is wrong whatever stands there (FIND-18),
+    also where each side reports it at another place: the findings of the one with fewer, as in whatever_there."""
+    either, start, found, wrong = [v for typ in types for v in open_vars(typ) if v.near], len(t.trail), [], []
     every = list(dict.fromkeys(v for typ in t.types.values() for v in open_vars(typ)))
     if not either:
         return
     for side in (lambda texel: texel, lambda texel: Con('GpuValue', (texel,))):
         for v in either:
             unify(v, side(v.texel), t.trail)
-        findings_now(t, lambda: found.append([copied(v, {}) for v in every]))
+        wrong.append(findings_now(t, lambda: found.append([copied(v, {}) for v in every])))
         undo(t.trail, start)
+    t.found.update({at: f for at, (f, _) in min(wrong, key=len).items()})
     for v, here, there in zip(every, *found):
         if here == there and '?' not in show_type(here):
             unify(v, here, t.trail)
