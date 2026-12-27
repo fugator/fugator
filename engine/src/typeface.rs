@@ -86,6 +86,34 @@ pub enum Part {
     Cubic([[f32; 2]; 3]),
 }
 
+impl Part {
+    pub(crate) fn end(&self) -> [f32; 2] {
+        match *self {
+            Part::Line(end) | Part::Quadratic([.., end]) | Part::Cubic([.., end]) => end,
+        }
+    }
+
+    /// Between its points and its begin lies all of it.
+    fn points(&self) -> &[[f32; 2]] {
+        match self {
+            Part::Line(end) => std::slice::from_ref(end),
+            Part::Quadratic(points) => points,
+            Part::Cubic(points) => points,
+        }
+    }
+}
+
+impl Outline {
+    /// The points between which it lies.
+    pub(crate) fn points(&self) -> impl Iterator<Item = [f32; 2]> {
+        let contours = self.contours.iter();
+        contours.flat_map(|of| {
+            let parts = of.parts.iter().flat_map(Part::points);
+            [&of.begin].into_iter().chain(parts).copied()
+        })
+    }
+}
+
 /// The font of a text or of a part of it. It is the same as another one that was read from the same.
 #[derive(Clone, Debug)]
 pub struct Face(pub Arc<dyn Typeface>);

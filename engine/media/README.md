@@ -89,8 +89,8 @@ the one before it stands or it is silent there, and `play` says that once.
 A text without a `Font` stands in Inter 4.001 in its regular weight (LETTER-02), which has the letters of Latin, Greek and
 Cyrillic, but none of Hebrew, Arabic, or of the scripts of India and East Asia, and no emoji. A sign that neither the font
 of a text nor Inter has is an empty box (LETTER-04): Inter's own picture for that is a sheet full of small signs, and
-`font/make.py` puts the box in its place. That a box stands there, no one says; `play` says it only of a font that cannot
-be read.
+`font/make.py` puts the box in its place. White space that neither has, such as U+2028, is as wide as a
+space, and one sees nothing there. That a box stands there, no one says; `play` says it only of a font that cannot be read.
 
 ![A text in Inter, and one of `hud` in the corner](font/sample.png)
 

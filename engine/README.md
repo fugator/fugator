@@ -303,10 +303,17 @@ where its bits are (STATE-06). How wide a sign is, how it joins those beside it 
 (LETTER-19, LETTER-24). The engine asks it through `Typeface` (`src/typeface.rs`), and what reads one out of a file
 stands in [media/](media/README.md) with [ADR-0179](../docs/decisions/ADR-0179.md): the font of a `Font`, and Inter, which
 holds where a text names none, where its file is no font or not there yet, and for each sign that it does not have
-(LETTER-02 to LETTER-05). The command `fugator` of this folder has neither and sets every text with the font of the
-model, whose signs are filled boxes. The curves of a picture are drawn as lines, none farther from its curve than a
-sixteenth of a texel. A line that ends where it would be wider than `:width` is set again as far as it goes, as its last
+(LETTER-02 to LETTER-05); a font that was read stays when what comes later cannot be read, as every content does
+(FILE-43). The command `fugator` of this folder has neither and sets every text with the font of the model, whose signs
+are filled boxes. A line that ends where it would be wider than `:width` is set again as far as it goes, as its last
 signs may join otherwise than with those behind them.
+
+The curves of a picture are drawn as lines (`src/draw/flat.rs`), as many as it takes for how large one sees that sign:
+what is drawn lies beside the contours of the font by an eighth of a texel at most, half of the way between two probes,
+as long as no curve of it is some hundred thousand texels long. A sign that lies wholly beside what one sees has no
+corners, so that a long text may pass right by the camera. Where the corners of a drawing would take more than half of
+the elements that the tick may still have, as in a font with thousands of them in each sign, they lie twice as far beside
+the contours, and so on up to two texels; only then the tick stops at the limit below.
 
 **Animations.** `anim`, `anim-at` and `fit-anim` (`81-animation`) are curves over the time: a key is mixed from
 four like a vertex, and only how far a time lies between two keys comes from the whole numbers of the times,
@@ -657,7 +664,7 @@ A short program can ask for more than any computer does, so there are limits (AD
 | Reason | Where |
 | --- | --- |
 | `more instances than the engine counts` | more than 4096 instances of calls in a tick, or 4 194 304 places in their columns |
-| `more elements than the engine counts` | the lists and pools of a tick get more than 16 777 216 elements together, or the value of `main` holds as many once it is written out, texts counted by their bytes; what `str`, `format`, `split` and the others that make a text read counts as well, an `Int` as 12 bytes and a `Float` as 49, and so do the texts that an `Id` or an event holds |
+| `more elements than the engine counts` | the lists and pools of a tick, and what a drawing holds on the way, such as the corners of the letters that one sees, get more than 16 777 216 elements together, or the value of `main` holds as many once it is written out, texts counted by their bytes; what `str`, `format`, `split` and the others that make a text read counts as well, an `Int` as 12 bytes and a `Float` as 49, and so do the texts that an `Id` or an event holds |
 | `larger values than the engine counts` | a value made of more than 65 536 plain ones, or with values in one another more than 512 deep; a tick that makes or compares values of more than 4 194 304 parts together |
 | `more steps than the engine counts` | more than 4 294 967 296 steps in a tick |
 | `larger sizes than the engine counts` | a size of reference with a side beyond 2^24, times a `Float`, a raster of more than 33 554 432 texels, or rasters of more than 134 217 728 in a tick, where one with more than the four numbers of a colour counts for as many as they fill |

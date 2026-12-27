@@ -20,6 +20,8 @@ struct Made {
     lacks: &'static str,
     /// How much nearer to an `a` a `v` stands, in tenths of the size.
     nearer: i32,
+    /// Whether several `-` and a `>` behind them are one arrow, two sizes longer than all of them.
+    has_arrows: bool,
     /// What one sees of each sign.
     looks: fn() -> Outline,
 }
@@ -29,6 +31,7 @@ fn made(number: u64) -> Made {
         number,
         lacks: "",
         nearer: 0,
+        has_arrows: false,
         looks: || a_box(10.0),
     }
 }
@@ -89,6 +92,19 @@ impl Typeface for Made {
                 }
             })
             .collect();
+        if self.has_arrows {
+            let arrows = run.signs.split_inclusive(|sign| *sign != "-");
+            let mut end = 0;
+            for arrow in arrows {
+                let begin = end;
+                end += arrow.len();
+                if arrow.len() > 1 && arrow.ends_with(&[">"]) {
+                    joined[begin].picture = '>'.into();
+                    joined[begin].advance = 20 + 10 * arrow.len() as i32;
+                    joined.retain(|of| !(begin + 1..end).contains(&of.sign));
+                }
+            }
+        }
         if run.is_from_the_right {
             joined.reverse();
         }
@@ -259,6 +275,26 @@ fn a_line_ends_by_how_its_signs_join() {
     assert!(counts.is_sorted_by(|a, b| a > b), "{counts:?}");
 }
 
+/// LETTER-12, LETTER-13: signs that share a picture may stand apart at the end of a line, where that alone is too wide.
+#[test]
+fn a_line_ends_within_an_arrow() {
+    let font = face(Made {
+        has_arrows: true,
+        ..made(1)
+    });
+    let ends = |text: &str, width: &str| {
+        let text = format!("\"{text}\" :size 0.1 :width {width}");
+        lines(&layout(&text, Some(&font)))
+    };
+    // The arrow takes 0.6, and three `-` 0.3.
+    assert_eq!(ends("--->", "0.62"), [1]);
+    assert_eq!(ends("---> c", "0.62"), [1, 1]);
+    assert_eq!(ends("ab---> c", "0.62")[0], 5);
+    assert_eq!(ends("ab---> c", "0.42")[0], 4);
+    assert_eq!(ends("ab---> c", "0.22")[0], 2);
+    assert_eq!(ends("---> c", "0.22")[0], 2);
+}
+
 /// LETTER-25.
 #[test]
 fn signs_from_the_right_stand_from_the_right() {
@@ -339,4 +375,86 @@ fn a_curve_is_drawn_as_fine_as_one_sees_it() {
             assert!(differ.sum::<f32>() <= along / 16.0, "{size}");
         }
     }
+}
+
+/// Whether a program that draws a text runs, and what it draws.
+fn runs(text: &str, font: &Face) -> Result<Vec<f32>, String> {
+    let program = Program {
+        text,
+        size: Size::Of(64, 36),
+    };
+    let mut seen = Vec::new();
+    let outcome = run_each(
+        &program,
+        &Faces::from(Some(font.clone())),
+        &Recording::ticks(1),
+        None,
+        &mut |tick| {
+            if let Some(Value::Raster {
+                texels: Texels::Vector(parts),
+                ..
+            }) = tick.value
+                && let Texels::Float(red) = &parts[0]
+            {
+                seen.clone_from(red);
+            }
+            ControlFlow::Continue(())
+        },
+    );
+    match outcome {
+        Outcome::Values { .. } => Ok(seen),
+        other => Err(format!("{other:?}")),
+    }
+}
+
+/// LETTER-34 to LETTER-36: a long text costs what one sees of it, also where some of it lies right before the camera.
+#[test]
+fn a_long_text_passes_the_camera() {
+    let font = face(Made {
+        looks: || a_circle(true),
+        ..made(1)
+    });
+    let line = "o".repeat(400);
+    let picture = |text: &str| {
+        // Its line goes from far in front of the camera to far behind it, a little to the left.
+        let text = format!(
+            "(draw-text (layout \"{text}\" :size 0.5)
+               :camera (camera :eye (vec3 0.0 0.0 0.0) :target (vec3 0.0 0.0 -1.0) :up (vec3 0.0 1.0 0.0) :fov 60.0)
+               :pose (pose :pos (vec3 -0.3 0.0 0.0) :rot (turn (vec3 0.0 1.0 0.0) (* 0.5 pi))))"
+        );
+        runs(&text, &font).unwrap()
+    };
+    let seen = picture(&line);
+    assert!(seen.iter().any(|&light| light > 0.0));
+    assert!(seen.contains(&0.0));
+    // What stands behind the camera changes nothing.
+    let half = "o".repeat(200);
+    let blank = "\u{A0}".repeat(200);
+    let halves = [half.clone() + &blank, blank + &half];
+    let halves = halves.map(|text| picture(&text));
+    assert!(halves.contains(&seen));
+}
+
+/// A picture with very many corners: small teeth all around it.
+fn rough() -> Outline {
+    let corner = |k: usize| {
+        let angle = k as f64 * std::f64::consts::TAU / 20_000.0;
+        let far = 4.0 - (k % 2) as f64 * 0.05;
+        [5.0 + far * angle.cos(), 3.0 + far * angle.sin()].map(|of| of as f32)
+    };
+    around(&(0..20_000).map(corner).collect::<Vec<_>>())
+}
+
+/// LETTER-36: a text in a font whose pictures have more corners than there is room for is drawn with fewer.
+#[test]
+fn a_font_with_very_many_corners_ends_no_show() {
+    let fonts: [fn() -> Outline; 2] = [rough, || a_circle(true)];
+    let [rough, smooth] = fonts.map(|looks| {
+        let font = face(Made { looks, ..made(1) });
+        let text = format!("(text \"{}\" :size 0.1)", "o".repeat(300));
+        runs(&text, &font).unwrap()
+    });
+    assert!(smooth.iter().any(|&light| light > 0.0));
+    let differ = rough.iter().zip(&smooth).map(|(a, b)| (a - b).abs());
+    assert!(differ.fold(0.0, f32::max) < 0.2);
 }

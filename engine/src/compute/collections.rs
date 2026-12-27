@@ -243,18 +243,28 @@ impl Walk<'_, '_, '_> {
         }
     }
 
+    /// How many elements this tick may still have.
+    pub(super) fn elements_left(&self) -> usize {
+        MOST_ELEMENTS.saturating_sub(self.elements)
+    }
+
     /// Compares values ([`Data::same`]) with as many steps as this tick may still make.
     pub(super) fn compare<T>(
         &mut self,
         compare: impl FnOnce(&mut usize) -> T,
     ) -> Result<T, &'static str> {
         // With one step more than there is, it stops.
-        let most = MOST_STEPS.saturating_sub(self.steps) + 1;
-        let most = usize::try_from(most).unwrap_or(usize::MAX);
+        let most = self.steps_left().saturating_add(1);
         let mut left = most;
         let compared = compare(&mut left);
         self.more_steps(most - left)?;
         Ok(compared)
+    }
+
+    /// How many steps this tick may still make.
+    pub(super) fn steps_left(&self) -> usize {
+        let left = MOST_STEPS.saturating_sub(self.steps);
+        usize::try_from(left).unwrap_or(usize::MAX)
     }
 
     pub(super) fn more_steps(&mut self, more: usize) -> Result<(), &'static str> {
