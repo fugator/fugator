@@ -1,7 +1,7 @@
 //! The program that performs, on a thread of its own: it keeps its time however long the window takes for a frame, and
 //! the window always shows the last tick that is ready.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,12 +12,13 @@ use std::time::{Duration, Instant};
 
 use fugator::Size;
 use fugator::command::{
-    Changed, Opened, Opens, Performance, Shown, Told, computes, in_short, perform,
+    Changed, Opened, Opens, Performance, Shown, Told, computes, in_short, perform_and_look,
 };
 use fugator::files::{Record, Watched};
 use fugator::keys::{Keyboard, Stroke};
 use fugator::media::Media;
 use fugator::picture::Picture;
+use fugator::play::Seen;
 use fugator::project::Project;
 
 use crate::report;
@@ -58,6 +59,13 @@ pub enum News {
     Ended(Option<String>),
 }
 
+impl News {
+    /// Whether another program performs from now on, or another version of it.
+    pub fn is_another_version(&self) -> bool {
+        matches!(self, News::Begins(_) | News::Told(Told::Swapped { .. }))
+    }
+}
+
 /// The last tick that is ready.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Latest {
@@ -68,6 +76,10 @@ pub struct Latest {
     pub picture: Option<Picture>,
     /// How many ticks have been late.
     pub late: usize,
+    /// What there is to see behind it, and of which version of a program: that of so many as were told to begin or to
+    /// take the place of another one.
+    pub seen: Arc<Seen>,
+    pub version: usize,
 }
 
 /// The performance, as the window has it.
@@ -115,6 +127,7 @@ impl Performer {
             begins_anew: Arc::clone(&begins_anew),
             is_over: Arc::clone(&is_over),
             wake: Box::new(wake),
+            versions: Cell::new(0),
         };
         let thread = std::thread::spawn(move || stage.performs(project, device));
         Ok(Performer {
@@ -186,6 +199,8 @@ struct Stage {
     begins_anew: Arc<AtomicBool>,
     is_over: Arc<AtomicBool>,
     wake: Box<dyn Fn() + Send>,
+    /// How many versions of a program have performed.
+    versions: Cell<usize>,
 }
 
 impl Stage {
@@ -236,6 +251,8 @@ impl Stage {
             taken.replace(Some(picture));
             Ok(None)
         };
+        let looked = RefCell::new(Arc::<Seen>::default());
+        let mut look = |seen: Seen| drop(looked.replace(Arc::new(seen)));
         let mut lateness = 0;
         let mut hear = |of: Told| {
             if let Some(record) = &mut record {
@@ -253,6 +270,8 @@ impl Stage {
                         shown,
                         picture: taken.take(),
                         late: lateness,
+                        seen: looked.borrow().clone(),
+                        version: self.versions.get(),
                     };
                     *held(&self.latest) = Some(latest);
                     (self.wake)();
@@ -265,12 +284,13 @@ impl Stage {
             }
         };
         let device = computes(device);
-        perform(
+        perform_and_look(
             project,
             &performance,
             device,
             in_short,
             Some(&mut keep),
+            Some(&mut look),
             &mut hear,
         )
     }
@@ -303,6 +323,9 @@ impl Stage {
     }
 
     fn tell(&self, news: News) {
+        if news.is_another_version() {
+            self.versions.set(self.versions.get() + 1);
+        }
         let _ = self.news.send(news);
         (self.wake)();
     }

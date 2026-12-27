@@ -9,8 +9,10 @@ use egui::{
     Color32, CursorIcon, Event, Frame, Key, Modifiers, MouseWheelSource, MouseWheelUnit,
     PointerButton, Pos2, RawInput, Rect, Shape, TouchPhase, Vec2,
 };
+use fugator::Value;
 use fugator::graph::Places;
 use fugator::graph::look::{CHOSEN, Colour};
+use fugator::play::{Head, Held, Seen};
 use fugator::project::{File, Project};
 use fugator_window::sheet::Sheet;
 
@@ -797,7 +799,114 @@ fn a_node_opens_at_its_sign() {
     }
 }
 
-/// So does a `Timeline`, which is its text as long as it is closed.
+/// What the program holds is seen in its node, closed or open, and goes with it in the hand. With the next version it is
+/// gone until that says what it holds.
+#[test]
+fn the_state_that_holds_is_seen() {
+    let program = "\
+(let [first (states (Aus) ((Aus) (to (Standby) :after 2.0)))
+      then (sin 0.5)]
+  (list first then))";
+    let mut table = Table::new(program);
+    let case = |name: &str| Value::Case {
+        name: name.to_string(),
+        payload: Vec::new(),
+    };
+    let held = |name: &str| Seen {
+        states: vec![Held {
+            at: program.find("(states").unwrap(),
+            state: case(name),
+            time: Duration::from_millis(1500),
+            taken: None,
+        }],
+        ..Seen::default()
+    };
+    assert!(!table.shows("1.5 s"));
+    table.sheet.runs(held("Standby"));
+    table.frame(Vec::new());
+    let is_seen = |table: &Table, word: &str| {
+        let mut words = table.words.iter().filter(|(of, _)| of.contains(word));
+        let (Some((_, at)), None) = (words.next(), words.next()) else {
+            panic!("{word} is not there once in {:?}", table.words);
+        };
+        assert!(table.node("states").contains_rect(*at), "{word}");
+        *at
+    };
+    let at = is_seen(&table, "Standby");
+    is_seen(&table, "1.5 s");
+    // In the hand it goes along.
+    let from = table.node("states").left_top() + Vec2::new(12.0, 10.0);
+    table.frame(vec![Event::PointerMoved(from)]);
+    table.frame(vec![button(from, true)]);
+    let by = Vec2::new(60.0, 40.0);
+    table.frame(vec![Event::PointerMoved(from + by)]);
+    table.frame(Vec::new());
+    // The text of the node that one holds stands below the graph and says "Standby" too.
+    let goes_along =
+        |(of, to): &(String, Rect)| of.contains("Standby") && is_there(*to, at.translate(by));
+    assert!(
+        table.words.iter().any(goes_along),
+        "{at:?} {:?}",
+        table.words
+    );
+    table.frame(vec![button(from + by, false)]);
+    table.settles();
+    // Open, the box of the state says it, and that of another one does when that holds.
+    table.clicks(table.sheet.opener_of("states").expect("a sign"));
+    let places = ["Standby", "Aus"].map(|name| {
+        table.sheet.runs(held(name));
+        table.frame(Vec::new());
+        is_seen(&table, "1.5 s")
+    });
+    assert!(places[0].top() > places[1].bottom(), "{places:?}");
+    table.has(&program.replace("2.0", "3.0"));
+    assert!(table.shows("Standby") && !table.shows("1.5 s"));
+}
+
+/// As long as the graph of a new version is not laid out one sees that of the one before, and in that nothing is said of
+/// what the new one holds, though it stands at the same place in the text.
+#[test]
+fn an_old_graph_stays_dark() {
+    let program = |lines: usize| {
+        let more = (0..lines).map(|k| format!("\n      x{k} (sin (* {k}.5 (cos y)))"));
+        let more: String = more.collect();
+        format!(
+            "(let [first (states (Aus) ((Aus) (to (Standby) :after 2.0)))\n      y 0.5{more}]\n  first)"
+        )
+    };
+    let mut table = Table::new(&program(0));
+    let held = Seen {
+        states: vec![Held {
+            at: program(0).find("(states").unwrap(),
+            state: Value::Case {
+                name: "Aus".to_string(),
+                payload: Vec::new(),
+            },
+            time: Duration::from_millis(1500),
+            taken: None,
+        }],
+        ..Seen::default()
+    };
+    table.sheet.runs(held.clone());
+    table.frame(Vec::new());
+    assert!(table.shows("1.5 s"));
+    let project = Project::new(file("a", &program(400)), Vec::new()).unwrap();
+    table.sheet.has(project);
+    table.sheet.runs(held);
+    let mut dark = 0;
+    while !table.sheet.is_ready() {
+        table.frame(Vec::new());
+        if !table.sheet.is_ready() {
+            assert!(!table.shows("1.5 s"));
+            dark += 1;
+        }
+    }
+    assert!(dark > 0);
+    table.settles();
+    assert!(table.shows("1.5 s"));
+}
+
+/// A `Timeline` opens and closes as well, which is its text as long as it is closed.
 #[test]
 fn a_timeline_opens_at_its_sign() {
     let program = "\
@@ -815,8 +924,21 @@ fn a_timeline_opens_at_its_sign() {
         assert!(open.contains_rect(table.word(word)), "{word}");
     }
     assert!(table.node("sin").top() > open.bottom());
+    // Each head is one line more, as long as the node is open.
+    let shapes = table.shapes;
+    let head = |time: f64| Head { at: 0, time };
+    table.sheet.runs(Seen {
+        heads: vec![head(12.5), head(90.0)],
+        ..Seen::default()
+    });
+    table.frame(Vec::new());
+    assert_eq!(table.shapes, shapes + 2);
     table.clicks(table.sheet.opener_of("Timeline stueck").expect("a sign"));
     assert!(table.shows(text) && !table.shows("1:30"));
+    let shapes = table.shapes;
+    table.sheet.runs(Seen::default());
+    table.frame(Vec::new());
+    assert_eq!(table.shapes, shapes);
     assert!(is_there(table.node("sin"), sin));
 }
 

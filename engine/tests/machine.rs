@@ -1,6 +1,7 @@
 //! Relations between the text of a `states` and its diagram, and between the diagram and its places. Nowhere stands here
 //! what a program gives: a diagram is what the text says, whether or not it runs.
 
+use fugator::Value;
 use fugator::graph::diagram::Diagram;
 use fugator::graph::drawing::{Piece, Way};
 use fugator::graph::machine::Machine;
@@ -398,6 +399,50 @@ fn each_state_has_one_box() {
         }
     });
     assert!(nested > MACHINES / 2, "{nested}");
+}
+
+/// The value that a state written out is.
+fn value(words: &mut impl Iterator<Item = String>) -> Option<Value> {
+    let word = words.next()?;
+    match word.as_str() {
+        ")" => None,
+        "(" => {
+            let name = words.next()?;
+            let payload = std::iter::from_fn(|| value(words)).collect();
+            Some(Value::Case { name, payload })
+        }
+        number => Some(Value::Int(number.parse().ok()?)),
+    }
+}
+
+/// While a state holds, the boxes that stand for it light up, but none that lies around another of them.
+#[test]
+fn the_smallest_box_lights_up() {
+    let mut lit = 0;
+    with_each(|text, _, _, _, machine| {
+        let states = &machine.states;
+        for (k, whole) in WHOLE.iter().enumerate() {
+            let state = value(&mut words(whole).into_iter()).expect("a value");
+            let holds = machine.holding(&state);
+            lit += usize::from(!holds.is_empty());
+            for (of, box_of) in states.iter().enumerate() {
+                let stands = stands_for(&text[box_of.range.clone()]).contains(&k);
+                let around = |&inner: &usize| {
+                    let mut way = std::iter::successors(Some(inner), |&k| states[k].around);
+                    way.any(|at| at == of)
+                };
+                let lights = holds.iter().filter(|inner| around(inner)).count();
+                assert_eq!(stands, lights > 0, "{whole} at {} in {text}", box_of.title);
+                let is_lit = holds.contains(&of);
+                assert!(
+                    !is_lit || lights == 1,
+                    "{whole} at {} in {text}",
+                    box_of.title
+                );
+            }
+        }
+    });
+    assert!(lit > MACHINES, "{lit}");
 }
 
 fn is_in(of: &Rect, at: &Rect) -> bool {

@@ -1244,6 +1244,12 @@ wires and places as data. Without it the page goes to standard output.
   Clip is a bar with its name; where there is not enough room for them they end with `…`. A Clip that ends before
   its fade is done shows as much of that as there is. What is written in another way than the rules say stands
   below as its text, as does a Clip among Keys or one from before the Clip that the text has before it.
+- While a program runs, a host that looks into it (`Host::looks` in `src/play.rs`) gets with each tick what there is to
+  see: which state each `states` holds, since when, and which line it took last, and where each `playhead` stands.
+  Nobody gathers it where nobody looks. `src/graph/live.rs` makes marks of it that lie over the drawing: the box of
+  the state in a bright line with its time, the arrow of the line that was taken bright for a moment, and a line
+  over all tracks for each head. A `states` that is closed says its state in its node, and an open one does so where
+  no box of its diagram stands for it, as with a goal that is computed.
 - A call of an operator says whether state is kept in it (DEFOP-19) and what it reads from outside
   (PURE-51), and each effect has its number in the order of its definition or island (EFFECT-14). Of an
   operator that is called by a name from a `let` or a parameter it says none of this.

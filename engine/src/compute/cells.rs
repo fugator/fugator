@@ -23,6 +23,7 @@ use super::stands::{Restless, Stood};
 use crate::Value;
 use crate::column::{Column, Data, Names};
 use crate::identity::Id;
+use crate::scope::{Reader, Role, Scoped};
 
 /// The number of an instance and a written place in the program.
 pub(super) type Key = (usize, usize);
@@ -261,6 +262,16 @@ impl Automaton {
     }
 }
 
+/// What a `states` holds in one of its lanes, for one who looks at it.
+pub(crate) struct Holding {
+    pub(crate) node: usize,
+    pub(crate) state: Value,
+    /// For how long, in units of show time.
+    pub(crate) time: i128,
+    /// The line that it took last, and how many ticks ago.
+    pub(crate) taken: Option<(usize, u64)>,
+}
+
 /// What the state of a program holds between two ticks, each at its place.
 #[derive(Clone, Default)]
 pub(crate) struct Cells {
@@ -292,6 +303,9 @@ pub(crate) struct Cells {
     pub(super) steps: BTreeMap<Key, Vec<Standing>>,
     /// What each `states` holds.
     pub(super) automata: BTreeMap<Key, Automaton>,
+    /// The line that each `states` has taken last in each lane, and in which tick. Nothing in the program reads it, and
+    /// no other version takes it over: it is for [`Cells::states`].
+    pub(super) taken: BTreeMap<Key, Vec<Option<(usize, u64)>>>,
     /// For a context and an `every-when` in it, the tick in which the body ran last (ENTER-08): it has seen the context
     /// if that was not entered since; at the place of the context, so a reset around it takes it away (ENTER-06) and one
     /// inside it does not (ENTER-07).
@@ -349,6 +363,45 @@ impl Cells {
     /// Whether a tick has been computed with them.
     pub(crate) fn ran(&self) -> bool {
         self.ticks > 0
+    }
+
+    /// What each `states` holds in each context in which it has begun, in an order that stays.
+    pub(crate) fn states(&self) -> impl Iterator<Item = Holding> {
+        self.automata.iter().flat_map(move |(at, held)| {
+            let taken = self.taken.get(at);
+            let lanes = held.state.active.iter().enumerate();
+            let lanes = lanes.filter(|&(_, &has_begun)| has_begun);
+            lanes.map(move |(lane, _)| {
+                let taken = taken.and_then(|of| *of.get(lane)?);
+                Holding {
+                    node: at.1,
+                    state: held.state.data.outline(lane),
+                    time: held.time[lane],
+                    taken: taken.map(|(line, tick)| (line, (self.ticks - tick).saturating_sub(1))),
+                }
+            })
+        })
+    }
+
+    /// Where each `playhead` stands in each context in which it has begun, with the number of its `Timeline`, in an order
+    /// that stays.
+    pub(crate) fn heads(&self, scoped: &Scoped) -> impl Iterator<Item = (usize, i128)> {
+        self.values.iter().flat_map(|((_, node), held)| {
+            let of = match &scoped.roles[*node] {
+                Role::Reads(of) if of.by == Reader::Playhead => of.of,
+                _ => None,
+            };
+            // It is a pair of the place and whether `:leave` was true.
+            let lanes = of.map_or(0, |_| held.active.len());
+            let lanes = (0..lanes).filter(|&lane| held.active[lane]);
+            lanes.filter_map(move |lane| {
+                let place = match held.data.fields().first()?.value(lane) {
+                    Value::ShowTime(place) => place,
+                    _ => return None,
+                };
+                Some((of?.0, place))
+            })
+        })
     }
 
     /// The calls and the `for-each` that have an instance in this one, each with its number.
@@ -927,6 +980,9 @@ impl Cells {
                 take(&mut held.time, from);
                 take(&mut held.waiting, from);
                 take(&mut held.past, from);
+            }
+            for (_, taken) in self.taken.range_mut(range.clone()) {
+                take(taken, from);
             }
             for (_, standing) in self.steps.range_mut(range.clone()) {
                 take(standing, from);
