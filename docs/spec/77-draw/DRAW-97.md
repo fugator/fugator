@@ -140,6 +140,15 @@ Für einen festen Typ baut ein `defop` die Kurve wie überall, und ein Typ, der 
 (let [k (gleich (curve [(vec2 0.0 0.0)]))] 1)
 ```
 
+Ein Record, der gegen [[REC-13]] klein heißt, ist auch hier ein fester Typ; mit dem Feld `pos` ist er ein Eckpunkt ([[DRAW-06]]):
+
+```fuga finding=E-NAME-04@1
+(defrecord punkt (pos Vec2))
+(defop baue [(p punkt)] -> (Curve punkt)
+  (curve [p]))
+(let [k (baue (punkt :pos (vec2 1.0 1.0)))] 1)
+```
+
 Bringt eine Methode die Kurve, prüft der Prüfer sie an der Instanz. Für eine Typvariable, die dort keinen Typ bekommt, gilt derselbe Satz ([[LAYER-05]]):
 
 ```fuga clean value=1

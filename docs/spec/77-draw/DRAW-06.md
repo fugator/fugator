@@ -24,6 +24,13 @@ Ein Record mit `pos` vom Typ `Vec3`, auch mit weiteren Feldern, etwa dem Druck d
 (eins (curve [(Punkt :pos (vec3 0.0 0.0 1.0) :druck 1.0)]))
 ```
 
+Auch ein Record, der gegen [[REC-13]] klein heißt, ist ein Typ und kein Typparameter; ohne `pos` ist er kein Eckpunkt:
+
+```fuga finding=E-NAME-04@1,E-ZEICHNEN-01@2
+(defrecord punkt (x Int))
+(let [k (curve [(punkt :x 1)])] 1)
+```
+
 Ein Typparameter steht für den Eckpunkt, den der Aufruf bringt:
 
 ```fuga clean value=1

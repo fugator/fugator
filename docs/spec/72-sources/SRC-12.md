@@ -73,6 +73,20 @@ Was sonst in der `Timeline` falsch ist, stört nicht; an der Spur selbst rechnet
 (Control hell :default 0.5 :range [(track stueck.wind (seconds 0.0)) 5.0])
 ```
 
+Ebenso wenig stört ein `defop`, dessen Name schon einen Record, einen Fall oder eine Methode nennt ([[DEFOP-12]]):
+
+```fuga finding=E-NAME-04@2,E-QUELLE-01@3
+(defrecord C (x Int))
+(defop C [(x Float)] -> Float x)
+(Control hell :default (+ 1 0) :range [2 3])
+```
+
+```fuga finding=E-NAME-04@2,E-QUELLE-01@3
+(defenum E (C))
+(defop C [] -> Int 1)
+(Control hell :default (+ 1 0) :range [2 3])
+```
+
 Hat der Prüfer in dem, was der `:default`, eine Grenze oder `:slew` rechnet, etwas auszusetzen oder hält er dort an, rechnet er sie nicht:
 
 ```fuga open=library
