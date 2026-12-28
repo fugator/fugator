@@ -121,7 +121,7 @@ def declare_stored(t):
             t.report('E-FUNKTION-02', node.line, f'der Typ des Stored {name} ist ein Funktionstyp')
             typ = ANY
         elif not_stored(typ, t):
-            t.report('E-SPEICHER-01', node.line, f'ein Stored hält nur Werte auf der CPU und keine Events, nicht {show_type(not_stored(typ, t))}')
+            t.report('E-SPEICHER-01', node.line, f'{show_type(not_stored(typ, t))} hält ein Stored nicht: nur Werte auf der CPU, keine Events und nichts, was ohne eine Datei nichts wert ist')
             typ = ANY
         kinds.setdefault(name, typ)
         kinds[node.path] = typ                            # its own, also where another has its name (STORE-12)
