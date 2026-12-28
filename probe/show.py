@@ -1,6 +1,6 @@
 """Scratch: plays the show "Nachtmeer" on Windows with the folder that pack.py built, as Johannes will.
 
-    python probe/show.py PACKAGE FUGATOR.zip NACHTMEER.zip PICTURES
+    python probe/show.py PACKAGE FUGATOR.zip NACHTMEER.zip PICTURES [PROBEN.zip]
 
 PACKAGE is engine/package of main, whose desktop.py and trial.py this uses. No device is needed: it hears the lamps
 (sACN) and is the phone (OSC) itself. The last line is `Result: ok` or `Result: failed`.
@@ -63,6 +63,8 @@ class Show(trial.Window):
                 ('a changed file', self.changed), ('a wrong file', self.wrong), ('F11', self.fills),
                 ('back to waiting', self.waiting), ('close', self.closes), ('full HD', self.large), ('close', self.closes),
                 # A computer without a graphics card needs more than ten minutes for the four of the show.
+                *([('without a camera', self.camera), ('close', self.closes), ('cues', self.cues), ('close', self.closes)]
+                  if (self.folder / 'proben').exists() else []),
                 *([('by itself', self.alone), ('close', self.closes)] if 'SHOW_ALONE' in os.environ else [])]
 
     def finds(self):
@@ -114,7 +116,7 @@ class Show(trial.Window):
         """Presses it, and waits until the program has heard it; the tick of that."""
         before = len(self.recorded())
         desktop.press(code)
-        line = self.waits(lambda: next((of for of in self.recorded()[before:] if 'pressed' in of or 'tasten' in of), None),
+        line = self.waits(lambda: next((of for of in self.recorded()[before:] if 'pressed' in of or 'tasten' in of or 'Pult' in of), None),
                           f'the program does not hear {name}', seconds)
         return line
 
@@ -232,6 +234,47 @@ class Show(trial.Window):
         return 'it runs'
 
 
+    def plays_a_trial(self, name):
+        self.record = self.folder / f'{name}-abend.fuga'
+        program = self.folder / 'proben' / f'{name}.fuga'
+        self.starts(program, '--record', self.record)
+        self.waits(lambda: self.title() == program.name, 'it does not open')
+        self.runs()
+        left, top, width, height = desktop.inside(self.window)
+        desktop.click(left + width * 3 // 4, top + height // 4)
+        self.fine()
+
+    def camera(self):
+        self.plays_a_trial('kamera')
+        time.sleep(4)
+        self.shot('p1-no-camera')
+        self.fine()
+        return [of for of in self.recorded() if of.startswith(';; @') and 'kamera' in of][:4]
+
+    def is_black(self):
+        left, top, width, height = desktop.inside(self.window)
+        bits = desktop.Shot(left + width * 11 // 16, top + height // 5, width // 8, height // 6).bits
+        return max(max(bits[i:i + 3]) for i in range(0, len(bits), 4)) < 12
+
+    def cues(self):
+        self.plays_a_trial('cues')
+        heard = []
+        for name, code, seconds in [('space', 0x20, 3), ('3', ord('3'), 4), ('space', 0x20, 10)]:
+            heard.append(self.key(name, code))
+            time.sleep(seconds)
+            self.shot(f'p2-cue-{len(heard)}')
+            self.fine()
+        holds(not self.is_black(), 'it is black too early')
+        heard.append(self.key('escape', 0x1B))
+        self.waits(self.is_black, 'panic does not make it black', 30)
+        time.sleep(1)
+        self.shot('p3-panic')
+        heard.append(self.key('escape', 0x1B))
+        self.waits(lambda: not self.is_black(), 'it stays black', 30)
+        self.runs()
+        self.shot('p4-back')
+        return heard
+
     def alone(self):
         """Nobody is there: small, so that a computer without a graphics card keeps up with the clock."""
         file, log = self.program.with_name('2-geraete.fuga'), self.program.with_name('abende.csv')
@@ -253,11 +296,12 @@ class Show(trial.Window):
 
 
 def main():
-    _, _, fugator, nachtmeer, pictures = sys.argv
+    _, _, fugator, nachtmeer, pictures, *more = sys.argv
     with tempfile.TemporaryDirectory(prefix='Fugator für ', ignore_cleanup_errors=True) as folder:
         zipfile.ZipFile(fugator).extractall(folder)
         folder = pathlib.Path(folder, 'Fugator')
-        zipfile.ZipFile(nachtmeer).extractall(folder)
+        for of in (nachtmeer, *more):
+            zipfile.ZipFile(of).extractall(folder)
         print((folder / 'LIESMICH.txt').read_text(encoding='utf-8').splitlines()[1])
         show = Show(folder, pathlib.Path(pictures), Lamps())
         passed = []
