@@ -2,7 +2,9 @@
 
 use super::{BYTE_ORDER, table};
 use crate::Value;
-use crate::message::written;
+use crate::civil::WallClock;
+use crate::shown::shown_value;
+use crate::text::of_float;
 
 /// How the file of a `CsvLog` is written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,22 +39,31 @@ impl Log {
         }
     }
 
-    /// The line for a record, sent at this time; none for what is no record.
-    pub(crate) fn line(self, time: Option<String>, record: &Value) -> Option<String> {
+    /// The line for a record that is sent when the wall clock shows this; none for what is no record.
+    pub(crate) fn line(self, clock: &WallClock, record: &Value) -> Option<String> {
         let Value::Record { fields, .. } = record else {
             return None;
         };
-        let cells = fields.iter().map(|(_, value)| self.cell(value));
+        let time = self.has_time.then(|| clock.text());
+        let cells = fields.iter().map(|(_, value)| self.cell(value, clock));
         Some(self.joined(time.into_iter().chain(cells)))
     }
 
-    /// The text of a value as it stands in a cell.
-    fn cell(self, value: &Value) -> String {
+    /// The text of a value as it stands in a cell: what is in a `Some`, and nothing for a `(None)` (FILE-57).
+    fn cell(self, value: &Value, clock: &WallClock) -> String {
         match value {
             Value::String(text) => text.clone(),
-            Value::Case { name, .. } => name.clone(),
-            Value::Float(_) if self.separator == ';' => written(value).replace('.', ","),
-            _ => written(value),
+            Value::Civil(of, value) => clock.text_of(*of, *value),
+            Value::Case { name, payload } => match &payload[..] {
+                [] if name == "None" => String::new(),
+                [] => name.clone(),
+                // Only the case of an `Option` holds something here (FILE-80).
+                payload => payload.iter().map(|of| self.cell(of, clock)).collect(),
+            },
+            // As `str` writes it (TEXT-09).
+            Value::Float(x) if self.separator == ';' => of_float(*x).replace('.', ","),
+            Value::Float(x) => of_float(*x),
+            _ => shown_value(value),
         }
     }
 
@@ -93,7 +104,11 @@ impl Log {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::time::SystemTime;
+
     use super::*;
+    use crate::zone::Zone;
 
     const LOGS: [Log; 2] = [
         Log {
@@ -109,6 +124,7 @@ mod tests {
     /// FILE-59, FILE-85: whatever stands in a cell comes back out of the table.
     #[test]
     fn a_line_is_read_as_it_was_written() {
+        let clock = WallClock::at(SystemTime::now(), &Arc::new(Zone::fixed(0)));
         let texts = ["", "a", "\"", "a,b;c\td", "zwei\r\nZeilen", " \"\"x", "1,5"];
         for log in LOGS {
             for texts in [&texts[..], &texts[..1], &texts[2..3], &[""; 3]] {
@@ -120,10 +136,14 @@ mod tests {
                     name: String::new(),
                     fields: fields.collect(),
                 };
-                let line = log.line(None, &record).unwrap();
+                let line = log.line(&clock, &record).unwrap();
                 let rows = table::rows(&line.repeat(2), log.separator).unwrap();
                 assert_eq!(rows.len(), 2, "{line:?}");
-                assert!(rows.iter().all(|(_, cells)| cells == texts), "{line:?}");
+                let is_as_written = |(_, cells): &(_, Vec<String>)| match log.has_time {
+                    true => cells[0] == clock.text() && cells[1..] == *texts,
+                    false => cells == texts,
+                };
+                assert!(rows.iter().all(is_as_written), "{line:?}");
             }
         }
     }

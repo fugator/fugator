@@ -954,6 +954,7 @@ fn a_performance_tells_what_gave_nothing() {
         lines: &lines,
         writes: false,
         changes: None,
+        confirm: false,
     };
     let mut dropped = Vec::new();
     let mut hear = |of: Told| {

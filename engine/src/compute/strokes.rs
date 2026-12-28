@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::draw::ascending;
 use super::fragment::Hits;
@@ -357,7 +357,7 @@ fn points(passed: &[(&Stroke, &Passed)]) -> Data {
         Data::Float(shares.collect()),
         vectors(Vector::VEC3, &normals.collect::<Vec<_>>()),
     ];
-    Data::record(&Rc::new(names_of_a_stroke_point()), fields, passed.len())
+    Data::record(&Arc::new(names_of_a_stroke_point()), fields, passed.len())
 }
 
 fn colors(passed: &[(&Stroke, &Passed)]) -> Data {

@@ -61,6 +61,7 @@
 mod animation;
 mod blocks;
 mod branch;
+mod bytes;
 mod cells;
 mod civil;
 mod collections;
@@ -171,7 +172,9 @@ use taken::{has_never, lies_never, taken};
 
 pub(crate) use cells::Cells;
 pub(crate) use mixing::{ToMix, mixed_alone};
-pub(crate) use swap::{Firm, Roots, Side, carried, define_the_same, ended, is_one_open, same_type};
+pub(crate) use swap::{
+    Ahead, Firm, Roots, Side, SideOf, carried, define_the_same, ended, is_one_open, said, same_type,
+};
 pub(crate) use taken::{a_start_of, sent_by_show};
 pub use trace::Traced;
 
@@ -1286,7 +1289,7 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::Look { .. } => self.compute_look(at, self.look(id), active)?,
             Role::Reads(reading) => self.compute_a_reading(at, reading, active)?,
-            Role::Silence => Column::new(Data::Audio(medium::silence(active.len())), active),
+            Role::Silence => self.compute_silence(id, active)?,
             Role::ToWrite { args, .. } => self.compute_to_write(instance, args, active)?,
             Role::Osc(args) => self.compute_osc(instance, args, active)?,
             Role::Timed(timed) => self.compute_timed(at, *timed, active),
@@ -1389,6 +1392,9 @@ impl<'t> Walk<'t, '_, '_> {
                 self.cells.partly.insert(place);
             }
             let column = column.laid(self.cells.ticks);
+            if self.cells.keeps {
+                self.cells.computes(place, &column.active);
+            }
             match self.cells.values.entry(place) {
                 Entry::Vacant(cell) => {
                     cell.insert(column);

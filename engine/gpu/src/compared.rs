@@ -116,7 +116,18 @@ impl Compared {
         outside: Outside<'_>,
         gpu: Result<Given, Refusal>,
     ) -> Result<(Given, bool), Refusal> {
-        let rasters = each(outside.rasters, |both| slice(&both.cpu));
+        let pictures = pictures(outside.rasters)?;
+        let rasters = outside.rasters.iter().zip(&pictures);
+        let rasters = rasters.map(|(&raster, picture)| {
+            let texels = both(raster.texels)
+                .map(|both| &both.cpu)
+                .or(picture.as_ref());
+            Raster {
+                texels: texels.map_or(raster.texels, slice),
+                ..raster
+            }
+        });
+        let rasters: Vec<Raster<'_>> = rasters.collect();
         let here = Outside {
             rasters: &rasters,
             ..outside
@@ -242,17 +253,37 @@ impl There for Both {
     }
 }
 
-/// These rasters, each as this says of one that lies in both places.
-fn each<'a>(rasters: &[Raster<'a>], of: impl Fn(&'a Both) -> Slice<'a>) -> Vec<Raster<'a>> {
+/// These rasters as the GPU reads them.
+fn on_the_gpu<'a>(rasters: &[Raster<'a>]) -> Vec<Raster<'a>> {
     let rasters = rasters.iter();
-    let rasters = rasters.map(|&raster| match raster.texels {
-        Slice::There(there) => Raster {
-            texels: of(both(there)),
-            ..raster
-        },
-        _ => raster,
+    let rasters = rasters.map(|&raster| Raster {
+        texels: there(raster.texels),
+        ..raster
     });
     rasters.collect()
+}
+
+/// These texels as the GPU reads them.
+fn there(texels: Slice<'_>) -> Slice<'_> {
+    both(texels).map_or(texels, |both| Slice::There(&both.gpu))
+}
+
+/// The raster that lies in both places, if this is one.
+fn both(texels: Slice<'_>) -> Option<&Both> {
+    match texels {
+        Slice::There(there) => there.as_any().downcast_ref(),
+        _ => None,
+    }
+}
+
+/// The texels of the pictures among these that came from outside, each at its place.
+fn pictures(rasters: &[Raster<'_>]) -> Result<Vec<Option<Texels>>, Refusal> {
+    let rasters = rasters.iter();
+    let pictures = rasters.map(|raster| match raster.texels {
+        Slice::There(there) if both(raster.texels).is_none() => there.read().map(Some),
+        _ => Ok(None),
+    });
+    pictures.collect::<Result<_, _>>().map_err(Refusal::Lost)
 }
 
 impl Device for Compared {
@@ -262,7 +293,7 @@ impl Device for Compared {
         sides: &[u32],
         outside: Outside<'_>,
     ) -> Result<Given, Refusal> {
-        let rasters = each(outside.rasters, |both| Slice::There(&both.gpu));
+        let rasters = on_the_gpu(outside.rasters);
         let there = Outside {
             rasters: &rasters,
             ..outside
@@ -278,7 +309,7 @@ impl Device for Compared {
         sides: &[u32],
         outside: Outside<'_>,
     ) -> Result<Kept, Refusal> {
-        let rasters = each(outside.rasters, |both| Slice::There(&both.gpu));
+        let rasters = on_the_gpu(outside.rasters);
         let there = Outside {
             rasters: &rasters,
             ..outside
@@ -315,12 +346,9 @@ impl Device for Compared {
 
     /// Goes on with the colours of the CPU, too.
     fn draw(&mut self, drawing: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
-        let before = drawing.before.iter().map(|&texels| match texels {
-            Slice::There(there) => Slice::There(&both(there).gpu),
-            _ => texels,
-        });
+        let before = drawing.before.iter().map(|&texels| there(texels));
         let rasters = drawing.fragment.map_or(&[][..], |of| of.outside.rasters);
-        let rasters = each(rasters, |both| Slice::There(&both.gpu));
+        let rasters = on_the_gpu(rasters);
         let gpu = match self.gpu.draw(&drawing.with(before.collect(), &rasters)) {
             Ok(gpu) => gpu,
             Err(refusal) => {
@@ -337,6 +365,10 @@ impl Device for Compared {
         self.drawn.drawings += 1;
         self.drawn.compare(drawing, [&cpu, &gpu]);
         Ok(cpu.into_iter().map(Computed::Here).collect())
+    }
+
+    fn takes_channels(&self) -> bool {
+        self.gpu.takes_channels()
     }
 }
 
@@ -391,12 +423,6 @@ fn is_the_same_but_for_rounding(field: Mixes, parts: &[[u32; 2]]) -> bool {
         };
         (a - b).abs() <= next.max(largest / 65536.0)
     })
-}
-
-/// What only a comparison gives.
-fn both(there: &Rc<dyn There>) -> &Both {
-    let both = there.as_any().downcast_ref();
-    both.expect("only a comparison gives some")
 }
 
 fn bits(texels: &Texels) -> Vec<u32> {

@@ -94,6 +94,7 @@ mod ways;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use self::each::SidesOfPools;
 use crate::Finding;
@@ -166,7 +167,7 @@ pub(crate) struct Checked {
     /// The sequences that surely give other values than `()` (STEP-20).
     pub(crate) with_values: HashSet<usize>,
     /// Which functions its calls run.
-    pub(crate) meant: Rc<Meant>,
+    pub(crate) meant: Arc<Meant>,
     /// The number literals of which a hole leaves open whether they are an `Int` (TYPE-39), where the program is a
     /// version among others.
     pub(crate) open_numbers: HashSet<usize>,
@@ -526,7 +527,7 @@ struct Checker<'t, 'a> {
     /// Where the names of methods lead, once the types are known.
     ways: Rc<Ways>,
     /// Which functions each call runs, once the types are known.
-    meant: Rc<Meant>,
+    meant: Arc<Meant>,
     /// For each `defop` its calls and its bare names, once something asks for them.
     calls_of: Option<HashMap<usize, Vec<usize>>>,
     /// How many calls were followed for the types that they give.
@@ -574,6 +575,9 @@ impl<'t, 'a> Checker<'t, 'a> {
         let defined = scoped.defined.iter().map(|&node| (node, None));
         let mut uses: Vec<(usize, Option<usize>)> = bound.chain(defined).collect();
         uses.sort_unstable();
+        let brings_a_raster = |known: &Rc<result::Known>| known.brings_a_raster(&scoped.types);
+        let has_a_gpu =
+            raster::computes_on_the_gpu(scoped) || known.as_ref().is_some_and(brings_a_raster);
         Checker {
             tree,
             scoped,
@@ -636,7 +640,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             felt: BTreeMap::new(),
             loops_there: None,
             lists_by_default: Vec::new(),
-            has_a_gpu: raster::computes_on_the_gpu(scoped),
+            has_a_gpu,
             unknown_loops: BTreeSet::new(),
             alone: None,
             kinds: Vec::new(),
@@ -649,7 +653,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             of_unread_signs: HashSet::new(),
             lifts: HashSet::new(),
             ways: Rc::default(),
-            meant: Rc::default(),
+            meant: Arc::default(),
             calls_of: None,
             followed: 0,
             drawn: Vec::new(),
@@ -815,6 +819,10 @@ impl<'t, 'a> Checker<'t, 'a> {
         let values = self.tree.values();
         self.walk_these(values.iter().copied());
         let scoped = self.scoped;
+        if let (Some(of), &[value]) = (&scoped.of_a_value, values) {
+            let of = self.declared(of);
+            self.expect(of, self.typ(value), value, MISFIT);
+        }
         for island in &scoped.outside.islands {
             self.walk_these(island.body.iter().copied());
             self.body(&island.body);

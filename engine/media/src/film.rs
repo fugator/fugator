@@ -14,6 +14,7 @@ use fugator::medium::{Inside, Medium, Onto, Picture, Placed};
 use crate::container::{Container, Track};
 use crate::h264::{self, H264};
 use crate::hap::{self, Hap};
+use crate::places::Places;
 use crate::plan::Plan;
 use crate::sound::Sound;
 use crate::{Read, guarded, locked, threads};
@@ -82,7 +83,7 @@ impl How {
 pub(crate) struct Film {
     shared: Arc<Shared>,
     /// None where it has no sound, or one that is not read.
-    pub(crate) sound: Option<Arc<Sound>>,
+    pub(crate) sound: Option<Places>,
     /// Why that is so, as long as no one was told.
     silent: Mutex<Option<String>>,
 }
@@ -305,6 +306,12 @@ impl Films {
             asked: None,
         });
         let (rate, count) = (plan.rate, plan.count);
+        // Its sound ends with its pictures.
+        let lasts = f64::from(count) * f64::from(rate[1]) / f64::from(rate[0]);
+        let sound = sound.map(|sound| {
+            let lasts = lasts * f64::from(sound.shape.rate);
+            Places::of(sound, lasts)
+        });
         let shared = Arc::new(Shared {
             lies: Arc::clone(of.lies),
             how,
@@ -693,7 +700,14 @@ impl Inside for Film {
         plan.number(plan.place(number))
     }
 
+    fn sample(&self, number: u64, rate: u32, loops: bool) -> Option<[f32; 2]> {
+        self.sound.as_ref()?.sample(number, rate, loops)
+    }
+
     fn ticks(&self) {
+        if let Some(sound) = &self.sound {
+            sound.ticks();
+        }
         let mut state = locked(&self.shared.state);
         state.tick += 1;
         if let Some(last) = state.shows.pop() {
@@ -722,7 +736,7 @@ impl Inside for Film {
                 let picture = self.shared.plan.number_at(at as f64);
                 (picture, format!("its sound: {problem}"))
             };
-            untold.extend(sound.untold().map(problem));
+            untold.extend(sound.sound.untold().map(problem));
         }
         untold
     }

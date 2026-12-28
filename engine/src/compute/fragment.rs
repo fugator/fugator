@@ -3,6 +3,7 @@
 //! a stroke (DRAW-65).
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::blocks::{self, How};
 use super::held::{Held, What};
@@ -83,7 +84,7 @@ fn any_point() -> Data {
     let number = Data::Float(vec![0.0].into());
     let vector = |of: Vector| Data::record(&of.names(), vec![number.clone(); of.count], 1);
     let fields = vec![vector(Vector::COLOR), number.clone(), vector(Vector::VEC3)];
-    Data::record(&Rc::new(names_of_a_stroke_point()), fields, 1)
+    Data::record(&Arc::new(names_of_a_stroke_point()), fields, 1)
 }
 
 impl Builder<'_, '_, '_, '_> {
@@ -106,7 +107,7 @@ impl Builder<'_, '_, '_, '_> {
             Data::Record(record) if vertices.vector().is_none() => {
                 let fields = vertices.fields().iter().map(field);
                 let fields = fields.collect::<Result<_, &'static str>>()?;
-                Ok(Shape::Record(Rc::clone(record.names()), fields))
+                Ok(Shape::Record(Arc::clone(record.names()), fields))
             }
             vector => field(vector),
         }
@@ -177,7 +178,7 @@ impl Builder<'_, '_, '_, '_> {
             parts: names.collect(),
             of: Of::Named,
         };
-        self.record(Rc::new(names), parts)
+        self.record(Arc::new(names), parts)
     }
 }
 

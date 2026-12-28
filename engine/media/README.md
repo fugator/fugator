@@ -25,11 +25,14 @@ src/container.rs    what MP4 and MOV say of what stands in them
 src/h264.rs         the pictures of H.264
 src/hap.rs          the pictures of HAP, HAP Alpha, HAP Q and HAP Q Alpha
 src/sound.rs        a Sound, and the sound of a film: samples in blocks, a little ahead of what is heard
+src/places.rs       the sample at any place of a sound, for the islands that compute with it
 src/resample.rs     samples between the samples of a file
 src/mixer.rs        voices as samples for a device
+src/stream.rs       samples that an island computes, for the same device
 src/device.rs       the devices for sound of this computer
 src/speaker.rs      its outputs
 src/microphone.rs   its microphones, and what else gives sound to it
+src/later.rs        what a microphone hears, sample by sample for the islands that compute with it
 src/midi.rs         its instruments for MIDI, and what it plays on them
 src/camera.rs       its cameras: which way each delivers, and its pictures on the raster of the program
 src/held.rs         a device that stays on the thread that has opened it
@@ -126,8 +129,10 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
 ## What it plays
 
 - A voice goes on by itself at the pace of the device (FILE-08, FILE-11). A tick says when it begins, stops or goes
-  elsewhere, and how loud it is. Where the clock of the device and that of the computer part, all voices go up to a
-  thousandth faster or slower, too little to hear, so that sound and picture stay together.
+  elsewhere, how loud it is and where it lies between the left and the right. Both change from tick to tick in a
+  straight line, also where a `pan` comes or goes (FILE-23, STEREO-54, STEREO-62). Where the clock of the device and
+  that of the computer part, all voices go up to a thousandth faster or slower, too little to hear, so that sound and
+  picture stay together.
 - All sound comes a fixed short time after its tick: what the device takes at once, 512 samples if it can, and
   12 milliseconds more, and what the device itself needs. A tick that comes later still finds the voice where it
   should be (FILE-11). Where a voice really is, is compared with the time that the program names, and beyond 40
@@ -139,13 +144,52 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
   DEVICE-64). At the very begin of a sound nothing fades in.
 - A device that has the rate of the file gets its samples as they are. Otherwise a sine of up to 15 000 Hz stays
   within a thousandth of itself, and what the device cannot play is left out.
+- An island in the clock of samples reads the samples of a file as they are if it has as many in a second, and otherwise
+  what lies between them, computed as for a device (FILE-19). Half a second behind the place that it reads and a sixth
+  of a second before it at the least are unpacked beside the ticks, less of a file with more samples in a second than
+  48 000. Nothing waits for them: where a program goes to a place far away, it is silent there for some milliseconds, and
+  also where it reads at more than some twenty places at once, and at some ten of a file with 192 000 samples a second.
 - An `AudioOut` opens the device with the name behind `:device`, or the one of the system. Where it cannot have the
   `:rate`, it plays at its own. The program hears of a device that is not there or goes as of every other one
   (DEVICE-52), and it is tried again every second.
+- The samples that an island computes for an `AudioOut` (DEVICE-76) come as they are, if the device has the rate of the
+  island and its clock runs as that of the computer; otherwise what lies between them is computed as for a file. For an
+  island with less than some 500 samples a second that is rough, as it takes sixteen of them ahead.
+- They come tick by tick, for a hundredth of a second each time, and there are no more than that: where the next ones come
+  later than the device waits for them, the last one fades out, and as soon as they are there, they go on where they
+  stopped. So the sound waits longer from then on, up to 40 milliseconds: once that is as much as the ticks are late, no
+  gap is heard any more. Beyond it the sound goes to where the program is, with a fade. A device that takes nothing for a
+  second loses what came meanwhile.
+- Where the island gives no sample, the last one fades out in 5 milliseconds, or in a block of the island if that is
+  shorter (DEVICE-64), and what begins behind that lacks nothing of its first stroke. After a swap that gives the island
+  another rate the new samples begin once those before are played.
+- A sample beyond -1.0 or 1.0 is played as that (DEVICE-79), and one that is not finite is silence, with a fade before
+  and behind it (DEVICE-98), on the left and on the right each for itself. With one channel that holds for the middle of
+  both (DEVICE-78).
+
+## What it hears
+
 - An `AudioIn` opens the device with the name behind `:device`, or the one of the system, in the same way. With
   `:channels 1` it hears the first channel of a device that has more, with `:channels 2` the first two. One from which
   nothing has come for three seconds, not even silence, is gone, also where the system does not say so (#823).
-- What an island in the clock of samples gives to an `AudioOut`, no one plays yet: only voices of `audio`.
+- An island in the clock of samples gets each sample of the device once and in its order, as it is where the rate of the
+  device is that of the island, and otherwise what lies between them, computed as for a file (DEVICE-20). What is no
+  number is silence. For an island with fewer samples in a second what is too high for it is taken out, down to one in
+  128 of the device; below that a little of it is left, as computing the rest would hold up the tick.
+- They come later than they were heard: by a tick of `show`, a block of the island, what the device brings at once, 256
+  samples if it can, and 4 milliseconds more. With a block of 256 samples that is some 25 milliseconds, and an
+  `AudioOut` adds what it needs itself. That is enough for a hall or a filter, and too much for someone who hears their own
+  voice through it. Islands with the same rate and the same block hear the same at the same time; one with a longer
+  block hears it later, and makes the others no later.
+- Where the device brings them later than ever before, or a tick is too early for them, the last ones are heard once
+  more, with a fade of 5 milliseconds, and from then on all come that much later. Where the clock of the device and that
+  of the computer part, they come up to a fifth of a percent faster or slower for some seconds now and then, too little
+  to hear, and then as they are again.
+- A tick that comes late finds what was heard meanwhile, of up to 10 seconds. Where the program stays behind by more than
+  a tenth of a second for four seconds and does not catch up, it goes on with what is heard now.
+- Where nothing comes for a twentieth of a second, the last sample fades out, and what comes then fades in; of what was
+  heard before nothing comes again. An island whose block lasts longer than that notices only a longer pause, as what it
+  hears is later, and goes over a shorter one without a fade.
 
 ## Instruments and cameras
 

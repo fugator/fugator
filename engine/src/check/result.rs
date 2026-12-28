@@ -10,6 +10,7 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::types::{BOOL, FLOAT, INT, Name, Type, Types};
 use super::{Checked, Checker, Compared, Fault, SIGNATURES, Typed, sources};
@@ -21,7 +22,7 @@ use crate::module::Modules;
 use crate::part::FAULT;
 use crate::port::Owner;
 use crate::read::Tree;
-use crate::scope::{Declared, Dimensions, Role, Scoped, Stays, resolve_with, stays};
+use crate::scope::{Declared, Defined, Dimensions, Role, Scoped, Stays, resolve_with, stays};
 
 /// How many expressions the checker looks at to see where one compared value is made.
 const FOLLOWED: usize = 1000;
@@ -42,6 +43,15 @@ pub(super) struct Known {
     pub(super) outputs: Vec<Option<Declared>>,
     /// What a `merge` gives has the type of its first argument.
     pub(super) merged: bool,
+}
+
+impl Known {
+    /// Whether a raster can come out of one of these outputs, also where the text of the program has none: what waits over
+    /// a swap may be one.
+    pub(super) fn brings_a_raster(&self, types: &[Defined]) -> bool {
+        let mut outputs = self.outputs.iter().flatten();
+        outputs.any(|of| of.can_hold_a_raster(types))
+    }
 }
 
 /// A program without the numbers in its Controls, as the checker sees it first.
@@ -79,10 +89,10 @@ fn without_open_numbers(of: &Declared) -> Declared {
     match of {
         Declared::Int => Declared::Untyped,
         Declared::Pair(parts) => {
-            Declared::Pair(Rc::new([0, 1].map(|k| without_open_numbers(&parts[k]))))
+            Declared::Pair(Arc::new([0, 1].map(|k| without_open_numbers(&parts[k]))))
         }
         Declared::Raster(dimensions, texel) => {
-            Declared::Raster(*dimensions, Rc::new(without_open_numbers(texel)))
+            Declared::Raster(*dimensions, Arc::new(without_open_numbers(texel)))
         }
         _ => of.clone(),
     }
@@ -621,7 +631,7 @@ impl Checker<'_, '_> {
             let of = match self.types.vector(held).filter(|_| is_a_list) {
                 Some(of) => Some(FromOutside::Vectors(of)),
                 None => self.types.written(held).map(|held| match is_a_list {
-                    true => FromOutside::Of(Declared::List(Rc::new(held))),
+                    true => FromOutside::Of(Declared::List(Arc::new(held))),
                     false => FromOutside::Of(held),
                 }),
             };

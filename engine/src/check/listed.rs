@@ -81,10 +81,7 @@ pub(crate) fn unfinished(
         return Err(LARGE_TYPES);
     }
     let fields = scoped.blank_fields.difference(&scoped.blanks);
-    let fields = fields.map(|&hole| match checker.is_passed_over(hole) {
-        true => (hole, checker.missing_at(hole, &listed.holes)),
-        false => (hole, Lacking::Field),
-    });
+    let fields = fields.map(|&hole| (hole, Lacking::Field));
     let holes = scoped.blanks.iter();
     let mut holes: Vec<(usize, Lacking)> = holes
         .map(|&hole| (hole, checker.missing_at(hole, &listed.holes)))
@@ -208,9 +205,8 @@ impl Checker<'_, '_> {
     /// checker of the model does not look at the types, and says that any fits.
     fn is_passed_over(&self, hole: usize) -> bool {
         let scoped = self.scoped;
-        let sizes = scoped.outside.islands.iter().filter_map(|of| of.size);
-        let mut unseen = scoped.resizes.values().copied().chain(sizes);
-        unseen.any(|of| (of..scoped.ends[of]).contains(&hole))
+        let mut resizes = scoped.resizes.values();
+        scoped.is_in_a_size(hole) || resizes.any(|&of| (of..scoped.ends[of]).contains(&hole))
     }
 
     /// What the call around a hole wants written in its place in the text (HOLE-05), also where the call is not written as

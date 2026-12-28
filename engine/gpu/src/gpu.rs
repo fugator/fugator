@@ -1,5 +1,6 @@
 //! A device that wgpu finds, and kernels run on it.
 
+use std::any::Any;
 use std::collections::HashMap;
 use std::panic::resume_unwind;
 use std::pin::pin;
@@ -10,10 +11,13 @@ use std::thread::{self, JoinHandle, Thread};
 
 use fugator::Texels;
 use fugator::drawing::{Drawing, FOR_THE_DEVICE};
-use fugator::kernel::{self, Computed, Device, Given, Kept, Outside, Raster, Refusal, Slice};
+use fugator::kernel::{
+    self, Channel, Computed, Device, Given, Kept, Outside, Raster, Refusal, Slice, There,
+};
 use wgpu::BufferUsages;
 
-use crate::card::{Card, OnTheCard, Travelled, lanes_of, texels_of};
+use crate::came;
+use crate::card::{Card, Lent, OnTheCard, Travelled, lanes_of, texels_of};
 use crate::kernel::{Kernel, bits};
 use crate::lanes::{Kind, Lanes};
 use crate::wgsl::{self, IN_THE_TABLE, LARGEST_SIDE, WORKGROUP};
@@ -33,6 +37,8 @@ pub struct Gpu {
     begun: Option<Begun>,
     /// Whether a drawing waits for its shader.
     waits: bool,
+    /// What makes words of a channel of a picture that came from outside, once there was one.
+    unpacks: Option<wgpu::ComputePipeline>,
 }
 
 /// A shader that a thread compiles.
@@ -131,6 +137,7 @@ impl Gpu {
             pipelines: HashMap::new(),
             begun: None,
             waits: false,
+            unpacks: None,
         })
     }
 
@@ -227,21 +234,15 @@ impl Gpu {
     fn pass(&mut self, pass: Pass<'_>) -> Result<(Results, Vec<u32>), Error> {
         let Pass { lanes, results, .. } = pass;
         let device = &self.card.device;
-        let row = device.limits().max_compute_workgroups_per_dimension;
-        let groups = pass.groups as u64;
-        let (across, down) = match groups <= row.into() {
-            true => (groups as u32, 1),
-            false => (row, groups.div_ceil(row.into())),
-        };
         let ends = pass.rasters.iter().map(|(of, first)| first + of.len());
         let given = 4 * ends.fold(pass.given.len(), usize::max) as u64;
         let bytes = 4 * (lanes as u64).saturating_mul(results.len() as u64);
         let more = 4 * (pass.together as u64 + 1);
         let too_large = [given, bytes].map(|bytes| self.is_too_large(bytes));
         let read_back = bytes.saturating_add(more) > device.limits().max_buffer_size;
-        if too_large.contains(&true) || read_back || down > row.into() {
-            return Err(Error::TooLarge);
-        }
+        let groups =
+            groups(device, pass.groups).filter(|_| !read_back && !too_large.contains(&true));
+        let (across, down) = groups.ok_or(Error::TooLarge)?;
         let mut work = device.create_command_encoder(&Default::default());
         let to_read = BufferUsages::STORAGE | BufferUsages::COPY_DST;
         let there = self.card.lend(to_read, given)?;
@@ -285,7 +286,7 @@ impl Gpu {
             let mut pass = work.begin_compute_pass(&Default::default());
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &group, &[]);
-            pass.dispatch_workgroups(across, down as u32, 1);
+            pass.dispatch_workgroups(across, down, 1);
         }
         let of_all =
             |words: &[[u8; 4]]| words.iter().map(|&word| u32::from_le_bytes(word)).collect();
@@ -406,9 +407,9 @@ impl Gpu {
         given.extend(of_three(sides));
         given.extend(outside.values.iter().map(|&value| bits(value)));
         let mut rasters = laid_out(outside.rasters, 0, &mut given)?;
-        let read = self.read_elsewhere(&rasters)?;
-        for (place, texels) in &read {
-            rasters[*place].0 = slice(texels);
+        let brought = self.brought(&rasters)?;
+        for (place, texels) in &brought {
+            rasters[*place].0 = slice_of(texels);
         }
         let shader = wgsl::shader(&of, outside.values.len());
         let results = of.results().into_iter().map(|(_, kind)| kind);
@@ -484,9 +485,9 @@ impl Gpu {
             sheet.words.len() + rasters.len() * lanes,
         ));
         rasters.extend(others);
-        let read = self.read_elsewhere(&rasters)?;
-        for (place, texels) in &read {
-            rasters[*place].0 = slice(texels);
+        let brought = self.brought(&rasters)?;
+        for (place, texels) in &brought {
+            rasters[*place].0 = slice_of(texels);
         }
         let passed = self.run(Pass {
             shader,
@@ -505,31 +506,72 @@ impl Gpu {
         }
     }
 
-    /// The texels of those rasters that lie on another device, each with its place among these.
-    fn read_elsewhere(
-        &self,
+    /// The texels of those rasters that lie on another device or have come from outside, each with its place among these.
+    fn brought(
+        &mut self,
         rasters: &[(Slice<'_>, usize)],
-    ) -> Result<Vec<(usize, Texels)>, Refusal> {
-        let elsewhere = rasters.iter().enumerate();
-        let elsewhere = elsewhere.filter_map(|(place, (of, _))| match of {
-            Slice::There(of) => {
-                let known = of.as_any().downcast_ref::<OnTheCard>();
-                let is_here = known.is_some_and(|known| known.is_on(&self.card));
-                (!is_here).then(|| of.read().map(|texels| (place, texels)))
+    ) -> Result<Vec<(usize, Computed)>, Refusal> {
+        let mut brought = Vec::new();
+        for (place, (of, _)) in rasters.iter().enumerate() {
+            let Slice::There(of) = of else {
+                continue;
+            };
+            let known = of.as_any().downcast_ref::<OnTheCard>();
+            if known.is_some_and(|known| known.is_on(&self.card)) {
+                continue;
             }
-            _ => None,
-        });
-        elsewhere.collect::<Result<_, _>>().map_err(Refusal::Lost)
+            let texels = match of.as_any().downcast_ref::<Channel>() {
+                Some(channel) => Computed::There(Rc::new(self.of_a_picture(channel)?)),
+                None => Computed::Here(of.read().map_err(Refusal::Lost)?),
+            };
+            brought.push((place, texels));
+        }
+        Ok(brought)
+    }
+
+    /// A channel of a picture that came from outside, on this card. It goes there once, as it came, for all kernels that
+    /// read it.
+    fn of_a_picture(&mut self, channel: &Channel) -> Result<OnTheCard, Refusal> {
+        let kept = channel.kept().and_then(|kept| kept.downcast::<Lent>().ok());
+        let result = match kept.filter(|kept| kept.is_on(&self.card)) {
+            Some(kept) => kept,
+            None => {
+                let card = Arc::clone(&self.card);
+                let made = card.ask(|| came::unpacked(&card, &mut self.unpacks, channel.halves()));
+                let made = Rc::new(made.map_err(refused)?);
+                channel.keep(Rc::clone(&made) as Rc<dyn Any>);
+                made
+            }
+        };
+        Ok(OnTheCard {
+            result,
+            first: 0,
+            len: channel.len(),
+            kind: Kind::Float,
+        })
     }
 }
 
-/// Why a pass gave nothing.
+/// Why a kernel is not computed.
 fn refused(error: Error) -> Refusal {
     match error {
         Error::Lost(why) => Refusal::Lost(why),
         Error::TooLarge => Refusal::TooLarge,
         Error::NoDevice(_) => unreachable!("there is one"),
     }
+}
+
+/// How many groups of lanes are computed beside each other in each of two directions, so that there are so many groups;
+/// none where the device does not take as many.
+pub(crate) fn groups(device: &wgpu::Device, groups: usize) -> Option<(u32, u32)> {
+    let row = device.limits().max_compute_workgroups_per_dimension;
+    let groups = groups as u64;
+    let (across, down) = match groups <= row.into() {
+        true => (groups as u32, 1),
+        false => (row, groups.div_ceil(row.into())),
+    };
+    let down = u32::try_from(down).ok()?;
+    (down <= row).then_some((across, down))
 }
 
 /// What a pass gives, for each result the values of all lanes.
@@ -550,6 +592,14 @@ impl Results {
                 results.map(|of| Computed::There(Rc::new(of))).collect()
             }
         }
+    }
+}
+
+/// What was brought here, as a pass reads it.
+fn slice_of(texels: &Computed) -> Slice<'_> {
+    match texels {
+        Computed::Here(texels) => slice(texels),
+        Computed::There(there) => Slice::There(there),
     }
 }
 
@@ -620,6 +670,10 @@ impl Device for Gpu {
 
     fn draw(&mut self, drawing: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
         self.drawn(drawing)
+    }
+
+    fn takes_channels(&self) -> bool {
+        true
     }
 }
 
