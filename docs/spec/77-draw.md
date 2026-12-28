@@ -390,11 +390,15 @@ class Part:
 
 ## Zeichnen auf der GPU
 
-Beim Zeichnen vergleicht nicht das Programm, sondern `draw` selbst: ob ein Probepunkt in einer Form liegt, was dort näher ist und zu welchem Punkt eines Strichs ein Texel gehört.
+Beim Zeichnen vergleicht nicht das Programm, sondern die Engine: ob ein Probepunkt in einem Dreieck oder in einem Strich liegt. Wie weit eine Grafikkarte dabei von der Bedeutung abweichen darf, sagen diese vier:
 
 ![[GPU-90]]
 
 ![[GPU-91]]
+
+![[GPU-92]]
+
+![[GPU-93]]
 
 ## `fit-curve`
 

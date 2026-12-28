@@ -1,36 +1,24 @@
 ---
 type: rule
 id: GPU-91
-title: "Eine gemeinsame Kante auf der GPU"
+title: "Welche Schritte der Deckung zählen"
 status: proposed
 decisions:
   - "[[ADR-0181]]"
 implementation: "Das Modell rechnet auf jedem Ort die Bedeutung ([[GPU-16]]); was eine GPU davon abweichen darf, rechnet es nicht."
 ---
-# GPU-91 Eine gemeinsame Kante auf der GPU
+# GPU-91 Welche Schritte der Deckung zählen
 
-> Haben zwei Dreiecke eine Kante gemeinsam und liegen auf ihren beiden Seiten, bleibt auch auf der GPU an dieser Kante keine Lücke, und keinen Probepunkt dort decken beide.
+> Dabei zählt die Abweichung jedes Schritts in der Folge, in der das Zeichnen nach [[ADR-0094]] rechnet, auch bei den Kanten eines Dreiecks, die in der Bedeutung genau gerechnet sind; was ein Treiber umordnet oder zusammenfasst, zählt nicht dazu.
 
-Satz 4 ([[ADR-0181]]). In der Bedeutung folgt es aus [[DRAW-41]]: Ein Punkt genau auf der Kante gehört dem Dreieck, für das sie oben oder links liegt. Nach [[GPU-90]] allein dürfte eine GPU ihn beiden Dreiecken geben oder keinem, und durch ein geschlossenes Mesh schiene in einzelnen Texeln der Hintergrund. Beide Dreiecke müssen die Kante darum mit denselben Schritten rechnen. Das Quadrat aus zwei Dreiecken deckt auf jeder GPU jeden Probepunkt, auch die auf seiner Diagonalen:
+Satz 4 ([[ADR-0181]]), wie [[GPU-76]] für den Vergleich im GPU-Körper: Ein umgeordneter Schritt kann beliebig weit neben dem liegen, den [[ADR-0094]] schreibt (P9 und P22), und dann kippte die Deckung nicht nur an der Kante. Die Kanten eines Dreiecks rechnet die Bedeutung genau, aus den Ecken, wie binary32 sie gibt ([[DRAW-41]]); eine GPU rechnet sie in `Float`, und ihre Schritte weichen umso weiter ab, je größer die Zahlen darin sind.
+
+Zwei Dreiecke, deren schräge Kante auf derselben Geraden liegt, ein Zehntausendstel neben Probepunkten. In der Bedeutung geben beide dasselbe Bild. Beim ersten sind die Zahlen etwa 1, ein Schritt weicht um etwa ein Zehnmillionstel ab, und keine GPU darf einen dieser Punkte anders sehen. Beim zweiten liegen die Ecken 500 weit weg; dort kann die Abweichung größer sein als der Abstand, und eine GPU darf die Punkte an der Kante anders sehen:
 
 ```pycon
 >>> weiss = ':fragment (fn [f i] (rgb 1.0 1.0 1.0))'
->>> picture(f'(draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0) (vec2 1.0 1.0) (vec2 1.0 -1.0) (vec2 -1.0 -1.0)]) {weiss})', 2, 2)
-'2x2[1.0;1.0|1.0;1.0]'
-```
-
-Keinen Punkt decken beide: Mit `:blend :add` und einem Viertel Rot steht nirgends 0.5:
-
-```pycon
->>> viertel = ':blend :add :fragment (fn [f i] (rgb 0.25 0.0 0.0))'
->>> picture(f'(draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0) (vec2 1.0 1.0) (vec2 1.0 -1.0) (vec2 -1.0 -1.0)]) {viertel})', 2, 2, 'r')
-'2x2[0.25;0.25|0.25;0.25]'
-```
-
-Liegen beide auf derselben Seite der Kante, überdecken sie sich, und der Satz sagt dazu nichts:
-
-```pycon
->>> viertel = ':blend :add :fragment (fn [f i] (rgb 0.25 0.0 0.0))'
->>> picture(f'(draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0) (vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) {viertel})', 2, 2, 'r')
-'2x2[0.5;0.1875|0.1875;0.0]'
+>>> picture(f'(draw (mesh [(vec2 -0.7499 -1.0) (vec2 1.2501 1.0) (vec2 -9.0 1.0)]) {weiss})', 2, 2)
+'2x2[1.0;0.8125|0.8125;0.0625]'
+>>> picture(f'(draw (mesh [(vec2 -499.7499 -500.0) (vec2 500.2501 500.0) (vec2 -999.0 500.0)]) {weiss})', 2, 2)
+'2x2[1.0;0.8125|0.8125;0.0625]'
 ```
