@@ -2,13 +2,13 @@
 //! where one has put them (ADR-0155, ADR-0163), below what the engine has to say. It knows neither the window nor the GPU: it takes
 //! what was told, and gives what was asked for.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
 use egui::{
     Align, Color32, Context, CursorIcon, Event, Frame, Key, LayerId, Layout, Pos2, Rect, RichText,
-    Ui, Vec2,
+    Sense, Ui, Vec2,
 };
 use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told};
 use fugator::movable::{Control, Movable};
@@ -23,9 +23,13 @@ use crate::areas::{Area, Areas};
 use crate::paint::PICTURE;
 use crate::performer::{Latest, News};
 use crate::sheet::Sheet;
+use crate::text::{Text, called};
 
 /// The key that makes the picture fill the screen, and brings everything back.
 pub const ALONE: Key = Key::F11;
+
+/// What stands there as long as the picture is black by `Panic` (CUE-49).
+pub const DARK: &str = "Panic is on: the picture is black, and the program goes on";
 
 /// The part of the height that a long list of findings and effects takes at most.
 const LIST: f32 = 0.25;
@@ -50,10 +54,15 @@ pub struct Desk {
     size: Size,
     /// Its graph.
     sheet: Sheet,
+    /// Its text.
+    text: Text,
     /// How many versions of a program it has heard of.
     versions: usize,
     faders: Vec<Fader>,
     triggers: Vec<String>,
+    lists: Vec<String>,
+    /// The keys that the program takes, each with the line it stands for.
+    keys: BTreeMap<String, String>,
     /// The lines that are not judged yet, in their order.
     sent: VecDeque<String>,
     findings: Vec<Placed>,
@@ -89,7 +98,9 @@ struct Fader {
     control: Control,
     /// Where the engine last took it to; none where nothing has moved it, so that it stands on its `:default`.
     taken: Option<Value>,
-    /// What is typed at a Control that has neither a slider nor a box: an expression of Fuga.
+    /// The same in words for a Control that has neither a slider nor a box.
+    words: Option<String>,
+    /// What is typed at a Control that has neither a slider nor a box nor choices: an expression of Fuga.
     typed: String,
 }
 
@@ -98,6 +109,7 @@ impl Fader {
         Fader {
             control,
             taken: None,
+            words: None,
             typed: String::new(),
         }
     }
@@ -112,8 +124,49 @@ impl Fader {
             Value::Float(_) => value.parse().ok().map(Value::Float),
             Value::Int(_) => value.parse().ok().map(Value::Int),
             Value::Bool(_) => value.parse().ok().map(Value::Bool),
-            _ => None,
+            _ => {
+                let mut choices = self.control.choices.iter();
+                // Where a cue has moved it the engine says the value, and not how a line names that.
+                let said = choices.find(|of| of.text == value || shown_value(&of.value) == value);
+                Some(said?.value.clone())
+            }
         }
+    }
+
+    /// The engine has taken it where this line says.
+    fn is_taken(&mut self, line: &str) {
+        let Some(value) = line.strip_prefix(&self.control.name) else {
+            return;
+        };
+        let moved = self.moved(line);
+        if value.starts_with(' ') && !self.has_a_slider_or_a_box() {
+            self.words = Some(value.trim().to_string());
+        }
+        self.taken = moved.or(self.taken.take());
+    }
+
+    fn has_a_slider_or_a_box(&self) -> bool {
+        matches!(
+            self.control.default,
+            Some(Value::Float(_) | Value::Int(_) | Value::Bool(_))
+        )
+    }
+
+    /// The same fader in another version, which can have its Control in another way: with choices where one has typed, or
+    /// the other way round.
+    fn goes_on(self, control: Control) -> Fader {
+        let mut fader = Fader { control, ..self };
+        if fader.has_a_slider_or_a_box() {
+            fader.words = None;
+        } else if !fader.control.choices.is_empty() {
+            let line = fader.words.as_ref();
+            let line = line.map(|words| format!("{} {words}", fader.control.name));
+            fader.taken = line.and_then(|line| fader.moved(&line));
+            if fader.taken.is_none() {
+                fader.words = None;
+            }
+        }
+        fader
     }
 
     /// Shows the fader where it stands, and gives the line where someone moves it.
@@ -165,7 +218,24 @@ impl Fader {
                 let is_moved = ui.checkbox(&mut is_on, "").changed();
                 is_moved.then(|| is_on.to_string())
             }
+            Some(stands) if !self.control.choices.is_empty() => {
+                let mut pressed = None;
+                ui.horizontal_wrapped(|ui| {
+                    for of in &self.control.choices {
+                        let (is_it, name) = (of.value == stands, shown_value(&of.value));
+                        // The word alone, without the brackets around it.
+                        let name = name.trim_matches(['(', ')']);
+                        if ui.selectable_label(is_it, name).clicked() && !is_it {
+                            pressed = Some(of.text.clone());
+                        }
+                    }
+                });
+                pressed
+            }
             _ => {
+                if let Some(stands) = &self.words {
+                    ui.weak(stands);
+                }
                 let default = self.control.default.as_ref().map(shown_value);
                 let field = egui::TextEdit::singleline(&mut self.typed)
                     .hint_text(default.unwrap_or_else(|| "a value, then Enter".to_string()))
@@ -183,13 +253,18 @@ impl Fader {
 impl Desk {
     /// The desk of a program that is called so, before anything was told of it. Its picture has this size.
     pub fn new(name: String, size: Size) -> Desk {
+        let mut sheet = Sheet::default();
+        sheet.judges(size);
         Desk {
             name,
             size,
-            sheet: Sheet::default(),
+            sheet,
+            text: Text::default(),
             versions: 0,
             faders: Vec::new(),
             triggers: Vec::new(),
+            lists: Vec::new(),
+            keys: BTreeMap::new(),
             sent: VecDeque::new(),
             findings: Vec::new(),
             problem: None,
@@ -218,6 +293,28 @@ impl Desk {
     /// Its graph, as it stands there.
     pub fn sheet(&self) -> &Sheet {
         &self.sheet
+    }
+
+    /// The text of its program, as it stands there.
+    pub fn text(&self) -> &Text {
+        &self.text
+    }
+
+    /// What was typed in the window before this program began, and is not sent, stays.
+    pub fn takes_over(&mut self, unsent: Text) {
+        self.text = unsent;
+    }
+
+    /// What is typed and not sent, when another program takes the place of this one.
+    pub fn unsent(self) -> Text {
+        self.text.unsent()
+    }
+
+    /// Whether the window can close. Where something is typed and not sent, it says so where one sees it.
+    pub fn lets_go(&mut self) -> bool {
+        let lets_go = self.text.lets_go();
+        self.is_alone &= lets_go;
+        lets_go
     }
 
     /// Whether nothing is to be seen but the picture, on the whole screen (ADR-0155 sentence 2).
@@ -301,9 +398,13 @@ impl Desk {
                 self.refused = None;
                 // What the engine has counts, also where the line was sent before the program was another one.
                 for fader in &mut self.faders {
-                    if let Some(value) = fader.moved(&line) {
-                        fader.taken = Some(value);
-                    }
+                    fader.is_taken(&line);
+                }
+            }
+            Told::Moved { control, value } => {
+                let line = format!("{control} {value}");
+                for fader in &mut self.faders {
+                    fader.is_taken(&line);
                 }
             }
             Told::Refused { line, reason } => {
@@ -334,6 +435,9 @@ impl Desk {
                 message,
                 reason,
             } => self.refused = Some(format!("missed   {device} {message}: {reason}")),
+            Told::Dropped {
+                expression, line, ..
+            } => self.refused = Some(format!("dropped  line {line}: {expression}")),
             // The ticks come another way, and what a device delivers the program shows.
             Told::Begins
             | Told::Found { .. }
@@ -352,6 +456,7 @@ impl Desk {
     /// This program performs from now on. Where the engine took a fader to, it stands on, if a Control of its name
     /// is still there (SRC-16, ZS-26), and what is half typed stays, too.
     fn has(&mut self, project: &Project) {
+        self.text.has(project);
         let (text, size) = (project.text(), self.size);
         let faces = Faces::from(project.font());
         // What breaks down in here breaks down in the performance, too, which says so.
@@ -361,12 +466,27 @@ impl Desk {
         let faders = movable.controls.into_iter().map(|control| {
             let stood = before.iter().position(|of| of.control.name == control.name);
             match stood.map(|k| before.swap_remove(k)) {
-                Some(stood) => Fader { control, ..stood },
+                Some(stood) => stood.goes_on(control),
                 None => Fader::of(control),
             }
         });
         self.faders = faders.collect();
         self.triggers = movable.triggers;
+        self.lists = movable.lists;
+        self.keys = movable.keys;
+    }
+
+    /// Whether the program that performs takes this key, by its name as in [`Movable::keys`]. The window then does
+    /// nothing else with it.
+    pub fn takes_the_key(&self, name: &str) -> bool {
+        !self.has_ended && self.keys.contains_key(name)
+    }
+
+    /// Such a key was pressed: gives what is asked for with it, once for each press (CUE-41).
+    pub fn presses(&mut self, name: &str) -> Option<Asked> {
+        let line = self.keys.get(name).filter(|_| !self.has_ended)?.clone();
+        self.sent.push_back(line.clone());
+        Some(Asked::Line(line))
     }
 
     /// Shows the desk with its areas where they are, and gives what is asked for at it.
@@ -375,6 +495,7 @@ impl Desk {
             self.is_alone = !self.is_alone;
         }
         self.sheet.hides();
+        self.text.hides();
         self.stands = None;
         let mut asked = Vec::new();
         if self.is_alone {
@@ -385,9 +506,10 @@ impl Desk {
             return asked;
         }
         egui::Panel::bottom("says").show(ui, |ui| self.says(areas, ui, &mut asked));
-        let moves_nothing = self.faders.is_empty() && self.triggers.is_empty();
+        let presses_nothing = self.triggers.is_empty() && self.lists.is_empty();
+        let moves_nothing = self.faders.is_empty() && presses_nothing;
         let seen: &[Area] = if moves_nothing {
-            &[Area::Graph, Area::Picture]
+            &[Area::Graph, Area::Text, Area::Picture]
         } else {
             &Area::ALL
         };
@@ -395,7 +517,22 @@ impl Desk {
         let central = egui::CentralPanel::default().frame(filled);
         central.show(ui, |ui| {
             areas.show(ui, seen, |area, ui| match area {
-                Area::Graph => self.sheet.show(ui),
+                Area::Graph => {
+                    self.sheet.show(ui);
+                    if let Some((marked, is_new)) = self.sheet.choice() {
+                        self.text.marks(marked, is_new);
+                        ui.ctx().request_repaint();
+                    }
+                }
+                Area::Text => {
+                    let kept = self.kept.as_ref();
+                    let kept = kept.and_then(|of| Some((of.at.as_ref()?, of.says.as_str())));
+                    self.text.show(ui, &self.findings, kept);
+                    if let Some(at) = self.text.points() {
+                        self.sheet.points_at(at);
+                        ui.ctx().request_repaint();
+                    }
+                }
                 Area::Picture => self.sees(ui),
                 Area::Controls => self.moves(ui, &mut asked),
             });
@@ -412,23 +549,28 @@ impl Desk {
             let whole = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
             ui.painter().image(PICTURE, place, whole, Color32::WHITE);
             self.stands = Some((place, ui.layer_id()));
-        } else if let Some(value) = self.latest.as_ref().and_then(|of| of.shown.value.as_ref()) {
+        } else if let Some(shown) = self.latest.as_ref().map(|of| &of.shown)
+            && let Some(value) = shown.value.as_ref().filter(|_| !shown.is_dark)
+        {
             let value = RichText::new(value).monospace().size(24.0);
             ui.centered_and_justified(|ui| ui.label(value));
         }
     }
 
-    /// The triggers and Controls of the program, one below the other.
+    /// The triggers, the lists of cues and the Controls of the program, one below the other.
     fn moves(&mut self, ui: &mut Ui, asked: &mut Vec<Asked>) {
         let mut lines = Vec::new();
-        let (triggers, faders, sent) = (&self.triggers, &mut self.faders, &self.sent);
+        let (faders, sent) = (&mut self.faders, &self.sent);
+        let triggers = self.triggers.iter().cloned();
+        let lists = self.lists.iter().map(|list| format!("(Go {list})"));
+        let buttons = triggers.chain(lists);
         Frame::central_panel(ui.style()).show(ui, |ui| {
             let all = egui::ScrollArea::vertical().auto_shrink(false);
             all.show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    for name in triggers {
-                        if ui.button(name).clicked() {
-                            lines.push(name.clone());
+                    for line in buttons {
+                        if ui.button(&line).clicked() {
+                            lines.push(line);
                         }
                     }
                 });
@@ -455,13 +597,24 @@ impl Desk {
     fn says(&mut self, areas: &mut Areas, ui: &mut Ui, asked: &mut Vec<Asked>) {
         ui.add_space(4.0);
         let (red, yellow) = (ui.visuals().error_fg_color, ui.visuals().warn_fg_color);
-        for problem in self.problem.iter().chain(&self.refused) {
+        let unsent = self.text.warns();
+        for problem in self.problem.iter().chain(&self.refused).chain(&unsent) {
             ui.colored_label(red, problem);
         }
+        if self.latest.as_ref().is_some_and(|of| of.shown.is_dark) {
+            ui.colored_label(red, DARK);
+        }
+        let mut goes = None;
         if let Some(reason) = &self.kept {
             ui.horizontal_wrapped(|ui| {
-                let why = in_words(reason);
-                ui.colored_label(yellow, format!("the program before plays on: {why}"));
+                let says = format!("the program before plays on: {}", in_words(reason));
+                if let Some(at) = &reason.at {
+                    if leads(says, yellow, &at.file, ui) {
+                        goes = Some((&at.file, at.line));
+                    }
+                } else {
+                    ui.colored_label(yellow, says);
+                }
                 if reason.says == LOSS && ui.button("take the new one all the same").clicked() {
                     asked.push(Asked::Confirm);
                 }
@@ -480,7 +633,10 @@ impl Desk {
         list.auto_shrink([false, true]).show(ui, |ui| {
             for of in &self.findings {
                 let colour = if of.error { red } else { yellow };
-                ui.colored_label(colour, format!("{}  {} line {}", of.code, of.file, of.line));
+                let says = format!("{}  {} line {}", of.code, called(&of.file), of.line);
+                if leads(says, colour, &of.file, ui) {
+                    goes = Some((&of.file, of.line));
+                }
             }
             for (name, state) in &self.devices {
                 match state {
@@ -495,6 +651,10 @@ impl Desk {
                 }
             }
         });
+        if let Some((file, line)) = goes {
+            self.text.goes_to(file, line);
+            areas.brings(Area::Text);
+        }
         let now = ui.input(|of| of.time);
         let per_second = self.rate.at(now, self.latest.as_ref().map(|of| of.number));
         ui.horizontal(|ui| {
@@ -527,7 +687,16 @@ fn in_words(reason: &Reason) -> String {
     let word = word
         .as_ref()
         .map_or_else(String::new, |of| format!(": {of}"));
-    format!("{}{word}, {file} line {line}", reason.says)
+    format!("{}{word}, {} line {line}", reason.says, called(file))
+}
+
+/// Says something about a file, and whether one has clicked on it to go there.
+fn leads(says: String, colour: Color32, file: &str, ui: &mut Ui) -> bool {
+    let says = egui::Label::new(RichText::new(says).color(colour));
+    let of = ui.add(says.selectable(false).sense(Sense::click()));
+    of.on_hover_text(file)
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .clicked()
 }
 
 /// Whether someone has just pressed this key by itself. One that is held is pressed once.

@@ -2,6 +2,8 @@
 //! rasters (AGENTS.md rule 30). What such a program gives is not stated here; the comparison with the
 //! model judges that.
 
+use std::process::Command;
+
 use fugator::{Outcome, Program, Recording, Size, Tick, run};
 
 const TICKS: usize = 3;
@@ -500,10 +502,34 @@ fn a_long_way_to_a_raster_is_gone_once() {
     assert_eq!(answer(&text), answer(&text));
 }
 
+/// Runs this test again, in a process that gets no more than 2 GB, and says no, as there is nothing left to do here. It
+/// says yes in that process, and where the system knows no such limit.
+fn has_little_memory(test: &str) -> bool {
+    const IS_LIMITED: &str = "FUGATOR_TEST_HAS_LITTLE_MEMORY";
+    if !cfg!(target_os = "linux") || std::env::var_os(IS_LIMITED).is_some() {
+        return true;
+    }
+    let output = Command::new("sh")
+        .args(["-c", "ulimit -v 2000000 && exec \"$0\" --exact \"$1\""])
+        .arg(std::env::current_exe().expect("the tests run from a file"))
+        .arg(test)
+        .env(IS_LIMITED, "")
+        .output()
+        .expect("a shell");
+    let says = String::from_utf8_lossy(&output.stdout);
+    let why = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{says}{why}");
+    assert!(says.contains("1 passed"), "{says}");
+    false
+}
+
 /// What a call gives a parameter stands for it at each use, and those may double with each call; so may the names of a
 /// `let` and the ways to an operator. The engine comes to an end all the same.
 #[test]
 fn sizes_that_double_with_each_call_come_to_an_end() {
+    if !has_little_memory("sizes_that_double_with_each_call_come_to_an_end") {
+        return;
+    }
     let next = |k: usize| format!("(f{} (- (+ n n) n) (- (+ m m) m))", k - 1);
     let first = "(+ (fill (pixels n 1) 1.0) (fill (pixels m 1) 1.0))";
     let last = 40;

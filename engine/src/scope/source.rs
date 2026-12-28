@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use super::effect::top_of;
 use super::port::reader_options;
 use super::{Context, Role, Step, Walk, unknown};
+use crate::desk::is_of_the_desk;
 use crate::device::Kind;
 use crate::effect::SIGNATURES;
 use crate::part;
@@ -17,7 +18,7 @@ use crate::read::Tree;
 use crate::source::Control;
 
 /// The words of a declaration `Control` (SRC-10, SRC-14, SRC-18, PORT-29).
-const WORDS: [&str; 4] = [":default", ":range", ":slew", ":owner"];
+pub(super) const WORDS: [&str; 4] = [":default", ":range", ":slew", ":owner"];
 
 /// The names of the islands that every program has. No declaration has one (PORT-52).
 const BUILT_IN: [&str; 3] = ["main", "show", "system"];
@@ -30,7 +31,9 @@ fn has_the_name_of_an_island(name: &str) -> bool {
 /// Whether a declaration with this head is one of the engine that brings something into the program or takes
 /// something out of it.
 pub(super) fn is_source(head: &str) -> bool {
-    matches!(head, "Control" | "Trigger" | "Venue") || Kind::of(head).is_some()
+    matches!(head, "Control" | "Trigger" | "Venue")
+        || is_of_the_desk(head)
+        || Kind::of(head).is_some()
 }
 
 impl<'a> Walk<'_, 'a> {
@@ -71,6 +74,7 @@ impl<'a> Walk<'_, 'a> {
                 let triggers = &mut self.out.outside.sources.triggers;
                 triggers.entry(name.to_string()).or_insert(index);
             }
+            _ if is_of_the_desk(head) => self.out.outside.sources.board.add(self.tree, node),
             _ => {
                 let pairs = self.tree.pairs(&children[2..]);
                 if let Some((kind, pairs)) = Kind::of(head).zip(pairs) {
@@ -115,6 +119,7 @@ impl<'a> Walk<'_, 'a> {
         match tree.head(node) {
             Some("Control" | "Trigger") => {}
             Some("Venue") => return self.venue_form(node, children),
+            Some(head) if is_of_the_desk(head) => return self.desk_form(node, children, context),
             _ => return self.device_form(node, context),
         }
         let controls = &self.out.outside.sources.controls;

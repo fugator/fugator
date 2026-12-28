@@ -181,7 +181,7 @@ impl Walk<'_, '_> {
         }
         for &top in tree.tops() {
             let is_read = !matches!(self.out.roles[top], Role::Apart(_));
-            let is_known = is_read || tree.head(top).is_some_and(is_declared);
+            let is_known = is_read || tree.head(top).is_some_and(super::source::is_source);
             if !declares(tree, top) || !is_known {
                 continue;
             }
@@ -287,17 +287,9 @@ impl Walk<'_, '_> {
             {
                 self.nobody_knows(node, part::LIBRARY);
             }
-            _ => match part::of_declaration(head) {
-                Some(part) => self.is_lacking(node, part),
-                None => self.unknown_name(node, head),
-            },
+            _ => self.unknown_name(node, head),
         }
     }
-}
-
-/// Whether the checker looks for holes in a declaration with this head also where it is not written as its chapter says.
-fn is_declared(head: &str) -> bool {
-    super::source::is_source(head) || part::of_declaration(head).is_some()
 }
 
 /// Whether a form on the top level is a declaration, which is no expression of `main` (TICK-05):
