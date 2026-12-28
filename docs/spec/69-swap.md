@@ -785,7 +785,9 @@ def values_kept(node, side):
 def same_wire(s, name, p):
     """The spot of B that binds this name as this one of A does: the one of its Stelle or its name; of several the one that
     has the same number among them, where both versions have as many."""
-    key = next(k for k, places in p.old.wires.items() if s.node.path in places and k[2] == name)
+    key = next((k for k, places in p.old.wires.items() if s.node.path in places and k[2] == name), None)
+    if key is None:                                      # no name, such as the entry into a branch
+        return None
     here, there = p.old.wires[key], p.new.wires.get(found(key, p.old.wires, p.new.wires), ())
     return p.new.at[there[here.index(s.node.path)]] if len(here) == len(there) else None
 

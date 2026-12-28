@@ -25,6 +25,22 @@ Satz 19 ([[ADR-0144]]). Beim Gruppieren wird aus dem Draht, den ein Node liest, 
   [(+ 100 ort) tempo])
 ```
 
+Was sonst neben `ort` steht und mit dem Swap wegfällt, hier ein `if`, ändert daran nichts:
+
+```fuga clean value=[5|5|1],[10|5|2],[115|5|0],[120|5|0]
+(let [ort (+ (prev ort 0) 5)
+      hell (if (< ort 10) 1 2)
+      tempo (- ort (prev ort 0))]
+  [ort tempo hell])
+;; === swap 2
+(Moved [main tempo] [main tempo g tempo])
+(defop g [(ort Int)] -> Int
+  (let [tempo (- ort (prev ort 0))] tempo))
+(let [ort (+ (prev ort 0) 5)
+      tempo (g ort)]
+  [(+ 100 ort) tempo 0])
+```
+
 Der Weg zurück, wenn der Editor `g` auflöst:
 
 ```fuga clean value=[5|5],[10|5],[115|5],[120|5]
