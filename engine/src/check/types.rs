@@ -299,6 +299,8 @@ pub(super) struct Place {
     pub(super) given: bool,
     /// Whether it is the whole of that type, not a part of it (TYPE-38).
     pub(super) whole: bool,
+    /// The expression that is compared with it there.
+    pub(super) beside: Option<usize>,
     /// Whether the place gave the type itself, not only that it is like another one.
     itself: bool,
 }
@@ -310,8 +312,14 @@ impl Place {
             node,
             given,
             whole,
+            beside: None,
             itself: false,
         }
+    }
+
+    /// The same where this expression stands beside the one there, and the two must have one type.
+    pub(super) fn compared_with(self, beside: Option<usize>) -> Place {
+        Place { beside, ..self }
     }
 }
 
@@ -675,38 +683,6 @@ impl Types {
         by.itself.or(by.first)
     }
 
-    /// What the type of a use stands for in the end in that of the name (TYPE-02). Where a loop hands its value on as it is,
-    /// the way leads back: then the types of the circle, from the one at which it comes to it.
-    pub(super) fn of_the_name(&self, t: Type) -> Result<Type, Vec<Type>> {
-        let mut at = self.now(t);
-        let (mut before, mut steps) = (at, 0_usize);
-        while let Some(next) = self.of_its_name(at) {
-            if next == before {
-                return Err(self.circle_behind(t));
-            }
-            steps += 1;
-            if steps.is_power_of_two() {
-                before = next;
-            }
-            at = next;
-        }
-        Ok(at)
-    }
-
-    fn circle_behind(&self, t: Type) -> Vec<Type> {
-        let mut way = vec![self.now(t)];
-        let mut places = HashMap::from([(way[0], 0)]);
-        loop {
-            let next = self.of_its_name(way[way.len() - 1]);
-            let next = next.expect("the way leads back");
-            if let Some(&from) = places.get(&next) {
-                return way.split_off(from);
-            }
-            places.insert(next, way.len());
-            way.push(next);
-        }
-    }
-
     /// Whether a name of which this open type is a use, or one of which that is a use, and so on, has any type: a finding
     /// took it (TYPE-36).
     pub(super) fn is_of_any_name(&self, v: u32) -> bool {
@@ -714,12 +690,20 @@ impl Types {
         std::iter::successors(of_it(&v), of_it).any(|v| self.is_any(Type::Var(v)))
     }
 
-    /// The type of the name whose use this one is.
-    fn of_its_name(&self, t: Type) -> Option<Type> {
-        match t {
-            Type::Var(v) => self.vars[v as usize].of.map(|of| self.now(Type::Var(of))),
-            _ => None,
-        }
+    /// This type as it was made, then that in the type of the name of which it is a use, and so on.
+    pub(super) fn names_behind(&self, t: Type) -> Vec<Type> {
+        let of_it = |t: &Type| match *t {
+            Type::Var(v) => self.vars[v as usize].of.map(Type::Var),
+            Type::Con(_) => None,
+        };
+        std::iter::successors(Some(t), of_it).collect()
+    }
+
+    /// The types of the names of which this open type is a use, one name after the other.
+    pub(super) fn copied_from(&self, v: u32) -> Vec<Type> {
+        let of_it = |&v: &u32| self.vars[v as usize].of;
+        let names = std::iter::successors(of_it(&v), of_it);
+        names.map(|v| self.now(Type::Var(v))).collect()
     }
 
     /// Whether a type says anything yet: of one that does not, a place knows only which other type it is (TYPE-32).
@@ -732,6 +716,26 @@ impl Types {
 
     pub(super) fn fixed_by(&self, t: Type) -> Option<Place> {
         self.fixed_at(t).map(|by| self.places[by as usize])
+    }
+
+    /// The same of a type that turns out to be another one, where what it knew from the start is only that it may be a
+    /// raster or one value.
+    pub(super) fn fixed_by_or_like(&self, t: Type) -> Option<Place> {
+        self.fixed_by(t).or_else(|| {
+            let (mut at, mut by) = (t, Fixed::default());
+            while let Type::Var(v) = at {
+                let of = &self.vars[v as usize];
+                by = by.then(Fixed {
+                    is_known: of.by.is_some() || self.is_one(v),
+                    ..self.fixed_there(v)
+                });
+                match of.to.or(of.texel) {
+                    Some(next) => at = next,
+                    None => break,
+                }
+            }
+            by.first.map(|by| self.places[by as usize])
+        })
     }
 
     /// The name of a type, where it is known.

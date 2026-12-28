@@ -85,6 +85,7 @@ impl Checker<'_, '_> {
 
     /// The elements of a collection are of this type.
     pub(super) fn element_into(&mut self, collection: Type, node: usize, out: Type) {
+        self.of_any_type.push(out);
         self.soon(Later::Element {
             collection,
             node,
