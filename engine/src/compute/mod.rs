@@ -1216,7 +1216,7 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::Look { .. } => self.compute_look(at, self.look(id), active)?,
             Role::Reads(reading) => self.compute_a_reading(at, reading, active)?,
-            Role::Silence => self.compute_silence(active),
+            Role::Silence => self.compute_silence(id, active)?,
             Role::ToWrite { args, .. } => self.compute_to_write(instance, args, active)?,
             Role::Osc(args) => self.compute_osc(instance, args, active)?,
             Role::Timed(timed) => self.compute_timed(at, *timed, active),
