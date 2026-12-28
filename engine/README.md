@@ -587,7 +587,14 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
     the model takes what the program has by that name (#734);
   - where the model says otherwise what can fail, where a function with a hole goes into a GPU body, or what a number
     beside a hole is (FAIL-37, GPU-18, GPU-20, TYPE-39, #876), and where a raster has its size from an operator that is
-    written wrong (RASTER-24, FIND-12, #1001).
+    written wrong (RASTER-24, FIND-12, #1001);
+  - where a hole leaves open on which side a value lies, and what is wrong on both is not found, or a whole number that
+    is a `Float` on both shows as an `Int` (TYPE-35, TYPE-39); where a name is used with two types on the top level and
+    a body that nobody calls fixed the first (GPU-82); in the body of a `for-each` over a pool on the GPU whose name is
+    wrong itself, behind a `do` or another form (TYPE-36); and where something calls from outside a circle that goes
+    through a form on the GPU, as the model takes that for small (INCR-15; all #1016);
+  - where a swap brings a hole of a sequence into a step that goes on at once (STEP-30), and where the fade of a cue
+    gives no value (CUE-24; both #1016).
 
 In the list of what is unfinished the engine stops for these reasons only at what it does not know: a program with such a
 part has no list, and one with a fault of the model at a hole says that at this hole. So it is at a hole behind the
@@ -655,7 +662,7 @@ A short program can ask for more than any computer does, so there are limits (AD
 | `larger types than the engine counts` | types that hold one another more than 64 deep, one that the text writes in a signature, a field or a case more than 8 deep, or the type of a cell that a swap compares more than 16 deep or of more than 256 parts; one of more than 16 deep where a value is shown, sent or compared that holds one of the GPU, or of more than 4096 characters where a hole expects it; more steps through the types of a program than 16 777 216 |
 | `more findings than the engine counts` | more than 10 000 findings on state (PURE-09) or bodies that the GPU bodies reach (GPU-25), more than 65 536 calls to follow to the types with which methods are called (IFACE-11), or more than 200 methods each in the body of the one before (INCR-18) |
 | `rewrites that write too much` | what `prev … :reset` and `hold-when` stand for has 1 048 576 nodes more than the text, as a start value stands twice behind `:reset`, and doubles with each one in the start value of another |
-| `more calls than the hints follow` | the hints of `reset-when` and `every-when` go through more than 67 108 864 nodes, or an island leads to a native operator on more than 65 536 ways (NATIVE-33); what computes for each element has more than 4 194 304 expressions to look at; the sizes of rasters that are lifted together have more than 262 144 parts, with what the calls give in place of each parameter; or, beside a hole, a function is reached on more ways of calls than there are functions and 4096 beyond, or the start values of `prev` have more than 4 194 304 parts to compare |
+| `more calls than the hints follow` | the hints of `reset-when` and `every-when` go through more than 67 108 864 nodes, or an island leads to a native operator on more than 65 536 ways (NATIVE-33); what computes for each element has more than 4 194 304 expressions to look at; the sizes of rasters that are lifted together have more than 65 536 parts and ways of calls, with what the calls give in place of each parameter, or lie behind more than 1000 names and calls, one behind the other; or, beside a hole, a function is reached on more ways of calls than there are functions and 4096 beyond, or the start values of `prev` have more than 4 194 304 parts to compare |
 | `a function that is handed on further than the engine follows` | a swap with an `every-when` in a program whose functions go to forms and operators that call them: more than 200 operators that hand one on, more than 4096 expressions to look at for one, or 4 194 304 for all of them (EVERY-25) |
 | `a Seq that a function passes on` | following the values of a program to where a `Seq` arrives (COLL-69) takes too long |
 | `more ways to compare two versions than the engine tries`, `more ways to a pool than the engine follows` | a swap between two versions with too many ways to pair them |

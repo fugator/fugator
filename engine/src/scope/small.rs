@@ -499,6 +499,7 @@ impl<'x, 'a> Small<'x, 'a> {
                     continue;
                 }
             };
+            let is_a_form = self.is_a_loop(id);
             let (of, computed) = match self.size_of(id)? {
                 Size::Small => continue,
                 Size::NotSmall => return Ok(true),
@@ -514,12 +515,14 @@ impl<'x, 'a> Small<'x, 'a> {
             };
             match self.functions.borrow().get(&of) {
                 Some(Ok(false)) => {}
-                Some(&found) => return found,
-                None if within.begin(of) => {
+                // Of a form that is not small the walk asks again: where a circle makes it so, the model misses that from
+                // here ([`Within::misses`]).
+                Some(&found) if !is_a_form => return found,
+                _ if within.begin(of) => {
                     todo.push(Part::End);
                     todo.extend(computed);
                 }
-                None => {}
+                _ => {}
             }
         }
         Ok(false)

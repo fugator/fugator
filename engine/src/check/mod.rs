@@ -2026,6 +2026,9 @@ impl<'t, 'a> Checker<'t, 'a> {
         };
         let is_there = |&(_, node): &(Type, usize)| self.scoped.may_be_in_a_gpu_body(node);
         let may_be_either = self.types.has_open(own) && uses.iter().any(is_there);
+        let is_missed = |&(_, node): &(Type, usize)| self.scoped.is_missed_in_a_gpu_body(node);
+        let is_missed = uses.iter().any(is_missed);
+        let known = (self.found.len(), self.sides.len());
         let meet_at_once = meeting.is_one_of_many && !may_be_either;
         // Where nothing is wrong, all of them meet at once.
         if !(meet_at_once && self.all_meet(&mut meeting, &uses)) {
@@ -2044,6 +2047,9 @@ impl<'t, 'a> Checker<'t, 'a> {
             }
         }
         self.here = here;
+        if is_missed && known != (self.found.len(), self.sides.len()) {
+            self.unstated.get_or_insert(FAULT);
+        }
         for (a, b) in meeting.held {
             self.types.unify(a, b);
         }
@@ -2125,9 +2131,6 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn meet_one(&mut self, meeting: &mut Meeting, want: Type, node: usize) {
         let own = meeting.own;
         let may_be_either = self.scoped.may_be_in_a_gpu_body(node) && self.types.has_open(own);
-        if may_be_either && self.scoped.is_missed_in_a_gpu_body(node) {
-            self.unstated.get_or_insert(FAULT);
-        }
         let want = match may_be_either {
             true => self.on_either_side(want, node),
             false => want,

@@ -995,6 +995,14 @@ fn a_fade_that_gives_no_value_ends() {
     for mixed in ["b", "(Lage :x (* w b.x))"] {
         assert_eq!(stop(mixed), None, "{mixed}");
     }
+    // One that mixes with itself comes to no end either.
+    for mixed in ["(mix a b w)", "(if (< w 2.0) (mix b a w) b)"] {
+        assert_eq!(
+            stop(mixed).as_deref(),
+            Some("fault of the model"),
+            "{mixed}"
+        );
+    }
     for nothing in ["_", "(raise \"nothing\")", "(at! [a] 4)"] {
         for mixed in [
             nothing.to_string(),
