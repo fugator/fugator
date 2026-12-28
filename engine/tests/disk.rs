@@ -316,6 +316,31 @@ fn a_missing_field_is_what_stands_behind_its_else() {
     }
 }
 
+/// Where nothing can stand for a missing field, the file cannot be read, and the recording says so.
+#[test]
+fn a_missing_field_without_a_value_to_record_is_a_fault() {
+    let folder = Folder::new("missing-value");
+    for (of, otherwise) in [
+        ("(Option Int)", "3"),
+        ("Float", "(count [1 2])"),
+        ("Float", "(/ 1.0 0.0)"),
+        ("(List Float)", "[(sqrt -1.0)]"),
+        ("WallTime", "wall-clock"),
+    ] {
+        let program = format!(
+            "(defrecord Zeile (a Int) (f {of} :else {otherwise}))\n\
+             (File x :file \"a.json\" :type (List Zeile) :else (list Zeile) :watch true)\n(file x)"
+        );
+        let is_open = ["[]", "[{\"a\": 1}]"].map(|content| {
+            folder.write("a.json", content);
+            let told = folder.performed(&program, 1);
+            is_as_recorded(&program, &told);
+            matches!(states(&told, "x")[..], [State::Open(_)])
+        });
+        assert_eq!(is_open, [true, false], "{of} {otherwise}");
+    }
+}
+
 /// MOD-01: what stands behind an `:else` is read in the module that defines the record.
 #[test]
 fn a_missing_field_can_be_a_case_of_another_module() {

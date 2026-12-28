@@ -28,6 +28,7 @@ use crate::civil::{Setting, WallClock};
 use crate::content::reading::{Fails, value_in_file};
 use crate::device::PICTURE;
 use crate::dmx::Levels;
+use crate::finite;
 use crate::island::{Clock, SECOND};
 use crate::kept;
 use crate::kernel::{By, Device};
@@ -60,8 +61,7 @@ pub const VERSIONS: &str = "a program of several versions is only rehearsed";
 pub const UNFINISHED: &str = "what goes out hangs on something unfinished";
 
 /// Why a file cannot be read in which a field is missing: no record holds what stands for that.
-const NO_ELSE: &str =
-    "what stands behind the :else of a field is no value of its type that says it all by itself";
+const NO_ELSE: &str = "what stands behind the :else of a field is no value of its type that a line of a script can hold";
 
 /// Another version of the program that plays.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -574,8 +574,11 @@ fn value_of(
             text: tree.nodes()[node].written(),
             module: version.modules.in_the_block(tree, node),
         };
-        let value = crate::value_beside(version, size, &value, Some(of), clock);
-        value.map_err(|reason| if reason == NO_LINE { NO_ELSE } else { reason })
+        match crate::value_beside(version, size, &value, Some(of), clock) {
+            Ok(value) if !finite::is_finite(&value) => Err(NO_ELSE),
+            Err(NO_LINE) => Err(NO_ELSE),
+            of => of,
+        }
     };
     let text = content::text_of(bytes);
     value_in_file((path, &text), of, (tree, scoped), zone, &mut computes)
