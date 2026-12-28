@@ -266,6 +266,18 @@ Ebenso eine Deklaration: ein Control, ein Trigger, ein Gerät, ein `Stored`:
 (Stored start :type Float :else 0.5)
 ```
 
+Heißt ein Control wie eine Form, meint sein Name mit Vorsatz trotzdem das Control. Hier steht also nicht die Form `control`, und an einem solchen Aufruf hält das Modell an (Kasten `library` in [[20-expressions]]):
+
+```fuga clean open=library
+(module haupt)
+(use pult :as p)
+(p/control hell)
+;; ---
+(module pult)
+(Control control :default 1.0)
+(Control hell :default 0.5)
+```
+
 `(port show p/hell)` liest dasselbe Control ([[PORT-04]]):
 
 ```fuga clean value=2.0,2.0

@@ -55,7 +55,34 @@ Ebenso in einem Programm aus Modulen, die beide ein `to` haben:
 (defop to [] -> Float 1.0)
 ```
 
-Im Anfang, hinter `:events` und im Ziel ist `to` auch dort der Operator des Moduls:
+Mit Vorsatz ist es der Name aus dem anderen Modul ([[MOD-21]]) und nie der Pfeil:
+
+```fuga finding=E-FORM-03@5
+(module haupt)
+(use teile :as t)
+(defenum Z (A) (B))
+(match (states (A)
+         ((A) (t/to (B) :when true)))
+  ((A) 1) ((B) 2))
+;; ---
+(module teile)
+(defop to [] -> Float 1.0)
+```
+
+In einer Bedingung ist `to` auch dort der Operator des Moduls:
+
+```fuga clean value=1,2,2
+(module haupt)
+(use teile)
+(defenum Z (A) (B))
+(match (states (A) ((A) (to (B) :when (> (to) 0.5))))
+  ((A) 1) ((B) 2))
+;; ---
+(module teile)
+(defop to [] -> Float 1.0)
+```
+
+Ebenso im Anfang, hinter `:events` und im Ziel:
 
 ```fuga clean value=1,1,1,2,2,1
 (module haupt)
