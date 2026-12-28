@@ -145,13 +145,10 @@ fn heard(sample: [f32; 2], is_mono: bool) -> [f32; 2] {
         true => [(left + right) / 2.0; 2],
         false => sample,
     };
-    // One that is no number is silent.
-    sample.map(|of| {
-        if of.is_nan() {
-            0.0
-        } else {
-            of.clamp(-1.0, 1.0)
-        }
+    // DEVICE-98.
+    sample.map(|of| match of.is_finite() {
+        true => of.clamp(-1.0, 1.0),
+        false => 0.0,
     })
 }
 
@@ -237,6 +234,6 @@ mod tests {
     fn a_device_plays_nothing_beyond_what_it_can() {
         assert_eq!(heard([1.5, -3.0], false), [1.0, -1.0]);
         assert_eq!(heard([1.0, 0.5], true), [0.75, 0.75]);
-        assert_eq!(heard([f32::NAN, f32::INFINITY], false), [0.0, 1.0]);
+        assert_eq!(heard([f32::NAN, f32::INFINITY], false), [0.0, 0.0]);
     }
 }

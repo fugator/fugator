@@ -1,4 +1,4 @@
-//! The numbers in a Control (`72-sources`, SRC-12, SRC-13, SRC-17): the checker computes them.
+//! The numbers in a Control (`72-sources`, SRC-12, SRC-13, SRC-17, SRC-34): the checker computes them.
 //!
 //! It does so where the declaration has no finding of its types beside the definitions alone: whatever
 //! else is wrong in the program or keeps the checker from an answer does not matter there, not even in

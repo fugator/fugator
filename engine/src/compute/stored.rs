@@ -1,6 +1,7 @@
 //! `stored` and `Save` (`65-stored`).
 
 use super::cells::Key;
+use super::taken::{as_a_start, is_finite};
 use super::{Task, Walk};
 use crate::column::{Column, Mask};
 use crate::effect::Goal;
@@ -48,9 +49,14 @@ impl Walk<'_, '_, '_> {
             Some(content) => content.clone(),
             None => {
                 let start = self.computed(self.start_of(of));
-                Column {
+                let start = Column {
                     active: active.clone(),
                     ..start.over(&vec![0; active.len()])
+                };
+                // FINITE-18.
+                match is_finite(&start.data, &active) {
+                    true => start,
+                    false => Column::new(as_a_start(&start.data), active),
                 }
             }
         }

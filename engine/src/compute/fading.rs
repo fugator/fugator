@@ -235,6 +235,11 @@ impl Builder<'_, '_, '_, '_> {
             .instance
             .and_then(|of| walk.cells.fades.get(&(of, node)));
         let kept = kept.into_iter().flatten();
+        // What was never finite the walk brings back as the neutral value (FINITE-14).
+        let place = (state.instance.unwrap_or_default(), node);
+        if (kept.clone()).any(|of| walk.waits_for_parts(place, &of.value.data)) {
+            return Err(self.stops_at_other_numbers());
+        }
         let some = |of: &Fading| lanes.iter().copied().find(|&lane| of.has(lane));
         let kept = kept.filter_map(|of| Some((of.case, Some((of, some(of)?)))));
         let mut all: BTreeMap<usize, Option<(&Fading, usize)>> = kept.collect();
