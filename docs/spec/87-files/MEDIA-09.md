@@ -33,6 +33,18 @@ Fehlt `:key`, und können es mehr oder weniger werden, warnt er wie bei einem `p
 ;; @ 0 summen (Sound :duration 9.0)
 ```
 
+Die Warnung sagt, was am Index hängt:
+
+```pycon
+>>> def gewarnt(was):
+...     text = f'''(Sound summen :file "summen.wav")
+... (let [n (+ (prev n -1) 1)]
+...   (count (for-each [b (if (< n 1) [1 2] [2])] {was})))'''
+...     return [f.text.partition(',')[0] for f in index_with_state(gather(read(text)))]
+>>> gewarnt('(audio summen)'), gewarnt('(let [m (+ (prev m 0) b)] m)')
+(['ein Klang im Körper'], ['Zustand im Körper'])
+```
+
 Steht die Länge fest, warnt er nicht:
 
 ```fuga clean value=Ton[summen@0.5|summen@1.0]
