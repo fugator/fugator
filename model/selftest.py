@@ -2944,12 +2944,14 @@ def main(argv):
     chosen = control + chosen if chosen or any(only in d[0] for d in control) else chosen
     risks = [c for kind, c in mine if kind == 'risk']
     calls = [c for kind, c in mine if kind == 'call']
+    timed = [c for c in calls if c[1][0] == 'mutation.py']    # it gives each change some seconds, so it has the cores for itself
     fresh(reference)
     small_world(reference)
     try:
         with ThreadPoolExecutor(int(option('--jobs', '6'))) as pool:
-            waiting = [pool.map(work, cases) for work, cases in ((trial, chosen), (classed, risks), (answered, calls))]
+            waiting = [pool.map(work, cases) for work, cases in ((trial, chosen), (classed, risks), (answered, [c for c in calls if c not in timed]))]
             results, classes, answers = (list(done) for done in waiting)
+        answers += [answered(c) for c in timed]
     finally:
         for root in roots:
             clear(root)
