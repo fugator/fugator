@@ -1291,7 +1291,7 @@ def as_named_before(trees, old):
     is still the same (ADR-0074, P15). First what is written as it was, then the others of a name in their order (SWAP-05)."""
     def defined(trees):
         """The names of the definitions, cases and methods that carry the mark of a module (chapter 70), with what stands there."""
-        forms = [t for t in trees if is_call(t) and len(t.items) > 1 and t.items[0].text in ('defop', 'defrecord', 'defenum', 'definterface')]
+        forms = [t for t in trees if is_call(t) and t.items[0].text in ('defop', 'defrecord', 'defenum', 'definterface')]
         parts = [(t.items[1], t) for t in forms] + [(c.items[0], c) for t in forms if t.items[0].text in ('defenum', 'definterface') for c in t.items[2:] if is_call(c)]
         return {name.text: node for name, node in parts if '{' in text_of(name)}
 
