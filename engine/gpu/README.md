@@ -3,8 +3,8 @@
 The part of the engine that computes on the GPU, and beside the one for the window
 ([../window](../window/README.md)) the only one that depends on wgpu
 ([ADR-0117](../../docs/decisions/ADR-0117.md), [ADR-0154](../../docs/decisions/ADR-0154.md)). It grows beside the part for the CPU and computes
-only what that part already computes ([ADR-0119](../../docs/decisions/ADR-0119.md)). It opens no
-window and draws nothing.
+only what that part already computes ([ADR-0119](../../docs/decisions/ADR-0119.md)), and it draws only what that part
+already draws (ADR-0184). It opens no window.
 
 It is a workspace of its own with its own `Cargo.lock`, so the engine in the folder above builds
 without a crate from outside; a test here reads the lock file of that folder and says so.
@@ -13,7 +13,8 @@ So far it computes the texels of a `generate` (RASTER-09), also where its delega
 rasters (RASTER-42, RASTER-49), and of an operator, a `defop` and a `select` over rasters
 (RASTER-30, RASTER-31, RASTER-35), with the loops, the lists and the rasters in such a body:
 `fugator::run_on(program, recording, &mut gpu)` runs a program and leaves its rasters to the GPU, and
-with them the body of a `for-each` over a pool on the GPU (GPU-05). All else stays on the CPU: a `texel`, a
+with them the body of a `for-each` over a pool on the GPU (GPU-05), and the triangles and strokes that a
+drawing covers with their own colours. All else stays on the CPU: a `texel`, a
 `sample`, an aggregate or a `readback` outside a delegate, and `:init`, `append` and `filter`. What goes up
 and what comes back, the next section says.
 
@@ -21,8 +22,9 @@ and what comes back, the next section says.
 Cargo.toml          wgpu with Vulkan, Direct3D 12 and Metal; no other crate from outside
 src/kernel.rs       a kernel: the steps every lane goes through, each with its type
 src/wgsl.rs         a kernel as WGSL
+src/draw.wgsl       the shader that draws
 src/watch.rs        where the shader looks whether a number that a texel needs is finite
-src/gpu.rs          the devices wgpu finds, and one kernel run on one of them
+src/gpu.rs          the devices wgpu finds, and one kernel or one drawing run on one of them
 src/card.rs         what lies on a device: buffers that are used again, and rasters that stay there
 src/lanes.rs        values of one type, one for each lane
 src/opened.rs       the GPU as the device of a command, which tells what becomes of it
@@ -31,6 +33,7 @@ src/compared.rs     a device that lets the GPU and the CPU compute every raster 
 src/bin/compare.rs  the programs of the comparison with the model, their rasters compared
 tests/operators.rs  the same computations on the GPU and on the CPU, compared bit by bit
 tests/rasters.rs    the same for whole programs with rasters
+tests/drawings.rs   random drawings on the GPU and on the CPU, and what stays on the GPU of them
 tests/pools.rs      the same for bodies over the elements of a pool, with their state and with swaps
 tests/command.rs    the command fugator-gpu
 tests/stays.rs      rasters that stay on the GPU over the ticks, and how much goes up and comes back
@@ -70,19 +73,14 @@ open one again by itself, and what holds then of such a cell, no rule says yet (
 A raster stays on the GPU after its pass, and a later one reads it there, also in a later tick by `prev`: a
 pass copies each raster that it reads from the buffer of the one that gave it, on the card, into the one that
 its shader gets. Up go only the numbers from outside, a `sum` among them, the lists, the elements of a pool
-with their state, and a raster that the CPU has computed, which only a `fill` and a drawing are, and the
-places of the noise that a `paper-grain` makes for the columns and the rows of its picture: whole, for each
+with their state, the shapes of a drawing, and a raster that the CPU has computed, which only a `fill` and what the CPU
+draws are, and the places of the noise that a `paper-grain` makes for the columns and the rows of its picture: whole, for each
 pass that reads it. Back come the few words that the shader says for all lanes together, what it gives for a
 pool, and a raster once the CPU reads one of its texels (`../README.md`). At 1920 × 1080 a chain of seven
 passes with a `prev` moves 8.3 MB in each tick, the value of `main`, where it moved 58 MB up and as many back
 while each raster came to the CPU. `Gpu::travelled` counts them.
 
-No shader draws yet (ADR-0119 sentence 3, ADR-0153 sentence 3): the CPU does, with every thread it has. What a
-program draws into comes back for that, and the picture goes up again where a pass or the window reads it.
-With four cores, where a driver in software stands in for the GPU, that took at 1280 × 720 and at 1920 × 1080
-for each picture, beside what a picture without a drawing takes: 10 and 16 ms with one tiny line in it, about
-the same with a line of `hud`, 11 and 25 ms with a text of 100 signs, 80 and 145 ms with 500 triangles that
-cover much of it, and 130 and 220 ms with 20 lines of 100 points each.
+@DRAWING@
 
 The engine holds a raster by what the device gave for it and never by a place in memory, and as long as one
 holds it, its buffer is given to no other pass. After that the buffer is free, and the next pass that needs
@@ -176,6 +174,12 @@ cd engine/gpu && cargo run --release --locked --bin compare -- ../../../programs
 Of a function that the CPU rounds exactly the GPU has to give the bits of its own steps, which `Compared`
 computes in Rust; the run goes on with what the CPU gives. `tests/functions.rs` gives each of these functions
 half a million numbers.
+
+`tests/drawings.rs` draws random triangles and strokes on the GPU and on the CPU. There the same bits are not asked for:
+a texel may be another one where one of its probes lies within 2⁻²⁰ of the picture from an edge (GPU-90), a channel may
+have another last digit, and nothing else. `Compared` counts these by themselves. With the driver of Mesa in software 3
+of 4 217 422 texels had a probe on the other side of an edge, and 369 another last digit. A net of triangles that share
+their edges has no texel of the first kind.
 
 `compare` says how many programs reach the GPU, and at which reasons the engine stops before. A stop that
 only the GPU has counts as a difference, but for the parts it still lacks, which `compare` names with

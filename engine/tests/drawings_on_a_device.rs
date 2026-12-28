@@ -1,4 +1,4 @@
-//! Drawings where a device computes the rasters around them, and where it draws some of them itself (ADR-0181): the
+//! Drawings where a device computes the rasters around them, and where it draws some of them itself (ADR-0184): the
 //! picture is the one that comes out without a device. What that is, is not stated here (AGENTS.md rule 30).
 
 #[path = "shared/device.rs"]

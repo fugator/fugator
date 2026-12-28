@@ -70,8 +70,7 @@ impl Dice {
     /// The corners of a net of this size, whose triangles have their edges in common.
     fn net(&mut self, axes: usize, [wide, high]: [f64; 2]) -> Vec<Corner> {
         let [across, down] = [1 + self.below(7), 1 + self.below(5)];
-        // So little that no triangle turns over where the net is large.
-        let off = self.one_of(&[0.0, 0.05, 0.12]);
+        let off = self.one_of(&[0.0, 0.05, 0.3]);
         let mut points = Vec::new();
         for y in 0..=down {
             for x in 0..=across {
@@ -82,13 +81,17 @@ impl Dice {
                 points.push((point, self.color()));
             }
         }
+        self.triangles(&points, [across, down])
+    }
+
+    /// Two triangles for each cell between points in rows, one more of them in each row and column than there are cells.
+    fn triangles(&mut self, points: &[Corner], [across, down]: [usize; 2]) -> Vec<Corner> {
         let mut corners = Vec::new();
         for y in 0..down {
             for x in 0..across {
                 let at = |x: usize, y: usize| y * (across + 1) + x;
                 let [a, b, c, d] = [at(x, y), at(x + 1, y), at(x, y + 1), at(x + 1, y + 1)];
-                let two =
-                    self.one_of(&[[a, b, c, b, d, c], [a, b, d, d, a, c], [c, a, b, b, c, d]]);
+                let two = self.one_of(&[[a, b, c, b, d, c], [a, b, d, d, a, c], [c, a, b, b, c, d]]);
                 corners.extend(two.map(|n| points[n].clone()));
             }
         }
@@ -163,17 +166,31 @@ impl Dice {
         )
     }
 
-    /// A net that goes beyond the target to all sides, so that every edge that is seen is one of two triangles, with one
-    /// colour: a gap or a probe that two of them cover shows. With the size that it is for.
+    /// A net that goes beyond the target to all sides, with one colour, so that a gap between two triangles or a probe that
+    /// two of them cover shows. Its corners lie half between four probes, so many of its edges go through probes, but for
+    /// the last digits of their places. With the size that it is for.
     pub fn closed_net(&mut self) -> (String, [u32; 2]) {
-        let axes = 2 + self.below(2);
         let color = self.color();
-        let mut corners = self.net(axes, [7.0, 4.0]);
-        corners
-            .iter_mut()
-            .for_each(|corner| corner.1.clone_from(&color));
-        let sides = [40 + self.below(60), 40 + self.below(40)];
-        let text = program(axes, &format!("(draw {} :blend :add)", mesh(&corners)));
+        let sides = [20 + self.below(60), 20 + self.below(40)];
+        // How many probes lie between one corner and the next one to each side.
+        let cell = [0, 1].map(|_| self.one_of(&[8, 12, 20, 24, 36]));
+        let cells = [0, 1].map(|n| (4 * sides[n]).div_ceil(cell[n]) + 2);
+        // A corner stays near enough to its place that no triangle turns over.
+        let farthest = if cell[0].min(cell[1]) < 20 { 1 } else { 3 };
+        let off = self.one_of(&[0, 0, 1, farthest]);
+        let mut points = Vec::new();
+        for y in 0..=cells[1] {
+            for x in 0..=cells[0] {
+                let mut place = |n: usize, at: usize| {
+                    let probe = (at * cell[n] + self.below(2 * off + 1)) as f64;
+                    let probe = probe - (cell[n] + off) as f64;
+                    (probe / 4.0 - sides[n] as f64 / 2.0) * 2.0 / sides[1] as f64
+                };
+                points.push((vec![place(0, x), -place(1, y)], color.clone()));
+            }
+        }
+        let corners = self.triangles(&points, cells);
+        let text = program(2, &format!("(draw {} :blend :add)", mesh(&corners)));
         (text, sides.map(|side| side as u32))
     }
 

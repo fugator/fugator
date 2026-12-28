@@ -566,7 +566,7 @@ impl<'t> Walk<'t, '_, '_> {
         self.hold(current, hits.saturating_mul(current.scene.of_a_hit()))
     }
 
-    /// Lets the device draw all shapes at once (ADR-0181); whether it did.
+    /// Lets the device draw all shapes at once (ADR-0184); whether it did.
     fn drawn_by_a_device(&mut self, current: &mut Current) -> Result<bool, &'static str> {
         let By::Device(device) = &mut self.turn.by else {
             return Ok(false);

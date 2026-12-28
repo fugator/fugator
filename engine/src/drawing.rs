@@ -1,4 +1,4 @@
-//! What a device draws in the place of the CPU (ADR-0181): the shapes of a `draw` or a `draw-strokes` (`77-draw`), each
+//! What a device draws in the place of the CPU (ADR-0184): the shapes of a `draw` or a `draw-strokes` (`77-draw`), each
 //! with its own colours, onto a raster of `Color`. The CPU has built the shapes; the device says which probes they cover
 //! and mixes their colours there.
 

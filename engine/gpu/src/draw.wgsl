@@ -22,7 +22,7 @@ fn ray(texel: vec2u, probe: vec2u) -> vec3f {
 fn in_texel(n: u32) -> vec2u { return vec2u(n % 4u, n / 4u); }
 
 // How far a place lies on one side of an edge or on the other. Two triangles at one edge compute the same number, as they take the
-// same steps with the same numbers (GPU-93). At an end of the edge it is 0: a compiler that draws the products together
+// same steps with the same numbers (GPU-94). At an end of the edge it is 0: a compiler that draws the products together
 // with the sum would round one of them and not the other, and that keeps `rounded` from it.
 fn height_over(edge: u32, at: vec2f) -> f32 {
   let normal = vec2f(number(edge), number(edge + 1u));

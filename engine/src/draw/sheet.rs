@@ -1,4 +1,4 @@
-//! The shapes of a drawing as numbers for a device that covers and mixes them in the place of the CPU (ADR-0181): in
+//! The shapes of a drawing as numbers for a device that covers and mixes them in the place of the CPU (ADR-0184): in
 //! which tiles of the target each can cover something, and what a texel there needs to know of it.
 //!
 //! The CPU says of a whole tile what is certain of it, with the bounds that it takes for its own texels (`edge.rs`,

@@ -41,7 +41,7 @@ pub struct Compared {
     pub drawn: Drawn,
 }
 
-/// What a GPU has drawn (ADR-0181), beside what the CPU gives.
+/// What a GPU has drawn (ADR-0184), beside what the CPU gives.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Drawn {
     /// How many drawings, and how many it has left to the CPU.

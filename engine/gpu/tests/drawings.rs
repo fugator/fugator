@@ -1,4 +1,4 @@
-//! What a GPU draws beside what the CPU draws (ADR-0181 sentence 3). What a drawing shows is not stated here (AGENTS.md
+//! What a GPU draws beside what the CPU draws (ADR-0184 sentence 3). What a drawing shows is not stated here (AGENTS.md
 //! rule 30), only how far the two may lie apart: a probe near an edge may lie on its other side (GPU-90), and a colour may
 //! have another last digit (AN-03).
 
@@ -49,7 +49,7 @@ fn a_gpu_draws_what_the_cpu_draws() {
     }
 }
 
-/// GPU-93: between two triangles at one edge there is no gap, and no probe that both cover. With one colour for all of them
+/// GPU-94: between two triangles at one edge there is no gap, and no probe that both cover. With one colour for all of them
 /// either would show, though every probe near an edge may lie on its other side.
 #[test]
 fn there_is_no_gap_at_a_common_edge() {

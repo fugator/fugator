@@ -613,7 +613,7 @@ pub trait Device {
         self.texels(kernel, sides, outside).map(Kept::from)
     }
 
-    /// Draws shapes onto a raster of colours (ADR-0181) and gives it as a raster of `Float` for each part of them, which
+    /// Draws shapes onto a raster of colours (ADR-0184) and gives it as a raster of `Float` for each part of them, which
     /// may stay on the device. Where it refuses and is not gone, the CPU draws, as it does for a device that does not draw.
     fn draw(&mut self, _: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
         Err(Refusal::TooLarge)
