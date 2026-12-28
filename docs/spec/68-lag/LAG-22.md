@@ -85,6 +85,15 @@ _
 _
 ```
 
+```fuga clean unfinished=5
+(Venue Foyer
+  (Output wand :display 1)
+  (Output boden :display 2 :rate 30))
+(defop oben [] -> Unit (output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0)))))
+_
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+```
+
 Ebenso, wenn ein Name noch fehlt; dort hält der Prüfer ohnehin an:
 
 ```fuga clean open=library unfinished=3
@@ -143,7 +152,7 @@ def may_write_first(facts):
     begins = min((n.path for n in outputs if computed(n) and text_of(n.items[1]) == first), default=(math.inf,))
     holes = [hole.path for hole in facts.notes.get('holes', []) if computed(hole) and may_act(hole, facts)]
     nameless = [n.path for tree in facts.top for n in inside(tree)
-                if is_call(n) and text_of(n.items[0]) == 'output' and any(map(is_blank, n.items[1:2])) and computed(n)]
+                if is_call(n) and text_of(n.items[0]) == 'output' and any(map(is_blank, n.items)) and computed(n)]
     return min(nameless + holes + [n.path for n in outputs if holes and not computed(n)], default=begins) < begins
 
 
@@ -151,11 +160,12 @@ def may_write_first(facts):
 def rate_of_the_first(facts):
     first = first_output(facts.top)
     for node in facts.notes.get('venues', []):
-        written = rate_written(node.items[1].text, facts.top) if node.items[0].text == 'Output' else None
+        name = text_of(node.items[1])
+        written = rate_written(name, facts.top) if node.items[0].text == 'Output' else None
         if written is None or is_blank(written):
             continue
         if not is_rate(written):
             yield Finding('E-GERAET-02', node.line, f'hinter :rate steht eine Zahl über 0, nicht {text_of(written)}')
-        elif first is not None and node.items[1].text != first and not may_write_first(facts):
-            yield Finding('E-GERAET-02', node.line, f':rate gibt den Bildtakt nur am ersten Output, an den main schreibt, nicht an {node.items[1].text}')
+        elif first is not None and name != first and not may_write_first(facts):
+            yield Finding('E-GERAET-02', node.line, f':rate gibt den Bildtakt nur am ersten Output, an den main schreibt, nicht an {name}')
 ```
