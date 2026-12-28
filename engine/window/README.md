@@ -240,9 +240,9 @@ nothing else in the window: a space does not press the button that was used last
 Delete and Ctrl+Z do else. F11, and Escape while the picture fills the screen, stay with the window, and so does
 everything as long as one types into a field. Whoever goes to another window lets go of every key. `pressed` and
 `released` have the names that the W3C gives the keys, such as `"a"`, `"Shift"`, `"ArrowLeft"` or `" "`; `text` has what
-is typed, but neither Enter nor what is pressed together with Control or the key of the system. A key that was down
-before the window came to the front counts from when it is pressed anew. What of this holds asks #823. The window hears
-all keyboards as one, so a `Keyboard` with a `:device` of its own is gone.
+is typed, but neither Enter nor what is pressed together with Control or the key of the system (PLUG-11). A key that was
+down before the window came to the front counts from when it is pressed anew (PLUG-12, PLUG-13). The window hears all
+keyboards as one, so a `Keyboard` with a `:device` of its own is gone.
 
 **The fingers on the picture** are for the `Touch` of the program, if it has one (DEVICE-32, DEVICE-33). One that begins
 on the picture counts until it is lifted, also where it has left the picture; one that begins elsewhere is for the window,

@@ -81,6 +81,7 @@ pub mod mode;
 mod module;
 pub mod movable;
 mod moved;
+pub mod named;
 mod native;
 mod network;
 mod nodes;

@@ -22,6 +22,7 @@ use crate::last::Beside;
 use crate::leaf::text_of;
 use crate::light::Falls;
 use crate::message::written;
+use crate::named::Named;
 use crate::nodes::{ASKS, Nodes, Ports};
 use crate::osc::{self, Argument, Message};
 use crate::play::{Incoming, Peripheral, Sent};
@@ -146,8 +147,8 @@ enum Plan {
     Messages(SocketAddrV4),
     /// Light goes out to there. The packets are counted on when the device is opened again.
     Light(Box<Universe>, To),
-    /// Lines of text come in and go out at the serial port of this name, so many bits a second.
-    Serial(String, u32),
+    /// Lines of text come in and go out at the first serial port that this means, so many bits a second.
+    Serial(Named, u32),
     /// What happens to the keys comes in from the window.
     Keys,
     /// The fingers on the picture of the window come in, or only those on the picture of the output of this name.
@@ -299,12 +300,8 @@ impl Network {
         for of in devices {
             if let Some(stays) = before.iter().position(|open| open.of == *of) {
                 let mut open = before.swap_remove(stays);
-                let says = open
-                    .plan
-                    .as_ref()
-                    .ok()
-                    .filter(|_| open.is_open() && !open.is_told);
-                let state = says.map(|plan| State::Open(plan.says()));
+                let is_news = open.is_open() && !open.is_told;
+                let state = is_news.then(|| State::Open(open.says()));
                 told.extend(state.and_then(|state| open.tells(state)));
                 self.devices.push(open);
                 continue;
@@ -671,6 +668,15 @@ impl Open {
         }
     }
 
+    /// What it is: a port with the name by which it was opened, everything else as it is to be opened.
+    fn says(&self) -> String {
+        match (&self.plan, &self.link) {
+            (Ok(Plan::Serial(_, baud)), Some(Link::Port(port))) => port_at(&port.name, *baud),
+            (Ok(plan), _) => plan.says(),
+            (Err(_), _) => String::new(),
+        }
+    }
+
     fn is_open(&self) -> bool {
         matches!(
             self.link,
@@ -700,13 +706,12 @@ impl Open {
             return None;
         };
         let opened = opening.hears()?;
-        let says = self.plan.as_ref().map(Plan::says).unwrap_or_default();
         Some(match opened {
             Ok(port) => {
                 self.link = Some(Link::Port(Box::new(port)));
-                State::Open(says)
+                State::Open(self.says())
             }
-            Err(problem) => State::Gone(format!("{says}: {problem}")),
+            Err(problem) => State::Gone(format!("{}: {problem}", self.says())),
         })
     }
 
@@ -860,7 +865,7 @@ impl Plan {
 
     fn serial<'o>(option: impl Fn(&str) -> Option<&'o str>) -> Result<Plan, String> {
         let written = option(":device").unwrap_or_default();
-        let port = text_of(written)
+        let port = Named::read(written)
             .ok_or_else(|| format!(":device {written} is no name of a serial port"))?;
         let baud = option(":baud").unwrap_or_default();
         let rate = baud.parse().ok().filter(|&baud| baud > 0);
@@ -876,7 +881,9 @@ impl Plan {
                 socket.set_nonblocking(true)?;
                 socket
             }
-            Plan::Serial(name, baud) => return Ok(Link::Opening(Opening::begin(name, *baud))),
+            Plan::Serial(named, baud) => {
+                return Ok(Link::Opening(Opening::begin(named, *baud)));
+            }
             Plan::Keys => return Ok(Link::Keys(Held::default())),
             Plan::Fingers(_) => return Ok(Link::Fingers(Fingers::default())),
             Plan::Light(_, To::Answering(..)) => {
@@ -916,7 +923,9 @@ impl Plan {
             Plan::Keys => "the keyboard of the window".to_string(),
             Plan::Fingers(None) => "the picture of the window".to_string(),
             Plan::Fingers(Some(output)) => format!("the picture of {output} in the window"),
-            Plan::Serial(name, baud) => format!("the serial port {name} at {baud} baud"),
+            Plan::Serial(Named::By(name), baud) => port_at(name, *baud),
+            Plan::Serial(Named::Number(Some(k)), baud) => port_at(&format!("number {k}"), *baud),
+            Plan::Serial(Named::Number(None), baud) => port_at("of that number", *baud),
             Plan::Light(universe, To::This(to)) => format!("{universe} to {}", to.ip()),
             Plan::Light(universe, To::Answering(to, problems)) => match to.as_deref() {
                 None => format!("{universe} to the devices that answer"),
@@ -931,6 +940,10 @@ impl Plan {
             },
         }
     }
+}
+
+fn port_at(name: &str, baud: u32) -> String {
+    format!("the serial port {name} at {baud} baud")
 }
 
 /// The address behind `:address`: four numbers, and no name that a server would have to be asked for.

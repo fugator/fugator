@@ -113,7 +113,7 @@ fn a_key_is_let_go_as_it_was_pressed() {
     );
 }
 
-/// Whoever leaves the window lets every key go (#823), each as DEVICE-30 says.
+/// Whoever leaves the window lets every key go (PLUG-12), each as DEVICE-30 says.
 #[test]
 fn whoever_leaves_lets_go() {
     let text = format!("(Keyboard t)\n{COUNTS}");

@@ -7,12 +7,13 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use fugator::media::{Instruments, Midi, Synth};
+use fugator::named::Named;
 use midir::{
     ConnectErrorKind, Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection,
 };
 
 use crate::held::{Held, Problem};
-use crate::locked;
+use crate::{first, locked};
 
 /// How the engine is called where other programs see it.
 const OURS: &str = "fugator";
@@ -61,37 +62,32 @@ impl Port {
             .map_or(self.says(), |(name, _)| name)
     }
 
-    /// Whether a program means it by this name.
-    fn is_called(&self, name: &str) -> bool {
-        [self.name.as_str(), self.says(), self.of_the_box()].contains(&name)
-    }
-
     /// Whether it is one that a program means without a name.
     fn is_an_instrument(&self) -> bool {
         ![OURS, THROUGH].contains(&self.of_the_box())
     }
 }
 
-/// Those that a program means, by this name or all of them; the error says that there is none.
-fn meant(there: Vec<Port>, named: Option<&str>) -> Result<Vec<Port>, String> {
-    let is_meant = |port: &&Port| match named {
-        Some(name) => port.is_called(name),
-        None => port.is_an_instrument(),
-    };
-    let meant: Vec<Port> = there.iter().filter(is_meant).cloned().collect();
-    if !meant.is_empty() {
-        return Ok(meant);
-    }
-    let mut names: Vec<String> = there
+/// Those that a program means, or all on which someone plays; the error says that there is none.
+fn meant(there: &[Port], named: Option<&Named>) -> Result<Vec<Port>, String> {
+    let instruments: Vec<&Port> = there
         .iter()
         .filter(|port| port.is_an_instrument())
-        .map(|port| format!("{:?}", port.says()))
         .collect();
-    names.dedup();
-    Err(match (named, names.is_empty()) {
-        (Some(_), false) => format!("there is none of this name, but {}", names.join(", ")),
-        _ => NONE.to_string(),
-    })
+    let meant: Vec<&Port> = match named {
+        None => instruments.clone(),
+        Some(named) => {
+            let names: Vec<&str> = there.iter().map(|port| port.name.as_str()).collect();
+            named.among(&names).into_iter().map(|k| &there[k]).collect()
+        }
+    };
+    match named {
+        _ if !meant.is_empty() => Ok(meant.into_iter().cloned().collect()),
+        Some(named) if !instruments.is_empty() => {
+            Err(named.is_none_of(instruments.iter().map(|port| port.says())))
+        }
+        _ => Err(NONE.to_string()),
+    }
 }
 
 /// What a computer has of devices that are played on.
@@ -117,7 +113,7 @@ trait Link {
 /// The instruments that are open, as the thread that looks for them has them.
 struct Open<D: Desk> {
     desk: D,
-    named: Option<String>,
+    named: Option<Named>,
     hears: Sender<Midi>,
     /// Each with its number.
     links: Vec<(Port, u32, D::Link)>,
@@ -128,7 +124,7 @@ struct Open<D: Desk> {
 }
 
 impl<D: Desk> Open<D> {
-    fn of(desk: D, named: Option<String>, hears: Sender<Midi>) -> Open<D> {
+    fn of(desk: D, named: Option<Named>, hears: Sender<Midi>) -> Open<D> {
         Open {
             desk,
             named,
@@ -145,7 +141,7 @@ impl<D: Desk> Open<D> {
         let there = self
             .desk
             .there()
-            .and_then(|there| meant(there, self.named.as_deref()));
+            .and_then(|there| meant(&there, self.named.as_ref()));
         let (there, problem) = match there {
             Ok(there) => (there, None),
             Err(problem) => (Vec::new(), Some(problem)),
@@ -372,9 +368,9 @@ struct Played {
     held: Held,
 }
 
-/// Opens the instrument of this name, or all.
-pub(crate) fn is_played_on(named: Option<&str>) -> Result<Box<dyn Instruments>, String> {
-    let named = named.map(str::to_string);
+/// Opens the instruments that a program means, or all.
+pub(crate) fn is_played_on(named: Option<&Named>) -> Result<Box<dyn Instruments>, String> {
+    let named = named.cloned();
     let (hears, heard) = channel();
     let (closes, over) = channel::<()>();
     let (problem, says) = (Problem::default(), Arc::<Mutex<String>>::default());
@@ -438,20 +434,22 @@ struct Voices {
     held: Held,
 }
 
-/// Opens the device of this name that takes MIDI.
-pub(crate) fn plays_on(name: &str) -> Result<Box<dyn Synth>, String> {
-    let name = name.to_string();
+/// Opens the first device that takes MIDI of those that a program means.
+pub(crate) fn plays_on(named: &Named) -> Result<Box<dyn Synth>, String> {
+    let named = named.clone();
     let (sends, sent) = channel::<[u8; 3]>();
     let problem = Problem::default();
     let opens = move || {
         is_there()?;
-        let [looks, output] = [(); 2].map(|()| MidiOutput::new(OURS));
-        let looks = looks.map_err(|problem| problem.to_string())?;
-        let output = output.map_err(|problem| problem.to_string())?;
-        let port = meant(outputs(&looks), Some(&name))?.swap_remove(0);
-        let to = output.find_port_by_id(&port.id).ok_or("it is gone")?;
-        let link = output.connect(&to, OURS);
-        let link = link.map_err(|problem| refusal(problem.kind()))?;
+        let output = || MidiOutput::new(OURS).map_err(|problem| problem.to_string());
+        let looks = output()?;
+        let (port, link) = first(&meant(&outputs(&looks), Some(&named))?, |port| {
+            let output = output()?;
+            let to = output.find_port_by_id(&port.id).ok_or("it is gone")?;
+            let link = output.connect(&to, OURS);
+            let link = link.map_err(|problem| refusal(problem.kind()))?;
+            Ok((port.clone(), link))
+        })?;
         let says = port.says().to_string();
         Ok(((looks, port, link), says))
     };
@@ -619,23 +617,25 @@ mod tests {
     #[test]
     fn what_nobody_plays_on_is_no_instrument() {
         let there = || {
-            vec![
+            [
                 port("14:0", "Midi Through:Midi Through Port-0 14:0"),
-                port("128:0", "fugator:fugator 128:0"),
                 port("20:0", "K3:K3 MIDI 1 20:0"),
                 port("20:1", "K3:K3 MIDI 2 20:1"),
+                port("128:0", "fugator:fugator 128:0"),
             ]
         };
-        let ids = |named: Option<&str>| {
-            let meant = meant(there(), named).map(|ports| ports.into_iter().map(|port| port.id));
-            meant.map(Iterator::collect::<Vec<_>>)
+        let ids = |named: Option<Named>| {
+            let meant = meant(&there(), named.as_ref());
+            meant.map(|ports| ports.into_iter().map(|port| port.id).collect::<Vec<_>>())
         };
+        let by = |name: &str| Some(Named::By(name.to_string()));
         assert_eq!(ids(None).unwrap(), ["20:0", "20:1"]);
-        assert_eq!(ids(Some("K3")).unwrap(), ["20:0", "20:1"]);
-        assert_eq!(ids(Some("K3:K3 MIDI 2")).unwrap(), ["20:1"]);
-        assert_eq!(ids(Some("Midi Through")).unwrap(), ["14:0"]);
+        assert_eq!(ids(by("K3")).unwrap(), ["20:0", "20:1"]);
+        assert_eq!(ids(by("K3:K3 MIDI 2")).unwrap(), ["20:1"]);
+        assert_eq!(ids(by("Midi Through")).unwrap(), ["14:0"]);
+        assert_eq!(ids(Some(Named::Number(Some(2)))).unwrap(), ["20:1"]);
         assert_eq!(
-            ids(Some("K")).unwrap_err(),
+            ids(by("k3")).unwrap_err(),
             r#"there is none of this name, but "K3:K3 MIDI 1", "K3:K3 MIDI 2""#
         );
     }

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use fugator::media::{Camera, Sight};
 use fugator::medium::{Fit, Onto, Picture, Placed};
+use fugator::named::Named;
 use nokhwa::utils::{
     ApiBackend, CameraFormat, CameraIndex, CameraInfo, FrameFormat, RequestedFormat,
     RequestedFormatType,
@@ -18,7 +19,7 @@ use rust_h264::decoder::{ChromaFormat, Frame};
 use crate::colours::Coded;
 use crate::h264::Planes;
 use crate::held::{Held, Problem};
-use crate::{guarded, locked, still, threads};
+use crate::{first, guarded, locked, still, threads};
 
 /// The ways in which a camera may deliver its pictures that are read, the one with the best pictures first.
 const READ: [FrameFormat; 3] = [FrameFormat::YUYV, FrameFormat::NV12, FrameFormat::MJPEG];
@@ -81,7 +82,7 @@ static OPENS: Mutex<()> = Mutex::new(());
 
 /// Opens the camera that the program means.
 pub(crate) fn looks(of: &Sight<'_>) -> Result<Box<dyn Camera>, String> {
-    let named = of.device.map(str::to_string);
+    let named = of.device.cloned();
     let rate = of.rate.map_or(RATE, |rate| rate.round().max(1.0) as u32);
     let (size, wish) = (
         of.size,
@@ -105,7 +106,7 @@ pub(crate) fn looks(of: &Sight<'_>) -> Result<Box<dyn Camera>, String> {
         Ok(())
     };
     let alone = cfg!(target_os = "linux").then(|| locked(&OPENS));
-    let opens = move || opened(named.as_deref(), wish);
+    let opens = move || opened(named.as_ref(), wish);
     let (held, says) = Held::opens(opens, goes_on, &problem)?;
     if alone.is_some() {
         let _: Result<(), _> = begun.recv_timeout(BEGINS);
@@ -178,19 +179,12 @@ fn says(problem: NokhwaError) -> String {
     problem.to_string()
 }
 
-/// Opens the first camera of this name that can be opened, or the first of all.
-fn opened(named: Option<&str>, wish: Wish) -> Result<(Device, String), String> {
+/// Opens the first camera that the program means and that can be opened. On Linux one has a second entry, which gives no
+/// pictures.
+fn opened(named: Option<&Named>, wish: Wish) -> Result<(Device, String), String> {
     is_allowed()?;
     let there = nokhwa::query(ApiBackend::Auto).map_err(says)?;
-    let mut problem = None;
-    for camera in meant(there, named)? {
-        match opens(&camera, wish) {
-            Ok(opened) => return Ok(opened),
-            // On Linux a camera has a second entry, which gives no pictures.
-            Err(why) => problem = problem.or(Some(why)),
-        }
-    }
-    Err(problem.unwrap_or_else(|| NONE.to_string()))
+    first(&meant(there, named)?, |camera| opens(camera, wish))
 }
 
 /// Whether the program may see: on macOS the system asks a person that.
@@ -207,25 +201,20 @@ fn is_allowed() -> Result<(), String> {
     }
 }
 
-/// Those that a program means, by this name or all of them, in the order of the system; the error says that there is none.
-fn meant(mut there: Vec<CameraInfo>, named: Option<&str>) -> Result<Vec<CameraInfo>, String> {
+/// Those that a program means, or all of them, in the order of the system; the error says that there is none.
+fn meant(mut there: Vec<CameraInfo>, named: Option<&Named>) -> Result<Vec<CameraInfo>, String> {
     there.sort_by_key(|camera| match camera.index() {
         CameraIndex::Index(k) => *k,
         CameraIndex::String(_) => u32::MAX,
     });
-    let mut names: Vec<String> = there
-        .iter()
-        .map(|camera| format!("{:?}", camera.human_name()))
-        .collect();
-    names.dedup();
-    there.retain(|camera| named.is_none_or(|name| camera.human_name() == name));
-    match (there.is_empty(), names.is_empty()) {
-        (false, _) => Ok(there),
-        (true, true) => Err(NONE.to_string()),
-        (true, false) => Err(format!(
-            "there is none of this name, but {}",
-            names.join(", ")
-        )),
+    let names: Vec<String> = there.iter().map(CameraInfo::human_name).collect();
+    match (names.is_empty(), named) {
+        (true, _) => Err(NONE.to_string()),
+        (false, None) => Ok(there),
+        (false, Some(named)) => match named.among(&names) {
+            meant if meant.is_empty() => Err(named.is_none_of(names)),
+            meant => Ok(meant.into_iter().map(|k| there[k].clone()).collect()),
+        },
     }
 }
 
@@ -569,8 +558,9 @@ mod tests {
             let info = |(name, k)| CameraInfo::new(name, "", "", CameraIndex::Index(k));
             names.map(info).to_vec()
         };
-        let found = |named| {
-            let found = meant(there(), named);
+        let found = |named: Option<&str>| {
+            let named = named.map(|name| Named::By(name.to_string()));
+            let found = meant(there(), named.as_ref());
             found.map(|all| all.iter().map(|of| of.index().clone()).collect::<Vec<_>>())
         };
         let index = |all: &[u32]| Ok(all.iter().map(|k| CameraIndex::Index(*k)).collect());
@@ -578,6 +568,9 @@ mod tests {
         assert_eq!(found(Some("A")), index(&[0, 1]));
         let problem = found(Some("C")).unwrap_err();
         assert!(problem.ends_with("\"A\", \"B\""), "{problem}");
-        assert_eq!(meant(Vec::new(), Some("A")).unwrap_err(), NONE);
+        let by_number = |k| meant(there(), Some(&Named::Number(Some(k)))).unwrap();
+        assert_eq!(by_number(2)[0].human_name(), "B");
+        let named = Some(&Named::Number(Some(0)));
+        assert_eq!(meant(Vec::new(), named).unwrap_err(), NONE);
     }
 }

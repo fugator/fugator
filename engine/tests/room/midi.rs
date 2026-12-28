@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use fugator::command::{State, Told};
 use fugator::media::Midi;
+use fugator::named::Named;
 
 use super::{Next, Room, heard, is_as_recorded, states, values};
 
@@ -74,7 +75,10 @@ fn only_what_is_named_is_heard() {
         }
         if ticks == 10 { Next::Ends } else { Next::Plays }
     });
-    assert_eq!(*room.asked.lock().unwrap(), [Some("K3".to_string())]);
+    assert_eq!(
+        *room.asked.lock().unwrap(),
+        [Some(Named::By("K3".to_string()))]
+    );
     assert_eq!(heard(&told), ["tasten notes (NoteOn 62 1.0)"]);
     is_as_recorded(&text, &told);
 }
@@ -162,7 +166,10 @@ fn what_is_sent_goes_out() {
         20 => Next::Ends,
         _ => Next::Plays,
     });
-    assert_eq!(*room.asked.lock().unwrap(), [Some("K3".to_string())]);
+    assert_eq!(
+        *room.asked.lock().unwrap(),
+        [Some(Named::By("K3".to_string()))]
+    );
     assert!(matches!(states(&told, "synth")[..], [State::Open(_)]));
     let (on, off) = (NOTE_ON | 15, NOTE_OFF | 15);
     let sent = [
@@ -214,8 +221,8 @@ fn a_note_ends_where_a_value_is_missing() {
     assert!(values(&told).len() > 150);
 }
 
-/// FALLBACK-18: so it does where nobody can say whether it is the turn of what would end it, and not where something else
-/// lacks a value.
+/// FALLBACK-18: so it does where nobody can say whether it is the turn of what would end it, and not where that is so of
+/// what goes to another device.
 #[test]
 fn a_note_ends_where_its_turn_is_not_known() {
     let begins = "(send (NoteOn 60 0.5) -> synth)";
@@ -224,7 +231,8 @@ fn a_note_ends_where_its_turn_is_not_known() {
     let lasts = |show: &str| {
         let text = format!(
             "(MidiOut synth :device \"K3\")\n\
-             (defop beendet [] {ends})\n\
+             (MidiOut bass :device \"Moog\")\n\
+             (defop beendet [(note Int)] -> Unit (send (NoteOff note) -> synth))\n\
              (let [n (+ (prev n 0) 1)] {show})\n0"
         );
         let room = Room::default();
@@ -236,7 +244,7 @@ fn a_note_ends_where_its_turn_is_not_known() {
     };
     let hangs = [
         format!("(when (> {} 0.5) {begins})", first("1.0")),
-        format!("(if {} {begins} (beendet))", first("true")),
+        format!("(if {} {begins} (beendet 60))", first("true")),
         format!(
             "(match {} ((None) {ends}) ((Some x) {begins}))",
             first("(Some 1)")
@@ -245,9 +253,9 @@ fn a_note_ends_where_its_turn_is_not_known() {
             "(for-each [x {}] (send (NoteOn x 0.5) -> synth))",
             first("[60]")
         ),
-        format!("(sequence {begins} (wait-for {lacks}) {ends})"),
+        format!("(sequence {begins} (wait-for (< {lacks} 1)) {ends})"),
     ];
-    let other = format!("(do (when (= n 1) {begins}) (when {lacks} (output main 1)))");
+    let other = format!("(do (when (= n 1) {begins}) (when {lacks} (send (NoteOff 60) -> bass)))");
     std::thread::scope(|scope| {
         let hangs = hangs
             .each_ref()
