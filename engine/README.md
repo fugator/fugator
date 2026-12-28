@@ -764,6 +764,7 @@ src/nodes.rs          who in the network answers that it takes light as Art-Net
 src/effect.rs, src/time.rs, src/identity.rs
                       what the three folders share of effects, of times and of ids and `random`
 src/shown.rs          a value and an effect as text, as the model shows them
+src/lexed.rs          the text in pieces of a colour, also where nobody can read it, and which brackets belong together
 src/project.rs        a program out of several files, and in which of them a line of it stands
 src/picture.rs        a value as a picture, and that as a PNG
 src/movable.rs        the Controls, triggers, lists of cues and keys of a program, for whoever shows them
@@ -962,9 +963,11 @@ A version that cannot take the place of the one that plays changes nothing of th
   which file holds which module, the project says and not the language (ADR-0073, P9), and here the
   command line says it. Only what the program reaches is looked at (MOD-33), and each line `;; ---`,
   `;; ===` or `;; @` there is a comment.
-- A file that cannot be read tells no name. Where a `use` names a module that no file is, and such a
-  file writes `module` before that name, the error of that file is reported in the place of the missing
-  module.
+- A file with several `(module …)`, or with something else before its first one, is none of them, as a
+  recording of the program that lies beside it. A file that cannot be read tells no name.
+- Where a `use` names a module that no file is, the errors of such a file are reported in the place of
+  the missing module: of one that cannot be read and writes `module` before that name, or else of one
+  whose first module is that one.
 - `--size` is the size of reference of `main` (RASTER-16). Without it a program is computed as one of
   which nobody names a size.
 - The picture of a tick is what the output shows to which the program gives one with `output`, `main` or one
@@ -1312,8 +1315,9 @@ needs.
 `--record` writes each version behind a line `;; === swap k`, with `confirm` where a loss was let go. If
 nothing came in meanwhile, `run` computes the recording again. With lines `;; @` as well, also those that set the
 wall clock, it does not yet, as ADR-0091 refuses a script beside several versions (#810); the recording holds both
-all the same. While it plays, the recording is none of the modules in a folder that was named, but the next time it
-is one like any other `*.fuga`, so it belongs in another folder.
+all the same. The recording can lie in a folder that was named: while it plays it is none of the modules there, and
+the next time neither, as it has all modules of the program in itself. Only that of a program of one module is a
+module like any other, so where another program uses that one, the recording belongs in another folder.
 
 #### What is told
 

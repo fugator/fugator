@@ -14,7 +14,7 @@ use fugator::project::Project;
 use fugator_window::areas::Areas;
 use fugator_window::desk::Desk;
 use fugator_window::performer::News;
-use fugator_window::text::{BOTH, TORN, Text};
+use fugator_window::text::{BOTH, Marked, TORN, Text, UNSENT};
 
 /// A folder with these files, that is gone again behind the test.
 struct Folder(PathBuf);
@@ -54,7 +54,7 @@ impl Drop for Folder {
 /// What is shown: the area of the text alone, or a whole desk.
 enum Shows {
     Text(Text),
-    Desk(Desk, Areas),
+    Desk(Box<Desk>, Areas),
 }
 
 struct Field {
@@ -63,6 +63,8 @@ struct Field {
     findings: Vec<Placed>,
     /// Each text that is seen, with the place in which it may be seen.
     texts: Vec<(TextShape, Rect)>,
+    /// Each piece of the ground that has a colour of its own.
+    lit: Vec<Rect>,
 }
 
 impl Field {
@@ -81,6 +83,7 @@ impl Field {
             shows,
             findings,
             texts,
+            lit: Vec::new(),
         };
         field.rests();
         field
@@ -100,10 +103,29 @@ impl Field {
             Shows::Desk(desk, areas) => drop(desk.show(areas, ui)),
         });
         self.texts.clear();
+        let all = output.shapes.iter().map(|of| &of.shape);
+        self.lit = all.filter_map(rect).collect();
         for of in &output.shapes {
             texts(&of.shape, of.clip_rect, &mut self.texts);
         }
         output.drop_without_applying_deltas();
+    }
+
+    /// This is the program from now on.
+    fn has(&mut self, project: &Project) {
+        let Shows::Text(text) = &mut self.shows else {
+            panic!("a desk hears that by itself");
+        };
+        text.has(project);
+        self.rests();
+    }
+
+    /// Whether the window can close.
+    fn lets_go(&mut self) -> bool {
+        match &mut self.shows {
+            Shows::Text(text) => text.lets_go(),
+            Shows::Desk(desk, _) => desk.lets_go(),
+        }
     }
 
     /// Lets half a second pass, in which it looks at the file more than twice.
@@ -189,6 +211,14 @@ fn texts(shape: &Shape, clip: Rect, found: &mut Vec<(TextShape, Rect)>) {
         Shape::Text(of) => found.push((of.clone(), clip)),
         Shape::Vec(of) => of.iter().for_each(|of| texts(of, clip, found)),
         _ => {}
+    }
+}
+
+/// The place of a shape that is a rectangle.
+fn rect(shape: &Shape) -> Option<Rect> {
+    match shape {
+        Shape::Rect(of) => Some(of.rect),
+        _ => None,
     }
 }
 
@@ -328,21 +358,189 @@ fn one_chooses_where_both_changed_the_same() {
     }
 }
 
-/// A line ends as it did, also where they do not all end the same.
+/// One step back takes only what one has typed, and never what has come into the file: else the next thing that is sent
+/// would write the text from before over that.
+#[test]
+fn a_step_back_leaves_what_others_have_written() {
+    let changed = PROGRAM.replace("2.0", "3.0");
+    for is_typed in [true, false] {
+        let folder = Folder::of("back", &[("a.fuga", PROGRAM)]);
+        let mut field = Field::of(&folder.project("a.fuga"));
+        field.goes_before("1.0");
+        if is_typed {
+            field.types("1");
+        }
+        folder.writes("a.fuga", &changed);
+        field.rests();
+        for _ in 0..3 {
+            field.presses(Modifiers::COMMAND, Key::Z);
+        }
+        assert!(field.text().contains("3.0"), "{}", field.text());
+        // Nor what stood there when the program had the file before.
+        let folder = Folder::of("again", &[("a.fuga", PROGRAM), ("b.fuga", "(sin 1.0)")]);
+        let project = folder.project("a.fuga");
+        let mut field = Field::of(&project);
+        field.goes_before("1.0");
+        field.types("1");
+        field.sends();
+        field.has(&folder.project("b.fuga"));
+        folder.writes("a.fuga", &changed);
+        field.has(&project);
+        field.goes_before("1.0");
+        field.presses(Modifiers::COMMAND, Key::Z);
+        assert_eq!(field.text(), changed);
+    }
+}
+
+/// Between two places where one has typed everything is as it was: a finding stands at its line, a node at its place, and
+/// what another one writes there gets into the text.
+#[test]
+fn between_two_typed_places_all_stays() {
+    let folder = Folder::of("two", &[("a.fuga", PROGRAM)]);
+    let project = folder.project("a.fuga");
+    let mut field = Field::of(&project);
+    field.goes_before("(let");
+    field.presses(Modifiers::NONE, Key::Enter);
+    field.goes_before("b)");
+    field.types("a ");
+    let typed = |of: &str| of.replace("(let", "\n(let").replace("b)", "a b)");
+    assert_eq!(field.text(), typed(PROGRAM));
+    let name = project.program().name.clone();
+    field.findings = vec![Placed {
+        code: "E-NAME-01".to_string(),
+        file: name.clone(),
+        line: 3,
+        error: true,
+    }];
+    let at = PROGRAM.find("2.0").unwrap();
+    let marked = Marked {
+        file: name,
+        text: PROGRAM.to_string(),
+        piece: at..at + 3,
+    };
+    let Shows::Text(text) = &mut field.shows else {
+        unreachable!();
+    };
+    text.marks(Some(marked), true);
+    field.rests();
+    let (note, line) = (field.beside("E-NAME-01").unwrap(), field.place("2.0"));
+    assert!((note.top() - line.top()).abs() < 1.0, "{note} {line}");
+    let is_lit = |of: &Rect| of.left_top().distance(line.left_top()) < 2.0;
+    assert!(field.lit.iter().any(is_lit), "{line} {:?}", field.lit);
+    let changed = PROGRAM.replace("2.0", "3.0");
+    folder.writes("a.fuga", &changed);
+    field.rests();
+    assert!(field.beside(TORN).is_none());
+    assert_eq!(field.text(), typed(&changed));
+    field.sends();
+    assert_eq!(folder.holds("a.fuga"), typed(&changed));
+}
+
+/// Where both have made the same change it counts once.
+#[test]
+fn the_same_change_counts_once() {
+    let folder = Folder::of("same", &[("a.fuga", PROGRAM)]);
+    let mut field = Field::of(&folder.project("a.fuga"));
+    field.goes_before("1.0");
+    field.types("1");
+    field.goes_before("b)");
+    field.types("a ");
+    let one = PROGRAM.replace("1.0", "11.0");
+    folder.writes("a.fuga", &one.replace("Abend", "Morgen"));
+    field.sends();
+    let all = one.replace("Abend", "Morgen").replace("b)", "a b)");
+    assert_eq!(folder.holds("a.fuga"), all);
+}
+
+/// Each line ends as it did, and a new one as the one in which it begins, also where they do not all end the same.
 #[test]
 fn the_ends_of_the_lines_stay() {
     let crlf = PROGRAM.replace('\n', "\r\n");
-    let mixed = PROGRAM.replace("1.0\n", "1.0\r\n");
-    for text in [crlf, mixed] {
+    let first = PROGRAM.replace("1.0\n", "1.0\r\n");
+    let second = PROGRAM.replace("2.0]\n", "2.0]\r\n");
+    for (text, end) in [(crlf, "\r\n"), (first, "\n"), (second, "\r\n")] {
         let folder = Folder::of("ends", &[("a.fuga", &text)]);
         let mut field = Field::of(&folder.project("a.fuga"));
         assert_eq!(field.text(), PROGRAM);
         field.goes_before("2.0");
         field.presses(Modifiers::NONE, Key::Enter);
+        field.goes_before("b)");
+        field.types("a ");
         field.sends();
-        let expected = text.replace("2.0", "\r\n      2.0");
-        assert_eq!(folder.holds("a.fuga"), expected);
+        let expected = text.replace("2.0", &format!("{end}      2.0"));
+        assert_eq!(folder.holds("a.fuga"), expected.replace("b)", "a b)"));
     }
+}
+
+/// Where only the ends of the lines have changed nothing is torn, and a sign that ends no line by itself ends one with the
+/// next.
+#[test]
+fn another_end_of_a_line_is_no_other_text() {
+    let folder = Folder::of("other-ends", &[("a.fuga", PROGRAM)]);
+    let mut field = Field::of(&folder.project("a.fuga"));
+    field.goes_before("1.0");
+    field.types("1");
+    let crlf = PROGRAM.replace('\n', "\r\n");
+    folder.writes("a.fuga", &crlf);
+    field.rests();
+    assert!(field.beside(TORN).is_none() && field.beside(BOTH).is_none());
+    field.sends();
+    assert_eq!(folder.holds("a.fuga"), crlf.replace("1.0", "11.0"));
+
+    folder.writes("b.fuga", "; Der\rx\n(sin 1.0)\n");
+    let mut field = Field::of(&folder.project("b.fuga"));
+    field.goes_before("x\n");
+    field.presses(Modifiers::NONE, Key::Delete);
+    field.sends();
+    assert_eq!(folder.holds("b.fuga"), "; Der\r\n(sin 1.0)\n");
+    assert_eq!(field.text(), "; Der\n(sin 1.0)\n");
+    field.goes_before("1.0");
+    field.types("2");
+    field.sends();
+    assert_eq!(folder.holds("b.fuga"), "; Der\r\n(sin 21.0)\n");
+}
+
+/// What is typed and not sent goes along to the next program, and the window does not close before it has said so.
+#[test]
+fn nothing_typed_is_lost_unasked() {
+    let folder = Folder::of("unsent", &[("a.fuga", PROGRAM), ("b.fuga", "(sin 1.0)")]);
+    let project = folder.project("a.fuga");
+    let mut desk = Desk::new("a.fuga".to_string(), Size::Unknown);
+    desk.hears(News::Begins(project.performing()));
+    assert!(desk.lets_go(), "nothing is typed");
+    let mut field = Field::with(Shows::Desk(Box::new(desk), Areas::default()));
+    field.goes_before("1.0");
+    field.types("1");
+    let typed = PROGRAM.replace("1.0", "11.0");
+
+    let mut next = Desk::new("b.fuga".to_string(), Size::Unknown);
+    let Shows::Desk(desk, _) = &mut field.shows else {
+        unreachable!();
+    };
+    std::mem::swap(&mut **desk, &mut next);
+    desk.takes_over(next.unsent());
+    desk.hears(News::Begins(folder.project("b.fuga").performing()));
+    field.rests();
+    field.clicks_on("a *");
+    assert_eq!(field.text(), typed);
+
+    let warns = |field: &Field| field.beside(&format!("a: {UNSENT}")).is_some();
+    assert!(!warns(&field));
+    assert!(!field.lets_go(), "it is not sent");
+    field.rests();
+    assert!(warns(&field));
+    // Who types on is told again.
+    field.goes_before("11.0");
+    field.types("1");
+    assert!(!warns(&field));
+    assert!(!field.lets_go());
+    assert!(field.lets_go(), "one was told");
+    field.sends();
+    assert!(!warns(&field));
+    assert_eq!(folder.holds("a.fuga"), PROGRAM.replace("1.0", "111.0"));
+    field.goes_before("111.0");
+    field.types("1");
+    assert!(!field.lets_go(), "that is new");
 }
 
 /// What the engine says stands at its line, also while one types above it.
@@ -390,11 +588,7 @@ fn what_is_typed_stays_whatever_the_program_is() {
     let typed = field.text().to_string();
     assert!(typed.contains("21.0"));
     folder.writes("show.fuga", "(module show)\n(+ 1 2)");
-    let Shows::Text(text) = &mut field.shows else {
-        unreachable!();
-    };
-    text.has(&folder.project("show.fuga"));
-    field.rests();
+    field.has(&folder.project("show.fuga"));
     assert_eq!(field.text(), typed);
     field.sends();
     assert_eq!(folder.holds("ton.fuga"), typed);
@@ -413,7 +607,7 @@ fn a_node_of_the_graph_is_found() {
     let project = folder.project("show.fuga");
     let mut desk = Desk::new("show.fuga".to_string(), Size::Unknown);
     desk.hears(News::Begins(project.performing()));
-    let mut field = Field::with(Shows::Desk(desk, Areas::default()));
+    let mut field = Field::with(Shows::Desk(Box::new(desk), Areas::default()));
     let begin = Instant::now();
     let place = loop {
         let Shows::Desk(desk, _) = &field.shows else {

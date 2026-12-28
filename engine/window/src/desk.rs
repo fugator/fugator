@@ -299,6 +299,23 @@ impl Desk {
         &self.text
     }
 
+    /// What was typed in the window before this program began, and is not sent, stays.
+    pub fn takes_over(&mut self, unsent: Text) {
+        self.text = unsent;
+    }
+
+    /// What is typed and not sent, when another program takes the place of this one.
+    pub fn unsent(self) -> Text {
+        self.text.unsent()
+    }
+
+    /// Whether the window can close. Where something is typed and not sent, it says so where one sees it.
+    pub fn lets_go(&mut self) -> bool {
+        let lets_go = self.text.lets_go();
+        self.is_alone &= lets_go;
+        lets_go
+    }
+
     /// Whether nothing is to be seen but the picture, on the whole screen (ADR-0155 sentence 2).
     pub fn is_alone(&self) -> bool {
         self.is_alone
@@ -570,7 +587,8 @@ impl Desk {
     fn says(&mut self, areas: &mut Areas, ui: &mut Ui, asked: &mut Vec<Asked>) {
         ui.add_space(4.0);
         let (red, yellow) = (ui.visuals().error_fg_color, ui.visuals().warn_fg_color);
-        for problem in self.problem.iter().chain(&self.refused) {
+        let unsent = self.text.warns();
+        for problem in self.problem.iter().chain(&self.refused).chain(&unsent) {
             ui.colored_label(red, problem);
         }
         if self.latest.as_ref().is_some_and(|of| of.shown.is_dark) {

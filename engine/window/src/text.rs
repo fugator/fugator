@@ -18,6 +18,8 @@ use fugator::lexed::{Sort, partner, pieces};
 use fugator::project::Project;
 
 pub use page::{BOTH, TORN};
+/// What the window says when it is to close with something in it that is not sent, behind the names of the files.
+pub const UNSENT: &str = "What is typed here is not sent. Close the window once more to let it go.";
 use page::{Hunk, Page};
 
 /// Send what is typed.
@@ -84,8 +86,35 @@ impl Text {
         self.open = open.unwrap_or_default();
     }
 
+    /// What is typed and not sent, for the area of another program.
+    pub fn unsent(mut self) -> Text {
+        self.pages.retain(Page::is_typed);
+        Text {
+            pages: self.pages,
+            ..Text::default()
+        }
+    }
+
+    /// Whether the window can close. Where something is typed and not sent it says so first, and lets that go when one wants to
+    /// close it once more.
+    pub fn lets_go(&mut self) -> bool {
+        let typed = self.pages.iter_mut().filter(|of| of.is_typed());
+        // Each of them is told now, also behind the first one that was not.
+        typed.fold(true, |all, of| {
+            all & std::mem::replace(&mut of.is_told, true)
+        })
+    }
+
+    /// What it says about that, until one types on or has sent it.
+    pub fn warns(&self) -> Option<String> {
+        let told = self.pages.iter().filter(|of| of.is_told && of.is_typed());
+        let names: Vec<&str> = told.map(|of| title(&of.name)).collect();
+        (!names.is_empty()).then(|| format!("{}: {UNSENT}", names.join(", ")))
+    }
+
     /// This node is chosen in the graph, or none; one that somebody has just chosen comes into sight.
     pub fn marks(&mut self, marked: Option<Marked>, is_new: bool) {
+        self.goes_there &= marked.is_some();
         self.marked = marked;
         let there = |of: &Marked| self.pages.iter().position(|page| page.name == of.file);
         if let Some(k) = self.marked.as_ref().filter(|_| is_new).and_then(there) {
@@ -111,6 +140,9 @@ impl Text {
         ui.ctx().request_repaint_after_secs(page::PATIENCE as f32);
         for page in &mut self.pages {
             let id = id(page);
+            if std::mem::take(&mut page.is_new) {
+                stays(ui.ctx(), id, &page.text, &page.text);
+            }
             if let Some(before) = page.looks(now) {
                 stays(ui.ctx(), id, &before, &page.text);
             }
@@ -160,16 +192,18 @@ impl Text {
         let kept = kept.filter(|(at, _)| at.file == page.name);
         let kept = kept.map(|(at, says)| (at.line, says, true));
         let mut notes: BTreeMap<usize, Note> = BTreeMap::new();
+        let places = page.places();
         for (line, says, is_error) in findings.chain(kept) {
-            if let Some(line) = page.line(line) {
+            if let Some(line) = places.line(line) {
                 let note = notes.entry(line).or_default();
                 note.says.push(says.to_string());
                 note.is_error |= is_error;
             }
         }
         let marked = self.marked.as_ref().filter(|of| of.file == page.name);
-        let marked = marked.and_then(|of| page.piece(&of.text, of.piece.clone()));
-        let goes_there = std::mem::take(&mut self.goes_there);
+        let marked = marked.and_then(|of| places.piece(&of.text, of.piece.clone()));
+        // As long as the program has another text than the file, its place is not known.
+        let goes_there = marked.is_some() && std::mem::take(&mut self.goes_there);
         types(page, &mut self.painted, &notes, marked, goes_there, ui);
     }
 }
@@ -215,6 +249,7 @@ fn types(
             .min_size(size)
             .layouter(&mut layout);
         let shown = field.show(ui);
+        page.is_told &= !shown.response.changed();
         let seen = Seen {
             text: &page.text,
             galley: &shown.galley,
@@ -443,21 +478,22 @@ fn byte(text: &str, sign: usize) -> usize {
         .map_or(text.len(), |(at, _)| at)
 }
 
-/// Leaves the cursor where it is in what stands there, when the text around it is another one by now.
+/// Leaves the cursor where it is in what stands there, when the text around it is another one by now. What the field knows of
+/// before goes: with one step back it would bring back the whole text of then, and not only what one has typed.
 fn stays(context: &Context, id: Id, before: &str, after: &str) {
     let Some(mut state) = TextEdit::load_state(context, id) else {
         return;
     };
+    state.clear_undoer();
     let cursor = state.cursor.char_range();
-    let Some((cursor, hunk)) = cursor.zip(Hunk::between(before, after)) else {
-        return;
-    };
-    let moved = |of: CCursor| {
-        let at = hunk.moved(byte(before, of.index.0));
-        CCursor::new(after[..at].chars().count())
-    };
-    let cursor = CCursorRange::two(moved(cursor.secondary), moved(cursor.primary));
-    state.cursor.set_char_range(Some(cursor));
+    if let Some((cursor, hunk)) = cursor.zip(Hunk::between(before, after)) {
+        let moved = |of: CCursor| {
+            let at = hunk.moved(byte(before, of.index.0));
+            CCursor::new(after[..at].chars().count())
+        };
+        let cursor = CCursorRange::two(moved(cursor.secondary), moved(cursor.primary));
+        state.cursor.set_char_range(Some(cursor));
+    }
     TextEdit::store_state(context, id, state);
 }
 

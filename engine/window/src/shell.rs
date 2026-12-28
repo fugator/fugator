@@ -27,6 +27,7 @@ use crate::kept::{Kept, on_this_computer};
 use crate::paint::{Painter, Target, is_lost};
 use crate::performer::{Call, News, Parts, Performer};
 use crate::start::{Start, is_program};
+use crate::text::Text;
 use crate::{fonts, keys, report, touch};
 
 /// How large the window is at first, in points.
@@ -95,6 +96,7 @@ pub fn show(wish: Wish, parts: Parts) -> Result<(), String> {
         start,
         lighting: Lighting::default(),
         stage: None,
+        unsent: Text::default(),
         areas: kept.areas(),
         kept,
         dropped: Vec::new(),
@@ -138,6 +140,8 @@ struct Shell {
     lighting: Lighting,
     /// What performs; without it one sees the page on which a program is chosen.
     stage: Option<Stage>,
+    /// What was typed there and not sent, until another program performs.
+    unsent: Text,
     areas: Areas,
     kept: Kept,
     /// The files that were dropped on the window just now.
@@ -323,7 +327,7 @@ impl Shell {
     /// Lets this program perform in the place of the one before, or says why it cannot.
     fn begins(&mut self, call: &Call) -> Result<(), String> {
         // That one ends first, so that its recording is whole and its device is free.
-        self.stage = None;
+        self.ends();
         let wakes = self.wakes.clone();
         let performer = Performer::of(call, self.parts, &self.lighting, move || {
             // It fails only where the window is gone.
@@ -335,10 +339,28 @@ impl Shell {
         let name = call.program.file_name().unwrap_or_default();
         let mut desk = Desk::new(name.to_string_lossy().into_owned(), call.size);
         desk.keeps_places_in(beside(&call.program));
+        desk.takes_over(std::mem::take(&mut self.unsent));
         self.stage = Some(Stage { desk, performer });
         self.start.trouble(None);
         self.is_named();
         Ok(())
+    }
+
+    /// Lets nothing perform any more. What is typed and not sent stays.
+    fn ends(&mut self) {
+        if let Some(Stage { desk, .. }) = self.stage.take() {
+            self.unsent = desk.unsent();
+        }
+    }
+
+    /// Whether the window can close. Where something is typed and not sent, it says so, once.
+    fn lets_go(&mut self) -> bool {
+        if let Some(Stage { desk, .. }) = &mut self.stage {
+            return desk.lets_go();
+        }
+        let lets_go = self.unsent.lets_go();
+        self.start.trouble(self.unsent.warns());
+        lets_go
     }
 
     /// Lets this program perform that was chosen in the window, where its reason stands if it cannot.
@@ -449,7 +471,7 @@ impl Shell {
             window.set_fullscreen(self.is_alone.then_some(Fullscreen::Borderless(None)));
         }
         if leaves {
-            self.stage = None;
+            self.ends();
             self.is_named();
             self.asks_for_a_frame();
         }
@@ -670,7 +692,8 @@ impl ApplicationHandler<()> for Shell {
         let drawing = self.drawing.as_mut();
         let answer = drawing.map(|of| of.input.on_window_event(&window, &event));
         match event {
-            WindowEvent::CloseRequested => events.exit(),
+            WindowEvent::CloseRequested if self.lets_go() => events.exit(),
+            WindowEvent::CloseRequested => window.request_redraw(),
             WindowEvent::Resized(size) => {
                 if let Some(drawing) = &mut self.drawing {
                     drawing.is_sized(size.width, size.height);
