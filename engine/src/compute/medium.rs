@@ -393,7 +393,7 @@ impl<'t> Walk<'t, '_, '_> {
             return Ok(raster);
         }
         self.count(Extent::of(&onto.size))?;
-        let raster = picture.raster(self.turn.by.is_a_device());
+        let raster = picture.raster(self.turn.by.takes_channels());
         pictures.shows(of, picture, now, &raster);
         Ok(raster)
     }

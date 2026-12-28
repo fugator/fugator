@@ -308,6 +308,10 @@ impl Device for Compared {
             needed: given.needed,
         })
     }
+
+    fn takes_channels(&self) -> bool {
+        self.gpu.takes_channels()
+    }
 }
 
 fn bits(texels: &Texels) -> Vec<u32> {

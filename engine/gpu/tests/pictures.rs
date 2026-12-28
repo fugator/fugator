@@ -1,12 +1,15 @@
 //! The pictures of a file, a film and a camera on their way to the GPU: they go up as they came, once. What a program
 //! gives is not stated here (AGENTS.md rule 30): the CPU gives the same bits.
 
+#[path = "../../tests/shared/device.rs"]
+mod device;
 #[path = "shared/gpus.rs"]
 mod gpus;
 
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
+use device::StepByStep;
 use fugator::kernel::Device;
 use fugator::medium::{Inside, Medium, Onto, Picture, Placed};
 use fugator::play::{Host, Incoming, play};
@@ -45,17 +48,33 @@ fn finite(k: usize) -> f32 {
     if k.is_multiple_of(2) { size } else { -size }
 }
 
-/// What stands in a file: such pictures.
-#[derive(Debug)]
-struct Everywhere;
+/// Pictures of parts of 64, of which binary16 holds the half, too.
+struct Parts(usize);
 
-impl Inside for Everywhere {
+impl Picture for Parts {
+    fn size(&self) -> [u32; 2] {
+        SIZE
+    }
+
+    fn row(&self, y: u32, texels: &mut [[f32; 4]]) {
+        for (x, texel) in texels.iter_mut().enumerate() {
+            let part = (x + y as usize + self.0) % 65;
+            *texel = [part, 64 - part, part / 2, 64].map(|part| part as f32 / 64.0);
+        }
+    }
+}
+
+/// What stands in a file: these pictures.
+#[derive(Debug)]
+struct Shows(fn(usize) -> Box<dyn Picture>);
+
+impl Inside for Shows {
     fn stands(&self, number: usize, _: Onto, _: u64) -> Option<usize> {
         Some(number)
     }
 
     fn placed(&self, number: usize, onto: Onto) -> Option<Arc<Placed>> {
-        Some(Arc::new(Placed::of(&Every(number), onto, 1)))
+        Some(Arc::new(Placed::of(&*self.0(number), onto, 1)))
     }
 }
 
@@ -98,6 +117,8 @@ impl Host for Plays {
         ControlFlow::Continue(())
     }
 }
+
+const EVERY: Shows = Shows(|number| Box::new(Every(number)));
 
 /// How many ticks of `show` a program plays here.
 const ENDS: u64 = 8;
@@ -155,9 +176,9 @@ const BODIES: &[(&str, u64)] = &[
 /// takes every channel once, in two bytes for a number, and of a film or a camera every channel of every picture.
 #[test]
 fn a_picture_goes_up_as_it_came_and_once() {
-    let photo = Medium::image(SIZE, Arc::new(Everywhere));
+    let photo = Medium::image(SIZE, Arc::new(EVERY));
     // As many pictures in a second as `main` has ticks.
-    let film = Medium::film(SIZE, [60, 1], 100, Arc::new(Everywhere));
+    let film = Medium::film(SIZE, [60, 1], 100, Arc::new(EVERY));
     assert!(film.is_some());
     let camera = format!("(Camera x :size [{} {}])", SIZE[0], SIZE[1]);
     let sources = [
@@ -180,6 +201,9 @@ fn a_picture_goes_up_as_it_came_and_once() {
                 let with = played(&text, medium.clone(), Some(&mut gpu));
                 let up = gpu.travelled().up - begun.up;
                 let pictures = if *stays { 1 } else { with.len() as u64 };
+                // A device that takes no channels gets the numbers.
+                let slowly = played(&text, medium.clone(), Some(&mut StepByStep::default()));
+                assert!(slowly == without, "{text}");
                 let [with, without] = [with, without].map(|ticks| format!("{ticks:?}"));
                 assert!(with == without, "{text}");
                 // Beside the pictures only the few words go up that say what a kernel computes.
@@ -203,5 +227,29 @@ fn a_picture_goes_up_as_it_came_and_once() {
             "{}",
             compared.counted()
         );
+    }
+}
+
+/// LINE-19, LINE-34: a fade of a `Timeline` the CPU computes, also out of a picture that is there for a GPU, and what
+/// reads the track gets the same.
+#[test]
+fn the_cpu_fades_what_came_for_a_gpu() {
+    let film = Medium::film(SIZE, [60, 1], 100, Arc::new(Shows(|k| Box::new(Parts(k)))));
+    assert!(film.is_some());
+    for mut gpu in gpus() {
+        for clips in [
+            "(Clip x 0 :fade-in 0.1)",
+            "(Clip x 0) (Clip x 0.02 :fade-in 0.06)",
+        ] {
+            for body in ["c", "(generate (rel 1.0) (fn [p] (texel c.g p.px)))"] {
+                let text = format!(
+                    "(Video x :file \"a.mp4\")\n(Timeline t (Track v {clips}))\n\
+                     (let [c (texture t.v (seconds 0.05))] {body})"
+                );
+                let without = played(&text, film.clone(), None);
+                let with = played(&text, film.clone(), Some(&mut gpu));
+                assert!(with == without, "{text}");
+            }
+        }
     }
 }

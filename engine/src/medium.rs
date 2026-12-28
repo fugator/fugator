@@ -266,10 +266,10 @@ impl Placed {
         Placed { size, channels }
     }
 
-    /// Its texels; as they came where a device computes the rasters of the program.
-    fn data(self: &Arc<Placed>, for_a_device: bool) -> Data {
+    /// Its texels; as they came for a device that reads them so.
+    fn data(self: &Arc<Placed>, as_it_came: bool) -> Data {
         let away = |channel| Data::Away(Rc::new(Away::new(Rc::new(channel))));
-        let channels = match for_a_device {
+        let channels = match as_it_came {
             true => Channel::all_of(self).map(away),
             false => self.channels().map(Data::Float),
         };
@@ -491,9 +491,9 @@ impl PartialEq for OnARaster {
 }
 
 impl OnARaster {
-    /// Its texels: those of the picture where their centres lie in it, and transparent ones elsewhere (FILE-28). Those of
-    /// a file or a camera stay as they came where a device computes the rasters of the program.
-    pub(crate) fn raster(&self, for_a_device: bool) -> Raster {
+    /// Its texels: those of the picture where their centres lie in it, and transparent ones elsewhere (FILE-28); as
+    /// they came for a device that reads them so.
+    pub(crate) fn raster(&self, as_it_came: bool) -> Raster {
         let Onto { size, fit } = self.onto;
         let placed = match &self.of {
             None => None,
@@ -504,7 +504,7 @@ impl OnARaster {
             }
         };
         let placed = placed.unwrap_or_else(|| Arc::new(Placed::transparent(size)));
-        Raster::new(Extent::of(&size), Rc::new(placed.data(for_a_device)))
+        Raster::new(Extent::of(&size), Rc::new(placed.data(as_it_came)))
     }
 }
 
@@ -699,16 +699,16 @@ impl Medium {
         self.kind == CAMERA
     }
 
-    /// The texels of the raster for which it stands, as they came where a device computes the rasters of the program;
-    /// none where nobody has delivered it.
-    pub(crate) fn texels(&self, for_a_device: bool) -> Option<Rc<Data>> {
+    /// The texels of the raster for which it stands, as they came for a device that reads them so; none where nobody has
+    /// delivered it.
+    pub(crate) fn texels(&self, as_it_came: bool) -> Option<Rc<Data>> {
         let inside = self.inside.as_ref().filter(|_| self.is_seen())?;
         let onto = Onto {
             size: self.size,
             fit: Fit::Cover,
         };
         let picture = inside.placed(1, onto)?;
-        Some(Rc::new(picture.data(for_a_device)))
+        Some(Rc::new(picture.data(as_it_came)))
     }
 
     /// How many numbers of 32 bits have room where the texels lie that a camera has delivered.

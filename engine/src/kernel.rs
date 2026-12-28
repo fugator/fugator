@@ -613,6 +613,12 @@ pub trait Device {
     ) -> Result<Kept, Refusal> {
         self.texels(kernel, sides, outside).map(Kept::from)
     }
+
+    /// Whether it reads the pictures of files and cameras as they came, each channel as a [`Channel`]. One that does not
+    /// gets a `Float` for each texel.
+    fn takes_channels(&self) -> bool {
+        false
+    }
 }
 
 /// Which rasters the CPU computes as kernels, too, many texels at once, in place of going through the
@@ -689,5 +695,13 @@ impl<'d> By<'d> {
 
     pub(crate) fn is_a_device(&self) -> bool {
         matches!(self, By::Device(_))
+    }
+
+    /// Whether the pictures of files and cameras stay as they came ([`Device::takes_channels`]).
+    pub(crate) fn takes_channels(&self) -> bool {
+        match self {
+            By::Cpu(_) => false,
+            By::Device(device) => device.takes_channels(),
+        }
     }
 }

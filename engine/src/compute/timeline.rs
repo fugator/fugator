@@ -48,6 +48,7 @@ fn over_each_other(
     let texels = size.iter().map(|&side| side as usize).product();
     let mut below = [(); 4].map(|()| Row::all(0.0, texels));
     for (picture, shares) in pictures {
+        picture.texels().bring()?;
         let channels = numbers(picture.texels()).expect("a picture has colours");
         for k in 0..texels {
             let share = |x: f32| shares.iter().fold(x, |x, u| x * u);

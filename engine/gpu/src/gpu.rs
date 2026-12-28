@@ -497,6 +497,10 @@ impl Device for Gpu {
     ) -> Result<Kept, Refusal> {
         self.raster(kernel, sides, outside, true)
     }
+
+    fn takes_channels(&self) -> bool {
+        true
+    }
 }
 
 /// Where the texels of each raster begin once they lie one after another, those that are the same ones

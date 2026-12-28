@@ -1,5 +1,6 @@
-//! A picture that came from a file or a camera, for a program whose rasters a device computes: it stays as it came, in
-//! binary16. The device takes it so, and the CPU makes `Float` of a channel only where it reads one.
+//! A picture that came from a file or a camera, for a device that reads it so
+//! ([`takes_channels`](crate::kernel::Device::takes_channels)): it stays as it came, in binary16, and the CPU makes `Float`
+//! of a channel only where it reads one.
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -11,7 +12,7 @@ use crate::kernel::{Kind, There};
 use crate::medium::Placed;
 use crate::row::Row;
 
-/// One channel of such a picture, a `Float` for each texel. A device that does not know it reads it with
+/// One channel of such a picture, a `Float` for each texel. Whoever does not know it reads it with
 /// [`There::read`].
 #[derive(Debug)]
 pub struct Channel {
