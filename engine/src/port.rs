@@ -1528,7 +1528,9 @@ impl Turn<'_> {
                         Owner::Main => {
                             element.is_plain() && element.is_type_of(&value, &scoped.types)
                         }
-                        Owner::Show if is_a_control => element.is_type_of(&value, &scoped.types),
+                        Owner::Show if is_a_control => {
+                            element.is_type_of_any(&value, &scoped.types)
+                        }
                         // The model knows the picture of a camera.
                         Owner::Device(_) if matches!(element, Declared::Raster(..)) => {
                             element.is_type_of(&value, &scoped.types)

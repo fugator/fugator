@@ -14,9 +14,7 @@ use crate::effect::SIGNATURES;
 use crate::leaf;
 use crate::part::FAULT;
 use crate::read::Tree;
-use crate::scope::{
-    self, Elsewhere, Given, Kinds, Role, Scoped, Shown, Small, Target, rates,
-};
+use crate::scope::{self, Elsewhere, Given, Kinds, Role, Scoped, Shown, Small, Target, rates};
 use crate::stateful::Stateful;
 
 /// The reason to stop where a pool may lie on the CPU or on the GPU (box `pool-domains` of

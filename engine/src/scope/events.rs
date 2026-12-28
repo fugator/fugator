@@ -145,7 +145,10 @@ fn shown(
     }
     let mut by_type = |call: usize, shown: &[Shown]| {
         let is_none = on_a_hole.get(&call).is_some_and(|of| {
-            let (head, args) = tree.children(call).split_first().expect("a call has a head");
+            let (head, args) = tree
+                .children(call)
+                .split_first()
+                .expect("a call has a head");
             let is_the_same = |arg: &usize| on_a_hole.get(arg) == Some(of);
             let mut args = args.iter();
             scoped.blanks.contains(head)

@@ -168,9 +168,6 @@ pub(crate) struct Checked {
     pub(crate) with_values: HashSet<usize>,
     /// Which functions its calls run.
     pub(crate) meant: Arc<Meant>,
-    /// The number literals of which a hole leaves open whether they are an `Int` (TYPE-39), where the program is a
-    /// version among others.
-    pub(crate) open_numbers: HashSet<usize>,
     /// The types of the values as far as the rules say them, where the engine knows more.
     pub(crate) seen: Option<HashMap<usize, Written>>,
     /// The first unfinished thing on which something hangs that the program gives to the outside (MATCH-08).
