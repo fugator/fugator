@@ -76,11 +76,23 @@ impl Checker<'_, '_> {
         let mut islands = outside.islands.iter().enumerate();
         let is_misread =
             islands.any(|(k, of)| of.takes_everything(self.tree) && outside.is_a_second_one(k));
+        // Not so what stands in an island whose head the model reads.
+        let is_in = |body: &[usize], node: usize| {
+            let mut body = body.iter();
+            body.any(|&of| (of..scoped.ends[of]).contains(&node))
+        };
+        let is_misread = |node: usize| {
+            let mut islands = outside.islands.iter().enumerate();
+            is_misread
+                && !islands.any(|(k, of)| !outside.is_a_second_one(k) && is_in(&of.body, node))
+        };
         let cells = scoped.roles.iter().enumerate();
         let cells = cells.filter_map(|(node, role)| match role {
             Role::Prev { start, .. } => match is_guarded(node) {
                 true => start.map(|start| (start, false)),
-                false => start.map(|start| (start, true)).filter(|_| is_misread),
+                false => start
+                    .map(|start| (start, true))
+                    .filter(|_| is_misread(node)),
             },
             _ => None,
         });

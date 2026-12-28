@@ -18,13 +18,14 @@ use super::names::circles;
 use super::purity::spread;
 use super::small::Small;
 use super::{Hole, Role};
+use crate::part;
 use crate::time::Moment;
 
 /// The box of the model where only an instance knows whether something runs in every tick.
 const RATES: &str = "rates";
 
-/// Beside a hole: how many ways of calls to a function, by the functions with a hole on them, are looked at, one for each
-/// function of the program aside.
+/// Beside a hole: how many ways of calls to a function, by the functions with a hole or on a circle that they go through, are
+/// looked at, one for each function of the program aside.
 const MOST_WAYS: usize = 1 << 12;
 
 /// The heads of what is another value in every tick, beside the name `now` (INCR-13, RAND-07).
@@ -250,18 +251,20 @@ impl<'x, 'a> Program<'x, 'a> {
             .map(|(function, _)| function);
         let functions: Vec<usize> = functions.collect();
         let at = |function: usize| functions.binary_search(&function).ok();
-        let callers = |&function: &usize| -> Vec<usize> {
-            let calls = self.small.named(function).iter();
-            let around = calls.filter_map(|&place| match self.around[self.calling(place)?.0] {
-                Around::Function(caller) => at(caller),
-                Around::Runs(_) => None,
-            });
-            around.collect()
-        };
+        let callers = |&function: &usize| self.callers(function).filter_map(at).collect();
         let callers: Vec<Vec<usize>> = functions.iter().map(callers).collect();
         let found = functions.iter().zip(circles(&callers));
         let found = found.filter(|(_, circle)| circle.is_some());
         found.map(|(&function, _)| function).collect()
+    }
+
+    /// The functions that call this one or hand it to a form over a collection.
+    fn callers(&self, function: usize) -> impl Iterator<Item = usize> {
+        let places = self.small.named(function).iter();
+        places.filter_map(|&place| match self.around[self.calling(place)?.0] {
+            Around::Function(caller) => Some(caller),
+            Around::Runs(_) => None,
+        })
     }
 
     /// The same for one function where holes stand that may call another one (FIND-17): one that nothing calls computes as
@@ -273,40 +276,76 @@ impl<'x, 'a> Program<'x, 'a> {
         in_circles: &HashSet<usize>,
         most: usize,
     ) -> Option<Runs> {
-        let out = self.small.out;
-        let holds_one = |of: usize| out.blanks.range(of..out.ends[of]).next().is_some();
-        let with = |through: &[usize], of: usize| {
-            let mut through = through.to_vec();
-            if (holds_one(of) || in_circles.contains(&of)) && !through.contains(&of) {
-                through.push(of);
-                through.sort_unstable();
-            }
-            through
-        };
-        let mut todo: Vec<(usize, Vec<usize>)> = vec![(function, Vec::new())];
-        let mut seen: HashSet<(usize, Vec<usize>)> = todo.iter().cloned().collect();
+        let (mut todo, mut met) = (vec![function], HashSet::from([function]));
         let mut here = 0;
-        let mut left = most;
-        while let Some((of, through)) = todo.pop() {
-            left = left.checked_sub(1)?;
+        // Those that nothing calls, each with the holes that may.
+        let mut firsts: HashMap<usize, Vec<usize>> = HashMap::new();
+        while let Some(of) = todo.pop() {
             let places = self.small.named(of);
-            if places.is_empty() && self.small.calling_holes(of, &through).is_empty() {
-                here |= OUT;
+            if places.is_empty() {
+                firsts.insert(of, self.small.calling_holes(of, &[]));
             }
             for &place in places {
                 match self.calling(place).map(|(call, _)| self.around[call]) {
                     Some(Around::Runs(runs)) => here |= runs,
-                    Some(Around::Function(caller)) => {
-                        let next = (caller, with(&through, of));
-                        if !next.1.contains(&caller) && seen.insert(next.clone()) {
-                            todo.push(next);
-                        }
-                    }
+                    Some(Around::Function(_)) => {}
                     None => here |= VALUE,
                 }
             }
+            todo.extend(self.callers(of).filter(|&caller| met.insert(caller)));
         }
-        Some(here)
+        let ends = &self.small.out.ends;
+        let holds = |of: usize, hole: usize| (of..ends[of]).contains(&hole);
+        let can_be_met = |hole: &usize| met.iter().any(|&of| holds(of, *hole));
+        firsts.retain(|_, holes| holes.iter().all(can_be_met));
+        if firsts.values().any(Vec::is_empty) {
+            return Some(here | OUT);
+        }
+        let holding: HashSet<usize> = met
+            .iter()
+            .copied()
+            .filter(|&of| firsts.values().flatten().any(|&hole| holds(of, hole)))
+            .collect();
+        // Where not even a way that goes through a function twice meets all holes, none does.
+        let has_circles = met.iter().any(|of| in_circles.contains(of));
+        let is_met = !firsts.is_empty()
+            && self.meets_the_holes(function, &firsts, &holding, most)?
+            && (!has_circles || {
+                let once = holding.union(in_circles).copied().collect();
+                self.meets_the_holes(function, &firsts, &once, most)?
+            });
+        Some(if is_met { here | OUT } else { here })
+    }
+
+    /// Whether a way of calls leads from this function to one of the `firsts` through functions that hold all its holes. It
+    /// goes through none of the functions `once` twice. None where it is not found in `most` steps.
+    fn meets_the_holes(
+        &self,
+        function: usize,
+        firsts: &HashMap<usize, Vec<usize>>,
+        once: &HashSet<usize>,
+        most: usize,
+    ) -> Option<bool> {
+        let mut todo: Vec<(usize, Vec<usize>)> = vec![(function, Vec::new())];
+        let mut seen: HashSet<(usize, Vec<usize>)> = todo.iter().cloned().collect();
+        let mut left = most;
+        while let Some((of, mut through)) = todo.pop() {
+            left = left.checked_sub(1)?;
+            if firsts.contains_key(&of) && self.small.calling_holes(of, &through).is_empty() {
+                return Some(true);
+            }
+            if once.contains(&of) {
+                through.push(of);
+                through.sort_unstable();
+            }
+            for caller in self.callers(of) {
+                let next = (caller, through.clone());
+                if !through.contains(&caller) && seen.insert(next.clone()) {
+                    todo.push(next);
+                }
+            }
+        }
+        Some(false)
     }
 
     /// Whether a hole may call one of the `fn`s or the `defop`s around this node.
@@ -755,7 +794,7 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> EveryTick {
     let taken: Vec<usize> = taken.collect();
     for node in costly {
         if taken.iter().any(|&of| (of..out.ends[of]).contains(&node)) {
-            found.misread.get_or_insert(node);
+            found.open.push((node, part::FAULT));
             continue;
         }
         let Some(runs) = runs_of(node) else {

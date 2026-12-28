@@ -478,7 +478,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// Whether a record and an operator have the name that stands here.
+    /// Whether a record or an enum and an operator have the name that stands here.
     fn is_a_record_and_an_operator(&self, node: usize) -> bool {
         let Some(name) = self.name(node) else {
             return false;

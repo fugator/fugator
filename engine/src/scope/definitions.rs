@@ -448,6 +448,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         // The names that are bound, each with its line.
         let mut bound: Vec<(&'a str, u32)> = Vec::new();
         let mut in_no_definition = false;
+        let mut is_unseen = false;
         for of in &self.definitions.all {
             let text = self.leaf(of.name).expect("a name");
             if !self.is_met(of.node) {
@@ -472,6 +473,11 @@ impl<'t, 'a> Walk<'t, 'a> {
                 line,
             };
             let is_read = matches!(self.out.roles[of.node], Role::Definition);
+            // The model looks for the prefix only where a value or a function has the name (MOD-24). One that begins small
+            // has a finding all the same (REC-13).
+            let is_a_value = matches!(of.sort, Sort::Operator | Sort::Record);
+            is_unseen |=
+                is_read && !is_a_value && module::is_prefixed(text) && !leaf::begins_small(text);
             let children = self.tree.children(of.node);
             match of.sort {
                 Sort::Operator => {
@@ -509,15 +515,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
             }
         }
-        if in_no_definition {
+        if in_no_definition || is_unseen {
             self.unstated(part::FAULT);
         }
         types.sort_by_key(|of| of.node);
-        // The model looks for the prefix only where a value or a function has the name (MOD-24).
-        let mut unseen = types.iter().filter(|of| of.case_of.is_none());
-        if unseen.any(|of| module::is_prefixed(of.text) && !self.is_a_record(of.node)) {
-            self.unstated(part::FAULT);
-        }
         self.what_is_no_case(&types);
         functions.sort_unstable();
         // For each name whether an operator, and whether a method had it before.
@@ -542,12 +543,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.found("E-NAME-04", line);
             }
         }
-    }
-
-    /// Whether this is the name of a record.
-    fn is_a_record(&self, name: usize) -> bool {
-        let form = self.tree.parent(name);
-        form.is_some_and(|form| self.tree.head(form) == Some("defrecord"))
     }
 
     /// The heads of patterns that name no case: a type or an interface of the program, or a field path (MATCH-12).

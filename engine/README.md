@@ -603,7 +603,8 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
     only the second of two enums has (MATCH-12); at a type in a file, a GPU body, a texel, a target of a `draw` or a
     `pool`; at a native operator, an instance and a hint on what can fail; at a case of a `states` whose name a case of
     another enum has, too (STATES-23, STATES-35); and at the head of the second of two islands (FINITE-19, FAIL-37,
-    ISLAND-43). And at an enum or an interface whose own name has a prefix (MOD-24; all #1066).
+    ISLAND-43). And at an enum or an interface whose own name has a prefix that begins with a capital
+    (MOD-24; all #1066).
 
 In the list of what is unfinished the engine stops for these reasons only at what it does not know: a program with such a
 part has no list, and one with a fault of the model at a hole says that at this hole. So it is at a hole behind the

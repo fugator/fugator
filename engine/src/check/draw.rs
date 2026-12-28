@@ -612,13 +612,7 @@ impl<'t> Checker<'t, '_> {
                 unreachable!("something is drawn")
             };
             let value = self.types.off_the_gpu(drawn.value);
-            if self.has_two_definitions(value) {
-                // What hangs on that type has no finding of its own (TYPE-36), but the model takes one of them for it.
-                self.unstated.get_or_insert(FAULT);
-            } else {
-                self.fields_of_a_target(drawn.node, drawing, value);
-                self.value_of_a_target(drawn.node, drawing, value);
-            }
+            self.what_is_wrong_with_a_target(drawn.node, drawing, value);
             match drawn.over {
                 Over::Mesh => {}
                 Over::Strokes(element, vertex) => {
@@ -631,14 +625,51 @@ impl<'t> Checker<'t, '_> {
         }
     }
 
-    /// Whether the type, or that of one of its fields, has the name of another definition, too.
-    fn has_two_definitions(&mut self, value: Type) -> bool {
-        let mut parts = self.parts_of(value).unwrap_or_default();
-        parts.push(value);
-        parts.into_iter().any(|of| match self.types.name(of) {
-            Some(Name::Defined(number)) => self.scoped.types[number].has_two,
-            _ => false,
-        })
+    /// What is wrong with the target of a drawing. What hangs on a type with two definitions has no finding of its own
+    /// (TYPE-36), but the model takes one of them for it: so the engine says nothing where neither has one.
+    fn what_is_wrong_with_a_target(&mut self, node: usize, drawing: &Drawing, value: Type) {
+        let values = self.with_this_name(value);
+        let mut has_two = !values.is_empty();
+        let mut is_wrong = false;
+        for of in values
+            .into_iter()
+            .chain((!has_two).then_some(value))
+            .collect::<Vec<_>>()
+        {
+            for part in self.parts_of(of).unwrap_or_default() {
+                let all = self.with_this_name(part);
+                has_two |= !all.is_empty();
+                is_wrong |= all.into_iter().any(|of| !self.is_plain(of));
+            }
+            let before = self.there.len();
+            self.fields_of_a_target(node, drawing, of);
+            self.value_of_a_target(node, drawing, of);
+            if has_two {
+                is_wrong |= self.there.len() > before;
+                self.there.truncate(before);
+            }
+        }
+        if is_wrong {
+            self.unstated.get_or_insert(FAULT);
+        }
+    }
+
+    /// The types with the name of this one, where two definitions have it, else none.
+    fn with_this_name(&mut self, of: Type) -> Vec<Type> {
+        let scoped = self.scoped;
+        let Some(Name::Defined(number)) = self.types.name(of) else {
+            return Vec::new();
+        };
+        let one = &scoped.types[number];
+        let all = scoped.types.iter().enumerate();
+        let all = all.filter(|(_, of)| one.has_two && of.names.name == one.names.name);
+        all.map(|(number, _)| self.types.atom(Name::Defined(number)))
+            .collect()
+    }
+
+    /// Whether it is an enum without a payload.
+    fn is_plain(&self, of: Type) -> bool {
+        self.is_an_enum(of) && self.has_a_raster_of(of)
     }
 
     /// DRAW-45, DRAW-90, LETTER-39: nothing is drawn in a GPU body.

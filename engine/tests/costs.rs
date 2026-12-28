@@ -237,3 +237,20 @@ fn what_calls_into_a_circle_changes_no_hint_there() {
         }
     }
 }
+
+/// FIND-17: where every operator is called, a hole beside them changes no hint in them, however many call each other.
+#[test]
+fn operators_in_a_ring_keep_their_hints_beside_a_hole() {
+    let last = 20;
+    let mut text = String::new();
+    for k in 0..last {
+        let calls = [1, 2]
+            .map(|next| format!("(f{} (- x 1))", (k + next) % last))
+            .join(" ");
+        let body = format!("(if (< x 1) 0 (+ {calls} (sum [x (int (seconds now))])))");
+        text += &format!("(defop f{k} [(x Int)] -> Int {body})\n");
+    }
+    let alone = hints(&format!("{text}(+ (f0 1) 1)"));
+    assert!(!alone.is_empty());
+    assert_eq!(hints(&format!("{text}(+ (f0 1) _)")), alone);
+}
