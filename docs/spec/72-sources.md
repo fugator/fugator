@@ -906,6 +906,7 @@ def set_up(tree):
 
 THERE, HEARD = ':there', ':heard'     # two outputs no program reads by name: is the device there; that it delivered, and whether an event (86-devices)
 LETTING_GO = []           # functions(islands, device) -> [(output, value)]: what a device delivers last when it disappears (86-devices)
+WITHHELD = []             # functions(islands, device, output, value) -> does it keep this to itself (86-devices)
 
 
 def deliver(islands, line):
@@ -933,7 +934,8 @@ def deliver(islands, line):
     entry = islands.heads.outside[(g, port)]
     known = () if entry.node is islands.heads.devices[g] else islands.trees        # its kind names types of the library
     of_port(entry, value, f'Zeile {line.line}: {g} liefert', known)
-    post_from(islands, g, line.k, port, value)
+    if not any(withheld(islands, g, port, value) for withheld in WITHHELD):
+        post_from(islands, g, line.k, port, value)
     post_from(islands, g, line.k, HEARD, is_events(entry))
 
 
