@@ -60,7 +60,7 @@ pub struct Drawn {
 impl Compared {
     pub fn on(gpu: Gpu) -> Compared {
         Compared {
-            gpu,
+            gpu: gpu.that_waits(),
             rasters: 0,
             texels: 0,
             other: 0,
@@ -121,7 +121,7 @@ impl Compared {
                 self.too_large += 1;
                 return gpu.map(|gpu| (gpu, false));
             }
-            Err(Refusal::Lost(_)) => return gpu.map(|gpu| (gpu, false)),
+            Err(Refusal::Lost(_) | Refusal::NotYet) => return gpu.map(|gpu| (gpu, false)),
             Ok(_) | Err(Refusal::NotFinite(_)) => {}
         }
         self.rasters += 1;
@@ -146,7 +146,7 @@ impl Compared {
         let judged = judged.filter(|&(&differs, &small)| differs && !small);
         let needed = match &gpu {
             Ok(Given { needed, .. }) | Err(Refusal::NotFinite(needed)) => needed,
-            Err(Refusal::TooLarge | Refusal::Lost(_)) => unreachable!("that is said already"),
+            Err(_) => unreachable!("that is said already"),
         };
         if *needed != due.given.needed && subnormal == 0 {
             self.other += 1;

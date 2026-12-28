@@ -326,9 +326,10 @@ digits that the CPU has, so that of two shapes the same one is in front. What th
 stay on the device. To cover a texel there counts no steps, so with a device a picture can come out where the CPU alone
 stops at its steps. What a device gets has an end of its own, eight million words of lists for the tiles; what needs more,
 the CPU draws. All other drawings the CPU draws, too: texts, those whose `:fragment` is nothing for a device, such as one
-with a `readback`, and what is too large for the device or for a number of binary32. Then what is drawn into comes from
-the device before that, and so does a raster that a slot reads, and the picture goes to the device where a kernel reads it.
-That way costs time for each picture; [gpu/README.md](gpu/README.md) says how much.
+with a `readback`, what is too large for the device or for a number of binary32, and any that comes for the first time,
+until the device has its shader ready. Then what is drawn into comes from the device before that, and so does a raster
+that a slot reads, and the picture goes to the device where a kernel reads it. That way costs time for each picture;
+[gpu/README.md](gpu/README.md) says how much.
 
 **Text in a picture.** `layout` sets a text (`96-lettering`): it cuts it into signs as Unicode does, ends its lines
 at `:width`, orders the signs of each line from left to right (LETTER-25), and gives each its box, with every place

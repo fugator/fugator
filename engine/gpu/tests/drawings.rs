@@ -7,6 +7,9 @@ mod gpus;
 #[path = "../../tests/shared/scenes.rs"]
 mod scenes;
 
+use std::thread::sleep;
+use std::time::Duration;
+
 use fugator::command::Opened;
 use fugator::drawing::Drawing;
 use fugator::kernel::{Computed, Device, Given, Kept, Kernel, Outside, Refusal};
@@ -19,7 +22,7 @@ use scenes::Dice;
 const SCENES: u64 = 250;
 
 /// Draws all of these on every GPU; the GPU leaves none to the CPU and gives no texel another colour that nothing explains,
-/// and one made of software none with another last digit.
+/// and one made of software none with another last digit, but where `:fragment` takes a sine (AN-03).
 fn compared(scenes: impl Fn(u64) -> (String, [u32; 2])) -> Vec<Compared> {
     let gpus = gpus().into_iter().map(|gpu| {
         let is_software = gpu.is_software();
@@ -30,14 +33,19 @@ fn compared(scenes: impl Fn(u64) -> (String, [u32; 2])) -> Vec<Compared> {
                 text: &text,
                 size: Size::Of(width, height),
             };
+            let rounded = compared.drawn.rounded;
             let outcome = run_on(&program, &Recording::ticks(1), &mut compared);
             let is_drawn = matches!(outcome, Outcome::Values { .. });
             assert!(is_drawn, "{seed}: {outcome:?}\n{text}");
             assert_eq!(compared.drawn.drawings as u64, seed, "{text}");
             assert_eq!(compared.drawn.other, 0, "{seed}, {width}x{height}: {text}");
+            let is_exact = is_software && !text.contains("(sin ");
+            assert!(
+                !is_exact || compared.drawn.rounded == rounded,
+                "{seed}, {width}x{height}: {text}"
+            );
         }
         println!("{}", compared.counted());
-        assert!(!is_software || compared.drawn.rounded == 0);
         compared
     });
     gpus.collect()
@@ -129,10 +137,23 @@ fn what_has_no_number_there_the_cpu_draws() {
     }
 }
 
-/// A device, and how often it has drawn.
+/// A device, how often it has drawn, and how often it was not ready for it.
 struct Counted {
     device: Opened,
+    waits: bool,
     drawings: usize,
+    not_yet: usize,
+}
+
+impl Counted {
+    fn opened(waits: bool) -> Counted {
+        Counted {
+            device: open_telling(|_| {}).expect("there is a GPU"),
+            waits,
+            drawings: 0,
+            not_yet: 0,
+        }
+    }
 }
 
 impl Device for Counted {
@@ -155,7 +176,16 @@ impl Device for Counted {
     }
 
     fn draw(&mut self, drawing: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
-        let drawn = self.device.draw(drawing)?;
+        let drawn = loop {
+            match self.device.draw(drawing) {
+                Err(Refusal::NotYet) => self.not_yet += 1,
+                given => break given?,
+            }
+            if !self.waits {
+                return Err(Refusal::NotYet);
+            }
+            sleep(Duration::from_millis(5));
+        };
         self.drawings += 1;
         let is_there = |of: &Computed| matches!(of, Computed::There(_));
         assert!(drawn.iter().all(is_there), "the texels stay there");
@@ -179,6 +209,9 @@ fn what_is_drawn_stays_there_for_the_next_one() {
                              (V :pos (vec2 0.0 99.0) :color (rgba 0.0 0.25 0.5 0.5))])
               grund (generate (rel 1.0) (fn [p] (rgba 0.25 0.5 zeit 0.5)))";
     let gives = [
+        // Nothing at all, with a slot that nobody asks.
+        "bild (draw-strokes (filter strich (fn [s] (> zeit 9.0))) :fragment (fn [s h] s.color) :into grund)]
+           (generate (rel 1.0) (fn [p] (* 2.0 (texel bild p.px))))",
         // Into what a kernel gives, and into what was drawn.
         "bild (draw-strokes strich :into grund)] (generate (rel 1.0) (fn [p] (* 2.0 (texel bild p.px))))",
         "] (draw flaeche :into (draw-strokes strich :blend :add) :blend :max)",
@@ -193,10 +226,7 @@ fn what_is_drawn_stays_there_for_the_next_one() {
             size: Size::Of(8, 4),
         };
         let recording = Recording::ticks(3);
-        let mut counted = Counted {
-            device: open_telling(|_| {}).expect("there is a GPU"),
-            drawings: 0,
-        };
+        let mut counted = Counted::opened(true);
         let with = run_on(&program, &recording, &mut counted);
         let without = run(&program, &recording);
         assert!(matches!(without, Outcome::Values { .. }), "{without:?}");
@@ -204,4 +234,29 @@ fn what_is_drawn_stays_there_for_the_next_one() {
         assert_eq!(format!("{with:?}"), format!("{without:?}"), "{gives}");
         assert!(counted.drawings >= 3, "{gives}: {}", counted.drawings);
     }
+}
+
+/// GPU-09: while the shader of a drawing is not compiled yet, the CPU draws the same, and no tick waits for it.
+#[test]
+fn until_the_shader_is_there_the_cpu_draws() {
+    let program = Program {
+        text: "(defrecord S (curve (Curve Vec2)) (width Float) (color Color))
+               (draw-strokes [(S :curve (curve [(vec2 -3.0 -0.5) (vec2 -3.0 -0.5) (vec2 3.0 -0.5) (vec2 3.0 -0.5)]) :width 1.0
+                                 :color (rgba 0.5 0.25 0.0 0.5))])",
+        size: Size::Of(8, 4),
+    };
+    let tick = Recording::ticks(1);
+    let without = run(&program, &tick);
+    assert!(matches!(without, Outcome::Values { .. }), "{without:?}");
+    let mut counted = Counted::opened(false);
+    while counted.drawings == 0 {
+        let with = run_on(&program, &tick, &mut counted);
+        assert_eq!(with, without);
+        sleep(Duration::from_millis(5));
+    }
+    assert!(counted.not_yet > 0);
+    // A device that goes meanwhile ends its work first.
+    let mut other = Counted::opened(false);
+    assert_eq!(run_on(&program, &tick, &mut other), without);
+    assert_eq!((other.not_yet, other.drawings), (1, 0));
 }

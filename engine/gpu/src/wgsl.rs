@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use fugator::drawing::{Mixes, TILE, Takes};
+use fugator::drawing::{Drawing, Mixes, TILE, Takes};
 use fugator::kernel::{Edge, Field, Read, Scalar};
 use fugator::{Head, Op};
 
@@ -346,15 +346,19 @@ fn of_int(x: i32) -> f32 { return rounded(f32(bitcast<i32>(bitcast<u32>(x) ^ not
 fn quotient(a: i32, b: i32) -> i32 { return select(a / b, 0, b == 0); }
 ";
 
-/// The shader that draws a [`fugator::drawing::Sheet`] onto these fields. Its results are the parts of all fields, of the
-/// first part those of all texels, and so on, and then a depth where the target has some. The kernel of `:fragment` gives
-/// the value of a shape in a texel, where there is one ([`Kernel::of_a_fragment`]).
+/// The shader that draws a [`fugator::drawing::Sheet`] onto the fields of this drawing. Its results are the parts of all
+/// fields, of the first part those of all texels, and so on, and then a depth where the target has some. The kernel of
+/// `:fragment` gives the value of a shape in a texel, where there is one ([`Kernel::of_a_fragment`]).
 pub(crate) fn drawing(
-    fields: &[Mixes],
-    has_depths: bool,
+    drawing: &Drawing<'_>,
     fragment: Option<(&Kernel, &[Option<Takes>])>,
 ) -> String {
     let [exact, shader] = [include_str!("exact.wgsl"), include_str!("draw.wgsl")];
+    let fields = &drawing.fields[..];
+    // What it does not need its compiler does not have to read, which takes some of them seconds.
+    let has_depths = drawing.has_depths();
+    let of_triangles = drawing.is_of_triangles();
+    let needs_places = drawing.needs_the_place();
     let places = places(fields);
     let value = match fragment {
         Some((kernel, takes)) => of_a_fragment(&places, kernel, takes),
@@ -376,6 +380,8 @@ var<private> values: u32;
 var<private> rasters: u32;
 const TILE = {TILE}u;
 const HAS_DEPTHS = {has_depths};
+const OF_TRIANGLES = {of_triangles};
+const NEEDS_PLACES = {needs_places};
 const PROBES = {probes}u;
 const ALL = {all:#x}u;
 const PARTS = {parts}u;
@@ -479,7 +485,7 @@ fn give(lane: u32, lanes: u32) {{
 /// The colour of a part of a shape in a texel (DRAW-39, DRAW-69).
 const WITHOUT_A_FRAGMENT: &str = "
 fn find_value(entry: Entry, texel: vec2u, middle: vec3f) {
-  if given[entry.part] != 1u {
+  if !OF_TRIANGLES {
     value[0] = any_point_of(entry, middle).color;
     return;
   }

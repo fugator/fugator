@@ -623,7 +623,7 @@ impl<'t> Walk<'t, '_, '_> {
         }
         let fragment = match slot {
             // No texel asks for it.
-            Some(_) if shapes.is_empty() => return Ok(OnADevice::Not),
+            Some(_) if shapes.is_empty() => None,
             Some(slot) => match self.fragment_of(slot, current) {
                 Ok(Made::Fragment(fragment)) => Some(fragment),
                 Ok(Made::Needs(tasks)) => return Ok(OnADevice::Needs(tasks)),
@@ -641,10 +641,13 @@ impl<'t> Walk<'t, '_, '_> {
         let rasters_before = content.before.iter().filter_map(Holds::each);
         let is_a_color = matches!(content.fields[..], [Mixes::AsAColor]);
         let of_the_corners = match &current.scene {
-            Scene::Mesh(of) if fragment.is_none() => of.colors_of_the_corners(),
+            Scene::Mesh(of) if fragment.is_none() && !shapes.is_empty() => {
+                of.colors_of_the_corners()
+            }
             _ => Vec::new(),
         };
         let values = match (&current.scene, &fragment) {
+            _ if shapes.is_empty() => Values::OfTheCorners(&[]),
             (_, None) if !is_a_color => return Ok(OnADevice::Not),
             (Scene::Mesh(_), None) => Values::OfTheCorners(&of_the_corners),
             (Scene::Mesh(of), Some(_)) => Values::FromVertices(of.for_a_device().1),
@@ -691,7 +694,9 @@ impl<'t> Walk<'t, '_, '_> {
         };
         let parts = match device.draw(&drawing) {
             Ok(parts) => parts,
-            Err(Refusal::TooLarge | Refusal::NotFinite(_)) => return Ok(OnADevice::Not),
+            Err(Refusal::TooLarge | Refusal::NotFinite(_) | Refusal::NotYet) => {
+                return Ok(OnADevice::Not);
+            }
             Err(Refusal::Lost(_)) => return Err(LOST),
         };
         self.on_the_device = self.on_the_device.saturating_add(steps.made.get());

@@ -1,11 +1,12 @@
 //! A device that wgpu finds, and kernels run on it.
 
 use std::collections::HashMap;
+use std::panic::resume_unwind;
 use std::pin::pin;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake};
-use std::thread::{self, Thread};
+use std::thread::{self, JoinHandle, Thread};
 
 use fugator::Texels;
 use fugator::drawing::{Drawing, FOR_THE_DEVICE};
@@ -28,6 +29,25 @@ pub struct Gpu {
     /// How the buffers of every kernel lie, and the shaders so far, each by its text.
     layout: wgpu::BindGroupLayout,
     pipelines: HashMap<String, wgpu::ComputePipeline>,
+    /// The one that a thread compiles for a drawing, beside the work.
+    begun: Option<Begun>,
+    /// Whether a drawing waits for its shader.
+    waits: bool,
+}
+
+/// A shader that a thread compiles.
+struct Begun {
+    shader: String,
+    thread: JoinHandle<Result<wgpu::ComputePipeline, Error>>,
+}
+
+/// A driver that still compiles while the program ends can break down.
+impl Drop for Gpu {
+    fn drop(&mut self) {
+        if let Some(begun) = self.begun.take() {
+            let _ = begun.thread.join();
+        }
+    }
 }
 
 /// What one pass computes.
@@ -109,7 +129,16 @@ impl Gpu {
             info: adapter.get_info(),
             layout,
             pipelines: HashMap::new(),
+            begun: None,
+            waits: false,
         })
+    }
+
+    /// The same GPU, but it draws also while its shader is not compiled yet, in place of leaving that to the CPU: for one who
+    /// asks what the GPU gives.
+    pub fn that_waits(mut self) -> Gpu {
+        self.waits = true;
+        self
     }
 
     /// Lets go of the device: it computes nothing more, as where its driver breaks down.
@@ -247,14 +276,11 @@ impl Gpu {
             layout: &self.layout,
             entries: &entries,
         });
-        if self.pipelines.len() >= MOST_PIPELINES && !self.pipelines.contains_key(&pass.shader) {
-            self.pipelines.clear();
+        if !self.pipelines.contains_key(&pass.shader) {
+            let pipeline = compiled(device, &self.layout, &pass.shader);
+            self.has_compiled(pass.shader.clone(), pipeline);
         }
-        let compiled = |shader: &String| compiled(device, &self.layout, shader);
-        let pipeline = self
-            .pipelines
-            .entry(pass.shader)
-            .or_insert_with_key(compiled);
+        let pipeline = &self.pipelines[&pass.shader];
         {
             let mut pass = work.begin_compute_pass(&Default::default());
             pass.set_pipeline(pipeline);
@@ -284,6 +310,41 @@ impl Gpu {
             let results = results.map(|(&kind, words)| lanes_of(kind, words));
             (Results::Here(results.collect()), of_all(said))
         })
+    }
+
+    fn has_compiled(&mut self, shader: String, pipeline: wgpu::ComputePipeline) {
+        if self.pipelines.len() >= MOST_PIPELINES {
+            self.pipelines.clear();
+        }
+        self.pipelines.insert(shader, pipeline);
+    }
+
+    /// Whether the shader of a drawing is compiled. If not, a thread begins with it, once it has none before it: the
+    /// compiler of Direct3D 12 can take seconds, in which no tick may stand still.
+    fn has_ready(&mut self, shader: &str) -> Result<bool, Error> {
+        if let Some(begun) = self.begun.take_if(|begun| begun.thread.is_finished()) {
+            let pipeline = begun
+                .thread
+                .join()
+                .unwrap_or_else(|fault| resume_unwind(fault))?;
+            self.has_compiled(begun.shader, pipeline);
+        }
+        if self.waits || self.pipelines.contains_key(shader) {
+            return Ok(true);
+        }
+        if self.begun.is_none() {
+            let (card, layout) = (Arc::clone(&self.card), self.layout.clone());
+            let shader = shader.to_string();
+            let text = shader.clone();
+            let work = move || card.ask(|| Ok(compiled(&card.device, &layout, &text)));
+            let thread = thread::Builder::new().spawn(work);
+            // Without a thread it is compiled where it is needed.
+            let Ok(thread) = thread else {
+                return Ok(true);
+            };
+            self.begun = Some(Begun { shader, thread });
+        }
+        Ok(false)
     }
 
     /// The texels that a kernel gives, which stay there or not.
@@ -348,6 +409,13 @@ impl Gpu {
         if self.is_too_large((lanes * 4 * kinds.len()) as u64) {
             return Err(Refusal::TooLarge);
         }
+        let kernel = drawing.fragment.as_ref();
+        let kernel = kernel.map(|of| (Kernel::of_a_fragment(of), of.takes));
+        let kernel = kernel.as_ref().map(|(kernel, takes)| (kernel, *takes));
+        let shader = wgsl::drawing(drawing, kernel);
+        if !self.has_ready(&shader).map_err(refused)? {
+            return Err(Refusal::NotYet);
+        }
         let mut sheet = drawing.sheet().ok_or(Refusal::TooLarge)?;
         let before = drawing.before.iter().enumerate();
         let before = before.map(|(part, &texels)| (texels, sheet.words.len() + part * lanes));
@@ -378,11 +446,8 @@ impl Gpu {
         for (place, texels) in &read {
             rasters[*place].0 = slice(texels);
         }
-        let kernel = drawing.fragment.as_ref();
-        let kernel = kernel.map(|of| (Kernel::of_a_fragment(of), of.takes));
-        let kernel = kernel.as_ref().map(|(kernel, takes)| (kernel, *takes));
         let passed = self.run(Pass {
-            shader: wgsl::drawing(&drawing.fields, drawing.has_depths(), kernel),
+            shader,
             given: &sheet.words,
             rasters: &rasters,
             groups: sheet.tiles,

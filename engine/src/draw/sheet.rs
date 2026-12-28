@@ -191,6 +191,20 @@ impl Drawn<'_> {
         })
     }
 
+    pub(crate) fn is_of_triangles(&self) -> bool {
+        matches!(
+            self.values,
+            Values::OfTheCorners(_) | Values::FromVertices(_)
+        )
+    }
+
+    pub(crate) fn needs_places(&self) -> bool {
+        self.shapes.iter().any(|shape| match shape {
+            Shape::Strokes(strokes) => strokes.iter().any(|of| self.needs_the_place(of)),
+            Shape::Triangle(_) | Shape::Letters(_) => false,
+        })
+    }
+
     /// Whether the value of a stroke in a texel hangs on the place of its centre line to which that belongs.
     fn needs_the_place(&self, stroke: &Stroke) -> bool {
         match self.values {

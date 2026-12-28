@@ -88,11 +88,12 @@ fn shares_of(part: u32, texel: vec2u) -> vec3f {
   let a = stays(three(part + 7u) - at);
   let b = stays(three(part + 10u) - at);
   let c = stays(three(part + 13u) - at);
-  return vec3f(
-    ratio(product(normal, crossed(b, c)), whole),
-    ratio(product(normal, crossed(c, a)), whole),
-    ratio(product(normal, crossed(a, b)), whole),
+  let parts = vec3f(
+    product(normal, crossed(b, c)),
+    product(normal, crossed(c, a)),
+    product(normal, crossed(a, b)),
   );
+  return ratios(vec4f(parts, 0.0), vec4f(vec3f(whole), 1.0)).xyz;
 }
 
 // A straight piece of a stroke: its ends as seen from the eye, and its widths there.
@@ -158,50 +159,63 @@ struct Point {
 // The point to which a texel belongs, on the centre line of a stroke whose value is not the same everywhere: the nearest
 // one to where the ray through the middle meets the stroke, and else to that ray (DRAW-66 to DRAW-68).
 fn point_of(entry: Entry, middle: vec3f) -> Point {
+  let count = entry.end - entry.pieces;
   var depth = NOWHERE;
-  for (var n = entry.pieces; n < entry.end; n++) {
-    let at = given[n];
-    let piece = piece_at(at);
-    if passes(piece, middle).y <= number(at + 8u) { depth = min(depth, depth_of(piece, middle)); }
-  }
-  let is_met = depth < NOWHERE;
+  var is_met = false;
   var nearest = entry.pieces;
   var least = vec2f(0.0);
-  for (var n = entry.pieces; n < entry.end; n++) {
-    var piece = piece_at(given[n]);
-    var there: vec2f;
-    var deep = depth;
-    if is_met {
-      there = nearest_to(piece, seen_at(middle, depth));
-    } else {
+  // Each piece as wide as it is, and once more as its line where the ray meets none.
+  for (var n = 0u; n < 2u * count; n++) {
+    let is_line = n >= count;
+    if is_line && is_met { break; }
+    let at = entry.pieces + select(n, n - count, is_line);
+    var piece = piece_at(given[at]);
+    if is_line {
       piece.wide_a = 0.0;
       piece.wide_b = 0.0;
-      let found = least_of(piece, gap_of(piece, middle), middle);
-      there = vec2f(found.gap, found.s);
-      deep = found.t;
+    } else if passes(piece, middle).y > number(given[at] + 8u) {
+      continue;
     }
-    if n == entry.pieces || there.x < least.x {
-      nearest = n;
+    let gap = gap_of(piece, middle);
+    let there = least_of(piece, gap, middle);
+    if is_line {
+      if n == count || there.gap < least.x {
+        nearest = at;
+        least = vec2f(there.gap, there.s);
+        depth = there.t;
+      }
+    } else {
+      depth = min(depth, depth_of(piece, gap, there, middle));
+      is_met = depth < NOWHERE;
+    }
+  }
+  let place = seen_at(middle, depth);
+  for (var at = entry.pieces; at < entry.end && is_met; at++) {
+    let there = nearest_to(piece_at(given[at]), place);
+    if at == entry.pieces || there.x < least.x {
+      nearest = at;
       least = there;
-      depth = deep;
     }
   }
   let piece = piece_at(given[nearest]);
   let s = least.y;
-  let away = stays(seen_at(middle, depth) - on_the_way(piece.a, piece.b, s));
-  let far = square_root(product(away, away));
+  let away = stays(place - on_the_way(piece.a, piece.b, s));
+  let far = square_roots(vec4f(product(away, away), 0.0, 0.0, 0.0)).x;
   let at = entry.part + 4u + 5u * ((given[nearest] - given[entry.part + 1u]) / OF_A_PIECE);
   let way = rounded(number(at + 4u) + times(rounded(number(at + 9u) - number(at + 4u)), s));
   let whole = number(entry.part + 3u);
-  var point: Point;
-  point.color = all_stay(color_at(at) + all_stay(all_stay(color_at(at + 5u) - color_at(at)) * s));
-  if whole != 0.0 { point.share = ratio(way, whole); }
-  if far != 0.0 { point.normal = vec3f(ratio(away.x, far), ratio(away.y, far), ratio(away.z, far)); }
-  return point;
+  let has = vec4<bool>(vec3<bool>(far != 0.0), whole != 0.0);
+  // The normal, and the share of the way.
+  let parts = ratios(
+    select(vec4f(0.0), vec4f(away, way), has),
+    select(vec4f(1.0), vec4f(vec3f(far), whole), has),
+  );
+  let color = all_stay(color_at(at) + all_stay(all_stay(color_at(at + 5u) - color_at(at)) * s));
+  return Point(color, parts.w, parts.xyz);
 }
 
 fn any_point_of(entry: Entry, middle: vec3f) -> Point {
-  if given[entry.part] == 2u { return point_of(entry, middle); }
+  if NEEDS_PLACES && given[entry.part] == 2u { return point_of(entry, middle); }
   var point: Point;
   point.color = color_at(entry.part + 1u);
   return point;
@@ -304,7 +318,7 @@ fn nearer_shape(first: u32, end: u32, texel: vec2u, middle: vec3f) -> u32 {
   loop {
     let entry = entry_at(at);
     var probes = 0u;
-    if given[entry.part] == 1u {
+    if OF_TRIANGLES {
       probes = ALL;
       if (given[at] & WHOLE) == 0u { probes = by_a_triangle(entry.part, texel); }
       for (var n = 0u; n < PROBES; n++) {
@@ -317,7 +331,9 @@ fn nearer_shape(first: u32, end: u32, texel: vec2u, middle: vec3f) -> u32 {
         let piece = piece_at(given[n]);
         if passes(piece, middle).y > number(given[n] + 8u) { continue; }
         for (var k = 0u; k < PROBES; k++) {
-          let depth = depth_of(piece, ray(texel, in_texel(k)));
+          let there = ray(texel, in_texel(k));
+          let gap = gap_of(piece, there);
+          let depth = depth_of(piece, gap, least_of(piece, gap, there), there);
           if depth >= NOWHERE { continue; }
           let is_first = ((met | probes) & (1u << k)) == 0u;
           if is_first || depth < least[k] { least[k] = depth; }
@@ -380,6 +396,9 @@ fn compute(
     var least = depths[0];
     for (var n = 1u; n < 16u; n++) { least = min(least, depths[n]); }
     result[PARTS * lanes + lane] = bitcast<u32>(least);
+    give(lane, lanes);
+    if is_lost { atomicStore(&said[0], 1u); }
+    return;
   }
   // The probes that no part of this shape covers yet: the last one of its parts counts (DRAW-58).
   var open = 0u;
@@ -392,7 +411,7 @@ fn compute(
     var probes = 0u;
     if (head & WHOLE) != 0u {
       probes = open;
-    } else if given[entry.part] == 1u {
+    } else if OF_TRIANGLES {
       probes = by_a_triangle(entry.part, texel);
     } else {
       for (var piece = entry.pieces; piece < entry.end && probes != open; piece++) {

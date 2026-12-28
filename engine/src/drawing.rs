@@ -149,6 +149,16 @@ impl<'a> Drawing<'a> {
         self.drawn.has_depths
     }
 
+    /// Whether its shapes are triangles; else they are strokes.
+    pub fn is_of_triangles(&self) -> bool {
+        self.drawn.is_of_triangles()
+    }
+
+    /// Whether the value of some stroke hangs on the place of its centre line to which a texel belongs (DRAW-65).
+    pub fn needs_the_place(&self) -> bool {
+        self.drawn.needs_places()
+    }
+
     /// What the CPU gives, which a comparison asks for: a raster for each part of each field, and then the depths.
     pub fn on_the_cpu(&self) -> Result<Vec<Texels>, String> {
         (self.on_the_cpu)()

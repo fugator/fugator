@@ -31,51 +31,61 @@ fn is_at(x: f32, bound: f32) -> bool { return abs(x - bound) <= abs(x) * 9.53674
 // Whether a step here needs a number that is none, or one that binary32 does not hold: then the CPU draws.
 var<private> is_lost: bool;
 
-// The quotient that is nearest to a / b, both 0 or as large as a number with all its digits. WGSL lets a division be off by a few last digits, so the digits are looked at as
-// whole numbers: how much is left of the first one tells how many digits are missing.
-fn ratio(a: f32, b: f32) -> f32 {
-  if is_quick { return rounded(a / b); }
-  let bits = vec2u(bitcast<u32>(a), bitcast<u32>(b));
-  let sign = (bits.x ^ bits.y) & SIGN;
-  let powers = vec2i((bits >> vec2u(23u)) & vec2u(255u));
-  is_lost |= powers.y == 0 || max(powers.x, powers.y) == 255;
-  if powers.x == 0 { return bitcast<f32>(sign ^ nothing); }
-  let digits = (bits & vec2u(DIGITS)) | vec2u(FIRST_DIGIT);
-  let more = select(24u, 23u, digits.x >= digits.y);
-  let first = u32(f32(digits.x) / f32(digits.y) * f32(1u << more));
+// The quotients that are nearest to a / b, each number 0 or as large as one with all its digits. WGSL lets a division be off by
+// a few last digits, so the digits are looked at as whole numbers: how much is left of the first one tells how many digits are
+// missing. Four at once, as a compiler writes this out wherever it is called.
+fn ratios(a: vec4f, b: vec4f) -> vec4f {
+  if is_quick { return all_stay(a / b); }
+  let over = bitcast<vec4u>(a);
+  let under = bitcast<vec4u>(b);
+  let sign = (over ^ under) & vec4u(SIGN);
+  let power_over = vec4i((over >> vec4u(23u)) & vec4u(255u));
+  let power_under = vec4i((under >> vec4u(23u)) & vec4u(255u));
+  is_lost |= any(power_under == vec4i(0)) || any(max(power_over, power_under) == vec4i(255));
+  let above = (over & vec4u(DIGITS)) | vec4u(FIRST_DIGIT);
+  let below = (under & vec4u(DIGITS)) | vec4u(FIRST_DIGIT);
+  let more = select(vec4u(24u), vec4u(23u), above >= below);
+  let first = vec4u(vec4f(above) / vec4f(below) * vec4f(vec4u(1u) << more));
   // The numbers wrap around, but what is left is small.
-  let left = bitcast<i32>((digits.x << more) - first * digits.y);
-  let by = i32(digits.y);
-  let missing = left / by - select(0, 1, left % by < 0);
-  let rest = left - missing * by;
-  let found = bitcast<u32>(bitcast<i32>(first) + missing) + select(0u, 1u, 2 * rest > by);
-  let power = powers.x - powers.y + 150 - i32(more);
-  is_lost |= power > 254;
+  let left = bitcast<vec4i>((above << more) - first * below);
+  let by = vec4i(below);
+  var missing = vec4i(floor(vec4f(left) / vec4f(below)));
+  let still = left - missing * by;
+  missing += select(vec4i(0), vec4i(1), still >= by) - select(vec4i(0), vec4i(1), still < vec4i(0));
+  let is_more = 2 * (left - missing * by) > by;
+  let found = bitcast<vec4u>(bitcast<vec4i>(first) + missing) + select(vec4u(0u), vec4u(1u), is_more);
+  let power = power_over - power_under + 150 - vec4i(more);
+  is_lost |= any(power > vec4i(254));
+  let whole = (bitcast<vec4u>(power) << vec4u(23u)) + (found - FIRST_DIGIT);
   // What is too small for all its digits counts as 0.
-  if power < 1 || is_lost { return bitcast<f32>(sign ^ nothing); }
-  return bitcast<f32>((sign | ((u32(power) << 23u) + (found - FIRST_DIGIT))) ^ nothing);
+  let is_none = (power_over == vec4i(0)) | (power < vec4i(1));
+  return all_stay(bitcast<vec4f>(sign | select(whole, vec4u(0u), is_none)));
 }
+fn ratio(a: f32, b: f32) -> f32 { return ratios(vec4f(a, 0.0, 0.0, 0.0), vec4f(b, 1.0, 1.0, 1.0)).x; }
 
-// The root that is nearest to that of a number from 0 on, found in the same way.
-fn square_root(x: f32) -> f32 {
-  let bits = bitcast<u32>(x);
-  let power = i32(bits >> 23u) - 150;
-  if power == -150 { return bitcast<f32>(nothing); }
-  let more = select(23u, 24u, (power & 1) == 0);
-  let digits = (bits & DIGITS) | FIRST_DIGIT;
-  var found = bitcast<i32>(u32(sqrt(f32(digits) * f32(1u << more))));
-  var left = bitcast<i32>((digits << more) - bitcast<u32>(found) * bitcast<u32>(found));
-  for (var n = 0; n < 16 && left < 0; n++) {
-    found -= 1;
-    left += 2 * found + 1;
-  }
-  for (var n = 0; n < 16 && left > 2 * found; n++) {
-    left -= 2 * found + 1;
-    found += 1;
-  }
-  if left > found { found += 1; }
-  let half = u32((power - i32(more)) / 2 + 150) << 23u;
-  return bitcast<f32>((half + (bitcast<u32>(found) - FIRST_DIGIT)) ^ nothing);
+// The roots that are nearest to those of numbers from 0 on, found in the same way.
+fn square_roots(x: vec4f) -> vec4f {
+  let bits = bitcast<vec4u>(x);
+  let power = vec4i(bits >> vec4u(23u)) - 150;
+  is_lost |= any(power >= vec4i(105));
+  let more = select(vec4u(23u), vec4u(24u), (power & vec4i(1)) == vec4i(0));
+  let digits = (bits & vec4u(DIGITS)) | vec4u(FIRST_DIGIT);
+  let first = vec4i(sqrt(vec4f(digits) * vec4f(vec4u(1u) << more)));
+  let square = bitcast<vec4u>(first) * bitcast<vec4u>(first);
+  var left = bitcast<vec4i>((digits << more) - square);
+  let missing = vec4i(floor(vec4f(left) / vec4f(2 * first)));
+  var found = first + missing;
+  left -= missing * (2 * first + missing);
+  let is_over = left < vec4i(0);
+  found -= select(vec4i(0), vec4i(1), is_over);
+  left += select(vec4i(0), 2 * found + 1, is_over);
+  let is_under = left > 2 * found;
+  left -= select(vec4i(0), 2 * found + 1, is_under);
+  found += select(vec4i(0), vec4i(1), is_under);
+  found += select(vec4i(0), vec4i(1), left > found);
+  let half = vec4u((power - vec4i(more)) / 2 + 150) << vec4u(23u);
+  let root = half + (bitcast<vec4u>(found) - FIRST_DIGIT);
+  return all_stay(bitcast<vec4f>(select(root, vec4u(0u), power == vec4i(-150))));
 }
 
 // What of the gap between a piece and a ray is the same everywhere: `Gap` in `draw/tube.rs`.
@@ -110,38 +120,44 @@ struct Least {
   t: f32,
 }
 
-fn exactly_at(piece: Piece, ray: vec3f, s: f32, t: f32) -> Least {
+fn gap_at(piece: Piece, ray: vec3f, s: f32, t: f32) -> f32 {
   let from_eye = stays(on_the_way(piece.a, piece.b, s) - three(6u));
   let apart = stays(from_eye - stays(ray * t));
   let half = rounded(piece.wide_a + times(rounded(piece.wide_b - piece.wide_a), s)) * 0.5;
-  return Least(rounded(product(apart, apart) - times(half, half)), s, t);
+  return rounded(product(apart, apart) - times(half, half));
 }
 
-// Where on the line of the piece the gap is the least for this t.
-fn on_the_line(gap: Gap, t: f32) -> f32 { return ratio(-rounded(times(gap.st, t) + gap.s), gap.ss); }
+// What the place on the line of the piece where the gap is the least for this t has over `ss`.
+fn on_the_line(gap: Gap, t: f32) -> f32 { return -rounded(times(gap.st, t) + gap.s); }
 
 fn least_of(piece: Piece, gap: Gap, ray: vec3f) -> Least {
   let near = number(9u);
   let far = number(10u);
-  if gap.ss > 0.0 {
-    let whole = apart_of(gap.ss, gap.tt, gap.st, gap.st);
-    if whole > 0.0 {
-      let s = ratio(apart_of(gap.st, gap.t, gap.tt, gap.s), whole);
-      let t = ratio(apart_of(gap.st, gap.s, gap.ss, gap.t), whole);
-      is_doubtful |= is_quick && (is_at(s, 1.0) || is_at(t, near) || is_at(t, far));
-      if s >= 0.0 && s <= 1.0 && t >= near && t <= far { return exactly_at(piece, ray, s, t); }
+  let is_long = gap.ss > 0.0;
+  let whole = apart_of(gap.ss, gap.tt, gap.st, gap.st);
+  if is_long && whole > 0.0 {
+    let s = apart_of(gap.st, gap.t, gap.tt, gap.s);
+    let t = apart_of(gap.st, gap.s, gap.ss, gap.t);
+    let at = ratios(vec4f(s, t, 0.0, 0.0), vec4f(whole, whole, 1.0, 1.0));
+    is_doubtful |= is_quick && (is_at(at.x, 1.0) || is_at(at.y, near) || is_at(at.y, far));
+    if at.x >= 0.0 && at.x <= 1.0 && at.y >= near && at.y <= far {
+      return Least(gap_at(piece, ray, at.x, at.y), at.x, at.y);
     }
   }
-  var least = exactly_at(piece, ray, at_the_begin(), clamp(ratio(-gap.t, gap.tt), near, far));
-  let other = ratio(-rounded(gap.st + gap.t), gap.tt);
-  let there = exactly_at(piece, ray, at_the_end(), clamp(other, near, far));
-  if there.gap < least.gap { least = there; }
-  if gap.ss > 0.0 {
-    for (var n = 0u; n < 2u; n++) {
-      let t = select(near, far, n == 1u);
-      let there = exactly_at(piece, ray, clamp(on_the_line(gap, t), 0.0, 1.0), t);
-      if there.gap < least.gap { least = there; }
-    }
+  // At both ends of the piece, and as near and as far as the ray goes.
+  var over = vec4f(-gap.t, -rounded(gap.st + gap.t), 0.0, 0.0);
+  var under = vec4f(gap.tt, gap.tt, 1.0, 1.0);
+  if is_long {
+    over = vec4f(over.xy, on_the_line(gap, near), on_the_line(gap, far));
+    under = vec4f(under.xy, gap.ss, gap.ss);
+  }
+  let at = ratios(over, under);
+  let s = vec4f(at_the_begin(), at_the_end(), clamp(at.zw, vec2f(0.0), vec2f(1.0)));
+  let t = vec4f(clamp(at.xy, vec2f(near), vec2f(far)), near, far);
+  var least = Least(gap_at(piece, ray, s.x, t.x), s.x, t.x);
+  for (var n = 1u; n < select(2u, 4u, is_long); n++) {
+    let there = Least(gap_at(piece, ray, s[n], t[n]), s[n], t[n]);
+    if there.gap < least.gap { least = there; }
   }
   return least;
 }
@@ -163,60 +179,67 @@ fn is_met(piece: Piece, ray: vec3f) -> bool {
   return least_of(piece, gap, ray).gap <= 0.0;
 }
 
-// This t, if the ray has it and it is less than the depth so far.
-fn nearer_of(depth: f32, t: f32) -> f32 {
-  return select(depth, t, t >= number(9u) && t <= number(10u) && t < depth);
-}
-
 // Deeper than anything: there is no such place.
 const NOWHERE = 3.0e38;
 
-// The t with p·t² + 2q·t + r = 0 (ADR-0094 P22 no. 6).
-fn roots(p: f32, q: f32, r: f32) -> vec2f {
-  if p == 0.0 {
-    if q == 0.0 { return vec2f(NOWHERE); }
-    return vec2f(ratio(-r, 2.0 * q), NOWHERE);
-  }
-  let under = apart_of(q, q, p, r);
-  if under < 0.0 { return vec2f(NOWHERE); }
-  let root = square_root(under);
-  return vec2f(ratio(rounded(-q - root), p), ratio(rounded(-q + root), p));
+// The least of these t that a ray has, from those that are there.
+fn first_of(t: vec4f, is_there: vec4<bool>) -> f32 {
+  let has = is_there & (t >= vec4f(number(9u))) & (t <= vec4f(number(10u)));
+  let those = select(vec4f(NOWHERE), t, has);
+  return min(min(those.x, those.y), min(those.z, those.w));
 }
 
-// The least depth of a point of the tube on a ray (DRAW-72, ADR-0094 P21).
-fn depth_of(piece: Piece, ray: vec3f) -> f32 {
-  let near = number(9u);
-  let gap = gap_of(piece, ray);
-  let least = least_of(piece, gap, ray);
+// The least depth of a point of the tube on a ray, if the gap is nowhere less than this (DRAW-72, ADR-0094 P21).
+fn depth_of(piece: Piece, gap: Gap, least: Least, ray: vec3f) -> f32 {
   if !(least.gap <= 0.0) { return NOWHERE; }
-  var begins: bool;
-  if gap.ss > 0.0 {
-    begins = exactly_at(piece, ray, clamp(on_the_line(gap, near), 0.0, 1.0), near).gap <= 0.0;
-  } else {
-    let ends = vec2f(at_the_begin(), at_the_end());
-    begins = exactly_at(piece, ray, ends.x, near).gap <= 0.0 || exactly_at(piece, ray, ends.y, near).gap <= 0.0;
-  }
-  if begins { return near; }
-  var depth = least.t;
-  for (var n = 0u; n < 2u; n++) {
-    let to = stays(select(piece.a, piece.b, n == 1u) - three(6u));
-    let half = select(piece.wide_a, piece.wide_b, n == 1u) * 0.5;
-    let one = rounded(product(to, to) - times(half, half));
-    let found = roots(gap.tt, -product(to, ray), one);
-    depth = nearer_of(nearer_of(depth, found.x), found.y);
-  }
-  if gap.ss > 0.0 {
-    let p = apart_of(gap.ss, gap.tt, gap.st, gap.st);
-    let q = apart_of(gap.ss, gap.t, gap.st, gap.s);
-    let r = apart_of(gap.ss, gap.one, gap.s, gap.s);
-    let found = roots(p, q, r);
-    for (var n = 0u; n < 2u; n++) {
-      if found[n] >= NOWHERE { continue; }
-      let s = on_the_line(gap, found[n]);
-      if s >= 0.0 && s <= 1.0 { depth = nearer_of(depth, found[n]); }
+  let near = number(9u);
+  let is_long = gap.ss > 0.0;
+  // p·t² + 2q·t + r = 0 (ADR-0094 P22 no. 6) for the balls at both ends, and for what lies between them.
+  let to_b = stays(piece.b - three(6u));
+  let half = piece.wide_b * 0.5;
+  let between = apart_of(gap.ss, gap.tt, gap.st, gap.st);
+  let p = vec3f(gap.tt, gap.tt, between);
+  let q = vec3f(gap.t, -product(to_b, ray), apart_of(gap.ss, gap.t, gap.st, gap.s));
+  let r = vec3f(
+    gap.one,
+    rounded(product(to_b, to_b) - times(half, half)),
+    apart_of(gap.ss, gap.one, gap.s, gap.s),
+  );
+  let under = stays(stays(q * q) - stays(p * r));
+  var is_there = under >= vec3f(0.0);
+  let root = square_roots(vec4f(max(under, vec3f(0.0)), 0.0));
+  let low = select(vec3f(0.0), stays(-q - root.xyz), is_there);
+  let high = select(vec3f(0.0), stays(-q + root.xyz), is_there);
+  let balls = ratios(vec4f(low.xy, high.xy), vec4f(gap.tt));
+  // Where the ray begins, and the two roots of what lies between.
+  var over = vec4f(0.0);
+  var by = vec4f(1.0);
+  var has = vec2<bool>(false, false);
+  if is_long {
+    if between != 0.0 {
+      over = vec4f(on_the_line(gap, near), low.z, high.z, 0.0);
+      by = vec4f(gap.ss, between, between, 1.0);
+      has = is_there.zz;
+    } else {
+      over = vec4f(on_the_line(gap, near), select(0.0, -r.z, q.z != 0.0), 0.0, 0.0);
+      by = vec4f(gap.ss, select(1.0, 2.0 * q.z, q.z != 0.0), 1.0, 1.0);
+      has = vec2<bool>(q.z != 0.0, false);
     }
   }
-  return depth;
+  let sides = ratios(over, by);
+  let begin = select(at_the_begin(), clamp(sides.x, 0.0, 1.0), is_long);
+  if gap_at(piece, ray, begin, near) <= 0.0 { return near; }
+  if !is_long && gap_at(piece, ray, at_the_end(), near) <= 0.0 { return near; }
+  var depth = min(least.t, first_of(balls, is_there.xyxy));
+  // Of the two others only what lies beside the piece, not beyond its ends.
+  has &= (sides.yz >= vec2f(near)) & (sides.yz < vec2f(depth));
+  let lines = vec2f(on_the_line(gap, sides.y), on_the_line(gap, sides.z));
+  let at = ratios(
+    vec4f(select(vec2f(0.0), lines, has), 0.0, 0.0),
+    vec4f(select(vec2f(1.0), vec2f(gap.ss), has), 1.0, 1.0),
+  );
+  has &= (at.xy >= vec2f(0.0)) & (at.xy <= vec2f(1.0));
+  return min(depth, first_of(vec4f(sides.yz, 0.0, 0.0), vec4<bool>(has, false, false)));
 }
 
 // The place that a ray sees so deep.
