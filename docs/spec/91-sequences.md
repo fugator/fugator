@@ -321,17 +321,31 @@ def still_in(node, run):
     return any(lies_in(place, node.path) for place, name in run.cells)
 
 
+def go_behind(step, here, env, run):
+    """An action with a hole in it, whose last part the sequence did before a swap: what comes behind that part begins with
+    this tick (STEP-50), and nothing of it happens while a value is missing because of the hole (STEP-31)."""
+    effects = len(run.effects)
+    end = GOES[head_of(step)](step, None, env, run)
+    if isinstance(end, Stands):
+        del run.effects[effects:]
+        left_behind(step.path, run)
+        run.fresh.update({cell: run.cells[cell] for cell in here})
+    return end
+
+
 def go(step, ago, env, run):
     """One step, or what a form asks: the sequence comes to it, `ago` before the tick, or stands in it (`ago` None)."""
     what, sequence = run.types.get(('role', written(step.path)), (None, None))
-    whole = what in ('unknown', None)                     # an action, also one with a hole in it: the sequence stands before or behind all of it (STEP-31)
-    marks = {name for place, name in run.cells if place == step.path or whole and lies_in(place, step.path)}
-    if ago is None and BEFORE in marks:                   # it comes to it again
+    here = {cell for cell in run.cells if lies_in(cell[0], step.path)}
+    whole = what in ('unknown', None)                     # an action, also one with a hole in it, waits as a whole (STEP-31)
+    if ago is None and any(name == BEFORE and (whole or place == step.path) for place, name in here):    # it comes to it again
         ago = 0
     if ago is not None:
         run = begun(step.path, run)
-    if ago is None and ENDED in marks:                    # what comes behind it begins with this tick (STEP-50)
+    if ago is None and (step.path, ENDED) in here:        # what comes behind it begins with this tick (STEP-50)
         end = Past(0)
+    elif ago is None and what == 'unknown':
+        end = go_behind(step, here, env, run)
     elif what == 'lasts':
         end = go_on(step, step.path[:len(step.path) - len(written(step.path))] + sequence, ago, env, run)
     else:

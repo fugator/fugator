@@ -52,12 +52,32 @@ Auch an einem `let` mit anderen Namen ist es dieselbe Form an derselben Stelle:
 (sequence (let [y 2] (wait 0.0) (send y -> p)) (send 3 -> p))
 ```
 
-Steht der letzte Schritt in der neuen Fassung in einer Handlung mit einem Loch, ist er ein Teil von ihr, und sie geschieht nicht noch einmal ([[STEP-06]]):
+Steht der letzte Schritt in der neuen Fassung in einer Handlung mit einem Loch, geht es auch hinter ihm in ihr weiter; hier kommt in ihr nichts mehr ([[STEP-05]]):
 
 ```fuga clean effects=1->p;2->p,-,5->p,- unfinished=3
 (sequence (send 1 -> p) (send 2 -> p))
 ;; === swap 2
 (sequence (send 1 -> p) (if (< 1 2) (send 2 -> p) _) (send 5 -> p))
+```
+
+Kommt hinter ihm in ihr das Loch, bleibt der Ablauf davor, bis der Wert da ist, und nichts von dem, was dahinter in ihr steht, geschieht vorher ([[STEP-31]]):
+
+```fuga clean effects=1->p,-,-,-,3->p;5->p,- unfinished=5
+(let [n (+ (prev n 0) 1)]
+  (sequence (send 1 -> p)))
+;; === swap 2
+(let [n (+ (prev n 0) 1)]
+  (sequence (do (send 1 -> p) (send 3 -> p) (if (< n 5) _ (send 5 -> p)))))
+```
+
+Füllt ein zweiter Swap das Loch, geht es dort weiter:
+
+```fuga clean effects=1->p,-,-,-,-,3->p,- unfinished=3
+(sequence (send 1 -> p))
+;; === swap 2
+(sequence (do (send 1 -> p) _))
+;; === swap 4
+(sequence (do (send 1 -> p) (wait 0.0) (send 3 -> p)))
 ```
 
 Der erste neue Schritt beginnt genau mit dem ersten Tick nach dem Swap:

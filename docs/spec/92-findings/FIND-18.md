@@ -243,13 +243,15 @@ Dass `str` keinen Wert der GPU nimmt, steht hier nicht da, denn auf der CPU nimm
   (generate (rel 1.0) (fn [p] (z p.uv.x))))
 ```
 
-Ruft niemand den `fn`, sagt auch ohne ein Loch nichts, was sein Parameter ist ([[TYPE-13]]), und es ist kein Fehler. Was darin ein GPU-Körper einer Funktion gibt, ist trotzdem ein Wert:
+Ruft niemand den `fn`, weiß der Prüfer auch ohne ein Loch nicht, welche Felder sein Parameter hat, und meldet nichts ([[GPU-28]]); ein Loch, das nichts damit zu tun hat, ändert das nicht:
 
 ```fuga clean value=1.0 unfinished=2 size=2x1
-(let [z (fn [q] (let [a (generate (rel 1.0) (fn [p] (if true q p.uv.x)))] (or-else (count q) 1)))
+(let [z (fn [q] (let [a (generate (rel 1.0) (fn [p] (if true q p.uv.x)))] q.x))
       w _]
   1.0)
 ```
+
+Was darin ein GPU-Körper einer Funktion gibt, ist trotzdem ein Wert:
 
 ```fuga finding=E-TYP-09@2 unfinished=3 size=2x1
 (let [z (fn [q] (sample q (vec2 0.5 0.5)))

@@ -1249,21 +1249,25 @@ def gives_a_name(path, facts):
 def one_value(t):
     """What nothing has shown to be a raster is one value of the CPU, first in the names in use: their uses say what they
     are (TYPE-02). A parameter of a fn that nobody uses stays either: no call says what it is, and nothing more follows from it."""
-    spoiled = [v for own in t.spoiled for v in open_vars(own)]
-    in_use = [v for v in said_in_use(t) if v not in spoiled]
+    in_use = said_in_use(t)
     settled_as_one(in_use, t)
     if t.exempt:                                          # what stays open there takes no number from them (NUM-08)
         numbers_are_int(in_use, t)
     for v in never_said(t):
         bind(v, 'to', ANY, t.trail)
     waiting(t)
-    t.give_up(*[v for v in spoiled if shape(v.texel or v) is None])
+    t.give_up(*[v for v in spoiled_vars(t) if shape(v.texel or v) is None])
     settled_as_one(t.types.values(), t)
 
 
 def said_in_use(t):
-    alone = only_unused(t)
-    return [v for b, own in t.own.items() if not alone(b) for v in open_vars(own)]
+    """What the names in use leave open, but for what lies in the type of a name that already has a finding."""
+    alone, spoiled = only_unused(t), spoiled_vars(t)
+    return [v for b, own in t.own.items() if not alone(b) for v in open_vars(own) if v not in spoiled]
+
+
+def spoiled_vars(t):
+    return [v for own in t.spoiled for v in open_vars(own)]
 
 
 def never_said(t):
@@ -1317,7 +1321,6 @@ def on_both_sides(types, t):
         def on_it():
             for v in idle:
                 bind(v, 'to', ANY, t.trail)
-            waiting(t)
             for v in either:
                 if resolved(v) is v:
                     unify(v, side(v.texel), t.trail)
