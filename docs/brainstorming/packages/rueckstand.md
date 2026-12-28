@@ -416,3 +416,86 @@ Ein einzelner Ruckler oder Hänger gibt keine Meldung, er wird gezählt: „einz
 - `Budget` und Qualität in Stufen (6.6 Punkt 11), Vorrang auf der GPU, Kopien auf mehreren Rechnern (`cluster`).
 - Welche Uhr der Meister der Show-Zeit ist, wenn das Audiogerät etwas anders geht als der Rechner (NL). Bis dahin ist es die des Rechners.
 - Der Kasten `offline`: `:exact` im Bildtakt.
+
+## Nachtrag 1, 28.12.2026, 09:45 Uhr UTC: die Antworten, und was K3 mit A ändert
+
+Johannes hat die drei Karten beantwortet. Kein Nachtrag stand im Dokument, als er wählte.
+
+| Karte | seine Antwort | Uhrzeit (UTC) |
+| --- | --- | --- |
+| K1 Wie weit darf die Welt hinterherhinken, wenn der Rechner nicht mitkommt? | „A: Eine Zehntelsekunde“ | 27.12., 18:14:15 |
+| K2 Wo geht die Show weiter, wenn der Rechner zwei Sekunden hing? | „A: Wo sie ohne den Hänger wäre“ | 28.12., 08:47:48 |
+| K3 Wie oft rechnet `main`, wenn der Bildschirm 144 Bilder in der Sekunde zeigt? | „A: 144-mal, wie der Bildschirm“ | 28.12., 09:36:31 |
+
+Bei K1 und K2 ändert sich am Dokument nichts. Bei K3 hat er sich gegen die Empfehlung entschieden. Es bleibt also bei E13: „Im Bildtakt ist ein Tick ein gezeigtes Bild“. Der Konflikt zwischen B1 und E13, kern 7 Nr. 3 und [[ISLAND-20]] fällt damit weg.
+
+### Der Takt des Bildschirms, neu
+
+Diese Sätze ersetzen B1, B2 und B5. B4 und B6 bleiben, wie sie sind.
+
+**B1 (K3 A).** Mit Bildschirm rechnet `main` einen Tick für jedes Bild, das der Bildschirm des im Text ersten `Output` zeigt, an den `main` schreibt.
+
+**B2.** Eine positive Zahl hinter `:rate` an diesem `Output` legt den Bildtakt fest: so viele Bilder in der Sekunde, auf jedem Bildschirm und auch ohne einen.
+
+**B5.** Zeigt gerade kein Bildschirm ein Bild, rechnet eine Island im Bildtakt weiter, ohne `:rate` mit 60 Ticks in der Sekunde.
+
+| Venue | Bildschirm | `main` rechnet |
+| --- | --- | --- |
+| `(Output wand :display 1)` | 144 Hz | 144-mal |
+| `(Output wand :display 1)` | 59,94 Hz | 59,94-mal |
+| `(Output wand :display 1)` | keiner, `run` | 60-mal ([[ISLAND-23]]) |
+| `(Output wand :display 1 :rate 60)` | 144 Hz | 60-mal |
+| `(Output wand :display 1 :rate 30)` | keiner, `run` | 30-mal |
+| `(Output wand :display 1 :rate 0)` | | `E-GERAET-02` |
+| `:rate` an einem anderen als dem ersten | | `E-GERAET-02` |
+| keine `Venue` | 144 Hz | 144-mal |
+
+- `:rate :display` gibt es nicht mehr; es wäre jetzt der Normalfall.
+- **B3** gilt nur noch neben `:rate`: `:rate 60` auf einem Schirm mit 59,94 Hz heißt 59,94, auf einem mit 119,88 Hz jedes zweite Bild.
+- B2 geht weiter als [[ISLAND-23]] („ohne Bildschirm mit festem Takt 60“). Ohne das rechnete `run` eine Show mit `:rate 30` anders als die Wand. Ein Punkt ohne Karte: Kein Programm eines Szenarios nennt `:rate` an einem `Output`.
+- Die Ticks von `main` liegen mit Bildschirm nicht auf dem Raster, sondern bei der Zeit ihres Bildes; [[TIME-03]] meint dort diese Zeit. Bei 144 Hz liegt Tick k bei ⌊k·254.016.000.000/144⌋.
+
+**D4.** Im Drehbuch heißt `;; @ k g :shows r`: Ab dem Tick k von `show` zeigt der Bildschirm des `Output` g r Bilder in der Sekunde; bei 0 zeigt er keines.
+
+Ohne eine solche Zeile hat das Beispiel keinen Bildschirm, wie heute. Eine Aufnahme schreibt sie mit, sonst spielte sie einen Abend mit 144 Bildern nicht nach (D2). Mit `;; @ 0 wand :shows 144`:
+
+| Programm | die ersten drei Ticks |
+| --- | --- |
+| `(seconds now)` | 0, 1/144, 2/144 |
+| `(seconds tick-dt)` | 1/144, 1/144, 1/144 |
+| `(let [n (+ (prev n 0) 1)] n)` | 1, 2, 3; nach einer Sekunde 144 |
+
+### Was K3 mit A von den Programmen verlangt
+
+Was mit einer festen Zahl je Tick verklingt, verklingt auf dem Laptop schneller als auf dem Beamer. Mit der Zeit gerechnet ist es überall gleich lang, und bei 60 Bildern kommt auf das Bit dasselbe heraus wie heute (nachgerechnet für 0.96, 0.9, 0.97 und 0.5):
+
+```
+spur (+ (* (prev spur (fill (rel 1.0) (rgb 0.0 0.0 0.0))) (pow 0.96 (* 60.0 (seconds tick-dt))))
+        (draw-rings ringe :highlight mitte :phase phase))
+```
+
+Im selben Pull Request schreibe ich so um: SZ-06, `nachleuchten` in SZ-10 und die Rückkopplung in 29. SZ-09 rechnet acht Schritte einer Simulation je Bild; ihre `Venue` bekommt `:rate 60`, denn acht Schritte lassen sich nicht auf 2,4-mal so viele Bilder verteilen. Ein Punkt ohne Karte.
+
+### K4 Soll `check` warnen, wenn etwas je Bild statt je Zeit verklingt?
+
+Diese Karte kommt dazu, weil K3 mit A beantwortet ist. Unter B war der Hinweis überflüssig, darum steht er oben bei den Gegenpositionen. Unter A sagt sonst niemand etwas, wenn du am Laptop ein anderes Bild probst, als du zeigst. `nf-abschluss.md` rechnet schon damit: „Nachleuchten, Feedback und Schritte je Tick laufen bei geteilter Rate langsamer (`06`). […] `check` weist auf das andere hin.“ Und über Hinweise dieser Art hat Johannes bisher auf Karten entschieden ([[ADR-0171]], ADR-0180).
+
+SZ-06, die Zeile mit der Spur, wie sie heute dasteht:
+
+- **A: Ja (Empfehlung).** `check` gibt dort `W-HINWEIS-39` und nennt die Schreibweise mit der Zeit: `(pow 0.96 (* 60.0 (seconds tick-dt)))`.
+- **B: Nein.** `check` sagt nichts. Den Unterschied siehst du erst, wenn das Bild auf einem anderen Schirm läuft.
+
+**H1 (K4 A).** Geht in einer Island im Bildtakt ein `prev` in ein `*` neben einer Zahl des Textes über 0 und unter 1, und geht das Ergebnis in die Bindung ein, die dieses `prev` liest, gibt `check` dort den Hinweis `W-HINWEIS-39`, außer der Bildtakt steht mit `:rate` fest.
+
+| Programm in `main` | unter A | unter B |
+| --- | --- | --- |
+| `(let [x (max a (* 0.9 (prev x 0.0)))] x)` | `W-HINWEIS-39` | nichts |
+| `(let [x (max a (* (pow 0.9 (* 60.0 (seconds tick-dt))) (prev x 0.0)))] x)` | nichts | nichts |
+| `(nachleuchten a 0.9)`, das `k` mit `(prev y 0.0)` malnimmt | `W-HINWEIS-39` am Aufruf | nichts |
+| `(+ x (* 0.5 (prev x 0.0)))` außerhalb von `x`, ein Echo | nichts | nichts |
+| das erste in einer Island mit `:tick 60` | nichts | nichts |
+| das erste mit `(Output wand :display 1 :rate 60)` | nichts | nichts |
+
+**Warum doch, gegen die Gegenposition oben.** Dort steht, der Hinweis träfe „fast jedes `prev` mit einem Faktor, auch wo es gewollt ist“. H1 ist enger: Es verlangt, dass der Wert in sich selbst zurückgeht und dabei kleiner wird, und genau das sieht auf jedem Schirm anders aus. Er träfe heute SZ-06, SZ-10 und 29, die ich ohnehin umschreibe, und ältere Programme des Korpus wie `projekt/szenen/sturm`.
+
+**Der Preis.** Wer nur auf einem Schirm spielt, liest einen Hinweis, der ihm nichts nützt. Mit `:rate 60` in der `Venue` ist er weg.
