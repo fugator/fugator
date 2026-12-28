@@ -98,7 +98,7 @@ def bound_by_let(binding, facts):
 
 ```python
 def names_given(binder):
-    """The names a binder of a fn or a for-each gives, as they are written: itself, without the mark of a
+    """The names a binder of a fn or a for-each gives, as they are written: itself, without the number of a
     module (chapter 70), none for _, and of a vector that takes a pair apart, which the reader has made one name (DATA-04),
     the names in it."""
     if binder.text[:1] == '[':

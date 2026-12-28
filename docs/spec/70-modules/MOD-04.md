@@ -5,7 +5,7 @@ title: "Gleichnamige Typen zweier Module sind zwei Typen"
 status: decided
 decisions:
   - "[[ADR-0073]]"
-implementation: "`in_program` in [[70-modules]]: Zwei Typen oder Interfaces desselben Namens in zwei Modulen tragen verschiedene Namen"
+implementation: "`in_program` in [[70-modules]]: Zwei Typen oder Interfaces desselben Namens in zwei Modulen tragen verschiedene Nummern"
 ---
 # MOD-04 Gleichnamige Typen zweier Module sind zwei Typen
 

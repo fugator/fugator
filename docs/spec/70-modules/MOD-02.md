@@ -5,7 +5,7 @@ title: "Im ganzen Programm heißt in diesen Modulen"
 status: decided
 decisions:
   - "[[ADR-0073]]"
-implementation: "`in_program` in [[70-modules]]: Jede Definition trägt den Namen ihres Moduls, also sehen [[DEFOP-07]], [[DEFOP-08]] und [[REC-14]] in einem Modul nur die Namen, die es sieht"
+implementation: "`in_program` in [[70-modules]]: Jede Definition trägt die Nummer ihres Moduls, also sehen [[DEFOP-07]], [[DEFOP-08]] und [[REC-14]] in einem Modul nur die Namen, die es sieht"
 ---
 # MOD-02 Im ganzen Programm heißt in diesen Modulen
 
