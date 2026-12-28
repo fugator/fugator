@@ -257,8 +257,8 @@ impl Walk<'_, '_> {
         if !matches!(part, part::UNKNOWN | part::LIBRARY) {
             return self.is_lacking(node, part);
         }
-        let is_a_form =
-            KERN_FORMS.contains(&name) || matches!(name, "to" | "back-to" | "defnative" | "is");
+        let is_a_form = KERN_FORMS.contains(&name)
+            || matches!(name, "to" | "back-to" | "defnative" | "is" | "do");
         let is_an_operator =
             module::is_given(name) && !name.starts_with(|first: char| first.is_ascii_uppercase());
         match self.leaf(node) {
