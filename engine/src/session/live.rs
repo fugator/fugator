@@ -17,7 +17,7 @@ use crate::dmx::Levels;
 use crate::island::{Clock, SECOND};
 use crate::kept::{File, Kept, Unfit};
 use crate::kernel::By;
-use crate::media::{Played, Samples};
+use crate::media::{Played, Samples, Stretch};
 use crate::medium::Look;
 use crate::module::as_written;
 use crate::play::{
@@ -27,6 +27,9 @@ use crate::play::{
 use crate::scope::{Declared, Parts, Role, declared_name};
 use crate::source::Show;
 use crate::{Civil, Finding, Outcome, Place, Stopped};
+
+/// For how many seconds at most the host says at once what a microphone has heard.
+const LONGEST: u64 = 10;
 
 /// Reads and checks a program, with the version it is to come after, and gives it with its findings; or
 /// says what the engine says to it. Another thread can do so.
@@ -446,6 +449,7 @@ fn plays<'s, 'v: 's, 'l: 's>(
             }
         };
         let mut given = None;
+        let times = [begins, end];
         let is_with_main = k > 0 && session.now() == Clock::SHOW.begins(from + k);
         let mut is_loaded = |new: &mut Waiting<'_>| {
             new.loaded = new.loaded.take().or_else(|| host.loaded(false));
@@ -484,6 +488,9 @@ fn plays<'s, 'v: 's, 'l: 's>(
                 .filter(|of| !is_of_the_one_before(of))
                 .cloned();
             let come = with_loaded(new.loaded.unwrap_or_default(), come.collect());
+            let microphones = new.version.microphones().map(|(_, of)| of.name.as_str());
+            let anew = microphones.filter(|name| is_opened_anew(name));
+            let anew: HashSet<String> = anew.map(str::to_string).collect();
             let swapped = session.swapped([&version, &new.version], new.confirm, &mut new.ahead);
             // Whether the engine can compute it, only its ticks say, and until then the old one could
             // go on.
@@ -494,6 +501,7 @@ fn plays<'s, 'v: 's, 'l: 's>(
                 after.lights.fall_as(&mut new.version)?;
                 let found = begins_with(&kept, &mut after, &mut new.version, host)?;
                 let judged = take(&mut after, &new.version, &come);
+                after.listens(&new.version, times, &anew, host);
                 let given = after.computed(&new.version, end, by.again())?;
                 Ok(Some((after, judged, given, found)))
             });
@@ -524,6 +532,7 @@ fn plays<'s, 'v: 's, 'l: 's>(
             None => {
                 let judged = take(&mut session, &version, &incoming);
                 tell(host, &incoming, judged);
+                session.listens(&version, times, &HashSet::new(), host);
                 let computed = session.computed(&version, end, by.again());
                 computed.map_err(|reason| version.stopped(reason))?
             }
@@ -836,6 +845,16 @@ impl Version<'_> {
         }
     }
 
+    /// The microphones whose samples the program reads, each with the output that brings them.
+    fn microphones(&self) -> impl Iterator<Item = (usize, &Declaration)> {
+        let reads = &self.scoped.outside.reads;
+        self.devices().filter_map(move |(_, of)| {
+            let output = of.brings(device::SAMPLES)?;
+            let is_read = reads.iter().any(|read| read.output == Some(output));
+            is_read.then_some((output, of))
+        })
+    }
+
     /// The devices, each with its number, of two with one name the first.
     fn devices(&self) -> impl Iterator<Item = (usize, &Declaration)> {
         let sources = &self.scoped.outside.sources;
@@ -858,6 +877,40 @@ impl Session {
             (of.name.as_str(), levels)
         });
         levels.collect()
+    }
+
+    /// Asks the host what the microphones have heard for the ticks that begin before the second of these times, in a run
+    /// that has begun at the first one (DEVICE-20); not those of these names, which it has yet to open.
+    fn listens(
+        &mut self,
+        version: &Version<'_>,
+        [begins, end]: [i128; 2],
+        anew: &HashSet<String>,
+        host: &mut dyn Host,
+    ) {
+        let heard = &mut self.post.microphones;
+        heard.forgets();
+        let microphones = version.microphones();
+        for (output, of) in microphones.filter(|(_, of)| !anew.contains(&of.name)) {
+            for island in self.running.iter().filter(|island| island.samples) {
+                let (clock, first) = (island.clock, island.begun);
+                let Ok(rate) = u32::try_from(clock.rate) else {
+                    continue;
+                };
+                let mut next = first;
+                while clock.begins(next) < end {
+                    next += clock.block() - next % clock.block();
+                }
+                // What a block computes that is longer than all sense is no reason to fill the memory.
+                let count = (next - first).min(LONGEST * u64::from(rate)) as usize;
+                let at = clock.time(first) - begins;
+                if count > 0
+                    && let Some(samples) = host.hears(&of.name, Stretch { at, rate, count })
+                {
+                    heard.takes(island.owner, output, first, samples);
+                }
+            }
+        }
     }
 
     /// Computes every tick that begins before the end, and gives those of `main` and what they all send to

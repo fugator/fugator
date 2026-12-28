@@ -186,8 +186,24 @@ pub trait Microphone: Send {
     /// What it has heard since it was asked last, with a sample for each channel, twice the same where it has one.
     fn hears(&mut self) -> Vec<[f32; 2]>;
 
+    /// What an island in the clock of samples reads of it for this time (DEVICE-20): a sample for each, with one for the
+    /// left and one for the right as above, and silence where it has heard nothing. They come a little later than it heard
+    /// them, as late as it takes, and it is asked for them after [`Microphone::hears`], the next ones in each tick of
+    /// `show`. Whoever asks for the same time again gets the same.
+    fn samples(&mut self, of: Stretch) -> Vec<[f32; 2]>;
+
     /// Why it hears nothing any more, if so.
     fn problem(&mut self) -> Option<String>;
+}
+
+/// The time of ticks that follow each other in an island in the clock of samples.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stretch {
+    /// How long after the begin of the run the first of them lies, in units of show time.
+    pub at: i128,
+    /// How many of them last a second.
+    pub rate: u32,
+    pub count: usize,
 }
 
 /// A `Camera` as the program declares it.

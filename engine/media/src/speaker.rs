@@ -7,15 +7,15 @@ use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{Device, FromSample, I24, SampleFormat, SizedSample, Stream, SupportedStreamConfig};
-use fugator::media::{Output, Played, SECOND, Samples, Sounding, Speaker};
+use fugator::media::{Output, Played, Samples, Sounding, Speaker};
 
 use crate::device::{Held, OPENS, Way, config, device, fails, says, with_at_once};
 use crate::film::Film;
-use crate::locked;
 use crate::mixer::{self, Mixer, Source, Tick};
 use crate::resample::Kernel;
 use crate::sound::{Heard, Sound};
 use crate::stream;
+use crate::{locked, seconds};
 
 /// How many samples a device takes at once, if one may choose, at 48 000 of them in a second.
 const AT_ONCE: u64 = 512;
@@ -210,11 +210,6 @@ fn time(of: &Sounding) -> f64 {
     let lasts = of.of.as_ref().map(|medium| i128::from(medium.duration()));
     let turn = lasts.filter(|&lasts| of.loops && lasts > 0);
     seconds(turn.map_or(of.time, |turn| of.time.rem_euclid(turn)))
-}
-
-fn seconds(units: i128) -> f64 {
-    let whole = units.div_euclid(SECOND);
-    whole as f64 + units.rem_euclid(SECOND) as f64 / SECOND as f64
 }
 
 impl Speaker for Loud {

@@ -7,10 +7,11 @@ use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{Device, FromSample, I24, SampleFormat, SizedSample, Stream, SupportedStreamConfig};
-use fugator::media::{Input, Microphone};
+use fugator::media::{Input, Microphone, Stretch};
 
 use crate::device::{Held, OPENS, Way, config, device, fails, says, with_at_once};
-use crate::locked;
+use crate::later::Later;
+use crate::{locked, seconds};
 
 /// How many samples a device gives at once, if one may choose, at 48 000 of them in a second: fewer than one plays at
 /// once, as the level is to follow the beat.
@@ -24,6 +25,8 @@ struct Open {
     says: String,
     rate: u32,
     heard: Receiver<Vec<[f32; 2]>>,
+    /// What the islands hear of it that compute with its samples.
+    later: Later,
     /// How many samples it gives at once.
     at_once: Arc<AtomicUsize>,
     /// When something came from it last.
@@ -58,6 +61,7 @@ pub(crate) fn listens(of: &Input<'_>) -> Result<Box<dyn Microphone>, String> {
         says,
         rate,
         heard,
+        later: Later::of(rate),
         at_once,
         last,
         problem,
@@ -119,7 +123,9 @@ impl Hearing {
     {
         let second = usize::from(!self.is_mono && channels > 1);
         let samples = samples.chunks_exact(channels);
-        let samples = samples.map(|of| [0, second].map(|k| f32::from_sample_(of[k])));
+        // A device can also give what is no number.
+        let finite = |sample: f32| if sample.is_finite() { sample } else { 0.0 };
+        let samples = samples.map(|of| [0, second].map(|k| finite(f32::from_sample_(of[k]))));
         let samples: Vec<[f32; 2]> = samples.collect();
         // One that gives more just once is taken for one that does so always, and for less and less of that.
         let before = self.at_once.load(Ordering::Relaxed);
@@ -145,7 +151,15 @@ impl Microphone for Open {
     }
 
     fn hears(&mut self) -> Vec<[f32; 2]> {
-        self.heard.try_iter().flatten().collect()
+        let heard: Vec<[f32; 2]> = self.heard.try_iter().flatten().collect();
+        self.later.hears(&heard);
+        heard
+    }
+
+    fn samples(&mut self, of: Stretch) -> Vec<[f32; 2]> {
+        let at_once = self.at_once();
+        self.later
+            .samples(seconds(of.at), of.rate, of.count, at_once)
     }
 
     fn problem(&mut self) -> Option<String> {

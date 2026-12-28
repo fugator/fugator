@@ -838,6 +838,7 @@ src/pan.rs            how loud a sound or a sample is on the left and on the rig
 src/media.rs          what the engine asks for a file and for an output for sound: `media/` answers
 src/audio.rs          the outputs for sound and the microphones of a program that plays
 src/level.rs          how loud it is at a microphone in each tick of `show`
+src/heard.rs          the samples of a microphone for the islands in the clock of samples
 src/timeline.rs       a `Timeline` as its text writes it: tracks, loops, markers, and the times in it
 src/mcp.rs, src/mcp/  the commands for a client of MCP
 src/meaning.rs        what each node of a text is and what each name in it means, also of a program
@@ -1410,8 +1411,8 @@ cameras. What the engine does with them is the same for whoever reads them:
   what it has computed for the time from one tick of `show` to the next as soon as the tick has it, and says when each
   sample lies. Where a tick of the island gives nothing to the output, it is silent there (DEVICE-64). Under `Panic`
   the samples go on in silence, from the middle of a block on if it begins there (CUE-49). An output with
-  `:tick (block n :of f)` is not modelled (box `sound-types` in `86-devices`), and what comes in at an `AudioIn` or
-  stands in a `Sound` is silence in such an island as yet (DEVICE-20, FILE-19).
+  `:tick (block n :of f)` is not modelled (box `sound-types` in `86-devices`).
+- What stands in a `Sound` or a `Video` is silence in such an island as yet (FILE-19, #1104).
 - A film of 1920 x 1080 texels that a program shows as it is keeps its time on four processors, with
   `fugator-media play` as long as nobody asks for the pictures, and in the window but for a tick here and there, not
   counting what it takes to draw there, which was not measured. What computes over all its texels does not keep its
@@ -1422,8 +1423,15 @@ cameras. What the engine does with them is the same for whoever reads them:
   DEVICE-19). A device hands on many samples at once, some every ten milliseconds, and so the engine keeps as many
   back: `level` comes some 10 to 20 milliseconds later by that, but in every tick, also in one that is late. Only where a
   program stays behind for more than four seconds does one tick take all that is left over, so that `level` is of now
-  again. The recording holds each `level`, 120 lines in a second (ZS-10). The output
-  `audio` is for an island in the clock of samples (DEVICE-21) and silent as yet.
+  again. The recording holds each `level`, 120 lines in a second (ZS-10).
+- At the output `audio` of an `AudioIn` each tick of an island in the clock of samples reads a sample of its own
+  (DEVICE-20, DEVICE-21), and so `(output boxen (* 0.5 (port mic audio)))` is a microphone at half its loudness. Before the
+  ticks of the island that begin with a tick of `show` the engine asks for their samples. They were heard a little
+  earlier, as those of that time are still to come ([media/](media/README.md), "What it hears"); no sentence says how
+  much, and a program cannot ask for it. Where the microphone is gone for the program, it is silent there (DEVICE-43), and
+  so it is in the first tick after a swap that opens another one in its place (DEVICE-54). In the model it always is, and
+  a line of a script has no sound. So the recording does not hold what was heard, no more than the pictures of a
+  camera, and `run` gives of it what the program makes of silence.
 - `play` says of each source whether it is open, how large and how long it is, or why it cannot be read, and of
   each output for sound, microphone, instrument and camera, which device it is and how it goes.
 
