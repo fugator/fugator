@@ -781,7 +781,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let of_int = field != Field::Uv;
         let steps = (0..count).map(|direction| self.value(Step::Place(field, direction)));
         let steps: Result<_, _> = steps.collect();
-        self.record(Vector { of_int, count }.names(), steps?)
+        self.record(Vector::new(of_int, count).names(), steps?)
     }
 
     /// The first one where the step holds, else the other (IF-01). What is computed on the way to

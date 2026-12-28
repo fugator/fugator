@@ -435,6 +435,11 @@ impl Desk {
                 message,
                 reason,
             } => self.refused = Some(format!("missed   {device} {message}: {reason}")),
+            Told::Lost {
+                name,
+                after,
+                reason,
+            } => self.trouble(format!("{name} ends behind tick {after}: {reason}")),
             Told::Dropped {
                 expression, line, ..
             } => self.refused = Some(format!("dropped  line {line}: {expression}")),

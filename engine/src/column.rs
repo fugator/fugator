@@ -31,6 +31,7 @@ use crate::library::Vector;
 use crate::port::Position;
 use crate::row::{InRows, Row};
 use crate::scope::{Declared, Defined, FIELDS_OF_A_CAMERA, Geometry, Parts};
+use crate::sound;
 use crate::{Events, Texels, Value, Voice, carried};
 
 /// What [`Data::any_within`] asks of values, of their lanes and of their type, as far as that is known.
@@ -147,7 +148,7 @@ pub(crate) struct Names {
 pub(crate) enum Of {
     /// A record, or an enum, by its name.
     Named,
-    /// A vector or a colour, with its components as fields (LIB-32, LIB-42).
+    /// A vector, a colour or a sample for two loudspeakers, with its components as fields (LIB-32, LIB-42, STEREO-56).
     Vector,
     /// A pair, with its parts as fields (DATA-03).
     Pair,
@@ -1033,7 +1034,7 @@ impl Data {
                 v.values.spans.iter().zip(&v.spans).map(size).collect()
             }
             Data::Raster(v) => v.iter().map(|raster| 1 + raster.texels().len()).collect(),
-            Data::Audio(v) => v.iter().map(|voices| 1 + voices.len()).collect(),
+            Data::Audio(v) => v.iter().map(|voices| sound::size(voices)).collect(),
             Data::Layout(v) => v.iter().map(|text| text.elements()).collect(),
             Data::ToWrite(v) => {
                 let size = |(name, content): &(String, Value)| {
@@ -1198,7 +1199,7 @@ impl Data {
                     parts.push(Data::of(of, lanes, types));
                 }
             }
-            Value::Vector(of) | Value::Case { payload: of, .. } => {
+            Value::Vector(of) | Value::Stereo(of) | Value::Case { payload: of, .. } => {
                 for of in of {
                     parts.push(Data::of(of, lanes, types));
                 }
@@ -1259,6 +1260,7 @@ impl Data {
                 Data::record(names.unwrap_or(&of_a_camera), parts, lanes)
             }
             Value::Vector(of) => Data::record(&Vector::of_these(of).names(), parts, lanes),
+            Value::Stereo(_) => Data::record(&Vector::STEREO.names(), parts, lanes),
             Value::Case { name, .. } => {
                 let mut enums = types.iter().filter(|of| matches!(of.parts, Parts::Enum(_)));
                 let case = enums.find_map(|of| {
@@ -1338,10 +1340,8 @@ impl Data {
             Texels::Bool(texels) => Data::Bool(texels.clone().into()),
             Texels::Vector(components) => {
                 let lanes = texels.len();
-                let of = Vector {
-                    of_int: matches!(components[0], Texels::Int(_)),
-                    count: components.len(),
-                };
+                let of_int = matches!(components[0], Texels::Int(_));
+                let of = Vector::new(of_int, components.len());
                 let components = components.iter().map(|of| Data::of_texels(of, types));
                 Data::record(&of.names(), components.collect(), lanes)
             }
@@ -2181,7 +2181,10 @@ fn values_of(parts: &[Data], lane: usize) -> Vec<Value> {
 fn named_as(names: &Names, values: Vec<Value>) -> Value {
     let named = |values: Vec<Value>| names.parts.iter().cloned().zip(values).collect();
     match names.of {
-        Of::Vector => Value::Vector(values),
+        Of::Vector => {
+            let of = Vector::named(&names.name).expect("it has the name of its type");
+            of.value(values)
+        }
         Of::Pair => {
             let Ok(parts) = <[Value; 2]>::try_from(values) else {
                 unreachable!("a pair has two parts")

@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 use super::record::Defined;
 use super::{Declared, Scoped, Walk};
+use crate::library::Vector;
 
 /// How many dimensions a raster has, or a size or a place in one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -89,11 +90,9 @@ impl Scoped {
                 false => &mut unsure,
             };
             match of {
-                Declared::Int
-                | Declared::Float
-                | Declared::Bool
-                | Declared::Vector(_)
-                | Declared::Untyped => {}
+                Declared::Int | Declared::Float | Declared::Bool | Declared::Untyped => {}
+                // Neither the texel types nor what a pool on the CPU holds besides names a `Stereo` (RASTER-90, COLL-73).
+                Declared::Vector(of) if *of != Vector::STEREO => {}
                 Declared::Id if by != Holder::Raster => {}
                 Declared::Unit | Declared::Duration | Declared::ShowTime | Declared::StrokeId
                     if by == Holder::Pool => {}

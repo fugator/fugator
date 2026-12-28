@@ -307,6 +307,9 @@ impl<'t> Walk<'t, '_, '_> {
         reading: &TimelineRead,
         active: Mask,
     ) -> Result<Column, &'static str> {
+        if let Some(silent) = self.silent_sample(&active) {
+            return Ok(silent);
+        }
         let mut voices = silence(active.len());
         let calls = self.ways(at, active.len());
         let track = self.track(reading);
@@ -324,6 +327,7 @@ impl<'t> Walk<'t, '_, '_> {
                     name: self.scoped.outside.sources.devices[source].name.clone(),
                     time: clip.time,
                     factor: clip.shares().fold(1.0, |factor, share| factor * share),
+                    places: Vec::new(),
                     call,
                 })
             });
