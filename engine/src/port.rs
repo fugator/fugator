@@ -22,7 +22,7 @@ use crate::check;
 use crate::civil::Setting;
 use crate::column::{Column, Data, Extent, Raster};
 use crate::compute::{self, Side};
-use crate::device::{self, CONTENT, Declaration, Sink, Sounding};
+use crate::device::{self, CAMERA_FILL, CONTENT, Declaration, Sink, Sounding};
 use crate::earlier::{self, Before, Mail, Offsets, Reader, Reads, Times};
 use crate::effect::Goal;
 use crate::finite::is_finite;
@@ -206,6 +206,18 @@ impl Output {
             before: None,
             first: None,
             may_come: false,
+        }
+    }
+
+    /// Whether this is a picture that is not as large as those of the camera (DEVICE-35).
+    pub(crate) fn has_another_size(&self, value: &Value) -> bool {
+        let Some(device::Before::NoPicture(of)) = &self.before else {
+            return false;
+        };
+        match value {
+            Value::Raster { size, .. } => size[..] != of[..],
+            Value::Medium(picture) => picture.size() != *of,
+            _ => false,
         }
     }
 }
@@ -918,6 +930,15 @@ fn may_wait_at_main(
 
 /// What a swap does with what goes in and out (`69-swap`).
 impl Post {
+    /// Whether something in the program reads a camera whose last picture is not as large as `:size` says now.
+    pub(crate) fn shows_another_size(&self, outside: &Outside) -> bool {
+        let mut read = outside.reads.iter().filter_map(|read| read.output);
+        read.any(|output| {
+            let last = self.letters[output].back();
+            last.is_some_and(|last| outside.outputs[output].has_another_size(&last.value))
+        })
+    }
+
     /// A message keeps the type of its port (box `shapes`).
     pub(crate) fn fits(&self, sides: [Side<'_>; 2]) -> Result<(), &'static str> {
         let [old, new] = sides.map(|side| &side.scoped.outside);
@@ -1189,17 +1210,6 @@ fn kept(
             Some((a, b)) => a.events == b.events && old.spelled_at(a.of) == new.spelled_at(b.of),
             // The kind brings it, with a type of the library, whose number is another one in each version.
             None => {
-                let outputs =
-                    [(old, from), (new, *to)].map(|(of, k)| &of.scoped.outside.outputs[k]);
-                // The model keeps the last picture of a camera as large as it was, against DEVICE-35.
-                if let [
-                    Some(device::Before::NoPicture(before)),
-                    Some(device::Before::NoPicture(now)),
-                ] = outputs.map(|of| &of.before)
-                    && before != now
-                {
-                    return Err(FAULT);
-                }
                 let [was, is] = [(was, old), (is, new)]
                     .map(|(of, side)| of.type_brought(side.tree, name, |of| of as usize));
                 was == is
@@ -1423,6 +1433,9 @@ impl Turn<'_> {
             // Of those of one tick the last one (PORT-04).
             let last = come.and_then(|(_, all)| all.last().copied());
             let value = match (last, of.owner) {
+                (Some(last), _) if of.has_another_size(&letters[last].value) => {
+                    return Err(CAMERA_FILL);
+                }
                 (Some(last), _) => &letters[last].value,
                 (None, Owner::Device(device)) if of.name == CONTENT => {
                     match &self.post.opened[device].loaded {

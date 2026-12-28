@@ -347,12 +347,9 @@ impl<'v> Swap<'v, '_> {
                     continue;
                 };
                 let of = &scoped.defops[defop];
+                // A method has no state (PURE-22).
                 if of.method.is_some() {
-                    // The model finds no body of a method.
-                    match self.versions[side].stateful[defop] {
-                        true => return Err(FAULT),
-                        false => continue,
-                    }
+                    continue;
                 }
                 let around = self.ways[side].calls.seen_from_outside(calls);
                 if !around.contains(&node) {
@@ -407,7 +404,6 @@ impl<'v> Swap<'v, '_> {
             if let Role::Call { defop, .. } | Role::Bare { defop, .. } = scoped.roles[node] {
                 let of = &scoped.defops[defop];
                 match of.method {
-                    Some(_) if version.stateful[defop] => return Err(FAULT),
                     Some(_) => {}
                     // It calls itself.
                     None if self.ways[OLD]

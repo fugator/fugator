@@ -27,11 +27,10 @@
 //! - [`NO_KERNEL`]: a kernel computed a `for-each` in the body of another one, and has not told which
 //!   elements it had.
 //! - [`LARGE_TYPES`]: the type of a cell is deeper or larger than what the engine writes to compare it.
-//! - [`FAULT`]: the model does not do what the rules say. It tells modules apart by their numbers in the
-//!   block; to it the name of an operator is bound in its own body; it takes over a cell whose type variable stands for
-//!   another type now (SWAP-11), and loses the function of a `Some` (EVERY-25; both #837); what a `|>` writes into a step
-//!   stands before that (STEP-34); and a `prev` over a hole has a cell to it (HOLE-04, #876). What only decides whether
-//!   something may be lost is a reason to stop only without a word that confirms the swap ([`Firm::Disputed`]).
+//! - [`FAULT`]: the model does not do what the rules say. To it the name of an operator is bound in its own body
+//!   (SWAP-08), it takes over a cell whose type variable stands for another type now (SWAP-11), and it loses the function
+//!   of a `Some` (EVERY-25; both #837). What only decides whether something may be lost is a reason to stop only without a
+//!   word that confirms the swap ([`Firm::Disputed`]).
 
 mod ahead;
 mod alike;

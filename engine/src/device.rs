@@ -15,7 +15,6 @@ use crate::port::{Entry, Outside, Owner};
 use crate::read::Tree;
 use crate::scope::{Declared, Dimensions, Role, Scoped};
 use crate::time;
-use crate::unicode;
 
 /// The outputs of a device that no program reads by name, as it holds no colon: whether it is there
 /// (DEVICE-51), that it delivered something, with whether that was an event (DEVICE-46), and what stands in the
@@ -38,6 +37,10 @@ pub(crate) const SAMPLES: &str = "audio";
 pub(crate) const PICTURE: &str = "image";
 /// How large that is where the declaration does not say it (DEVICE-35).
 pub(crate) const OF_A_PICTURE: [u32; 2] = [1920, 1080];
+
+/// The box of the model at the picture of a camera that is not as large as `:size` says (DEVICE-36): from which texels its
+/// own come, and what it shows after a swap that changes its size.
+pub(crate) const CAMERA_FILL: &str = "camera-fill";
 
 /// The options that a swap may change without the host opening the device again (DEVICE-54).
 const KEEPS_OPEN: [&str; 3] = [":out", ":in", ":timeout"];
@@ -188,19 +191,6 @@ fn in_digits(tree: &Tree<'_>, sides: &[usize]) -> Option<[u32; 2]> {
         [width, height] => Some([side(width)?, side(height)?]),
         _ => None,
     }
-}
-
-/// Whether width and height stand there in digits, but not only in those of a number.
-pub(crate) fn is_in_any_digits(tree: &Tree<'_>, written: Option<usize>) -> bool {
-    let sides = written.and_then(|written| tree.square(written));
-    let is_a_digit = |node: &usize| {
-        let text = tree.leaf(*node);
-        text.is_some_and(|text| text.chars().all(unicode::is_digit))
-    };
-    sides.is_some_and(|sides| {
-        let is_plain = |&side: &usize| tree.text(side).is_ascii();
-        sides.iter().all(is_a_digit) && !sides.iter().all(is_plain)
-    })
 }
 
 /// What goes in or out of a device.

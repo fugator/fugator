@@ -12,7 +12,7 @@ use super::swap;
 use super::{Given, Out, Running, Session, Ticked, Told, Version};
 use crate::compute::Ahead;
 use crate::desk::Source;
-use crate::device::{self, Declaration, Ports, Shows};
+use crate::device::{self, CAMERA_FILL, Declaration, Ports, Shows};
 use crate::dmx::Levels;
 use crate::island::{Clock, SECOND};
 use crate::kept::{File, Kept, Unfit};
@@ -499,6 +499,10 @@ fn plays<'s, 'v: 's, 'l: 's>(
                     return Ok(None);
                 };
                 after.lights.fall_as(&mut new.version)?;
+                // A run stops only where something reads that picture; a show would do so at any time.
+                if after.post.shows_another_size(&new.version.scoped.outside) {
+                    return Err(CAMERA_FILL);
+                }
                 let found = begins_with(&kept, &mut after, &mut new.version, host)?;
                 let judged = take(&mut after, &new.version, &come);
                 after.listens(&new.version, times, &anew, host);
