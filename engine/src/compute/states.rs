@@ -17,9 +17,11 @@ use super::cells::{Automaton, Key};
 use super::collections::{EXPRESSION, Loop};
 use super::instances::{Callee, Types};
 use super::lacking::Lacks;
+use super::taken::{is_finite, settled};
 use super::{Task, Walk, both};
 use crate::Value;
 use crate::column::{Column, Data, Mask, Piece};
+use crate::finite;
 use crate::part::FAULT;
 use crate::row::Row;
 use crate::scope::{Line, Role, Timing};
@@ -361,6 +363,10 @@ impl<'t> Walk<'t, '_, '_> {
             for (leaf, data) in caught {
                 let column = Rc::new(Column::new(data, new.clone()));
                 if let Some(name) = self.scoped.cell_of(leaf) {
+                    // The cell of this name takes everything in the model, against FINITE-05.
+                    if self.is_guarded && !is_finite(&column.data, &column.active) {
+                        return Err(FAULT);
+                    }
                     self.write((instance, name), Rc::clone(&column));
                 }
                 let frame = self.frames.get_mut(&instance).expect("it computes");
@@ -760,6 +766,10 @@ impl<'t> Walk<'t, '_, '_> {
         for lane in on(&active) {
             time[lane] = turning.time[lane];
             waiting[lane] = std::mem::take(&mut turning.waiting[lane]);
+            if self.is_guarded {
+                // An event does not wait with a number that is not finite (FINITE-27).
+                waiting[lane].retain(finite::is_finite);
+            }
             if turning.begins[lane] {
                 past[lane] = Vec::new();
             }
@@ -782,7 +792,15 @@ impl<'t> Walk<'t, '_, '_> {
                 None => {}
             }
         }
-        Column::keep(&mut held, state.clone());
+        let mut holds = state.clone();
+        if self.is_guarded
+            && let Some(data) = super::taken::taken(&state, || held.as_ref())?
+        {
+            // Its start value is computed only once, so nothing but the neutral value is left for a part that was never
+            // finite (FINITE-28).
+            holds.data = settled(data);
+        }
+        Column::keep(&mut held, holds);
         let automaton = Automaton {
             state: held.expect("it holds one now"),
             time,
@@ -806,6 +824,7 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Vec<Task> {
         match timing {
             Timing::Of(used) => Task::each(instance, [self.expression(used)], active),
+            Timing::Open(name) => Task::each(instance, [name], active),
             _ => Vec::new(),
         }
     }
@@ -814,7 +833,7 @@ impl<'t> Walk<'t, '_, '_> {
     /// tick (STATES-21). What a step of a `sequence` has bound goes on without its `states` (STEP-22): no rule says the
     /// time then.
     pub(super) fn compute_state_time(
-        &self,
+        &mut self,
         instance: usize,
         timing: Timing,
         active: Mask,
@@ -822,6 +841,8 @@ impl<'t> Walk<'t, '_, '_> {
         let node = match timing {
             Timing::Here(group) => group,
             Timing::Of(used) => self.head_of(self.expression(used)),
+            // No lane has a value of the hole.
+            Timing::Open(_) => return Ok(self.fails_so(vec![None; active.len()])),
             Timing::Nothing => unreachable!("the checker finds it"),
         };
         let (owner, lanes) = self.owner(instance, node);

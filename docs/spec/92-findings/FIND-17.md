@@ -432,6 +432,24 @@ Welche Instanz `(hell _)` nimmt, sagt erst der Inhalt des Lochs. Rechnet sie auf
 (generate (rel 1.0) (fn [p] (+ (* 0.0 (seconds now)) (hell _))))
 ```
 
+Ob im GPU-Körper eine Rekursion liegt ([[GPU-37]]), sagt auch erst er, denn die Instanz für `Int` ruft nichts. Dass der Aufruf auf der CPU die andere nimmt, entscheidet es nicht:
+
+```fuga clean value=_ unfinished=5 size=2x1
+(definterface Hell [t] (hell [(a t)] -> Float))
+(instance Hell Bool (hell [a] (heller a)))
+(instance Hell Int (hell [a] 1.0))
+(defop heller [(a t)] -> Float :where [(Hell t)] (hell a))
+(let [x (heller true)] (generate (rel 1.0) (fn [p] (heller _))))
+```
+
+```fuga finding=E-GPU-06@5 size=2x1
+(definterface Hell [t] (hell [(a t)] -> Float))
+(instance Hell Bool (hell [a] (heller a)))
+(instance Hell Int (hell [a] 1.0))
+(defop heller [(a t)] -> Float :where [(Hell t)] (hell a))
+(generate (rel 1.0) (fn [p] (heller true)))
+```
+
 Steht die Instanz fest und ruft kein GPU-Körper sie auf, sind sie es nicht, und der Aufruf bekommt den Hinweis. Ob das `iterate` selbst in jedem Tick neu rechnet, weiß das Modell nicht:
 
 ```fuga finding=W-KOSTEN-02@3 open=rates

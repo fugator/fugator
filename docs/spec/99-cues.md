@@ -254,6 +254,23 @@ Hier heißen ein Preset, ein Cue und ein Eingang wie ein Operator des Moduls, un
   (let [n (+ (prev n 0) (fold 0 zahl (fn [a b] (+ a b))))] (send n -> n)))
 ```
 
+Auch `Preset`, `Cue` und `Bind` bleiben die Wörter der Show, wo ein Typ oder ein Fall des Moduls so heißt:
+
+```fuga clean value=0.0,0.0,1.0,1.0
+(module haupt)
+(use pult)
+(control w)
+;; @ 2 Desk (key :space)
+;; ---
+(module pult)
+(defrecord Preset (nummer Int))
+(defenum Art (Cue) (Bind))
+(Control w :default 0.0 :range [0 1])
+(Presets Looks (Preset hell {w 1.0}))
+(Cues M (Cue 1 :recall hell))
+(Bindings Desk (Bind (key :space) (Go M)))
+```
+
 ```python
 def places_of(tree, nodes):
     """The places in a tree where these nodes of it stand."""

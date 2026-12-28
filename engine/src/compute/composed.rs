@@ -1,9 +1,9 @@
 //! What the names of `78-math` give that are made of other names and operators: the vectors of an angle, the
-//! edges, `fbm` over its octaves, and the operators over colours.
+//! edges, `fbm` over its octaves, and the operators over colours; and how one asks for numbers that are not finite
+//! (`98-finite`).
 //!
 //! Each is written once, over what computes its steps ([`Steps`]): columns, lane by lane, or a kernel, in
-//! which each step has a number. What is no finite number on the way stops the program where the value
-//! needs it, although it may come back into the finite numbers: `(clamp x 0.0 1.0)` of infinity is 1.0.
+//! which each step has a number.
 
 use std::convert::Infallible;
 
@@ -14,7 +14,7 @@ use super::kernel::{Builder, NO_KERNEL};
 use super::library::noises;
 use super::operators::apply;
 use super::spatial;
-use crate::column::{Column, Data, Names, finite_in_both};
+use crate::column::{Column, Data, Names};
 use crate::draw;
 use crate::kernel::{Scalar, Step};
 use crate::library::{Head, NONE, Noise, SOME, Vector, names_of_an_option};
@@ -150,6 +150,14 @@ fn composed<S: Steps>(s: &mut S, head: Head, args: &[S::Value]) -> Result<S::Val
             let equal = s.call(Op::Equal, &[a, b])?;
             s.call(Op::Not, &[&equal])
         }
+        // FINITE-01: beside NaN nothing is equal to itself, neither a number nor the vector it stands in (NUM-17).
+        (Head::IsNan, [x]) => s.name(Head::NotEqual, &[x, x]),
+        (Head::IsFinite, [x]) => is_finite(s, x),
+        // FINITE-03.
+        (Head::Finite, [x, other]) => {
+            let is_finite = is_finite(s, x)?;
+            s.either(&is_finite, x, other)
+        }
         (Head::Smoothstep, [a, b, x]) => smooth(s, [a, b], x),
         (Head::Step, [edge, x]) => stepped(s, edge, x),
         (Head::Noise { of, seed, octaves }, [place, options @ ..]) => {
@@ -184,6 +192,12 @@ fn composed<S: Steps>(s: &mut S, head: Head, args: &[S::Value]) -> Result<S::Val
         (Head::GradientMap, [x, colours @ ..]) => between(s, x, colours),
         _ => spatial::of_poses(s, head, args),
     }
+}
+
+/// `finite?` (FINITE-02): what is taken from itself leaves zero, and NaN where it is not finite (NUM-22).
+fn is_finite<S: Steps>(s: &mut S, x: &S::Value) -> Result<S::Value, S::Stop> {
+    let nothing = s.minus(x, x)?;
+    s.call(Op::Equal, &[&nothing, &nothing])
 }
 
 /// `limit-length` (MATH-24, MATH-25).
@@ -349,16 +363,6 @@ fn between<S: Steps>(s: &mut S, x: &S::Value, colours: &[S::Value]) -> Result<S:
 /// Columns of so many lanes, of which those compute that are `true` here.
 pub(super) struct Lanes<'l>(pub(super) &'l [bool]);
 
-impl Lanes<'_> {
-    /// Where one of these left the finite numbers, so does what is made of them.
-    fn behind(mut of: Column, args: &[&Column]) -> Column {
-        for arg in args {
-            of.finite = finite_in_both(of.finite.as_ref(), arg.finite.as_ref());
-        }
-        of
-    }
-}
-
 impl Steps for Lanes<'_> {
     type Value = Column;
     type Stop = Infallible;
@@ -374,37 +378,27 @@ impl Steps for Lanes<'_> {
     }
 
     fn call(&mut self, op: Op, args: &[&Column]) -> Result<Column, Infallible> {
-        Ok(Lanes::behind(apply(op, args, self.0.into()), args))
+        Ok(apply(op, args, self.0.into()))
     }
 
     fn either(&mut self, condition: &Column, a: &Column, b: &Column) -> Result<Column, Infallible> {
         let Data::Bool(holds) = &condition.data else {
             unreachable!("a condition is a Bool")
         };
-        let mut chosen = Column::select(holds, Some(a), Some(b), self.0);
-        let is_finite = |of: &Column, lane: usize| of.finite.as_ref().is_none_or(|of| of[lane]);
-        if a.finite.is_some() || b.finite.is_some() {
-            let of_the_side = holds.iter().enumerate();
-            let of_the_side =
-                of_the_side.map(|(lane, &holds)| is_finite(if holds { a } else { b }, lane));
-            chosen.finite = Some(of_the_side.collect());
-        } else {
-            chosen.finite = None;
-        }
-        Ok(Lanes::behind(chosen, &[condition]))
+        Ok(Column::select(holds, Some(a), Some(b), self.0))
     }
 
     fn noise(&mut self, at: &[Column], seed: &Column) -> Result<Column, Infallible> {
         let at: Vec<&Column> = at.iter().collect();
-        let values = Column::new(Data::Float(noises(&at, seed)), self.0);
-        Ok(Lanes::behind(Lanes::behind(values, &at), &[seed]))
+        Ok(Column::new(Data::Float(noises(&at, seed)), self.0))
     }
 
     fn record(&mut self, names: Rc<Names>, fields: Vec<Column>) -> Result<Column, Infallible> {
         let data = fields.iter().map(|field| field.data.clone()).collect();
-        let record = Data::record(&names, data, self.0.len());
-        let fields: Vec<&Column> = fields.iter().collect();
-        Ok(Lanes::behind(Column::new(record, self.0.to_vec()), &fields))
+        Ok(Column::new(
+            Data::record(&names, data, self.0.len()),
+            self.0,
+        ))
     }
 
     fn option(&mut self, is_there: &Column, of: &Column) -> Result<Column, Infallible> {
@@ -415,12 +409,7 @@ impl Steps for Lanes<'_> {
         let payloads = vec![(SOME, vec![of.data.clone()]), (NONE, Vec::new())];
         let names = Rc::new(names_of_an_option());
         let data = Data::of_cases(&names, case.collect(), payloads);
-        let mut option = Column::new(data, self.0.to_vec());
-        option.finite = of.finite.as_ref().map(|finite| {
-            let lanes = holds.iter().zip(&**finite);
-            lanes.map(|(&holds, &finite)| !holds || finite).collect()
-        });
-        Ok(Lanes::behind(option, &[is_there]))
+        Ok(Column::new(data, self.0))
     }
 
     fn double_tangent(&mut self, fov: &Column) -> Result<Column, Infallible> {
@@ -432,7 +421,7 @@ impl Steps for Lanes<'_> {
             false => 0.0,
         });
         let data = Data::Float(of_each.collect());
-        Ok(Lanes::behind(Column::new(data, self.0.to_vec()), &[fov]))
+        Ok(Column::new(data, self.0.to_vec()))
     }
 
     fn parts(&self, of: &Column) -> Vec<Column> {

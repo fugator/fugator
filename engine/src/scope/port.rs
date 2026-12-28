@@ -89,6 +89,7 @@ impl<'a> Walk<'_, 'a> {
             let output = Output {
                 events: entry.events,
                 is_unread: entry.is_unread,
+                is_of_a_hole: self.tree.is_blank(entry.of),
                 init: entry.init,
                 ..Output::new(owner, &entry.word)
             };
@@ -138,17 +139,53 @@ impl<'a> Walk<'_, 'a> {
                 }
             }
         }
+        self.outputs_to_come();
+    }
+
+    /// The outputs of `main` that something reads and no `send` brings, where one that comes into a hole there may
+    /// (FIND-17).
+    fn outputs_to_come(&mut self) {
+        let tree = self.tree;
+        let mut main = self.out.main(tree).into_iter();
+        if !main.any(|main| (main..tree.end(main)).any(|node| self.is_a_hole(node))) {
+            return;
+        }
+        let read = (0..tree.nodes().len()).filter_map(|node| match *tree.children(node) {
+            [head, main, name, ..] if tree.leaf(head) == Some("port") => {
+                tree.name(name).filter(|_| tree.leaf(main) == Some("main"))
+            }
+            _ => None,
+        });
+        let mut read: Vec<&str> = read.collect();
+        for entry in self.out.outside.islands.iter().flat_map(|of| &of.inputs) {
+            let is_of_main = entry.from.and_then(|from| tree.leaf(from)) == Some("main");
+            read.extend(tree.name(entry.name).filter(|_| is_of_main));
+        }
+        let outside = &mut self.out.outside;
+        for name in read {
+            let is_taken = BUILT_IN.contains(&name)
+                || outside.declared.contains_key(name)
+                || outside.written.contains(name);
+            if !is_taken && outside.of_main(name).is_none() {
+                let output = Output {
+                    may_come: true,
+                    ..Output::new(Owner::Main, name)
+                };
+                outside.add("main", output);
+            }
+        }
     }
 
     /// What is wrong in the head of an island that is written as one, each with the island and the line: another
-    /// word after `:resume` than `true` or `false` (STORE-25), and an `:offset` that does not belong to an
-    /// input (PORT-23).
+    /// word after `:resume` or `:nan-guard` than `true` or `false` (STORE-25, ISLAND-44), and an `:offset` that does not
+    /// belong to an input (PORT-23).
     fn faults_of_heads(&self) -> Vec<(usize, u32)> {
         let mut faults = Vec::new();
         for island in &self.out.outside.islands {
-            let resume = island.resume.map(|word| self.leaf(word));
-            if resume.is_some_and(|word| !matches!(word, Some("true" | "false"))) {
-                faults.push((island.node, self.line(island.node)));
+            for word in [island.resume, island.guard].into_iter().flatten() {
+                if !matches!(self.leaf(word), Some("true" | "false")) {
+                    faults.push((island.node, self.line(island.node)));
+                }
             }
             for entry in &island.inputs {
                 let source = entry.from.and_then(|from| self.leaf(from));
@@ -337,20 +374,6 @@ impl<'a> Walk<'_, 'a> {
         if let How::Else(reason) = options.how {
             self.open_at(node, reason);
         }
-        self.way_to_come(node, options);
-    }
-
-    /// Which way of reading stands behind `:read` once a hole there is filled, nobody knows.
-    pub(super) fn way_to_come(&mut self, node: usize, options: &Options) {
-        if options.no_word.is_some_and(|word| self.is_a_hole(word)) {
-            self.open_at(node, part::HOLES);
-        }
-    }
-
-    /// What stands behind `:read` and is none of its words (DATA-47). A hole there leaves no call unfinished: only what an
-    /// operator wants written in the text does (HOLE-05), and the reader of an output is none.
-    pub(super) fn no_way(&mut self, value: Option<usize>) {
-        self.no_word(value.filter(|&value| !self.is_a_hole(value)));
     }
 
     pub(super) fn number(&self, node: usize) -> Option<&'a str> {
@@ -371,7 +394,7 @@ impl<'a> Walk<'_, 'a> {
         };
         let options = reader_options(self.tree, &pairs, &[":read", ":init", ":offset"]);
         self.open_options(node, &options);
-        self.no_way(options.no_word);
+        self.no_word(options.no_word);
         self.of_a_source(node, (children[1], children[2]), false);
         self.reader(node, node, (source, port), &options, None);
         self.steps.push(Step::Leave(node));
@@ -392,7 +415,7 @@ impl<'a> Walk<'_, 'a> {
         let of = &self.out.outside.islands[island];
         let (name, entry) = (of.name.clone(), of.inputs[k].clone());
         self.open_options(entry.node, &entry.options);
-        self.no_way(entry.options.no_word);
+        self.no_word(entry.options.no_word);
         let source = entry.from.map(|from| self.leaf(from).unwrap_or(""));
         let outside = &self.out.outside;
         let is_a_trigger = |source: &str| outside.sources.triggers.contains_key(source);
@@ -467,20 +490,28 @@ impl<'a> Walk<'_, 'a> {
             self.beside_a_show(node, port);
         }
         let reads_all = options.how == How::All;
+        // A hole behind `:read` may still be `:all`, and one for the type of the port one with Events (FIND-17).
+        let reads_somehow = options.no_word.is_some_and(|word| self.is_a_hole(word));
         let mut events = reads_all;
         if let Some(output) = output {
             let of = &self.out.outside.outputs[output];
             // What `show` sends to an input has the type of the input itself (SRC-08), also where an island before it
             // has the same names (E-NAME-02).
             let own = input.filter(|entry| entry.from.is_none());
+            let is_of_a_hole = own.map_or(of.is_of_a_hole, |own| self.tree.is_blank(own.of));
             let of = own.map_or((of.events, of.init), |own| (own.events, own.options.init));
             events |= of.0;
             let begins = of.1.is_some() || self.out.outside.outputs[output].before.is_some();
+            let is_unneeded = events || reads_somehow || is_of_a_hole;
             let has_no_start = options.init.is_none() && !begins;
             // PORT-21: at an input that names events its head is not written as one.
             let is_too_much = of.0 && !is_input && (options.read || options.init.is_some());
             let is_a_control = self.out.outside.sources.control(output).is_some();
-            if !events && has_no_start {
+            let may_come = self.out.outside.outputs[output].may_come;
+            if may_come {
+                let reader = (line, !is_unneeded && has_no_start);
+                self.out.effects.to_come.push(reader);
+            } else if !is_unneeded && has_no_start {
                 self.found("E-PORT-02", line);
                 if is_a_control {
                     self.out.outside.sources.without_start.insert(output);
@@ -502,6 +533,7 @@ impl<'a> Walk<'_, 'a> {
             seen: events && output.is_some(),
             init: options.init,
             offset: options.offset,
+            no_word: options.no_word,
             is_input,
         });
     }

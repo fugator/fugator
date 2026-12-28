@@ -135,12 +135,13 @@ class Together:
         spans = [span for span in error['spans'] if span['is_primary']]
         others = [span for span in error['spans'] if not span['is_primary']]
         others += [span for child in error['children'] for span in child['spans']]
-        for some in (spans, others):
+        usual = {'match'} if code == 'E0004' else {'switch', 'instead'}
+        for some, kinds in ((spans, usual), (others, usual), (spans, {'gives'})):
             hit = False
             for span in map(self.outside, some):
                 inside = [place for place in self.places[self.file_of(span)]
                           if place.start <= span['byte_start'] and span['byte_end'] <= place.end
-                          and (place.kind == 'match') == (code == 'E0004')]
+                          and place.kind in kinds]
                 if not inside:
                     continue
                 place = min(inside, key=lambda place: place.end - place.start)

@@ -14,6 +14,7 @@ use super::events::Paths;
 use super::timeline::{Reader, TimelineRead};
 use super::{Context, Role, Step, Walk};
 use crate::calls::LARGE;
+use crate::desk::is_of_the_desk;
 use crate::device::{
     self, CONTENT, Declaration, ELSEWHERE, HEARD, Kind, Ports, SAMPLES, Shows, Sink, Sounding,
     THERE,
@@ -42,7 +43,7 @@ pub(super) const CALENDAR: [&str; 3] = ["WallTime", "Date", "TimeOfDay"];
 /// The enums of the library.
 const ENUMS: [&str; 2] = ["NoteEvent", "Weekday"];
 /// The other types with a name of their own, none of which a message fills.
-const OTHERS: [&str; 14] = [
+const OTHERS: [&str; 15] = [
     "Keyword",
     "Unit",
     "Id",
@@ -54,6 +55,7 @@ const OTHERS: [&str; 14] = [
     "Pose",
     "Hit",
     "Audio",
+    "Layout",
     "OscMessage",
     "WriteText",
     "WriteImage",
@@ -86,15 +88,16 @@ impl<'a> Walk<'_, 'a> {
         let &[_, name, ref rest @ ..] = children else {
             return;
         };
-        let is_known = matches!(head, "Stored" | "Save" | "Moved" | "Keep")
-            || super::source::is_source(head)
-            || part::of_declaration(head).is_some();
+        let is_known =
+            matches!(head, "Stored" | "Save" | "Moved" | "Keep") || super::source::is_source(head);
         if head == "Venue" {
             let is_known = self.name(name).is_some() && self.names_only_outputs(rest);
             return self.declare_as(tree.text(name), is_known);
         }
-        let is_written = head == "Timeline" || is_known && tree.pairs(rest).is_some();
-        let is_known = is_written && self.name(name).is_some();
+        let is_of_the_desk = is_of_the_desk(head);
+        let is_written =
+            head == "Timeline" || is_known && (is_of_the_desk || tree.pairs(rest).is_some());
+        let is_known = is_written && (is_of_the_desk || self.name(name).is_some());
         self.declare_as(tree.text(name), is_known);
     }
 
@@ -149,9 +152,11 @@ impl<'a> Walk<'_, 'a> {
         }
         // Of another `:size` nobody knows what it says.
         let size = device::size_of_the_picture(self.tree, first(":size")).unwrap_or([1, 1]);
+        let is_open = first(":channels").is_some_and(|of| self.tree.is_blank(of));
         for of in kind.brings() {
             add(Output {
                 events: of.events,
+                is_mono_or_stereo: is_open && of.is_a_sound(),
                 before: of.start(size),
                 ..Output::new(owner, of.name)
             });
@@ -173,6 +178,7 @@ impl<'a> Walk<'_, 'a> {
                 Ports::Outputs | Ports::Words => add(Output {
                     events: entry.events,
                     is_unread: entry.is_unread,
+                    is_of_a_hole: self.tree.is_blank(entry.of),
                     init: entry.init,
                     ..Output::new(owner, &entry.word)
                 }),
@@ -442,7 +448,11 @@ impl<'a> Walk<'_, 'a> {
             Some(device) => status != Status::Ok && !devices[device].kind.delivers(),
             None => {
                 let is_an_output = status == Status::Ok && shows_a_picture;
-                is_known.unwrap_or(true) && !self.may_be_brought(children[1]) && !is_an_output
+                let may_come = is_known.is_none() && status == Status::Ok && self.lacks_an_output();
+                is_known.unwrap_or(true)
+                    && !self.may_be_brought(children[1])
+                    && !is_an_output
+                    && !may_come
             }
         };
         if status == Status::Ok && shows_a_picture {

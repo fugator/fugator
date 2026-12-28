@@ -19,8 +19,11 @@ const PI: u128 = 0x0324_3f6a_8885_a308_d313_198a_2e03_7073;
 const PRECISION: u32 = 24;
 const LEAST: i32 = -149;
 
-/// 2·tan(`fov`/2) for an angle in degrees above 0 and below 180.
+/// 2·tan(`fov`/2) for an angle in degrees above 0 and below 180; NaN for NaN (NUM-22).
 pub(crate) fn double_tangent(fov: f32) -> f32 {
+    if fov.is_nan() {
+        return fov;
+    }
     let (digits, exponent) = parts(fov);
     // What is lost of an angle under 2⁻⁹⁶ is far below a part of the factor.
     let whole = match exponent + DIGITS as i32 {

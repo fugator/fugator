@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::operators::{Call, What};
-use super::types::{ANY, FLOAT, INT, Left, Name, Type};
+use super::types::{ANY, FLOAT, INT, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::op::Op;
@@ -67,6 +67,14 @@ impl<'t> Checker<'t, '_> {
         })
     }
 
+    /// Whether an own sign for such a call gives a function or something that holds one.
+    pub(super) fn a_sign_gives_a_function(&mut self, call: &Call) -> bool {
+        self.signs(call).any(|(_, sign)| {
+            let result = self.declared(&sign.result);
+            self.types.has_function(result)
+        })
+    }
+
     /// What a call of the sign gives: a type variable in it is a fresh one there.
     fn result_of(&mut self, sign: &Defop, node: usize) -> Type {
         let line = self.line(node);
@@ -106,7 +114,7 @@ impl<'t> Checker<'t, '_> {
             return Some(self.no_sign(call));
         }
         self.expect_a_float(call);
-        let out = self.types.left(self.line(call.node), Left::Waits);
+        let out = self.of_what_waits(call);
         self.computed.push((call.clone(), out, true));
         self.soon(Later::Own {
             call: call.clone(),

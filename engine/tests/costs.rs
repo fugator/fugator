@@ -193,3 +193,33 @@ fn a_drawing_runs_its_slots() {
         assert_ne!(of_the_form(name), steady, "{name}");
     }
 }
+
+/// Beside a hole it matters through which functions a call goes (FIND-17), and those ways may double with each call:
+/// the engine comes to an end all the same.
+#[test]
+fn ways_that_double_with_each_call_come_to_an_end() {
+    let mut text = "(defop c0 [(x Int)] -> Int (sum [x (int (seconds now))]))\n".to_string();
+    let last = 40;
+    for k in 1..=last {
+        let called = format!("(c{} x)", k - 1);
+        text += &format!("(defop a{k} [(x Int)] -> Int (+ _ {called}))\n");
+        text += &format!("(defop b{k} [(x Int)] -> Int (+ _ {called}))\n");
+        text += &format!("(defop c{k} [(x Int)] -> Int (+ (a{k} x) (b{k} x)))\n");
+    }
+    text += &format!("(c{last} 1)");
+    assert_eq!(hints(&text), hints(&text));
+}
+
+/// A hole that nobody asks for takes no hint on costs away, however long the chain of operators is (FIND-17).
+#[test]
+fn a_long_chain_beside_a_hole_keeps_its_hints() {
+    let mut text = "(defop f0 [(x Int)] -> Int (sum [x (int (seconds now))]))\n".to_string();
+    let last = 400;
+    for k in 1..=last {
+        let called = format!("(f{} x)", k - 1);
+        text += &format!("(defop f{k} [(x Int)] -> Int (+ (sum [x 1]) {called}))\n");
+    }
+    let alone = hints(&format!("{text}(+ (f{last} 1) 1)"));
+    assert!(!alone.is_empty());
+    assert_eq!(hints(&format!("{text}(+ (f{last} 1) _)")), alone);
+}

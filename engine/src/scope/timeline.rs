@@ -94,11 +94,7 @@ impl Walk<'_, '_> {
             self.found("E-TIMELINE-01", self.line(fault));
         }
         for part in twice {
-            match self.is_a_hole(self.tree.children(part)[1]) {
-                // A hole is no name (HOLE-02), and the model compares it with another one.
-                true => self.unstated_at(part, part::FAULT),
-                false => self.found("E-NAME-02", self.line(part)),
-            }
+            self.found("E-NAME-02", self.line(part));
         }
         if is_beyond {
             self.unstated_at(node, LONG);
@@ -158,11 +154,18 @@ impl Walk<'_, '_> {
         let hole = name.filter(|&name| self.is_a_hole(name));
         if let Some(hole) = hole {
             self.out.blanks.insert(hole);
+            let place = self.place(hole);
+            self.out.effects.holes.push(place);
             self.open_at(node, part::LIBRARY);
         }
         let of = name.and_then(|name| self.read_by(by, &self.tree.text(name)));
         // LINE-28.
-        if of.is_none() && hole.is_none() && !self.may_be_brought(name.unwrap_or(node)) {
+        let may_come = || name.is_some_and(|name| self.may_come(by, &self.tree.text(name)));
+        if of.is_none()
+            && hole.is_none()
+            && !may_come()
+            && !self.may_be_brought(name.unwrap_or(node))
+        {
             self.found("E-TIMELINE-02", self.line(node));
         }
         // LINE-10.
@@ -239,15 +242,30 @@ impl Walk<'_, '_> {
         })
     }
 
-    /// Whether a form reads such a track: `track` one of Keys, `texture` one of pictures and `audio` one of sounds.
+    /// Whether a hole in the `Timeline` of this name may become the part that this form reads: a whole entry, or the name
+    /// of one (FIND-17).
+    fn may_come(&self, by: Reader, text: &str) -> bool {
+        let Some((name, part)) = text.split_once('.') else {
+            return false;
+        };
+        let mut timelines = self.out.outside.timelines.iter();
+        let of = timelines.find(|of| of.name == name);
+        let entries = of.map(|of| &self.tree.children(of.node)[2..]);
+        let mut entries = entries.filter(|_| !part.is_empty()).into_iter().flatten();
+        entries.any(|&entry| self.is_a_hole(entry))
+            || of.is_some() && self.read_by(by, &format!("{name}._")).is_some()
+    }
+
+    /// Whether a form reads such a track: `track` one of Keys, `texture` one of pictures and `audio` one of sounds. One that
+    /// holds both is not written as it must be, and that is its only finding (LINE-05, LINE-28).
     fn can_read(&self, by: Reader, track: &Track) -> bool {
         let gives: &[&str] = match by {
             Reader::Texture => &["Image", "Video"],
             Reader::Audio => &["Video", "Sound"],
-            _ => return !track.has_a_clip,
+            _ => return track.has_a_key || !track.has_a_clip,
         };
         let sources = &self.out.outside.sources;
-        !track.has_a_key
+        (track.has_a_clip || !track.has_a_key)
             && track.clips.iter().all(|clip| {
                 let device = self.name(clip.source).and_then(|name| sources.device(name));
                 let kind = device.map(|of| of.kind.name);
@@ -265,12 +283,12 @@ impl Walk<'_, '_> {
         if keys.is_empty() {
             return;
         }
-        let reading = self.reading_or_acting();
+        let needing = self.needing_their_place();
         let is_a_track = |role: &Role| matches!(role, Role::Reads(of) if of.by == Reader::Track);
         let on_a_track = self.out.reaching(|_, role| is_a_track(role));
         let mut found = Vec::new();
         for (key, value) in keys {
-            if self.is_bound_outside(value, &reading) {
+            if self.is_bound_to_its_place(value, &needing) {
                 found.push(key);
             }
             let mut inside = value..self.out.ends[value];

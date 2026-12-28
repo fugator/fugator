@@ -3,8 +3,11 @@
 //! looked at when they come, as the model does, which knows no events there.
 
 use std::collections::HashSet;
+use std::rc::Rc;
 
+use crate::identity::bits;
 use crate::library::{ERR, Generic, OK, Vector};
+use crate::port::TYPE_AT_A_PORT;
 use crate::scope::{Declared, Defined, Dimensions, Parts};
 use crate::{Events, Step, Texels, Value};
 
@@ -70,6 +73,98 @@ impl Declared {
         self.has_the_value(value, types, true)
     }
 
+    /// The type that a value says of itself, with [`Declared::Untyped`] for what it leaves open, such as the type of the
+    /// elements of an empty list. None where it has no type of this version, or the model says none; the reason to stop
+    /// where the engine does not look. The walk is as deep as the value.
+    pub(crate) fn of_value(
+        value: &Value,
+        types: &[Defined],
+    ) -> Result<Option<Declared>, &'static str> {
+        /// The type of all these; none where one has none or another one than those before.
+        fn of_all<'v>(
+            values: impl Iterator<Item = &'v Value>,
+            types: &[Defined],
+        ) -> Result<Option<Declared>, &'static str> {
+            let mut out = Some(Declared::Untyped);
+            for value in values {
+                let next = Declared::of_value(value, types)?;
+                out = out.zip(next).and_then(|(all, of)| all.together_with(&of));
+            }
+            Ok(out)
+        }
+
+        let named = |name: &str| {
+            let is_it = |of: &Defined| match &of.parts {
+                Parts::Record(_) => of.names.name == name,
+                Parts::Enum(_) => of.names.parts.iter().any(|case| case == name),
+            };
+            let of = Declared::Named(types.iter().position(is_it)?);
+            of.is_type_of(value, types).then_some(of)
+        };
+        Ok(Some(match value {
+            Value::Int(_) => Declared::Int,
+            Value::Float(_) => Declared::Float,
+            Value::Bool(_) => Declared::Bool,
+            Value::String(_) => Declared::String,
+            Value::Unit => Declared::Unit,
+            Value::ShowTime(_) => Declared::ShowTime,
+            Value::Duration(_) => Declared::Duration,
+            Value::Civil(of, _) => Declared::Civil(*of),
+            Value::Vector(components) => Declared::Vector(Vector::of_these(components)),
+            Value::Keyword(_) | Value::Id(_) => return Ok(None),
+            Value::List(values) => {
+                let of = of_all(values.iter(), types)?;
+                return Ok(of.map(|of| Declared::List(Rc::new(of))));
+            }
+            Value::Pair(parts) => {
+                let of = [&parts[0], &parts[1]].map(|part| Declared::of_value(part, types));
+                let [first, second] = of;
+                let both = first?.zip(second?);
+                return Ok(both.map(|(a, b)| Declared::Pair(Rc::new([a, b]))));
+            }
+            Value::Map(entries) => {
+                let keys = of_all(entries.iter().map(|(key, _)| key), types)?;
+                let values = of_all(entries.iter().map(|(_, value)| value), types)?;
+                let both = keys.zip(values);
+                return Ok(both.map(|(k, v)| Declared::Map(Rc::new([k, v]))));
+            }
+            Value::Case { name, payload } => match Generic::of(name) {
+                Some(of @ (Generic::Some | Generic::None | Generic::Ok | Generic::Err)) => {
+                    let Some(held) = of_all(payload.iter(), types)? else {
+                        return Ok(None);
+                    };
+                    match of {
+                        Generic::Ok => Declared::Result(Rc::new([held, Declared::Untyped])),
+                        Generic::Err => Declared::Result(Rc::new([Declared::Untyped, held])),
+                        _ => Declared::Option(Rc::new(held)),
+                    }
+                }
+                _ => return Ok(named(name)),
+            },
+            Value::Record { name, .. } => return Ok(named(name)),
+            _ => return Err(TYPE_AT_A_PORT),
+        }))
+    }
+
+    /// The one type of two values of which these are the types, each with what the other leaves open.
+    fn together_with(&self, other: &Declared) -> Option<Declared> {
+        let two = |a: &[Declared; 2], b: &[Declared; 2]| {
+            let first = a[0].together_with(&b[0])?;
+            Some(Rc::new([first, a[1].together_with(&b[1])?]))
+        };
+        Some(match (self, other) {
+            (Declared::Untyped, of) | (of, Declared::Untyped) => of.clone(),
+            (Declared::List(a), Declared::List(b)) => Declared::List(Rc::new(a.together_with(b)?)),
+            (Declared::Option(a), Declared::Option(b)) => {
+                Declared::Option(Rc::new(a.together_with(b)?))
+            }
+            (Declared::Result(a), Declared::Result(b)) => Declared::Result(two(a, b)?),
+            (Declared::Pair(a), Declared::Pair(b)) => Declared::Pair(two(a, b)?),
+            (Declared::Map(a), Declared::Map(b)) => Declared::Map(two(a, b)?),
+            (a, b) => (a == b).then(|| a.clone())?,
+        })
+    }
+
     /// The walk is as deep as the value.
     fn has_the_value(&self, value: &Value, types: &[Defined], at_a_port: bool) -> bool {
         let is_unknown = match self {
@@ -90,6 +185,7 @@ impl Declared {
             | (Declared::ShowTime, Value::ShowTime(_))
             | (Declared::Duration, Value::Duration(_))
             | (Declared::Audio, Value::Audio(_))
+            | (Declared::Layout, Value::Layout(_))
             | (Declared::OscMessage, Value::OscMessage { .. })
             | (Declared::Id, Value::Id(_)) => true,
             (Declared::ToWrite { is_a_picture }, Value::ToWrite { content, .. }) => {
@@ -108,6 +204,10 @@ impl Declared {
                     && **of == Declared::Vector(Vector::COLOR)
                     && channels.len() == Vector::COLOR.count
                     && channels.all(|channel| matches!(channel, Texels::Float(_)))
+            }
+            // It stands for a raster of colours.
+            (Declared::Raster(Dimensions::Two, of), Value::Medium(picture)) => {
+                **of == Declared::Vector(Vector::COLOR) && picture.is_seen()
             }
             (Declared::List(of), Value::List(values)) => values
                 .iter()
@@ -139,9 +239,12 @@ impl Declared {
                 let Parts::Record(of) = parts else {
                     return false;
                 };
-                let mut each = of.iter().zip(fields);
+                let mut each = of.iter().zip(&names.parts).zip(fields);
                 names.name == *name
-                    && each.all(|(of, (_, value))| of.has_the_value(value, types, at_a_port))
+                    && of.len() == fields.len()
+                    && each.all(|((of, part), (field, value))| {
+                        part == field && of.has_the_value(value, types, at_a_port)
+                    })
             }
             (Declared::Named(k), Value::Case { name, payload }) => {
                 let Defined { names, parts, .. } = &types[*k];
@@ -151,7 +254,8 @@ impl Declared {
                 let case = names.parts.iter().position(|case| case == name);
                 case.is_some_and(|case| {
                     let mut each = cases[case].iter().zip(payload);
-                    each.all(|(of, value)| of.has_the_value(value, types, at_a_port))
+                    cases[case].len() == payload.len()
+                        && each.all(|(of, value)| of.has_the_value(value, types, at_a_port))
                 })
             }
             _ => false,
@@ -163,7 +267,7 @@ impl Declared {
 /// from which messages they come.
 pub(crate) fn same(a: &Value, b: &Value) -> bool {
     match (a, b) {
-        (Value::Float(a), Value::Float(b)) => a.to_bits() == b.to_bits(),
+        (Value::Float(a), Value::Float(b)) => bits(*a) == bits(*b),
         (Value::List(a), Value::List(b))
         | (Value::Vector(a), Value::Vector(b))
         | (Value::Curve(a), Value::Curve(b))
@@ -207,9 +311,10 @@ pub(crate) fn same(a: &Value, b: &Value) -> bool {
                 _ => a == b,
             };
             (&a.name, a.time) == (&b.name, b.time)
-                && a.factor.to_bits() == b.factor.to_bits()
+                && bits(a.factor) == bits(b.factor)
                 && all(&a.call, &b.call, is_one)
         }),
+        (Value::Layout(a), Value::Layout(b)) => a.is_the_same(b),
         (
             Value::ToWrite { name, content },
             Value::ToWrite {
@@ -254,6 +359,7 @@ pub(crate) fn same(a: &Value, b: &Value) -> bool {
             | Value::Case { .. }
             | Value::Raster { .. }
             | Value::Audio(_)
+            | Value::Layout(_)
             | Value::ToWrite { .. }
             | Value::OscMessage { .. },
             _,
@@ -272,7 +378,7 @@ fn same_part((name, a): &(String, Value), (other, b): &(String, Value)) -> bool 
 
 fn same_texels(a: &Texels, b: &Texels) -> bool {
     match (a, b) {
-        (Texels::Float(a), Texels::Float(b)) => all(a, b, |a, b| a.to_bits() == b.to_bits()),
+        (Texels::Float(a), Texels::Float(b)) => all(a, b, |a, b| bits(*a) == bits(*b)),
         (Texels::Vector(a), Texels::Vector(b)) => all(a, b, same_texels),
         (Texels::Others(a), Texels::Others(b)) => all(a, b, same),
         _ => a == b,
@@ -319,7 +425,7 @@ fn each_part<'v>(value: &'v Value, see: &mut dyn FnMut(&'v Value)) {
         }),
         Value::ToWrite { content, .. } => see(content),
         // What they hold cannot hold one of them.
-        Value::Raster { .. } | Value::Audio(_) => {}
+        Value::Raster { .. } | Value::Audio(_) | Value::Layout(_) => {}
         Value::Int(_)
         | Value::Float(_)
         | Value::Bool(_)
@@ -344,6 +450,7 @@ const _: () = assert!(NUMBERS_IN_A_VALUE * size_of::<f32>() <= size_of::<Value>(
 pub(crate) fn load(value: &Value) -> usize {
     match value {
         Value::Raster { texels, .. } => 1 + room(texels),
+        Value::Medium(picture) => 1 + picture.numbers().div_ceil(NUMBERS_IN_A_VALUE),
         _ => size(value),
     }
 }
@@ -373,6 +480,7 @@ pub(crate) fn size(value: &Value) -> usize {
         Value::Record { fields, .. } => 1 + fields.iter().map(|(_, of)| size(of)).sum::<usize>(),
         Value::Events(events) => 1 + events.values.iter().map(size).sum::<usize>(),
         Value::Audio(voices) => 1 + voices.len(),
+        Value::Layout(text) => 1 + text.signs.len(),
         Value::ToWrite { name, content } => 1 + name.len() + size(content),
         Value::Raster { size, .. } => size.iter().map(|&side| side as usize).product(),
         Value::OscMessage { address, arguments } => {

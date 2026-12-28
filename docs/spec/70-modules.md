@@ -26,7 +26,7 @@ Wo ein Wort ohne Vorsatz einen Namen meint, den das Modul nicht sieht, schreibt 
 
 Welchen Namen ein Wort meint, hängt an seiner Stelle im Aufruf, und in einer Kette `|>` steht das erste Wort nicht dort: In `(|> p/hell (control))` nennt `p/hell` eine Deklaration, denn die Kette schreibt `(control p/hell)` aus ([[DEFOP-31]]). Was eine Kette ist, hängt wieder an den Namen, denn eine Bindung kann `|>` verdecken ([[LET-11]]). Deshalb liest der Leser ein Programm mit Ketten mehrmals: Er setzt an die Stelle jeder Kette, die er findet, ihren Aufruf und liest die Module neu, bis er keine mehr findet; in einer Deklaration, die eine Kette ausschreibt, sieht er die nächste erst dann.
 
-Nicht umgeschrieben werden die Wörter, die keinen Namen eines Moduls nennen: das Feld eines Records oder eines Payloads, der Name einer Island, eines Ports, eines Controls und einer Deklaration, ein Ziel hinter `->` und alles in `module` und `use`. Ein Wort, das ein `let`, ein Parameter, ein Muster oder ein Eingang im Kopf einer Island bindet, schreibt der Leser im ganzen Modul gleich um; so bleibt die Bindung, was sie war ([[LET-08]], [[PORT-20]]). Danach nimmt er ihm die Klammern wieder (`own_names`), denn außerhalb seiner Form sieht es niemand, und die Stelle einer Zelle nennt ihren Namen ([[SWAP-08]]); ebenso jedem anderen kleingeschriebenen Wort, das keine Definition meint, wie einer Typvariable ([[TYPE-08]]) und dem Namen hinter `:step` ([[STEP-34]]). Der Port zu einem Eingang heißt weiter, wie er geschrieben steht (`entry_of` in [[60-islands]]).
+Nicht umgeschrieben werden die Wörter, die keinen Namen eines Moduls nennen: das Feld eines Records oder eines Payloads, der Name einer Island, eines Ports, eines Controls und einer Deklaration, ein Ziel hinter `->` und alles in `module` und `use`. Ein Wort, das ein `let`, ein Parameter, ein Muster oder ein Eingang im Kopf einer Island bindet, schreibt der Leser im ganzen Modul gleich um; so bleibt die Bindung, was sie war ([[LET-08]], [[PORT-20]]). Danach nimmt er ihm die Klammern wieder (`own_names`), denn außerhalb seiner Form sieht es niemand, und die Stelle einer Zelle nennt ihren Namen ([[SWAP-08]]); ebenso jedem anderen kleingeschriebenen Wort, das keine Definition meint, wie einer Typvariable ([[TYPE-08]]) und dem Namen hinter `:step` ([[STEP-34]]). Ein Wort mit Vorsatz meint immer eine ([[MOD-21]]) und behält sie. Der Port zu einem Eingang heißt weiter, wie er geschrieben steht (`entry_of` in [[60-islands]]).
 
 Ein Wort mit Vorsatz, das einen Namen meint, schreibt der Leser auf ihn um und merkt es ihm an (`Prefixed` in [[10-reading]]): `x/pi` wird zu einem `pi`, das kein `let`, kein Parameter und kein Muster verdeckt ([[MOD-21]]). Nennt der Vorsatz ein Modul der Bibliothek (`OfLibrary`), verdeckt es auch kein eigener `defop` und keine eigene Methode ([[DEFOP-08]]); ein eigener Record oder Fall, der wie einer der Bibliothek heißt, trägt im Programm ohnehin geschweifte Klammern ([[MOD-30]]). Welcher Vorsatz es war, sieht danach niemand mehr. Wo die Fassungen eines Swaps, zwei Startwerte ([[PREV-04]]) oder eine Kante von Hand ([[STATE-17]]) nach ihrem Text verglichen werden, sind `pi` und `x/pi` zwei Texte (`as_code`), denn dort kann `pi` etwas anderes meinen.
 
@@ -469,13 +469,6 @@ def in_names(s, m, program, forced, many):
     return rename, keep, {*s.own, *s.brought, *prefixed}
 
 
-def keep_outside(trees, env):
-    env.values[OUTSIDE] = Env(dict(env.values), dict(env.places))
-
-
-DEFINED.append(keep_outside)         # after what the definitions define
-
-
 NAMELESS = []             # functions(defop, owned) -> True for a defop whose name is no name, so that no rule of this chapter holds for it (84-own-signs); owned(word) says whether a word for a type means a record or an enum of the program
 
 
@@ -536,8 +529,8 @@ def in_one(text, trees, every=False):
 
 def own_names(program):
     """The program with every word that means no definition as it is written: a name that a form binds, which nothing outside
-    the form sees, a type variable (TYPE-08), the name behind :step. So it stays the same word where a definition of that
-    name comes to the module, and a swap finds what has the same name (SWAP-08, STEP-34)."""
+    the form sees, a type variable (TYPE-08), the name behind :step; a word with a prefix means one (MOD-21). So it stays the
+    same word where a definition of that name comes to the module, and a swap finds what has the same name (SWAP-08, STEP-34)."""
     if not program.modules.many:
         return program
     facts = scanned(program)
@@ -549,7 +542,8 @@ def own_names(program):
 
     def over(node):
         if isinstance(node, Atom):
-            plain = node.path in local or small(node.text) and node.path not in means and node.text not in types
+            meant = isinstance(node, Prefixed) or node.path in means or node.text in types
+            plain = node.path in local or small(node.text) and not meant
             return type(node)(written_name(node.text), node.line, node.path) if plain else node
         return Seq(node.open, tuple(map(over, node.items)), node.line, node.path)
     types = {in_program(u, n, kind, True) for u in program.modules.program for n, kind, owner in carried(u) if kind == 'type'}
@@ -683,6 +677,15 @@ Ein Feld, ein Port, eine Island und ein Ziel behalten ihr Wort, auch wo ein Modu
 ...         '(defenum E (C (x Float)))\n(+ (port x x) (x))\n;; ---\n(module a)\n(defop x [] -> Int 2)')
 >>> [text_of(t) for t in read(Block(text))][1:5]
 ['(defrecord P{0} (x Float))', '(defisland x :tick 60 :out [(x Int :init 0)] (send 1 -> x))', '(defenum E{0} (C{0} (x Float)))', '(+ (port x x) (x{a}))']
+```
+
+Auch ein Vorsatz an einem solchen Wort bleibt stehen; aus `b/x` wird dort nicht der `defop` aus `a`:
+
+```pycon
+>>> text = ('(use a :as b)\n(defrecord P (b/x Float))\n(defenum E (C (b/x Float)))\n(defisland i :tick 60 :out [(b/x Int :init 0)] (send 1 -> b/x))\n'
+...         '(port i b/x)\n;; ---\n(module a)\n(defop x [] -> Int 2)')
+>>> [text_of(t) for t in read(Block(text))][1:5]
+['(defrecord P{0} (b/x Float))', '(defenum E{0} (C{0} (b/x Float)))', '(defisland i :tick 60 :out [(b/x Int :init 0)] (send 1 -> b/x))', '(port i b/x)']
 ```
 
 Ein Modul hinter der ersten Trennzeile ohne `(module …)` kann kein `use` erreichen:
