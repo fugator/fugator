@@ -18,8 +18,8 @@ Hier zeigt ein Schirm alle 17 Millisekunden ein Bild. Braucht jedes Bild 38, ist
 >>> schirm = range(0, 500, 17)
 >>> late_pictures([38, 76, 114, 152], schirm)
 []
->>> late_pictures([100, 101, 102, 117], schirm)
-[0, 1]
+>>> late_pictures([100, 101, 102, 117], schirm), late_pictures([100, 101], schirm)
+([0, 1], [0])
 ```
 
 Ein Klang-Block, der genau dann fertig ist, wenn er zu hören ist, kommt noch zurecht:

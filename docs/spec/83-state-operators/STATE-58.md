@@ -33,6 +33,12 @@ Es gilt für den ganzen Weg, auch wenn die Zahl in einem `*` davor steht:
 (let [x (+ (prev x 0.1) (* (seconds tick-dt) (* 0.8 (prev x 0.1))))] x)
 ```
 
+In ein Loch daneben kann sie noch kommen ([[FIND-17]]):
+
+```fuga unfinished=1
+(let [x (max 0.1 (* 0.9 _ (prev x 1.0)))] x)
+```
+
 Steht die Zeit an einer anderen Stelle, verklingt es weiter je Bild:
 
 ```fuga finding=W-HINWEIS-39@1
@@ -52,6 +58,7 @@ Auch durch einen Aufruf gilt, was dieser Aufruf hineingibt:
 
 ```python
 def by_the_time(node, calls, facts):
-    """Does this expression, in the body these calls run, compute with the time a tick takes, in each run of it?"""
-    return met_in(node, calls, facts, lambda n: is_name(n) and n.text in ('tick-dt', 'tick-rate'), all)
+    """Does this expression, in the body these calls run, compute with the time a tick takes, in each run of it, or may it
+    still do so once its holes are filled (FIND-17)?"""
+    return met_in(node, calls, facts, lambda n: is_name(n) and n.text in ('tick-dt', 'tick-rate') or nobody_knows(n, facts), all)
 ```

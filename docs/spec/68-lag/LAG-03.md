@@ -22,6 +22,13 @@ Satz R3 ([[ADR-0181]], Karte 1: „A: Eine Zehntelsekunde“). Mehr fühlt sich 
 (12, 14)
 ```
 
+Für den Bildtakt gilt [[LAG-08]]; dort ist es nichts:
+
+```pycon
+>>> [caught_up(None, clock) for clock in (Clock(120), Clock(60, screen=True))] == [SECOND // 10, 0]
+True
+```
+
 Die Zeit von 0,1 Sekunden ist die Länge, die `:max-dt` ohne Angabe hat ([[ISLAND-28]]).
 
 ## Modell

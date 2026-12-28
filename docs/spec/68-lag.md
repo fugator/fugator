@@ -108,8 +108,8 @@ def positive(text, zero=False):
         written = read(text)
     except ReadError:
         written = []
-    number = exact(text) if len(written) == 1 and is_number(written[0]) else (0, 1, True)
-    if number[2] or not (number[0] or zero):
+    number = exact(text) if len(written) == 1 and is_number(written[0]) else None
+    if number is None or number[2] or not (number[0] or zero):
         raise ValueError(f'{text or "nichts"} ist keine Zahl ' + ('ab' if zero else 'über') + ' 0')
     return number[:2]
 ```

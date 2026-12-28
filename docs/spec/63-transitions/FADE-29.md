@@ -94,8 +94,8 @@ def timed(node, value, t, run):
         stored = {case: (value, 1.0)}                                              # FADE-31, FADE-34
     else:
         time, last = lapse(node.path, run), list(before)[-1]
-        gap = 0 if last == case else time.whole - time.beat                        # in a gap the case before went on (LAG-15)
-        stored = faded(faded(before, last, gap, t) if gap else before, case, time.whole - gap, t)
+        own = time.whole if last == case else time.beat                            # in a gap the case before went on (LAG-15)
+        stored = faded(faded(before, last, time.whole - own, t) if own < time.whole else before, case, own, t)
         stored[case] = (value, stored[case][1])                                     # FADE-35
     held = {c: v for c, (v, w) in (before or {}).items()}
     run.fresh[(node.path, TIME)] = {c: (into_cell(v, held.get(c), run), w) for c, (v, w) in stored.items()}     # STATE-43

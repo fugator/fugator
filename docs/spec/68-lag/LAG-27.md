@@ -56,6 +56,8 @@ Traceback (most recent call last):
 ValueError: ein Neustart liegt nicht in einem Stillstand des Drehbuchs
 >>> [value for value, effects in run_session('(let [n (+ (prev n 0) 1)] n)\n;; @ 4 :stands 0.5\n;; === restart 2', 4)]
 [1, 2, 1, 2]
+>>> [value for value, effects in run_session('(let [n (+ (prev n 0) 1)] n)\n;; @ 2 :stands 0.05\n;; === restart 4', 4)]
+[1, 1, 2, 3]
 ```
 
 ## Modell

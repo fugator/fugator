@@ -26,6 +26,14 @@ Satz B2 ([[ADR-0181]]). „Dieser“ ist der, dessen Bilder `main` sonst zählt 
 (round-int (* 30.0 (seconds now)))
 ```
 
+Auch ein Bild alle zwei Sekunden geht:
+
+```fuga clean value=0.0,2.0,4.0
+(Venue Foyer (Output wand :display 1 :rate 0.5))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(seconds now)
+```
+
 Das geht weiter als [[ISLAND-23]] („ohne Bildschirm mit festem Takt 60“): Sonst rechnete `run` eine Show mit `:rate 30` anders als die Wand.
 
 Steht dort etwas anderes als eine positive Zahl, oder steht `:rate` an einem anderen `Output` als dem, an den `main` zuerst schreibt, wo es nichts bewirkt, ist es `E-GERAET-02`, wie jeder falsche Wert an einem Ausgang ([[DEVICE-22]]):
