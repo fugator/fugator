@@ -145,19 +145,12 @@ def as_defop(tree):
     return Seq('(', (Atom('defop', line), *written, *([*pure, code] if len(written) == 4 else [])), line)
 
 
-def natives_apart(node, taken=frozenset(), called=True):
-    """The tree with each defnative as a defop, but not where a binding hides that word, nor in brackets that are no call."""
-    if isinstance(node, Atom):
-        return node
-    items = tuple(natives_apart(item, hiding(node, i, taken), (i,) not in no_calls(node, taken)) for i, item in enumerate(node.items))
-    tree = replace(node, items=items)
-    return as_defop(tree) if called and is_form(tree, 'defnative') and 'defnative' not in taken else tree
-
-
 def natives_read(text, trees):
-    return tuple(placed(natives_apart(tree), tree.path) for tree in trees) if 'defnative' in text else trees
+    return tuple(placed(as_defop(tree), tree.path) if is_form(tree, 'defnative') else tree for tree in trees)
 
 
+SCANNERS['defnative'] = SCANNERS['defop']           # where it stands elsewhere, and no binding hides the word (LET-08), it is E-FORM-04
+KERN_FORMS.append('defnative')                      # it stands in no chain of |> (DEFOP-32)
 PROGRAMS.insert(PROGRAMS.index(modules_read), natives_read)         # before chapter 70 gives the names of the modules and the places
 ```
 
@@ -289,7 +282,7 @@ def own_instances(interface, typ, t):
     todo, met, found = [typ], [], []
     while todo:
         typ = resolved(todo.pop())
-        own = t.facts.notes['instance-of'].get((interface, show_type(typ)))
+        own = instance_for(interface, typ, t.facts.notes['instance-of'])
         if own is not None:
             found.append(own)
         elif typ.name in t.facts.notes['derived'].get(interface, {}) and typ not in met:
@@ -309,7 +302,7 @@ def leads_from(place, types, facts):
     found = []
     for use in [use for use in facts.uses if lies_in(use.path, place)]:
         here = use.path[:-1] if id(use) in lines else use.path
-        at = {name: substituted(typ, types) for name, typ in fixed.get(here, {}).items() if not open_vars(typ)}
+        at = {name: substituted(typ, types) for name, typ in choosing(use, fixed.get(here, {}), facts).items() if not open_vars(typ)}
         interface = interfaces.get(use.binding.place) if use.binding is not None else None
         if id(use) in operators:
             found.append((lines.get(id(use), use.line), [(operators[id(use)], at)]))

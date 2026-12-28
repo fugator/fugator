@@ -93,6 +93,14 @@ Das `:else` steht an seiner eigenen Deklaration und hat deren Typ:
 (stored n)
 ```
 
+Der Typ steht auch dort für ein Loch ([[HOLE-02]]) und für die Fälle eines `match` fest ([[MATCH-06]]):
+
+```fuga clean value=1 unfinished=2
+(Stored a :type (Option Int) :else (None))
+(defop b [] -> Int (match (stored a) ((Some k) k)))
+1
+```
+
 ## Modell
 
 `declare_stored` liest vor dem Rest des Programms den Typ jedes `Stored` aus seinem `:type`; einen Funktionstyp meldet es nach [[STORE-08]], `Events` und was auf der GPU liegt nach [[STORE-07]], und an beiden Stellen gilt danach jeder Typ, damit kein zweiter Befund folgt.

@@ -50,6 +50,45 @@ An der Sammlung hängt der Vorschlag `for-each` ([[COLL-03]]), darum steht der B
    [1 2])
 ```
 
+Das gilt auch, wo erst ein Aufruf sagt, dass es eine Sammlung ist, und neben einem Loch:
+
+```fuga finding=E-TYP-06@4
+(let [f (fn [xs]
+          (let [ys (for-each [x xs] x)]
+            (<
+              ys
+              1.0)))]
+  (f [2.0]))
+```
+
+```fuga finding=E-TYP-06@1 unfinished=1
+(= (for-each [e _] 2)
+   1.0)
+```
+
+```fuga finding=E-TYP-06@2 unfinished=2
+(= 1.0
+   (for-each [e _] 2))
+```
+
+Stehen zwei Sammlungen nebeneinander, ist es wieder die spätere:
+
+```fuga finding=E-TYP-09@3
+(let [f (fn [c]
+          (= (or-else c [true])
+             [1]))]
+  (f (Some [false])))
+```
+
+Ebenso bei zwei Funktionen, deren Parameter nicht zueinander passen. Die `1` im Körper der ersten legt den Typ von `x` noch nicht fest ([[NUM-08]]), also ist nicht sie falsch:
+
+```fuga finding=E-FUNKTION-04@3,E-TYP-09@4
+(let [a (fn [x] (= x 1))
+      b (fn [x] (not x))]
+  (= a
+     b))
+```
+
 Zwei Zweige sind keine Rechnung. Hier gilt der erste Teil des Satzes, und der Code folgt aus dem, was der frühere erwartet:
 
 ```fuga finding=E-TYP-07@3

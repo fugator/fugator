@@ -27,7 +27,7 @@ needs:
 
 ## Was der Prüfer an einem `defop` aufschreibt
 
-Jeder `defop` auf oberster Ebene definiert einen Namen, der im ganzen Programm gilt, auch vor seiner Definition ([[DEFOP-07]]). Der Prüfer legt diese Namen um jede Form der obersten Ebene, auch um die Definitionen selbst; kein `let` bindet sie, deshalb übergeht `lookup_let` sie. Bindet ein `let` oder ein Parameter denselben Namen, verdeckt die Bindung den `defop` ([[DEFOP-09]], [[DEFOP-13]]); deshalb sucht `lookup_defop` erst nach `lookup_let`. Heißt ein `defop` wie ein eingebauter Name, ein Name der Bibliothek oder der Kopf einer Umschreibung, meint der Name überall den `defop` ([[DEFOP-08]]); heißt er wie eine Kernform, ist das ein Fehler ([[LET-10]]). Ein `defop`, der `_` heißt, definiert keinen Namen ([[DEFOP-37]]): Der Prüfer legt ihn auf die oberste Ebene wie jeden anderen, aber `_` ist kein Name ([[READ-08]]), und nichts sucht ihn dort.
+Jeder `defop` auf oberster Ebene definiert einen Namen, der im ganzen Programm gilt, auch vor seiner Definition ([[DEFOP-07]]). Der Prüfer legt diese Namen um jede Form der obersten Ebene, auch um die Definitionen selbst; kein `let` bindet sie, deshalb übergeht `lookup_let` sie. Bindet ein `let` oder ein Parameter denselben Namen, verdeckt die Bindung den `defop` ([[DEFOP-09]], [[DEFOP-13]]); deshalb sucht `lookup_defop` erst nach `lookup_let`. Heißt ein `defop` wie ein eingebauter Name, ein Name der Bibliothek oder der Kopf einer Umschreibung, meint der Name überall den `defop` ([[DEFOP-08]]), mit dem Vorsatz eines Moduls der Bibliothek aber weiter deren Namen ([[MOD-21]]); heißt er wie eine Kernform, ist das ein Fehler ([[LET-10]]). Ein `defop`, der `_` heißt, definiert keinen Namen ([[DEFOP-37]]): Der Prüfer legt ihn auf die oberste Ebene wie jeden anderen, aber `_` ist kein Name ([[READ-08]]), und nichts sucht ihn dort.
 
 ```python
 @dataclass
@@ -127,7 +127,10 @@ def param_parts(params):
             k += 1
             continue
         q = params[k + 1] if is_keyword(p) and k + 1 < len(params) else None
-        if not isinstance(q, Seq) or text_of(q.items[0]) != p.text[1:] or len(q.items) not in (2, 4):
+        if not isinstance(q, Seq):
+            return None
+        word = p.text.partition('/')[2] if isinstance(q.items[0], Prefixed) else p.text[1:]    # MOD-24 reports it
+        if text_of(q.items[0]).partition('{')[0] != word or len(q.items) not in (2, 4):
             return None
         if len(q.items) == 4 and text_of(q.items[2]) != ':default':
             return None
@@ -165,7 +168,7 @@ def scan_defop(node, scope, owner, facts):
     facts.note('defops', (node, binding or Binding(name.text, name.line, node.path, None)))    # a defop named _ too, whose binding no use finds (DEFOP-37)
     if split_options(body) is None:
         return unread(node, scope, facts, 'options', f'defop {name.text} in Zeile {node.line} hat Angaben, die das Modell nicht kennt')
-    frame = Frame([Binding(p.items[0].text, p.items[0].line, node.path, i) for i, p in enumerate(params) if not is_keyword(p)], len(params))
+    frame = Frame([bound_as(p.items[0], node.path, i) for i, p in enumerate(params) if not is_keyword(p)], len(params))
     facts.bindings.extend(frame.bindings)
     facts.note('defop-bodies', node)
     hidden = Frame(frame.bindings)                       # a default does not see the parameters (DEFOP-39)
@@ -189,6 +192,8 @@ def scan_defop(node, scope, owner, facts):
 ![[DEFOP-34]]
 
 ![[DEFOP-42]]
+
+![[DEFOP-43]]
 
 ![[NR-87]]
 
@@ -217,8 +222,8 @@ def operator_calls(facts):
 
 
 def state_places(facts):
-    """Where a cell arises or the context is read (kern 3 Nr. 1, 4.4 Nr. 1)."""
-    return ([p.place for p in facts.notes.get('prevs', [])] + [n.path for n in facts.notes.get('every-whens', [])]
+    """Where a cell arises or the context is read (kern 3 Nr. 1, 4.4 Nr. 1); a prev over a hole makes none (HOLE-04)."""
+    return ([p.place for p in facts.notes.get('prevs', []) if not is_blank(p.of)] + [n.path for n in facts.notes.get('every-whens', [])]
             + [n.path for n in facts.notes.get('entered', [])] + [n.path for n, what in library_cells(facts)])
 
 
@@ -384,7 +389,10 @@ def bare_operator_names(facts):
 
 def calls_and_names(facts):
     """The calls of operators, and their bare names, each of which stands for a fn that calls the operator there (FN-05)."""
-    return operator_calls(facts) + bare_operator_names(facts)
+    key = 'calls-and-names', len(facts.uses), *(len(facts.notes.get(k, ())) for k in ('calls', 'called', 'defops', 'like-holes'))
+    if key not in facts.notes:                            # once for as many uses and calls as there are: what follows calls asks at each step
+        facts.notes[key] = operator_calls(facts) + bare_operator_names(facts)
+    return facts.notes[key]
 
 
 @dataclass
@@ -411,6 +419,9 @@ def bare(value, node, called, run):
 MEANINGS.append(bare)
 
 
+UNBOUND_STATE = []        # functions(use) -> what to say of the bare name of an operator of the library that has state, None where nothing is (chapter 73)
+
+
 @rule('FN-15')
 def stateful_name_as_value(facts):
     """E-REIN-01 at the bare name of a defop that has state; at one with an effect, the model stops (effect-purity)."""
@@ -421,6 +432,9 @@ def stateful_name_as_value(facts):
             yield Finding('E-REIN-01', use.line, f'der Name {use.name} steht als Funktionswert für einen Operator mit Zustand: {cell}')
         if in_body(defop, effects, facts):
             leave_open(facts, 'effect-purity', f'{use.name} in Zeile {use.line} steht als Funktionswert für einen Operator mit Wirkung')
+    for use in facts.uses:
+        if use.binding is None and not any(use is head for head in facts.notes.get('called', [])):
+            yield from (Finding('E-REIN-01', use.line, said) for said in (state(use) for state in UNBOUND_STATE) if said is not None)
 
 
 def bit_it_reads(part, facts):
@@ -435,7 +449,7 @@ def hints_at_names(facts, reads, between):
         what = reads(defop)
         for call in calls_through(use.path, facts) if what is not None else ():
             if away_from(use, call, facts, between):
-                yield call.path, use.path, Finding('W-HINWEIS-03', call.line, f'der Name {use.name} aus Zeile {use.line} liest {what} dort, wo er steht, nicht hier')
+                yield call.path, use.path, hint(call, use, what, f'der Name {use.name}')
 
 
 @rule('FN-16')

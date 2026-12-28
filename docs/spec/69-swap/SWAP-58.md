@@ -421,6 +421,14 @@ Im Wert eines `fill` liegt ein `GpuValue` ebenso auf der GPU wie daneben:
 (fill (rel 1.0) 9.0)
 ```
 
+Ebenso, wo schon seine Bedingung scheitert:
+
+```fuga finding=W-HINWEIS-30@1 value=_,_,2x1[1.0;1.0] size=2x1
+(every-when (raise "c") (generate (rel 1.0) (fn [p] 1.0)))
+;; === swap 2
+(generate (rel 1.0) (fn [p] 1.0))
+```
+
 Steht der flüchtige Zustand in einem Zweig, darf der Swap auch den löschen: Außer ihm fragt dort niemand, ob der Zweig lief ([[SWAP-34]]). Das gilt für eine Rückkopplung, ein `every-when`, ein `smooth` über ein Bild, ein `readback` und den Zustand eines Elements:
 
 ```fuga clean value=2x1[1.0;1.0],2x1[2.0;2.0],2x1[0.75;0.75] size=2x1

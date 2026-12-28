@@ -6,8 +6,8 @@
 ;; Glühen: hebt helle Stellen an
 (defop glow [(x Float) (staerke Float)] -> Float (+ x (* staerke (kurve x))))
 
-;; Strobe im Takt: an im ersten Viertel jedes Schlags
-(defop strobe [(schlag Float)] -> Float (if (< (fract schlag) 0.25) 1.0 0.0))
+;; Strobe im Takt: an im ersten Viertel jeder Sekunde von takt, einer Zeit im Tempo (ADR-0180)
+(defop strobe [(takt ShowTime)] -> Float (if (< (cycle takt (seconds 1.0)) 0.25) 1.0 0.0))
 
 ;; Nachleuchten: springt mit dem Eingang hoch und fällt je Tick um den Faktor k
 (defop nachleuchten [(x Float) (k Float)] -> Float

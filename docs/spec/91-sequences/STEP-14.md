@@ -51,6 +51,30 @@ Ohne Frist gibt es nichts zu fragen:
   (sequence (if (wait-for (= n 6)) (send 1 -> p) (send 0 -> p))))
 ```
 
+Auch wo erst der Gebrauch einer Funktion sagt, was `c` ist:
+
+```fuga finding=E-TYP-09@4
+(let [n (+ (prev n -1) 1)
+      q (fn [w] w)]
+  (sequence
+    (if (wait-for (q (= n 2))) (send 1 -> p) (send 0 -> p))))
+```
+
+Ist schon `c` falsch, ist die Antwort kein zweiter Befund ([[TYPE-20]]):
+
+```fuga finding=E-TYP-09@2
+(sequence
+  (match (wait-for 1) ((Some x) (send x -> p)) ((None) (send 0 -> p))))
+```
+
+```fuga clean effects=-,-,4->p,-
+(let [n (+ (prev n -1) 1)
+      q (fn [w] w)]
+  (sequence
+    (let [x (wait-for (q (if (= n 2) (Some 3) (None))))]
+      (send (+ x 1) -> p))))
+```
+
 Wo `c` ein Loch ist oder der Prüfer es nicht kennt, kann `x` von jedem Typ sein ([[FIND-03]]):
 
 ```fuga clean value=() effects=- unfinished=1
@@ -65,20 +89,30 @@ def answer_type(until, waited, options, t):
     out, step = t.var(until.line), until.path[:-1]
 
     def used():                                          # what uses the answer may say which of the two it is, also beside a hole
-        if isinstance(resolved(out), Var) and resolved(out).texel:
-            t.types[step] = resolved(out).texel
+        if not isinstance(resolved(out), Var):
+            return
+        start = len(t.trail)
+        for node, own, cell, written in t.cells:         # a cell that begins with the answer, too (PREV-07)
+            unify(own, cell, t.trail)
+        if ':timeout' in options:
+            unify(out, waited, t.trail)
+        whole = resolved(out)
+        if isinstance(whole, Con):
+            t.types[step] = Con(whole.name, (ANY,) * len(whole.args))
+        elif whole.texel:
+            t.types[step] = resolved(whole.texel)
+        elif any(whole is resolved(typ) for typ in t.facts.notes.get('taken-apart', [])):
+            t.types[step] = Con(OPTION, (ANY,))            # an Option or a Result, and a Result it is never
+        undo(t.trail, start)
 
     def check():
         whole = seen(waited, t)
         some = isinstance(whole, Con) and whole.name == OPTION
-        if not some:
-            t.expect(BOOL, waited, until, 'worauf ein Schritt wartet')
-        if ':for' in options:                            # STEP-39
-            unify(out, UNIT_TYPE, t.trail)
-        elif ':timeout' in options:
-            unify(out, waited, t.trail)
+        if not some and not t.expect(BOOL, waited, until, 'worauf ein Schritt wartet') or whole == ANY:
+            given = ANY                                   # the answer to what is wrong is not wrong again (TYPE-20)
         else:
-            unify(out, whole.args[0] if some else ANY if whole == ANY else UNIT_TYPE, t.trail)
+            given = waited if ':timeout' in options else whole.args[0] if some else UNIT_TYPE
+        t.becomes(UNIT_TYPE if ':for' in options else given, out, until)      # STEP-39
     t.known(waited, check)
     t.at_end.append(used)
     return out
