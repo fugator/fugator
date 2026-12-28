@@ -119,14 +119,15 @@ fn a_show_plays_on_where_its_recording_cannot_be_written() {
     let to = record.to_str().unwrap();
     let mut child = on_a_small_disk(1, &[&show, "--ticks", "60", "--record", to]);
     let mut lines = child.stdin.take().unwrap();
-    for _ in 0..200 {
-        // All of them come in, as far as there is time for them.
-        let _ = lines.write_all(b"flash\n");
-        std::thread::sleep(std::time::Duration::from_millis(3));
+    let mut told = BufReader::new(child.stdout.take().unwrap());
+    let mut out = String::new();
+    // Some more with each tick it tells, so that they are too many for the disk at any pace of the computer.
+    while told.read_line(&mut out).unwrap() > 0 {
+        let _ = lines.write_all(&b"flash\n".repeat(5));
     }
     let played = child.wait_with_output().unwrap();
-    assert_eq!(played.status.code(), Some(2), "{played:?}");
-    let [out, err] = [played.stdout, played.stderr].map(|of| String::from_utf8(of).unwrap());
+    assert_eq!(played.status.code(), Some(2), "{out}{played:?}");
+    let err = String::from_utf8(played.stderr).unwrap();
     assert_eq!(count(&out, "tick "), 60, "{out}");
     let lost: Vec<&str> = err.lines().filter(|of| of.starts_with("lost")).collect();
     assert_eq!(lost.len(), 1, "{err}");
