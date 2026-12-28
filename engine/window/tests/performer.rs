@@ -361,7 +361,8 @@ fn played(call: &Call, count: usize) -> Vec<Picture> {
         changes: None,
     };
     let pictures = RefCell::new(Vec::new());
-    let mut keep = |_, picture| {
+    let mut keep = |_, taken: command::Taken| {
+        let picture = taken.seen();
         let mut pictures = pictures.borrow_mut();
         if pictures.last() != Some(&picture) {
             pictures.push(picture);

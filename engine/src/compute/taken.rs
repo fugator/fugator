@@ -592,6 +592,17 @@ pub(crate) fn a_start_of(value: &Value, types: &[Defined]) -> Value {
     as_a_start(&Data::of(value, 1, types)).value(0)
 }
 
+/// The same as [`sent`] for what `show` sends to an input of an island, whose `:init` has this value, if it has one.
+pub(crate) fn sent_by_show(
+    new: &Value,
+    last: Option<&Value>,
+    start: Option<&Value>,
+    types: &[Defined],
+) -> Option<Value> {
+    let start = start.map(|start| Data::of(start, 1, types));
+    sent(new, last, start.as_ref(), types)
+}
+
 /// What goes out where this is sent to an output that has sent the other value last, if it has sent one: the part of
 /// that where one is not finite, else that of the `:init` at the output, else the neutral value (PORT-53, PORT-54). None
 /// where that is nothing new and no part is finite.

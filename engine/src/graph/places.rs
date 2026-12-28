@@ -15,12 +15,12 @@
 //! place for the time when it says it again (`gone`), and finds another then only if something lies there.
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::{self, ErrorKind};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use super::layout::{Layout, Point};
 use super::{Graph, Kind, Node};
-use crate::files::told;
+use crate::files::{told, writes_whole};
 use crate::json::Json;
 
 /// How many letters of the head of a node stand in what it is called.
@@ -162,10 +162,45 @@ impl Places {
         self.with(graph, layout, None)
     }
 
+    /// The places as the nodes lie in this layout, also in the region of this node, where none may have had one until now.
+    /// Nobody has put any of them there by that, so they still make room.
+    pub fn held(&self, graph: &Graph, layout: &Layout, node: usize) -> Places {
+        let mut out = self.with(graph, layout, Some(node));
+        let name = &names(graph)[node];
+        if !self.moved.contains_key(name)
+            && let Some(at) = out.moved.remove(name)
+        {
+            out.laid.insert(name.clone(), at);
+        }
+        out
+    }
+
     /// The places after someone has put this node where it lies in this layout. All in its region have a
     /// place then.
     pub fn moved(&self, graph: &Graph, layout: &Layout, node: usize) -> Places {
         self.with(graph, layout, Some(node))
+    }
+
+    /// A node is not called so any more.
+    pub(super) fn forget(&mut self, name: &str) {
+        self.moved.remove(name);
+        self.laid.remove(name);
+    }
+
+    /// Someone has put the node that is called so there.
+    pub(super) fn put(&mut self, name: &str, at: [i64; 2]) {
+        self.forget(name);
+        self.gone.remove(name);
+        self.moved.insert(name.to_string(), at);
+    }
+
+    /// One that had a place in those before by its old name has this one by its new name.
+    pub(super) fn call(&mut self, before: &Places, old: &str, new: &str, at: [i64; 2]) {
+        if before.moved.contains_key(old) {
+            self.moved.insert(new.to_string(), at);
+        } else if before.laid.contains_key(old) {
+            self.laid.insert(new.to_string(), at);
+        }
     }
 
     fn with(&self, graph: &Graph, layout: &Layout, node: Option<usize>) -> Places {
@@ -203,18 +238,6 @@ impl Places {
         }
         out
     }
-}
-
-/// Puts a file with this text in the place of the one that is there, which stays until the new one is all there. That it
-/// has come to the disk is not waited for: a picture would come too late for it.
-fn writes_whole(file: &Path, text: &str) -> io::Result<()> {
-    let name = file.file_name().unwrap_or_default().to_string_lossy();
-    let part = file.with_file_name(format!(".{name}.{}.part", std::process::id()));
-    let written = std::fs::write(&part, text).and_then(|()| std::fs::rename(&part, file));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&part);
-    }
-    written
 }
 
 /// The point from which the place of a node is counted that lies with no other: it stays where it is on the sheet's

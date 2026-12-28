@@ -13,6 +13,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use super::Checker;
 use super::loose::Loose;
 use crate::calls::{self, LARGE};
+use crate::desk;
 use crate::device::Ports;
 use crate::effect::Goal;
 use crate::hints;
@@ -20,7 +21,7 @@ use crate::leaf;
 use crate::library::Generic;
 use crate::part::FAULT;
 use crate::read::{Tree, is_of_a_try};
-use crate::scope::{Given, KERN_FORMS, Role, Scoped, Sets, Target, What};
+use crate::scope::{Given, Hole, KERN_FORMS, Role, Scoped, Sets, Target, What};
 use crate::timeline::{Timeline, Track};
 
 /// What stays as it was, one bit for each kind: a cell, an effect or a port, and a `send` to a port for events.
@@ -101,8 +102,7 @@ impl Checker<'_, '_> {
     pub(super) fn what_may_fail(&mut self) {
         let is_met = |role: &Role| matches!(role, Role::Catch(_)) || fails(role);
         let sizes = self.sizes_that_may_differ();
-        let are_loose =
-            sizes.is_large || !(sizes.by_the_rules.is_empty() && sizes.by_the_model.is_empty());
+        let are_loose = !sizes.calls.is_empty() || sizes.is_misread;
         let devices = self.scoped.outside.sources.devices.iter();
         let lamps = devices.flat_map(|of| of.values_of_chains(self.tree));
         let lamps: Vec<usize> = lamps.map(|(_, value)| value).collect();
@@ -119,15 +119,32 @@ impl Checker<'_, '_> {
         is_wrong |= program.falls_back_to_what_fails(&lamps, &mut found);
         is_wrong |= program.is_handed_on;
         let is_large = program.calls.is_large() || sizes.is_large;
-        if is_wrong {
+        if is_wrong || sizes.is_misread {
             self.unstated.get_or_insert(FAULT);
         }
         if is_large {
             self.unstated.get_or_insert(LARGE);
         }
         for (code, node) in found {
-            self.found_there(code, self.line(node));
+            match self.is_in_a_second_head(node) {
+                true => {
+                    self.unstated.get_or_insert(FAULT);
+                }
+                false => self.found_there(code, self.line(node)),
+            }
         }
+    }
+
+    /// Whether it stands in an `:init` of an island whose name an island before it has, too ([`Outside::is_a_second_one`]).
+    ///
+    /// [`Outside::is_a_second_one`]: crate::port::Outside::is_a_second_one
+    fn is_in_a_second_head(&self, node: usize) -> bool {
+        let (outside, ends) = (&self.scoped.outside, &self.scoped.ends);
+        let mut islands = outside.islands.iter().enumerate();
+        islands.any(|(k, island)| {
+            let is_in_it = |init: usize| (init..ends[init]).contains(&node);
+            island.inits().any(is_in_it) && outside.is_a_second_one(k)
+        })
     }
 }
 
@@ -267,6 +284,18 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
             ports.extend(entries.map(|entry| entry.node));
         }
         ports.extend(outside.stored.all.iter().map(|of| of.node));
+        // What a cue brings a Control to, and what a `Send` sends (CUE-62, CUE-64).
+        ports.extend(outside.sources.board.pairs().map(|(_, value)| value));
+        ports.extend(
+            outside
+                .sources
+                .board
+                .actions()
+                .filter_map(|of| match of.what {
+                    desk::What::Send { value, .. } => Some(value),
+                    _ => None,
+                }),
+        );
         values.extend(ports.into_iter().map(|node| (node, EFFECT)));
         // Where a sequence waits or asks, its place stays (STEP-30).
         for sequence in &scoped.sequences.all {
@@ -339,8 +368,13 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         let Some(form) = tree.parent(node) else {
             return (Vec::new(), stays); // Nobody needs the value of `main` (TICK-01).
         };
-        // What comes there may need no value from it (FIND-17).
+        let is_an_argument = tree.children(form).first() != Some(&node);
+        // What comes there may need no value from it (FIND-17); the model goes on from a method that two interfaces have.
         if self.checker.meant.is_not_chosen(form) {
+            let called = self.called_at(form).map(|of| &scoped.roles[of]);
+            let is_a_method =
+                |role: &Role| matches!(role, Role::Hole { of, .. } if *of == Hole::Method);
+            self.is_handed_on |= is_an_argument && called.is_some_and(is_a_method);
             return (Vec::new(), stays);
         }
         let of_the_form = self.of_a_form.get(&form).copied().unwrap_or_default();
@@ -349,7 +383,7 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         let is_first = children.get(1) == Some(&node);
         let is_last = children.last() == Some(&node);
         let is_followed = !self.followed_at(form).is_empty();
-        self.is_handed_on |= is_followed && children.first() != Some(&node);
+        self.is_handed_on |= is_followed && is_an_argument;
         match &scoped.roles[form] {
             Role::Waits(waiting) if waiting.value == Some(node) => {
                 let sequence = self.sequences.get(&form);
@@ -571,14 +605,19 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         of.body.iter().copied().chain(left_out).collect()
     }
 
-    /// To which definitions the model follows the name of one that is like a hole, also under a second name.
-    fn followed_at(&self, node: usize) -> &'c [usize] {
+    /// What says which function a call runs: itself, or what stands behind the name at its head.
+    fn called_at(&self, node: usize) -> Option<usize> {
         let (tree, scoped) = (self.checker.tree, self.checker.scoped);
-        let behind = match scoped.roles[node] {
+        match scoped.roles[node] {
             Role::Apply(used) => scoped.place_behind(tree, used),
             _ => Some(node),
-        };
-        behind.map_or(&[], |of| scoped.followed_by_the_model(of))
+        }
+    }
+
+    /// To which definitions the model follows the name of one that is like a hole, also under a second name.
+    fn followed_at(&self, node: usize) -> &'c [usize] {
+        let called = self.called_at(node);
+        called.map_or(&[], |of| self.checker.scoped.followed_by_the_model(of))
     }
 
     /// The parts that the name of a definition runs which is like a hole, also under a second name, as the model has it.
@@ -692,12 +731,12 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         let mut by_the_model = Vec::new();
         // What the rules say: sizes that may differ, a circle of calls, and a native operator that does not say that it
         // cannot fail (NATIVE-29).
-        let mut by_the_rules = sizes.by_the_rules.clone();
+        let mut by_the_rules = Vec::new();
         by_the_rules.extend(scoped.all(|role| matches!(role, Role::Native(of) if !of.total)));
         // The model takes a case that the program defines for what a parameter calls, and so a method without an instance.
         let is_built = |role: &Role| matches!(*role, Role::Case { of, .. } if of < scoped.option);
         let mut called: Vec<usize> = scoped.all(is_built);
-        called.extend(&sizes.by_the_model);
+        first.extend(&sizes.calls);
         let comes_back = |part: usize, node: usize| part <= node && node < scoped.ends[part];
         for (node, role) in scoped.roles.iter().enumerate() {
             // The run sees which keyword comes there (DRAW-96, LETTER-22).
@@ -708,16 +747,13 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
                 is_a_choice && tree.keyword(pair[1]).is_none()
             };
             let lacks = match role {
-                Role::Apart(_) => tree.leaf(node).is_none(),
-                Role::Hole { .. } => scoped.is_a_written_hole(tree, node),
+                _ if scoped.is_unfinished(tree, node) => true,
+                Role::Apart(_) | Role::Hole { .. } | Role::Prev { start: None, .. } => false,
                 // What a parameter calls, only its call says.
                 Role::Apply(used) => {
                     let form = scoped.bindings[scoped.uses[*used].binding].form();
                     !scoped.roles[form].is_let()
                 }
-                // Written wrong it is like a hole (FIND-12, PREV-16).
-                Role::Prev { start: None, .. } => tree.head(node) == Some("prev"),
-                _ if scoped.miswritten.contains(&node) => true,
                 // What is no built-in form can have a keyword of that name for something else.
                 Role::Call { .. } | Role::Record { .. } | Role::Case { .. } => false,
                 Role::List(_) | Role::Map(_) => false,
@@ -869,16 +905,7 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
     ) -> bool {
         let (calls, unsaid) = self.failing();
         let mut is_wrong = false;
-        let by_the_model = |of: &usize| sizes.by_the_model.binary_search(of).is_ok();
-        let (agreed, mut only): (Vec<_>, Vec<_>) =
-            (sizes.by_the_rules.iter().copied()).partition(by_the_model);
-        only.extend(
-            sizes
-                .by_the_model
-                .iter()
-                .filter(|of| agreed.binary_search(of).is_err()),
-        );
-        for (nodes, reach) in [(&calls, AT_A_CALL), (&agreed, AT_SIZES)] {
+        for (nodes, reach) in [(&calls, AT_A_CALL), (&sizes.calls, AT_SIZES)] {
             let stays = self.stays_after(nodes, reach);
             for &node in nodes {
                 match stays[&Place::Node(node)] {
@@ -890,10 +917,8 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
                 }
             }
         }
-        for (nodes, reach) in [(&unsaid, AT_A_CALL), (&only, AT_SIZES)] {
-            let stays = self.stays_after(nodes, reach);
-            is_wrong |= nodes.iter().any(|&node| stays[&Place::Node(node)] != 0);
-        }
+        let stays = self.stays_after(&unsaid, AT_A_CALL);
+        is_wrong |= unsaid.iter().any(|&node| stays[&Place::Node(node)] != 0);
         is_wrong
     }
 

@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use super::places::Side;
 use super::types::{ANY, BOOL, FLOAT, INT, Left, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
@@ -97,7 +98,7 @@ impl Checker<'_, '_> {
         let kind = self.types.name(collection);
         if let Some(Name::List | Name::Pool | Name::Events) = kind {
             let element = self.types.args(collection)[0];
-            self.becomes(element, out, node);
+            self.becomes_with(element, out, node, Side::of_an_element);
             return;
         }
         if !self.types.is_any(collection) {
@@ -516,7 +517,7 @@ impl Checker<'_, '_> {
     }
 
     /// Whether a pool on the CPU holds it.
-    fn is_held_here(&self, of: Type) -> bool {
+    fn is_held_here(&mut self, of: Type) -> bool {
         let held = self.types.behind_the_built_in(of);
         held.into_iter().all(|of| self.is_held(Holder::Pool, of))
     }
