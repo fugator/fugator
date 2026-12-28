@@ -107,12 +107,25 @@ pub enum Gesture {
         /// The node.
         node: String,
     },
+    /// Puts a new node into a body as `Add` does, and draws a wire to it from the output of another one.
+    Grow {
+        /// The node that the wire comes from, or the name of a parameter.
+        from: Place,
+        /// An expression of the body, or a `let`.
+        at: Place,
+        /// The new node, with a hole `_` where the wire goes in.
+        node: String,
+        /// The number of that hole among those of the node, from 0.
+        hole: usize,
+    },
     /// Drops a node on a wire.
     Insert {
         /// The expression at the end of the wire.
         at: Place,
-        /// The node, with a hole `_` where the wire goes in: the first one counts.
+        /// The node, with a hole `_` where the wire goes in.
         node: String,
+        /// The number of that hole among those of the node, from 0.
+        hole: usize,
     },
     /// Deletes a node, an effect or a value. What was nested in it stays, as nodes that nobody
     /// reads, but what stands in a body of its own, such as a branch or a `let`, goes with it.

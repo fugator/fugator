@@ -65,10 +65,17 @@ fn declared<'t>(tree: &Tree<'t>, top: usize) -> Option<(bool, &'t str)> {
     (defines || declares && !matches!(head, "Save" | "Keep" | "Moved")).then_some((defines, name))
 }
 
-/// Where a wire goes in: a hole in the text of a new node.
-fn hole(tree: &Tree<'_>, meanings: &Meanings<'_, '_>) -> Option<usize> {
-    let is_one = |&k: &usize| tree.leaf(k) == Some("_") && meanings.is_an_expression(k);
-    (0..tree.size()).find(is_one)
+/// The bytes of a new node, and those of the hole with this number in it, where a wire goes in; none where the node is
+/// nothing but a hole.
+fn hole(text: &str, tree: &Tree<'_>, number: usize) -> Option<(Range<usize>, usize)> {
+    // On the top level a word that a capital leads declares something, and in a `let` it is a value.
+    let within = format!("(let [] {text}\n)");
+    let within = read::read(&within).ok()?;
+    let meanings = Meanings::of(&within);
+    let first = within.size() - tree.size();
+    let is_one = |&k: &usize| tree.leaf(k) == Some("_") && meanings.is_an_expression(first + k);
+    let hole = (1..tree.size()).filter(is_one).nth(number)?;
+    Some((tree.nodes()[hole].range(), hole))
 }
 
 impl Draft<'_, '_> {
@@ -82,15 +89,15 @@ impl Draft<'_, '_> {
                 Ok(())
             }
             Gesture::Connect { from, to } => {
-                let wire = self.source(from, self.reader(to))?;
+                let wire = self.source(from, self.reader(to)?)?;
                 self.put(to, wire)
             }
             Gesture::Move { at, to } => {
-                let node = self.expression(at).ok();
+                let (node, reader) = (self.expression(at).ok(), self.reader(to)?);
                 let wire = match node.filter(|&node| self.is_a_name(node)) {
                     // Also where it is all that another name stands for, which has a hole then.
-                    Some(name) => self.name_as_a_wire(name, self.reader(to))?,
-                    None => self.source(at, self.reader(to))?,
+                    Some(name) => self.name_as_a_wire(name, reader)?,
+                    None => self.source(at, reader)?,
                 };
                 self.put(&Input::At(at.clone()), vec![Piece::new("_")])?;
                 self.put(to, wire)
@@ -102,8 +109,16 @@ impl Draft<'_, '_> {
                 self.put(to, wire)
             }
             Gesture::Disconnect { at } => self.put(&Input::At(at.clone()), vec![Piece::new("_")]),
-            Gesture::Add { at, name, node } => self.add(at, name.as_deref(), node),
-            Gesture::Insert { at, node } => self.insert(at, node),
+            Gesture::Add { at, name, node } => {
+                self.add(at, name.as_deref(), node, vec![typed(node)?])
+            }
+            Gesture::Grow {
+                from,
+                at,
+                node,
+                hole,
+            } => self.grow(from, at, node, *hole),
+            Gesture::Insert { at, node, hole } => self.insert(at, node, *hole),
             Gesture::Delete { node, through } => self.delete(node, *through),
             Gesture::Name { node, name } => self.rename(node, name),
             Gesture::Unname { node } => self.unname(node),
@@ -182,17 +197,18 @@ impl Draft<'_, '_> {
 
     // Wires.
 
-    /// The input, where it needs the value of this tick, so that the binding it reads comes before it.
-    fn reader<'i>(&self, to: &'i Input) -> Option<&'i Input> {
-        let is_back =
-            |place| self.tree.at(place).map(|node| self.meanings.slot(node)) == Some(Slot::Back);
+    /// The node with this input, where that needs the value of this tick, so that the binding it reads comes before it.
+    fn reader(&self, to: &Input) -> Result<Option<usize>, Refusal> {
+        let (Input::At(end) | Input::Named { node: end, .. } | Input::Extra { node: end, .. }) = to;
+        let node = self.node(end)?;
         // LET-03: a `prev` looks back at a later name, too.
-        (!matches!(to, Input::At(place) if is_back(place))).then_some(to)
+        let is_back = matches!(to, Input::At(_)) && self.meanings.slot(node) == Slot::Back;
+        Ok((!is_back).then_some(node))
     }
 
-    /// What a wire from a node writes at its end; it gives the node a name where it has none. Where
-    /// the end is said, the binding is put before the one that reads it.
-    fn source(&mut self, from: &Place, to: Option<&Input>) -> Result<Vec<Piece>, Refusal> {
+    /// What a wire from a node writes at its end; it gives the node a name where it has none. Where the node is said in
+    /// which the end is, the binding is put before the one that reads it.
+    fn source(&mut self, from: &Place, to: Option<usize>) -> Result<Vec<Piece>, Refusal> {
         let place = self.node(from)?;
         let node = match self.meanings.slot(place) {
             Slot::Binder => match self.binding_of(place) {
@@ -202,7 +218,7 @@ impl Draft<'_, '_> {
                     if let Some(to) = to
                         && let Some((form, number)) = self.binding_with(place)
                     {
-                        self.before_its_reader(form, Some(number), place, to)?;
+                        self.before_its_reader(form, Some(number), place, to);
                     }
                     return Ok(vec![self.read_again(place)]);
                 }
@@ -219,7 +235,7 @@ impl Draft<'_, '_> {
         if let Some(to) = to
             && let Some(Home::Let { form, binding }) = self.meanings.home(node)
         {
-            self.before_its_reader(form, bound.then_some(binding), node, to)?;
+            self.before_its_reader(form, bound.then_some(binding), node, to);
         }
         Ok(vec![Piece::Name(name, key)])
     }
@@ -231,34 +247,27 @@ impl Draft<'_, '_> {
     }
 
     /// What a name that stands somewhere writes at another end.
-    fn name_as_a_wire(&mut self, node: usize, to: Option<&Input>) -> Result<Vec<Piece>, Refusal> {
+    fn name_as_a_wire(&mut self, node: usize, to: Option<usize>) -> Result<Vec<Piece>, Refusal> {
         if let Some(to) = to
             && let Meaning::Bound(binder) = self.meanings.means(node)
             && let Some((form, number)) = self.binding_with(binder)
         {
-            self.before_its_reader(form, Some(number), node, to)?;
+            self.before_its_reader(form, Some(number), node, to);
         }
         Ok(vec![self.read_again(node)])
     }
 
-    /// Puts a binding, and those it needs, before the one with the input that will read it. Where
+    /// Puts a binding, and those it needs, before the one in which the node stands that will read it. Where
     /// it needs that one itself, the wire closes a circle, and nothing is moved: the checker shows
     /// it (CYCLE-01). `number` is the binding of the node, where it has one of its own.
-    fn before_its_reader(
-        &mut self,
-        form: usize,
-        number: Option<usize>,
-        node: usize,
-        to: &Input,
-    ) -> Result<(), Refusal> {
-        let (Input::At(end) | Input::Named { node: end, .. } | Input::Extra { node: end, .. }) = to;
-        let Some(reader) = self.binding_around(form, self.node(end)?) else {
-            return Ok(());
+    fn before_its_reader(&mut self, form: usize, number: Option<usize>, node: usize, to: usize) {
+        let Some(reader) = self.binding_around(form, to) else {
+            return;
         };
         let mut needs = BTreeSet::new();
         let mut todo = Vec::new();
         match number {
-            Some(number) if number < reader => return Ok(()),
+            Some(number) if number < reader => return,
             Some(number) => {
                 needs.insert(number);
                 todo.push(self.pairs(form)[number].1);
@@ -280,12 +289,11 @@ impl Draft<'_, '_> {
             }
         }
         if needs.contains(&reader) {
-            return Ok(());
+            return;
         }
         let needs: Vec<usize> = needs.into_iter().collect();
         self.pull(form, &needs, reader);
         self.hoist_to(form, reader);
-        Ok(())
     }
 
     /// The binding of a `let` within which a node stands; none in its body and outside of it.
@@ -404,31 +412,23 @@ impl Draft<'_, '_> {
 
     // Nodes.
 
-    fn add(&mut self, at: &Place, wanted: Option<&str>, text: &str) -> Result<(), Refusal> {
-        let place = self.node(at)?;
+    /// A new node of this text, which goes into it as these pieces.
+    fn add(
+        &mut self,
+        at: &Place,
+        wanted: Option<&str>,
+        text: &str,
+        pieces: Vec<Piece>,
+    ) -> Result<(), Refusal> {
         let new = one(text)?;
         self.words.extend(words(&new));
-        let is_a_let = self.meanings.is_a_let(place);
+        let home = self.home_at(at)?;
         if does_something(&Meanings::of(&new), 0) {
             if wanted.is_some() {
                 return Err(Refusal::Effect);
             }
-            let node = match self.tree.children(place).last() {
-                Some(&last) if is_a_let => last,
-                _ => self.in_a_body(self.expression(at)?)?,
-            };
-            return self.act(node, false, vec![typed(text)?]);
+            return self.act(self.in_the_body_of(home)?, false, pieces);
         }
-        let home = match is_a_let {
-            true => Home::Let {
-                form: place,
-                binding: 0,
-            },
-            _ => self
-                .meanings
-                .home(self.expression(at)?)
-                .ok_or(Refusal::Fixed)?,
-        };
         // A node that nobody reads yet comes last: it can read all the others.
         let home = match home {
             Home::Let { form, .. } => Home::Let {
@@ -442,12 +442,37 @@ impl Draft<'_, '_> {
             None => self.name_for(&new, 0),
         };
         let key = self.key();
-        self.bind(home, Piece::Name(name, key), vec![typed(text)?])
+        self.bind(home, Piece::Name(name, key), pieces)
     }
 
-    /// An expression of the body in which a node stands.
-    fn in_a_body(&self, node: usize) -> Result<usize, Refusal> {
-        match self.meanings.home(node).ok_or(Refusal::Fixed)? {
+    fn grow(&mut self, from: &Place, at: &Place, text: &str, number: usize) -> Result<(), Refusal> {
+        let new = one(text)?;
+        let (at_hole, _) =
+            hole(text, &new, number).ok_or_else(|| Refusal::Text(text.to_string()))?;
+        let own = new.nodes()[0].range();
+        self.words.extend(words(&new));
+        let mut pieces = vec![Piece::new(&text[own.start..at_hole.start])];
+        // What it reads is bound before the body in which it goes.
+        let reader = self.in_the_body_of(self.home_at(at)?)?;
+        pieces.extend(self.source(from, Some(reader))?);
+        pieces.push(Piece::new(&text[at_hole.end..own.end]));
+        self.add(at, None, text, pieces)
+    }
+
+    /// Where a new node goes: into this `let`, or into the body in which this expression stands.
+    fn home_at(&self, at: &Place) -> Result<Home, Refusal> {
+        let form = self.node(at)?;
+        if self.meanings.is_a_let(form) {
+            return Ok(Home::Let { form, binding: 0 });
+        }
+        self.meanings
+            .home(self.expression(at)?)
+            .ok_or(Refusal::Fixed)
+    }
+
+    /// The last expression of a body.
+    fn in_the_body_of(&self, home: Home) -> Result<usize, Refusal> {
+        match home {
             Home::Let { form, .. } => self
                 .tree
                 .children(form)
@@ -458,15 +483,12 @@ impl Draft<'_, '_> {
         }
     }
 
-    fn insert(&mut self, at: &Place, text: &str) -> Result<(), Refusal> {
+    fn insert(&mut self, at: &Place, text: &str, number: usize) -> Result<(), Refusal> {
         let node = self.expression(at)?;
         let new = one(text)?;
-        let meanings = Meanings::of(&new);
-        let hole = hole(&new, &meanings).ok_or_else(|| Refusal::Text(text.to_string()))?;
-        let (own, hole_at) = (new.nodes()[0].range(), new.nodes()[hole].range());
-        if hole == 0 {
-            return Err(Refusal::Text(text.to_string()));
-        }
+        let (hole_at, hole) =
+            hole(text, &new, number).ok_or_else(|| Refusal::Text(text.to_string()))?;
+        let own = new.nodes()[0].range();
         let is_first = new.around(hole) == Some(0) && new.number(hole) == 1;
         if self.is_a_stage(node) && self.whole(node) == node && is_first {
             // DEFOP-29: a stage gets the value before it as its first argument.

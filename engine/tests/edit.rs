@@ -184,6 +184,7 @@ fn insert(marked: &'static str, node: &'static str) -> Step {
     step(move |text| Gesture::Insert {
         at: at(text, marked),
         node: node.into(),
+        hole: 0,
     })
 }
 
@@ -1013,8 +1014,19 @@ fn what_cannot_be_written_is_refused() {
         Gesture::Insert {
             at: at(LIGHT, "(weich «ziel»)"),
             node: "(sqrt 2.0)".into(),
+            hole: 0,
         },
         Refusal::Text("(sqrt 2.0)".into()),
+    );
+    refused(
+        LIGHT,
+        Gesture::Grow {
+            from: at(LIGHT, "\n      «ziel»  "),
+            at: at(LIGHT, "\n  «licht»)"),
+            node: "(sqrt _)".into(),
+            hole: 1,
+        },
+        Refusal::Text("(sqrt _)".into()),
     );
     let unname = |text: &str, marked: &str| Gesture::Unname {
         node: at(text, marked),
@@ -1557,7 +1569,7 @@ fn any(text: &str, chance: &mut Chance) -> Gesture {
         _ => None,
     });
     let types = names.map(|name| (name.to_string(), "Float".to_string()));
-    match chance.below(15) {
+    match chance.below(16) {
         0 => Gesture::Set {
             input: to,
             text: "(f 1.0 ; so\n   b)".into(),
@@ -1574,10 +1586,15 @@ fn any(text: &str, chance: &mut Chance) -> Gesture {
             name: None,
             node: chance.of(&["(* 0.5 _)", "(output wand _)"]).into(),
         },
-        6 => Gesture::Insert {
-            at: node,
-            node: chance.of(&["(sqrt _)", "(if a _ 0.0)"]).into(),
-        },
+        6 => {
+            let (new, hole) = NEW[chance.below(NEW.len())];
+            let new = new.into();
+            Gesture::Insert {
+                at: node,
+                node: new,
+                hole,
+            }
+        }
         7 => Gesture::Delete {
             node,
             through: [None, Some(1), Some(2)][chance.below(3)],
@@ -1596,11 +1613,155 @@ fn any(text: &str, chance: &mut Chance) -> Gesture {
         },
         12 => Gesture::Dissolve { call: node },
         13 => Gesture::Move { at: node, to },
+        14 => {
+            let (new, hole) = NEW[chance.below(NEW.len())];
+            let new = new.into();
+            Gesture::Grow {
+                from: node,
+                at: other,
+                node: new,
+                hole,
+            }
+        }
         _ => Gesture::Remark {
             node,
             text: "so".into(),
         },
     }
+}
+
+/// New nodes, each with the hole that gets the wire.
+const NEW: [(&str, usize); 4] = [
+    ("(sqrt _)", 0),
+    ("(if a _ 0.0)", 0),
+    ("(mix _ _ 0.5)", 1),
+    ("(f (fn [x] _) _ :t _)", 2),
+];
+
+/// A new node into which a wire goes comes into the body where one lets go of the wire, and what was nested at the other
+/// end of it has a name afterwards. The wire goes into any hole of the node, and the others stay open.
+#[test]
+fn a_wire_leads_to_a_new_node() {
+    let grow = |from: &'static str, node: &'static str, hole| {
+        step(move |text| Gesture::Grow {
+            from: at(text, from),
+            at: at(text, "\n  «licht»)"),
+            node: node.into(),
+            hole,
+        })
+    };
+    let last = "licht  (* 8.0 (weich ziel))";
+    holds(
+        LIGHT,
+        vec![
+            case(
+                "from a node with a name",
+                &[(
+                    last,
+                    "licht  (* 8.0 (weich ziel))\n      max1   (max ziel _)",
+                )],
+                vec![grow("\n      «ziel»  ", "(max _ _)", 0)],
+            ),
+            case(
+                "into the second hole",
+                &[(
+                    last,
+                    "licht  (* 8.0 (weich ziel))\n      if1    (if _ nah 0.0)",
+                )],
+                vec![grow("«nah»    (<", "(if _ _ 0.0)", 1)],
+            ),
+            case(
+                "from a nested node",
+                &[(
+                    last,
+                    "weich1 (weich ziel)\n      licht  (* 8.0 weich1)\n      sqrt1  (sqrt weich1)",
+                )],
+                vec![grow("«(weich ziel)»", "(sqrt _)", 0)],
+            ),
+        ],
+    );
+}
+
+/// Where the new node goes into a body that stands before what it reads, that is bound before it, with what it needs.
+#[test]
+fn a_wire_leads_to_a_new_node_inside() {
+    let before = "\
+(let [a    (sin 0.5)
+      ys   (for-each [x (range 3)] (+ a 1.0))
+      half (* a 0.5)
+      b    (+ (cos half) 0.25)]
+  (+ b (sum ys)))
+";
+    let grow = |from: &'static str| {
+        step(move |text| Gesture::Grow {
+            from: at(text, from),
+            at: at(text, "«(+ a 1.0)»"),
+            node: "(max _ _)".into(),
+            hole: 0,
+        })
+    };
+    let rest = "\n      half (* a 0.5)\n      b    (+ (cos half) 0.25)]";
+    holds(
+        before,
+        vec![
+            case(
+                "from one before",
+                &[("(+ a 1.0)", "(let [max1 (max a _)] (+ a 1.0))")],
+                vec![grow("«a»    (")],
+            ),
+            case(
+                "from a name behind",
+                &[
+                    (rest, "]"),
+                    (
+                        "      ys ",
+                        "      half (* a 0.5)\n      b    (+ (cos half) 0.25)\n      ys ",
+                    ),
+                    ("(+ a 1.0)", "(let [max1 (max b _)] (+ a 1.0))"),
+                ],
+                vec![grow("«b»    (")],
+            ),
+            case(
+                "from a nested one behind",
+                &[
+                    (rest, "\n      b    (+ cos1 0.25)]"),
+                    (
+                        "      ys ",
+                        "      half (* a 0.5)\n      cos1 (cos half)\n      ys ",
+                    ),
+                    ("(+ a 1.0)", "(let [max1 (max cos1 _)] (+ a 1.0))"),
+                ],
+                vec![grow("«(cos half)»")],
+            ),
+        ],
+    );
+}
+
+/// A node on a wire takes it at any of its holes.
+#[test]
+fn a_wire_goes_through_any_hole() {
+    let through = |node: &'static str, hole| {
+        step(move |text| Gesture::Insert {
+            at: at(text, "(weich «ziel»)"),
+            node: node.into(),
+            hole,
+        })
+    };
+    holds(
+        LIGHT,
+        vec![
+            case(
+                "the second",
+                &[("weich ziel)", "weich (- 1.0 ziel))")],
+                vec![through("(- 1.0 _)", 0)],
+            ),
+            case(
+                "one behind others",
+                &[("weich ziel)", "weich (mix _ ziel (f _)))")],
+                vec![through("(mix _ _ (f _))", 1)],
+            ),
+        ],
+    );
 }
 
 /// A wire that is taken off one input goes in at another one with all that it takes of the value, and what was nested at
