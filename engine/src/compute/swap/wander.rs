@@ -189,8 +189,10 @@ pub(crate) fn called([(was, before), (is, now)]: [(&Tree<'_>, &Modules); 2]) -> 
             }
         }
     }
+    let there: HashSet<&String> = new.iter().flat_map(|of| &of.told).collect();
+    let into = into(&old, &new, &all, |of| !there.contains(&of.told[0]));
     let mut twins = Twins::default();
-    for [a, b] in [&pairs[..], &into(&old, &new, &all)].concat() {
+    for [a, b] in [&pairs[..], &into].concat() {
         let (a, b) = (&old[a], &new[b]);
         let names = a.names.iter().zip(&b.names).filter(|_| a.is_a_type);
         for (&was, &is) in names {
@@ -208,20 +210,25 @@ pub(crate) fn called([(was, before), (is, now)]: [(&Tree<'_>, &Modules); 2]) -> 
 
 /// Those of these pairs of which the first one is gone and only one other module has it, where it was already, and that one
 /// with itself (SWAP-71).
-fn into(old: &[Definition<'_>], new: &[Definition<'_>], pairs: &[[usize; 2]]) -> Vec<[usize; 2]> {
-    let there: HashSet<&String> = new.iter().flat_map(|of| &of.told).collect();
+fn into(
+    old: &[Definition<'_>],
+    new: &[Definition<'_>],
+    pairs: &[[usize; 2]],
+    is_gone: impl Fn(&Definition<'_>) -> bool,
+) -> Vec<[usize; 2]> {
     let mut often: HashMap<usize, usize> = HashMap::new();
     for of in pairs {
         *often.entry(of[OLD]).or_default() += 1;
     }
+    let is_called_so = |[a, b]: [usize; 2]| old[a].told[0] == new[b].told[0];
     let stay: HashMap<usize, usize> = pairs
         .iter()
-        .filter(|&&[a, b]| old[a].told[0] == new[b].told[0])
+        .filter(|&&of| is_called_so(of))
         .map(|&[a, b]| (b, a))
         .collect();
     let gone = pairs
         .iter()
-        .filter(|[a, _]| often[a] == 1 && !there.contains(&old[*a].told[0]));
+        .filter(|&&of| often[&of[OLD]] == 1 && is_gone(&old[of[OLD]]) && !is_called_so(of));
     let gone = gone.filter_map(|&[a, b]| Some([[a, b], [*stay.get(&b)?, b]]));
     gone.flatten().collect()
 }
@@ -270,9 +277,14 @@ impl Kin {
         let [old, new] = &all;
         let pairs = same(old, new);
         let went = gone(old, new, &pairs);
-        let mut alike = [&went[..], &into(old, new, &pairs)].concat();
+        // What has its name in the text now may be called otherwise by the run. An operator has that name in the tree, too.
+        let there = new.iter().filter(|of| !of.is_a_type);
+        let there = there.map(|of| &of.names[0]);
+        let there: HashSet<Cow<'_, str>> = there.map(|name| module::told(name)).collect();
+        let is_there = |of: &Definition<'_>| there.contains(&module::told(of.names[0]));
+        let into = into(old, new, &pairs, |of| !is_there(of));
+        let mut alike = [&went[..], &into].concat();
         alike.retain(|of| !old[of[OLD]].is_a_type);
-        let names: HashSet<&String> = new.iter().map(|of| &of.told[0]).collect();
         let operator = |side: usize, of: usize| {
             let mut defops = sides[side].scoped.defops.iter();
             let found = defops.position(|defop| defop.node == all[side][of].node);
@@ -284,7 +296,7 @@ impl Kin {
             let [a_now, b_now] = [operator(OLD, a)?, operator(NEW, b)?];
             out.alike[OLD].insert(a_now, name);
             out.alike[NEW].insert(b_now, name);
-            if went.contains(&[a, b]) && names.contains(&old[a].told[0]) {
+            if went.contains(&[a, b]) && is_there(&old[a]) {
                 out.left.insert(a_now);
             }
         }
