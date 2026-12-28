@@ -69,7 +69,7 @@ Ohne `:key` ist der Index der Schlüssel ([[EACH-26]]). Dann führt der erste Kl
 [['summen spielt', 'summen spielt', 'summen spielt'], ['summen endet', 'summen springt', 'summen springt'], ['summen spielt', 'summen spielt']]
 ```
 
-Kommt ein Besucher vorn dazu, oder stehen sie in einer anderen Reihenfolge, spielen die Klänge ebenfalls weiter. Das `audio` darf dabei in einem Operator stehen, den der Körper aufruft, und auch zweimal in einem Element:
+Kommt ein Besucher vorn dazu, oder stehen sie in einer anderen Reihenfolge, spielen die Klänge ebenfalls weiter. Das `audio` darf dabei in einem Operator stehen, den der Körper aufruft, zweimal in einem Element und in einem `for-each`, den ein `fn` enthält:
 
 ```pycon
 >>> foyer = '''(Sound summen :file "summen.wav")
@@ -78,6 +78,7 @@ Kommt ein Besucher vorn dazu, oder stehen sie in einer anderen Reihenfolge, spie
 ... (let [n (+ (prev n -1) 1)
 ...       t (+ (prev t (seconds 0.0)) tick-dt)
 ...       f (fn [k] (audio summen (+ t (seconds k))))
+...       g (fn [k] (fold (silence) (for-each [c [1.0 1.5]] (f (* k c))) (fn [a b] (+ a b))))
 ...       besucher (if (< n 3) [1 2] [3 2 1])]
 ...   (output boxen (fold (silence)
 ...                   (for-each [b besucher :key b] KLANG)
@@ -86,5 +87,7 @@ Kommt ein Besucher vorn dazu, oder stehen sie in einer anderen Reihenfolge, spie
 >>> voices_played(foyer.replace('KLANG', '(klang b t)'), 'boxen', 5)[2:]
 [['summen spielt', 'summen spielt'], ['summen wartet', 'summen spielt', 'summen spielt'], ['summen spielt', 'summen spielt', 'summen spielt']]
 >>> voices_played(foyer.replace('KLANG', '(+ (f (float b)) (f (+ 5.0 (float b))))'), 'boxen', 5)[3]
+['summen wartet', 'summen wartet', 'summen spielt', 'summen spielt', 'summen spielt', 'summen spielt']
+>>> voices_played(foyer.replace('KLANG', '(g (float b))'), 'boxen', 5)[3]
 ['summen wartet', 'summen wartet', 'summen spielt', 'summen spielt', 'summen spielt', 'summen spielt']
 ```
