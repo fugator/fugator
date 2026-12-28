@@ -93,29 +93,30 @@ pub(crate) fn stays(
         }
         holds = stand(&stays);
     }
-    let in_elements = scoped.roles.iter().map(|role| match role {
-        Role::ForEach { body, .. } => body.iter().any(|&node| is_in(scoped, &holds, node)),
-        _ => false,
-    });
     let nodes = scoped.roles.iter().enumerate();
     let keys = nodes.map(|(node, role)| match role {
         Role::ForEach { key: Some(key), .. } => reads_only_this(scoped, &stays, node, *key),
         Role::ForEach { key: None, .. } => true,
         _ => false,
     });
-    let in_an_element = |what: &dyn Fn(&Role) -> bool| -> Vec<bool> {
-        let holds = with_the_calls(scoped, scoped.roles.iter().map(what).collect());
-        let nodes = scoped.roles.iter().enumerate();
-        nodes
-            .map(|(node, role)| matches!(role, Role::ForEach { .. }) && is_in(scoped, &holds, node))
-            .collect()
-    };
+    let acts = with_the_calls(
+        scoped,
+        scoped
+            .roles
+            .iter()
+            .map(|role| has_more_than_a_value(scoped, role))
+            .collect(),
+    );
+    let nodes = scoped.roles.iter().enumerate();
+    let acts = nodes
+        .map(|(node, role)| matches!(role, Role::ForEach { .. }) && is_in(scoped, &acts, node));
     let is_an_effect =
         |role: &Role| matches!(role, Role::Send { .. } | Role::Save { .. } | Role::Act);
+    let effects = with_the_calls(scoped, scoped.roles.iter().map(is_an_effect).collect());
     Stays {
-        acts: in_an_element(&|role| has_more_than_a_value(scoped, role)),
-        sends: in_an_element(&is_an_effect),
-        in_elements: in_elements.collect(),
+        acts: acts.collect(),
+        sends: in_an_element(scoped, &effects),
+        in_elements: in_an_element(scoped, &holds),
         keys: keys.collect(),
         of: stays,
     }
@@ -174,6 +175,15 @@ fn has_more_than_a_value(scoped: &Scoped, role: &Role) -> bool {
 /// Whether this node is one of them, or one that lies in it.
 fn is_in(scoped: &Scoped, holds: &[bool], node: usize) -> bool {
     holds[node..scoped.ends[node]].contains(&true)
+}
+
+/// For each `for-each` whether its body has one of them.
+fn in_an_element(scoped: &Scoped, holds: &[bool]) -> Vec<bool> {
+    let of = |role: &Role| match role {
+        Role::ForEach { body, .. } => body.iter().any(|&node| is_in(scoped, holds, node)),
+        _ => false,
+    };
+    scoped.roles.iter().map(of).collect()
 }
 
 fn of_a_role(scoped: &Scoped, role: &Role) -> Stay {

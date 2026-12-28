@@ -497,6 +497,8 @@ struct Checker<'t, 'a> {
     loops_there: Option<Loops>,
     /// What each `for-each` gives that counts as a list only because nobody knows what it goes over (TYPE-35).
     lists_by_default: Vec<Type>,
+    /// Whether the program has something on the GPU: else it makes no difference where a loop computes.
+    has_a_gpu: bool,
     /// The [`Scoped::unsure_loops`] in whose body a name has met a use before it was known that this computes on the GPU.
     unknown_loops: BTreeSet<usize>,
     /// The nodes of the one declaration that is typed beside the definitions alone ([`sources`]).
@@ -634,6 +636,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             felt: BTreeMap::new(),
             loops_there: None,
             lists_by_default: Vec::new(),
+            has_a_gpu: raster::computes_on_the_gpu(scoped),
             unknown_loops: BTreeSet::new(),
             alone: None,
             kinds: Vec::new(),
@@ -2060,8 +2063,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             before: FoundIn::new(),
         };
         let is_there = |&(_, node): &(Type, usize)| {
-            let scoped = self.scoped;
-            scoped.may_be_in_a_gpu_body(node) || scoped.unsure_loops_around(node).next().is_some()
+            self.scoped.may_be_in_a_gpu_body(node)
+                || self.has_a_gpu && self.scoped.unsure_loops_around(node).next().is_some()
         };
         let may_be_either = uses.iter().any(is_there) && self.types.has_open(own);
         let meet_at_once = meeting.is_one_of_many && !may_be_either;
@@ -2168,8 +2171,9 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// Whether the node stands in a body that computes on the GPU, or may, as far as that is known by now.
     fn may_be_in_a_gpu_body(&mut self, node: usize) -> bool {
         let scoped = self.scoped;
-        if scoped.may_be_in_a_gpu_body(node) {
-            return true;
+        let is_shown = scoped.may_be_in_a_gpu_body(node);
+        if is_shown || !self.has_a_gpu {
+            return is_shown;
         }
         for pool in scoped.unsure_loops_around(node) {
             if self.is_known_to_loop_there(pool) {
@@ -2221,6 +2225,9 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// with what is known now ([`Checker::other_look`]).
     fn look_for_missed_loops(&mut self) {
         let scoped = self.scoped;
+        if !self.has_a_gpu {
+            return;
+        }
         let unknown = std::mem::take(&mut self.unknown_loops);
         if let Some(known) = &self.loops_there {
             // Now that more is known, there may be still more.
