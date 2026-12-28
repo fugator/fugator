@@ -319,6 +319,25 @@ Lässt ein Loch offen, welche Instanz ein Aufruf auf der CPU nimmt ([[HOLE-03]])
   (generate (rel 1.0) (fn [p] (let [s (nimm (Bild :t r :n p.uv.x))] (+ k s.n)))))
 ```
 
+Hält eine Funktion sich selbst, folgt der Prüfer jeder genau so, wie sie steht. Hier gibt `um` der Funktion darunter eine andere, als es bekommt, und das `if` rechnet darum nie auf der GPU:
+
+```fuga clean value=2x1[1.0;1.0] size=2x1
+(let [um   (fn [f] (fn [q] (f (fn [p] 1.0))))
+      ruf  (fn [h] (h (fn [p] (if (= "a" "b") 1.0 2.0))))
+      zwei (fn [d] (ruf (um (um d))))]
+  (zwei (fn [q] (generate (rel 1.0) q))))
+```
+
+Das kommt immer zu einem Ende, wo die Typen passen und kein Name im Kreis steht. Sonst kann ein `fn` sich selbst ohne Ende bekommen, und der Prüfer hört auf, sobald eine Funktion sich selbst hält:
+
+```fuga finding=E-TYP-09@1
+(let [x (fn [y] (y (fn [z] (y z))))] (x x))
+```
+
+```fuga finding=E-KAUSAL-01@1,E-REIN-01@1
+(let [x (fn [y] (prev y (x x)))] x)
+```
+
 Einen Record ohne `(derive Lerp …)` mischt niemand Feld für Feld ([[IFACE-28]]); hier fehlt nur die Instanz:
 
 ```fuga finding=E-TYP-12@4 size=2x1
@@ -531,6 +550,13 @@ def unwound(functions, worth):
                                    [(place, frozenset(), line) for place, there, line in (function, *within)]))
 
 
+def holds_itself(functions, facts):
+    """Does one of them hold itself, in a program whose types do not fit or with a name in a circle (CYCLE-01)? Only there a
+    fn can come to itself for ever; elsewhere what holds itself comes to an end."""
+    again = any(f[0] == function[0] for function in functions for f in functions_within(function[1]))
+    return again and bool(typing(facts).found or circles(facts))
+
+
 def ways_led(use, worth, facts, texels=None):
     """The defops and the methods the name at this use leads to in one call of the operator it stands in, on all its ways there."""
     return [form for way in ways_of(use, facts, texels, worth) for form in way] if sure(use, facts) else []
@@ -552,7 +578,8 @@ def bodies_of(function, facts, call=None, worth=None):
         given = {b.name: e for b in params for k, e in enumerate(call.items[1:]) if k == b.index}
     come = {b: functions_from(defaults[b.name].path, types_in(there), facts) if b.name in defaults else functions_from(given[b.name].path, worth, facts)
             for b in params if b.name in defaults or b.name in given and worth is not None}
-    come = {id(b): unwound(functions, worth or ()) if place in forms_in_circle(facts) else functions for b, functions in come.items() if functions}
+    come = {id(b): unwound(functions, worth or ()) if place in forms_in_circle(facts) or holds_itself(functions, facts) else functions
+            for b, functions in come.items() if functions}
     known = frozenset({**dict(there), **come}.items())
     return [(e.path, known) for e in reversed(form.items[begins:])] + [(e.path, types_in(there)) for e in defaults.values()]
 
