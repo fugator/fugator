@@ -440,8 +440,8 @@ impl<'x, 'a> Small<'x, 'a> {
         self.look(body, None)
     }
 
-    /// The same, where it is the body of this function, or what this form computes. What ends the walk is the first such thing in each
-    /// function that it is in.
+    /// The same, where it is the body of this function, or what this form computes. What ends the walk is the first such
+    /// thing in each function that it is in.
     fn look(&self, body: &[usize], function: Option<usize>) -> Result<bool, &'static str> {
         let mut within = Within::new(function);
         let found = self.look_through(body, &mut within);
