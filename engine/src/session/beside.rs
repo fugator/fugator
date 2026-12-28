@@ -77,6 +77,15 @@ impl<'s, 'e, F: Send, T: Send + 's> Beside<'s, 'e, F, T> {
     }
 }
 
+impl<F, T> Drop for Beside<'_, '_, F, T> {
+    /// Waits for what nobody has asked for any more, whose fault would else end the thread that made it.
+    fn drop(&mut self) {
+        if let Some(Goes::There(thread)) = self.goes.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 #[test]
 fn it_is_done_beside_and_a_fault_ends_nothing() {
     let does = Mutex::new(0);
@@ -94,5 +103,7 @@ fn it_is_done_beside_and_a_fault_ends_nothing() {
             assert_eq!(beside.done(true), Some(expected));
         }
         assert_eq!(beside.here(next), 4);
+        // Nor does one at the end, of which nobody hears.
+        beside.begins(|_| panic!("another one"));
     });
 }

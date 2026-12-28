@@ -179,3 +179,69 @@ impl Session {
         Ok(Some(session))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::ahead;
+    use crate::compute::Ahead;
+    use crate::island::Clock;
+    use crate::kernel::By;
+    use crate::session::{self, Session};
+    use crate::{Given, Program, Recording, Version, of_versions};
+
+    /// SWAP-03, SWAP-13: what is gathered before a swap makes no difference to what comes over in it. The islands here have
+    /// operators and sequences in common, each with a state of its own.
+    #[test]
+    fn what_is_known_ahead_changes_nothing() {
+        let adds = "(defop adds [(n Int)] -> Int (let [m (+ (prev m 0) n)] m))\n";
+        let island = |name: &str, n: usize| {
+            format!(
+                "(defisland {name} :tick 60 :out [(o Int :init 0) (q Int :init 0)]\n\
+                 \u{20} (let [a (adds {n}) b (for-each [x [1 2] :key x] (+ (adds x) a)) c (adds 2)]\n\
+                 \u{20}   (send (fold a b (fn [y z] (+ y z))) -> o)\n\
+                 \u{20}   (sequence (send c -> q) (wait 0.4) (let [d (adds 5)] (send d -> q)))))\n"
+            )
+        };
+        let main = "(let [c (adds 7) d (if (< c 200) (let [e (+ (prev e 0) 1)] e) 5)]\n\
+                    \u{20} [c d (port a o) (port a q) (port b o) (port b q)])";
+        let [a, b] = ["a", "b"].map(|name| [1, 3].map(|n| island(name, n)));
+        let first = format!("{adds}{}{}{main}", a[0], b[1]);
+        let others = [
+            format!("{adds}{}{}{main}", a[1], b[0]),
+            format!("{adds}{}{}{}", b[1], a[0], main.replace('7', "9")),
+            format!("{}{}{}{main}", adds.replace("m 0", "m 1"), b[1], a[1]),
+        ];
+        let computed = |session: &mut Session, version: &Version<'_>, ticks: u64| {
+            let mut given = session::Given::default();
+            while let Some(now) = session.next_before(Clock::DISPLAY.begins(ticks)) {
+                let computed = session.compute(version, now, &mut given, By::of(None));
+                assert!(computed.is_ok());
+            }
+            given.ticks
+        };
+        for [from, to] in others.iter().flat_map(|of| [[&first, of], [of, &first]]) {
+            let texts = [&**from, &**to];
+            let given = Given::new(Program::new(texts[0]));
+            let outcome = of_versions(
+                &texts,
+                &[],
+                given,
+                &Recording::ticks(1),
+                |versions, _, _| {
+                    let versions = [&versions[0], &versions[1]];
+                    let mut session = Session::begin(versions[0], 0, 0, true)?;
+                    let before = computed(&mut session, versions[0], 20);
+                    assert_eq!(before.len(), 20);
+                    let [known, alone] = [ahead(versions), Ahead::default()].map(|mut ahead| {
+                        let after = session.swapped(versions, true, &mut ahead).unwrap();
+                        computed(&mut after.unwrap(), versions[1], 40)
+                    });
+                    assert_eq!(known.len(), 20);
+                    assert_eq!(known, alone, "{from}\n{to}");
+                    Ok(())
+                },
+            );
+            assert!(outcome.is_ok(), "{outcome:?}");
+        }
+    }
+}

@@ -9,7 +9,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use fugator::command::{CONFIRM, Changed, LOSS, Performance, Told, in_short, perform};
+use fugator::command::{CONFIRM, Changed, END, ENDED, LOSS, Performance, Told, in_short, perform};
 use fugator::files::{NOTHING_IN_IT, Record, Watched, as_recorded, files_of};
 use fugator::play::{Change, Host, Incoming, New, VERSIONS, play, swap_line};
 use fugator::project::{File, Project};
@@ -23,6 +23,9 @@ enum Came {
     Wrong,
     Kept(String),
 }
+
+/// For a test that waits for something: it does not come for ever.
+const LONG: usize = 60 * 60;
 
 /// How many ticks of `show` a run still has behind its last version where they go on beside it.
 const BEHIND: u64 = 8;
@@ -274,7 +277,14 @@ fn the_ticks_go_on_beside_a_version() {
             let mut later = vec![(*first, to.as_str(), true)];
             match second {
                 Came::Swapped(second) => later.push((*second, *from, true)),
-                Came::Kept(_) => {}
+                Came::Kept(why) => {
+                    // The block stops for that, too.
+                    let whole = block(from, &[later[0], (first + 1, from, true)]);
+                    let outcome = run(&Program::new(&whole), &Recording::ticks(ticks));
+                    let is_so =
+                        |of: &Outcome| matches!(of, Outcome::Stop { reason, .. } if reason == why);
+                    assert!(is_so(&outcome), "{whole}: {why}");
+                }
                 other => panic!("{from}: {other:?}"),
             }
             let whole = block(from, &later);
@@ -537,23 +547,27 @@ fn project(text: &str) -> Project {
 /// change is sent, or where there is none a word that confirms a loss then. Gives everything but the ticks
 /// and that the show begins, and after which tick it was told.
 fn performed(text: &str, first: Vec<Changed>, then: Vec<Option<Changed>>) -> Vec<(usize, Told)> {
-    let (_keep, lines) = channel();
-    performed_with(text, &lines, first, then)
+    performed_with(text, &[], first, then)
 }
 
 /// The same with these lines.
 fn performed_with(
     text: &str,
-    lines: &Receiver<Result<String, String>>,
+    all: &[&str],
     first: Vec<Changed>,
     then: Vec<Option<Changed>>,
 ) -> Vec<(usize, Told)> {
+    let (says, lines) = channel();
+    all.iter()
+        .for_each(|line| says.send(Ok(line.to_string())).unwrap());
     let (send, changes) = channel();
+    // While a version is read, the ticks do not count: how many come, that depends on the computer.
+    let (mut is_read, mut counts) = (!first.is_empty(), 0);
     first.into_iter().for_each(|of| send.send(of).unwrap());
     let performance = Performance {
         size: fugator::Size::Unknown,
-        ticks: Some(20),
-        lines,
+        ticks: Some(LONG),
+        lines: &lines,
         writes: false,
         confirm: false,
         changes: Some(&changes),
@@ -565,13 +579,23 @@ fn performed_with(
             Told::Tick { number, .. } => {
                 ticks += 1;
                 assert_eq!(number, ticks);
+                counts += usize::from(!is_read);
+                if counts == 20 {
+                    // Where nobody hears it any more, the last one has been.
+                    let _ = says.send(Ok(END.to_string()));
+                }
             }
             Told::Findings(_) | Told::Begins => {}
             _ => {
+                is_read &= !matches!(
+                    of,
+                    Told::Swapped { .. } | Told::Kept { .. } | Told::Refused { .. }
+                );
                 told.push((ticks, of));
                 if let Some(next) = then.next() {
                     let now = || Changed::Confirm(Instant::now());
                     send.send(next.unwrap_or_else(now)).unwrap();
+                    is_read = true;
                 }
             }
         }
@@ -579,7 +603,7 @@ fn performed_with(
     };
     let show = project(text);
     perform(&show, &performance, None, in_short, None, &mut hear).unwrap();
-    assert_eq!(ticks, 20);
+    assert_eq!(counts, 20);
     told
 }
 
@@ -619,6 +643,34 @@ fn a_performance_tells_of_a_version() {
     assert!(kept.starts_with("{\"kept\": \"it has an error\", \"findings\": [{"));
 }
 
+/// Of a version for which no tick is left somebody is told all the same.
+#[test]
+fn a_version_that_comes_too_late_is_told_of() {
+    let (_keep, lines) = channel();
+    let (send, changes) = channel();
+    let performance = Performance {
+        size: fugator::Size::Unknown,
+        ticks: Some(3),
+        lines: &lines,
+        writes: false,
+        confirm: false,
+        changes: Some(&changes),
+    };
+    let mut told = Vec::new();
+    let mut hear = |of: Told| {
+        if matches!(of, Told::Tick { number: 3, .. }) {
+            send.send(version(DOUBLED, false)).unwrap();
+        }
+        told.push(of);
+        Ok(())
+    };
+    let show = project(COUNTS);
+    perform(&show, &performance, None, in_short, None, &mut hear).unwrap();
+    let is_kept = |of: &Told| matches!(of, Told::Kept { reason, .. } if reason.says == ENDED);
+    assert!(told.last().is_some_and(is_kept), "{told:?}");
+    assert!(!told[..told.len() - 1].iter().any(is_kept), "{told:?}");
+}
+
 /// SWAP-42: where the engine does not follow a hint yet, the version before plays on, and the line of that hint is told.
 #[test]
 fn a_version_stays_out_at_the_line_of_its_hint() {
@@ -651,11 +703,8 @@ fn a_version_may_be_the_first_to_read_the_wall_clock() {
         assert!(ticks(&is_set) <= ticks(&is_swapped), "{told:?}");
     }
     // Who moves such a Control has not set the clock.
-    let (send, lines) = channel();
-    send.send(Ok("wall-clock 0.7".to_string())).unwrap();
-    drop(send);
     let first = vec![version(clock, true)];
-    let told = performed_with(own, &lines, first, Vec::new());
+    let told = performed_with(own, &["wall-clock 0.7"], first, Vec::new());
     assert!(told.iter().any(|(_, of)| is_set(of)), "{told:?}");
     // A name that only begins like it is no clock, and neither is a comment.
     let other = "(let [n (+ (prev n 0) 1) wall-left 1] (+ n wall-left)) ; no wall-clock";

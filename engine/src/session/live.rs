@@ -93,7 +93,7 @@ const SLOWEST: Clock = Clock::raster(1);
 
 /// A version that has passed the checker and waits for the next tick of `main` after its files have been read.
 struct Waiting<'v> {
-    version: Version<'v>,
+    version: Box<Version<'v>>,
     findings: Vec<Finding>,
     confirm: bool,
     /// What the swap to it finds in the texts.
@@ -299,15 +299,15 @@ pub(crate) fn play<'v>(
     let loads = Mutex::new(loads);
     thread::scope(|scope| {
         let loads = Beside::new(scope, &loads);
-        plays((version, findings), by, host, loads, takes)
+        plays((Box::new(version), findings), by, host, loads, takes)
     })
 }
 
 fn plays<'s, 'v: 's, 'l: 's>(
-    (mut version, findings): (Version<'v>, &mut Vec<Finding>),
+    (mut version, findings): (Box<Version<'v>>, &mut Vec<Finding>),
     mut by: By<'_>,
     host: &mut dyn Host,
-    mut loads: Beside<'s, '_, Loads<'l, 'v>, Result<Waiting<'v>, NotLoaded>>,
+    mut loads: Beside<'s, '_, Loads<'l, 'v>, Result<Box<Waiting<'v>>, NotLoaded>>,
     takes: Takes<'_>,
 ) -> Result<(), Stopped> {
     let at_once = |text: String| loads.here(|loads| loads(text, None));
@@ -346,7 +346,7 @@ fn plays<'s, 'v: 's, 'l: 's>(
                 host.keeps(again.files);
             }
             if let Some((before, refused)) = again.stays {
-                stays = Some((std::mem::replace(&mut version, before), refused));
+                stays = Some((std::mem::replace(&mut version, Box::new(before)), refused));
             }
             (found, ahead) = (again.found, Some(again.ahead));
             again.session
@@ -391,8 +391,8 @@ fn plays<'s, 'v: 's, 'l: 's>(
     if let Some(ahead) = ahead {
         ahead.tell(host);
     }
-    let mut version = Arc::new(version);
-    let mut waiting: Option<Waiting<'v>> = None;
+    let mut version: Arc<Version<'v>> = Arc::from(version);
+    let mut waiting: Option<Box<Waiting<'v>>> = None;
     // The version before, once another one has taken its place: to give back what it takes up is no work for a tick.
     let mut gone = None;
     // The show time goes on where it stood, and the host counts from the begin of the run.
@@ -452,7 +452,7 @@ fn plays<'s, 'v: 's, 'l: 's>(
             // (DEVICE-54).
             let is_read_anew = |name: &str| new.sources.iter().any(|source| source.name == name);
             let is_opened_anew = |name: &str| {
-                let [old, now] = [&version, &new.version].map(|version| {
+                let [old, now] = [&*version, &*new.version].map(|version| {
                     let mut all = version.peripherals().into_iter();
                     all.find(|of| of.name == name)
                 });
@@ -501,7 +501,7 @@ fn plays<'s, 'v: 's, 'l: 's>(
                     tells_of_stored(found, host);
                     tell(host, &come, judged);
                     (session, given) = (after, Some(computed));
-                    let before = std::mem::replace(&mut version, Arc::new(new.version));
+                    let before = std::mem::replace(&mut version, Arc::from(new.version));
                     gone = Some((before, new.ahead));
                     leaves.is_of(version.text);
                 }
@@ -565,14 +565,14 @@ fn plays<'s, 'v: 's, 'l: 's>(
                     });
                 }
                 let (next, findings) = next?;
-                Ok(Waiting {
+                Ok(Box::new(Waiting {
                     sources: next.sources(Some(&before)),
                     ahead: swap::ahead([&before, &next]),
-                    version: next,
+                    version: Box::new(next),
                     findings,
                     confirm: new.confirm,
                     loaded: None,
-                })
+                }))
             });
         }
         match loads.done(!host.goes_on_beside()) {

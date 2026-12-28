@@ -17,6 +17,15 @@ struct Packet {
     levels: Vec<u8>,
 }
 
+/// Says so once it goes, also by a panic.
+struct Ends<'e>(&'e AtomicBool);
+
+impl Drop for Ends<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 /// The packets of sACN that come in while this runs.
 fn lit(runs: impl FnOnce()) -> Vec<Packet> {
     let receiver = port_for_light(5568);
@@ -41,8 +50,10 @@ fn lit(runs: impl FnOnce()) -> Vec<Packet> {
                 }
             }
         });
+        // A test that fails in there ends, too.
+        let ends = Ends(&is_over);
         runs();
-        is_over.store(true, Ordering::Relaxed);
+        drop(ends);
         packets.join().unwrap()
     })
 }
@@ -82,30 +93,40 @@ fn stand(channels: std::ops::Range<usize>, given: &[&str]) -> Vec<Vec<u8>> {
     stood.collect()
 }
 
-/// Lets a program perform for so many ticks, with each of these versions once so many ticks are told.
+/// Lets a program perform for so many ticks, with each of these versions once so many ticks are told. Those that come while
+/// one is read are none of them.
 fn swapped(first: &str, ticks: usize, versions: &[(usize, String)], mut hears: impl FnMut(&Told)) {
-    let (_send, lines) = channel();
+    let (send, lines) = channel();
     let (change, changing) = channel();
     let performance = Performance {
         size: Size::Unknown,
-        ticks: Some(ticks),
+        ticks: Some(ticks + LONG),
         lines: &lines,
         writes: false,
         confirm: false,
         changes: Some(&changing),
     };
-    let mut swaps = 0;
+    let (mut swaps, mut sent, mut told) = (0, 0, 0);
     let mut hear = |of: Told| {
         hears(&of);
-        swaps += usize::from(matches!(of, Told::Swapped { .. }));
-        if let Told::Tick { number, .. } = of {
-            for (_, text) in versions.iter().filter(|(after, _)| *after == number) {
-                let version = Changed::Version {
-                    project: Ok(project(text)),
-                    confirm: false,
-                };
-                change.send(version).unwrap();
+        match of {
+            Told::Swapped { .. } => swaps += 1,
+            Told::Kept { .. } => panic!("{of:?}"),
+            Told::Tick { .. } if swaps == sent => {
+                told += 1;
+                if let Some((_, text)) = versions.iter().find(|(after, _)| *after == told) {
+                    let version = Changed::Version {
+                        project: Ok(project(text)),
+                        confirm: false,
+                    };
+                    change.send(version).unwrap();
+                    sent += 1;
+                }
+                if told == ticks {
+                    send.send(Ok(END.to_string())).unwrap();
+                }
             }
+            _ => {}
         }
         Ok(())
     };

@@ -548,6 +548,12 @@ pub fn perform_and_look(
         failed: None,
     };
     let outcome = play::play(&program, device, &mut stage);
+    if stage.coming.take().is_some() {
+        let _ = stage.tell(Told::Kept {
+            reason: ENDED.into(),
+            findings: Vec::new(),
+        });
+    }
     let told = stage.disk.ends();
     stage.tell_all(told);
     if let Some(problem) = stage.failed {
@@ -585,6 +591,9 @@ pub const CONFIRM: &str = ";; confirm";
 
 /// The line that ends a performance, as the last of its ticks does: what a device waits for is said.
 pub const END: &str = ";; end";
+
+/// Why a version is not taken that was on its way when the program ended.
+pub const ENDED: &str = "the program has ended before it could take its place";
 
 /// Why a version is not taken that would lose something.
 pub const LOSS: &str = "something that the program holds would get lost";

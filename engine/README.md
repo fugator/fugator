@@ -1421,7 +1421,7 @@ lost GPU is opened again (GPU-87), where the engine stops now in every mode.
 
 #### Changing it while it plays
 
-Save one of its files, and the program goes on as the new version from the next tick of `main` on: with
+Save one of its files, and the program goes on as the new version once that has been read, from a tick of `main` on: with
 its state, as a swap keeps it (chapter `69-swap`), and with each Control where it was moved to (SRC-16) and
 what `show` sent of it last (SRC-24). A file that comes into a folder that was named, or leaves it, counts as
 well. This is the swap that a block with a line `;; === swap k` rehearses, and `run` gives such a block the
@@ -1445,6 +1445,8 @@ the reason, and the next time a file is saved is the next try:
   many messages.
 - It brings a `Stored` that finds something that it cannot take, of this run or of one before ("What it keeps from one run to the
   next").
+- The program ends while it is read. Or the engine itself fails at it, which is a fault of the engine; what it says of
+  that goes to standard error.
 
 A thread of its own reads and checks a version while the old one plays on, looks for its files, and gets ready what
 the swap has to know of the two texts. One of 965 lines (52 KB) takes its place about 70 ms after that began; what is

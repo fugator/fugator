@@ -398,8 +398,8 @@ pub trait Host {
     }
 
     /// Whether the ticks go on while another version is read and checked, so that it takes the place of the one that plays a
-    /// little later and none of them is late. If not, they wait for it, and the tick from which on it plays depends on no
-    /// computer.
+    /// little later and none of them is late for that. If not, they wait for it, and the tick from which on it plays depends
+    /// on no computer.
     fn goes_on_beside(&self) -> bool {
         false
     }
