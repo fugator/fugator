@@ -11,18 +11,13 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::check::NON_FINITE;
 use crate::device::{self, Shows};
 use crate::dmx::Levels;
 use crate::fallback::{self, Of, Shown, Step};
 use crate::port::{Entry, Outside, Post};
 use crate::read::Tree;
 use crate::session::Version;
-use crate::{Value, compute, finite};
-
-/// A chain of a lamp that begins with something else than `:hold`, before which the engine does not hold yet as FALLBACK-14
-/// says.
-const FALLS_AT_ONCE: &str = "a lamp that does not hold first";
+use crate::{Value, compute};
 
 /// The lamps, each by its name.
 #[derive(Clone, Debug, Default)]
@@ -44,6 +39,9 @@ pub struct Falls {
     pub given: u64,
     /// The levels of one lamp at each step; none where it stays at what came last. No step where it always does.
     chain: Arc<[Step<Option<OfALamp>>]>,
+    /// The levels of one lamp at the last step that is written, also where one before it has no end; none where that is what
+    /// came last.
+    last: Option<OfALamp>,
 }
 
 impl Falls {
@@ -51,7 +49,18 @@ impl Falls {
     /// FALLBACK-05): they jump from one step to the next (FALLBACK-07).
     pub fn stand(&self, since: Duration, levels: &mut Levels) {
         let (step, _) = fallback::now(&self.chain, since, |_| true);
-        let of_a_lamp = step.and_then(|step| self.chain[step].shows.as_ref());
+        self.shine(
+            step.and_then(|step| self.chain[step].shows.as_ref()),
+            levels,
+        );
+    }
+
+    /// Lets them stand as they are to once nobody sends to them any more (FALLBACK-19).
+    pub(crate) fn end(&self, levels: &mut Levels) {
+        self.shine(self.last.as_ref(), levels);
+    }
+
+    fn shine(&self, of_a_lamp: Option<&OfALamp>, levels: &mut Levels) {
         // With `:count` it is what each of them shows (FALLBACK-11).
         let given = of_a_lamp.into_iter().flat_map(|of| of.iter().cycle());
         for (level, given) in levels[self.channels.clone()].iter_mut().zip(given) {
@@ -138,22 +147,25 @@ impl Lights {
             // A chain with a hole says nothing yet, so the lamp stays (DEVICE-63).
             let chain = |written| fallback::chain(&version.tree, written, Of::Lamp);
             let chain = sink.fallback.and_then(chain).unwrap_or_default();
-            if let Some(written) = sink.fallback
-                && matches!(chain.first(), Some(first) if first.shows != Shown::Last)
-            {
-                version.scoped.stops_at(written, FALLS_AT_ONCE);
-                return Err(FALLS_AT_ONCE);
-            }
-            let mut steps = Vec::new();
-            for Step { shows, lasts } in chain {
+            let (mut steps, mut last) = (Vec::<Step<_>>::new(), None);
+            let count = chain.len();
+            for (k, Step { shows, lasts }) in chain.into_iter().enumerate() {
+                // What stands behind one without an end never shines (FALLBACK-03), but for the last one, once nobody sends any
+                // more (FALLBACK-19).
+                let is_reached = steps.last().is_none_or(|before| before.lasts.is_some());
+                let is_last = k + 1 == count;
+                if !is_reached && !is_last {
+                    continue;
+                }
                 let shows = match shows {
                     Shown::Value(x) => Some(shone(version, x)?),
                     Shown::Last | Shown::Still(_) | Shown::Black => None,
                 };
-                steps.push(Step { shows, lasts });
-                // What stands behind one without an end never shines (FALLBACK-03).
-                if lasts.is_none() {
-                    break;
+                if is_last {
+                    last.clone_from(&shows);
+                }
+                if is_reached {
+                    steps.push(Step { shows, lasts });
                 }
             }
             let outside = &version.scoped.outside;
@@ -164,6 +176,7 @@ impl Lights {
                 channels: channels(&version.tree, entry),
                 given: 0,
                 chain: steps.into(),
+                last,
             });
         }
         Ok(())
@@ -182,17 +195,16 @@ impl Lights {
     }
 }
 
-/// The levels of a lamp at `(value x)` (FALLBACK-11). That it is finite and does not fail the checker has seen (FALLBACK-15,
-/// FAIL-43).
+/// The levels of a lamp at `(value x)` (FALLBACK-11). That it does not fail the checker has seen (FAIL-43), and that it is
+/// finite, unless a hole stands in it (FALLBACK-15): then the channel stays at that (DEVICE-99).
 fn shone(version: &mut Version<'_>, x: usize) -> Result<OfALamp, &'static str> {
     let (tree, scoped) = (&version.tree, &version.scoped);
     let mut post = Post::new(tree, scoped, 0)?;
     let value = compute::alone(tree, scoped, &version.checked.typed, x, &mut post);
-    let shines = value.and_then(|value| match value {
-        Ok(value) if finite::is_finite(&value) => Ok(levels(&value)),
-        Ok(_) => Err(NON_FINITE),
+    let shines = value.map(|value| match value {
+        Ok(value) => levels(&value),
         // Then it hangs on a hole, and the lamp is dark (FALLBACK-16).
-        Err(_) => Ok(vec![Some(0)]),
+        Err(_) => vec![Some(0)],
     });
     shines.inspect_err(|reason| {
         version.scoped.stops_at(x, reason);

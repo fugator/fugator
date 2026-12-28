@@ -214,6 +214,53 @@ fn a_note_ends_where_a_value_is_missing() {
     assert!(values(&told).len() > 150);
 }
 
+/// FALLBACK-18: so it does where nobody can say whether it is the turn of what would end it, and not where something else
+/// lacks a value.
+#[test]
+fn a_note_ends_where_its_turn_is_not_known() {
+    let begins = "(send (NoteOn 60 0.5) -> synth)";
+    let (ends, lacks) = ("(send (NoteOff 60) -> synth)", "(raise \"kaputt\")");
+    let first = |value: &str| format!("(if (= n 1) {value} {lacks})");
+    let lasts = |show: &str| {
+        let text = format!(
+            "(MidiOut synth :device \"K3\")\n\
+             (defop beendet [] {ends})\n\
+             (let [n (+ (prev n 0) 1)] {show})\n0"
+        );
+        let room = Room::default();
+        room.performed(&text, |ticks, _| match ticks {
+            100 => Next::Ends,
+            _ => Next::Plays,
+        });
+        lasted(&room).unwrap()
+    };
+    let hangs = [
+        format!("(when (> {} 0.5) {begins})", first("1.0")),
+        format!("(if {} {begins} (beendet))", first("true")),
+        format!(
+            "(match {} ((None) {ends}) ((Some x) {begins}))",
+            first("(Some 1)")
+        ),
+        format!(
+            "(for-each [x {}] (send (NoteOn x 0.5) -> synth))",
+            first("[60]")
+        ),
+        format!("(sequence {begins} (wait-for {lacks}) {ends})"),
+    ];
+    let other = format!("(do (when (= n 1) {begins}) (when {lacks} (output main 1)))");
+    std::thread::scope(|scope| {
+        let hangs = hangs
+            .each_ref()
+            .map(|show| (show, scope.spawn(|| lasts(show))));
+        let other = scope.spawn(|| lasts(&other));
+        for (show, lasted) in hangs {
+            let lasted = lasted.join().unwrap();
+            assert!(is_a_second(lasted), "{show} {lasted:?}");
+        }
+        assert!(other.join().unwrap() > Duration::from_millis(1500));
+    });
+}
+
 /// FALLBACK-13: one that sends nothing, as there is nothing to play, holds its note.
 #[test]
 fn a_long_note_goes_on() {

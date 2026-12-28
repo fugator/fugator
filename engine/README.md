@@ -665,8 +665,7 @@ Some reasons have no line, although beyond the compared programs the engine meet
 verdict: `no line of a script`, where the model never comes to the script; `unicode`, where a newer Python
 than 3.11 runs the model, which needs no issue as long as `.github/workflows/engine.yml` judges with 3.11, and
 at a letter of the scripts of India and its neighbours in the pattern of a `format-time`, where the engine
-does not tell letters from marks (TIME-46, #745); `a lamp that does not hold first` (#957), where a program is to
-play, as the comparison does not see what goes out as light; and the limits of the engine, below. And `what goes out hangs
+does not tell letters from marks (TIME-46, #745); and the limits of the engine, below. And `what goes out hangs
 on something unfinished` is no part that is missing: outside of `develop` the engine has to say so ("In which mode").
 
 ### What nobody knows yet
@@ -1173,8 +1172,7 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
 - No sender brings a show to its end: of what a slow island has still to read, half of the room is for what
   comes from outside, and a message that does not fit in there is lost like one that no entry takes.
 - `DmxOut` sends its universe as sACN (ANSI E1.31), at most 44 times a second while something moves and once a
-  second at least; when the program ends or no longer has the device, it says that no more comes. Broken off
-  with Ctrl-C it cannot, and a receiver finds out after 2.5 seconds; so a show ends with the line `;; end`.
+  second at least; when the program ends or no longer has the device, it says that no more comes.
   Which universes it sends it does not announce (universe discovery). Without
   `:address` it goes to the multicast group of the universe, on the network that the system takes for that,
   with `:address "10.0.0.7"` to there alone.
@@ -1192,16 +1190,20 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   together with those before it.
 - A lamp with a `:fallback` goes from step to step by the clock of the computer, from when the program gave it something
   last (FALLBACK-04), so also while a tick takes long or the GPU does not answer, and also where another version brings
-  the chain only later. Light goes out then as before, and the devices of Art-Net are asked as before. When the program
-  ends, by itself or because the engine stops, `play` ends too, and sends nothing any more: a receiver of sACN hears
-  that, but one of Art-Net leaves every channel where it stood, also a fog machine at 255 (FALLBACK-19, #957). In the window the light
+  the chain only later. Light goes out then as before, and the devices of Art-Net are asked as before. A chain that does
+  not begin with `:hold` begins a quarter of a second after that, as a wall does (FALLBACK-14). In the window the light
   goes on after the end of a program, also on the page where one chooses the next, until the show of another one begins,
-  whose lamps are dark before it gives them something (DEVICE-88), or until the window is closed (`src/lighting.rs`). A
-  device that the next program, or the next version, does not have gets nothing more from then on.
-- The value behind `(value x)` is computed when a version comes, once, unless it stands behind a step without an end and
-  never shines. Where it hangs on a hole the lamp is dark in that step (FALLBACK-16). Before a chain that does not begin
-  with `:hold` the engine does not hold yet (FALLBACK-14), and it does not begin while a `_` stands in one (#957): there it
-  stops before the first tick, for `a lamp that does not hold first` or `holes`, and at a swap the version before plays on.
+  whose lamps are dark before it gives them something (DEVICE-88), or until the window is closed (`src/lighting.rs`).
+- When `play` ends or the window is closed, one more packet goes out to each universe: with the last step of the chain at
+  each lamp that has one, and what the program gave it last at each other one (FALLBACK-19). So a fog machine with
+  `:fallback [:hold 2.0 (value 0.0)]` goes out also over Art-Net, where nobody hears that no more comes. The same packet
+  goes out when a version or another show has no device any more for a universe (FALLBACK-20). It goes out also where the
+  engine is broken off, by Ctrl-C, by whoever ends the process or because it breaks down: for that a second process of the
+  same program stands beside it from the first light on, hears with each packet which one would be the last, and sends that
+  when it hears no more (`src/last.rs`). When the computer itself goes out, nobody sends anything.
+- The value behind `(value x)` is computed when a version comes, once, unless nobody ever sees it: one behind a step
+  without an end counts only as the last step of its chain. Where it hangs on a hole, also on a `_`, the lamp is dark in
+  that step (FALLBACK-16).
 - A device that cannot be opened, as another program has its port or the network is not there, is gone for the
   program: `ok?` is false (DEVICE-52). Once a second the engine tries again. A device that lacks its `:port` or
   its `:universe` is not opened (W-HINWEIS-23). A swap opens one again only where something else than its

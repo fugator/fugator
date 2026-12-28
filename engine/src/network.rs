@@ -6,6 +6,7 @@
 //! program goes on without it (DEVICE-60). Over a swap one stays open whose declaration opens the same
 //! (DEVICE-54).
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, ErrorKind};
@@ -17,6 +18,7 @@ use crate::command::{State, Told, in_part};
 use crate::dmx::{Levels, Protocol, Sender, Universe};
 use crate::inlet::Ears;
 use crate::keys::{Held, Stroke};
+use crate::last::Beside;
 use crate::leaf::text_of;
 use crate::light::Falls;
 use crate::message::written;
@@ -68,6 +70,8 @@ pub(crate) struct Network {
     untold: Vec<Told>,
     /// Whether a program performs, which hears that.
     performs: bool,
+    /// Who sends the last light where all of this is broken off: from the first light on, if there can be someone.
+    beside: OnceCell<Option<Beside>>,
 }
 
 /// The light, as the program gave it last.
@@ -93,6 +97,16 @@ impl Light {
         let mut levels = *self.levels.get(device)?;
         for (of, since) in self.falls.iter().filter(|(of, _)| of.device == device) {
             of.stand(now.saturating_sub(*since), &mut levels);
+        }
+        Some(levels)
+    }
+
+    /// Where they stand once nobody sends to them any more: a lamp with a chain at its last step, and one without at what
+    /// came last (FALLBACK-19).
+    fn last_levels(&self, device: &str) -> Option<Levels> {
+        let mut levels = *self.levels.get(device)?;
+        for (of, _) in self.falls.iter().filter(|(of, _)| of.device == device) {
+            of.end(&mut levels);
         }
         Some(levels)
     }
@@ -210,6 +224,7 @@ impl Default for Network {
             light: Light::default(),
             untold: Vec::new(),
             performs: false,
+            beside: OnceCell::new(),
         }
     }
 }
@@ -266,7 +281,20 @@ impl Network {
         // What became of the devices until now stands before that.
         let mut told: Vec<_> = std::mem::take(&mut self.untold);
         told.extend(closed);
-        before.retain(|open| devices.contains(&open.of));
+        let plans: Vec<Plan> = devices
+            .iter()
+            .filter_map(planned)
+            .filter_map(Result::ok)
+            .collect();
+        for mut open in before.extract_if(.., |open| !devices.contains(&open.of)) {
+            // Nobody else is there to put these lamps out (FALLBACK-20).
+            if !plans.iter().any(|plan| plan.lights_the_same(&open.plan)) {
+                open.lets_go(&self.light, self.begun.elapsed());
+            }
+            if let Some(Some(beside)) = self.beside.get_mut() {
+                beside.hears(&open.of.name, &Vec::new());
+            }
+        }
         self.missed.clear();
         for of in devices {
             if let Some(stays) = before.iter().position(|open| open.of == *of) {
@@ -492,6 +520,16 @@ impl Network {
                 continue;
             }
             let packet = universe.packet(&levels, now);
+            self.beside.get_or_init(Beside::begin);
+            if let Some(Some(beside)) = self.beside.get_mut()
+                && let Some(last) = self.light.last_levels(name)
+            {
+                let mut universe = universe.clone();
+                let packets = [vec![universe.packet(&last, now)], universe.ends()].concat();
+                let to = to.all().iter();
+                let packets = to.flat_map(|to| packets.iter().map(|of| (*to, of.clone())));
+                beside.hears(name, &packets.collect());
+            }
             let sent = to.all().to_vec().into_iter().map(|address| {
                 let result = sent(socket, address, &packet);
                 to.has_sent(*address.ip(), result, now)
@@ -619,6 +657,20 @@ impl Open {
         state.and_then(|state| self.tells(state))
     }
 
+    /// Lets its lamps stand as they are to once nobody sends to them any more, if it sends to some.
+    fn lets_go(&mut self, light: &Light, now: Duration) {
+        let last = light.last_levels(&self.of.name);
+        if let (Some(Link::Socket(socket)), Ok(Plan::Light(universe, to)), Some(levels)) =
+            (&self.link, &mut self.plan, last)
+        {
+            let packet = universe.packet(&levels, now);
+            for &address in to.all() {
+                // Nobody is left to hear that it did not get there.
+                let _ = sent(socket, address, &packet);
+            }
+        }
+    }
+
     fn is_open(&self) -> bool {
         matches!(
             self.link,
@@ -694,6 +746,16 @@ impl Open {
             port.closes();
         }
         self.again = now + AGAIN;
+    }
+}
+
+/// The lamps stand as they are to once `play` ends (FALLBACK-19).
+impl Drop for Network {
+    fn drop(&mut self) {
+        let now = self.begun.elapsed();
+        for open in &mut self.devices {
+            open.lets_go(&self.light, now);
+        }
     }
 }
 
@@ -836,6 +898,15 @@ impl Plan {
                 socket
             }
         }))
+    }
+
+    /// Whether light goes out as from the other one: to the same universe, and not only to somewhere else.
+    fn lights_the_same(&self, other: &Result<Plan, String>) -> bool {
+        let (Plan::Light(universe, to), Ok(Plan::Light(of, there))) = (self, other) else {
+            return false;
+        };
+        let is_elsewhere = matches!((to, there), (To::This(to), To::This(there)) if to != there);
+        universe.is_the_same(of) && !is_elsewhere
     }
 
     fn says(&self) -> String {
@@ -1008,13 +1079,11 @@ mod tests {
         device
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
-        let mut network = Network {
-            ports: Ports {
-                here: "127.0.0.1:0".parse().unwrap(),
-                there: device.local_addr().unwrap().port(),
-                only: Some([127, 0, 0, 1].into()),
-            },
-            ..Network::default()
+        let mut network = Network::default();
+        network.ports = Ports {
+            here: "127.0.0.1:0".parse().unwrap(),
+            there: device.local_addr().unwrap().port(),
+            only: Some([127, 0, 0, 1].into()),
         };
         let file = File {
             name: "a.fuga".to_string(),

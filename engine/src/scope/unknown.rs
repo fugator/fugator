@@ -173,8 +173,14 @@ impl Walk<'_, '_> {
     /// its lists and in calls of what nobody knows. A `_` that binds nothing stands only in a core form.
     pub(super) fn holes_in_declarations(&mut self) {
         let tree = self.tree;
+        let devices = self.out.outside.sources.devices.iter();
+        let values = devices.flat_map(|of| of.values_of_chains(tree));
+        let values: Vec<_> = values.map(|(_, at)| at..self.out.ends[at]).collect();
         for blank in self.out.blanks.clone() {
-            if self.in_a_declaration(blank) {
+            if values.iter().any(|value| value.contains(&blank)) {
+                self.out.stops_at(blank, part::HOLES);
+                self.out.leaves_a_lamp_open = true;
+            } else if self.in_a_declaration(blank) {
                 self.open_at(blank, part::HOLES);
             }
         }

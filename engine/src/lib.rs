@@ -60,6 +60,7 @@ pub mod json;
 pub mod kept;
 pub mod kernel;
 pub mod keys;
+mod last;
 mod late;
 pub mod leaf;
 pub mod lettering;
@@ -777,6 +778,9 @@ fn of_versions(
     let of_hints = hinted(readable, stages).map_err(|of| stop(of, Vec::new()))?;
     findings.extend(of_hints);
     let findings = passed(&versions, findings)?;
+    if let Some(of) = versions.iter().find(|of| of.scoped.leaves_a_lamp_open) {
+        return Err(stop(of.stopped(part::HOLES), findings));
+    }
     if let Some(of) = unread {
         return Err(stop(of, findings));
     }
@@ -867,7 +871,8 @@ fn errors_of(text: &str) -> Result<Option<HashSet<String>>, &'static str> {
         .into_iter()
         .filter(Finding::is_error);
     let errors = errors.map(|of| of.code).collect();
-    Ok(version.checked.open.is_none().then_some(errors))
+    let is_open = version.checked.open.is_some() || version.scoped.leaves_a_lamp_open;
+    Ok((!is_open).then_some(errors))
 }
 
 /// What the checker finds in a program of one version, without computing anything; none where the engine
@@ -983,7 +988,8 @@ fn renamed(versions: [&Version<'_>; 2]) -> Vec<Finding> {
 /// where the engine does not know what a hint names, as the swap itself stops there.
 fn hinted(versions: &[Version<'_>], stages: &[block::Stage]) -> Result<Vec<Finding>, Stopped> {
     let runs = |of: &Version<'_>| {
-        !of.checked.findings.iter().any(Finding::is_error) && of.checked.open.is_none()
+        let is_open = of.checked.open.is_some() || of.scoped.leaves_a_lamp_open;
+        !is_open && !of.checked.findings.iter().any(Finding::is_error)
     };
     if !versions.first().is_some_and(runs) {
         return Ok(Vec::new());
