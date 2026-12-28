@@ -476,7 +476,7 @@ pub fn play(
         let mut version = version.map_err(|of| crate::stop(of, Vec::new()))?;
         let mut findings = version.checked.findings.clone();
         if let Some(before) = before {
-            findings.extend(crate::renamed([before, &version]).map_err(nothing)?);
+            findings.extend(crate::renamed([before, &version]));
         }
         let mut findings = crate::passed(std::slice::from_ref(&version), findings)?;
         if let Some(before) = before {

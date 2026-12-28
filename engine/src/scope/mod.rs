@@ -136,7 +136,7 @@ pub(crate) use lettering::{Lettering, Sets};
 pub(crate) use names::circles;
 pub(crate) use purity::MANY_FINDINGS;
 pub(crate) use raster::{OUTPUT_SIZE, SIGNATURES as RASTER_SIGNATURES};
-pub(crate) use record::{Defined, Parts, Spelled, Spelling};
+pub(crate) use record::{Defined, Parts, Spelling};
 pub(crate) use sequence::{Limited, Sequences, Waiting, What};
 pub(crate) use small::Small;
 pub(crate) use source::declared_name;
@@ -1242,8 +1242,6 @@ struct Context {
     rests: bool,
     /// Whether one is around that may rest, or one in which state begins anew: a step, or a branch in one.
     is_in_a_branch: bool,
-    /// The same, but for the later cases of a `cond`, which are none (COND-03).
-    is_in_an_own_branch: bool,
 }
 
 enum Step {

@@ -21,7 +21,7 @@ use crate::island::Clock;
 use crate::late::Late;
 use crate::leaf::{self, Kind};
 use crate::medium::{Look, Medium};
-use crate::module::without_a_number;
+use crate::module::without_a_mark;
 use crate::part::FAULT;
 use crate::port::{Load, Post, TYPE_AT_A_PORT, to_input};
 use crate::read::{self, Tree, is_space};
@@ -970,7 +970,7 @@ impl Show {
         self.clock.clone_from(&before.clock);
         let (new, checked) = (&to.scoped, &to.checked);
         let old = &from.scoped.outside;
-        for (of, last) in device::stay([from.side(), to.side()])?
+        for (of, last) in device::stay([from.side(), to.side()])
             .into_iter()
             .enumerate()
         {
@@ -1038,7 +1038,7 @@ impl Show {
         fn as_written(_: usize, leaf: &str) -> Cow<'_, str> {
             match leaf::kind(leaf) {
                 Kind::String => leaf.into(),
-                _ => without_a_number(leaf),
+                _ => without_a_mark(leaf),
             }
         }
         let dropped = dropped.map(|node| Place {

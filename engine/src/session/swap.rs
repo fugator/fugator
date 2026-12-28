@@ -135,7 +135,9 @@ impl Session {
                     unreachable!("every version has main")
                 };
                 let node = from.scoped.outside.islands[index].node;
-                lost = lost.max(ended(sides[0], node, &before.cells));
+                if ended(sides[0], node, &before.cells) {
+                    lost = Firm::Yes;
+                }
                 continue;
             };
             // To the model an island that goes on over a restart has computed a tick.
@@ -173,7 +175,7 @@ impl Session {
             true => self.sounds.clone(),
             false => {
                 let devices = to.scoped.outside.sources.devices.iter();
-                let devices = devices.zip(device::stay(sides)?);
+                let devices = devices.zip(device::stay(sides));
                 let stay = devices.filter(|(of, last)| of.is_a_source() && last.is_some());
                 let stay: Vec<&str> = stay.map(|(of, _)| of.name.as_str()).collect();
                 self.sounds.of_another_version(&stay)

@@ -708,7 +708,6 @@ impl Checker<'_, '_> {
             staying: std::mem::take(&mut self.sequences.staying),
             open_blanks,
             with_values: std::mem::take(&mut self.sequences.with_values),
-            meant: self.meant.clone(),
             seen: None,
             hanging,
         }

@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use super::matching::MOST_LOOKED_AT;
 use super::types::{Name, Type, Types};
 use super::{Checker, Fault, LARGE_TYPES, Loops};
-use crate::module::without_a_number;
+use crate::module::without_a_mark;
 use crate::part::FAULT;
 use crate::port::Owner;
 use crate::read::Tree;
@@ -267,7 +267,7 @@ impl Checker<'_, '_> {
                 out.push(')');
                 return Some(());
             }
-            Name::Defined(of) => without_a_number(&self.scoped.types[of].names.name),
+            Name::Defined(of) => without_a_mark(&self.scoped.types[of].names.name),
             Name::Rigid(of) => self.scoped.variables[of].name.as_str().into(),
             name => name.word().into(),
         };
@@ -361,7 +361,7 @@ impl Checker<'_, '_> {
                 Some(parts)
             });
             let types: Vec<Declared> = payload.iter().chain(others).cloned().collect();
-            let name = without_a_number(&names[number]);
+            let name = without_a_mark(&names[number]);
             for row in self.uncovered(fitting.collect(), &types, &met, looked_at)? {
                 let (parts, others) = row.split_at(payload.len());
                 let mut words = vec![name.as_ref()];

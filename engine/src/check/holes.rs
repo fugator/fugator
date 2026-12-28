@@ -328,10 +328,7 @@ impl Checker<'_, '_> {
     /// the program right (TYPE-39).
     pub(super) fn floats_there(&mut self, types: Vec<Type>) {
         let mut large = self.literals.clone();
-        large.retain(|&(id, of)| {
-            let text = self.tree.leaf(id).expect("a literal is a leaf");
-            self.types.is_open(of) && text.parse::<i32>().is_err()
-        });
+        large.retain(|&(id, of)| self.types.is_open(of) && self.is_too_large(id));
         if large.is_empty() {
             return;
         }
@@ -342,6 +339,28 @@ impl Checker<'_, '_> {
         for (_, of) in large {
             self.types.unify(of, FLOAT);
         }
+    }
+
+    /// Whether this literal is too large for an `Int`.
+    pub(super) fn is_too_large(&self, literal: usize) -> bool {
+        let text = self.tree.leaf(literal).expect("a literal is a leaf");
+        text.parse::<i32>().is_err()
+    }
+
+    /// The numbers that are open now, each with the variable that it stands for.
+    pub(super) fn open_literals(&self) -> Vec<(usize, Type, u32)> {
+        let open = |&(id, of): &(usize, Type)| Some((id, of, self.types.root(of)?));
+        self.literals.iter().filter_map(open).collect()
+    }
+
+    /// Whether one of these, which were open before, is a `Float` by now because a check that waited says so, and not because
+    /// it was the same as one that is too large for an `Int` (TYPE-39). The model asks no such check after it has looked at
+    /// what a `prev` beside a hole writes into its cell, and leaves an `Int` of the number (#1097).
+    pub(super) fn a_check_made_a_float(&self, open: &[(usize, Type, u32)]) -> bool {
+        let large = open.iter().filter(|&&(id, ..)| self.is_too_large(id));
+        let large: HashSet<u32> = large.map(|&(.., root)| root).collect();
+        let mut others = open.iter().filter(|&(.., root)| !large.contains(root));
+        others.any(|&(_, of, _)| self.types.now(of) == FLOAT)
     }
 
     /// Of a value out of a GPU body a hole can leave open on which side it lies, though the type of its texel is known. What

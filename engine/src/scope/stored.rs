@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use super::defop::Reading;
 use super::events::Paths;
-use super::{Context, Declared, Role, Spelled, Walk};
+use super::{Context, Declared, Role, Spelling, Walk};
 use crate::calls::LARGE;
 use crate::effect::SIGNATURES;
 use crate::leaf::{self, Kind};
@@ -168,9 +168,9 @@ impl Walk<'_, '_> {
         let all = &self.out.outside.stored.all;
         let spelled = all.iter().map(|stored| {
             let (text, named) = (tree.text(stored.written), stored.of.named());
-            Arc::new(self.out.spelled(tree, self.modules, text, &named))
+            Arc::new(self.out.spelled(tree, self.modules, &text, &named))
         });
-        let spelled: Vec<Arc<Spelled>> = spelled.collect();
+        let spelled: Vec<Arc<Spelling>> = spelled.collect();
         for (stored, spelled) in self.out.outside.stored.all.iter_mut().zip(spelled) {
             stored.spelled = spelled;
         }

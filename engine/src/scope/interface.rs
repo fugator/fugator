@@ -725,7 +725,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         let is_like_a_hole = leaves.any(|leaf| self.definitions.holes.contains_key(leaf));
         let text = self.tree.text(node);
         Said {
-            of_the_language: is_like_a_hole.then(|| module::unnumbered(&text)),
+            of_the_language: is_like_a_hole.then(|| module::unmarked(&text)),
             text,
         }
     }

@@ -78,7 +78,6 @@ impl Swap<'_, '_> {
     /// The cells that the text of the island holds.
     fn written_cells(&mut self, side: usize) -> Result<Vec<Written>, &'static str> {
         let bodies = self.bodies_run(side)?;
-        let of_holes = self.reading.of_holes;
         let version = &self.versions[side];
         let scoped = version.side.scoped;
         let mut bound: Vec<(usize, usize)> = (version.cells.iter())
@@ -96,7 +95,7 @@ impl Swap<'_, '_> {
                 binding: Some(k),
                 expression: scoped.bindings[k].expression,
             }));
-            let forms = nodes.filter(|&node| has_a_cell(&scoped.roles[node], of_holes));
+            let forms = nodes.filter(|&node| has_a_cell(&scoped.roles[node]));
             out.extend(forms.map(|expression| Written {
                 calls,
                 binding: None,
@@ -360,8 +359,6 @@ impl Swap<'_, '_> {
         if self.to.has_elements(instance, elements) {
             return Ok(instance);
         }
-        let keys = elements.iter().flatten().map(|element| &element.key);
-        self.keeps_keys(keys)?;
         let (_, call) = self.way_to(old);
         let is_untold =
             from.are_untold(old) && (self.to.has_any(instance) || self.reads_elements(call, new.1));

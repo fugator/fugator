@@ -33,7 +33,7 @@ use crate::late::Stands;
 use crate::medium::{Medium, Pictures};
 use crate::part::FAULT;
 use crate::read::Tree;
-use crate::scope::{Declared, Scoped, Spelled, Status};
+use crate::scope::{Declared, Scoped, Spelling, Status};
 use crate::source::Sources;
 use crate::stored::{Declarations, SHAPES, Store};
 use crate::time;
@@ -546,7 +546,7 @@ fn is_mixed(letters: &VecDeque<Letter>) -> bool {
 struct Gone {
     letters: VecDeque<Letter>,
     /// Its type as the head of its island writes it; none for one of `show`.
-    of: Option<Spelled>,
+    of: Option<Spelling>,
 }
 
 /// A device in a run, beside what it delivers.
@@ -908,8 +908,7 @@ fn may_wait_at_main(
     }
     let Side { tree, scoped, .. } = sides[1];
     for kind in &kinds {
-        if !compute::define_the_same(sides, kind)?
-            || !check::takes_from_main(tree, scoped, to, kind)
+        if !compute::define_the_same(sides, kind) || !check::takes_from_main(tree, scoped, to, kind)
         {
             return Ok(false);
         }
@@ -940,7 +939,7 @@ impl Post {
                 (Owner::Island(_), Owner::Island(_)) | (Owner::Show, Owner::Show) => {
                     if let Some((a, b)) = old.entry_of(from).zip(new.entry_of(to)) {
                         let same = from.events == to.events
-                            && sides[0].spelled_at(a.of).is(&sides[1].spelled_at(b.of))?;
+                            && sides[0].spelled_at(a.of) == sides[1].spelled_at(b.of);
                         match same {
                             true => continue,
                             false => return Err(SHAPES),
@@ -994,17 +993,14 @@ impl Post {
             let Some(gone) = self.gone.remove(&name) else {
                 continue;
             };
-            let is_one = match (&gone.of, &spelled(new, output)) {
-                (Some(was), Some(is)) => was.is(is)?,
-                (was, is) => was.is_none() && is.is_none(),
-            };
+            let is_one = gone.of == spelled(new, output);
             // The model does not see that they are of another type.
             if !output.events || !is_one {
                 return Err(FAULT);
             }
             self.letters[to] = gone.letters;
         }
-        for (device, last) in device::stay([old, new])?.into_iter().enumerate() {
+        for (device, last) in device::stay([old, new]).into_iter().enumerate() {
             let Some(last) = last else {
                 continue;
             };
@@ -1139,7 +1135,7 @@ impl Post {
 }
 
 /// The type of an output of an island as its head writes it; none for one of `show`.
-fn spelled(side: Side<'_>, output: &Output) -> Option<Spelled> {
+fn spelled(side: Side<'_>, output: &Output) -> Option<Spelling> {
     let Owner::Island(island) = output.owner else {
         return None;
     };
@@ -1190,9 +1186,7 @@ fn kept(
             continue;
         }
         let has_its_type = match was.entry(name).zip(is.entry(name)) {
-            Some((a, b)) => {
-                a.events == b.events && old.spelled_at(a.of).is(&new.spelled_at(b.of))?
-            }
+            Some((a, b)) => a.events == b.events && old.spelled_at(a.of) == new.spelled_at(b.of),
             // The kind brings it, with a type of the library, whose number is another one in each version.
             None => {
                 let outputs =

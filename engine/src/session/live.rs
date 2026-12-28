@@ -267,7 +267,7 @@ fn begins_again<'v>(
     let ahead = session.computed(of, now, by.again())?;
     let ahead = of.goes_out(ahead.out.unwrap_or_default(), now, now);
     let files = kept.takes(&of.scoped.outside.stored, &mut session.post.store);
-    let mut findings = crate::renamed([of, version])?;
+    let mut findings = crate::renamed([of, version]);
     findings.extend(crate::hinted_between([of, version]).unwrap_or_default());
     let mut stays = None;
     if let Some(before) = before {
@@ -768,8 +768,7 @@ impl Version<'_> {
 
     /// The sources from files, but for those that go on from the version before (DEVICE-53).
     fn sources(&self, before: Option<&Version<'_>>) -> Vec<Peripheral> {
-        // Where nobody can say it, the swap stops.
-        let stay = before.and_then(|before| device::stay([before.side(), self.side()]).ok());
+        let stay = before.map(|before| device::stay([before.side(), self.side()]));
         let goes_on = |number: usize| stay.as_ref().is_some_and(|stay| stay[number].is_some());
         let sources = self
             .devices()

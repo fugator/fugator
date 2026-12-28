@@ -315,7 +315,6 @@ impl<'v> Version<'v> {
             forms: &self.forms,
             cells: &HashSet::new(),
             steps: None,
-            by_module: true,
             branches: &mut self.branches,
             led: Led::default(),
         };
@@ -401,7 +400,7 @@ impl<'v> Version<'v> {
             let is_head = place.part == Part::Head;
             if is_head || !matches!(scoped.roles[place.node], Role::ForEach { .. }) {
                 let bound = self.forms.get(&place.node).into_iter().flatten();
-                let bound = bound.map(|&k| (self.side.local(scoped.bindings[k].name, true), k));
+                let bound = bound.map(|&k| (self.side.local(scoped.bindings[k].name), k));
                 let bound = bound.filter(|(name, _)| *name != "_");
                 out.bindings
                     .extend(bound.map(|(name, k)| (spotted(Some(name)), k)));

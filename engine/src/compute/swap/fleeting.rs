@@ -287,7 +287,7 @@ impl<'v> Swap<'v, '_> {
         for (nodes, calls) in self.bodies_run(OLD)? {
             for node in nodes {
                 let role = &scoped.roles[node];
-                let has_a_part = has_a_cell(role, self.reading.of_holes)
+                let has_a_part = has_a_cell(role)
                     || matches!(role, Role::Send { .. } | Role::Save { .. } | Role::Act);
                 if !has_a_part || matches!(role, Role::Prev { delay: Some(_), .. }) {
                     continue;
@@ -448,8 +448,7 @@ impl<'v> Swap<'v, '_> {
             Role::Is { value, .. } => value,
             _ => form,
         };
-        let of_holes = self.reading.of_holes;
-        if !super::holds_state(version.side.scoped, &version.stateful, form, of_holes) {
+        if !super::holds_state(version.side.scoped, &version.stateful, form) {
             return Ok(Firm::No);
         }
         let told = &version.side.checked.lies_there;
@@ -500,7 +499,7 @@ impl<'v> Swap<'v, '_> {
                         }
                         Of::Name(binding)
                     }
-                    _ if has_a_cell(role, self.reading.of_holes) => Of::Form(node),
+                    _ if has_a_cell(role) => Of::Form(node),
                     _ => continue,
                 };
                 let is_in_a_loop = self.is_in_a_loop_there(node);
@@ -609,7 +608,7 @@ impl<'v> Swap<'v, '_> {
             for inside in node..scoped.ends[node] {
                 todo.extend(named(inside));
                 let role = &scoped.roles[inside];
-                if has_a_bit(role) && holds_state(scoped, &version.stateful, inside, false) {
+                if has_a_bit(role) && holds_state(scoped, &version.stateful, inside) {
                     *found.entry((name, true)).or_default() += 1;
                 }
             }

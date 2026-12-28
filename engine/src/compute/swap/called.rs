@@ -524,13 +524,11 @@ pub(super) fn are_the_same(
     let pairs = a.iter().zip(b);
     let bodies: Vec<[In; 2]> = pairs.map(|(&a, &b)| [(a, before), (b, after)]).collect();
     let are_same = compare(&mut runs, &bodies, Asked::Called, levels)?;
-    // The model counts a function that a method calls in any instance (#837).
-    let others = versions.each_ref().map(Version::hands_to_other_methods);
-    if are_same == Some(false) || are_same.is_some() && others == [false; 2] {
+    if are_same.is_some() {
         return Ok(are_same);
     }
     let is_all_same = compare(&mut runs, &bodies, Asked::Reached, levels)?;
-    Ok(is_all_same.filter(|&same| same && others[0] == others[1]))
+    Ok(is_all_same.filter(|&same| same))
 }
 
 /// Whether the texts of these two codes are the same; none where they do not tell.

@@ -7,7 +7,7 @@ use super::cells::Key;
 use super::instances::{Callee, Types};
 use crate::Lack;
 use crate::column::{Column, Data, Mask};
-use crate::part::{FAULT, HOLES};
+use crate::part::HOLES;
 use crate::scope::Declared;
 
 impl<'t> Walk<'t, '_, '_> {
@@ -123,18 +123,9 @@ impl<'t> Walk<'t, '_, '_> {
         };
         let given = self.given(instance, args, active);
         self.enter(at, callee, given, active)?;
-        let written = args.iter().filter(|&&k| !self.scoped.is_default(k));
-        let on_the_gpu = written.filter(|&k| self.typed.gpu_values.contains_key(k));
-        let on_the_gpu: Vec<usize> = on_the_gpu.copied().collect();
-        if self.typed.lifted.contains(&id) && !on_the_gpu.is_empty() {
-            // Where a parameter `_` gets the only one and that lacks, the model takes the call for one on the CPU.
-            let there: Vec<&Column> = (on_the_gpu.iter())
-                .filter_map(|&k| self.column((instance, k)))
-                .collect();
-            let is_there = |lane: usize| there.iter().any(|column| column.active[lane]);
-            if (0..active.len()).any(|lane| active[lane] && !is_there(lane)) {
-                return Err(FAULT);
-            }
+        let mut written = args.iter().filter(|&&k| !self.scoped.is_default(k));
+        let is_on_the_gpu = written.any(|k| self.typed.gpu_values.contains_key(k));
+        if self.typed.lifted.contains(&id) && is_on_the_gpu {
             self.calls_on_the_gpu(at);
         }
         Ok(true)

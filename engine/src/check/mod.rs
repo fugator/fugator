@@ -166,8 +166,6 @@ pub(crate) struct Checked {
     pub(crate) open_blanks: HashSet<usize>,
     /// The sequences that surely give other values than `()` (STEP-20).
     pub(crate) with_values: HashSet<usize>,
-    /// Which functions its calls run.
-    pub(crate) meant: Arc<Meant>,
     /// The types of the values as far as the rules say them, where the engine knows more.
     pub(crate) seen: Option<HashMap<usize, Written>>,
     /// The first unfinished thing on which something hangs that the program gives to the outside (MATCH-08).
@@ -439,6 +437,9 @@ struct Checker<'t, 'a> {
     /// For each finding of the types the form whose parts do not fit there; and the expression whose type the
     /// checker learns now, also in a check that waited.
     found_in: HashMap<(u32, &'static str), Option<usize>>,
+    /// Those at a place that a number got from what it met. The model may name another one: what a use of a name says in a
+    /// trial stays with a number behind it (#1097).
+    handed: HashSet<((u32, &'static str), Option<usize>)>,
     here: Option<usize>,
     /// Each place that asks a type for an interface of the library other than `Lerp`, and gets it.
     interfaces_met: Vec<Met>,
@@ -446,6 +447,8 @@ struct Checker<'t, 'a> {
     mixed: HashMap<usize, Type>,
     /// Those in whose type there is a number that only a hole leaves open.
     mixed_beside_a_hole: HashMap<usize, Type>,
+    /// Whether the model leaves an `Int` of a number beside a hole that is a `Float` ([`Checker::a_check_made_a_float`]).
+    leaves_an_int: bool,
     /// For each `prev` the type of its start value, as an earlier round found it, and as this one does.
     starts: HashMap<usize, Type>,
     next: HashMap<usize, Type>,
@@ -628,10 +631,12 @@ impl<'t, 'a> Checker<'t, 'a> {
                 .collect(),
             there: Vec::new(),
             found_in: HashMap::new(),
+            handed: HashSet::new(),
             here: None,
             interfaces_met: Vec::new(),
             mixed: HashMap::new(),
             mixed_beside_a_hole: HashMap::new(),
+            leaves_an_int: false,
             next: starts.clone(),
             starts,
             cells: Vec::new(),
@@ -744,6 +749,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             alone: self.alone,
             open_outputs: open.or(self.open_outputs),
             listed: self.listed.map(listed::Listed::anew),
+            leaves_an_int: self.leaves_an_int,
             ..Checker::new(self.tree, self.scoped, self.known, types, starts)
         };
         next.round();
@@ -752,6 +758,16 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// What is found by the types once no round changes them any more.
     fn at_last(&mut self) {
+        if self.leaves_an_int {
+            self.open.get_or_insert(FAULT);
+        }
+        let mut found = self
+            .found
+            .iter()
+            .filter_map(|at| Some((*at, *self.found_in.get(at)?)));
+        if found.any(|of| self.handed.contains(&of)) {
+            self.unstated.get_or_insert(FAULT);
+        }
         self.find_ways();
         self.find_meant();
         self.find_places();
@@ -1556,7 +1572,7 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// The finding that the type of this expression is not the one its place expects, or that the two are not as parts of
     /// these types; of a `fn` whose parameters fit, it is the finding of its result, at the last expression of its body
-    /// (TYPE-37).
+    /// (TYPE-37). Where it stands, and in which form.
     fn misplaced(
         &mut self,
         want: Type,
@@ -1564,10 +1580,12 @@ impl<'t, 'a> Checker<'t, 'a> {
         node: usize,
         code: &'static str,
         is_whole: bool,
-    ) {
+    ) -> ((u32, &'static str), Option<usize>) {
         // That a case is of another type is a mistake of the pattern, which for an `is` stands where it does (LIB-56).
         if code == "E-MUSTER-02" {
-            return self.find_in((self.line(node), code), self.tree.parent(node));
+            let (at, form) = ((self.line(node), code), self.tree.parent(node));
+            self.find_in(at, form);
+            return (at, form);
         }
         let (mut want, mut got) = (want, got);
         let (mut node, mut code) = self.origin(node, code);
@@ -1584,7 +1602,9 @@ impl<'t, 'a> Checker<'t, 'a> {
         if is_whole {
             code = self.mismatch(want, got, code);
         }
-        self.find_in((self.line(node), code), self.tree.parent(node));
+        let (at, form) = ((self.line(node), code), self.tree.parent(node));
+        self.find_in(at, form);
+        (at, form)
     }
 
     fn have_the_same_parameters(&mut self, a: Type, b: Type) -> bool {
@@ -1698,6 +1718,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 todo.extend(parts);
                 continue;
             }
+            let is_handed = self.types.is_handed_to_a_number(want);
             let (code, mut place) = by.map_or((self.codes[node], node), |by| (by.code, by.node));
             let is_whole = by.is_none_or(|by| by.whole);
             let (now, before) = (self.types.now(own), self.types.now(want));
@@ -1714,7 +1735,10 @@ impl<'t, 'a> Checker<'t, 'a> {
                 true => (before, now),
                 false => (now, before),
             };
-            self.misplaced(wanted, is, place, code, is_whole);
+            let found = self.misplaced(wanted, is, place, code, is_whole);
+            if is_handed {
+                self.handed.insert(found);
+            }
             // What the place with this finding fixed, nothing else fixes (TYPE-20).
             self.types.let_go(want);
             dropped.extend([before, now]);
@@ -1841,14 +1865,14 @@ impl<'t, 'a> Checker<'t, 'a> {
         let free: Vec<Type> = under.iter().copied().chain(unplaced.clone()).collect();
         let beside_a_hole = self.cells_beside(&under);
         self.never_fit(&under);
+        let open = self.open_literals();
         self.whatever_there(&free);
         self.either_number(&free);
         self.floats_there(around);
+        self.leaves_an_int |= self.a_check_made_a_float(&open);
         self.on_both_sides(&free);
         let numbers = self.literals.iter().map(|&(_, of)| self.types.root(of));
         let numbers: Vec<Option<u32>> = numbers.collect();
-        let cells: Vec<Type> = self.cells.iter().map(|of| of.own).collect();
-        let cells: Vec<Type> = cells.into_iter().map(|of| self.types.closed(of)).collect();
         let mixed = self.open_where_it_mixes();
         let open = self.open_without(unknown.into_iter().chain(unplaced).collect());
         self.give_up_with_calls(free);
@@ -1863,30 +1887,18 @@ impl<'t, 'a> Checker<'t, 'a> {
         let literals = self.literals.clone();
         let of_literals: Vec<Type> = literals.iter().map(|&(_, of)| of).collect();
         self.are_ints(&of_literals, None);
-        // The numbers whose type a hole leaves open, those that are an `Int` and those that are too large for one.
-        let mut open = [HashSet::new(), HashSet::new()];
+        // The numbers whose type a hole leaves open.
+        let mut open = HashSet::new();
         for (&(id, of), number) in literals.iter().zip(numbers) {
-            let text = self.tree.leaf(id).expect("a literal is a leaf");
             match self.types.now(of) {
-                INT if text.parse::<i32>().is_err() => {
+                INT if self.is_too_large(id) => {
                     self.report("E-TYP-09", self.line(id)); // NUM-19
                 }
-                ANY => _ = open[usize::from(text.parse::<i32>().is_err())].insert(number),
+                ANY if !self.is_too_large(id) => _ = open.insert(number),
                 _ => {}
             }
         }
-        // Each has its own type to the model (TYPE-39), also where both must have one (NUM-05), or where the cell of which
-        // it is the start value holds a number of the other type.
-        let mut has_two = !open[0].is_disjoint(&open[1]);
-        for (k, was) in cells.into_iter().enumerate() {
-            let Cell { own, written, .. } = self.cells[k];
-            let is_large = !open[1].is_empty() && self.types.now(written) == INT;
-            has_two |= is_large || self.types.is_no_int_beside(was, own, written);
-        }
-        if has_two {
-            self.unstated.get_or_insert(FAULT);
-        }
-        let is_a_number = |of: &u32| open[0].contains(&Some(*of));
+        let is_a_number = |of: &u32| open.contains(&Some(*of));
         let mixed = mixed
             .into_iter()
             .filter(|(.., open)| open.iter().any(is_a_number));

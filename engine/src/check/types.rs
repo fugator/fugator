@@ -385,6 +385,8 @@ pub(super) struct Types {
     /// The names of the fields that a record of rasters has.
     layers: Vec<Vec<String>>,
     places: Vec<Place>,
+    /// Those of them that a number got from what it met. With the model one that a trial left there comes first (#1097).
+    handed_to_a_number: HashSet<u32>,
     trail: Vec<Step>,
     /// The number of the last time that a `(GpuValue T)` met a `T`, among those that no step took back
     /// (GPU-79); and how often it happened.
@@ -421,6 +423,7 @@ impl Types {
             atoms: (0..).zip(FIRST).map(|(k, name)| (name, k)).collect(),
             layers: Vec::new(),
             places: Vec::new(),
+            handed_to_a_number: HashSet::new(),
             trail: Vec::new(),
             met: 0,
             times: 0,
@@ -716,6 +719,12 @@ impl Types {
 
     pub(super) fn fixed_by(&self, t: Type) -> Option<Place> {
         self.fixed_at(t).map(|by| self.places[by as usize])
+    }
+
+    /// Whether a number got the place that fixed this type from what it met.
+    pub(super) fn is_handed_to_a_number(&self, t: Type) -> bool {
+        self.fixed_at(t)
+            .is_some_and(|by| self.handed_to_a_number.contains(&by))
     }
 
     /// The same of a type that turns out to be another one, where what it knew from the start is only that it may be a
@@ -1391,7 +1400,12 @@ impl Types {
             return false;
         }
         self.bind(v, to);
-        if self.vars[v as usize].by.is_none() && by.is_some() {
+        if self.vars[v as usize].by.is_none()
+            && let Some(place) = by
+        {
+            if self.vars[v as usize].number {
+                self.handed_to_a_number.insert(place);
+            }
             self.vars[v as usize].by = by;
             self.step(Step::By(v, None));
         }
@@ -1568,33 +1582,6 @@ impl Types {
                 return !self.is_large();
             }
             todo.extend(self.args(t));
-        }
-        false
-    }
-
-    /// Whether something else than an `Int` comes together with a number that a hole has left open: `was` is a type
-    /// before that, as another round has it ([`Types::closed`]), `is` the same one now, and `beside` what it meets.
-    pub(super) fn is_no_int_beside(&mut self, was: Type, is: Type, beside: Type) -> bool {
-        let mut todo = vec![(was, is, beside)];
-        while let Some((was, is, beside)) = todo.pop() {
-            self.visited += 1;
-            if self.is_large() {
-                return false;
-            }
-            if self.name(was) == Some(Name::SomeNumber) {
-                let now = self.now(beside);
-                if self.is_any(is) && !matches!(now, INT | ANY | Type::Var(_)) {
-                    return true;
-                }
-                continue;
-            }
-            let args = [is, beside].map(|of| self.args(of).to_vec());
-            let args = self
-                .args(was)
-                .to_vec()
-                .into_iter()
-                .zip(args[0].iter().zip(&args[1]));
-            todo.extend(args.map(|(was, (&is, &beside))| (was, is, beside)));
         }
         false
     }

@@ -19,7 +19,7 @@ use super::code::{Code, Codes};
 use super::handed::Handed;
 use super::slower::Slower;
 use super::structure::{self, Origins, Sure};
-use super::{NEW, OLD, Reading, Side, SideOf, bindings_of_forms, has_a_cell, reaching};
+use super::{NEW, OLD, Side, SideOf, bindings_of_forms, has_a_cell, reaching};
 use crate::part::FAULT;
 use crate::read::{is_of_a_hold, is_of_a_try};
 use crate::scope::{Role, Target};
@@ -139,7 +139,7 @@ pub(super) struct Tables {
 
 impl Tables {
     /// Those of a version that is read in this way.
-    pub(super) fn of(side: Side<'_>, reading: Reading) -> Tables {
+    pub(super) fn of(side: Side<'_>) -> Tables {
         let all = side.scoped.sequences.all.iter().flat_map(|of| &of.steps);
         let held = all.flat_map(|&(step, _)| side.scoped.sequences.names(step));
         let held = held.map(|&(leaf, _)| leaf).collect();
@@ -148,7 +148,7 @@ impl Tables {
             cells: cells(side, &held),
             held,
             steps: side.steps(),
-            stateful: reaching(side.scoped, |role| has_a_cell(role, reading.of_holes)),
+            stateful: reaching(side.scoped, has_a_cell),
             run: Slower::of(side),
             names: Arc::new(structure::Names::of(side)),
         }
@@ -184,13 +184,9 @@ impl<'t> VersionOf<'_, 't> {
     }
 
     /// The binding of this name at this form.
-    pub(super) fn binding(&self, form: usize, name: &str, by_module: bool) -> Option<usize> {
+    pub(super) fn binding(&self, form: usize, name: &str) -> Option<usize> {
         let mut of = self.forms.get(&form)?.iter().copied();
-        of.find(|&k| {
-            self.side
-                .local(self.side.scoped.bindings[k].name, by_module)
-                == name
-        })
+        of.find(|&k| self.side.local(self.side.scoped.bindings[k].name) == name)
     }
 
     /// The head of the form at this node: an `every` is an `every-when` over a `pulse-every`
@@ -241,7 +237,7 @@ impl<'t> VersionOf<'_, 't> {
     }
 
     /// The kinds of the form at this place: a branch, a `let` for each name, another form.
-    fn kinds(&self, body: &Body<'t>, place: usize, by_module: bool) -> Vec<Kind<'t>> {
+    fn kinds(&self, body: &Body<'t>, place: usize) -> Vec<Kind<'t>> {
         let (place, led) = (body.places[place], body.led());
         let mut out = Vec::new();
         if place.part == Part::Branch {
@@ -256,7 +252,7 @@ impl<'t> VersionOf<'_, 't> {
                 let bound = bound.filter(|k| !led.names.contains(k));
                 out.extend(bound.filter_map(|&k| {
                     let name = self.side.scoped.bindings[k].name;
-                    let name = self.side.local(name, by_module);
+                    let name = self.side.local(name);
                     (name != "_").then(|| Kind::Let(name, self.cells.contains(&k)))
                 }));
             }
@@ -446,7 +442,6 @@ pub(super) struct Found<'v> {
     /// The place in the new body of each `hold-when` and each `try` with `:hold` of the old one (SWAP-53).
     holds: Result<HashMap<usize, usize>, &'static str>,
     given: Option<Given>,
-    by_module: bool,
 }
 
 impl<'v> Found<'v> {
@@ -456,7 +451,6 @@ impl<'v> Found<'v> {
         versions: [&VersionOf<'_, 'v>; 2],
         bodies: [Arc<Body<'v>>; 2],
         given: Option<Given>,
-        by_module: bool,
         is_between: bool,
     ) -> Found<'v> {
         let mut out = Found {
@@ -465,7 +459,6 @@ impl<'v> Found<'v> {
             calls: Err(FAULT),
             holds: Err(FAULT),
             given,
-            by_module,
         };
         out.holds = out.found_holds(codes, versions, is_between);
         let forms = match out.forms_inside(codes, versions, is_between) {
@@ -505,7 +498,7 @@ impl<'v> Found<'v> {
         for side in [OLD, NEW] {
             let version = versions[side];
             for (k, place) in self.bodies[side].inside() {
-                let kinds = version.kinds(&self.bodies[side], k, self.by_module);
+                let kinds = version.kinds(&self.bodies[side], k);
                 if kinds.is_empty() {
                     continue;
                 }
@@ -726,7 +719,7 @@ impl<'v> Found<'v> {
             return Ok(Some(there));
         }
         if versions[OLD].head(here.node) == Some("let") {
-            let binding = versions[OLD].binding(here.node, name, self.by_module);
+            let binding = versions[OLD].binding(here.node, name);
             let has_a_cell = binding.is_some_and(|k| versions[OLD].cells.contains(&k));
             return self.form(place, Kind::Let(name, has_a_cell));
         }

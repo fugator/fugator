@@ -292,37 +292,11 @@ impl Tree<'_> {
 }
 
 /// How a type is written, with the definitions of all that it names, by which two versions of a program have the
-/// same one (SWAP-11, DEVICE-55).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Spelled {
-    /// As the model reads it, which tells the modules apart by their numbers in the block.
-    by_number: Spelling,
-    /// With the name of each module instead.
-    by_module: Arc<Spelling>,
-}
-
-/// The text of a type and those of the definitions.
+/// same one (SWAP-11, DEVICE-55). A module goes by its name, so that it means the same in every run.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Spelling {
     pub(crate) text: String,
     pub(crate) definitions: BTreeSet<String>,
-}
-
-impl Spelled {
-    /// Whether both are one type; the reason to stop where a module has another place in the block or another
-    /// name, so that the two readings say something else.
-    pub(crate) fn is(&self, other: &Spelled) -> Result<bool, &'static str> {
-        let is_same = self.by_number == other.by_number;
-        match is_same == (self.by_module == other.by_module) {
-            true => Ok(is_same),
-            false => Err(FAULT),
-        }
-    }
-
-    /// How it is written where a module goes by its name: that means the same in every run.
-    pub(crate) fn by_module(&self) -> &Arc<Spelling> {
-        &self.by_module
-    }
 }
 
 impl Scoped {
@@ -331,37 +305,26 @@ impl Scoped {
         &self,
         tree: &Tree<'_>,
         modules: &Modules,
-        text: String,
+        text: &str,
         named: &[usize],
-    ) -> Spelled {
+    ) -> Spelling {
         // A type variable is none of the names that a module defines.
         fn told<'w>(modules: &Modules, word: &'w str) -> Cow<'w, str> {
             match leaf::initial(word) {
-                Initial::Small => module::without_a_number(word),
+                Initial::Small => module::without_a_mark(word),
                 _ => modules.told(word),
             }
         }
-        let (mut by_number, mut by_module) = (BTreeSet::new(), BTreeSet::new());
-        for node in self.definitions(tree, named) {
-            by_number.insert(tree.text(node));
-            by_module.insert(tree.text_as(node, |_, word| told(modules, word)));
-        }
+        let definitions = self.definitions(tree, named).into_iter();
+        let definitions = definitions.map(|node| tree.text_as(node, |_, word| told(modules, word)));
         let is_between = |c: char| "()[] ".contains(c);
         let words = text.split_inclusive(is_between).map(|part| {
             let word = part.trim_end_matches(is_between);
             format!("{}{}", told(modules, word), &part[word.len()..])
         });
-        let by_module = Spelling {
+        Spelling {
             text: words.collect(),
-            definitions: by_module,
-        };
-        let by_number = Spelling {
-            text,
-            definitions: by_number,
-        };
-        Spelled {
-            by_number,
-            by_module: Arc::new(by_module),
+            definitions: definitions.collect(),
         }
     }
 

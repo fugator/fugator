@@ -26,7 +26,7 @@ pub(crate) fn has_one_wandered(sides: [Side<'_>; 2]) -> bool {
                 .leaf(head)
                 .is_some_and(|head| HEADS.contains(&head));
             if let Some(name) = side.tree.leaf(name).filter(|_| is_one) {
-                let code = (side.tree).text_as(top, |_, word| module::without_a_number(word));
+                let code = (side.tree).text_as(top, |_, word| module::without_a_mark(word));
                 let name = side.modules.told(name).into_owned();
                 held.entry(code).or_default().insert(name);
             }

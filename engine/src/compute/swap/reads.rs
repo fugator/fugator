@@ -79,7 +79,7 @@ impl<'v> Swap<'v, '_> {
         let version = &self.plain.versions[side];
         match told.is_empty() {
             true => version.clone(),
-            false => version.told_as(self.codes, self.reading, told, number),
+            false => version.told_as(self.codes, told, number),
         }
     }
 
@@ -174,7 +174,7 @@ impl<'v> Swap<'v, '_> {
         let others = bindings.filter(|(k, _)| !named.contains(k));
         others
             .map(|(_, binding)| {
-                let name = of.local(binding.name, self.reading.by_module);
+                let name = of.local(binding.name);
                 (self.called(side, of.home(binding.name)), name)
             })
             .collect()
@@ -184,7 +184,7 @@ impl<'v> Swap<'v, '_> {
     fn called(&self, side: usize, home: Start) -> Option<&'v str> {
         let name = |side: usize, node: usize| {
             let of = self.versions[side].side;
-            of.local(of.tree.children(node)[1], self.reading.by_module)
+            of.local(of.tree.children(node)[1])
         };
         let scoped = |side: usize| self.versions[side].side.scoped;
         match home {
@@ -219,7 +219,7 @@ impl<'v> Swap<'v, '_> {
             .fold(NO_CALL, |all, &call| ways.within(all, call));
         for binding in 0..version.scoped.bindings.len() {
             let leaf = version.scoped.bindings[binding].name;
-            let name = version.local(leaf, self.reading.by_module);
+            let name = version.local(leaf);
             if version.home(leaf) != home || name == "_" {
                 continue;
             }
@@ -271,7 +271,7 @@ impl<'v> Swap<'v, '_> {
             let home = Start::Defop(defop);
             let mut bindings = version.scoped.bindings.iter();
             let is_alone = bindings.any(|binding| {
-                let name = version.local(binding.name, self.reading.by_module);
+                let name = version.local(binding.name);
                 version.home(binding.name) == home
                     && !others.contains(&(self.called(side, home), name))
             });
@@ -290,10 +290,7 @@ impl<'v> Swap<'v, '_> {
         let name = |defop: usize| {
             let new = self.versions[NEW].side;
             let node = new.scoped.defops[defop].node;
-            format!(
-                " {}",
-                new.local(new.tree.children(node)[1], self.reading.by_module)
-            )
+            format!(" {}", new.local(new.tree.children(node)[1]))
         };
         for (&defop, &new) in &same {
             let node = version.scoped.defops[defop].node;
