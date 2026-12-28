@@ -56,6 +56,14 @@ Auch wenn der Prüfer den Typ erst später erfährt, hat der Befund den Code und
   (f [1]))
 ```
 
+Ebenso neben einer Zahl ohne Punkt. Dass `x` ein `Bool` ist, sagt hier erst der Aufruf in Zeile 3, und die `1` passt nicht dazu, nicht das `or-else`:
+
+```fuga finding=E-TYP-09@2
+(let [f (fn [c] (let [x (or-else c true)]
+          (= x 1)))]
+  (f (Some false)))
+```
+
 Der Befund steht an der Stelle, die den anderen Typ erwartet, nicht an einer, an der derselbe Wert nur weitergeht. Das Ergebnis des `fold` ist ein `Int`, und das `if` darin will einen `Bool`; das `match` nimmt ihn, wie er ist:
 
 ```fuga finding=E-TYP-09@2

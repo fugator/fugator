@@ -74,7 +74,7 @@ def fixed_by(t):
     while isinstance(t, Var):
         if t.by and t.by[4]:
             return t.by
-        by, known = by if known else t.by, bool(known or t.by or known_of(t))
+        by, known = by if known else t.by, bool(known or t.by or one_alone(t))
         t = t.to or t.texel
     return by
 
@@ -1125,11 +1125,12 @@ def settle(t):
             unify(own, cell, t.trail)                     # first what is computed from the cell, then what is written into it
             waiting(t)
             fits_cell(own, written, node.items[1], t)
+    unused(t)
     whatever_there(under + alone, t)
     either_number(under + alone, t)
     floats_there(around + alone, t)
-    unused(t)
-    on_both_sides(under + alone, t)
+    if under + alone:
+        on_both_sides(t)
     waits, other = {path: seen(typ, t) for path, typ in t.types.items() if isinstance(seen(typ, t), Var)}, set()
     given_up = lambda: {path for path in waits if seen(t.types[path], t) == ANY}
     findings_now(t, lambda: (leave(unknown + alone, t), other.update(given_up())))
@@ -1306,38 +1307,46 @@ def floats_there(types, t):
         unify(v, FLOAT, t.trail)
 
 
-def on_both_sides(types, t):
-    """What the checker does not know there may say of these values on which side they lie, but not what type their texel
+def on_both_sides(t):
+    """What the checker does not know there may say of the values beside it on which side they lie, but not what type their texel
     has, where a use in a GPU body has said it (on_either_side). A type that is the same on both sides, such as that of a
-    number beside them or of a field, does not hang on it. What is wrong on both is wrong whatever stands there (FIND-18),
-    also where each side reports it at another place: the findings of the one with fewer, as in whatever_there. What only a
-    fn that nobody uses takes, and what comes of it, lies on none (one_value)."""
-    either, idle = [v for typ in types for v in open_vars(typ) if v.near], {*never_said(t)} - {*said_in_use(t)}
-    every = list(dict.fromkeys(v for typ in t.types.values() for v in open_vars(typ)))
-    if not either:
-        return
-    wrong, found = [], []
+    number beside them or of a field, does not hang on it. What is wrong on both is wrong whatever stands there (FIND-18)."""
+    every, found = list(dict.fromkeys(v for typ in t.types.values() for v in open_vars(typ))), []
+    wrong = on_a_side(on_none(t), t, lambda: found.append([copied(v, {}) for v in every]))
+    t.found.update({at: f for at, (f, _) in wrong.items()})
+    for v, here, there in zip(every, *found):
+        if here == there and '?' not in show_type(here):
+            unify(v, here, t.trail)
+
+
+def on_none(t):
+    """What only a fn that nobody uses takes, and what comes of it, lies on no side (one_value)."""
+    return {*never_said(t)} - {*said_in_use(t)}
+
+
+def on_a_side(idle, t, look=lambda: None):
+    """What the checks that wait find (findings_now) where all that may lie on either side lies on the CPU, and where it lies
+    on the GPU: the findings of the side with fewer, as in whatever_there."""
+    wrong, either = [], [v for typ in t.types.values() for v in open_vars(typ) if v.near]
     for side in (lambda texel: texel, lambda texel: Con('GpuValue', (texel,))):
-        def on_it():
+        def lie():
             for v in idle:
-                bind(v, 'to', ANY, t.trail)
+                if resolved(v) is v:
+                    bind(v, 'to', ANY, t.trail)
             for v in either:
                 if resolved(v) is v:
                     unify(v, side(v.texel), t.trail)
             waiting(t)
-            found.append([copied(v, {}) for v in every])
-        wrong.append(findings_now(t, on_it))
-    t.found.update({at: f for at, (f, _) in min(wrong, key=len).items()})
-    for v, here, there in zip(every, *found):
-        if here == there and '?' not in show_type(here):
-            unify(v, here, t.trail)
+            look()
+        wrong.append(findings_now(t, lie))
+    return min(wrong, key=len)
 
 
 def whatever_there(given_up, t):
     """What is wrong with a hole of every shape is wrong whatever stands there (TYPE-35): of the shapes that fit where the
     hole and what depends on it stand, the findings of the one with the fewest. What is found once nothing fixes these
     types any more comes by itself."""
-    start = len(t.trail)
+    start, idle = len(t.trail), on_none(t)
     t.give_up(*given_up)
     later = findings_now(t)
     undo(t.trail, start)
@@ -1348,11 +1357,11 @@ def whatever_there(given_up, t):
         around = {('E-TYP', p[:-1]) for p, typ in t.types.items() if v in open_vars(typ)}
         for shape in t.ways.get(path) or shapes(v.line, path, t):
             if unify(v, shape, t.trail):
-                found.append({at: f for at, f in findings_now(t).items() if at not in later and (shape != NEW or at[0] not in BROUGHT)})
+                found.append({at: f for at, f in on_a_side(idle, t).items() if at not in later and (shape != NEW or at[0] not in BROUGHT)})
             undo(t.trail, start)
         if all(found):
-            fitting = [f for f in found if not around & {(code[:5], place) for (code, _), (_, place) in f.items()}] or found
-            t.found.update({at: f for at, (f, _) in min(fitting, key=len).items()})
+            fitting = [[f for f in found if not places & {(code[:5], place) for (code, _), (_, place) in f.items()}] for places in (around, {('E-TYP', path[:-1])})]
+            t.found.update({at: f for at, (f, _) in min(fitting[0] or fitting[1] or found, key=len).items()})
 
 
 NEW = Con('Neuer Typ')    # a type that the program does not name yet: it may have any field

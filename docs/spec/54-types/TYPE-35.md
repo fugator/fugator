@@ -166,6 +166,24 @@ Mit einem passenden Ausdruck ist es keiner:
 (generate _ (fn [p] 1.0))
 ```
 
+Passend ist auch ein Raster. Mit ihm rechnet `max` je Texel ([[RASTER-31]]), und `count` zählt die Texel ([[RASTER-54]]):
+
+```fuga clean value=_ unfinished=1
+(count (max 1 _))
+```
+
+```fuga clean value=gpu[2]
+(count (max 1 (fill (vox 2 1 1) 1.0)))
+```
+
+Ebenso einer aus `Bool`, den `not` umkehrt und `count` zählt:
+
+```fuga clean value=_ unfinished=1
+(let [x _
+      a (not x)]
+  (count x))
+```
+
 Ein Loch ist ein Ausdruck und hat einen Typ. Zwei Gebräuche, die sich widersprechen, tun es bei jedem; der Befund steht, wo er bei einem Parameter stünde:
 
 ```fuga finding=E-TYP-09@2 unfinished=1
@@ -497,6 +515,34 @@ Steht in einer Liste eine Funktion neben dem Loch, ist nur sie falsch ([[FN-27]]
 ```fuga finding=E-FUNKTION-02@2 unfinished=1
 [_
  (fn [x] x)]
+```
+
+Auch in einer Funktion, die niemand ruft, ist falsch, was mit jedem Argument falsch ist, ob ein Ausdruck im Loch sie ruft oder nicht. Was `count` und `mean` geben, liegt auf der CPU oder auf der GPU, ist aber in keinem Fall ein Raster, und ein `Float` hat kein Feld `x`:
+
+```fuga finding=E-TYP-09@2 unfinished=4
+(let [z (fn [q]
+          (texel (count q)
+                 (ivec2 0 0)))
+      w _]
+  1.0)
+```
+
+```fuga finding=E-TYP-11@3 unfinished=4
+(let [z (fn [q]
+          (let [m (mean q :else 0.0)]
+            m.x))
+      w _]
+  1.0)
+```
+
+Dasselbe gilt, wo das Loch sagt, was in einem Texel steht: Was `texel` in Zeile 5 liest, ist ein Texel und kein Raster. Ein Raster passt nicht in das `fill`, also ist es Zeile 3:
+
+```fuga finding=E-TYP-09@3 unfinished=1
+(let [r (fill (vox 1 1 1) _)
+      z (fn [a]
+          (texel a (ivec3 0 0 0)))]
+  (generate (vox 1 1 1) (fn [p]
+    (z (texel r p.px)))))
 ```
 
 Was ein Ausdruck dort heilt, meldet der Prüfer nicht. Hier fehlte `xs` ein Typ und `x` einer; `(append xs [1])` und `2.0` legten sie fest:
