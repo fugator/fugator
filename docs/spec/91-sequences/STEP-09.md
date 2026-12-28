@@ -90,15 +90,25 @@ def waited(node, ago, asked, run):
         limit = None
     elif limit is not None:
         length = duration_of_float(length).units
-    since, owed = ago, still_owed(ago or 0, time.beat)
+    since, owed = ago, still_owed(ago or time.beat, time.beat)
     if ago is None:                                       # it began in an earlier tick (STEP-08)
         since = run.cells[(node.path, STANDS)] + time.whole
         if came(v):                                 # c counts before the time (STEP-13)
             return Past(0, answer(v, options))
         if limit is not None and runs_out(length, since, time.beat):
-            return Past(min(since - length, time.whole + run.cells.get((node.path, OWED), 0)), answer(v, options))    # STEP-10, LAG-16
+            latest = time.whole                           # so long before this tick the next step may begin (STEP-10)
+            if (node.path, OWED) in run.cells:
+                latest += run.cells[(node.path, OWED)]    # LAG-16
+            return Past(min(since - length, latest), answer(v, options))
     run.fresh[(node.path, STANDS)] = since
     if owed or (node.path, OWED) in run.cells:
         run.fresh[(node.path, OWED)] = owed
     return Stands(asked(first) if head == 'stay' else UNIT)
+```
+
+Beginnt etwas in der Periode vor seinem Tick, bleibt von der Lücke nichts übrig:
+
+```pycon
+>>> [still_owed(ago, 10) for ago in (5, 10, 30)]
+[0, 0, 20]
 ```

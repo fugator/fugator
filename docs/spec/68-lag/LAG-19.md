@@ -38,10 +38,11 @@ In einem Kreis, der im Hänger umlief, kommen die übrigen Marken in der nächst
 ;; @ 2 :stands 2.0
 ```
 
-```fuga clean value=false,false
+```fuga clean value=[false|false],[false|false]
 (Timeline stueck (Marker m 0:01.18))
 (let [t (+ (prev t 0) 1)]
-  (passed? stueck.m (if (= t 1) (seconds 1.2) (seconds 1.19))))
+  [(passed? stueck.m (if (= t 1) (seconds 1.2) (seconds 1.19)))
+   (passed? stueck.m (if (= t 1) (seconds 1.24) (seconds 1.19)))])
 ```
 
 Eine Grenze bleibt: Springt jemand genau im ersten Tick nach einer Lücke von zwei Sekunden um weniger als acht nach vorn, zählt auch das als gegangen:

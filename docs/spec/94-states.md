@@ -247,7 +247,7 @@ class Holds:
     time: int
     waiting: tuple = ()
     past: tuple = ()
-    owed: int = field(default=0, repr=False)
+    owed: int = None
 
     def settled(self, taken, lasts):
         """The same, with each state as taken gives it and only the events that last."""
@@ -289,7 +289,8 @@ class Tick:
             was = run.cells[cell]
             if brings_events(was.state):                  # where the checker did not see them, as behind a type variable (STATES-35)
                 not_modelled('signatures', f'der Zustand {show_value(was.state)} des states in Zeile {self.node.line} trägt Events aus einem früheren Tick')
-            self.dt += was.owed                           # LAG-16
+            if was.owed:                                  # LAG-16
+                self.dt += was.owed
             now = self.goes_on(Holds(was.state, was.time + self.lapse.whole, was.waiting + new, was.past))
         else:                                             # the first tick: the events in it are used up (STATES-05)
             now = Holds(*all_of([self.compute(self.start, self.env, run)]), 0)    # STATES-33
@@ -340,7 +341,7 @@ class Tick:
             last = next((p for p in holds.past if matched(line.aim, p[0]) is not None), None)
             if last is None or matched(line.aim, holds.state) is not None:
                 return None
-            state, time, owed = last[0], last[1] + self.lapse.beat, 0    # LAG-15
+            state, time, owed = last[0], last[1] + self.lapse.beat, None    # LAG-15
         else:
             state, owed = self.compute(line.aim, env, self.run), still_owed(time, self.lapse.beat)
             if isinstance(state, NoValue) or state == holds.state and not {':on', ':after'} & set(line.behind):

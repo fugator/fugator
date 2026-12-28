@@ -37,6 +37,12 @@ Springt etwas hoch und verklingt dann, steht das Verklingen oft in einem Zweig, 
   (+ a b))
 ```
 
+```fuga finding=W-HINWEIS-39@1,W-HINWEIS-39@2
+(let [a (match (Some 1.0) ((Some s) (* 0.8 (prev a s))) ((None) 1.0))
+      b (if (> a 0.5) (* 0.9 (prev b 1.0)) 1.0)]
+  (+ a b))
+```
+
 ```fuga finding=W-HINWEIS-39@2
 (let [x 1.0
       y (let [alt (* 0.9 (prev y 0.0))] (cond ((< alt x) x) :else alt))]
@@ -89,5 +95,5 @@ def faded_on(place, calls, facts):
         return None if any(by_the_time(x, calls, facts) for i, x in enumerate(over.items) if i not in (0, at)) else over.path
     if head in ('+', 'max', 'min') or head in ('-', '/', 'clamp') and at == 1 or head == 'if' and at > 1:
         return over.path
-    return place[:-2] if any(m.path == place[:-2] and len(place) > 1 and place[-2] > 1 for m in facts.notes.get('matches', [])) else None
+    return place[:-2] if any(m.path == place[:-2] and place[-2] > 1 for m in facts.notes.get('matches', [])) else None
 ```

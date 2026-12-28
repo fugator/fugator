@@ -26,6 +26,19 @@ Satz D4 ([[ADR-0181]]). Ohne eine solche Zeile hat das Beispiel keinen Bildschir
 ('main ist kein Bild-Ausgang des Programms', 'nichts ist kein Bild-Ausgang des Programms')
 ```
 
+In einem Block mit Trennzeilen nennt die Zeile einen Ausgang der ersten Fassung. Nach dem Swap heißt er hier anders, und von diesem Schirm weiß das Drehbuch nichts; `main` rechnet ab 8 Hundertzwanzigsteln mit 60:
+
+```fuga clean value=0,4,8,10
+(Venue Foyer (Output wand :display 1))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(round-int (* 120.0 (seconds now)))
+;; @ 0 wand :shows 30
+;; === swap 2
+(Venue Foyer (Output decke :display 1))
+(output decke (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(round-int (* 120.0 (seconds now)))
+```
+
 ## Modell
 
 ```python

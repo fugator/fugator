@@ -107,6 +107,15 @@ Das gilt auch ohne Rückstand, wo eine Periode länger ist als `:max-dt`: In ein
 [(0.10000000149011612, 0), (0.10000000149011612, 1), (0.10000000149011612, 2), (0.10000000149011612, 3)]
 ```
 
+Kommt in der Lücke ein Swap, zählt auch die neue Fassung ab dem letzten gerechneten Tick:
+
+```fuga clean value=0,7,8
+(round-int (* 60.0 (seconds (time-true true))))
+;; @ 2 :stands 0.1
+;; === swap 3
+(+ 0 (round-int (* 60.0 (seconds (time-true true)))))
+```
+
 Auch eine Island mit `:resume true`, die ein Neustart weiterrechnen lässt, zählt von ihrem letzten Tick an ([[STORE-26]]). `a` steht hier bis genau zu ihm und rechnet dann ihren Tick 4:
 
 ```pycon

@@ -49,6 +49,7 @@ Im ersten Tick zündet eine Marke bei 0, und eine am Anfang eines Kreises bei je
 ```python
 def came_from(before, k, time):
     """The place from which this tick came to k. Behind a gap every step back is a jump (LAG-19)."""
-    back = 4 * time.beat if time.whole == time.beat else 0
-    return before if before is not None and -back <= k - before <= 4 * time.whole else k - time.beat
+    if before is None or k - before > 4 * time.whole or before > k and (time.whole > time.beat or before - k > 4 * time.beat):
+        return k - time.beat
+    return before
 ```
