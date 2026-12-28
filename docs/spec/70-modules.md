@@ -549,7 +549,7 @@ def own_names(program):
 
     def over(node):
         if isinstance(node, Atom):
-            plain = node.path in local or small(node.text) and node.path not in means and node.text.partition('.')[0] not in types
+            plain = node.path in local or small(node.text) and node.path not in means and node.text not in types
             return type(node)(written_name(node.text), node.line, node.path) if plain else node
         return Seq(node.open, tuple(map(over, node.items)), node.line, node.path)
     types = {in_program(u, n, kind, True) for u in program.modules.program for n, kind, owner in carried(u) if kind == 'type'}
