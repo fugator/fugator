@@ -43,16 +43,23 @@ impl<'s, 'e, F: Send, T: Send + 's> Beside<'s, 'e, F, T> {
     }
 
     /// Begins with this, once nothing else is on its way.
-    pub(super) fn begins(&mut self, what: impl Fn(&mut F) -> T + Send + Sync + 's) {
-        let what = Arc::new(what);
+    pub(super) fn begins<W>(&mut self, what: W)
+    where
+        W: FnOnce(&mut F) -> T + Send + 's,
+    {
         let does = self.does;
+        let goes = move |what: &Mutex<Option<W>>| {
+            let what = what.lock().unwrap_or_else(PoisonError::into_inner).take();
+            let what = what.expect("it is done once");
+            what(&mut does.lock().unwrap_or_else(PoisonError::into_inner))
+        };
+        // Where there is no thread for it, it is still here.
+        let what = Arc::new(Mutex::new(Some(what)));
         let there = Arc::clone(&what);
-        let thread = Builder::new().spawn_scoped(self.scope, move || {
-            there(&mut does.lock().unwrap_or_else(PoisonError::into_inner))
-        });
+        let thread = Builder::new().spawn_scoped(self.scope, move || goes(&there));
         self.goes = Some(match thread {
             Ok(thread) => Goes::There(thread),
-            Err(_) => Goes::Done(self.here(|does| what(does))),
+            Err(_) => Goes::Done(goes(&what)),
         });
     }
 

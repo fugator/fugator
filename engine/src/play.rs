@@ -72,6 +72,9 @@ pub struct New {
     pub confirm: bool,
 }
 
+/// What a host still does with another version of the program once that is read and checked.
+pub type Looks = Box<dyn FnOnce(&Comes<'_>) + Send>;
+
 /// What became of another version. Its findings stand beside each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change<'c> {
@@ -388,6 +391,12 @@ pub trait Host {
         None
     }
 
+    /// What is still to be done with that version once it is read and checked, beside the ticks where they go on: before
+    /// [`Host::loads`] or [`Host::changed`] says more of it.
+    fn looks_at_it(&mut self) -> Option<Looks> {
+        None
+    }
+
     /// Whether the ticks go on while another version is read and checked, so that it takes the place of the one that plays a
     /// little later and none of them is late. If not, they wait for it, and the tick from which on it plays depends on no
     /// computer.
@@ -592,25 +601,46 @@ impl Source<'_> {
     }
 }
 
-/// Says each source of a program that reads from a file; none where it is no program.
-pub(crate) fn sources(text: &str, size: Size, hears: &mut dyn FnMut(&Source<'_>)) {
-    let Ok(Ok(read)) = crate::read_as_far(text) else {
-        return;
-    };
-    let program = module::read(text, &read, None);
-    let given = Given::new(Program { text, size });
-    let version = program
-        .as_ref()
-        .ok()
-        .and_then(|program| crate::version(given, &read, program, None).ok());
-    let Some(version) = &version else { return };
-    for (line, of) in version.sources_and_lines() {
-        hears(&Source {
-            line,
-            of,
-            version,
-            size,
+/// A program that is to play, or another version of one.
+pub struct Comes<'v> {
+    pub(crate) text: &'v str,
+    pub(crate) size: Size,
+    /// The same where it is read and checked already and nothing stands against it.
+    pub(crate) version: Option<&'v Version<'v>>,
+}
+
+impl Comes<'_> {
+    /// Says each of its sources that reads from a file; none where it is no program.
+    pub(crate) fn sources(&self, hears: &mut dyn FnMut(&Source<'_>)) {
+        if let Some(version) = self.version {
+            return self.sources_of(version, hears);
+        }
+        let Ok(Ok(read)) = crate::read_as_far(self.text) else {
+            return;
+        };
+        let program = module::read(self.text, &read, None);
+        let given = Given::new(Program {
+            text: self.text,
+            size: self.size,
         });
+        let version = program
+            .as_ref()
+            .ok()
+            .and_then(|program| crate::version(given, &read, program, None).ok());
+        if let Some(version) = &version {
+            self.sources_of(version, hears);
+        }
+    }
+
+    fn sources_of(&self, version: &Version<'_>, hears: &mut dyn FnMut(&Source<'_>)) {
+        for (line, of) in version.sources_and_lines() {
+            hears(&Source {
+                line,
+                of,
+                version,
+                size: self.size,
+            });
+        }
     }
 }
 

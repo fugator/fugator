@@ -20,7 +20,7 @@ use crate::media::Played;
 use crate::medium::Look;
 use crate::module::as_written;
 use crate::play::{
-    self, Change, Computed, Head, Held, Host, Incoming, Peripheral, Seen, Sent, Snapshot,
+    self, Change, Comes, Computed, Head, Held, Host, Incoming, Peripheral, Seen, Sent, Snapshot,
     Unreadable, lasts,
 };
 use crate::scope::{Declared, Parts, Role};
@@ -553,11 +553,18 @@ fn plays<'s, 'v: 's, 'l: 's>(
             && !loads.is_busy()
             && let Some(new) = host.changes()
         {
-            let (before, gone) = (Arc::clone(&version), gone.take());
+            let (before, gone, looks) = (Arc::clone(&version), gone.take(), host.looks_at_it());
             loads.begins(move |loads| {
-                // It ends with this closure.
-                let _ = &gone;
-                let (next, findings) = loads(new.text.clone(), Some(&before))?;
+                drop(gone);
+                let next = loads(new.text.clone(), Some(&before));
+                if let Some(looks) = looks {
+                    looks(&Comes {
+                        text: &new.text,
+                        size: before.size,
+                        version: next.as_ref().ok().map(|(next, _)| next),
+                    });
+                }
+                let (next, findings) = next?;
                 Ok(Waiting {
                     sources: next.sources(Some(&before)),
                     ahead: swap::ahead([&before, &next]),
