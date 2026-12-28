@@ -161,6 +161,29 @@ In einem generischen `defop` legt der Aufruf des `defop` den Typ fest, also hat 
   [(halte (* 5 t)) (halte (< t 3))])
 ```
 
+Kommt mit dem Swap eine Definition davor, ändert das am Code des Körpers nichts:
+
+```fuga clean value=[5|100],[5|100],[5|100],[5|400],[5|400]
+(definterface Stufe [t] (stufe [(x t)] -> Int))
+(instance Stufe Int (stufe [n] n))
+(instance Stufe Bool (stufe [b] (if b 100 200)))
+(defop halte [(x s)] -> Int :where [(Stufe s)]
+  (let [f (fn [] (stufe x))]
+    (every-when false (f))))
+(let [t (+ (prev t 0) 1)]
+  [(halte (* 5 t)) (halte (< t 3))])
+;; === swap 3
+(defop neu [] -> Int 1)
+(definterface Stufe [t] (stufe [(x t)] -> Int))
+(instance Stufe Int (stufe [n] n))
+(instance Stufe Bool (stufe [b] (if b 300 400)))
+(defop halte [(x s)] -> Int :where [(Stufe s)]
+  (let [f (fn [] (stufe x))]
+    (every-when false (f))))
+(let [t (+ (prev t 0) 1)]
+  [(halte (* 5 t)) (halte (< t 3))])
+```
+
 Auch in jedem Element eines `for-each`:
 
 ```fuga clean value=[1|2],[1|2],[1|2],[2|4],[2|4]
