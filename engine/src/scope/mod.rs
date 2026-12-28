@@ -1129,12 +1129,11 @@ impl Scoped {
         expression.is_some_and(|of| node < self.ends[of])
     }
 
-    /// Whether the node stands behind `:resize` (RASTER-70) or behind `:size` at the head of an island (RASTER-67). There
-    /// the checker of the model does not look at the types, and says that any fits.
-    pub(crate) fn is_passed_over(&self, node: usize) -> bool {
-        let sizes = self.outside.islands.iter().filter_map(|of| of.size);
-        let mut unseen = self.resizes.values().copied().chain(sizes);
-        unseen.any(|of| (of..self.ends[of]).contains(&node))
+    /// Whether the node stands behind `:size` at the head of an island, where the checker of the model does not look at
+    /// the types (#1068).
+    pub(crate) fn is_in_a_size(&self, node: usize) -> bool {
+        let mut sizes = self.outside.islands.iter().filter_map(|of| of.size);
+        sizes.any(|of| (of..self.ends[of]).contains(&node))
     }
 
     /// Whether the node is the default of a parameter, which stands in the definition and not in

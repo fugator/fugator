@@ -68,13 +68,14 @@ impl Checker<'_, '_> {
     fn in_other_islands(&self) -> Vec<bool> {
         let is_one = |role: &Role| matches!(role, Role::Island | Role::Source(Some(_)));
         let mut places = self.scoped.all(is_one);
-        // The checker does not look at the types behind the `:size` of an island, so that a method there may be each.
+        // The checker does not look at the types behind the `:size` of an island (#1068), so that a method there may be
+        // each.
         let sizes = self.scoped.outside.islands.iter();
         let sizes: Vec<usize> = sizes.filter_map(|island| island.size).collect();
         if !sizes.is_empty() {
             let inside = self.reached(sizes);
             let there = self.ways.places().filter(|&node| inside[node]);
-            places.extend(there.flat_map(|node| self.ways.may_lead_to(node)));
+            places.extend(there.flat_map(|node| self.ways.leads_by_its_place(self.scoped, node)));
         }
         self.reached(places)
     }

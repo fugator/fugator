@@ -162,11 +162,6 @@ impl Ways {
         ways.flat_map(|way| way.forms.iter().copied()).collect()
     }
 
-    /// Every method that it can mean, whatever the types say.
-    pub(crate) fn may_lead_to(&self, node: usize) -> &[usize] {
-        self.uses.get(&node).map_or(&[], |of| &of.forms)
-    }
-
     /// What the name leads to where there is one way, and nothing where there is none; none where there are several.
     pub(crate) fn one(
         &self,
@@ -350,8 +345,10 @@ impl Checker<'_, '_> {
                         of.by_its_place
                             .retain(|&form| taken.contains(&instance(form)));
                     }
-                    // A call with too many or too few arguments mixes nothing.
-                    if types.is_empty() && !matches!(role, Role::Fade { .. }) {
+                    // A call with too many or too few arguments mixes nothing. One whose types the checker does not look
+                    // at may be each instance.
+                    let is_wrong = types.is_empty() && !matches!(role, Role::Fade { .. });
+                    if is_wrong && !scoped.is_in_a_size(node) {
                         of.ways.push(Way {
                             forms: Vec::new(),
                             calls: Vec::new(),

@@ -40,7 +40,7 @@ impl Walk<'_, '_> {
         if edge.is_none() {
             args.extend(rule);
             // Another rule, or none, is one of another type, but a hole may become one of the two.
-            match self.out.is_passed_over(node) {
+            match self.out.is_in_a_size(node) {
                 true => _ = rule.map(|rule| self.is_to_come(rule)),
                 false => self.no_word(rule),
             }

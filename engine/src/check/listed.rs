@@ -105,7 +105,7 @@ impl Checker<'_, '_> {
         if let Some(wanted) = self.wanted_in_the_text(hole) {
             return Lacking::Expression(Expected::Written(wanted));
         }
-        if self.scoped.is_passed_over(hole) {
+        if self.is_passed_over(hole) {
             return Lacking::Expression(Expected::Unsaid(FAULT.to_string()));
         }
         let expected = |node: usize| {
@@ -127,6 +127,14 @@ impl Checker<'_, '_> {
             return Lacking::Expression(Expected::Unsaid(FAULT.to_string()));
         }
         Lacking::Expression(expected(hole))
+    }
+
+    /// Whether it stands behind `:resize` (RASTER-70) or behind `:size` at the head of an island (RASTER-67). There the
+    /// checker of the model does not look at the types, and says that any fits.
+    fn is_passed_over(&self, hole: usize) -> bool {
+        let scoped = self.scoped;
+        let mut resizes = scoped.resizes.values();
+        scoped.is_in_a_size(hole) || resizes.any(|&of| (of..scoped.ends[of]).contains(&hole))
     }
 
     /// What the call around a hole wants written in its place in the text (HOLE-05), also where the call is not written as
