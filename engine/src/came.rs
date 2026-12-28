@@ -62,7 +62,7 @@ impl There for Channel {
     }
 
     fn read(&self) -> Result<Texels, String> {
-        Ok(Texels::Float(self.row().to_vec()))
+        Ok(Texels::Float(self.row().into()))
     }
 
     fn as_any(&self) -> &dyn Any {
