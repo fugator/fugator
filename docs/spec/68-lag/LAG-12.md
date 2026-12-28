@@ -32,3 +32,20 @@ Ein nachgeholter Tick vor T rechnet noch die alte Fassung. `welt` hat hier 120 H
   (let [n (+ (prev n 0) 10)] (send n -> n)))
 (port welt n)
 ```
+
+Was die neue Fassung sendet, liest auch erst sie. `klang` steht hier, während ihr Block von 0,04 bis 0,08 Sekunden fällig wird, und der Swap kommt bei 0,05. Den Block holt sie danach mit der alten Fassung nach, und er liest 1, 2 und 3; die 4, die `takt` bei 0,05 sendet, liest der nächste Block:
+
+```fuga clean value=0,0,0,0,123,45
+(defisland takt :tick 60 :out [(n Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (send n -> n)))
+(defisland klang :tick 100 :block 4 :out [(y Int :init 0)]
+  (send (fold 0 (port takt n :read :all) (fn [a b] (+ (* 10 a) b))) -> y))
+(fold 0 (port klang y :read :all) (fn [a b] (+ a b)))
+;; @ 4 klang :stands 0.03
+;; === swap 3
+(defisland takt :tick 60 :out [(n Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (send n -> n)))
+(defisland klang :tick 100 :block 4 :out [(y Int :init 0)]
+  (send (fold 0 (port takt n :read :all) (fn [a b] (+ (* 10 a) b))) -> y))
+(fold 0 (port klang y :read :all) (fn [a b] (+ a b)))
+```

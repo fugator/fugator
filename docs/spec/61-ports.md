@@ -1525,12 +1525,11 @@ class Islands:
         if key not in self.arrivals:
             sender = letter.message.sender
             at = arrival(own_clock(turn, sender), letter.message.sent, letter.leaves, own_offset(turn, sender, offset))
-            if turn.name in self.earlier and letter.leaves[1] < self.earlier[turn.name][2]:    # a tick due before the swap sent it
-                before, first, _ = self.earlier[turn.name]
-                was = before.islands.arrival(letter, before, before.islands.offset_there(letter, turn.name, offset))
+            if turn.name in self.earlier:
+                before, first, swapped = self.earlier[turn.name]
+                offset = before.islands.offset_there(letter, turn.name, offset)
+                was = before.islands.arrival(letter, before, offset) if letter.leaves[1] < swapped else before.k      # no version reads what a later one sends
                 at = max(at, first) if was >= before.k else first - before.k + was
-            elif turn.name in self.earlier and at < self.earlier[turn.name][1]:
-                raise Unspecified('hang', f'{turn.name} rechnete nach dem Swap noch einen Block von davor')
             self.arrivals[key] = turn.clock.next_run(at)      # what is left out reads nothing (LAG-05)
         return self.arrivals[key]
 

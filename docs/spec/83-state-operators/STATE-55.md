@@ -27,6 +27,21 @@ Mit der Zeit gerechnet ist es überall gleich lang, und bei 60 Bildern kommt das
   x)
 ```
 
+Wer mit zwei Zahlen mittelt, die zusammen 1 geben, rechnet beide aus derselben:
+
+```fuga finding=W-HINWEIS-39@2
+(let [x 1.0
+      y (+ (* 0.9 (prev y 0.0)) (* 0.1 x))]
+  y)
+```
+
+```fuga clean value=0.10000002384185791,0.1900000423192978
+(let [x 1.0
+      r (pow 0.9 (* 60.0 (seconds tick-dt)))
+      y (+ (* r (prev y 0.0)) (* (- 1.0 r) x))]
+  y)
+```
+
 Kommt die Zahl erst mit einem Aufruf hinein, steht der Hinweis an ihm; steht sie im Operator, an ihrem `*`:
 
 ```fuga finding=W-HINWEIS-39@5
@@ -143,8 +158,9 @@ def numbers_below_one(x, calls, form, facts, seen=()):
 
 @rule('STATE-55')
 def fades_with_each_picture(facts):
-    first = first_output(facts.top)
-    if first is not None and rate_written(first, facts.top) is not None:
+    first, venues = first_output(facts.top), [n for tree in facts.top if is_call(tree) and tree.items[0].text == 'Venue' for n in inside(tree)]
+    rate_may_come = any(is_blank(n) for n in venues) or may_write_first(facts) and any(is_name(n) and n.text == ':rate' for n in venues)
+    if rate_may_come or first is not None and rate_written(first, facts.top) is not None:
         return
     found = {}
     for p in facts.notes.get('prevs', []):

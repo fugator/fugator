@@ -43,7 +43,7 @@ Steht dort etwas anderes als eine positive Zahl, oder steht `:rate` an einem and
 (output boden (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
 ```
 
-Neben einem Loch ist noch offen, welcher `Output` der erste wird ([[FIND-17]]):
+In ein Loch vor dem ersten kann noch ein `output` kommen, das ihm zuvorkommt, und in eines danach der Aufruf eines Operators, der weiter oben schreibt; dann ist noch offen, welcher der erste wird ([[FIND-17]]):
 
 ```fuga unfinished=4
 (Venue Foyer
@@ -51,6 +51,49 @@ Neben einem Loch ist noch offen, welcher `Output` der erste wird ([[FIND-17]]):
   (Output boden :display 2 :rate 30))
 _
 (output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+```
+
+```fuga clean open=signatures
+(Venue Foyer
+  (Output wand :display 1)
+  (Output boden :display 2 :rate 30))
+(output _ (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+```
+
+```fuga unfinished=6
+(Venue Foyer
+  (Output wand :display 1)
+  (Output boden :display 2 :rate 30))
+(defop unten [] -> Unit (output boden (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0)))))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+_
+```
+
+Ebenso, wenn ein Name noch fehlt; dort hält der Prüfer ohnehin an:
+
+```fuga clean open=library unfinished=3
+(Venue Foyer
+  (Output wand :display 1)
+  (Output _ :display 2 :rate 30))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+```
+
+Sonst steht der Fehler auch neben einem Loch da ([[FIND-18]]):
+
+```fuga finding=E-GERAET-02@3 unfinished=5
+(Venue Foyer
+  (Output wand :display 1)
+  (Output boden :display 2 :rate 30))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+_
+```
+
+```fuga finding=E-GERAET-02@3 unfinished=4
+(Venue Foyer
+  (Output wand :display 1)
+  (Output boden :display 2 :rate 30))
+(let [a (generate (pixels 1 1) (fn [p] (_ 1.0)))] (output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0)))))
 ```
 
 ## Modell
@@ -66,15 +109,31 @@ def is_rate(written):
     return is_number(written) and number_of(written) > 0
 
 
+def names_an_output(hole, facts):
+    call = node_at(facts, hole.path[:-1]) if len(hole.path) > 1 else None
+    return call is not None and is_call(call) and call.items[0].text == 'output' and hole is call.items[1]
+
+
+def may_write_first(facts):
+    """May main still write to another output before the one it writes to first (FIND-17): with one that comes into a hole
+    there or whose name does, or with a call that comes into any hole of an operator that writes before it?"""
+    reach, first = main_reach(facts), first_output(facts.top)
+    computed = lambda n: any(lies_in(n.path, place) for place in reach)
+    outputs = facts.notes.get('outputs', [])
+    begins = min((n.path for n in outputs if computed(n) and text_of(n.items[1]) == first), default=(math.inf,))
+    holes = [hole.path for hole in facts.notes.get('holes', []) if computed(hole) and (may_act(hole, facts) or names_an_output(hole, facts))]
+    return bool(holes) and min(holes + [n.path for n in outputs if not computed(n)]) < begins
+
+
 @rule('LAG-22')
 def rate_of_the_first(facts):
-    first, open_yet = first_output(facts.top), any(is_blank(n) for tree in facts.top for n in inside(tree))
+    first = first_output(facts.top)
     for node in facts.notes.get('venues', []):
         written = rate_written(node.items[1].text, facts.top) if node.items[0].text == 'Output' else None
         if written is None or is_blank(written):
             continue
         if not is_rate(written):
             yield Finding('E-GERAET-02', node.line, f'hinter :rate steht eine Zahl über 0, nicht {text_of(written)}')
-        elif node.items[1].text != first and not open_yet:
+        elif not is_blank(node.items[1]) and node.items[1].text != first and not may_write_first(facts):
             yield Finding('E-GERAET-02', node.line, f':rate gibt den Bildtakt nur am ersten Output, an den main schreibt, nicht an {node.items[1].text}')
 ```
