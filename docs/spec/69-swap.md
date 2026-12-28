@@ -322,8 +322,8 @@ class Hints:
 
     def called(self, name, new):
         """What the swap calls a defop of A or of B that is the same as one with another name; None for any other."""
-        same = {y: y for y in self.same.values()} if new else self.same
-        return same.get(name) or self.kin[new].get(name)
+        same = {y: y for y in self.same.values()} if new else {**self.kin[0], **self.same}
+        return same.get(name) or self.kin[1].get(name)
 
     def behind(self, old, new, here=()):
         """The hints for the bodies behind these ways, of which these begin there."""
@@ -1307,12 +1307,12 @@ def names_given(form):
     return [form.items[1].text] + [c.items[0].text for c in form.items[2:] if is_call(c) and form.items[0].text != 'defop']
 
 
-def wandered(old, new):
-    """The definitions of two versions that have another name, since they stand in another module, and are the same: each name
-    in their text means the same (ADR-0074, P15). At least one of the two names is only in its own version. old, new: a name
-    in the program -> the definition."""
-    pairs, before = [(x, y) for x, a in old.items() for y, b in new.items() if (x not in new or y not in old)
-                     and written_name(as_code(a)) == written_name(as_code(b))], None
+def same_code(old, new, among):
+    """Those of these pairs of definitions of two versions that have the same code: the same text without the marks of the
+    modules, in which each name means the same, by itself or by such a pair (ADR-0074, P15). old, new: the name in the program
+    -> the definition."""
+    text = [{name: written_name(as_code(form)) for name, form in forms.items()} for forms in (old, new)]
+    pairs, before = [(x, y) for x, y in among if text[0][x] == text[1][y]], None
     while pairs != before:
         before, same = pairs, {names for x, y in pairs for names in zip(names_given(old[x]), names_given(new[y]))}
         pairs = [(x, y) for x, y in pairs if all(v == w or (v, w) in same for v, w in zip(words(old[x]), words(new[y])))]
@@ -1320,12 +1320,13 @@ def wandered(old, new):
 
 
 def kin_of(a, b):
-    """What the defops of A and of B are called that wandered: those that are the same have the same name."""
+    """What the defops of A that wandered are called, those that B has in another module and not as they were, and the ones
+    of B they can be: those of the same code have one name."""
     old, new = ({d.items[1].text: side.nodes[d.path] for d, own in side.facts.notes.get('defops', [])} for side in (a, b))
-    pairs, called = wandered(old, new), ({}, {})
-    for x, y in pairs * len(pairs):
-        called[0][x] = called[1][y] = min(called[0].get(x, y), called[1].get(y, y))
-    return called
+    same = same_code(old, new, [(x, y) for x in old for y in new])
+    pairs = [(x, y) for x, y in same if (x, x) not in same]
+    called = {x: min(y for z, y in pairs if z == x) for x, _ in pairs}
+    return called, {y: min(called[x] for x, z in pairs if z == y) for _, y in pairs}
 
 
 def renamed_words(trees, names):
@@ -1339,17 +1340,27 @@ def renamed_words(trees, names):
 
 
 def typed_as_before(trees, s):
-    """The new version with the names that the values of the session carry for its types and interfaces: a type that is in
-    both versions, or that only went to another module, keeps its name. And these names, by the one in the text."""
+    """The new version with the names that the values of the session carry for its types and interfaces: one that is in both
+    versions, or that wandered, keeps its name, and no other gets it. And these names, by the one in the text."""
     def types(trees):
         return {t.items[1].text: t for t in trees if is_call(t) and t.items[0].text in ('defrecord', 'defenum', 'definterface')}
-    given = [name for t in types(trees).values() for name in names_given(t)]
-    names = {name: s.types.get(name) or (name + "'" if name in s.types.values() else name) for name in given}      # a name that an older type has is free no more
-    old, new, taken = types(s.islands.trees), types(renamed_words(trees, names)), {}
-    for x, y in wandered(old, new):
-        if x not in new and y not in old and x not in taken.values() and y not in taken:
-            taken |= dict(zip(names_given(new[y]), names_given(old[x])))
-    names = {name: taken.get(now, now) for name, now in names.items()}
+
+    def free(name, used):
+        while name in used:
+            name = name[:-1] + "'}"
+        return name
+    used = [*s.types.values()]
+    names = {name: s.types.get(name) or free(name, used) for t in types(trees).values() for name in names_given(t)}
+    old, new, chosen = types(s.islands.trees), types(renamed_words(trees, names)), {}
+    same = same_code(old, new, [(x, y) for x in old for y in new])
+    pairs = [(x, y) for x, y in same if (x, x) not in same and (y, y) not in same]
+    for x, y in pairs:
+        if sum(x == v for v, _ in pairs) > 1 < sum(y == w for _, w in pairs):
+            raise Unspecified('shapes', f'welcher von mehreren gleichen Typen {written_name(x)} der in Zeile {old[x].line} ist')
+        if y not in chosen and x not in chosen.values():
+            chosen[y] = x
+    kept = {n: m for x, y in same_code(old, new, [(x, y) for y, x in chosen.items()]) for n, m in zip(names_given(new[y]), names_given(old[x]))}
+    names = {name: kept.get(now) or (free(now, used + [*kept.values()]) if now in kept.values() else now) for name, now in names.items()}
     return renamed_words(trees, names), {name: now for name, now in names.items() if name != now}
 
 
