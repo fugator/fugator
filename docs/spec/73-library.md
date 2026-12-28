@@ -721,7 +721,7 @@ def of_one_type(kinds, t):
 
 def as_it_runs(typ, t):
     """The type, but an Int where a hole may still make a Float of a number without a point: the run has an Int (NUM-08)."""
-    if isinstance(resolved(typ), Con) and resolved(typ).args:
+    if resolved(typ).args:
         return Con(resolved(typ).name, tuple(as_it_runs(a, t) for a in resolved(typ).args))
     return INT if resolved(typ) == ANY and last_open(typ) in [last_open(v) for node, v in t.literals] else typ
 
@@ -749,6 +749,14 @@ Von welchem Typ die Events eines Stifts sind, weiß der Prüfer nicht; dann sagt
 (Pen stift)
 (send true -> b)
 (for-each [x (merge (port stift pen) (port main b :read :all))] (+ x 1))
+```
+
+Auch eine Zahl, die ein Loch daneben noch zu einem `Float` machen kann, passt nicht zu einem Text, und der Prüfer sagt es auch im Zweig, der nicht läuft ([[IF-03]]):
+
+```fuga clean open=signatures unfinished=2
+(let [a 1
+      b (max a _)]
+  (if true 0 (count (merge [a] ["x"]))))
 ```
 
 Ein Literal neben Events von `Float`:
