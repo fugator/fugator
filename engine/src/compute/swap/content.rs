@@ -394,13 +394,6 @@ impl Swap<'_, '_> {
         loops.map(|(instance, ..)| instance).collect()
     }
 
-    /// The same from inside out.
-    pub(super) fn loops_around(&mut self, instance: usize) -> Vec<usize> {
-        let mut loops = self.loops_from_outside(instance);
-        loops.reverse();
-        loops
-    }
-
     /// The instances of the old version on the way to this one and it itself, from outside in, each with the node that
     /// leads into it and what that is.
     pub(super) fn way_from_outside(&mut self, mut instance: usize) -> Vec<(usize, usize, Into)> {

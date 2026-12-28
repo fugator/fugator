@@ -10,8 +10,8 @@
 //! `for-each`, `defrecord`, `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and
 //! `derive`, `send`, `output`, `(nothing)`, `when`, `sequence` and its steps, `defisland`, `port`, `merge`,
 //! Controls, triggers and the devices with `NoteOn`, `NoteOff`, `ControlChange`, `TouchPoint`, `Body`, `osc`, `ok?`,
-//! `ready?` and `age`, the pictures, films, sounds and files that a program reads and writes, `Stored` and `Save`, the names
-//! of time, with days and times of day, `raise`, `catch`, `try`, `Result` and what gives or takes one, ids, `hash`
+//! `ready?` and `age`, `Presets`, `Cues` and `Bindings` with what sends for them, the pictures, films, sounds and
+//! files that a program reads and writes, `Stored` and `Save`, the names of time, with days and times of day, `raise`, `catch`, `try`, `Result` and what gives or takes one, ids, `hash`
 //! and `random`, `Some`, `None`, `or-else`, the functions over lists from `first` to `find-last` and those of
 //! `85-data`, `is-none`, pairs, maps and the functions from `get` to `group-by`, the operators with state, the
 //! functions of `78-math`, `Quat`, `Pose`, `Hit` and those over them, and of rasters `rel`, `vox`, `pixels`,
@@ -31,8 +31,6 @@ pub(crate) const HOLES: &str = "holes";
 pub(crate) const NATIVE: &str = "native operator";
 /// What a `Keep` tells a swap, or a `Moved` where the engine does not follow it (`69-swap`, SWAP-42, SWAP-46, SWAP-67).
 pub(crate) const HINTS: &str = "hint for a swap";
-/// Cues, presets, the keys at the desk and Panic (`99-cues`).
-pub(crate) const CUES: &str = "cues";
 /// What a name of the library is where no rule says it, though the engine has the name: one that stands where a
 /// value does, a declaration of it, or what an operator does at values that are no numbers.
 pub(crate) const LIBRARY: &str = "library";
@@ -46,17 +44,11 @@ pub(crate) const ISLAND_RASTERS: &str = "island-rasters";
 /// The reason to stop where the model gives something that a rule excludes.
 pub(crate) const FAULT: &str = "fault of the model";
 
-/// The part that a declaration with this head needs and the engine lacks.
-pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
-    matches!(head, "Cues" | "Presets" | "Bindings").then_some(CUES)
-}
-
 /// The part that a call with this head needs and the engine lacks; [`LIBRARY`] for a name of the library, which the
 /// engine has, and [`UNKNOWN`] for one that names none.
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
         "Keep" => HINTS,
-        "Cue" | "Preset" | "Bind" | "Panic" => CUES,
         ">" | ">=" | "<=" | "not=" | "and" | "or" | "abs" | "min" | "max" | "clamp" | "fract"
         | "round" | "ceil" | "floor" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
         | "mix" | "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "exp"

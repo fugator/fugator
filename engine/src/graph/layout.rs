@@ -79,6 +79,10 @@ impl Rect {
     pub(super) fn bottom(&self) -> f64 {
         self.y + self.height
     }
+
+    pub(super) fn holds(&self, at: Point) -> bool {
+        self.x <= at.x && at.x <= self.right() && self.y <= at.y && at.y <= self.bottom()
+    }
 }
 
 /// The way of a wire.

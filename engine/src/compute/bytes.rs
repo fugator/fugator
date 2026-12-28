@@ -73,7 +73,6 @@ impl InBytes for Cells {
             computed,
             unread,
             resized,
-            lists_read,
             // What follows is no state: without it the next tick computes the same.
             arranged: _,
             stood: _,
@@ -106,8 +105,7 @@ impl InBytes for Cells {
         dropped.puts(out)?;
         partly.puts(out)?;
         computed.puts(out)?;
-        resized.puts(out)?;
-        lists_read.puts(out)
+        resized.puts(out)
     }
 
     fn takes(from: &mut In<'_>) -> Option<Cells> {
@@ -132,7 +130,6 @@ impl InBytes for Cells {
             partly: InBytes::takes(from)?,
             computed: InBytes::takes(from)?,
             resized: InBytes::takes(from)?,
-            lists_read: InBytes::takes(from)?,
             ..Cells::new(true)
         })
     }

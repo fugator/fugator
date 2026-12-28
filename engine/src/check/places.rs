@@ -4,11 +4,11 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use super::types::{Shape, Type, UNIT};
+use super::types::{Place, Shape, Type, UNIT};
 use super::{Checker, MISFIT, raster};
 use crate::calls::{LARGE, Runs};
 use crate::part::FAULT;
-use crate::scope::{self, Dimensions, GpuBody, MANY_FINDINGS, Role, Scoped};
+use crate::scope::{self, Dimensions, GpuBody, Kinds, MANY_FINDINGS, Role, Scoped};
 
 /// The box of the model where only the type at a call says which instance computes there (`59-interfaces`).
 const SIGNATURES: &str = "signatures";
@@ -34,6 +34,39 @@ impl Written {
     pub(super) fn lifted<'s>(&'s self, scoped: &'s Scoped) -> impl Iterator<Item = usize> + 's {
         let lifted = self.lifted.iter().copied();
         lifted.filter(|&call| matches!(scoped.roles[call], Role::Call { .. }))
+    }
+}
+
+/// A place where a `(GpuValue T)` met a `T`.
+#[derive(Clone, Copy)]
+pub(super) struct Side {
+    node: usize,
+    /// The code of what does not fit there.
+    code: &'static str,
+    /// The use whose type was fixed there, or the place itself.
+    used: usize,
+}
+
+impl Side {
+    pub(super) fn new(node: usize, code: &'static str) -> Side {
+        let used = node;
+        Side { node, code, used }
+    }
+
+    /// The type of the elements of what stands here met what one of them is used for; `by` is where. The elements stand in
+    /// the body that goes over them, not here.
+    pub(super) fn of_an_element(collection: usize, by: Option<Place>) -> Side {
+        let side = Side::of_a_use(collection, by);
+        Side {
+            used: side.node,
+            ..side
+        }
+    }
+
+    /// The type of this use met another; `by` is what fixed it, where something did.
+    pub(super) fn of_a_use(used: usize, by: Option<Place>) -> Side {
+        let (node, code) = by.map_or((used, MISFIT), |by| (by.node, by.code));
+        Side { node, code, used }
     }
 }
 
@@ -71,6 +104,19 @@ impl Checker<'_, '_> {
         self.kinds = scope::kinds(self.tree, self.scoped, of);
     }
 
+    /// The pools on the GPU over which a `for-each` runs first: its body computes there (GPU-05).
+    pub(super) fn loops_over_pools_there(&mut self) -> HashSet<usize> {
+        let mut out = HashSet::new();
+        for role in &self.scoped.roles {
+            if let Role::ForEach { pairs, .. } = role
+                && self.kinds_of_the_pools(pairs)[0] == Some(Kinds::GPU_POOL)
+            {
+                out.insert(pairs[0].1);
+            }
+        }
+        out
+    }
+
     /// Finds where the parts of the program compute, unless it has nothing on the GPU.
     pub(super) fn find_places(&mut self) {
         if self.sides.is_empty() && !raster::computes_on_the_gpu(self.scoped) {
@@ -84,8 +130,9 @@ impl Checker<'_, '_> {
         let mut lifted: Vec<usize> = self.lifts.iter().copied().collect();
         lifted.retain(|&call| self.is_lifted(call));
         lifted.sort_unstable();
+        let pools = self.loops_over_pools_there();
         let written = Written {
-            bodies: scoped.written_bodies(&self.kinds),
+            bodies: scoped.written_bodies(|pool| pools.contains(&pool)),
             lifted,
         };
         let (bodies, calls) = self.gpu_bodies(&written, None);
@@ -329,7 +376,7 @@ impl Checker<'_, '_> {
     pub(super) fn one_texel(&mut self, of: Type, node: usize) -> Type {
         match self.types.shape(of) {
             Shape::Raster(Dimensions::Zero) => {
-                self.sides.push((node, MISFIT));
+                self.sides.push(Side::new(node, MISFIT));
                 self.types.args(of)[0]
             }
             _ => of,
@@ -346,7 +393,7 @@ impl Checker<'_, '_> {
             .filter(|defop| !defop.free)
             .filter_map(|defop| Some((*defop.body.last()?, defop.node)))
             .collect();
-        for (node, code) in std::mem::take(&mut self.sides) {
+        for Side { node, code, used } in std::mem::take(&mut self.sides) {
             let Some(mut runs) = self.places.runs.take() else {
                 return;
             };
@@ -357,9 +404,14 @@ impl Checker<'_, '_> {
                 None if is_a_function => runs.goes_to(node),
                 None => vec![node],
             };
-            let is_large = runs.is_large();
             let on_top = places.into_iter().filter(|&place| runs.is_on_top(place));
             let on_top: Vec<usize> = on_top.collect();
+            let uses = match self.types.is_function(self.typ(used)) {
+                true => runs.goes_to(used),
+                false => vec![used],
+            };
+            let is_used_on_top = uses.iter().any(|&at| runs.is_on_top(at));
+            let is_large = runs.is_large();
             self.places.runs = Some(runs);
             if is_large {
                 self.unstated.get_or_insert(LARGE);
@@ -369,12 +421,21 @@ impl Checker<'_, '_> {
                 for call in on_top {
                     self.report(MISFIT, self.line(call));
                 }
+            } else if !is_used_on_top && !on_top.is_empty() && self.is_on_the_gpu_at(&uses) {
+                // The use fits there (GPU-79), and the model does not know in time that it stands there (#1016).
+                self.unstated.get_or_insert(FAULT);
             } else if !on_top.is_empty() {
                 let (line, code) = match code {
                     "E-TYP-10" => (self.line(node), code),
                     _ => self.blamed(node, code),
                 };
                 self.report(code, line);
+            } else if is_used_on_top {
+                // The use is wrong (GPU-82), but the model asks only where the place is that fixed its type (#1016).
+                self.unstated.get_or_insert(FAULT);
+            } else if scoped.is_one_followed_by_the_model() && scoped.defop_around(node).is_some() {
+                // The model may find a way there through a name with two definitions (TYPE-33).
+                self.unstated.get_or_insert(FAULT);
             }
         }
     }
@@ -396,6 +457,13 @@ impl Checker<'_, '_> {
     /// its own in a GPU body, or that of the call there which reaches it (GPU-23, GPU-25).
     pub(super) fn lines_on_the_gpu(&self, nodes: &[usize]) -> BTreeSet<u32> {
         self.lines_in(&self.places.bodies, nodes)
+    }
+
+    /// Whether one of these nodes stands in a GPU body, or is reached by one.
+    fn is_on_the_gpu_at(&self, nodes: &[usize]) -> bool {
+        nodes
+            .iter()
+            .any(|&node| !self.lines_on_the_gpu(&[node]).is_empty())
     }
 
     /// The same for these bodies.

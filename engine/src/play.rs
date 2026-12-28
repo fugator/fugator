@@ -27,6 +27,7 @@ use std::time::Duration;
 use crate::bytes::ENGINE;
 use crate::civil::{Setting, WallClock};
 use crate::content::reading::{Fails, value_in_file};
+use crate::desk;
 use crate::device::PICTURE;
 use crate::dmx::Levels;
 use crate::finite;
@@ -100,6 +101,8 @@ pub enum Incoming {
     Words(String, String),
     /// What the device of this name says, as a line of a script has it behind the name.
     Says(String, String),
+    /// The control of this number stands at this place between 0 and 1, for the `Bindings` of this name (CUE-39).
+    Turns(String, u8, f32),
     /// This is held at the device of this name (DEVICE-28, DEVICE-32).
     Held(String, Holds),
     /// The device of this name has gone (DEVICE-52).
@@ -205,7 +208,7 @@ pub struct Held {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Peripheral {
     pub name: String,
-    /// Such as `OscIn`.
+    /// Such as `OscIn`, and `Bindings` where a declaration for the desk names a control of MIDI (CUE-39).
     pub kind: &'static str,
     /// The options by which the host opens it, as they are written: a version that says the same of the device
     /// takes it over as it is, open or not (DEVICE-54).
@@ -341,6 +344,15 @@ pub trait Host {
     /// (DEVICE-12).
     fn passes_by(&mut self, _device: &str, _message: &Message) {}
 
+    /// Cues or controls of the desk that turn, and no line of their own since, have moved the faders of these Controls to
+    /// these values since the last tick of `main` (CUE-23, CUE-24, CUE-40): a desk that shows where its faders stand
+    /// shows them there. Each comes with its name, before the next such tick is given.
+    fn moves(&mut self, _faders: Vec<(&str, Value)>) {}
+
+    /// These expressions have no value that a cue, a control of the desk or a `Send` could use, or one that is not finite,
+    /// so what they were for did not happen since the last tick of `main` (CUE-65): each as it is written, with its line.
+    fn drops(&mut self, _expressions: Vec<Place>) {}
+
     /// The entries of the `Serial` of this name do not take a line: it has more words than there are entries, or
     /// fewer, or one does not fit (DEVICE-07).
     fn leaves_out(&mut self, _device: &str, _line: &str) {}
@@ -470,7 +482,7 @@ pub fn play(
         });
         let happens = happens.map_err(|halt| halt.reason)?;
         let mut happens = happens.into_iter();
-        happens.try_for_each(|of| show.take(of, &version.scoped, &version.checked))
+        happens.try_for_each(|of| show.take(of, version))
     };
     let mut takes = |version: &Version<'_>, show: &mut Show, k: u64, incoming: &Incoming| {
         let mut one = |line: String| {
@@ -480,6 +492,16 @@ pub fn play(
         let (name, says) = match incoming {
             Incoming::Line(line) | Incoming::Clock(line) => return one(line.clone()),
             Incoming::Says(name, says) => return one(format!("{name} {says}")),
+            Incoming::Turns(name, control, at) => {
+                if !version
+                    .binds(name)
+                    .any(|of| *of == desk::Source::Turns(*control))
+                {
+                    return Judged::PassesBy;
+                }
+                let at = message::written(&Value::Float(*at));
+                return one(format!("{name} (midi-cc {control}) {at}"));
+            }
             Incoming::Held(name, holds) => return one(message::held(version, name, holds)),
             Incoming::Gone(name) => return one(format!("{name} :gone")),
             Incoming::Back(name) => return one(format!("{name} :back")),
@@ -517,7 +539,7 @@ pub fn play(
                 let output = device.output(entry).ok_or(NO_LINE);
                 let judged = output.and_then(|output| {
                     let happens = Happens::delivered(k, number, output, value);
-                    show.take(happens, scoped, &version.checked)
+                    show.take(happens, version)
                 });
                 Some((line, judged))
             }
@@ -665,7 +687,7 @@ fn stands(
         let (says, judged) = match line {
             Ok((says, value)) => {
                 let happens = Happens::stands(k, number, content, value);
-                (says, show.take(happens, scoped, &version.checked))
+                (says, show.take(happens, version))
             }
             Err(reason) => ("what stands in its file".to_string(), Err(reason)),
         };
@@ -718,7 +740,7 @@ fn shows(
     let says = medium.map_or_else(|| ":unreadable".to_string(), Medium::line);
     let value = medium.map(|medium| Value::Medium(Arc::new(medium.clone())));
     let happens = Happens::stands(k, number, content, value);
-    let judged = show.take(happens, &version.scoped, &version.checked);
+    let judged = show.take(happens, version);
     Some(Judged::Lines(vec![(format!("{name} {says}"), judged)]))
 }
 
@@ -737,7 +759,7 @@ fn sees(
     let judged = line.and_then(|line| {
         let value = Value::Medium(Arc::new(Medium::seen(Arc::clone(picture))));
         let happens = Happens::delivered(k, number, output, value);
-        show.take(happens, &version.scoped, &version.checked)?;
+        show.take(happens, version)?;
         Ok(line)
     });
     Some(Judged::Lines(vec![match judged {
