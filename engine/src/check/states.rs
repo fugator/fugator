@@ -176,7 +176,7 @@ impl Checker<'_, '_> {
 
     /// Only the value of an enum is a state (STATES-04).
     pub(super) fn are_states(&mut self, of: Type, start: usize) {
-        let is_one = self.is_an_enum(of) || self.types.name(of) == Some(Name::Option);
+        let is_one = self.enum_of_type(of).is_some();
         if !is_one && !self.types.is_any(of) {
             self.report(MISFIT, self.line(start));
         }
@@ -325,22 +325,21 @@ impl Checker<'_, '_> {
             let Some(of) = self.enum_of_type(self.typ(id)) else {
                 continue;
             };
+            let names = &scoped.types[of].names.parts;
+            // Where one is a case of another enum, which has a finding there, nothing says which of these is meant.
+            let of_this_enum = |state: &usize| {
+                let (to, case) = self.written_case(*state, of)?;
+                let name = &scoped.types[to].names.parts[case];
+                names.contains(name).then_some(name)
+            };
             let built = self.states_built(*start, groups);
-            let written: Option<Vec<_>> = built
-                .iter()
-                .map(|&aim| self.written_case(aim, of))
-                .collect();
+            let written: Option<Vec<_>> = built.iter().map(of_this_enum).collect();
             let Some(written) = written else {
                 continue;
             };
-            let names = &scoped.types[of].names.parts;
-            let is_led_to = |case: usize| {
-                let mut written = written.iter();
-                written.any(|&(to, there)| to == of && names[there] == names[case])
-            };
             for case in 0..names.len() {
                 // Of two cases of one name only one counts.
-                if !is_led_to(case) && !names[..case].contains(&names[case]) {
+                if !written.contains(&&names[case]) && !names[..case].contains(&names[case]) {
                     // One of the library stands nowhere in the program.
                     let defined = scoped.types[of]
                         .node
