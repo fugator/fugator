@@ -55,7 +55,7 @@ def versions(text):
     for i, lo in enumerate(cuts):
         part = lines[lo:cuts[i + 1] - 1] if i < len(stages) else lines[lo:]
         kind, after, confirm = stages[i - 1][1:] if i else (None, 0, False)
-        kept = type(text)('\n'.join([''] * lo + part + [''] * (len(lines) - lo - len(part))))
+        kept = getattr(text, 'version', str)('\n'.join([''] * lo + part + [''] * (len(lines) - lo - len(part))))    # a block of modules keeps that it is one (chapter 70)
         out.append(Version(out[-1].text if kind == 'restart' and not ''.join(part).strip() else kept, kind, after, confirm))
     return out
 ```
