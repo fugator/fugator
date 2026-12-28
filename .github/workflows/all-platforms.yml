@@ -14,9 +14,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: a1d9851d2016a6325faae9f429234f75cd7eff13
+          ref: 19f01548141049eb7938f763961868366dd046d2
           fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - run: python model/selftest.py -v --only mutation
+      - name: How long a process takes that loads the model
+        if: always()
+        shell: bash
+        run: |
+          for i in 1 2 3; do time python -I model/spec.py queue > /dev/null; done
+          time (for i in 1 2 3 4 5 6 7 8; do python -I model/spec.py queue > /dev/null & done; wait)
