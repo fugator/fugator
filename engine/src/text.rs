@@ -1,7 +1,7 @@
 //! What the library does with text (`82-text`): its functions, the pattern of a `format`, and what text a
 //! number has. What Unicode says of a character is asked in `unicode`.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::UNICODE;
 use crate::civil::Dated;
@@ -80,11 +80,11 @@ impl Text {
     /// The type of what it gives.
     pub(crate) fn declared(self) -> Declared {
         match self {
-            Text::Split | Text::Chars => Declared::List(Rc::new(Declared::String)),
+            Text::Split | Text::Chars => Declared::List(Arc::new(Declared::String)),
             Text::Graphemes => Declared::Int,
             Text::StartsWith => Declared::Bool,
-            Text::ParseInt => Declared::Option(Rc::new(Declared::Int)),
-            Text::ParseFloat => Declared::Option(Rc::new(Declared::Float)),
+            Text::ParseInt => Declared::Option(Arc::new(Declared::Int)),
+            Text::ParseFloat => Declared::Option(Arc::new(Declared::Float)),
             Text::Str
             | Text::Upper
             | Text::Lower

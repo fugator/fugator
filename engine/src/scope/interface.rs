@@ -10,11 +10,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::defop::Reading;
 use super::{Declared, Defop, Dimensions, Role, Scoped, Walk};
 use crate::leaf::{self, begins_small};
+use crate::library::Vector;
 use crate::module;
 use crate::part::{self, LIBRARY};
 use crate::read::Tree;
@@ -932,10 +933,9 @@ impl Scoped {
             (Common::Eq, Declared::Id | Declared::StrokeId) => true,
             // Whoever asks looks for them, too ([`Self::asks_the_library`]).
             (Common::Eq, Declared::Geometry(..) | Declared::Layout) => true,
-            (
-                Common::Eq | Common::Hash,
-                Declared::Bool | Declared::Keyword | Declared::Vector(_),
-            ) => true,
+            (Common::Eq | Common::Hash, Declared::Bool | Declared::Keyword) => true,
+            (Common::Eq, Declared::Vector(_)) => true,
+            (Common::Hash, Declared::Vector(of)) => *of != Vector::STEREO,
             (
                 Common::Eq | Common::Ord | Common::Hash,
                 Declared::Int
@@ -946,7 +946,7 @@ impl Scoped {
                 | Declared::Civil(_),
             ) => true,
             (Common::Lerp, Declared::Float) => true,
-            (Common::Lerp, Declared::Vector(of)) => ["Vec2", "Vec3", "Color"].contains(&of.name()),
+            (Common::Lerp, Declared::Vector(of)) => !of.of_int,
             _ => false,
         };
         is_there
@@ -1062,6 +1062,12 @@ impl Declared {
         innermost
     }
 
+    /// Whether a definition stands in it, whose number says nothing without the others.
+    pub(crate) fn names_a_definition(&self) -> bool {
+        let innermost = self.innermost();
+        innermost.iter().any(|of| matches!(of, Declared::Named(_)))
+    }
+
     /// The records and enums of the program that it names.
     pub(crate) fn named(&self) -> Vec<usize> {
         match self {
@@ -1077,7 +1083,7 @@ impl Declared {
             Declared::Function(parts) => {
                 let params = parts.0.iter().map(|part| part.with(variable, of));
                 let result = parts.1.with(variable, of);
-                Declared::Function(Rc::new((params.collect(), result)))
+                Declared::Function(Arc::new((params.collect(), result)))
             }
             other => other.with_args(|part| part.with(variable, of)),
         }

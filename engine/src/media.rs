@@ -7,10 +7,11 @@ use std::fmt::Debug;
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::medium::{Fit, Medium, Placed};
+use crate::pan;
 use crate::typeface::Face;
 
 /// How many units of show time a second has.
@@ -74,18 +75,34 @@ pub struct Opening<'o> {
 
 /// How long the show goes on. All that have it see when it begins.
 #[derive(Clone, Debug, Default)]
-pub struct Show(Arc<Mutex<Option<Instant>>>);
+pub struct Show(Arc<Mutex<Begins>>);
+
+/// When a show begins, and with which time: with another one than 0 where it goes on after one before.
+#[derive(Clone, Copy, Debug, Default)]
+struct Begins {
+    at: Option<Instant>,
+    time: Duration,
+}
 
 impl Show {
+    fn known(&self) -> MutexGuard<'_, Begins> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// It began then.
     pub fn begins(&self, at: Instant) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(at);
+        self.known().at = Some(at);
+    }
+
+    /// It begins with this time.
+    pub(crate) fn goes_on(&self, time: Duration) {
+        self.known().time = time;
     }
 
     /// Its time at this instant; none before it has begun.
     pub fn time(&self, now: Instant) -> Option<Duration> {
-        let begun = *self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        Some(now.saturating_duration_since(begun?))
+        let Begins { at, time } = *self.known();
+        Some(time + now.saturating_duration_since(at?))
     }
 }
 
@@ -136,6 +153,10 @@ pub trait Speaker: Send {
     /// What a tick gives it. It comes in the order of the ticks, and also late.
     fn plays(&mut self, tick: Played);
 
+    /// The samples that an island has computed for it from one tick of `show` to the next (DEVICE-76). They come in
+    /// their order, and also late.
+    fn samples(&mut self, samples: Samples);
+
     /// Why it does not play any more, if so.
     fn problem(&mut self) -> Option<String>;
 }
@@ -165,8 +186,26 @@ pub trait Microphone: Send {
     /// What it has heard since it was asked last, with a sample for each channel, twice the same where it has one.
     fn hears(&mut self) -> Vec<[f32; 2]>;
 
+    /// What an island in the clock of samples reads of it for this time (DEVICE-20): a sample for each, with one for the
+    /// left and one for the right as above, and silence where it has heard nothing. They come a little later than it heard
+    /// them, as late as it takes, and it is asked for them after [`Microphone::hears`], the next ones in each tick of
+    /// `show`. Islands of the same rate and the same block hear the same at the same time.
+    fn samples(&mut self, of: Stretch) -> Vec<[f32; 2]>;
+
     /// Why it hears nothing any more, if so.
     fn problem(&mut self) -> Option<String>;
+}
+
+/// The time of ticks that follow each other in an island in the clock of samples.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stretch {
+    /// How long after the begin of the run the first of them lies, in units of show time.
+    pub at: i128,
+    /// How many of them last a second.
+    pub rate: u32,
+    pub count: usize,
+    /// How many of them the island computes at once.
+    pub block: usize,
 }
 
 /// A `Camera` as the program declares it.
@@ -236,6 +275,27 @@ pub struct Played {
     pub voices: Vec<Sounding>,
 }
 
+/// Samples of an output for sound that follow each other, as an island in the clock of samples gives them (DEVICE-76).
+/// Where the next ones do not begin at their end, nobody gives anything between them (DEVICE-64); what is there already
+/// for a time that comes again does not count any more.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Samples {
+    /// When the tick of `show` lay with which they come, and when the first of them lies: how long after the begin of the
+    /// run, in units of show time.
+    pub given: i128,
+    pub at: i128,
+    /// How many of them last a second.
+    pub rate: u32,
+    /// How many of them the island computes at once: an output fades out in no more than that where nobody gives anything
+    /// any more (DEVICE-64).
+    pub block: u32,
+    /// `Panic` is on: they go on, and none is heard (CUE-49).
+    pub is_silent: bool,
+    /// Each for the left and the right, twice the same where it is one number (DEVICE-77), and none where a tick of the
+    /// island gives nothing. They may be beyond what a device plays, or not finite (DEVICE-79, DEVICE-98).
+    pub samples: Vec<Option<[f32; 2]>>,
+}
+
 /// A voice in a tick.
 #[derive(Clone, Debug)]
 pub struct Sounding {
@@ -255,6 +315,19 @@ pub struct Sounding {
     pub time: i128,
     /// How loud it is from the begin of the tick to its end, in a straight line (FILE-23).
     pub factor: [f32; 2],
+    /// Where each `pan` has put it, the inner one first, in the tick before and in this one (STEREO-47, STEREO-51).
+    pub places: [Vec<f32>; 2],
+}
+
+impl Sounding {
+    /// With which factors the left and the right of the file play on the left and on the right, in the tick before and
+    /// in this one; between them they change in a straight line (STEREO-48, STEREO-49, STEREO-54, STEREO-62). A file
+    /// with one channel has the same on both.
+    pub fn sides(&self, is_mono: bool) -> [[[f32; 2]; 2]; 2] {
+        self.places
+            .each_ref()
+            .map(|places| pan::through(is_mono, places))
+    }
 }
 
 /// What a voice does in a tick.

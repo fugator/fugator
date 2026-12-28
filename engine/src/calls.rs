@@ -15,6 +15,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::check::Ways;
 use crate::collection::Operation;
@@ -37,7 +38,7 @@ pub(crate) struct Program<'s, 'a> {
     tree: &'s Tree<'a>,
     scoped: &'s Scoped,
     /// Which functions each call runs.
-    meant: Rc<Meant>,
+    meant: Arc<Meant>,
     /// For each leaf that binds a name, and for each expression that a `let` binds to one, the binding.
     bound: Vec<Option<usize>>,
     /// For each leaf that is a use, that use.
@@ -128,7 +129,7 @@ impl<'s, 'a> Runs<'s, 'a> {
     pub(crate) fn new(
         tree: &'s Tree<'a>,
         scoped: &'s Scoped,
-        meant: Rc<Meant>,
+        meant: Arc<Meant>,
         ways: Rc<Ways>,
         lifted: HashSet<usize>,
         mut written: Vec<bool>,
@@ -328,7 +329,11 @@ fn is_a_retain(role: &Role) -> bool {
 }
 
 impl<'s, 'a> Program<'s, 'a> {
-    pub(crate) fn new(tree: &'s Tree<'a>, scoped: &'s Scoped, meant: Rc<Meant>) -> Program<'s, 'a> {
+    pub(crate) fn new(
+        tree: &'s Tree<'a>,
+        scoped: &'s Scoped,
+        meant: Arc<Meant>,
+    ) -> Program<'s, 'a> {
         let count = scoped.roles.len();
         let mut program = Program {
             tree,
@@ -771,7 +776,7 @@ pub(crate) struct Hints {
 }
 
 /// Finds them, once it is known which functions each call runs.
-pub(crate) fn hints(tree: &Tree<'_>, scoped: &Scoped, meant: Rc<Meant>) -> Hints {
+pub(crate) fn hints(tree: &Tree<'_>, scoped: &Scoped, meant: Arc<Meant>) -> Hints {
     let nodes = tree.nodes();
     let line = |node: usize| nodes[node].line;
     let resets = scoped.all(|role| matches!(role, Role::ResetWhen { .. }));

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::draw::ascending;
 use super::spatial::placed;
@@ -313,7 +313,7 @@ impl Strokes {
             Data::Float(shares.collect()),
             vectors(Vector::VEC3, &normals.collect::<Vec<_>>()),
         ];
-        let points = Data::record(&Rc::new(names_of_a_stroke_point()), fields, passed.len());
+        let points = Data::record(&Arc::new(names_of_a_stroke_point()), fields, passed.len());
         vec![points, self.elements.pick(&elements)]
     }
 

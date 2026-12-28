@@ -11,6 +11,8 @@
 //! A line `;; === restart k` or `;; === swap k` of a block takes effect before the next tick of `main`
 //! begins; what other islands begin before that belongs to the run before it.
 
+mod beside;
+mod left;
 mod live;
 mod swap;
 
@@ -18,6 +20,7 @@ use std::ops::ControlFlow;
 
 use crate::block::{Kind, Stage};
 use crate::check::Checked;
+use crate::civil::WallClock;
 use crate::compute::{self, Cells};
 use crate::device::Shows;
 use crate::earlier::{Before, Reads};
@@ -30,12 +33,14 @@ use crate::module::Modules;
 use crate::port::{Owner, Post, Turn};
 use crate::read::Tree;
 use crate::row;
+use crate::sampled::Sampled;
 use crate::scope::Scoped;
 use crate::sound::Sounds;
 use crate::source::{Halt, Happens, Show};
-use crate::{Input, Recording, Tick, Value};
+use crate::{Input, Size, Tick, Value};
 
-pub(crate) use live::{Judged, play};
+use left::Rest;
+pub(crate) use live::{Judged, Loaded, play};
 
 /// The box of the model where an island would begin after a restart at another time than the restart.
 const TIME_VALUES: &str = "time-values";
@@ -43,6 +48,8 @@ const TIME_VALUES: &str = "time-values";
 /// A program that the checker has passed.
 pub(crate) struct Version<'b> {
     pub(crate) text: &'b str,
+    /// How large its picture is.
+    pub(crate) size: Size,
     /// The modules of the program as one tree, before any `|>` in it is written out.
     pub(crate) written: Tree<'b>,
     pub(crate) modules: &'b Modules,
@@ -114,6 +121,8 @@ struct Told {
     /// The island that sent it, and when its tick began.
     island: String,
     leaves: i128,
+    /// What the wall clock shows in that tick, once something has set it.
+    wall_clock: Option<WallClock>,
     message: Value,
 }
 
@@ -142,13 +151,15 @@ struct Out {
     ticked: Vec<Ticked>,
     /// What the outputs for sound get from each tick that can give something there, in its order.
     heard: Vec<(String, Played)>,
+    /// And from the ticks of islands in the clock of samples.
+    sampled: Vec<Sampled>,
 }
 
 /// What of a run changes from tick to tick. The version of the program that it computes stands beside it,
 /// as another one can take its place.
 struct Session {
     /// Its number among the runs of the block (ID-03).
-    number: u32,
+    number: u64,
     /// In the order of their names.
     running: Vec<Running>,
     show: Show,
@@ -158,29 +169,32 @@ struct Session {
 }
 
 /// Computes programs without an error for each tick of the recording: the first, and then as the
-/// stages say. The ticks of `main` are those of the recording; the other islands go along. `each`
-/// gets what `main` does in a tick as soon as it is computed, and can break the run off.
+/// stages say. The ticks of `main` are those of the inputs; the other islands go along. `each`
+/// gets what `main` does in a tick as soon as it is computed, and can break the run off. `found` gets the number of the
+/// version that runs when a stage comes.
 pub(crate) fn run(
     versions: &[Version<'_>],
     stages: &[Stage],
-    recording: &Recording,
+    inputs: &mut dyn Iterator<Item = &Input>,
     script: Vec<Happens>,
     mut by: By<'_>,
+    found: &mut Vec<usize>,
     each: &mut dyn FnMut(Tick) -> ControlFlow<()>,
 ) -> Result<(), Halt> {
-    let mut version = &versions[0];
+    let (mut version, mut number) = (&versions[0], 0);
     let mut session = Session::begin(version, 0, 0, !stages.is_empty())?;
     let show = &mut session.show;
     show.follow(script, version)?;
     let mut stages = stages.iter().peekable();
     let mut given = Given::default();
     let mut wanted = 0;
-    for input in recording.inputs() {
+    for input in inputs {
         match input {
             Input::Tick => wanted += 1,
             Input::Script { .. } => continue,
         }
         if let Some(stage) = stages.next_if(|stage| stage.after < wanted) {
+            found.push(number);
             let to = &versions[stage.version];
             let changes = match stage.kind {
                 Kind::Swap => true,
@@ -191,8 +205,12 @@ pub(crate) fn run(
                     !version.is_the_same(to)
                 }
             };
-            if changes && let Some(after) = session.swapped([version, to], stage.confirm)? {
-                (session, version) = (after, to);
+            if changes {
+                // As where a program plays, so that this shows what comes of it there.
+                let mut ahead = swap::ahead([version, to]);
+                if let Some(after) = session.swapped([version, to], stage.confirm, &mut ahead)? {
+                    (session, version, number) = (after, to, stage.version);
+                }
             }
         }
         // Every tick that begins before the next one of `main` does.
@@ -217,7 +235,7 @@ impl Session {
     /// tick from then on. Another version may follow where the cells keep everything.
     fn begin(
         version: &Version<'_>,
-        number: u32,
+        number: u64,
         now: i128,
         keeps: bool,
     ) -> Result<Self, &'static str> {
@@ -312,16 +330,18 @@ impl Session {
         } = self;
         if show.begins() == now {
             let told = show.turn(post, version)?;
-            let heard = sounds.go_on_in_silence(show.is_dark(), now);
+            let (heard, sampled) = sounds.go_on_in_silence(show.is_dark(), now);
             if let Some(out) = &mut given.out {
                 let told = told.into_iter().map(|(sink, message)| Told {
                     sink,
                     island: "show".to_string(),
                     leaves: now,
+                    wall_clock: post.clock.as_ref().and_then(|clock| clock.tells(now)),
                     message,
                 });
                 out.told.extend(told);
                 out.heard.extend(heard);
+                out.sampled.extend(sampled);
                 // The notes that a cue has begun go on as long as `show` computes (FALLBACK-13).
                 if version.scoped.outside.has_instruments() {
                     out.ticked.push(Ticked {
@@ -371,28 +391,12 @@ impl Session {
     fn restarted(self, version: &Version<'_>) -> Result<Self, &'static str> {
         let now = self.now();
         let mut session = Session::begin(version, self.number + 1, now, true)?;
-        let resumed = |island: &Running| match island.owner {
-            Owner::Island(index) => version.scoped.outside.islands[index].resumes(&version.tree),
-            _ => false,
-        };
-        let go_on = self.running.iter().filter(|island| resumed(island));
-        let go_on: Vec<Owner> = go_on.map(|island| island.owner).collect();
-        (session.post).goes_on(&self.post, &version.scoped.outside, &go_on);
+        let islands = self.resuming(version);
+        let rests = islands.map(|island| Rest::of(island, &self.post, version));
+        let taken = session.takes_up(rests.collect());
+        taken.expect("they are the islands of this version");
         session.post.store = self.post.store.left();
-        for (island, before) in session.running.iter_mut().zip(self.running) {
-            if go_on.contains(&island.owner) {
-                *island = before;
-                island.resumed = true;
-                // No message of the run before arrives.
-                island.before = Before::Nothing;
-            } else if island.begins() != now {
-                // Where its ticks lie then, no sentence says.
-                return Err(TIME_VALUES);
-            }
-        }
-        if session.show.begins() != now {
-            return Err(TIME_VALUES);
-        }
+        session.begins_at(now)?;
         Ok(session)
     }
 }
@@ -400,7 +404,7 @@ impl Session {
 /// The next tick of an island, and its messages on their way.
 fn turn(
     version: &Version<'_>,
-    run: u32,
+    run: u64,
     island: &mut Running,
     (post, lights, mut out): (&mut Post, &mut Lights, Option<(&mut Sounds, &mut Out)>),
     by: By<'_>,
@@ -434,7 +438,10 @@ fn turn(
     let (value, sent, unsent) =
         compute::tick(tree, scoped, typed, &island.roots, cells, &mut turn)?;
     if let Some((sounds, out)) = &mut out {
-        out.heard.extend(sounds.hear((tree, scoped), &turn, &sent));
+        match turn.samples {
+            true => sounds.takes_samples(&scoped.outside, &turn, &sent, &mut out.sampled),
+            false => out.heard.extend(sounds.hear((tree, scoped), &turn, &sent)),
+        }
     }
     let outside = &scoped.outside;
     if let Some((_, out)) = &mut out
@@ -475,6 +482,7 @@ fn turn(
                         sink,
                         island: island.name.clone(),
                         leaves,
+                        wall_clock: post.clock.as_ref().and_then(|clock| clock.tells(leaves)),
                         message: effect.value.clone(),
                     });
                 }

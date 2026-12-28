@@ -1308,26 +1308,40 @@ fn performed(
     performed_as(&project(text), ticks, changes, hears)
 }
 
-/// Performs a project on the network for so many ticks, and gives what was told.
+/// Performs a project on the network for so many ticks, and gives what was told. Those that come while a version of it is
+/// read are none of them: how many, that depends on the computer.
 fn performed_as(
     project: &Project,
     ticks: usize,
     changes: Vec<Changed>,
     mut hears: impl FnMut(&Told),
 ) -> Vec<Told> {
-    let (_send, lines) = channel();
+    let (send, lines) = channel();
     let (change, changing) = channel();
+    let mut is_read = !changes.is_empty();
     changes.into_iter().for_each(|of| change.send(of).unwrap());
     let performance = Performance {
         size: Size::Unknown,
-        ticks: Some(ticks),
+        ticks: Some(if is_read { ticks + LONG } else { ticks }),
         lines: &lines,
         writes: false,
+        confirm: false,
         changes: Some(&changing),
     };
-    let mut told = Vec::new();
+    let (mut told, mut left) = (Vec::new(), ticks);
     let mut hear = |of: Told| {
         hears(&of);
+        match &of {
+            Told::Swapped { .. } | Told::Kept { .. } => is_read = false,
+            Told::Tick { .. } if !is_read && left > 0 => {
+                left -= 1;
+                if left == 0 {
+                    // Where nobody hears it any more, the last one has been.
+                    let _ = send.send(Ok(END.to_string()));
+                }
+            }
+            _ => {}
+        }
         told.push(of);
         Ok(())
     };
@@ -1335,15 +1349,19 @@ fn performed_as(
     told
 }
 
+/// For a test that waits for something: it does not come for ever.
+const LONG: usize = 60 * 60;
+
 /// Performs a program with one device until it was told how that is, and then for so many ticks. That can take a while: on
 /// Windows a PowerShell opens a serial port, and one that starts for the first time may need many seconds.
 fn performed_once_told(text: &str, ticks: usize) -> Vec<Told> {
     let (send, lines) = channel();
     let performance = Performance {
         size: Size::Unknown,
-        ticks: Some(ticks + 60 * 60),
+        ticks: Some(ticks + LONG),
         lines: &lines,
         writes: false,
+        confirm: false,
         changes: None,
     };
     let (mut told, mut left) = (Vec::new(), None);
@@ -1375,6 +1393,7 @@ fn a_line_ends_the_performance() {
         ticks: None,
         lines: &lines,
         writes: false,
+        confirm: false,
         changes: None,
     };
     let mut ticks = 0;

@@ -28,7 +28,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.in_gpu_bodies(following);
         self.pools_on_the_gpu();
         self.state_over_a_raster();
-        if super::raster::computes_on_the_gpu(self.scoped) {
+        if self.has_a_gpu {
             self.counts_on_the_gpu();
             self.conditions_on_the_gpu();
             self.state_in_the_lifted();

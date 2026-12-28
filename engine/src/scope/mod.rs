@@ -96,7 +96,7 @@ mod unknown;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::civil::{self, Dated, Language, ZoneReads};
 use crate::collection::{Operation, PoolKind};
@@ -136,7 +136,7 @@ pub(crate) use lettering::{Lettering, Sets};
 pub(crate) use names::circles;
 pub(crate) use purity::MANY_FINDINGS;
 pub(crate) use raster::{OUTPUT_SIZE, SIGNATURES as RASTER_SIGNATURES};
-pub(crate) use record::{Defined, Parts, Spelled};
+pub(crate) use record::{Defined, Parts, Spelled, Spelling};
 pub(crate) use sequence::{Limited, Sequences, Waiting, What};
 pub(crate) use small::Small;
 pub(crate) use source::declared_name;
@@ -910,6 +910,8 @@ pub(crate) struct Scoped {
     pub(crate) fonts: HashMap<usize, Option<usize>>,
     /// The fonts that whoever runs the program has.
     pub(crate) faces: Faces,
+    /// The type of the value that stands behind the program, where the place for which it is computed says it.
+    pub(crate) of_a_value: Option<Declared>,
     /// The size of the device `main` writes to (RASTER-16).
     pub(crate) size: Size,
     /// What each `generate` computes with, behind the names that stand for it.
@@ -1052,12 +1054,12 @@ impl Scoped {
 
     /// Takes over the names of the types that the programs before it define alike, so that a value of
     /// one is a value of the other, and adds those that none of them has.
-    pub(crate) fn name_as(&mut self, before: &mut Vec<Rc<Names>>) {
+    pub(crate) fn name_as(&mut self, before: &mut Vec<Arc<Names>>) {
         let mut own = Vec::new();
         for of in &mut self.types {
             match before.iter().find(|&names| *names == of.names) {
-                Some(names) => of.names = Rc::clone(names),
-                None => own.push(Rc::clone(&of.names)),
+                Some(names) => of.names = Arc::clone(names),
+                None => own.push(Arc::clone(&of.names)),
             }
         }
         before.append(&mut own);
@@ -1152,10 +1154,17 @@ impl Scoped {
         }
     }
 
-    /// Whether the node stands under `:init` in the head of an island.
+    /// Whether the node stands under `:init` or behind `:size` in the head of an island.
     pub(crate) fn is_in_a_head(&self, node: usize) -> bool {
-        let init = self.outside.head_at(node);
-        init.is_some_and(|init| node < self.ends[init])
+        let expression = self.outside.head_at(node);
+        expression.is_some_and(|of| node < self.ends[of])
+    }
+
+    /// Whether the node stands behind `:size` at the head of an island, where the checker of the model does not look at
+    /// the types (#1068).
+    pub(crate) fn is_in_a_size(&self, node: usize) -> bool {
+        let mut sizes = self.outside.islands.iter().filter_map(|of| of.size);
+        sizes.any(|of| (of..self.ends[of]).contains(&node))
     }
 
     /// Whether the node is the default of a parameter, which stands in the definition and not in
@@ -1572,6 +1581,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             "stored" => self.stored_call(node, children),
             "Save" => self.save_call(node, children, context),
+            crate::moved::MOVED => self.broken(node, "E-FORM-04", &[], Context::default()),
             // They are declarations on the top level alone.
             "Stored" => self.stored_elsewhere(node, children),
             _ if source::is_source(head) => {
@@ -1831,6 +1841,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 binds_values: false,
                 versions: false,
                 faces: Faces::default(),
+                of_a_value: None,
                 sequences: Sequences::default(),
             },
             frames: Vec::new(),
