@@ -966,8 +966,7 @@ class Spec:
         else:
             if self.share:
                 items = items[self.share[0] - 1::self.share[1]]
-            cores = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 1
-            n = min(cores, len(items), 61 if sys.platform == 'win32' else cores)    # Windows takes at most 61 processes
+            n = min(cores(), len(items), 61 if sys.platform == 'win32' else cores())    # Windows takes at most 61 processes
             if n <= 1 and not self.share:
                 return [json.loads(json.dumps(part(api, items)))]
             state = (self.digest, hashlib.sha256(Path(path).read_bytes()).hexdigest())
@@ -990,6 +989,11 @@ class Spec:
 
 class ShareCrashed(Exception):
     """A share of a driver crashed in its own process; the text is the line that process wrote about it."""
+
+
+def cores():
+    """How many cores this process may use."""
+    return len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 1
 
 
 def driver_part(vault, overlays, path, name, items):
@@ -1144,9 +1148,37 @@ def traced_by_steps(spec, fn, names):
 
 
 def checked(vault, overlays=(), only=()):
+    """The loaded vault and (note, block, verdict, detail) of its examples, in the order they stand in, with the lines
+    they reach counted. Where there are more cores than one, they split the notes with examples among them, each in a
+    process of its own that loads the vault itself; the examples of one note run in one process, in their order."""
     spec = Spec(vault, overlays)
-    results = traced(spec, lambda: (spec.load(), spec.run_examples(only))[1])
-    return spec, results
+    n = min(cores(), 61 if sys.platform == 'win32' else cores())    # Windows takes at most 61 processes
+    if n <= 1 or only:
+        return spec, traced(spec, lambda: (spec.load(), spec.run_examples(only))[1])
+    traced(spec, spec.load)
+    with ProcessPoolExecutor(n, mp_context=multiprocessing.get_context('spawn')) as pool:
+        done = list(pool.map(examples_part, [str(vault)] * n, [tuple(overlays)] * n, range(n), [n] * n))
+    if any(seen != spec.digest for _, _, seen in done):
+        raise RuntimeError('the notes changed while their examples ran; run check again')
+    verdicts = {}
+    for found, executed, _ in done:
+        verdicts.update(found)
+        for path, lines in executed.items():
+            spec.executed.setdefault(path, set()).update(lines)
+    return spec, [(note, b) + verdicts[i] for i, (note, b) in enumerate(spec.examples())]
+
+
+def examples_part(vault, overlays, k, n):
+    """The verdicts on the examples of every n-th note with one, from the k-th on, by their place among all, the lines
+    they reach and what was read, in a process of its own (checked)."""
+    spec = Spec(vault, overlays)
+
+    def work():
+        spec.load()
+        order = {name: i for i, name in enumerate(dict.fromkeys(note.name for note, _ in spec.examples()))}
+        return {i: spec.run_example(note, b) for i, (note, b) in enumerate(spec.examples()) if order[note.name] % n == k}
+
+    return with_room(traced, spec, work), {path: sorted(lines) for path, lines in spec.executed.items()}, spec.digest
 
 
 # ---- the instructions for agents ----------------------------------------------------------
