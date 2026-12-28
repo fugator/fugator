@@ -888,7 +888,7 @@ impl Checker<'_, '_> {
         if of == FLOAT || self.fault == Some(Fault::TakesFloats) {
             return FLOAT;
         }
-        self.felt.insert(Fault::TakesFloats);
+        self.felt.entry(Fault::TakesFloats).or_default();
         of
     }
 
