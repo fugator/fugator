@@ -229,7 +229,7 @@ impl Checker<'_, '_> {
         if let Op::Library(Head::EaseIn | Head::EaseOut | Head::EaseInOut) = op {
             if !op.takes(whole.len()) {
                 self.miscalled(id, nodes);
-                return FLOAT;
+                return self.of_the_library_per_texel(FLOAT, &whole, id);
             }
             return self.per_texel_of(FLOAT, FLOAT, &whole, id);
         }

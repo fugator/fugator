@@ -279,11 +279,21 @@ impl Walk<'_, '_> {
     /// that of an operator stands for the `fn` that calls it (LIB-63), any other is wrong (LIB-64).
     fn bare_operator(&mut self, node: usize, of: Bare, has_a_field: bool) {
         let line = self.line(node);
+        let is_untyped = self.untyped.iter().any(|of| of.contains(&node));
         match of {
             Bare::Operator(numbers) if !has_a_field => {
                 self.out.bare.push((node, numbers));
                 self.out.roles[node] = Role::BareOperator;
                 return self.out.order.push(node);
+            }
+            Bare::Operator(_) | Bare::Form if is_untyped => {
+                return self.hole(node, part::LIBRARY);
+            }
+            Bare::WantsAWord { has_state } if is_untyped => {
+                if has_state {
+                    self.of_a_type("E-REIN-01", line);
+                }
+                return self.hole(node, part::LIBRARY);
             }
             Bare::Operator(_) => self.of_a_type("E-TYP-11", line),
             // It fits no type of a function (FN-31).
@@ -338,7 +348,7 @@ impl Walk<'_, '_> {
 }
 
 /// Whether the checker looks for holes in a declaration with this head also where it is not written as its chapter says.
-fn is_declared(head: &str) -> bool {
+pub(super) fn is_declared(head: &str) -> bool {
     head == moved::MOVED || super::source::is_source(head)
 }
 
