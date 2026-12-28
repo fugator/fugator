@@ -166,7 +166,7 @@ impl medium::Picture for Picture {
 impl From<&Placed> for Picture {
     fn from(placed: &Placed) -> Picture {
         let [width, height] = placed.size();
-        let channels = placed.channels().map(|channel| channel.collect());
+        let channels = placed.channels().map(Vec::from);
         Picture {
             width,
             height,

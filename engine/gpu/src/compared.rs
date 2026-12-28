@@ -85,7 +85,16 @@ impl Compared {
         outside: Outside<'_>,
         gpu: Result<Given, Refusal>,
     ) -> Result<(Given, bool), Refusal> {
-        let rasters = each(outside.rasters, |both| slice(&both.cpu));
+        let pictures = pictures(outside.rasters)?;
+        let rasters = outside.rasters.iter().zip(&pictures);
+        let rasters = rasters.map(|(&raster, picture)| {
+            let texels = both(raster).map(|both| &both.cpu).or(picture.as_ref());
+            Raster {
+                texels: texels.map_or(raster.texels, slice),
+                ..raster
+            }
+        });
+        let rasters: Vec<Raster<'_>> = rasters.collect();
         let here = Outside {
             rasters: &rasters,
             ..outside
@@ -211,18 +220,35 @@ impl There for Both {
     }
 }
 
-/// These rasters, each as this says of one that lies in both places.
-fn each<'a>(rasters: &[Raster<'a>], of: impl Fn(&'a Both) -> Slice<'a>) -> Vec<Raster<'a>> {
+/// These rasters as the GPU reads them.
+fn on_the_gpu<'a>(rasters: &[Raster<'a>]) -> Vec<Raster<'a>> {
     let rasters = rasters.iter();
-    let rasters = rasters.map(|&raster| match raster.texels {
-        Slice::There(there) => {
-            let both = there.as_any().downcast_ref();
-            let texels = of(both.expect("only a comparison gives some"));
-            Raster { texels, ..raster }
-        }
-        _ => raster,
+    let rasters = rasters.map(|&raster| match both(raster) {
+        Some(both) => Raster {
+            texels: Slice::There(&both.gpu),
+            ..raster
+        },
+        None => raster,
     });
     rasters.collect()
+}
+
+/// The raster that lies in both places, if this is one.
+fn both(raster: Raster<'_>) -> Option<&Both> {
+    match raster.texels {
+        Slice::There(there) => there.as_any().downcast_ref(),
+        _ => None,
+    }
+}
+
+/// The texels of the pictures among these that came from outside, each at its place.
+fn pictures(rasters: &[Raster<'_>]) -> Result<Vec<Option<Texels>>, Refusal> {
+    let rasters = rasters.iter();
+    let pictures = rasters.map(|raster| match raster.texels {
+        Slice::There(there) if both(*raster).is_none() => there.read().map(Some),
+        _ => Ok(None),
+    });
+    pictures.collect::<Result<_, _>>().map_err(Refusal::Lost)
 }
 
 impl Device for Compared {
@@ -232,7 +258,7 @@ impl Device for Compared {
         sides: &[u32],
         outside: Outside<'_>,
     ) -> Result<Given, Refusal> {
-        let rasters = each(outside.rasters, |both| Slice::There(&both.gpu));
+        let rasters = on_the_gpu(outside.rasters);
         let there = Outside {
             rasters: &rasters,
             ..outside
@@ -248,7 +274,7 @@ impl Device for Compared {
         sides: &[u32],
         outside: Outside<'_>,
     ) -> Result<Kept, Refusal> {
-        let rasters = each(outside.rasters, |both| Slice::There(&both.gpu));
+        let rasters = on_the_gpu(outside.rasters);
         let there = Outside {
             rasters: &rasters,
             ..outside

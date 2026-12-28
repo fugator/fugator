@@ -24,6 +24,7 @@ use crate::Texels;
 use crate::library::Head;
 use crate::op::Op;
 
+pub use crate::came::Channel;
 pub use crate::compute::Traced;
 pub use crate::reading::Edge;
 
@@ -264,8 +265,8 @@ impl Kernel {
         &self.steps
     }
 
-    /// Whether every number is finite that stands in its text or comes from outside. Those that a device keeps are, and of
-    /// those that it computes only the texels can say it.
+    /// Whether every number is finite that stands in its text or comes from outside. Those that a device keeps are, and
+    /// those of a picture that came; of those that it computes only the texels can say it.
     pub(crate) fn starts_from_finite_numbers(&self, outside: Outside<'_>) -> bool {
         /// So many numbers are looked at in one go.
         const AT_ONCE: usize = 1 << 12;
@@ -491,7 +492,8 @@ pub enum Slice<'a> {
     Float(&'a [f32]),
     /// Of a `Bool` each.
     Bool(&'a [bool]),
-    /// Those that a device has computed and kept ([`Device::keep`]).
+    /// Those that a device has computed and kept ([`Device::keep`]), or a [`Channel`] of a picture that came from
+    /// outside.
     There(&'a Rc<dyn There>),
 }
 
@@ -519,8 +521,8 @@ impl Slice<'_> {
     }
 }
 
-/// Texels that lie where a device computed them, as long as someone has this. Whoever reads them later
-/// has them by this alone, so that no others can be taken for them.
+/// Texels that lie where a device computed them, or as they came from outside ([`Channel`]), as long as someone has this.
+/// Whoever reads them later has them by this alone, so that no others can be taken for them.
 pub trait There: fmt::Debug {
     fn kind(&self) -> Kind;
 
@@ -534,7 +536,7 @@ pub trait There: fmt::Debug {
     /// Brings them to the CPU, or says why the device is gone.
     fn read(&self) -> Result<Texels, String>;
 
-    /// What the device made, by which it knows them.
+    /// What the device made, by which it knows them, or the [`Channel`].
     fn as_any(&self) -> &dyn Any;
 }
 

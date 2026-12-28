@@ -393,7 +393,7 @@ impl<'t> Walk<'t, '_, '_> {
             return Ok(raster);
         }
         self.count(Extent::of(&onto.size))?;
-        let raster = picture.raster();
+        let raster = picture.raster(self.turn.by.is_a_device());
         pictures.shows(of, picture, now, &raster);
         Ok(raster)
     }
@@ -513,7 +513,7 @@ impl Builder<'_, '_, '_, '_> {
                         size: [1, 1],
                         fit: Fit::default(),
                     };
-                    let any = OnARaster { of: None, onto }.raster();
+                    let any = OnARaster { of: None, onto }.raster(false);
                     let mut held = What::Raster(builder.image(any)?).into();
                     for step in args.iter().filter_map(|arg| arg.step) {
                         held = builder.with_its_mark(&held, step)?;

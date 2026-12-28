@@ -804,6 +804,7 @@ src/files.rs          what the commands read from files, also when they change, 
 src/content/          what stands in the file of a program: text, JSON, tables, and the lines of a `CsvLog`
 src/disk/             the files of a program that plays, on the disk: reads, watches and writes them
 src/medium.rs         what stands in a picture, a film or a sound, and how a picture lies on a raster
+src/came.rs           a picture of a file or a camera as it came, for a GPU
 src/late.rs           which pictures were not there yet when a tick read them, and what stood instead
 src/sound.rs          the voices that a program gives to its outputs, from tick to tick
 src/pan.rs            how loud a sound or a sample is on the left and on the right where `pan` puts it
@@ -1320,6 +1321,9 @@ cameras. What the engine does with them is the same for whoever reads them:
 - A voice at an `AudioOut` is what one `audio` of the program gives, the n-th time for the n-th voice (FILE-12,
   FILE-96). Over a swap it goes on where the new version gives the same sound to the same output, each in its order
   (MEDIA-01). Where the name now stands for another file, the voice ends and a new one begins.
+- A picture of a file, a film or a camera is held in binary16, as it was unpacked, and becomes rows of `Float` only where
+  the CPU computes with it: 3 to 4 ms for one of 1920 x 1080 texels with four threads. A GPU takes it as it came
+  ([gpu/](gpu/README.md), "What goes up and what comes back").
 - A film of 1920 x 1080 texels that a program shows as it is keeps its time on four processors, with
   `fugator-media play` as long as nobody asks for the pictures, and in the window but for a tick here and there, not
   counting what it takes to draw there, which was not measured. What computes over all its texels does not keep its

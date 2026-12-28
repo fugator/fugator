@@ -12,9 +12,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::Value;
-use crate::column::{Data, Extent, Raster};
-use crate::half::{from_bits, nearest};
+use crate::column::{Away, Data, Extent, Raster};
+use crate::half::{floats, from_bits, nearest};
 use crate::island::SECOND;
+use crate::kernel::Channel;
 use crate::late::Named;
 use crate::leaf::{self, Kind as Leaf, text_of};
 use crate::library::Vector;
@@ -202,6 +203,13 @@ impl Placed {
         Placed { size, channels }
     }
 
+    /// Transparent texels alone.
+    fn transparent(size: [u32; 2]) -> Placed {
+        let texels = size.map(|side| side as usize).iter().product();
+        let channels = [(); 4].map(|()| vec![0; texels]);
+        Placed { size, channels }
+    }
+
     /// The texel at this place, counted from the upper left one on.
     pub fn texel(&self, x: u32, y: u32) -> [f32; 4] {
         let at = y as usize * self.size[0] as usize + x as usize;
@@ -215,10 +223,20 @@ impl Placed {
         self.size
     }
 
-    /// The reds, the greens, the blues and the opacities, each row by row.
-    pub(crate) fn channels(&self) -> [impl Iterator<Item = f32>; 4] {
-        let channels = self.channels.each_ref();
-        channels.map(|channel| channel.iter().map(|&bits| from_bits(bits)))
+    /// The bits of one of its channels, row by row: the reds, the greens, the blues or the opacities. All are finite.
+    pub(crate) fn halves(&self, number: usize) -> &[u16] {
+        &self.channels[number]
+    }
+
+    /// The numbers of all four.
+    pub(crate) fn channels(&self) -> [Row<f32>; 4] {
+        floats(self.channels.each_ref().map(Vec::as_slice))
+    }
+
+    /// The numbers of one of them.
+    pub(crate) fn channel(&self, number: usize) -> Row<f32> {
+        let [channel] = floats([self.halves(number)]);
+        channel
     }
 
     /// The same turned clockwise by so many quarters.
@@ -248,16 +266,21 @@ impl Placed {
         Placed { size, channels }
     }
 
-    fn texels(&self) -> Data {
-        texels(self.size, self.channels().map(|channel| channel.collect()))
+    /// Its texels; as they came where a device computes the rasters of the program.
+    fn data(self: &Arc<Placed>, for_a_device: bool) -> Data {
+        let away = |channel| Data::Away(Rc::new(Away::new(Rc::new(channel))));
+        let channels = match for_a_device {
+            true => Channel::all_of(self).map(away),
+            false => self.channels().map(Data::Float),
+        };
+        texels(self.size, channels)
     }
 }
 
 /// The texels of a raster of colours with these channels.
-fn texels(size: [u32; 2], channels: [Row<f32>; 4]) -> Data {
+fn texels(size: [u32; 2], channels: [Data; 4]) -> Data {
     let [width, height] = size.map(|side| side as usize);
-    let channels = channels.map(Data::Float).into();
-    Data::record(&Vector::COLOR.names(), channels, width * height)
+    Data::record(&Vector::COLOR.names(), channels.into(), width * height)
 }
 
 /// Which texels of a row of a picture each column of a raster shows.
@@ -468,41 +491,43 @@ impl PartialEq for OnARaster {
 }
 
 impl OnARaster {
-    /// Its texels: those of the picture where their centres lie in it, and transparent ones elsewhere (FILE-28).
-    pub(crate) fn raster(&self) -> Raster {
-        let Onto { size: target, fit } = self.onto;
-        let [width, height] = target.map(|side| side as usize);
-        let raster = |target: [u32; 2], channels| {
-            Raster::new(Extent::of(&target), Rc::new(texels(target, channels)))
-        };
-        let clear = || [(); 4].map(|()| Row::from(vec![0.0; width * height]));
-        let (number, size) = match &self.of {
-            None => return raster(target, clear()),
-            Some(Shown::Picture(number, inside)) => {
-                let placed = inside.placed(*number, self.onto);
-                let texels = placed.map_or_else(|| texels(target, clear()), |of| of.texels());
-                return Raster::new(Extent::of(&target), Rc::new(texels));
+    /// Its texels: those of the picture where their centres lie in it, and transparent ones elsewhere (FILE-28). Those of
+    /// a file or a camera stay as they came where a device computes the rasters of the program.
+    pub(crate) fn raster(&self, for_a_device: bool) -> Raster {
+        let Onto { size, fit } = self.onto;
+        let placed = match &self.of {
+            None => None,
+            Some(Shown::Picture(number, inside)) => inside.placed(*number, self.onto),
+            Some(Shown::Grey(number, of)) => {
+                let texels = texels(size, grey(*number, *of, size, fit).map(Data::Float));
+                return Raster::new(Extent::of(&size), Rc::new(texels));
             }
-            Some(Shown::Grey(number, size)) => (*number, *size),
         };
-        let [left, top, w, h] = fit.lies(size, target);
-        let is_in = |k: usize, begin: f64, length: f64| {
-            let centre = k as f64 + 0.5;
-            begin <= centre && centre < begin + length
-        };
-        let columns: Vec<bool> = (0..width).map(|x| is_in(x, left, w)).collect();
-        let mut channels = clear();
-        for y in (0..height).filter(|&y| is_in(y, top, h)) {
-            for x in (0..width).filter(|&x| columns[x]) {
-                for (channel, value) in channels.iter_mut().zip([number as f32; 3]) {
-                    // Its number stays whole, which no picture holds.
-                    channel[y * width + x] = value;
-                }
-                channels[3][y * width + x] = 1.0;
+        let placed = placed.unwrap_or_else(|| Arc::new(Placed::transparent(size)));
+        Raster::new(Extent::of(&size), Rc::new(placed.data(for_a_device)))
+    }
+}
+
+/// The channels of the grey with this number, which is so large, on a raster. The number stays whole, which no picture
+/// holds.
+fn grey(number: usize, size: [u32; 2], target: [u32; 2], fit: Fit) -> [Row<f32>; 4] {
+    let [width, height] = target.map(|side| side as usize);
+    let [left, top, w, h] = fit.lies(size, target);
+    let is_in = |k: usize, begin: f64, length: f64| {
+        let centre = k as f64 + 0.5;
+        begin <= centre && centre < begin + length
+    };
+    let columns: Vec<bool> = (0..width).map(|x| is_in(x, left, w)).collect();
+    let mut channels = [(); 4].map(|()| Row::from(vec![0.0; width * height]));
+    for y in (0..height).filter(|&y| is_in(y, top, h)) {
+        for x in (0..width).filter(|&x| columns[x]) {
+            let number = number as f32;
+            for (channel, value) in channels.iter_mut().zip([number, number, number, 1.0]) {
+                channel[y * width + x] = value;
             }
         }
-        raster(target, channels)
     }
+    channels
 }
 
 /// The pictures that the last ticks have shown.
@@ -674,16 +699,16 @@ impl Medium {
         self.kind == CAMERA
     }
 
-    /// The texels of the raster for which it stands; none where nobody has delivered it.
-    pub(crate) fn texels(&self) -> Option<Rc<Data>> {
+    /// The texels of the raster for which it stands, as they came where a device computes the rasters of the program;
+    /// none where nobody has delivered it.
+    pub(crate) fn texels(&self, for_a_device: bool) -> Option<Rc<Data>> {
         let inside = self.inside.as_ref().filter(|_| self.is_seen())?;
         let onto = Onto {
             size: self.size,
             fit: Fit::Cover,
         };
-        inside
-            .placed(1, onto)
-            .map(|picture| Rc::new(picture.texels()))
+        let picture = inside.placed(1, onto)?;
+        Some(Rc::new(picture.data(for_a_device)))
     }
 
     /// How many numbers of 32 bits have room where the texels lie that a camera has delivered.
@@ -1156,7 +1181,7 @@ mod tests {
             },
         };
         let mut pictures = Pictures::default();
-        let raster = of(1).raster();
+        let raster = of(1).raster(false);
         pictures.shows(0, of(1), 0, &raster);
         pictures.forget(SECOND);
         assert!(pictures.shown(0, &of(1), SECOND).is_some());

@@ -25,7 +25,7 @@ use crate::civil::Civil;
 use crate::collection::PoolKind;
 use crate::half::in_format;
 use crate::identity::{Hash, Id, bits};
-use crate::kernel::{Kind, Slice, There};
+use crate::kernel::{Channel, Kind, Slice, There};
 use crate::lettering::Layout;
 use crate::library::Vector;
 use crate::port::Position;
@@ -77,7 +77,7 @@ pub(crate) enum Data {
     ToWrite(Vec<Rc<(String, Value)>>),
     /// Messages for the network (DEVICE-91): the address and the arguments.
     OscMessage(Vec<Rc<(String, Vec<Value>)>>),
-    /// Texels of a raster that lie on a device; only in a [`Raster`].
+    /// Texels of a raster that lie on a device, or as they came from outside; only in a [`Raster`].
     Away(Rc<Away>),
 }
 
@@ -93,8 +93,8 @@ const IN_A_RASTER: &str = "only a raster holds such texels";
 /// (GPU-09).
 pub(crate) const LOST: &str = "lost GPU";
 
-/// Texels on the device that computed them (ADR-0119): a number or a `Bool` each, or the number of a case.
-/// The CPU has them once it needs one of them.
+/// Texels on the device that computed them (ADR-0119), or those of a picture that came from outside: a number or a `Bool`
+/// each, or the number of a case. The CPU has them once it needs one of them.
 #[derive(Debug)]
 pub(crate) struct Away {
     there: Rc<dyn There>,
@@ -123,7 +123,10 @@ impl Away {
     /// Brings them to the CPU, where they do not lie there yet.
     fn bring(&self) -> Result<(), &'static str> {
         if self.here.get().is_none() {
-            let texels = Data::of_a_kernel(self.there.read().map_err(|_| LOST)?);
+            let texels = match self.there.as_any().downcast_ref::<Channel>() {
+                Some(channel) => Data::Float(channel.row()),
+                None => Data::of_a_kernel(self.there.read().map_err(|_| LOST)?),
+            };
             let texels = match &self.cases {
                 Some(names) => Data::without_payload(names, texels.numbers_of_cases()),
                 None => texels,
