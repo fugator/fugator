@@ -148,7 +148,7 @@ class Lifted(Operator):
 def texel_operators(trees):
     """The names of the defops that are lifted."""
     t = typing(gather(trees))
-    return {t.signatures[node.path].name for node, b in t.facts.notes.get('defops', []) if node.path in t.signatures and texel_operator(t.signatures[node.path], t)}
+    return {t.signatures[node.path].name for node in meant_operators(t.facts).values() if node.path in t.signatures and texel_operator(t.signatures[node.path], t)}
 
 
 def lifted_operators(trees, env):

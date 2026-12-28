@@ -159,7 +159,7 @@ def vertex_built(vertex, node, t):
 
     def check():
         name = seen(vertex, t)
-        if isinstance(name, Con) and small(name.name) and not brought(name.name, signed_params(node, t.facts)):
+        if stands_for_any(name, t) and not brought(name.name, signed_params(node, t.facts)):
             t.report('E-ZEICHNEN-01', node.line, f'die Typvariable {name.name} steht für jeden Typ, auch für einen, der kein Eckpunkt ist')
     t.known(vertex, check)
 
