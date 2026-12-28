@@ -50,7 +50,7 @@ impl SidesOfPools {
         });
         let mut nodes = 0..scoped.roles.len();
         SidesOfPools {
-            shown: scope::sides_of_pools(tree, scoped, None),
+            shown: scope::sides_of_pools(tree, scoped),
             all: made.fold(Kinds::NONE, |all, &side| all.or(side)),
             may_be_more: !scoped.blanks.is_empty()
                 || nodes.any(|node| scoped.is_unfinished(tree, node)),
@@ -62,7 +62,8 @@ impl SidesOfPools {
         self.shown[pool]
     }
 
-    /// Whether no hole of the program can bring a pool of either side here (FIND-17).
+    /// Whether the text shows which pools can come here, or the program has no hole that may bring one of either side
+    /// (FIND-17).
     pub(super) fn is_told(&self, pool: usize) -> bool {
         let shown = self.shown[pool];
         shown != Kinds::NONE && !(shown.holds(Kinds::UNKNOWN) && self.may_be_more)
@@ -334,7 +335,12 @@ impl Checker<'_, '_> {
                 if known[0] == Some(Kinds::POOL) {
                     self.found_there("E-SAMMLUNG-03", line);
                 }
-                if let Some(Kinds::GPU_POOL | Kinds::EITHER_POOL) = pools_here[0] {
+                // One that a hole may bring from either side has a finding on both (FIND-18).
+                let is_wrong = match pools_here[0] {
+                    Some(Kinds::UNKNOWN) => self.sides_of_pools().all == Kinds::GPU_POOL,
+                    of => matches!(of, Some(Kinds::GPU_POOL | Kinds::EITHER_POOL)),
+                };
+                if is_wrong {
                     self.found_there("E-GPU-01", line);
                 }
             }
@@ -765,12 +771,16 @@ impl Checker<'_, '_> {
 
     /// Whether the pool here lies on the GPU; none where nobody knows it.
     pub(super) fn pool_on_the_gpu(&mut self, pool: usize) -> Option<bool> {
+        let sides = self.sides_of_pools();
+        // Only a hole can bring it.
+        if sides.may_be_more && !sides.is_told(pool) && self.arriving_at(pool).is_only_a_hole() {
+            return None;
+        }
         self.side_of_the_pool(pool)?.lies_there()
     }
 
     /// The kind of the pool here, also where only its type says that it is one; none for what is none, and
-    /// [`Kinds::UNKNOWN`] where the text does not show the side and a hole of the program may bring a pool of either
-    /// (FIND-17).
+    /// [`Kinds::UNKNOWN`] where the text does not show the side and a hole may bring a pool of either here (FIND-17).
     pub(super) fn kind_of_the_pool(&mut self, node: usize) -> Option<Kinds> {
         if self.is_said_to_loop_there(node) {
             return Some(Kinds::GPU_POOL);
@@ -779,8 +789,12 @@ impl Checker<'_, '_> {
             // Beside an error the type may be missing.
             return self.kinds[node].only().filter(|kind| kind.is_a_pool());
         }
-        let sides = self.sides_of_pools();
-        match sides.is_told(node) {
+        let shown = self.sides_of_pools().shown(node);
+        let is_shown = match shown.holds(Kinds::UNKNOWN) {
+            true => !(self.sides_of_pools().may_be_more && self.arriving_at(node).is_from_a_hole()),
+            false => shown != Kinds::NONE,
+        };
+        match is_shown {
             true => self.side_of_the_pool(node),
             false => Some(Kinds::UNKNOWN),
         }

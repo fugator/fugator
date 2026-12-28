@@ -66,11 +66,6 @@ impl Kinds {
         }
     }
 
-    /// Whether it can be a pool that lies on one of the two sides.
-    fn is_on_a_side(self) -> bool {
-        self.on_the_sides() != Kinds::NONE
-    }
-
     /// Of its kinds those of a pool on one of the two sides.
     pub(crate) fn on_the_sides(self) -> Kinds {
         Kinds(self.0 & (Kinds::POOL.0 | Kinds::GPU_POOL.0))
@@ -167,20 +162,13 @@ fn find_kinds(
             Role::Name(used) if is_plain(tree, id) => {
                 of[scoped.bindings[scoped.uses[*used].binding].expression]
             }
-            // Where a `Seq` goes into a cell, it becomes a list (COLL-08). A pool that it writes may lie on the other
-            // side than the one it begins with (NR-247).
+            // Where a `Seq` goes into a cell, it becomes a list (COLL-08). A pool there lies on the side of the start value
+            // (COLL-78).
             Role::Prev {
-                target,
                 start: Some(start),
                 delay: None,
-            } => {
-                let begins = of[*start].seq_as(Kinds::LIST);
-                let writes = match begins.is_on_a_side() {
-                    true => of[scoped.looked_at(*target)].on_the_sides(),
-                    false => Kinds::NONE,
-                };
-                begins.or(writes)
-            }
+                ..
+            } => of[*start].seq_as(Kinds::LIST),
             Role::If {
                 then, otherwise, ..
             } => of[*then].or(of[*otherwise]),
@@ -197,12 +185,7 @@ fn find_kinds(
 /// For each expression the sides on which a pool can lie that it gives, as far as the text shows where it comes from
 /// (GPU-03), with [`Kinds::UNKNOWN`] where it does not, and none where nobody knows it. This goes further than [`kinds`],
 /// which tells a pool from a list: also through what gives the value of its last expression, and through a `match`.
-/// What the `prev` `without` gives counts as nothing.
-pub(crate) fn sides_of_pools(
-    tree: &Tree<'_>,
-    scoped: &Scoped,
-    without: Option<usize>,
-) -> Vec<Kinds> {
+pub(crate) fn sides_of_pools(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Kinds> {
     let mut of = vec![Kinds::UNKNOWN; scoped.roles.len()];
     let uses = scoped.uses.iter().filter(|used| is_plain(tree, used.node));
     let read = uses.map(|used| (used.node, scoped.bindings[used.binding].expression));
@@ -220,10 +203,7 @@ pub(crate) fn sides_of_pools(
             of[name] = of[expression];
         }
         for &id in &scoped.order {
-            let side = match without == Some(id) {
-                true => Kinds::NONE,
-                false => side_here(tree, scoped, &of, id),
-            };
+            let side = side_here(tree, scoped, &of, id);
             is_settled &= of[id] == side;
             of[id] = side;
         }
@@ -282,15 +262,12 @@ fn side_here(tree: &Tree<'_>, scoped: &Scoped, of: &[Kinds], id: usize) -> Kinds
         Role::Name(used) if is_plain(tree, id) => {
             of[scoped.bindings[scoped.uses[*used].binding].expression]
         }
-        // What it writes may lie on the other side than its start value (NR-247).
+        // Its cell lies where its start value does (COLL-78).
         Role::Prev {
-            target,
             start: Some(start),
             delay: None,
-        } => match of[*start] {
-            Kinds::NONE => Kinds::NONE,
-            begins => begins.or(of[scoped.looked_at(*target)].without(Kinds::UNKNOWN)),
-        },
+            ..
+        } => of[*start],
         Role::If {
             then, otherwise, ..
         } => of[*then].or(of[*otherwise]),

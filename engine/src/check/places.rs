@@ -9,7 +9,7 @@ use super::elements::Computed;
 use super::types::{Place, Shape, Type, UNIT};
 use super::{Checker, MISFIT};
 use crate::calls::{LARGE, Runs};
-use crate::part::FAULT;
+use crate::part::{FAULT, LIBRARY};
 use crate::scope::{self, Common, Dimensions, GpuBody, Kinds, MANY_FINDINGS, Role, Scoped};
 
 /// The box of the model where only the type at a call says which instance computes there (`59-interfaces`).
@@ -376,8 +376,10 @@ impl Checker<'_, '_> {
                 None if is_a_function => runs.goes_to(node),
                 None => vec![node],
             };
+            let of_all = places.len();
             let on_top = places.into_iter().filter(|&place| runs.is_on_top(place));
             let on_top: Vec<usize> = on_top.collect();
+            let is_all_on_top = on_top.len() == of_all;
             let uses = match self.types.is_function(self.typ(used)) {
                 true => runs.goes_to(used),
                 false => vec![used],
@@ -389,7 +391,12 @@ impl Checker<'_, '_> {
                 self.unstated.get_or_insert(LARGE);
                 return;
             }
-            if given.is_some() {
+            if code == LIBRARY {
+                // Only the library knows what holds there in a GPU body; on the top level it is wrong all the same.
+                if !is_all_on_top {
+                    self.leave_open_at(node, LIBRARY);
+                }
+            } else if given.is_some() {
                 for call in on_top {
                     self.report(MISFIT, self.line(call));
                 }

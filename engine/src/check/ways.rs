@@ -528,6 +528,7 @@ impl Checker<'_, '_> {
     /// Finds which functions each call runs.
     pub(super) fn find_meant(&mut self) {
         self.meant = Arc::new(Meant::new(self.tree, self.scoped, &self.method_calls()));
+        self.flow.is_settled = true;
     }
 
     /// The hints on a function that reads something where it stands and is called elsewhere (`W-HINWEIS-03`), and those on

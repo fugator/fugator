@@ -46,6 +46,7 @@
 //! The walk goes through a program without calling itself: each expression is a step that is entered,
 //! and left once everything in it has its type ([`Step`]).
 
+mod arriving;
 mod civil;
 mod collections;
 mod desk;
@@ -528,6 +529,8 @@ struct Checker<'t, 'a> {
     ways: Rc<Ways>,
     /// Which functions each call runs, once the types are known.
     meant: Arc<Meant>,
+    /// Where its functions go, once something asks what may arrive at an expression.
+    flow: arriving::Flow<'t, 'a>,
     /// For each `defop` its calls and its bare names, once something asks for them.
     calls_of: Option<HashMap<usize, Vec<usize>>>,
     /// How many calls were followed for the types that they give.
@@ -645,6 +648,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             alone: None,
             kinds: Vec::new(),
             sides_of_pools: None,
+            flow: arriving::Flow::default(),
             instantiated: HashMap::new(),
             computed: Vec::new(),
             own_calls: Calls::new(),

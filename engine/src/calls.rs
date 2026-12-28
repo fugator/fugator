@@ -602,20 +602,56 @@ impl<'s, 'a> Program<'s, 'a> {
             return Vec::new();
         };
         let calls = calls.iter().filter(|&&c| inside.holds(c));
-        let args: Vec<usize> = calls
-            .filter_map(|&c| match &self.scoped.roles[c] {
-                Role::Operation { args, .. } => args.get(k).copied(),
-                _ => {
-                    let args = &self.tree.children(c)[1..];
-                    let mut numbers = 0..args.len();
-                    let number_of = |arg| meant::number_of(self.tree, self.scoped, args, arg, form);
-                    let arg = numbers.find(|&arg| number_of(arg) == Some(k));
-                    arg.map(|arg| args[arg])
-                }
-            })
-            .collect();
+        let args: Vec<usize> = calls.filter_map(|&c| self.arg_of(c, k, form)).collect();
         self.visited += args.len();
         args
+    }
+
+    /// What the functions that this call may run give; nothing where the text does not say which they are.
+    pub(crate) fn given_by(&self, call: usize) -> Vec<usize> {
+        let runs = self.meant.by(call).iter();
+        let given = runs.filter_map(|&of| self.scoped.body_of(of).last());
+        given.copied().collect()
+    }
+
+    /// The expressions that the value of this name may come from; none where nobody knows all of them.
+    pub(crate) fn sources_of(&mut self, binding: usize) -> Option<Vec<usize>> {
+        let scoped = self.scoped;
+        let of = &scoped.bindings[binding];
+        let (form, leaf) = (of.form(), of.reads);
+        let (params, calls, defaults) = match &scoped.roles[form] {
+            Role::Body { .. } | Role::Branch { .. } => return Some(vec![leaf]),
+            Role::ForEach { .. } => return Some(vec![scoped.value_of(binding)?]),
+            Role::Fn { params, .. } => {
+                let (calls, others) = self.goes_to(form, &mut Vec::new());
+                if !others.is_empty() {
+                    return None;
+                }
+                (params, calls, Vec::new())
+            }
+            Role::Defop(defop) => {
+                let defop = &scoped.defops[*defop];
+                let defaults = defop.defaults.iter().flatten().copied().collect();
+                (&defop.params, self.meant.calls_of(form).to_vec(), defaults)
+            }
+            // What an island or a `states` binds, its cells and its ports hold.
+            _ => return None,
+        };
+        let number = params.iter().position(|&param| param == leaf)?;
+        let args = calls.into_iter().filter_map(|call| self.arg_of(call, number, form));
+        let sources: Vec<usize> = args.chain(defaults).collect();
+        (!sources.is_empty()).then_some(sources)
+    }
+
+    /// The argument that this call gives to the parameter of this number.
+    fn arg_of(&self, call: usize, number: usize, function: usize) -> Option<usize> {
+        if let Role::Operation { args, .. } = &self.scoped.roles[call] {
+            return args.get(number).copied();
+        }
+        let args = &self.tree.children(call)[1..];
+        let number_of = |arg| meant::number_of(self.tree, self.scoped, args, arg, function);
+        let arg = (0..args.len()).find(|&arg| number_of(arg) == Some(number))?;
+        Some(args[arg])
     }
 
     /// Whether `(entered?)` at `node`, or a call that reads it there, reads the bit of a context

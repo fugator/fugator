@@ -970,15 +970,13 @@ impl<'t, 'a> Checker<'t, 'a> {
                 Some(Dimensions::Two) => self.found_there("W-HINWEIS-11", line),
                 Some(Dimensions::Three) => self.found_there("E-GPU-18", line),
                 Some(Dimensions::Zero) => {}
-                None if self.is_a_pool_there(read) => self.found_there("W-HINWEIS-11", line),
+                // One on the CPU is another error, also where a hole brings it (FIND-18).
+                None if !matches!(self.kind_of_the_pool(read), None | Some(Kinds::POOL)) => {
+                    self.found_there("W-HINWEIS-11", line);
+                }
                 None => {}
             }
         }
-    }
-
-    /// Whether this is a pool on the GPU.
-    pub(super) fn is_a_pool_there(&mut self, node: usize) -> bool {
-        self.types.name(self.typ(node)) == Some(Name::Pool) && self.is_on_the_gpu(node)
     }
 
     /// GPU-68: a texture or a volume that the body of a `for-each` makes for each element, at every call that

@@ -8,7 +8,7 @@ use super::types::{ANY, KEYWORD, Name, Type};
 use super::waiting::Later;
 use super::{Before, Cell, Checker, MISFIT, Step};
 use crate::collection::CHANGES_SIDES;
-use crate::scope::{self, Cases, Kinds, Role, Target};
+use crate::scope::{Cases, Kinds, Role, Target};
 
 impl Checker<'_, '_> {
     /// An `if` with its condition and its two branches (IF-04, TYPE-04).
@@ -252,19 +252,18 @@ impl Checker<'_, '_> {
         cell
     }
 
-    /// The engine stops where the text shows for the start value of a `prev` and for what it writes that these pools lie on
-    /// both sides (NR-247).
+    /// A pool that a `prev` writes lies on the side of its start value (COLL-78). The engine stops where the text shows both
+    /// for that (NR-247).
     fn on_one_side(&mut self, id: usize, target: usize, start: usize) {
         let sides = self.sides_of_pools();
         let [begins, writes] = [start, target].map(|of| sides.shown(of));
-        let is_told = begins.on_the_sides() == begins && begins != Kinds::NONE;
-        if !is_told || begins.or(writes.on_the_sides()) != Kinds::POOL.or(Kinds::GPU_POOL) {
-            return;
-        }
-        // What the `prev` itself brings back there says nothing.
-        let without = scope::sides_of_pools(self.tree, self.scoped, Some(id));
-        if without[target].on_the_sides() != Kinds::NONE {
-            self.leave_open_at(id, CHANGES_SIDES);
+        let writes = writes.on_the_sides();
+        if begins == Kinds::POOL.or(Kinds::GPU_POOL) {
+            if writes != Kinds::NONE {
+                self.leave_open_at(id, CHANGES_SIDES);
+            }
+        } else if begins.lies_there().is_some() && writes.without(begins) != Kinds::NONE {
+            self.report("E-TYP-05", self.line(id));
         }
     }
 
