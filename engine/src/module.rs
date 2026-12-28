@@ -20,6 +20,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::LazyLock;
 
 use crate::leaf::{self, Kind};
 use crate::native::{CODE, DEFNATIVE};
@@ -120,26 +121,51 @@ const INTERFACES: &str = "Eq Ord Hash Lerp";
 /// The types that decided text gives the library without saying in which module they lie (REC-14).
 const TYPES: &str = "GpuValue Texture Volume Pool Retained Curve Mesh Camera OscMessage";
 
+/// In which of the lists above a name stands: a bit for each module of the library, and behind them one for each of the
+/// others. Every word of a program is looked up here, some more than once.
+static LISTED: LazyLock<HashMap<&str, u32>> = LazyLock::new(|| {
+    let modules = OF_THE_LIBRARY.iter().enumerate();
+    let modules = modules.map(|(of, (_, names))| (1 << of, *names));
+    let others = [
+        (OF_NO_KNOWN_MODULE, INTERFACES),
+        (OF_NO_KNOWN_MODULE, TYPES),
+        (IS_IN_NO_MODULE, IN_NO_MODULE),
+        (IS_BUILT_IN, BUILT_IN),
+        (IS_GIVEN, GIVEN),
+    ];
+    let mut listed = HashMap::new();
+    for (bit, names) in modules.chain(others) {
+        for name in names.split(' ') {
+            *listed.entry(name).or_default() |= bit;
+        }
+    }
+    listed
+});
+
+const IN_A_MODULE: u32 = (1 << OF_THE_LIBRARY.len()) - 1;
+const OF_NO_KNOWN_MODULE: u32 = IN_A_MODULE + 1;
+const IS_IN_NO_MODULE: u32 = OF_NO_KNOWN_MODULE << 1;
+const IS_BUILT_IN: u32 = OF_NO_KNOWN_MODULE << 2;
+const IS_GIVEN: u32 = OF_NO_KNOWN_MODULE << 3;
+
+/// Whether a name stands in one of these lists.
+fn stands_in(lists: u32, name: &str) -> bool {
+    LISTED.get(name).is_some_and(|of| of & lists != 0)
+}
+
 /// Whether a name is one of the library.
 fn is_of_the_library(name: &str) -> bool {
-    OF_THE_LIBRARY.iter().any(|(_, names)| holds(names, name))
-        || holds(INTERFACES, name)
-        || holds(TYPES, name)
+    stands_in(IN_A_MODULE | OF_NO_KNOWN_MODULE, name)
 }
 
 /// Whether every module sees the name without a `use` (MOD-05).
 pub(crate) fn is_given(name: &str) -> bool {
-    holds(GIVEN, name) || is_of_the_library(name) || holds(IN_NO_MODULE, name) || is_built_in(name)
+    LISTED.contains_key(name)
 }
 
 /// Whether it is a built-in type or a case of one (MOD-31).
 pub(crate) fn is_built_in(name: &str) -> bool {
-    holds(BUILT_IN, name)
-}
-
-/// Whether one of the words, with a space between each two, is this name.
-fn holds(words: &str, name: &str) -> bool {
-    words.split(' ').any(|word| word == name)
+    stands_in(IS_BUILT_IN, name)
 }
 
 /// Whether it is a name with a prefix: a `/` stands between two characters (MOD-20).
@@ -541,8 +567,7 @@ pub(crate) fn of_the_library_in(text: &str, tree: &Tree<'_>) -> HashSet<usize> {
         let sight = view.sight(m, &all, all.len() > 1);
         let holds_it = |prefix: &str, name: &str| {
             let library = sight.library.get(prefix);
-            library.is_some_and(|&of| holds(OF_THE_LIBRARY[of].1, name))
-                && sight.chooses(prefix, name)
+            library.is_some_and(|&of| stands_in(1 << of, name)) && sight.chooses(prefix, name)
         };
         for node in m.forms.iter().flat_map(|&form| form..tree.end(form)) {
             let word = tree.leaf(node).filter(|word| is_prefixed(word));
@@ -2020,11 +2045,10 @@ pub(crate) fn is_a_declaration(tree: &Tree<'_>, form: usize) -> bool {
 /// A name with the prefix of a module of the library (MOD-21, MOD-23): the name, where that module
 /// holds it; a name that another holds, or none, it does not see.
 fn of_the_library<'a>(word: &'a str, name: &'a str, library: usize) -> (Cow<'a, str>, Option<Why>) {
-    if holds(OF_THE_LIBRARY[library].1, name) {
+    if stands_in(1 << library, name) {
         return (name.into(), None);
     }
-    let lies_elsewhere =
-        holds(IN_NO_MODULE, name) || OF_THE_LIBRARY.iter().any(|(_, names)| holds(names, name));
+    let lies_elsewhere = stands_in(IN_A_MODULE | IS_IN_NO_MODULE, name);
     let why = if lies_elsewhere {
         Why::Hidden
     } else {
