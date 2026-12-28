@@ -24,6 +24,9 @@ enum Came {
     Kept(String),
 }
 
+/// How many ticks of `show` a run still has behind its last version where they go on beside it.
+const BEHIND: u64 = 8;
+
 /// A host without a clock.
 #[derive(Default)]
 struct Stage {
@@ -39,6 +42,10 @@ struct Stage {
     came: Vec<(Came, Vec<Finding>)>,
     /// What was said to each line, and of how many versions something was told by then.
     judged: Vec<(usize, Result<(), &'static str>)>,
+    /// Whether the ticks go on while a version is read; then the last ones are so many behind the last version.
+    is_beside: bool,
+    /// The ticks of `show` behind which a version was given.
+    asked: Vec<u64>,
 }
 
 impl Host for Stage {
@@ -46,6 +53,13 @@ impl Host for Stage {
 
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
         self.now = k;
+        if self.is_beside {
+            // It is no use to compute thousands of them meanwhile.
+            std::thread::sleep(Duration::from_micros(50));
+            if !self.versions.is_empty() || self.came.len() < self.asked.len() {
+                self.ends = k + BEHIND;
+            }
+        }
         let now = self.lines.iter().filter(|(of, _)| *of == k);
         let line = |line: &str| Incoming::Line(line.to_string());
         (k < self.ends).then(|| now.map(|of| line(of.1)).collect())
@@ -62,9 +76,15 @@ impl Host for Stage {
 
     fn changes(&mut self) -> Option<New> {
         let now = self.now;
-        self.versions
-            .pop_if(|(from, _)| *from <= now)
-            .map(|of| of.1)
+        let next = self.versions.pop_if(|(from, _)| *from <= now)?;
+        // One at a time is on its way.
+        assert_eq!(self.asked.len(), self.came.len());
+        self.asked.push(now);
+        Some(next.1)
+    }
+
+    fn goes_on_beside(&self) -> bool {
+        self.is_beside
     }
 
     fn changed(&mut self, change: Change<'_>, findings: &[Finding]) {
@@ -215,6 +235,65 @@ fn a_version_goes_on_as_in_a_block() {
         }
     }
     assert!(swapped > 0 && lost > 0, "{swapped} {lost}");
+}
+
+/// Plays a program that does not wait for its versions, which are there from the fifth tick of `main` on.
+fn played_beside(text: &str, later: &[&str]) -> Stage {
+    let later = later.iter().rev().map(|text| {
+        let text = text.to_string();
+        let confirm = true;
+        (9, New { text, confirm })
+    });
+    let mut stage = Stage {
+        versions: later.collect(),
+        is_beside: true,
+        ..Stage::default()
+    };
+    let outcome = play(&Program::new(text), None, &mut stage);
+    assert!(matches!(outcome, Outcome::Values { .. }), "{text}");
+    stage
+}
+
+/// SWAP-01, SWAP-03: the ticks can go on while a version is read and checked. Then it takes its place a little later, and
+/// the run is that of the block with a swap there.
+#[test]
+fn the_ticks_go_on_beside_a_version() {
+    // It takes a while to read so many.
+    let many = |k: usize| format!("\n(defop f{k} [(x Float)] -> Float (* x (sin (+ x 0.5))))");
+    let many: String = (0..200).map(many).collect();
+    let mut meanwhile = 0;
+    for [one, other] in EDITS {
+        for [from, to] in [[one, other], [other, one]] {
+            let to = format!("{to}{many}");
+            let stage = played_beside(from, &[&to, from]);
+            let ticks = stage.ticks.len();
+            let [(Came::Swapped(first), _), (second, _)] = &stage.came[..] else {
+                panic!("{from}: {:?}", stage.came);
+            };
+            meanwhile += 2 * first - stage.asked[0];
+            let mut later = vec![(*first, to.as_str(), true)];
+            match second {
+                Came::Swapped(second) => later.push((*second, *from, true)),
+                Came::Kept(_) => {}
+                other => panic!("{from}: {other:?}"),
+            }
+            let whole = block(from, &later);
+            assert_eq!(stage.ticks, rehearsed(&whole, ticks), "{whole}");
+        }
+    }
+    assert!(meanwhile > EDITS.len() as u64 * 2, "{meanwhile}");
+}
+
+/// SWAP-01: a version that is not taken changes nothing either where the ticks do not wait for it.
+#[test]
+fn a_version_that_is_not_taken_ends_no_tick() {
+    let text = "(let [n (+ (prev n 0) 1)] n)";
+    let wrong = ["(", "(+ 1 true)", "(Pen)", "1\n;; === swap 2\n2"];
+    let stage = played_beside(text, &wrong);
+    assert_eq!(stage.came.len(), wrong.len());
+    let is_taken = |(came, _): &(Came, _)| matches!(came, Came::Swapped(_));
+    assert!(!stage.came.iter().any(is_taken), "{:?}", stage.came);
+    assert_eq!(stage.ticks, rehearsed(text, stage.ticks.len()));
 }
 
 /// SWAP-01: what has an error, what the engine lacks, from the beginning or only in the first tick, what

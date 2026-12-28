@@ -232,6 +232,17 @@ mod tests {
         assert_eq!(follows.line(ticks.next().unwrap(), begun), None);
     }
 
+    /// Who has waited for its zone beside the ticks holds up no line.
+    #[test]
+    fn a_zone_that_is_known_is_not_waited_for() {
+        let (says, follows) = follows();
+        says.send(Ok(Zone::fixed(3600))).unwrap();
+        let mut follows = follows.once_known();
+        drop(says);
+        let (_, zone) = set(&mut follows, &mut (0..), Instant::now());
+        assert_eq!(zone, Zone::fixed(3600));
+    }
+
     #[test]
     fn a_computer_may_say_no_zone() {
         let (says, mut follows) = follows();

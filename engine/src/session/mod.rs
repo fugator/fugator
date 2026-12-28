@@ -21,7 +21,7 @@ use std::ops::ControlFlow;
 use crate::block::{Kind, Stage};
 use crate::check::Checked;
 use crate::civil::WallClock;
-use crate::compute::{self, Ahead, Cells};
+use crate::compute::{self, Cells};
 use crate::device::Shows;
 use crate::earlier::{Before, Reads};
 use crate::effect::Goal;
@@ -202,11 +202,12 @@ pub(crate) fn run(
                     !version.is_the_same(to)
                 }
             };
-            if changes
-                && let Some(after) =
-                    session.swapped([version, to], stage.confirm, &mut Ahead::default())?
-            {
-                (session, version, number) = (after, to, stage.version);
+            if changes {
+                // As where a program plays, so that this shows what comes of it there.
+                let mut ahead = swap::ahead([version, to]);
+                if let Some(after) = session.swapped([version, to], stage.confirm, &mut ahead)? {
+                    (session, version, number) = (after, to, stage.version);
+                }
             }
         }
         // Every tick that begins before the next one of `main` does.
