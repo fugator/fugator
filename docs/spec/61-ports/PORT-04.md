@@ -111,11 +111,11 @@ def read_port(turn, sender, port, every, offset, start, reader):
 
 def arrived(turn, sender, port, offset):
     """The letters of a port that have arrived by this tick, the last sent first, each with the tick that reads it. The
-    search ends where none before was read later than one that an earlier tick read: a letter leaves at its send time or
-    before (ISLAND-22), so whatever was sent before that one left has left before it too."""
+    search ends where none before was read later than one that an earlier tick read: a tick is due at its send time or
+    before (ISLAND-22), so whatever was sent until that one was due has left before it (ISLAND-32)."""
     past = None
     for l in reversed(turn.islands.letters.get((sender, port), [])):
-        if past and l.message.sent <= past.leaves:
+        if past and l.message.sent <= past.leaves[1]:
             return
         k = turn.islands.arrival(l, turn, offset)
         if k < turn.k:

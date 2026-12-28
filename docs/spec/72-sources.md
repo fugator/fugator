@@ -511,7 +511,12 @@ def control_value(islands, declared, k):
 
 def lines_sent(islands, k):
     """What the lines of the script for tick k let show send, in their order (SRC-08, SRC-19)."""
-    return [sent for line in islands.script if line.k == k for sent in line_sent(line)]
+    return [sent for line in lines_for(islands, k) for sent in line_sent(line)]
+
+
+def lines_for(islands, k):
+    """The lines of the script that hold from tick k of show on: those for it and those for ticks it left out before (LAG-13)."""
+    return [line for line in islands.script if islands.clock('show').left_out(k) <= line.k <= k]
 
 
 def line_sent(line):
@@ -628,8 +633,10 @@ Wie ein Beispiel ein Drehbuch schreibt, sagt [[ADR-0091]] (T1); für Fuga ist je
 | `;; @ k (Go l)`, `;; @ k (Go l :cue c)`, `;; @ k (Panic)` | jemand löst in Tick `k` diese Aktion aus ([[99-cues]]) |
 | `;; @ k b (key :space)`, `;; @ k b (midi-cc 1) v` | an der Belegung `b` drückt jemand diese Taste, oder dieser Regler geht auf `v` zwischen 0 und 1 ([[99-cues]]) |
 | `;; @ k wall-clock z` | die Wanduhr steht in Tick `k` auf `z`; hinter Kommas folgen die Umstellungen ihrer Zone ([[74-time]]) |
+| `;; @ k :stands s`, `;; @ k i :stands s` | ab Tick `k` rechnet `s` Sekunden lang nichts, oder die Island `i` nicht ([[LAG-27]]) |
+| `;; @ k g :shows r` | ab Tick `k` zeigt der Bildschirm des `Output` `g` `r` Bilder in der Sekunde, bei 0 keines ([[LAG-28]]) |
 
-`v` ist ein Ausdruck in Fuga, umgebungsfrei wie ein `:init` ([[PORT-22]]), mit den Definitionen des Programms; das Modell rechnet ihn, wenn der Lauf beginnt. Zeilen mit demselben `k` gelten in der Folge, in der sie stehen. Eine Zeile, die mit `;; @` beginnt und nicht so geschrieben ist, ein Wort, das kein Gerät, keine Island, kein Control, kein Trigger und keine Belegung des Programms ist, ein Ausgang, den das Gerät nicht hat, ein Eingang, den die Island nicht hat, ein Wert, der nicht genau ein Ausdruck ist, und ein Drehbuch in einem Block mit Trennzeilen ([[ADR-0076]]) lehnt das Werkzeug ab, wie die Trennzeilen eine falsch geschriebene ablehnen. An einem Eingang mit `:from` ist `Send` ein Fehler ([[CUE-38]]); eine Zeile für ihn hält den Lauf am Kasten `show-engine` in [[63-transitions]] an.
+`v` ist ein Ausdruck in Fuga, umgebungsfrei wie ein `:init` ([[PORT-22]]), mit den Definitionen des Programms; das Modell rechnet ihn, wenn der Lauf beginnt. Zeilen mit demselben `k` gelten in der Folge, in der sie stehen. Eine Zeile, die mit `;; @` beginnt und nicht so geschrieben ist, ein Wort, das kein Gerät, keine Island, kein Control, kein Trigger und keine Belegung des Programms ist, ein Ausgang, den das Gerät nicht hat, ein Eingang, den die Island nicht hat, ein Wert, der nicht genau ein Ausdruck ist, und ein Drehbuch in einem Block mit Trennzeilen ([[ADR-0076]]), das mehr sagt als `:stands` und `:shows`, lehnt das Werkzeug ab, wie die Trennzeilen eine falsch geschriebene ablehnen. In einem Block mit Trennzeilen nennen die beiden, was in der ersten Fassung steht. An einem Eingang mit `:from` ist `Send` ein Fehler ([[CUE-38]]); eine Zeile für ihn hält den Lauf am Kasten `show-engine` in [[63-transitions]] an.
 
 ```python
 SCRIPT = ';; @'
@@ -664,20 +671,29 @@ def script_words(trees):
 def written_script(text, trees):
     """The lines of the script a block writes, in their order; ValueError where one is not written as T1 says."""
     lines = [(n, line) for n, line in enumerate(text.split('\n'), 1) if line.split()[:2] == SCRIPT.split()]
-    if lines and len(versions(text)) > 1:
-        raise ValueError(f'Zeile {lines[0][0]}: ein Drehbuch steht nicht in einem Block mit Trennzeilen')
+    others = [n for n, line in lines if not {*line.split()[3:5]} & HOST_LINES.keys()]
+    if others and len(versions(text)) > 1:
+        raise ValueError(f'Zeile {others[0]}: ein Drehbuch steht nicht in einem Block mit Trennzeilen')
     words, out = script_words(trees), []
     for n, line in lines:
-        out.append(script_line(n, line, words, out[-1].k if out else 0))
+        out.append(script_line(n, line, words, out[-1].k if out else 0, trees))
     return out
 
 
-def script_line(n, line, words, before):
+def script_line(n, line, words, before, trees):
     parts = line.split(None, 3)[2:]
     wrong = ValueError(f'Zeile {n}: {line.strip()} ist keine Zeile ;; @ k des Drehbuchs')
     if len(parts) < 2 or not parts[0].isdecimal() or not parts[0].isascii() or int(parts[0]) < before:
         raise wrong
     k, (word, _, rest) = int(parts[0]), parts[1].strip().partition(' ')
+    said, _, behind = rest.strip().partition(' ')
+    if word in HOST_LINES:
+        word, said, behind = None, word, rest
+    if said in HOST_LINES:
+        try:
+            return ScriptLine(k, n, said, word, None, None, HOST_LINES[said][0](word, behind.strip(), trees))
+        except ValueError as why:
+            raise ValueError(f'Zeile {n}: {why}') from None
     if word in SCRIPT_WORDS and word not in words:
         value = SCRIPT_WORDS[word][0](rest.strip())
         if value is None:
@@ -804,6 +820,10 @@ ValueError: Zeile 2: w hat keinen Eingang y
 Traceback (most recent call last):
     ...
 ValueError: Zeile 5: ein Drehbuch steht nicht in einem Block mit Trennzeilen
+>>> written_script('1\n;; === swap 2\n1\n;; @ 1 osc "/a" :stands', ())
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 4: ein Drehbuch steht nicht in einem Block mit Trennzeilen
 ```
 
 Ist der Kopf der Island nicht so geschrieben, wie [[60-islands]] ihn liest, prüft die Zeile ihren Eingang nicht; den Fehler meldet der Prüfer an der Island (`E-FORM-03`, [[FORM-01]]):
@@ -835,7 +855,9 @@ def begin_script(islands, text):
             line.value = finite_in_script(line, as_float(line.written))
         elif line.written is not None:
             line.value = script_value(islands, line, own)
-        if line.kind in SCRIPT_WORDS:
+        if line.kind in HOST_LINES:
+            HOST_LINES[line.kind][1](islands, line)
+        elif line.kind in SCRIPT_WORDS:
             SCRIPT_WORDS[line.kind][1](islands, line)
         elif line.kind == 'control':
             faders.setdefault(line.word, {})[line.k] = line.value
@@ -846,7 +868,7 @@ def begin_script(islands, text):
             if entry.get(':from') is not None:
                 not_modelled('show-engine', f'Zeile {line.line}: Send an den Eingang {line.port[1]} mit :from')
             line.value = of_port(entry, line.value, f'show schickt an {line.port[1]}', islands.trees)
-    islands.faders, islands.script = faders, script
+    islands.faders, islands.script = faders, [line for line in script if line.kind not in HOST_LINES]
 
 
 def says(tree, word, value):
@@ -925,7 +947,7 @@ def new_content(islands, line):
 def post_from(islands, sender, k, port, value):
     """A letter of a device, sent in tick k of show after those it sent there already."""
     n = sum(map(len, islands.letters.values()))
-    islands.post(Letter(Message(sender, k, n, SHOW.time(k)), port, value, SHOW.begins(k)))
+    islands.post(Letter(Message(sender, k, n, SHOW.time(k)), port, value, SHOW.moment(k)))
 
 
 def script_value(islands, line, own):

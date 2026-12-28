@@ -146,14 +146,14 @@ Ebenso durch eine Methode und durch einen `fn`; kommen mehrere Instanzen in Frag
 
 Auch wenn der `fn` sein eigenes Ergebnis bekommt:
 
-```fuga clean value=2x1[0.5;0.5],2x1[0.375;0.375]
+```fuga finding=W-HINWEIS-39@2 value=2x1[0.5;0.5],2x1[0.375;0.375]
 (let [r (fill (pixels 2 1) 1.0)
       f (fn [a] (* 0.5 a))
       z (+ (f (f (prev z r))) (f (f r)))]
   z)
 ```
 
-```fuga finding=W-HINWEIS-30@3 value=_,_
+```fuga finding=W-HINWEIS-39@2,W-HINWEIS-30@3 value=_,_
 (let [r (fill (pixels 2 1) 1.0)
       f (fn [a] (* 0.5 a))
       z (+ (f (f (prev z r))) (f (f (fill (pixels 1 1) 1.0))))]
@@ -517,14 +517,14 @@ Das gilt auch hinter einem Aufruf und hinter einem Blick zurück:
 
 Ein Bild von außen und eine Kamera behalten ihre Größe, und eine Rückkopplung darüber ist kein Grund für einen Hinweis; zwei Bilder können verschieden groß sein:
 
-```fuga clean ticks=1 size=1x1
+```fuga finding=W-HINWEIS-39@3 ticks=1 size=1x1
 (Image bild :file "a.png")
 (let [t (texture bild)
       z (+ (* 0.9 (prev z t)) (* 0.1 t))]
   (output main z))
 ```
 
-```fuga clean ticks=1
+```fuga finding=W-HINWEIS-39@3 ticks=1
 (Camera kamera :size [1 1])
 (let [t (port kamera image)
       z (+ (* 0.9 (prev z t)) (* 0.1 t))]
@@ -539,7 +539,7 @@ Ein Bild von außen und eine Kamera behalten ihre Größe, und eine Rückkopplun
 
 Eine Island kann dagegen im nächsten Tick ein anderes Raster senden:
 
-```fuga finding=W-HINWEIS-30@4 open=island-rasters
+```fuga finding=W-HINWEIS-30@4,W-HINWEIS-39@4 open=island-rasters
 (defisland a :tick 60 :out [(r (Texture Float) :init (fill (pixels 1 1) 0.0))]
   (send (fill (pixels 1 1) 1.0) -> r))
 (let [t (port a r)
