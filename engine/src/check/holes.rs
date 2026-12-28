@@ -100,7 +100,13 @@ impl Checker<'_, '_> {
     /// like a hole (FIND-12).
     pub(super) fn apart(&mut self, id: usize, parts: &[usize]) -> Type {
         self.unplaced.extend(parts);
-        self.hole(id)
+        let of = self.hole(id);
+        // What begins like a number and is none may be of any type, as an expression in a hole.
+        let word = self.tree.leaf(id);
+        if self.listed.is_some() && word.is_some_and(|word| leaf::kind(word) == Kind::NoNumber) {
+            self.raised.push(of);
+        }
+        of
     }
 
     /// Whether one of these types is any: then the call is not checked further, and what that one turns out to be may

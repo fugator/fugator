@@ -37,7 +37,8 @@ impl Walk<'_, '_> {
             .out
             .defops
             .iter()
-            .filter(|of| of.sign.is_some())
+            // Also one of which only the repair shows for which types it is a sign.
+            .filter(|of| signs.contains_key(&of.node))
             .map(|of| of.node)
             .collect();
         if free.is_empty() {
