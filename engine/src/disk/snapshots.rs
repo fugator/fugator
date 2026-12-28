@@ -5,6 +5,9 @@
 //! files by turns, each of which says by its sums whether it is whole: the last one that is, is the one that counts. None
 //! is written over that was written last, nor that of which it is known that it lies on the disk itself. A file stays
 //! where it is and as large as it is, so that a disk has little to do and none that is full is in the way.
+//!
+//! A start that can do nothing with the last one, such as one with another `--size` or with another engine, sets it aside
+//! before it writes its own: so the next one of the kind before finds it there.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Seek, SeekFrom, Write};
@@ -18,6 +21,8 @@ use crate::play::Snapshot;
 
 /// How many files take turns.
 const SLOTS: usize = 3;
+/// The file that is set aside.
+const ASIDE: &str = "aside";
 /// How often the last one is brought onto the disk itself, so that it is still there when the computer breaks off.
 const SYNCS: Duration = Duration::from_secs(10);
 /// How long it is until the next attempt where nothing can be written.
@@ -153,6 +158,12 @@ pub(super) fn reads(folder: &Place) -> (Option<Result<Snapshot, String>>, Before
     (found, before)
 }
 
+/// What a run has set aside that could do nothing with it, if this engine can.
+pub(super) fn reads_aside(folder: &Place) -> Option<Snapshot> {
+    let (head, snapshot) = whole(aside(folder).read()?.ok()?)?;
+    (head.engine == Snapshot::ENGINE.as_bytes()).then_some(snapshot)
+}
+
 /// What stands in a file, if it is all there.
 fn whole(mut bytes: Vec<u8>) -> Option<(Head, Snapshot)> {
     let head = Head::read(&bytes)?;
@@ -173,6 +184,10 @@ fn whole(mut bytes: Vec<u8>) -> Option<(Head, Snapshot)> {
 
 fn place(folder: &Place, slot: usize) -> Place {
     folder.beside(format!("{}/{slot}", folder.path))
+}
+
+fn aside(folder: &Place) -> Place {
+    folder.beside(format!("{}/{ASIDE}", folder.path))
 }
 
 /// What each of the files holds; none where it is not there or not whole.
@@ -205,12 +220,14 @@ pub(super) struct Keeper {
 }
 
 impl Keeper {
-    pub(super) fn into(folder: Place, before: Before) -> Keeper {
+    /// Writes into this folder, in which this lies; if the last of it was of no use, that is set aside.
+    pub(super) fn into(folder: Place, before: Before, is_of_use: bool) -> Keeper {
         let todo = Todo::new();
         let (tells, tried) = channel();
         let does = Arc::clone(&todo);
         let slots = Slots {
             folder,
+            to_set_aside: before.last().filter(|_| !is_of_use),
             synced: before.last(),
             before,
             files: Default::default(),
@@ -310,10 +327,13 @@ struct Slots {
     /// The one that lies on the disk itself, and since when.
     synced: Option<usize>,
     synced_at: Instant,
+    /// The last one of the run before, where this one can do nothing with it.
+    to_set_aside: Option<usize>,
 }
 
 impl Slots {
     fn takes(&mut self, snapshot: &Snapshot) -> io::Result<()> {
+        self.sets_aside()?;
         let last = self.before.last();
         let free = (0..SLOTS).find(|&slot| Some(slot) != last && Some(slot) != self.synced);
         let slot = free.expect("two of three are not free at most");
@@ -352,8 +372,22 @@ impl Slots {
         Ok(())
     }
 
-    /// Nothing is left any more.
+    fn sets_aside(&mut self) -> io::Result<()> {
+        let Some(last) = self.to_set_aside else {
+            return Ok(());
+        };
+        let [from, to] = [place(&self.folder, last), aside(&self.folder)];
+        match fs::rename(from.whole(), to.whole()) {
+            Err(problem) if problem.kind() != ErrorKind::NotFound => return Err(problem),
+            _ => (self.to_set_aside, self.synced) = (None, None),
+        }
+        self.before.slots[last] = None;
+        Ok(())
+    }
+
+    /// Nothing is left any more, but for what is set aside.
     fn clear(&mut self) -> io::Result<()> {
+        self.sets_aside()?;
         (self.files, self.before, self.synced) = Default::default();
         for slot in 0..SLOTS {
             let place = place(&self.folder, slot);
@@ -422,6 +456,7 @@ mod tests {
             before,
             files: Default::default(),
             synced_at: Instant::now(),
+            to_set_aside: None,
         }
     }
 
@@ -510,6 +545,34 @@ mod tests {
         fs::remove_dir_all(folder.folder).unwrap();
     }
 
+    /// What a run can do nothing with is there again for one that can, after any number of others.
+    #[test]
+    fn what_is_of_no_use_is_set_aside() {
+        let folder = folder("aside");
+        let runs = |k: u8, is_of_use: bool| {
+            let (_, before) = reads(&folder);
+            let keeper = Keeper::into(folder.clone(), before, is_of_use);
+            keeper.takes(Some(snapshot(k)));
+            keeper.ends();
+            assert_eq!(keeper.left(Duration::from_secs(60)), Ok(()));
+            assert_eq!(reads(&folder).0, Some(Ok(snapshot(k))));
+        };
+        runs(1, true);
+        runs(2, true);
+        assert!(reads_aside(&folder).is_none());
+        runs(3, false);
+        assert_eq!(reads_aside(&folder), Some(snapshot(2)));
+        // The one that goes on with that sets aside what lay there in its place.
+        runs(4, false);
+        assert_eq!(reads_aside(&folder), Some(snapshot(3)));
+        runs(5, true);
+        let mut writes = slots(&folder);
+        writes.clear().unwrap();
+        assert!(reads(&folder).0.is_none());
+        assert_eq!(reads_aside(&folder), Some(snapshot(3)));
+        fs::remove_dir_all(folder.folder).unwrap();
+    }
+
     /// A disk that cannot be written is told once, and the last one stands there once it can.
     #[test]
     fn the_last_is_written_once_it_can_be() {
@@ -517,7 +580,7 @@ mod tests {
         fs::create_dir_all(&folder.folder).unwrap();
         let in_the_way = folder.folder.join("left");
         fs::write(&in_the_way, "").unwrap();
-        let mut keeper = Keeper::into(folder.clone(), Before::default());
+        let mut keeper = Keeper::into(folder.clone(), Before::default(), true);
         let waits = |keeper: &mut Keeper| {
             let begun = Instant::now();
             loop {

@@ -510,6 +510,21 @@ fn a_device_that_is_gone_is_told() {
     assert!(!table.shows("pult"));
 }
 
+/// STORE-23: which islands go on where they were stands there until the program begins once more.
+#[test]
+fn what_goes_on_is_told() {
+    let mut table = Table::new(PROGRAM);
+    assert!(!table.shows("on from the run before"));
+    for island in ["logik", "zaehler"] {
+        let island = island.to_string();
+        table.is_told(Told::Resumed { island });
+    }
+    assert!(table.shows("on from the run before: logik, zaehler"));
+    table.desk.hears(News::Begins(project(PROGRAM)));
+    table.frame(Vec::new());
+    assert!(!table.shows("on from the run before"));
+}
+
 /// However much there is to say, the picture, the Controls and what one can do keep their place.
 #[test]
 fn many_findings_leave_room() {

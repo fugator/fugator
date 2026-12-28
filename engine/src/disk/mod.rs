@@ -95,6 +95,8 @@ pub(crate) struct Disk {
     has_no_place: bool,
     /// What lay there of what the islands left, and what writes it down.
     before: snapshots::Before,
+    /// How often it was read: the last was of no use if that is more than once.
+    left_read: usize,
     leaves: Option<snapshots::Keeper>,
     /// Whether that has no place, which was told.
     leaves_nothing: bool,
@@ -318,6 +320,7 @@ impl Disk {
             saves: None,
             has_no_place: false,
             before: snapshots::Before::default(),
+            left_read: 0,
             leaves: None,
             leaves_nothing: false,
         }
@@ -499,12 +502,19 @@ impl Disk {
         told.collect()
     }
 
-    /// What the islands of the program left to its next start, or why that is of no use.
+    /// What the islands of the program left to its next start, or why that is of no use; then what was set aside once.
     pub(crate) fn snapshot(&mut self) -> Option<Result<Snapshot, String>> {
         let folder = self.own(LEFT).filter(Place::is_in_reach)?;
-        let (left, before) = snapshots::reads(&folder);
-        self.before = before;
-        left
+        self.left_read += 1;
+        match self.left_read {
+            1 => {
+                let (left, before) = snapshots::reads(&folder);
+                self.before = before;
+                left
+            }
+            2 => snapshots::reads_aside(&folder).map(Ok),
+            _ => None,
+        }
     }
 
     /// Whether what they leave is written down.
@@ -520,7 +530,9 @@ impl Disk {
         }
         if self.leaves.is_none() {
             let place = self.own(LEFT).filter(Place::is_in_reach);
-            self.leaves = place.map(|place| snapshots::Keeper::into(place, self.before));
+            let is_of_use = self.left_read < 2;
+            let keeper = |place| snapshots::Keeper::into(place, self.before, is_of_use);
+            self.leaves = place.map(keeper);
         }
         let Some(leaves) = &self.leaves else {
             self.leaves_nothing = true;

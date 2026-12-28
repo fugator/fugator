@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
-use super::left::{GoesOn, Left, UNKEPT};
+use super::left::{GoesOn, Left, NOT_TOGETHER, UNKEPT};
 use super::{Given, Out, Running, Session, Ticked, Told, Version};
 use crate::device::{self, Declaration, Ports, Shows};
 use crate::dmx::Levels;
@@ -246,13 +246,27 @@ pub(crate) fn play<'v>(
     takes: Takes<'_>,
 ) -> Result<(), Stopped> {
     let mut kept = Kept::of(host.kept());
-    let again = host.snapshot().map(|left| {
+    let mut why = None;
+    let again = loop {
+        let Some(left) = host.snapshot() else {
+            break None;
+        };
         let by = (by.again(), host.confirms());
-        begins_again(&version, &left?, &mut kept, by, loads)
-    });
+        match left.and_then(|left| begins_again(&version, &left, &mut kept, by, loads)) {
+            Ok(goes_on) => break Some(goes_on),
+            Err(problem) => {
+                // That is no fault of this start, and no reason to go on with what is older.
+                let is_the_last = problem == NOT_TOGETHER;
+                why = why.or(Some(problem));
+                if is_the_last {
+                    break None;
+                }
+            }
+        }
+    };
     let (mut found, mut ahead, mut stays) = (Vec::new(), None, None);
     let mut session = match again {
-        Some(Ok(again)) => {
+        Some(again) => {
             host.goes_on(&again.islands, lasts(again.session.now()));
             for island in again.unkept {
                 host.forgets(&island, UNKEPT);
@@ -266,8 +280,8 @@ pub(crate) fn play<'v>(
             (found, ahead) = (again.found, Some(again.ahead));
             again.session
         }
-        again => {
-            if let Some(Err(why)) = again {
+        None => {
+            if let Some(why) = why {
                 version.begins_anew(&why, host);
             }
             let session = Session::begin(&version, kept.run(), 0, true);

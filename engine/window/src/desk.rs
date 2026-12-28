@@ -63,6 +63,8 @@ pub struct Desk {
     kept: Option<Reason>,
     /// The last line that was refused or message that was missed, until a line is taken.
     refused: Option<String>,
+    /// The islands that go on where they were when the program stopped.
+    resumed: Vec<String>,
     /// The devices of the program that performs, and how it is with each.
     devices: Vec<(String, State)>,
     has_ended: bool,
@@ -195,6 +197,7 @@ impl Desk {
             problem: None,
             kept: None,
             refused: None,
+            resumed: Vec::new(),
             devices: Vec::new(),
             has_ended: false,
             latest: None,
@@ -277,6 +280,7 @@ impl Desk {
                 self.sent.clear();
                 self.findings.clear();
                 self.devices.clear();
+                self.resumed.clear();
                 (self.problem, self.kept, self.refused) = (None, None, None);
                 self.has_ended = false;
                 self.sheet.begins(project.clone());
@@ -323,6 +327,7 @@ impl Desk {
             Told::Stops(reason) => {
                 self.trouble(format!("the engine stops: {}", in_words(&reason)));
             }
+            Told::Resumed { island } => self.resumed.push(island),
             Told::Device { name, state } => {
                 self.devices.retain(|(of, _)| *of != name);
                 if state != State::Closed {
@@ -342,7 +347,6 @@ impl Desk {
             // The ticks come another way, and what a device delivers the program shows.
             Told::Begins
             | Told::Found { .. }
-            | Told::Resumed { .. }
             | Told::Left { .. }
             | Told::Tick { .. }
             | Told::Heard { .. } => {}
@@ -487,6 +491,10 @@ impl Desk {
             for of in &self.findings {
                 let colour = if of.error { red } else { yellow };
                 ui.colored_label(colour, format!("{}  {} line {}", of.code, of.file, of.line));
+            }
+            if !self.resumed.is_empty() {
+                let islands = self.resumed.join(", ");
+                ui.weak(format!("on from the run before: {islands}"));
             }
             for (name, state) in &self.devices {
                 match state {

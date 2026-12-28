@@ -26,6 +26,8 @@ const SIZE: Size = Size::Of(5, 3);
 #[derive(Default)]
 struct Runs {
     finds: Option<Result<Snapshot, String>>,
+    /// How often it was asked for that.
+    asked: usize,
     confirms: bool,
     /// How many ticks of `main` the run has.
     ends: u64,
@@ -53,6 +55,7 @@ impl Host for Runs {
     }
 
     fn snapshot(&mut self) -> Option<Result<Snapshot, String>> {
+        self.asked += 1;
         self.finds.take()
     }
 
@@ -395,6 +398,38 @@ fn what_goes_out_goes_by_the_run() {
     assert!(!done.is_empty());
 }
 
+/// STORE-21: where an island that begins anew has its ticks then no sentence says, unless one begins with `main`. The show
+/// goes on at the next such time if it is near, and the islands begin anew if not.
+#[test]
+fn the_others_begin_together_with_main_or_none_goes_on() {
+    let of = |tick: &str| {
+        let rest = counts("n", 1, "");
+        format!("(defisland b :tick {tick} :out [(o Int :init 0)] (send 1 -> o))\n{rest}")
+    };
+    for (tick, goes_on) in [
+        ("20", true),
+        ("1", true),
+        ("(block 512 :of 48000)", true),
+        ("(block 512 :of 44100)", false),
+    ] {
+        let text = &of(tick);
+        let (first, outcome) = runs(text, SIZE, 5, Runs::default());
+        assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+        let next = runs(text, SIZE, 5, first).0;
+        let told: Vec<_> = next.forgets.iter().map(|(island, _)| &**island).collect();
+        match (goes_on, &next.from) {
+            (true, Some((islands, at))) => {
+                assert_eq!((&islands[..], told), (&["a".to_string()][..], vec![]));
+                let ended = Duration::from_secs(1) / 12;
+                assert!(*at >= ended && *at < ended + Duration::from_secs(2));
+            }
+            // What was left before that is no better.
+            (false, None) => assert_eq!((told, next.asked), (vec!["a"], 1)),
+            (_, from) => panic!("{tick}: {from:?} {told:?}"),
+        }
+    }
+}
+
 /// RASTER-16: a run in another size is no longer the same, and what no engine could have written is no state. Then the
 /// islands begin anew, and it is told why.
 #[test]
@@ -409,7 +444,7 @@ fn what_is_of_no_use_is_told() {
         };
         play(&Program { text, size }, None, &mut host);
         let told: Vec<_> = host.forgets.iter().map(|(island, _)| &**island).collect();
-        assert_eq!((told, &host.from), (vec!["a"], &None));
+        assert_eq!((told, &host.from, host.asked), (vec!["a"], &None, 2));
         assert_eq!(host.ticks, fresh.ticks);
     };
     let left = fresh.left.clone().unwrap();
@@ -580,13 +615,24 @@ fn project(text: &str) -> Project {
 fn performed(
     project: &Project,
     ticks: usize,
+    writes_and_confirms: [bool; 2],
+    hears: impl FnMut(&[Told], &Sender<Changed>),
+) -> Vec<Told> {
+    performed_in(SIZE, project, ticks, writes_and_confirms, hears)
+}
+
+/// The same with a picture of this size.
+fn performed_in(
+    size: Size,
+    project: &Project,
+    ticks: usize,
     [writes, confirm]: [bool; 2],
     mut hears: impl FnMut(&[Told], &Sender<Changed>),
 ) -> Vec<Told> {
     let (_send, lines) = channel();
     let (change, changes) = channel();
     let performance = Performance {
-        size: SIZE,
+        size,
         ticks: Some(ticks),
         lines: &lines,
         writes,
@@ -675,6 +721,29 @@ fn a_performance_goes_on_after_the_one_before() {
     let told = performed(&project(counts), 3, [true, false], |_, _| {});
     let gone = |of: &&Told| matches!(of, Told::Device { name, state: State::Gone(_) } if name.contains("snapshots"));
     assert_eq!(told.iter().filter(gone).count(), 1, "{told:?}");
+}
+
+/// RASTER-16: a start with another size can do nothing with what is left, and takes nothing away from the next one that
+/// can.
+#[test]
+fn a_start_in_another_size_destroys_nothing() {
+    let (folder, text) = (Folder::new("another-size"), &*counts("n", 1, ""));
+    let performs = |size| {
+        let project = folder.project(text);
+        let told = performed_in(size, &project, 5, [true, false], |_, _| {});
+        let (on, anew) = goes_on(&told);
+        assert_eq!(on.len() + anew.len(), 1, "{told:?}");
+        (values(&told), on.len())
+    };
+    folder.performed(text, 5);
+    let expected = values_of(&[text; 3], 5);
+    let of = |run: usize| expected[5 * run..5 * (run + 1)].to_vec();
+    let other = Size::Of(7, 7);
+    assert_eq!(performs(other), (of(0), 0));
+    assert_eq!(performs(SIZE), (of(1), 1));
+    assert_eq!(performs(other), (of(1), 1));
+    assert_eq!(performs(other), (of(2), 1));
+    assert_eq!(performs(SIZE), (of(2), 1));
 }
 
 /// STORE-29, STORE-30: where a changed program has no place for what goes on, the version before performs, and is what a

@@ -13,15 +13,18 @@ use crate::island::Clock;
 use crate::port::{Outside, Owner, Post};
 use crate::{Size, Value};
 
-/// For how many ticks of `main` a time is looked for at which all islands can begin: ten minutes.
-const FAR: u64 = 60 * 60 * 10;
+/// Within how many ticks of `main` all islands have to begin together, or none goes on: two seconds. What the others compute
+/// until then goes out at once, as if the program had stopped that much later.
+const FAR: u64 = 60 * 2;
 
 /// Why a program does not go on.
 const OTHER_SIZE: &str = "its picture had another size";
 const BROKEN: &str = "what was left cannot be read";
 /// The same where a run could not leave the state of an island ([`Left::unkept`]).
 pub(super) const UNKEPT: &str = "the run before could not keep it";
-const NOT_TOGETHER: &str = "the ticks of its islands begin together too rarely";
+/// Where the ticks of an island that begins anew lie no sentence says (#1048).
+pub(super) const NOT_TOGETHER: &str =
+    "no island beside it has a tick together with `main` within two seconds";
 
 in_bytes!(Size: 0 Of(width, height), 1 Without, 2 Unknown);
 

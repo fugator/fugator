@@ -267,8 +267,8 @@ pub trait Host {
     /// looks there, the program does not play, and a version to come does not take the place of the one that does.
     fn cannot_take(&mut self, _file: &str, _why: &str) {}
 
-    /// What the program left when it stopped, if there is something, or why that is of no use. This is asked once, before
-    /// the first tick.
+    /// What the program left when it stopped, if there is something, or why that is of no use. This is asked before the first
+    /// tick, and once more whenever what came is of no use: for what was left before that.
     fn snapshot(&mut self) -> Option<Result<Snapshot, String>> {
         None
     }

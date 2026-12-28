@@ -1294,8 +1294,9 @@ What a program saves in a `Stored` is there again when `play` begins the next ti
 #### What goes on after a restart
 
 An island with `:resume true` or `:replicate :exact` goes on where it was when the program stopped (STORE-22 to
-STORE-24), also when the engine or the computer broke off: with every cell, what its operators remember, and what went
-out last at its ports (PORT-53). `main` and the other islands begin anew.
+STORE-24), also when the engine or the computer broke off: with every cell and what its operators remember. `main` and the
+other islands begin anew. Whoever reads a port of it gets the `:init` until it sends again, and a lamp is dark until
+something sets it.
 
 ```
 (defisland zaehler :tick 60 :resume true :out [(n Int :init 0)]
@@ -1304,20 +1305,28 @@ out last at its ports (PORT-53). `main` and the other islands begin anew.
 ```
 
 - The command says of each such island that it has `resumed`. The show time goes on where it stood, not where it would
-  be by now: `now` has not run while the program did not. It begins with the first tick of `main` from there on with
-  which every island begins that begins anew, and what the others have to compute until then they compute first; what
-  they send goes out once the devices are open. Where nothing goes on, the show time begins at 0.
+  be by now: `now` has not run while the program did not. Where nothing goes on, it begins at 0.
+- No sentence says where the ticks of an island lie that begins anew while others go on (#1048). So the show goes on with
+  the first tick of `main` with which all of these have one, as if the program had stopped that much later: what the
+  others have to compute until then they compute at once, and what they send goes out once the devices are open. With
+  `main` alone that is one tick of `show` at most, with a block of 512 at 48 000 Hz a quarter of a second. Where it is
+  more than two seconds, as it mostly is with such a block at 44 100 Hz, all islands begin anew, and the command says so
+  (`missed`).
 - It lies beside the program in the hidden folder `.fugator/snapshots`, for each program under the name of its file, in
   three files by turns, so that one is always whole. It is written behind each tick of `show` as long as it is small.
   One that is larger than 32 kB takes a tick for each 32 kB, so that no more than 4 MB go to the disk in a second: 1 MB
   goes there four times in a second, and with the end of a run in any case. Every ten seconds the last one is brought
   onto the disk itself. So a crash of the engine loses the last tick or two of a small state, and one of the computer
   up to ten seconds. The island computes them once more, with what comes in then, and what they had sent it sends again.
-  There is no journal of what came in, with which it would find what it has lost.
+  And a `Stored` that is saved again and again is written once a second, so that after a crash it can be that much
+  behind the island. A journal of what came in is still to come, with which neither happens (STORE-27, #1049). With the
+  end of a run all of it is written.
 - What lies there is the state as the engine has it, to the bit. Only the same engine reads it: another version begins
   these islands anew and says so for each (`missed`). What is to outlive that belongs into a `Stored`. The islands begin
   anew, too, with another `--size`, where nothing whole lies there, and one that holds a text set in a font or what
   stands in a file, as the engine does not keep these.
+- A start that can do nothing with what lies there sets the last of it aside, in the file `aside`, and a later one that
+  can goes on with that. So one start with another `--size` or another engine destroys nothing.
 - A program that has changed goes on as well: the version before computes what it had still to compute, and the new one
   takes its place as in a swap, at the begin (STORE-29). Where it has no place for something, or the engine cannot go
   over to it, the version before performs (STORE-30): the command says that it is `swapped` from tick 1 on and why it
