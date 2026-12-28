@@ -215,6 +215,8 @@ def traced(model):
         for now[0], (note, b) in enumerate(model.examples()):
             if watch:
                 watch.restart_events()
+            else:
+                sys.settrace(call)                       # Python takes it away where an example ends at the end of the stack
             began = time.monotonic()
             sound = sound and model.run_example(note, b)[0] in PASS
             seconds.append(time.monotonic() - began)
@@ -281,6 +283,8 @@ def reached(vault):
             now[0] = 0
             if watch:
                 watch.restart_events()
+            else:
+                sys.settrace(call)                       # Python takes it away where an example ends at the end of the stack
             model.run_example(note, b)
             each.append(now[0])
     finally:
