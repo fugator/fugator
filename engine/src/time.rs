@@ -131,13 +131,13 @@ pub(crate) fn is_shorter(units: i128, seconds: f32) -> bool {
 }
 
 /// Whether a time, which is not below zero, is at least so many seconds, exactly (STATE-28).
-pub(crate) fn is_at_least(units: i64, seconds: f32) -> bool {
-    !is_shorter(units.into(), seconds)
+pub(crate) fn is_at_least(units: i128, seconds: f32) -> bool {
+    !is_shorter(units, seconds)
 }
 
 /// Whether so many seconds lie as near to the older of two ages as to the newer, or nearer, exactly (NATIVE-06): not before
 /// the middle between them. No age is below zero, and the seconds are a number.
-pub(crate) fn is_as_near_to_the_older(newer: i64, older: i64, seconds: f32) -> bool {
+pub(crate) fn is_as_near_to_the_older(newer: i128, older: i128, seconds: f32) -> bool {
     let (whole, exponent) = parts(seconds);
     let twice = 2 * whole * SECOND;
     let twice = match exponent {
@@ -145,14 +145,13 @@ pub(crate) fn is_as_near_to_the_older(newer: i64, older: i64, seconds: f32) -> b
         0.. => twice << exponent.min(60),
         _ => twice >> (-exponent).min(127),
     };
-    newer == older || seconds > 0.0 && i128::from(newer) + i128::from(older) <= twice
+    newer == older || seconds > 0.0 && newer + older <= twice
 }
 
 /// Whether a time that goes on from `before` to `now` reaches another multiple of one over `rate` seconds, exactly
 /// (STATE-34). The rate is above zero; an infinite one has a multiple in each unit.
-pub(crate) fn reaches_another(before: i64, now: i64, rate: f32) -> bool {
+pub(crate) fn reaches_another(before: i128, now: i128, rate: f32) -> bool {
     let (whole, exponent) = parts(rate);
-    let (before, now) = (i128::from(before), i128::from(now));
     match exponent {
         // So high a rate has a multiple in each unit.
         15.. => now > before,
@@ -171,6 +170,11 @@ pub(crate) fn of_int(seconds: i32) -> i64 {
     bounded(i128::from(seconds) * SECOND)
 }
 
+/// A time that the engine counts and a program sees, so much longer: it does not go beyond its bound (TIME-49).
+pub(crate) fn longer(before: i64, length: i128) -> i64 {
+    bounded(length.saturating_add(before.into()))
+}
+
 /// So many units as a `Duration`, outside its range the nearer bound.
 pub(crate) fn bounded(units: i128) -> i64 {
     let units = units.clamp(i128::from(i64::MIN), i128::from(i64::MAX));
@@ -180,17 +184,28 @@ pub(crate) fn bounded(units: i128) -> i64 {
 /// So many seconds as the nearest whole number of units, at a tie the even one (TIME-11), outside
 /// the range of a `Duration` the nearer bound (LIB-25); NaN is 0 (LIB-26).
 pub(crate) fn of_float(seconds: f32) -> i64 {
-    if seconds.is_nan() {
+    match seconds.is_infinite() {
+        true if seconds > 0.0 => i64::MAX,
+        true => i64::MIN,
+        false => bounded(stretched(SECOND, seconds)),
+    }
+}
+
+/// A span that is not below zero times a number, as the nearest whole number of units, at a tie the even one (STATE-49);
+/// nothing where the number is not finite (STATE-50). What is too large for the count is as far as it goes.
+pub(crate) fn stretched(span: i128, by: f32) -> i128 {
+    if !by.is_finite() {
         return 0;
     }
-    let (whole, exponent) = parts(seconds);
-    let units = whole * SECOND;
+    let (whole, exponent) = parts(by);
+    let units = span * whole;
     let units = match exponent {
-        // From here on every `Float` lies outside the range, infinity among them.
-        64.. => i128::from(i64::MAX) + 1,
-        0.. => units << exponent,
+        0.. if units == 0 => 0,
+        0.. if exponent.unsigned_abs() < units.leading_zeros() => units << exponent,
+        0.. if by < 0.0 => return i128::MIN,
+        0.. => i128::MAX,
         // Less than half a unit.
-        ..-100 => 0,
+        ..-127 => 0,
         _ => {
             let (kept, rest) = (units >> -exponent, units & ((1 << -exponent) - 1));
             match rest.cmp(&(1 << (-exponent - 1))) {
@@ -200,7 +215,7 @@ pub(crate) fn of_float(seconds: f32) -> i64 {
             }
         }
     };
-    bounded(if seconds < 0.0 { -units } else { units })
+    if by < 0.0 { -units } else { units }
 }
 
 /// The share of the period that the time has reached (TIME-12), 0.0 without one (TIME-13); where it

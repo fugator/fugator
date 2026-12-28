@@ -83,6 +83,7 @@ mod state;
 mod stateful;
 mod states;
 mod swap;
+mod tempo;
 mod texels;
 mod text;
 mod time;

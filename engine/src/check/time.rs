@@ -2,68 +2,19 @@
 //! `tick-rate`, and what `random`, `new-id`, `id-of`, `event-id`, `hash` and `hash-float` take (RAND-05)
 //! and give.
 
-use std::collections::HashSet;
-
 use super::places::Side;
-use super::types::{ANY, Name, SHOW_TIME, Type};
+use super::types::{ANY, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::identity::Maker;
-use crate::part::{LIBRARY, TEMPO};
+use crate::part::LIBRARY;
 use crate::scope::{Common, Dimensions};
 use crate::time::Moment;
 
 /// The box of the model at `event-id`: what an event is, it does not know.
 const EVENT_IDS: &str = "event-ids";
 
-/// The operators that repeat, and the forms that read what may change while the show runs (STATE-53, STATE-54).
-const WAVES: [&str; 5] = ["sin", "cos", "tan", "fract", "mod"];
-const CHANGING: [&str; 4] = ["control", "port", "fired?", "track"];
-
-/// What only says how two numbers lie to each other: neither goes any further there (STATE-52).
-const COMPARING: [&str; 5] = ["=", "<", "<=", ">", ">="];
-
 impl<'a> Checker<'_, 'a> {
-    /// The engine stops where the number of the seconds of the show may go into a wave (STATE-53), or into a product or a
-    /// quotient with something that may change (STATE-54): it does not follow that number yet (STATE-52).
-    pub(super) fn seconds_of_the_show(&mut self) {
-        let (tree, scoped) = (self.tree, self.scoped);
-        let is_one = |node: usize| {
-            let time = tree.children(node).get(1);
-            time.is_some_and(|&time| self.types.now(self.typ(time)) == SHOW_TIME)
-        };
-        let is_called = |words: &[&str]| {
-            let mut nodes = 0..scoped.roles.len();
-            nodes.any(|node| {
-                let head = scoped.form_at(tree, node);
-                head.is_some_and(|head| words.contains(&head))
-            })
-        };
-        let is_a_comparison = |node: &usize| {
-            let form = scoped.form_at(tree, *node);
-            form.is_some_and(|form| COMPARING.contains(&form))
-        };
-        let nodes = 0..scoped.roles.len();
-        let comparisons = nodes.clone().filter(is_a_comparison);
-        let compared: HashSet<usize> = comparisons
-            .flat_map(|node| tree.children(node))
-            .copied()
-            .collect();
-        let goes_on = |node: usize| {
-            scoped.form_at(tree, node) == Some("seconds")
-                && !compared.contains(&node)
-                && is_one(node)
-        };
-        if !nodes.clone().any(goes_on) {
-            return;
-        }
-        let mut islands = scoped.outside.islands.iter();
-        let is_changing = is_called(&CHANGING) || islands.any(|of| !of.inputs.is_empty());
-        if is_called(&WAVES) || is_changing && is_called(&["*", "/"]) {
-            self.unstated.get_or_insert(TEMPO);
-        }
-    }
-
     /// One of the names the language gives a value, or a field path on it: no time holds a field.
     pub(super) fn moment(&mut self, id: usize, moment: Moment) -> Type {
         let of = self.declared(&moment.declared());
