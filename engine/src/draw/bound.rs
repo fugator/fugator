@@ -360,11 +360,18 @@ impl Bound {
     /// Where one of these meets the tube, it comes as near to the centre line as `wide` in [`bound`], and the ray through
     /// the middle is at most `apart` farther away at that depth. Where the middle is nearer to a point of the centre line
     /// than half the width there by more than `apart` and the slack, so is each of the others by more than the slack.
-    pub(super) fn certain(&self, piece: &Stands, middle: V3) -> Option<Certain> {
+    #[inline(always)]
+    pub(super) fn certain(&self, piece: &Stands, [x, y, z]: V3) -> Option<Certain> {
+        self.certain_along(piece, x, y, z)
+    }
+
+    /// The three numbers of the ray come one by one, so they stay in registers. From memory, where they have just been
+    /// written, two of them would be read at once, and the processor waits for that: it takes half as long again.
+    fn certain_along(&self, piece: &Stands, x: f32, y: f32, z: f32) -> Option<Certain> {
         if !self.is_there() {
             return None;
         }
-        let ray = exact(middle);
+        let ray = exact([x, y, z]);
         let square = dot(ray, ray);
         // The distances from the ray, as long as the ray.
         let (from, way) = (cross(piece.to, ray), cross(piece.along, ray));

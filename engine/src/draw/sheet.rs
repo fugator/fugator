@@ -65,8 +65,11 @@ const WHOLE: u32 = 1 << 30;
 /// The first word of a stroke that says something of each of its points. In the second one it names its pieces.
 const WITH_POINTS: u32 = 2;
 
-/// So many triangles or pieces of strokes one thread looks at at once.
-const PIECES_AT_ONCE: usize = 256;
+/// One thread looks at once at as many shapes as make so much work together. One that makes more it looks at alone.
+const AT_ONCE: usize = 4096;
+
+/// How much work a triangle or a piece of a stroke makes beside the tiles in the box around it, each of which counts as 1.
+const OF_A_PIECE_ALONE: usize = 8;
 
 /// So many words of the lists are worth a thread.
 const FOR_A_THREAD: usize = 1 << 15;
@@ -147,12 +150,11 @@ impl Room {
 /// The tiles that a part of a shape can cover something in.
 #[derive(Default)]
 struct Reached {
-    /// Each with whether the part covers all of it, and with how many of its pieces a device needs to know there.
+    /// Each with whether the part covers all of it, and with where those of its pieces end that a device needs to know there.
+    /// The tiles stand in their order.
     tiles: Vec<(u32, bool, u32)>,
-    /// The pieces in the first of these tiles, then those in the next one.
+    /// These pieces in the first of the tiles, then those in the next one.
     pieces: Vec<u32>,
-    /// Of a stroke that reaches some the numbers of all its pieces ([`super::tube::Tube::numbers`]).
-    numbers: Vec<u32>,
     /// Of a text the pieces themselves: for each texel of a tile the probes that it covers.
     probes: Vec<[u32; TILE * TILE]>,
 }
@@ -312,17 +314,22 @@ impl Drawn<'_> {
         Some(parts)
     }
 
-    /// What one thread looks at at once: these shapes, as many as have some pieces together; or one text, and of that only
+    /// What one thread looks at at once: these shapes, as many as make some work together; or one text, and of that only
     /// these rows.
     fn turns(&self) -> Vec<(Range<usize>, Range<usize>)> {
         let every_row = 0..self.rays.height;
+        let in_a_box = |[columns, rows]: [Range<usize>; 2]| {
+            OF_A_PIECE_ALONE + in_tiles(columns).len() * in_tiles(rows).len()
+        };
         let mut turns: Vec<(Range<usize>, Range<usize>)> = Vec::new();
-        let mut pieces = PIECES_AT_ONCE;
+        let mut work = AT_ONCE;
         for (number, shape) in self.shapes.iter().enumerate() {
-            pieces += match shape {
-                Shape::Triangle(_) => 1,
+            let of_it = match shape {
+                Shape::Triangle(triangle) => in_a_box(triangle.seen.reach(self.rays)),
                 Shape::Strokes(strokes) => {
-                    1 + strokes.iter().map(|of| of.tubes.len()).sum::<usize>()
+                    let tubes = strokes.iter().flat_map(|of| &of.tubes);
+                    let boxes = tubes.map(|tube| in_a_box([tube.columns(), tube.rows()]));
+                    1 + boxes.sum::<usize>()
                 }
                 Shape::Letters(letters) => {
                     let [_, rows] = letters.reach(self.rays, &every_row);
@@ -331,15 +338,18 @@ impl Drawn<'_> {
                         let first = part * ROWS_OF_A_TEXT;
                         (number..number + 1, first..first + ROWS_OF_A_TEXT)
                     }));
-                    pieces = PIECES_AT_ONCE;
+                    work = AT_ONCE;
                     continue;
                 }
             };
             match turns.last_mut() {
-                Some((shapes, _)) if pieces < PIECES_AT_ONCE => shapes.end = number + 1,
+                Some((shapes, _)) if work + of_it <= AT_ONCE => {
+                    shapes.end = number + 1;
+                    work += of_it;
+                }
                 _ => {
                     turns.push((number..number + 1, every_row.clone()));
-                    pieces = 0;
+                    work = of_it;
                 }
             }
         }
@@ -465,7 +475,14 @@ impl Drawn<'_> {
             }
             room.take(each_counts * (found.len() - before))?;
         }
-        touched.sort_unstable();
+        // Where they are many, to go over all is faster than to order them.
+        if 8 * touched.len() < counts.len() {
+            touched.sort_unstable();
+        } else {
+            touched.clear();
+            let all = (0..).zip(&counts).filter(|&(_, &of)| of != (false, 0));
+            touched.extend(all.map(|(tile, _)| tile));
+        }
         // Where the pieces of each tile begin.
         let mut next = vec![0; counts.len()];
         let mut sum = 0;
@@ -480,13 +497,9 @@ impl Drawn<'_> {
             sum += *count;
             let (column, row) = (columns.start + tile % across, rows.start + tile / across);
             let number = row * tiles_across + column;
-            reached.tiles.push((number as u32, *is_whole, *count));
+            reached.tiles.push((number as u32, *is_whole, sum));
         }
         room.take(OF_AN_ENTRY * reached.tiles.len())?;
-        if !reached.tiles.is_empty() {
-            let numbers = all.iter().flat_map(|tube| tube.numbers(&self.rays.view));
-            reached.numbers = numbers.map(f32::to_bits).collect();
-        }
         reached.pieces = vec![0; sum as usize];
         for (tile, piece) in found {
             if counts[tile as usize].1 > 0 {
@@ -517,10 +530,12 @@ impl Drawn<'_> {
             }
             let all = probes.iter().filter(|&&of| of == self.wanted()).count();
             if all == texels {
-                reached.tiles.push((tile, true, 0));
+                let end = reached.pieces.len() as u32;
+                reached.tiles.push((tile, true, end));
             } else if probes != [0; TILE * TILE] {
-                reached.tiles.push((tile, false, 1));
-                reached.pieces.push(reached.probes.len() as u32);
+                let piece = reached.pieces.len() as u32;
+                reached.tiles.push((tile, false, piece + 1));
+                reached.pieces.push(piece);
                 reached.probes.push(probes);
             }
         }
@@ -615,7 +630,9 @@ impl Drawn<'_> {
                         hides(&color[3..])
                     };
                     let pieces = words.len();
-                    words.extend(&reached.numbers);
+                    let tubes = stroke.tubes.iter();
+                    let numbers = tubes.flat_map(|tube| tube.numbers(&self.rays.view));
+                    words.extend(numbers.map(f32::to_bits));
                     parts.push(part(at, (pieces, OF_A_PIECE), is_hiding, reached));
                 }
             }
@@ -664,13 +681,18 @@ fn in_tiles(texels: Range<usize>) -> Range<usize> {
 }
 
 impl Reached {
-    /// Each tile with whether the part covers all of it, and its pieces.
-    fn each(&self) -> impl Iterator<Item = (usize, bool, &[u32])> {
-        let mut pieces = &self.pieces[..];
-        self.tiles.iter().map(move |&(tile, is_whole, count)| {
-            let (here, rest) = pieces.split_at(count as usize);
-            pieces = rest;
-            (tile as usize, is_whole, here)
+    /// Those of these tiles that it reaches, each with whether the part covers all of it, and with its pieces.
+    fn within(&self, tiles: &Range<usize>) -> impl Iterator<Item = (usize, bool, &[u32])> {
+        let before = |end: usize| move |&(tile, ..): &(u32, bool, u32)| (tile as usize) < end;
+        let (others, there) = self
+            .tiles
+            .split_at(self.tiles.partition_point(before(tiles.start)));
+        let there = &there[..there.partition_point(before(tiles.end))];
+        let mut begin = others.last().map_or(0, |&(_, _, end)| end as usize);
+        there.iter().map(move |&(tile, is_whole, end)| {
+            let pieces = &self.pieces[begin..end as usize];
+            begin = end as usize;
+            (tile as usize, is_whole, pieces)
         })
     }
 }
@@ -712,10 +734,7 @@ fn entries(parts: &[Part], tiles: &Range<usize>, mut put: impl FnMut(Entry<'_>))
     };
     let mut lists = vec![empty; tiles.len()];
     for part in parts {
-        for (tile, is_whole, pieces) in part.reached.each() {
-            if !tiles.contains(&tile) {
-                continue;
-            }
+        for (tile, is_whole, pieces) in part.reached.within(tiles) {
             let list = &mut lists[tile - tiles.start];
             let is_first = list.shape != part.shape;
             if is_first {

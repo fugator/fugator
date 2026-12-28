@@ -183,7 +183,7 @@ mod tests {
     use super::super::view::View;
     use super::*;
 
-    /// Also where a stroke has so many pieces that several threads share them.
+    /// Also where a stroke has so many pieces that several threads share them, and where it changes its colour.
     #[test]
     fn several_threads_build_as_one_does() {
         let rays = Rays::new(View::CANVAS, 160, 90);
@@ -197,7 +197,11 @@ mod tests {
             }
         };
         let lengths = [2, AT_ONCE + 1, 1, 3 * AT_ONCE, 0, 5];
-        let points = lengths.map(|length| ((0..length).map(point).collect(), length as f32));
+        let mut points = lengths.map(|length| {
+            let points: Vec<Point> = (0..length).map(point).collect();
+            (points, length as f32)
+        });
+        points[1].0[0].color[2] = 1.0;
         let built = |threads: usize| Stroke::all(points.to_vec(), &rays, threads);
         let strokes = built(1);
         let pieces = strokes.iter().map(|of| of.tubes.len());

@@ -155,6 +155,7 @@ pub(super) struct Tube {
     columns: [u32; 2],
     rows: [u32; 2],
     bound: Bound,
+    stands: Stands,
 }
 
 impl Tube {
@@ -178,6 +179,7 @@ impl Tube {
             columns: ends(columns),
             rows: ends(rows),
             bound,
+            stands: Stands::of(&piece, &rays.view),
         }
     }
 
@@ -220,15 +222,14 @@ impl Tube {
     }
 
     /// What the ray through the middle of a texel says of the probes of this texel.
-    pub(super) fn certain(&self, view: &View, middle: V3) -> Option<Certain> {
-        self.bound.certain(&Stands::of(&self.piece, view), middle)
+    pub(super) fn certain(&self, middle: V3) -> Option<Certain> {
+        self.bound.certain(&self.stands, middle)
     }
 
     /// What the ray through the middle of a tile of so many texels to each side says of the probes of the tile.
     pub(super) fn of_a_tile(&self, rays: &Rays, side: usize) -> impl Fn(V3) -> Option<Certain> {
         let bound = bound_of_a_tile(&self.piece, rays, side);
-        let piece = Stands::of(&self.piece, &rays.view);
-        move |middle| bound.certain(&piece, middle)
+        move |middle| bound.certain(&self.stands, middle)
     }
 
     /// Its ends, each with its width, and what is certain of it for one who computes in binary32

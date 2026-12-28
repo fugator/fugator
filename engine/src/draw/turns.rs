@@ -58,6 +58,9 @@ pub(crate) fn parts(count: usize, of_a_part: usize) -> impl Iterator<Item = Rang
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Barrier};
+    use std::time::{Duration, Instant};
+
     use super::*;
 
     #[test]
@@ -67,13 +70,35 @@ mod tests {
                 let twice = each((0..count).collect(), threads, |n: usize| Some(2 * n));
                 assert_eq!(twice, Some((0..count).map(|n| 2 * n).collect()));
             }
-            let without = each((0..1000).collect(), threads, |n: usize| {
-                (n != 400).then_some(n)
+            // Here each thread takes one of them.
+            let all = Barrier::new(threads);
+            let numbers = each((0..threads).collect(), threads, |n: usize| {
+                all.wait();
+                Some(n)
             });
-            assert_eq!(without, None);
+            assert_eq!(numbers, Some((0..threads).collect()));
         }
         let of = parts(10, 4).collect::<Vec<_>>();
         assert_eq!(of, [0..4, 4..8, 8..10]);
         assert_eq!(parts(0, 4).count(), 0);
+    }
+
+    /// Once there is none for the first, those that still wait are gone.
+    #[test]
+    fn nobody_goes_on_after_none() {
+        let waits = Arc::new(());
+        for threads in [1, 2] {
+            let all = (0..1000).map(|n| (n, Arc::clone(&waits)));
+            let given = each(all.collect(), threads, |(n, one)| {
+                let begin = Instant::now();
+                // The two that are begun, and the one outside.
+                while n > 0 && Arc::strong_count(&one) > 3 {
+                    assert!(begin.elapsed() < Duration::from_secs(20), "they still wait");
+                    thread::yield_now();
+                }
+                (n > 0).then_some(n)
+            });
+            assert_eq!(given, None);
+        }
     }
 }
