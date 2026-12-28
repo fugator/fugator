@@ -26,9 +26,10 @@ about a copy with a defect, it is also asked, once for all cases that ask the sa
 that one must pass, and only a line it does not get counts as the report of the defect. Where a case runs one
 driver alone, the copy without the defect does not pass either, for guarantees go without a case; there only the
 line counts. A case of risk that compares verdicts, and a call of mutation.py, keeps in its copies the examples of
-the notes in which they differ and of the fixture, where one example must end by its own limit also those of the
-first FOLDERS chapters. The unchanged copy itself runs all drivers in every part that has a defect, and risk runs with --no-verdicts where
-both of its copies read the same; `spec.py unchanged` tells which (ADR-0102).
+the notes in which they differ and of the fixture; two calls about the limits of a change keep also those of the
+first FOLDERS chapters, for there the examples must take much longer than loading. The unchanged copy itself runs all
+drivers in every part that has a defect, and risk runs with --no-verdicts where both of its copies read the same;
+`spec.py unchanged` tells which (ADR-0102).
 
 What every vault holds is taken from the vault, the first note that fits (the first rule with a
 diagnostic, the first sealed decision, …), so the defects keep working while the specification
@@ -68,7 +69,7 @@ SIZE = 4                                             # nodes of the small progra
 NUMBERED = 3                                         # nodes of those with a pattern of a block with a number (ADR-0061)
 STEPS = 2                                            # steps of the sequences in every copy (ADR-0134)
 LINES = 1                                            # lines of the automata in every copy (ADR-0145)
-FOLDERS = 8                                          # chapters whose examples the copy with an endless loop keeps (ADR-0185)
+FOLDERS = 8                                          # chapters whose examples a copy keeps in which they must take long (ADR-0185)
 BLOCKS = 5                                           # chapters whose blocks small every copy keeps (ADR-0185)
 
 
@@ -2914,7 +2915,7 @@ def main(argv):
             if words[0] in ('mutation.py', 'risk'):      # they run every example the copy and its base have
                 here = specified(work)
                 kept = touched(here, specified(reference))
-                if build is value_an_earlier_chapter_leaves:    # there the whole run must take longer than loading and one example
+                if build in (value_an_earlier_chapter_leaves, kept_value):    # there the examples must take much longer than loading
                     first = sorted({str(Path(rel).parent) for rel in here if Path(rel).parent.name != 'spec'})[:FOLDERS]
                     kept |= {rel for rel in here if str(Path(rel).parent) in first}
                 for copy in (work, *work.glob('*-base-selftest')):

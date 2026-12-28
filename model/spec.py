@@ -534,17 +534,13 @@ class Spec:
                     self.references.append((note, b.line + node.lineno - 1, node.func.id, node.args[pos].value))
 
     # ---- examples ----
-    def examples(self):
-        """The examples in the order they run: (note, block)."""
-        return [(note, b) for note in self.loaded for b in note.blocks if b.lang in ('pycon', 'fuga')]
+    def examples(self, only=()):
+        """The examples in the order they run, or those in the notes named: (note, block)."""
+        return [(note, b) for note in self.loaded for b in note.blocks if b.lang in ('pycon', 'fuga') and (not only or note.path.stem in only)]
 
     def run_example(self, note, b):
         """(verdict, detail) of one example."""
         return self.run_doctest(note, b) if b.lang == 'pycon' else self.run_fuga(b)
-
-    def run_examples(self, only=()):
-        """(note, block, verdict, detail) of every example, or of those in the notes named."""
-        return [(note, b) + self.run_example(note, b) for note, b in self.examples() if not only or note.path.stem in only]
 
     def run_doctest(self, note, b):
         mod = (note.home or note).module
@@ -1148,16 +1144,18 @@ def traced_by_steps(spec, fn, names):
 
 
 def checked(vault, overlays=(), only=()):
-    """The loaded vault and (note, block, verdict, detail) of its examples, in the order they stand in, with the lines
-    they reach counted. Where there are more cores than one, they split the notes with examples among them, each in a
-    process of its own that loads the vault itself; the examples of one note run in one process, in their order."""
+    """The loaded vault and (note, block, verdict, detail) of its examples, or of those in the notes named, in the order
+    they stand in, with the lines they reach counted. Where there are more cores than one, they split the notes with
+    examples among them, each in a process of its own that loads the vault itself; the examples of one note run in one
+    process, in their order."""
     spec = Spec(vault, overlays)
-    n = min(cores(), 61 if sys.platform == 'win32' else cores())    # Windows takes at most 61 processes
-    if n <= 1 or only:
-        return spec, traced(spec, lambda: (spec.load(), spec.run_examples(only))[1])
     traced(spec, spec.load)
+    chosen = spec.examples(only)
+    n = min(cores(), len({note.name for note, _ in chosen}), 61 if sys.platform == 'win32' else cores())    # Windows takes at most 61 processes
+    if n <= 1:
+        return spec, traced(spec, lambda: [(note, b) + spec.run_example(note, b) for note, b in chosen])
     with ProcessPoolExecutor(n, mp_context=multiprocessing.get_context('spawn')) as pool:
-        done = list(pool.map(examples_part, [str(vault)] * n, [tuple(overlays)] * n, range(n), [n] * n))
+        done = list(pool.map(examples_part, [str(vault)] * n, [tuple(overlays)] * n, [tuple(only)] * n, range(n), [n] * n))
     if any(seen != spec.digest for _, _, seen in done):
         raise RuntimeError('the notes changed while their examples ran; run check again')
     verdicts = {}
@@ -1165,18 +1163,19 @@ def checked(vault, overlays=(), only=()):
         verdicts.update(found)
         for path, lines in executed.items():
             spec.executed.setdefault(path, set()).update(lines)
-    return spec, [(note, b) + verdicts[i] for i, (note, b) in enumerate(spec.examples())]
+    return spec, [(note, b) + verdicts[i] for i, (note, b) in enumerate(chosen)]
 
 
-def examples_part(vault, overlays, k, n):
-    """The verdicts on the examples of every n-th note with one, from the k-th on, by their place among all, the lines
-    they reach and what was read, in a process of its own (checked)."""
+def examples_part(vault, overlays, only, k, n):
+    """The verdicts on the examples of every n-th note with one, from the k-th on, by their place among all that run,
+    the lines they reach and what was read, in a process of its own (checked)."""
     spec = Spec(vault, overlays)
 
     def work():
         spec.load()
-        order = {name: i for i, name in enumerate(dict.fromkeys(note.name for note, _ in spec.examples()))}
-        return {i: spec.run_example(note, b) for i, (note, b) in enumerate(spec.examples()) if order[note.name] % n == k}
+        chosen = spec.examples(only)
+        order = {name: i for i, name in enumerate(dict.fromkeys(note.name for note, _ in chosen))}
+        return {i: spec.run_example(note, b) for i, (note, b) in enumerate(chosen) if order[note.name] % n == k}
 
     return with_room(traced, spec, work), {path: sorted(lines) for path, lines in spec.executed.items()}, spec.digest
 
@@ -1378,7 +1377,7 @@ def cmd_check(args):
             print(f"  {verdict:8} {note.path.name}:{b.line} [{b.owner.ident if b.owner else '-'}] {detail}")
         ok = ok and verdict in ('ok', 'no expectation')
     named = f"only those in {', '.join(args['examples_in'])} (--examples-in)" if args['examples_in'] else ''
-    print('Examples: ' + (', '.join([f'{n} {v}' for v, n in sorted(tally.items())] + [named] * bool(named)) if results is not None
+    print('Examples: ' + (', '.join(([f'{n} {v}' for v, n in sorted(tally.items())] or ['none']) + [named] * bool(named)) if results is not None
                           else 'not run (--no-examples)'))
     for e, notes in rows:
         for n in notes:
