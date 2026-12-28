@@ -393,7 +393,7 @@ fn a_form_has_no_bare_name() {
     let first = answer("if");
     assert!(matches!(first, Outcome::Error { .. }), "{first:?}");
     for name in [
-        "match", "for-each", "prev", "let", "fn", "xfade", "to", "is", "and",
+        "match", "for-each", "prev", "let", "fn", "xfade", "to", "is", "do",
     ] {
         assert_eq!(answer(name), first, "{name}");
     }

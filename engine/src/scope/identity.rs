@@ -166,6 +166,7 @@ fn without_a_salt(tree: &Tree<'_>, scoped: &mut Scoped) {
         | Role::Case { .. }
         | Role::Apart(_)
         | Role::Hole { .. }
+        | Role::Branch { .. }
         | Role::Group { .. }
         | Role::Line(_)
         | Role::Other => false,
