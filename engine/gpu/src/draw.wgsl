@@ -1,5 +1,8 @@
 // Which probes of a texel the shapes of a drawing cover (DRAW-40, DRAW-41, DRAW-53), and how their colours mix there
-// (DRAW-42, DRAW-43). `fugator::kernel::Sheet` says how the numbers lie that this reads. A workgroup computes a tile.
+// (DRAW-42, DRAW-43). `fugator::drawing::Sheet` says how the numbers lie that this reads. A workgroup computes a tile.
+//
+// Only whole vectors are written, no component that is a number the shader computes: the compiler of Windows then writes out
+// each loop around it round by round, and gives up at the lists.
 
 const ALL = 0xffffu;
 const BEGINS = 0x80000000u;
@@ -19,6 +22,9 @@ fn down(texel: vec2u, n: u32) -> u32 { return RAYS + 4u * (PLACES * (given[2] + 
 fn ray(texel: vec2u, probe: vec2u) -> vec3f {
   return stays(three(across(texel, probe.x) + 1u) + three(down(texel, probe.y) + 1u));
 }
+fn place(texel: vec2u, probe: vec2u) -> vec2f {
+  return vec2f(number(across(texel, probe.x)), number(down(texel, probe.y)));
+}
 fn in_texel(n: u32) -> vec2u { return vec2u(n % 4u, n / 4u); }
 
 // How far a place lies on one side of an edge or on the other. Two triangles at one edge compute the same number, as they take the
@@ -35,15 +41,9 @@ fn height_over(edge: u32, at: vec2f) -> f32 {
 
 // The probes that a triangle covers.
 fn by_a_triangle(part: u32, texel: vec2u) -> u32 {
-  var xs: vec4f;
-  var ys: vec4f;
-  for (var n = 0u; n < 4u; n++) {
-    xs[n] = number(across(texel, n));
-    ys[n] = number(down(texel, n));
-  }
-  let middle = vec2f(number(across(texel, 4u)), number(down(texel, 4u)));
+  let middle = place(texel, vec2u(4u));
   // Half a texel.
-  let room = (vec2f(xs[3], ys[3]) - vec2f(xs[0], ys[0])) * (2.0 / 3.0);
+  let room = (place(texel, vec2u(3u)) - place(texel, vec2u(0u))) * (2.0 / 3.0);
   var probes = ALL;
   let edges = given[part + 1u];
   for (var k = 0u; k < edges && probes != 0u; k++) {
@@ -58,8 +58,7 @@ fn by_a_triangle(part: u32, texel: vec2u) -> u32 {
     }
     var here = 0u;
     for (var n = 0u; n < 16u; n++) {
-      let at = in_texel(n);
-      let height = height_over(edge, vec2f(xs[at.x], ys[at.y]));
+      let height = height_over(edge, place(texel, in_texel(n)));
       if select((height > 0.0) != is_turned, holds, height == 0.0) { here |= 1u << n; }
     }
     probes &= here;
@@ -150,10 +149,16 @@ fn compute(
   let lanes = sides.x * sides.y;
   let lane = texel.y * sides.x + texel.x;
   let middle = ray(texel, vec2u(4u, 4u));
-  let before = given[12];
+  let is_one_color = given[13] != 0u;
+  let red = given[12] + select(lane, 0u, is_one_color);
+  let next_channel = select(lanes, 1u, is_one_color);
   // What all probes hold, until a shape covers only some of them.
-  var all: vec4f;
-  for (var n = 0u; n < 4u; n++) { all[n] = number(before + select(n * lanes + lane, n, given[13] != 0u)); }
+  var all = vec4f(
+    number(red),
+    number(red + next_channel),
+    number(red + 2u * next_channel),
+    number(red + 3u * next_channel),
+  );
   var each: array<vec4f, 16>;
   var is_one = true;
   // The probes that no part of this shape covers yet: the last one of its parts counts (DRAW-58).
