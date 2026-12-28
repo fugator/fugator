@@ -20,6 +20,7 @@ use symphonia::core::packet::Packet;
 use symphonia::core::units::{TimeBase, Timestamp};
 
 use crate::container::{Container, Cut};
+use crate::places::Places;
 use crate::{guarded, locked};
 
 /// How many samples of each channel are unpacked at once.
@@ -98,7 +99,7 @@ pub(crate) fn sound(of: &Opening<'_>) -> Result<Opened, String> {
     let lasts = i128::from(count) * SECOND / i128::from(rate);
     let lasts = i64::try_from(lasts).map_err(|_| "it is too long")?;
     Ok(Opened {
-        medium: Medium::sound(lasts, Arc::new(Heard(sound))),
+        medium: Medium::sound(lasts, Arc::new(Heard(Places::of(sound, count as f64)))),
         unreadable: Vec::new(),
     })
 }
@@ -120,11 +121,19 @@ fn is_boxes(lies: &dyn Lies) -> Result<bool, String> {
 
 /// What a `Sound` has inside.
 #[derive(Debug)]
-pub(crate) struct Heard(pub(crate) Arc<Sound>);
+pub(crate) struct Heard(pub(crate) Places);
 
 impl Inside for Heard {
+    fn sample(&self, number: u64, rate: u32, loops: bool) -> Option<[f32; 2]> {
+        self.0.sample(number, rate, loops)
+    }
+
+    fn ticks(&self) {
+        self.0.ticks();
+    }
+
     fn unreadable(&self) -> Vec<(usize, String)> {
-        let untold = self.0.untold();
+        let untold = self.0.sound.untold();
         untold.map(|(at, why)| (at as usize, why)).collect()
     }
 }
@@ -567,7 +576,7 @@ mod tests {
             is_again: false,
         })?;
         let inside: Arc<dyn Any + Send + Sync> = Arc::clone(opened.medium.inside().unwrap()) as _;
-        Ok(Arc::clone(&inside.downcast::<Heard>().unwrap().0))
+        Ok(Arc::clone(&inside.downcast::<Heard>().unwrap().0.sound))
     }
 
     /// A block as soon as it is unpacked.

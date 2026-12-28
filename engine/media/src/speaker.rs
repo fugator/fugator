@@ -13,7 +13,7 @@ use crate::device::{Held, OPENS, Way, config, device, fails, says, with_at_once}
 use crate::film::Film;
 use crate::mixer::{self, Mixer, Source, Tick};
 use crate::resample::Kernel;
-use crate::sound::{Heard, Sound};
+use crate::sound::Heard;
 use crate::stream;
 use crate::{locked, seconds};
 
@@ -171,17 +171,12 @@ impl Loud {
     fn source(&mut self, of: &Sounding) -> Option<Source> {
         let medium = of.of.as_ref()?;
         let inside: &dyn std::any::Any = &**medium.inside()?;
-        let (sound, lasts): (&Arc<Sound>, _) = match inside.downcast_ref::<Heard>() {
-            Some(Heard(sound)) => (sound, sound.shape.count as f64),
-            // The sound of a film ends with its pictures.
-            None => {
-                let sound = inside.downcast_ref::<Film>()?.sound.as_ref()?;
-                let lasts = seconds(i128::from(medium.duration()));
-                (sound, lasts * f64::from(sound.shape.rate))
-            }
+        let places = match inside.downcast_ref::<Heard>() {
+            Some(Heard(places)) => places,
+            None => inside.downcast_ref::<Film>()?.sound.as_ref()?,
         };
-        let kernel = self.kernel(sound.shape.rate);
-        Some(Source::of(Arc::clone(sound), kernel, lasts, of.loops))
+        let kernel = self.kernel(places.sound.shape.rate);
+        Some(places.source(kernel, of.loops))
     }
 
     fn kernel(&mut self, from: u32) -> Arc<Kernel> {

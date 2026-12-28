@@ -100,6 +100,17 @@ pub(super) fn time_of(data: &Data, lane: usize) -> i128 {
     }
 }
 
+/// A sample on the left and on the right in each lane that computes.
+pub(super) fn stereo(active: &Mask, sample: impl Fn(usize) -> [f32; 2]) -> Column {
+    let lanes = active.len();
+    let samples = active.iter().enumerate();
+    let samples = samples.map(|(lane, active)| if *active { sample(lane) } else { [0.0; 2] });
+    let (left, right): (Vec<f32>, Vec<f32>) = samples.map(|[left, right]| (left, right)).unzip();
+    let sides = [left, right].map(|side| Data::Float(side.into()));
+    let names = Vector::STEREO.names();
+    Column::new(Data::record(&names, sides.into(), lanes), active.clone())
+}
+
 /// No voices in so many lanes.
 pub(super) fn silence(lanes: usize) -> Vec<Rc<[Voice]>> {
     (0..lanes).map(|_| Rc::default()).collect()
@@ -119,13 +130,21 @@ impl<'t> Walk<'t, '_, '_> {
         }
     }
 
-    /// What an island on the sample clock reads of a sound: no content comes to it, so that is silent (FILE-19).
+    /// What an island on the sample clock reads of a sound where nothing is heard (FILE-19).
     pub(super) fn silent_sample(&self, active: &Mask) -> Option<Column> {
-        self.turn.samples.then(|| {
-            let silent = vec![Data::Float(Row::all(0.0, active.len())); 2];
-            let names = Vector::STEREO.names();
-            Column::new(Data::record(&names, silent, active.len()), active.clone())
-        })
+        let silent = |_| [0.0; 2];
+        self.turn.samples.then(|| stereo(active, silent))
+    }
+
+    /// The sample at this time since the beginning of a source that has this content, for an island on the sample clock
+    /// (FILE-07). To the model that is always silent, and so it is wherever nobody has the file.
+    pub(super) fn sample(&self, of: usize, content: Option<&Arc<Medium>>, time: i128) -> [f32; 2] {
+        let declared = &self.scoped.outside.sources.devices[of];
+        let loops = declared.says(self.tree, ":loop", "true");
+        let rate = u32::try_from(self.turn.clock.rate).ok();
+        let sample = content.zip(rate);
+        let sample = sample.and_then(|(content, rate)| content.sample_at(time, loops, rate));
+        sample.unwrap_or_default()
     }
 
     /// The read of a source at this node.
@@ -182,8 +201,12 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Look::Audio => {
                 let times = self.times_since(at, reads, &active)?;
-                if let Some(silent) = self.silent_sample(&active) {
-                    return Ok(silent);
+                if self.turn.samples {
+                    let sample = |lane: usize| {
+                        let sample = |time| self.sample(of, content, time);
+                        times[lane].map(sample).unwrap_or_default()
+                    };
+                    return Ok(stereo(&active, sample));
                 }
                 let mut voices = silence(lanes);
                 if content.is_some() {
