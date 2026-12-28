@@ -820,6 +820,10 @@ ValueError: Zeile 2: w hat keinen Eingang y
 Traceback (most recent call last):
     ...
 ValueError: Zeile 5: ein Drehbuch steht nicht in einem Block mit Trennzeilen
+>>> written_script('1\n;; === swap 2\n1\n;; @ 1 osc "/a" :stands', ())
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 4: ein Drehbuch steht nicht in einem Block mit Trennzeilen
 ```
 
 Ist der Kopf der Island nicht so geschrieben, wie [[60-islands]] ihn liest, prüft die Zeile ihren Eingang nicht; den Fehler meldet der Prüfer an der Island (`E-FORM-03`, [[FORM-01]]):
