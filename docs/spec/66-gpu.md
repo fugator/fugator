@@ -358,7 +358,9 @@ def computed_on_the_gpu(facts):
     """The GPU bodies and what a call in one reaches (computed_per_element), also those of the functions that come there as a
     value. A call that lifts a defop or a method computes its body per texel (GPU-05), and so does an instance of Lerp with
     which the library mixes texel by texel (FADE-52)."""
-    return computed_per_element([node for hook in GPU_BODIES for node in hook(facts)], facts, bodies_lifted(facts))
+    if 'on-the-gpu' not in facts.notes:                   # once: every rule on GPU bodies asks for it, at many places
+        facts.notes['on-the-gpu'] = computed_per_element([node for hook in GPU_BODIES for node in hook(facts)], facts, bodies_lifted(facts))
+    return facts.notes['on-the-gpu']
 
 
 def gpu_bodies(facts):

@@ -238,15 +238,22 @@ def numbers_of(node, facts):
     return facts.notes[key]
 
 
-def computed_options(declaration, program):
-    (node,), facts = by_itself([declaration], program)
-    facts.notes[('numbers', node.path)] = None           # the rules that compare these numbers wait for them
+def written_options(node):
+    """What stands behind :default, :range and :slew of a control, and whether it is computed: whether not all of it is a number."""
     pairs = read_parts(node, 1)[1]
     default, bounds, slew = (option(pairs, word) for word in OPTIONS[:3])
+    return default, bounds, slew, not all(is_number(x) for x in (default, slew) + bounds_of(bounds) if x is not None)
+
+
+def computed_options(declaration, program):
+    default, bounds, slew, computed = written_options(declaration)
+    if default is None or bounds is None and slew is None:
+        return None
+    (node,), facts = by_itself([declaration], program, computed)
+    default, bounds, slew, computed = written_options(node)
+    facts.notes[('numbers', node.path)] = None           # the rules that compare these numbers wait for them
     t, lines = typing(facts), {n.line for n in inside(node)}
-    parts = [x for x in (default, slew) + bounds_of(bounds) if x is not None]
-    if (default is None or bounds is None and slew is None or any(line in lines for code, line in t.found) or stops_in(lines, facts)
-            or incomplete(node, facts) or not all(is_number(x) for x in parts) and faulty(node.path, facts)):
+    if any(line in lines for code, line in t.found) or stops_in(lines, facts) or incomplete(node, facts) or computed and faulty(node.path, facts):
         return None
     typ = final_type(default, t)
     if typ not in (INT, FLOAT) or slew is not None and typ != FLOAT:
@@ -341,10 +348,11 @@ FIXED = []                # heads of declarations whose values hang on nothing b
 READ_THERE = []           # functions(places, facts) -> the places in such declarations that something at these places reads (95-timeline)
 
 
-def by_itself(nodes, facts):
+def by_itself(nodes, facts, computed=True):
     """These declarations beside the definitions and what is FIXED alone, each part of them all on a line of its own: what
-    else is wrong in the program or stops the checker there does not matter, not even in the same line (FIND-02)."""
-    lines, given = itertools.count(), [t for t in facts.top if is_definition(t, facts.top) or is_call(t) and t.items[0].text in FIXED]
+    else is wrong in the program or stops the checker there does not matter, not even in the same line (FIND-02). Where
+    nothing in them is computed, they stand alone."""
+    lines, given = itertools.count(), [t for t in facts.top if computed and (is_definition(t, facts.top) or is_call(t) and t.items[0].text in FIXED)]
     trees = tuple(placed(on_own_lines(t, lines), (k,)) for k, t in enumerate(given + nodes))
     return trees[len(given):], gather(trees)
 

@@ -117,10 +117,12 @@ def definitions(trees, *heads, no_calls=frozenset()):
     """Each form with one of these heads that names something, in the order of the text, also one that is not written as
     it must be or does not stand on the top level: its name is taken all the same (FIND-11)."""
     for i, tree in enumerate(trees):
+        if not isinstance(tree, Seq):
+            continue
         if is_call(tree) and tree.items[0].text in heads and len(tree.items) > 1 and is_name(tree.items[1]) and (i,) not in no_calls:
             yield tree
         inner = {p[1:] for p in no_calls if p[:1] == (i,)} | {p for places in NO_CALLS for p in places(tree)}
-        yield from definitions(getattr(tree, 'items', ()), *heads, no_calls=inner)
+        yield from definitions(tree.items, *heads, no_calls=inner)
 
 
 def nameless(node, scope, facts):

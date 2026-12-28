@@ -389,7 +389,10 @@ def bare_operator_names(facts):
 
 def calls_and_names(facts):
     """The calls of operators, and their bare names, each of which stands for a fn that calls the operator there (FN-05)."""
-    return operator_calls(facts) + bare_operator_names(facts)
+    key = 'calls-and-names', len(facts.uses), *(len(facts.notes.get(k, ())) for k in ('calls', 'called', 'defops', 'like-holes'))
+    if key not in facts.notes:                            # once for as many uses and calls as there are: what follows calls asks at each step
+        facts.notes[key] = operator_calls(facts) + bare_operator_names(facts)
+    return facts.notes[key]
 
 
 @dataclass
