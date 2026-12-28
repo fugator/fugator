@@ -21,14 +21,10 @@
 //!   elements it had.
 //! - [`LARGE_TYPES`]: the type of a cell is deeper or larger than what the engine writes to compare it.
 //! - [`FAULT`]: the model does not do what the rules say. It tells modules apart by their numbers in the
-//!   block; to it the name of an operator is bound in its own body; what a `|>` writes into a step stands before that
-//!   (STEP-34); a cell whose type is a type variable is one of the logic to it, also where a raster lies there
-//!   (SWAP-58, #848), and so is a value on the GPU in a `fill`; it does not see that what a call hands to a parameter
-//!   comes back through a `readback` (SWAP-59); where the value of an `every-when` goes by its content, it leaves behind
-//!   what that has seen (SWAP-60); a raster still waits for its new size in a cell that has begun anew since (SWAP-64);
-//!   and where one raster surely loses something and the text does not show whether another one does, it says no to the
-//!   swap or stops, by which cell comes first (all #857). What only decides whether something may be lost is a reason to
-//!   stop only without a word that confirms the swap ([`Firm::Disputed`]).
+//!   block; to it the name of an operator is bound in its own body; it takes over a cell whose type variable stands for
+//!   another type now (SWAP-11), and loses the function of a `Some` (EVERY-25; both #837); what a `|>` writes into a step
+//!   stands before that (STEP-34); and a `prev` over a hole has a cell to it (HOLE-04, #876). What only decides whether
+//!   something may be lost is a reason to stop only without a word that confirms the swap ([`Firm::Disputed`]).
 
 mod alike;
 mod body;
@@ -59,7 +55,7 @@ use crate::column::Column;
 use crate::module::{self, Modules};
 use crate::part::FAULT;
 use crate::read::{Tree, is_of_a_hold};
-use crate::scope::{Role, Scoped, Spelled, Target, What};
+use crate::scope::{Declared, Role, Scoped, Spelled, Target, What};
 use crate::stored::SHAPES;
 use body::{Body, Branches, Names, Part, Walker};
 use code::Codes;
@@ -391,7 +387,7 @@ impl<'v> Version<'v> {
             steps,
             stateful: reaching(side.scoped, |role| has_a_cell(role, reading.of_holes)),
             run: Slower::of(side),
-            handed: Handed::of(side.scoped),
+            handed: Handed::of(side),
             origins: Origins::of(side),
             sure: OnceCell::new(),
         }
@@ -431,6 +427,25 @@ pub(crate) fn same_type(
         return Err(FAULT);
     }
     Ok(same)
+}
+
+/// Whether both versions define what this type of the new one names in the same way (SWAP-11).
+pub(crate) fn define_the_same(sides: [Side<'_>; 2], of: &Declared) -> Result<bool, &'static str> {
+    let is = of.named();
+    let types = sides.map(|side| &side.scoped.types);
+    let name_of = |k: &usize| &types[NEW][*k].names.name;
+    let was = is.iter().map(name_of);
+    let was = was.map(|name| types[OLD].iter().position(|of| of.names.name == *name));
+    let Some(was) = was.collect::<Option<Vec<usize>>>() else {
+        return Ok(false);
+    };
+    let [old, new] = [(OLD, &was), (NEW, &is)].map(|(side, named)| {
+        let Side { tree, modules, .. } = sides[side];
+        sides[side]
+            .scoped
+            .spelled(tree, modules, String::new(), named)
+    });
+    old.is(&new)
 }
 
 /// What the new version of an island takes over of the state of the old one, which is one with
@@ -636,7 +651,6 @@ impl<'v, 'c> Swap<'v, 'c> {
         // ENTER-13: the top level is a context that stays.
         swap.to.ticks = from.ticks;
         swap.to.dropped = from.dropped;
-        swap.to.lists_read = from.lists_read;
         let mut todo = vec![Pair {
             instances: [TOP; 2],
             codes: [Whose::Island; 2],
@@ -658,7 +672,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         }
         swap.by_content()?;
         swap.readbacks()?;
-        swap.entries();
+        swap.entries()?;
         swap.side_by_side()?;
         swap.loses_bits_in_functions();
         swap.untold = swap.tells_the_sizes(swap.cut);
@@ -786,7 +800,15 @@ impl<'v, 'c> Swap<'v, 'c> {
             exact: self.exact,
             generation: self.from.dropped,
         };
-        let begins = [OLD, NEW].map(|side| (nodes[side], pair.calls[side]));
+        // That of a `readback` comes from what it looks back at (GPU-71).
+        let begins = [OLD, NEW].map(|side| {
+            let Side { tree, scoped, .. } = self.versions[side].side;
+            let node = match scoped.roles[nodes[side]] {
+                Role::Prev { delay: Some(_), .. } => tree.children(nodes[side])[1],
+                _ => nodes[side],
+            };
+            (node, pair.calls[side])
+        });
         let Refitted {
             column,
             lost,
@@ -1020,6 +1042,13 @@ impl<'v, 'c> Swap<'v, 'c> {
         if !self.goes_on(pair, of, nodes, other, column)? {
             return Ok(false);
         }
+        let is_a_readback = matches!(here.roles[node], Role::Prev { delay: Some(_), .. });
+        if is_a_readback && self.reads_elsewhere(pair, nodes)? {
+            if column.is_some() {
+                self.cut = self.cut.max(self.is_a_loss(pair.lying(), of, column)?);
+            }
+            return Ok(true);
+        }
         if let Some(column) = column {
             self.notes_sizes(pair, nodes.map(Of::Form), [key, at], column)?;
             let is_an_every = matches!(here.roles[node], Role::EveryWhen { .. });
@@ -1128,7 +1157,8 @@ impl<'v, 'c> Swap<'v, 'c> {
         }
         let around =
             [OLD, NEW].map(|side| self.ways[side].calls.seen_from_outside(pair.calls[side]));
-        let changed = !slower::are_the_same_code(&self.versions, nodes, &around)?;
+        let are_same = called::are_the_same(&self.versions, nodes, &around)?;
+        let changed = !are_same.ok_or(FAULT)?;
         let waiting = self.from.forced.get(&at[OLD]);
         let waits = |lane: usize| waiting.is_some_and(|of| of.get(lane) == Some(&true));
         let anew = active.iter().enumerate();
@@ -1560,58 +1590,119 @@ impl<'v, 'c> Swap<'v, 'c> {
             })
     }
 
-    /// What each `every-when` has seen of the entries of its context goes with both (ENTER-13). Where one of them finds no
-    /// place, its own state is lost, too.
-    ///
-    /// To the model it stays behind where an `every-when` goes by its content, and is state of the logic as soon as the
-    /// value it belongs to is gone: then it goes nowhere by its content, and the model does not lose it without a word
-    /// that confirms the swap. By the rules it has gone with the value (SWAP-58, #857).
-    fn entries(&mut self) {
+    /// What each `every-when` has seen of the entries of its context goes with both (ENTER-13). One that goes by its
+    /// content has seen what it has at the context in which it stands now (SWAP-60): in one that is new it will see the
+    /// entry (ENTER-14), and in another one it has missed none where there was none to see.
+    fn entries(&mut self) -> Result<(), &'static str> {
         let from = self.from;
+        let contexts: HashSet<Key> = self.contexts.values().copied().collect();
         for (&(context, every), seen) in &from.seen {
-            let is_behind = self.left_behind([context, every], seen);
             let context = self.contexts.get(&context).copied();
-            let goes = self.slower.get(&every).map_or(&[][..], |goes| goes);
-            let goes_by_its_form = goes.iter().any(|goes| goes.taken.is_none());
-            if is_behind.contains(&true) && (context.is_none() || !goes_by_its_form) {
-                self.lost = self.lost.max(Firm::Disputed);
-            }
-            let Some(context) = context else {
-                continue;
-            };
-            for Goes { to, taken } in goes {
-                let to = self.to.seen.entry((context, *to));
-                let to = to.or_insert_with(|| vec![None; seen.len()]);
-                for (lane, (to, ran)) in to.iter_mut().zip(seen).enumerate() {
-                    let stays =
-                        |taken: &Vec<bool>| taken.get(lane) == Some(&true) || is_behind[lane];
-                    if !taken.as_ref().is_some_and(stays) {
-                        *to = ran.or(*to);
-                    }
+            for Goes { to, taken } in self.slower.get(&every).into_iter().flatten() {
+                let (there, taken) = match (context, taken) {
+                    (Some(context), None) => (context, &Vec::new()),
+                    (None, None) => continue,
+                    (_, Some(taken)) => (self.context_there(*to), taken),
+                };
+                if !contexts.contains(&there) {
+                    continue;
                 }
+                let bits = self.to.branches.get(&there);
+                // An element that came here with what goes by its content was not there.
+                let came = self.to.came.get(&there.0).filter(|_| bits.is_none());
+                let asks = self.asks_around(to.1);
+                let mut noted = vec![None; seen.len()];
+                for (lane, (noted, ran)) in noted.iter_mut().zip(seen).enumerate() {
+                    if ran.is_none() || taken.get(lane) == Some(&true) {
+                        continue;
+                    }
+                    if context == Some(there) {
+                        *noted = *ran;
+                        continue;
+                    }
+                    let bit = bits.map(|bits| &bits[lane]);
+                    let has_come = came.is_some_and(|came| came.get(lane) == Some(&true));
+                    if has_come || bit.is_some_and(|bit| !bit.known) {
+                        continue;
+                    }
+                    if asks && bit.is_some_and(|bit| bit.entered > 0) {
+                        return Err(GPU_STATE);
+                    }
+                    *noted = Some(0);
+                }
+                let to = self.to.seen.entry((there, *to));
+                let to = to.or_insert_with(|| vec![None; seen.len()]);
+                for (to, noted) in to.iter_mut().zip(noted) {
+                    *to = noted.or(*to);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The innermost context in the new version around this place, or the top level (ENTER-02).
+    fn context_there(&self, place: Key) -> Key {
+        let tree = self.versions[NEW].side.tree;
+        let (mut instance, mut inner) = place;
+        loop {
+            while let Some(form) = tree.parent(inner) {
+                if self.is_a_context(form, inner) {
+                    let first = match &self.versions[NEW].side.scoped.roles[form] {
+                        Role::ForEach { body, .. } => body[0],
+                        _ => inner,
+                    };
+                    return (instance, first);
+                }
+                inner = form;
+            }
+            match self.to.way_to(instance) {
+                Some(way) => (instance, inner) = way,
+                None => return OUTERMOST,
             }
         }
     }
 
-    /// The lanes in which an `every-when` has seen a context while its value is not there, or is another element's: an
-    /// earlier swap brought the value to another place by its content.
-    fn left_behind(&mut self, [context, every]: [Key; 2], seen: &[Option<u64>]) -> Vec<bool> {
-        let from = self.from;
-        let value = from.values.get(&every);
-        let loops = match context {
-            OUTERMOST => Vec::new(),
-            _ => {
-                let [of, with] = [context, every].map(|(at, _)| self.loops_around(at));
-                of.into_iter().zip(with).collect()
+    /// Whether this part of a form of the new version is a context for an `(entered?)` in it: a branch, an element or a
+    /// step, but no later case of a `cond` (COND-03).
+    fn is_a_context(&self, form: usize, part: usize) -> bool {
+        let Side { tree, scoped, .. } = self.versions[NEW].side;
+        if tree.goes_on(part) {
+            return false;
+        }
+        let behind = |k: usize| tree.children(form).iter().skip(k).any(|&of| of == part);
+        scoped.sequences.is_computed(part)
+            || match &scoped.roles[form] {
+                Role::If { .. } | Role::ForEach { .. } => behind(2),
+                Role::Match { branches, .. } | Role::Fade { branches, .. } => {
+                    branches.contains(&part)
+                }
+                _ => false,
             }
-        };
-        let is_with_it = |lane: usize| {
-            let is_there = value.is_some_and(|value| value.active.get(lane) == Some(&true));
-            is_there && from.are_the_same_elements(&loops, lane)
-        };
-        let lanes = seen.iter().enumerate();
-        let behind = lanes.map(|(lane, ran)| ran.is_some() && !is_with_it(lane));
-        behind.collect()
+    }
+
+    /// Whether an `(entered?)` in the body of this `every-when` of the new version, or in an operator that it calls,
+    /// asks the context around it: none in a branch, nor one in the body of another `every-when` (ENTER-08).
+    fn asks_around(&self, every: usize) -> bool {
+        let Side { tree, scoped, .. } = self.versions[NEW].side;
+        let mut todo = tree.children(every)[2..].to_vec();
+        // Each operator once: it may call itself.
+        let mut met = HashSet::new();
+        while let Some(node) = todo.pop() {
+            let is_slower = match &scoped.roles[node] {
+                Role::Entered { .. } => return true,
+                Role::Call { defop, .. } | Role::Bare { defop, .. } => {
+                    todo.extend(met.insert(*defop).then_some(scoped.defops[*defop].node));
+                    false
+                }
+                Role::EveryWhen { .. } => true,
+                _ => false,
+            };
+            let parts = tree.children(node).iter().enumerate();
+            let parts =
+                parts.filter(|&(k, &part)| !(is_slower && k > 1) && !self.is_a_context(node, part));
+            todo.extend(parts.map(|(_, &part)| part));
+        }
+        false
     }
 
     /// What the bits of later cases of a `cond` in the new version come to, for a `cond` keeps none (COND-03): the old
@@ -1720,26 +1811,6 @@ impl Cells {
             }
         }
         false
-    }
-
-    /// Whether this lane is the same element in both of each pair of loops, from inside out.
-    fn are_the_same_elements(&self, loops: &[(usize, usize)], lane: usize) -> bool {
-        let element =
-            |instance: usize, lane: usize| self.elements.get(&instance)?.get(lane)?.as_ref();
-        let (mut one, mut other) = (lane, lane);
-        loops.iter().all(|&(a, b)| {
-            // What is around the same lane of the same loop is the same.
-            if (a, one) == (b, other) {
-                return true;
-            }
-            match (element(a, one), element(b, other)) {
-                (Some(a), Some(b)) => {
-                    (one, other) = (a.around, b.around);
-                    (&a.key, a.rank) == (&b.key, b.rank)
-                }
-                _ => false,
-            }
-        })
     }
 
     /// Whether it is an instance of the body of a `for-each` that has elements, not only such that a swap gave it.

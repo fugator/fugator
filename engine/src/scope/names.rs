@@ -386,6 +386,19 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 }
 
+impl Scoped {
+    /// For each name whether its form binds it twice (E-NAME-02).
+    pub(crate) fn bound_twice(&self, tree: &Tree<'_>) -> Vec<bool> {
+        let place = |of: &Binding| (of.form(), tree.leaf(of.name).unwrap_or(""));
+        let mut counts: HashMap<(usize, &str), u32> = HashMap::new();
+        for of in &self.bindings {
+            *counts.entry(place(of)).or_insert(0) += 1;
+        }
+        let bindings = self.bindings.iter();
+        bindings.map(|of| counts[&place(of)] > 1).collect()
+    }
+}
+
 /// For each node of a graph the circle it lies on, named by one of its members; none for a node
 /// on no circle. Tarjan's way through the strongly connected parts, with a stack of its own.
 pub(crate) fn circles(edges: &[Vec<usize>]) -> Vec<Option<usize>> {

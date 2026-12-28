@@ -4,7 +4,8 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use super::{Change, Refusal, Splice, ways};
+use super::{Change, Kept, Refusal, Splice, ways};
+use crate::block::divides;
 use crate::leaf::{self, Kind};
 use crate::meaning::{Home, Meaning, Meanings, Slot, before_the_point};
 use crate::read::{self, Item, Tree};
@@ -102,6 +103,8 @@ pub(super) struct Draft<'t, 'a> {
     cuts: Vec<Cut>,
     bindings: Vec<Binding>,
     named: HashMap<usize, Named>,
+    /// The names that the tool chose.
+    chosen: Vec<String>,
     keys: Key,
 }
 
@@ -125,7 +128,7 @@ impl<'t, 'a> Draft<'t, 'a> {
             text,
             tree,
             meanings,
-            comments: comments(text, tree),
+            comments: read::comments(text, tree),
             dropped: Vec::new(),
             words: words(tree).collect(),
             dissolved: None,
@@ -133,6 +136,7 @@ impl<'t, 'a> Draft<'t, 'a> {
             cuts: Vec::new(),
             bindings: Vec::new(),
             named: HashMap::new(),
+            chosen: Vec::new(),
             keys: text.len(),
         }
     }
@@ -179,6 +183,7 @@ impl<'t, 'a> Draft<'t, 'a> {
             .find(|name| !self.words.contains(name))
             .expect("there are more numbers than words");
         self.words.insert(name.clone());
+        self.chosen.push(name.clone());
         name
     }
 
@@ -810,6 +815,10 @@ impl<'t, 'a> Draft<'t, 'a> {
             }
             drawn = self.drawn();
         }
+        let dividers = |text: &str| text.split('\n').filter(|line| divides(line)).count();
+        if dividers(&drawn.text) != dividers(self.text) {
+            return Err(Refusal::Divides);
+        }
         let tree = read::read(&drawn.text).map_err(|_| Refusal::Unread)?;
         let meanings = Meanings::of(&tree);
         self.names_hold(&drawn, &meanings)?;
@@ -819,11 +828,25 @@ impl<'t, 'a> Draft<'t, 'a> {
             text: drawn.text[new.clone()].to_string(),
         });
         let splices = splices.collect();
+        let kept = drawn.runs.iter().filter(|run| !run.copied);
+        let kept = kept.map(|run| Kept {
+            from: run.old..run.old + run.length,
+            to: run.new,
+        });
+        let kept = kept.filter(|of| !of.from.is_empty()).collect();
+        let binder = |name: &String| {
+            let is_it = |&k: &usize| tree.leaf(k) == Some(name) && meanings.slot(k) == Slot::Binder;
+            let binder = (0..tree.size()).find(is_it)?;
+            Some(tree.nodes()[binder].range())
+        };
+        let named = self.chosen.iter().filter_map(binder).collect();
         drop(meanings);
         drop(tree);
         Ok(Change {
             splices,
+            kept,
             moved,
+            named,
             text: drawn.text,
         })
     }
@@ -1120,26 +1143,6 @@ impl Pen<'_> {
             self.drawn.text.push_str(&self.text[range]);
         }
     }
-}
-
-/// Where the comments of a text stand (READ-02).
-fn comments(text: &str, tree: &Tree<'_>) -> Vec<Range<usize>> {
-    let mut out = Vec::new();
-    let leaves = (0..tree.size()).filter(|&node| tree.leaf(node).is_some());
-    let mut leaves = leaves.map(|node| tree.nodes()[node].range()).peekable();
-    let mut at = 0;
-    while let Some(next) = text[at..].find([';', '"']).map(|k| at + k) {
-        while leaves.next_if(|leaf| leaf.end <= next).is_some() {}
-        if let Some(leaf) = leaves.peek().filter(|leaf| leaf.contains(&next)) {
-            at = leaf.end;
-            continue;
-        }
-        let end = text[next..].find('\n').map_or(text.len(), |k| next + k);
-        let end = next + text[next..end].trim_end_matches('\r').len();
-        out.push(next..end);
-        at = end;
-    }
-    out
 }
 
 /// Whether a call is of a form that has an effect and gives no value (62-effects, 91-sequences), or
