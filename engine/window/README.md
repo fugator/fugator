@@ -231,14 +231,18 @@ is saved with another text begins anew, and so does the program as its files are
 and nothing half typed performs: only with Ctrl and Enter, with Ctrl and S or with the button "send" it goes into its file,
 and from there on it is like any other version that is saved, also with an error in it, where the program before plays on.
 A star beside its name says that a file holds something that is not sent. Enter begins the next line where the form goes
-on in which one writes, Tab moves on by two, and Ctrl and Z takes back what one has typed. What the engine says about a
-line stands behind it, and its number has the same colour. The bracket at the cursor and the other one that belongs to it
-have a frame. A node on which one clicks in the graph is marked in the text and comes into sight there, in whichever file.
+on in which one writes, Tab moves on by two, and Ctrl and Z takes back what one has typed since something else came into
+the file. What the engine says about a line stands behind it, and its number has the same colour. The bracket at the
+cursor and the other one that belongs to it have a frame. A node on which one clicks in the graph is marked in the text
+and comes into sight there, in whichever file.
 
 A gesture in the graph writes into the same file, and so may another editor. The area looks at its files ten times a
 second. What has changed there is seen at once, and the cursor stays where it is in the text. What one has typed meanwhile
 stands in the new text, too, if both are in different lines, and the area says so. Where they are in the same, nothing is
 sent until one says which of them counts. Every line that nobody has touched stays as it is in the file, to the byte.
+
+What is typed and not sent stays when another program takes the place of this one: its file stands beside those of that
+program until it is sent. When one closes the window, that says first what would be lost, and closes with the next time.
 
 **When a graphics card is lost**, as when its driver starts anew, the engine stops with that reason, and whatever begins
 after it opens the card again. The window looks by itself, twice a second, whether the card it had is there again. After
@@ -276,7 +280,7 @@ one types a string. With 2000 lines in it a frame of the window took SPEED here,
 ## Not there yet
 
 In the text: completing words, finding and replacing, changing several places at once, and pasting what comes from
-another program (see above). What is typed and not sent is lost when the window closes.
+another program (see above). One step back goes only up to the last change that came from outside.
 
 In the graph: deleting a node, and typing its values and any name. In the list of nodes: effects such as `send` and
 `output`, forms with branches or names of their own such as `match`, `cond` and `let`, a short sentence to each node
