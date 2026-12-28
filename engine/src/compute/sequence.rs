@@ -525,10 +525,10 @@ impl<'t> Walk<'t, '_, '_> {
         let mut stands = visit.stays.take().expect("it is known by now");
         let mut ended = visit.lanes.clone();
         off(&mut ended, &stands);
-        // The model does not say of such a step how long ago it has ended: nothing comes behind it, or it fails (#1016).
+        // The model does not say of such a step how long ago it has ended: what comes behind it is lost, or it fails (#1016).
         if on(&ended).any(|lane| {
             let thread = running.threads[lane].as_ref().expect("it waits");
-            thread.around_a_hole == Some(visit.node)
+            thread.around_a_hole == Some(visit.node) && self.goes_on_behind(thread)
         }) {
             return Err(FAULT);
         }
@@ -864,6 +864,20 @@ impl<'t> Walk<'t, '_, '_> {
         Some(self.takes(thread, node, way.expect("it stands in one")))
     }
 
+    /// Whether something may come behind the step in which it is, or that ends together with others.
+    fn goes_on_behind(&self, thread: &Thread) -> bool {
+        let mut within = None;
+        thread.levels.iter().rev().any(|level| match *level {
+            Level::Steps { form, way, next } => {
+                within = Some(form);
+                next + 1 < self.scoped.steps_on(form, way).len()
+            }
+            Level::Let { node, .. } => within != Some(node),
+            Level::Choice(_) => false,
+            Level::Repeat(_) | Level::Together { .. } => true,
+        })
+    }
+
     /// The lane goes on with the steps of this way.
     fn takes(&self, thread: &mut Thread, form: usize, way: usize) -> Event {
         thread.levels.push(Level::Steps { form, way, next: 0 });
@@ -956,7 +970,7 @@ impl<'t> Walk<'t, '_, '_> {
                     None => {
                         parts
                             .iter()
-                            .for_each(|&k| self.put_down((instance, k), lane));
+                            .for_each(|&k| self.put_down_within((instance, k), lane));
                         // Where all had ended before, what comes behind them begins now (STEP-50).
                         thread.ago = Some(last.filter(|_| *has_ended).unwrap_or(0));
                         return Event::Past;
@@ -971,14 +985,7 @@ impl<'t> Walk<'t, '_, '_> {
         event
     }
 
-    /// The sequence does not stand in this step any more.
-    fn put_down(&mut self, place: Key, lane: usize) {
-        if let Some(of) = self.cells.steps.get_mut(&place) {
-            of[lane] = Standing::Not;
-        }
-    }
-
-    /// It stands neither in this step nor in one that lies in it.
+    /// The sequence stands neither in this step any more nor in one that lies in it, whatever a swap has said of these.
     fn put_down_within(&mut self, (instance, node): Key, lane: usize) {
         let within = (instance, node)..(instance, self.scoped.ends[node]);
         for (_, of) in self.cells.steps.range_mut(within) {
@@ -1122,7 +1129,7 @@ impl<'t> Walk<'t, '_, '_> {
                 let place = (instance, node);
                 match self.cells.standing(place, lane) {
                     Standing::Rounds(0) => {
-                        self.put_down(place, lane);
+                        self.put_down_within(place, lane);
                         thread.levels.pop();
                         return Event::Past;
                     }

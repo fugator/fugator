@@ -593,8 +593,8 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
     a body that nobody calls fixed the first (GPU-82); in the body of a `for-each` over a pool on the GPU whose name is
     wrong itself, behind a `do` or another form (TYPE-36); and where something calls from outside a circle that goes
     through a form on the GPU, as the model takes that for small (INCR-15; all #1016);
-  - where a swap brings a hole of a sequence into a step that goes on at once (STEP-30), and where the fade of a cue
-    gives no value (CUE-24; both #1016).
+  - where a swap brings a hole of a sequence into a step that goes on at once and is not the last (STEP-30), and where the
+    fade of a cue gives no value (CUE-24; both #1016).
 
 In the list of what is unfinished the engine stops for these reasons only at what it does not know: a program with such a
 part has no list, and one with a fault of the model at a hole says that at this hole. So it is at a hole behind the

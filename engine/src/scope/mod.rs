@@ -901,7 +901,10 @@ pub(crate) struct Scoped {
     /// For each node whether it stands in a body that is written to compute on the GPU, or may; empty where there is
     /// none.
     may_be_on_the_gpu: Vec<bool>,
-    /// For each node whether it lies in such a body that the model misses ([`Scoped::is_missed_in_a_gpu_body`]).
+    /// The pools on the GPU over which a `for-each` runs and that have no type, as their name is wrong itself, where only
+    /// more than the name shows the side: the model takes these for pools on the CPU (#1016).
+    pub(crate) missed_pools: HashSet<usize>,
+    /// For each node whether it lies in the body over one of them; empty where there is none.
     is_missed_there: Vec<bool>,
     /// Each `prev` that looks back at a name that no form of the program binds, whose cell belongs to nothing here, or at a
     /// hole: it has no cell and gives its first value (HOLE-04). A `readback` has its cell where it stands (GPU-54).
@@ -1793,6 +1796,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 size,
                 delegates: HashSet::new(),
                 may_be_on_the_gpu: Vec::new(),
+                missed_pools: HashSet::new(),
                 is_missed_there: Vec::new(),
                 scales: HashMap::new(),
                 resizes: HashMap::new(),

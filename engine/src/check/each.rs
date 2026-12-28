@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use super::types::{INT, Left, Name, Type, Types, UNIT};
 use super::waiting::Later;
-use super::{Checker, MISFIT, Step};
+use super::{Checker, Fault, MISFIT, Step};
 use crate::calls::LARGE;
 use crate::collection::Operation;
 use crate::effect::SIGNATURES;
@@ -750,6 +750,9 @@ impl Checker<'_, '_> {
     /// [`Kinds::UNKNOWN`] where the text does not show the side and a hole of the program may bring a pool of either
     /// (FIND-17).
     pub(super) fn kind_of_the_pool(&mut self, node: usize) -> Option<Kinds> {
+        if self.fault != Some(Fault::MissesAPool) && self.scoped.missed_pools.contains(&node) {
+            return Some(Kinds::GPU_POOL);
+        }
         if self.types.name(self.typ(node)) != Some(Name::Pool) {
             // Beside an error the type may be missing.
             return self.kinds[node].only().filter(|kind| kind.is_a_pool());

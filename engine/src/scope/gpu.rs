@@ -51,12 +51,17 @@ impl Walk<'_, '_> {
                 true => is_one(kinds[pool]),
                 false => is_one(sides[pool]),
             };
-            let is_missed = |pool: usize| is_one(sides[pool]) && !is_there(pool);
-            let written = self.out.written_kernels(is_missed).into_iter();
-            let missed = written
-                .filter(|&(call, _)| matches!(self.out.roles[call], Role::ForEach { .. }))
-                .map(|(_, body)| body);
-            self.out.is_missed_there = self.out.inside(&missed.collect::<Vec<_>>());
+            let mut missed = Vec::new();
+            for role in &self.out.roles {
+                if let Role::ForEach { pairs, body, .. } = role
+                    && is_one(sides[pairs[0].1])
+                    && !is_there(pairs[0].1)
+                {
+                    self.out.missed_pools.insert(pairs[0].1);
+                    missed.extend(body);
+                }
+            }
+            self.out.is_missed_there = self.out.inside(&missed);
             self.out.may_be_on_the_gpu = self.out.inside(&self.out.written_bodies(is_there));
         }
         // An operator that is not chosen yet may make a GPU body of what it gets (FIND-17).
@@ -165,9 +170,7 @@ impl Scoped {
         self.may_be_on_the_gpu.get(node) == Some(&true)
     }
 
-    /// Whether the node stands in a body over a pool on the GPU that has no type, as its name is wrong itself. The model takes
-    /// it for one on the CPU (#1016), and so do the types here: a finding that comes of it is none by the rules, as what
-    /// depends on such a name has no second one (TYPE-36).
+    /// The same in a body over one of [`Scoped::missed_pools`].
     pub(crate) fn is_missed_in_a_gpu_body(&self, node: usize) -> bool {
         self.is_missed_there.get(node) == Some(&true)
     }

@@ -369,6 +369,9 @@ enum Fault {
     /// What `finite` gives is a `Float` to it where a hole leaves the type of its first argument open, also where the other
     /// one or what the call is used for says that it is a vector or a colour (#937).
     TakesFloats,
+    /// It takes the body over one of [`Scoped::missed_pools`] for one on the CPU, and finds there what does not follow from
+    /// the name, or misses what is wrong on the GPU (TYPE-36, #1016).
+    MissesAPool,
 }
 
 /// The walk over one program, and what it has found out so far.
@@ -613,7 +616,10 @@ impl<'t, 'a> Checker<'t, 'a> {
             heard: Vec::new(),
             stored: Vec::new(),
             fault: None,
-            felt: BTreeSet::new(),
+            felt: match scoped.missed_pools.is_empty() {
+                true => BTreeSet::new(),
+                false => BTreeSet::from([Fault::MissesAPool]),
+            },
             alone: None,
             kinds: Vec::new(),
             sides_of_pools: None,
@@ -2025,11 +2031,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             all_join: true,
             before: FoundIn::new(),
         };
-        let is_there = |&(_, node): &(Type, usize)| self.scoped.may_be_in_a_gpu_body(node);
-        let may_be_either = self.types.has_open(own) && uses.iter().any(is_there);
-        let is_missed = |&(_, node): &(Type, usize)| self.scoped.is_missed_in_a_gpu_body(node);
-        let is_missed = uses.iter().any(is_missed);
-        let known = (self.found.len(), self.sides.len());
+        let is_there = |&(_, node): &(Type, usize)| self.may_be_in_a_gpu_body(node);
+        let may_be_either = uses.iter().any(is_there) && self.types.has_open(own);
         let meet_at_once = meeting.is_one_of_many && !may_be_either;
         // Where nothing is wrong, all of them meet at once.
         if !(meet_at_once && self.all_meet(&mut meeting, &uses)) {
@@ -2048,9 +2051,6 @@ impl<'t, 'a> Checker<'t, 'a> {
             }
         }
         self.here = here;
-        if is_missed && known != (self.found.len(), self.sides.len()) {
-            self.unstated.get_or_insert(FAULT);
-        }
         for (a, b) in meeting.held {
             self.types.unify(a, b);
         }
@@ -2128,10 +2128,16 @@ impl<'t, 'a> Checker<'t, 'a> {
         fit
     }
 
+    /// Whether the node stands in a body that computes on the GPU, or may.
+    fn may_be_in_a_gpu_body(&self, node: usize) -> bool {
+        self.scoped.may_be_in_a_gpu_body(node)
+            || self.fault != Some(Fault::MissesAPool) && self.scoped.is_missed_in_a_gpu_body(node)
+    }
+
     /// One use of a name meets its type.
     fn meet_one(&mut self, meeting: &mut Meeting, want: Type, node: usize) {
         let own = meeting.own;
-        let may_be_either = self.scoped.may_be_in_a_gpu_body(node) && self.types.has_open(own);
+        let may_be_either = self.may_be_in_a_gpu_body(node) && self.types.has_open(own);
         let want = match may_be_either {
             true => self.on_either_side(want, node),
             false => want,

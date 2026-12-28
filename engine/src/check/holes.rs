@@ -341,15 +341,16 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Whether what comes out is the same whether this number is an `Int` or a `Float`: it is compared, or goes with a
-    /// `Float` into a sum or a product.
+    /// Whether what comes out is the same whether this number is an `Int` or a `Float`: it is compared, or stands in a sum or a
+    /// product behind a `Float`. The model computes these with the type of what stands first: with an `Int` there it divides
+    /// as whole numbers, and goes round at 32 bits.
     pub(super) fn is_the_same_as_a_float(&self, number: usize) -> bool {
         /// A `Float` holds each whole number up to here.
         const LARGEST: i32 = 1 << 24;
         let text = self.tree.leaf(number).unwrap_or_default();
         let is_exact = text
             .parse()
-            .is_ok_and(|of: i32| (-LARGEST..=LARGEST).contains(&of));
+            .is_ok_and(|of: i32| (-LARGEST..=LARGEST).contains(&of) && (of != 0 || text == "0"));
         let Some(call) = self.tree.parent(number).filter(|_| is_exact) else {
             return false;
         };
@@ -358,8 +359,7 @@ impl Checker<'_, '_> {
                 Op::Less | Op::Equal | Op::Library(Head::Greater | Head::AtMost | Head::AtLeast),
             ) => true,
             Role::Operator(Op::Add | Op::Subtract | Op::Multiply | Op::Divide) => {
-                let mut args = self.tree.children(call)[1..].iter();
-                args.any(|&arg| self.is_surely_a_float(arg))
+                self.is_surely_a_float(self.tree.children(call)[1])
             }
             _ => false,
         }
@@ -369,8 +369,8 @@ impl Checker<'_, '_> {
     fn is_surely_a_float(&self, node: usize) -> bool {
         match self.scoped.roles[node] {
             Role::Operator(Op::Add | Op::Subtract | Op::Multiply | Op::Divide) => {
-                let mut args = self.tree.children(node)[1..].iter();
-                args.any(|&arg| self.is_surely_a_float(arg))
+                let first = self.tree.children(node).get(1);
+                first.is_some_and(|&first| self.is_surely_a_float(first))
             }
             // A field of a vector.
             Role::Name(_) => self.tree.fields(node).ends_with(['x', 'y', 'z', 'w']),
