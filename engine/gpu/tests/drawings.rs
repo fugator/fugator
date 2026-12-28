@@ -106,6 +106,32 @@ fn what_shows_through_a_part_of_a_group_is_there() {
     }
 }
 
+/// DRAW-47, DRAW-66, DRAW-72: in a scene so small that products of its places have too few digits the CPU draws the strokes, and
+/// the GPU in any other one as the CPU does.
+#[test]
+fn strokes_that_are_too_small_the_cpu_draws() {
+    for gpu in gpus() {
+        let is_software = gpu.is_software();
+        let mut compared = Compared::on(gpu);
+        for seed in 1..=SCENES {
+            let (text, [width, height]) = Dice::new(seed).tiny();
+            let program = Program {
+                text: &text,
+                size: Size::Of(width, height),
+            };
+            let outcome = run_on(&program, &Recording::ticks(1), &mut compared);
+            assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+            let drawn = compared.drawn;
+            assert_eq!(drawn.other, 0, "{seed}: {text}");
+            assert!(!is_software || drawn.rounded == 0, "{seed}: {text}");
+        }
+        let drawn = compared.drawn;
+        println!("{}", compared.counted());
+        assert!(drawn.near_an_edge * 1000 < drawn.texels, "{drawn:?}");
+        assert!(drawn.drawings > 50 && drawn.refused > 50, "{drawn:?}");
+    }
+}
+
 /// DRAW-35: where the colour of a triangle needs a number that is none, or one that is too small to have all its digits, the
 /// CPU draws.
 #[test]
@@ -167,6 +193,32 @@ fn what_has_no_number_there_the_cpu_draws() {
             assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
             assert_eq!(compared.drawn.drawings, 0, "{text}");
             assert_eq!(compared.drawn.refused, 1, "{text}");
+        }
+    }
+}
+
+/// A `:fragment` that reads a raster with a longer side than the shader finds a texel in: the CPU draws, as with a shader that
+/// knows only shorter ones.
+#[test]
+fn from_a_raster_that_is_too_wide_the_cpu_draws() {
+    for (wide, is_drawn) in [(1 << 23, true), ((1 << 23) + 1, false)] {
+        let text = format!(
+            "(defrecord V (pos Vec2) (color Color))
+             (let [gray (rgb 0.5 0.5 0.5) wide (fill (pixels {wide} 1) 0.5)]
+              (draw (mesh [(V :pos (vec2 -9.0 -9.0) :color gray) (V :pos (vec2 9.0 -9.0) :color gray) (V :pos (vec2 0.0 99.0) :color gray)])
+               :fragment (fn [f i] (* f.color (sample wide (vec2 0.3 0.5))))))"
+        );
+        let program = Program {
+            text: &text,
+            size: Size::Of(40, 30),
+        };
+        for gpu in gpus() {
+            let mut compared = Compared::on(gpu);
+            let outcome = run_on(&program, &Recording::ticks(1), &mut compared);
+            assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+            let drawn = compared.drawn;
+            let count = [drawn.drawings, drawn.refused, drawn.other];
+            assert_eq!(count, [is_drawn.into(), (!is_drawn).into(), 0], "{wide}");
         }
     }
 }

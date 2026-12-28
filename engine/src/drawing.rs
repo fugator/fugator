@@ -10,10 +10,14 @@ use crate::kernel::{Kernel, Kind, Outside, Raster, Slice};
 
 pub use crate::draw::{FOR_THE_DEVICE, Sheet, TILE};
 
-/// So many steps for the values of texels the CPU makes in about a second, and for so many of them counts a step of
-/// `:fragment`, for which it walks through the program.
-const LIGHT: usize = 1 << 31;
-const OF_A_STEP: usize = 4;
+/// So many steps for the values of texels the CPU makes in about a second, and no longer than that it draws in a tick in the
+/// place of a device ([`Drawing::is_light`]).
+pub(crate) const A_SECOND: f64 = 2147483648.0;
+
+/// For so many of them counts a step of `:fragment`, for which the CPU walks through the program, and a number that a shape
+/// has in a texel.
+const OF_A_STEP: usize = 8;
+const OF_A_NUMBER: usize = 4;
 
 /// A drawing before a device draws it.
 pub struct Drawing<'a> {
@@ -91,11 +95,15 @@ pub enum Takes {
 pub(crate) struct Steps {
     /// How many `:fragment` makes at most in a texel for each shape that covers it.
     pub(crate) of_a_hit: u64,
-    /// How many more the CPU makes there for what the shape has there.
-    pub(crate) of_its_values: usize,
+    /// How many numbers the shape has there.
+    pub(crate) numbers: usize,
     /// How many all of them may make, and how many they make at most, once the [`Sheet`] is there.
     pub(crate) most: u64,
     pub(crate) made: Cell<u64>,
+    /// How many the CPU may still make in this tick in the place of a device, and how many it makes for this drawing, once
+    /// the device has asked.
+    pub(crate) left: f64,
+    pub(crate) takes: Cell<f64>,
 }
 
 impl fmt::Debug for Drawing<'_> {
@@ -151,13 +159,16 @@ impl<'a> Drawing<'a> {
         (made <= self.steps.most).then_some(sheet)
     }
 
-    /// Whether the CPU draws it in less than about a second. Only such a drawing may a device that is not ready yet leave to it
-    /// ([`crate::kernel::Refusal::NotYet`]): for any other one it is better to wait until the device is ready.
+    /// Whether the CPU draws it, with all that it draws in this tick in the place of a device, in less than about a second.
+    /// Only such a drawing may a device that is not ready yet leave to it ([`crate::kernel::Refusal::NotYet`]): for any other
+    /// one it is better to wait until the device is ready.
     pub fn is_light(&self) -> bool {
         let of_a_hit = usize::try_from(self.steps.of_a_hit).unwrap_or(usize::MAX);
         let of_a_hit = of_a_hit.saturating_mul(OF_A_STEP);
-        let of_a_hit = of_a_hit.saturating_add(self.steps.of_its_values);
-        self.drawn.takes(of_a_hit) <= LIGHT
+        let of_a_hit = of_a_hit.saturating_add(self.steps.numbers * OF_A_NUMBER);
+        let takes = self.drawn.takes(of_a_hit);
+        self.steps.takes.set(takes);
+        takes <= self.steps.left
     }
 
     /// Whether the target has depths (DRAW-47). Then the device gives them, too, behind the parts of the fields.

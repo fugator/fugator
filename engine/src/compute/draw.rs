@@ -682,9 +682,11 @@ impl<'t> Walk<'t, '_, '_> {
         };
         let steps = Steps {
             of_a_hit: fragment.as_ref().map_or(0, |of| of.made()),
-            of_its_values: STEPS_OF_AN_ELEMENT * current.scene.of_a_hit(),
+            numbers: current.scene.of_a_hit(),
             most: self.steps_left_on_the_device(),
             made: Cell::new(0),
+            left: self.in_its_place,
+            takes: Cell::new(0.0),
         };
         let on_the_cpu = || {
             let fragment = fragment.as_deref();
@@ -708,7 +710,10 @@ impl<'t> Walk<'t, '_, '_> {
         let parts = match device.draw(&drawing) {
             Ok(parts) => parts,
             Err(Refusal::TooLarge | Refusal::NotFinite(_)) => return Ok(OnADevice::Not),
-            Err(Refusal::NotYet) => return Ok(OnADevice::NotYet),
+            Err(Refusal::NotYet) => {
+                self.in_its_place -= steps.takes.get();
+                return Ok(OnADevice::NotYet);
+            }
             Err(Refusal::Lost(_)) => return Err(LOST),
         };
         self.on_the_device = self.on_the_device.saturating_add(steps.made.get());

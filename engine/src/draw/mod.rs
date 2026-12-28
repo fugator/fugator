@@ -13,6 +13,7 @@ mod edge;
 mod fit;
 mod flat;
 mod letters;
+mod light;
 mod outline;
 mod paint;
 mod sheet;

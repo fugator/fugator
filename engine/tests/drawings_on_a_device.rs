@@ -225,8 +225,9 @@ fn the_cpu_draws_letters() {
     }
 }
 
-/// A device that says of a drawing only whether the CPU would draw it fast, and is gone then.
-struct Weighs(Option<bool>);
+/// A device that leaves to the CPU what that would draw fast, and is gone at anything else. It keeps what it said.
+#[derive(Default)]
+struct Weighs(Vec<bool>);
 
 impl Device for Weighs {
     fn texels(&mut self, _: &Kernel, _: &[u32], _: Outside<'_>) -> Result<Given, Refusal> {
@@ -234,8 +235,11 @@ impl Device for Weighs {
     }
 
     fn draw(&mut self, drawing: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
-        self.0 = Some(drawing.is_light());
-        Err(Refusal::Lost(String::new()))
+        self.0.push(drawing.is_light());
+        Err(match self.0.last() {
+            Some(true) => Refusal::NotYet,
+            _ => Refusal::Lost(String::new()),
+        })
     }
 }
 
@@ -279,16 +283,60 @@ fn no_limit_stops_what_the_cpu_draws_for_a_device() {
         &Recording::ticks(1),
     );
     assert!(matches!(alone, Outcome::Stop { .. }), "{alone:?}");
-    // With a loop for each texel it would take the CPU too long.
-    let loops = "(* f.color (fold 0.0 (range 200) (fn [sum n] (sin (+ sum f.pos.x)))))";
-    for (value, is_light) in [("f.color", true), (loops, false)] {
-        let (text, size) = (scene("", value), Size::Of(1920, 1080));
-        let mut device = Weighs(None);
-        run_on(
-            &Program { text: &text, size },
-            &Recording::ticks(1),
-            &mut device,
+}
+
+/// GPU-09: what would take the CPU too long it does not draw in the place of a device, also not a part of it.
+#[test]
+fn only_what_is_light_the_cpu_draws_for_a_device() {
+    let weighed = |text: &str, size| {
+        let mut device = Weighs::default();
+        run_on(&Program { text, size }, &Recording::ticks(1), &mut device);
+        device.0
+    };
+    let begins = "(defrecord V (pos Vec2) (color Color)) (defrecord S (curve (Curve Vec3)) (width Float) (color Color))
+                  (let [one (V :pos (vec2 -9.0 -9.0) :color (rgb 0.5 0.5 0.5)) two (V :pos (vec2 9.0 -9.0) :color (rgb 0.5 0.5 0.5))
+                        three (V :pos (vec2 0.0 99.0) :color (rgb 0.5 0.5 0.5))
+                        way (curve (for-each [n (range 61)] (vec3 (sin (float n)) (cos (* 2.0 (float n))) 0.0)))]";
+    let large = Size::Of(1920, 1080);
+    let loops = "(fold 0.0 (range 200) (fn [sum n] (sin (+ sum f.pos.x))))";
+    for (drawing, is_light) in [
+        ("(draw (mesh [one two three]))".to_string(), true),
+        (
+            "(draw (mesh [one two three]) :fragment (fn [f i] f.color))".to_string(),
+            true,
+        ),
+        (
+            format!("(draw (mesh [one two three]) :fragment (fn [f i] (* f.color {loops})))"),
+            false,
+        ),
+        (
+            "(draw-strokes [(S :curve way :width 0.02 :color (rgb 1.0 1.0 1.0))])".to_string(),
+            true,
+        ),
+        (
+            "(draw-strokes [(S :curve way :width 1.0 :color (rgb 1.0 1.0 1.0))] :depth true)"
+                .to_string(),
+            false,
+        ),
+    ] {
+        assert_eq!(
+            weighed(&format!("{begins} {drawing})"), large),
+            [is_light],
+            "{drawing}"
         );
-        assert_eq!(device.0, Some(is_light), "{value}");
     }
+    // Each of these for itself is light, but not all of them: the engine counts the steps of the branch that no texel takes.
+    let branch = "(fold 0.0 (range 4000) (fn [sum n] (sin (+ sum f.pos.x))))";
+    let draw = |onto: &str| {
+        format!(
+            "(draw (mesh [one two three]) {onto} :fragment (fn [f i] (if (> f.pos.x 1000.0) (* f.color {branch}) f.color)))"
+        )
+    };
+    let many = (0..20).fold(draw(""), |onto, _| draw(&format!(":into {onto}")));
+    let said = weighed(&format!("{begins} {many})"), Size::Of(64, 36));
+    let (last, others) = said.split_last().expect("it asks");
+    assert!(
+        !last && others.len() > 1 && others.iter().all(|is_light| *is_light),
+        "{said:?}"
+    );
 }

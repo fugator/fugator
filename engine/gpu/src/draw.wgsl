@@ -200,7 +200,10 @@ fn point_of(entry: Entry, middle: vec3f) -> Point {
   let piece = piece_at(given[nearest]);
   let s = least.y;
   let away = stays(place - on_the_way(piece.a, piece.b, s));
-  let far = square_roots(vec4f(product(away, away), 0.0, 0.0, 0.0)).x;
+  let square = product(away, away);
+  let is_too_small = (away != vec3f(0.0)) & (stays(away * away) < vec3f(TOO_SMALL));
+  is_lost |= square < LARGE && any(is_too_small);
+  let far = square_roots(vec4f(square, 0.0, 0.0, 0.0)).x;
   let at = entry.part + 4u + 5u * ((given[nearest] - given[entry.part + 1u]) / OF_A_PIECE);
   let way = rounded(number(at + 4u) + times(rounded(number(at + 9u) - number(at + 4u)), s));
   let whole = number(entry.part + 3u);

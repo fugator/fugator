@@ -1,6 +1,6 @@
 //! What a tick may make and hold before the engine stops. Where the CPU draws because a device is not ready yet
 //! ([`Refusal::NotYet`]), what it makes for that does not count: no program stops there that goes on once the device is ready.
-//! It has an end all the same, as the CPU draws only what takes it no long time ([`Drawing::is_light`]).
+//! It has an end all the same, as all that the CPU draws so in a tick takes it no long time ([`Drawing::is_light`]).
 //!
 //! [`Refusal::NotYet`]: crate::kernel::Refusal::NotYet
 //! [`Drawing::is_light`]: crate::drawing::Drawing::is_light

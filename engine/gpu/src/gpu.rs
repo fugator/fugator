@@ -320,6 +320,26 @@ impl Gpu {
         }
     }
 
+    /// The words that a shader gives for so many lanes, each a `Float`.
+    #[cfg(test)]
+    pub(crate) fn numbers(&mut self, shader: String, given: &[u32], lanes: usize) -> Vec<f32> {
+        let passed = self.run(Pass {
+            shader,
+            given,
+            rasters: &[],
+            groups: lanes.div_ceil(WORKGROUP),
+            lanes,
+            results: &[Kind::Float],
+            together: 1,
+            stay: false,
+        });
+        let (results, _) = passed.expect("the GPU computes them");
+        match &results.computed()[..] {
+            [Computed::Here(Texels::Float(numbers))] => numbers.clone(),
+            _ => unreachable!("they do not stay there"),
+        }
+    }
+
     fn has_compiled(&mut self, shader: String, pipeline: wgpu::ComputePipeline) {
         if self.pipelines.len() >= MOST_PIPELINES {
             self.pipelines.clear();
@@ -432,12 +452,13 @@ impl Gpu {
         let kernel = drawing.fragment.as_ref();
         let kernel = kernel.map(|of| (Kernel::of_a_fragment(of), of.takes));
         let kernel = kernel.as_ref().map(|(kernel, takes)| (kernel, *takes));
+        // What has none the CPU draws also once the shader is ready, and then it counts.
+        let mut sheet = drawing.sheet().ok_or(Refusal::TooLarge)?;
         let shader = wgsl::drawing(drawing, kernel);
         let is_ready = self.has_ready(&shader, || drawing.is_light());
         if !is_ready.map_err(refused)? {
             return Err(Refusal::NotYet);
         }
-        let mut sheet = drawing.sheet().ok_or(Refusal::TooLarge)?;
         let before = drawing.before.iter().enumerate();
         let before = before.map(|(part, &texels)| (texels, sheet.words.len() + part * lanes));
         let mut rasters: Vec<_> = before.collect();

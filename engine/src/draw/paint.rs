@@ -19,11 +19,6 @@ use crate::row::Row;
 const STEPS_OF_AN_EDGE: usize = 4;
 const STEPS_OF_A_TUBE: usize = 8;
 
-/// How many of these steps take as long as one for a value, as most texels ask for none of their probes; and of how many
-/// pieces of a stroke one asks at most which is the nearest, as most are ruled out at once (`stroke.rs`).
-const COVERING_IS_FASTER: usize = 64;
-const NEAR_A_TEXEL: usize = 16;
-
 /// One shape: each probe that a part of it covers mixes once, with the value of the last part that
 /// covers it.
 #[derive(Clone, Debug)]
@@ -256,38 +251,6 @@ impl Band {
         let whole = Band::new(self.width, 0..rows, self.wanted, None);
         let work = shapes.iter().map(|shape| whole.work(rays, shape));
         work.fold(0, usize::saturating_add)
-    }
-
-    /// How many of its texels a shape covers at most.
-    fn covers(&self, rays: &Rays, shape: &Shape) -> usize {
-        let of =
-            |[columns, rows]: [Range<usize>; 2]| columns.len() * shared(&rows, &self.rows).len();
-        match shape {
-            Shape::Triangle(triangle) => of(triangle.seen.reach(rays)),
-            Shape::Letters(letters) => of(self.reached(rays, letters)),
-            Shape::Strokes(strokes) => {
-                let tubes = strokes.iter().flat_map(|stroke| &stroke.tubes);
-                let covered = tubes.map(|tube| of([tube.columns(), tube.rows()]));
-                let covered = covered.fold(0, usize::saturating_add);
-                covered.min(self.width * self.rows.len())
-            }
-        }
-    }
-
-    /// How long it takes to paint all of it with these shapes, where the value of each texel that one covers takes so many
-    /// steps: at most about as long as so many steps for values.
-    pub(crate) fn takes(&self, rays: &Rays, shapes: &[Shape], of_a_hit: usize) -> usize {
-        let takes = shapes.iter().map(|shape| {
-            let pieces = match shape {
-                Shape::Strokes(strokes) => strokes.iter().map(|of| of.tubes.len()).max(),
-                Shape::Triangle(_) | Shape::Letters(_) => None,
-            };
-            let pieces = pieces.map_or(0, |pieces| pieces.min(NEAR_A_TEXEL));
-            let of_a_hit = of_a_hit.saturating_add(STEPS_OF_A_TUBE * pieces);
-            let values = self.covers(rays, shape).saturating_mul(of_a_hit);
-            (self.work(rays, shape) / COVERING_IS_FASTER).saturating_add(values)
-        });
-        takes.fold(0, usize::saturating_add)
     }
 
     /// Covers the probes of the band by the next shape.

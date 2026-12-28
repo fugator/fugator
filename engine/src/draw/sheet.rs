@@ -10,13 +10,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use super::bound::Certain;
-use super::paint::{Band, Blend, Depths, MANY, ONE, Shape};
+use super::paint::{Blend, Shape};
 use super::stroke::Stroke;
 use super::triangle::Triangle;
 use super::tube::Tube;
 use super::vector;
-use super::view::{FAR, MIDDLE, PROBES, Rays};
-use crate::row::Row;
+use super::view::{MIDDLE, PROBES, Rays};
 
 /// How many texels a tile has to each side.
 pub const TILE: usize = 8;
@@ -191,15 +190,6 @@ impl Drawn<'_> {
             tiles: across * down,
             entries,
         })
-    }
-
-    /// How long the CPU takes to draw it, in steps ([`Band::takes`]).
-    pub(crate) fn takes(&self, of_a_hit: usize) -> usize {
-        let middle = if self.asks_the_middle { ONE } else { 0 };
-        let (rows, wanted) = (0..self.rays.height, MANY | middle);
-        let depths = (self.has_depths).then(|| Depths::new(Row::all(FAR, 0)));
-        let whole = Band::new(self.rays.width, rows, wanted, depths);
-        whole.takes(self.rays, self.shapes, of_a_hit)
     }
 
     pub(crate) fn is_of_triangles(&self) -> bool {

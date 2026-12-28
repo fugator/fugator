@@ -18,6 +18,23 @@ fn apart_of(a: f32, b: f32, c: f32, d: f32) -> f32 { return rounded(times(a, b) 
 fn at_the_begin() -> f32 { return rounded(0.0); }
 fn at_the_end() -> f32 { return rounded(1.0); }
 
+// Whether a·b − c·d has not the digits that the CPU finds: for a number that is too small to have all its digits, below 2⁻¹²⁶, a
+// GPU may take 0. That counts where such a number is one of the products, beside which the other one is not large, or their
+// difference. So it goes in a scene whose sides are some 10⁻⁶ long.
+const TOO_SMALL = 2.350988701644575e-38;
+const LARGE = 7.888609052210118e-31;
+
+fn has_lost(a: vec4f, b: vec4f, c: vec4f, d: vec4f) -> bool {
+  let none = vec4f(0.0);
+  let one = all_stay(a * b);
+  let other = all_stay(c * d);
+  let is_lost = (abs(one) < vec4f(TOO_SMALL)) & (a != none) & (b != none);
+  let is_other_lost = (abs(other) < vec4f(TOO_SMALL)) & (c != none) & (d != none);
+  let count = max(abs(one), abs(other)) < vec4f(LARGE);
+  let is_near = (one != other) & (abs(one - other) < vec4f(TOO_SMALL));
+  return any(((is_lost | is_other_lost) & count) | is_near);
+}
+
 const SIGN = 0x80000000u;
 const DIGITS = 0x7fffffu;
 const FIRST_DIGIT = 0x800000u;
@@ -162,6 +179,9 @@ fn least_of(piece: Piece, gap: Gap, ray: vec3f) -> Least {
   return least;
 }
 
+// So large, 2⁻⁴⁰, must be the numbers that say where a piece and the eye are for the squares of their last digits to count.
+const LEAST_SIZE = 9.094947017729282e-13;
+
 // Whether a ray meets the piece (DRAW-53). Few rays pass so near its edge that the last digits of a quotient can turn the
 // answer, and only for these every digit is looked for, which takes far longer.
 fn is_met(piece: Piece, ray: vec3f) -> bool {
@@ -173,6 +193,7 @@ fn is_met(piece: Piece, ray: vec3f) -> bool {
   // No farther than this lies the piece from the ray, and no larger are the numbers that say where both are.
   let apart = sqrt(max(least, 0.0)) + max(abs(piece.wide_a), abs(piece.wide_b)) * 0.5;
   let size = dot(abs(piece.a) + abs(piece.b) + abs(three(6u)), vec3f(1.0)) + apart;
+  is_lost |= size < LEAST_SIZE;
   // Sixteen times half their last digit.
   let off = size * 9.5367431640625e-7;
   if !is_doubtful && abs(least) > off * (4.0 * apart + off) { return least <= 0.0; }
@@ -206,6 +227,8 @@ fn depth_of(piece: Piece, gap: Gap, least: Least, ray: vec3f) -> f32 {
     rounded(product(to_b, to_b) - times(half, half)),
     apart_of(gap.ss, gap.one, gap.s, gap.s),
   );
+  // Where a digit gets lost already in q or r, it lies far behind those that count here.
+  is_lost |= has_lost(vec4f(q, gap.ss), vec4f(q, gap.tt), vec4f(p, gap.st), vec4f(r, gap.st));
   let under = stays(stays(q * q) - stays(p * r));
   var is_there = under >= vec3f(0.0);
   let root = square_roots(vec4f(max(under, vec3f(0.0)), 0.0));

@@ -419,6 +419,38 @@ impl Dice {
         (text, [8, 8])
     }
 
+    /// Strokes with depths in a scene that is as small as another power of two each time, down to a millionth and far below:
+    /// there the products of their products have no longer all their digits. With the size that it is for.
+    pub fn tiny(&mut self) -> (String, [u32; 2]) {
+        let unit = 0.5f64.powi(4 + self.below(20) as i32);
+        let number = |x: f64| format!("{:.40}", x * unit);
+        let vector = |of: [f64; 3]| format!("(vec3 {})", of.map(number).join(" "));
+        let mut strokes = String::from("[");
+        for id in 0..1 + self.below(4) {
+            let points = [(); 4].map(|()| {
+                let at = [(-0.5, 0.5), (-0.5, 0.5), (-3.0, -1.0)].map(|(a, b)| self.between(a, b));
+                let (width, color) = (number(self.between(0.05, 1.0)), self.color());
+                format!("(P :pos {} :width {width} :color {color})", vector(at))
+            });
+            let points = points.join(" ");
+            let _ = write!(
+                strokes,
+                " (T :curve (curve [{points}]) :width 1.0 :color (rgb 1.0 1.0 1.0) :id {id})"
+            );
+        }
+        let [origin, ahead] = [0.0, -1.0].map(|z| vector([0.0, 0.0, z]));
+        let [near, far] = [0.05, 100.0].map(number);
+        let more = match self.one_in(2) {
+            true => " :fragment (fn [f i] (rgb f.u f.normal.x f.normal.z))",
+            false => "",
+        };
+        let text = format!(
+            "(draw-strokes {strokes}] :depth true :camera (camera :eye {origin} :target {ahead} \
+             :up (vec3 0.0 1.0 0.0) :fov 40.0 :near {near} :far {far}){more})"
+        );
+        (program(3, &text), [24, 16])
+    }
+
     /// Triangles or strokes in the space onto all sorts of fields, with depths and always the same `:fragment`; often some of
     /// them cover the whole target, one behind the other. With the size that it is for.
     pub fn deep(&mut self) -> (String, [u32; 2]) {

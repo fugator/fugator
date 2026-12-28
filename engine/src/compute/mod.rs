@@ -138,6 +138,7 @@ use std::rc::Rc;
 
 use crate::check::{LARGE_TYPES, Typed};
 use crate::column::{Column, Data, Mask, Pools};
+use crate::drawing::A_SECOND;
 use crate::effect::Goal;
 use crate::half::in_format;
 use crate::kernel::{By, Scalar};
@@ -317,6 +318,10 @@ struct Walk<'t, 'a, 'r> {
     most: Limits,
     /// How many steps the texels that a device computes make at most.
     on_the_device: u64,
+    /// How long the CPU may still draw in the place of a device that is not ready ([`Drawing::is_light`]).
+    ///
+    /// [`Drawing::is_light`]: crate::drawing::Drawing::is_light
+    in_its_place: f64,
     /// How many more the CPU may make for those that it computes in blocks, and how many for the elements of a
     /// `for-each`: what those take, the walk still has for the rasters and loops in them if it computes them after all.
     in_blocks: u64,
@@ -517,6 +522,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             elements: 0,
             most: Limits::OF_A_TICK,
             on_the_device: 0,
+            in_its_place: A_SECOND,
             in_blocks: blocks::MOST_STEPS,
             of_elements: blocks::MOST_STEPS,
             to_look_at: Cell::new(usize::MAX),

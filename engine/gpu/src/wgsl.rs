@@ -328,7 +328,7 @@ fn half(x: f32) -> f32 {
 ";
 
 /// The buffers of every shader, and how a step is kept as it stands: see [`shader`].
-const BUFFERS: &str = "@group(0) @binding(0) var<storage, read> given: array<u32>;
+pub(crate) const BUFFERS: &str = "@group(0) @binding(0) var<storage, read> given: array<u32>;
 @group(0) @binding(1) var<storage, read_write> result: array<u32>;
 @group(0) @binding(2) var<storage, read_write> said: array<atomic<u32>>;
 

@@ -61,9 +61,10 @@ changed while it plays: only a shader that was there before is not compiled agai
 compiler of Direct3D 12 takes up to a second for one with triangles, two for strokes of one colour, and ten where these
 have depths and a colour that changes. So a thread compiles it beside the ticks, one after the other, and until then the
 CPU draws, with what may be other last digits and other probes at an edge (GPU-90). What it makes for that counts toward no
-limit of the engine. Only for a drawing that would take the CPU about a second or more (`Drawing::is_light`) the tick
-waits for the shader (`Gpu::has_ready`). A program that ends while the thread still compiles waits for it, too: a driver
-can break down otherwise. Over MCP each program that is computed has a process of its own, which opens the GPU anew.
+limit of the engine. Only where all that it draws so in a tick would take it about a second or more, as the engine
+guesses before (`Drawing::is_light`), the tick waits for the shader (`Gpu::has_ready`). A program that ends while the thread
+still compiles waits for it, too: a driver can break down otherwise. Over MCP each program that is computed has a process of
+its own, which opens the GPU anew.
 
 Where the GPU goes while it computes, the program ends at that tick with the reason `lost GPU`; the ticks
 before it are treated as at every other reason to stop. It goes after a crash or a restart of its driver,
@@ -177,10 +178,11 @@ in two ways, since Mesa sees through two that are alike in the branches of an `i
 The shader that draws hides the steps that say on which side of an edge a probe lies, which colour a triangle has in a
 texel, and how colours mix (`src/exact.wgsl`, and `height_over` and `mixed` in `src/draw.wgsl`). It also divides as the CPU
 does, which WGSL lets be off by some last digits. So a colour gets the bits of the CPU, and a probe at the edge of a stroke
-lies on the same side as there; `src/coarse.rs` draws with quotients and roots that are off. Where one of these steps has no number, or loses digits because it is too small, the CPU
-draws the picture. Two hidings in a row take each other back: Mesa made `b` of `a + (b - a) * 1.0`, so a number that the
-shader itself names is hidden, too. The steps that are not hidden say that a whole texel is far from an edge, and the
-bounds for that have room for them.
+lies on the same side as there; `src/coarse.rs` draws with quotients and roots that are off. Where one of these steps has
+no number, or loses digits because it is too small, the CPU draws the picture: so do the depths of strokes in a scene whose
+sides are some 10^-5 long, or of one that stands still near the origin. Two hidings in a row take each other back: Mesa made
+`b` of `a + (b - a) * 1.0`, so a number that the shader itself names is hidden, too. The steps that are not hidden say that
+a whole texel is far from an edge, and the bounds for that have room for them.
 
 ## The comparison with the CPU
 
