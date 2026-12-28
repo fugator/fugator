@@ -80,7 +80,7 @@ Stehen zwei Sammlungen nebeneinander, ist es wieder die spätere:
   (f (Some [false])))
 ```
 
-Ebenso bei zwei Funktionen, deren Parameter nicht zueinander passen; falsch ist nicht die `1` im Körper der ersten:
+Ebenso bei zwei Funktionen, deren Parameter nicht zueinander passen. Die `1` im Körper der ersten legt den Typ von `x` noch nicht fest ([[NUM-08]]), also ist nicht sie falsch:
 
 ```fuga finding=E-FUNKTION-04@3,E-TYP-09@4
 (let [a (fn [x] (= x 1))
