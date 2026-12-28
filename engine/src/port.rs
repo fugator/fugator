@@ -12,7 +12,7 @@
 //! ([`crate::carried`]).
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -171,7 +171,7 @@ pub(crate) struct Output {
     /// Two outputs of its island have its name: then its type says nothing.
     pub(crate) is_double: bool,
     pub(crate) events: bool,
-    /// [`Entry::is_unread`].
+    /// [`Entry::is_unread`], or the `send` that brings it to `main` is not written as one.
     pub(crate) is_unread: bool,
     /// A hole stands for its type, which may still become events (FIND-17).
     pub(crate) is_of_a_hole: bool,
@@ -336,9 +336,16 @@ impl Outside {
         !self.hidden.contains(source) && self.islands.iter().any(|i| i.name == source)
     }
 
-    /// The type of an output of an island, or of what the show sends to an input without `:from`, as the head of the
-    /// island writes it.
-    fn entry_of(&self, output: &Output) -> Option<usize> {
+    /// The input of this name that an island has.
+    pub(crate) fn input(&self, island: &str, port: &str) -> Option<&Entry> {
+        let is_there = |_: &&Island| self.is_an_island(island);
+        let of = self.islands.iter().find(|of| of.name == island);
+        let mut inputs = of.filter(is_there)?.inputs.iter();
+        inputs.find(|entry| entry.word == port)
+    }
+
+    /// The entry in the head of an island for one of its outputs, or for what the show sends to an input without `:from`.
+    pub(crate) fn entry_of(&self, output: &Output) -> Option<&Entry> {
         let mut entries = self.islands.iter().enumerate().flat_map(|(k, island)| {
             let entries = match output.owner {
                 Owner::Show => &island.inputs,
@@ -352,13 +359,20 @@ impl Outside {
             }
             of => of == Owner::Island(k) && entry.word == output.name,
         };
-        entries.find(is_it).map(|(.., entry)| entry.of)
+        entries.find(is_it).map(|(.., entry)| entry)
     }
 
     /// Whether a Control or a trigger has this name, an output of `show` (PORT-26).
     pub(crate) fn is_of_the_show(&self, port: &str) -> bool {
         let mut outputs = self.outputs.iter();
         outputs.any(|output| output.owner == Owner::Show && output.name == port)
+    }
+
+    /// Whether an island before this one in the program has its name, too. Of the two the model finds the head of the
+    /// first alone wherever it looks for an island by its name.
+    pub(crate) fn is_a_second_one(&self, island: usize) -> bool {
+        let before = &self.islands[..island];
+        before.iter().any(|of| of.name == self.islands[island].name)
     }
 
     /// The last of these expressions in the heads of islands that begins at a node or before it.
@@ -552,6 +566,9 @@ type Sent = (i128, u64);
 /// they were sent; what it knows of the devices, and what the `Stored` hold.
 pub(crate) struct Post {
     letters: Vec<VecDeque<Letter>>,
+    /// Of the Controls with an enum that a cue has moved, by their outputs, the messages with the weights of its
+    /// cases (CUE-27): each a list of the values with their weights.
+    weights: BTreeMap<usize, VecDeque<Letter>>,
     /// The outputs with a message that was sent earlier than another one and left later: a swap has shortened the block
     /// of their island.
     mixed: HashSet<usize>,
@@ -604,6 +621,7 @@ impl Post {
         });
         Ok(Post {
             letters: vec![VecDeque::new(); scoped.outside.outputs.len()],
+            weights: BTreeMap::new(),
             mixed: HashSet::new(),
             sent: 0,
             heard: RefCell::default(),
@@ -656,6 +674,30 @@ impl Post {
             }
             _ => letters.push_back(letter),
         }
+        Ok(())
+    }
+
+    /// `show` sends the weights of the cases of the Control with this output, where they are others than those it
+    /// sent last (CUE-27).
+    pub(crate) fn weigh(
+        &mut self,
+        output: usize,
+        at: i128,
+        weights: &Value,
+    ) -> Result<(), &'static str> {
+        let letters = self.weights.entry(output).or_default();
+        if letters.back().is_some_and(|last| last.value == *weights) {
+            return Ok(());
+        }
+        let size = carried::load(weights);
+        self.held.take(size)?;
+        letters.push_back(Letter {
+            number: 0,
+            sent: at,
+            leaves: at,
+            value: weights.clone(),
+            size,
+        });
         Ok(())
     }
 
@@ -756,7 +798,8 @@ impl Post {
             is_behind
         };
         let gone = self.gone.values_mut().map(|of| &mut of.letters);
-        for letters in self.letters.iter_mut().chain(gone) {
+        let weights = self.weights.values_mut();
+        for letters in self.letters.iter_mut().chain(gone).chain(weights) {
             let read = read_by_all(letters.len(), |k| letters[k].times(), &mut behind);
             letters.drain(..read);
         }
@@ -795,6 +838,65 @@ pub(crate) fn read_by_all(
     read.count()
 }
 
+/// Whether these messages may wait at an output of `main` that the new version has too: it has the type that it had, and so
+/// has each message. Where a hole leaves that type open, each message says its own; where nobody reads the output, it does
+/// no harm.
+fn may_wait_at_main(
+    sides: [Side<'_>; 2],
+    (from, letters): (&Output, &VecDeque<Letter>),
+    to: usize,
+) -> Result<bool, &'static str> {
+    let [old, new] = sides.map(|side| &side.scoped.outside);
+    let is_read = |of: &Outside, k: usize| of.reads.iter().any(|read| read.output == Some(k));
+    let is_read_there = is_read(new, to);
+    let nodes = [from.first, new.outputs[to].first];
+    let holds_anything = |side: usize| {
+        let first = nodes[side]?;
+        let checked = sides[side].checked;
+        let held = checked.seen.as_ref().unwrap_or(&checked.held);
+        Some(held.get(&first)?.holds_anything())
+    };
+    let is_open = [0, 1].map(|side| holds_anything(side) == Some(true));
+    let types = &sides[1].scoped.types;
+    if is_open == [false, false] {
+        let is_the_same = match nodes {
+            [Some(was), Some(is)] => compute::same_type(sides, [was, is], false)?,
+            // A send that stands in a hole says no type.
+            [was, is] => was == is,
+        };
+        let now = sides[1].checked.elements[to].as_ref();
+        let is_one = |letter: &Letter| now.is_none_or(|now| now.is_type_of(&letter.value, types));
+        return Ok(is_the_same && (!is_read_there || letters.iter().all(is_one)));
+    }
+    if !is_read_there {
+        return Ok(true);
+    }
+    let was_read = old
+        .output("main", &from.name)
+        .is_some_and(|k| is_read(old, k));
+    if is_open[0] && !was_read {
+        return Ok(false);
+    }
+    let mut kinds: Vec<Declared> = Vec::new();
+    for letter in letters {
+        let Some(kind) = Declared::of_value(&letter.value, types)? else {
+            return Ok(false);
+        };
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    let Side { tree, scoped, .. } = sides[1];
+    for kind in &kinds {
+        if !compute::define_the_same(sides, kind)?
+            || !check::takes_from_main(tree, scoped, to, kind)
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// What a swap does with what goes in and out (`69-swap`).
 impl Post {
     /// A message keeps the type of its port (box `shapes`).
@@ -806,16 +908,19 @@ impl Post {
             else {
                 continue;
             };
-            let is_read = new.reads.iter().any(|read| read.output == Some(to));
+            let at = to;
             let to = &new.outputs[to];
             let types = match (from.owner, to.owner) {
                 // What a device has delivered does not go to an output of another type (DEVICE-55).
                 (Owner::Device(_), _) | (_, Owner::Device(_)) => continue,
-                (Owner::Main, Owner::Main) => from.first.zip(to.first).map(|(a, b)| [a, b]),
+                (Owner::Main, Owner::Main) => match may_wait_at_main(sides, (from, letters), at)? {
+                    true => continue,
+                    false => return Err(SHAPES),
+                },
                 (Owner::Island(_), Owner::Island(_)) | (Owner::Show, Owner::Show) => {
                     if let Some((a, b)) = old.entry_of(from).zip(new.entry_of(to)) {
                         let same = from.events == to.events
-                            && sides[0].spelled_at(a).is(&sides[1].spelled_at(b))?;
+                            && sides[0].spelled_at(a.of).is(&sides[1].spelled_at(b.of))?;
                         match same {
                             true => continue,
                             false => return Err(SHAPES),
@@ -832,18 +937,6 @@ impl Post {
                 }
                 _ => None,
             };
-            // Where a hole leaves the type of an output of `main` open, that does no harm as long as nobody reads it
-            // (SWAP-11).
-            let is_open = |side: usize, node: &usize| {
-                let held = sides[side].checked.held.get(node);
-                held.is_some_and(check::Written::is_unknown)
-            };
-            if types.is_some_and(|[old, new]| is_open(0, &old) || is_open(1, &new))
-                && !is_read
-                && from.owner == Owner::Main
-            {
-                continue;
-            }
             // Here the model does not say what the type is, or not that it is another one.
             let types = types.filter(|&types| !compute::is_one_open(sides, types));
             match types.map(|types| compute::same_type(sides, types, false)) {
@@ -923,6 +1016,9 @@ impl Post {
                 _ if letters.is_empty() => {}
                 // A device begins with what stands under its `:init` (DEVICE-55).
                 Some(to) if matches!(there.outputs[to].owner, Owner::Device(_)) => {}
+                // What a Control had is no event of a trigger that comes in its place.
+                Some(to)
+                    if from.owner == Owner::Show && !from.events && there.outputs[to].events => {}
                 Some(to) => self.letters[to] = letters.clone(),
                 // No event is lost (ZS-25); a value begins with what stands under `:init` (SWAP-03).
                 None if from.events => {
@@ -934,6 +1030,11 @@ impl Post {
                         .insert((island.to_string(), from.name.clone()), gone);
                 }
                 None => {}
+            }
+        }
+        for (&from, letters) in &before.weights {
+            if let Some(to) = there.output("show", &here.outputs[from].name) {
+                self.weights.insert(to, letters.clone());
             }
         }
         for (&from, last) in &before.went {
@@ -950,7 +1051,8 @@ impl Post {
 
     fn load(&self) -> Load {
         let gone = self.gone.values().map(|of| &of.letters);
-        let letters = self.letters.iter().chain(gone).flatten();
+        let letters = self.letters.iter().chain(gone);
+        let letters = letters.chain(self.weights.values()).flatten();
         Load::of(letters.map(|letter| letter.size))
     }
 
@@ -1302,7 +1404,9 @@ impl Turn<'_> {
         let here = come.filter(|&(tick, _)| tick == self.k.into());
         let here: Vec<usize> = here.map_or(Vec::new(), |(_, all)| all);
         let here = here.iter().map(|&k| &letters[k]);
-        if here.len() > 0 && self.elements[output].is_none() {
+        // What waits at an output of `main` over a swap fits its readers, also where a hole leaves its type open now
+        // (`may_wait_at_main`).
+        if here.len() > 0 && self.elements[output].is_none() && of.owner != Owner::Main {
             return Err(TYPE_AT_A_PORT);
         }
         let sender = scoped.outside.place_of(of.owner);
@@ -1317,6 +1421,22 @@ impl Turn<'_> {
         };
         let events = Data::Events(vec![here; active.len()]);
         Ok(Some(Column::new(events, active.to_vec())))
+    }
+
+    /// The weights of its cases that this tick reads beside the value of a Control with an enum, each a pair of a value
+    /// and its weight (CUE-29); none where no cue has moved it so far.
+    pub(crate) fn weights(&self, scoped: &Scoped, read: &Read) -> Option<&[Value]> {
+        let output = read.output?;
+        if read.is_input || scoped.outside.outputs[output].owner != Owner::Show {
+            return None;
+        }
+        let letters = self.post.weights.get(&output)?;
+        let arrives = |letter: &Letter| self.clock.arrival(letter.sent, letter.leaves, 0);
+        let last = letters.partition_point(|letter| arrives(letter) <= self.k);
+        match &letters[last.checked_sub(1)?].value {
+            Value::List(weights) => Some(weights),
+            _ => None,
+        }
     }
 
     /// A start value is computed at every read (PORT-40) and has the type of its port (PORT-17). An output of
@@ -1356,7 +1476,7 @@ impl Turn<'_> {
             Some(element) if takes(element) => Ok(()),
             None if of.owner == Owner::Show && of.first.is_none() => Ok(()),
             // Nothing is sent there yet.
-            None if of.may_come => Ok(()),
+            None if of.may_come || of.is_unread => Ok(()),
             _ => Err(TYPE_AT_A_PORT),
         }
     }
@@ -1474,6 +1594,7 @@ impl Turn<'_> {
 fn a_message_for_a_version_to_come_takes_no_room() {
     let mut post = Post {
         letters: vec![VecDeque::new(); 2],
+        weights: BTreeMap::new(),
         mixed: HashSet::new(),
         sent: 0,
         heard: RefCell::default(),

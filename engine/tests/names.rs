@@ -203,3 +203,58 @@ fn no_depth_of_let_aborts() {
         assert_eq!(outcome, answer(&text));
     }
 }
+
+/// TYPE-33, TYPE-36: which of two definitions with one name stands first makes no difference to what is found, wherever the
+/// name is used. Where the model says otherwise, the engine stops, or follows it in a pattern and at a
+/// case of such an enum (#1066).
+#[test]
+fn two_definitions_of_a_name_have_no_order() {
+    let definitions = [
+        "(defop N [(x Int)] -> Int x)",
+        "(defop N [] -> Bool true)",
+        "(defnative N [(x Int)] -> Int :crate \"a\" :symbol \"n\")",
+        "(defrecord N (x Int))",
+        "(defrecord N (x (List Int)))",
+        "(defenum N (Qa) (Qb))",
+        "(defenum N (Qa (List Int)))",
+        "(defenum E (N) (Qc))",
+        "(defenum E (N Int))",
+        "(definterface N [t] (qd [(x t)] -> Int))",
+        "(definterface I [t] (N [(x t)] -> Int))",
+        "(defisland N :tick 60 :out [(n Int :init 0)] (send 1 -> n))",
+    ];
+    let uses = [
+        "N",
+        "(N 1)",
+        "(N :x 1)",
+        "(+ 1 (N))",
+        "(is (N 1) N)",
+        "(let [f N] (f 1))",
+        "(map [1 2] N)",
+        "(port N n)",
+        "(list N)",
+        "(count (pool N :capacity 2 :domain :cpu))",
+        "(pool Int :capacity 2 :init N)",
+        "(generate (rel 1.0) (fn [p] (N 1)))",
+        "(let [n (prev n (N 1))] n)",
+        "(send (N 1) -> p)",
+        "(for-each [i [1 2]] (N i))",
+        "(defop g [(x N)] -> N x)",
+    ];
+    // An island may have the name of an operator.
+    let found = |text: &str| match answer(text) {
+        Outcome::Stop { .. } => None,
+        other => Some(other),
+    };
+    for (k, one) in definitions.iter().enumerate() {
+        for other in &definitions[k + 1..] {
+            for used in uses {
+                let first = found(&format!("{one} {other}\n{used}"));
+                let second = found(&format!("{other} {one}\n{used}"));
+                if let (Some(first), Some(second)) = (first, second) {
+                    assert_eq!(first, second, "{one} {other} {used}");
+                }
+            }
+        }
+    }
+}

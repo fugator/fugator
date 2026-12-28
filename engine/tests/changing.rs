@@ -870,6 +870,95 @@ fn a_recording_is_no_version() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
+/// A program begins with its recording beside it (MOD-33), also where its root has no name, or where a module names the
+/// root (MOD-47): that has the modules of the program in itself, and is none of them.
+#[test]
+fn a_recording_is_no_module() {
+    for (module, uses) in [("", ""), ("(module abend)\n", "(use abend)\n")] {
+        let folder = folder("beside");
+        let show = folder.join("show.fuga");
+        let bild = format!("(module abend.bild)\n{uses}(defenum Sky (Night) (Dawn))");
+        let text = format!("{module}(use abend.bild)\n(+ 1 2)");
+        std::fs::write(&show, text).unwrap();
+        std::fs::write(folder.join("bild.fuga"), bild).unwrap();
+        let folders = [folder.clone()];
+        let gathered = || Watched::gathered(&show, &folders, None).unwrap().0;
+        let before = gathered();
+        let text = before.text().to_string();
+        let recording = as_recorded(&before.performing()).unwrap();
+        std::fs::write(folder.join("evening.fuga"), recording).unwrap();
+        let now = gathered();
+        assert_eq!((now.text(), now.files().count()), (&*text, 2));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}
+
+/// Files of a folder, each with its name and its text.
+type Beside<'a> = &'a [(&'a str, &'a str)];
+
+/// Which files a program gets beside its own, from a folder with these.
+#[test]
+fn a_file_is_the_module_that_it_is_whole() {
+    let bild = "(module bild)\n(defenum Sky (Night) (Dawn))";
+    let ton = "(module ton)\n(def laut 1.0)";
+    let cases: &[(&str, Beside, &[&str])] = &[
+        // What divides a block divides no file, and a string is no form.
+        (
+            "(use bild ton)",
+            &[
+                ("a", "(module bild)\n;; ---\n(def s \"the module bild\")"),
+                ("b", ton),
+            ],
+            &["a", "b"],
+        ),
+        // Several versions of a module are not that module.
+        (
+            "(use bild)",
+            &[("a", &format!("{bild}\n;; ===\n{bild}")), ("b", bild)],
+            &["b"],
+        ),
+        // Where no file is the module, one is taken that has it first, and the others are found all the same.
+        (
+            "(use bild ton)",
+            &[("a", &format!("(use ton)\n{bild}")), ("b", ton)],
+            &["a", "b"],
+        ),
+        (
+            "(use bild ton)",
+            &[("a", &format!("{bild}\n;; ---\n(module mehr)")), ("b", ton)],
+            &["a", "b"],
+        ),
+        (
+            "(use bild)",
+            &[("a", &format!("(sin 1.0)\n{bild}")), ("b", bild)],
+            &["b"],
+        ),
+        // One that cannot be read comes before that: it is the one on which somebody works.
+        (
+            "(use bild)",
+            &[("a", &format!("(use ton)\n{bild}")), ("b", &bild[1..])],
+            &["b"],
+        ),
+        ("(use bild)", &[("a", &bild[1..]), ("b", bild)], &["b"]),
+        // One that can be read and has no module of this name is none, whatever its words say.
+        (
+            "(use bild)",
+            &[("a", "(def s \"now module bild plays\")"), ("b", ton)],
+            &[],
+        ),
+    ];
+    for (program, others, expected) in cases {
+        let file = |(name, text): &(&str, &str)| File {
+            name: name.to_string(),
+            text: text.to_string(),
+        };
+        let others = others.iter().map(file).collect();
+        let project = Project::new(file(&("show", program)), others).unwrap();
+        let names: Vec<&str> = project.files().map(|file| &*file.name).collect();
+        assert_eq!(names[1..], **expected, "{program} {:?}", project.text());
+    }
+}
+
 /// What is no file can be read only once.
 #[cfg(unix)]
 #[test]

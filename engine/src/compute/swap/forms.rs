@@ -176,6 +176,13 @@ impl<'t> VersionOf<'_, 't> {
         }
     }
 
+    /// The same, but none where the program makes pools on both sides.
+    pub(super) fn is_surely_there(&self, node: usize) -> Option<bool> {
+        let is_told = matches!(self.side.scoped.roles[node], Role::Pool { .. })
+            || !self.side.checked.lies_there.on_both_sides;
+        is_told.then(|| self.lies_there(node))
+    }
+
     /// The binding of this name at this form.
     pub(super) fn binding(&self, form: usize, name: &str, by_module: bool) -> Option<usize> {
         let mut of = self.forms.get(&form)?.iter().copied();

@@ -48,6 +48,7 @@
 
 mod civil;
 mod collections;
+mod desk;
 mod draw;
 mod each;
 mod elements;
@@ -95,6 +96,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use self::each::SidesOfPools;
 use crate::Finding;
 use crate::civil::ZoneReads;
 use crate::draw::FieldDrawn;
@@ -105,6 +107,7 @@ use crate::part::FAULT;
 use crate::read::{Item, Tree};
 use crate::scope::{Common, Declared, Given, Hole, Kinds, Role, Scoped, Status, Stays};
 use crate::sign::Calls;
+use holes::OnBothSides;
 use operators::Call;
 use places::Places;
 use sequence::{InSequence, Sequences};
@@ -114,8 +117,9 @@ use waiting::{FoundIn, Later, Waiting};
 pub(crate) use ways::{Counted, Ways};
 
 pub(crate) use draw::BLENDS;
-pub(crate) use listed::unfinished;
-pub(crate) use result::{FromOutside, check};
+pub(crate) use each::DOMAINS;
+pub(crate) use listed::{TypeAt, types_at, unfinished};
+pub(crate) use result::{FromOutside, check, takes_from_main};
 pub(crate) use signs::own_calls;
 pub(crate) use sizes::shown_behind;
 pub(crate) use swap::{LiesThere, Written};
@@ -275,6 +279,8 @@ enum Step {
     Started(usize, Before),
     /// The leaf of a name that a `prev` looks back at gets its type: this use.
     Named(usize, usize),
+    /// What stands behind a `:resize` has its type (RASTER-70).
+    Resized(usize),
     /// The expression has its type, and its place expects this one.
     Expect(Type, usize),
     /// The pattern of a branch of this form gets the type of the value.
@@ -355,9 +361,6 @@ struct Unmet {
 /// A fault of the checker of the model. Where one makes a difference, the engine stops ([`FAULT`]).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Fault {
-    /// It types the bodies of the operators before it knows the types of the `Stored`: what they read or save there has
-    /// none for it, and it finds nothing where such a value stands wrong.
-    Blind,
     /// Where no name of the program meets its uses, it tries what may stand in a hole before anything that waits for a
     /// type gets one: so a name anywhere else changes what it finds beside the hole.
     TriesFirst,
@@ -367,7 +370,18 @@ enum Fault {
     /// What `finite` gives is a `Float` to it where a hole leaves the type of its first argument open, also where the other
     /// one or what the call is used for says that it is a vector or a colour (#937).
     TakesFloats,
+    /// It takes the body of a `for-each` for one on the CPU as long as it does not know that this goes over a pool on the GPU:
+    /// so where a name meets a use there before that is known (GPU-79), and wherever the name of the pool is wrong itself
+    /// ([`Scoped::missed_pools`], TYPE-36; both #1016). The first look has this fault, as its end says which loops these
+    /// are; the other one knows it from the start ([`Checker::loops_there`]).
+    MissesALoop,
+    /// It takes that body for one on the CPU, too, where nobody knows over what this goes, and finds there what is not wrong
+    /// if a pool on the GPU comes there (FIND-17, #1016). The first look has this fault, too.
+    TakesForTheCpu,
 }
+
+/// What loops go over.
+type Loops = Rc<HashSet<usize>>;
 
 /// The walk over one program, and what it has found out so far.
 struct Checker<'t, 'a> {
@@ -375,7 +389,7 @@ struct Checker<'t, 'a> {
     scoped: &'t Scoped,
     /// What the engine knows beyond the rules, on its second way through a program without an error:
     /// none on the first way ([`result`]).
-    known: Option<&'t result::Known>,
+    known: Option<Rc<result::Known>>,
     types: Types,
     steps: Vec<Step>,
     /// For each expression its type, once the walk has seen it.
@@ -461,6 +475,11 @@ struct Checker<'t, 'a> {
     /// For each output of `main` to which nothing was sent yet, the types that the inputs name which read it, each
     /// with its entry (PORT-42).
     named_of_main: HashMap<usize, Vec<(Type, usize)>>,
+    /// The outputs of `main` that somebody reads and of which each reader has the type (PORT-34): none before the sends
+    /// have left one of them open.
+    open_outputs: Option<Rc<HashSet<usize>>>,
+    /// Their readers so far, which are typed as names are.
+    like_names: Vec<usize>,
     /// The type of each Control, once it is known (SRC-25).
     controls: Vec<Option<Type>>,
     /// The type of the Keys of each track of each `Timeline`, once they are read.
@@ -470,16 +489,26 @@ struct Checker<'t, 'a> {
     /// The type of each `Stored`, once its declaration is read; what stands in a definition before that
     /// is typed without it, where the engine looks at how the model does it.
     stored: Vec<Type>,
-    /// What it does as the model does it and not as the rules say, where the engine looks at how that comes out.
+    /// What it does as the model does it and not as the rules say, where the engine looks at how that comes out; or, with a
+    /// fault that the first look has, the other way round.
     fault: Option<Fault>,
-    /// The faults of the model that may make a difference here.
-    felt: BTreeSet<Fault>,
+    /// The faults of the model that may make a difference here, each with what the other look knows of loops on the GPU.
+    felt: BTreeMap<Fault, Loops>,
+    /// What those of the [`Scoped::unsure_loops`] go over whose body computes on the GPU, where that is known from the start.
+    loops_there: Option<Loops>,
+    /// What each `for-each` gives that counts as a list only because nobody knows what it goes over (TYPE-35).
+    lists_by_default: Vec<Type>,
+    /// Whether the program has something on the GPU: else it makes no difference where a loop computes.
+    has_a_gpu: bool,
+    /// The [`Scoped::unsure_loops`] in whose body a name has met a use before it was known that this computes on the GPU.
+    unknown_loops: BTreeSet<usize>,
     /// The nodes of the one declaration that is typed beside the definitions alone ([`sources`]).
     alone: Option<Range<usize>>,
     /// For each expression the kinds of its collection, once the types are known; and before that, once
     /// something asks where a pool lies.
     kinds: Vec<Kinds>,
-    sides_of_pools: Option<Vec<Kinds>>,
+    /// The sides on which the pools of the program can lie, once something asks for them.
+    sides_of_pools: Option<Rc<SidesOfPools>>,
     /// For each call and bare name of an operator with type variables, what stands for each.
     instantiated: HashMap<usize, HashMap<usize, Type>>,
     /// The calls that waited for the types of their arguments, each with what stands for its type and whether
@@ -507,7 +536,7 @@ struct Checker<'t, 'a> {
     drawn: Vec<draw::Drawn>,
     /// Each place where a `(GpuValue T)` met a `T`, with the code of what does not fit there: whether it
     /// does, the GPU bodies say ([`places`]).
-    sides: Vec<(usize, &'static str)>,
+    sides: Vec<places::Side>,
     /// Where the parts of the program compute, once the types are known.
     places: Places<'t, 'a>,
     /// The forms with patterns that lack a branch for a case (HOLE-02), each with the cases in its patterns that stand
@@ -519,14 +548,10 @@ struct Checker<'t, 'a> {
     unmet: Unmet,
     /// The nodes that read the time zone of the computer, as their types say (TIME-23, TIME-43, TIME-44).
     zone_reads: ZoneReads,
-    /// Whether a `fn` that nobody uses gives something to one that is used, and both leave the type of it open.
-    shares_an_open_type: bool,
-    /// What it gives stays as open as it is there, in a second look at the program ([`Checker::is_unknown_on_the_gpu`]).
-    keeps_what_is_shared: bool,
+    /// The types of the names of which a use was wrong: it might have fixed what they leave open.
+    spoiled: Vec<Type>,
     /// What is unfinished, where this is a look for the list of it.
     listed: Option<listed::Listed>,
-    /// The first look, in the second one.
-    before: Option<Box<Checker<'t, 'a>>>,
     unstated: Option<&'static str>,
     open: Option<&'static str>,
     place: Option<(&'static str, usize)>,
@@ -536,20 +561,12 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn new(
         tree: &'t Tree<'a>,
         scoped: &'t Scoped,
-        known: Option<&'t result::Known>,
+        known: Option<Rc<result::Known>>,
         types: Types,
         starts: HashMap<usize, Type>,
     ) -> Checker<'t, 'a> {
         let nodes = tree.nodes().len();
-        let mut counts: HashMap<(usize, &str), u32> = HashMap::new();
-        let place = |k: usize| {
-            let of = &scoped.bindings[k];
-            (of.form(), tree.leaf(of.name).unwrap_or(""))
-        };
         let bindings = scoped.bindings.len();
-        for k in 0..bindings {
-            *counts.entry(place(k)).or_insert(0) += 1;
-        }
         let form = |binding: usize| scoped.bindings[binding].form();
         let bound = scoped
             .uses
@@ -569,7 +586,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             bound: (0..bindings)
                 .map(|k| (scoped.bindings[k].expression, k))
                 .collect(),
-            twice: (0..bindings).map(|k| counts[&place(k)] > 1).collect(),
+            twice: scoped.bound_twice(tree),
             own: vec![None; bindings],
             names: Vec::new(),
             met: vec![false; bindings],
@@ -610,12 +627,18 @@ impl<'t, 'a> Checker<'t, 'a> {
             fields: Vec::new(),
             sent: HashMap::new(),
             named_of_main: HashMap::new(),
+            open_outputs: None,
+            like_names: Vec::new(),
             controls: Vec::new(),
             tracks: Vec::new(),
             heard: Vec::new(),
             stored: Vec::new(),
             fault: None,
-            felt: BTreeSet::new(),
+            felt: BTreeMap::new(),
+            loops_there: None,
+            lists_by_default: Vec::new(),
+            has_a_gpu: raster::computes_on_the_gpu(scoped),
+            unknown_loops: BTreeSet::new(),
             alone: None,
             kinds: Vec::new(),
             sides_of_pools: None,
@@ -637,10 +660,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             unfinished: Unfinished::default(),
             unmet: Unmet::default(),
             zone_reads: ZoneReads::new(),
-            shares_an_open_type: false,
-            keeps_what_is_shared: false,
+            spoiled: Vec::new(),
             listed: None,
-            before: None,
             unstated: scoped.unstated,
             open: scoped.open,
             place: None,
@@ -651,112 +672,54 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn typed(
         tree: &'t Tree<'a>,
         scoped: &'t Scoped,
-        known: Option<&'t result::Known>,
+        known: Option<Rc<result::Known>>,
     ) -> Checker<'t, 'a> {
         Checker::new(tree, scoped, known, Types::new(), HashMap::new()).rounds()
     }
 
     /// The start value alone gives a cell its type (PREV-07); where it names something, that is known only
-    /// at the end of a round, and the next round types the program with it, until none changes.
+    /// at the end of a round, and the next round types the program with it, until none changes; then the same once more
+    /// where the sends leave the type of an output of `main` open, which its readers say too.
     fn rounds(self) -> Checker<'t, 'a> {
         let mut checker = self;
         checker.round();
-        for _ in 0..checker.cells.len() {
-            if checker.is_as_before() || checker.types.is_large() {
-                break;
+        loop {
+            for _ in 0..checker.cells.len() {
+                if checker.is_as_before() || checker.types.is_large() {
+                    break;
+                }
+                checker = checker.next_round(None);
             }
-            let types = std::mem::replace(&mut checker.types, Types::new());
-            let starts = std::mem::take(&mut checker.next);
-            checker = Checker {
-                fault: checker.fault,
-                felt: checker.felt,
-                alone: checker.alone,
-                keeps_what_is_shared: checker.keeps_what_is_shared,
-                listed: checker.listed.map(|_| listed::Listed::default()),
-                ..Checker::new(checker.tree, checker.scoped, checker.known, types, starts)
+            let Some(open) = checker.outputs_left_open() else {
+                break;
             };
-            checker.round();
+            checker = checker.next_round(Some(Rc::new(open)));
         }
+        checker.look_for_missed_loops();
         if checker.listed.is_some() {
             return checker;
         }
         if checker.alone.is_none() {
             checker.at_last();
         }
-        if checker.keeps_what_is_shared || !checker.is_unknown_on_the_gpu() {
-            return checker;
-        }
-        let (tree, scoped, known) = (checker.tree, checker.scoped, checker.known);
-        let second = Checker {
-            fault: checker.fault,
-            alone: checker.alone.clone(),
-            keeps_what_is_shared: true,
-            ..Checker::new(tree, scoped, known, Types::new(), HashMap::new())
+        checker
+    }
+
+    /// One more round, with the types of the start values that this one found, and with these outputs of `main` open.
+    fn next_round(mut self, open: Option<Rc<HashSet<usize>>>) -> Checker<'t, 'a> {
+        let types = std::mem::replace(&mut self.types, Types::new());
+        let starts = std::mem::take(&mut self.next);
+        let mut next = Checker {
+            fault: self.fault,
+            felt: self.felt,
+            loops_there: self.loops_there,
+            alone: self.alone,
+            open_outputs: open.or(self.open_outputs),
+            listed: self.listed.map(listed::Listed::anew),
+            ..Checker::new(self.tree, self.scoped, self.known, types, starts)
         };
-        let mut second = second.rounds();
-        second.felt.extend(&checker.felt);
-        let is_a_fault = second.found != checker.found
-            || second.says_other_types(&mut checker)
-            // Where nothing fixes a type that a tick needs, the rules find an error (TYPE-13).
-            || second.has_a_hole_on_the_gpu();
-        if is_a_fault {
-            second.unstated.get_or_insert(FAULT);
-        }
-        second.before = Some(Box::new(checker));
-        second
-    }
-
-    /// Whether both looks know a type at one place that may run, and not the same.
-    fn says_other_types(&mut self, first: &mut Checker<'_, '_>) -> bool {
-        let is_unused = self.in_unused_functions();
-        // What nothing says of a number without a point is an `Int` (NUM-08).
-        let floats = |of: &Checker<'_, '_>| -> HashSet<usize> {
-            let literals = of.literals.iter().copied();
-            let literals = literals.filter(|&(node, _)| !is_unused[node]);
-            let floats = literals.filter(|&(_, number)| of.types.now(number) == FLOAT);
-            floats.map(|(node, _)| node).collect()
-        };
-        if floats(self) != floats(first) {
-            return true;
-        }
-        let mut nodes = self.seen.clone();
-        nodes.retain(|&node| !is_unused[node]);
-        nodes.into_iter().any(|node| {
-            let (then, now) = (first.typ(node), self.typ(node));
-            if first.types.has_hole(then) || self.types.has_hole(now) {
-                return false;
-            }
-            let (then, now) = (first.types.written(then), self.types.written(now));
-            then.is_some() && now.is_some() && then != now
-        })
-    }
-
-    /// Whether a type in a GPU body is not known because a `fn` that nobody uses shares it, and that body needs it, in a
-    /// program in which nothing is wrong. The model leaves it so, for its values say what they are (#836). A tick here
-    /// needs the type of each, and gets it by looking at the program once more, where such a `fn` leaves open what it
-    /// shares: what is wrong then is what the rules say, and where the model says something else, that is a fault of it
-    /// ([`FAULT`]).
-    fn is_unknown_on_the_gpu(&mut self) -> bool {
-        // Where the program stops all the same, as at an unknown name, that says more.
-        let is_told = self.found.is_empty() && self.open.is_none() && self.unstated.is_none();
-        self.shares_an_open_type
-            && is_told
-            && !self.scoped.findings.iter().any(Finding::is_error)
-            && self.has_a_hole_on_the_gpu()
-    }
-
-    /// Whether the type of a value in a GPU body that may run is not known.
-    fn has_a_hole_on_the_gpu(&mut self) -> bool {
-        let bodies: Vec<usize> = self.places.bodies.iter().map(|body| body.node).collect();
-        let inside = self.scoped.inside(&bodies);
-        let is_unused = self.in_unused_functions();
-        let mut there = self.seen.clone();
-        there.retain(|&node| inside[node] && !is_unused[node]);
-        // A function itself is no value there: what it is called with stands in its body and at the call.
-        there.into_iter().any(|node| {
-            let of = self.typ(node);
-            !self.types.is_function(of) && self.types.has_hole(of)
-        })
+        next.round();
+        next
     }
 
     /// What is found by the types once no round changes them any more.
@@ -768,6 +731,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.two_types();
         self.of_sequences();
         self.states_without_a_way();
+        self.events_in_states();
         let is_wrong = !self.found.is_empty();
         self.endless_starts();
         for &value in self.tree.values() {
@@ -844,6 +808,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             return self.settle();
         }
         self.walk_outside();
+        self.walk_desk();
         let main = self.scoped.main(self.tree);
         self.walk_these(main.iter().copied());
         self.body(&main);
@@ -895,6 +860,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                     self.expect(want, self.typ(node), node, MISFIT);
                 }
                 Step::Started(id, before) => self.started(id, before),
+                Step::Resized(how) => self.resized(how),
                 Step::Pattern(form, branch) => self.pattern_of(form, branch),
                 Step::Condition(_, node) => self.condition(node),
                 Step::Value(form, node) => self.value_of_a_case(form, node),
@@ -920,7 +886,9 @@ impl<'t, 'a> Checker<'t, 'a> {
             | Step::Value(id, _)
             | Step::Elements(id)
             | Step::Sized(id, _) => Some(id),
-            Step::Bind(node) | Step::Expect(_, node) => self.tree.parent(node),
+            Step::Bind(node) | Step::Expect(_, node) | Step::Resized(node) => {
+                self.tree.parent(node)
+            }
             Step::InSequence(_) | Step::InStates(_) => self.here,
             Step::Begin(_) | Step::End(_) => None,
         }
@@ -1320,19 +1288,12 @@ impl<'t, 'a> Checker<'t, 'a> {
         let text = self.tree.leaf(id).expect("a literal is a leaf");
         match leaf::kind(text) {
             Kind::Number if text.contains('.') => FLOAT,
-            Kind::Number => match self
-                .known
-                .and_then(|known| Some(known.floats.as_ref()?[id]))
-            {
-                Some(true) => FLOAT,
-                Some(false) => INT,
-                None => {
-                    // An `Int`, unless a `Float` is expected (NUM-08).
-                    let of = self.types.number(self.line(id));
-                    self.literals.push((id, of));
-                    of
-                }
-            },
+            Kind::Number => {
+                // An `Int`, unless a `Float` is expected (NUM-08).
+                let of = self.types.number(self.line(id));
+                self.literals.push((id, of));
+                of
+            }
             Kind::Bool => BOOL,
             Kind::String => STRING,
             Kind::Keyword => KEYWORD,
@@ -1517,7 +1478,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 types::Place::new(code, node, given.contains(&v), whole)
             });
             if self.types.met() != met {
-                self.sides.push((node, code));
+                self.sides.push(places::Side::new(node, code));
             }
             return true;
         }
@@ -1721,13 +1682,23 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// The type of this expression is known now; `out` stood for it until now.
     fn becomes(&mut self, of: Type, out: Type, node: usize) {
+        self.becomes_with(of, out, node, places::Side::of_a_use);
+    }
+
+    /// The same; `side` says where that is where one of the GPU met one of the CPU.
+    fn becomes_with(
+        &mut self,
+        of: Type,
+        out: Type,
+        node: usize,
+        side: fn(usize, Option<types::Place>) -> places::Side,
+    ) {
         let (by, met) = (self.types.fixed_by(out), self.types.met());
         if !self.types.unify(of, out) {
             let (_, dropped) = self.against(of, out, node);
             self.give_up(&dropped);
         } else if self.types.met() != met {
-            self.sides
-                .push(by.map_or((node, MISFIT), |by| (by.node, by.code)));
+            self.sides.push(side(node, by));
         }
     }
 
@@ -1805,7 +1776,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             self.run_waiting();
             let is_more_found = self.found.len() > before;
             if is_nameless && is_more_found && !self.holes.is_empty() {
-                self.felt.insert(Fault::TriesFirst);
+                self.felt.entry(Fault::TriesFirst).or_default();
             }
         }
         // What waits for the end may bring more that does, as in `(count (count (count _)))`.
@@ -1815,6 +1786,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.run_waiting();
             }
         }
+        self.note_what_is_open();
         // What a name stands for that is used in a hole or where nothing is checked, and what stands where nothing is
         // expected, an expression there may fix (FIND-04, FIND-13, TYPE-35).
         let under = self.scoped.under_unknown.iter().chain(&self.unseen);
@@ -1831,6 +1803,15 @@ impl<'t, 'a> Checker<'t, 'a> {
         let beside_a_hole = self.cells_beside(&under);
         self.never_fit(&under);
         self.either_number(&free);
+        let OnBothSides { wrong, mut floats } = self.on_both_sides(&free);
+        if floats
+            .iter()
+            .all(|&(id, _)| self.is_the_same_as_a_float(id))
+        {
+            for (_, of) in floats.drain(..) {
+                self.types.unify(of, FLOAT);
+            }
+        }
         let numbers = self.literals.iter().map(|&(_, of)| self.types.root(of));
         let numbers: Vec<Option<u32>> = numbers.collect();
         let cells: Vec<Type> = self.cells.iter().map(|of| of.own).collect();
@@ -1843,8 +1824,9 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.errors_left_open(known, &HashSet::new());
         self.one_value();
         self.numbers_beside_signs();
-        let literals = std::mem::take(&mut self.literals);
-        self.are_ints(&literals);
+        let literals = self.literals.clone();
+        let of_literals: Vec<Type> = literals.iter().map(|&(_, of)| of).collect();
+        self.are_ints(&of_literals);
         // The numbers whose type a hole leaves open, those that are an `Int` and those that are too large for one.
         let mut open = [HashSet::new(), HashSet::new()];
         for (&(id, of), number) in literals.iter().zip(numbers) {
@@ -1873,7 +1855,6 @@ impl<'t, 'a> Checker<'t, 'a> {
             .into_iter()
             .filter(|(.., open)| open.iter().any(is_a_number));
         self.mixed_beside_a_hole = mixed.map(|(node, of, _)| (node, of)).collect();
-        self.literals = literals;
         self.next.extend(beside_a_hole);
         self.settle_cells();
         let left = self.types.left_open();
@@ -1884,6 +1865,12 @@ impl<'t, 'a> Checker<'t, 'a> {
             if let (false, Some(of)) = (is_another, self.of[id]) {
                 self.still_open(id, of, &left);
             }
+        }
+        // The model misses what is so on both sides (#1016). Beside another finding in that line it follows from the same.
+        let is_missing = |&(line, _): &(u32, _)| !self.found.iter().any(|of| of.0 == line);
+        if wrong.iter().any(is_missing) || floats.iter().any(|&(_, of)| self.types.now(of) != FLOAT)
+        {
+            self.unstated.get_or_insert(FAULT);
         }
         if self.types.is_large() {
             self.unstated.get_or_insert(LARGE_TYPES);
@@ -1899,7 +1886,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         if missed.is_empty() {
             return self.beside(holes);
         }
-        self.felt.insert(Fault::PassesOver);
+        self.felt.entry(Fault::PassesOver).or_default();
         if self.fault != Some(Fault::PassesOver) {
             holes.extend(missed);
         }
@@ -1977,8 +1964,8 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// Where nothing else fixes what stands for a number, it is an `Int` (NUM-08), and the checks that
     /// waited for it run.
-    fn are_ints(&mut self, literals: &[(usize, Type)]) {
-        for &(_, of) in literals {
+    fn are_ints(&mut self, types: &[Type]) {
+        for &of in types {
             self.types.shorten(of);
             if self.types.is_open(of) && self.types.is_number(of) {
                 self.types.unify(of, INT);
@@ -2081,8 +2068,11 @@ impl<'t, 'a> Checker<'t, 'a> {
             all_join: true,
             before: FoundIn::new(),
         };
-        let is_there = |&(_, node): &(Type, usize)| self.scoped.may_be_in_a_gpu_body(node);
-        let may_be_either = self.types.has_open(own) && uses.iter().any(is_there);
+        let is_there = |&(_, node): &(Type, usize)| {
+            self.scoped.may_be_in_a_gpu_body(node)
+                || self.has_a_gpu && self.scoped.unsure_loops_around(node).next().is_some()
+        };
+        let may_be_either = uses.iter().any(is_there) && self.types.has_open(own);
         let meet_at_once = meeting.is_one_of_many && !may_be_either;
         // Where nothing is wrong, all of them meet at once.
         if !(meet_at_once && self.all_meet(&mut meeting, &uses)) {
@@ -2112,6 +2102,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                     self.types.unify(Type::Var(v), ANY);
                 }
             }
+            self.spoiled.push(own);
         }
         meeting.all_join
     }
@@ -2124,10 +2115,14 @@ impl<'t, 'a> Checker<'t, 'a> {
         let all_fit = self.fit(meeting.own, uses);
         let mut types = uses.iter().map(|&(want, _)| want).chain([meeting.own]);
         let has_a_hole = types.any(|of| self.types.has_any(of));
+        let met = self.types.met();
         if all_fit {
             self.run_waiting();
         }
-        if !all_fit || !self.found.is_empty() || self.types.is_large() {
+        // Where one value lies on the GPU and one on the CPU, the first one says the type, and after fewer uses that may be the
+        // other one.
+        let meets = self.types.met() != met;
+        if !all_fit || meets || !self.found.is_empty() || self.types.is_large() {
             self.go_back(trial);
             return false;
         }
@@ -2150,8 +2145,8 @@ impl<'t, 'a> Checker<'t, 'a> {
     }
 
     /// The next uses of a name meet its type, as many as fit without that more is wrong than before: how many that are.
-    /// What is wrong after some of them is so after all of them, and so are found those that fit by trying a few numbers
-    /// and not each.
+    /// What is wrong after some of them is so after all of them, as long as no value on the GPU meets one on the CPU, and so
+    /// are found those that fit by trying a few numbers and not each.
     fn meet_those_that_fit(&mut self, meeting: &mut Meeting, uses: &[(Type, usize)]) -> usize {
         let (mut fit, mut too_many) = (0, uses.len() + 1);
         while fit + 1 < too_many {
@@ -2160,9 +2155,11 @@ impl<'t, 'a> Checker<'t, 'a> {
                 false => fit.midpoint(too_many),
             };
             let trial = self.try_out();
-            let all_fit = self.fit(meeting.own, &uses[..tried]);
+            let mut all_fit = self.fit(meeting.own, &uses[..tried]);
             if all_fit {
+                let met = self.types.met();
                 self.run_waiting();
+                all_fit = tried == 1 || self.types.met() == met;
             }
             let now = self.go_back(trial);
             if all_fit && now.keys().all(|at| meeting.before.contains_key(at)) {
@@ -2177,10 +2174,116 @@ impl<'t, 'a> Checker<'t, 'a> {
         fit
     }
 
+    /// Whether the node stands in a body that computes on the GPU, or may, as far as that is known by now.
+    fn may_be_in_a_gpu_body(&mut self, node: usize) -> bool {
+        let scoped = self.scoped;
+        let is_shown = scoped.may_be_in_a_gpu_body(node);
+        if is_shown || !self.has_a_gpu {
+            return is_shown;
+        }
+        for pool in scoped.unsure_loops_around(node) {
+            if self.is_known_to_loop_there(pool) {
+                return true;
+            }
+            self.unknown_loops.insert(pool);
+        }
+        false
+    }
+
+    /// Whether a loop over this computes on the GPU, as far as that is known by now (GPU-05).
+    fn is_known_to_loop_there(&mut self, pool: usize) -> bool {
+        match &self.loops_there {
+            Some(known) => known.contains(&pool),
+            None => self.has_the_type_of_a_pool_there(pool),
+        }
+    }
+
+    /// Whether the type of this says by now that it is a pool, and what makes it, or all pools of the program, that it lies
+    /// on the GPU (GPU-03).
+    fn has_the_type_of_a_pool_there(&mut self, pool: usize) -> bool {
+        self.types.name(self.typ(pool)) == Some(Name::Pool)
+            && self.kind_of_the_pool(pool) == Some(Kinds::GPU_POOL)
+    }
+
+    /// Whether it is open that this is a pool on the GPU: a hole leaves open its type or its side, or the program makes pools
+    /// on both, and nobody knows which one this is.
+    fn may_be_a_pool_there(&mut self, pool: usize) -> bool {
+        match self.types.now(self.typ(pool)) {
+            Type::Var(_) | ANY => true,
+            of if self.types.name(of) == Some(Name::Pool) => match self.kind_of_the_pool(pool) {
+                Some(kind) => kind.lies_there().is_none(),
+                None => self.makes_a_pool(),
+            },
+            of => self.is_a_list_by_default(of),
+        }
+    }
+
+    /// Whether this is a list only because nobody knows what a `for-each` goes over: it may as well be a pool.
+    fn is_a_list_by_default(&self, of: Type) -> bool {
+        let of = self.types.now(of);
+        self.lists_by_default
+            .iter()
+            .any(|&list| self.types.now(list) == of)
+    }
+
+    /// Now that all types are known: whether a name has met a use in the body of a loop before it was known that this
+    /// computes on the GPU, and whether there are loops of which nobody knows it. Then the program is looked at once more
+    /// with what is known now ([`Checker::other_look`]).
+    fn look_for_missed_loops(&mut self) {
+        let scoped = self.scoped;
+        if !self.has_a_gpu {
+            return;
+        }
+        let unknown = std::mem::take(&mut self.unknown_loops);
+        if let Some(known) = &self.loops_there {
+            // Now that more is known, there may be still more.
+            let known = Rc::clone(known);
+            let mut others = unknown.iter().filter(|&pool| !known.contains(pool));
+            if others.any(|&pool| self.has_the_type_of_a_pool_there(pool)) {
+                self.open.get_or_insert(FAULT);
+            }
+            return;
+        }
+        let (mut there, mut maybe) = (HashSet::new(), HashSet::new());
+        let mut is_missed = false;
+        for &(pool, _) in &scoped.unsure_loops {
+            let has_no_type = scoped.missed_pools.contains(&pool);
+            if has_no_type || self.is_known_to_loop_there(pool) {
+                there.insert(pool);
+                is_missed |= has_no_type || unknown.contains(&pool);
+            } else if self.may_be_a_pool_there(pool) {
+                maybe.insert(pool);
+            }
+        }
+        if !maybe.is_empty() {
+            maybe.extend(&there);
+            self.felt.insert(Fault::TakesForTheCpu, Rc::new(maybe));
+        }
+        if is_missed {
+            self.felt.insert(Fault::MissesALoop, Rc::new(there));
+        }
+    }
+
+    /// The other look at a program at which this fault of the model has made itself felt, with what the first look has found
+    /// of its loops.
+    fn other_look(
+        tree: &'t Tree<'a>,
+        scoped: &'t Scoped,
+        fault: Fault,
+        loops: Loops,
+    ) -> Checker<'t, 'a> {
+        let knows_loops = matches!(fault, Fault::MissesALoop | Fault::TakesForTheCpu);
+        Checker {
+            fault: Some(fault),
+            loops_there: knows_loops.then_some(loops),
+            ..Checker::new(tree, scoped, None, Types::new(), HashMap::new())
+        }
+    }
+
     /// One use of a name meets its type.
     fn meet_one(&mut self, meeting: &mut Meeting, want: Type, node: usize) {
         let own = meeting.own;
-        let may_be_either = self.scoped.may_be_in_a_gpu_body(node) && self.types.has_open(own);
+        let may_be_either = self.may_be_in_a_gpu_body(node) && self.types.has_open(own);
         let want = match may_be_either {
             true => self.on_either_side(want, node),
             false => want,
@@ -2235,13 +2338,13 @@ impl<'t, 'a> Checker<'t, 'a> {
             self.types.unify_without_holes(a, b);
         }
         if joins && meets {
-            self.sides
-                .push(by.map_or((node, MISFIT), |by| (by.node, by.code)));
+            self.sides.push(places::Side::of_a_use(node, by));
         } else if joins {
-            self.sides.push((node, "E-TYP-10"));
+            self.sides.push(places::Side::new(node, "E-TYP-10"));
         } else if alone {
             self.report("E-TYP-10", self.line(node));
             meeting.dropped.push(want);
+            self.spoiled.push(own); // What is left open at the end, too.
         } else {
             let (more, gone) = self.against(own, want, node);
             meeting.held.extend(more);

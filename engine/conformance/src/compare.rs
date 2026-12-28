@@ -641,6 +641,7 @@ mod tests {
                 value,
                 lack: None,
                 effects: vec![],
+                is_dark: false,
             }],
         };
         assert_eq!(judge(&said("None"), &engine(None)), Judgement::Same);

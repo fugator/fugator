@@ -111,6 +111,7 @@ mod resized;
 mod retain;
 mod same;
 mod sequence;
+mod sides;
 mod spatial;
 mod stands;
 mod state;
@@ -166,10 +167,11 @@ use stands::{Next, Opens};
 use taken::{has_never, lies_never, taken};
 
 pub(crate) use cells::Cells;
+pub(crate) use mixing::{ToMix, mixed_alone};
 pub(crate) use swap::{
-    Ahead, Firm, Roots, Side, SideOf, carried, ended, is_one_open, said, same_type,
+    Ahead, Firm, Roots, Side, SideOf, carried, define_the_same, ended, is_one_open, said, same_type,
 };
-pub(crate) use taken::a_start_of;
+pub(crate) use taken::{a_start_of, sent_by_show};
 pub use trace::Traced;
 
 /// Of how many plain values a value may be made before the engine stops: records that hold a value
@@ -216,7 +218,7 @@ impl Task {
 /// A node that the walk has still to compute, and what it knows of it.
 struct Todo {
     task: Task,
-    /// The place of the one that needs it.
+    /// The place of the one that needs it, or its own where none does.
     by: usize,
     /// The number of the expression that may stand and of which it is a part.
     part_of: usize,
@@ -268,6 +270,8 @@ struct Walk<'t, 'a, 'r> {
     /// The expressions whose names have not shown what these gave alone, but also what their cells hold (FINITE-16):
     /// they do not stand.
     strays: BTreeSet<Key>,
+    /// The `prev`s that gave a start value with a pool in it.
+    begun: Vec<sides::Begun>,
     /// What each `readback` holds then.
     read_back: Vec<readback::Written>,
     /// How many instances without state it has made.
@@ -372,68 +376,7 @@ pub(crate) fn tick(
     cells: &mut Cells,
     turn: &mut Turn<'_>,
 ) -> Result<Given, &'static str> {
-    let lets_stand = match &turn.by {
-        By::Cpu(blocks) => blocks.stands,
-        By::Device(_) => true,
-    };
-    let is_guarded = match turn.owner {
-        Owner::Island(island) => !scoped.outside.islands[island].takes_everything(tree),
-        _ => true,
-    };
-    cells.known.resize(tree.nodes().len(), Known::Nothing);
-    let mut frames = std::mem::take(&mut cells.frames);
-    frames.begin(tree.nodes().len());
-    let mut walk = Walk {
-        tree,
-        scoped,
-        typed,
-        cells,
-        turn,
-        frames,
-        places: 0,
-        parts: 0,
-        is_guarded,
-        written: Vec::new(),
-        strays: BTreeSet::new(),
-        read_back: Vec::new(),
-        stateless: 0,
-        runs: BTreeMap::new(),
-        taken: BTreeMap::new(),
-        shares: BTreeMap::new(),
-        entering: BTreeMap::new(),
-        since: BTreeMap::new(),
-        lengths: BTreeMap::new(),
-        applied: BTreeMap::new(),
-        outlived: BTreeMap::new(),
-        loops: BTreeMap::new(),
-        generated: BTreeMap::new(),
-        lasting: BTreeMap::new(),
-        drawn: BTreeMap::new(),
-        read: BTreeMap::new(),
-        acts: Vec::new(),
-        unsent: Vec::new(),
-        sent: 0,
-        steps: 0,
-        elements: 0,
-        on_the_device: 0,
-        in_blocks: blocks::MOST_STEPS,
-        of_elements: blocks::MOST_STEPS,
-        to_look_at: Cell::new(usize::MAX),
-        without_a_kernel: BTreeMap::new(),
-        texels: Cell::new(0),
-        aggregates: RefCell::default(),
-        strangers: RefCell::default(),
-        makers: RefCell::default(),
-        lost: BTreeMap::new(),
-        lacks_any: false,
-        reaches_the_limit: false,
-        failed: None,
-        left_open: Vec::new(),
-        lets_stand,
-        opens: Opens::default(),
-        looks: 0,
-        numbers: Vec::new(),
-    };
+    let mut walk = Walk::new(tree, scoped, typed, cells, turn);
     walk.no_events_from_before()?;
     walk.walk(roots)?;
     let is_an_island = matches!(walk.turn.owner, Owner::Island(_));
@@ -443,7 +386,6 @@ pub(crate) fn tick(
         // Lists that share their elements are written out apart. The texels of a raster are counted
         // as such.
         let value = walk.computed((TOP, last));
-        walk.can_be_written(&value.data, &[true])?;
         value.data.bring_in(&[true])?;
         let size = match value.data {
             Data::Raster(_) => 1,
@@ -463,6 +405,7 @@ pub(crate) fn tick(
     });
     let value = value.transpose()?;
     let effects = walk.leaving()?;
+    walk.pools_stay_on_their_side()?;
     let unsent = std::mem::take(&mut walk.unsent);
     walk.end()?;
     Ok((value, effects, unsent))
@@ -482,13 +425,127 @@ pub(crate) fn alone(
     Ok(value.expect("it has one expression"))
 }
 
+/// The value of an expression or what it lacks, or the reason to stop at it.
+pub(crate) type Alone = Result<Result<Value, Lack>, &'static str>;
+
+/// The values of expressions of the top level that read nothing, have no state and do not act, as those are that
+/// the host computes for the desk (CUE-12).
+pub(crate) fn each_alone(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    typed: &Typed,
+    nodes: &[usize],
+) -> Result<Vec<Alone>, &'static str> {
+    let post = &mut Post::new(tree, scoped, 0)?;
+    let (mut cells, mut turn) = (Cells::default(), Turn::of_show(post));
+    let mut walk = Walk::new(tree, scoped, typed, &mut cells, &mut turn);
+    // One tick has a place for each expression of the program, so all of them share one.
+    let mut values = Vec::new();
+    for &node in nodes {
+        match walk.walk(&[node]) {
+            Ok(()) => values.push(Some(match walk.lack((TOP, node), 0) {
+                Some(lack) => Err(lack),
+                None => Ok(walk.computed((TOP, node)).value(0)),
+            })),
+            Err(_) => break,
+        }
+    }
+    values.resize(nodes.len(), None);
+    let values = values.into_iter().zip(nodes);
+    let values = values.map(|(value, &node)| match value {
+        Some(value) => Ok(value),
+        // What stops the engine there may be only that all of them together are too much for a tick.
+        None => alone(tree, scoped, typed, node, post),
+    });
+    Ok(values.collect())
+}
+
+impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
+    /// The walk over a tick in which nothing is computed yet.
+    fn new(
+        tree: &'t Tree<'a>,
+        scoped: &'t Scoped,
+        typed: &'t Typed,
+        cells: &'t mut Cells,
+        turn: &'t mut Turn<'r>,
+    ) -> Walk<'t, 'a, 'r> {
+        let lets_stand = match &turn.by {
+            By::Cpu(blocks) => blocks.stands,
+            By::Device(_) => true,
+        };
+        let is_guarded = match turn.owner {
+            Owner::Island(island) => !scoped.outside.islands[island].takes_everything(tree),
+            _ => true,
+        };
+        cells.known.resize(tree.nodes().len(), Known::Nothing);
+        let mut frames = std::mem::take(&mut cells.frames);
+        frames.begin(tree.nodes().len());
+        Walk {
+            tree,
+            scoped,
+            typed,
+            cells,
+            turn,
+            frames,
+            places: 0,
+            parts: 0,
+            is_guarded,
+            written: Vec::new(),
+            strays: BTreeSet::new(),
+            begun: Vec::new(),
+            read_back: Vec::new(),
+            stateless: 0,
+            runs: BTreeMap::new(),
+            taken: BTreeMap::new(),
+            shares: BTreeMap::new(),
+            entering: BTreeMap::new(),
+            since: BTreeMap::new(),
+            lengths: BTreeMap::new(),
+            applied: BTreeMap::new(),
+            outlived: BTreeMap::new(),
+            loops: BTreeMap::new(),
+            generated: BTreeMap::new(),
+            lasting: BTreeMap::new(),
+            drawn: BTreeMap::new(),
+            read: BTreeMap::new(),
+            acts: Vec::new(),
+            unsent: Vec::new(),
+            sent: 0,
+            steps: 0,
+            elements: 0,
+            on_the_device: 0,
+            in_blocks: blocks::MOST_STEPS,
+            of_elements: blocks::MOST_STEPS,
+            to_look_at: Cell::new(usize::MAX),
+            without_a_kernel: BTreeMap::new(),
+            texels: Cell::new(0),
+            aggregates: RefCell::default(),
+            strangers: RefCell::default(),
+            makers: RefCell::default(),
+            lost: BTreeMap::new(),
+            lacks_any: false,
+            reaches_the_limit: false,
+            failed: None,
+            left_open: Vec::new(),
+            lets_stand,
+            opens: Opens::default(),
+            looks: 0,
+            numbers: Vec::new(),
+        }
+    }
+}
+
 impl<'t> Walk<'t, '_, '_> {
     /// Computes these expressions of the top level, in their order, and all they need.
     fn walk(&mut self, roots: &[usize]) -> Result<(), &'static str> {
-        // What is still to compute, the next on top; each needs what is put above it.
-        let roots = Task::each(TOP, roots.iter().rev().copied(), &[true].into());
+        self.compute_these(Task::each(TOP, roots.iter().rev().copied(), &[true].into()))
+    }
+
+    /// Computes what is still to compute, the next on top; each needs what is put above it.
+    fn compute_these(&mut self, first: Vec<Task>) -> Result<(), &'static str> {
         let mut todo: Vec<Todo> = Vec::new();
-        todo.extend(roots.into_iter().map(|task| Todo::new(task, 0, 0)));
+        let first = first.into_iter().enumerate();
+        todo.extend(first.map(|(own, task)| Todo::new(task, 0, own)));
         let mut needs = Vec::new();
         while let Some(next) = todo.last_mut() {
             let (at, by, mut part_of) = (next.task.at, next.by, next.part_of);
@@ -501,7 +558,8 @@ impl<'t> Walk<'t, '_, '_> {
             if !active.contains(&true) {
                 let task = Rc::clone(&next.task.active);
                 self.ends_without_a_value(at);
-                match self.reaches_the_limit && self.is_given_up(at, &task) {
+                let is_needed = by + 1 < todo.len();
+                match is_needed && self.reaches_the_limit && self.is_given_up(at, &task) {
                     // What needs it may need nothing else.
                     true => {
                         todo.truncate(by + 1);

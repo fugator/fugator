@@ -35,6 +35,7 @@ mod column;
 pub mod command;
 mod compute;
 mod content;
+mod desk;
 mod device;
 mod disk;
 pub mod dmx;
@@ -60,6 +61,7 @@ mod late;
 pub mod leaf;
 pub mod lettering;
 mod level;
+pub mod lexed;
 mod library;
 mod light;
 pub mod lighting;
@@ -115,14 +117,15 @@ pub use identity::Id;
 pub use library::Head;
 pub use op::Op;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::iter;
-use std::ops::ControlFlow;
+use std::ops::{ControlFlow, Range};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use block::Versions;
+use check::TypeAt;
 use civil::Setting;
 use column::Names;
 use kernel::{Blocks, By};
@@ -520,6 +523,9 @@ pub struct Tick {
     pub lack: Option<Lack>,
     /// The effects of this tick, in their order.
     pub effects: Vec<Effect>,
+    /// Whether `Panic` is on in this tick: what an output for a picture shows is black, whatever the program gives it
+    /// (CUE-49, CUE-50).
+    pub is_dark: bool,
 }
 
 /// What the engine says to a program.
@@ -836,6 +842,50 @@ fn read_as_far(text: &str) -> Result<Result<read::Tree<'_>, Finding>, &'static s
         Err(read::Failure::Error { line }) => Ok(Err(unreadable(line))),
         Err(read::Failure::Lines) => Err(LINES),
     }
+}
+
+/// What the checker finds in a program of one version, without computing anything; none where the engine
+/// cannot say all of it.
+fn findings_of(program: &Program<'_>) -> Option<Vec<Finding>> {
+    let mut found = Vec::new();
+    let mut types = Vec::new();
+    findings_and_types(program, |findings| {
+        found = findings;
+        (Vec::new(), &mut types)
+    })?;
+    Some(found)
+}
+
+/// Gives what the checker finds in such a program, and then writes what it knows of the expressions that stand at these
+/// bytes of the text, a hole or any other; none where the engine cannot say all of it.
+fn findings_and_types<'o>(
+    program: &Program<'_>,
+    wants: impl FnOnce(Vec<Finding>) -> (Vec<Range<usize>>, &'o mut Vec<Option<TypeAt>>),
+) -> Option<()> {
+    let Program { text, size } = *program;
+    let tree = match read_as_far(text).ok()? {
+        Ok(tree) => tree,
+        Err(finding) => {
+            wants(vec![finding]);
+            return Some(());
+        }
+    };
+    let pairs = apart::Names::of(&tree);
+    let tree = tree.with_pairs_apart(&pairs);
+    let written = module::read(text, &tree, None).ok()?;
+    let version = version(Given::new(Program { text, size }), &tree, &written, None).ok()?;
+    let (at, types) = wants(version.checked.findings);
+    if !at.is_empty() {
+        let (tree, scoped) = (&version.tree, &version.scoped);
+        // Of what a rewrite writes out the first node holds the others that stand at the same bytes.
+        let nodes = tree.nodes().iter().enumerate().rev();
+        let nodes = nodes.map(|(node, of)| (of.range(), node));
+        let nodes: HashMap<Range<usize>, usize> = nodes.collect();
+        let known: Vec<usize> = at.iter().filter_map(|of| nodes.get(of).copied()).collect();
+        let mut known = check::types_at(tree, scoped, &known).into_iter();
+        types.extend(at.iter().map(|of| nodes.get(of).and_then(|_| known.next())));
+    }
+    Some(())
 }
 
 /// The tree of a program with its rewrites written out, what its names mean and what is found in it, or the reason to

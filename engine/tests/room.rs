@@ -31,8 +31,10 @@ const LONG: usize = 60 * 20;
 /// A room with a camera and with instruments for MIDI.
 #[derive(Clone, Debug, Default)]
 struct Room {
-    /// What was played and not heard yet.
+    /// What was played.
     played: Arc<Mutex<Vec<Midi>>>,
+    /// How much of it whoever listens here has heard.
+    heard: usize,
     /// The newest picture that the camera saw and that nobody took yet.
     seen: Arc<Mutex<Option<Arc<Placed>>>>,
     /// The names that were asked for.
@@ -60,7 +62,10 @@ impl Room {
         self.asked.lock().unwrap().push(device.map(str::to_string));
         match self.is_empty.load(Ordering::Relaxed) {
             true => Err("nothing is there".to_string()),
-            false => Ok(Box::new(self.clone())),
+            false => Ok(Box::new(Room {
+                heard: self.played.lock().unwrap().len(),
+                ..self.clone()
+            })),
         }
     }
 
@@ -110,6 +115,7 @@ impl Room {
                         };
                         change.send(version).unwrap();
                     }
+                    Next::Hears(line) => send.send(Ok(line.to_string())).unwrap(),
                     Next::Ends => _ = send.send(Ok(END.to_string())),
                 }
             }
@@ -132,6 +138,8 @@ impl Room {
 enum Next {
     Plays,
     Swaps(String),
+    /// This line comes in.
+    Hears(&'static str),
     Ends,
 }
 
@@ -186,7 +194,9 @@ impl Instruments for Room {
     }
 
     fn hears(&mut self) -> Vec<Midi> {
-        std::mem::take(&mut self.played.lock().unwrap())
+        let new = self.played.lock().unwrap()[self.heard..].to_vec();
+        self.heard += new.len();
+        new
     }
 
     fn problem(&mut self) -> Option<String> {
