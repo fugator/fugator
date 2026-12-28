@@ -302,23 +302,24 @@ fn no_limit_stops_what_the_cpu_draws_for_a_device() {
 }
 
 /// LETTER-38: what a text covers the CPU goes through for a device, too: signs that lie over each other, and what lies between
-/// signs that are far apart. Where that is too much, no device draws the text, and the CPU stops as without one.
+/// signs that are far apart. Where that is too much, no device draws the text; the CPU does, or stops as without one.
 #[test]
-fn too_many_signs_stop_with_a_device_too() {
+fn too_much_of_a_text_the_cpu_draws_with_a_device_too() {
     let over_each_other = format!("(text \"{}\" :size 2.0 :line 0.0)", "a\\n".repeat(60000));
-    let far_apart = format!(
-        "(let [far (layout \"a{}a\" :size 0.1)] (draw-text (range 50000) :text far))",
-        " ".repeat(33)
-    );
-    for text in [over_each_other, far_apart] {
+    // Between the two signs of each text lies nearly the whole picture, but no row of texels has both.
+    let far_apart =
+        "(let [far (layout \"a\\na\" :size 0.01 :line 260.0) tilted (pose :rot (turn (vec3 0.0 0.0 1.0) 0.785))]
+          (draw-text (range 5000) :text far :pose tilted))"
+            .to_string();
+    for (text, stops) in [(over_each_other, true), (far_apart, false)] {
         let program = Program {
             text: &text,
             size: Size::Of(1920, 1080),
         };
         let mut device = Draws::default();
         let with = run_on(&program, &Recording::ticks(1), &mut device);
-        assert!(matches!(with, Outcome::Stop { .. }), "it draws");
-        assert_eq!(run(&program, &Recording::ticks(1)), with);
+        assert_eq!(matches!(with, Outcome::Stop { .. }), stops);
+        assert!(run(&program, &Recording::ticks(1)) == with, "another one");
         let [asked] = &device.asked[..] else {
             panic!("{:?}", device.asked);
         };
