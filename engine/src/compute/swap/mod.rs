@@ -81,7 +81,7 @@ use code::{Code, Codes};
 use content::OTHER_LANES;
 pub(crate) use fleeting::Firm;
 use fleeting::{Flow, Light, Lying, Of};
-use forms::{Found, Kind, Told, Version, VersionOf};
+use forms::{Found, Kind, Tables, Told, Version, VersionOf};
 use guide::{Guides, Reads, WHOLE, What as Asked, Where};
 use handed::Handed;
 pub(crate) use hints::{Hints, said};
@@ -89,7 +89,6 @@ use kept::Kept;
 use pools::{Cell, NO_CALL, Refit, Refitted, Ways};
 use readbacks::Waiting;
 use sizes::Resized;
-use slower::Slower;
 use steps::{Both, Since};
 use structure::Origins;
 
@@ -443,20 +442,13 @@ impl<'t> SideOf<'_, 't> {
 
 impl<'v, 't> VersionOf<'v, 't> {
     /// A version with its code, which is as it is written.
-    fn new(side: SideOf<'v, 't>, code: Arc<Code>, reading: Reading) -> Self {
-        let all = side.scoped.sequences.all.iter().flat_map(|of| &of.steps);
-        let held = all.flat_map(|&(step, _)| side.scoped.sequences.names(step));
-        let held = held.map(|&(leaf, _)| leaf).collect();
+    fn new(side: SideOf<'v, 't>, code: Arc<Code>, tables: Arc<Tables>) -> Self {
+        let names = Arc::clone(&tables.names);
         let told = Told {
             side,
-            forms: bindings_of_forms(side),
-            cells: forms::cells(side, &held),
-            held,
-            steps: side.steps(),
-            stateful: reaching(side.scoped, |role| has_a_cell(role, reading.of_holes)),
-            run: Slower::of(side),
+            tables,
             handed: Handed::of(side.scoped),
-            origins: Origins::of(side),
+            origins: Origins { side, names },
             sure: OnceCell::new(),
         };
         VersionOf {
@@ -747,7 +739,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         looks: bool,
         texts: &'c mut Texts<'t>,
     ) -> Result<Self, &'static str> {
-        let versions = Rc::new(texts.versions(sides, reading));
+        let versions = Rc::new(texts.versions(sides));
         let plain = Reads {
             versions: Rc::clone(&versions),
             apart: Rc::default(),

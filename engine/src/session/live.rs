@@ -393,6 +393,8 @@ fn plays<'s, 'v: 's, 'l: 's>(
     }
     let mut version = Arc::new(version);
     let mut waiting: Option<Waiting<'v>> = None;
+    // The version before, once another one has taken its place: to give back what it takes up is no work for a tick.
+    let mut gone = None;
     // The show time goes on where it stood, and the host counts from the begin of the run.
     let begins = session.now();
     let (from, first) = (Clock::SHOW.first_from(begins), session.ticks_of_main());
@@ -498,7 +500,9 @@ fn plays<'s, 'v: 's, 'l: 's>(
                     host.opens(&new.version.peripherals());
                     tells_of_stored(found, host);
                     tell(host, &come, judged);
-                    (session, version, given) = (after, Arc::new(new.version), Some(computed));
+                    (session, given) = (after, Some(computed));
+                    let before = std::mem::replace(&mut version, Arc::new(new.version));
+                    gone = Some((before, new.ahead));
                     leaves.is_of(version.text);
                 }
                 Ok(None) => host.changed(Change::Loses, &new.findings),
@@ -549,8 +553,10 @@ fn plays<'s, 'v: 's, 'l: 's>(
             && !loads.is_busy()
             && let Some(new) = host.changes()
         {
-            let before = Arc::clone(&version);
+            let (before, gone) = (Arc::clone(&version), gone.take());
             loads.begins(move |loads| {
+                // It ends with this closure.
+                let _ = &gone;
                 let (next, findings) = loads(new.text.clone(), Some(&before))?;
                 Ok(Waiting {
                     sources: next.sources(Some(&before)),

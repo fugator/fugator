@@ -19,7 +19,7 @@ use super::code::{Code, Codes};
 use super::handed::Handed;
 use super::slower::Slower;
 use super::structure::{self, Origins, Sure};
-use super::{NEW, OLD, Side, SideOf};
+use super::{NEW, OLD, Reading, Side, SideOf, bindings_of_forms, has_a_cell, reaching};
 use crate::part::FAULT;
 use crate::read::{is_of_a_hold, is_of_a_try};
 use crate::scope::{Role, Target};
@@ -70,7 +70,7 @@ enum Bound<'v> {
 /// Which names of a version have a cell: a `prev` reads it, or a `readback`, which looks back like one, or a
 /// sequence holds it (STEP-22). Any other is computed anew in each tick, and so it is nothing to take over
 /// (SWAP-12).
-pub(super) fn cells(side: Side<'_>, held: &HashSet<usize>) -> HashSet<usize> {
+fn cells(side: Side<'_>, held: &HashSet<usize>) -> HashSet<usize> {
     let bindings = side.scoped.bindings.iter().enumerate();
     bindings
         .filter(|(_, of)| of.looked || held.contains(&of.name))
@@ -101,6 +101,25 @@ impl<'v, 't> Deref for VersionOf<'v, 't> {
 /// What is gathered of a version once.
 pub(super) struct Told<'v, 't> {
     pub(super) side: SideOf<'v, 't>,
+    pub(super) tables: Arc<Tables>,
+    /// Where its functions go.
+    pub(super) handed: Handed,
+    /// Where its names get their values.
+    pub(super) origins: Origins<'v>,
+    /// Of each node, whether a literal there is of structure; only where it matters.
+    pub(super) sure: OnceCell<Vec<Sure>>,
+}
+
+impl Deref for Told<'_, '_> {
+    type Target = Tables;
+
+    fn deref(&self) -> &Tables {
+        &self.tables
+    }
+}
+
+/// What of that lasts for all islands.
+pub(super) struct Tables {
     /// The bindings of each form.
     pub(super) forms: HashMap<usize, Vec<usize>>,
     /// Which bindings have a cell.
@@ -114,12 +133,26 @@ pub(super) struct Told<'v, 't> {
     pub(super) stateful: Vec<bool>,
     /// What its `every-when` run.
     pub(super) run: Slower,
-    /// Where its functions go.
-    pub(super) handed: Handed,
-    /// Where its names get their values.
-    pub(super) origins: Origins<'v>,
-    /// Of each node, whether a literal there is of structure; only where it matters.
-    pub(super) sure: OnceCell<Vec<Sure>>,
+    /// From where to where its names go.
+    pub(super) names: Arc<structure::Names>,
+}
+
+impl Tables {
+    /// Those of a version that is read in this way.
+    pub(super) fn of(side: Side<'_>, reading: Reading) -> Tables {
+        let all = side.scoped.sequences.all.iter().flat_map(|of| &of.steps);
+        let held = all.flat_map(|&(step, _)| side.scoped.sequences.names(step));
+        let held = held.map(|&(leaf, _)| leaf).collect();
+        Tables {
+            forms: bindings_of_forms(side),
+            cells: cells(side, &held),
+            held,
+            steps: side.steps(),
+            stateful: reaching(side.scoped, |role| has_a_cell(role, reading.of_holes)),
+            run: Slower::of(side),
+            names: Arc::new(structure::Names::of(side)),
+        }
+    }
 }
 
 impl<'t> VersionOf<'_, 't> {
@@ -631,15 +664,19 @@ impl<'v> Found<'v> {
         })
     }
 
-    /// The calls and the `for-each` with state of the old version, each with the one of the new version that takes over its
-    /// instance.
-    pub(super) fn stateful_calls(
+    /// The calls and the `for-each` of the old version whose instances can hold something, also a bit where these operators
+    /// have a branch, each with the one of the new version that takes that over.
+    pub(super) fn calls_with_state(
         &self,
-        versions: [&VersionOf<'_, 'v>; 2],
+        old: &VersionOf<'_, 'v>,
+        bits: &[bool],
     ) -> impl Iterator<Item = [usize; 2]> {
         let calls = self.calls.iter().flatten();
         let calls = calls.map(|(&call, &other)| [call, other]);
-        calls.filter(move |&[call, _]| versions[OLD].operator(call).is_some_and(|(has, _)| has))
+        calls.filter(|&[call, _]| match old.side.scoped.roles[call] {
+            Role::Call { defop, .. } => old.stateful[defop] || bits[defop],
+            _ => true,
+        })
     }
 
     /// The `for-each` or the call of the new version that takes over the instance of this one.

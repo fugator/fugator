@@ -6,10 +6,10 @@ use std::sync::Arc;
 
 use super::body::{Body, Branches, Led};
 use super::code::{Code, Codes};
-use super::forms::{Found, VersionOf};
+use super::forms::{Found, Tables, VersionOf};
 use super::hints::said;
 use super::steps::Both;
-use super::{NEW, OLD, Reading, Roots, SideOf, Whose, code_of};
+use super::{NEW, OLD, Reading, Roots, SideOf, Whose, code_of, has_a_bit, reaching};
 use crate::scope::Role;
 
 /// It, for each way to read the two versions.
@@ -22,8 +22,8 @@ pub(crate) struct Ahead<'t> {
 pub(super) struct Texts<'t> {
     pub(super) codes: Codes,
     pub(super) branches: Branches,
-    /// The code of each version as it is written.
-    pub(super) code: [Arc<Code>; 2],
+    /// The code of each version as it is written, and what is gathered of it.
+    written: [(Arc<Code>, Arc<Tables>); 2],
     /// What is found again in two bodies, where no hint names anything.
     pub(super) found: HashMap<Bodies, Arc<Found<'t>>>,
 }
@@ -59,7 +59,7 @@ impl<'t> Ahead<'t> {
             if is_led {
                 continue;
             }
-            let versions = texts.versions(sides, reading);
+            let versions = texts.versions(sides);
             for &roots in islands {
                 texts.find(versions.each_ref(), roots, reading);
             }
@@ -73,12 +73,15 @@ impl<'t> Ahead<'t> {
         let known = known.unwrap_or_else(|| {
             let mut codes = Codes::default();
             let nothing = HashMap::new();
-            let code = sides
-                .map(|side| Arc::new(code_of(side, &mut codes, &side.steps(), reading, &nothing)));
+            let written = sides.map(|side| {
+                let tables = Tables::of(side, reading);
+                let code = code_of(side, &mut codes, &tables.steps, reading, &nothing);
+                (Arc::new(code), Arc::new(tables))
+            });
             let texts = Texts {
                 codes,
                 branches: Branches::default(),
-                code,
+                written,
                 found: HashMap::new(),
             };
             self.read.push((reading, texts));
@@ -90,17 +93,17 @@ impl<'t> Ahead<'t> {
 
 impl<'t> Texts<'t> {
     /// The two versions as they are written.
-    pub(super) fn versions<'v, 'u>(
-        &self,
-        sides: [SideOf<'v, 'u>; 2],
-        reading: Reading,
-    ) -> [VersionOf<'v, 'u>; 2] {
-        [OLD, NEW].map(|k| VersionOf::new(sides[k], Arc::clone(&self.code[k]), reading))
+    pub(super) fn versions<'v, 'u>(&self, sides: [SideOf<'v, 'u>; 2]) -> [VersionOf<'v, 'u>; 2] {
+        [OLD, NEW].map(|k| {
+            let (code, tables) = &self.written[k];
+            VersionOf::new(sides[k], Arc::clone(code), Arc::clone(tables))
+        })
     }
 
     /// Finds again what lies in these two islands and in all that they call with state.
     fn find(&mut self, versions: [&VersionOf<'_, 't>; 2], roots: [Roots<'_>; 2], reading: Reading) {
         let mut bodies: [HashMap<Whose, Arc<Body<'t>>>; 2] = Default::default();
+        let bits = reaching(versions[OLD].side.scoped, has_a_bit);
         let mut todo = vec![[Whose::Island; 2]];
         while let Some(codes) = todo.pop() {
             let of = Bodies::of(codes, roots);
@@ -123,21 +126,23 @@ impl<'t> Texts<'t> {
                 reading.by_module,
                 matches!(codes[OLD], Whose::Sequence(_)),
             );
-            behind(&found, versions, codes[OLD], &mut todo);
+            behind(&found, versions, &bits, codes[OLD], &mut todo);
             self.found.insert(of, Arc::new(found));
         }
     }
 }
 
-/// The bodies that a swap looks at behind these.
+/// The bodies that a swap looks at behind these; a branch or a `for-each` stands in the operators of the old version with
+/// `bits`.
 fn behind<'t>(
     found: &Found<'t>,
     versions: [&VersionOf<'_, 't>; 2],
+    bits: &[bool],
     of: Whose,
     todo: &mut Vec<[Whose; 2]>,
 ) {
     let scoped = versions.map(|version| version.side.scoped);
-    let calls = found.stateful_calls(versions);
+    let calls = found.calls_with_state(versions[OLD], bits);
     todo.extend(calls.filter_map(|calls| Whose::called(scoped, calls)));
     if matches!(of, Whose::Sequence(_)) {
         return;
