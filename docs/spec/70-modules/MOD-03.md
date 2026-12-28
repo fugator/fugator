@@ -5,7 +5,7 @@ title: "E-NAME-02 nur in einem Modul"
 status: decided
 decisions:
   - "[[ADR-0073]]"
-implementation: "`in_program` in [[70-modules]]: Zwei Definitionen in zwei Modulen tragen verschiedene Namen, also sind es für [[DEFOP-11]], [[REC-14]] und [[IFACE-13]] zwei Namen"
+implementation: "`in_program` in [[70-modules]]: Zwei Definitionen in zwei Modulen tragen verschiedene Nummern, also sind es für [[DEFOP-11]], [[REC-14]] und [[IFACE-13]] zwei Namen"
 ---
 # MOD-03 E-NAME-02 nur in einem Modul
 

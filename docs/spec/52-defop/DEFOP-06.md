@@ -34,6 +34,17 @@ Seinen Namen vergibt ein solcher `defop` trotzdem ([[FIND-11]]), und ein Aufruf 
   (mal-a 21))
 ```
 
+Auch in einem Programm aus zwei Modulen ist es nur dieser:
+
+```fuga finding=E-FORM-04@3
+(use a)
+(let [b 2]
+  (defop mal-b [] -> Int b)
+  (mal-b))
+;; ---
+(module a)
+```
+
 Als Argument, als Ausdruck eines Namens und im Körper eines anderen `defop`:
 
 ```fuga finding=E-FORM-04@1
