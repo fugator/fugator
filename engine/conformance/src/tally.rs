@@ -246,6 +246,7 @@ mod tests {
                 value: Some(Value::Float(x)),
                 lack: None,
                 effects: Vec::new(),
+                is_dark: false,
             }],
         };
         let all = [f32::NAN, f32::INFINITY, -f32::INFINITY, f32::MAX];

@@ -75,33 +75,38 @@ impl Walk<'_, '_, '_> {
             let cell = (place, lanes);
             let waits = self.waits_for_a_size(&cell, self.path_behind(target), active);
             let without_a_part = self.waits_for_a_part(&cell, self.path_behind(target), active);
-            let (place, lanes) = cell;
-            if let Some(how) = self.resize_of(at.1) {
-                needs.push(Task {
-                    at: (instance, how),
-                    active: waits.clone().into(),
-                });
-            }
+            let (place, lanes) = &cell;
             let held = |lane: usize| {
                 let there = lanes.as_ref().map_or(lane, |lanes| lanes[lane]);
-                let cell = self.cells.values.get(&place);
+                let cell = self.cells.values.get(place);
                 cell.is_some_and(|cell| cell.active[there] && !awaits(cell, there))
             };
-            let active = active.iter().enumerate();
+            let lanes = active.iter().enumerate();
             let without_a_part = |lane: usize| without_a_part.as_ref().is_some_and(|of| of[lane]);
             let needs_it = |lane: usize| !held(lane) || waits[lane] || without_a_part(lane);
-            let active = active.map(|(lane, &on)| on && needs_it(lane));
-            let active = active.collect();
+            let begins = lanes.map(|(lane, &on)| on && needs_it(lane));
             needs.push(Task {
                 at: (instance, start),
-                active,
+                active: begins.collect(),
             });
+            // What stands behind `:resize` where a raster is converted, which the size of the start value says, and in every
+            // tick where a cell or an effect stands in it (INCR-01).
+            if let Some(how) = self.resize_of(at.1) {
+                let lanes = active.iter().enumerate();
+                let asks = lanes.map(|(lane, &on)| {
+                    on && (self.scoped.eager[how] || waits[lane] && self.asks_how(at, lane))
+                });
+                needs.push(Task {
+                    at: (instance, how),
+                    active: asks.collect(),
+                });
+            }
         }
         needs
     }
 
     /// The field path behind which a `prev` over this reads its cell.
-    fn path_behind(&self, target: Target) -> &str {
+    pub(super) fn path_behind(&self, target: Target) -> &str {
         match target {
             Target::Name(used) => self.tree.fields(self.scoped.uses[used].node),
             Target::Expression(_) | Target::Unsaid(_) => "",
@@ -117,9 +122,18 @@ impl Walk<'_, '_, '_> {
         used: usize,
         active: &[bool],
     ) -> Result<Option<(Column, bool)>, &'static str> {
-        let Some(mut held) = self.cell(&self.cell_of_name(instance, used)) else {
-            return Ok(None);
-        };
+        let held = self.cell(&self.cell_of_name(instance, used));
+        held.map(|held| self.behind_a_path(held, used, active))
+            .transpose()
+    }
+
+    /// The same of a value that the cell of the name holds or has held.
+    pub(super) fn behind_a_path(
+        &self,
+        mut held: Column,
+        used: usize,
+        active: &[bool],
+    ) -> Result<(Column, bool), &'static str> {
         let path = self.tree.fields(self.scoped.uses[used].node);
         let (data, is_of_texels) = match civil_on(&held.data, path) {
             Some((time, names)) => {
@@ -133,7 +147,7 @@ impl Walk<'_, '_, '_> {
             },
         };
         held.data = data;
-        Ok(Some((held, is_of_texels)))
+        Ok((held, is_of_texels))
     }
 
     /// The cell itself, where that is the value of a `prev` on the name in just these lanes.
@@ -147,6 +161,13 @@ impl Walk<'_, '_, '_> {
         let ((owner, place), None) = self.cell_of_name(instance, used) else {
             return None;
         };
+        // What stands behind its `:resize` runs in every tick.
+        if self
+            .resize_of(node)
+            .is_some_and(|how| self.scoped.eager[how])
+        {
+            return None;
+        }
         let cell = self.cells.values.get(&(owner, place))?;
         let is_one = self.tree.fields(name.node).is_empty() && cell.active == *active;
         // The places of a pool may wait for their start value, a raster for its size.
@@ -191,13 +212,8 @@ impl Walk<'_, '_, '_> {
             Target::Expression(_) | Target::Unsaid(_) => (at, None),
         });
         let resized = resized.filter(|(place, _)| self.cells.resized.contains(place));
-        let start = self.column((instance, begin));
-        if resized.is_some() {
-            // The start value counts, too, where that is what it reads.
-            let read = cell.as_ref().or(start);
-            self.cells.lists_read |= read.is_some_and(|read| matches!(read.data, Data::List(_)));
-        }
         let Some(mut cell) = cell else {
+            self.begins(at, target, begin, active.iter().copied());
             let start = self.column((instance, begin)).expect("computed before");
             return Ok(self.as_the_guard_has_it(start));
         };
@@ -222,15 +238,16 @@ impl Walk<'_, '_, '_> {
             let begun = Data::Pool(begun(pools, first, &new));
             cell.data = Data::select(&new, &begun, &cell.data);
         }
-        let begins = active.iter().zip(cell.active.iter());
-        let begins = begins.fold(false, |any, (&on, &there)| any | (on && !there));
-        let begun = start.filter(|_| begins);
+        let begins = active.iter().zip(&*cell.active);
+        let begins: Vec<bool> = begins.map(|(&on, &there)| on && !there).collect();
+        let begun = start.filter(|_| begins.contains(&true));
         let begun = begun.map(|start| self.as_the_guard_has_it(start));
         let mut read = Column::select(&cell.active, Some(&cell), begun.as_ref().or(start), active);
         let is_partly = !self.cells.partly.is_empty() && has_never(&read.data, active);
         if let Some(start) = start.filter(|_| is_partly) {
             read.data = settled(self.filled_in(&read.data, start)?);
         }
+        self.begins(at, target, begin, begins.into_iter());
         Ok(read)
     }
 

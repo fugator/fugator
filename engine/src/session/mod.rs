@@ -178,7 +178,7 @@ pub(crate) fn run(
     let mut version = &versions[0];
     let mut session = Session::begin(version, 0, 0, !stages.is_empty())?;
     let show = &mut session.show;
-    show.follow(script, &version.scoped, &version.checked)?;
+    show.follow(script, version)?;
     let mut stages = stages.iter().peekable();
     let mut given = Given::default();
     let mut wanted = 0;
@@ -318,14 +318,33 @@ impl Session {
             ..
         } = self;
         if show.begins() == now {
-            show.turn(post, &version.scoped, &version.checked)?;
+            let told = show.turn(post, version)?;
+            let heard = sounds.go_on_in_silence(show.is_dark(), now);
+            if let Some(out) = &mut given.out {
+                let told = told.into_iter().map(|(sink, message)| Told {
+                    sink,
+                    island: "show".to_string(),
+                    leaves: now,
+                    wall_clock: post.clock.as_ref().and_then(|clock| clock.tells(now)),
+                    message,
+                });
+                out.told.extend(told);
+                out.heard.extend(heard);
+                // The notes that a cue has begun go on as long as `show` computes (FALLBACK-13).
+                if version.scoped.outside.has_instruments() {
+                    out.ticked.push(Ticked {
+                        island: "show".to_string(),
+                        lacks: Vec::new(),
+                    });
+                }
+            }
         }
         let mut is_of_main = false;
         for island in running {
             while island.begins() == now {
                 let out = given.out.as_mut().map(|out| (&mut *sounds, out));
                 let out = (&mut *post, &mut *lights, out);
-                let tick = turn(version, *number, island, out, by.again())?;
+                let tick = turn(version, *number, island, out, by.again(), show.is_dark())?;
                 if island.owner == Owner::Main {
                     given.ticks.push(tick);
                     is_of_main = true;
@@ -377,6 +396,7 @@ fn turn(
     island: &mut Running,
     (post, lights, mut out): (&mut Post, &mut Lights, Option<(&mut Sounds, &mut Out)>),
     by: By<'_>,
+    is_dark: bool,
 ) -> Result<Tick, &'static str> {
     let Version {
         tree,
@@ -465,5 +485,6 @@ fn turn(
         value,
         lack,
         effects,
+        is_dark,
     })
 }

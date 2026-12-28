@@ -1,7 +1,7 @@
 //! The devices for MIDI of a program that plays (`86-devices`): what comes from the instruments of a `MidiIn` (DEVICE-23
-//! to DEVICE-26), and what goes to a `MidiOut` (DEVICE-92, DEVICE-93, DEVICE-99, MIDI-01). A note that began there ends
-//! at the latest when an island that sends to it has not computed for a second or has lacked a value for it so long
-//! (FALLBACK-13), and when the device closes.
+//! to DEVICE-26) and from the controls that a `Bind` names (`99-cues`, CUE-39), and what goes to a `MidiOut` (DEVICE-92,
+//! DEVICE-93, DEVICE-99, MIDI-01). A note that began there ends at the latest when an island that sends to it has not
+//! computed for a second or has lacked a value for it so long (FALLBACK-13), and when the device closes.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -28,6 +28,8 @@ const MOST: u8 = 127;
 
 /// Each `MidiIn` of the program that plays.
 pub(crate) type Keys = Devices<Played>;
+/// What the controls of each `Bindings` stand on.
+pub(crate) type Desks = Devices<Turned>;
 /// Each `MidiOut`.
 pub(crate) type Synths = Devices<Voices>;
 
@@ -73,10 +75,12 @@ impl Beside for Played {
     }
 
     /// What was played last, and the end of each note: one that is held on two instruments began twice (DEVICE-42).
-    fn ends(&mut self) -> Vec<String> {
+    fn ends(&mut self, name: &str) -> Vec<Incoming> {
         let mut says = self.hears();
         says.extend(self.lets_go(|_| true));
-        says
+        let says = says.into_iter();
+        says.map(|says| Incoming::Says(name.to_string(), says))
+            .collect()
     }
 }
 
@@ -122,7 +126,7 @@ impl Played {
             }
             CONTROL => Some(format!(
                 "controls (ControlChange :number {number} :value {})",
-                part(value)
+                written(&Value::Float(part(value)))
             )),
             _ => None,
         }
@@ -132,14 +136,17 @@ impl Played {
 /// The event of a note: it begins as strong as this, or it ends.
 fn delivered(note: u8, strength: Option<u8>) -> String {
     match strength {
-        Some(strength) => format!("notes (NoteOn {note} {})", part(strength)),
+        Some(strength) => {
+            let strength = written(&Value::Float(part(strength)));
+            format!("notes (NoteOn {note} {strength})")
+        }
         None => format!("notes (NoteOff {note})"),
     }
 }
 
-/// A number of MIDI as a part of the largest (DEVICE-25), as a program writes it.
-fn part(value: u8) -> String {
-    written(&Value::Float(f32::from(value) / f32::from(MOST)))
+/// A number of MIDI as a part of the largest (DEVICE-25).
+fn part(value: u8) -> f32 {
+    f32::from(value) / f32::from(MOST)
 }
 
 impl Keys {
@@ -149,6 +156,71 @@ impl Keys {
         for (name, played) in self.open() {
             let says = played.hears().into_iter();
             incoming.extend(says.map(|says| Incoming::Says(name.to_string(), says)));
+        }
+        (incoming, told)
+    }
+}
+
+/// Every instrument, as the controls of a `Bindings` may be on any one (CUE-39).
+pub(crate) struct Turned(Box<dyn Instruments>);
+
+impl Beside for Turned {
+    const KIND: &'static str = "Bindings";
+
+    fn missing(name: &str) -> String {
+        format!(
+            "this program opens no device for MIDI: the line `{name} (midi-cc n) v` says that control n stands at v, \
+             between 0 and 1"
+        )
+    }
+
+    fn opens(media: &dyn Media, _: &Peripheral) -> Result<Self, String> {
+        Ok(Turned(media.is_played_on(None)?))
+    }
+
+    fn says(&self) -> String {
+        self.0.says()
+    }
+
+    fn problem(&mut self) -> Option<String> {
+        self.0.problem()
+    }
+
+    /// What its controls said last.
+    fn ends(&mut self, name: &str) -> Vec<Incoming> {
+        self.turns(name)
+    }
+
+    /// Its keys are there also where no instrument is.
+    fn is_called(name: &str) -> String {
+        format!("{name} (midi-cc)")
+    }
+}
+
+impl Turned {
+    /// The controls that have turned, on any channel.
+    fn turns(&mut self, name: &str) -> Vec<Incoming> {
+        let turned = self.0.hears().into_iter().filter_map(|midi| match midi {
+            Midi::Message {
+                bytes: [kind, number, value],
+                ..
+            } if kind & 0xF0 == CONTROL && number <= MOST && value <= MOST => {
+                Some(Incoming::Turns(name.to_string(), number, part(value)))
+            }
+            _ => None,
+        });
+        turned.collect()
+    }
+}
+
+impl Desks {
+    /// What has happened to them since the last tick of `show`, and the controls that have turned. That no instrument is
+    /// there is nothing that the program hears: a `Bindings` is no device.
+    pub(crate) fn comes_in(&mut self) -> (Vec<Incoming>, Vec<Told>) {
+        let (mut incoming, told) = self.turns();
+        incoming.retain(|of| matches!(of, Incoming::Turns(..)));
+        for (name, turned) in self.open() {
+            incoming.extend(turned.turns(name));
         }
         (incoming, told)
     }

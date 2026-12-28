@@ -1,12 +1,13 @@
 //! A run that goes on in time: before each tick of the island `show` the host says what has come in, and
 //! between two it can bring another version of the program.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use super::left::{GoesOn, Left, NOT_TOGETHER, UNKEPT};
 use super::{Given, Out, Running, Session, Ticked, Told, Version};
+use crate::desk::Source;
 use crate::device::{self, Declaration, Ports, Shows};
 use crate::dmx::Levels;
 use crate::island::{Clock, SECOND};
@@ -19,7 +20,7 @@ use crate::play::{
     self, Change, Computed, Head, Held, Host, Incoming, Peripheral, Seen, Sent, Snapshot,
     Unreadable, lasts,
 };
-use crate::scope::{Declared, Parts, Role};
+use crate::scope::{Declared, Parts, Role, declared_name};
 use crate::source::Show;
 use crate::{Civil, Finding, Outcome, Stopped};
 
@@ -395,6 +396,7 @@ pub(crate) fn play<'v>(
                 Incoming::Message(name, _)
                 | Incoming::Words(name, _)
                 | Incoming::Says(name, _)
+                | Incoming::Turns(name, ..)
                 | Incoming::Picture(name, _)
                 | Incoming::Held(name, _) => is_opened_anew(name),
                 Incoming::Line(_) | Incoming::Clock(_) => false,
@@ -456,6 +458,17 @@ pub(crate) fn play<'v>(
         }
         if !ticks.is_empty() && host.looks() {
             host.sees(session.seen(&version));
+        }
+        if !ticks.is_empty() {
+            let mut moved = session.show.moved_by_itself(&version);
+            moved.iter_mut().for_each(|(_, value)| as_written(value));
+            if !moved.is_empty() {
+                host.moves(moved);
+            }
+            let dropped = session.show.dropped(&version);
+            if !dropped.is_empty() {
+                host.drops(dropped);
+            }
         }
         let mut ticks = ticks.into_iter();
         if ticks.try_for_each(|tick| host.gives(crate::as_written(tick))) == ControlFlow::Break(())
@@ -584,9 +597,36 @@ impl Version<'_> {
             .for_each(|island| host.forgets(island, why));
     }
 
-    /// The devices of the program, of two with one name the first.
+    /// The devices of the program, of two with one name the first, and each `Bindings` with a control of MIDI.
     fn peripherals(&self) -> Vec<Peripheral> {
-        self.devices().map(|(_, of)| self.peripheral(of)).collect()
+        let devices = self.devices().map(|(_, of)| self.peripheral(of));
+        let tops = self.tree.tops().iter();
+        let desks = tops.filter_map(|&top| {
+            let ("Bindings", name) = declared_name(&self.tree, top)? else {
+                return None;
+            };
+            let turns = |of: &Source| matches!(of, Source::Turns(_));
+            self.binds(name).any(turns).then(|| Peripheral {
+                name: name.to_string(),
+                kind: "Bindings",
+                options: BTreeMap::new(),
+                is_set_up: true,
+                fields: Vec::new(),
+                goes_by_the_clock: false,
+                has_a_wall_time: false,
+            })
+        });
+        devices.chain(desks).collect()
+    }
+
+    /// What the entries of the `Bindings` of this name listen to.
+    pub(crate) fn binds(&self, name: &str) -> impl Iterator<Item = &Source> {
+        let is_it = |&&top: &&usize| declared_name(&self.tree, top) == Some(("Bindings", name));
+        let entries = self.tree.tops().iter().find(is_it);
+        let entries = entries.map_or(&[][..], |&top| self.tree.children(top));
+        let binds = self.scoped.outside.sources.board.binds.iter();
+        let here = binds.filter(|bind| entries.contains(&bind.node));
+        here.map(|bind| &bind.source)
     }
 
     fn peripheral(&self, of: &Declaration) -> Peripheral {
