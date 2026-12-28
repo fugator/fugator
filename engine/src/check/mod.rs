@@ -118,7 +118,7 @@ pub(crate) use ways::{Counted, Ways};
 
 pub(crate) use draw::BLENDS;
 pub(crate) use each::DOMAINS;
-pub(crate) use listed::{TypeAt, types_at, unfinished};
+pub(crate) use listed::{TypeAt, numbers_of_names, types_at, unfinished};
 pub(crate) use result::{FromOutside, check, takes_from_main};
 pub(crate) use signs::own_calls;
 pub(crate) use sizes::shown_behind;
@@ -1244,6 +1244,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.report("E-AUFRUF-02", self.line(id)); // REC-16
                 ANY
             }
+            Role::BareOperator => self.bare_operator(id),
             Role::Miscalled { args, gives, .. } => {
                 self.miscalled(id, args);
                 self.of_a_miscalled(gives, args)

@@ -5,11 +5,13 @@
 //! list the checker looks at the program once more: there a hole takes the type that its place expects, as a `raise` does
 //! (FAIL-16), and nothing is left to the expression that is still to come.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::matching::MOST_LOOKED_AT;
 use super::types::{Name, Type, Types};
 use super::{Checker, Fault, LARGE_TYPES, Loops};
+use crate::bare::Numbers;
+use crate::hints::value_place;
 use crate::module::without_a_mark;
 use crate::part::FAULT;
 use crate::port::Owner;
@@ -156,7 +158,75 @@ pub(crate) fn types_at(tree: &Tree<'_>, scoped: &Scoped, nodes: &[usize]) -> Vec
     nodes.iter().map(at).collect()
 }
 
+/// With how many arguments the `fn` in the place of the bare name of each operator of the library calls it: with as many
+/// as its place wants, or the uses of the names that a `let` binds to it, and with the fewest that the operator may have
+/// where that is a number it does not take (LIB-63). A name whose uses want different numbers is not among them.
+pub(crate) fn numbers_of_names(tree: &Tree<'_>, scoped: &Scoped) -> HashMap<usize, usize> {
+    let has_several = scoped.bare.iter().any(|(_, of)| of.are_several);
+    let looked = has_several.then(|| {
+        let checker = Checker::new(tree, scoped, None, Types::new(), HashMap::new());
+        Checker {
+            listed: Some(Listed::default()),
+            ..checker
+        }
+        .rounds()
+    });
+    let wanted = |node: usize| {
+        let checker = looked.as_ref().expect("one of the operators takes several numbers");
+        checker.numbers_wanted(node)
+    };
+    let numbers = scoped.bare.iter().filter_map(|&(node, may_have)| {
+        if !may_have.are_several {
+            return Some((node, may_have.least));
+        }
+        let mut wanted = wanted(node).into_iter();
+        let first = wanted.next().filter(|&count| may_have.hold(count));
+        wanted.next().is_none().then_some((node, first.unwrap_or(may_have.least)))
+    });
+    numbers.collect()
+}
+
 impl Checker<'_, '_> {
+    /// The bare name of an operator of the library may be any function until its uses have met (LIB-63).
+    pub(super) fn bare_operator(&mut self, id: usize) -> Type {
+        let of = self.types.var(self.line(id));
+        let takes_several = |&(node, numbers): &(usize, Numbers)| node == id && numbers.are_several;
+        if let Some(listed) = &mut self.listed
+            && self.scoped.bare.iter().any(takes_several)
+        {
+            listed.holes.insert(id, of);
+            self.raised.push(of);
+        }
+        of
+    }
+
+    /// The numbers of parameters that the place of this name wants of a function there, and each use of a name that a
+    /// `let` binds to it.
+    fn numbers_wanted(&self, name: usize) -> BTreeSet<usize> {
+        let scoped = self.scoped;
+        let mut wanted = Vec::from_iter(self.of[name]);
+        let mut names = Vec::from_iter(self.bound_to(name));
+        let mut next = 0;
+        while let Some(&binding) = names.get(next) {
+            next += 1;
+            for used in scoped.uses.iter().filter(|used| used.binding == binding) {
+                let uses = self.wanted[binding].iter().flatten();
+                wanted.extend(uses.filter(|of| of.1 == used.node).map(|of| of.0));
+                let further = self.bound_to(used.node);
+                names.extend(further.filter(|of| !names.contains(of)));
+            }
+        }
+        let functions = wanted.into_iter().filter(|&of| self.types.is_function(of));
+        functions.map(|of| self.types.args(of).len() - 1).collect()
+    }
+
+    /// The name that a `let` binds to what this expression gives.
+    fn bound_to(&self, node: usize) -> Option<usize> {
+        let place = value_place(self.tree, self.scoped, node);
+        let of = self.bound.get(&place)?;
+        self.scoped.roles[self.scoped.bindings[*of].form()].is_let().then_some(*of)
+    }
+
     /// Notes the types that are still open where all that reads an expression has said what it takes. A number of which
     /// one does not know whether it is an `Int` or a `Float` is none of them.
     pub(super) fn note_what_is_open(&mut self) {
