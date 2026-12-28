@@ -1383,7 +1383,7 @@ impl<'v, 'c> Swap<'v, 'c> {
     /// in which it holds a value, where the swap changes the body, and those in which it has not run since
     /// an earlier swap that did, if the body is pure (EVERY-16 to EVERY-20).
     fn changed(
-        &self,
+        &mut self,
         pair: &Pair,
         at: [Key; 2],
         active: &[bool],
@@ -1392,9 +1392,10 @@ impl<'v, 'c> Swap<'v, 'c> {
         if self.looks || self.versions[NEW].acts(nodes[NEW], false) {
             return Ok(None);
         }
+        let levels = self.levels(pair.parts[1]);
         let around =
             [OLD, NEW].map(|side| self.ways[side].calls.seen_from_outside(pair.calls[side]));
-        let are_same = called::are_the_same(&self.versions, nodes, &around, &self.apart)?;
+        let are_same = called::are_the_same(&levels, nodes, &around)?;
         let changed = !are_same.ok_or(FAULT)?;
         let waiting = self.from.forced.get(&at[OLD]);
         let waits = |lane: usize| waiting.is_some_and(|of| of.get(lane) == Some(&true));
