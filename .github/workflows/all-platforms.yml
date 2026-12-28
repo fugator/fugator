@@ -9,7 +9,7 @@
 # the limit of 360, and on 2026-12-27 check alone met it, on both systems, almost all of it for the small programs. So
 # four runners per system work these out before check, as in spec.yml (ADR-0142), and check and the self-test run at the
 # same time. Every job may run up to 360 minutes and only reports a time past its budget: 90 minutes for a share of the
-# drivers and for a half of the self-test, 60 for check; check and the self-test in one job had 60 and 45 before
+# drivers and for a half of the self-test, 60 for check. In one job these were 60 for check and 45 for the self-test
 # (Johannes on a card, 2026-12-16).
 name: all-platforms
 
