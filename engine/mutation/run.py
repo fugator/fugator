@@ -32,7 +32,8 @@ from together import MEMORY, NOTICED, SLOWER, TIME, Stop, Together
 HERE = pathlib.Path(__file__).resolve().parent
 ENGINE = HERE.parent
 VERSION = 'cargo-mutants 27.1.0'      # another version builds other faults: the number of them would say nothing
-PROBE = {'src/tested.rs': 'CaughtMutant', 'src/untested.rs': 'MissedMutant'}      # what is said of probe/
+APART = 'src/apart.rs'                  # in probe/: what has a `const` or an iterator there must not get a switch
+PROBE = {'src/tested.rs': 'CaughtMutant', 'src/untested.rs': 'MissedMutant', APART: 'CaughtMutant'}
 COMPARISON = ('--features=conformance/answers', '--test=against_model')      # this test alone, without the others
 IN_CODE = re.compile(r'\bmutants\s*::')      # an attribute of cargo-mutants, such as mutants::skip
 LEAST = 60                            # seconds the tests of a stage may run in any case: --jobs faults run at once
@@ -85,6 +86,20 @@ def mutants(folder, out, chosen, everything, *args, **variables):
     return found
 
 
+def place_of(fault):
+    """Where a switch needs a form of its own, or cannot stand: outside every function, or for an iterator."""
+    if not fault['function']:
+        return 'in a const'
+    if fault['genre'] == 'FnValue' and 'impl ' in fault['function']['return_type']:
+        return 'with an impl'
+    return ''
+
+
+def kinds_of(fault):
+    """What the run must have seen at the probe before it turns this fault on."""
+    return {kind_of(fault), f'{fault["genre"]} {place_of(fault)}'.strip()}
+
+
 def kind_of(fault):
     """What a fault does, without its place: `replace + with -`; for a function only that it gives something else."""
     what = {'BinaryOperator': r'replace \S+ with \S+', 'UnaryOperator': r'delete \S+'}.get(fault['genre'])
@@ -95,8 +110,8 @@ def kind_of(fault):
 
 def probe(out, jobs):
     """The crate probe/ holds the same code twice. The run must notice every fault in the one file and none in the
-    other, alone and behind a switch, and with a switch each must do what it does alone. Gives the kinds of the faults
-    it has seen there."""
+    other, alone and behind a switch, and with a switch each must do what it does alone. A third file has what looks
+    as if it could have a switch and must not get one. Gives the kinds of the faults it has seen there."""
     crate = HERE / 'probe'
     every = faults_in(crate)
     alone = mutants(crate, out, every, every, '--baseline', 'skip', '--timeout', '20', '--jobs', str(jobs))
@@ -108,6 +123,10 @@ def probe(out, jobs):
     wrong, seen = [], set()
     for n, fault in together.faults.items():
         name = fault['name']
+        if fault['file'] == APART and place_of(fault):
+            if together.summary(n) != 'without a switch':
+                wrong.append(f'{name}: has a switch, which does less than the fault')
+            continue
         expected = {alone[name][1], together.summary(n)}
         if expected == {'Unviable', 'without a switch'}:
             continue                  # a lint: the run builds such a fault alone, and there it is refused
@@ -120,7 +139,7 @@ def probe(out, jobs):
         if expected == {'CaughtMutant'} and (None in says or says[0][0] != says[1][0]):
             wrong.append(f'{name}: with a switch it does something else than alone')
         if expected != {'Unviable'}:
-            seen.add(kind_of(fault))
+            seen |= kinds_of(fault)
     if wrong or not seen:
         raise Stop('\n'.join(['the faults in probe/ are not told apart:', *wrong]))
     return seen
@@ -202,7 +221,7 @@ def all_in_one(chosen, kinds, stages, out, jobs):
               file=sys.stderr, flush=True)
     together = Together(ENGINE, 'fugator', chosen.values(), out, jobs)
     tell('all in one engine')
-    unseen = {kind_of(together.faults[n]) for n in together.left()} - kinds
+    unseen = set().union(*(kinds_of(together.faults[n]) for n in together.left())) - kinds
     if unseen:
         raise Stop(f'probe/ has no fault of the kind {", ".join(sorted(unseen))}')
     # The comparison notices most and costs least, so it comes first; only what is left meets every program.

@@ -6,8 +6,8 @@ Would anything notice if the engine were wrong in one place? `run.py` builds sin
 [cargo-mutants](https://mutants.rs), in the version `run.py` names: a `+` becomes a `-`, a condition is turned
 around, a function gives a fixed value back. It is a tool like Cargo itself, not a crate of the engine.
 
-`.github/workflows/engine-mutation-nightly.yml` runs it every night on `main`, in eight parts, and keeps one issue of
-what is left, "engine mutation: n faults nobody notices on main at ...". No pull request waits for it.
+`.github/workflows/engine-mutation-nightly.yml` runs it every night on `main`, in sixteen parts, eight at a time, and
+keeps one issue of what is left, "engine mutation: n faults nobody notices on main at ...". No pull request waits for it.
 
 ## All faults in one engine
 
@@ -18,18 +18,27 @@ them all into one copy of the engine, each behind a switch that is off
 - `switch/` writes them: where the code says `a < b`, the copy asks whether fault 17 is on, which makes it `a <= b`,
   or fault 18, or none. The question is a function of a module that the copy gets, `switch/src/fault.rs`. Where a row
   of operators binds anew with the fault, such as `a || b || c` with `&&` for the second, the whole row stands there
-  once more as the fault makes it. Reading Rust takes two crates from outside, `syn` and `proc-macro2`; the engine
-  itself gets neither.
+  once more as the fault makes it. A `const` cannot ask: the copy gets a second `const` beside it for each fault, and
+  the places that use it ask, if no other file uses it. What a function gives back as an `impl Iterator` is wrapped,
+  so that the iterator of the code and the one of each fault have one type. Reading Rust takes two crates from
+  outside, `syn` and `proc-macro2`; the engine itself gets neither.
 - `hunt/` runs the programs of the comparison in the copy: each once without a fault, which also shows the faults it
   reaches, and then with each of these that nothing has noticed so far. It turns a fault on in one of its own
-  threads: in one that the engine starts there itself, as for a large raster, the fault stays off. In the tests it is
-  on in all of them.
+  threads: in one that the engine starts there itself, as for a large raster, the fault stays off. So a `const` that
+  is used on both sides has two values there. In the tests a fault is on in all threads.
 - `together.py` builds the copy, starts both, and runs the tests of the engine in the same way: each test only with
   the faults that it reaches.
 
-What has no such form is built alone, by cargo-mutants, as every fault was before: a fault in a `const` or in a
-function that gives back an `impl Trait`, what the compiler refuses only because of the switch, and what ended the
-process of the hunt. With `--alone` the run does that for every fault it is asked for, and should say the same.
+What has no such form is built alone, by cargo-mutants, as every fault was before: a fault in a `const fn` or in a
+`const` that other files use, in a function that gives back another `impl Trait`, what the compiler refuses only
+because of the switch, and what ended the process of the hunt. Of the 27672 faults of 2026-12-27 these are about 500:
+316 without a form and, in the run of that day, 202 that ended the hunt or were on beside one that did. They take a
+good part of the time.
+
+With `--alone` the run builds every fault alone. It should say the same, less what a switch does otherwise: where the
+compiler sees by itself that the code with a fault panics, such as at a division by a `const` that is zero now, it
+refuses only the fault alone; and behind a switch a fault stays off in the threads that the engine starts for the
+hunt, counts as noticed at a single program and has other limits of time.
 
 ## What counts as noticed
 
@@ -51,15 +60,16 @@ comparison on every program.
 
 The run must be able to say both. So it starts at the crate `probe/`, which has each kind of fault in one file where a
 test notices it and in another where none does. It must tell them apart with switches and without, and with a switch
-the functions there must give the very values that they give with the fault alone. A kind of fault that the engine has
-and `probe/` has not ends the run. The hunt brings four faults of its own (`probe` in `switch/src/fault.rs`): one does
-nothing and must stay unnoticed at every program, one changes what the comparison counts, one never ends, and one ends
-the process. In the copy with every fault all tests must pass while none is on, one by one, before the tests and after
-them, and the report of the comparison must be the one of the engine itself, at the beginning and at the end. For the
-faults built alone the comparison must fail at a changed report, and a copy of the engine without a fault, outside the
-repository like the copies with one, must build and pass before each stage and all stages once more at the end. If one
-of these fails, or no fault at all can be built, the run says so, prints no `Result: complete` and says nothing about
-the engine.
+the functions there must give the very values that they give with the fault alone. A third file has faults that look
+as if a switch could do them and must be left to be built alone. A kind of fault that the engine has and `probe/` has
+not ends the run. The hunt brings four faults of its own (`probe` in `switch/src/fault.rs`): one does nothing and must
+stay unnoticed at every program, one changes what the comparison counts, one never ends, and one ends the process. In
+the copy with every fault all tests must pass while none is on, one by one, before the tests and after them, and the
+report of the comparison must be the one of the engine itself, at the beginning and at the end. For the faults built
+alone the comparison must fail at a changed report, and a copy of the engine without a fault, outside the repository
+like the copies with one, must build and pass before each stage and all stages once more at the end. If one of these
+fails, or no fault at all can be built, the run says so, prints no `Result: complete` and says nothing about the
+engine.
 
 ## How to run it
 
