@@ -450,16 +450,15 @@ impl Trace<'_> {
 
     /// The number of the texel that is read in this lane, none for the neutral value.
     fn texel(&self, read: &Read, sides: &[u32], lane: usize) -> Option<usize> {
-        let index = |&((step, next), &side): &((usize, bool), &u32)| {
+        let index = |&(step, next): &(usize, bool)| {
             let index = match &self.column(step).data {
                 Data::Int(of) => i64::from(of[lane]),
-                Data::Float(of) => reading::index(of[lane], side),
+                Data::Float(of) => reading::index(of[lane]),
                 _ => unreachable!("an index is a number"),
             };
             index + i64::from(next)
         };
-        let at = read.at.iter().copied().zip(sides);
-        reading::texel(at.map(|at| index(&at)), sides, read.edge)
+        reading::texel(read.at.iter().map(index), sides, read.edge)
     }
 
     /// Adds to the loop around what the lanes that run there meet on the way to these steps, and what

@@ -147,6 +147,7 @@ impl<'a> Checker<'_, 'a> {
                 continue;
             }
             let out = self.types.left(self.line(id), Left::Waits);
+            self.fields.push((of, out));
             if self.is_a_hole(whose) {
                 self.fields_of_holes.insert((whose, field), out);
                 self.holes.push(out);

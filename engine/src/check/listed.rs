@@ -168,7 +168,8 @@ impl Checker<'_, '_> {
             }
             ("format", 1, _) | ("format-time", 2, _) => Written::String,
             ("pool", 1, _) => Written::Type,
-            ("pool", _, Some(":domain" | ":overflow"))
+            ("port" | "control", _, Some(":read"))
+            | ("pool", _, Some(":domain" | ":overflow"))
             | ("at" | "texel" | "sample", _, Some(":edge"))
             | ("sample", _, Some(":filter")) => Written::Word,
             _ => return None,

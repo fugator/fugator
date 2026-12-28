@@ -142,7 +142,7 @@ use crate::port::{Owner, Post, Turn};
 use crate::read::{Item, Tree};
 use crate::reading::Reading;
 use crate::row::Row;
-use crate::scope::{Declared, Dimensions, RASTER_SIGNATURES, Role, Scoped, Target};
+use crate::scope::{Declared, Dimensions, OUTPUT_SIZE, RASTER_SIGNATURES, Role, Scoped, Target};
 use crate::stateful::Stateful;
 use crate::{Effect, Lack, Value};
 use cells::{ElementKey, Key};
@@ -257,8 +257,6 @@ struct Walk<'t, 'a, 'r> {
     taken: BTreeMap<Key, Vec<(usize, Vec<bool>)>>,
     /// For an `xfade`, each branch that runs, in the order of the text.
     shares: BTreeMap<Key, Vec<Share>>,
-    /// For the `if` of a later case of a `cond`, the lanes that took a case before it and have not been told to it yet.
-    served: BTreeMap<Key, Vec<bool>>,
     /// For a branch, the lanes that enter it in this tick (ENTER-01).
     entering: BTreeMap<Key, Vec<bool>>,
     /// For an `every-when` that runs, the lanes whose context was entered since its last run
@@ -373,7 +371,6 @@ pub(crate) fn tick(
         runs: BTreeMap::new(),
         taken: BTreeMap::new(),
         shares: BTreeMap::new(),
-        served: BTreeMap::new(),
         entering: BTreeMap::new(),
         since: BTreeMap::new(),
         lengths: BTreeMap::new(),
@@ -752,6 +749,10 @@ impl<'t> Walk<'t, '_, '_> {
     /// makes its instance. In each lane once in the tick.
     fn begin(&mut self, at: Key, active: &Mask) -> Result<(), &'static str> {
         let role = &self.scoped.roles[at.1];
+        // It asks for the size of reference before anything else (RASTER-18).
+        if matches!(role, Role::Rel(_)) && self.scoped.size == crate::Size::Unknown {
+            return Err(OUTPUT_SIZE);
+        }
         if asks_once(role) || matches!(role, Role::Literal | Role::Prev { .. }) {
             return Ok(());
         }

@@ -24,7 +24,7 @@ const MOST_REACHED: usize = 10_000;
 #[derive(Default)]
 pub(super) struct Written {
     /// The bodies that the text writes (GPU-05).
-    bodies: Vec<usize>,
+    pub(super) bodies: Vec<usize>,
     /// The calls that are lifted over a raster.
     lifted: Vec<usize>,
 }
@@ -99,7 +99,14 @@ impl Checker<'_, '_> {
             written,
             beside: HashMap::new(),
             there: scoped.inside(&own),
-            runs: match Runs::new(self.tree, scoped, self.ways.clone(), lifted, inside) {
+            runs: match Runs::new(
+                self.tree,
+                scoped,
+                self.meant.clone(),
+                self.ways.clone(),
+                lifted,
+                inside,
+            ) {
                 Ok(runs) => Some(runs),
                 Err(reason) => {
                     self.unstated.get_or_insert(reason);
