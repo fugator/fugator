@@ -1,4 +1,4 @@
-# Scratch, never to be merged: the tests of the GPU and random programs on Windows, for #630.
+# Scratch, never to be merged: drawing on the GPU on Windows, for #1082.
 name: gpu-probe
 on:
   push:
@@ -10,31 +10,22 @@ defaults:
     shell: bash
 jobs:
   tests:
-    strategy:
-      fail-fast: false
-      matrix:
-        what: [tests, 91, 92]
-    name: ${{ matrix.what }}
+    name: drawings
     runs-on: windows-latest
     timeout-minutes: 50
-    env:
-      PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
-          ref: 99c0193c2aa614d5dca9dd3ad2a0dc4e5d53ec48
+          ref: 48f8cfd59a7a0ea671bbb3deda6bd8bf5123454a
           path: branch
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.13'
       - run: cd branch/engine && rustup toolchain install
-      - if: matrix.what == 'tests'
-        run: cd branch/engine/gpu && cargo test --release --locked --no-fail-fast
-      - if: matrix.what != 'tests'
+      - run: cd branch/engine/gpu && cargo test --release --locked --no-fail-fast --test drawings -- --nocapture
+      - if: always()
         run: |
-          cd branch/engine/gpu && cargo build --release --locked --bins
-          bad=0
-          c=../target/gpu/release/compare.exe
-          for part in 1 2 3 4; do python ../../../probe/hunt.py $c ../../../probe/gen630.py ${{ matrix.what }}$part 420 || bad=1; done
-          exit $bad
+          cp probe/drawings.rs branch/engine/gpu/src/bin/probe.rs
+          cd branch/engine/gpu && cargo build --release --locked --bin probe
+          p=../target/gpu/release/probe.exe
+          for part in "1 1000" "1000 2000" "2000 3000"; do timeout 500 $p scenes $part | cut -c 1-3000; done
+          export NET=1
+          for part in "1 700" "700 1400"; do timeout 500 $p scenes $part | cut -c 1-3000; done
