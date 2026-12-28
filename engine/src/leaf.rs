@@ -59,6 +59,11 @@ pub(crate) fn string_of(text: &str) -> String {
     out
 }
 
+/// The same of a leaf that may be something else; none where it is no string.
+pub(crate) fn text_of(leaf: &str) -> Option<String> {
+    (kind(leaf) == Kind::String).then(|| string_of(leaf))
+}
+
 /// The kind of a leaf that the reader gave.
 pub fn kind(text: &str) -> Kind {
     let unsigned = text.strip_prefix('-').unwrap_or(text);

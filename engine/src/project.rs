@@ -21,6 +21,7 @@ use crate::media::Media;
 use crate::mode::Mode;
 use crate::module::{self, Named};
 use crate::read::{self, is_space};
+use crate::touch::TouchScreen;
 
 /// The line between two files, as between two modules of a block.
 const BETWEEN: &str = "\n;; ---\n";
@@ -61,6 +62,7 @@ pub struct Project {
     is_confined: bool,
     media: Option<MediaOf>,
     keyboard: Option<Keyboard>,
+    touch_screen: Option<TouchScreen>,
     lighting: Option<Lighting>,
     mode: Mode,
     /// Each file, the program first, with the line of the block in which it begins.
@@ -127,6 +129,7 @@ impl Project {
             is_confined: false,
             media: None,
             keyboard: None,
+            touch_screen: None,
             lighting: None,
             mode: Mode::default(),
             files: Vec::new(),
@@ -223,6 +226,18 @@ impl Project {
 
     pub(crate) fn keyboard(&self) -> Option<&Keyboard> {
         self.keyboard.as_ref()
+    }
+
+    /// The same project, each `Touch` of which is the touch screen of a window. Without it, none is there.
+    pub fn with_touch_screen(self, touch_screen: Option<TouchScreen>) -> Project {
+        Project {
+            touch_screen,
+            ..self
+        }
+    }
+
+    pub(crate) fn touch_screen(&self) -> Option<&TouchScreen> {
+        self.touch_screen.as_ref()
     }
 
     /// The same project, whose light goes on when it has performed. Without it, its lamps hear then that no more comes.

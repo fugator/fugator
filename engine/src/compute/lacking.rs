@@ -171,6 +171,7 @@ impl<'t> Walk<'t, '_, '_> {
         frame.has_no_value(node, why);
         match &self.scoped.roles[node] {
             Role::Body { bound, .. } => self.write_bound(instance, bound),
+            Role::Send { goal, .. } => self.unsent.push(*goal),
             Role::Match { .. } | Role::Fade { .. } => {
                 let taken = self.taken.get(&at).into_iter().flatten();
                 let taken = taken.map(|(branch, taking)| (*branch, taking));
