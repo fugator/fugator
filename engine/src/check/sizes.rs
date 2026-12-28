@@ -41,9 +41,9 @@ impl Checker<'_, '_> {
         self.rasters_of_islands();
     }
 
-    /// RASTER-17, RASTER-64, DRAW-22: without a size of reference each `(rel k)` that `main` measures has a
-    /// finding, and each target that takes it, but none that another island reaches, or that stands in an operator
-    /// which `main` does not reach.
+    /// RASTER-17, RASTER-64, DRAW-22, MEDIA-07: without a size of reference each `(rel k)` that `main` measures has a
+    /// finding, and each target and each picture that takes it, but none that another island reaches, or that stands in
+    /// an operator which `main` does not reach.
     fn without_a_size(&mut self) {
         let scoped = self.scoped;
         if scoped.unmeasured.is_empty() {

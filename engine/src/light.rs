@@ -15,7 +15,6 @@ use crate::check::NON_FINITE;
 use crate::device::{self, Shows};
 use crate::dmx::Levels;
 use crate::fallback::{self, Of, Shown, Step};
-use crate::part::HOLES;
 use crate::port::{Entry, Outside, Post};
 use crate::read::Tree;
 use crate::session::Version;
@@ -183,16 +182,17 @@ impl Lights {
     }
 }
 
-/// The levels of a lamp at `(value x)`. What it shines where that hangs on a hole or is not finite no rule says
-/// (FALLBACK-11); that it does not fail otherwise the checker has seen (FAIL-43).
+/// The levels of a lamp at `(value x)` (FALLBACK-11). That it is finite and does not fail the checker has seen (FALLBACK-15,
+/// FAIL-43).
 fn shone(version: &mut Version<'_>, x: usize) -> Result<OfALamp, &'static str> {
     let (tree, scoped) = (&version.tree, &version.scoped);
     let mut post = Post::new(tree, scoped, 0)?;
     let value = compute::alone(tree, scoped, &version.checked.typed, x, &mut post);
-    let value = value.and_then(|value| value.map_err(|_| HOLES));
-    let shines = value.and_then(|value| match finite::is_finite(&value) {
-        true => Ok(levels(&value)),
-        false => Err(NON_FINITE),
+    let shines = value.and_then(|value| match value {
+        Ok(value) if finite::is_finite(&value) => Ok(levels(&value)),
+        Ok(_) => Err(NON_FINITE),
+        // Then it hangs on a hole, and the lamp is dark (FALLBACK-16).
+        Err(_) => Ok(vec![Some(0)]),
     });
     shines.inspect_err(|reason| {
         version.scoped.stops_at(x, reason);

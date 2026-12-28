@@ -1,12 +1,14 @@
 //! Rasters (`67-rasters`): the forms `rel`, `vox`, `pixels`, `size-of`, `generate`, `fill`, `select`, `texel`
-//! and `sample`, and the findings on them that need no types: a `(rel k)` or a target without a size of
-//! reference (RASTER-17, DRAW-22), and a size at the head of an island (RASTER-67, RASTER-68). State in a delegate (RASTER-14)
+//! and `sample`, and the findings on them that need no types: a `(rel k)`, a target or a picture without a size of
+//! reference (RASTER-17, DRAW-22, MEDIA-07), and a size at the head of an island (RASTER-67, RASTER-68). State in a delegate (RASTER-14)
 //! finds [`super::purity`], what is wrong with their types the checker (`check/raster.rs`).
 
 use super::device::is_an_output;
+use super::timeline::{Reader, TimelineRead};
 use super::{Given, Role, Says, Walk};
 use crate::Size;
 use crate::leaf::{self, Kind};
+use crate::medium::Look;
 use crate::read::{Bracket, Item};
 use crate::reading::{Edge, Filter};
 
@@ -138,8 +140,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// Each `(rel k)`, and each target that takes the size of reference: where there is none, those that `main` measures
-    /// have a finding, which the types say ([`Scoped::unmeasured`]). An output gives `main` the size of its device
+    /// Each `(rel k)`, and each target and each picture that takes the size of reference (MEDIA-07): where there is none,
+    /// those that `main` measures have a finding, which the types say ([`Scoped::unmeasured`]). An output gives `main` the size of its device
     /// (RASTER-16), also one that may still come into a hole (FIND-17), and where nobody says that one, a run stops at the
     /// first of them ([`OUTPUT_SIZE`]).
     fn without_a_size(&mut self) {
@@ -159,15 +161,30 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             _ => false,
         });
-        let Some(&first) = each.first() else {
-            return;
-        };
-        if is_unsaid || self.out.size == Size::Unknown {
+        if let Some(&first) = each.first()
+            && (is_unsaid || self.out.size == Size::Unknown)
+        {
             self.out.stops_at(first, OUTPUT_SIZE);
         }
-        self.out.lacks_an_output = self.out.size == Size::Unknown && !is_unsaid;
         if is_without {
-            self.out.unmeasured = each;
+            let devices = &self.out.outside.sources.devices;
+            // The picture of a track takes it, whatever its source says (LINE-31).
+            let pictures = self.out.all(|role| match *role {
+                Role::Look {
+                    look: Look::Texture,
+                    of: Some(of),
+                    ..
+                } => devices[of].option(":size").is_none(),
+                Role::Reads(TimelineRead {
+                    by: Reader::Texture,
+                    of,
+                    ..
+                }) => of.is_some(),
+                _ => false,
+            });
+            self.out.unmeasured = each.into_iter().chain(pictures).collect();
+            self.out.unmeasured.sort_unstable();
+            self.out.lacks_an_output = self.out.size == Size::Unknown;
         }
     }
 
