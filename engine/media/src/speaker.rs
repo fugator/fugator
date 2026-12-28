@@ -131,7 +131,10 @@ impl Playing {
     /// The next samples of the device, for the left and the right.
     fn mixes(&mut self, count: usize) -> &[[f32; 2]] {
         for samples in self.computed.try_iter() {
-            self.mixer.takes_samples(samples);
+            self.mixer.takes_samples(match self.is_mono {
+                true => samples.in_one(),
+                false => samples,
+            });
         }
         for tick in self.coming.try_iter() {
             match tick {
@@ -154,7 +157,7 @@ impl Playing {
 fn heard(sample: [f32; 2], is_mono: bool) -> [f32; 2] {
     let [left, right] = sample;
     let sample = match is_mono {
-        true => [(left + right) / 2.0; 2],
+        true => [left.midpoint(right); 2],
         false => sample,
     };
     // DEVICE-98.
@@ -241,6 +244,7 @@ impl Speaker for Loud {
             given: seconds(of.given),
             at: seconds(of.at),
             rate: f64::from(of.rate),
+            block: f64::from(of.block),
             kernel: self.kernel(of.rate),
             is_silent: of.is_silent,
             samples: of.samples,

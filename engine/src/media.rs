@@ -263,11 +263,14 @@ pub struct Played {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Samples {
     /// When the tick of `show` lay with which they come, and when the first of them lies: how long after the begin of the
-    /// run, in units of show time. None lies before its tick.
+    /// run, in units of show time.
     pub given: i128,
     pub at: i128,
     /// How many of them last a second.
     pub rate: u32,
+    /// How many of them the island computes at once: an output fades out in no more than that where nobody gives anything
+    /// any more (DEVICE-64).
+    pub block: u32,
     /// `Panic` is on: they go on, and none is heard (CUE-49).
     pub is_silent: bool,
     /// Each for the left and the right, twice the same where it is one number (DEVICE-77), and none where a tick of the

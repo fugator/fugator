@@ -87,7 +87,7 @@ pub(crate) struct Mixer {
     voices: Vec<Voice>,
     /// Voices that fade out.
     leaving: Vec<Voice>,
-    /// What islands compute for it, the last one that which comes now.
+    /// What islands compute for it, one after the other: samples still come for the last one.
     streams: Vec<Stream>,
     /// The samples of a file around those that are mixed.
     around: Vec<[f32; 2]>,
@@ -175,8 +175,8 @@ impl Mixer {
         if let Some(stream) = self.streams.last_mut().filter(goes_on) {
             return stream.takes(samples, false);
         }
-        let is_beside = !self.streams.iter().all(Stream::is_over);
-        let mut stream = Stream::of(&samples);
+        let is_beside = self.streams.iter().any(Stream::is_heard);
+        let mut stream = Stream::of(&samples, self.rate);
         stream.takes(samples, is_beside);
         self.streams.push(stream);
     }
@@ -222,9 +222,13 @@ impl Mixer {
                 voice.adds(samples, [from, to], pace, -fade, &mut self.around);
                 voice.fade > 0.0
             });
-            let rate = self.rate;
             for stream in &mut self.streams {
-                stream.adds(samples, Asked { from, pace, rate }, &mut self.around);
+                // The next one begins once this one has played what came late, too.
+                let was_played = stream.is_played();
+                stream.adds(samples, Asked { from, pace }, &mut self.around);
+                if !was_played {
+                    break;
+                }
             }
             self.clock.shown = to;
         }

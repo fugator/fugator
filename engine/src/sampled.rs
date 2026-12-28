@@ -27,12 +27,19 @@ impl Sampled {
         self.samples.iter().any(Option::is_some)
     }
 
-    /// Whether the other one goes on where this one ends.
-    fn goes_on_in(&self, other: &Sampled) -> bool {
-        self.output == other.output
+    /// Goes on with the other one, where that is possible: between them no tick has given anything.
+    fn takes(&mut self, other: &Sampled) -> bool {
+        let is_one = self.output == other.output
             && self.clock == other.clock
-            && self.first + self.samples.len() as u64 == other.first
-            && self.is_silent == other.is_silent
+            && self.is_silent == other.is_silent;
+        let ends = self.first + self.samples.len() as u64;
+        if !is_one || other.first < ends {
+            return false;
+        }
+        let first = (other.first - self.first) as usize;
+        self.samples.resize(first, None);
+        self.samples.extend(&other.samples);
+        true
     }
 
     /// What of it lies at this time or later.
@@ -55,6 +62,7 @@ impl Sampled {
             given: given - begins,
             at: self.clock.time(self.first) - begins,
             rate: u32::try_from(self.clock.rate).ok()?,
+            block: u32::try_from(self.clock.block()).unwrap_or(u32::MAX),
             is_silent: self.is_silent,
             samples: self.samples,
         };
@@ -91,7 +99,7 @@ impl Blocks {
                     clock,
                     first: k,
                     is_silent,
-                    samples: Vec::with_capacity(clock.block() as usize),
+                    samples: Vec::new(),
                 });
             }
             let Some(block) = self.0.iter_mut().find(|of| of.output == output) else {
@@ -107,12 +115,11 @@ impl Blocks {
                     },
                     _ => None,
                 });
-            if (k + 1) % clock.block() == 0 && block.is_heard() {
-                let mut last = out.iter_mut().rev();
-                match last.find(|of| of.goes_on_in(block)) {
-                    Some(of) => of.samples.extend(&block.samples),
-                    None => out.push(block.clone()),
-                }
+            if (k + 1) % clock.block() == 0
+                && block.is_heard()
+                && !out.iter_mut().any(|of| of.takes(block))
+            {
+                out.push(block.clone());
             }
         }
     }

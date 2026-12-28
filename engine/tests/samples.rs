@@ -148,7 +148,7 @@ fn an_output_gets_each_sample_that_an_island_gives() {
         stage
             .samples
             .iter()
-            .all(|of| of.1 == "boxen" && of.2.rate == 6_000)
+            .all(|of| of.1 == "boxen" && (of.2.rate, of.2.block) == (6_000, 32))
     );
 }
 
@@ -174,6 +174,20 @@ fn a_tick_that_gives_nothing_has_no_sample() {
     all.retain(|_, (sides, _)| sides[0] > 0.1);
     assert!(all.len() > 100);
     assert_eq!(heard(&stage, "boxen"), all);
+}
+
+/// However short its blocks are, and however many of them give nothing, an output gets what an island gives at once with each
+/// tick of `show`.
+#[test]
+fn what_a_tick_brings_comes_at_once() {
+    let gives = "(when (< (fract (* n 0.25)) 0.4) (output boxen x))";
+    for clock in [CLOCK, ":tick 6000 :block 1"] {
+        let stage = played(&island(clock, gives), &[], None, 24);
+        let ticks: Vec<u64> = stage.samples.iter().map(|of| of.0).collect();
+        assert!(ticks.is_sorted_by(|a, b| a < b), "{clock}: {ticks:?}");
+        let samples = heard(&stage, "boxen").len();
+        assert!((400..800).contains(&samples), "{samples}");
+    }
 }
 
 /// Over a swap an island goes on, and so does what it gives.

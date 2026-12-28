@@ -16,30 +16,55 @@ pub(crate) struct Samples {
     pub(crate) given: f64,
     /// When the first of them lies.
     pub(crate) at: f64,
-    /// How many of them last a second.
+    /// How many of them last a second, and how many the island computes at once.
     pub(crate) rate: f64,
+    pub(crate) block: f64,
     pub(crate) kernel: Arc<Kernel>,
     pub(crate) is_silent: bool,
     pub(crate) samples: Vec<Option<[f32; 2]>>,
+}
+
+impl Samples {
+    /// The same for a device with one channel: the middle of both sides (DEVICE-78).
+    pub(crate) fn in_one(mut self) -> Samples {
+        for [left, right] in self.samples.iter_mut().flatten() {
+            let middle = left.midpoint(*right);
+            (*left, *right) = (middle, middle);
+        }
+        self
+    }
 }
 
 /// Samples of one rate, as an output plays them.
 pub(crate) struct Stream {
     rate: f64,
     kernel: Arc<Kernel>,
+    /// How many samples the device plays in a second.
+    device: f64,
+    /// By how much it fades with each of them, and by how much where no one gives a next one: that takes no longer than a
+    /// block of the island (DEVICE-64).
+    fades: f32,
+    ends: f32,
     /// What is still to be played. Between one and the next no one gives anything.
     runs: VecDeque<Run>,
     /// Which sample of the first of them comes next. None where it plays none.
     place: Option<f64>,
-    /// How loud that is, from 0 to 1.
+    sides: [Side; 2],
+}
+
+/// How the left or the right of it is heard.
+#[derive(Clone, Copy, Default)]
+struct Side {
+    /// How loud it is, from 0 to 1.
     fade: f32,
-    /// A sound begins with it, and so there is nothing to fade in.
+    /// A sound begins with what comes next, and so there is nothing to fade in.
     is_fresh: bool,
     /// What was played last.
-    last: [f32; 2],
-    /// Where it fades out from, and how much is left of that.
-    leaves: [f32; 2],
+    last: f32,
+    /// Where it fades out from, how much is left of that, and how much of it goes with each sample.
+    leaves: f32,
     left: f32,
+    falls: f32,
 }
 
 /// Samples that follow each other.
@@ -47,19 +72,42 @@ struct Run {
     /// When the first of them lay, and how many are gone since.
     at: f64,
     gone: u64,
-    samples: VecDeque<Sample>,
+    samples: VecDeque<[Sample; 2]>,
     has_begun: bool,
+    /// Another sound ends where it begins.
+    fades_in: bool,
 }
 
+/// What a side gets.
 #[derive(Clone, Copy)]
 enum Sample {
-    Heard([f32; 2]),
+    Heard(f32),
     /// `Panic` is on (CUE-49).
-    Silent([f32; 2]),
+    Silent(f32),
     /// It is not finite (DEVICE-98).
     Broken,
     /// No one gives any (DEVICE-64).
     Nothing,
+}
+
+impl Sample {
+    /// Nothing is played beyond what a device can (DEVICE-79). So what is played last is never far from it, however far the
+    /// sample was.
+    fn of(side: f32, is_silent: bool) -> Sample {
+        let played = side.clamp(-1.0, 1.0);
+        match is_silent {
+            _ if !side.is_finite() => Sample::Broken,
+            true => Sample::Silent(played),
+            false => Sample::Heard(played),
+        }
+    }
+
+    fn value(self) -> Option<f32> {
+        match self {
+            Sample::Heard(side) | Sample::Silent(side) => Some(side),
+            Sample::Broken | Sample::Nothing => None,
+        }
+    }
 }
 
 /// Which samples a device asks for.
@@ -68,23 +116,25 @@ pub(crate) struct Asked {
     /// The time of the program from which on they are mixed, and how far one is from the next.
     pub(crate) from: f64,
     pub(crate) pace: f64,
-    /// How many of them the device plays in a second.
-    pub(crate) rate: f64,
+}
+
+/// By how much a sound fades with each sample of a device that plays so many of them in a second, over so many seconds.
+fn falls(device: f64, seconds: f64) -> f32 {
+    (1.0 / (device * seconds)).min(1.0) as f32
 }
 
 impl Stream {
-    /// One in which these samples go on, once it has taken them.
-    pub(crate) fn of(samples: &Samples) -> Stream {
+    /// One in which these samples go on, once it has taken them, for a device that plays so many of them in a second.
+    pub(crate) fn of(samples: &Samples, device: f64) -> Stream {
         Stream {
             rate: samples.rate,
             kernel: Arc::clone(&samples.kernel),
+            device,
+            fades: falls(device, FADE),
+            ends: falls(device, FADE),
             runs: VecDeque::new(),
             place: None,
-            fade: 0.0,
-            is_fresh: false,
-            last: [0.0; 2],
-            leaves: [0.0; 2],
-            left: 0.0,
+            sides: [Side::default(); 2],
         }
     }
 
@@ -94,7 +144,27 @@ impl Stream {
 
     /// Whether nothing is heard of it now.
     pub(crate) fn is_quiet(&self) -> bool {
-        self.place.is_none_or(|place| place < 0.0) && self.left == 0.0
+        self.place.is_none_or(|place| place < 0.0) && !self.fades()
+    }
+
+    /// Whether something still fades out.
+    fn fades(&self) -> bool {
+        self.sides.iter().any(|side| side.left > 0.0)
+    }
+
+    /// Whether another sound that begins now would do so beside this one.
+    pub(crate) fn is_heard(&self) -> bool {
+        !self.is_played() || self.fades()
+    }
+
+    /// Whether it has played every sample that has come.
+    pub(crate) fn is_played(&self) -> bool {
+        let mut runs = self.runs.iter();
+        let is_behind = |run: &Run| {
+            let place = self.place.unwrap_or(0.0);
+            place >= run.samples.len() as f64
+        };
+        runs.next().is_none_or(is_behind) && runs.all(|run| run.samples.is_empty())
     }
 
     /// Whether nothing is heard of it any more, unless it takes something.
@@ -107,15 +177,14 @@ impl Stream {
         self.runs.iter().map(|run| run.samples.len()).sum()
     }
 
-    /// Takes the next samples. What it has already for their time or later does not count any more. Those that begin
-    /// beside others that end there fade in.
+    /// Takes the next samples. What it has already for their time or later does not count any more. Those that begin beside
+    /// another sound fade in.
     pub(crate) fn takes(&mut self, of: Samples, is_beside: bool) {
-        let has_begun = self.ends(of.at) || is_beside;
+        let has_begun = self.ends(of.at);
+        self.ends = falls(self.device, FADE.min(of.block / of.rate));
         let samples = of.samples.into_iter().map(|sides| match sides {
-            None => Sample::Nothing,
-            Some(sides) if !sides.iter().all(|side| side.is_finite()) => Sample::Broken,
-            Some(sides) if of.is_silent => Sample::Silent(sides),
-            Some(sides) => Sample::Heard(sides),
+            None => [Sample::Nothing; 2],
+            Some(sides) => sides.map(|side| Sample::of(side, of.is_silent)),
         });
         let rate = self.rate;
         let goes_on = |run: &&mut Run| {
@@ -129,6 +198,7 @@ impl Stream {
                 gone: 0,
                 samples: samples.collect(),
                 has_begun,
+                fades_in: is_beside,
             }),
         }
     }
@@ -162,66 +232,59 @@ impl Stream {
         let by = asked.pace * self.rate;
         // A device of the same rate gets the samples as they are.
         let by = if (by - 1.0).abs() < 1e-9 { 1.0 } else { by };
-        let half = self.kernel.half as i64;
+        let half = self.kernel.half;
         let first = self.place.map_or(0, |place| place.floor() as i64);
         around.clear();
         if let (Some(run), Some(_)) = (self.runs.front(), self.place) {
-            let count = (by * samples.len() as f64) as i64 + 2 * half + 2;
-            let from = first + 1 - half;
+            let count = (by * samples.len() as f64) as i64 + 2 * half as i64 + 2;
+            let from = first + 1 - half as i64;
             around.extend((from..from + count).map(|k| run.near(k)));
         }
+        let is_whole = around.iter().flatten().all(|side| side.is_finite());
         let kernel = Arc::clone(&self.kernel);
-        let between = |place: f64| {
+        let mut held = Vec::new();
+        let mut between = |place: f64| {
             let before = (place.floor() as i64 - first) as usize;
-            kernel.at(&around[before..], place.fract())
-        };
-        let fade = (1.0 / (FADE * asked.rate)) as f32;
-        for sample in samples {
-            let played = self.next(by, fade, between);
-            for side in 0..2 {
-                self.last[side] = played[side] + self.leaves[side] * self.left;
-                sample[side] += self.last[side];
+            let around = &around[before..][..2 * half];
+            if is_whole {
+                return kernel.at(around, place.fract());
             }
-            self.left = (self.left - fade).max(0.0);
+            held.clear();
+            held.extend_from_slice(around);
+            holds(&mut held, half - 1);
+            kernel.at(&held, place.fract())
+        };
+        let fades = [self.fades, self.ends];
+        for sample in samples {
+            let played = self.next(by).map_or([0.0; 2], |(of, place)| {
+                let values = match place.fract() {
+                    0.0 => of.map(|side| side.value().unwrap_or(0.0)),
+                    _ => between(place),
+                };
+                std::array::from_fn(|k| self.sides[k].plays(of[k], values[k], fades))
+            });
+            for (k, side) in self.sides.iter_mut().enumerate() {
+                sample[k] += side.with_what_leaves(played[k]);
+            }
         }
         self.forgets();
     }
 
-    /// The next sample, and goes on by so many. Where there is none, it waits for it.
-    fn next(&mut self, by: f64, fade: f32, between: impl Fn(f64) -> [f32; 2]) -> [f32; 2] {
-        let (Some(run), Some(place)) = (self.runs.front_mut(), self.place) else {
-            return [0.0; 2];
-        };
+    /// The next sample with its place, and goes on by so many. Where there is none, it waits for it.
+    fn next(&mut self, by: f64) -> Option<([Sample; 2], f64)> {
+        let (run, place) = (self.runs.front_mut()?, self.place?);
         if place < 0.0 {
             self.place = Some(place + by);
-            return [0.0; 2];
+            return None;
         }
-        let Some(&of) = run.samples.get(place as usize) else {
-            self.fades_out();
-            return [0.0; 2];
+        let Some(&sides) = run.samples.get(place as usize) else {
+            let ends = self.ends;
+            self.sides.iter_mut().for_each(|side| side.fades_out(ends));
+            return None;
         };
         run.has_begun = true;
         self.place = Some(place + by);
-        let is_fresh = std::mem::take(&mut self.is_fresh);
-        let (sides, fade) = match of {
-            Sample::Heard(sides) => (sides, fade),
-            Sample::Silent(sides) => (sides, -fade),
-            Sample::Broken | Sample::Nothing => {
-                self.fades_out();
-                self.is_fresh = matches!(of, Sample::Nothing);
-                return [0.0; 2];
-            }
-        };
-        if is_fresh && self.left == 0.0 && fade > 0.0 {
-            self.fade = 1.0;
-        }
-        let played = match place.fract() {
-            0.0 => sides,
-            _ => between(place),
-        };
-        let played = played.map(|side| side * self.fade);
-        self.fade = (self.fade + fade).clamp(0.0, 1.0);
-        played
+        Some((sides, place))
     }
 
     /// Goes to where the program is, if what it plays is not near that.
@@ -232,6 +295,7 @@ impl Stream {
             let is_near = |place: &f64| *place >= 0.0 && (there - place).abs() <= near;
             // One that begins does so with its first sample, also if that comes a little late.
             let begins = !run.has_begun && there <= near;
+            let is_fresh = begins && !run.fades_in;
             let place = self.place.filter(is_near);
             let place = place.unwrap_or(if begins { there.min(0.0) } else { there });
             let is_over = place >= run.samples.len() as f64;
@@ -242,8 +306,8 @@ impl Stream {
             }
             if self.place.is_none_or(|before| !is_near(&before)) {
                 self.stops();
-                self.is_fresh = begins;
-                self.begins_at(if self.rate == asked.rate {
+                self.sides.iter_mut().for_each(|of| of.is_fresh = is_fresh);
+                self.begins_at(if self.rate == self.device {
                     place.round()
                 } else {
                     place
@@ -269,16 +333,11 @@ impl Stream {
 
     /// Plays nothing until it has gone somewhere.
     fn stops(&mut self) {
-        self.fades_out();
-        self.is_fresh = false;
-        self.place = None;
-    }
-
-    /// What was played last fades out, and what comes next fades in.
-    fn fades_out(&mut self) {
-        if self.fade > 0.0 {
-            (self.leaves, self.left, self.fade) = (self.last, 1.0, 0.0);
+        for side in &mut self.sides {
+            side.fades_out(self.fades);
+            side.is_fresh = false;
         }
+        self.place = None;
     }
 
     /// Forgets the samples that it does not need any more.
@@ -297,22 +356,83 @@ impl Stream {
     }
 }
 
+impl Side {
+    /// What is heard of this sample, whose value may lie between it and the next one. The sound fades by the first of these
+    /// with each sample, and by the second one where no one gives any.
+    fn plays(&mut self, of: Sample, value: f32, [fades, ends]: [f32; 2]) -> f32 {
+        let is_fresh = std::mem::take(&mut self.is_fresh);
+        let by = match of {
+            Sample::Heard(_) => fades,
+            Sample::Silent(_) => -fades,
+            Sample::Broken => {
+                self.fades_out(fades);
+                return 0.0;
+            }
+            Sample::Nothing => {
+                self.fades_out(ends);
+                self.is_fresh = true;
+                return 0.0;
+            }
+        };
+        if is_fresh && self.left == 0.0 && by > 0.0 {
+            self.fade = 1.0;
+        }
+        let played = value * self.fade;
+        self.fade = (self.fade + by).clamp(0.0, 1.0);
+        played
+    }
+
+    /// This with what still fades out.
+    fn with_what_leaves(&mut self, played: f32) -> f32 {
+        self.last = played + self.leaves * self.left;
+        self.left = (self.left - self.falls).max(0.0);
+        self.last
+    }
+
+    /// What was played last fades out, and what comes next fades in.
+    fn fades_out(&mut self, falls: f32) {
+        if self.fade > 0.0 {
+            (self.leaves, self.left, self.falls, self.fade) = (self.last, 1.0, falls, 0.0);
+        }
+    }
+}
+
 impl Run {
     /// When the first of the samples lies that are left.
     fn begins(&self, rate: f64) -> f64 {
         self.at + self.gone as f64 / rate
     }
 
-    /// A sample for those between two. Behind the last one that came it stays as it is.
+    /// A sample for those between two; a side that has none there is not a number.
     fn near(&self, k: i64) -> [f32; 2] {
-        let Ok(k) = usize::try_from(k) else {
-            return [0.0; 2];
-        };
-        let of = self.samples.get(k).or(self.samples.back());
-        match of {
-            Some(Sample::Heard(sides) | Sample::Silent(sides)) => *sides,
-            _ => [0.0; 2],
+        let k = usize::try_from(k).ok();
+        let of = k.and_then(|k| self.samples.get(k));
+        of.map_or([f32::NAN; 2], |of| {
+            of.map(|side| side.value().unwrap_or(f32::NAN))
+        })
+    }
+}
+
+/// Lets the last number that lies nearer to this place stand for each side of a sample from the first gap on, before it and
+/// behind it: what is behind a gap is not heard before it, nor the gap as a stroke.
+fn holds(around: &mut [[f32; 2]], at: usize) {
+    let (before, behind) = around.split_at_mut(at + 1);
+    let (here, before) = before.split_last_mut().expect("the place itself");
+    *here = here.map(|side| if side.is_finite() { side } else { 0.0 });
+    fills(*here, before.iter_mut().rev());
+    fills(*here, behind.iter_mut());
+}
+
+fn fills<'s>(mut last: [f32; 2], of: impl Iterator<Item = &'s mut [f32; 2]>) {
+    let mut is_behind = [false; 2];
+    for sides in of {
+        for side in 0..2 {
+            is_behind[side] |= !sides[side].is_finite();
+            if is_behind[side] {
+                sides[side] = last[side];
+            }
         }
+        last = *sides;
     }
 }
 
@@ -355,6 +475,7 @@ mod tests {
                 given,
                 at: first as f64 / rate,
                 rate,
+                block: BLOCK as f64,
                 kernel: Arc::clone(&self.kernel),
                 is_silent: false,
                 samples: samples.iter().map(|&of| Some([of, -of])).collect(),
@@ -588,5 +709,128 @@ mod tests {
         }
         let mixer = &device.mixer;
         assert!(mixer.waits() < 4_800, "{}", mixer.waits());
+    }
+
+    /// DEVICE-64, DEVICE-98: whatever lies between two samples of a device, how loud it was before or how fast the clock of
+    /// the device runs, a gap begins with a fade. A sample that is beyond one is played as one (DEVICE-79).
+    #[test]
+    fn no_gap_is_heard_as_a_stroke() {
+        for (rate, faster, loud) in [
+            (RATE, 0.0, 1e30),
+            (RATE, 5e-4, 0.5),
+            (44_100, 0.0, 3.0),
+            (44_100, -5e-4, f32::MAX),
+            (22_050, 5e-4, 1.0),
+        ] {
+            let island = Island::new(rate, vec![loud; rate as usize]);
+            let mut device = Device::new();
+            device.faster = faster;
+            for k in 0..120 {
+                let samples = island.gives(k, 0.0).map(|mut of| {
+                    let first = (of.at * of.rate).round() as usize;
+                    for (k, sample) in (first..).zip(&mut of.samples) {
+                        // A gap of each kind, short and long, a twentieth of a second apart.
+                        let (part, k) = (k * 20 / rate as usize, k % (rate as usize / 20));
+                        let is_gap = k < [1, 7, 700][part % 3];
+                        *sample = match part % 4 {
+                            _ if part == 0 || !is_gap => *sample,
+                            0 => None,
+                            1 => Some([f32::NAN; 2]),
+                            2 => sample.map(|[_, right]| [-f32::INFINITY, right]),
+                            _ => sample.map(|[left, _]| [left, f32::NAN]),
+                        };
+                    }
+                    of
+                });
+                gives(&mut device, samples);
+            }
+            let most = loud.min(1.0);
+            // It fades over 5 milliseconds.
+            let fades = most / (0.005 * RATE as f32) * 1.01;
+            for side in 0..2 {
+                let of: Vec<f32> = device.played.iter().map(|of| of[side].abs()).collect();
+                let falls = of.windows(2).map(|two| two[0] - two[1]);
+                let falls = falls.fold(0.0, f32::max);
+                assert!(falls <= fades, "{rate} {faster} {loud}: {falls}");
+                let gaps = of.windows(2).filter(|two| two[0] > 0.0 && two[1] == 0.0);
+                assert!(gaps.count() > 3, "{rate} {faster} {loud}");
+                assert!(of.iter().all(|of| *of <= most * 1.01));
+            }
+        }
+    }
+
+    /// DEVICE-98: a filter that has run away is silent, and what comes after it is heard again, on each side.
+    #[test]
+    fn what_was_too_loud_leaves_nothing_behind() {
+        let mut samples = vec![0.5; 44_100];
+        let mut x = 1.0;
+        for sample in &mut samples[4_000..20_000] {
+            *sample = x;
+            x *= -1.1;
+        }
+        let island = Island::new(44_100, samples);
+        let mut device = Device::new();
+        for k in 0..120 {
+            gives(&mut device, island.gives(k, 0.0));
+        }
+        let end = &device.played[30_000..45_000];
+        assert!(end.iter().flatten().all(|of| (of.abs() - 0.5).abs() < 1e-3));
+    }
+
+    /// DEVICE-98, DEVICE-78: a side that is not finite leaves the other one as it is, but on one channel it is in the middle of
+    /// both.
+    #[test]
+    fn each_side_is_silent_for_itself() {
+        let stereo = |mut of: Samples| {
+            of.samples.fill(Some([f32::INFINITY, 0.5]));
+            of
+        };
+        let island = Island::new(RATE, vec![0.5; 24_000]);
+        let (mut two, mut one) = (Device::new(), Device::new());
+        for k in 0..60 {
+            let samples = island.gives(k, 0.0).map(stereo);
+            gives(&mut one, samples.clone().map(Samples::in_one));
+            gives(&mut two, samples);
+        }
+        assert!(two.played.iter().all(|of| of[0] == 0.0));
+        assert!(two.played[4_000..20_000].iter().all(|of| of[1] == 0.5));
+        assert!(one.played.iter().all(|of| *of == [0.0; 2]));
+    }
+
+    /// DEVICE-64: it is silent within a block of the island, also where that is short.
+    #[test]
+    fn it_ends_within_a_block() {
+        for block in [1, 16, 64, 256] {
+            let mut samples = Island::new(RATE, vec![0.5; 6_000]).gives(0, 0.0).unwrap();
+            samples.block = block as f64;
+            samples.samples.resize(6_000, Some([0.5; 2]));
+            samples.samples[3_000..].fill(None);
+            let mut device = Device::new();
+            gives(&mut device, Some(samples));
+            device.until(0.3);
+            let left = device.left();
+            let end = first(&left) + 3_000;
+            assert_eq!(left[end - 1], 0.5);
+            assert!(left[end + block..].iter().all(|of| *of == 0.0), "{block}");
+        }
+    }
+
+    /// After a swap to another rate the new samples begin once those before are played, also if these came late: the two
+    /// do not add up.
+    #[test]
+    fn another_rate_waits_for_the_one_before() {
+        let before = Island::new(RATE, vec![0.5; 48_000]);
+        let after = Island::new(44_100, vec![0.5; 44_100]);
+        let mut device = Device::new();
+        for k in 0..120 {
+            let of = if k < 60 { &before } else { &after };
+            // From the first of these on the sound waits longer.
+            let late = if k < 58 && k % 10 == 9 { 0.035 } else { 0.0 };
+            gives(&mut device, of.gives(k, late));
+        }
+        let left = device.left();
+        let most = left.iter().copied().fold(0.0, f32::max);
+        assert!(most < 0.51, "{most}");
+        assert!(step(&left[first(&left) + 1..]) < 0.005);
     }
 }

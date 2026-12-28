@@ -149,15 +149,19 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
   `:channels 1` it hears the first channel of a device that has more, with `:channels 2` the first two. One from which
   nothing has come for three seconds, not even silence, is gone, also where the system does not say so (#823).
 - The samples that an island computes for an `AudioOut` (DEVICE-76) come as they are, if the device has the rate of the
-  island; otherwise as those of a file do. They come tick by tick, for a hundredth of a second each time, and there are
-  no more than that: where the next ones come later than the device waits for them, the last one fades out, and as soon
-  as they are there, they go on where they stopped. So none is lost, and the sound waits longer from then on, up to 40
-  milliseconds: once that is as much as the ticks are late, no gap is heard any more. Beyond it the sound goes to where
-  the program is, with a fade.
-- Where the island gives no sample, the last one fades out within a block (DEVICE-64), and what begins behind that
-  lacks nothing of its first stroke.
+  island and its clock runs as that of the computer; otherwise what lies between them is computed as for a file. For an
+  island with less than some 500 samples a second that is rough, as it takes sixteen of them ahead.
+- They come tick by tick, for a hundredth of a second each time, and there are no more than that: where the next ones come
+  later than the device waits for them, the last one fades out, and as soon as they are there, they go on where they
+  stopped. So the sound waits longer from then on, up to 40 milliseconds: once that is as much as the ticks are late, no
+  gap is heard any more. Beyond it the sound goes to where the program is, with a fade. A device that takes nothing for a
+  second loses what came meanwhile.
+- Where the island gives no sample, the last one fades out in 5 milliseconds, or in a block of the island if that is
+  shorter (DEVICE-64), and what begins behind that lacks nothing of its first stroke. After a swap that gives the island
+  another rate the new samples begin once those before are played.
 - A sample beyond -1.0 or 1.0 is played as that (DEVICE-79), and one that is not finite is silence, with a fade before
-  and behind it (DEVICE-98).
+  and behind it (DEVICE-98), on the left and on the right each for itself. With one channel that holds for the middle of
+  both (DEVICE-78).
 
 ## Instruments and cameras
 
