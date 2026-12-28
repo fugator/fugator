@@ -269,16 +269,33 @@ fn what_has_no_number_there_the_cpu_draws() {
             [1e-9, 1.0, 0.0],
         ],
     ];
-    for [corners @ .., [near, far, _]] in triangles {
+    let camera = |near: f64, far: f64| {
+        format!(
+            "(camera :eye (vec3 0.0 0.0 0.0) :target (vec3 0.0 0.0 -1.0) :up (vec3 0.0 1.0 0.0)
+                     :fov 60.0 :near {near:.12} :far {far:.12})"
+        )
+    };
+    let triangles = triangles.map(|[corners @ .., [near, far, _]]| {
         let corners = corners.map(|[x, y, z]| {
             format!("(V :pos (vec3 {x:.12} {y:.12} {z:.12}) :color (rgba 0.5 0.25 1.0 0.5))")
         });
-        let text = format!(
+        format!(
             "(defrecord V (pos Vec3) (color Color))
-             (draw (mesh [{}]) :camera (camera :eye (vec3 0.0 0.0 0.0) :target (vec3 0.0 0.0 -1.0) :up (vec3 0.0 1.0 0.0)
-                                               :fov 60.0 :near {near:.12} :far {far:.12}))",
-            corners.join(" ")
-        );
+             (draw (mesh [{}]) :camera {})",
+            corners.join(" "),
+            camera(near, far)
+        )
+    });
+    let texts = [
+        "(text \"ab\" :color (rgba (exp 100.0) 0.0 0.0 0.5))".to_string(),
+        // Its plane is as small as the last triangle.
+        format!(
+            "(let [b (draw-text [\"ab\"] :text (fn [s] (layout s :size 1.0)) :pose (fn [s] (pose :scale {tiny:.12})) :at (fn [s] (vec3 0.0 0.0 -1.0))
+                               :depth true :camera {})] b.color)",
+            camera(1e-9, 1.0)
+        ),
+    ];
+    for text in triangles.into_iter().chain(texts) {
         let program = Program {
             text: &text,
             size: Size::Of(65, 65),
@@ -286,7 +303,10 @@ fn what_has_no_number_there_the_cpu_draws() {
         for gpu in gpus() {
             let mut compared = Compared::on(gpu);
             let outcome = run_on(&program, &Recording::ticks(1), &mut compared);
-            assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+            assert!(
+                matches!(outcome, Outcome::Values { .. }),
+                "{text}: {outcome:?}"
+            );
             assert_eq!(compared.drawn.drawings, 0, "{text}");
             assert_eq!(compared.drawn.refused, 1, "{text}");
         }
