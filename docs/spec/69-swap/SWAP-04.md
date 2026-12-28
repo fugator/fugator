@@ -261,7 +261,33 @@ Steht unter dem alten Namen in Fassung B ein anderer Operator, ist er nicht der 
 (defop zaehler [(s Int)] -> Stand (Stand :n s :m 0))
 ```
 
-Ein `defop`, der sich ändert und wandert, ist ein anderer. Die Zelle ist verloren ([[SWAP-12]]), und ohne `confirm` lehnt der Swap ab:
+„Sein Code ist unverändert, solange seine Namen dasselbe meinen“ (ebenda). In `b` steht `zaehler` mit demselben Text wie in `a`, aber `mal` meint dort ein anderes. Es ist ein anderer Operator, die Zelle ist verloren ([[SWAP-12]]), und ohne `confirm` lehnt der Swap ab:
+
+```fuga clean value=1,2,3,4,5
+(module haupt)
+(use a)
+(zaehler 1)
+;; ---
+(module a)
+(use eins)
+(defop zaehler [(s Int)] -> Int (mal (let [n (+ (prev n 0) s)] n)))
+;; ---
+(module eins)
+(defop mal [(x Int)] -> Int x)
+;; === swap 3
+(module haupt)
+(use b)
+(zaehler 1)
+;; ---
+(module b)
+(use zehn)
+(defop zaehler [(s Int)] -> Int (mal (let [n (+ (prev n 0) s)] n)))
+;; ---
+(module zehn)
+(defop mal [(x Int)] -> Int (* 10 x))
+```
+
+Ebenso, wenn sich beim Umzug sein eigener Text ändert:
 
 ```fuga clean value=1,2,3,4,5
 (module haupt)
@@ -306,9 +332,41 @@ Hat Fassung B den Operator noch, wie er war, in seinem Modul und dazu einen glei
 
 ## Modell
 
-`instances` ordnet die Instanzen eines Körpers zu: je Bindung, die der Swap wiederfindet ([[SWAP-08]]), und je Operator in den Schritten von [[SWAP-05]], zuerst unter den Aufrufen in Formen, die [[SWAP-19]] einander zuordnet ([[SWAP-20]]). Bleibt an einer Bindung auf beiden Seiten genau eine übrig, ist es dieselbe ([[SWAP-06]]). Eine Instanz ohne Bindung gehört zur Bindung `None`, eine, deren Bindung Fassung B nicht hat, zu keiner in B (`LOST` in [[69-swap]]).
+`instances` ordnet die Instanzen eines Körpers zu: je Bindung, die der Swap wiederfindet ([[SWAP-08]]), und je Operator in den Schritten von [[SWAP-05]], zuerst unter den Aufrufen in Formen, die [[SWAP-19]] einander zuordnet ([[SWAP-20]]). Bleibt an einer Bindung auf beiden Seiten genau eine übrig, ist es dieselbe ([[SWAP-06]]). `kin_of` findet die Operatoren, die in ein anderes Modul gewandert sind, und `instances` ordnet ihre Aufrufe wie die eines Operators zu, nachdem jeder gefunden hat, was seinen Namen trägt. Eine Instanz ohne Bindung gehört zur Bindung `None`, eine, deren Bindung Fassung B nicht hat, zu keiner in B (`LOST` in [[69-swap]]).
 
 ```python
+def words(form):
+    """The words of a form, each up to its first point."""
+    return [n.text.partition('.')[0] for n in inside(form) if isinstance(n, Atom)]
+
+
+def names_given(form):
+    """The names a definition gives: its own, those of the cases of an enum and of the methods of an interface."""
+    return [form.items[1].text] + [c.items[0].text for c in form.items[2:] if is_call(c) and form.items[0].text != 'defop']
+
+
+def same_code(old, new, among):
+    """Those of these pairs of definitions of two versions that have the same code: the same text without the marks of the
+    modules, in which each name means the same, by itself or by such a pair (ADR-0074, P15). old, new: the name in the program
+    -> the definition."""
+    text = [{name: written_name(as_code(form)) for name, form in forms.items()} for forms in (old, new)]
+    pairs, before = [(x, y) for x, y in among if text[0][x] == text[1][y]], None
+    while pairs != before:
+        before, same = pairs, {names for x, y in pairs for names in zip(names_given(old[x]), names_given(new[y]))}
+        pairs = [(x, y) for x, y in pairs if all(v == w or (v, w) in same for v, w in zip(words(old[x]), words(new[y])))]
+    return pairs
+
+
+def kin_of(a, b):
+    """What the defops of A that wandered are called, those that B has in another module and not as they were, and the ones
+    of B they can be: those of the same code have one name."""
+    old, new = ({d.items[1].text: side.nodes[d.path] for d, own in side.facts.notes.get('defops', [])} for side in (a, b))
+    same = same_code(old, new, [(x, y) for x in old for y in new])
+    pairs = [(x, y) for x, y in same if (x, x) not in same]
+    called = {x: min(y for z, y in pairs if z == x) for x, _ in pairs}
+    return called, {y: min(called[x] for x, z in pairs if z == y) for _, y in pairs}
+
+
 def instances(p):
     """Each instance of A that the swap finds in B, by its place in A."""
     ia, ib = ([((p.bound(s, body), (holds, same.get(op, (op,)))), s, op not in same and kin.get(op)) for s, (holds, op) in operators(body)]

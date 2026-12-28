@@ -939,6 +939,8 @@ def bound_value(node, name):
 
 ![[SWAP-11]]
 
+![[SWAP-70]]
+
 ## Pools mit anderer Kapazität
 
 Ein Pool in einer Zelle hat nach dem Swap so viele Plätze, wie die neue Fassung ihm gibt. `refitted` rechnet das aus ([[SWAP-28]]) und sagt, ob der Swap deshalb eine Bestätigung braucht: sonst immer, wenn er kleiner wird ([[SWAP-29]]), in einer exakten Island nur, wenn ein belegter Platz wegfällt ([[SWAP-30]]). Wird der Pool größer, beginnen die neuen Plätze mit dem Wert aus `:init`, wenn er eines hat ([[SWAP-32]]). Ein geändertes `:overflow` gilt sofort ([[SWAP-33]]). Der Wert eines `every-when`, dessen Körper nach dem Swap einmal läuft, wird neu gerechnet ([[EVERY-16]]); an ihm verliert der Swap nichts.
@@ -1005,7 +1007,7 @@ Ein Bild mit Rückkopplung, ein Pool auf der GPU und der Wert, auf den ein `read
 
 ## Der Swap
 
-`swap` beginnt die neue Fassung zur Zeit des nächsten Ticks von `main`, mit den Nachrichten und den `Stored` des Laufs, und legt in jede Island jede Zelle mit Zustand, die es zuordnet. Die oberste Ebene jeder Island, die es behält und die schon gerechnet hat, ist ein zugeordneter Kontext ([[ENTER-13]]); eine Island, die ein Neustart frisch beginnt, tritt in ihrem ersten Tick ein ([[STORE-21]]). Für jedes `every-when`, dessen Körper sich ändert und der rein ist, schreibt es auf, dass der Körper einmal läuft, in jeder Instanz und jedem Element; ebenso für eines, dessen Körper seit einem früheren Swap darauf wartet ([[EVERY-16]]). Eine Nachricht, die schon gesendet ist, hat den Typ ihres Ports; ändert der Swap diesen Typ oder die Definition eines Records oder Enums, den er nennt, sagt E17, was gilt, und das Modell hält an (Kasten `shapes`); lässt ein Loch den Typ eines Ausgangs von `main` offen, sagt ihn der Wert der Nachricht. Was dabei keinen Platz findet, ist ein Verlust ([[SWAP-12]]), außer dem Bit eines Zweigs, eines Elements oder einer Island, in deren Form weder Zustand noch ein `(entered?)` steht ([[SWAP-34]]). Kommen als Eingang eines aufgelösten Aufrufs mehrere Zellen in Frage, nimmt es die, die zuletzt gerechnet wurde ([[SWAP-67]]); hat der Draht selbst eine, nimmt es sie. Wo ein Hinweis zwei Zellen zu einer macht, weil in der einen das Genannte steht und in der anderen derselbe Wert ([[SWAP-51]]), ist es gleich, welche. Mit einem Verlust ohne Bestätigung gibt es den alten Lauf zurück.
+`swap` beginnt die neue Fassung zur Zeit des nächsten Ticks von `main`, mit den Nachrichten und den `Stored` des Laufs, und legt in jede Island jede Zelle mit Zustand, die es zuordnet. Vorher gibt `typed_as_before` den Typen der neuen Fassung die Namen, die ihre Werte tragen ([[SWAP-70]]). Die oberste Ebene jeder Island, die es behält und die schon gerechnet hat, ist ein zugeordneter Kontext ([[ENTER-13]]); eine Island, die ein Neustart frisch beginnt, tritt in ihrem ersten Tick ein ([[STORE-21]]). Für jedes `every-when`, dessen Körper sich ändert und der rein ist, schreibt es auf, dass der Körper einmal läuft, in jeder Instanz und jedem Element; ebenso für eines, dessen Körper seit einem früheren Swap darauf wartet ([[EVERY-16]]). Eine Nachricht, die schon gesendet ist, hat den Typ ihres Ports; ändert der Swap diesen Typ oder die Definition eines Records oder Enums, den er nennt, sagt E17, was gilt, und das Modell hält an (Kasten `shapes`); lässt ein Loch den Typ eines Ausgangs von `main` offen, sagt ihn der Wert der Nachricht. Was dabei keinen Platz findet, ist ein Verlust ([[SWAP-12]]), außer dem Bit eines Zweigs, eines Elements oder einer Island, in deren Form weder Zustand noch ein `(entered?)` steht ([[SWAP-34]]). Kommen als Eingang eines aufgelösten Aufrufs mehrere Zellen in Frage, nimmt es die, die zuletzt gerechnet wurde ([[SWAP-67]]); hat der Draht selbst eine, nimmt es sie. Wo ein Hinweis zwei Zellen zu einer macht, weil in der einen das Genannte steht und in der anderen derselbe Wert ([[SWAP-51]]), ist es gleich, welche. Mit einem Verlust ohne Bestätigung gibt es den alten Lauf zurück.
 
 ```python
 def body_of(trees, name):
@@ -1152,7 +1154,7 @@ def names_by_hints(p, side, hints):
     is written and the body of the run it lies in, seen from the one of these hints (SWAP-46); None where it stays as it is
     written. The hints of a body have numbers, the same in both versions."""
     old, defops, known = side is p.a, defops_at(side.facts), {}
-    if not (hints.same or hints.kin[0] or hints.near or hints.moves):
+    if not (hints.same or any(hints.kin) or hints.near or hints.moves):
         return lambda path, body: None
     others = names_without_hints(p, p.b if old else p.a, hints)
     uses = {u.path: u.binding for u in side.facts.uses if u.binding} | {where_bound(b, side): b for b in side.facts.bindings}
@@ -1295,73 +1297,6 @@ def fits_main(typ, port, old, trees):
 SWAPPED = []              # functions(session before, session after) told of a swap that is done (86-devices)
 UNDONE = []               # functions({cell of A: the cell of B that takes it over, or None}, pair, the cells of A, the cells of B so
                           # far), told what the swap found: they take back what is lost with another cell and add what B needs beside it (chapter 91)
-
-
-def words(form):
-    """The words of a form, each up to its first point."""
-    return [n.text.partition('.')[0] for n in inside(form) if isinstance(n, Atom)]
-
-
-def names_given(form):
-    """The names a definition gives: its own, those of the cases of an enum and of the methods of an interface."""
-    return [form.items[1].text] + [c.items[0].text for c in form.items[2:] if is_call(c) and form.items[0].text != 'defop']
-
-
-def same_code(old, new, among):
-    """Those of these pairs of definitions of two versions that have the same code: the same text without the marks of the
-    modules, in which each name means the same, by itself or by such a pair (ADR-0074, P15). old, new: the name in the program
-    -> the definition."""
-    text = [{name: written_name(as_code(form)) for name, form in forms.items()} for forms in (old, new)]
-    pairs, before = [(x, y) for x, y in among if text[0][x] == text[1][y]], None
-    while pairs != before:
-        before, same = pairs, {names for x, y in pairs for names in zip(names_given(old[x]), names_given(new[y]))}
-        pairs = [(x, y) for x, y in pairs if all(v == w or (v, w) in same for v, w in zip(words(old[x]), words(new[y])))]
-    return pairs
-
-
-def kin_of(a, b):
-    """What the defops of A that wandered are called, those that B has in another module and not as they were, and the ones
-    of B they can be: those of the same code have one name."""
-    old, new = ({d.items[1].text: side.nodes[d.path] for d, own in side.facts.notes.get('defops', [])} for side in (a, b))
-    same = same_code(old, new, [(x, y) for x in old for y in new])
-    pairs = [(x, y) for x, y in same if (x, x) not in same]
-    called = {x: min(y for z, y in pairs if z == x) for x, _ in pairs}
-    return called, {y: min(called[x] for x, z in pairs if z == y) for _, y in pairs}
-
-
-def renamed_words(trees, names):
-    """The program with other names for these words."""
-    def over(node):
-        if isinstance(node, Atom):
-            first, dot, rest = node.text.partition('.')
-            return type(node)(names.get(first, first) + dot + rest, node.line, node.path)
-        return Seq(node.open, tuple(map(over, node.items)), node.line, node.path)
-    return written_anew(trees, tuple(map(over, trees)))
-
-
-def typed_as_before(trees, s):
-    """The new version with the names that the values of the session carry for its types and interfaces: one that is in both
-    versions, or that wandered, keeps its name, and no other gets it. And these names, by the one in the text."""
-    def types(trees):
-        return {t.items[1].text: t for t in trees if is_call(t) and t.items[0].text in ('defrecord', 'defenum', 'definterface')}
-
-    def free(name, used):
-        while name in used:
-            name = name[:-1] + "'}"
-        return name
-    used = [*s.types.values()]
-    names = {name: s.types.get(name) or free(name, used) for t in types(trees).values() for name in names_given(t)}
-    old, new, chosen = types(s.islands.trees), types(renamed_words(trees, names)), {}
-    same = same_code(old, new, [(x, y) for x in old for y in new])
-    pairs = [(x, y) for x, y in same if (x, x) not in same and (y, y) not in same]
-    for x, y in pairs:
-        if sum(x == v for v, _ in pairs) > 1 < sum(y == w for _, w in pairs):
-            raise Unspecified('shapes', f'welcher von mehreren gleichen Typen {written_name(x)} der in Zeile {old[x].line} ist')
-        if y not in chosen and x not in chosen.values():
-            chosen[y] = x
-    kept = {n: m for x, y in same_code(old, new, [(x, y) for y, x in chosen.items()]) for n, m in zip(names_given(new[y]), names_given(old[x]))}
-    names = {name: kept.get(now) or (free(now, used + [*kept.values()]) if now in kept.values() else now) for name, now in names.items()}
-    return renamed_words(trees, names), {name: now for name, now in names.items() if name != now}
 
 
 def swap(s, trees, confirm):
