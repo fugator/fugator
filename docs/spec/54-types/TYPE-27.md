@@ -80,6 +80,15 @@ Stehen zwei Sammlungen nebeneinander, ist es wieder die spätere:
   (f (Some [false])))
 ```
 
+Ebenso bei zwei Funktionen, deren Parameter nicht zueinander passen; falsch ist nicht die `1` im Körper der ersten:
+
+```fuga finding=E-FUNKTION-04@3,E-TYP-09@4
+(let [a (fn [x] (= x 1))
+      b (fn [x] (not x))]
+  (= a
+     b))
+```
+
 Zwei Zweige sind keine Rechnung. Hier gilt der erste Teil des Satzes, und der Code folgt aus dem, was der frühere erwartet:
 
 ```fuga finding=E-TYP-07@3
