@@ -198,10 +198,11 @@ def fades_with_each_picture(facts):
         if held is None or not once_a_picture(p.place, facts):
             continue
         for place, calls in arriving(node_at(facts, p.place), facts, faded_on):
-            times = place[:-1] and node_at(facts, place[:-1])
+            *over, at = place
+            times = node_at(facts, tuple(over)) if over else None
             if times and built_in(times, facts) == '*' and faded_on(place, calls, facts) and any(q == held.path for q, inside in arriving(times, facts, faded_on)):
                 for i, x in enumerate(times.items):
-                    if i not in (0, place[-1]):
+                    if i not in (0, at):
                         found |= {form.path: (form, number) for form, number in numbers_below_one(x, calls, times, facts) if once_a_picture(form.path, facts)}
     for form, number in found.values():
         yield Finding('W-HINWEIS-39', form.line, f'mit {number.text} verklingt hier etwas je Bild, auf einem Schirm mit 144 Bildern 2,4-mal so schnell wie auf einem mit 60; '
