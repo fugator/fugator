@@ -11,7 +11,7 @@ use std::sync::{Mutex, PoisonError};
 
 use super::bound::Certain;
 use super::letters::Letters;
-use super::paint::{Blend, MANY, ONE, Shape, shared};
+use super::paint::{Blend, MANY, ONE, Shape, shared, work_of_a_text};
 use super::stroke::Stroke;
 use super::triangle::Triangle;
 use super::tube::Tube;
@@ -146,6 +146,10 @@ struct Reached {
     probes: Vec<[u32; TILE * TILE]>,
 }
 
+/// What one looks at at once: the shape with this number, at the rows with this one where it is a text; and what that
+/// reaches.
+type OfATurn = ((usize, usize), Vec<Reached>);
+
 /// A part of a shape, once it is laid out.
 struct Part {
     /// Where it lies among the words, and its first piece, and how many words each of these takes.
@@ -211,6 +215,17 @@ impl Drawn<'_> {
         })
     }
 
+    /// How many steps of the engine the CPU makes to say what the texts cover: as many as where it draws them. What other
+    /// shapes cover a device asks itself.
+    pub(crate) fn steps(&self) -> usize {
+        let of_a_shape = |shape: &Shape| match shape {
+            Shape::Triangle(_) | Shape::Strokes(_) => 0,
+            Shape::Letters(text) => work_of_a_text(self.rays, text, self.wanted()),
+        };
+        let steps = self.shapes.iter().map(of_a_shape);
+        steps.fold(0, usize::saturating_add)
+    }
+
     /// The probes that some field of the target uses.
     pub(super) fn wanted(&self) -> u32 {
         MANY | if self.asks_the_middle { ONE } else { 0 }
@@ -264,7 +279,7 @@ impl Drawn<'_> {
             waiting.next()
         };
         let room = Room(AtomicUsize::new(MOST));
-        let work = || -> Option<Vec<((usize, usize), Vec<Reached>)>> {
+        let work = || -> Option<Vec<OfATurn>> {
             let mut all = Vec::new();
             while let Some((number, turn)) = next() {
                 let reached = match &self.shapes[number] {

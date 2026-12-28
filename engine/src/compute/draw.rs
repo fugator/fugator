@@ -690,6 +690,8 @@ impl<'t> Walk<'t, '_, '_> {
             numbers: current.scene.of_a_hit(),
             most: self.steps_left_on_the_device(),
             made: Cell::new(0),
+            most_for_the_sheet: self.steps_left(),
+            for_the_sheet: Cell::new(0),
             left: self.in_its_place,
             takes: Cell::new(0.0),
         };
@@ -722,6 +724,7 @@ impl<'t> Walk<'t, '_, '_> {
             Err(Refusal::Lost(_)) => return Err(LOST),
         };
         self.on_the_device = self.on_the_device.saturating_add(steps.made.get());
+        self.more_steps(steps.for_the_sheet.get())?;
         let parts = parts.into_iter().map(Data::computed).collect();
         current.target.is_drawn(parts);
         Ok(OnADevice::IsDrawn)

@@ -200,7 +200,7 @@ fn a_device_draws_triangles_strokes_and_texts() {
     }
 }
 
-/// GPU-09: a device draws again in each tick, whatever the shapes and the target come from.
+/// ADR-0184: a drawing that changes in each tick a device draws in each, whatever the shapes and the target come from.
 #[test]
 fn a_device_draws_in_each_tick() {
     for gives in [
@@ -286,6 +286,39 @@ fn no_limit_stops_what_the_cpu_draws_for_a_device() {
         &Recording::ticks(1),
     );
     assert!(matches!(alone, Outcome::Stop { .. }), "{alone:?}");
+    // What comes after the drawing counts again, also after the text of a `hud`.
+    for before in [
+        "(text \"ab\")",
+        "(hud (generate (rel 1.0) (fn [p] (rgb 0.0 0.0 0.0))) \"ab\")",
+    ] {
+        let too_many = "(float (count (range (+ 20000000 n))))";
+        let too_many = format!(
+            "(draw-text [1] :text (fn [n] (layout \"a\" :size (/ {too_many} 200000000.0))) :into {before})"
+        );
+        let (with, ..) = drawn(&too_many, size, false);
+        assert!(matches!(with, Outcome::Stop { .. }), "{with:?}");
+        assert_eq!(drawn(&too_many, size, true), (with, 0, 1), "{before}");
+    }
+}
+
+/// LETTER-38: signs that lie over each other the CPU goes through for a device, too, and stops there at as many steps as
+/// without one.
+#[test]
+fn a_text_of_too_many_signs_stops_with_a_device_too() {
+    let signs = "a\\n".repeat(60000);
+    let text = format!("(text \"{signs}\" :size 2.0 :line 0.0)");
+    let program = Program {
+        text: &text,
+        size: Size::Of(1920, 1080),
+    };
+    let mut device = Draws::default();
+    let with = run_on(&program, &Recording::ticks(1), &mut device);
+    assert!(matches!(with, Outcome::Stop { .. }), "{with:?}");
+    assert_eq!(run(&program, &Recording::ticks(1)), with);
+    let [asked] = &device.asked[..] else {
+        panic!("{:?}", device.asked);
+    };
+    assert_eq!(asked.tiles, None);
 }
 
 /// GPU-09: what would take the CPU too long it does not draw in the place of a device, also not a part of it.
@@ -319,6 +352,12 @@ fn only_what_is_light_the_cpu_draws_for_a_device() {
         (
             "(draw-strokes [(S :curve way :width 1.0 :color (rgb 1.0 1.0 1.0))] :depth true)"
                 .to_string(),
+            false,
+        ),
+        ("(text \"wo ist es\\nhier\" :size 0.2)".to_string(), true),
+        // Each of these signs covers the whole picture.
+        (
+            format!("(text \"{}\" :size 9.0 :line 0.0)", "a\\n".repeat(200)),
             false,
         ),
     ] {

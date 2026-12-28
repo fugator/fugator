@@ -38,7 +38,9 @@ pub(crate) use curve::{
 pub(crate) use fit::{Piece, fit, handles};
 pub(crate) use flat::{BESIDE, Room, contours};
 pub(crate) use letters::{Letters, Seen};
-pub(crate) use paint::{Band, Blend, Depths, Hit, MANY, ONE, Shape, Touched, cover, mean};
+pub(crate) use paint::{
+    Band, Blend, Depths, Hit, MANY, ONE, Shape, Touched, cover, mean, rows_of_a_band,
+};
 pub use sheet::{Are, FOR_THE_DEVICE, Sheet, TILE};
 pub(crate) use sheet::{Drawn, Values};
 pub(crate) use stroke::{Passed, Stroke};

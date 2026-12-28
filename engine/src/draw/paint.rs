@@ -157,6 +157,29 @@ pub(crate) struct Band {
 /// So many texels wait for their values before these are computed.
 const HITS: usize = 1 << 16;
 
+/// How many texels are painted at once, as far as a row has not more: each has seventeen probes.
+const IN_A_BAND: usize = 1 << 14;
+
+/// How many rows of so many texels are painted at once.
+pub(crate) fn rows_of_a_band(width: usize) -> usize {
+    (IN_A_BAND / width).max(1)
+}
+
+/// How much work it is to cover a target by a text, each sign in the bands that it reaches, in steps of the engine.
+pub(crate) fn work_of_a_text(rays: &Rays, text: &Letters, wanted: u32) -> usize {
+    let at_once = rows_of_a_band(rays.width);
+    let signs = text.seen.iter().map(|seen| {
+        let [_, rows] = seen.reach(rays);
+        let bands = rows.start / at_once..rows.end.div_ceil(at_once);
+        let work = bands.map(|band| {
+            let rows = band * at_once..rays.height.min((band + 1) * at_once);
+            Band::new(rays.width, rows, wanted, None).work_of_a_sign(rays, seen)
+        });
+        work.fold(0, usize::saturating_add)
+    });
+    signs.fold(0, usize::saturating_add)
+}
+
 /// Lets the next shapes cover those of these bands whose hits do not wait yet, on so many threads: a band has nothing to do
 /// with another. None makes more steps than are left by more than one shape.
 pub(crate) fn cover(
@@ -388,29 +411,15 @@ impl Band {
     /// that it can reach ask for.
     fn work(&self, rays: &Rays, shape: &Shape) -> usize {
         let probes = self.wanted.count_ones() as usize;
-        let of_a_polygon = |seen: &Polygon| {
-            let [columns, rows] = seen.reach(rays);
-            let (columns, rows) = (columns.len(), shared(&rows, &self.rows).len());
-            let each_probe = if self.depths.is_some() {
-                columns * rows
-            } else {
-                2 * (columns + rows)
-            };
-            1 + 2 * columns * rows + STEPS_OF_AN_EDGE * probes * each_probe
-        };
         match shape {
-            Shape::Triangle(triangle) => of_a_polygon(&triangle.seen),
+            Shape::Triangle(triangle) => self.work_of_a_polygon(rays, &triangle.seen),
             Shape::Letters(letters) => {
                 let [across, down] = letters.reach(rays, &self.rows);
                 let texels = 1 + across.len() * down.len();
-                let work = letters.seen.iter().map(|seen| match seen {
-                    Seen::Box(seen) => of_a_polygon(seen),
-                    Seen::Picture(seen) => {
-                        let [columns, rows] = seen.reach(rays);
-                        let rows = shared(&rows, &self.rows).len();
-                        1 + 2 * columns.len() * rows + STEPS_OF_AN_EDGE * seen.passes(rays, rows)
-                    }
-                });
+                let work = letters
+                    .seen
+                    .iter()
+                    .map(|seen| self.work_of_a_sign(rays, seen));
                 work.fold(texels, usize::saturating_add)
             }
             Shape::Strokes(strokes) => {
@@ -420,6 +429,29 @@ impl Band {
                     self.rows.len() + STEPS_OF_A_TUBE * probes * rows * tube.columns().len()
                 });
                 work.fold(1, usize::saturating_add)
+            }
+        }
+    }
+
+    fn work_of_a_polygon(&self, rays: &Rays, seen: &Polygon) -> usize {
+        let probes = self.wanted.count_ones() as usize;
+        let [columns, rows] = seen.reach(rays);
+        let (columns, rows) = (columns.len(), shared(&rows, &self.rows).len());
+        let each_probe = if self.depths.is_some() {
+            columns * rows
+        } else {
+            2 * (columns + rows)
+        };
+        1 + 2 * columns * rows + STEPS_OF_AN_EDGE * probes * each_probe
+    }
+
+    fn work_of_a_sign(&self, rays: &Rays, seen: &Seen) -> usize {
+        match seen {
+            Seen::Box(seen) => self.work_of_a_polygon(rays, seen),
+            Seen::Picture(seen) => {
+                let [columns, rows] = seen.reach(rays);
+                let rows = shared(&rows, &self.rows).len();
+                1 + 2 * columns.len() * rows + STEPS_OF_AN_EDGE * seen.passes(rays, rows)
             }
         }
     }

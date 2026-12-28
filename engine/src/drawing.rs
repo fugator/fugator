@@ -101,6 +101,9 @@ pub(crate) struct Steps {
     /// How many all of them may make, and how many they make at most, once the [`Sheet`] is there.
     pub(crate) most: u64,
     pub(crate) made: Cell<u64>,
+    /// How many the CPU may still make in this tick, and how many of them it makes for the [`Sheet`].
+    pub(crate) most_for_the_sheet: usize,
+    pub(crate) for_the_sheet: Cell<usize>,
     /// How many the CPU may still make in this tick in the place of a device, and how many it makes for this drawing, once
     /// the device has asked.
     pub(crate) left: f64,
@@ -153,6 +156,11 @@ impl<'a> Drawing<'a> {
 
     /// The shapes in numbers; none where a device that computes in binary32 leaves the drawing to the CPU.
     pub fn sheet(&self) -> Option<Sheet> {
+        let steps = self.drawn.steps();
+        if steps > self.steps.most_for_the_sheet {
+            return None;
+        }
+        self.steps.for_the_sheet.set(steps);
         let sheet = self.drawn.sheet(self.threads)?;
         let hits = (sheet.entries * TILE * TILE) as u64;
         let made = hits.saturating_mul(self.steps.of_a_hit);
