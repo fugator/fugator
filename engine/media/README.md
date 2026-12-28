@@ -175,7 +175,8 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
   voice through it.
 - Where the device brings them later than ever before, or a tick is too early for them, the last ones are heard once
   more, with a fade of 5 milliseconds, and from then on all come that much later. Where the clock of the device and that
-  of the computer part, they go up to a fiftieth of a percent, at the most a fifth, faster or slower, too little to hear.
+  of the computer part, they come up to a fifth of a percent faster or slower for some seconds now and then, too little
+  to hear, and then as they are again.
 - A tick that comes late finds what was heard meanwhile, of up to 10 seconds. Where the program stays behind by more than
   a tenth of a second, it goes on with what is heard now.
 - Where nothing comes for a twentieth of a second, the last sample fades out, and what comes then fades in.

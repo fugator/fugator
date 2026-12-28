@@ -199,18 +199,22 @@ impl Later {
             return;
         }
         let over = least(LOOKS);
-        let much = (over.abs() - SPARE / 4.0).max(0.0).copysign(over);
-        let faster = match much.is_finite() {
-            true => (much / EVENS).clamp(-TURNS, TURNS),
+        // Once it does so, it goes on until almost nothing is left of that.
+        let goes_its_way = last.by == self.rate;
+        let enough = if goes_its_way { 2.0 } else { 8.0 };
+        let faster = match over.is_finite() && over.abs() > SPARE / enough {
+            true => (over / EVENS).clamp(-TURNS, TURNS),
             false => 0.0,
         };
         let by = self.rate * (1.0 + faster);
         if by != last.by {
+            // Then the samples are again those of the device as they are.
+            let is_back = faster == 0.0;
             self.ways.push_back(Way {
                 from: self.reach,
-                place: Some(place),
+                place: Some(if is_back { place.round() } else { place }),
                 by,
-                fades: false,
+                fades: is_back,
             });
         }
     }
@@ -379,16 +383,36 @@ mod tests {
             let late = |k: u64| (k * 7_919 % 21) as f64 * 1e-4;
             plays.ticks(120 * 90, late, sine(40.0, 8_000.0));
             let left = &plays.left()[1_600..];
-            // A sine of 40 Hertz goes by this from sample to sample at the most.
-            let most = (2.0 * PI * 40.0 / 8_000.0) as f32 * 1.01;
+            // A sine of 40 Hertz goes by this from sample to sample at the most, and where it comes back to the pace of
+            // the device it goes over to the sample that is nearest: by half a one at the most in 40.
+            let most = (2.0 * PI * 40.0 / 8_000.0) as f32 * (1.01 + 0.5 / 40.0);
             assert!(step(left) <= most, "{drift}: {}", step(left));
             // It neither stops nor falls back.
-            assert_eq!(plays.later.ways.iter().filter(|way| way.fades).count(), 0);
+            let ways = &plays.later.ways;
+            let jumps = ways.iter().zip(ways.iter().skip(1)).map(|(before, next)| {
+                let goes_on = before.at(next.from).expect("it is heard");
+                (next.at(next.from).expect("it is heard") - goes_on).abs()
+            });
+            assert!(jumps.fold(0.0, f64::max) <= 0.5);
             let last = plays.later.ways.back().unwrap();
             let late = plays.later.reach - last.at(plays.later.reach).unwrap() / 8_000.0;
             let late = late + (plays.later.heard() / 8_000.0 - plays.later.reach);
             assert!(late < 0.045, "{drift}: {late}");
         }
+    }
+
+    #[test]
+    fn in_the_end_the_samples_are_as_they_are() {
+        let mut plays = Plays::of(48_000, 480, (48_000, 256));
+        // At first the ticks are up to 20 ms late, later no more.
+        plays.ticks(240, |k| (k % 5) as f64 * 0.005, |k| k as f32);
+        plays.ticks(3_600, |_| 0.0, |k| k as f32);
+        let turned = plays.later.ways.back().unwrap().from;
+        assert!((4.0..28.0).contains(&turned), "{turned}");
+        let left = plays.left();
+        let on = &left[left.len() - 96_000..];
+        assert!(on.windows(2).all(|two| two[1] - two[0] == 1.0));
+        assert_eq!(on[0].fract(), 0.0);
     }
 
     #[test]

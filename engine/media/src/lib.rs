@@ -51,8 +51,8 @@ It reads
                      channels; also beside a film
   Font               TrueType and OpenType; what is written without one stands in Inter
 and play gives the sound of the program to its AudioOut, a device of this computer, and an AudioIn
-hears a microphone. A Camera sees with one of this computer, a MidiIn hears what
-is played on its instruments, and a MidiOut plays on one.";
+hears a microphone. A Camera sees with one of this computer, a MidiIn hears what is played on its
+instruments, and a MidiOut plays on one.";
 
 impl Media for Files {
     fn about(&self) -> &'static str {
