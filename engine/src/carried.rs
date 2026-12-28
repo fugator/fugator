@@ -112,6 +112,7 @@ impl Declared {
             Value::Duration(_) => Declared::Duration,
             Value::Civil(of, _) => Declared::Civil(*of),
             Value::Vector(components) => Declared::Vector(Vector::of_these(components)),
+            Value::Stereo(_) => Declared::Vector(Vector::STEREO),
             Value::Keyword(_) | Value::Id(_) => return Ok(None),
             Value::List(values) => {
                 let of = of_all(values.iter(), types)?;
