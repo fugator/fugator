@@ -68,9 +68,21 @@ impl<'t, 'a> Checker<'t, 'a> {
                 }
                 _ => {}
             }
-            let parts = match tree.leaf(node) {
-                Some(_) => self.a_name_comes_from(node),
-                None => Some(self.handed_on(node)),
+            let parts = match (tree.leaf(node), &scoped.roles[node]) {
+                (Some(_), _) => self.a_name_comes_from(node),
+                (None, _) if tree.children(node).first().is_some_and(|&head| tree.is_blank(head)) => {
+                    found.hole = true;
+                    continue;
+                }
+                (None, &Role::Apply(used)) => match self.program().given_by(node) {
+                    // What it gives, says only the function, which nobody knows here.
+                    given if given.is_empty() => {
+                        self.program().sources_of(scoped.uses[used].binding)
+                    }
+                    // Its parameters lead to the arguments.
+                    given => Some(given),
+                },
+                (None, _) => Some(self.handed_on(node)),
             };
             match parts {
                 Some(parts) => todo.extend(parts),
@@ -102,8 +114,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// The expressions in this one that may give its value, or bring what lies in it.
     fn handed_on(&mut self, node: usize) -> Vec<usize> {
         let (tree, scoped) = (self.tree, self.scoped);
-        if matches!(scoped.roles[node], Role::Call { .. } | Role::Apply(_)) {
-            // Its parameters lead to the arguments.
+        if let Role::Call { .. } = scoped.roles[node] {
             let given = self.program().given_by(node);
             if !given.is_empty() {
                 return given;
@@ -111,10 +122,6 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
         let parts = tree.children(node);
         let last = parts.last().copied().into_iter().collect();
-        if let Role::Apply(_) = scoped.roles[node] {
-            // What it gives, says only the function, which nobody knows here.
-            return parts[..1].to_vec();
-        }
         let is_a_pool = self.types.name(self.typ(node)) == Some(Name::Pool);
         match scoped.form_at(tree, node) {
             Some("let" | "fn" | "do" | "reset-when" | "every-when" | "every") => last,

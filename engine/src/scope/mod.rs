@@ -831,8 +831,6 @@ pub(crate) struct Scoped {
     places: Vec<(&'static str, usize)>,
     /// The names in the forms where the checker does not look (FIND-04, FIND-14).
     pub(crate) under_unknown: Vec<usize>,
-    /// The names in patterns that an expression in a hole can use, of which the model says that it cannot.
-    pub(crate) missed_there: Vec<usize>,
     /// Each `fn` in the expression of a binding, and that binding (FN-08).
     pub(crate) functions: Vec<(usize, usize)>,
     /// For each `fn` the expressions of the names from outside that it reads (FN-03): it needs them like arguments
@@ -1794,7 +1792,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                 open: None,
                 places: Vec::new(),
                 under_unknown: Vec::new(),
-                missed_there: Vec::new(),
                 functions: Vec::new(),
                 captures: HashMap::new(),
                 functions_of_nobody: Vec::new(),

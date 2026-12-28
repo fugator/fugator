@@ -247,27 +247,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             !(self.out.roles[of.form].is_let() && value.contains(&node))
         });
         bindings.sort_unstable();
-        let (missed, seen): (Vec<usize>, Vec<usize>) = bindings
-            .into_iter()
-            .partition(|&binding| self.is_missed_there(binding, node));
-        self.out.under_unknown.extend(seen);
-        self.out.missed_there.extend(missed);
-    }
-
-    /// Whether the model takes this hole for one in the value of a name in a pattern: it looks for that value where
-    /// a `let` has it, and in the branch of a `match` a part of the expression stands there.
-    fn is_missed_there(&self, binding: usize, hole: usize) -> bool {
-        let of = &self.out.bindings[binding];
-        let &[pattern, expression, ..] = self.tree.children(of.form) else {
-            return false;
-        };
-        if !(pattern..self.out.ends[pattern]).contains(&of.name) {
-            return false;
-        }
-        let before = self.out.bindings[..binding].iter().rev();
-        let index = before.take_while(|other| other.form == of.form).count();
-        let part = self.tree.children(expression).get(2 * index + 1);
-        part.is_some_and(|&part| (part..self.out.ends[part]).contains(&hole))
+        self.out.under_unknown.extend(bindings);
     }
 
     /// The pairs and the body of a `let` that is written as one (LET-01, LET-13).

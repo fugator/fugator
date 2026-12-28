@@ -1282,6 +1282,12 @@ impl Types {
             return true;
         };
         if let Type::Var(w) = b
+            && self.vars[w as usize].listed.is_some()
+            && (self.vars[v as usize].number || self.vars[v as usize].added)
+        {
+            return false; // A number is no list.
+        }
+        if let Type::Var(w) = b
             && self.vars[v as usize].number
         {
             // A step also where it changes nothing: this place, too, said what the variable is.
@@ -1510,6 +1516,30 @@ impl Types {
         match self.name(t) {
             Some(Name::SomeNumber) => self.number(line),
             _ => self.with_args(t, |types, arg| types.reopened(arg, line)),
+        }
+    }
+
+    /// The type with something open for each part that nobody knows, which it adds to `fresh`.
+    pub(super) fn opened(&mut self, t: Type, line: u32, fresh: &mut Vec<Type>) -> Type {
+        self.opened_in(t, line, fresh, 0)
+    }
+
+    fn opened_in(&mut self, t: Type, line: u32, fresh: &mut Vec<Type>, depth: usize) -> Type {
+        self.visited += 1;
+        self.deep |= depth > DEEPEST;
+        if self.is_large() {
+            return ANY;
+        }
+        match self.now(t) {
+            ANY => {
+                let open = self.var(line);
+                fresh.push(open);
+                open
+            }
+            t @ Type::Var(_) => t,
+            t @ Type::Con(_) => {
+                self.with_args(t, |types, arg| types.opened_in(arg, line, fresh, depth + 1))
+            }
         }
     }
 
