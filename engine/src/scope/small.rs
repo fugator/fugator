@@ -88,7 +88,7 @@ fn is_of_an_expression(head: &str) -> bool {
 
 /// Whether a call with this head is a declaration, wherever it stands.
 fn is_declared(head: &str) -> bool {
-    matches!(head, "Pen" | "Stored") || unknown::is_declared(head)
+    matches!(head, "Pen" | "Stored" | "Timeline") || unknown::is_declared(head)
 }
 
 /// Where each function is named: a `defop` by its name, the `fn` that a `let` binds by the bound name, any other
