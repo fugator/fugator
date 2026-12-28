@@ -850,6 +850,11 @@ def program_guarantee_raises(root):
     after_def(one(root, 'guarantee', r"^@guarantee\('ZS-\d\d', 'program'\)"), 'guarantee', "    raise LookupError('planted')\n")
 
 
+def small_program_without_end(root):
+    after_def(one(root, 'guarantee', r"^@guarantee\('ZS-\d\d', 'program'\)"), 'guarantee',
+              "    while {0} == '(+ 1 1)':\n        pass\n")
+
+
 def program_guarantee_never_compares(root):
     after_def(one(root, 'guarantee', r"^@guarantee\('ZS-\d\d', 'program'\)"), 'guarantee', '    return None\n')
 
@@ -1208,6 +1213,7 @@ DEFECTS = [
      ['no driver put a case before it'], True),
     ('a guarantee about whole programs that does not hold', program_guarantee_fails, ['does not hold:'], 'small.py'),
     ('a guarantee about whole programs that raises', program_guarantee_raises, ['LookupError in ZS-'], 'small.py'),
+    ('a small program at which the model comes to no end', small_program_without_end, ["'(+ 1 1)') (ZS-", 'no end within'], 'small.py'),
     ('a guarantee about whole programs that compares none of its cases', program_guarantee_never_compares,
      ['none compared'], 'small.py'),
     ('a guarantee about a single tick that answers None', tick_guarantee_answers_none, ['FOUND    guarantee'], 'small.py'),

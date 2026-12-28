@@ -97,6 +97,7 @@ import subprocess     # noqa: E402
 import tarfile        # noqa: E402
 import tempfile       # noqa: E402
 import threading      # noqa: E402
+import time           # noqa: E402
 import types          # noqa: E402
 from concurrent.futures import ProcessPoolExecutor    # noqa: E402
 from dataclasses import dataclass, field    # noqa: E402
@@ -1000,15 +1001,47 @@ def cores():
     return len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 1
 
 
+LONG = 120                                           # seconds a driver may work on one item; the slowest takes some 4 (ADR-0188)
+
+
+class Clocked(list):
+    """The items of a share, one after the other, under a clock: when the driver has worked on one of them for LONG
+    seconds, the main thread of the process is interrupted, as at the keyboard. It reaches loops in Python, not one long
+    call into C."""
+
+    def __init__(self, items):
+        super().__init__(items)
+        self.now, self.since, self.over = None, None, False
+        signal.signal(signal.SIGINT, signal.default_int_handler)    # started in the background, a process ignores the interrupt
+        threading.Thread(target=self.watch, daemon=True).start()
+
+    def __iter__(self):
+        for item in super().__iter__():
+            self.now, self.since = item, time.monotonic()
+            yield item
+        self.since = None
+
+    def watch(self):
+        while time.monotonic() - (self.since or time.monotonic()) < LONG:
+            time.sleep(1)
+        self.over = True
+        _thread.interrupt_main()
+
+
 def driver_part(vault, overlays, path, name, items):
     """One share of the work of a driver, in a process of its own (Spec.spread): the vault loaded again, the same
-    decisions on top, the function of the driver by its name. It sends back what that returns as JSON, the cases of the
-    guarantees counted on the way, the line of its crash or None, and what it read, so that a change is noticed."""
+    decisions on top, the function of the driver by its name, a clock over its items. It sends back what that returns as
+    JSON, the cases of the guarantees counted on the way, the line of its crash or None, and what it read, so that a
+    change is noticed."""
     spec = Spec(vault, overlays)
-    seen = (spec.digest, hashlib.sha256(Path(path).read_bytes()).hexdigest())
+    seen, items = (spec.digest, hashlib.sha256(Path(path).read_bytes()).hexdigest()), Clocked(items)
     try:
         spec.load()
         return json.dumps(runpy.run_path(path)[name](spec.api(), items)), spec.cases, None, seen
+    except KeyboardInterrupt as e:
+        if not items.over:                               # somebody at the keyboard
+            raise
+        return None, spec.cases, f'no end within {LONG} s at {items.now} ({tb_where(e)})', seen
     except Exception as e:                               # noqa: BLE001
         return None, spec.cases, f'{type(e).__name__}: {e} ({tb_where(e)})', seen
 
@@ -1965,7 +1998,7 @@ def cmd_risk(args):
             before = fingerprint(Path(tmp) / 'docs', drivers, root / 'docs')
             after = fingerprint(root / 'docs', drivers, Path(tmp) / 'docs')
         if before is None or after is None:
-            found.append(('B', 'the model does not load on one side, so verdicts cannot be compared', 'model'))
+            found.append(('B', 'the model does not load or a driver crashes on one side, so verdicts cannot be compared', 'model'))
         else:
             endless = [[case for case, v in side.items() if v == NO_END] for side in (before, after)]
             questions = {Path(rel).stem for rel, text in old.items()
