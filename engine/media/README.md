@@ -27,6 +27,7 @@ src/hap.rs          the pictures of HAP, HAP Alpha, HAP Q and HAP Q Alpha
 src/sound.rs        a Sound, and the sound of a film: samples in blocks, a little ahead of what is heard
 src/resample.rs     samples between the samples of a file
 src/mixer.rs        voices as samples for a device
+src/stream.rs       samples that an island computes, for the same device
 src/device.rs       the devices for sound of this computer
 src/speaker.rs      its outputs
 src/microphone.rs   its microphones, and what else gives sound to it
@@ -147,7 +148,16 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
 - An `AudioIn` opens the device with the name behind `:device`, or the one of the system, in the same way. With
   `:channels 1` it hears the first channel of a device that has more, with `:channels 2` the first two. One from which
   nothing has come for three seconds, not even silence, is gone, also where the system does not say so (#823).
-- What an island in the clock of samples gives to an `AudioOut`, no one plays yet: only voices of `audio`.
+- The samples that an island computes for an `AudioOut` (DEVICE-76) come as they are, if the device has the rate of the
+  island; otherwise as those of a file do. They come tick by tick, for a hundredth of a second each time, and there are
+  no more than that: where the next ones come later than the device waits for them, the last one fades out, and as soon
+  as they are there, they go on where they stopped. So none is lost, and the sound waits longer from then on, up to 40
+  milliseconds: once that is as much as the ticks are late, no gap is heard any more. Beyond it the sound goes to where
+  the program is, with a fade.
+- Where the island gives no sample, the last one fades out within a block (DEVICE-64), and what begins behind that
+  lacks nothing of its first stroke.
+- A sample beyond -1.0 or 1.0 is played as that (DEVICE-79), and one that is not finite is silence, with a fade before
+  and behind it (DEVICE-98).
 
 ## Instruments and cameras
 

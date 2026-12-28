@@ -14,7 +14,7 @@ use crate::kept::File;
 use crate::kernel::Device;
 use crate::light::Falls;
 use crate::lighting::Devices;
-use crate::media::Played;
+use crate::media::{Played, Samples};
 use crate::message::words;
 use crate::midi::{Desks, Keys, Synths};
 use crate::mode::Mode;
@@ -1115,6 +1115,10 @@ impl Host for Stage<'_, '_, '_, '_> {
 
     fn sounds(&mut self, output: &str, tick: Played) {
         self.speakers.plays(output, tick);
+    }
+
+    fn samples(&mut self, output: &str, samples: Samples) {
+        self.speakers.samples(output, samples);
     }
 
     fn shines(&mut self, lamps: Vec<Falls>, lights: &[(&str, Levels)]) {
