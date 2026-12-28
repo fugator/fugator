@@ -67,14 +67,14 @@ def resolved(t):
     return t
 
 
-def fixed_by(t):
+def fixed_by(t, says=lambda t: known_of(t)):
     """The place that fixed a type (Var.by), where one did: the one that gave the type itself, else the one where the first
-    of what stands for it learned something. What it knew from the start, no place gave it."""
+    of what stands for it learned something. What it knew from the start (says), no place gave it."""
     by, known = None, False
     while isinstance(t, Var):
         if t.by and t.by[4]:
             return t.by
-        by, known = by if known else t.by, bool(known or t.by or one_alone(t))
+        by, known = by if known else t.by, bool(known or t.by or says(t))
         t = t.to or t.texel
     return by
 
@@ -324,11 +324,12 @@ class Typing:
         self.report('E-AUFRUF-01', node.line, text)
         self.unplaced += node.items[1:]
 
-    def expect(self, want, got, node, text, code='E-TYP-09', whole=True):
+    def expect(self, want, got, node, text, code='E-TYP-09', whole=True, beside=None):
         """A type is expected at the place of this expression, in the type got; is it another, that is a finding with the
         code of the place (TYPE-24), in the line where what gives the value begins (origin). What the place fixes
         remembers it: only when the uses of a name meet may turn out that the type is another (against). The two are the
-        whole types unless whole says that they are a part, such as the elements (TYPE-38)."""
+        whole types unless whole says that they are a part, such as the elements (TYPE-38). beside: the expression it is
+        compared with (alike)."""
         mark, given, met = len(self.trail), open_vars(got), self.trail.met
         self.codes[node.path] = code
         having = self.having(want, got, node) if whole else {}
@@ -337,7 +338,7 @@ class Typing:
             for v, slot, old in self.trail[mark:]:
                 if slot != 'met' and not (v in knew and isinstance(v.to, Var)):     # one that knew as much learns nothing here
                     where, all_of_it = having.get(v, (node, False))
-                    v.by = code, where, v in given, all_of_it, isinstance(v.to, Con)
+                    v.by = code, where, v in given, all_of_it, isinstance(v.to, Con), beside
             if self.trail.met is not met:
                 self.sided(want, got, node, text, code)
             return True
@@ -434,7 +435,7 @@ class Typing:
         """A type that something had before it was known turns out to be another: a finding of the place that fixed it
         (expect), or at the node where no place did; of two functions each parameter and the result by itself. What it
         returns: the pairs of types that did fit, and the types of which nothing more is fixed after the finding."""
-        by, want, own = fixed_by(want), resolved(want), resolved(own)
+        by, want, own = fixed_by(want) or fixed_by(want, one_alone), resolved(want), resolved(own)
         if by is None and isinstance(own, Con) and isinstance(want, Con) and own.name == want.name == 'Fn' and len(own.args) == len(want.args):
             held, dropped = [], []
             for a, b in zip(own.args, want.args):
@@ -442,6 +443,8 @@ class Typing:
                 held, dropped = held + more[0], dropped + more[1]
             return held, dropped
         code, place, given, whole = by[:4] if by else (self.codes.get(node.path, 'E-TYP-09'), node, True, True)
+        if by and by[5] and not given and many(own) and not many(want):
+            place, given = by[5], True                    # in a comparison the collection is wrong, not the element beside it (TYPE-27)
         wanted, is_ = (want, own) if given else (own, want)
         self.misplaced(wanted, is_, place, text_of(place), code, whole)
         for v in [v for v, slot, _ in self.trail if by and slot != 'met' and v.by is by]:
@@ -871,7 +874,7 @@ def alike(args, node, t):
     """The two arguments have one type: where they have not, the later one is wrong, or the collection that stands beside
     an element, which is E-TYP-06 (TYPE-27, COLL-03); None then, else their type."""
     (first, a), (second, b) = sorted(zip(args, node.items[1:]), key=lambda arg: getattr(seen(arg[0], t), 'name', '') in ('List', 'Pool'))
-    return first if t.expect(first, second, b, node.items[0].text) else None
+    return first if t.expect(first, second, b, node.items[0].text, beside=a) else None
 
 
 EQUALITY = []             # functions(type, node, typing) -> True where the type has =, False where not, ONLY_LIBRARY where only the library knows, None for a type not theirs (chapters 56, 59)
@@ -1125,12 +1128,11 @@ def settle(t):
             unify(own, cell, t.trail)                     # first what is computed from the cell, then what is written into it
             waiting(t)
             fits_cell(own, written, node.items[1], t)
-    unused(t)
     whatever_there(under + alone, t)
     either_number(under + alone, t)
     floats_there(around + alone, t)
-    if under + alone:
-        on_both_sides(t)
+    unused(t)
+    on_both_sides(under + alone, t)
     waits, other = {path: seen(typ, t) for path, typ in t.types.items() if isinstance(seen(typ, t), Var)}, set()
     given_up = lambda: {path for path in waits if seen(t.types[path], t) == ANY}
     findings_now(t, lambda: (leave(unknown + alone, t), other.update(given_up())))
@@ -1307,46 +1309,38 @@ def floats_there(types, t):
         unify(v, FLOAT, t.trail)
 
 
-def on_both_sides(t):
-    """What the checker does not know there may say of the values beside it on which side they lie, but not what type their texel
+def on_both_sides(types, t):
+    """What the checker does not know there may say of these values on which side they lie, but not what type their texel
     has, where a use in a GPU body has said it (on_either_side). A type that is the same on both sides, such as that of a
-    number beside them or of a field, does not hang on it. What is wrong on both is wrong whatever stands there (FIND-18)."""
-    every, found = list(dict.fromkeys(v for typ in t.types.values() for v in open_vars(typ))), []
-    wrong = on_a_side(on_none(t), t, lambda: found.append([copied(v, {}) for v in every]))
-    t.found.update({at: f for at, (f, _) in wrong.items()})
-    for v, here, there in zip(every, *found):
-        if here == there and '?' not in show_type(here):
-            unify(v, here, t.trail)
-
-
-def on_none(t):
-    """What only a fn that nobody uses takes, and what comes of it, lies on no side (one_value)."""
-    return {*never_said(t)} - {*said_in_use(t)}
-
-
-def on_a_side(idle, t, look=lambda: None):
-    """What the checks that wait find (findings_now) where all that may lie on either side lies on the CPU, and where it lies
-    on the GPU: the findings of the side with fewer, as in whatever_there."""
-    wrong, either = [], [v for typ in t.types.values() for v in open_vars(typ) if v.near]
+    number beside them or of a field, does not hang on it. What is wrong on both is wrong whatever stands there (FIND-18),
+    also where each side reports it at another place: the findings of the one with fewer, as in whatever_there. What only a
+    fn that nobody uses takes, and what comes of it, lies on none (one_value)."""
+    either, idle = [v for typ in types for v in open_vars(typ) if v.near], {*never_said(t)} - {*said_in_use(t)}
+    every = list(dict.fromkeys(v for typ in t.types.values() for v in open_vars(typ)))
+    if not either:
+        return
+    wrong, found = [], []
     for side in (lambda texel: texel, lambda texel: Con('GpuValue', (texel,))):
-        def lie():
+        def on_it():
             for v in idle:
-                if resolved(v) is v:
-                    bind(v, 'to', ANY, t.trail)
+                bind(v, 'to', ANY, t.trail)
             for v in either:
                 if resolved(v) is v:
                     unify(v, side(v.texel), t.trail)
             waiting(t)
-            look()
-        wrong.append(findings_now(t, lie))
-    return min(wrong, key=len)
+            found.append([copied(v, {}) for v in every])
+        wrong.append(findings_now(t, on_it))
+    t.found.update({at: f for at, (f, _) in min(wrong, key=len).items()})
+    for v, here, there in zip(every, *found):
+        if here == there and '?' not in show_type(here):
+            unify(v, here, t.trail)
 
 
 def whatever_there(given_up, t):
     """What is wrong with a hole of every shape is wrong whatever stands there (TYPE-35): of the shapes that fit where the
     hole and what depends on it stand, the findings of the one with the fewest. What is found once nothing fixes these
     types any more comes by itself."""
-    start, idle = len(t.trail), on_none(t)
+    start = len(t.trail)
     t.give_up(*given_up)
     later = findings_now(t)
     undo(t.trail, start)
@@ -1357,11 +1351,11 @@ def whatever_there(given_up, t):
         around = {('E-TYP', p[:-1]) for p, typ in t.types.items() if v in open_vars(typ)}
         for shape in t.ways.get(path) or shapes(v.line, path, t):
             if unify(v, shape, t.trail):
-                found.append({at: f for at, f in on_a_side(idle, t).items() if at not in later and (shape != NEW or at[0] not in BROUGHT)})
+                found.append({at: f for at, f in findings_now(t).items() if at not in later and (shape != NEW or at[0] not in BROUGHT)})
             undo(t.trail, start)
         if all(found):
-            fitting = [[f for f in found if not places & {(code[:5], place) for (code, _), (_, place) in f.items()}] for places in (around, {('E-TYP', path[:-1])})]
-            t.found.update({at: f for at, (f, _) in min(fitting[0] or fitting[1] or found, key=len).items()})
+            fitting = [f for f in found if not around & {(code[:5], place) for (code, _), (_, place) in f.items()}] or found
+            t.found.update({at: f for at, (f, _) in min(fitting, key=len).items()})
 
 
 NEW = Con('Neuer Typ')    # a type that the program does not name yet: it may have any field

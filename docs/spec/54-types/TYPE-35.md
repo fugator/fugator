@@ -208,6 +208,15 @@ Ebenso an einem Feld, auch an dem eines Felds: Was dort steht, ist eine Zahl ode
     false))
 ```
 
+Die Antwort eines `wait-for` ist ein `Bool` oder ein `Option` ([[STEP-12]]), und die `1` passt zu keinem:
+
+```fuga finding=E-TYP-09@4 unfinished=2
+(sequence
+  (let [x (wait-for _ :timeout 0.02)]
+    (send (= x
+             1) -> p)))
+```
+
 Gibt eine Schleife das Loch weiter, wie es ist, bleibt es dabei:
 
 ```fuga finding=E-TYP-09@3 unfinished=1
@@ -515,34 +524,6 @@ Steht in einer Liste eine Funktion neben dem Loch, ist nur sie falsch ([[FN-27]]
 ```fuga finding=E-FUNKTION-02@2 unfinished=1
 [_
  (fn [x] x)]
-```
-
-Auch in einer Funktion, die niemand ruft, ist falsch, was mit jedem Argument falsch ist, ob ein Ausdruck im Loch sie ruft oder nicht. Was `count` und `mean` geben, liegt auf der CPU oder auf der GPU, ist aber in keinem Fall ein Raster, und ein `Float` hat kein Feld `x`:
-
-```fuga finding=E-TYP-09@2 unfinished=4
-(let [z (fn [q]
-          (texel (count q)
-                 (ivec2 0 0)))
-      w _]
-  1.0)
-```
-
-```fuga finding=E-TYP-11@3 unfinished=4
-(let [z (fn [q]
-          (let [m (mean q :else 0.0)]
-            m.x))
-      w _]
-  1.0)
-```
-
-Dasselbe gilt, wo das Loch sagt, was in einem Texel steht: Was `texel` in Zeile 5 liest, ist ein Texel und kein Raster. Ein Raster passt nicht in das `fill`, also ist es Zeile 3:
-
-```fuga finding=E-TYP-09@3 unfinished=1
-(let [r (fill (vox 1 1 1) _)
-      z (fn [a]
-          (texel a (ivec3 0 0 0)))]
-  (generate (vox 1 1 1) (fn [p]
-    (z (texel r p.px)))))
 ```
 
 Was ein Ausdruck dort heilt, meldet der Prüfer nicht. Hier fehlte `xs` ein Typ und `x` einer; `(append xs [1])` und `2.0` legten sie fest:

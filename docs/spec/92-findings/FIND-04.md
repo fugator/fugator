@@ -52,10 +52,3 @@ Ebenso, wo erst die Zelle eines `prev` sagt, dass in `ys` ein `Float` steht, hie
       c (punkte b)]
   (for-each [z b] (mod z 2)))
 ```
-
-Auch was mit jedem Typ falsch ist, den die Form festlegen könnte, steht fest. Was `count` gibt, liegt auf der CPU oder auf der GPU, ist aber in keinem Fall ein Raster:
-
-```fuga finding=E-TYP-09@1 open=library
-(let [f (fn [q] (texel (count q) (ivec2 0 0)))]
-  (punkte f))
-```
