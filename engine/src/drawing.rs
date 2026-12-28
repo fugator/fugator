@@ -1,5 +1,6 @@
 //! What a device draws in the place of the CPU (ADR-0184): the shapes of a `draw` or a `draw-strokes` (`77-draw`) and
-//! texts (`96-lettering`) onto the fields of a target. The CPU has built the shapes; the device says which probes they cover and mixes their values there.
+//! texts (`96-lettering`) onto the fields of a target. The CPU has built the shapes; the device says which probes they
+//! cover and mixes their values there.
 
 use std::cell::Cell;
 use std::fmt;

@@ -612,7 +612,8 @@ impl Dice {
 }
 
 impl Dice {
-    /// One text or several, seen from anywhere, onto nothing or onto another picture, and sometimes over that a line of a `hud`.
+    /// One text or several, seen from anywhere, onto nothing or onto another picture, and sometimes over that a line of a
+    /// `hud`.
     /// With the size that it is for.
     pub fn texts(&mut self) -> (String, [u32; 2]) {
         let is_alone = self.one_in(3);

@@ -156,7 +156,6 @@ fn by_a_piece(at: u32, texel: vec2u, middle: vec3f, open: u32) -> u32 {
   return probes;
 }
 
-
 // The point of a stroke (DRAW-65).
 struct Point {
   color: vec4f,
