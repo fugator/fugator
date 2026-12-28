@@ -342,9 +342,10 @@ def kinds(s, side, moved=()):
 
 def twins(p):
     """The forms of a pair of bodies that the Stelle does not tell apart, by their spot, and for each form of A the form
-    of B that takes over its state. A form is its kind, the branches to it and its binding, as B has it, and its spot."""
-    old, new = ([((kind, s.labels, p.bound(s, body)), s) for s in body.spots for kind in kinds(s, body.side, body.moved)]
-                for body in (p.old, p.new))
+    of B that takes over its state. A form is its kind, the branches to it and its binding, as B has it, and its spot; a call
+    of an operator that has another name in B counts as one of that (SWAP-43)."""
+    old, new = ([((('call', p.hints.called(kind[1], body is p.new) or kind[1]) if kind[0] == 'call' else kind, s.labels, p.bound(s, body)), s)
+                 for s in body.spots for kind in kinds(s, body.side, body.moved)] for body in (p.old, p.new))
     alike = {x[0] for forms in (old, new) for x in forms if sum(x[0] == y[0] for y in forms) > 1}
     many = {x[1]: x for x in old + new if x[0] in alike and head_of(x[1].node) in HOLDING}
     return many, mated(p, old, new, lambda x, pairs: home(x[1].around, many, pairs))

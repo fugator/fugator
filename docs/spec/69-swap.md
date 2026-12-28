@@ -185,11 +185,11 @@ class Pair:
         where no binding holds the spot."""
         return s.bound and (found(s.bound, self.old.names, self.new.names) or LOST) if body is self.old else s.bound
 
-    def reads(self, side):
+    def reads(self, side, others=None):
         """How the swap reads an expression of this version, in this body or in the one that `body` names from the top of the
-        island on, to compare it with one of the other version (SWAP-46)."""
+        island on, to compare it with one of the other version (SWAP-46); others: with these hints instead of its own."""
         def read(node, body=None):
-            hints = self.hints if body is None else self.hints.seen_from(body, side is self.b)
+            hints = others or self.hints if body is None else self.hints.seen_from(body, side is self.b)
             names = self.once((names_by_hints, id(side), id(hints)), lambda: names_by_hints(self, side, hints))
             return named_as(node, lambda path: names(path, () if body is None else body[len(hints.start[side is self.b]):]))
         return read
@@ -242,6 +242,8 @@ Ein Zuordnungshinweis `(Moved [alt] [neu])` sagt dem Swap, was in Fassung B das 
 ![[SWAP-49]]
 
 ![[SWAP-43]]
+
+![[SWAP-71]]
 
 ![[SWAP-44]]
 
@@ -305,7 +307,7 @@ class Hints:
     """The hints of a swap by the names of the bodies in A and B where they begin, and the defops each says are the same;
     for one pair of bodies: the hints that begin there, what hints name in it and behind it, the hints for the names
     that can stand in it, where the two lie in the run, and the hints for the bodies around them. kin: what the definitions of
-    A and of B are called of which only the module is another (kin_of)."""
+    A and of B are called of which only the module is another, first and, in the second turn, for the calls left (kin_of)."""
     moves: dict = field(default_factory=dict)
     same: dict = field(default_factory=dict)
     here: list = field(default_factory=list)
@@ -314,7 +316,8 @@ class Hints:
     near: list = field(default_factory=list)
     start: tuple = ((), ())
     around: object = None
-    kin: tuple = ({}, {})
+    kin: tuple = (({}, {}), ({}, {}))
+    turn: int = 0
 
     def seen_from(self, body, new):
         """The hints for the names in this body of the run of A or of B: those of the innermost bodies around it."""
@@ -322,8 +325,8 @@ class Hints:
 
     def called(self, name, new):
         """What the swap calls a defop of A or of B that is the same as one with another name; None for any other."""
-        same = {y: y for y in self.same.values()} if new else self.same
-        return same.get(name) or self.kin[new].get(name)
+        same = self.same.values() if new else self.same
+        return f'({name if new else same[name]})' if name in same else self.kin[self.turn][new].get(name)
 
     def behind(self, old, new, here=()):
         """The hints for the bodies behind these ways, of which these begin there."""
@@ -1154,7 +1157,7 @@ def names_by_hints(p, side, hints):
     is written and the body of the run it lies in, seen from the one of these hints (SWAP-46); None where it stays as it is
     written. The hints of a body have numbers, the same in both versions."""
     old, defops, known = side is p.a, defops_at(side.facts), {}
-    if not (hints.same or any(hints.kin) or hints.near or hints.moves):
+    if not (hints.same or any(hints.kin[hints.turn]) or hints.near or hints.moves):
         return lambda path, body: None
     others = names_without_hints(p, p.b if old else p.a, hints)
     uses = {u.path: u.binding for u in side.facts.uses if u.binding} | {where_bound(b, side): b for b in side.facts.bindings}
@@ -1169,8 +1172,7 @@ def names_by_hints(p, side, hints):
     def name_at(path, body):
         b = uses.get(path)
         if b is None or b.at is None:                  # what a definition gives, or a name without a use
-            called = hints.called(words(side.nodes[path])[0], not old)
-            return f'({called})' if called else None
+            return hints.called(words(side.nodes[path])[0], not old)
         begins = [((), '', hints.near)]                # where hints begin: in this body, or in the defop of a call on the way
         for i in [i for i, step in enumerate(body) if step == AT and written(body[:i]) in defops]:
             name = defops[written(body[:i])].items[1].text

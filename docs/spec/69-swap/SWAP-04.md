@@ -198,13 +198,13 @@ Haben beide denselben Text, entscheidet, wie sie aufgerufen werden. `(x/zaehler 
 (defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
 ```
 
-Hier wird aus beiden einer, und jeder Aufruf behält seine Zelle:
+Hat ein anderes Modul schon denselben Code, bleibt jeder, was er ist, auch wenn sich einer der beiden ändert. `x/zaehler` zählt hier in Fünfern weiter, und `y/zaehler`, den vorher niemand rief, beginnt neu:
 
-```fuga clean value=11,22,33,144,155
+```fuga clean value=1,2,3,[8|10],[13|20]
 (module haupt)
 (use a :as x)
 (use c :as y)
-(+ (x/zaehler 1) (y/zaehler 10))
+(x/zaehler 1)
 ;; ---
 (module a)
 (defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
@@ -213,20 +213,24 @@ Hier wird aus beiden einer, und jeder Aufruf behält seine Zelle:
 (defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
 ;; === swap 3
 (module haupt)
-(use c)
-(+ (zaehler 1) (zaehler 10) 100)
+(use a :as x)
+(use c :as y)
+[(x/zaehler 1) (y/zaehler 10)]
+;; ---
+(module a)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (* 5 s))] n))
 ;; ---
 (module c)
 (defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
 ```
 
-Der, der in seinem Modul bleibt, ist dabei nichts anderes als der gewanderte. Ändern sich auch die Argumente, gilt für beide zusammen die Reihenfolge ([[SWAP-05]]): Der erste Aufruf hält die 3 und der zweite die 30:
+Und wandert einer, nimmt er nicht die Zelle dessen, der bleibt:
 
-```fuga clean value=[1|10],[2|20],[3|30],[5|50],[7|70]
+```fuga clean value=[10|1],[20|2],[30|3],[4|40],[5|50]
 (module haupt)
 (use a :as x)
 (use c :as y)
-[(y/zaehler 1) (x/zaehler 10)]
+[(y/zaehler 10) (x/zaehler 1)]
 ;; ---
 (module a)
 (defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
@@ -235,8 +239,12 @@ Der, der in seinem Modul bleibt, ist dabei nichts anderes als der gewanderte. Ä
 (defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
 ;; === swap 3
 (module haupt)
-(use c)
-[(zaehler 2) (zaehler 20)]
+(use b :as x)
+(use c :as y)
+[(x/zaehler 1) (y/zaehler 10)]
+;; ---
+(module b)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
 ;; ---
 (module c)
 (defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
@@ -442,7 +450,7 @@ Hat Fassung B den Operator noch, wie er war, in seinem Modul und dazu einen glei
 
 ## Modell
 
-`instances` ordnet die Instanzen eines Körpers zu: je Bindung, die der Swap wiederfindet ([[SWAP-08]]), und je Operator in den Schritten von [[SWAP-05]], zuerst unter den Aufrufen in Formen, die [[SWAP-19]] einander zuordnet ([[SWAP-20]]). Bleibt an einer Bindung auf beiden Seiten genau eine übrig, ist es dieselbe ([[SWAP-06]]). `kin_of` findet, was in ein anderes Modul gewandert ist, und gibt denen mit gleichem Code einen Namen; `instances` ordnet zuerst nach diesem Namen zu, damit ein anderer Operator unter dem alten Namen dem gewanderten nichts nimmt, und dann, was übrig ist, nach seinem eigenen. Eine Instanz ohne Bindung gehört zur Bindung `None`, eine, deren Bindung Fassung B nicht hat, zu keiner in B (`LOST` in [[69-swap]]).
+`instances` ordnet die Instanzen eines Körpers zu: je Bindung, die der Swap wiederfindet ([[SWAP-08]]), und je Operator in den Schritten von [[SWAP-05]], zuerst unter den Aufrufen in Formen, die [[SWAP-19]] einander zuordnet ([[SWAP-20]]). Bleibt an einer Bindung auf beiden Seiten genau eine übrig, ist es dieselbe ([[SWAP-06]]). `kin_of` findet, was in ein anderes Modul gewandert ist, und gibt allem mit gleichem Code einen Namen, der nicht der eines anderen ist; `instances` ordnet zuerst nach diesem Namen zu, damit ein anderer Operator unter dem alten Namen dem gewanderten nichts nimmt, und dann, was übrig ist, nach seinem eigenen. Eine Instanz ohne Bindung gehört zur Bindung `None`, eine, deren Bindung Fassung B nicht hat, zu keiner in B (`LOST` in [[69-swap]]).
 
 ```python
 def words(form):
@@ -478,28 +486,31 @@ def type_forms(trees):
 
 
 def kin_of(a, b):
-    """What the names of A are called whose definition wandered: B has the same code in another module, and not where it was;
-    and what those of B are called that it can be. Names of the same code have one here."""
+    """What the swap calls the definitions of A and of B that are the same with another name, by their names, in two turns: each
+    whose code B has at a new place and not where it was, all of the same code alike, and each that is gone and that one other
+    module already had, with that one (SWAP-71). In the second turn, for the calls that are left, those of A whose name B still
+    has go by it."""
     old, new = ({d.items[1].text: side.nodes[d.path] for d, own in side.facts.notes.get('defops', [])} | type_forms(side.trees) for side in (a, b))
-    same = [(names_given(old[x]), names_given(new[y])) for x, y in same_code(old, new)]
-    gone = [pair for x, y in same if (x, x) not in same for pair in zip(x, y)]
-    called = {n: min(m for o, m in gone if o == n) for n, _ in gone}
-    there = {m: min(called[n] for n, o in gone if o == m) for _, m in gone}
-    return {**{n: there[n] for x, y in same if x == y for n in x if n in there}, **called}, there
+    same = [pair for x, y in same_code(old, new) for pair in zip(names_given(old[x]), names_given(new[y]))]
+    here = {n for form in new.values() for n in names_given(form)}
+    went = [(x, y) for x, y in same if (x, x) not in same and (y, y) not in same]
+    into = [(x, y) for x, y in same if x not in here and (y, y) in same and [v for v, _ in same].count(x) == 1]
+    alike = went + into + [(y, y) for _, y in into]
+    called = {x: f'({min(w for v, w in alike if v == x)})' for x, _ in alike}
+    there = {y: min(called[v] for v, w in alike if w == y) for _, y in alike}
+    return (called, there), ({x: name for x, name in called.items() if x not in here or (x, x) in same}, there)
 
 
 def instances(p):
     """Each instance of A that the swap finds in B, by its place in A."""
-    ia, ib = ([((p.bound(s, body), (holds, p.hints.called(op, new) or (op,))), s, op not in hinted and (p.bound(s, body), (holds, op)))
-               for s, (holds, op) in operators(body)] for body, new, hinted in ((p.old, False, p.hints.same), (p.new, True, p.hints.same.values())))
-    if p.given and all(any(x[1] is body.spots[0] for x in found) for body, found in ((p.old, ia), (p.new, ib))):
-        ia, ib = ([x for x in found if x[1] is not body.spots[0]] for body, found in ((p.old, ia), (p.new, ib)))
-        given = {p.old.spots[0].node.path: p.new.spots[0].node}      # the hint names both (SWAP-37)
-    else:
-        given = {}
     many, mates = p.once(twins, lambda: twins(p))
-    pairs = mated(p, ia, ib, lambda x, _: home(x[1].around, many, mates), [
-        (lambda x, _: x[0][0] and (x[0][0], x[0][1][0]), True)],      # at a binding, whatever its operator (SWAP-06)
-        lambda x: x[2])
-    return {x[1].node.path: y[1].node for x, y in pairs.items()} | given
+    ia, ib, found = operators(p.old), operators(p.new), {}
+    if p.given and all(any(s is body.spots[0] for s, _ in some) for body, some in ((p.old, ia), (p.new, ib))):
+        found = {p.old.spots[0].node.path: p.new.spots[0].node}      # the hint names both (SWAP-37)
+    for hints, more in (p.hints, []), (p.once('left', lambda: replace(p.hints, turn=1)), [
+            (lambda x, _: x[0][0] and (x[0][0], x[0][1][0]), True)]):      # at a binding, whatever its operator (SWAP-06)
+        xs, ys = ([((p.bound(s, body), (holds, hints.called(op, new) or op)), s) for s, (holds, op) in some if s.node.path not in done]
+                  for body, new, some, done in ((p.old, False, ia, found), (p.new, True, ib, [n.path for n in found.values()])))
+        found |= {x[1].node.path: y[1].node for x, y in mated(p, xs, ys, lambda x, _: home(x[1].around, many, mates), more, hints).items()}
+    return found
 ```

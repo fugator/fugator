@@ -83,6 +83,58 @@ Kommt es erst mit einem späteren Swap, ist es ebenso ein anderes:
 (defenum Licht (An (n Int)))
 ```
 
+Zwei neue, die unter alten Namen kommen, bleiben zwei. `Stand` in `a` und in `b` sind ab Tick 2 zwei gleiche Records in zwei Modulen ([[MOD-04]]), und die Zelle von `h` hält den aus `b`. Tauscht der nächste Swap sie, hat die Zelle einen anderen Typ (Kasten `shapes`):
+
+```fuga clean open=shapes ticks=6
+(module haupt)
+(use a)
+(let [g (Stand :n (+ (let [v (prev g (Stand :n 0))] v.n) 1))]
+  g.n)
+;; ---
+(module a)
+(defrecord Stand (n Int))
+;; === swap 1
+(module haupt)
+(use b)
+(let [g (Stand :n (+ (let [v (prev g (Stand :n 0))] v.n) 1))]
+  g.n)
+;; ---
+(module b)
+(defrecord Stand (n Int))
+;; === swap 2 confirm
+(module haupt)
+(use b)
+(use a :as x)
+(use c :as y)
+(let [h (Stand :m (+ (let [v (prev h (Stand :m 0))] v.m) 1))]
+  h.m)
+;; ---
+(module c)
+(defrecord Stand (n Int))
+;; ---
+(module b)
+(defrecord Stand (m Int))
+;; ---
+(module a)
+(defrecord Stand (m Int))
+;; === swap 4
+(module haupt)
+(use a)
+(use b :as x)
+(use c :as y)
+(* 10 (let [h (Stand :m (+ (let [v (prev h (Stand :m 0))] v.m) 1))]
+  h.m))
+;; ---
+(module c)
+(defrecord Stand (n Int))
+;; ---
+(module b)
+(defrecord Stand (m Int))
+;; ---
+(module a)
+(defrecord Stand (m Int))
+```
+
 Ein Interface nimmt seine Methoden mit. `zaehler` verlangt danach dasselbe `Zahl` und zählt weiter:
 
 ```fuga clean value=1,2,3,40,50
@@ -275,6 +327,6 @@ def typed_as_before(trees, s):
     for x, y in gone:
         if sum(x == v or y == w for v, w in gone) == 1:
             kept |= zip(names_given(new[y]), names_given(old[x]))
-    names = {name: kept.get(now) or (free(now, used + [*kept.values()]) if now in kept.values() else now) for name, now in names.items()}
+    names = {name: kept.get(now) or (free(name, [*used, *kept.values(), *names.values()]) if now in kept.values() else now) for name, now in names.items()}
     return renamed_words(trees, names), {name: now for name, now in names.items() if name != now}
 ```

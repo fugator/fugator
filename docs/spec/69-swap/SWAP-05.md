@@ -158,9 +158,33 @@ Ein Loch ist kein Literal, also ist die Form mit `_` hier eine andere als die be
   (list (if (< 5 n) (if (entered?) 20 _) 0) (if (< 0 n) (if (entered?) 10 1) 0)))
 ```
 
+Ändert sich der Operator zugleich, und ein anderes Modul enthält jetzt eine Kopie von dem, was er war ([[SWAP-04]]), findet der Swap seine Aufrufe ebenso am Text, 6 und 30:
+
+```fuga clean value=[10|1],[20|3],[30|6],[26|80],[51|130]
+(module haupt)
+(use a)
+(let [t (+ (prev t 0) 1)]
+  [(zaehler 10) (zaehler t)])
+;; ---
+(module a)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+;; === swap 3
+(module haupt)
+(use a)
+(use b :as y)
+(let [t (+ (prev t 0) 1)]
+  [(zaehler t) (zaehler 10)])
+;; ---
+(module a)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (* 5 s))] n))
+;; ---
+(module b)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+```
+
 ## Modell
 
-`assigned` führt die Schritte einer Zuordnung aus, für Instanzen ([[SWAP-04]]) wie für Formen ([[SWAP-19]]): In jedem Schritt findet, was auf beiden Seiten denselben Schlüssel hat, einander, der Reihe nach oder nur, wo es auf jeder Seite genau eines ist. `by_text` gibt die Schritte für das, was sonst nur eine Nummer unterscheidet: erst der unveränderte Aufruf, dann die Reihenfolge, beides zuerst unter dem, was in derselben Form steht ([[SWAP-20]]). `mated` geht diese Schritte zuerst mit dem Operator, wo er in Fassung B steht, auch in einem anderen Modul, und dann für den Rest mit seinem Namen ([[SWAP-04]]). `texts_of` sagt, welche Aufrufe unverändert sind. Zwei Literale vergleicht es, wo sie am selben Platz zweier Formen stehen, die bis auf ihre Literale gleich sind. Ist an diesem Platz nicht klar, ob sie zählen, gibt es eine Lesart für jede Möglichkeit, und `mated` ordnet nur zu, wo alle Lesarten dasselbe ergeben.
+`assigned` führt die Schritte einer Zuordnung aus, für Instanzen ([[SWAP-04]]) wie für Formen ([[SWAP-19]]): In jedem Schritt findet, was auf beiden Seiten denselben Schlüssel hat, einander, der Reihe nach oder nur, wo es auf jeder Seite genau eines ist. `by_text` gibt die Schritte für das, was sonst nur eine Nummer unterscheidet: erst der unveränderte Aufruf, dann die Reihenfolge, beides zuerst unter dem, was in derselben Form steht ([[SWAP-20]]). `texts_of` sagt, welche Aufrufe unverändert sind. Zwei Literale vergleicht es, wo sie am selben Platz zweier Formen stehen, die bis auf ihre Literale gleich sind. Ist an diesem Platz nicht klar, ob sie zählen, gibt es eine Lesart für jede Möglichkeit, und `mated` ordnet nur zu, wo alle Lesarten dasselbe ergeben.
 
 ```python
 import itertools
@@ -185,15 +209,15 @@ def parted(node):
     return ('', [node]) if is_literal(node) else (ending(node.text) or as_code(node), [])     # SWAP-53
 
 
-def texts_of(xs, ys, p):
-    """The text of each form as the swap compares it, as a number, the same for the same text: a literal of structure
+def texts_of(xs, ys, p, hints):
+    """The text of each form as the swap compares it, with the names of these hints, as a number, the same for the same text: a literal of structure
     counts, of one of a value only the type (SWAP-27). Literals at the same place of forms that are alike but for literals
     count all or none: all if they are of structure in one version (SWAP-54). Where that is not clear, since some of one
     version are and others are not, their types differ or the model cannot tell, there is a text for each way to count
     them."""
     parts, places, group, ways = {}, {}, {}, {}
     for version, (zs, side) in enumerate(((xs, p.a), (ys, p.b))):
-        read = p.reads(side)                             # with the names that hints give (SWAP-46)
+        read = p.reads(side, hints)                      # with the names that hints give (SWAP-46)
         for z in zs:
             form, literals = parted(read(z[1].node))
             parts[z] = form, [Filled(version, n.path, n.text, side.types.get(n.path),
@@ -242,21 +266,21 @@ def assigned(xs, ys, steps):
     return pairs
 
 
-def by_text(around, text, key=lambda x: x[0]):
+def by_text(around, text):
     """The steps for what only a number would tell apart: first what lies in the same form, which `around` gives as B has
     it (SWAP-20), unchanged and then in order; then what is left, unchanged and then in order."""
-    return [(lambda x, pairs: key(x) and (key(x), around(x, pairs), text(x)), False),
-            (lambda x, pairs: key(x) and (key(x), around(x, pairs)), False),
-            (lambda x, pairs: key(x) and (key(x), text(x)), False),
-            (lambda x, pairs: key(x), False)]
+    return [(lambda x, pairs: (x[0], around(x, pairs), text(x)), False),
+            (lambda x, pairs: (x[0], around(x, pairs)), False),
+            (lambda x, pairs: (x[0], text(x)), False),
+            (lambda x, pairs: x[0], False)]
 
 
-def mated(p, xs, ys, around, more=(), left=lambda x: None):
-    """The pairs by text, then those of what is left by the key `left` in the same way, then by the steps in `more`; where there
-    are several ways to compare the texts, all must give the same pairs."""
-    texts = texts_of(xs, ys, p)
-    pairs, *others = [assigned(xs, ys, [*by_text(around, text.get), *by_text(around, text.get, left), *more]) for text in texts]
-    if any(pairs != other for other in others):
+def mated(p, xs, ys, around, more=(), hints=None):
+    """The pairs by text, then by the steps in `more`; where there are several ways to compare the texts, all must give
+    the same pairs."""
+    texts = texts_of(xs, ys, p, hints or p.hints)
+    pairs = assigned(xs, ys, by_text(around, texts[0].get) + list(more))
+    if any(pairs != assigned(xs, ys, by_text(around, text.get) + list(more)) for text in texts[1:]):
         not_modelled('structure', 'ob ein Literal Struktur ist, von dem die Zuordnung abhängt')
     return pairs
 ```
