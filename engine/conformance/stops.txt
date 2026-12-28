@@ -5,5 +5,3 @@ pools that show the same #642
 what a compared value holds #694
 island-rasters #773
 hint for a swap #1057
-structure #796
-cues #814
