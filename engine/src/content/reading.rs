@@ -1,17 +1,23 @@
 //! The value of a type that comes of what stands in a file (FILE-44 to FILE-61).
-//!
-//! The types that the engine lacks, such as those of the calendar, `Option` and `Map`, come here with them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use super::{Part, What, Wrong, json, table};
+use super::json::{self, DEEPEST};
+use super::{Part, What, Wrong, table};
 use crate::Value;
+use crate::carried;
+use crate::civil::{self, Civil, Told};
 use crate::leaf::{self, Kind as Leaf};
+use crate::message::NO_ZONE;
+use crate::module;
 use crate::read::Tree;
 use crate::scope::{Declared, Defined, Parts, Scoped};
+use crate::zone::{UTC, Zone};
 
 /// Why the engine reads no value of a type out of a file.
 const UNKNOWN_TYPE: &str = "the engine lacks a type that stands in the file";
+/// Why nobody could compute with a value.
+const DEEP: &str = "the values stand deeper in one another than anyone reads";
 
 /// Why no value comes of a file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,31 +37,42 @@ impl From<Wrong> for Fails {
 /// Computes what stands at a node of a definition, free of its surroundings.
 pub(crate) type Computes<'c> = &'c mut dyn FnMut(usize) -> Result<Value, &'static str>;
 
-/// The value of this type that a text gives which stands in the file at this path (FILE-49, FILE-50).
+/// The value of this type that a text gives which stands in the file at this path (FILE-49, FILE-50). A time of the clocks
+/// means a point in this time zone, where one is known.
 pub(crate) fn value_in_file(
-    path: &str,
-    text: &str,
+    (path, text): (&str, &str),
     of: &Declared,
     program: (&Tree<'_>, &Scoped),
+    zone: Option<&Zone>,
     computes: Computes<'_>,
 ) -> Result<Value, Fails> {
     let (tree, scoped) = program;
     let is_a_table = path.ends_with(".csv");
     let mut reader = Reader {
+        path,
+        zone,
         tree,
         scoped,
         separator: is_a_table.then(|| table::separator_of(text)),
         computes,
         computed: HashMap::new(),
+        depth: 0,
     };
-    match of {
-        Declared::String => Ok(Value::String(text.to_string())),
-        Declared::List(of) if is_a_table => reader.rows(text, of),
-        _ => reader.value(&json::value(text)?, of),
+    let value = match of {
+        Declared::String => Value::String(text.to_string()),
+        Declared::List(of) if is_a_table => reader.rows(text, of)?,
+        _ => reader.value(&json::value(text)?, of)?,
+    };
+    // With what the program puts at the place of something, too.
+    match carried::depth(&value) > DEEPEST {
+        true => Err(Fails::Refused(DEEP)),
+        false => Ok(value),
     }
 }
 
 struct Reader<'r> {
+    path: &'r str,
+    zone: Option<&'r Zone>,
     tree: &'r Tree<'r>,
     scoped: &'r Scoped,
     /// The sign between the cells of a table.
@@ -63,6 +80,8 @@ struct Reader<'r> {
     computes: Computes<'r>,
     /// What stands behind each `:else` that some row needed: it is the same in every row.
     computed: HashMap<usize, Value>,
+    /// How deep the value that is read now stands in others, each `Some`, `Ok` and `Err` among them.
+    depth: usize,
 }
 
 impl Reader<'_> {
@@ -78,16 +97,25 @@ impl Reader<'_> {
 
     /// Whether the names of the columns have one for each field that needs one, and no two for a field (FILE-56).
     fn fits_the_head(&mut self, names: &[String], line: u32, of: &Declared) -> Result<(), Fails> {
+        // FILE-46: what stands in no row is no part of a table.
+        let of = match of {
+            Declared::Result(of) => &of[0],
+            of => of,
+        };
         let Declared::Named(record) = *of else {
             return Err(Fails::Refused(UNKNOWN_TYPE));
         };
-        for (field, otherwise) in self.fields(record) {
+        let Parts::Record(types) = &self.scoped.types[record].parts else {
+            return Err(Fails::Refused(UNKNOWN_TYPE));
+        };
+        for ((field, otherwise), of) in self.fields(record).into_iter().zip(types) {
             let meant = folded(field);
+            let needs_one = otherwise.is_none() && !matches!(of, Declared::Option(_));
             let count = names.iter().filter(|name| folded(name) == meant).count();
             if count > 1 {
                 return Err(Wrong::at(line, format!("two columns are called {field}")).into());
             }
-            if count == 0 && otherwise.is_none() {
+            if count == 0 && needs_one {
                 return Err(Wrong::at(line, format!("no column is called {field}")).into());
             }
         }
@@ -112,66 +140,143 @@ impl Reader<'_> {
         fields.collect()
     }
 
-    /// The value of this type that stands at a place (FILE-61).
+    /// The value of this type that stands at a place (FILE-61). One can stand deep in others, so that what each step does
+    /// lies in a function of its own: this one takes little of the stack.
     fn value(&mut self, part: &Part, of: &Declared) -> Result<Value, Fails> {
-        let none = |what: &str| {
-            let why = format!("{} is no {what}", standing(part));
-            Fails::Wrong(Wrong::at(part.line, why))
+        self.depth += 1;
+        let value = match of {
+            _ if self.depth > DEEPEST => Err(Fails::Refused(DEEP)),
+            Declared::List(of) => self.list(part, of),
+            Declared::Map(of) => self.map(part, &of[1]),
+            Declared::Named(of) => self.defined(part, *of),
+            Declared::Option(_) if part.what == What::Null => Ok(case("None", None)),
+            Declared::Option(of) => self.value(part, of).map(|value| case("Some", Some(value))),
+            Declared::Result(of) => self.result(part, &of[0]),
+            _ => self.single(part, of),
         };
-        match of {
-            Declared::String => match &part.what {
-                What::Cell(text) | What::Text(text) => Ok(Value::String(text.clone())),
-                _ => Err(none("text")),
+        self.depth -= 1;
+        value
+    }
+
+    fn list(&mut self, part: &Part, of: &Declared) -> Result<Value, Fails> {
+        let What::List(parts) = &part.what else {
+            return Err(is_no("list", part));
+        };
+        // A loop needs less of the stack than an iterator.
+        let mut values = Vec::with_capacity(parts.len());
+        for part in parts {
+            values.push(self.value(part, of)?);
+        }
+        Ok(Value::List(values))
+    }
+
+    fn map(&mut self, part: &Part, of: &Declared) -> Result<Value, Fails> {
+        let What::Object(there) = &part.what else {
+            return Err(is_no("object", part));
+        };
+        let mut names = HashSet::new();
+        if !there.iter().all(|(name, _)| names.insert(name)) {
+            return Err(Wrong::at(part.line, "an object names a key twice").into());
+        }
+        let mut entries = Vec::with_capacity(there.len());
+        for (name, part) in there {
+            let value = self.value(part, of)?;
+            entries.push((Value::String(name.clone()), value));
+        }
+        Ok(Value::Map(entries))
+    }
+
+    /// The value of a record or of an enum of the program.
+    fn defined(&mut self, part: &Part, of: usize) -> Result<Value, Fails> {
+        let Defined { names, parts, .. } = &self.scoped.types[of];
+        match (parts, &part.what) {
+            (Parts::Record(types), What::Object(there)) => {
+                let fields = self.record(of, types, there, part.line)?;
+                let name = names.name.clone();
+                Ok(Value::Record { name, fields })
+            }
+            (Parts::Record(_), _) => Err(is_no(module::written(&names.name), part)),
+            (Parts::Enum(_), _) => match case_in(part, &names.parts) {
+                Some(name) => Ok(case(name, None)),
+                None => Err(is_no(
+                    &format!("case of {}", module::written(&names.name)),
+                    part,
+                )),
             },
-            Declared::Int => whole_in(part)
-                .map(Value::Int)
-                .ok_or_else(|| none("whole number")),
+        }
+    }
+
+    /// What cannot be read is an `Err`, and what stands beside it holds (FILE-46).
+    fn result(&mut self, part: &Part, of: &Declared) -> Result<Value, Fails> {
+        match self.value(part, of) {
+            Ok(value) => Ok(case("Ok", Some(value))),
+            Err(Fails::Wrong(wrong)) => Ok(case("Err", Some(self.error(&wrong)))),
+            Err(refused) => Err(refused),
+        }
+    }
+
+    /// The value of a type that holds no other one, or numbers alone.
+    fn single(&mut self, part: &Part, of: &Declared) -> Result<Value, Fails> {
+        let (value, is) = match of {
+            Declared::String => match &part.what {
+                What::Cell(text) | What::Text(text) => (Some(Value::String(text.clone())), "text"),
+                _ => (None, "text"),
+            },
+            Declared::Int => (whole_in(part).map(Value::Int), "whole number"),
             Declared::Float => {
                 let has_commas = self.separator.is_some_and(|separator| separator != ',');
-                let number = float_in(part, has_commas);
-                number.map(Value::Float).ok_or_else(|| none("number"))
+                (float_in(part, has_commas).map(Value::Float), "number")
             }
-            Declared::Bool => truth_in(part)
-                .map(Value::Bool)
-                .ok_or_else(|| none("truth value")),
-            Declared::Vector(vector) => match &part.what {
-                What::List(parts) if parts.len() == vector.count => {
-                    let numbers = parts.iter().map(|part| self.value(part, &Declared::Float));
-                    Ok(vector.value(numbers.collect::<Result<_, _>>()?))
-                }
-                _ => Err(none(vector.name())),
-            },
-            Declared::List(of) => match &part.what {
-                What::List(parts) => {
-                    // A loop needs less of the stack than an iterator, and lists can stand deep in one another.
-                    let mut values = Vec::with_capacity(parts.len());
-                    for part in parts {
-                        values.push(self.value(part, of)?);
+            Declared::Bool => (truth_in(part).map(Value::Bool), "truth value"),
+            Declared::Vector(vector) => {
+                let numbers = match &part.what {
+                    What::List(parts) if parts.len() == vector.count => {
+                        let numbers = parts.iter();
+                        let numbers = numbers.map(|part| self.single(part, &Declared::Float));
+                        Some(vector.value(numbers.collect::<Result<_, _>>()?))
                     }
-                    Ok(Value::List(values))
-                }
-                _ => Err(none("list")),
-            },
-            Declared::Named(of) => {
-                let Defined { names, parts, .. } = &self.scoped.types[*of];
-                match (parts, &part.what) {
-                    (Parts::Record(types), What::Object(there)) => {
-                        let fields = self.record(*of, types, there, part.line)?;
-                        let name = names.name.clone();
-                        Ok(Value::Record { name, fields })
-                    }
-                    (Parts::Record(_), _) => Err(none(&names.name)),
-                    (Parts::Enum(_), _) => {
-                        let case = case_in(part, &names.parts);
-                        let case = case.ok_or_else(|| none(&format!("case of {}", names.name)))?;
-                        Ok(Value::Case {
-                            name: case.to_string(),
-                            payload: Vec::new(),
-                        })
-                    }
-                }
+                    _ => None,
+                };
+                (numbers, vector.name())
             }
-            _ => Err(Fails::Refused(UNKNOWN_TYPE)),
+            Declared::Civil(of) => {
+                let value = match of {
+                    Civil::WallTime => self.point_in(part)?,
+                    _ => civil::parsed(*of, text_in(part), &UTC),
+                };
+                (value.map(|value| Value::Civil(*of, value)), of.name())
+            }
+            _ => return Err(Fails::Refused(UNKNOWN_TYPE)),
+        };
+        value.ok_or_else(|| is_no(is, part))
+    }
+
+    /// What the program gets where a part cannot be read (FAIL-17, FILE-45).
+    fn error(&self, wrong: &Wrong) -> Value {
+        let text = format!("{}, line {}: {}", self.path, wrong.line, wrong.why);
+        let fields = [
+            ("text", Value::String(text)),
+            ("unfinished", Value::Bool(false)),
+        ];
+        Value::Record {
+            name: "Error".to_string(),
+            fields: fields.map(|(name, value)| (name.to_string(), value)).into(),
+        }
+    }
+
+    /// The point of the wall clock that stands at a place (TIME-40, TIME-41); none where there is none.
+    fn point_in(&self, part: &Part) -> Result<Option<i64>, Fails> {
+        if let What::Number(number) = &part.what {
+            let number = without_a_power(number);
+            return Ok(number.and_then(|number| civil::moment_of_a_number(&number)));
+        }
+        let Some(told) = civil::told(text_in(part)) else {
+            return Ok(None);
+        };
+        match self.zone {
+            Some(zone) => Ok(told.point(zone)),
+            None if matches!(told, Told::Shown(..)) => Err(Fails::Refused(NO_ZONE)),
+            None => Ok(told.point(&UTC)),
         }
     }
 
@@ -209,6 +314,7 @@ impl Reader<'_> {
                         self.computed.insert(node, value.clone());
                         as_float(value, of)
                     }
+                    None if matches!(of, Declared::Option(_)) => case("None", None),
                     None if part.is_some() && *of == Declared::String => {
                         Value::String(String::new())
                     }
@@ -218,6 +324,20 @@ impl Reader<'_> {
             values.push((field, value));
         }
         Ok(values)
+    }
+}
+
+/// That what stands at a place is none of these.
+fn is_no(what: &str, part: &Part) -> Fails {
+    let why = format!("{} is no {what}", standing(part));
+    Fails::Wrong(Wrong::at(part.line, why))
+}
+
+/// A case of an enum, with what it holds.
+fn case(name: &str, holds: Option<Value>) -> Value {
+    Value::Case {
+        name: name.to_string(),
+        payload: holds.into_iter().collect(),
     }
 }
 
@@ -252,7 +372,14 @@ fn folded(name: &str) -> String {
 }
 
 /// Whether this is a cell with nothing in it. Space at its edges counts only at a `String`.
-fn is_blank(part: &Part, of: &Declared) -> bool {
+fn is_blank(part: &Part, mut of: &Declared) -> bool {
+    loop {
+        of = match of {
+            Declared::Option(held) => held,
+            Declared::Result(held) => &held[0],
+            _ => break,
+        };
+    }
     match &part.what {
         What::Cell(text) if *of == Declared::String => text.is_empty(),
         What::Cell(text) => text.trim().is_empty(),
@@ -290,6 +417,44 @@ fn whole_in(part: &Part) -> Option<i32> {
         }
         _ => None,
     }
+}
+
+/// The number that a number of JSON is, without a power of ten; none where it lies far beyond each point of the wall clock.
+fn without_a_power(number: &str) -> Option<String> {
+    let Some((digits, power)) = number.split_once(['e', 'E']) else {
+        return Some(number.to_string());
+    };
+    let (sign, digits) = match digits.strip_prefix('-') {
+        Some(digits) => ("-", digits),
+        None => ("", digits),
+    };
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+    let digits = [whole, fraction].concat();
+    let digits = digits.trim_start_matches('0');
+    if digits.is_empty() {
+        return Some("0".to_string());
+    }
+    // How many of the digits stand before the point.
+    let far = if power.starts_with('-') {
+        i64::MIN
+    } else {
+        i64::MAX
+    };
+    let before = digits.len() as i64 - fraction.len() as i64;
+    let before = before.saturating_add(power.parse().unwrap_or(far));
+    if before > 30 {
+        return None;
+    }
+    Some(match usize::try_from(before) {
+        Ok(before) if before >= digits.len() => format!("{sign}{digits:0<before$}"),
+        Ok(before) => format!("{sign}{}.{}", &digits[..before], &digits[before..]),
+        // So small that it is none, or some zeros behind the point.
+        Err(_) if before < -30 => "0".to_string(),
+        Err(_) => format!(
+            "{sign}0.{}{digits}",
+            "0".repeat(before.unsigned_abs() as usize)
+        ),
+    })
 }
 
 /// The nearest `Float` to the number that stands there; none where that lies beyond all of them.
@@ -359,7 +524,8 @@ fn truth_in(part: &Part) -> Option<bool> {
 /// The case whose name stands there; none where it could be two.
 fn case_in<'n>(part: &Part, names: &'n [String]) -> Option<&'n str> {
     let meant = folded(text_in(part));
-    let mut cases = names.iter().filter(|name| folded(name) == meant);
+    let is_meant = |name: &&String| folded(module::written(name)) == meant;
+    let mut cases = names.iter().filter(is_meant);
     let case = cases.next()?;
     cases.next().is_none().then_some(case)
 }
@@ -407,6 +573,42 @@ mod tests {
             "100000000000000000001",
         ] {
             assert_eq!(whole(no), None, "{no}");
+        }
+    }
+
+    /// TIME-40: a number is the same point of the wall clock with a power of ten and without one.
+    #[test]
+    fn a_number_is_the_same_point_however_it_is_written() {
+        let point = |number: &str| {
+            let number = without_a_power(number);
+            number.and_then(|number| civil::moment_of_a_number(&number))
+        };
+        for n in [
+            0_i64,
+            1,
+            -1,
+            1_797_965_241_250_000,
+            -86_400_000_001,
+            4_000_000,
+        ] {
+            // So many millionths of a second.
+            let (sign, of) = (if n < 0 { "-" } else { "" }, n.unsigned_abs());
+            let plain = format!("{sign}{}.{:06}", of / 1_000_000, of % 1_000_000);
+            assert!(point(&plain).is_some());
+            for form in [
+                format!("{n}e-6"),
+                format!("{n}.0E-0006"),
+                format!("{n}000e-9"),
+                format!("{sign}0.{of:020}e14"),
+                format!("{sign}0.000{of:020}e+17"),
+            ] {
+                assert_eq!(point(&form), point(&plain), "{form}");
+            }
+        }
+        assert_eq!(point("1e-99999999999999999999"), point("0"));
+        assert_eq!(point("0e99999999999999999999"), point("0"));
+        for far in ["1e40", "-1e40", "1e99999999999999999999"] {
+            assert_eq!(point(far), None, "{far}");
         }
     }
 }

@@ -70,6 +70,7 @@ SOURCES = (*PROGRAMS, 'files', 'voices', 'unfinished')
 MAY_LACK = re.compile(r'(?<![^\s()\[\]{}])(_|match|xfade)(?![^\s()\[\]{}])')    # a hole, or a form that may lack a case
 KEPT = Path(__file__).with_name('kept.jsonl')
 FILES = Path(__file__).with_name('files.jsonl')
+REASON = re.compile(r'(:text "[^"\\]*), Zeile ([0-9]+): (?:[^"\\]|\\.)*"')   # an Error says why a part of a file is not to be read
 UNREADABLE = 'E-UNREADABLE'     # no code of a rule: it stands for the message that what is in a file cannot be read
 SHARE = 2000                    # programs per share of the work
 LIMIT = 10                      # seconds for a damaged copy
@@ -217,7 +218,8 @@ class Model:
             return ['error', found]
         text = ns['text_in_bytes'](content.encode('latin-1'))
         try:
-            return ['values', found, [ns['show_value'](ns['value_in_file'](path, text, typ, program))]]
+            shown = ns['show_value'](ns['value_in_file'](path, text, typ, program))
+            return ['values', found, [REASON.sub(r'\1, \2"', shown)]]
         except ns['Unreadable'] as wrong:
             return ['error', [[UNREADABLE, wrong.args[0]]]]
 

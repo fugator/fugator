@@ -296,7 +296,14 @@ fn same_texels(a: &Texels, b: &Texels) -> bool {
 pub(crate) fn depth(value: &Value) -> usize {
     let mut most = 0;
     each_part(value, &mut |part| most = most.max(depth(part)));
-    1 + most
+    match value {
+        // Something stands in a list also where it has no elements.
+        Value::List(_) | Value::Pool { .. } => 1 + most.max(1),
+        // These have a list of their vertices, and a map has one of pairs.
+        Value::Curve(_) | Value::Mesh(_) | Value::Anim(_) => 2 + most.max(1),
+        Value::Map(_) => 3 + most,
+        _ => 1 + most,
+    }
 }
 
 /// Whether it is a raster or one lies in it.
@@ -401,5 +408,58 @@ pub(crate) fn size(value: &Value) -> usize {
             1 + (entries.iter().map(|(key, value)| size(key) + size(value))).sum::<usize>()
         }
         _ => 1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::column::{Data, Names};
+
+    /// A value that comes from outside is as deep as the column that is made of it, so that nothing comes in with which a
+    /// program could not compute.
+    #[test]
+    fn a_value_is_as_deep_as_its_column() {
+        let list = |values: &[Value]| Value::List(values.to_vec());
+        let map = |value: &Value| Value::Map(vec![(Value::Int(1), value.clone())]);
+        // The one record that needs no definition.
+        let names = Names::of_a_camera();
+        let record = |value: &Value| Value::Record {
+            name: names.name.clone(),
+            fields: names
+                .parts
+                .iter()
+                .map(|name| (name.clone(), value.clone()))
+                .collect(),
+        };
+        let vector = Value::Vector(vec![Value::Float(1.0), Value::Float(2.0)]);
+        let mut values = vec![
+            Value::Int(1),
+            Value::String("a".to_string()),
+            list(&[]),
+            Value::Map(Vec::new()),
+            Value::Curve(vec![vector.clone(), vector.clone()]),
+            Value::Mesh(Vec::new()),
+            Value::Pool {
+                places: vec![None, Some(vector.clone())],
+                on_the_gpu: false,
+            },
+            vector,
+        ];
+        for _ in 0..3 {
+            for value in &values {
+                assert_eq!(depth(value), Data::of(value, 1, &[]).depth(), "{value:?}");
+            }
+            let deeper = values.iter().flat_map(|value| {
+                let pair = Value::Pair(Box::new([value.clone(), Value::Int(1)]));
+                [
+                    list(&[value.clone(), value.clone()]),
+                    map(value),
+                    record(value),
+                    pair,
+                ]
+            });
+            values = deeper.collect();
+        }
     }
 }

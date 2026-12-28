@@ -1213,6 +1213,9 @@ The paths of a program count from the folder in which its file lies (FILE-74):
   Windows-1252. `play` is where one develops, so it reads a file again when it changes, but for one with
   `:watch false` (FILE-66): once the file has rested for half a second, or each time while it changes for longer
   than two (FILE-63, FILE-64).
+- A row can hold days, times of day and points of the wall clock, too, those in the time zone of the clock beside
+  the run (TIME-41), and what may be missing as an `Option` (FILE-55, FILE-57). With `(List (Result Werk))` a row that
+  cannot be read is an `Err`, whose text says which line and why, and the others hold (FILE-46).
 - What stands in a file becomes the line of a script that says the same, such as `werke [(Werk :name "A" :hell 0.5)]`.
   So `--record` writes it down, and `run` gives the same evening again without the files (ZS-10).
 - What cannot be read changes nothing for the program but `ok?` (FILE-43, FILE-44), and the command says which file
@@ -1220,7 +1223,7 @@ The paths of a program count from the folder in which its file lies (FILE-74):
   engine keeps a copy of each file in the hidden folder `.fugator/last-read` beside the program, of a file that never
   rests every other second. Who deletes it loses only that.
 - A file with more in it than the engine takes counts as one that cannot be read: values more than 512 deep in one
-  another, or more than about a million numbers, letters and rows together. A table with a name of ten letters and
+  another, a map as three of them and each `Some`, `Ok` and `Err` as one, or more than about a million numbers, letters and rows together. A table with a name of ten letters and
   three numbers in each row can have some 70 000 of them. A file that cannot be opened is tried again each second.
 - The source of a program that a swap brings along is read before the swap, and the first tick sees what stands there,
   as at the begin of a program (MEDIA-02).

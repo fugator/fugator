@@ -229,6 +229,93 @@ fn a_deep_file_ends_no_run() {
     assert_eq!(is_open, [true, true, false, false]);
 }
 
+/// The same with cases and maps between the records. A test is built without optimization and then takes several times the
+/// stack, so that this one gets more of it.
+#[test]
+fn a_file_with_a_long_chain_ends_no_run() {
+    let runs = || {
+        let folder = Folder::new("chain");
+        for (of, begins, ends) in [
+            ("(List (Option Glied))", "{\"k\": [", "]}"),
+            ("(List (Map String Glied))", "{\"k\": [{\"a\": ", "}]}"),
+            ("(Result (List Glied))", "{\"k\": [", "]}"),
+        ] {
+            let text = format!(
+                "(defrecord Glied (k {of}) (n (Option Int)))
+(File x :file \"a.json\" :type (List Glied) :else (list Glied))
+(count (file x))"
+            );
+            let is_open = [100, 166, 400].map(|levels| {
+                let deep = [
+                    &begins.repeat(levels)[..],
+                    "{\"k\": []}",
+                    &ends.repeat(levels),
+                ];
+                folder.write("a.json", &format!("[{}]", deep.concat()));
+                let told = folder.performed(&text, 2);
+                assert_eq!(values(&told).len(), 1, "{of} {levels}");
+                is_as_recorded(&text, &told);
+                matches!(states(&told, "x")[..], [State::Open(_)])
+            });
+            assert!(is_open[0] && !is_open[2], "{of}");
+        }
+    };
+    let thread = std::thread::Builder::new().stack_size(16 << 20);
+    thread.spawn(runs).unwrap().join().unwrap();
+}
+
+/// FILE-46, FILE-51, FILE-55, FILE-57, FILE-61: a value of each type that a file can hold comes in, and the line that the
+/// recording has of it gives the same, also where nothing in it fixes its type (ZS-10).
+#[test]
+fn a_value_of_each_type_is_recorded_as_it_was_read() {
+    let folder = Folder::new("types");
+    let types = "(defenum Art (Konzert) (Kino))
+(defrecord Tag (am Date) (um (Option TimeOfDay)) (art (Option Art)) (wann (Option WallTime)))\n";
+    let table =
+        "am;um;art;wann\n24.12.2026;18:00;Kino;24.12.2026 18:00\nmorgen;;;\n2026-12-25;;;\n";
+    let days =
+        "[{\"am\": \"2026-12-24\", \"wann\": 1.5}, {\"am\": \"2026-12-24\", \"art\": \"kino\"}]";
+    for (file, of, content) in [
+        ("a.csv", "(List (Result Tag))", table),
+        ("a.csv", "(List (Result Tag))", "am\n24:00\n"),
+        ("a.json", "(List Tag)", days),
+        ("a.json", "(List (Option Tag))", "[null, null]"),
+        (
+            "a.json",
+            "(Map String (Option Date))",
+            "{\"a\": null, \"b\": \"1.1.2027\"}",
+        ),
+        ("a.json", "(Map String (Map String Int))", "{}"),
+        ("a.json", "(List (Map String Int))", "[{}, {\"a\": 1}]"),
+        ("a.json", "(Option (Option Int))", "null"),
+        ("a.json", "(Result (List Int))", "{}"),
+        (
+            "a.json",
+            "(List WallTime)",
+            "[0, \"2026-07-01 12:00:00.25\"]",
+        ),
+    ] {
+        folder.write(file, content);
+        let text = format!(
+            "{types}(File x :file \"{file}\" :type (Option {of}) :else (None) :watch true)\n(file x)"
+        );
+        // A table has no `Option` around it.
+        let text = match file {
+            "a.csv" => text.replace(
+                &format!("(Option {of}) :else (None)"),
+                &format!("{of} :else (list (Result Tag))"),
+            ),
+            _ => text,
+        };
+        let told = folder.performed(&text, 2);
+        assert!(
+            matches!(states(&told, "x")[..], [State::Open(_)]),
+            "{told:?}"
+        );
+        is_as_recorded(&text, &told);
+    }
+}
+
 /// FILE-44: a file with more in it than the engine takes cannot be read, and it says which one and why.
 #[test]
 fn a_file_that_is_too_large_cannot_be_read() {
@@ -356,7 +443,8 @@ fn a_log_is_read_as_it_was_sent() {
 }
 
 /// FILE-57, FILE-80, TEXT-08, TIME-43: in a cell stands what `str` gives of the value, also of the one in a `Some`, and
-/// nothing for a `(None)`; the name of a case is the one that its module writes.
+/// nothing for a `(None)`; the name of a case is the one that its module writes. And it is read as the same value
+/// (FILE-84).
 #[test]
 fn a_cell_holds_the_text_of_its_value() {
     let kinds = [
@@ -385,7 +473,8 @@ fn a_cell_holds_the_text_of_its_value() {
         others += &format!("(str {b}) \"\"");
     }
     let with = |forms: &str| {
-        let own = "(use tage)\n(defenum Art (Kind) (Erwachsen))";
+        // Only the types of a module with a name can stand in a line of a recording.
+        let own = "(module zeiten)\n(use tage)\n(defenum Art (Kind) (Erwachsen))";
         format!("{own}\n{forms}\n;; ---\n(module tage)\n(defenum Tag (Werktag) (Fest))")
     };
     let records = format!("(Zeile{there}) (Zeile{missing})");
@@ -398,6 +487,15 @@ fn a_cell_holds_the_text_of_its_value() {
         values(&told)[0].trim_matches('"').to_string()
     });
     assert_eq!(written.lines().skip(1).collect::<Vec<_>>(), texts);
+    let source = "(File x :file \"log/p.csv\" :type (List Zeile) :else (list Zeile))\n(file x)";
+    let [read, sent] = [source, &format!("[{records}]")].map(|gives| {
+        let text = with(&format!("(defrecord Zeile {fields})\n{gives}"));
+        let performs = folder.project(&text).performing();
+        let told = performed(&performs, 1, true, |_, _, _| {});
+        is_as_recorded(performs.text(), &told);
+        values(&told)[0].to_string()
+    });
+    assert_eq!(read, sent);
 }
 
 /// DEVICE-99: a record with a number that is not finite is no line, and that is told once.

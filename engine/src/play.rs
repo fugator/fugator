@@ -44,6 +44,7 @@ use crate::session::{Judged, Version};
 use crate::shelf::Shelf;
 use crate::source::{self, Happens, NO_LINE, Script, Show, Written};
 use crate::typeface::{Face, Faces};
+use crate::zone::{self, Zone};
 use crate::{
     Finding, Given, Input, Outcome, Place, Program, Recording, Size, Tick, Value, block, carried,
     content, message, module, read, session,
@@ -505,10 +506,13 @@ impl Source<'_> {
         }
         let device = scoped.outside.sources.device(&self.of.name)?;
         let (path, of) = device.path(tree).zip(device.file.as_ref())?;
-        let value = value_of(self.version, self.size, (&path, &of.declared), None, bytes);
+        // In which zone its times of the clocks count makes no difference here.
+        let clock = (None, Some(&zone::UTC));
+        let value = value_of(self.version, self.size, (&path, &of.declared), clock, bytes);
         Some(value.is_ok_and(|value| {
             let can_come = Load::can_come(carried::load(&value), source::BESIDE_CONTENT);
-            can_come && message::written_as(&value, &of.declared, self.version, None).is_ok()
+            let line = message::written_as(&value, &of.declared, self.version, Some(&zone::UTC));
+            can_come && line.is_ok()
         }))
     }
 
@@ -545,12 +549,13 @@ pub(crate) fn sources(text: &str, size: Size, hears: &mut dyn FnMut(&Source<'_>)
     }
 }
 
-/// The value of this type that stands in the file at this path (FILE-49, FILE-50).
+/// The value of this type that stands in the file at this path (FILE-49, FILE-50), beside a clock that is set so, or in
+/// this time zone.
 fn value_of(
     version: &Version<'_>,
     size: Size,
     (path, of): (&str, &Declared),
-    clock: Option<&Setting>,
+    (clock, zone): (Option<&Setting>, Option<&Zone>),
     bytes: &[u8],
 ) -> Result<Value, Fails> {
     let (tree, scoped) = (&version.tree, &version.scoped);
@@ -562,7 +567,7 @@ fn value_of(
         crate::value_beside(version, size, &value, clock)
     };
     let text = content::text_of(bytes);
-    value_in_file(path, &text, of, (tree, scoped), &mut computes)
+    value_in_file((path, &text), of, (tree, scoped), zone, &mut computes)
 }
 
 /// What a source takes of what stands in its file, with the lines that say the same (FILE-43, FILE-44, FILE-47);
@@ -581,15 +586,14 @@ fn stands(
     let (content, of) = device.content.zip(device.file.as_ref())?;
     let path = device.path(tree)?;
     let clock = show.clock().cloned();
-    let clock = clock.as_ref();
+    let zone = clock.as_ref().map(|clock| &*clock.zone);
+    let clock = (clock.as_ref(), zone);
     let value = |bytes: &[u8]| value_of(version, size, (&path, &of.declared), clock, bytes);
     let mut lines = Vec::new();
     let mut take = |value: Result<Option<Value>, &'static str>| {
         let line = value.and_then(|value| {
             let says = match &value {
-                Some(value) => {
-                    message::written_as(value, &of.declared, version, clock.map(|of| &*of.zone))?
-                }
+                Some(value) => message::written_as(value, &of.declared, version, zone)?,
                 None => ":unreadable".to_string(),
             };
             Ok((says, value))

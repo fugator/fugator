@@ -87,8 +87,7 @@ pub(crate) fn play<'v>(
     let mut waiting: Option<Waiting<'v>> = None;
     let mut k = 0;
     while let Some(come) = host.comes_in(k) {
-        let mut incoming = std::mem::take(&mut loaded);
-        incoming.extend(come);
+        let incoming = with_loaded(std::mem::take(&mut loaded), come);
         let end = Clock::SHOW.begins(k + 1);
         let mut take = |session: &mut Session, version: &Version<'_>, incoming: &[Incoming]| {
             if !incoming.is_empty() {
@@ -163,8 +162,7 @@ pub(crate) fn play<'v>(
                 .iter()
                 .filter(|of| !is_of_the_one_before(of))
                 .cloned();
-            let loaded = new.loaded.into_iter().flatten();
-            let come: Vec<Incoming> = loaded.chain(come).collect();
+            let come = with_loaded(new.loaded.unwrap_or_default(), come.collect());
             let swapped = session.swapped([&version, &new.version], new.confirm);
             // Whether the engine can compute it, only its ticks say, and until then the old one could
             // go on.
@@ -268,6 +266,15 @@ pub(crate) fn play<'v>(
         k += 1;
     }
     Ok(())
+}
+
+/// What comes in with a tick in the order in which it is judged: a file can show times that the zone of the wall clock
+/// makes points of, so that the line that says how this stands goes ahead of what has been loaded.
+fn with_loaded(loaded: Vec<Incoming>, come: Vec<Incoming>) -> Vec<Incoming> {
+    let (clock, come): (Vec<_>, Vec<_>) = come
+        .into_iter()
+        .partition(|of| matches!(of, Incoming::Clock(_)));
+    [clock, loaded, come].concat()
 }
 
 /// Lets the `Stored` of a version begin with what lies in the data folder (STORE-20), and says in which file each has found
