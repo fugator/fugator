@@ -1235,6 +1235,10 @@ impl Sheet {
             let at = head(view.scale).unwrap_or_default();
             view.at = area / 2.0 - view.scale * at;
         }
+        if hand.is_pointer_button_down_on() || hand.clicked() {
+            // One goes on here, so nothing is chosen from the text any more.
+            self.pointed = None;
+        }
         // Where one has pressed the button, not where the hand is once it counts as one that drags.
         let pressed = ui.input(|input| input.pointer.press_origin());
         let on_the_sheet =
@@ -1330,7 +1334,6 @@ impl Sheet {
         if let Some(at) = clicked.filter(|_| opens.is_none()) {
             let node = drawn.at(on_the_sheet(view, at));
             self.chosen = node.map(|node| drawn.chosen(node));
-            self.pointed = None;
             self.part = score::chosen_at(drawn, on_the_sheet(view, at), view.scale);
             self.is_unheard = Some(true);
             let is_twice = hand.double_clicked() && is_ready;

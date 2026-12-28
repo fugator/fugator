@@ -292,8 +292,8 @@ five seconds it takes the first that draws into it, be it one made of software, 
 Below stand the findings, how it is with each device of the program and the last message it did not take, the effects of
 the last tick, how many pictures were shown within the last second, and how many ticks have been late. A click on a
 finding, or on the reason why the program before plays on, leads to its line in the text, also where that lies behind
-the graph, and to the node there, unless the graph is still that of the text before. The name of a file with an error is
-red while another one is open.
+the graph, and to the node there, unless the graph is still that of the text before; a file that only the new version
+has is not there yet. The name of a file with an error is red while another one is open.
 
 ## How it is built
 

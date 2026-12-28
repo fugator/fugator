@@ -230,7 +230,6 @@ impl Field {
         Some(of.galley.rect.translate(of.pos.to_vec2()))
     }
 
-    /// The colour of what is wrong.
     /// The desk, where that is shown.
     fn desk(&mut self) -> &mut Desk {
         match &mut self.shows {
@@ -253,6 +252,7 @@ impl Field {
         texts.any(|of| of.0.galley.text().contains(what))
     }
 
+    /// The colour of what is wrong.
     fn red(&self) -> egui::Color32 {
         self.context.global_style().visuals.error_fg_color
     }
@@ -734,7 +734,7 @@ fn a_finding_stands_at_its_line() {
 }
 
 /// A program of two files at a desk whose areas are these, with a finding in the last line of the second one, whose lines
-/// end as `crlf` says it. It gives the text of that as one sees it, too, and the number of the line.
+/// end as in Windows. It gives the text of that as one sees it, too, and the number of the line.
 fn with_a_finding(name: &str, areas: Areas) -> (Folder, Field, String, u32) {
     let head = "; Noch eine Zeile\n".repeat(300);
     let ton = format!(
@@ -834,6 +834,51 @@ fn a_finding_brings_the_text_to_the_front() {
     field.clicks_on("graph");
     field.rests();
     assert!(field.desk().text().place().is_none() && field.says(&node));
+}
+
+/// Who has chosen a node and goes elsewhere in the text then stays there: with a finding, and by hand, also where the place
+/// of the node is known only later.
+#[test]
+fn a_node_chosen_before_calls_nobody_back() {
+    let areas = Areas::read("(beside 1 (tabs 1 graph text) 1 (tabs 1 picture controls))");
+    let (folder, mut field, ..) = with_a_finding("before", areas.unwrap());
+    let ton = folder
+        .project("show.fuga")
+        .files()
+        .nth(1)
+        .unwrap()
+        .name
+        .clone();
+    field.desk().hears(News::Told(Told::Findings(vec![Placed {
+        code: "E-NAME-01".to_string(),
+        file: ton,
+        line: 12,
+        error: true,
+    }])));
+    field.rests();
+    field.clicks_on("sin");
+    field.clicks_on("E-NAME-01  ton.fuga line 12");
+    field.rests();
+    let is_at_the_beginning = |field: &Field| {
+        let seen = field.field().1;
+        seen.contains_rect(field.place("(defop leise"))
+    };
+    assert!(is_at_the_beginning(&field));
+
+    let (folder, mut field, ton, _) = with_a_finding("later", Areas::default());
+    field.clicks_on("ton");
+    let windows = |text: &str| text.replace('\n', "\r\n");
+    folder.writes("ton.fuga", &windows(&ton.replace("cos", "coss")));
+    field.rests();
+    field.clicks_on("sin");
+    field.rests();
+    assert!(is_at_the_beginning(&field), "nobody knows its place yet");
+    field.goes_before("s x))\n; Noch");
+    field.presses(Modifiers::NONE, Key::Delete);
+    field.sends();
+    field.rests();
+    assert_eq!(folder.holds("ton.fuga"), windows(&ton));
+    assert!(is_at_the_beginning(&field));
 }
 
 /// The file to which one wants to go can be gone before the text is seen.

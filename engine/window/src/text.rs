@@ -190,7 +190,8 @@ impl Text {
         let Some(k) = self.pages.iter().position(|of| of.name == file) else {
             return;
         };
-        self.open = k;
+        // One goes there now, and to no node any more.
+        (self.open, self.goes_there) = (k, false);
         let page = &self.pages[k];
         let Some(line) = page.places().line(line) else {
             return;
@@ -323,6 +324,7 @@ impl Text {
         let picked = self.field.shows(page, &said, words, ui);
         if let Some(at) = self.field.clicked.take() {
             self.points = Some(page.marked(at));
+            self.goes_there = false;
         }
         match picked {
             Some(Picked::Word(word)) => self.field.hand = self.field.takes(page, word, ui),
