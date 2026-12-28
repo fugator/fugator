@@ -363,6 +363,20 @@ impl<'a> Tree<'a> {
             .collect()
     }
 
+    /// The word of a leaf as code: a name behind the prefix of its module is not the same as one without (MOD-21), so a `;`
+    /// stands before it, which no name of a program holds.
+    pub(crate) fn word_as_code(&self, node: usize, word: Cow<'a, str>) -> Cow<'a, str> {
+        match self.nodes[node].prefix() {
+            Some(_) => format!(";{word}").into(),
+            None => word,
+        }
+    }
+
+    /// The text of a node as code: two that mean the same everywhere have the same.
+    pub(crate) fn code(&self, node: usize) -> String {
+        self.text_as(node, |leaf, word| self.word_as_code(leaf, word.into()))
+    }
+
     /// The text of a node however it is laid out: what stands in a bracket with one space between.
     pub(crate) fn text(&self, node: usize) -> String {
         self.text_as(node, |_, leaf| leaf.into())

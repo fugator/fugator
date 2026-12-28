@@ -419,8 +419,8 @@ impl<'t, 'a> Walk<'t, 'a> {
 impl Scoped {
     /// For each name whether its form binds it twice (E-NAME-02).
     pub(crate) fn bound_twice(&self, tree: &Tree<'_>) -> Vec<bool> {
-        let place = |of: &Binding| (of.form(), tree.leaf(of.name).unwrap_or(""));
-        let mut counts: HashMap<(usize, &str), u32> = HashMap::new();
+        let place = |of: &Binding| (of.form(), tree.code(of.name));
+        let mut counts: HashMap<(usize, String), u32> = HashMap::new();
         for of in &self.bindings {
             *counts.entry(place(of)).or_insert(0) += 1;
         }

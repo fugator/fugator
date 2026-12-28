@@ -10,7 +10,6 @@ use std::collections::{BTreeMap, HashMap};
 use super::matching::MOST_LOOKED_AT;
 use super::types::{Name, Type, Types};
 use super::{Checker, Fault, LARGE_TYPES, Loops};
-use crate::leaf::{self, Kind};
 use crate::module::without_a_number;
 use crate::part::FAULT;
 use crate::port::Owner;
@@ -81,7 +80,10 @@ pub(crate) fn unfinished(
         return Err(LARGE_TYPES);
     }
     let fields = scoped.blank_fields.difference(&scoped.blanks);
-    let fields = fields.map(|&hole| (hole, Lacking::Field));
+    let fields = fields.map(|&hole| match scoped.is_a_size_of_an_island(hole) {
+        true => (hole, Lacking::Expression(Expected::Size)),
+        false => (hole, Lacking::Field),
+    });
     let holes = scoped.blanks.iter();
     let mut holes: Vec<(usize, Lacking)> = holes
         .map(|&hole| (hole, checker.missing_at(hole, &listed.holes)))
@@ -94,8 +96,8 @@ pub(crate) fn unfinished(
             return Err(FAULT);
         }
         for (hole, what) in &mut holes {
-            let is_the_same =
-                *what == Lacking::Field || *what == other.missing_at(*hole, &others.holes);
+            let is_a_field = !scoped.blanks.contains(hole);
+            let is_the_same = is_a_field || *what == other.missing_at(*hole, &others.holes);
             if !is_the_same {
                 *what = Lacking::Expression(Expected::Unsaid(FAULT.to_string()));
             }
@@ -177,36 +179,17 @@ impl Checker<'_, '_> {
         if let Some(wanted) = self.wanted_in_the_text(hole) {
             return Lacking::Expression(Expected::Written(wanted));
         }
-        if self.is_passed_over(hole) {
-            return Lacking::Expression(Expected::Unsaid(FAULT.to_string()));
+        if self.scoped.is_a_size_of_an_island(hole) {
+            return Lacking::Expression(Expected::Size);
         }
         let expected = |node: usize| {
             let of = types.get(&node);
-            of.map_or(Expected::Anything, |&of| self.expected(of))
+            of.map_or(Expected::Unknown, |&of| self.expected(of))
         };
-        if let Some(call) = tree.headed_by(hole) {
-            // The model says that of the calls alone that its checker comes to, not in a method of an interface that it does not
-            // know.
-            return match types.contains_key(&call) {
-                true => Lacking::Operator(expected(call)),
-                false => Lacking::Operator(Expected::Unsaid(FAULT.to_string())),
-            };
+        match tree.headed_by(hole) {
+            Some(call) => Lacking::Operator(expected(call)),
+            None => Lacking::Expression(expected(hole)),
         }
-        // An argument of a call with a hole at its head may be of any type (HOLE-03). The model says of it what the place of
-        // the call expects.
-        let around = tree.parent(hole).and_then(|call| tree.head(call));
-        if around.is_some_and(|head| leaf::kind(head) == Kind::Blank) {
-            return Lacking::Expression(Expected::Unsaid(FAULT.to_string()));
-        }
-        Lacking::Expression(expected(hole))
-    }
-
-    /// Whether it stands behind `:resize` (RASTER-70) or behind `:size` at the head of an island (RASTER-67). There the
-    /// checker of the model does not look at the types, and says that any fits.
-    fn is_passed_over(&self, hole: usize) -> bool {
-        let scoped = self.scoped;
-        let mut resizes = scoped.resizes.values();
-        scoped.is_in_a_size(hole) || resizes.any(|&of| (of..scoped.ends[of]).contains(&hole))
     }
 
     /// What the call around a hole wants written in its place in the text (HOLE-05), also where the call is not written as
@@ -239,7 +222,8 @@ impl Checker<'_, '_> {
             ("port" | "control", _, Some(":read"))
             | ("pool", _, Some(":domain" | ":overflow"))
             | ("at" | "texel" | "sample", _, Some(":edge"))
-            | ("sample", _, Some(":filter")) => Written::Word,
+            | ("sample", _, Some(":filter"))
+            | ("prev", _, Some(":resize")) => Written::Word,
             _ => return None,
         })
     }

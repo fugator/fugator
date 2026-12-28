@@ -191,7 +191,9 @@ impl Walk<'_, '_> {
         // PORT-02.
         for side in [&island.inputs, &island.outputs] {
             for (k, entry) in side.iter().enumerate() {
-                if side[..k].iter().any(|other| other.word == entry.word) {
+                let name = self.tree.code(entry.name);
+                let mut others = side[..k].iter();
+                if others.any(|other| self.tree.code(other.name) == name) {
                     self.found("E-NAME-02", self.line(entry.node));
                 }
             }

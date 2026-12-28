@@ -527,11 +527,14 @@ fn code_of<'v>(
         false => HashSet::new(),
         true => side.locals(),
     };
-    codes.of(side, steps, |node, word| match words.get(&node) {
-        Some(told) => told.clone().into(),
-        None if !reading.by_module => word.into(),
-        None if locals.contains(&node) => module::without_a_number(word),
-        None => side.modules.told(word),
+    codes.of(side, steps, |node, word| {
+        let word = match words.get(&node) {
+            Some(told) => return told.clone().into(),
+            None if !reading.by_module => word.into(),
+            None if locals.contains(&node) => module::without_a_number(word),
+            None => side.modules.told(word),
+        };
+        side.tree.word_as_code(node, word)
     })
 }
 

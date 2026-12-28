@@ -1176,6 +1176,12 @@ impl Scoped {
         sizes.any(|of| (of..self.ends[of]).contains(&node))
     }
 
+    /// Whether the node is what stands behind `:size` at the head of an island (RASTER-67).
+    pub(crate) fn is_a_size_of_an_island(&self, node: usize) -> bool {
+        let mut islands = self.outside.islands.iter();
+        islands.any(|of| of.size == Some(node))
+    }
+
     /// Whether the node is the default of a parameter, which stands in the definition and not in
     /// the call that leaves it out (DEFOP-30).
     pub(crate) fn is_default(&self, node: usize) -> bool {

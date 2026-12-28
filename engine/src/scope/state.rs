@@ -255,16 +255,15 @@ impl<'t, 'a> Walk<'t, 'a> {
         let (mut now, mut then) = (one, other);
         let mut is_back = false;
         while now < self.out.ends[one] {
-            if let Some(name) = self.leaf(now)
-                && leaf::kind(name) == Kind::Name
-                && self.leaf(then) != Some(name)
+            if self.leaf(now).map(leaf::kind) == Some(Kind::Name)
+                && !self.is_alike_there(now, then)
             {
                 let &[_, target, start] = self.tree.children(then) else {
                     return false;
                 };
                 let is_of_it = self.tree.head(then) == Some("prev")
-                    && self.leaf(target) == Some(name)
-                    && self.leaf(start) != Some(name)
+                    && self.is_alike_there(now, target)
+                    && !self.is_alike_there(now, start)
                     && !self.is_a_hole(start);
                 if !is_of_it {
                     return false;
@@ -312,11 +311,14 @@ impl<'t, 'a> Walk<'t, 'a> {
         true
     }
 
-    /// Whether two nodes are the same leaf, or the same bracket around as many parts.
+    /// Whether two nodes are the same leaf, also a name behind a prefix only as another one (MOD-21), or the same bracket
+    /// around as many parts.
     fn is_alike_there(&self, one: usize, other: usize) -> bool {
         let nodes = self.tree.nodes();
         match (&nodes[one].item, &nodes[other].item) {
-            (Item::Leaf(a), Item::Leaf(b)) => a == b,
+            (Item::Leaf(a), Item::Leaf(b)) => {
+                a == b && self.has_a_prefix(one) == self.has_a_prefix(other)
+            }
             (
                 Item::Seq { bracket, children },
                 Item::Seq {
