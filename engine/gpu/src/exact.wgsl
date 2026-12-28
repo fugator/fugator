@@ -24,13 +24,17 @@ var<private> is_doubtful: bool;
 
 fn is_at(x: f32, bound: f32) -> bool { return abs(x - bound) <= abs(x) * 9.5367431640625e-7; }
 
-// The quotient that is nearest to a / b. WGSL lets a division be off by a few last digits, so the digits are looked at as
+// Whether a step here needs a number that is none, or one that binary32 does not hold: then the CPU draws.
+var<private> is_lost: bool;
+
+// The quotient that is nearest to a / b, both 0 or as large as a number with all its digits. WGSL lets a division be off by a few last digits, so the digits are looked at as
 // whole numbers: how much is left of the first one tells how many digits are missing.
 fn ratio(a: f32, b: f32) -> f32 {
   if is_quick { return rounded(a / b); }
   let bits = vec2u(bitcast<u32>(a), bitcast<u32>(b));
   let sign = (bits.x ^ bits.y) & SIGN;
   let powers = vec2i((bits >> vec2u(23u)) & vec2u(255u));
+  is_lost |= powers.y == 0 || max(powers.x, powers.y) == 255;
   if powers.x == 0 { return bitcast<f32>(sign ^ nothing); }
   let digits = (bits & vec2u(DIGITS)) | vec2u(FIRST_DIGIT);
   let more = select(24u, 23u, digits.x >= digits.y);
@@ -42,9 +46,9 @@ fn ratio(a: f32, b: f32) -> f32 {
   let rest = left - missing * by;
   let found = bitcast<u32>(bitcast<i32>(first) + missing) + select(0u, 1u, 2 * rest > by);
   let power = powers.x - powers.y + 150 - i32(more);
-  // What is too small for its digits counts as 0, what is too large as the largest number.
-  if power < 1 { return bitcast<f32>(sign ^ nothing); }
-  if power > 253 || powers.y == 0 { return bitcast<f32>((sign | 0x7f7fffffu) ^ nothing); }
+  is_lost |= power > 254;
+  // What is too small for all its digits counts as 0.
+  if power < 1 || is_lost { return bitcast<f32>(sign ^ nothing); }
   return bitcast<f32>((sign | ((u32(power) << 23u) + (found - FIRST_DIGIT))) ^ nothing);
 }
 
@@ -55,7 +59,6 @@ struct Gap {
   tt: f32,
   s: f32,
   t: f32,
-  one: f32,
 }
 
 fn gap_of(piece: Piece, ray: vec3f) -> Gap {
@@ -69,7 +72,6 @@ fn gap_of(piece: Piece, ray: vec3f) -> Gap {
     product(ray, ray),
     rounded(product(to, along) - times(half, grows)),
     -product(to, ray),
-    rounded(product(to, to) - times(half, half)),
   );
 }
 
@@ -128,7 +130,7 @@ fn is_met(piece: Piece, ray: vec3f) -> bool {
   let least = least_of(piece, gap, ray).gap;
   is_quick = false;
   // No farther than this lies the piece from the ray, and no larger are the numbers that say where both are.
-  let apart = sqrt(max(least, 0.0)) + max(piece.wide_a, piece.wide_b) * 0.5;
+  let apart = sqrt(max(least, 0.0)) + max(abs(piece.wide_a), abs(piece.wide_b)) * 0.5;
   let size = dot(abs(piece.a) + abs(piece.b) + abs(three(6u)), vec3f(1.0)) + apart;
   // Sixteen times half their last digit.
   let off = size * 9.5367431640625e-7;

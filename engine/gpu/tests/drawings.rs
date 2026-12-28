@@ -56,7 +56,7 @@ fn a_gpu_draws_what_the_cpu_draws() {
 /// either would show, though every probe near an edge may lie on its other side.
 #[test]
 fn there_is_no_gap_at_a_common_edge() {
-    for net in [Dice::closed_net, Dice::floor] {
+    for net in [Dice::closed_net, Dice::floor, Dice::level] {
         for Compared { drawn, .. } in compared(|seed| net(&mut Dice::new(seed))) {
             assert_eq!(drawn.near_an_edge, 0, "{drawn:?}");
         }
@@ -68,6 +68,64 @@ fn there_is_no_gap_at_a_common_edge() {
 fn what_shows_through_a_part_of_a_group_is_there() {
     for Compared { drawn, .. } in compared(|seed| Dice::new(seed).groups()) {
         assert_eq!(drawn.near_an_edge, 0, "{drawn:?}");
+    }
+}
+
+/// DRAW-35: where the colour of a triangle needs a number that is none, or one that is too small to have all its digits, the
+/// CPU draws.
+#[test]
+fn what_has_no_number_there_the_cpu_draws() {
+    let (large, small) = (3e9, 1e-10);
+    // Three corners, and `near` and `far` of a camera in the origin that looks along -z.
+    let triangles = [
+        // As seen from its first corner the other two lie in one place.
+        [
+            [-1e6, 7e5, -4.0],
+            [-0.5, -0.5, -4.0],
+            [-0.48, -0.52, -4.0],
+            [0.01, 1e9, 0.0],
+        ],
+        // A floor up to the horizon, where the rays through the middle row go.
+        [
+            [-1e4, -1.0, 1e4],
+            [1e4, -1.0, 1e4],
+            [0.0, -1.0, -1e4],
+            [0.1, 1e3, 0.0],
+        ],
+        [
+            [-large, -large, -large],
+            [large, -large, -large],
+            [0.0, large, -large],
+            [1.0, 1e11, 0.0],
+        ],
+        [
+            [-small, -small, -small],
+            [small, -small, -small],
+            [0.0, small, -small],
+            [1e-11, 1.0, 0.0],
+        ],
+    ];
+    for [corners @ .., [near, far, _]] in triangles {
+        let corners = corners.map(|[x, y, z]| {
+            format!("(V :pos (vec3 {x:.12} {y:.12} {z:.12}) :color (rgba 0.5 0.25 1.0 0.5))")
+        });
+        let text = format!(
+            "(defrecord V (pos Vec3) (color Color))
+             (draw (mesh [{}]) :camera (camera :eye (vec3 0.0 0.0 0.0) :target (vec3 0.0 0.0 -1.0) :up (vec3 0.0 1.0 0.0)
+                                               :fov 60.0 :near {near:.12} :far {far:.12}))",
+            corners.join(" ")
+        );
+        let program = Program {
+            text: &text,
+            size: Size::Of(65, 65),
+        };
+        for gpu in gpus() {
+            let mut compared = Compared::on(gpu);
+            let outcome = run_on(&program, &Recording::ticks(1), &mut compared);
+            assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+            assert_eq!(compared.drawn.drawings, 0, "{text}");
+            assert_eq!(compared.drawn.refused, 1, "{text}");
+        }
     }
 }
 

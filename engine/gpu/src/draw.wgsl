@@ -17,7 +17,7 @@ fn four(at: u32) -> vec4f { return vec4f(three(at), number(at + 3u)); }
 fn across(texel: vec2u, n: u32) -> u32 { return RAYS + 4u * (PLACES * texel.x + n); }
 fn down(texel: vec2u, n: u32) -> u32 { return RAYS + 4u * (PLACES * (given[2] + texel.y) + n); }
 fn ray(texel: vec2u, probe: vec2u) -> vec3f {
-  return three(across(texel, probe.x) + 1u) + three(down(texel, probe.y) + 1u);
+  return stays(three(across(texel, probe.x) + 1u) + three(down(texel, probe.y) + 1u));
 }
 fn in_texel(n: u32) -> vec2u { return vec2u(n % 4u, n / 4u); }
 
@@ -67,14 +67,18 @@ fn by_a_triangle(part: u32, texel: vec2u) -> u32 {
   return probes;
 }
 
+// With a normal as short as this, of a triangle with sides of some 10⁻⁷, products get lost that count for its colour.
+const LEAST_SQUARE = 8.0779357e-28;
+
 // The colour of a triangle where the ray through the middle of a texel meets its plane (DRAW-35).
 fn of_a_triangle(part: u32, texel: vec2u) -> vec4f {
-  let middle = stays(ray(texel, vec2u(4u, 4u)));
+  let middle = ray(texel, vec2u(4u, 4u));
   let normal = three(part + 5u);
   let eye = three(6u);
   let depth = ratio(product(normal, stays(three(part + 2u) - eye)), product(normal, middle));
   let at = stays(eye + stays(middle * depth));
   let whole = number(part + 8u);
+  is_lost |= whole < LEAST_SQUARE;
   let a = stays(three(part + 9u) - at);
   let b = stays(three(part + 12u) - at);
   let c = stays(three(part + 15u) - at);
@@ -126,7 +130,7 @@ fn by_a_piece(at: u32, texel: vec2u, middle: vec3f, open: u32) -> u32 {
 fn mixed(onto: vec4f, value: vec4f) -> vec4f {
   switch given[5] {
     case 0u: { return all_stay(value + all_stay(onto * rounded(1.0 - value.a))); }
-    case 1u: { return onto + value; }
+    case 1u: { return all_stay(onto + value); }
     case 2u: { return select(value, onto, value < onto); }
     default: { return value; }
   }
@@ -192,9 +196,10 @@ fn compute(
   }
   if !is_one {
     all = each[0];
-    for (var n = 1u; n < 16u; n++) { all += each[n]; }
+    for (var n = 1u; n < 16u; n++) { all = all_stay(all + each[n]); }
     all *= 0.0625;
   }
+  if is_lost { atomicStore(&said[0], 1u); }
   for (var n = 0u; n < 4u; n++) {
     let held = half(rounded(all[n]));
     if beyond(held) { atomicStore(&said[0], 1u); }

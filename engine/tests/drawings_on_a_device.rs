@@ -125,8 +125,11 @@ fn asked(text: &str, size: Size, ticks: usize) -> Vec<([u32; 2], bool, Option<us
 #[test]
 fn a_device_draws_colours_onto_colours() {
     let scenes = (1..=80).map(|seed| Dice::new(seed).scene());
-    let nets = (1..=10).map(|seed| Dice::new(seed).closed_net());
-    for (text, sides) in scenes.chain(nets) {
+    let others = [Dice::closed_net, Dice::floor, Dice::level, Dice::groups];
+    let others = others
+        .into_iter()
+        .flat_map(|of| (1..=5).map(move |seed| of(&mut Dice::new(seed))));
+    for (text, sides) in scenes.chain(others) {
         let [width, height] = sides;
         let tiles = (width.div_ceil(8) * height.div_ceil(8)) as usize;
         let asked = asked(&text, Size::Of(width, height), 1);

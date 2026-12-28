@@ -139,8 +139,10 @@ impl Dice {
                 points[1..].fill(last);
             }
             let points: Vec<_> = points.iter().map(|of| vector(of)).collect();
-            let width = match self.below(6) {
+            let width = match self.below(8) {
                 0 => 0.0,
+                // As wide as without its sign.
+                6 => self.between(-0.3, 0.0),
                 1 => self.between(0.0, 0.01),
                 2 => self.between(1.0, 5.0),
                 _ => self.between(0.0, 0.6),
@@ -204,6 +206,26 @@ impl Dice {
         let corners = self.triangles(&points, cells);
         let text = program(2, &format!("(draw {} :blend :add)", mesh(&corners)));
         (text, sides.map(|side| side as u32))
+    }
+
+    /// Triangles with an edge that is nearly level, goes through a row of probes and begins and ends far beyond the target. All
+    /// have one colour, and each probe shows how many cover it. With the size that it is for.
+    pub fn level(&mut self) -> (String, [u32; 2]) {
+        const PROBES: f64 = 32.0;
+        let mut corners = Vec::new();
+        for _ in 0..200 {
+            // The place of a probe from the top of the target down, and the last digits of a place there.
+            let probe = (2 * self.below(32) + 1) as f64 / (2.0 * PROBES);
+            let mut end = |x: f64| {
+                let off = self.below(9) as f64 - 4.0;
+                vec![x, 1.0 - 2.0 * probe + off / f64::from(1 << 24)]
+            };
+            let ends = [end(-5.0), end(5.0), vec![0.0, 9.0]];
+            let color = "(rgba 0.015625 0.015625 0.015625 1.0)";
+            corners.extend(ends.map(|at| (at, color.to_string())));
+        }
+        let text = program(2, &format!("(draw {} :blend :add)", mesh(&corners)));
+        (text, [8, 8])
     }
 
     /// Lines across the whole target, some of them wider than it, in groups of one shape each, of which some parts let

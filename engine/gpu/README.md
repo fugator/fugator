@@ -23,7 +23,7 @@ Cargo.toml          wgpu with Vulkan, Direct3D 12 and Metal; no other crate from
 src/kernel.rs       a kernel: the steps every lane goes through, each with its type
 src/wgsl.rs         a kernel as WGSL
 src/draw.wgsl       the shader that draws
-src/exact.wgsl      its steps to the edge of a stroke, each rounded as on the CPU
+src/exact.wgsl      its steps to the edge of a stroke and to the colour of a triangle, each rounded as on the CPU
 src/watch.rs        where the shader looks whether a number that a texel needs is finite
 src/gpu.rs          the devices wgpu finds, and one kernel or one drawing run on one of them
 src/card.rs         what lies on a device: buffers that are used again, and rasters that stay there
@@ -170,10 +170,11 @@ in two ways, since Mesa sees through two that are alike in the branches of an `i
 
 The shader that draws hides the steps that say on which side of an edge a probe lies, which colour a triangle has in a
 texel, and how colours mix (`src/exact.wgsl`, and `height_over` and `mixed` in `src/draw.wgsl`). It also divides as the CPU
-does, which WGSL lets be off by some last digits. So a colour has the bits of the CPU, and a probe at the edge of a stroke
-lies on the same side as there. Two hidings in a row take each other back: Mesa made `b` of `a + (b - a) * 1.0`, so a number
-that the shader itself names is hidden, too. What is not hidden only says that a whole texel is far from an edge, and the
-bounds for that have room for it.
+does, which WGSL lets be off by some last digits. So a colour gets the bits of the CPU, and a probe at the edge of a stroke
+lies on the same side as there. Where one of these steps has no number, or loses digits because it is too small, the CPU
+draws the picture. Two hidings in a row take each other back: Mesa made `b` of `a + (b - a) * 1.0`, so a number that the
+shader itself names is hidden, too. The steps that are not hidden say that a whole texel is far from an edge, and the
+bounds for that have room for them.
 
 ## The comparison with the CPU
 
