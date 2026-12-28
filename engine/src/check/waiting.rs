@@ -894,7 +894,13 @@ impl<'a> Checker<'_, 'a> {
     /// Runs the checks that wait until none of them gets further: over and over from the first to the
     /// last, those too that came meanwhile.
     pub(super) fn run_waiting(&mut self) {
+        self.run_waiting_in(None);
+    }
+
+    /// The same, but only for the checks that this place waits for, or something in it.
+    pub(super) fn run_waiting_in(&mut self, whole: Option<usize>) {
         let here = self.here;
+        let mut elsewhere = Vec::new();
         let mut from = i64::MIN;
         loop {
             self.note_changes();
@@ -906,6 +912,13 @@ impl<'a> Checker<'_, 'a> {
                 continue;
             };
             self.waiting.changed.remove(&number);
+            if let (Some(whole), Some((_, place))) = (whole, self.waiting.checks.get(&number))
+                && !place.is_some_and(|place| self.lies_in(place, whole))
+            {
+                elsewhere.push(number);
+                from = number + 1;
+                continue;
+            }
             if let Some(tried) = &mut self.waiting.tried {
                 tried.looked_at.push(number);
             }
@@ -926,6 +939,7 @@ impl<'a> Checker<'_, 'a> {
                 self.wait(number, waits);
             }
         }
+        self.waiting.changed.extend(elsewhere);
         self.here = here;
     }
 

@@ -199,7 +199,7 @@ impl Checker<'_, '_> {
         if !self.of_nobody().is_empty() {
             // What stays open there takes no number from them (NUM-08).
             let numbers: Vec<Type> = in_use.into_iter().map(Type::Var).collect();
-            self.are_ints(&numbers);
+            self.are_ints(&numbers, None);
         }
         for v in self.never_said() {
             self.types.bind(v, ANY);

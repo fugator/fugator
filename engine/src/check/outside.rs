@@ -150,7 +150,7 @@ impl Checker<'_, '_> {
             self.walk_these([bound]);
             self.expect(of, self.typ(bound), bound, MISFIT);
         }
-        self.meet_since(before.names);
+        self.meet_since(before.names, control.node);
         if self.types.has_function(of) {
             self.leave_open_at(control.node, SIGNATURES);
             return ANY;

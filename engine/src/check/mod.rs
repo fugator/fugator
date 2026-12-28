@@ -1852,7 +1852,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.numbers_beside_signs();
         let literals = self.literals.clone();
         let of_literals: Vec<Type> = literals.iter().map(|&(_, of)| of).collect();
-        self.are_ints(&of_literals);
+        self.are_ints(&of_literals, None);
         // The numbers whose type a hole leaves open, those that are an `Int` and those that are too large for one.
         let mut open = [HashSet::new(), HashSet::new()];
         for (&(id, of), number) in literals.iter().zip(numbers) {
@@ -1971,14 +1971,14 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// Where nothing else fixes what stands for a number, it is an `Int` (NUM-08), and the checks that
     /// waited for it run.
-    fn are_ints(&mut self, types: &[Type]) {
+    fn are_ints(&mut self, types: &[Type], place: Option<usize>) {
         for &of in types {
             self.types.shorten(of);
             if self.types.is_open(of) && self.types.is_number(of) {
                 self.types.unify(of, INT);
             }
         }
-        self.run_waiting();
+        self.run_waiting_in(place);
     }
 
     /// `E-TYP-01` for what nothing has fixed in the type at this place, unless it lies in a `fn` that

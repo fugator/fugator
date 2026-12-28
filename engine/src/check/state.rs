@@ -86,15 +86,15 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// The names that were bound since get to meet their uses, once: those in the start value of a `prev`.
-    pub(super) fn meet_since(&mut self, names: usize) {
+    /// The names that were bound since at this place get to meet their uses, once: those in the start value of a `prev`.
+    pub(super) fn meet_since(&mut self, names: usize, place: usize) {
         for k in names..self.names.len() {
             let binding = self.names[k];
             if !std::mem::replace(&mut self.met[binding], true) {
                 self.meet(binding);
             }
         }
-        self.run_waiting();
+        self.run_waiting_in(Some(place));
     }
 
     /// The literals from here on that no start value within this one has counted.
@@ -147,7 +147,7 @@ impl Checker<'_, '_> {
         let mut literals = self.literals_since(before.literals);
         literals.retain(|&(_, of)| self.types.root(of).is_none_or(|v| !free.contains(&v)));
         let numbers: Vec<Type> = literals.iter().map(|&(_, of)| of).collect();
-        self.are_ints(&numbers);
+        self.are_ints(&numbers, Some(place));
         if self.types.has_open(of) && !self.types.has_function(of) {
             let left = self.types.left_open();
             for v in self.types.open(of) {
@@ -169,7 +169,7 @@ impl Checker<'_, '_> {
         };
         let start = start.expect("it has one");
         let own = self.typ(start);
-        self.meet_since(before.names);
+        self.meet_since(before.names, start);
         if !self.names_from_outside(start) {
             self.fixed_alone(own, start, before);
         }
