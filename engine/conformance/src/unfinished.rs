@@ -19,6 +19,7 @@ pub fn answer(program: &Program<'_>) -> Outcome {
                 value: Some(Value::String(format!("{line}: {says}"))),
                 lack: None,
                 effects: Vec::new(),
+                is_dark: false,
             });
             Outcome::Values {
                 findings: Vec::new(),
