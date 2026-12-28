@@ -243,8 +243,9 @@ impl Later {
         let Some(place) = way.at(time) else {
             return [0.0; 2];
         };
-        // A device of the same rate gives its samples as they are.
-        if (place - place.round()).abs() < 1e-4 {
+        // For the same rate or a higher one a sample of the device stays as it is; for a lower one what is too high for that
+        // is taken out of it.
+        if kernel.keeps && (place - place.round()).abs() < 1e-4 {
             return self.near(place.round() as i64);
         }
         let first = place.floor() as i64 + 1 - kernel.half as i64;
@@ -371,6 +372,14 @@ mod tests {
             assert!(far < 5e-4, "{rate} to {island}: {far}");
             assert!(left.iter().copied().fold(0.0, f32::max) > 0.999);
         }
+    }
+
+    #[test]
+    fn a_tone_too_high_for_the_island_is_not_heard() {
+        let mut plays = Plays::of(96_000, 480, (48_000, 256));
+        plays.ticks(120, |_| 0.0, sine(30_000.0, 96_000.0));
+        let left = &plays.left()[24_000..];
+        assert!(left.iter().all(|of| of.abs() < 1e-3));
     }
 
     #[test]
